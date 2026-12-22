@@ -310,6 +310,20 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				stopped?: never;
 		  }
 		| {
+				/** The provider refused images for this model, so dev3 left them out. Plain-text readers keep the original. */
+				role: "images-left-out";
+				/** Whether any was the user's own attachment, and any a tool's. */
+				attached: boolean;
+				returned: boolean;
+				/** The model takes no image from a tool in this chat: later ones are left out too. */
+				toolImages: boolean;
+				/** The request held more images than the provider takes: the oldest are left out. */
+				tooMany: boolean;
+				blocks: [{ kind: "text"; text: string }];
+				error?: never;
+				stopped?: never;
+		  }
+		| {
 				/** pi summarized what came before for the model (`/compact`, or its own limit); the messages stay here. */
 				role: "compaction";
 				/** The context's size before, when pi recorded it. */

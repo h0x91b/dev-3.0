@@ -25,6 +25,7 @@ import { askUserExtension, type HarnessAskCall, type HarnessAskReply } from "./a
 import { QUESTION_NOTE_EXTENSION, questionNoteExtension } from "./question-note";
 import { handoffContext } from "./handoff-context";
 import { accountReplayContext } from "./account-replay";
+import { imageRefusal, imageRefusalContext, IMAGES_LEFT_OUT_TYPE, imagesLeftOutMessage, MAX_IMAGE_RETRIES, untoldImages } from "./image-refusal";
 import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-style";
 import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
@@ -391,6 +392,7 @@ export function startHarnessTurn(
 	const retries = new TurnRetries(request.retries);
 	let partial = false;
 	let providerError: string | undefined;
+	let imageRetries = 0;
 	const mark = (state: "partial" | "completed" | "failed" | "blocked" | "waiting" | "attempt", attempt?: number, due?: number) => {
 		if (request.checkpoint) appendLedger(request.sessionDir, { type: "recovery", runId: request.runId, at: new Date().toISOString(), state, attempt, due });
 	};
@@ -782,6 +784,7 @@ export function startHarnessTurn(
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),
 				// A subagent answers its parent, never the user: it gets no style.
 				...(request.dropReplayBefore !== undefined && !request.subagent ? [{ name: "dev3-account-replay", factory: accountReplayContext(request.dropReplayBefore) }] : []),
+				{ name: "dev3-image-refusal", factory: imageRefusalContext() },
 				...(request.handoffSummary && !request.subagent ? [{ name: "dev3-handoff", factory: handoffContext(request.handoffSummary) }] : []),
 				...(request.responseStyle && !request.subagent ? [{ name: RESPONSE_STYLE_EXTENSION, factory: responseStyleExtension(request.responseStyle) }] : []),
 				...(request.questionNote && !request.subagent && !request.compact ? [{ name: QUESTION_NOTE_EXTENSION, factory: questionNoteExtension(request.questionNote) }] : []),
@@ -936,6 +939,19 @@ export function startHarnessTurn(
 			retries.response(info);
 			return response?.(info, model);
 		};
+		/** The provider refused an image: go on without it (`image-refusal.ts`). False when there is nothing more to leave out. */
+		const answerRefusal = (live: AgentSession, reply: AgentSession["messages"][number]): boolean => {
+			if (request.compact || aborted || imageRetries >= MAX_IMAGE_RETRIES || !imageRefusal(providerError)) return false;
+			const history = live.messages;
+			const leftOut = untoldImages(history.includes(reply) ? history : [...history, reply], live.model, sessionManager.getBranch());
+			if (!leftOut) return false;
+			imageRetries++;
+			retries.hold();
+			mark("attempt");
+			// Queued, not sent after the run: pi goes on by itself when a steer already waits, and the notice must go with it.
+			void live.sendCustomMessage(imagesLeftOutMessage(leftOut), { deliverAs: "steer" });
+			return true;
+		};
 		let retryPending = false;
 		const delivered = [...(request.planned?.crashBoundary?.steers ?? [])];
 		let pointUser = request.planned?.crashBoundary?.entryId;
@@ -981,6 +997,7 @@ export function startHarnessTurn(
 			const projected = projectSessionEvent(event as unknown as { type: string } & Record<string, unknown>);
 			if (!projected) return;
 			retries.event(projected);
+			if (event.type === "message_start" && event.message.role === "custom" && event.message.customType === IMAGES_LEFT_OUT_TYPE) retries.forgive();
 			if (event.type === "turn_start" && retryPending) {
 				mark("attempt");
 				retryPending = false;
@@ -999,9 +1016,12 @@ export function startHarnessTurn(
 			if (event.type === "tool_execution_start" || (streamed && steerPendingPoint)) checkpointBoundary();
 			if (event.type === "message_end" && event.message.role === "assistant") {
 				const reply = event.message;
-				if (session) learnCap(session, reply);
+				// "image size exceeds the limit of N" is no word about the context window.
+				if (session && !imageRefusal(reply.errorMessage)) learnCap(session, reply);
 				providerError = reply.stopReason === "error" ? reply.errorMessage || "The model returned an error" : undefined;
-				if (providerError) mark(retries.blocked ? "blocked" : "failed", undefined, retries.retryAt);
+				if (session && answerRefusal(session, reply)) {
+					// The run goes on without the image: this error blocks nothing.
+				} else if (providerError) mark(retries.blocked ? "blocked" : "failed", undefined, retries.retryAt);
 				else if ((reply.stopReason === "stop" || reply.stopReason === "length") && !reply.content.some((block) => block.type === "toolCall")) mark("completed");
 				else if (!partial) mark("partial");
 			}
@@ -1063,8 +1083,14 @@ export function startHarnessTurn(
 				finish("error", "The conversation changed before the reply could be retried");
 				return;
 			}
-			await session.sendCustomMessage({ customType: "dev3-retry", content: "Continue answering the last user message.", display: false }, { triggerTurn: true });
-		} else await session.prompt(request.prompt, request.images?.length ? { images: request.images.map((image) => ({ type: "image" as const, ...image })) } : undefined);
+			const leftOut = untoldImages(session.messages, session.model, sessionManager.getBranch());
+			await session.sendCustomMessage(leftOut ? imagesLeftOutMessage(leftOut) : { customType: "dev3-retry", content: "Continue answering the last user message.", display: false }, { triggerTurn: true });
+		} else {
+			// A refusal an earlier turn ended on: this message goes without those images, and the user is told.
+			const leftOut = untoldImages(session.messages, session.model, sessionManager.getBranch());
+			if (leftOut) await session.sendCustomMessage(imagesLeftOutMessage(leftOut), { deliverAs: "nextTurn" });
+			await session.prompt(request.prompt, request.images?.length ? { images: request.images.map((image) => ({ type: "image" as const, ...image })) } : undefined);
+		}
 		if (!aborted && !parked && providerError) finish("error", providerError);
 		else finish(aborted ? "aborted" : "settled");
 	};

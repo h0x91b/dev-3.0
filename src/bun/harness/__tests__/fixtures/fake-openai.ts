@@ -6,6 +6,7 @@
  * Per model, the first request of a run answers with tool call(s), and any request after a
  * tool result answers with text, so a run is: request → tool → request → text.
  */
+import { readFileSync } from "node:fs";
 
 export interface FakeRequestLog {
 	model: string;
@@ -110,6 +111,10 @@ export const FAKE_CODEX_MODELS = {
 export interface FakeOpenAIOptions {
 	/** What the `fake-image` model asks `read` to open. */
 	imagePath?: string;
+	/** The one PNG the `fake-refuse-webp` and `fake-refuse-size` models refuse; they take any other. */
+	unsuitableImagePath?: string;
+	/** Awaited before `fake-refuse-tool-image` answers its refusal, so a test can act while that request is out. */
+	beforeImageRefusal?: () => Promise<void> | void;
 	/** How long `fake-slow` waits before streaming. */
 	slowMs?: number;
 	/** The pause between `fake-markdown`'s chunks, so a viewer sees the reply stream in. */
@@ -120,6 +125,17 @@ export interface FakeOpenAIOptions {
 	bashReply?: (requestNumber: number, messages: { role: string; text: string }[]) => Promise<string | string[] | { calls: { name: string; args: unknown }[] } | { text: string } | null>;
 }
 
+/** Bedrock's words when GPT-6.3 Astra gets an image inside a tool result (measured 2026-12-22). */
+export const FAKE_IMAGE_REFUSAL = "This model doesn't support the image field for user messages. Remove image and try again.";
+
+/** Refusals of one unsuitable image, by the model that answers with each. */
+export const FAKE_UNSUITABLE: Record<string, string> = {
+	"fake-refuse-webp": "This model does not support images in WebP format",
+	"fake-refuse-size": "This model does not support images exceeding 8000 pixels",
+	// OpenRouter's wrapper, which pi would retry by itself.
+	"fake-refuse-wrapped": "Provider returned error: image exceeds 5 MB maximum",
+};
+
 export const FAKE_MODELS = [
 	"fake-bash",
 	"fake-text",
@@ -129,6 +145,10 @@ export const FAKE_MODELS = [
 	"fake-codemode",
 	"fake-image",
 	"fake-vision",
+	"fake-refuse-image",
+	"fake-refuse-tool-image",
+	"fake-refuse-second",
+	...Object.keys(FAKE_UNSUITABLE),
 	"fake-slow",
 	"fake-batch",
 	"fake-env",
@@ -165,7 +185,7 @@ export const FAKE_MODELS = [
 /** The account's `models.json` for this endpoint. */
 export function fakeModelsJson(baseUrl: string, apiKey = "fake"): string {
 	const models = FAKE_MODELS.map((id) =>
-		id === "fake-image" || id === "fake-vision" || id === "fake-measured"
+		id === "fake-image" || id === "fake-vision" || id === "fake-measured" || id.startsWith("fake-refuse-")
 			? { id, contextWindow: 128_000, input: ["text", "image"] }
 			: id === "fake-flaky"
 				? // Priced, so the attempt pi retries carries a cost (review 2662 D1): $1000 per million tokens.
@@ -358,6 +378,22 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				}
 				requests[requests.length - 1].measured = measureRequest(body, control.count);
 				answered = control.count(JSON.stringify(skillScript[0] ?? "skills done"));
+			}
+			// Listed as taking images, refused by the provider as Bedrock refuses a tool result's image for GPT-6.3 Astra.
+			if (body.model === "fake-refuse-image" && requests[requests.length - 1].raw.some((message) => message.includes('"image_url"'))) {
+				return Response.json({ error: { message: FAKE_IMAGE_REFUSAL } }, { status: 400 });
+			}
+			// As Bedrock does: pi sends a tool's images in a user message of their own, under this text.
+			if (body.model === "fake-refuse-tool-image" && requests[requests.length - 1].raw.some((message) => message.includes('"image_url"') && message.includes("Attached image(s) from tool result:"))) {
+				await options.beforeImageRefusal?.();
+				return Response.json({ error: { message: FAKE_IMAGE_REFUSAL } }, { status: 400 });
+			}
+			if (body.model === "fake-refuse-second" && requests[requests.length - 1].raw.join("").split('"image_url":{').length > 2) {
+				return Response.json({ error: { message: "At most 1 image(s) may be provided in one request." } }, { status: 400 });
+			}
+			if (FAKE_UNSUITABLE[body.model] && options.unsuitableImagePath) {
+				const unsuitable = readFileSync(options.unsuitableImagePath).toString("base64");
+				if (requests[requests.length - 1].raw.some((message) => message.includes(unsuitable))) return Response.json({ error: { message: FAKE_UNSUITABLE[body.model] } }, { status: 400 });
 			}
 			const base = { id: "fake", object: "chat.completion.chunk", created: 0, model: body.model };
 			const sse = (payload: unknown) => encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
@@ -665,7 +701,9 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 					: echoes.length
 						? toolCalls(echoes.map((name) => ({ name, args: { text: "ping" } })))
 						: text(`no mcp tools; offered: ${offered.join(",")}`);
-			} else if (afterTool || body.model === "fake-text" || body.model === "fake-vision" || body.model === "fake-slow" || body.model === "fake-reasoning") {
+			} else if (body.model === "fake-refuse-tool-image" && !afterTool && messageText(messages[promptIndex]).startsWith("read")) {
+				parts = toolCalls([{ name: "read", args: { path: options.imagePath ?? "missing.png" } }]);
+			} else if (afterTool || body.model === "fake-refuse-tool-image" || body.model === "fake-refuse-second" || FAKE_UNSUITABLE[body.model] || body.model === "fake-text" || body.model === "fake-vision" || body.model === "fake-slow" || body.model === "fake-reasoning") {
 				parts = text(`done after ${messages.length} messages`);
 			} else if (body.model === "fake-read-big") {
 				// A summary request has no tools.
@@ -674,7 +712,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				parts = toolCalls([{ name: "contract_echo", args: { text: "hi" } }]);
 			} else if (body.model === "fake-codemode") {
 				parts = toolCalls([{ name: "codemode", args: { code: "return 6 * 7;" } }]);
-			} else if (body.model === "fake-image") {
+			} else if (body.model === "fake-image" || body.model === "fake-refuse-image") {
 				parts = toolCalls([{ name: "read", args: { path: options.imagePath ?? "missing.png" } }]);
 			} else if (body.model === "fake-abort-batch") {
 				parts = afterTool

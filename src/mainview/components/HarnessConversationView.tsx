@@ -1347,7 +1347,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const messageRows = messages.map((message, index) => {
 		if (folded.has(index) || index <= joinedUntil) return null;
 		// pi keeps failed attempts for accounting. A later reply or the current recovery notice supersedes them.
-		const superseded = message.role === "assistant" && message.error && (messages[index + 1]?.role === "assistant" || (index > lastPrompt && (recovery || (running && !livePrompt))));
+		const superseded = message.role === "assistant" && message.error && (messages[index + 1]?.role === "assistant" || messages.slice(index + 1).find((next) => next.role !== "user" || !next.steered)?.role === "images-left-out" || (index > lastPrompt && (recovery || (running && !livePrompt))));
 		if (superseded && message.role === "assistant" && message.blocks.length === 0) return null;
 		// Never the index: the page slides as messages arrive, and an index in the key would mount every row again.
 		const key = message.id;
@@ -1368,6 +1368,17 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 			return (
 				<StreamRow key={key} {...timeOf(message.at)} glyph={speaker("dev3")} entries={message.id}>
 					<h3 className="text-sm text-fg-2">{t("harness.crashContinuation")}</h3>
+				</StreamRow>
+			);
+		}
+		if (message.role === "images-left-out") {
+			return (
+				<StreamRow key={key} {...timeOf(message.at)} glyph={speaker("dev3")} entries={message.id}>
+					<div className="flex flex-col gap-1 text-sm text-fg-2" data-testid="harness-images-left-out">
+						{message.tooMany && <p>{t("harness.oldestImagesLeftOut")}</p>}
+						{message.attached && !message.tooMany && <p>{t("harness.attachedImageLeftOut")}</p>}
+						{message.returned && !message.tooMany && <p>{t(message.toolImages ? "harness.toolImagesLeftOut" : "harness.toolImageLeftOut")}</p>}
+					</div>
 				</StreamRow>
 			);
 		}

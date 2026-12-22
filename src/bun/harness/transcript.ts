@@ -12,6 +12,7 @@ import { tokensOf } from "./context-tokens";
 import { base64ImageFacts } from "./image-size";
 import { type BlockFoldRecord, FOLD_ENTRY_TYPE, isBlockFoldRecord, isTopicFoldRecord, type TopicFoldRecord } from "./context-fold";
 import { EDIT_ENTRY_TYPE } from "./edit";
+import { IMAGES_LEFT_OUT_TYPE, type ImagesLeftOut } from "./image-refusal";
 import { LIMITS_ENTRY_TYPE, STAMP_ENTRY_TYPE, STYLE_ENTRY_TYPE } from "./meter";
 import { QUESTION_NOTE_TYPE, storedQuestionNote } from "./question-note";
 import { SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
@@ -303,6 +304,10 @@ export function toCustomMessage(entry: SessionEntry): HarnessTranscriptMessage |
 	if (entry.type !== "custom_message" || typeof entry.id !== "string") return null;
 	if (entry.customType === "dev3-crash-continuation" && typeof entry.content === "string" && entry.content.trim()) {
 		return { id: entry.id, at: entry.timestamp ?? "", role: "crash-continuation", blocks: [{ kind: "text", text: entry.content }] };
+	}
+	if (entry.customType === IMAGES_LEFT_OUT_TYPE && typeof entry.content === "string") {
+		const details = entry.details as Partial<ImagesLeftOut> | undefined;
+		return { id: entry.id, at: entry.timestamp ?? "", role: "images-left-out", attached: Number(details?.attached) > 0, returned: Number(details?.returned) > 0, toolImages: details?.toolImages === true, tooMany: details?.tooMany === true, blocks: [{ kind: "text", text: entry.content }] };
 	}
 	if (entry.customType !== APPROVAL_MESSAGE_TYPE) return null;
 	const details = entry.details as Partial<ApprovalDetails> | undefined;

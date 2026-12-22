@@ -32,6 +32,13 @@ describe("conversation identity before a crash continuation", () => {
 		expect(saved({ ...reply, content: [call, { ...call, id: "b" }] }, result)()).toBe(true);
 	});
 
+	it("goes on past an image refusal the turn itself answered, and past no other error", () => {
+		const refused = { role: "assistant", stopReason: "error", content: [], errorMessage: "This model doesn't support the image field for user messages." };
+		expect(saved(reply, result, refused, reply, result)()).toBe(true);
+		expect(saved(reply, result, refused)()).toBe(false);
+		expect(saved(reply, result, { ...refused, errorMessage: "401 unauthorized" }, reply, result)()).toBe(false);
+	});
+
 	it("rejects a later request, a final answer or an abort", () => {
 		expect(saved(reply, result, { role: "user" })()).toBe(false);
 		expect(saved(reply, result, { ...reply, stopReason: "stop", content: [] })()).toBe(false);

@@ -108,7 +108,7 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 	)));
 	const needsUser = start.continuation || start.reviewOnly || mismatched || start.question || pendingApproval(records);
 	const ambiguous = needsUser || steers.length || start.inbox?.length || marked("partial") ||
-		recent.some((m) => m !== user && (m.role !== "assistant" || !m.error || m.blocks.length > 0));
+		recent.some((m) => m !== user && m.role !== "images-left-out" && (m.role !== "assistant" || !m.error || m.blocks.length > 0));
 	const action = !ambiguous && (user || input) ? "retry" : "review";
 	const reason = failureReason(end, marked("shutdown"));
 	const view: HarnessRecovery = { runId, action, reason, retries };

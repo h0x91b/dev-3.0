@@ -521,6 +521,14 @@ it("keeps dev3's crash continuation in order without treating a matching prompt 
 	expect(messages[1]).toEqual({ id: "n", at: at(2), role: "crash-continuation", blocks: [{ kind: "text", text: content }] });
 });
 
+it("shows the user which images a refusal left out, in order", async () => {
+	const note = { type: "custom_message", customType: "dev3-images-left-out", timestamp: at(2), content: "dev3: left out", details: { provider: "p", model: "m", images: ["k"], attached: 1, returned: 0, toolImages: false } };
+	const dir = session([header, user("u1", null, "look"), JSON.stringify({ ...note, id: "n", parentId: "u1" }), assistant("a", "n", [{ type: "text", text: "Done" }])]);
+	const messages = await readHarnessTranscript(dir, SESSION);
+	expect(messages.map((message) => message.id)).toEqual(["u1", "n", "a"]);
+	expect(messages[1]).toEqual({ id: "n", at: at(2), role: "images-left-out", attached: true, returned: false, toolImages: false, tooMany: false, blocks: [{ kind: "text", text: "dev3: left out" }] });
+});
+
 describe("compaction and skill commands in the transcript (H8 item 6)", () => {
 	const compaction = (id: string, parentId: string, tokensBefore: unknown) =>
 		JSON.stringify({ type: "compaction", id, parentId, timestamp: at(4), summary: "short", firstKeptEntryId: "u2", tokensBefore });

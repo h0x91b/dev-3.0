@@ -7,7 +7,8 @@ import { worktreeIdentity } from "../continuation";
 import { harnessIdleState } from "../board";
 import { lastRunHeld, lastRunInterrupted, latestRun, type LedgerRecord, type PlannedRestart } from "../ledger";
 import { completeBatch, dropOldCompactRequest, OLD_COMPACT_REQUEST, OLD_COMPACT_REQUEST_TYPE, sessionDigest, steerDigest, validSession } from "../planned-restart";
-import { recoveryFor } from "../recovery";
+import { recoveryFor, saveInput } from "../recovery";
+import type { HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 
 const runId = "a";
 const at = new Date().toISOString();
@@ -43,6 +44,26 @@ describe("planned chat restart", () => {
 		expect(recoveryFor("unused", resumed, [])?.view.action).toBe("review");
 		expect(latestRun([...records, { type: "recovery", at, runId, state: "cancelled" }])?.planned).toBeUndefined();
 		expect(latestRun([...records, { type: "new-conversation", at, generation: 1 }])).toBeNull();
+	});
+
+	it("still retries by itself when the network fails after dev3 left a refused image out", () => {
+		const dir = mkdtempSync(join(tmpdir(), "left-out-"));
+		try {
+			const time = new Date().toISOString();
+			const checkpoint = saveInput(dir, { text: "look", images: [], pastes: [] }, "binding", time);
+			const run: LedgerRecord[] = [
+				{ type: "run-start", at: time, runId, instance: "old", pid: -1, checkpoint } as LedgerRecord,
+				{ type: "recovery", at: time, runId, state: "attempt" },
+				{ type: "recovery", at: time, runId, state: "failed" },
+				{ type: "run-end", at: time, runId, outcome: "error", error: "fetch failed" } as LedgerRecord,
+			];
+			const failed = (id: string, error: string): HarnessTranscriptMessage => ({ id, at: time, role: "assistant", blocks: [], error });
+			const notice: HarnessTranscriptMessage = { id: "n", at: time, role: "images-left-out", attached: true, returned: false, toolImages: false, tooMany: false, blocks: [{ kind: "text", text: "left out" }] };
+			const recovery = recoveryFor(dir, run, [{ id: "u", at: time, role: "user", text: "look" }, failed("e1", "400 no images"), notice, failed("e2", "fetch failed")]);
+			expect(recovery).toMatchObject({ view: { action: "retry", reason: "provider" }, plan: { automatic: true, entryId: "u" } });
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
 	});
 
 	it("holds a malformed restart record for review without attempting crash recovery", () => {

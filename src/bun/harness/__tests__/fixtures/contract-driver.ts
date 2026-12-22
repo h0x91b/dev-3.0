@@ -39,9 +39,10 @@ import { handClock } from "./hand-clock";
 import { HarnessSignIns } from "../../sign-in";
 import { harnessAccountDir, listHarnessAccounts } from "../../accounts";
 import type { HarnessSignInState } from "../../../../shared/harness-accounts";
-import { BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_ASK_QUESTION, FAKE_BIG_FILE, FAKE_CHUNKS_FILE, FAKE_COMPACT_SLOW_INSTRUCTIONS, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_ASK_QUESTION, FAKE_BIG_FILE, FAKE_CHUNKS_FILE, FAKE_COMPACT_SLOW_INSTRUCTIONS, FAKE_IMAGE_REFUSAL, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import { JUMP_FILE, startFakeChatgpt } from "./fake-chatgpt";
 import { composePrompt } from "../../prompt-pastes";
+import { IMAGE_LEFT_OUT } from "../../image-refusal";
 import { FOLD_ENTRY_TYPE } from "../../context-fold";
 import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
 import { McpStore } from "../../mcp-store";
@@ -80,7 +81,8 @@ writeFileSync(join(worktree, "README.md"), "# contract worktree\n");
 // Outside the repo, so jiti cannot fall back to the repo's node_modules.
 for (const file of readdirSync(EXTENSIONS)) copyFileSync(join(EXTENSIONS, file), join(extDir, file));
 
-const fake = startFakeOpenAI({ imagePath: join(workDir, "big.png"), slowMs: FAKE_SLOW_MS });
+let whileRefusing: (() => Promise<void>) | undefined;
+const fake = startFakeOpenAI({ beforeImageRefusal: () => whileRefusing?.(), imagePath: join(workDir, "big.png"), unsuitableImagePath: join(workDir, "unsuitable.png"), slowMs: FAKE_SLOW_MS });
 writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
 writeFileSync(join(agentDir, "auth.json"), "{}");
 
@@ -2224,6 +2226,111 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const result = { data: images[0].data, vision: vision.result.outcome, visionRaw: vision.requests[0]?.raw ?? [], blind: blind.result.outcome, blindRaw: blind.requests[0]?.raw ?? [], users: await users("pics"), blindUsers: await users("pics-blind"), stored };
 		await worker.terminate();
 		return result;
+	},
+
+	/** A model listed as taking images whose provider refuses a tool result's image: the turn goes on without it, and so does a chat stuck on one. */
+	async "image-refusal"() {
+		writePng(join(workDir, "big.png"), 8);
+		const data = readFileSync(join(workDir, "big.png")).toString("base64");
+		const refusing = { provider: "fake", id: "fake-refuse-image" };
+		const worker = spawnWorker();
+		const sent = (turn: TurnObservation) => turn.requests.map((req) => ({ image: req.raw.join("").includes('"image_url"'), leftOut: req.raw.join("").includes(IMAGE_LEFT_OUT) }));
+		const freshRequest = request({ sessionId: "refused", model: refusing, prompt: "look at the screenshot", checkpoint: true });
+		const fresh = await observe(worker, freshRequest);
+		const states = readLedger(sessionDir).flatMap((record) => (record.type === "recovery" && record.runId === freshRequest.runId ? [record.state] : []));
+		const next = await observe(worker, request({ sessionId: "refused", model: refusing, prompt: "and now?" }));
+		// An image the user attached, refused before anything ran or streamed: the run is not marked partial for it.
+		const attachedRequest = request({ sessionId: "attached", model: refusing, prompt: "what is this", images: [{ data, mimeType: "image/png" }], checkpoint: true });
+		const attached = await observe(worker, attachedRequest);
+		const attachedStates = readLedger(sessionDir).flatMap((record) => (record.type === "recovery" && record.runId === attachedRequest.runId ? [record.state] : []));
+		// A chat an older dev3 left stuck: the read's image in a tool result, then the provider's refusal.
+		const at = Date.now();
+		const iso = (offset: number) => new Date(at + offset).toISOString();
+		const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+		const reply = { api: "openai-completions", provider: "fake", model: "fake-refuse-image", usage };
+		const entries = [
+			{ type: "session", version: 3, cwd: worktree, id: "stuck", timestamp: iso(0) },
+			{ type: "message", id: "u1", parentId: null, timestamp: iso(1), message: { role: "user", content: [{ type: "text", text: "read the png" }], timestamp: at + 1 } },
+			{ type: "message", id: "a1", parentId: "u1", timestamp: iso(2), message: { role: "assistant", content: [{ type: "toolCall", id: "call_read_1", name: "read", arguments: { path: "big.png" } }], ...reply, stopReason: "toolUse", timestamp: at + 2 } },
+			{ type: "message", id: "t1", parentId: "a1", timestamp: iso(3), message: { role: "toolResult", toolCallId: "call_read_1", toolName: "read", content: [{ type: "text", text: "Read image file [image/png]" }, { type: "image", data, mimeType: "image/png" }], isError: false, timestamp: at + 3 } },
+			{ type: "message", id: "a2", parentId: "t1", timestamp: iso(4), message: { role: "assistant", content: [], ...reply, stopReason: "error", errorMessage: `400 ${FAKE_IMAGE_REFUSAL}`, timestamp: at + 4 } },
+		];
+		writeFileSync(join(sessionDir, "fixture_stuck.jsonl"), entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+		const stuck = await observe(worker, request({ sessionId: "stuck", model: refusing, prompt: "continue" }));
+		// Another model of the same chat that takes images still gets them.
+		const other = await observe(worker, request({ sessionId: "stuck", model: { provider: "fake", id: "fake-vision" }, prompt: "what do you see" }));
+		const stored = readFileSync(findHarnessSessionFile(sessionDir, "refused") as string, "utf8").includes(data);
+		// Later attachments of the same model: each is a new image the provider has not seen.
+		writePng(join(workDir, "unsuitable.png"), 9);
+		writePng(join(workDir, "valid.png"), 10);
+		const png = (name: string) => readFileSync(join(workDir, name)).toString("base64");
+		const attach = (name: string) => ({ images: [{ data: png(name), mimeType: "image/png" as const }] });
+		const notices = async (sessionId: string) => (await readHarnessTranscript(sessionDir, sessionId)).messages.flatMap((m) => (m.role === "images-left-out" ? [{ attached: m.attached, returned: m.returned, toolImages: m.toolImages }] : []));
+		const later = async (sessionId: string, id: string, first: Partial<HarnessTurnRequest>) => {
+			const model = { provider: "fake", id };
+			const refused = await observe(worker, request({ sessionId, model, ...first }));
+			const told = await notices(sessionId);
+			const valid = await observe(worker, request({ sessionId, model, prompt: "and this one?", ...attach("valid.png") }));
+			return {
+				refused: { outcome: refused.result.outcome, requests: refused.requests.length, retries: refused.events.auto_retry_start ?? 0 },
+				told,
+				valid: { outcome: valid.result.outcome, sent: valid.requests.map((req) => req.raw.join("").includes(png("valid.png"))), others: valid.requests.some((req) => req.raw.join("").includes(data) || req.raw.join("").includes(png("unsuitable.png"))) },
+				toldAfter: await notices(sessionId),
+			};
+		};
+		const afterTool = await later("after-tool", "fake-refuse-tool-image", { prompt: "read the png" });
+		const afterWebp = await later("after-webp", "fake-refuse-webp", { prompt: "what is this", ...attach("unsuitable.png") });
+		const afterSize = await later("after-size", "fake-refuse-size", { prompt: "what is this", ...attach("unsuitable.png") });
+		const afterWrapped = await later("after-wrapped", "fake-refuse-wrapped", { prompt: "what is this", ...attach("unsuitable.png") });
+		// A compaction summarized the notice away, but kept a turn whose tool image was left out because of it.
+		const cReply = { ...reply, model: "fake-refuse-tool-image" };
+		const readCall = (id: string) => ({ role: "assistant", content: [{ type: "toolCall", id, name: "read", arguments: { path: "big.png" } }], ...cReply, stopReason: "toolUse" });
+		const readResult = (id: string, bytes: string) => ({ role: "toolResult", toolCallId: id, toolName: "read", content: [{ type: "text", text: "Read image file [image/png]" }, { type: "image", data: bytes, mimeType: "image/png" }], isError: false });
+		const said = (text: string) => ({ role: "assistant", content: [{ type: "text", text }], ...cReply, stopReason: "stop" });
+		const asked = (text: string) => ({ role: "user", content: [{ type: "text", text }] });
+		const left = { provider: "fake", model: "fake-refuse-tool-image", images: [createHash("sha256").update(data).digest("hex").slice(0, 24)], attached: 0, returned: 1, toolImages: true, tooMany: false };
+		const compactedRows: Record<string, unknown>[] = [
+			...[asked("read it"), readCall("c1"), readResult("c1", data), { role: "assistant", content: [], ...cReply, stopReason: "error", errorMessage: `400 ${FAKE_IMAGE_REFUSAL}` }].map((message) => ({ type: "message", message })),
+			{ type: "custom_message", customType: "dev3-images-left-out", content: "dev3: left out", display: true, details: left },
+			...[said("ok"), asked("another"), readCall("c2"), readResult("c2", png("unsuitable.png")), said("not seen")].map((message) => ({ type: "message", message })),
+			{ type: "compaction", summary: "They read screenshots.", firstKeptEntryId: "k6", tokensBefore: 1_000 },
+		].map((row, index) => ({ ...row, ...("message" in row ? { message: { ...row.message, timestamp: at + index } } : {}), id: `k${index}`, parentId: index ? `k${index - 1}` : null, timestamp: iso(index) }));
+		writeFileSync(join(sessionDir, "fixture_compacted.jsonl"), [{ type: "session", version: 3, cwd: worktree, id: "compacted", timestamp: iso(0) }, ...compactedRows].map((row) => JSON.stringify(row)).join("\n") + "\n");
+		const afterCompaction = await observe(worker, request({ sessionId: "compacted", model: { provider: "fake", id: "fake-refuse-tool-image" }, prompt: "look at my mockup", ...attach("valid.png") }));
+		const compacted = { outcome: afterCompaction.result.outcome, sent: afterCompaction.requests.map((req) => ["valid.png", "unsuitable.png"].map((name) => req.raw.join("").includes(png(name)))) };
+		// One image a request: the first is answered, then each newer one takes its place.
+		writePng(join(workDir, "third.png"), 11);
+		const counted: { outcome: string; last: boolean[] }[] = [];
+		for (const name of ["unsuitable.png", "valid.png", "third.png"]) {
+			const turn = await observe(worker, request({ sessionId: "counted", model: { provider: "fake", id: "fake-refuse-second" }, prompt: "and this?", ...attach(name) }));
+			const raw = turn.requests[turn.requests.length - 1].raw.join("");
+			counted.push({ outcome: turn.result.outcome, last: ["unsuitable.png", "valid.png", "third.png"].map((each) => raw.includes(png(each))) });
+		}
+		const stuckTold = await notices("stuck");
+		// A steer sent while the refused request is out: pi goes on with it by itself, and the notice goes along.
+		const steeredRequest = request({ sessionId: "steered", model: { provider: "fake", id: "fake-refuse-tool-image" }, prompt: "read the png" });
+		whileRefusing = async () => {
+			whileRefusing = undefined;
+			worker.steer(steeredRequest.runId, { id: "s1", text: "mind the margins" });
+			// It crosses a message port: it must be in pi's queue before the refusal lands.
+			await Bun.sleep(300);
+		};
+		const steeredTurn = await observe(worker, steeredRequest);
+		const steered = { outcome: steeredTurn.result.outcome, lastText: steeredTurn.result.lastText, sent: sent(steeredTurn), rows: (await readHarnessTranscript(sessionDir, "steered")).messages.map((m) => m.role) };
+		await worker.terminate();
+		return {
+			fresh: { outcome: fresh.result.outcome, sent: sent(fresh), states },
+			next: { outcome: next.result.outcome, sent: sent(next) },
+			attached: { outcome: attached.result.outcome, sent: sent(attached), states: attachedStates },
+			stuck: { outcome: stuck.result.outcome, sent: sent(stuck) },
+			other: { outcome: other.result.outcome, sent: sent(other) },
+			stored,
+			stuckTold,
+			steered,
+			counted,
+			compacted,
+			later: { afterTool, afterWebp, afterSize, afterWrapped },
+		};
 	},
 
 	async "foreign-trust"() {
