@@ -12,10 +12,16 @@ export function useRowKeys(count: number): { keys: readonly number[]; dropKey: (
 	return { keys: keys.current, dropKey: (index) => void keys.current.splice(index, 1) };
 }
 
-/** Hands focus from a row's Remove button to a neighbour's: left on <body>, the next Enter would launch the dialog. */
-export function focusNeighbourRemove(button: HTMLElement): void {
+/**
+ * Moves focus off a Remove button about to unmount: left on <body>, the next Enter would launch the dialog.
+ * It goes to a neighbour's Remove button, or to Add variant when only one row, which has no Remove, will be left.
+ */
+export function moveFocusOffRemoved(button: HTMLElement): void {
 	if (document.activeElement !== button) return;
-	const row = button.closest('[role="group"]');
-	const removeIn = (el: Element | null | undefined) => el?.querySelector<HTMLElement>("[data-row-remove]");
-	(removeIn(row?.nextElementSibling) ?? removeIn(row?.previousElementSibling))?.focus();
+	const removes = [...(button.closest('[role="dialog"]')?.querySelectorAll<HTMLElement>("[data-row-remove]") ?? [])];
+	const at = removes.indexOf(button);
+	const next = removes.length > 2
+		? (removes[at + 1] ?? removes[at - 1])
+		: button.closest('[role="dialog"]')?.querySelector<HTMLElement>("[data-row-add]");
+	next?.focus();
 }

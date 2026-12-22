@@ -109,7 +109,7 @@ beforeEach(() => {
 	);
 });
 
-describe.each(dialogs)("$name - removing a variant row", ({ open, launch }) => {
+describe.each(dialogs)("$name - a favorite waiting on another account, and removed rows", ({ open, launch }) => {
 	const row = (n: number) => screen.getByRole("group", { name: `Variant ${n}` });
 	const removeButton = (n: number) => within(row(n)).getByTitle("Remove");
 
@@ -163,9 +163,50 @@ describe.each(dialogs)("$name - removing a variant row", ({ open, launch }) => {
 			removeButton(3).focus();
 			await user.keyboard("{Enter}");
 			expect(removeButton(2)).toHaveFocus();
+			await user.keyboard("{Enter}");
+			// One row left has no Remove button: another Enter adds a row back rather than launching.
+			expect(screen.getByRole("button", { name: /Add variant/ })).toHaveFocus();
+			await user.keyboard("{Enter}");
 			expect(sent()).toBeUndefined();
 		} finally {
 			setDialogKeyboardGuardClock(null);
 		}
+	});
+
+	async function applyFavoriteInOnlyRow(user: ReturnType<typeof userEvent.setup>) {
+		await user.click(screen.getByRole("button", { name: "Favorites" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: /opus/i }));
+	}
+
+	it("announces no switch when the list answers after Launch was sent", async () => {
+		mocks.spawnVariants.mockReturnValue(new Promise(() => {}));
+		const { user, sent } = await openWithRows(1);
+		await applyFavoriteInOnlyRow(user);
+		await user.click(screen.getByRole("button", { name: launch }));
+		await releaseOpusList();
+		expect(sent()[0].configId).toBe(astraConfig);
+		expect(mocks.toastInfo).not.toHaveBeenCalled();
+	});
+
+	it.each(["still loading", "failed"])("applies a favorite clicked while the account list is %s", async (state) => {
+		const accounts = await mocks.listHarnessAccounts();
+		mocks.listHarnessAccounts.mockReset().mockResolvedValue(accounts);
+		// Both the picker and the dialog's launch gate read the list on open.
+		for (let i = 0; i < 2; i++) mocks.listHarnessAccounts.mockReturnValueOnce(state === "failed" ? Promise.reject(new Error("offline")) : new Promise(() => {}));
+		const { user, sent } = await openWithRows(1);
+		await applyFavoriteInOnlyRow(user);
+		await releaseOpusList();
+		await waitFor(() => expect(mocks.toastInfo).toHaveBeenCalledWith(expect.stringContaining("Switched to the Claude Max"), expect.anything()));
+		await user.click(screen.getByRole("button", { name: launch }));
+		expect(sent()[0]).toMatchObject({ configId: opusConfig, accountId: "acct-max", harnessThinkingLevel: "medium" });
+	});
+
+	it("never applies the model through another provider the target account also has", async () => {
+		const { user, sent } = await openWithRows(1);
+		mocks.getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [{ ...opus, provider: "openrouter", selector: "openrouter/opus" }] });
+		await applyFavoriteInOnlyRow(user);
+		await waitFor(() => expect(mocks.toastInfo).toHaveBeenCalledWith(expect.stringContaining("not available on this account")));
+		await user.click(screen.getByRole("button", { name: launch }));
+		expect(sent()[0].configId).toBe(astraConfig);
 	});
 });

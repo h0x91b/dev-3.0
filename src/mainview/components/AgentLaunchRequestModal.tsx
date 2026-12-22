@@ -7,7 +7,7 @@ import type { AgentCheckResult, AgentLaunchChoice, AgentLaunchRequest, CodingAge
 import { api } from "../rpc";
 import { RPC_STATUS_EVENT } from "../diagnostics";
 import { useEscapeKey } from "../hooks/useEscapeKey";
-import { focusNeighbourRemove, useRowKeys } from "../hooks/useRowKeys";
+import { moveFocusOffRemoved, useRowKeys } from "../hooks/useRowKeys";
 import { useToggleFavorite } from "../hooks/useToggleFavorite";
 import { useT } from "../i18n";
 import { useProjectPrivacy } from "../sensitive-projects";
@@ -268,7 +268,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 	}
 
 	function removeVariant(index: number, button: HTMLElement) {
-		focusNeighbourRemove(button);
+		moveFocusOffRemoved(button);
 		dropKey(index);
 		updateVariants((prev) => prev.filter((_, i) => i !== index));
 	}
@@ -507,6 +507,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 									)}
 									<AgentConfigPicker
 										idPrefix={`agent-launch-${index}`}
+										launching={launching}
 										agents={agents}
 										agentId={variant.agentId}
 										configId={variant.configId}
@@ -569,6 +570,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 								<button
 									type="button"
 									data-testid="agent-launch-add-variant"
+									data-row-add
 									onClick={() => updateVariants([...variants, applyLaunchRestrictions(defaultVariant(agents, globalSettings), request.foreignCode)])}
 									disabled={launching}
 									className={`text-accent hover:text-accent-emphasis text-sm font-medium disabled:opacity-50 ${pressFeedback}`}

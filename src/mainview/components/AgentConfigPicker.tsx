@@ -165,6 +165,8 @@ interface AgentConfigPickerProps {
 	/** Unique prefix for the three control ids (label htmlFor targets):
 	 *  `${idPrefix}-harness` / `-model` / `-mode`. */
 	idPrefix: string;
+	/** The surface is sending its launch: a favorite still waiting on another account's list must not change it. */
+	launching?: boolean;
 	/** Classes for the picker's outer box (sizing inside the parent's own row).
 	 *  The field rails themselves are owned by the picker. */
 	className?: string;
@@ -265,6 +267,7 @@ function AgentConfigPicker({
 	thinkingLevel,
 	onThinkingLevelChange,
 	taskThinkingLevel,
+	launching = false,
 }: AgentConfigPickerProps) {
 	const t = useT();
 	const renderAgentOption = useAgentRenderOption(agentAvailability, t("settings.agentNotInstalled"));
@@ -374,6 +377,8 @@ function AgentConfigPicker({
 		switchingFavorite.current += 1;
 	};
 	useEffect(() => cancelFavoriteSwitch, []);
+	const launchingNow = useRef(launching);
+	launchingNow.current = launching;
 	// Favorites on other harnesses' live models need those harnesses' lists too: for their names, and to check on apply.
 	const otherLiveModels = useLiveModelsByAgent(
 		showFavorites && favMenuOpen
@@ -610,31 +615,37 @@ function AgentConfigPicker({
 	}
 
 	// Another dev3 account signed in to the model's provider (harnessAccountForProvider; exact provider id, so Bedrock
-	// never stands in for anthropic). Reads that account's list on the side and returns at once: true when there is one.
+	// never stands in for anthropic). Reads that account's list on the side and returns at once: false when no account serves it.
 	function switchAccountFor(fav: SwitchingFavorite): boolean {
 		const provider = liveSelectorRef(fav.selector)?.provider;
 		if (fav.agentId !== DEV3_AGENT_ID || !onAccountChange || !provider) return false;
-		const current = dev3LaunchAccount(harnessAccounts, isDev3 ? catalogAccountId : undefined);
-		const target = harnessAccountForProvider(harnessAccounts, provider, current?.id);
-		if (!target) return false;
+		const targetIn = (state: typeof harnessAccounts) =>
+			harnessAccountForProvider(state, provider, dev3LaunchAccount(state, isDev3 ? catalogAccountId : undefined)?.id);
+		const known = targetIn(harnessAccounts);
+		if (harnessAccounts && !known) return false;
 		const ticket = ++switchingFavorite.current;
-		const unavailable = () => toast.info(t("launch.favoriteModelUnavailable", { model: selectorModelName(fav.selector) }));
-		Promise.resolve()
-			.then(() => api.request.getAgentLiveModels({ agentId: DEV3_AGENT_ID, accountId: target.id }))
-			.then(
-				(result) => {
-					if (ticket !== switchingFavorite.current) return;
-					const wanted = liveSelectorRef(fav.selector);
-					const listed = result?.status === "resolved" && wanted ? sameModelOn(result.models, wanted) : undefined;
-					if (listed) applySwitched.current(fav, target, listed);
-					else unavailable();
-				},
-				(err: unknown) => {
-					if (ticket !== switchingFavorite.current) return;
-					console.warn(`[AgentConfigPicker] model list of dev3 account ${target.id} failed:`, err);
-					unavailable();
-				},
-			);
+		// A launch already sent the old selection: changing it now would announce a switch that launch never used.
+		const stale = () => ticket !== switchingFavorite.current || launchingNow.current;
+		const resolveSwitch = async () => {
+			// Accounts still loading, or their read failed: that is not "no account serves it", so ask again.
+			const target = known ?? targetIn(await api.request.listHarnessAccounts({}));
+			if (!target || stale()) return null;
+			const result = await api.request.getAgentLiveModels({ agentId: DEV3_AGENT_ID, accountId: target.id });
+			// Only the provider the account was chosen for: another one may bill and limit differently.
+			const wanted = liveSelectorRef(fav.selector);
+			const listed = result?.status === "resolved" ? result.models.find((m) => m.provider === provider && m.id === wanted?.id) : undefined;
+			return listed ? { target, listed } : null;
+		};
+		resolveSwitch()
+			.catch((err: unknown) => {
+				console.warn("[AgentConfigPicker] switching dev3 account for a favorite failed:", err);
+				return null;
+			})
+			.then((found) => {
+				if (stale()) return;
+				if (found) applySwitched.current(fav, found.target, found.listed);
+				else toast.info(t("launch.favoriteModelUnavailable", { model: selectorModelName(fav.selector) }));
+			});
 		return true;
 	}
 

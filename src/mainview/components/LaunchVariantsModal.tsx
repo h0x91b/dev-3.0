@@ -9,7 +9,7 @@ import type { ScheduleMode } from "../../shared/schedule";
 import { launchFailureHintKey } from "../../shared/launch-failure";
 import { isAgentNotInstalledError } from "../../shared/agent-install";
 import { useEscapeKey } from "../hooks/useEscapeKey";
-import { focusNeighbourRemove, useRowKeys } from "../hooks/useRowKeys";
+import { moveFocusOffRemoved, useRowKeys } from "../hooks/useRowKeys";
 import { useToggleFavorite } from "../hooks/useToggleFavorite";
 import type { AppAction } from "../state";
 import { api } from "../rpc";
@@ -250,7 +250,7 @@ function LaunchVariantsModal({
 	}
 
 	function removeVariant(index: number, button: HTMLElement) {
-		focusNeighbourRemove(button);
+		moveFocusOffRemoved(button);
 		dropKey(index);
 		setVariants((prev) => prev.filter((_, i) => i !== index));
 	}
@@ -533,6 +533,7 @@ function LaunchVariantsModal({
 								{/* Provider → Model → Mode (stacks in a narrow dialog) */}
 								<AgentConfigPicker
 									idPrefix={`variant-${index}`}
+									launching={launching}
 									projectId={project.id}
 									agents={agents}
 									agentId={variant.agentId}
@@ -640,6 +641,7 @@ function LaunchVariantsModal({
 					    the task id. A gitless project would run them all in its one folder. */}
 					{project.kind === "virtual" || hasGitWorkflow(project) ? (
 						<button
+							data-row-add
 							onClick={addVariant}
 							className={`text-accent hover:text-accent-emphasis text-sm font-medium whitespace-nowrap ${pressClass}`}
 						>
