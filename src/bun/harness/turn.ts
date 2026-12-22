@@ -5,7 +5,7 @@
  * task-specific outlives the turn (design D1, "A turn"). The pi module is passed in, so this
  * file never imports pi itself — only types, which the bundler erases.
  */
-import { completeBatch, resumeBatch, validSession } from "./planned-restart";
+import { completeBatch, dropOldCompactRequest, resumeBatch, validSession } from "./planned-restart";
 import { TurnRetries } from "./retry";
 import { canContinue, CONTINUATION_MESSAGE, sessionStamp } from "./continuation";
 import { appendLedger } from "./ledger";
@@ -25,7 +25,7 @@ import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-sty
 import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
-import { ASK_USER_EXTENSION, COMPACT_EXTENSION, type ApprovalDetails, approvalGate, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_SEARCH_EXTENSION, unchangedArgsHook, type ValidateArgs } from "./approvals";
+import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_SEARCH_EXTENSION, unchangedArgsHook, type ValidateArgs } from "./approvals";
 import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { withoutTerminalSkills } from "./skills";
@@ -38,7 +38,6 @@ import { contextManifest } from "./context-manifest";
 import { responseStyleInstruction } from "../../shared/harness-response-style";
 import { branchForEdit, undoUnsentEdit } from "./edit";
 import { TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
-import { COMPACT_NOTICE_TYPE, COMPACT_RESUME, COMPACT_RESUME_TYPE, type CompactGuard, type CompactHandle, compactExtension } from "./compact-tool";
 import { type HarnessContextLimits, limitsForModel, limitsOnWindow, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
 import type { SoftLimit } from "./meter";
 
@@ -413,7 +412,7 @@ async function closeSession(session: AgentSession, graceMs: number): Promise<str
 }
 
 export interface HarnessTurnHooks {
-	onBatch?: (leaf: string, compactInstructions?: string) => void;
+	onBatch?: (leaf: string) => void;
 	/** Sees every session the turn creates, so the worker can tell whether it was collected. */
 	onSession?: (session: object) => void;
 	/** Wraps work that loads code and may block the thread for seconds (the heartbeat's load window). */
@@ -464,14 +463,6 @@ export function startHarnessTurn(
 	let edit: { markerId: string; previousLeaf: string } | null = null;
 	let question: HarnessQuestion | null = null;
 	let withdrawn: { toolCallId: string; reason: string } | null = null;
-	// A compaction the model asked for, running after its run settled: the turn reports once it ends.
-	let compaction: Promise<void> | null = null;
-	// The guard reads pi's settings once the session has them; until then every request runs, as before.
-	let compactionSettings: CompactGuard["settings"] = () => undefined;
-	let cleanupQueued = () => false;
-	const compact: CompactHandle | null = request.subagent
-		? null
-		: compactExtension((done) => (compaction = done), { settings: (model) => compactionSettings(model), cleanupQueued: () => cleanupQueued() }, request.planned?.compactInstructions);
 	let parked: HarnessParkedCall[] | null = null;
 	// Each steer's pi message, by identity: pi emits that same object as it takes it into the conversation.
 	const steerIds = new WeakMap<object, string>();
@@ -523,15 +514,6 @@ export function startHarnessTurn(
 		} catch (err) {
 			// A failed append must not leave the turn unresolved: the edit's branch simply stays.
 			error = [error, `could not restore the earlier message: ${(err as Error)?.message ?? err}`].filter(Boolean).join("; ");
-		}
-		// A compact the model asked for that never ran or failed: the next turn is told (review 2690 W1).
-		const notice = session ? compact?.notice() : null;
-		if (session && notice) {
-			try {
-				session.sessionManager.appendCustomMessageEntry(COMPACT_NOTICE_TYPE, notice, false);
-			} catch (err) {
-				error = [error, `could not store the compact notice: ${(err as Error)?.message ?? err}`].filter(Boolean).join("; ");
-			}
 		}
 		// A subagent's answer is what it said last, never a tool's output.
 		const last = session ? lastAssistantText(session, request.subagent !== undefined) : summary ?? { text: "" };
@@ -763,7 +745,6 @@ export function startHarnessTurn(
 		const ownCompaction = (settingsManager.getGlobalSettings().compaction ?? {}) as OwnCompactionSettings;
 		const meterNow = meterLimits(request, limitsFor, ownCompaction);
 		const meterBefore = meterLimits(request, (modelKey, contextWindow) => limitsForModel(request.contextLimits, modelKey, { contextWindow, defaults: PRE_RECORD_CONTEXT_LIMITS, families: false }), ownCompaction);
-		compactionSettings = (model) => settingsManager.getCompactionSettings(model);
 		pinSettingsOverrides(settingsManager, {
 			...PI_PRIVACY_SETTINGS,
 			// The session can omit a failed response without replaying earlier tools. No nested transport retries.
@@ -877,8 +858,7 @@ export function startHarnessTurn(
 				{ name: "mcp", factory: pi.createMcpExtension(mcp ? mcpExtensionOptions(pi, mcp.launches, mcp.recorder) : { loadConfig: NO_MCP_CONFIG }), replaceable: true },
 				...trustedTier.parts.map((part) => ({ name: trustedExtensionName(part.id), factory: verifiedPartFactory(pi, part) as ExtensionFactory })),
 				// A subagent runs one short task: it has no long history to manage.
-				...(request.subagent ? [] : [{ name: CONTEXT_EXTENSION, factory: contextExtension((queued) => (cleanupQueued = queued)) }]),
-				...(compact ? [{ name: COMPACT_EXTENSION, factory: compact.factory }] : []),
+				...(request.subagent ? [] : [{ name: CONTEXT_EXTENSION, factory: contextExtension() }]),
 				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined) },
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
 				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore }) },
@@ -1072,7 +1052,7 @@ export function startHarnessTurn(
 				if (leaf && turn.toolResults.length && !question && !parked && !aborted && completeBatch(sessionManager)) {
 					await new Promise<void>(resolve => {
 						nextStep = resolve;
-						notify(leaf, compact?.pending());
+						notify(leaf);
 					});
 					nextStep = undefined;
 					if (cancel.signal.aborted) throw new Error("Stopped at batch boundary");
@@ -1080,8 +1060,10 @@ export function startHarnessTurn(
 				return prepare(turn, signal);
 			};
 		}
-		if (request.planned) await resumeBatch(session, cancel.signal, prepare);
-		else if (request.compact) await session.compact(request.compact.instructions || undefined);
+		if (request.planned) {
+			await dropOldCompactRequest(session, request.planned);
+			await resumeBatch(session, cancel.signal, prepare);
+		} else if (request.compact) await session.compact(request.compact.instructions || undefined);
 		else if (request.continuation) {
 			await session.sendCustomMessage({ customType: "dev3-crash-continuation", content: CONTINUATION_MESSAGE, display: true }, { triggerTurn: true });
 		} else if (request.resumeEntryId) {
@@ -1094,10 +1076,6 @@ export function startHarnessTurn(
 			}
 			await session.sendCustomMessage({ customType: "dev3-retry", content: "Continue answering the last user message.", display: false }, { triggerTurn: true });
 		} else await session.prompt(request.prompt, request.images?.length ? { images: request.images.map((image) => ({ type: "image" as const, ...image })) } : undefined);
-		if (compaction) await compaction;
-		// The agent compacted to go on working: it resumes from the summary in this turn, never waiting for a user message.
-		// A turn that ended waiting for the user (a question, a parked batch) stays ended: the answer is theirs (review 2709 W1).
-		if (!aborted && !finished && !question && !parked && compact?.takeResume()) await session.sendCustomMessage({ customType: COMPACT_RESUME_TYPE, content: COMPACT_RESUME, display: false }, { triggerTurn: true });
 		if (!aborted && !question && !parked && providerError) finish("error", providerError);
 		else finish(aborted ? "aborted" : "settled");
 	};

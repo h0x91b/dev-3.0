@@ -1,5 +1,7 @@
 # The dev3 Agent's context cleanup stays on until a reading at its target
 
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/harness-agent-cannot-compact.md`: the compact tool and its guard are gone, the standing policy moved to `context_list`, and new lines use words version 6 (5 without naming compact). The cleanup itself is unchanged.
+
 ## Context
 
 Coordinators crossed the 80 % soft limit, freed a few percent, landed at 76 to 79 % and went back to work, far above the 40 % target. The meter said "toward 40 %" only on lines at or above the soft limit, so the first small batch that crossed back under 80 % silenced the request.

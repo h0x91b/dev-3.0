@@ -1,5 +1,7 @@
 # Decline the model's compact while the context has room
 
+Superseded on 2026-12-22 by `decisions/2026/12/22/harness-agent-cannot-compact.md`: the `compact` tool this guarded is gone.
+
 ## 1. Context
 
 The harness agent's `compact` tool accepted its first call per turn whatever the context held, then stopped the run, summarised and resumed. A synthetic 6k/128k request reached a full summary, and one recorded run spent about 4m50s between its last reply and the saved checkpoint. The meter's words already call compaction a last resort, but nothing enforced it.

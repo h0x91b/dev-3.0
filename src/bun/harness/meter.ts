@@ -95,16 +95,17 @@ export interface LimitsRecord extends SoftLimit {
 /**
  * The soft-limit words new lines are written with; 2 names context_fold, 3 a one-pass cleanup target at 3/7 of the soft
  * limit, 4 the same words aiming at half of it, 5 a cleanup that stays on below the soft limit until a reading at that
- * target (`cleanup.ts`). Lines already sent keep their version.
+ * target (`cleanup.ts`), 6 the same without naming compact, a tool the agent no longer has. Lines already sent keep
+ * their version, so the prompt cache holds: pi appends the tool's removal and leaves the sent prefix alone.
  */
-export type MeterWords = 1 | 2 | 3 | 4 | 5;
-export const METER_WORDS: MeterWords = 5;
+export type MeterWords = 1 | 2 | 3 | 4 | 5 | 6;
+export const METER_WORDS: MeterWords = 6;
 
 /** The limits one meter line was written with, whether it repeats the soft-limit words, and which words. */
 export interface LineLimits extends SoftLimit {
 	repeat: boolean;
 	words: MeterWords;
-	/** Where the conversation's cleanup stood at that line; words 5 say nothing without it. */
+	/** Where the conversation's cleanup stood at that line; words 5 and later say nothing without it. */
 	cleanup?: CleanupState;
 }
 
@@ -374,7 +375,7 @@ const PAUSE_WORDS = {
 } as const;
 
 /**
- * What a words-5 line adds for where the cleanup stands: how much is left while it is on, below the soft limit too, and
+ * What a line of words 5 and later adds for where the cleanup stands: how much is left while it is on, below the soft limit too, and
  * once each why it paused or that it is done. Null: nothing to say.
  */
 export function cleanupWords(limits: LineLimits, contextWindow: number | null): string | null {
@@ -393,7 +394,7 @@ export function cleanupWords(limits: LineLimits, contextWindow: number | null): 
 		return `${lead}cleanup paused ${tokens(state.reading - target)} above its ${percent(target / contextWindow)}% target, ${PAUSE_WORDS[state.reason]}: carry on with the task, ${resumes}`;
 	}
 	const until = `${lead}cleanup on until the context reads ${share(target)} or less`;
-	const batch = "one large batch of context_edit/context_fold on stale bulky output and finished topics; compact only as last resort";
+	const batch = `one large batch of context_edit/context_fold on stale bulky output and finished topics${limits.words === 5 ? "; compact only as last resort" : ""}`;
 	if (state.edited === null) return `${until}, ${tokens(state.reading - target)} to go: before more work, ${batch}`;
 	const left = state.reading - state.edited - target;
 	if (left <= 0) return `${until}: this reading predates your last edits, which may be enough: carry on, the next one tells`;
@@ -402,7 +403,7 @@ export function cleanupWords(limits: LineLimits, contextWindow: number | null): 
 
 /**
  * What a meter line at or above the soft limit adds: fixed words that say what to do, the same each time. A line an
- * older build pinned (`repeat: false`, or an older `words`) keeps the words it was sent with. Words 5: {@link cleanupWords}.
+ * older build pinned (`repeat: false`, or an older `words`) keeps the words it was sent with. Words 5 and later: {@link cleanupWords}.
  */
 export function softLimitWords(limits: LineLimits, contextWindow: number | null = null): string {
 	const soft = percent(limits.soft);
@@ -451,7 +452,7 @@ export interface MeterLine {
  * `context` with a meter before every reply (the line that call saw) and a fresh one last. Same input, same bytes:
  * each line takes its timestamp from the message before it, and its numbers from what precedes it. With limits, every
  * line whose known fill is at or above the soft limit says so, with the limits pinned for that line, so the words too
- * depend only on what precedes them; a words-5 line says it from the cleanup's state instead, on below that limit too. A line pinned by an older build (`repeat: false`) names only the crossing, read
+ * depend only on what precedes them; a line of words 5 and later says it from the cleanup's state instead, on below that limit too. A line pinned by an older build (`repeat: false`) names only the crossing, read
  * from the line before; limits changed since that line count as crossed when the fill is already past (review 2697).
  */
 export function withMeters<M extends MeterMessage>(

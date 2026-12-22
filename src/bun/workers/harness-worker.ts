@@ -300,7 +300,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		{ ...request.request, taskEnv, taskEnvUnset: config.piOnlyEnvKeys ?? [] },
 		(event) => post({ type: "event", runId, event }),
 		{
-			onBatch: (leaf, compactInstructions) => post({ type: "batch-complete", runId, leaf, compactInstructions }),
+			onBatch: (leaf) => post({ type: "batch-complete", runId, leaf }),
 			onSession: (session) => {
 				sessionsCreated += 1;
 				sessionGone.register(session, undefined);

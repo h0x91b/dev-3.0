@@ -311,7 +311,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			turn.deadlines,
 			turn.onConfirm,
 			turn.taskWatch?.call,
-			(leaf, next, compactInstructions) => {
+			(leaf, next) => {
 				if (!turn.pauseBatch || !directory || !turn.binding || !turn.model || turn.cancel?.aborted || lockLost) return next();
 				const binding = turn.binding;
 				let committed = false;
@@ -323,7 +323,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 					const steers = turn.pendingSteers?.() ?? [];
 					const point: PlannedRestart = {
 						format: 1, runId, leaf, file: sessionDigest(file), binding, worktree: directory,
-						piVersion: turn.worker.piVersion, steers, steerDigest: steerDigest(dir, steers), compactInstructions,
+						piVersion: turn.worker.piVersion, steers, steerDigest: steerDigest(dir, steers),
 					};
 					appendLedger(dir, { type: "planned-restart", runId, at: new Date().toISOString(), point });
 					committed = true;

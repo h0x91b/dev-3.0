@@ -15,6 +15,8 @@ export interface FakeRequestLog {
 	/** The last message's text: shows whether pi expanded a prompt template. */
 	lastText: string;
 	tools: string[];
+	/** The tool definitions as sent: names, descriptions and parameters. */
+	schema: string;
 	/** The bearer token pi sent: proves where the account's API key came from. */
 	authorization: string;
 	/** The system prompt, which carries the context files pi loaded. */
@@ -218,24 +220,20 @@ export const FAKE_FOLD_SUMMARY = "build log: 3,400 GET lines, all 200; nothing f
 /** `fake-topic`: the summary it folds turns 1-2 into, and the command each `topic-work <n>` turn runs. */
 export const FAKE_TOPIC_SUMMARY = { done: "added the retry to the uploader and its test", decided: "three attempts, no backoff", open: "the docs still say one attempt" };
 export const fakeTopicCommand = (n: string) => `for i in $(seq 1 400); do echo topic-${n}-output-line-$i; done`;
-/** `fake-afold`: what each of its two folds says, and the summary its compact writes. */
+/** `fake-afold`: what each of its two folds says, and the summary it writes for pi. */
 export const FAKE_AFOLD_TOPICS = [
 	{ done: "first topic: wrote the parser", decided: "keep tabs", open: "nothing" },
 	{ done: "second topic: wrote the printer", decided: "no colours", open: "a flag for width" },
 ];
 export const FAKE_AFOLD_SUMMARY = "Summary: two topics of work so far.";
-/** `fake-compact`: what it asks the summary to keep, and the summary it writes when pi asks for one. */
-export const FAKE_COMPACT_INSTRUCTIONS = "keep the open task list";
+/** `fake-compact`: the summary it writes when pi asks for one. */
 export const FAKE_COMPACT_SUMMARY = "Summary: the user asked twice; nothing is open.";
-/** Asked for by a prompt that says "slowly": its summary request waits `slowMs`, so a stop lands during it. */
+/** A `/compact` with these instructions: its summary request waits `slowMs`, so a stop lands during it. */
 export const FAKE_COMPACT_SLOW_INSTRUCTIONS = "keep it slow";
-/** `fake-resume` reads this file two lines at a time and compacts after the first chunk with the next step. */
-export const FAKE_RESUME_FILE = "chunks.txt";
-export const FAKE_RESUME_INSTRUCTIONS = `Goal: read ${FAKE_RESUME_FILE} in chunks. Next step: read ${FAKE_RESUME_FILE} from line 3`;
+/** `fake-chunks` reads this file, so a compaction has a file list to carry. */
+export const FAKE_CHUNKS_FILE = "chunks.txt";
 /** `fake-read-big` reads this file: its output alone outgrows a small window, so pi compacts mid-run. */
 export const FAKE_BIG_FILE = "big.txt";
-const RESUMED_PROMPT = "[dev3] The conversation was compacted at your request.";
-const SUMMARY_PREFIX = "The conversation history before this point was compacted into the following summary:";
 
 type ChatMessage = { role: string; content: unknown };
 
@@ -331,6 +329,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				lastRole: last?.role,
 				lastText: messageText(last),
 				tools: (body.tools ?? []).map((t) => t.function?.name ?? ""),
+				schema: JSON.stringify(body.tools ?? []),
 				authorization: req.headers.get("authorization") ?? "",
 				meters,
 				raw: (body.messages ?? []).map((message) => JSON.stringify(message)),
@@ -524,7 +523,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				const tools = messages.slice(promptIndex + 1).filter((m) => m.role === "tool");
 				parts = !args ? text("watching") : tools.length === 0 ? toolCalls([{ name: "task_watch", args: JSON.parse(args) }]) : text(`watch got: ${messageText(tools[0])}`);
 			} else if (body.model === "fake-afold") {
-				// Abort-then-fold (seq 3046): `afold-work <n>` runs one bash call; `afold-compact[ slowly]` asks to compact;
+				// Abort-then-fold (seq 3046): `afold-work <n>` runs one bash call;
 				// `afold-fold` lists, folds its first two finished turns in two separate calls, lists again and reads both back.
 				const prompt = messageText(messages[promptIndex]);
 				const tools = messages.slice(promptIndex + 1).filter((m) => m.role === "tool");
@@ -537,16 +536,10 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				parts =
 					(body.tools ?? []).length === 0
 						? text(FAKE_AFOLD_SUMMARY)
-						: prompt.startsWith(RESUMED_PROMPT)
-							? text("nothing is left to do")
-							: work
+						: work
 								? tools.length === 0
 									? toolCalls([{ name: "bash", args: { command: fakeTopicCommand(`afold-${work}`) } }])
 									: text(`work ${work} done`)
-								: prompt.startsWith("afold-compact")
-									? tools.length === 0
-										? toolCalls([{ name: "compact", args: { instructions: prompt.includes("slowly") ? FAKE_COMPACT_SLOW_INSTRUCTIONS : FAKE_COMPACT_INSTRUCTIONS } }])
-										: text("compact requested")
 									: prompt.startsWith("afold-span")
 										? // One fold over the first three finished turns, keeping nothing, then a read of it.
 											tools.length === 0
@@ -575,50 +568,24 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				if (messageText(last).includes("Additional focus: fail luna")) return new Response("Model unavailable", { status: 404 });
 				parts = text(FAKE_COMPACT_SUMMARY);
 			} else if (body.model === "fake-compact") {
-				// H10b: calls `compact` twice (the second is refused), then answers; a summary request has no tools.
+				// An agent with the old habit: "please compact" calls `compact`, a tool it no longer has, once, then works on.
+				const wants = messageText(messages[promptIndex]).startsWith("please compact");
 				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
 				parts =
 					(body.tools ?? []).length === 0
 						? text(FAKE_COMPACT_SUMMARY)
-						: messageText(messages[promptIndex]).startsWith(RESUMED_PROMPT)
-							? text("nothing is left to do")
-							: rounds < 2
-							? toolCalls([{ name: "compact", args: { instructions: messageText(messages[promptIndex]).includes("slowly") ? FAKE_COMPACT_SLOW_INSTRUCTIONS : FAKE_COMPACT_INSTRUCTIONS } }])
-							: text("done");
-			} else if (body.model === "fake-resume") {
-				// Reads a file in chunks, compacts with the next step, and once dev3 resumes it reads on from the line the
-				// summary saved; a summary request (no tools) writes the next step it was asked to keep.
-				const all = messages.map(messageText);
-				const prompt = messageText(messages[promptIndex]);
-				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
-				const saved = all.find((t) => t.startsWith(SUMMARY_PREFIX))?.match(/read (\S+) from line (\d+)/);
-				parts =
-					(body.tools ?? []).length === 0
-						? text(`## Next Steps\n1. ${all.join("\n").match(/Additional focus: ([^\n]*)/)?.[1] ?? "(none)"}`)
-						: prompt.startsWith(RESUMED_PROMPT)
-							? !saved
-								? text("lost the next step")
-								: rounds === 0
-									? toolCalls([{ name: "read", args: { path: saved[1], offset: Number(saved[2]), limit: 2 } }])
-									: text(`resumed ${saved[1]} at line ${saved[2]}`)
-							: rounds === 0
-								? toolCalls([{ name: "read", args: { path: FAKE_RESUME_FILE, offset: 1, limit: 2 } }])
-								: rounds === 1
-									? toolCalls([{ name: "compact", args: { instructions: FAKE_RESUME_INSTRUCTIONS } }])
-									: text("compacting now");
-			} else if (body.model === "fake-compact-ask" || body.model === "fake-compact-park") {
-				// Asks to compact, then asks the user or parks a gated call: the turn ends waiting for them and must not resume (review 2709 W1).
-				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
+						: wants && rounds === 0
+							? toolCalls([{ name: "compact", args: {} }])
+							: wants && rounds === 1
+								? toolCalls([{ name: "bash", args: { command: "echo went-on" } }])
+								: text("done");
+			} else if (body.model === "fake-chunks") {
 				parts =
 					(body.tools ?? []).length === 0
 						? text(FAKE_COMPACT_SUMMARY)
-						: messageText(messages[promptIndex]).startsWith(RESUMED_PROMPT)
-							? text("resumed past the question")
-							: rounds === 0
-								? toolCalls([{ name: "compact", args: { instructions: FAKE_COMPACT_INSTRUCTIONS } }])
-								: body.model === "fake-compact-park"
-									? toolCalls([{ name: "bash", args: { command: FAKE_PARK_COMMAND } }])
-									: toolCalls([{ name: "ask_user", args: FAKE_ASK_QUESTION }]);
+						: messages[messages.length - 1].role === "tool" || afterTool
+							? text("read it")
+							: toolCalls([{ name: "read", args: { path: FAKE_CHUNKS_FILE } }]);
 			} else if (body.model === "fake-park-length" || body.model === "fake-park-stop") {
 				// Review 2577 W1: calls in a message cut at the token limit (pi fails them), or under a plain `stop` (pi runs them).
 				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
@@ -751,10 +718,8 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			const slowSummary = (body.model === "gpt-6.10-luna" || body.model === "fake-compact" || body.model === "fake-afold") && (body.tools ?? []).length === 0 && messages.some((m) => messageText(m).includes(`Additional focus: ${FAKE_COMPACT_SLOW_INSTRUCTIONS}`));
 			const steerSaid = messageText(messages[promptIndex]);
 			const steerFinal = body.model === "fake-steer" && !afterTool && (steerSaid.includes("final") || steerSaid.includes("ask me")) && !steerSaid.startsWith("steer:");
-			// `afold-compact hold`: the reply after the compact call waits, so a stop lands before the compaction starts.
-			const heldReply = body.model === "fake-afold" && (body.tools ?? []).length > 0 && afterTool && messageText(messages[promptIndex]).startsWith("afold-compact hold");
 			const slowAside = besideAsk?.said.includes("slowly") === true;
-			const delay = body.model === "fake-slow" || slowSummary || heldReply || slowAside ? (options.slowMs ?? FAKE_SLOW_MS) : steerFinal ? FAKE_STEER_FINAL_MS : 0;
+			const delay = body.model === "fake-slow" || slowSummary || slowAside ? (options.slowMs ?? FAKE_SLOW_MS) : steerFinal ? FAKE_STEER_FINAL_MS : 0;
 			const gap = body.model === "fake-markdown" ? (options.markdownChunkMs ?? 0) : 0;
 			const stream = new ReadableStream({
 				async start(controller) {
