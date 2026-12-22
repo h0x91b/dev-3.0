@@ -51,7 +51,10 @@ const PART_LABEL: Record<NonNullable<HarnessContextItem["part"]>, TranslationKey
 
 const ROLE_LABEL: Record<string, TranslationKey> = { worker: "contextPanel.role.worker", scout: "contextPanel.role.scout" };
 
-const SCOPE_TITLE: Record<HarnessContextScope, TranslationKey> = { user: "contextPanel.scope.user", project: "contextPanel.scope.project" };
+const SCOPE_TITLE: Record<HarnessContextScope, TranslationKey> = { user: "contextPanel.scope.user", parent: "contextPanel.scope.parent", project: "contextPanel.scope.project" };
+
+/** Skips whose path is a link by definition: opening it would show the target under the path's own name. */
+const LINK_SKIPS: ReadonlySet<string> = new Set<HarnessContextSkip>(["outside-checkout", "user-global-link"]);
 
 const SKIP_REASON: Record<HarnessContextSkip, TranslationKey> = {
 	"foreign-code": "contextPanel.skip.foreignCode",
@@ -243,9 +246,9 @@ function groupByServer(items: HarnessContextItem[]): { server: string | null; it
 	return [...groups].map(([server, rows]) => ({ server: server || null, items: rows }));
 }
 
-/** The user's own files first, then the project's; a list from before scopes were recorded stays as one group. */
+/** In load order: the user's own files, folders above the task's, then the project's; an unscoped list stays one group. */
 function groupByScope(items: HarnessContextItem[]): { scope: HarnessContextScope | null; items: HarnessContextItem[] }[] {
-	const order: (HarnessContextScope | null)[] = ["user", "project", null];
+	const order: (HarnessContextScope | null)[] = ["user", "parent", "project", null];
 	return order.map((scope) => ({ scope, items: items.filter((item) => (item.scope ?? null) === scope) })).filter((group) => group.items.length > 0);
 }
 
@@ -284,13 +287,31 @@ function showFile(t: ReturnType<typeof useT>, path: string, taskId: string) {
 
 /**
  * An instruction file: its name, path and size, with why it was left out or shortened. A click shows the file as it
- * is on disk now, in the app's file preview.
+ * is on disk now, in the app's file preview; a skipped link only says where it leads, and never opens.
  */
-function FileRow({ item, path, taskId }: { item: HarnessContextItem & { path: string }; path: string; taskId: string }) {
+function FileRow({ item, path, taskId, worktreePath }: { item: HarnessContextItem & { path: string }; path: string; taskId: string; worktreePath: string | null }) {
 	const t = useT();
 	const size = itemSize(t, item);
 	const deliberate = knownSkip(item.skipped);
 	const note = item.skipped ? skipText(t, item.skipped) : item.cutDev3Block ? t("contextPanel.cutDev3Block") : null;
+	const isLink = !!item.skipped && (!!item.linkTarget || LINK_SKIPS.has(item.skipped));
+	const body = (
+		<>
+			<span className="flex min-w-0 flex-1 flex-col">
+				<span className={`min-w-0 truncate ${item.skipped ? "text-fg-3" : ""}`}>{item.name}</span>
+				<span className="streamer-private min-w-0 truncate font-mono text-micro text-fg-3">{path}</span>
+				{note && <span className={`min-w-0 text-xs text-pretty ${item.skipped && !deliberate ? "text-danger" : "text-fg-3"}`} data-testid="context-item-note">{note}</span>}
+				{isLink && item.linkTarget && (
+					<span className="flex min-w-0 gap-1 text-xs text-fg-3" data-testid="context-item-link">
+						<span className="flex-shrink-0">{t("contextPanel.linksTo")}</span>
+						<span className="streamer-private min-w-0 truncate font-mono text-micro leading-4" title={item.linkTarget}>{displayPath(item.linkTarget, worktreePath)}</span>
+					</span>
+				)}
+			</span>
+			{size && <span className={`flex-shrink-0 self-start text-xs tabular-nums ${item.skipped && !deliberate ? "text-danger" : "text-fg-3"}`}>{size}</span>}
+		</>
+	);
+	if (isLink) return <div className="flex min-w-0 items-center gap-2 py-[3px]" data-testid="context-item">{body}</div>;
 	return (
 		<button
 			type="button"
@@ -300,12 +321,7 @@ function FileRow({ item, path, taskId }: { item: HarnessContextItem & { path: st
 			data-testid="context-item"
 			className="-mx-1.5 flex min-w-0 items-center gap-2 rounded-md px-1.5 py-[3px] text-left hover:bg-raised-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60 motion-safe:active:scale-[0.99]"
 		>
-			<span className="flex min-w-0 flex-1 flex-col">
-				<span className={`min-w-0 truncate ${item.skipped ? "text-fg-3" : ""}`}>{item.name}</span>
-				<span className="streamer-private min-w-0 truncate font-mono text-micro text-fg-3">{path}</span>
-				{note && <span className={`min-w-0 text-xs text-pretty ${item.skipped && !deliberate ? "text-danger" : "text-fg-3"}`} data-testid="context-item-note">{note}</span>}
-			</span>
-			{size && <span className={`flex-shrink-0 self-start text-xs tabular-nums ${item.skipped && !deliberate ? "text-danger" : "text-fg-3"}`}>{size}</span>}
+			{body}
 		</button>
 	);
 }
@@ -318,7 +334,7 @@ function ItemRow({ item, worktreePath, taskId }: { item: HarnessContextItem; wor
 	const label = itemLabel(t, item);
 	const size = itemSize(t, item);
 	const path = item.path ? displayPath(item.path, worktreePath) : null;
-	if (path && item.path && FILE_SECTIONS.has(item.section)) return <FileRow item={{ ...item, path: item.path }} path={path} taskId={taskId} />;
+	if (path && item.path && FILE_SECTIONS.has(item.section)) return <FileRow item={{ ...item, path: item.path }} path={path} taskId={taskId} worktreePath={worktreePath} />;
 	const hasMore = !!(item.detail || item.path || item.skipped || item.onDemandChars);
 	const head = (
 		<>

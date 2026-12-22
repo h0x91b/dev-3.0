@@ -94,6 +94,12 @@ export function isInsideDir(path: string, root: string): boolean {
 	return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
+/** Where `path` leads when the file itself is a link; undefined for a plain file. */
+function linkTargetOf(path: string): string | undefined {
+	const real = realOrSelf(path);
+	return real === join(realOrSelf(dirname(path)), basename(path)) ? undefined : real;
+}
+
 function realOrSelf(path: string): string {
 	try {
 		return realpathSync(path);
@@ -109,8 +115,8 @@ export interface ContextFilePolicy {
 	home: string;
 	/** Reads a fallback candidate; a test passes its own. */
 	read?: (path: string) => InstructionRead;
-	/** Told about each file left out, so the Context tab can list it. */
-	onSkip?: (path: string, reason: InstructionSkip) => void;
+	/** Told about each file left out, so the Context tab can list it; `linkTarget` is where a linked path leads. */
+	onSkip?: (path: string, reason: InstructionSkip, linkTarget?: string) => void;
 }
 
 /**
@@ -135,13 +141,13 @@ export function harnessContextFiles<T extends { path: string; content: string }>
 	for (const file of files) {
 		const fromCheckout = isInsideDir(file.path, cwd);
 		if (fromCheckout && foreignCode) {
-			skip(file.path, "foreign-code");
+			skip(file.path, "foreign-code", linkTargetOf(file.path));
 			continue;
 		}
 		let chosen: T | undefined = file;
 		let realPath = realOrSelf(file.path);
 		if (fromCheckout && verdict(realPath) === "outside") {
-			skip(file.path, "outside-checkout");
+			skip(file.path, "outside-checkout", realPath);
 			chosen = undefined;
 			const dir = dirname(file.path);
 			const after = CONTEXT_FILE_CANDIDATES.indexOf(basename(file.path) as (typeof CONTEXT_FILE_CANDIDATES)[number]);
@@ -151,13 +157,14 @@ export function harnessContextFiles<T extends { path: string; content: string }>
 				if (verdict(next.realPath) === "own") {
 					chosen = { ...file, path: next.path, content: next.content };
 					realPath = next.realPath;
-				} else skip(next.path, "user-global-link");
+				} else skip(next.path, "user-global-link", next.realPath);
 				break;
 			}
 		}
 		if (!chosen) continue;
 		if (seen.has(realPath)) {
-			skip(chosen.path, realPath === globalFile ? "user-global-link" : "duplicate");
+			if (realPath === globalFile) skip(chosen.path, "user-global-link", realPath === chosen.path ? undefined : realPath);
+			else skip(chosen.path, "duplicate", linkTargetOf(chosen.path));
 			continue;
 		}
 		seen.add(realPath);

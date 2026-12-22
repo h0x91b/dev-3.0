@@ -765,7 +765,7 @@ export function startHarnessTurn(
 		// Read every turn, a child's too, so an edit reaches the next one; it is system text, never a message, so a resume does not repeat it.
 		const userGlobal = readUserGlobalInstructions(home);
 		// Files pi found and the safety rules dropped, kept for the Context tab; a reload of the loader starts the list over.
-		let droppedFiles: { path: string; reason: InstructionSkip }[] = [];
+		let droppedFiles: { path: string; reason: InstructionSkip; linkTarget?: string }[] = [];
 		mcp = turnMcp(request);
 		const systemParts: HarnessSystemPart[] = [...(request.appendSystemPrompt ?? []), ...(userGlobal.ok ? [{ part: "user-global" as const, text: renderUserGlobalInstructions(userGlobal) }] : [])];
 		const resourceLoader = new pi.DefaultResourceLoader({
@@ -782,7 +782,7 @@ export function startHarnessTurn(
 						cwd: request.cwd,
 						foreignCode: request.foreignCode,
 						home,
-						onSkip: (path, reason) => droppedFiles.push({ path, reason }),
+						onSkip: (path, reason, linkTarget) => droppedFiles.push({ path, reason, ...(linkTarget ? { linkTarget } : {}) }),
 					}),
 				};
 			},
@@ -929,6 +929,7 @@ export function startHarnessTurn(
 						],
 						userFiles: userGlobal.ok ? [{ path: userGlobal.path, content: userGlobal.content, cutDev3Block: userGlobal.cutDev3Block }] : [],
 						userDirs: [agentDir, join(home, ".agents")],
+						taskDir: request.cwd,
 						systemPrompt: session.systemPrompt,
 						appended: systemParts,
 						contextFiles: resourceLoader.getAgentsFiles().agentsFiles,

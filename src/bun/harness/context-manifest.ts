@@ -15,11 +15,13 @@ export interface ContextManifestInput {
 	model?: string;
 	foreignCode?: boolean;
 	/** Instruction files left out, and why; `scope` defaults as for a loaded file. */
-	skippedFiles?: readonly { path: string; reason: string; scope?: HarnessContextScope }[];
+	skippedFiles?: readonly { path: string; reason: string; scope?: HarnessContextScope; linkTarget?: string }[];
 	/** The files in the `user-global` part, each listed on its own; the part's wrapper text counts as pi's base. */
 	userFiles?: readonly { path: string; content: string; cutDev3Block?: boolean }[];
-	/** Folders whose instruction files are the user's own (the account dir, `~/.agents`); any other file is the project's. */
+	/** Folders whose instruction files are the user's own (the account dir, `~/.agents`). */
 	userDirs?: readonly string[];
+	/** The task's folder: a file outside it and the user's folders comes from a folder above it (`parent`), not the project. */
+	taskDir?: string;
 	/** The session's whole system prompt, as pi sends it. */
 	systemPrompt: string;
 	/** dev3's sections pi appends to it, in order. */
@@ -70,7 +72,10 @@ export function isMemoryFile(path: string): boolean {
 export function contextManifest(input: ContextManifestInput): HarnessContextManifest {
 	const items: HarnessContextItem[] = [];
 	let known = 0;
-	const scopeOf = (path: string): HarnessContextScope => ((input.userDirs ?? []).some((dir) => isInsideDir(path, dir)) ? "user" : "project");
+	const scopeOf = (path: string): HarnessContextScope => {
+		if ((input.userDirs ?? []).some((dir) => isInsideDir(path, dir))) return "user";
+		return input.taskDir && !isInsideDir(path, input.taskDir) ? "parent" : "project";
+	};
 	const fileSection = (path: string): HarnessContextItem["section"] => (isMemoryFile(path) ? "memory" : "instructions");
 	for (const { part, text } of input.appended) {
 		if (part === "user-global" && input.userFiles) continue;
@@ -86,7 +91,7 @@ export function contextManifest(input: ContextManifestInput): HarnessContextMani
 		items.push({ section: fileSection(file.path), name: basename(file.path), path: file.path, scope: scopeOf(file.path), chars: file.content.length });
 	}
 	for (const file of input.skippedFiles ?? []) {
-		items.push({ section: fileSection(file.path), name: basename(file.path), path: file.path, scope: file.scope ?? scopeOf(file.path), chars: 0, skipped: file.reason });
+		items.push({ section: fileSection(file.path), name: basename(file.path), path: file.path, scope: file.scope ?? scopeOf(file.path), chars: 0, skipped: file.reason, ...(file.linkTarget ? { linkTarget: file.linkTarget } : {}) });
 	}
 	for (const skill of input.skills) {
 		if (skill.disableModelInvocation) continue;

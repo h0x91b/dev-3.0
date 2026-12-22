@@ -221,6 +221,30 @@ describe("harnessContextFiles", () => {
 			[join(checkout, "AGENTS.md"), "user-global-link"],
 		]);
 	});
+
+	it("says where each dropped link leads, so the Context tab never opens it under the checkout's name (review 2851 #1)", () => {
+		const checkout = join(root, "repo");
+		const secret = write(join(root, "host-secret.md"), "SECRET");
+		const global = write(join(home, ".agents", "AGENTS.md"), "GLOBAL");
+		mkdirSync(checkout);
+		symlinkSync(secret, join(checkout, "AGENTS.md"));
+		symlinkSync(global, join(checkout, "CLAUDE.md"));
+		const dropped: [string, string, string | undefined][] = [];
+		const onSkip = (path: string, reason: string, linkTarget?: string) => dropped.push([path, reason, linkTarget]);
+		harnessContextFiles([file(join(checkout, "AGENTS.md"))], { cwd: checkout, foreignCode: false, home, onSkip });
+		expect(dropped).toEqual([
+			[join(checkout, "AGENTS.md"), "outside-checkout", secret],
+			[join(checkout, "CLAUDE.md"), "user-global-link", global],
+		]);
+		// Someone else's branch: a link names its target, a plain file has none.
+		write(join(checkout, "sub", "AGENTS.md"), "PLAIN");
+		dropped.length = 0;
+		harnessContextFiles([file(join(checkout, "AGENTS.md")), file(join(checkout, "sub", "AGENTS.md"))], { cwd: checkout, foreignCode: true, home, onSkip });
+		expect(dropped).toEqual([
+			[join(checkout, "AGENTS.md"), "foreign-code", secret],
+			[join(checkout, "sub", "AGENTS.md"), "foreign-code", undefined],
+		]);
+	});
 });
 
 describe("isInsideDir", () => {

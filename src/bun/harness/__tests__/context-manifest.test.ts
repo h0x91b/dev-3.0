@@ -96,6 +96,32 @@ describe("contextManifest", () => {
 		expect(parsed?.items.find((item) => item.cutDev3Block)).toMatchObject({ scope: "user", name: "AGENTS.md" });
 	});
 
+	it("gives a file from a folder above the task's its own owner, and keeps a skipped link's target (review 2851)", () => {
+		const manifest = contextManifest({
+			...base,
+			userDirs: ["/home/u/.agents", "/acct"],
+			taskDir: "/home/u/repo/wt",
+			contextFiles: [
+				{ path: "/acct/AGENTS.md", content: "a" },
+				{ path: "/home/u/AGENTS.md", content: "b" },
+				{ path: "/home/u/repo/CLAUDE.md", content: "c" },
+				{ path: "/home/u/repo/wt/AGENTS.md", content: "d" },
+			],
+			skippedFiles: [{ path: "/home/u/repo/wt/CLAUDE.md", reason: "outside-checkout", linkTarget: "/etc/secret.md" }],
+		});
+		const files = manifest.items.filter((item) => item.section === "instructions");
+		expect(files.map(({ path, scope }) => [path, scope])).toEqual([
+			["/acct/AGENTS.md", "user"],
+			["/home/u/AGENTS.md", "parent"],
+			["/home/u/repo/CLAUDE.md", "parent"],
+			["/home/u/repo/wt/AGENTS.md", "project"],
+			["/home/u/repo/wt/CLAUDE.md", "project"],
+		]);
+		const parsed = parseHarnessContextManifest(JSON.parse(JSON.stringify(manifest)));
+		expect(parsed?.items.find((item) => item.path === "/home/u/AGENTS.md")).toMatchObject({ scope: "parent" });
+		expect(parsed?.items.find((item) => item.skipped)).toMatchObject({ linkTarget: "/etc/secret.md" });
+	});
+
 	it("leaves out a skill hidden from the model, and its listing stays in pi's base text (review 2844 #2)", () => {
 		const manifest = contextManifest({
 			...base,

@@ -15,8 +15,8 @@ export type HarnessContextPart = (typeof HARNESS_CONTEXT_PARTS)[number];
 export const HARNESS_CONTEXT_SKIPS = ["foreign-code", "duplicate", "outside-checkout", "user-global-link", "dev3-block-only"] as const;
 export type HarnessContextSkip = (typeof HARNESS_CONTEXT_SKIPS)[number];
 
-/** Whose an instruction file is: the user's own (every project) or this project's. */
-export type HarnessContextScope = "user" | "project";
+/** Whose an instruction file is: the user's own (every project), this project's, or a folder's above the task folder. */
+export type HarnessContextScope = "user" | "project" | "parent";
 
 export interface HarnessContextItem {
 	section: HarnessContextSection;
@@ -39,6 +39,8 @@ export interface HarnessContextItem {
 	skipped?: string;
 	/** An instruction file's owner. */
 	scope?: HarnessContextScope;
+	/** A skipped file whose path is a link: where it leads. The tab never opens it, so a link is not shown under its name. */
+	linkTarget?: string;
 	/** dev3's own terminal-agent block was cut from this file; the rest loaded. */
 	cutDev3Block?: true;
 	/** An MCP server that offered no tool when the run started: it failed (`detail` says why) or was still connecting. */
@@ -92,7 +94,8 @@ export function parseHarnessContextManifest(value: unknown): HarnessContextManif
 		const onDemandChars = count(item.onDemandChars);
 		const skipped = clipText(item.skipped, 200);
 		const mcpState = item.mcpState === "failed" || item.mcpState === "pending" ? item.mcpState : undefined;
-		const scope = item.scope === "user" || item.scope === "project" ? item.scope : undefined;
+		const scope = item.scope === "user" || item.scope === "project" || item.scope === "parent" ? item.scope : undefined;
+		const linkTarget = clipText(item.linkTarget, 1_000);
 		items.push({
 			section,
 			name,
@@ -106,6 +109,7 @@ export function parseHarnessContextManifest(value: unknown): HarnessContextManif
 			...(skipped ? { skipped } : {}),
 			...(mcpState ? { mcpState } : {}),
 			...(scope ? { scope } : {}),
+			...(linkTarget ? { linkTarget } : {}),
 			...(item.cutDev3Block === true ? { cutDev3Block: true as const } : {}),
 		});
 	}
