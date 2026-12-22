@@ -9,6 +9,25 @@ export const HARNESS_CHARTS_SKILL_NAME = "dev3-charts";
 /** ECharts examples, verbatim as an agent writes them inside the fence. */
 export const HARNESS_ECHARTS_EXAMPLES: readonly { title: string; json: string }[] = [
 	{
+		title: "Progress towards a target",
+		json: `{
+  "title": { "text": "Context after each cleanup step, k tokens" },
+  "xAxis": { "type": "category", "data": ["start", "step 1", "step 2", "step 3"] },
+  "yAxis": { "type": "value" },
+  "series": [{ "type": "line", "data": [200, 180, 150, 110],
+    "markLine": { "symbol": "none", "data": [{ "yAxis": 120, "name": "target" }], "label": { "formatter": "{b} {c}k", "position": "insideEndTop" } } }]
+}`,
+	},
+	{
+		title: "Bars (comparison across categories)",
+		json: `{
+  "title": { "text": "Test time by suite, s" },
+  "xAxis": { "type": "value" },
+  "yAxis": { "type": "category", "inverse": true, "data": ["renderer", "backend", "cli"] },
+  "series": [{ "type": "bar", "data": [184, 131, 46], "label": { "show": true, "position": "right" } }]
+}`,
+	},
+	{
 		title: "Line with area (trend)",
 		json: `{
   "title": { "text": "p95 latency, ms", "left": 0 },
@@ -249,7 +268,7 @@ const mermaid = HARNESS_MERMAID_EXAMPLES.map(({ title, source }) => `### ${title
 
 export const HARNESS_CHARTS_SKILL_CONTENT = `---
 name: ${HARNESS_CHARTS_SKILL_NAME}
-description: "Draw real charts and diagrams inline in your reply in dev3: a fenced mermaid block (flowchart, sequence, state, class, ER, Gantt, timeline, mindmap and more) or a fenced echarts block holding one Apache ECharts option as JSON (line, bar, pie, scatter, heatmap, gauge, sankey, radar, sunburst, tree, graph, funnel, candlestick, treemap, calendar). Read it before your first chart."
+description: "Draw charts and diagrams inline in a dev3 reply. For a reply whose point is a trend, a comparison across categories, a distribution, proportions, progress over several observations, or dependencies and branching: a fenced mermaid block (flowchart, sequence, state, class, ER, Gantt, timeline, mindmap and more) or a fenced echarts block holding one Apache ECharts option as JSON (line, bar, pie, scatter, heatmap, gauge, sankey, radar, sunburst, tree, graph, funnel, candlestick, treemap, calendar). Read it before any chart beyond a plain line or bar."
 ---
 
 # Charts and diagrams in a dev3 reply
@@ -261,11 +280,15 @@ dev3 draws two fences as real, interactive graphics inside your reply, in the us
 
 ## When to use which
 
-- A **trend, distribution, share, correlation or flow of quantities**: an \`echarts\` chart.
-- **Structure or behaviour** (steps, calls, states, entities, schedule): a \`mermaid\` diagram.
-- A handful of numbers read one by one: a \`dev3\` block (stats, table), not a chart.
+- The point is the pattern in three or more comparable values (**trend, comparison across categories, distribution,
+  proportions, correlation, flow, progress over several observations**): one \`echarts\` chart instead of a table or list.
+- **Structure or behaviour** (dependencies, branching, calls, states, entities, schedule): a \`mermaid\` diagram.
+- One or two numbers, a routine status or tally, or values to look up exactly: text or a \`dev3\` block, not a chart.
+- Plot only values you have. Never invent, guess or fill in a point: leave a gap (\`null\`) and say what is
+  missing. If the values are estimates, say so in the title.
+- The numbers in the examples below are made up: copy the shape, never the data.
 - A dashboard, many charts, filters or data to keep: a dev3 artifact, not the chat.
-- One or two charts in a reply is plenty. Say in one sentence what the chart shows; never repeat its numbers in prose.
+- One legible chart is usually enough. Say the takeaway in one sentence; never repeat its numbers in prose or a table.
 - How visual to be is the user's response style (\`[dev3] Response style\`, newest wins).
 
 ## Mermaid rules

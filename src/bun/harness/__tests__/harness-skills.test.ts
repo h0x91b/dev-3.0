@@ -53,6 +53,8 @@ describe("the user's and dev3's own skills", () => {
 		const { skills } = catalog({ dev3Dirs: [dir] });
 		expect(skills.map((each) => [each.name, each.source])).toEqual([["dev3-charts", "dev3"], ["dev3-ui-blocks", "dev3"], ["aaa", "global"]]);
 		expect(skills[0].description).toMatch(/mermaid.*echarts/i);
+		// The listing is all that is left of an unloaded skill, so it says when to draw, not only what.
+		expect(skills[0].description).toMatch(/trend, a comparison across categories, a distribution, proportions, progress/);
 		expect(skills[1].description).toMatch(/inline UI blocks/);
 		expect(MANAGED_SKILL_FILES.some((file) => file.includes("dev3-ui-blocks") || file.includes("dev3-charts"))).toBe(false);
 	});

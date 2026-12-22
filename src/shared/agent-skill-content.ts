@@ -545,7 +545,13 @@ How much to use blocks is the user's response style: a \`[dev3] Response style\`
 export const SKILL_INLINE_CHARTS_HARNESS = `
 ## Inline charts and diagrams
 
-Real charts and diagrams draw inline too, in the user's theme: a \`mermaid\` fence (flowchart, sequence, state, ER, Gantt…) for structure, an \`echarts\` fence holding one Apache ECharts option as JSON (no functions) for quantities. Read the \`dev3-charts\` skill before your first one. A dashboard or many charts is an artifact.
+Real charts and diagrams draw inline too, in the user's theme: a \`mermaid\` fence (flowchart, sequence, state, ER, Gantt…) for structure, an \`echarts\` fence holding one Apache ECharts option as JSON (no functions) for quantities. The response style says how readily to draw one; plot only values you have. A plain line or bar chart needs no more than this:
+
+\`\`\`echarts
+{"title":{"text":"What it shows, unit"},"xAxis":{"type":"category","data":["A","B","C"]},"yAxis":{"type":"value"},"series":[{"type":"line","data":[3,5,4]}]}
+\`\`\`
+
+For anything else read the \`dev3-charts\` skill, again if its text has left the conversation. A dashboard or many charts is an artifact.
 `;
 
 const renderHarness = (mode: ProtocolMode): string =>
