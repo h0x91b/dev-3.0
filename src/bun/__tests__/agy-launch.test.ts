@@ -43,7 +43,6 @@ function setOriginHead() {
 }
 
 beforeEach(() => {
-	setSpawnOverride(cmd => cmd[0] === "/bin/agy" ? { stdout: "1.6.0\n", exitCode: 0 } : undefined);
 	root = mkdtempSync(join(tmpdir(), "dev3-agy-launch-"));
 	real = join(root, "real");
 	link = join(root, "link");
@@ -72,7 +71,7 @@ describe("resolveAgentCommand for agy", () => {
 		expect(trusted(await resolveAgentCommand(AGY, undefined, ctx(real), { foreignCode: false }))).toEqual([realpathSync(real)]);
 	});
 
-	it("skips the version and git probes on reconnect", async () => {
+	it("skips the git probes on reconnect", async () => {
 		const probe = vi.fn(() => ({ exitCode: 1 }));
 		setSpawnOverride(probe);
 		const command = await resolveAgentCommand(AGY, undefined, ctx(real), { foreignCode: true, reconnect: true });
@@ -80,21 +79,23 @@ describe("resolveAgentCommand for agy", () => {
 		expect(trusted(command)).toBeUndefined();
 	});
 
-	it("checks the executable it launches every time and leaves other versions to agy", async () => {
+	it("launches the resolved executable with trust whatever its version, never asking it", async () => {
 		git("init", "-q");
 		git("commit", "--allow-empty", "-qm", "base");
 		setOriginHead();
 		const agent = { ...AGY, agentFamily: "agy" as const, baseCommand: "/opt/tools/reviewer" };
-		const launch = () => resolveAgentCommand(agent, undefined, ctx(real), { foreignCode: true });
-		let version = "1.6.0";
-		setSpawnOverride(cmd => cmd[0] === agent.baseCommand && cmd[1] === "--version"
-			? { stdout: version, exitCode: version ? 0 : 1 } : undefined);
-		const verified = await launch();
+		const probed = vi.fn();
+		setSpawnOverride(cmd => {
+			if (cmd[0] === agent.baseCommand) probed(cmd);
+			return undefined;
+		});
+		const verified = await resolveAgentCommand(agent, undefined, ctx(real), { foreignCode: true });
 		expect(verified).toContain(agent.baseCommand);
 		expect(trusted(verified)).toEqual([realpathSync(real)]);
-		for (version of ["1.6.1", "1.6.0-beta", "1.5.31", ""]) {
-			expect(trusted(await launch()), version).toBeUndefined();
-		}
+		expect(probed).not.toHaveBeenCalled();
+
+		const relative = { ...agent, baseCommand: "dev3-missing-agy-binary" };
+		expect(trusted(await resolveAgentCommand(relative, undefined, ctx(real), { foreignCode: true }))).toBeUndefined();
 	});
 
 	it("checks the project base again on each foreign launch, including ignored workspace files", async () => {

@@ -42,8 +42,6 @@ export async function trustedAgyBinary(worktreePath: string, command: string): P
 	try {
 		const binary = command === "agy" ? whichSync(command) : command;
 		if (!binary || !isAbsolute(binary)) return;
-		// See decisions/2026/12/17/agy-review-workspace-trust.md before allowing another release.
-		if ((await probe([binary, "--version"])).trim() !== "1.6.0") return;
 		// The task base can name the reviewed head, and the worktree can override project settings.
 		await git("remote", "get-url", "origin");
 		const base = "refs/remotes/origin/HEAD";

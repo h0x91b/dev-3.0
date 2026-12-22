@@ -1,5 +1,7 @@
 # Check Antigravity workspace trust at launch
 
+Superseded on 2026-12-22 by `decisions/2026/12/22/agy-review-trust-any-cli-version.md`: the grant no longer depends on the CLI version.
+
 ## Context
 
 Every Antigravity reviewer used to ask about the same worktree. A task's base can name the reviewed branch itself, and that checkout can supply project defaults.
