@@ -806,8 +806,8 @@ describe("reducer", () => {
 
 	it("updateTask: a task leaving User questions takes its questions badge back off", () => {
 		const asking = { ...mockTask, id: "t1", status: "user-questions" as const };
-		let state = reducer(boardState, { type: "addBell", taskId: "t1", reason: "Waiting for your answer", questions: true });
-		state = reducer(state, { type: "addBell", taskId: "t1", reason: "Waiting for your answer", questions: true });
+		let state = reducer(boardState, { type: "addBell", taskId: "t1", reason: "Waiting for your answer", source: "question" });
+		state = reducer(state, { type: "addBell", taskId: "t1", reason: "Waiting for your answer", source: "question" });
 		state = reducer(state, { type: "updateTask", task: asking });
 		expect(state.bellCounts.get("t1")).toBe(2);
 
@@ -819,14 +819,14 @@ describe("reducer", () => {
 
 	it("updateTask: leaving User questions keeps the badge's other reasons", () => {
 		let state = reducer(boardState, { type: "addBell", taskId: "t1", reason: "Need DB credentials" });
-		state = reducer(state, { type: "addBell", taskId: "t1", reason: "Waiting for your answer", questions: true });
+		state = reducer(state, { type: "addBell", taskId: "t1", reason: "Waiting for your answer", source: "question" });
 		state = reducer(state, { type: "updateTask", task: { ...mockTask, id: "t1", status: "in-progress" } });
 		expect(state.bellCounts.get("t1")).toBe(1);
 		expect(state.bellReasons.get("t1")).toEqual(["Need DB credentials"]);
 	});
 
 	it("clearBell: forgets the questions share, so a later badge is not undercounted", () => {
-		let state = reducer(boardState, { type: "addBell", taskId: "t1", reason: "Waiting for your answer", questions: true });
+		let state = reducer(boardState, { type: "addBell", taskId: "t1", reason: "Waiting for your answer", source: "question" });
 		state = reducer(state, { type: "clearBell", taskId: "t1" });
 		state = reducer(state, { type: "addBell", taskId: "t1", reason: "Need DB credentials" });
 		state = reducer(state, { type: "updateTask", task: { ...mockTask, id: "t1", status: "in-progress" } });

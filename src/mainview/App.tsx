@@ -245,6 +245,16 @@ function launchBatchRow(request: AgentLaunchRequest, batch: ApprovalBatch): Omit
 
 function App() {
 	const [state, dispatch] = useAppState();
+	// Tasks can change while the app is closed: a restored badge of a task no longer active
+	// (finished, deleted, back in To Do) goes, as a restart dropped it before.
+	const restoredBellCounts = useRef(state.bellCounts);
+	useEffect(() => {
+		const taskIds = [...restoredBellCounts.current.keys()];
+		if (taskIds.length === 0) return;
+		api.request.getAllProjectTasks()
+			.then((results) => dispatch({ type: "reconcileRestoredBells", taskIds, activeTasks: results.flatMap((r) => r.tasks) }))
+			.catch((err) => console.error("Failed to reconcile restored attention badges:", err));
+	}, [dispatch]);
 	const handleToastOverflow = useCallback((entry: ToastEntry) => {
 		if (!entry.taskId) return;
 		dispatch({ type: "addBell", taskId: entry.taskId, reason: entry.message, force: true });
@@ -846,7 +856,7 @@ function App() {
 		const { taskId, projectId, taskTitle, subject, reason } = offer;
 		// A sensitive project on camera gets neither, like every other toast and bell here.
 		if (getCompletionOfferStyle() !== "inline" || isProjectSilencedForDisplay(projectId)) return () => {};
-		dispatch({ type: "addBell", taskId, reason, offer: true });
+		dispatch({ type: "addBell", taskId, reason, source: "offer" });
 		const withdrawBell = () => dispatch({ type: "removeBellReason", taskId, reason });
 		if (isCompletionStripMounted(taskId)) return withdrawBell;
 		const context = subject ? [`#${subject.seqLabel}`, subject.projectName, taskTitle].filter(Boolean).join(" · ") : taskTitle;
@@ -2076,7 +2086,7 @@ function App() {
 			}
 			if (isProjectSilencedForDisplay(projectId)) return;
 			dispatch(kind === "questions"
-				? { type: "addBell", taskId, reason: t("kanban.badge.waitingForAnswer"), questions: true }
+				? { type: "addBell", taskId, reason: t("kanban.badge.waitingForAnswer"), source: "question" }
 				: { type: "addBell", taskId, reason: reason ?? "" });
 		}
 		window.addEventListener("rpc:cliAttention", onCliAttention);

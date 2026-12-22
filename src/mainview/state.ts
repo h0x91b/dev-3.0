@@ -1,4 +1,4 @@
-import { useEffect, useReducer } from "react";
+import { useEffect, useReducer, useRef } from "react";
 import { readAttentionBadges, writeAttentionBadges } from "./attention-badge-storage";
 import type { DevServerSummary, PortInfo, Project, Task, ResourceUsage } from "../shared/types";
 import type { SettingsEntryAnchor, SettingsRouteSectionId } from "./settings-registry";
@@ -396,20 +396,16 @@ export type AppAction =
 	| { type: "removeProject"; projectId: string }
 	| { type: "updateProject"; project: Project }
 	| { type: "setLoading"; loading: boolean }
-	| { type: "addBell"; taskId: string; reason?: string; force?: boolean; questions?: boolean; offer?: boolean }
+	| { type: "addBell"; taskId: string; reason?: string; force?: boolean; source?: "question" | "offer" }
 	| { type: "clearBell"; taskId: string }
 	| { type: "removeBellReason"; taskId: string; reason: string }
+	| { type: "reconcileRestoredBells"; taskIds: string[]; activeTasks: Task[] }
 	| { type: "setPorts"; taskId: string; ports: PortInfo[] }
 	| { type: "clearPorts"; taskId: string }
 	| { type: "setDevServer"; summary: DevServerSummary }
 	| { type: "setResourceUsage"; taskId: string; usage: ResourceUsage }
 	| { type: "clearResourceUsage"; taskId: string };
 
-/**
- * Clear the attention badge (count + reason) for whichever task the given route
- * is now focused on. Returns the same map references untouched when there is
- * nothing to clear, so callers can spread them without forcing a re-render.
- */
 export type BellMaps = Pick<AppState, "bellCounts" | "bellReasons" | "questionBells" | "offerBells">;
 
 function withoutKey<V>(map: Map<string, V>, key: string): Map<string, V> {
@@ -430,6 +426,11 @@ function dropBell<T extends BellMaps>(state: T, taskId: string): T {
 	};
 }
 
+/**
+ * Clear the attention badge (count + reason) for whichever task the given route
+ * is now focused on. Returns the same map references untouched when there is
+ * nothing to clear, so callers can spread them without forcing a re-render.
+ */
 function clearBellForRoute(state: BellMaps, route: Route): BellMaps {
 	let focusedTaskId: string | null = null;
 	if (route.screen === "task") focusedTaskId = route.taskId;
@@ -665,10 +666,7 @@ function reduceBoard(state: AppState, action: AppAction): AppState {
 			// Only this project's slice is replaced: a space board merges one fetch
 			// per member project, and a project board holds nothing else anyway.
 			const others = state.currentProjectTasks.filter((task) => task.projectId !== action.projectId);
-			return {
-				...action.tasks.reduce(dropQuestionBell, state),
-				currentProjectTasks: others.length > 0 ? [...others, ...action.tasks] : action.tasks,
-			};
+			return { ...state, currentProjectTasks: others.length > 0 ? [...others, ...action.tasks] : action.tasks };
 		}
 		case "updateTask": {
 			const next = dropQuestionBell(state, action.task);
@@ -781,13 +779,13 @@ function reduceBoard(state: AppState, action: AppAction): AppState {
 			bellCounts.set(action.taskId, (bellCounts.get(action.taskId) ?? 0) + 1);
 			// Only some badges carry a reason (`dev3 attention`, entering User questions).
 			const trimmed = action.reason?.trim();
-			const questionBells = action.questions && trimmed
+			const questionBells = action.source === "question" && trimmed
 				? new Map(state.questionBells).set(action.taskId, {
 					count: (state.questionBells.get(action.taskId)?.count ?? 0) + 1,
 					reason: trimmed,
 				})
 				: state.questionBells;
-			const offerBells = action.offer && trimmed
+			const offerBells = action.source === "offer" && trimmed
 				? new Map(state.offerBells).set(action.taskId, [...(state.offerBells.get(action.taskId) ?? []), trimmed])
 				: state.offerBells;
 			if (!trimmed) {
@@ -808,9 +806,12 @@ function reduceBoard(state: AppState, action: AppAction): AppState {
 		case "removeBellReason": {
 			// Withdraws one bell whose cause went away (an offer answered on another
 			// client), leaving every other bell on the task ringing.
-			const reasons = state.bellReasons.get(action.taskId);
 			const trimmed = action.reason.trim();
-			if (!reasons?.includes(trimmed)) return state;
+			const reasons = state.bellReasons.get(action.taskId) ?? [];
+			// An offer's text may have been pushed out of the capped reasons; its bell still counts.
+			const offered = state.offerBells.get(action.taskId) ?? [];
+			const at = offered.indexOf(trimmed);
+			if (!reasons.includes(trimmed) && at < 0) return state;
 			const bellReasons = new Map(state.bellReasons);
 			const rest = reasons.filter((reason) => reason !== trimmed);
 			if (rest.length > 0) bellReasons.set(action.taskId, rest);
@@ -819,14 +820,19 @@ function reduceBoard(state: AppState, action: AppAction): AppState {
 			const count = (bellCounts.get(action.taskId) ?? 1) - 1;
 			if (count > 0) bellCounts.set(action.taskId, count);
 			else bellCounts.delete(action.taskId);
-			const offered = state.offerBells.get(action.taskId) ?? [];
-			const at = offered.indexOf(trimmed);
 			if (at < 0) return { ...state, bellCounts, bellReasons };
 			const left = offered.filter((_, index) => index !== at);
 			const offerBells = left.length > 0
 				? new Map(state.offerBells).set(action.taskId, left)
 				: withoutKey(state.offerBells, action.taskId);
 			return { ...state, bellCounts, bellReasons, offerBells };
+		}
+		case "reconcileRestoredBells": {
+			const active = new Map(action.activeTasks.map((task) => [task.id, task]));
+			return action.taskIds.reduce((next, taskId) => {
+				const task = active.get(taskId);
+				return task ? dropQuestionBell(next, task) : dropBell(next, taskId);
+			}, state);
 		}
 		case "setPorts": {
 			const taskPorts = new Map(state.taskPorts);
@@ -876,14 +882,16 @@ export function canGoForward(state: AppState): boolean {
 	return state.historyIndex < state.routeHistory.length - 1;
 }
 
-function withStoredBadges(state: AppState): AppState {
-	return { ...state, ...readAttentionBadges(MAX_ATTENTION_REASONS) };
-}
-
 export function useAppState() {
-	const store = useReducer(reducer, initialState, withStoredBadges);
+	const store = useReducer(reducer, initialState, (state) => ({ ...state, ...readAttentionBadges(MAX_ATTENTION_REASONS) }));
 	const { bellCounts, bellReasons, questionBells, offerBells } = store[0];
+	// An unchanged mount writes nothing, so a value from another version is not wiped.
+	const skipMountWrite = useRef(true);
 	useEffect(() => {
+		if (skipMountWrite.current) {
+			skipMountWrite.current = false;
+			return;
+		}
 		writeAttentionBadges({ bellCounts, bellReasons, questionBells, offerBells });
 	}, [bellCounts, bellReasons, questionBells, offerBells]);
 	return store;

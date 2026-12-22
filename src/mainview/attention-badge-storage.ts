@@ -19,7 +19,7 @@ export function readAttentionBadges(maxReasons: number): BellMaps {
 	const badges: BellMaps = { bellCounts: new Map(), bellReasons: new Map(), questionBells: new Map(), offerBells: new Map() };
 	try {
 		const stored: unknown = JSON.parse(localStorage.getItem(ATTENTION_BADGES_KEY) ?? "null");
-		if (!isRecord(stored) || stored.v !== 1) return badges;
+		if (!isRecord(stored) || stored.version !== 1) return badges;
 		const { counts, reasons, questions } = stored;
 		if (!isRecord(counts) || !isRecord(reasons) || !isRecord(questions)) return badges;
 		for (const [taskId, count] of Object.entries(counts)) {
@@ -62,7 +62,7 @@ export function writeAttentionBadges(badges: BellMaps): void {
 			return;
 		}
 		localStorage.setItem(ATTENTION_BADGES_KEY, JSON.stringify({
-			v: 1,
+			version: 1,
 			counts: Object.fromEntries(counts),
 			reasons: Object.fromEntries(reasons),
 			questions: Object.fromEntries(badges.questionBells),

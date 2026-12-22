@@ -379,9 +379,6 @@ function boardsWithWork(...projectIds: string[]) {
 	);
 }
 
-// Badges persist across mounts; one test's bells must not reach the next.
-beforeEach(() => localStorage.removeItem(ATTENTION_BADGES_KEY));
-
 describe("App keyboard shortcuts", () => {
 	beforeEach(() => {
 		// These assert the DESKTOP keymap (⌘Q, ⌘N, zoom, ⌘1–9). happy-dom looks like
@@ -4820,6 +4817,9 @@ it("digits follow the order just chosen, before the host has stored it", async (
 				});
 				let answer: (choice: boolean) => void = () => {};
 				vi.mocked(offerCompletion).mockReturnValue(new Promise<boolean>((resolve) => { answer = resolve; }) as never);
+				vi.mocked(api.request.getAllProjectTasks).mockResolvedValueOnce([
+					{ projectId: "p1", tasks: [{ id: "t-overflow", status: "in-progress" }], todoCount: 0 },
+				] as never);
 
 				await renderApp();
 				await fireBranchMerged("t-overflow", "p1", "fp-restored-1");
@@ -4832,6 +4832,26 @@ it("digits follow the order just chosen, before the host has stored it", async (
 				await waitFor(() => expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-count", "1"));
 				expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-reasons", JSON.stringify(["blocked"]));
 			});
+		});
+
+		it("drops a restored badge of a task that is no longer active", async () => {
+			writeAttentionBadges({
+				bellCounts: new Map([["t-overflow", 1]]),
+				bellReasons: new Map([["t-overflow", ["blocked"]]]),
+				questionBells: new Map(),
+				offerBells: new Map(),
+			});
+			vi.mocked(api.request.getProjects).mockResolvedValue([
+				{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+			]);
+			vi.mocked(api.request.getLastRoute).mockResolvedValue({
+				route: JSON.stringify({ screen: "project", projectId: "p1" }),
+			});
+
+			await renderApp();
+
+			await waitFor(() => expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-count", "0"));
+			expect(localStorage.getItem(ATTENTION_BADGES_KEY)).toBeNull();
 		});
 
 		it("does not replay merge offers on the default dialog style", async () => {

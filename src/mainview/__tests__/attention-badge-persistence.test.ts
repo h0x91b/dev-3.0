@@ -45,8 +45,8 @@ describe("attention badge storage", () => {
 
 	it.each([
 		["broken JSON", "{"],
-		["another version", { v: 2, counts: { t1: 1 }, reasons: {}, questions: {} }],
-		["a missing map", { v: 1, counts: { t1: 1 }, reasons: {} }],
+		["another version", { version: 2, counts: { t1: 1 }, reasons: {}, questions: {} }],
+		["a missing map", { version: 1, counts: { t1: 1 }, reasons: {} }],
 		["a non-object", "7"],
 	])("ignores the whole value on %s", (_label, value) => {
 		store(value);
@@ -56,7 +56,7 @@ describe("attention badge storage", () => {
 	it("drops invalid entries and caps the reasons", () => {
 		const many = Array.from({ length: MAX_ATTENTION_REASONS + 2 }, (_, index) => `reason ${index}`);
 		store({
-			v: 1,
+			version: 1,
 			counts: { ok: 7, zero: 0, negative: -1, half: 1.5, text: "2", mixed: 1 },
 			reasons: { ok: many, zero: ["orphan"], mixed: [3, "", "kept"] },
 			questions: { ok: { count: 0, reason: WAITING }, mixed: { count: 1, reason: 4 }, zero: { count: 1, reason: WAITING } },
@@ -84,7 +84,7 @@ describe("attention badges across restarts", () => {
 	beforeEach(() => {
 		run(({ result }) => act(() => {
 			result.current[1]({ type: "addBell", taskId: "t1", reason: "Need DB credentials" });
-			result.current[1]({ type: "addBell", taskId: "t1", reason: WAITING, questions: true });
+			result.current[1]({ type: "addBell", taskId: "t1", reason: WAITING, source: "question" });
 		}));
 	});
 
@@ -104,38 +104,49 @@ describe("attention badges across restarts", () => {
 		expect(run().bellCounts.get("t1")).toBe(3);
 	});
 
-	it("setTasks takes the questions share off a task that left User questions", () => {
-		const state = run(({ result }) => {
-			act(() => result.current[1]({ type: "navigate", route: { screen: "project", projectId: "p1" } }));
-			act(() => result.current[1]({ type: "setTasks", projectId: "p1", tasks: [task("t1", "in-progress")] }));
-		});
+	it("writes nothing on mount, so another version's value survives an unchanged run", () => {
+		const newer = JSON.stringify({ version: 2 });
+		store(newer);
+		run();
+		expect(localStorage.getItem(ATTENTION_BADGES_KEY)).toBe(newer);
+	});
+
+	const reconcile = (taskIds: string[], activeTasks: Task[]) =>
+		run(({ result }) => act(() => result.current[1]({ type: "reconcileRestoredBells", taskIds, activeTasks })));
+
+	it("reconcile drops the badge of a task that is no longer active", () => {
+		const state = reconcile(["t1"], [task("t2", "in-progress")]);
+		expect(state.bellCounts.size).toBe(0);
+		expect(state.bellReasons.size).toBe(0);
+		expect(state.questionBells.size).toBe(0);
+		expect(localStorage.getItem(ATTENTION_BADGES_KEY)).toBeNull();
+	});
+
+	it("reconcile takes only the questions share off a task that stopped waiting", () => {
+		const state = reconcile(["t1"], [task("t1", "in-progress")]);
 		expect(state.bellCounts.get("t1")).toBe(1);
 		expect(state.bellReasons.get("t1")).toEqual(["Need DB credentials"]);
 		expect(state.questionBells.size).toBe(0);
 		expect(run().bellCounts.get("t1")).toBe(1);
 	});
 
-	it("setTasks keeps the maps untouched for a task still waiting", () => {
+	it("reconcile keeps the maps of a task still waiting", () => {
 		run(({ result }) => {
-			act(() => result.current[1]({ type: "navigate", route: { screen: "project", projectId: "p1" } }));
-			const before = result.current[0].bellCounts;
-			act(() => result.current[1]({ type: "setTasks", projectId: "p1", tasks: [task("t1", "user-questions")] }));
-			expect(result.current[0].bellCounts).toBe(before);
+			const before = result.current[0];
+			act(() => result.current[1]({ type: "reconcileRestoredBells", taskIds: ["t1"], activeTasks: [task("t1", "user-questions")] }));
+			expect(result.current[0]).toBe(before);
 		});
 	});
 
-	it("setTasks keeps the badge of a completed task", () => {
-		const state = run(({ result }) => {
-			act(() => result.current[1]({ type: "addBell", taskId: "t2", reason: "Review the result" }));
-			act(() => result.current[1]({ type: "navigate", route: { screen: "project", projectId: "p1" } }));
-			act(() => result.current[1]({ type: "setTasks", projectId: "p1", tasks: [task("t2", "completed")] }));
-		});
-		expect(state.bellCounts.get("t2")).toBe(1);
-		expect(state.bellReasons.get("t2")).toEqual(["Review the result"]);
+	it("reconcile leaves a badge it was not asked about", () => {
+		expect(reconcile(["t9"], []).bellCounts.get("t1")).toBe(2);
 	});
 
 	it("removeTask keeps the badge, so a task moved to another project stays unread", () => {
-		const state = run(({ result }) => act(() => result.current[1]({ type: "removeTask", taskId: "t1", projectId: "p2" })));
+		const state = run(({ result }) => {
+			act(() => result.current[1]({ type: "navigate", route: { screen: "project", projectId: "p2" } }));
+			act(() => result.current[1]({ type: "removeTask", taskId: "t1", projectId: "p2" }));
+		});
 		expect(state.bellCounts.get("t1")).toBe(2);
 	});
 
@@ -147,7 +158,7 @@ describe("attention badges across restarts", () => {
 
 describe("completion offer bells", () => {
 	const OFFER = "Branch merged. Is this task done?";
-	const raiseOffer = { type: "addBell", taskId: "t1", reason: OFFER, offer: true } as const;
+	const raiseOffer = { type: "addBell", taskId: "t1", reason: OFFER, source: "offer" } as const;
 	const settleOffer = { type: "removeBellReason", taskId: "t1", reason: OFFER } as const;
 	const reasons = Array.from({ length: MAX_ATTENTION_REASONS }, (_, index) => `reason ${index}`);
 
@@ -175,6 +186,21 @@ describe("completion offer bells", () => {
 		expect(localStorage.getItem(ATTENTION_BADGES_KEY)).toBeNull();
 		expect(run().bellCounts.size).toBe(0);
 		expect(run(({ result }) => act(() => result.current[1](raiseOffer))).bellCounts.get("t1")).toBe(1);
+	});
+
+	it("settles an offer whose text newer reasons pushed out", () => {
+		const state = run(({ result }) => {
+			act(() => {
+				result.current[1](raiseOffer);
+				for (const reason of reasons) result.current[1]({ type: "addBell", taskId: "t1", reason });
+			});
+			act(() => result.current[1](settleOffer));
+		});
+		expect(state.bellCounts.get("t1")).toBe(5);
+		expect(state.bellReasons.get("t1")).toEqual(reasons);
+		expect(state.offerBells.size).toBe(0);
+		expect(read().bellCounts.get("t1")).toBe(5);
+		expect(run().bellCounts.get("t1")).toBe(5);
 	});
 
 	it("stays out of storage while the task's other bells are kept", () => {
