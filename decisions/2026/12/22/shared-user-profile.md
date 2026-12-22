@@ -29,6 +29,17 @@ prototype in `src/bun/prototypes/user-profile/` shows two synthetic agents shari
 | Scale | Three levels. Newcomer: background and terms explained. Working: a normal answer. Expert: only the point | Each level clearly changes the answer |
 | Topics | Agents name them, reusing an existing topic when one fits. The person can merge topics in Settings | Fits any profession without a pile of near-duplicates |
 | Place in Settings | Its own category, "Profile", with a user icon | It is on for everyone and changes by itself, so it must be easy to find |
+| An agent disagrees with another agent's level | It sees the earlier level and its reason, may move it by one step with a new reason, at most once a day per topic | No swinging back and forth, no flood of notifications |
+| Form of the preferences | A few ready switches (answer length, comparisons as a table) and a short free-text note. Only the person edits them | The note covers what nobody foresaw |
+| How we learn whether it works | Release to the canary channel, on for all its users, and judge by their feedback | Real, heavy use says more than a test set |
+
+### Proposed defaults, not confirmed yet
+
+- Turning the profile off stops reading, writing and notifications at once; the records stay. Erasing is a separate action.
+- When the profile outgrows the prompt limit, the preferences and the most recently changed topics go in first.
+- Tasks on someone else's code get the levels and switches but not the free-text note, which may hold something private.
+- The file is excluded from dev3's hourly state backups, so a deleted record is really gone.
+- Streamer mode blurs the profile page and the notification text.
 
 ## Risks
 
@@ -50,6 +61,7 @@ prototype in `src/bun/prototypes/user-profile/` shows two synthetic agents shari
 - Without ageing the list only grows. When it no longer fits the prompt limit, the starting prompt needs a rule for which
   topics to leave out; `dev3 user-profile` still returns all of them.
 - Notifications may come in bursts during the first days.
+- Canary feedback shows complaints, not a quiet lack of benefit.
 
 ## Alternatives considered
 
@@ -73,3 +85,5 @@ prototype in `src/bun/prototypes/user-profile/` shows two synthetic agents shari
 - **Two or five levels:** two leave no middle; agents cannot tell five apart reliably.
 - **A fixed topic list, or topics only the person creates:** cannot foresee other professions, or stays empty.
 - **A section inside Agents or Accounts:** easy to miss; accounts already means model subscriptions.
+- **Last agent wins, or two tasks must agree:** the level jumps, or rare topics hardly ever update.
+- **A blind comparison before release (recommended, not chosen):** would test the benefit itself; the user prefers real use.
