@@ -129,6 +129,7 @@ function ActiveTaskRow({
 		[task.labelIds, labelsPool],
 	);
 	const openTask = () => onOpen(task);
+	const activateRow = canNavigate ? openTask : closePreview;
 
 	const displayTitle = getTaskTitle(task);
 	const limitId = useId();
@@ -245,6 +246,7 @@ function ActiveTaskRow({
 			onPointerDownCapture={swallowQuietly}
 			onTouchStartCapture={swallowQuietly}
 			onKeyDownCapture={swallowQuietly}
+			data-preserve-rename-focus={canNavigate ? undefined : ""}
 			role={canNavigate ? "button" : "group"}
 			tabIndex={!canNavigate || task.shuttingDown || lifted ? -1 : 0}
 			aria-disabled={task.shuttingDown || undefined}
@@ -266,7 +268,7 @@ function ActiveTaskRow({
 			onClick={(e) => {
 				// A long press or a macOS Ctrl+click opened the menu; the click that follows it is not a tap.
 				if (contextMenu.swallowClick(e)) return;
-				openTask();
+				activateRow();
 			}}
 			{...contextMenu.handlers}
 			onContextMenu={(e) => {
@@ -285,7 +287,7 @@ function ActiveTaskRow({
 				}
 				if (e.key === "Enter" || e.key === " ") {
 					e.preventDefault();
-					openTask();
+					activateRow();
 				}
 			}}
 			onMouseEnter={(e) => {

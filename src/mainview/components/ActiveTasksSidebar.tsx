@@ -591,7 +591,7 @@ function ActiveTasksSidebar({
 		const targetProjectId = task.projectId || project?.id;
 		if (!targetProjectId) return;
 		if (task.id === activeTaskId && project && targetProjectId === project.id) {
-			if (returnToBoardOnActiveTaskClick) navigate({ screen: "project", projectId: project.id });
+			navigate({ screen: "project", projectId: project.id });
 			return;
 		}
 		navigate({
