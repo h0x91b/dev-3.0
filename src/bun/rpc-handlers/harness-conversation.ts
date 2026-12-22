@@ -14,7 +14,7 @@ import { dev3FallbackAccount } from "../../shared/harness-accounts";
 import { type ConversationDeps, HarnessConversations } from "../harness/conversation";
 import { chunkPiVersion } from "../harness/account-worker";
 import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns } from "../harness/accounts";
-import { readHarnessSkillList } from "../harness/skills";
+import { harnessSkillCatalog, harnessSkillRows, harnessSkillsDir, skillScope } from "../harness/skill-catalog";
 import { dev3ModelOrder, type AgentLiveModels, type LiveModel } from "../../shared/agent-live-models";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
 import { readWorktreeImage } from "../harness/worktree-image";
@@ -443,9 +443,16 @@ export const harnessConversationHandlers = {
 		if (!plainId(params.subagentId) || (params.entryId !== undefined && !plainId(params.entryId))) return null;
 		return conversations.subagentTranscript(project, task, params.subagentId, params.entryId);
 	},
-	async listHarnessSkills(): Promise<HarnessSkillList> {
+	/** The renderer names only the task: its folder and trust are read here, from the task as it is now. */
+	async listHarnessSkills(params: { projectId: string; taskId: string }): Promise<HarnessSkillList> {
 		if (!isOwnHarnessEnabled()) return { scope: "off", skills: [] };
-		return readHarnessSkillList(DEV3_HOME);
+		const { task } = await harnessTask(params);
+		const policy = { worktree: task.worktreePath ?? null, foreignCode: task.foreignCode === true };
+		const catalog = harnessSkillCatalog({ ...policy, dev3Dirs: [harnessSkillsDir(DEV3_HOME)] });
+		if (catalog.invalid.length) log.warn("Skills left out: their frontmatter is not valid YAML", { taskId: task.id, files: catalog.invalid });
+		const scope = skillScope(policy);
+		const [failed] = catalog.unreadable;
+		return failed ? { scope, skills: null, error: failed.code } : { scope, skills: harnessSkillRows(catalog.skills) };
 	},
 	async retryHarnessTurn(params: { projectId: string; taskId: string; runId: string }) {
 		const { project, task } = await harnessTask(params);

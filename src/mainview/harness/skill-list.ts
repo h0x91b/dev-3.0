@@ -6,7 +6,7 @@
  */
 import { useEffect, useSyncExternalStore } from "react";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
-import type { AgentSkillInfo } from "../../shared/types";
+import type { HarnessSkillInfo } from "../../shared/types";
 import { RPC_STATUS_EVENT } from "../diagnostics";
 import { api } from "../rpc";
 
@@ -15,11 +15,11 @@ export const SKILL_LIST_MAX_AGE_MS = 60 * 60_000;
 const RETRY_MS = 60_000;
 /** Tasks whose list is kept; the oldest goes first. */
 const MAX_TASKS = 20;
-const NO_SKILLS: readonly AgentSkillInfo[] = [];
+const NO_SKILLS: readonly HarnessSkillInfo[] = [];
 
 interface TaskSkills {
 	scope: string | null;
-	skills: readonly AgentSkillInfo[];
+	skills: readonly HarnessSkillInfo[];
 	/** When the newest settled read began, and whether it succeeded. */
 	readAt: number | null;
 	failed: boolean;
@@ -47,15 +47,18 @@ function entryOf(key: string): TaskSkills {
 	return entry;
 }
 
-const skillKey = (skill: AgentSkillInfo) => `${skill.source}\u0000${skill.name}`;
+/** The skills offered by their plain names: one row each, a replaced global one left out. */
+const offered = (skills: readonly HarnessSkillInfo[]) => skills.filter((skill) => !skill.shadowed);
+const rowOf = (skill: HarnessSkillInfo) => JSON.stringify([skill.source, skill.name, skill.description, skill.shadowed]);
 
-function compare(before: readonly AgentSkillInfo[], after: readonly AgentSkillInfo[]) {
-	const old = new Map(before.map((skill) => [skillKey(skill), skill]));
-	const now = new Set(after.map(skillKey));
+function compare(before: readonly HarnessSkillInfo[], after: readonly HarnessSkillInfo[]) {
+	const old = new Map(offered(before).map((skill) => [skill.name, rowOf(skill)]));
+	const now = new Map(offered(after).map((skill) => [skill.name, rowOf(skill)]));
 	return {
-		added: after.filter((skill) => !old.has(skillKey(skill))).map((skill) => skill.name),
-		removed: before.filter((skill) => !now.has(skillKey(skill))).map((skill) => skill.name),
-		changed: after.filter((skill) => old.has(skillKey(skill)) && old.get(skillKey(skill))?.description !== skill.description).map((skill) => skill.name),
+		added: [...now.keys()].filter((name) => !old.has(name)),
+		removed: [...old.keys()].filter((name) => !now.has(name)),
+		// A name that moved between the project and the global folder is the same name, changed.
+		changed: [...now.keys()].filter((name) => old.has(name) && old.get(name) !== now.get(name)),
 	};
 }
 
@@ -68,7 +71,7 @@ function read(projectId: string, taskId: string): Promise<SkillReload> {
 		entry.failed = failed;
 		entry.readAt = startedAt;
 	};
-	const show = (skills: readonly AgentSkillInfo[]) => {
+	const show = (skills: readonly HarnessSkillInfo[]) => {
 		entry.skills = skills;
 		for (const listener of listeners) listener();
 	};
@@ -84,10 +87,10 @@ function read(projectId: string, taskId: string): Promise<SkillReload> {
 					if (!sameScope && entry.skills.length) show(NO_SKILLS);
 					return { outcome: "failed", error: list.error ?? "" };
 				}
-				const diff = compare(entry.skills, list.skills);
+				const before = entry.skills;
 				// The same array while nothing changed: an hourly read re-renders nobody.
-				if (diff.added.length || diff.removed.length || diff.changed.length) show(list.skills);
-				return { outcome: "done", count: list.skills.length, ...diff };
+				if (before.map(rowOf).join() !== list.skills.map(rowOf).join()) show(list.skills);
+				return { outcome: "done", count: offered(list.skills).length, ...compare(before, list.skills) };
 			},
 			(err): SkillReload => {
 				if (entry.request !== request) return { outcome: "superseded" };
@@ -117,7 +120,7 @@ function subscribe(listener: () => void): () => void {
 }
 
 /** The open chat's skills, kept no older than an hour while it is on screen. */
-export function useHarnessSkills(projectId: string, taskId: string): readonly AgentSkillInfo[] {
+export function useHarnessSkills(projectId: string, taskId: string): readonly HarnessSkillInfo[] {
 	const key = taskKey(projectId, taskId);
 	useEffect(() => {
 		let timer: ReturnType<typeof setTimeout> | undefined;

@@ -1,104 +1,192 @@
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { harnessSkillsDir, listHarnessSkills, readHarnessSkillList, SHARED_SKILL_SCOPE } from "../skills";
-import { harnessLoaderSources } from "../turn";
-import { installHarnessSkills, MANAGED_SKILL_FILES } from "../../agent-skills";
-import { HARNESS_UI_BLOCKS_SKILL_CONTENT } from "../../../shared/harness-ui-blocks-skill";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { HARNESS_CHARTS_SKILL_CONTENT } from "../../../shared/harness-charts-skill";
+import { HARNESS_UI_BLOCKS_SKILL_CONTENT } from "../../../shared/harness-ui-blocks-skill";
+import { installHarnessSkills, MANAGED_SKILL_FILES } from "../../agent-skills";
+import { buildSkillTree, writeSkill as skill } from "./fixtures/skill-tree";
+import { type HarnessSkillPolicy, harnessSkillCatalog, harnessSkillRows, harnessSkillsDir, loaderSkills, resolveSkill, skillScope, turnSkills } from "../skill-catalog";
 
-function home(skills: Record<string, string>): string {
-	const dir = mkdtempSync(join(tmpdir(), "harness-skills-"));
-	for (const [name, frontmatter] of Object.entries(skills)) {
-		mkdirSync(join(dir, ".agents", "skills", name), { recursive: true });
-		writeFileSync(join(dir, ".agents", "skills", name, "SKILL.md"), `---\n${frontmatter}\n---\nBody\n`);
-	}
-	return dir;
-}
-
-describe("listHarnessSkills", () => {
-	it("lists only the skills pi loads: a description is required, and the terminal-only skills are left out (review 2669 S2)", () => {
-		const dir = home({
-			tdd: "name: tdd\ndescription: Test first",
-			"no-description": "name: no-description",
-			blank: 'name: blank\ndescription: "  "',
-			dev3: "name: dev3\ndescription: Task protocol",
-			"dev3-tmux": "name: dev3-tmux\ndescription: tmux",
-		});
-		expect(listHarnessSkills(dir)).toEqual([{ name: "tdd", description: "Test first", source: "agents" }]);
-	});
-
-	it("is empty with no skills dir", () => {
-		expect(listHarnessSkills(mkdtempSync(join(tmpdir(), "harness-skills-")))).toEqual([]);
-	});
+let base = "";
+let home = "";
+let worktree = "";
+beforeEach(() => {
+	base = realpathSync(mkdtempSync(join(tmpdir(), "harness-skills-")));
+	home = join(base, "home");
+	worktree = join(home, "worktrees", "task");
+	mkdirSync(worktree, { recursive: true });
 });
+afterEach(() => rmSync(base, { recursive: true, force: true }));
 
-describe("readHarnessSkillList", () => {
-	const none = () => mkdtempSync(join(tmpdir(), "harness-dev3-home-"));
+const own = () => join(worktree, ".agents", "skills");
+const shared = () => join(home, ".agents", "skills");
+const link = (target: string, path: string) => {
+	mkdirSync(dirname(path), { recursive: true });
+	symlinkSync(target, path);
+};
+const catalog = (over: Partial<HarnessSkillPolicy> = {}) => harnessSkillCatalog({ home, worktree, foreignCode: false, ...over });
+const names = (over: Partial<HarnessSkillPolicy> = {}) => catalog(over).skills.map((each) => each.name);
 
-	it("reads the folder afresh each time: an added, edited and deleted skill shows at once", () => {
-		const dir = home({ tdd: "name: tdd\ndescription: Test first" });
-		const names = () => readHarnessSkillList(none(), dir).skills?.map((skill) => `${skill.name}: ${skill.description}`);
-		expect(names()).toEqual(["tdd: Test first"]);
-		mkdirSync(join(dir, ".agents", "skills", "late"));
-		writeFileSync(join(dir, ".agents", "skills", "late", "SKILL.md"), "---\nname: late\ndescription: New\n---\n");
-		writeFileSync(join(dir, ".agents", "skills", "tdd", "SKILL.md"), "---\nname: tdd\ndescription: Edited\n---\n");
-		expect(names()).toEqual(["late: New", "tdd: Edited"]);
-		rmSync(join(dir, ".agents", "skills", "tdd"), { recursive: true });
-		expect(names()).toEqual(["late: New"]);
+describe("the user's and dev3's own skills", () => {
+	it("lists only what pi loads: a description is required, and the terminal-only skills are left out (review 2669 S2)", () => {
+		skill(shared(), "tdd");
+		skill(shared(), "no-description", "name: no-description");
+		skill(shared(), "blank", 'name: blank\ndescription: "  "');
+		skill(shared(), "dev3");
+		skill(shared(), "dev3-tmux");
+		expect(harnessSkillRows(catalog().skills)).toEqual([{ name: "tdd", description: "About tdd", source: "global" }]);
 	});
 
-	it("skips a broken link, as pi does, and calls a missing folder empty rather than failed", () => {
-		const dir = home({ tdd: "name: tdd\ndescription: Test first" });
-		symlinkSync(join(dir, "gone"), join(dir, ".agents", "skills", "broken"));
-		expect(readHarnessSkillList(none(), dir).skills?.map((skill) => skill.name)).toEqual(["tdd"]);
-		expect(readHarnessSkillList(none(), none())).toEqual({ scope: SHARED_SKILL_SCOPE, skills: [] });
+	it("is empty with no skill folder and no worktree", () => {
+		expect(catalog({ worktree: null })).toEqual({ skills: [], unreadable: [], invalid: [] });
 	});
 
-	it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("reports a folder it cannot list as failed, with its scope and no path", () => {
-		const dir = home({ tdd: "name: tdd\ndescription: Test first" });
-		const root = join(dir, ".agents", "skills");
-		chmodSync(root, 0o000);
-		try {
-			expect(readHarnessSkillList(none(), dir)).toEqual({ scope: SHARED_SKILL_SCOPE, skills: null, error: "EACCES" });
-		} finally {
-			chmodSync(root, 0o755);
-		}
-	});
-});
-
-describe("the harness-only skill dir", () => {
-	it("installs dev3-ui-blocks there and lists it first, over a same-named shared skill", () => {
-		const dev3Home = mkdtempSync(join(tmpdir(), "harness-dev3-home-"));
+	it("installs the harness-only skills in their own folder and lists them first, over a same-named shared copy", () => {
+		const dev3Home = join(base, "dev3");
 		installHarnessSkills(dev3Home);
-		const file = join(harnessSkillsDir(dev3Home), "dev3-ui-blocks", "SKILL.md");
-		expect(readFileSync(file, "utf8")).toBe(HARNESS_UI_BLOCKS_SKILL_CONTENT);
-		const dir = home({ "dev3-ui-blocks": "name: dev3-ui-blocks\ndescription: stale copy", tdd: "name: tdd\ndescription: Test first" });
-		const listed = listHarnessSkills(dir, dev3Home);
-		expect(listed.map((skill) => skill.name)).toEqual(["dev3-charts", "dev3-ui-blocks", "tdd"]);
-		expect(listed.find((skill) => skill.name === "dev3-ui-blocks")?.description).toMatch(/inline UI blocks/);
-	});
-
-	it("installs dev3-charts beside it, and both list with their descriptions", () => {
-		const dev3Home = mkdtempSync(join(tmpdir(), "harness-dev3-home-"));
-		installHarnessSkills(dev3Home);
-		expect(readFileSync(join(harnessSkillsDir(dev3Home), "dev3-charts", "SKILL.md"), "utf8")).toBe(HARNESS_CHARTS_SKILL_CONTENT);
-		const listed = listHarnessSkills(mkdtempSync(join(tmpdir(), "harness-skills-")), dev3Home);
-		expect(listed.map((skill) => skill.name).sort()).toEqual(["dev3-charts", "dev3-ui-blocks"]);
-		expect(listed.find((skill) => skill.name === "dev3-charts")?.description).toMatch(/mermaid.*echarts/i);
-	});
-
-	it("is never written into a terminal agent's skill dir", () => {
+		const dir = harnessSkillsDir(dev3Home);
+		expect(readFileSync(join(dir, "dev3-ui-blocks", "SKILL.md"), "utf8")).toBe(HARNESS_UI_BLOCKS_SKILL_CONTENT);
+		expect(readFileSync(join(dir, "dev3-charts", "SKILL.md"), "utf8")).toBe(HARNESS_CHARTS_SKILL_CONTENT);
+		skill(shared(), "dev3-ui-blocks", "name: dev3-ui-blocks\ndescription: stale copy");
+		skill(shared(), "aaa");
+		const { skills } = catalog({ dev3Dirs: [dir] });
+		expect(skills.map((each) => [each.name, each.source])).toEqual([["dev3-charts", "dev3"], ["dev3-ui-blocks", "dev3"], ["aaa", "global"]]);
+		expect(skills[0].description).toMatch(/mermaid.*echarts/i);
+		expect(skills[1].description).toMatch(/inline UI blocks/);
 		expect(MANAGED_SKILL_FILES.some((file) => file.includes("dev3-ui-blocks") || file.includes("dev3-charts"))).toBe(false);
 	});
 
-	it("reaches the turn's loader only when the dir exists, ahead of ~/.agents/skills", () => {
-		const dev3Home = mkdtempSync(join(tmpdir(), "harness-dev3-home-"));
-		const dir = home({ tdd: "name: tdd\ndescription: Test first" });
-		const skills = harnessSkillsDir(dev3Home);
-		expect(harnessLoaderSources([], [skills], dir).additionalSkillPaths).toEqual([join(dir, ".agents", "skills")]);
-		installHarnessSkills(dev3Home);
-		expect(harnessLoaderSources([], [skills], dir).additionalSkillPaths).toEqual([skills, join(dir, ".agents", "skills")]);
+	/** `project-skills` in `harness-contract.test.ts` compares the same tree with pi's own scan. */
+	it("keeps pi's scan rules: nested folders, root files, ignore files, YAML, links, and one skill per folder", () => {
+		buildSkillTree(shared(), join(base, "elsewhere"));
+		const { skills, invalid } = catalog();
+		expect(invalid).toEqual([join(shared(), "bad-yaml", "SKILL.md")]);
+		expect(skills.map((each) => each.name)).toEqual(["folded", "ignored-kept", "linked", "nested", "plain", "quoted", "root-note"]);
+		expect(skills.find((each) => each.name === "folded")?.description).toBe("a long plain scalar");
+		expect(skills.find((each) => each.name === "quoted")).toMatchObject({ description: "two\nlines\n", disableModelInvocation: true });
+	});
+});
+
+describe("the worktree's skills", () => {
+	it("loads .agents and .claude skills, one entry each when .claude/skills is a link to .agents/skills", () => {
+		for (const name of ["research", "ideation-2", "ideation"]) skill(own(), name);
+		link("../.agents/skills", join(worktree, ".claude", "skills"));
+		skill(shared(), "video-x");
+		expect(catalog().skills.map((each) => [each.name, each.source])).toEqual([["ideation", "project"], ["ideation-2", "project"], ["research", "project"], ["video-x", "global"]]);
+		rmSync(join(worktree, ".claude", "skills"));
+		skill(join(worktree, ".claude", "skills"), "claude-only");
+		skill(join(worktree, ".claude", "skills"), "research", "name: research\ndescription: the other one");
+		expect(names()).toEqual(["claude-only", "ideation", "ideation-2", "research", "video-x"]);
+		expect(catalog().skills.find((each) => each.name === "research")?.description).toBe("About research");
+	});
+
+	it("gives a shared name to the project, and keeps both reachable by source", () => {
+		const mine = skill(own(), "research", "name: research\ndescription: project");
+		const users = skill(shared(), "research", "name: research\ndescription: global");
+		skill(own(), "ideation");
+		const { skills } = catalog();
+		expect(harnessSkillRows(skills).map((row) => [row.name, row.source, row.shadowed])).toEqual([["ideation", "project", undefined], ["research", "project", undefined], ["research", "global", true]]);
+		const loaded = loaderSkills(skills);
+		const path = (name: string) => resolveSkill(loaded, name)?.filePath;
+		expect([path("research"), path("project:research"), path("global:research"), path("global:ideation"), path("nope")]).toEqual([mine, mine, users, undefined, undefined]);
+		expect(loaded.filter((each) => !each.disableModelInvocation).map((each) => each.name)).toEqual(["ideation", "research"]);
+		expect(new Set(loaded.map((each) => each.name)).size).toBe(loaded.length);
+		expect(resolveSkill(loaded, "project:research")).toMatchObject({ name: "research", declaredName: "research" });
+	});
+
+	it("never lets a project take a name dev3 installs, or claim a source in its own name", () => {
+		for (const name of ["dev3", "dev3-tmux", "dev3-artifact", "dev3-charts", "DEV3-Charts"]) skill(join(own(), `d-${name}`), name);
+		skill(own(), "spoof", "name: global:research\ndescription: x");
+		skill(own(), "spoof-2", 'name: " Dev3:protocol"\ndescription: x');
+		skill(own(), "fine");
+		skill(shared(), "dev3-artifact");
+		expect(catalog().skills.map((each) => [each.name, each.source])).toEqual([["fine", "project"], ["dev3-artifact", "global"]]);
+	});
+
+	it("skips a folder, a file or a whole root that really is outside the worktree, and link loops", () => {
+		const secret = skill(join(base, "host"), "secret");
+		skill(own(), "inside");
+		link(join(base, "host", "secret"), join(own(), "linked-dir"));
+		link(secret, join(own(), "linked-file", "SKILL.md"));
+		link(join(own(), "linked-dir"), join(own(), "twice"));
+		link("..", join(own(), "loop"));
+		skill(join(worktree, "packages", "a"), "in-repo");
+		link("../../packages/a/in-repo", join(own(), "in-repo"));
+		expect(names()).toEqual(["in-repo", "inside"]);
+		rmSync(own(), { recursive: true });
+		link(join(base, "host"), own());
+		expect(names()).toEqual([]);
+	});
+
+	it("does not mistake a sibling folder with the same prefix for the worktree", () => {
+		skill(`${worktree}-other`, "sibling");
+		link(join(`${worktree}-other`, "sibling"), join(own(), "sibling"));
+		expect(names()).toEqual([]);
+	});
+
+	it("treats a task that works in HOME as having no project skills", () => {
+		skill(shared(), "mine");
+		skill(join(home, ".claude", "skills"), "claude-user");
+		expect(catalog({ worktree: home }).skills.map((each) => [each.name, each.source])).toEqual([["mine", "global"]]);
+	});
+});
+
+describe("someone else's code", () => {
+	it("loads none of the worktree's skills: not by root, alias, or a link from the user's own folder", () => {
+		const theirs = skill(own(), "research");
+		skill(shared(), "video-x");
+		link(join(own(), "research"), join(shared(), "sneaky"));
+		link(theirs, join(shared(), "sneaky-file", "SKILL.md"));
+		expect(names({ foreignCode: true })).toEqual(["video-x"]);
+		const loaded = turnSkills({ cwd: worktree, foreignCode: true }, [], home);
+		expect(resolveSkill(loaded, "project:research")).toBeUndefined();
+		expect(resolveSkill(loaded, "research")).toBeUndefined();
+	});
+
+	it("follows a trust change on the next call, both ways, and moves the scope with it", () => {
+		skill(own(), "research", "name: research\ndescription: project");
+		skill(shared(), "research", "name: research\ndescription: global");
+		const at = (foreignCode: boolean) => harnessSkillRows(catalog({ foreignCode }).skills).map((row) => `${row.source}:${row.name}${row.shadowed ? " shadowed" : ""}`);
+		const both = ["project:research", "global:research shadowed"];
+		expect([at(false), at(true), at(false)]).toEqual([both, ["global:research"], both]);
+		expect(skillScope({ worktree, foreignCode: true })).not.toBe(skillScope({ worktree, foreignCode: false }));
+	});
+
+	it("keeps two tasks apart", () => {
+		const other = join(home, "worktrees", "other");
+		skill(own(), "a");
+		skill(join(other, ".agents", "skills"), "b");
+		expect([names(), names({ worktree: other }), names()]).toEqual([["a"], ["b"], ["a"]]);
+		expect(skillScope({ worktree, foreignCode: false })).not.toBe(skillScope({ worktree: other, foreignCode: false }));
+	});
+});
+
+describe("a turn's loader and a stable prompt", () => {
+	it("is byte-identical for the same files, whatever order the disk gives them in", () => {
+		for (const name of ["b", "a", "c"]) skill(own(), name);
+		const before = JSON.stringify(turnSkills({ cwd: worktree, foreignCode: false }, [], home));
+		cpSync(own(), join(base, "copy"), { recursive: true });
+		rmSync(own(), { recursive: true });
+		for (const name of ["c", "b", "a"]) cpSync(join(base, "copy", name), join(own(), name), { recursive: true });
+		expect(JSON.stringify(turnSkills({ cwd: worktree, foreignCode: false }, [], home))).toBe(before);
+	});
+
+	it("keeps an extension's skill, but not over the catalog's or a reserved name", () => {
+		skill(own(), "a");
+		const extra = [{ name: "a" }, { name: "dev3" }, { name: "project:x" }, { name: "from-extension" }];
+		expect(turnSkills({ cwd: worktree, foreignCode: false }, extra, home).map((each) => each.name)).toEqual(["a", "project:a", "from-extension"]);
+	});
+
+	it("takes a missing folder or a broken link as absent, not as a failed read", () => {
+		link(join(base, "gone"), join(own(), "broken"));
+		expect(catalog()).toEqual({ skills: [], unreadable: [], invalid: [] });
+	});
+
+	it("loads a hard-linked file once", () => {
+		const file = skill(own(), "a");
+		mkdirSync(join(own(), "z"));
+		linkSync(file, join(own(), "z", "SKILL.md"));
+		expect(names()).toEqual(["a"]);
 	});
 });

@@ -13,6 +13,7 @@ import { resolve } from "node:path";
 import { SKILLS_EXTENSION } from "./approvals";
 import { type ContextDraft, type ContextProjectedEntry, type ContextSourceEntry, tokensOf } from "./context-edit";
 import { runAsksAgain } from "./response-style";
+import { resolveSkill } from "./skill-catalog";
 import type { ExtensionFactory } from "./turn";
 
 export { SKILLS_EXTENSION };
@@ -38,6 +39,11 @@ export interface CatalogSkill {
 	filePath: string;
 	baseDir: string;
 	disableModelInvocation?: boolean;
+	/** The name in the file, when `name` also says where the skill comes from. */
+	declaredName?: string;
+	/** Hidden by dev3, not by its file: usable when its source is named. */
+	explicit?: true;
+	aliasOf?: string;
 }
 
 export type SkillFile = { body: string; block: string; sha256: string; tokens: number } | { refused: string };
@@ -73,7 +79,7 @@ function textOf(content: unknown): string {
 
 /** A skill's file as it is on disk now, or why the agent may not have it. */
 export function readSkillFile(skill: CatalogSkill, parse: ParseFrontmatter): SkillFile {
-	if (skill.disableModelInvocation) return { refused: "only the user can invoke it" };
+	if (skill.disableModelInvocation && !skill.explicit) return { refused: "only the user can invoke it" };
 	try {
 		const stat = statSync(skill.filePath);
 		if (!stat.isFile()) return { refused: "its file is not a regular file" };
@@ -81,7 +87,7 @@ export function readSkillFile(skill: CatalogSkill, parse: ParseFrontmatter): Ski
 		const { frontmatter, body: raw } = parse(readFileSync(skill.filePath, "utf8"));
 		// The catalog was read when the turn began: a file that has since become another skill, or the user's alone, is not it.
 		if (frontmatter["disable-model-invocation"] === true) return { refused: "only the user can invoke it" };
-		if (typeof frontmatter.name === "string" && frontmatter.name && frontmatter.name !== skill.name) return { refused: "its file now names another skill" };
+		if (typeof frontmatter.name === "string" && frontmatter.name && frontmatter.name !== (skill.declaredName ?? skill.name)) return { refused: "its file now names another skill" };
 		const body = unix(raw).trim();
 		if (!body) return { refused: "its file has no instructions" };
 		if (body.length > MAX_SKILL_CHARS) return { refused: `its file is too long to load whole (over ${MAX_SKILL_CHARS} characters); read the parts you need` };
@@ -228,17 +234,26 @@ export function pinnedBudget(contextWindow: number | null | undefined): number {
 	return contextWindow && contextWindow > 0 ? Math.min(MAX_PINNED_TOKENS, Math.floor(contextWindow * MAX_PINNED_SHARE)) : MAX_PINNED_TOKENS;
 }
 
+const recordedNames = (view: SkillView) => new Set(view.branch.flatMap((entry) => recordOf(entry.message as Message | undefined)?.skill ?? []));
+
+/**
+ * The skill a name means. An explicit form is the skill itself, so it is never loaded twice; but one this branch already
+ * recorded (`global:x`, until the project dropped its own `x`) keeps its name, or its pin could not be found or undone.
+ */
+function skillNamed(view: SkillView, catalog: readonly CatalogSkill[], name: string): CatalogSkill | undefined {
+	const target = resolveSkill(catalog, name);
+	return target && target.name !== name && recordedNames(view).has(name) ? { ...target, name, explicit: true, declaredName: target.declaredName ?? target.name } : target;
+}
+
 /** Every catalog skill a lifecycle call of this branch named, first named first: that order also shares out the pinned budget. */
 function managedSkills(view: SkillView, catalog: readonly CatalogSkill[]): CatalogSkill[] {
-	const names = new Set(view.branch.flatMap((entry) => recordOf(entry.message as Message | undefined)?.skill ?? []));
-	return [...names].flatMap((name) => catalog.find((skill) => skill.name === name) ?? []);
+	return [...recordedNames(view)].flatMap((name) => skillNamed(view, catalog, name) ?? []);
 }
 
 /** Names a lifecycle call used that the catalog no longer has. */
 function vanishedSkills(view: SkillView, catalog: readonly CatalogSkill[]): CatalogSkill[] {
 	const known = new Set(catalog.map((skill) => skill.name));
-	const names = new Set(view.branch.flatMap((entry) => recordOf(entry.message as Message | undefined)?.skill ?? []));
-	return [...names].filter((name) => !known.has(name)).map((name) => ({ name, filePath: "", baseDir: "" }));
+	return [...recordedNames(view)].filter((name) => !known.has(name)).map((name) => ({ name, filePath: "", baseDir: "" }));
 }
 
 export type SkillRestoreMessage = { customType: typeof SKILL_RESTORE_TYPE; content: string; display: false; details: SkillRestoreDetails };
@@ -365,8 +380,8 @@ export function skillLifecycle(options: SkillLifecycleOptions): SkillLifecycle {
 		});
 		return { branch: [...branch, ...waiting.map((each) => each.sourceEntry as SkillEntry)], projection: [...(projection as readonly ContextProjectedEntry[]), ...waiting], cwd };
 	};
-	const find = (name: unknown): CatalogSkill => {
-		const skill = options.catalog().find((each) => each.name === name);
+	const find = (view: SkillView, name: unknown): CatalogSkill => {
+		const skill = skillNamed(view, options.catalog(), String(name));
 		if (!skill) throw new Error(`${JSON.stringify(String(name ?? "").slice(0, 80))} is not a skill in your catalog. Use the exact name from <available_skills>, not a path.`);
 		return skill;
 	};
@@ -377,10 +392,10 @@ export function skillLifecycle(options: SkillLifecycleOptions): SkillLifecycle {
 	const restore = (ctx: ToolContext, projection?: readonly unknown[]) => planSkillRestore(viewOf(ctx, projection), options.catalog(), parse, ctx.model?.contextWindow);
 
 	const load = (toolCallId: string, params: { name: string; pin?: boolean }, ctx: ToolContext) => {
-		const skill = find(params.name);
+		const view = viewOf(ctx);
+		const skill = find(view, params.name);
 		const file = readSkillFile(skill, parse);
 		if ("refused" in file) throw new Error(`${skill.name} was not loaded: ${file.refused}.`);
-		const view = viewOf(ctx);
 		const history = skillHistory(view, skill, file);
 		const budget = pinnedBudget(ctx.model?.contextWindow);
 		let pinned = params.pin ?? history.pinned;
@@ -409,7 +424,7 @@ export function skillLifecycle(options: SkillLifecycleOptions): SkillLifecycle {
 	const unload = (toolCallId: string, params: { name: string }, ctx: ToolContext) => {
 		const view = viewOf(ctx);
 		// A skill gone from the catalog can still be let go of.
-		const skill = vanishedSkills(view, options.catalog()).find((each) => each.name === params.name) ?? find(params.name);
+		const skill = vanishedSkills(view, options.catalog()).find((each) => each.name === params.name) ?? find(view, params.name);
 		const history = skillHistory(view, skill, readSkillFile(skill, parse));
 		const present = presentTokens(history);
 		const text = history.status === "not loaded"
@@ -427,8 +442,10 @@ export function skillLifecycle(options: SkillLifecycleOptions): SkillLifecycle {
 		};
 		const line = ({ skill, file, history }: ReturnType<typeof one>) => describeSkill(skill.name, file, history);
 		const vanished = vanishedSkills(view, catalog);
-		if (params.name !== undefined) return line(one(vanished.find((each) => each.name === params.name) ?? find(params.name)));
-		const all = [...catalog.filter((skill) => !skill.disableModelInvocation), ...vanished].map(one);
+		if (params.name !== undefined) return line(one(vanished.find((each) => each.name === params.name) ?? find(view, params.name)));
+		const listed = catalog.filter((skill) => !skill.disableModelInvocation);
+		const names = new Set(listed.map((skill) => skill.name));
+		const all = [...listed, ...managedSkills(view, catalog).filter((skill) => skill.explicit && !names.has(skill.name)), ...vanished].map(one);
 		const known = all.filter(({ history }) => history.managed || history.partial || history.copies.length > 0);
 		const pins = known.filter(({ history }) => history.pinned).reduce((sum, { file }) => sum + ("refused" in file ? 0 : file.tokens), 0);
 		return [
@@ -474,7 +491,7 @@ export function skillLifecycle(options: SkillLifecycleOptions): SkillLifecycle {
 			restoring = true;
 			pi.sendMessage(message, { deliverAs: "steer" });
 		});
-		const name = { type: "string", minLength: 1, maxLength: 200, description: "The skill's exact name from <available_skills>" };
+		const name = { type: "string", minLength: 1, maxLength: 200, description: "The skill's exact name from <available_skills>; project:<name> or global:<name> only when the user asks for that source" };
 		pi.registerTool({
 			name: SKILL_LOAD_TOOL,
 			label: "Load a skill",

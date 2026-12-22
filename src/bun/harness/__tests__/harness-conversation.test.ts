@@ -3351,6 +3351,21 @@ describe("steering a running turn and queueing for after it", () => {
 		await ended(1);
 	});
 
+	it("queues a steer once the task became someone else's code: the running turn still holds the project's skills", async () => {
+		const { conversations } = service();
+		await conversations.send(project, task, "work");
+		const foreign = { ...task, foreignCode: true };
+		liveTask = foreign;
+		expect(await conversations.steer(project, foreign, "/skill:project:research go")).toMatchObject({ mode: "queued" });
+		expect(steered).toEqual([]);
+		release();
+		await vi.waitFor(() => expect(requests).toHaveLength(2));
+		expect(requests[1]).toMatchObject({ foreignCode: true });
+		expect(requests[1].prompt).toContain("/skill:project:research go");
+		release();
+		await ended(2);
+	});
+
 	it("records a steer before the worker hears of it, shows it pending, and pushes its row once pi took it", async () => {
 		const { conversations } = service();
 		const { runId } = await conversations.send(project, task, "work");

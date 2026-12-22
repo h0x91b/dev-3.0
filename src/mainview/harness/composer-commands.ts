@@ -1,5 +1,5 @@
 import { type HarnessModelOption, type HarnessModelRef, type HarnessThinkingLevel, isHarnessThinkingLevel } from "../../shared/harness-conversation";
-import type { AgentSkillInfo } from "../../shared/types";
+import type { HarnessSkillInfo, HarnessSkillSource } from "../../shared/types";
 import type { TranslationKey } from "../i18n";
 import { filterSkills } from "../hooks/useSkillAutocomplete";
 
@@ -20,10 +20,14 @@ export interface ComposerSuggestion {
 	/** Replaces the typed token. */
 	insert: string;
 	description: string | { key: TranslationKey };
+	/** A skill's origin, shown at the end of its row. */
+	source?: HarnessSkillSource;
 }
 
 const MAX_SUGGESTIONS = 8;
 const SKILL_PREFIX = "skill:";
+/** A typed `project:` or `global:` narrows the list to that source, and alone brings up a skill the project replaces. */
+const SOURCE_PREFIX = /^(project|global):/i;
 /** A `/` that starts the message or follows whitespace, then the name typed up to the caret. */
 const TOKEN_BEFORE_CARET = /(?:^|\s)\/([\w:-]*)$/;
 
@@ -59,7 +63,7 @@ export function completeSuggestion(text: string, token: SuggestionToken, insert:
  * Commands first, then the skills a turn loads; `skill:` narrows to skills. Commands run only as a whole message,
  * so a token inside one offers skills alone: pi expands that `/skill:` only at the start, elsewhere the model reads it.
  */
-export function composerSuggestions(query: string, skills: readonly AgentSkillInfo[], { commands: withCommands = true } = {}): ComposerSuggestion[] {
+export function composerSuggestions(query: string, skills: readonly HarnessSkillInfo[], { commands: withCommands = true } = {}): ComposerSuggestion[] {
 	const skillQuery = query.toLowerCase().startsWith(SKILL_PREFIX) ? query.slice(SKILL_PREFIX.length) : query;
 	const commands = !withCommands || query.includes(":")
 		? []
@@ -69,12 +73,18 @@ export function composerSuggestions(query: string, skills: readonly AgentSkillIn
 				insert: command.takesArgs ? `/${command.name} ` : `/${command.name}`,
 				description: { key: command.description },
 			}));
-	const skillItems = filterSkills(skills, skillQuery).map((skill) => ({
-		key: `skill:${skill.name}`,
-		label: `/${SKILL_PREFIX}${skill.name}`,
-		insert: `/${SKILL_PREFIX}${skill.name} `,
-		description: skill.description,
-	}));
+	const source = SOURCE_PREFIX.exec(skillQuery)?.[1].toLowerCase();
+	const offered = source ? skills.filter((skill) => skill.source === source) : skills.filter((skill) => !skill.shadowed);
+	const skillItems = filterSkills(offered, source ? skillQuery.slice(source.length + 1) : skillQuery).map((skill) => {
+		const command = source ? `${source}:${skill.name}` : skill.name;
+		return {
+			key: `skill:${skill.source}:${skill.name}`,
+			label: `/${SKILL_PREFIX}${command}`,
+			insert: `/${SKILL_PREFIX}${command} `,
+			description: skill.description,
+			source: skill.source,
+		};
+	});
 	return [...commands, ...skillItems].slice(0, MAX_SUGGESTIONS);
 }
 

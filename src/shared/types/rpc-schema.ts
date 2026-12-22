@@ -1153,7 +1153,7 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; subagentId: string; entryId?: string };
 				response: HarnessSubagentTranscript | null;
 			};
-			/** The skills a dev3 turn loads, offered after `/skill:` in the composer. */
+			/** The skills this task's next turn loads, offered after `/skill:` in the composer. */
 			listHarnessSkills: {
 				params: { taskId: string; projectId: string };
 				response: HarnessSkillList;

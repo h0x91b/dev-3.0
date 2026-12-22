@@ -270,6 +270,7 @@ export function _resetComposerMemory(): void {
 const MAX_NAMED_SKILLS = 3;
 const skillNames = (names: string[]) => names.slice(0, MAX_NAMED_SKILLS).join(", ") + (names.length > MAX_NAMED_SKILLS ? "…" : "");
 
+const SKILL_SOURCE_LABELS = { dev3: "harness.skillFromDev3", project: "harness.skillFromProject", global: "harness.skillFromGlobal" } as const;
 const MAX_INPUT_HEIGHT_PX = 200;
 /** Queue and Steer give up their key caps, then their words, before their row wraps: a draft must not move the chat. */
 const STEER_ACTION =
@@ -1409,6 +1410,11 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 								>
 									<span className="shrink-0 font-medium">{suggestion.label}</span>
 									<span className="truncate text-xs text-fg-muted">{typeof suggestion.description === "string" ? suggestion.description : t(suggestion.description.key)}</span>
+									{suggestion.source && (
+										<span className="ms-auto shrink-0 ps-2 text-xs text-fg-3" data-skill-source={suggestion.source}>
+											{t(SKILL_SOURCE_LABELS[suggestion.source])}
+										</span>
+									)}
 								</button>
 							))}
 						</div>

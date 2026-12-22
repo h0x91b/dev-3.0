@@ -12,7 +12,7 @@ import { appendLedger } from "./ledger";
 import { randomUUID } from "node:crypto";
 import type { HarnessMcpLaunch } from "./mcp-servers";
 import { bindParkedMcp, MCP_STARTUP_WAIT_MS, mcpExtensionOptions, McpStatusRecorder, STALE_MCP_CALL_TEXT, staleMcpCall } from "./mcp-turn";
-import { existsSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { lunaCompaction } from "./luna-compaction";
@@ -29,8 +29,8 @@ import type { HarnessParkedCall } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
 import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
-import { withoutTerminalSkills } from "./skills";
 import { skillLifecycle, SKILLS_EXTENSION } from "./skill-lifecycle";
+import { turnSkills } from "./skill-catalog";
 import { harnessContextFiles, type InstructionSkip, readUserGlobalInstructions, renderUserGlobalInstructions } from "./instruction-files";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
 import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SUBAGENT_ROLES, SubagentPool, subagentExtension } from "./subagents";
@@ -171,15 +171,13 @@ export function cancelGuard(signal: AbortSignal): ExtensionFactory {
 /**
  * What a turn's loader reads besides dev3's own list. pi auto-loads extensions, packages, skills, prompt
  * templates, themes and a `SYSTEM.md` from the agent dir, with no consent; the harness turns all of that off.
- * Skills keep `~/.agents/skills` (HOME as pi reads it), where dev3 installs its own.
+ * Skills come from dev3's catalog instead (`turnSkills`).
  */
-export function harnessLoaderSources(extensionPaths: string[] = [], skillPaths: string[] = [], home = process.env.HOME || homedir()) {
-	const sharedSkills = join(home, ".agents", "skills");
+export function harnessLoaderSources(extensionPaths: string[] = []) {
 	return {
 		noExtensions: true,
 		additionalExtensionPaths: extensionPaths,
 		noSkills: true,
-		additionalSkillPaths: [...skillPaths, sharedSkills].filter((dir) => existsSync(dir)),
 		noPromptTemplates: true,
 		noThemes: true,
 		// A set source is never discovered: `<agentDir>/SYSTEM.md` would replace pi's base prompt. Empty means pi's own.
@@ -696,7 +694,7 @@ export function startHarnessTurn(
 			settingsManager,
 			// Never undefined: pi would then discover an `APPEND_SYSTEM.md` in the agent dir or the project.
 			appendSystemPrompt: systemParts.map((part) => part.text),
-			...harnessLoaderSources(request.extensionPaths, request.skillPaths, home),
+			...harnessLoaderSources(request.extensionPaths),
 			agentsFilesOverride: (base) => {
 				droppedFiles = [];
 				return {
@@ -708,8 +706,8 @@ export function startHarnessTurn(
 					}),
 				};
 			},
-			// The terminal protocol would contradict the harness body this turn carries (no panes, turns own the status).
-			skillsOverride: withoutTerminalSkills,
+			// Runs on every reload of the loader, so each one reads the files again under this request's trust.
+			skillsOverride: (base) => ({ ...base, skills: turnSkills(request, base.skills, home) as typeof base.skills }),
 			// The CLI adds these itself; the SDK does not (docs/sdk.md).
 			extensionFactories: [
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },

@@ -22,8 +22,10 @@ import { appendLedger, readLedger } from "../../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../../lock";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, type HarnessWorkerStats, CONTEXT_MANIFEST_EVENT, SUBAGENT_CONFIRM_WAIT } from "../../protocol";
 import { runHarnessTaskTurn } from "../../run-turn";
-import { listHarnessSkills } from "../../skills";
 import { harnessSessionId } from "../../ledger";
+import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
+import { harnessSkillCatalog, harnessSkillRows } from "../../skill-catalog";
+import { buildSkillTree, writeSkill } from "./skill-tree";
 import { argsHash } from "../../approvals";
 import { findHarnessSessionFile, readHarnessTranscript, readHarnessUsage } from "../../transcript";
 import { readSessionHeaderVersion } from "../../versions";
@@ -710,7 +712,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const from = fake.requests.length;
 			await turn({ sessionId: "skill-refresh", prompt });
 			const { system, raw } = fake.requests[from];
-			return { system, raw, listed: listHarnessSkills().map((skill) => skill.name) };
+			return { system, raw, listed: harnessSkillCatalog({ worktree: null, foreignCode: false }).skills.map((skill) => skill.name) };
 		};
 		const first = await refresh("first");
 		const unchanged = await refresh("unchanged");
@@ -2277,6 +2279,129 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		chmodSync(globalFile, 0o644);
 		await worker.terminate();
 		return { fresh, resumed, edited, subagent, foreign, escaped, escapedTwice, inRepoLink, aliased, broken, cyclic, fifo, directory, unreadable, runningAsRoot };
+	},
+
+	/**
+	 * The user's report, synthetic: the worktree has ideation, ideation-2 and research (`.claude/skills` links to
+	 * `.agents/skills`), the project checkout has no ideation-2, and HOME has another research and video-x.
+	 */
+	async "project-skills"() {
+		const home = process.env.HOME as string;
+		const global = join(home, ".agents", "skills");
+		const skills = join(worktree, ".agents", "skills");
+		const checkout = join(workDir, "project", ".agents", "skills");
+		for (const name of ["ideation", "ideation-2", "research"]) writeSkill(skills, name, undefined, `PROJECT-BODY-${name}`);
+		for (const name of ["ideation", "research"]) writeSkill(checkout, name, undefined, `STALE-CHECKOUT-${name}`);
+		mkdirSync(join(worktree, ".claude"), { recursive: true });
+		symlinkSync("../.agents/skills", join(worktree, ".claude", "skills"));
+		writeSkill(global, "research", "name: research\ndescription: My own research", "GLOBAL-BODY-research");
+		writeSkill(global, "video-x", undefined, "GLOBAL-BODY-video-x");
+		const other = join(workDir, "other-worktree");
+		writeSkill(join(other, ".agents", "skills"), "other-only", undefined, "OTHER-BODY");
+		const worker = spawnWorker();
+		const listed = (system: string) => [...system.matchAll(/<skill>\s*<name>([^<]*)<\/name>[\s\S]*?<location>([^<]*)<\/location>/g)].map((match) => `${match[1]} ${match[2].replace(workDir, "")}`);
+		const turn = async (prompt: string, overrides: Partial<HarnessTurnRequest> = {}) => {
+			const before = fake.requests.length;
+			const { result } = await observe(worker, request({ sessionId: "skills", model: { provider: "fake", id: "fake-text" }, prompt, ...overrides }));
+			const sent = fake.requests.slice(before);
+			return { outcome: result.outcome, error: result.error, text: sent[0]?.lastText ?? "", systems: sent.map((r) => r.system), listed: sent.map((r) => listed(r.system)) };
+		};
+		const rows = harnessSkillRows(harnessSkillCatalog({ worktree, foreignCode: false }).skills).map((row) => `${row.source}:${row.name}${row.shadowed ? " shadowed" : ""}`);
+		const plain = await turn("hello");
+		const again = await turn("hello again");
+		const bare = await turn("/skill:research one");
+		const project = await turn("/skill:project:research two");
+		const globalOne = await turn("/skill:global:research three");
+		const { messages } = await readHarnessTranscript(sessionDir, "skills");
+		const otherTask = await turn("/skill:ideation x", { cwd: other, sessionId: "other" });
+		const backHere = await turn("/skill:ideation-2 x");
+		const child = await turn("spawn fake-text", { sessionId: "parent", model: { provider: "fake", id: "fake-subagent" } });
+		const reload = await turn("/reload-now", { sessionId: "reload", extensionPaths: [join(extDir, "reload.ts")] });
+		const reloaded = await turn("after", { sessionId: "reload", extensionPaths: [join(extDir, "reload.ts")] });
+		// The same chat, now someone else's code: also through a link from the user's own folder.
+		symlinkSync(join(skills, "ideation"), join(global, "sneaky"));
+		const foreign = await turn("/skill:project:ideation x", { foreignCode: true, projectTrusted: true });
+		const foreignSneaky = await turn("/skill:sneaky x", { foreignCode: true });
+		const foreignResearch = await turn("/skill:research x", { foreignCode: true });
+		rmSync(join(global, "sneaky"));
+		writeSkill(skills, "added", undefined, "ADDED-BODY");
+		rmSync(join(skills, "ideation-2"), { recursive: true });
+		const changed = await turn("changed files");
+		await worker.terminate();
+		const tree = join(workDir, "tree-home");
+		buildSkillTree(join(tree, ".agents", "skills"), join(workDir, "elsewhere"));
+		// Here and not in a unit test: Bun's realpath fails on a folder it cannot read, Node's does not.
+		const locked = [global, skills].map((folder) => {
+			chmodSync(folder, 0);
+			try {
+				return harnessSkillCatalog({ worktree, foreignCode: false }).unreadable.map((each) => each.code);
+			} finally {
+				chmodSync(folder, 0o755);
+			}
+		});
+		const pick = (each: { name: string; description: string; filePath: string; baseDir: string; disableModelInvocation: boolean }) => [each.name, each.description, each.filePath, each.baseDir, each.disableModelInvocation];
+		const byName = (a: unknown[], b: unknown[]) => (String(a[0]) < String(b[0]) ? -1 : 1);
+		return {
+			plain, again, bare, project, global: globalOne, otherTask, backHere, child, reload: reload.outcome, reloaded, foreign, foreignSneaky, foreignResearch, changed,
+			typed: messages.flatMap((message) => (message.role === "user" ? [message.text] : [])),
+			rows,
+			locked,
+			parity: {
+				pi: loadSkillsFromDir({ dir: join(tree, ".agents", "skills"), source: "path" }).skills.map(pick).sort(byName),
+				dev3: harnessSkillCatalog({ home: tree, worktree: null, foreignCode: false }).skills.map(pick).sort(byName),
+			},
+		};
+	},
+
+	/** Pins and loads when a project skill replaces a global one, then goes away with its file or with the task's trust. */
+	async "project-skill-pins"() {
+		const home = process.env.HOME as string;
+		const global = join(home, ".agents", "skills");
+		const skills = join(worktree, ".agents", "skills");
+		const body = (tag: string) => `${tag}\n${Array.from({ length: 40 }, (_, i) => `${i + 1}. ${tag} rule ${i + 1}: check it first.`).join("\n")}`;
+		writeSkill(skills, "research", undefined, body("PROJECT-BODY-research"));
+		writeSkill(skills, "ideation", undefined, body("PROJECT-BODY-ideation"));
+		writeSkill(global, "research", undefined, body("GLOBAL-BODY-research"));
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		const worker = spawnWorker();
+		const load = (name: string, pin?: boolean) => ({ name: "skill_load", args: { name, ...(pin === undefined ? {} : { pin }) } });
+		const status = (name?: string) => ({ name: "skill_status", args: name ? { name } : {} });
+		const turn = async (sessionId: string, prompt: string, script: (typeof fake.skillScript)[number][], overrides: Partial<HarnessTurnRequest> = {}) => {
+			fake.skillScript.splice(0, Number.POSITIVE_INFINITY, ...script);
+			const from = fake.requests.length;
+			const observed = await observe(worker, request({ sessionId, prompt, model: { provider: "fake", id: "fake-skill" }, ...overrides }));
+			const sent = fake.requests.slice(from).filter((r) => r.tools.length > 0);
+			const last = sent[sent.length - 1]?.raw.join("\n") ?? "";
+			const count = (tag: string) => last.split(`${tag} rule 40:`).length - 1;
+			return {
+				outcome: observed.result.outcome, tools: observed.toolResults, said: last,
+				bodies: { project: count("PROJECT-BODY-research"), global: count("GLOBAL-BODY-research"), ideation: count("PROJECT-BODY-ideation") },
+				listed: [...(sent[0]?.system ?? "").matchAll(/<skill>\s*<name>([^<]*)<\/name>/g)].map((match) => match[1]),
+			};
+		};
+		const compact = (sessionId: string, overrides: Partial<HarnessTurnRequest> = {}) => turn(sessionId, "/compact", [], { compact: {}, ...overrides });
+
+		const both = await turn("pins", "pin both", [[load("research", true)], [load("project:research")], [load("global:research", true)], [status()]]);
+		await compact("pins");
+		const kept = await turn("pins", "go on", [[status()]]);
+		await turn("revoked", "pin", [[load("research", true)], [load("ideation", true)]]);
+		await compact("revoked", { foreignCode: true });
+		const revoked = await turn("revoked", "go on", [[status()], [load("project:ideation")], [load("research")]], { foreignCode: true });
+
+		await turn("bare", "pin", [[load("research", true)]]);
+		rmSync(join(skills, "research"), { recursive: true });
+		await compact("pins");
+		const removed = await turn("pins", "local one is gone", [[status()], [{ name: "skill_unload", args: { name: "global:research" } }], [status("global:research")]]);
+		await compact("bare");
+		const bare = await turn("bare", "go on", [[load("research")]]);
+		const invoked = await turn("invoked", "/skill:research x", []);
+		// The other way round: a pinned global one is replaced by a new project one.
+		await turn("replaced", "pin", [[load("research", true)]]);
+		writeSkill(skills, "research", undefined, body("PROJECT-BODY-research"));
+		await compact("replaced");
+		const replaced = await turn("replaced", "go on", [[load("research")]]);
+		await worker.terminate();
+		return { both, kept, revoked, removed, bare, invoked, replaced };
 	},
 
 	async "account-dir-resources"() {
