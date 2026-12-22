@@ -322,6 +322,8 @@ The full catalog of the inline UI block: a fenced block tagged `dev3` holding st
 
 **Mid-conversation discovery limit:** a harness lists its skills when the session starts. A session that was already running when dev-3.0 first wrote this file will not offer `/dev3-coordinator` until it restarts; the underlying command works regardless.
 
+**Who asks to complete a child:** the child does; the coordinator asks only for finished children that never asked. The rule is in the brief and in the shared protocol, so it also reaches a coordinator with an older saved brief: dev3 Agent on its next turn, Claude, Codex, omp, pi, Copilot and agy on launch or resume, Cursor and OpenCode only on a fresh launch, Gemini through its skill file. See [`children-request-their-own-completion`](decisions/2026/12/22/children-request-their-own-completion.md).
+
 For Gemini CLI specifically, dev-3.0 installs these managed skills only via the shared `~/.agents/skills/` alias. Gemini also discovers `~/.gemini/skills/`, but duplicating the same skill name in both user-scope directories triggers same-tier conflict warnings and the alias already has precedence.
 
 omp does not read that shared `~/.agents/skills/` alias; it reads `~/.omp/agent/skills/` plus the
