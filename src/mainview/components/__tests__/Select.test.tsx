@@ -228,6 +228,24 @@ describe("Select — searchable + creatable", () => {
 		expect(onChange).toHaveBeenLastCalledWith("__action__");
 	});
 
+	it("highlights no alwaysShow row when a key typed on the closed trigger matches nothing else", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		const withAction: SelectOption[] = [
+			{ value: "alpha", label: "Alpha" },
+			{ value: "__action__", label: "+ Connect", alwaysShow: true },
+		];
+		render(<Select value="alpha" options={withAction} searchable searchPlaceholder="Filter models" onChange={onChange} />);
+		openBtn().focus();
+		await user.keyboard("z{Enter}");
+		expect(onChange).not.toHaveBeenCalled();
+
+		await user.keyboard("{Escape}");
+		openBtn().focus();
+		await user.keyboard("a{Enter}");
+		expect(onChange).toHaveBeenLastCalledWith("alpha");
+	});
+
 	it("blurs the user's own values in streamer mode: listed, typed and off-list ones, and the filter text", async () => {
 		const user = userEvent.setup();
 		render(<Select value="off-list" options={modes} allowCustom privateValues onChange={() => {}} />);

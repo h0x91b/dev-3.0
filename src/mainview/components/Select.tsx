@@ -453,6 +453,8 @@ function Select({
 	}
 
 	const seeding = useRef(false);
+	/** The seed typed so far, which `query` state has not caught up with mid-burst. */
+	const seedText = useRef("");
 	useEffect(() => {
 		seeding.current = false;
 	}, [open]);
@@ -584,13 +586,16 @@ function Select({
 					if (open) return;
 					e.preventDefault();
 					// Keys landing before the panel's field takes focus extend the seed instead of replacing it.
-					if (seeding.current) setQuery((q) => q + e.key);
-					else {
+					if (seeding.current) {
+						seedText.current += e.key;
+						setQuery((q) => q + e.key);
+					} else {
 						seeding.current = true;
+						seedText.current = e.key;
 						openList();
 						setQuery(e.key);
 					}
-					setActiveIndex(allowCustom ? -1 : 0);
+					setActiveIndex(allowCustom ? -1 : typingActiveIndex(seedText.current));
 					return;
 				}
 				const match = rowOptions.findIndex((o) => o.label.toLowerCase().startsWith(e.key.toLowerCase()));
