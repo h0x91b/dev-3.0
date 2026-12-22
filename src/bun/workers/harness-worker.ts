@@ -15,6 +15,7 @@ import { applyChatgptCatalogs, catalogFailureReason, type ChatgptCatalogState } 
 import {
 	HEARTBEAT_INTERVAL_MS,
 	type HarnessModelInfo,
+	type HarnessSteer,
 	type HarnessTurnResult,
 	type HarnessWorkerData,
 	type HarnessWorkerStats,
@@ -31,7 +32,7 @@ const config = workerData as HarnessWorkerData;
 const live = new Map<string, HarnessTurnHandle>();
 const taskWatchCalls = new TaskWatchCalls((message) => post(message));
 /** Turns waiting for pi to load. An abort that arrives meanwhile is kept, not dropped. */
-const loading = new Set<string>();
+const loading = new Map<string, HarnessSteer[]>();
 const abortedWhileLoading = new Set<string>();
 let piModule: Promise<PiModule> | null = null;
 let turnsServed = 0;
@@ -73,6 +74,7 @@ function loadPi(): Promise<PiModule> {
 		// Without node_modules, `quickjs-wasi/quickjs.wasm` cannot be resolved; the chunk ships a copy.
 		if (config.quickjsWasmPath) pi.setEmbeddedQuickJSWasmPath(config.quickjsWasmPath);
 		pi.registerBunOAuthFlows();
+		pi.registerLazyBedrockProvider();
 		return pi;
 	});
 	return piModule;
@@ -124,7 +126,7 @@ const cancelledEarly = new Set<string>();
 
 async function handleSignIn(request: Extract<HostToWorker, { op: `sign-${string}` }>): Promise<void> {
 	if (request.op === "sign-in-answer") {
-		signIns.get(request.loginId)?.answer(request.promptId, request.value, request.cancel === true);
+		signIns.get(request.loginId)?.answer(request.promptId, request.value, request.cancel === true, request.env);
 		return;
 	}
 	if (request.op === "sign-in-cancel") {
@@ -204,6 +206,10 @@ process.on("unhandledRejection", (reason) =>
 setInterval(() => post({ type: "heartbeat", at: Date.now() }), HEARTBEAT_INTERVAL_MS);
 
 parentPort?.on("message", async (request: HostToWorker) => {
+	if (request.op === "next-step") {
+		live.get(request.runId)?.nextStep();
+		return;
+	}
 	if (request.op === "abort") {
 		const handle = live.get(request.runId);
 		if (handle) await handle.abort(request.graceMs);
@@ -211,13 +217,26 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		return;
 	}
 	if (request.op === "steer") {
-		live.get(request.runId)?.steer(request.steer);
+		const queued = loading.get(request.runId);
+		if (queued) queued.push(request.steer);
+		else live.get(request.runId)?.steer(request.steer);
 		return;
 	}
 	if (request.op === "cancel-steer") {
-		// A turn still loading pi dropped its steers: nothing of it can reach the model.
+		const queued = loading.get(request.runId);
+		if (queued) {
+			const index = queued.findIndex(steer => steer.id === request.steerId);
+			if (index >= 0) queued.splice(index, 1);
+			post({ type: "steer-cancelled", requestId: request.requestId, outcome: "cancelled" });
+			return;
+		}
 		const handle = live.get(request.runId);
 		post({ type: "steer-cancelled", requestId: request.requestId, outcome: handle ? handle.cancelSteer(request.steerId) : "not-running" });
+		return;
+	}
+	if (request.op === "abort-tool") {
+		const handle = live.get(request.runId);
+		post({ type: "tool-aborted", requestId: request.requestId, outcome: handle ? handle.abortToolCall(request.toolCallId, request.subagentId) : "not-running" });
 		return;
 	}
 	if (request.op === "confirm-answer") {
@@ -253,7 +272,8 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	}
 	const { runId } = request.request;
 	let pi: PiModule;
-	loading.add(runId);
+	const queued: HarnessSteer[] = [];
+	loading.set(runId, queued);
 	try {
 		pi = await whileLoadingCode(loadPi);
 	} catch (error) {
@@ -272,13 +292,15 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		post({ type: "result", runId, result: unstartedResult(runId, "aborted", pi.VERSION) });
 		return;
 	}
+	// The task's own env still wins over the shell credentials handed back to its commands.
+	const taskEnv = { ...config.toolEnv, ...request.request.taskEnv };
 	const handle = startHarnessTurn(
 		pi,
 		config.agentDir,
-		// The task's own env still wins over the shell credentials handed back to its commands.
-		{ ...request.request, taskEnv: { ...config.toolEnv, ...request.request.taskEnv } },
+		{ ...request.request, taskEnv, taskEnvUnset: config.piOnlyEnvKeys ?? [] },
 		(event) => post({ type: "event", runId, event }),
 		{
+			onBatch: (leaf, compactInstructions) => post({ type: "batch-complete", runId, leaf, compactInstructions }),
 			onSession: (session) => {
 				sessionsCreated += 1;
 				sessionGone.register(session, undefined);
@@ -293,6 +315,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		},
 	);
 	live.set(runId, handle);
+	for (const steer of queued) handle.steer(steer);
 	const result = await handle.done;
 	live.delete(runId);
 	taskWatchCalls.endRun(runId);

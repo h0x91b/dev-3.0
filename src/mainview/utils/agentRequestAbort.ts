@@ -31,6 +31,11 @@ if (typeof window !== "undefined") {
 	});
 }
 
+/** This client already saw the request answered (or voided). */
+export function isAgentRequestResolved(requestId: string): boolean {
+	return resolvedRequestIds.has(requestId);
+}
+
 export function createAgentRequestAbort(requestId: string): { signal: AbortSignal; cleanup: () => void } {
 	const controller = new AbortController();
 	if (resolvedRequestIds.has(requestId)) controller.abort();

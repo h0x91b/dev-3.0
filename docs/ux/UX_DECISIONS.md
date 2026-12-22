@@ -752,7 +752,7 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-12 — Harness conversation replaces the terminal slot; one docked composer (bible §5).
 2026-12-12 — dev3 harness: Accounts block + HarnessSignInModal (Own harness on); `dev3-harness-account-kind`.
 2026-12-12 — dev3 is one Harness entry in the Launch dialog, second in the list, hidden (not disabled) while Own harness is off; Mode = approval policy, account row = its own harness accounts, no "Runs in" on New Task. Why: one launch pipeline; `decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`.
-2026-12-18 — dev3 composer: one settings chip (model + context %) replaces the account/model line; popover = model, effort, read-only account, usage, text size. Rejected: separate model/effort controls, a usage notice. `harness-composer-settings-chip`.
+2026-12-18 — dev3 composer: one settings chip (model + context %) replaces the account/model line; popover = model, effort slider (Default = reset), account switcher, text size. Rejected: separate model/effort controls, a usage notice. `harness-composer-settings-chip`, `chat-account-switch`.
 2026-12-21 — dev3 chat text size: A−/100%/A+ in the settings chip + ⇧⌘P; 15px mono prose, 13px tools; tool frames fit shown content from 48rem. Rejected: toolbar, Settings, CSS zoom.
 2026-12-12 — Harness UI slots: extension panels = ⇧⌘P-only dock tabs. Rejected: a strip by the composer. `harness-ui-plugin-slots`.
 2026-12-16 — Requests bundled in one CLI call (`--task a,b,c`) share one checklist modal, per-row exclude; unbundled keep the pager. `batch-agent-approvals`.

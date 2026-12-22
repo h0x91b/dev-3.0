@@ -1,0 +1,92 @@
+import { createHash } from "node:crypto";
+import { closeSync, fsyncSync, openSync, readSync } from "node:fs";
+import { readInboxMessage } from "./inbox";
+import { worktreeIdentity } from "./continuation";
+import type { PlannedRestart } from "./ledger";
+import type { PiModule } from "./turn";
+
+type Session = Awaited<ReturnType<PiModule["createAgentSession"]>>["session"];
+type Manager = Session["sessionManager"];
+
+export function syncFile(path: string): void {
+	const fd = openSync(path, "r+");
+	try { fsyncSync(fd); } finally { closeSync(fd); }
+}
+
+export function sessionDigest(path: string): string {
+	const hash = createHash("sha256");
+	const chunk = Buffer.allocUnsafe(128 * 1024);
+	const fd = openSync(path, "r");
+	try {
+		for (;;) {
+			const size = readSync(fd, chunk);
+			if (!size) return hash.digest("hex");
+			hash.update(chunk.subarray(0, size));
+		}
+	} finally { closeSync(fd); }
+}
+
+/** The active branch must contain exactly one result per call in its final batch, including failed calls. */
+export function completeBatch(manager: Manager): boolean {
+	const results = new Map<string, string>();
+	for (const entry of manager.getBranch().reverse()) {
+		if (entry.type === "custom") continue;
+		if (entry.type !== "message") return false;
+		const message = entry.message;
+		if (message.role === "toolResult") {
+			if (results.has(message.toolCallId)) return false;
+			results.set(message.toolCallId, message.toolName);
+			continue;
+		}
+		if (message.role !== "assistant" || !results.size || message.stopReason === "aborted" || message.stopReason === "error") return false;
+		const calls = message.content.filter(block => block.type === "toolCall");
+		return calls.length === results.size && calls.every(call => results.get(call.id) === call.name && results.delete(call.id));
+	}
+	return false;
+}
+
+export function steerDigest(dir: string, ids: string[]): string {
+	const hash = createHash("sha256");
+	if (!Array.isArray(ids) || new Set(ids).size !== ids.length) throw new Error("Invalid pending steers");
+	for (const id of ids) {
+		const message = typeof id === "string" && readInboxMessage(dir, id);
+		if (!message) throw new Error("A pending steer changed before restart");
+		hash.update(JSON.stringify(message));
+	}
+	return hash.digest("hex");
+}
+
+export function validSession(point: PlannedRestart, file: string | undefined, cwd: string, version: string): boolean {
+	return (point.compactInstructions === undefined || typeof point.compactInstructions === "string") &&
+		!!file && point.format === 1 && typeof point.leaf === "string" && !!point.leaf && !!point.worktree && !!version && point.piVersion === version &&
+		worktreeIdentity(cwd) === point.worktree && sessionDigest(file) === point.file;
+}
+
+/** pi 1.7.0 has agent.continue(), but only AgentSession owns compaction, retries and before-settle handlers. */
+export async function resumeBatch(session: Session, signal: AbortSignal, prepare: Session["agent"]["prepareNextTurnWithContext"]): Promise<void> {
+	const runtime = session as unknown as {
+		_startRun(): Promise<void>;
+		_prepareRun(): Promise<unknown[]>;
+	};
+	const agent = session.agent;
+	if (!prepare || typeof runtime._startRun !== "function" || typeof runtime._prepareRun !== "function") {
+		throw new Error("This pi version cannot resume a planned restart");
+	}
+	const { messages, tools } = agent.state;
+	let index = messages.length - 1;
+	while (index >= 0 && messages[index].role !== "assistant") index--;
+	const message = messages[index];
+	if (message?.role !== "assistant") throw new Error("Missing batch before restart");
+	const toolResults = messages.slice(index + 1).filter(m => m.role === "toolResult");
+	if (!toolResults.length) throw new Error("Missing tool results before restart");
+	const original = runtime._prepareRun;
+	// Replace only the starting prompt. An empty message list runs the existing context through pi's normal loop.
+	runtime._prepareRun = async () => {
+		runtime._prepareRun = original;
+		const next = await prepare({ message, toolResults, context: { messages, tools }, newMessages: [] }, signal);
+		if (next?.context) agent.state.messages = next.context.messages;
+		if (signal.aborted) throw new Error("Stopped before resuming");
+		return next?.messages ?? [];
+	};
+	try { await runtime._startRun(); } finally { runtime._prepareRun = original; }
+}

@@ -141,13 +141,14 @@ export interface CompactHandle {
 	notice(): string | null;
 	/** Whether the agent should be resumed now: its request was met by a compaction after its last reply. True once. */
 	takeResume(): boolean;
+	pending(): string | undefined;
 }
 
 /** `onCompaction` gets the compaction's end, which the turn waits for before it reports. */
 /** Without `guard`, every first request runs, as before the guard (a subagent, a test). */
-export function compactExtension(onCompaction: (done: Promise<void>) => void, guard?: CompactGuard): CompactHandle {
-	let state: CompactState = { kind: "idle" };
-	let instructions = "";
+export function compactExtension(onCompaction: (done: Promise<void>) => void, guard?: CompactGuard, pending?: string): CompactHandle {
+	let state: CompactState = { kind: pending === undefined ? "idle" : "requested" };
+	let instructions = pending ?? "";
 	// A reply after pi's own compaction means the run already went on from the summary: no resume is owed.
 	let repliedSince = false;
 	let resumed = false;
@@ -222,5 +223,5 @@ export function compactExtension(onCompaction: (done: Promise<void>) => void, gu
 		if (owed) resumed = true;
 		return owed;
 	};
-	return { factory, notice: () => compactNotice(state), takeResume };
+	return { factory, notice: () => compactNotice(state), takeResume, pending: () => state.kind === "requested" ? instructions : undefined };
 }

@@ -23,6 +23,7 @@ const fileExplorer = {
 	"fileExplorer.copyRelativePath": "Copy relative path",
 	"fileExplorer.copyPath": "Copy path",
 	"fileExplorer.insertPath": "Insert path in terminal",
+	"fileExplorer.insertPathMessage": "Insert path in message",
 	"fileExplorer.openSystem": "Open with system app",
 	"fileExplorer.reveal": "Reveal in file manager",
 	"fileExplorer.revealFinder": "Reveal in Finder",

@@ -105,6 +105,7 @@ const common = {
 	"agentLaunch.initialPrompt": "Начальные инструкции",
 	"agentLaunch.spawnHandoff": "Новый агент также получит последний разговор этой задачи.",
 	"agentLaunch.spawnWindow": "Откроется в отдельной вкладке: {name}",
+	"agentLaunch.spawnJoinsDev3": "Откроется во вкладке «Терминал» рядом с dev3 Agent, который останется основным.",
 	"agentLaunch.title": "Агент хочет запустить эту задачу",
 	"agentLaunch.titleScratch": "Агент просит scratch-задачу",
 	"agentLaunch.requestedBy": "Просит задача #{seq} — {title}",

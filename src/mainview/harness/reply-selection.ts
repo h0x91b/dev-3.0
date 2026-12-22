@@ -3,6 +3,8 @@
 export const REPLY_QUOTE_ATTR = "data-reply-quote";
 /** Set on a reply still streaming: its DOM is replaced under any selection, so it offers nothing. */
 export const REPLY_STREAMING_ATTR = "data-reply-streaming";
+/** Marks the root of chat text the selection menu serves: an agent reply, or the text of the user's own message. */
+export const CHAT_TEXT_ATTR = "data-chat-text";
 
 /** Controls, hidden and assistive-only nodes: a quote holds only the text the user saw selected. */
 const NOT_QUOTED = [
@@ -35,9 +37,9 @@ const PRE_NL = "\u0002";
 const PRE_SP = "\u0003";
 const PRE_TAB = "\u0004";
 
-function replyRootOf(node: Node | null): HTMLElement | null {
+function chatTextRootOf(node: Node | null): HTMLElement | null {
 	const element = node instanceof Element ? node : node?.parentElement ?? null;
-	return element?.closest<HTMLElement>(`[${REPLY_QUOTE_ATTR}]`) ?? null;
+	return element?.closest<HTMLElement>(`[${CHAT_TEXT_ATTR}]`) ?? null;
 }
 
 const PRE_WHITE_SPACE = new Set(["pre", "pre-wrap", "pre-line", "break-spaces"]);
@@ -50,6 +52,10 @@ function styleOf(element: Element): CSSStyleDeclaration | null {
 /** Hidden by CSS as well as by markup: a code block's own language header is `display: none`, never seen. */
 function unseen(element: Element, style: CSSStyleDeclaration | null): boolean {
 	return element.matches(NOT_QUOTED) || style?.display === "none" || style?.visibility === "hidden" || style?.visibility === "collapse";
+}
+
+export function isUnseen(element: Element): boolean {
+	return unseen(element, styleOf(element));
 }
 
 function keepsWhitespace(element: Element | null): boolean {
@@ -76,10 +82,12 @@ function serialize(node: Node, range: Range, out: string[], pre: boolean): void 
 	if (unseen(node, style)) return;
 	const tag = node.tagName;
 	if (tag === "BR") { out.push("\n"); return; }
-	const blockLevel = LINE.has(tag) || (style !== null && style.display !== "" && !INLINE_DISPLAY.test(style.display));
+	const cell = CELL.has(tag);
+	const blockLevel = !cell && (LINE.has(tag) || (style !== null && style.display !== "" && !INLINE_DISPLAY.test(style.display)));
 	const edge = PARAGRAPH.has(tag) ? `\n${PARA}\n` : blockLevel ? "\n" : "";
 	out.push(edge);
-	if (CELL.has(tag)) out.push(" ");
+	// A row reads as one line with its cells tab-separated, as a spreadsheet pastes it.
+	if (cell && node.previousElementSibling && CELL.has(node.previousElementSibling.tagName)) out.push("\t");
 	const inPre = pre || tag === "PRE" || PRE_WHITE_SPACE.has(style?.whiteSpace ?? "");
 	for (const child of Array.from(node.childNodes)) if (range.intersectsNode(child)) serialize(child, range, out, inPre);
 	out.push(edge);
@@ -109,23 +117,49 @@ export function rangeQuoteText(range: Range): string {
 		.replaceAll(PRE_TAB, "\t");
 }
 
-export interface ReplySelection {
-	/** The whole quote, never cut: the caller refuses one over `REVIEW_CHAT_EXCERPT_LIMIT`. */
+export interface ChatSelection {
+	/** The selected text as plain text, never cut: the comment action refuses one over `REVIEW_CHAT_EXCERPT_LIMIT`. */
 	excerpt: string;
 	range: Range;
+	root: HTMLElement;
+	/** An agent reply's text, which a review comment may quote; the user's own words are only copied. */
+	quotable: boolean;
+}
+
+function finished(root: HTMLElement): boolean {
+	return root.getAttribute(REPLY_STREAMING_ATTR) !== "true";
 }
 
 /**
- * The selection as a quote, or null when it offers no comment: empty, collapsed, outside
- * `root`, spanning more than one reply (a tool card or the user's own message would ride
+ * The selection as chat text, or null when it offers nothing: empty, collapsed, outside
+ * `scroller`, spanning more than one message (a tool card or another message would ride
  * along), or inside a reply that is still streaming.
  */
-export function readReplySelection(selection: Selection | null, root: HTMLElement | null): ReplySelection | null {
-	if (!root || !selection || selection.rangeCount === 0 || selection.isCollapsed) return null;
+export function readChatSelection(selection: Selection | null, scroller: HTMLElement | null): ChatSelection | null {
+	if (!scroller || !selection || selection.rangeCount === 0 || selection.isCollapsed) return null;
 	const range = selection.getRangeAt(0);
-	const start = replyRootOf(range.startContainer);
-	if (!start || start !== replyRootOf(range.endContainer) || !root.contains(start)) return null;
-	if (start.getAttribute(REPLY_STREAMING_ATTR) === "true") return null;
+	const root = chatTextRootOf(range.startContainer);
+	if (!root || root !== chatTextRootOf(range.endContainer) || !scroller.contains(root) || !finished(root)) return null;
 	const excerpt = rangeQuoteText(range);
-	return excerpt ? { excerpt, range } : null;
+	return excerpt ? { excerpt, range, root, quotable: root.hasAttribute(REPLY_QUOTE_ATTR) } : null;
+}
+
+/** What a right-click with nothing selected acts on: the nearest paragraph, item, heading, quote, fence or table. */
+const TEXT_BLOCK = ".dev3-reply-code, pre, table, li, p, h1, h2, h3, h4, h5, h6, blockquote, dt, dd";
+
+export interface ChatTextBlock {
+	block: Element;
+	root: HTMLElement;
+	quotable: boolean;
+}
+
+/** The text block under a right-click, or null where the menu does not apply: controls, hidden chrome, a streaming reply. */
+export function chatTextBlockAt(target: Node | null, scroller: HTMLElement | null): ChatTextBlock | null {
+	const element = target instanceof Element ? target : target?.parentElement ?? null;
+	const root = chatTextRootOf(element);
+	if (!element || !root || !scroller?.contains(root) || !finished(root)) return null;
+	for (let node: Element | null = element; node && node !== root.parentElement; node = node.parentElement) if (isUnseen(node)) return null;
+	const nearest = element.closest(TEXT_BLOCK);
+	const block = nearest && root.contains(nearest) ? nearest : root;
+	return { block, root, quotable: root.hasAttribute(REPLY_QUOTE_ATTR) };
 }

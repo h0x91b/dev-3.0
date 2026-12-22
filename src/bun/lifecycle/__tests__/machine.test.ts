@@ -236,6 +236,30 @@ describe("task lifecycle transition table", () => {
 		});
 	});
 
+	it("leaves a terminal the refusal found running, and the folder, when the retry stops for a live session", () => {
+		const preparing = state("in-progress", {
+			runtime: { phase: "preparing", stage: "creating-worktree", runId: "run-live", origin: { status: "todo", customColumnId: null } },
+			facts: { hasWorktree: false, usesWorktrees: true, hasPrIdentity: false, peerReviewEnabled: true },
+		});
+		const result = transition(preparing, {
+			type: "preparationFailed",
+			runId: "run-live",
+			error: "This task still has its terminal session running",
+			preserveWorkspace: true,
+			preserveTerminal: true,
+		});
+
+		expect(result.next.column).toEqual({ status: "todo", customColumnId: null });
+		expect(result.effects.map((effect) => effect.type)).toEqual([
+			"cancelPreparationProcesses",
+			"clearTaskRuntime",
+			"releasePorts",
+			"persistPreparationFailure",
+			"push",
+			"push",
+		]);
+	});
+
 	it("asks the agent to quit right before the terminal is killed on every teardown path", () => {
 		const cases = [
 			["completion", { type: "moveRequested", target: { status: "completed" }, runId: "run-x" }],
@@ -373,6 +397,34 @@ describe("task lifecycle transition table", () => {
 		expect(dismisses("completed", "review-by-user", "fix/thing"), "reopen").toBe(true);
 		expect(dismisses("todo", "in-progress", "feat/thing"), "first start").toBe(false);
 		expect(dismisses("completed", "review-by-user", null, false), "virtual project, no branch").toBe(false);
+	});
+
+	it("a prepared task whose save fails keeps its running agent: only that run, still preparing, gets the save retried", () => {
+		const preparing = state("in-progress", {
+			runtime: { phase: "preparing", stage: "launching-pty", runId: "run", origin: { status: "todo", customColumnId: null } },
+		});
+		const prepared = transition(preparing, {
+			type: "preparationSucceeded",
+			runId: "run",
+			worktreePath: "/tmp/wt",
+			branchName: "b",
+			origin: { status: "todo", customColumnId: null },
+			target: { status: "in-progress", customColumnId: null },
+			mode: "activation",
+		});
+		const persist = prepared.effects[0]!;
+		expect(persist).toMatchObject({ type: "persistColumn", retry: true, expectedRunId: "run", onError: "abort" });
+		expect(persist.compensatingEvent).toMatchObject({ type: "preparedPersistFailed", runId: "run" });
+
+		// The actor runs the compensation against the stored card, which still says this run is preparing.
+		const stored = transition(preparing, persist.compensatingEvent!);
+		expect(stored.next).toEqual(preparing);
+		expect(stored.effects).toEqual([expect.objectContaining({ type: "retryPreparedSave", runId: "run" })]);
+		// A card already running, preparing a newer run, or back in To Do: nothing, least of all a teardown.
+		const newerRun = state("in-progress", { runtime: { phase: "preparing", stage: "launching-pty", runId: "newer", origin: { status: "todo", customColumnId: null } } });
+		expect(transition(prepared.next, persist.compensatingEvent!).effects).toEqual([]);
+		expect(transition(newerRun, persist.compensatingEvent!).effects).toEqual([]);
+		expect(transition(state("todo"), persist.compensatingEvent!).effects).toEqual([]);
 	});
 
 	it("queues the launch prompt only on a first start from To Do, never on a reopen", () => {
@@ -527,6 +579,8 @@ describe("task lifecycle transition table", () => {
 			expect(effects.find((e) => e.type === "removeTaskWorkspace")).toMatchObject({ allowDerivedPath: true });
 			const plain = transition(state("todo", { facts: { hasWorktree: false, usesWorktrees: false, hasPrIdentity: false, peerReviewEnabled: true } }), { type: "deleteRequested" });
 			expect(plain.effects.some((e) => e.type === "removeTaskWorkspace")).toBe(false);
+			// Nothing slow to wait for, so no "Shutting down" flash before the card disappears.
+			expect(plain.effects).not.toContainEqual(expect.objectContaining({ view: "shuttingDown" }));
 		}
 	});
 
@@ -711,6 +765,7 @@ describe("task lifecycle transition table", () => {
 			"clearTaskRuntime",
 			"cancelPreparationProcesses",
 			"releasePorts",
+			"push",
 			"gracefulAgentExit",
 			"destroyTaskPty",
 			"killDevServer",
@@ -720,6 +775,8 @@ describe("task lifecycle transition table", () => {
 			"deleteTaskRecord",
 			"push",
 		]);
+		// The slow teardown shows as "Shutting down" at once, as on cancel, so the delete never looks ignored.
+		expect(result.effects[3]).toMatchObject({ message: "taskUpdated", view: "shuttingDown" });
 		expect(result.effects.find((effect) => effect.type === "runCleanupScript")).toMatchObject({
 			allowDerivedPath: true,
 		});
@@ -733,6 +790,22 @@ describe("task lifecycle transition table", () => {
 		expect(running.effects.find((candidate) => candidate.type === "destroyTaskPty")).toMatchObject({ onError: "abort" });
 		expect(types.indexOf("destroyTaskPty")).toBeLessThan(types.indexOf("runCleanupScript"));
 		expect(types.indexOf("removeTaskWorkspace")).toBeLessThan(types.indexOf("deleteTaskRecord"));
+	});
+
+	it("clears the Shutting down view when either aborting delete step fails, so the delete can be retried", () => {
+		const running = transition(state("in-progress"), { type: "deleteRequested" });
+		for (const type of ["destroyTaskPty", "deleteTaskRecord"] as const) {
+			expect(running.effects.find((candidate) => candidate.type === type), type).toMatchObject({
+				onError: "abort",
+				compensatingEvent: { type: "deleteFailed" },
+			});
+		}
+
+		const failed = transition(state("in-progress"), { type: "deleteFailed", error: "host did not exit" });
+		expect(failed.effects).toEqual([
+			expect.objectContaining({ type: "push", message: "taskUpdated", view: "current" }),
+			expect.objectContaining({ type: "reject", message: "host did not exit", onError: "abort" }),
+		]);
 	});
 
 	it("declares merge prompt resolution and PR identity pushes, and routes PR promotion and review-agent fallback through moveRequested", () => {

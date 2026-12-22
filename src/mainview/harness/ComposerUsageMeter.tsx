@@ -48,7 +48,10 @@ const usageTokens = (count: number) => (count >= 999_950_000 ? `${(count / 1_000
 
 const totalTokens = (usage: HarnessUsage) => usage.tokens.input + usage.tokens.output + usage.tokens.cacheRead + usage.tokens.cacheWrite;
 
-/** What is left of the window, as the panel's gauge shows it; a dashed outline is an amount not known yet. */
+/**
+ * What fills the window, growing from empty like the panel's gauge; the words beside it say what is left.
+ * A dashed outline is an amount not known yet.
+ */
 function ContextPie({ percent }: { percent: number | null }) {
 	if (percent === null) {
 		return (
@@ -58,7 +61,6 @@ function ContextPie({ percent }: { percent: number | null }) {
 		);
 	}
 	// A stroke as wide as the diameter fills a sector from the centre. pathLength lets the dash animate in percent.
-	const left = 100 - percent;
 	const tone = percent >= CONTEXT_DANGER_PERCENT ? "stroke-danger" : "stroke-accent";
 	return (
 		<svg viewBox="0 0 16 16" aria-hidden="true" className="size-4 shrink-0 -rotate-90" fill="none">
@@ -69,9 +71,9 @@ function ContextPie({ percent }: { percent: number | null }) {
 				r="3.35"
 				strokeWidth="6.7"
 				pathLength="100"
-				strokeDasharray={`${left} 100`}
+				strokeDasharray={`${percent} 100`}
 				className={`motion-safe:transition-[stroke-dasharray] duration-300 ${tone}`}
-				data-left={left}
+				data-used={percent}
 			/>
 		</svg>
 	);
@@ -100,8 +102,8 @@ function Separator() {
 }
 
 /**
- * The panel's hero: what is LEFT of the window as a gauge that shrinks while the context fills. A dashed ring is
- * a window or an amount not known yet, never an empty one; the words beside it carry every figure.
+ * The panel's hero: an arc of what is USED that grows as the context fills, around the share LEFT. A dashed ring
+ * is a window or an amount not known yet, never an empty one; the words beside it carry every figure.
  */
 function ContextGauge({ t, left, estimated, danger }: { t: TFunction; left: number | null; estimated: boolean; danger: boolean }) {
 	const tone = danger ? "stroke-danger" : "stroke-accent";
@@ -113,8 +115,8 @@ function ContextGauge({ t, left, estimated, danger }: { t: TFunction; left: numb
 				) : (
 					<>
 						<circle cx="40" cy="40" r="35" strokeWidth="5" className="stroke-edge/50" />
-						{left > 0 && (
-							<circle cx="40" cy="40" r="35" strokeWidth="5" strokeLinecap="round" pathLength="100" strokeDasharray={`${left} 100`} className={`usage-gauge-arc ${tone}`} />
+						{left < 100 && (
+							<circle cx="40" cy="40" r="35" strokeWidth="5" strokeLinecap="round" pathLength="100" strokeDasharray={`${100 - left} 100`} className={`usage-gauge-arc ${tone}`} />
 						)}
 					</>
 				)}
@@ -191,6 +193,7 @@ interface ComposerUsageMeterProps {
 
 /**
  * The composer's usage meter (mockup C): how much of the context is left and what the session spent, at a glance;
+ * its pie fills with what is used, as a progress ring does, while its words say what is left;
  * its panel breaks the session down. Read-only: it changes nothing.
  */
 export function ComposerUsageMeter({ usage, usageError, contextWindow, onOpen, openSignal }: ComposerUsageMeterProps) {

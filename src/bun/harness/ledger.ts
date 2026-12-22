@@ -6,8 +6,9 @@
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { type FailedAgentExtension, type HarnessParkedCall, type HarnessQuestion, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
+import { type FailedAgentExtension, type HarnessClosedQuestion, type HarnessParkedCall, type HarnessQuestion, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
 import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
+import { readInboxLog } from "./inbox";
 import { compareVersions } from "./versions";
 
 export const LEDGER_FILE = "runs.jsonl";
@@ -37,6 +38,21 @@ export interface PromptPiece {
 	sha256: string;
 }
 
+/** What a run was sent on: its retries reuse it, whatever the composer says by then. */
+export interface HarnessRunRoute {
+	accountId: string;
+	model: { provider: string; id: string } | null;
+	thinkingLevel: string | null;
+}
+
+/**
+ * Where a turn goes, and nothing the composer only shows (effort defaults): checkpoint bindings hash it, so a resume
+ * rebuilt from the recorded route, or a run an older dev3 started, binds the same.
+ */
+export function runRoute(choice: HarnessRunRoute): HarnessRunRoute {
+	return { accountId: choice.accountId, model: choice.model, thinkingLevel: choice.thinkingLevel };
+}
+
 export interface TurnCheckpoint {
 	inputHash: string;
 	binding: string;
@@ -46,12 +62,28 @@ export interface TurnCheckpoint {
 
 export interface ContinuationPoint {
 	entryId: string;
+	steers?: string[];
 	leaf: string;
 	file: string;
 	worktree: string;
 }
 
+export interface PlannedRestart {
+	format: 1;
+	runId: string;
+	binding: string;
+	worktree: string;
+	piVersion: string;
+	leaf: string;
+	file: string;
+	steers: string[];
+	steerDigest: string;
+	compactInstructions?: string;
+}
+
 export type LedgerRecord =
+	| { type: "planned-restart"; runId: string; at: string; point: PlannedRestart }
+	| { type: "restart-resumed"; runId: string; at: string }
 	| { type: "continuation-point"; runId: string; at: string; point: ContinuationPoint }
 	| { type: "run-pulse"; runId: string; at: string }
 	| { type: "recovery"; runId: string; at: string; state: "partial" | "completed" | "cancelled" | "shutdown" | "blocked" | "failed" | "waiting" | "attempt"; attempt?: number; due?: number }
@@ -73,6 +105,10 @@ export type LedgerRecord =
 			prompt?: PromptPiece[];
 			/** The `ask_user` question this run was sent beside, not as its answer: it stays waiting through the run. */
 			question?: HarnessQuestion;
+			/** The question the user dismissed, which this run's prompt told the model about (`dismissed` note). */
+			dismissalTold?: string;
+			/** The account, model and effort it was sent on; a run from before accounts could change has none. */
+			route?: HarnessRunRoute;
 	  }
 	| {
 			type: "run-end";
@@ -89,6 +125,8 @@ export type LedgerRecord =
 			stoppedBy?: HarnessStoppedBy;
 			/** The `ask_user` question it ended on: waiting until a later turn starts (H4b-1). */
 			question?: HarnessQuestion;
+			/** The agent withdrew the waiting question this run carried (`withdraw_question`), with its reason. */
+			questionWithdrawn?: { toolCallId: string; reason: string };
 			/** The batch it parked for the user's approval (H4b-2a): waiting until a later turn starts. */
 			parked?: HarnessParked;
 			/** The installed agent extension that failed to load, so the turn never ran (H5b-2): the view offers Disable. */
@@ -106,6 +144,10 @@ export type LedgerRecord =
 	 */
 	| { type: "steer"; runId: string; at: string; inbox: string; prompt?: PromptPiece[] }
 	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string }
+	/** The user dismissed the waiting `ask_user` question `toolCallId` without answering it: it no longer waits. */
+	| { type: "question-dismissed"; at: string; toolCallId: string; question: string }
+	/** The user switched the conversation's account in the composer; `previous` is null when none was stamped. */
+	| { type: "account"; at: string; accountId: string; previous: string | null }
 	/** The user restarted the task: later turns go to a fresh pi session, and nothing before this record waits. */
 	| { type: "new-conversation"; at: string; generation: number };
 
@@ -182,12 +224,51 @@ export function newestLedgerPiVersion(records: LedgerRecord[]): string | undefin
 	return newest;
 }
 
+/** The run-start of `runId`, if the ledger has it. */
+export function runStartOf(records: readonly LedgerRecord[], runId: string): Extract<LedgerRecord, { type: "run-start" }> | undefined {
+	for (const record of records) if (record.type === "run-start" && record.runId === runId) return record;
+	return undefined;
+}
+
+/**
+ * The time before which this conversation's replies may have been written on another account than `accountId`, or null
+ * when none was. Signed or encrypted reasoning from before it must not be replayed (`chat-account-switch` decision).
+ * A run without a route ran on the account the conversation was locked to: the `previous` of the first switch, else
+ * the account of the first routed run. `now` closes a differing newest run.
+ */
+export function accountReplayBoundary(all: readonly LedgerRecord[], accountId: string, now = Date.now()): number | null {
+	const records = currentConversation(all as LedgerRecord[]);
+	const first = records.find((record) => record.type === "account" || (record.type === "run-start" && record.route));
+	// Nothing routed and no switch yet: every run so far ran on the account the conversation is locked to.
+	if (!first) return null;
+	// A switch away from an unstamped account: what its runs ran on is unknown, so they never match.
+	const locked = first.type === "account" ? first.previous : first.type === "run-start" ? first.route?.accountId : null;
+	const starts = records.filter((record) => record.type === "run-start");
+	let boundary: number | null = null;
+	starts.forEach((start, index) => {
+		if ((start.route ? start.route.accountId : locked) === accountId) return;
+		const next = starts[index + 1];
+		boundary = next ? Date.parse(next.at) : now;
+	});
+	return boundary;
+}
+
 /** Keep an interrupted request ahead of its queue until it recovers or the user chooses what goes next. */
-export function lastRunHeld(records: LedgerRecord[]): boolean {
+export function lastRunHeld(records: LedgerRecord[], dir: string): boolean {
 	const run = latestRun(records);
 	if (!run) return false;
 	const { end, start } = run;
-	if (!end) return run.marked("cancelled") || (Boolean(start.checkpoint) && !run.marked("completed"));
+	if (!end) {
+		if (run.planned || run.marked("cancelled")) return true;
+		if (!start.checkpoint || run.marked("completed")) return false;
+		if (!start.inbox?.length) return true;
+		// Checkpointing traffic for a possible human steer must not hold unrelated queued work.
+		const log = readInboxLog(dir);
+		return [...start.inbox, ...run.steers].some(id => {
+			const record = log.get(id);
+			return !record || record.human || record.user;
+		});
+	}
 	return end.stoppedBy === "user" || end.promptSent === false || end.outcome === "refused" ||
 		(!end.stoppedBy && (end.outcome === "error" || end.outcome === "interrupted"));
 }
@@ -222,13 +303,46 @@ function newestReachedRun(all: LedgerRecord[]): { start: Extract<LedgerRecord, {
  */
 export function pendingQuestion(records: LedgerRecord[]): HarnessQuestion | null {
 	const run = newestReachedRun(records);
-	return run?.end?.question ?? run?.start.question ?? null;
+	const question = run?.end?.question ?? run?.start.question ?? null;
+	return question && !closedQuestionIds(records).has(question.toolCallId) ? question : null;
 }
 
 /** The waiting question came through a turn sent beside it: other messages now stand between it and its answer. */
 export function questionCarried(records: LedgerRecord[]): boolean {
 	const run = newestReachedRun(records);
-	return !run?.end?.question && !!run?.start.question;
+	return !run?.end?.question && !!run?.start.question && !closedQuestionIds(records).has(run.start.question.toolCallId);
+}
+
+/** The current conversation's questions closed without an answer, oldest first; a call id closes once. */
+export function closedQuestions(records: LedgerRecord[]): HarnessClosedQuestion[] {
+	const closed = new Map<string, HarnessClosedQuestion>();
+	for (const record of currentConversation(records)) {
+		if (record.type === "question-dismissed" && !closed.has(record.toolCallId)) closed.set(record.toolCallId, { toolCallId: record.toolCallId, by: "user", at: record.at });
+		if (record.type === "run-end" && record.questionWithdrawn && !closed.has(record.questionWithdrawn.toolCallId)) {
+			closed.set(record.questionWithdrawn.toolCallId, { toolCallId: record.questionWithdrawn.toolCallId, by: "agent", at: record.at, reason: record.questionWithdrawn.reason });
+		}
+	}
+	return [...closed.values()];
+}
+
+function closedQuestionIds(records: LedgerRecord[]): Set<string> {
+	return new Set(closedQuestions(records).map((closed) => closed.toolCallId));
+}
+
+/**
+ * The question the user dismissed that the model has not been told about yet: no run that reached pi named it since.
+ * The next turn's prompt carries a note saying it was dismissed, never an answer.
+ */
+export function untoldDismissal(records: LedgerRecord[]): { toolCallId: string; question: string } | null {
+	const current = currentConversation(records);
+	const unreached = new Set<string>();
+	for (const record of current) if (record.type === "run-end" && (record.promptSent === false || record.outcome === "refused")) unreached.add(record.runId);
+	for (let index = current.length - 1; index >= 0; index--) {
+		const record = current[index];
+		if (record.type === "run-start" && record.dismissalTold && !unreached.has(record.runId)) return null;
+		if (record.type === "question-dismissed") return { toolCallId: record.toolCallId, question: record.question };
+	}
+	return null;
 }
 
 /** The batch waiting for the user's approval, with when it parked (H4b-2a). */
@@ -263,6 +377,16 @@ export function runStarts(records: LedgerRecord[]): Record<string, string> {
 	return Object.fromEntries(starts.slice(-MAX_RUN_STARTS));
 }
 
+/** The account each run `runStarts` names was sent on, by run id; a run from before routes has none. */
+export function runAccounts(records: LedgerRecord[]): Record<string, string> {
+	const shown = new Set(Object.keys(runStarts(records)));
+	const accounts: Record<string, string> = {};
+	for (const record of currentConversation(records)) {
+		if (record.type === "run-start" && record.route && shown.has(record.runId)) accounts[record.runId] = record.route.accountId;
+	}
+	return accounts;
+}
+
 /** The numbers the runs `runStarts` names ended with, by run id: a footer for each, never one for a run long gone. */
 export function runStats(records: LedgerRecord[]): Record<string, HarnessTurnStats> {
 	const shown = new Set(Object.keys(runStarts(records)));
@@ -285,23 +409,26 @@ export function latestRun(records: LedgerRecord[]) {
 		const marked = (state: typeof marks[number]["state"]) => marks.some((m) => m.state === state);
 		const last = marks[marks.length - 1];
 		const retries = marks.reduce((used, m) => Math.max(used, m.attempt ?? 0), start.retries ?? 0);
-		const steered = following.some((r) => r.type === "steer" && r.runId === start.runId);
+		const steers = following.flatMap(r => r.type === "steer" && r.runId === start.runId ? [r.inbox] : []);
 		let boundary: Extract<LedgerRecord, { type: "continuation-point" }> | undefined;
+		let planned: Extract<LedgerRecord, { type: "planned-restart" }> | undefined;
 		let pulse: string | undefined;
 		for (const r of following) {
 			if (!("runId" in r) || r.runId !== start.runId) continue;
 			if (r.type === "recovery" && r.state === "partial") boundary = undefined;
 			if (r.type === "continuation-point") boundary = r;
+			if (r.type === "planned-restart") planned = r;
+			if (r.type === "restart-resumed") planned = undefined;
 			if (r.type === "run-pulse") pulse = r.at;
 		}
-		return { start, end, marked, last, retries, steered, boundary, pulse };
+		return { start, end, marked, last, retries, steers, boundary, pulse, planned: !end && !marked("cancelled") ? planned : undefined };
 	}
 	return null;
 }
 
 export function lastRunInterrupted(records: LedgerRecord[]): boolean {
 	const run = latestRun(records);
-	return !!run && !run.end && !run.marked("completed") && !run.marked("cancelled");
+	return !!run && !run.planned && !run.end && !run.marked("completed") && !run.marked("cancelled");
 }
 
 /** The MCP servers each shown run could not use (ledger `run-end.mcp`), by run id: a note under that run. */

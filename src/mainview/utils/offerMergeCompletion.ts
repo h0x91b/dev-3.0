@@ -1,5 +1,5 @@
 import { api } from "../rpc";
-import { hasCompletionOffer, offerCompletion } from "../completion-offers";
+import { agentAsksAbout, hasCompletionOffer, offerCompletion } from "../completion-offers";
 import { leaveCompletionSoundBatch } from "../task-sounds";
 import { toast } from "../toast";
 import { isProjectSilencedForDisplay } from "../sensitive-projects";
@@ -135,7 +135,8 @@ export async function offerMergeCompletion(
 
 	const abort = createMergePromptAbort(taskId);
 	const runPrompt = () => {
-		const isNew = !hasCompletionOffer(taskId, "merge");
+		// The task's agent asks: the store refuses this offer, so it must not announce itself either.
+		const isNew = !hasCompletionOffer(taskId, "merge") && !agentAsksAbout(taskId);
 		const answer = offerCompletion({
 			taskId, projectId, kind: "merge", branchName,
 			dialogInfo: info,

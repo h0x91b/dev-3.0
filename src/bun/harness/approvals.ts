@@ -28,6 +28,8 @@ const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 	["find", "builtin:find"],
 	["ls", "builtin:ls"],
 	["ask_user", `<inline:${ASK_USER_EXTENSION}>`],
+	// Closes the agent's own waiting question and nothing else: no file, no consent.
+	["withdraw_question", `<inline:${ASK_USER_EXTENSION}>`],
 	["tool_search", `<inline:${TOOL_SEARCH_EXTENSION}>`],
 	// Starting a subagent changes nothing by itself; each of its own changing calls is gated in its turn.
 	["subagent", `<inline:${SUBAGENT_EXTENSION}>`],
@@ -192,7 +194,7 @@ const UNMATCHABLE = "";
  * `tool_call` handlers may rewrite `event.input` in place; a call whose validated arguments no longer hash to what
  * was approved is blocked (review 2590 W1).
  */
-export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confirm?: LiveConfirm, validate: ValidateArgs = (_name, args) => args): ExtensionFactory {
+export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confirm?: LiveConfirm, validate: ValidateArgs = (_name, args) => args, policy: true | Int32Array = true): ExtensionFactory {
 	return (pi) => {
 		const parked = new Map<string, boolean>();
 		const denied = new Map<string, boolean>();
@@ -203,6 +205,8 @@ export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confi
 		pi.on("message_end", async (event) => {
 			const message = event.message as { role?: string; content?: unknown; stopReason?: string };
 			if (message.role !== "assistant" || !piRunsCalls(message) || parked.size > 0) return;
+			// Sample once per batch. A policy change never answers an existing confirm or releases a held call.
+			if (policy !== true && Atomics.load(policy, 0) === 0) return;
 			const calls = toolCalls(message);
 			if (calls.length === 0) return;
 			const sources = new Map(pi.getAllTools().map((tool) => [tool.name, tool.sourceInfo?.path]));

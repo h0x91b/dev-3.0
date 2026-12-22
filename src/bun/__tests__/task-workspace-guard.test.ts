@@ -68,7 +68,7 @@ describe("every task-scoped launcher calls the guard", () => {
 		["rpc-handlers/tmux-pty/task-launch.ts", "export async function launchTaskPty("],
 		["rpc-handlers/tmux-pty/task-launch.ts", "export async function launchColumnAgent("],
 		["rpc-handlers/tmux-pty/dev-servers.ts", "async function startOneDevServer("],
-		["rpc-handlers/tmux-pty/agent-spawn.ts", "async function spawnAgentInTask("],
+		["rpc-handlers/tmux-pty/agent-spawn.ts", "async function spawnAgentInTaskOnce("],
 		["rpc-handlers/tmux-pty/bug-hunters.ts", "async function spawnSingleBugHunterPane("],
 		["rpc-handlers/tmux-pty/terminal-attach.ts", "async function openFileBrowser("],
 		["rpc-handlers/tmux-pty/setup-rerun.ts", "async function rerunSetupScript("],

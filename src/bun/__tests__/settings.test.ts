@@ -293,11 +293,13 @@ describe("saveSettings", () => {
 		const cases: Array<[string, string]> = [
 			// Removed in a preset cleanup.
 			["claude-bypass-opus48", "claude-bypass-opus48-xhigh"],
-			// Retired plain Auto/Bypass land on the default Opus 5.5 Medium tier.
-			["claude-auto", "claude-auto-opus55-medium"],
+			// Retired plain Auto follows the current default; plain Bypass keeps its Opus 5.5 tier.
+			["claude-auto", "claude-auto-opus56-medium"],
 			["claude-bypass", "claude-bypass-opus55-medium"],
 			// Dangling builtin-looking id with no remap entry → current default.
-			["claude-some-preset-that-never-existed", "claude-auto-opus55-medium"],
+			["claude-some-preset-that-never-existed", "claude-auto-opus56-medium"],
+			// An explicit pick of the previous default is a valid id and stays on load.
+			["claude-auto-opus55-medium", "claude-auto-opus55-medium"],
 			["my-custom-config", "my-custom-config"],
 		];
 		for (const [stored, expected] of cases) {
@@ -418,6 +420,7 @@ describe("saveSettings", () => {
 			freezeDiagnosticsEnabled: true,
 			experimentalOwnHarness: true,
 			harnessResponseStyle: "rich",
+			harnessAutoCopySelection: false,
 			autoCleanupTaskHistory: false,
 			logRetentionDays: 730,
 			leanAgentProtocol: true,
@@ -488,6 +491,13 @@ describe("saveSettings", () => {
 
 		writeFileSync(settingsPath, JSON.stringify({ agentEnvDefaults: { "BAD-KEY": "v" } }));
 		expect((await loadSettings()).agentEnvDefaults).toBeUndefined();
+	});
+
+	it("keeps chat selection auto-copy on unless an explicit false turns it off", async () => {
+		for (const [stored, loaded] of [[undefined, undefined], [true, undefined], ["no", undefined], [false, false]] as const) {
+			writeFileSync(settingsPath, JSON.stringify({ harnessAutoCopySelection: stored }));
+			expect((await loadSettings()).harnessAutoCopySelection, String(stored)).toBe(loaded);
+		}
 	});
 
 	it("reads the retention a prune may act on from the raw file, and refuses anything unclear", () => {

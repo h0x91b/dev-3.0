@@ -15,7 +15,8 @@ import { getPushMessage } from "./rpc-handlers/shared-pure";
 import { settingsConfigHandlers } from "./rpc-handlers/settings-config";
 import { taskTerminalAlive, tmuxPtyHandlers } from "./rpc-handlers/tmux-pty";
 import type { ApprovalReason } from "../shared/approval-reason";
-import { assertTaskHasTerminal, NO_EXTRA_AGENT_REFUSAL } from "./dev3-task-terminal";
+import { assertCanAddTerminalAgent, DEV3_JOIN_TAKEOVER_REFUSAL } from "./dev3-task-terminal";
+import { isDev3Variant } from "../shared/dev3-agent";
 
 interface SpawnOptions {
 	project: Project;
@@ -90,7 +91,12 @@ export async function validateLaunchSuggestion(choice: Pick<LaunchVariant, "agen
 }
 
 async function assertRunning(task: Task): Promise<void> {
-	assertTaskHasTerminal(task, NO_EXTRA_AGENT_REFUSAL);
+	assertCanAddTerminalAgent(task);
+	// A dev3 task has no terminal until an agent joins it: the first one opens it.
+	if (isDev3Variant(task)) {
+		if (!task.worktreePath || task.hibernated || task.draft || task.preparing || task.shuttingDown || !ACTIVE_STATUSES.includes(task.status)) throw new Error("The target task must be running with a worktree — start or wake it first.");
+		return;
+	}
 	if (!task.worktreePath || task.hibernated || task.draft || !ACTIVE_STATUSES.includes(task.status)) throw new Error("The target task must have a running terminal and worktree — start or wake it first.");
 	// An active card can outlive its terminal (a machine restart); asking first would approve a split that cannot happen.
 	if (!(await taskTerminalAlive(task))) throw new Error("The target task's terminal is not running — resume it first with `dev3 agent resume`.");
@@ -99,6 +105,7 @@ async function assertRunning(task: Task): Promise<void> {
 async function performSpawn(opts: SpawnOptions): Promise<SpawnOutcome> {
 	const { project, task, requester, prompt, handoff, window, handoffFrom, asMain, closeSource } = opts;
 	await assertRunning(task);
+	if (isDev3Variant(task) && (handoff || window || handoffFrom || asMain || closeSource)) throw new Error(`${DEV3_JOIN_TAKEOVER_REFUSAL} Drop --handoff, --window, --from, --as-main and --close-source.`);
 	if (window && taskTerminalBackendIdentity(task) === "native") throw new Error("--window needs a tmux task terminal: the native terminal backend has no tabs. Run without --window to split the current tab.");
 	if ((handoffFrom || closeSource) && !handoff) throw new Error("--from and --close-source need --handoff.");
 	if ((handoffFrom || asMain || closeSource) && taskTerminalBackendIdentity(task) === "native") throw new Error("--from, --as-main and --close-source need a tmux task terminal.");
@@ -122,7 +129,7 @@ async function performSpawn(opts: SpawnOptions): Promise<SpawnOutcome> {
 			requestId, taskId: task.id, projectId: project.id, taskTitle: getTaskTitle(task), targetStatus: task.status,
 			scratch: false, ...launchRequesterFields(requester),
 			subject, defaultPriority: task.priority ?? DEFAULT_PRIORITY,
-			canAddVariants: false, autoApproveAt, spawn: { choice, prompt, handoff, ...(window ? { window } : {}), ...takeover },
+			canAddVariants: false, autoApproveAt, spawn: { choice, prompt, handoff, ...(window ? { window } : {}), ...takeover, ...(isDev3Variant(task) ? { joinsDev3: true as const } : {}) },
 			...(opts.reason ? { reason: opts.reason } : {}),
 		};
 		setAgentLaunchDialog(request);

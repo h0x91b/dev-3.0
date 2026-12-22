@@ -43,6 +43,12 @@ describe("terminal-only commands on a dev3 task", () => {
 		expect(paneRunListing).not.toHaveBeenCalled();
 	});
 
+	it("lists a dev3 task's panes while a terminal agent that joined it runs", async () => {
+		fixtures.task = { ...dev3Task, sessionState: { panes: [{ paneId: "%5", main: false, agentCmd: "claude", sessionId: null }] } } as Task;
+		await paneHandlers["pane.list"]({ ...base });
+		expect(paneRunListing).toHaveBeenCalledOnce();
+	});
+
 	it("a terminal task still runs its pane command", async () => {
 		fixtures.task = terminalTask;
 		await paneHandlers["pane.run"]({ ...base, command: "ls" });

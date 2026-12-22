@@ -7,6 +7,7 @@ import TaskPanelInstances from "../../task-panels/TaskPanelInstances";
 import { installTaskPanelBuiltins } from "../../task-panels/__tests__/install-builtins";
 import { getTaskDock } from "../../task-panels/dock-store";
 import { SESSION_PANEL_ID } from "../../task-panels/session-panel";
+import { setFileExplorerMode } from "../../file-explorer-prefs";
 
 vi.mock("../../rpc", () => ({
 	api: { request: {
@@ -31,6 +32,11 @@ vi.mock("../HarnessConversationView", () => ({
 			{hibernated && <button type="button" onClick={() => void onWake?.()}>wake</button>}
 		</div>
 	),
+}));
+
+vi.mock("../FileExplorer", () => ({
+	default: ({ taskId, onOpenYazi }: { taskId?: string | null; onOpenYazi?: () => void }) => <div data-testid="file-explorer-tree" data-yazi={String(!!onOpenYazi)}>tree:{taskId}</div>,
+	ExplorerRailGlyph: () => null,
 }));
 
 vi.mock("../TaskPreparingView", () => ({
@@ -254,6 +260,30 @@ describe("TaskWorkspacePane — harness task", () => {
 		fireEvent.click(screen.getByRole("button", { name: "wake" }));
 		await waitFor(() => expect(dispatch).toHaveBeenCalledWith({ type: "updateTask", task: { id: "t1", hibernated: false } }));
 		expect(api.request.wakeDev3Task).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1" });
+	});
+
+	it("lays the task's file explorer beside the conversation, without yazi, which needs a terminal", () => {
+		try {
+			act(() => setFileExplorerMode("pinned"));
+			renderPane({ tasks: [{ ...task, agentId: "builtin-dev3" }] });
+			const pinned = screen.getByTestId("file-explorer-pinned");
+			expect(pinned).toHaveTextContent("tree:t1");
+			expect(screen.getByTestId("file-explorer-tree").dataset.yazi).toBe("false");
+			expect(pinned.parentElement).toContainElement(screen.getByTestId("harness-conversation-view"));
+		} finally {
+			act(() => setFileExplorerMode("hidden"));
+		}
+	});
+
+	it("gives a dev3 task without a worktree no explorer", () => {
+		try {
+			act(() => setFileExplorerMode("pinned"));
+			renderPane({ tasks: [{ ...task, agentId: "builtin-dev3", worktreePath: null }] });
+			expect(screen.queryByTestId("file-explorer-pinned")).toBeNull();
+			expect(screen.getByTestId("harness-conversation-view")).toBeInTheDocument();
+		} finally {
+			act(() => setFileExplorerMode("hidden"));
+		}
 	});
 
 	it("shows the preparing view, not an empty conversation, while the task is being prepared", () => {

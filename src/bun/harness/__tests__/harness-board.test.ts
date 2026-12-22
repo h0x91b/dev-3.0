@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { harnessBoardMove, harnessIdleState, harnessTurnFailure } from "../board";
+import { closedQuestionReason, harnessBoardMove, harnessIdleState, harnessTurnFailure } from "../board";
 import { appendLedger, readLedger } from "../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../lock";
 
@@ -146,5 +146,16 @@ describe("harness board moves (H4a)", () => {
 			return readLedger(target);
 		};
 		expect(harnessIdleState(dir, racing)).toBeNull();
+	});
+
+	it("leaves Has Questions once the user dismissed the question, unless a parked batch still waits", () => {
+		expect(harnessBoardMove({ kind: "question-closed" }, "user-questions")).toEqual({ status: "review-by-user" });
+		expect(harnessBoardMove({ kind: "question-closed", approval: "bash: ls" }, "user-questions")).toBeNull();
+		expect(harnessBoardMove({ kind: "question-closed" }, "in-progress")).toBeNull();
+		expect(harnessBoardMove({ kind: "question-closed" }, "completed")).toBeNull();
+		expect(closedQuestionReason({ kind: "question-closed", question: "Which db?" })).toBe("The agent asks: Which db?");
+		expect(closedQuestionReason({ kind: "ended", outcome: "settled", withdrawn: "Which db?" })).toBe("The agent asks: Which db?");
+		expect(closedQuestionReason({ kind: "ended", outcome: "settled", question: "Which db?" })).toBeNull();
+		expect(closedQuestionReason({ kind: "question-closed" })).toBeNull();
 	});
 });

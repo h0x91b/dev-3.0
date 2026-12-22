@@ -11,6 +11,7 @@
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
+import { spawn as spawnChild } from "node:child_process";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { claudeTranscriptDir } from "../../../../shared/conversation-search-core";
@@ -38,6 +39,7 @@ import { composePrompt } from "../../prompt-pastes";
 import { FOLD_ENTRY_TYPE } from "../../context-fold";
 import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
 import { McpStore } from "../../mcp-store";
+import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
 import { startHttpMcpFixture } from "./mcp-http-server";
 import type { HarnessMcpServerInput } from "../../../../shared/harness-mcp";
 import type { HarnessTaskWatchCall, HarnessTaskWatchHostCall, HarnessTaskWatchReply } from "../../task-watch-tool";
@@ -420,6 +422,11 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	},
 	"thinking-level": async () => {
 		// H8 item 4: the task's effort reaches the provider; without one the account's default does, never a past pick.
+		// "astra-wire" carries pi's own Astra effort map, so every level it lists is sent and read back off the wire.
+		const astra = Object.values(OPENAI_CODEX_MODELS).find((model) => model.id === "gpt-6.2-astra");
+		const withAstra = JSON.parse(fakeModelsJson(fake.baseUrl));
+		withAstra.providers.fake.models.push({ id: "astra-wire", name: "Astra wire", contextWindow: 400_000, reasoning: true, thinkingLevelMap: astra?.thinkingLevelMap });
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(withAstra));
 		const worker = spawnWorker();
 		const listed = await worker.models();
 		const effort = async (overrides: Partial<HarnessTurnRequest>) => {
@@ -431,6 +438,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const high = await effort({ model: reasoning, thinkingLevel: "high", sessionId: "thinking" });
 		const resumed = await effort({ model: reasoning, sessionId: "thinking" });
 		const plain = await effort({ model: { provider: "fake", id: "fake-text" }, thinkingLevel: "high" });
+		const astraLevels = listed.find((model) => model.id === "astra-wire")?.thinkingLevels ?? [];
+		const astraWire: Record<string, string | null> = {};
+		for (const level of astraLevels) astraWire[level] = (await effort({ model: { provider: "fake", id: "astra-wire" }, thinkingLevel: level, sessionId: `astra-${level}` })).efforts[0];
 		// H9: a subagent runs at the effort its call asked for, else at the task's; one its model does not take is refused.
 		const before = fake.requests.length;
 		const delegatedRequest = request({
@@ -453,8 +463,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const subagentDir = join(sessionDir, "subagents");
 		const childFiles = existsSync(subagentDir) ? readdirSync(subagentDir).filter((name) => name.includes(`${delegatedRequest.sessionId}-sub-`)).length : 0;
 		await worker.terminate();
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
 		return {
 			levels: Object.fromEntries(listed.filter((model) => model.id === "fake-reasoning" || model.id === "fake-text").map((model) => [model.id, model.thinkingLevels ?? null])),
+			astra: { levels: astraLevels, wire: astraWire },
 			high,
 			resumed,
 			plain,
@@ -528,6 +540,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return {
 			models: listed.map((model) => `${model.provider}/${model.id}`),
 			names: Object.fromEntries(listed.map((model) => [model.id, model.name])),
+			astraLevels: listed.find((model) => model.provider === "openai-codex" && model.id === "gpt-6.3-astra")?.thinkingLevels ?? null,
 			codexRequests: fake.codexModelRequests.map((entry) => ({ ...entry, url: entry.url.replace(origin, "") })),
 			access,
 			hiddenError: hidden.result.error,
@@ -1374,6 +1387,105 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { ...turn, settledAfterAbortMs };
 	},
 
+	async "abort-one-call"() {
+		// The user's Abort of single calls in one parallel batch: real pi, real bash process groups, a real child turn.
+		const worker = spawnWorker();
+		const alive = (pid: number) => {
+			try {
+				process.kill(pid, 0);
+				return true;
+			} catch {
+				return false;
+			}
+		};
+		const pidFiles = ["long-shell.pid", "long-child.pid", "sub-shell.pid", "sub-child.pid"];
+		const readPids = () => Object.fromEntries(pidFiles.map((name) => [name, Number(readFileSync(join(worktree, name), "utf8").trim())]));
+		const clearPids = () => pidFiles.forEach((name) => rmSync(join(worktree, name), { force: true }));
+		// A process no turn started, and another chat's turn in the same worker: an Abort must touch neither.
+		const canary = spawnChild("sleep", ["600"], { stdio: "ignore" });
+		const storedFlags = (sessionId: string) => {
+			const file = findHarnessSessionFile(sessionDir, sessionId);
+			if (!file) return [];
+			return readFileSync(file, "utf8").split("\n").filter(Boolean)
+				.map((line) => JSON.parse(line) as { type: string; message?: { role?: string; toolName?: string; toolCallId?: string; isError?: boolean; details?: Record<string, unknown> } })
+				.filter((entry) => entry.type === "message" && entry.message?.role === "toolResult")
+				.map((entry) => ({ toolName: entry.message?.toolName, isError: entry.message?.isError === true, userAborted: entry.message?.details?.dev3UserAborted === true }));
+		};
+		const part = async (sessionId: string, act: (runId: string, events: HarnessEvent[], pids: Record<string, number>) => Promise<Record<string, unknown>>) => {
+			clearPids();
+			const req = request({ sessionId, model: { provider: "fake", id: "fake-abort-batch" } });
+			const before = fake.requests.length;
+			const events: HarnessEvent[] = [];
+			const pending = worker.runTurn(req, (event) => events.push(event));
+			await waitFor(() => pidFiles.every((name) => existsSync(join(worktree, name)) && readFileSync(join(worktree, name), "utf8").trim() !== ""), "every long command's pids");
+			await waitFor(() => events.filter((event) => event.type === "tool_execution_start").length >= 4, "the batch's four calls");
+			const pids = readPids();
+			const acted = await act(req.runId, events, pids);
+			const abortedAt = performance.now();
+			const result = await pending;
+			const settledAfterAbortMs = Math.round(performance.now() - abortedAt);
+			const late = await worker.abortToolCall(req.runId, String(events.find((event) => event.type === "tool_execution_start")?.toolCallId));
+			// SIGKILL is sent before pi settles the call; give the kernel a moment to reap.
+			await Bun.sleep(300);
+			const ends = events.filter((event) => event.type === "tool_execution_end").map((event) => {
+				const r = event.result as { content?: { text?: string }[]; details?: Record<string, unknown> };
+				return { toolName: event.toolName, isError: event.isError === true, userAborted: r?.details?.dev3UserAborted === true, text: (r?.content ?? []).map((c) => c.text ?? "").join("\n") };
+			});
+			const childEnds = events.filter((event) => event.type === "subagent_event" && (event.event as HarnessEvent).type === "tool_execution_end").map((event) => {
+				const inner = event.event as HarnessEvent & { result?: { details?: Record<string, unknown> } };
+				return { isError: inner.isError === true, userAborted: inner.result?.details?.dev3UserAborted === true };
+			});
+			const models = fake.requests.slice(before).map((r) => r.model);
+			const lastParent = fake.requests.slice(before).filter((r) => r.model === "fake-abort-batch").pop();
+			return {
+				...acted,
+				outcome: result.outcome,
+				lastText: result.lastText,
+				settledAfterAbortMs,
+				late,
+				ends,
+				childEnds,
+				models,
+				lastParentRaw: lastParent?.raw.join("\n") ?? "",
+				stored: storedFlags(sessionId),
+				aliveAfter: Object.fromEntries(Object.entries(pids).map(([name, pid]) => [name, alive(pid)])),
+				aliveBefore: acted.aliveBefore,
+			};
+		};
+		const startedId = (events: HarnessEvent[], test: (event: HarnessEvent) => boolean) => String(events.find((event) => event.type === "tool_execution_start" && test(event))?.toolCallId ?? "");
+		const isLong = (event: HarnessEvent) => event.toolName === "bash" && String((event.args as { command?: string })?.command).startsWith("sleep 600");
+
+		const other = observe(worker, request({ sessionId: "abort-other-chat", model: { provider: "fake", id: "fake-sleep" } }));
+		// Part 1: Abort the long bash and the subagent; the two short siblings finish, and the parent answers.
+		const parent = await part("abort-one", async (runId, events, pids) => {
+			const aliveBefore = Object.fromEntries(Object.entries(pids).map(([name, pid]) => [name, alive(pid)]));
+			const longId = startedId(events, isLong);
+			const subagentId = startedId(events, (event) => event.toolName === "subagent");
+			const wrongRun = await worker.abortToolCall("run-not-this-one", longId);
+			const wrongCall = await worker.abortToolCall(runId, "call_never_made");
+			const first = await worker.abortToolCall(runId, longId);
+			const duplicate = await worker.abortToolCall(runId, longId);
+			const subagent = await worker.abortToolCall(runId, subagentId);
+			return { aliveBefore, wrongRun, wrongCall, first, duplicate, subagent };
+		});
+		// Part 2: Abort only the call inside the child: the child answers, then the parent's long bash is aborted too.
+		const nested = await part("abort-nested", async (runId, events, pids) => {
+			const aliveBefore = Object.fromEntries(Object.entries(pids).map(([name, pid]) => [name, alive(pid)]));
+			const start = events.find((event) => event.type === "subagent_start");
+			const childCall = events.find((event) => event.type === "subagent_event" && (event.event as HarnessEvent).type === "tool_execution_start")?.event as HarnessEvent | undefined;
+			const inner = await worker.abortToolCall(runId, String(childCall?.toolCallId), String(start?.subagentId));
+			await waitFor(() => events.some((event) => event.type === "subagent_end"), "the child's end");
+			const parentLongAliveAfterChild = alive(pids["long-child.pid"]);
+			const long = await worker.abortToolCall(runId, startedId(events, isLong));
+			return { aliveBefore, inner, parentLongAliveAfterChild, long, childOutcome: events.find((event) => event.type === "subagent_end")?.outcome };
+		});
+		const otherChat = await other;
+		const canaryAlive = alive(canary.pid ?? -1);
+		canary.kill("SIGKILL");
+		await worker.terminate();
+		return { parent, nested, otherChat: { outcome: otherChat.result.outcome, toolResults: otherChat.toolResults }, canaryAlive };
+	},
+
 	async "handler-throws"() {
 		const worker = spawnWorker();
 		const turn = await observe(worker, request({ extensionPaths: [join(extDir, "throws.ts")] }));
@@ -1592,7 +1704,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	},
 
 	async "worker-env"() {
-		const worker = spawnWorker({ ACCOUNT_ONLY: "account-value" });
+		const worker = spawnWorker({ ACCOUNT_ONLY: "account-value", AWS_CONFIG_FILE: "/bedrock/only" });
 		const turn = await observe(
 			worker,
 			request({
@@ -2032,7 +2144,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			turnStatus: async () => {},
 			reconcile: async () => {},
 			liveTask: async () => null,
-			saveConfigId: async (_ids, configId) => void (task.configId = configId),
+			saveConfigId: async (_ids, change) => Object.assign(task, { configId: change(task) }),
 		});
 		const project = { id: "p-conversation", path: join(workDir, "conversation-project") };
 		const task: { id: string; worktreePath: string; accountId: string; configId: string | null } = { id: "t-conversation", worktreePath: worktree, accountId: "contract", configId: null };
@@ -2631,7 +2743,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const together = await burst("t-burst-together", true);
 		const oneByOne = await burst("t-burst-single", false);
 
-		// The run asks the user while a peer's message waits for its next step: it never lands after the question.
+		// The run asks the user while a peer's message waits for its next step: it never lands after the question in that
+		// run, and goes next as a turn of its own beside the question, which stays.
 		const asking = taskFor("t-agent-ask");
 		let from = fake.requests.length;
 		const askRun = await conversations.send(project, asking, "ask me something");
@@ -2639,16 +2752,18 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const six = agentMessage(6);
 		conversations.enqueue(project, asking, six.text, { origin: six.origin });
 		await waitFor(() => ended(askRun.runId), "the asking run's end");
+		await waitFor(() => runsOf(asking.id).length === 2 && ended(runsOf(asking.id)[1]), "the peer's run beside the question");
 		await Bun.sleep(400);
 		const askQueue = (await conversations.conversation(project, asking)).queue;
 		const askOut = {
 			...trace(asking.id, from, [6]),
 			undelivered: (ledgerOf(asking.id).find((record) => record.type === "run-end" && record.runId === askRun.runId) as { steersUndelivered?: string[] } | undefined)?.steersUndelivered?.length ?? 0,
+			question: (await conversations.conversation(project, asking)).question?.question ?? null,
 			waitsFor: askQueue.waitsFor,
 			items: askQueue.items.map((item) => ({ kind: item.kind, steering: (item as { steering?: boolean }).steering === true })),
 		};
 
-		// The user writes beside the waiting question while a burst arrives: the burst waits for the card's answer.
+		// The user writes beside the waiting question while a burst arrives: the burst steers that run.
 		const besideRun = await conversations.send(project, asking, "unrelated: look at the logs");
 		await waitFor(() => pushes.some((p) => p.runId === besideRun.runId && p.kind === "tool-started"), "the beside run's bash call");
 		for (const n of [8, 9]) {
@@ -2662,7 +2777,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const besideOut = { items: besideItems, question: afterBeside.question?.question ?? null, waitsFor: afterBeside.queue.waitsFor, ...trace(asking.id, from, [6, 8, 9]) };
 		const toolCallId = afterBeside.question?.toolCallId ?? "";
 		const answered = await conversations.answer(project, asking, toolCallId, { option: 0 });
-		await waitFor(() => runsOf(asking.id).length === 3 && ended(runsOf(asking.id)[2]), "the answer's run");
+		await waitFor(() => runsOf(asking.id).length === 4 && ended(runsOf(asking.id)[3]), "the answer's run");
 		const afterAnswer = await conversations.conversation(project, asking);
 		const answerOut = {
 			answered: answered.answered,
@@ -2952,6 +3067,136 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	async "ask-user-close"() {
+		// A question closed with no answer, through the real worker: the agent withdraws it from a message beside it, and
+		// the user dismisses another; nothing is made up as an answer, and the model hears exactly what happened.
+		setOwnHarnessEnabled(true);
+		const worker = spawnWorker();
+		const pushes: HarnessConversationEvent[] = [];
+		const changes: HarnessTurnChange[] = [];
+		const dev3Home = join(workDir, "close-home");
+		const project = { id: "p-close", path: join(workDir, "close-project") };
+		const withdrawTask = { id: "t-withdraw", worktreePath: worktree, accountId: "contract" };
+		const dismissTask = { id: "t-dismiss", worktreePath: worktree, accountId: "contract" };
+		const peerTask = { id: "t-peer", worktreePath: worktree, accountId: "contract" };
+		const tasks = new Map([withdrawTask, dismissTask, peerTask].map((task) => [task.id, task]));
+		const conversations = new HarnessConversations({
+			saveAccount: async () => {},
+			dev3Home,
+			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
+			defaultModel: () => ({ provider: "fake", id: "fake-ask" }),
+			account: async (id) => ({ id, agentDir }),
+			worker: () => worker,
+			push: (event) => pushes.push(event),
+			bundledPiVersion: () => chunkPiVersion(chunkPath),
+			turnStatus: async (_ids, change) => {
+				changes.push(change);
+			},
+			reconcile: async () => {},
+			liveTask: async (ids) => tasks.get(ids.taskId) ?? null,
+		});
+		const endedCount = (taskId: string) => pushes.filter((p) => p.taskId === taskId && p.kind === "turn-ended").length;
+		const said = (raw: string[] | undefined) =>
+			(raw ?? [])
+				.map((line) => JSON.parse(line) as { role: string; content: unknown })
+				.map((m) => ({ role: m.role, text: typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.map((c: { text?: string }) => c.text ?? "").join("") : "" }))
+				.filter((m) => !m.text.startsWith("[dev3 meter]"));
+		const replies = async (task: typeof withdrawTask) =>
+			(await conversations.conversation(project, task)).messages
+				.filter((m) => m.role === "assistant")
+				.map((m) => (m.role === "assistant" ? m.blocks.filter((b) => b.kind === "text").map((b) => (b.kind === "text" ? b.text : "")).join("") : ""));
+
+		// The agent withdraws: its question waits, a peer's message queues behind it, the user's aside says it is settled.
+		await conversations.send(project, withdrawTask, "set up a database");
+		await waitFor(() => endedCount(withdrawTask.id) === 1, "the question");
+		const asked = (await conversations.conversation(project, withdrawTask)).question;
+		conversations.enqueue(project, withdrawTask, "a peer's message");
+		const fromWithdraw = fake.requests.length;
+		await conversations.send(project, withdrawTask, "withdraw it, we settled that already");
+		const running = await conversations.conversation(project, withdrawTask);
+		const whileRunning = running.question;
+		// Traffic with no recorded sender (a hand-off, a Task Watch wake) is not steered beside the question: it waits.
+		const queuedWhileBeside = running.queue.items.map((item) => ({ kind: item.kind, text: item.text }));
+		await waitFor(() => endedCount(withdrawTask.id) === 3, "the withdrawing turn and the peer's message after it");
+		const withdrawn = await conversations.conversation(project, withdrawTask);
+		const withdrawLedger = readLedger(harnessTaskDataDir(dev3Home, project, withdrawTask.id));
+		const withdrawBoard = changes.filter((c) => c.kind === "ended").slice(-2)[0];
+		const peerSent = said(fake.requests[fake.requests.length - 1]?.raw).slice(-2);
+		const withdrawTool = withdrawn.messages.flatMap((m) => (m.role === "assistant" ? m.blocks : [])).find((b) => b.kind === "tool" && b.name === "withdraw_question");
+
+		// The user dismisses: nothing is sent until their next message, which the model gets with a dismissal note.
+		await conversations.send(project, dismissTask, "set up a database");
+		await waitFor(() => endedCount(dismissTask.id) === 1, "the second question");
+		const dismissAsked = (await conversations.conversation(project, dismissTask)).question;
+		const beforeDismiss = fake.requests.length;
+		const dismissed = await conversations.dismissQuestion(project, dismissTask, dismissAsked?.toolCallId ?? "");
+		const stale = await conversations.dismissQuestion(project, dismissTask, dismissAsked?.toolCallId ?? "");
+		const staleAnswer = await conversations.answer(project, dismissTask, dismissAsked?.toolCallId ?? "", { option: 0 });
+		await Bun.sleep(300);
+		const sentOnDismiss = fake.requests.length - beforeDismiss;
+		const afterDismiss = await conversations.conversation(project, dismissTask);
+		const next = fake.requests.length;
+		await conversations.send(project, dismissTask, "carry on with the schema");
+		await waitFor(() => endedCount(dismissTask.id) === 2, "the turn after the dismissal");
+		const dismissSent = said(fake.requests[next]?.raw).slice(-2);
+		const later = fake.requests.length;
+		await conversations.send(project, dismissTask, "and the indexes");
+		await waitFor(() => endedCount(dismissTask.id) === 3, "a later turn");
+		const laterSent = said(fake.requests[later]?.raw).slice(-1);
+
+		// Another agent's signed message reaches the idle agent while its question waits, and the agent withdraws it.
+		await conversations.send(project, peerTask, "set up a database");
+		await waitFor(() => endedCount(peerTask.id) === 1, "the third question");
+		const peerAsked = (await conversations.conversation(project, peerTask)).question;
+		const unsigned = conversations.enqueue(project, peerTask, "a hand-off with no sender");
+		const fromPeer = fake.requests.length;
+		const body = "withdraw it: the review settled on SQLite";
+		const signed = conversations.enqueue(project, peerTask, `<dev3-ai-message>\n${body}\n</dev3-ai-message>`, {
+			origin: { kind: "agent-message", from: { kind: "task", ref: "<seq:9>", title: "Reviewer" }, body },
+		});
+		await waitFor(() => endedCount(peerTask.id) === 3, "the peer's turn and the hand-off after the withdrawal");
+		const peerView = await conversations.conversation(project, peerTask);
+		const peerRunStarts = readLedger(harnessTaskDataDir(dev3Home, project, peerTask.id)).flatMap((r) => (r.type === "run-start" ? [r.inbox ?? []] : []));
+		await worker.terminate();
+		return {
+			withdraw: {
+				asked,
+				whileRunning,
+				queuedWhileBeside,
+				after: { question: withdrawn.question, closed: withdrawn.closedQuestions, queued: withdrawn.queued },
+				runEnd: withdrawLedger.filter((r) => r.type === "run-end").slice(-2)[0],
+				board: withdrawBoard,
+				sentBeside: said(fake.requests[fromWithdraw]?.raw).slice(-2),
+				tool: withdrawTool,
+				peerSent,
+				replies: await replies(withdrawTask),
+			},
+			dismiss: {
+				asked: dismissAsked,
+				dismissed,
+				stale,
+				staleAnswer,
+				sentOnDismiss,
+				after: { question: afterDismiss.question, closed: afterDismiss.closedQuestions },
+				board: changes.filter((c) => c.kind === "question-closed"),
+				sent: dismissSent,
+				laterSent,
+				replies: await replies(dismissTask),
+				pushed: pushes.filter((p) => p.kind === "question-closed").map((p) => p.taskId),
+			},
+			peer: {
+				asked: peerAsked,
+				signed: signed.id,
+				unsigned: unsigned.id,
+				runStarts: peerRunStarts,
+				sent: said(fake.requests[fromPeer]?.raw).slice(-2),
+				handOffSent: said(fake.requests[fake.requests.length - 1]?.raw).slice(-1),
+				after: { question: peerView.question, closed: peerView.closedQuestions, queued: peerView.queued },
+				replies: await replies(peerTask),
+			},
+		};
+	},
+
 	async "ask-user-siblings"() {
 		// Review 2576 B1: siblings pi fails before dev3's hook still must not let the run go on past the question.
 		const worker = spawnWorker();
@@ -3095,17 +3340,20 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const live = async (
 			sessionId: string,
 			answers: (boolean | null)[],
-			extra: { liveConfirmMs?: number; idleMs?: number; abort?: boolean; badHash?: boolean; extensionPaths?: string[] } = {},
+			extra: { switchMode?: boolean; liveConfirmMs?: number; idleMs?: number; abort?: boolean; badHash?: boolean; extensionPaths?: string[] } = {},
 		) => {
-			const req = request({ sessionId, model, approvals: true, liveConfirmMs: extra.liveConfirmMs ?? 30_000, ...(extra.extensionPaths ? { extensionPaths: extra.extensionPaths } : {}) });
+			const gate = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+			const req = request({ sessionId, model, approvals: extra.switchMode ? gate : true, liveConfirmMs: extra.liveConfirmMs ?? 30_000, ...(extra.extensionPaths ? { extensionPaths: extra.extensionPaths } : {}) });
 			const seen: Seen = { asked: [], closed: [] };
 			let late: (() => void) | null = null;
-			const observed = await observe(worker, req, undefined, extra.idleMs ? { idleMs: extra.idleMs } : undefined, (message) => {
+			// Switch from bypass to Ask after dispatch, then back while the first batch is still waiting.
+			const observed = await observe(worker, req, async () => { if (extra.switchMode) Atomics.store(gate, 0, 1); }, extra.idleMs ? { idleMs: extra.idleMs } : undefined, (message) => {
 				if (message.type === "confirm-closed") {
 					seen.closed.push(message.outcome);
 					return;
 				}
 				seen.asked.push(message.calls.map((call) => `${call.name}${call.gated ? "*" : ""}`));
+				if (extra.switchMode) Atomics.store(gate, 0, 0);
 				const answer = answers[seen.asked.length - 1] ?? null;
 				const argsHashes = message.calls.map((call) => call.argsHash);
 				if (extra.abort) worker.abort(req.runId);
@@ -3138,6 +3386,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const out = {
 			// Run the first batch, decline the second the model makes after it.
 			run: await live("live-run", [true, false]),
+			switched: await live("live-switch", [false], { switchMode: true }),
 			deny: await live("live-deny", [false, false]),
 			// No answer within the window, a wrong hash first: it parks, and the idle deadline does not fire meanwhile.
 			// The idle timer is armed at turn start, so its window also covers session start on a loaded CI runner.
@@ -3477,6 +3726,62 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			homeEntries: readdirSync(process.env.HOME!),
 			agentDirEntries: readdirSync(agentDir).sort(),
 		};
+	},
+	/** Bedrock's AWS profile step against the real pi provider: dev3's form, then region and file stored with the profile. */
+	async "bedrock-profile-sign-in"() {
+		const root = join(workDir, "bedrock-accounts");
+		const states = new Map<string, HarnessSignInState>();
+		const signIns = new HarnessSignIns({
+			root,
+			worker: (account) =>
+				new HarnessAccountWorker({
+					accountId: account.id,
+					agentDir: account.agentDir,
+					workerPath: WORKER_PATH,
+					chunkPath,
+					quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined,
+				}),
+			push: (state) => states.set(state.sessionId, state),
+			accountsChanged: () => {},
+		});
+		const state = (id: string) => states.get(id) ?? signIns.get(id)!;
+		const until = (id: string, ok: (s: HarnessSignInState) => boolean, what: string) => waitFor(() => ok(state(id)), what);
+
+		const session = await signIns.open(null);
+		await until(session.sessionId, (s) => s.phase !== "loading", "providers");
+		const offered = state(session.sessionId).providers.some((p) => p.id === "amazon-bedrock" && !!p.apiKey);
+
+		// Bearer token: the runtime's own secret field, not dev3's form.
+		signIns.start(session.sessionId, "amazon-bedrock", "api_key");
+		await until(session.sessionId, (s) => s.prompt?.type === "select", "the bearer method choice");
+		signIns.answer(session.sessionId, state(session.sessionId).prompt!.id, "bearer-token");
+		await until(session.sessionId, (s) => s.prompt?.type === "secret", "the bearer token prompt");
+		const bearerPromptKind = state(session.sessionId).prompt!.kind ?? null;
+		signIns.answer(session.sessionId, state(session.sessionId).prompt!.id, null);
+		await until(session.sessionId, (s) => s.phase !== "running", "the declined bearer sign-in");
+
+		signIns.start(session.sessionId, "amazon-bedrock", "api_key");
+		await until(session.sessionId, (s) => s.prompt?.type === "select", "the method choice");
+		const method = state(session.sessionId).prompt!;
+		const methodPromptKind = method.kind ?? null;
+		const methodOptions = (method.options ?? []).map((o) => o.id);
+		signIns.answer(session.sessionId, method.id, "aws-profile");
+		await until(session.sessionId, (s) => s.prompt?.type === "text", "the profile prompt");
+		const profilePromptKind = state(session.sessionId).prompt!.kind ?? null;
+		signIns.answer(session.sessionId, state(session.sessionId).prompt!.id, "contract-profile", {
+			AWS_REGION: "us-west-2",
+			AWS_CONFIG_FILE: "/fake/contract/aws-config",
+			AWS_SECRET_ACCESS_KEY: "must-not-be-stored",
+		});
+		await until(session.sessionId, (s) => s.phase === "succeeded" || s.phase === "failed", "the profile sign-in");
+		const phase = state(session.sessionId).phase;
+		const error = state(session.sessionId).error;
+		await signIns.close(session.sessionId);
+		const auth = JSON.parse(readFileSync(join(harnessAccountDir(root, session.accountId), "auth.json"), "utf8"));
+		const { harnessAccount } = await import("../../accounts");
+		const account = await harnessAccount(session.accountId, root);
+		const label = listHarnessAccounts(root).accounts.find((a) => a.id === session.accountId)?.label ?? null;
+		return { offered, bearerPromptKind, methodPromptKind, methodOptions, profilePromptKind, phase, error, stored: auth["amazon-bedrock"] ?? null, workerEnv: account.env ?? null, label };
 	},
 	async memory() {
 		const worker = spawnWorker({}, { maxTurns: 1_000 });

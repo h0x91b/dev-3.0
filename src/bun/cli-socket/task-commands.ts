@@ -1,4 +1,4 @@
-import { primaryChat } from "../harness-sender";
+import { terminalIsSecondary } from "../harness-sender";
 import { approvalBatchField, approvalBatchFromParams, approvalQueuePositionField, soundBatchField } from "../../shared/approval-batch";
 import { inBatchedLaunchQueue } from "./batched-launch-queue";
 import { WAKE_MODE_REQUIRED_ERROR } from "../../shared/task-hibernate";
@@ -718,7 +718,7 @@ export const taskHandlers: Record<string, Handler> = {
 		const ifStatus = params.ifStatus as string | undefined;
 		const ifStatusNot = params.ifStatusNot as string | undefined;
 		// Cursor and the Claude skill still report terminal activity through this guarded move.
-		if (primaryChat(task) && params.sourceTaskId === task.id && newStatus === "in-progress" && ifStatusNot === "review-by-ai") return task;
+		if (terminalIsSecondary(task) && params.sourceTaskId === task.id && newStatus === "in-progress" && ifStatusNot === "review-by-ai") return task;
 		// Check if this is a custom column ID
 		const customColumns = project.customColumns ?? [];
 		const customColumn = findByIdPrefix(customColumns, newStatus, "custom column");

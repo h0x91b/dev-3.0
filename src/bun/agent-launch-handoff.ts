@@ -6,6 +6,7 @@ import * as data from "./data";
 import { taskDir } from "./git";
 import { routesToHarness } from "./harness-sender";
 import { createLogger } from "./logger";
+import { isRecoveredLaunch } from "./recovered-launch";
 import { sendMessageImmediately } from "./scheduled-message-scheduler";
 // Push via the barrel, not ./rpc-handlers/shared — see the note in
 // scheduled-message-scheduler.ts: it keeps mocked-barrel test suites from
@@ -117,6 +118,8 @@ export async function deliverLaunchHandoff(opts: {
 				log.info("Handoff abandoned — task is terminal", { taskId: shortId, status: task.status });
 				return false;
 			}
+			// A start that took back a kept folder was told to wait for the user: the note would hand it the brief again.
+			if (!task.preparing && isRecoveredLaunch(task.id)) return await abandon(project, task, opts, { kind: "recovered" });
 			const panes = task.sessionState?.panes ?? [];
 			// No pane, or a parked one (refused or notice-only launch, or its agent died), has no agent to take a note.
 			if (!task.preparing && (panes.length === 0 || panes[0]!.parked)) return await abandon(project, task, opts, { kind: "no-agent" });
@@ -242,13 +245,14 @@ async function sendHandoff(
 	return true;
 }
 
-type AbandonReason = { kind: "exited"; exitCode: number | null } | { kind: "restarted" } | { kind: "never-ready" } | { kind: "no-agent" };
+type AbandonReason = { kind: "exited"; exitCode: number | null } | { kind: "restarted" } | { kind: "never-ready" } | { kind: "no-agent" } | { kind: "recovered" };
 
 const TOAST_TEXT: Record<AbandonReason["kind"], string> = {
 	exited: "This task was launched by an agent, but its agent exited before the handoff note could be delivered.",
 	restarted: "This task was launched by an agent, but its agent was restarted before the handoff note could be delivered.",
 	"never-ready": "This task was launched by an agent, but the handoff note could not be delivered.",
 	"no-agent": "This task was launched by an agent, but no agent is running in it, so the handoff note could not be delivered.",
+	recovered: "This task picked up its folder from an interrupted run, so its agent waits for you and the handoff note was not delivered.",
 };
 
 async function abandon(project: Project, task: Task, opts: { source: AgentMessageSource }, reason: AbandonReason): Promise<false> {
@@ -270,6 +274,8 @@ function launcherText(ref: string, reason: AbandonReason): string {
 			return `Task ${ref} was launched by you, but its agent never became ready for the handoff note, so nothing was typed. Check that task's terminal.`;
 		case "no-agent":
 			return `Task ${ref} was launched by you, but no agent is running in it, so the handoff note was not typed. Check that task's terminal.`;
+		case "recovered":
+			return `Task ${ref} was launched by you and picked up its folder from an interrupted run. Its agent was told to wait for the user, so the handoff note was not typed and its assignment was not sent again.`;
 	}
 }
 

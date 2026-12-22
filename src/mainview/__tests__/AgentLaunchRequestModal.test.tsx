@@ -169,10 +169,17 @@ describe("AgentLaunchRequestModal", () => {
 		expect(await screen.findByText("Opens in a separate tab: Agents")).toBeInTheDocument();
 	});
 
+	it("says a terminal agent joining a dev3 task opens beside dev3 Agent, which stays primary", async () => {
+		const choice = { agentId: "builtin-claude", configId: "claude-plan", accountId: null };
+		renderModal(makeRequest({ spawn: { choice, prompt: "Review this task", handoff: false, joinsDev3: true } }));
+		expect(await screen.findByText("Opens in a Terminal tab beside dev3 Agent, which stays primary.")).toBeInTheDocument();
+	});
+
 	it("shows no tab line for a plain split", async () => {
 		renderModal(makeRequest({ spawn: { choice: { agentId: "builtin-claude", configId: "claude-plan", accountId: null }, prompt: "Review this task", handoff: false } }));
 		await screen.findByRole("heading", { name: "Agent wants to add an agent to this task" });
 		expect(screen.queryByText(/Opens in a separate tab/)).not.toBeInTheDocument();
+		expect(screen.queryByText(/beside dev3 Agent/)).not.toBeInTheDocument();
 	});
 
 	it("shows a resume request as the saved panes, with no agent choice, and answers without one", async () => {
@@ -955,6 +962,19 @@ describe("AgentLaunchRequestModal — dev3", () => {
 		vi.mocked(api.request.getGlobalSettings).mockResolvedValueOnce({
 			...SETTINGS, experimentalOwnHarness: true, defaultLaunchAgentId: "builtin-dev3", defaultLaunchConfigId: "dev3-ask-changes",
 		} as never);
+	});
+
+	it("keeps the suggested model and forces Ask for foreign code", async () => {
+		const user = userEvent.setup();
+		const { onRespond } = renderModal(makeRequest({
+			foreignCode: true, suggested: { agentId: "builtin-dev3", configId: "dev3-never-ask|model=fake/demo" },
+		}));
+		const accept = screen.getByTestId("agent-launch-accept");
+		await waitFor(() => expect(accept).toBeEnabled());
+		await user.click(accept);
+		expect(onRespond).toHaveBeenCalledWith(true, expect.objectContaining({
+			variants: [{ agentId: "builtin-dev3", configId: "dev3-ask-changes|model=fake/demo" }],
+		}));
 	});
 
 	it("starts a task launch on the dev3 launch default", async () => {

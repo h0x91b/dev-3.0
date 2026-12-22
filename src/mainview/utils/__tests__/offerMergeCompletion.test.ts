@@ -13,6 +13,7 @@ vi.mock("../../rpc", () => ({
 vi.mock("../../completion-offers", () => ({
 	offerCompletion: vi.fn(),
 	hasCompletionOffer: vi.fn().mockReturnValue(false),
+	agentAsksAbout: vi.fn().mockReturnValue(false),
 }));
 vi.mock("../../toast", () => ({
 	toast: { info: vi.fn(), error: vi.fn() },
@@ -22,7 +23,7 @@ vi.mock("../../task-sounds", () => ({ leaveCompletionSoundBatch: vi.fn() }));
 import { offerMergeCompletion } from "../offerMergeCompletion";
 import { _resetMergeCompletionPromptInFlightForTests } from "../mergeCompletionPrompt";
 import { api } from "../../rpc";
-import { offerCompletion } from "../../completion-offers";
+import { agentAsksAbout, offerCompletion } from "../../completion-offers";
 import { toast } from "../../toast";
 import { leaveCompletionSoundBatch } from "../../task-sounds";
 import type { TFunction } from "../../i18n";
@@ -209,6 +210,17 @@ describe("offerMergeCompletion", () => {
 		await offerMergeCompletion({ context: wireContext, t, fingerprint: "fp-1", onComplete: vi.fn(), onOffered });
 
 		expect(onOffered).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not call onOffered when the store refuses the offer because the task's agent asks", async () => {
+		mockedConfirm.mockResolvedValue(null);
+		vi.mocked(agentAsksAbout).mockReturnValueOnce(true);
+		const onOffered = vi.fn();
+
+		const outcome = await offerMergeCompletion({ context: wireContext, t, fingerprint: "fp-1", onComplete: vi.fn(), onOffered });
+
+		expect(outcome).toBe("deduped");
+		expect(onOffered).not.toHaveBeenCalled();
 	});
 
 	it("does not call onOffered when the offer is suppressed", async () => {

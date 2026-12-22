@@ -6,7 +6,7 @@
 import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessQuestionNote } from "./question-note";
 import type { HarnessTaskWatchHostCall, HarnessTaskWatchReply, HarnessTaskWatchTurn } from "./task-watch-tool";
-import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessQuestion, HarnessTurnOutcome } from "../../shared/harness-conversation";
+import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessQuestion, HarnessToolAbortOutcome, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
@@ -31,6 +31,7 @@ export interface HarnessTurnRequest {
 	retries?: number;
 	/** The prompt is already in this session. Continue only from this exact user entry. */
 	resumeEntryId?: string;
+	planned?: import("./ledger").PlannedRestart & { crashBoundary?: import("./ledger").ContinuationPoint };
 	continuation?: import("./ledger").ContinuationPoint;
 	worktreeIdentity?: string;
 	retrySince?: string;
@@ -51,12 +52,19 @@ export interface HarnessTurnRequest {
 	model?: { provider: string; id: string };
 	/** Reasoning effort for this turn; absent = the account's default, else pi's (never the session's last one). */
 	thinkingLevel?: string;
+	/**
+	 * Epoch ms: assistant messages older than this may come from another account, so their signed or encrypted reasoning
+	 * is left out of every request, as pi does for another model. Absent: the conversation never changed account.
+	 */
+	dropReplayBefore?: number;
 	/** Branch code from someone else (a PR review): the project is never trusted. */
 	foreignCode: boolean;
 	/** The account's saved trust decision for this project; ignored for foreign code. Default false. */
 	projectTrusted?: boolean;
 	/** Extra env for the agent's bash only (DEV3_TASK_ID and the like). */
 	taskEnv: Record<string, string>;
+	/** Worker env the agent's bash must not inherit (the account's Bedrock AWS file), unless `taskEnv` sets it. */
+	taskEnvUnset?: string[];
 	/** pi extensions dev3 itself passes, loaded by pi's jiti. Never an installed extension's code. */
 	extensionPaths?: string[];
 	/** dev3's own harness-only skill dirs (`harnessSkillsDir`), loaded beside `~/.agents/skills`. */
@@ -77,8 +85,8 @@ export interface HarnessTurnRequest {
 	defaultTools?: string[];
 	/** The newest pi version the task's ledger names (D2): a newer one than ours refuses the turn. */
 	newestLedgerPiVersion?: string;
-	/** The user asks to approve tool calls that can change things (H4b-2a): such a call parks its batch. */
-	approvals?: boolean;
+	/** Fixed for a standalone turn. A chat shares one atomic flag with its worker and children for the duration of a turn. */
+	approvals?: boolean | Int32Array;
 	/** With approvals on, a gated batch first waits this long for the user's answer inside the turn, then parks (H4b-2b). */
 	liveConfirmMs?: number;
 	/** What becomes of the batch the last turn parked, as the host decided it after its checks. */
@@ -202,6 +210,8 @@ export interface HarnessTurnResult {
 	promptSent?: boolean;
 	/** The `ask_user` question the turn ended on, if it settled on one. */
 	question?: HarnessQuestion;
+	/** The waiting question the agent withdrew with `withdraw_question`, and the reason it gave. */
+	withdrawn?: { toolCallId: string; reason: string };
 	/** The batch the turn parked for the user's approval. */
 	parked?: HarnessParkedCall[];
 	/** The session's token use and cost after the turn. */
@@ -237,12 +247,15 @@ export type HarnessSteerCancelOutcome = "cancelled" | "taken" | "not-running";
 export type HarnessEvent = { type: string } & Record<string, unknown>;
 
 export type HostToWorker =
+	| { op: "next-step"; runId: string }
 	| { op: "turn"; request: HarnessTurnRequest }
 	| { op: "abort"; runId: string; graceMs: number }
 	/** The user's message for the running turn, delivered at its next step; ignored once the turn has ended. */
 	| { op: "steer"; runId: string; steer: HarnessSteer }
 	/** The user takes steer `steerId` back: answered with `steer-cancelled`, decided atomically with pi's next drain. */
 	| { op: "cancel-steer"; requestId: string; runId: string; steerId: string }
+	/** The user's Abort of one running call of turn `runId`, or of its live child `subagentId`: answered with `tool-aborted`. */
+	| { op: "abort-tool"; requestId: string; runId: string; toolCallId: string; subagentId?: string }
 	/** Ignored unless it names the confirm the turn is waiting on, with the same hashes in the same order. */
 	| ({ op: "confirm-answer"; runId: string } & HarnessConfirmAnswer)
 	/** Memory and turn counters, for the recycle policy and the memory regression check. */
@@ -253,8 +266,8 @@ export type HostToWorker =
 	| { op: "sign-in-providers"; requestId: string }
 	/** Runs one provider sign-in into the account's auth.json; its prompts and events come back with `loginId`. */
 	| { op: "sign-in"; loginId: string; providerId: string; method: HarnessSignInMethod; deviceId: string }
-	/** The user's answer to a prompt; `cancel` rejects it, which ends the sign-in. */
-	| { op: "sign-in-answer"; loginId: string; promptId: string; value?: string; cancel?: boolean }
+	/** The user's answer to a prompt; `cancel` rejects it, which ends the sign-in. `env`: an AWS profile prompt's extras. */
+	| { op: "sign-in-answer"; loginId: string; promptId: string; value?: string; cancel?: boolean; env?: Record<string, string> }
 	| { op: "sign-in-cancel"; loginId: string }
 	/** Removes one provider's credential from the account. */
 	| { op: "sign-out"; requestId: string; providerId: string }
@@ -292,6 +305,7 @@ export interface HarnessWorkerStats {
 }
 
 export type WorkerToHost =
+	| { type: "batch-complete"; runId: string; leaf: string; compactInstructions?: string }
 	| { type: "event"; runId: string; event: HarnessEvent }
 	| { type: "result"; runId: string; result: HarnessTurnResult }
 	| (HarnessConfirmMessage & { runId: string })
@@ -313,6 +327,7 @@ export type WorkerToHost =
 	| { type: "sign-in-done"; loginId: string; ok: boolean; cancelled?: boolean; error?: string }
 	| { type: "sign-out"; requestId: string; error?: string }
 	| { type: "steer-cancelled"; requestId: string; outcome: HarnessSteerCancelOutcome }
+	| { type: "tool-aborted"; requestId: string; outcome: HarnessToolAbortOutcome }
 	| { type: "mcp-probe"; requestId: string; result: HarnessMcpTestResult }
 	/** A `task_watch` call the running turn's model made; the host answers with `task-watch-reply`. */
 	| { type: "task-watch"; runId: string; callId: string; call: HarnessTaskWatchHostCall };
@@ -329,4 +344,6 @@ export interface HarnessWorkerData {
 	quickjsWasmPath?: string;
 	/** The shell credentials pi must not see, for the commands a turn runs (`harnessToolEnv`). */
 	toolEnv?: Record<string, string>;
+	/** Account env pi alone needs (the AWS SDK reads its files from process.env): kept from the commands a turn runs. */
+	piOnlyEnvKeys?: string[];
 }

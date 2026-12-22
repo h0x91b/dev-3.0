@@ -90,6 +90,7 @@ export type TaskSortFields = Partial<
 		| "shuttingDown"
 		| "taskType"
 		| "agentId"
+		| "primaryChatId"
 	>
 >;
 
@@ -121,8 +122,12 @@ export function isTaskAgentExited(task: TaskSortFields): boolean {
 	return task.runtimeState?.runtime !== "idle" && !!task.agentExitedAt;
 }
 
-/** No agent is running: the terminal is gone ({@link isTaskDisconnected}) or only a shell is left ({@link isTaskAgentExited}). */
+/**
+ * No agent is running: the terminal is gone ({@link isTaskDisconnected}) or only a shell is left ({@link isTaskAgentExited}).
+ * Never true while a dev3 chat is primary: the terminal is then optional and its end leaves the chat working.
+ */
 export function isTaskAgentless(task: TaskSortFields): boolean {
+	if (task.primaryChatId) return false;
 	return isTaskDisconnected(task) || isTaskAgentExited(task);
 }
 

@@ -34,9 +34,10 @@ import type { TaskSoundStatus } from "../task-sound-statuses";
 import type { ChangelogEntry, UpdateChangelog, UpdatePopoverPreview } from "./changelog";
 import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState } from "./task-status";
 import type { TaskPriority } from "./task-priority";
+import type { AwsProfileList } from "../aws-profiles";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
-import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessUsage } from "../harness-conversation";
+import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
 import type { TaskLineageIndex } from "./task-origin";
@@ -964,10 +965,15 @@ export type AppRPCSchema = {
 				params: { sessionId: string; providerId: string; method: HarnessSignInMethod };
 				response: HarnessSignInState;
 			};
-			/** The answer goes to the sign-in as is and is never stored; `null` declines the prompt. */
+			/** The answer goes to the sign-in as is and is never stored; `null` declines the prompt. `env`: an AWS profile prompt's region and file. */
 			answerHarnessSignIn: {
-				params: { sessionId: string; promptId: string; value: string | null };
+				params: { sessionId: string; promptId: string; value: string | null; env?: Record<string, string> };
 				response: void;
+			};
+			/** Profile names and regions for a Bedrock sign-in: the default `~/.aws` files, or `configFile` alone. Never a key. */
+			listAwsProfiles: {
+				params: { configFile?: string | null };
+				response: AwsProfileList;
 			};
 			cancelHarnessSignIn: {
 				params: { sessionId: string };
@@ -991,9 +997,21 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; model: HarnessModelRef | null };
 				response: HarnessComposerState;
 			};
+			setHarnessMode: {
+				params: { taskId: string; projectId: string; mode: import("../dev3-agent").Dev3Mode };
+				response: HarnessComposerState;
+			};
 			/** The effort for the variant's next turns (null: the account's default); stored in `Task.harnessThinkingLevel`. */
 			setHarnessThinkingLevel: {
 				params: { taskId: string; projectId: string; level: HarnessThinkingLevel | null };
+				response: HarnessComposerState;
+			};
+			/**
+			 * The account, model and effort for the conversation's next turns, stored together: a running turn and its retries
+			 * keep the route they started on. `model` must be one the account lists; null runs its default.
+			 */
+			setHarnessAccount: {
+				params: { taskId: string; projectId: string; accountId: string; model: HarnessModelRef | null; level: HarnessThinkingLevel | null };
 				response: HarnessComposerState;
 			};
 			/** Wakes a hibernated dev3 task; what waited in its inbox is sent to its agent. */
@@ -1071,12 +1089,20 @@ export type AppRPCSchema = {
 			};
 			/**
 			 * Answers the `ask_user` question `toolCallId` from its card: its option `option`, taken from the host's record,
-			 * or the user's own `text`. False when that question no longer waits (answered, replaced, or a turn runs): never
-			 * a second answer.
+			 * or the user's own `text`. `queued` while a turn of this dev3 runs beside it: the answer goes first when that turn
+			 * ends, to that question only. False when it no longer waits, or another dev3 runs a turn: never a second answer.
 			 */
 			answerHarnessQuestion: {
 				params: { taskId: string; projectId: string; toolCallId: string; option?: number; text?: string };
-				response: { answered: boolean };
+				response: { answered: boolean; queued?: true };
+			};
+			/**
+			 * Closes the waiting `ask_user` question `toolCallId` without answering it. False when that question no longer
+			 * waits or a turn runs: nothing else is ever closed.
+			 */
+			dismissHarnessQuestion: {
+				params: { taskId: string; projectId: string; toolCallId: string };
+				response: { dismissed: boolean };
 			};
 			/** Runs or declines the batch the agent parked (H4b-2a), named by when it parked and its hashes; false when it no longer waits. */
 			decideHarnessApproval: {
@@ -1137,6 +1163,11 @@ export type AppRPCSchema = {
 			abortHarnessTurn: {
 				params: { taskId: string; projectId: string; runId?: string };
 				response: { aborted: boolean };
+			};
+			/** Aborts one running call of that turn (bash, subagent; a child's step by `subagentId`); the rest of the turn goes on. */
+			abortHarnessToolCall: {
+				params: { taskId: string; projectId: string; runId: string; toolCallId: string; subagentId?: string };
+				response: { outcome: HarnessToolAbortOutcome };
 			};
 			moveTask: {
 				// `clientPlayedSound`: the initiating renderer owns this move's sound — it
@@ -1262,7 +1293,9 @@ export type AppRPCSchema = {
 				// a hibernated task is never auto-restored just by opening it.
 				response:
 					| { url: string }
-					| { recoverable: true; sessionState: TaskSessionState; hibernated?: true };
+					| { recoverable: true; sessionState: TaskSessionState; hibernated?: true }
+					// A chat is primary and the terminal session is gone: nothing was restored or launched.
+					| { ended: true };
 			};
 			getPanePtyUrl: {
 				params: { taskId: string; paneId: string };
@@ -2924,7 +2957,8 @@ export type AppRPCSchema = {
 			 * `clear: true` (`dev3 attention --clear`) lowers the badge and drops
 			 * every accumulated reason instead of adding one.
 			 */
-			cliAttention: { taskId: string; reason: string; kind?: "questions"; clear?: boolean };
+			/** `withdraw`: take back the one bell with this `reason`; `clear`: every bell on the task. */
+			cliAttention: { taskId: string; reason: string; kind?: "questions"; clear?: boolean; withdraw?: boolean };
 			/** A task's count of messages waiting behind an open agent prompt changed; 0 clears it. */
 			heldAgentMessages: { taskId: string; count: number };
 			/**

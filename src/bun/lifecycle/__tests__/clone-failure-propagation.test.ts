@@ -197,6 +197,20 @@ describe("clone failures during task preparation", () => {
 	});
 });
 
+describe("a folder taken back from an earlier run", () => {
+	it("gets no clone and no sparse checkout, which would replace its paths, and the agent launches in it", async () => {
+		vi.mocked(git.createWorktree).mockResolvedValueOnce({ worktreePath: "/tmp/kept", branchName: "fix/kept", adopted: true });
+		const sparse = { ...project([".env", "node_modules"]), sparseCheckoutEnabled: true, sparseCheckoutPaths: ["src"] } as Project;
+
+		await executeLifecycleEffect(prepareEffect, context(sparse, task()));
+
+		expect(vi.mocked(git.createWorktree).mock.calls[0][4]).toEqual({ terminalAlive: expect.any(Function) });
+		expect(clonePaths).not.toHaveBeenCalled();
+		expect(git.applySparseCheckout).not.toHaveBeenCalled();
+		expect(vi.mocked(launchTaskPty).mock.calls[0][2]).toBe("/tmp/kept");
+	});
+});
+
 describe("which paths a new worktree receives", () => {
 	it("copies the shared list then the personal extraClonePaths, once each", async () => {
 		clonePaths.mockResolvedValue([]);
@@ -257,7 +271,7 @@ describe("a harness task's preparation", () => {
 		// The run hands back the same success as a terminal task's, so it leaves `preparing` for `running`.
 		expect(result).toMatchObject({ followUp: { type: "preparationSucceeded", runId: "run-1" } });
 		expect(transition(preparingState(), (result as { followUp: LifecycleEvent }).followUp).next.runtime).toEqual({ phase: "running" });
-		expect(git.createWorktree).toHaveBeenCalledWith(expect.anything(), harnessTask, undefined);
+		expect(git.createWorktree).toHaveBeenCalledWith(expect.anything(), harnessTask, undefined, undefined, { terminalAlive: expect.any(Function) });
 		expect(assertLaunchAgentsInstalled).not.toHaveBeenCalled();
 		expect(launchTaskPty).not.toHaveBeenCalled();
 	});

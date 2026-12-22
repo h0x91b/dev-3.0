@@ -145,6 +145,7 @@ vi.mock("../git", () => ({
 	getBranchDiffStats: vi.fn(),
 	canRebaseCleanly: vi.fn(),
 	isContentMergedInto: vi.fn(),
+	commitOnRefAsOf: vi.fn(async () => "base-at-decline"),
 	isBranchMergedViaGitHubPR: vi.fn(),
 	cloneRepo: vi.fn(),
 	extractRepoName: vi.fn(),
@@ -598,6 +599,7 @@ const {
 	isNotificationSuppressed,
 	pushCliAttention,
 	dropQueuedAttention,
+	dropQueuedAttentionReason,
 	emitTaskSound,
 	runCleanupScript,
 	portableReadKey,
@@ -3188,6 +3190,8 @@ describe("handlers.createTask", () => {
 			project,
 			expect.objectContaining({ id: task.id, status: "todo" }),
 			undefined,
+			undefined,
+			{ terminalAlive: expect.any(Function) },
 		);
 		expect(pty.createSession).toHaveBeenCalled();
 	});
@@ -3321,6 +3325,8 @@ describe("handlers.createTask", () => {
 			project,
 			expect.objectContaining({ id: task.id, status: "todo", existingBranch: "feature/login" }),
 			"feature/login",
+			undefined,
+			{ terminalAlive: expect.any(Function) },
 		);
 	});
 
@@ -3800,7 +3806,7 @@ describe("handlers.moveTask", () => {
 		vi.mocked(data.updateTask).mockResolvedValue(updatedTask);
 
 		await handlers.moveTask({ explicitLaunch: true, taskId: "task-1", projectId: "proj-1", newStatus: "in-progress" });
-		expect(git.createWorktree).toHaveBeenCalledWith(project, task, "feature/login");
+		expect(git.createWorktree).toHaveBeenCalledWith(project, task, "feature/login", undefined, { terminalAlive: expect.any(Function) });
 	});
 
 	it("completed → in-progress (reopen): clears description for launch", async () => {
@@ -5691,7 +5697,7 @@ describe("activateTask", () => {
 		const result = await activateTask(project, task);
 
 		expect(result).toEqual({ worktreePath: "/tmp/wt", branchName: "dev3/task-1" });
-		expect(git.createWorktree).toHaveBeenCalledWith(preResolved, task, undefined);
+		expect(git.createWorktree).toHaveBeenCalledWith(preResolved, task, undefined, undefined, { terminalAlive: expect.any(Function) });
 		expect(git.applySparseCheckout).toHaveBeenCalledWith("/tmp/wt", ["src", "tests"]);
 		expect(cowClone.clonePaths).toHaveBeenCalledWith(project.path, "/tmp/wt", ["branch-cache"]);
 		expect(pty.createSession).toHaveBeenCalledOnce();
@@ -6191,6 +6197,7 @@ describe("handlers.spawnVariants", () => {
 				}),
 				"feature/login",
 				undefined,
+				{ terminalAlive: expect.any(Function) },
 			);
 		});
 	});
@@ -6629,7 +6636,8 @@ describe("handlers.spawnVariants", () => {
 			const project = makeProject({ id: "vp1", kind: "virtual", path: "/tmp/test-dev3/ops/operations" });
 			const sourceTask = makeTask({ id: "src", projectId: "vp1", status: "todo", seq: 5 });
 			vi.mocked(data.getProject).mockResolvedValue(project);
-			mockTransformSource(sourceTask);
+			// The locked writes run against the board as it is, so the prepared save sees the run it belongs to.
+			bridgeLockedWrites();
 			mockTaskWrites(sourceTask);
 
 			await handlers.spawnVariants({
@@ -6856,6 +6864,7 @@ describe("handlers.addAttempts", () => {
 				}),
 				"feature/login",
 				undefined,
+				{ terminalAlive: expect.any(Function) },
 			);
 		});
 	});
@@ -7066,6 +7075,7 @@ describe("handlers.addAttempts", () => {
 				}),
 				"feature/login",
 				undefined,
+				{ terminalAlive: expect.any(Function) },
 			);
 		});
 	});
@@ -7266,6 +7276,43 @@ describe("handlers.addAttempts", () => {
 
 describe("handlers.cancelTaskPreparation", () => {
 	beforeEach(() => vi.clearAllMocks());
+
+	describe("when the run's agent already started and only saving that is stuck", () => {
+		const succeeded = {
+			type: "preparationSucceeded", runId: "run-a", worktreePath: "/tmp/wt-a", branchName: "fix/dev3-a",
+			origin: { status: "todo", customColumnId: null }, target: { status: "in-progress", customColumnId: null }, mode: "activation", columnReserved: true,
+		} as const;
+		const stuck = () => makeTask({
+			status: "in-progress", preparing: true, preparingStage: "launching-pty", worktreePath: null, branchName: null,
+			runtimeState: { runtime: "preparing", stage: "launching-pty", runId: "run-a" },
+		} as Partial<Task>);
+		afterEach(async () => {
+			(await import("../lifecycle/launched-runs")).forgetLaunchedRun("task-1");
+			(await import("../lifecycle/executor")).setPreparedPersistTimingForTests(null);
+		});
+
+		it("never stops the agent: a still-wedged store refuses with guidance, a recovered one ends Preparing", async () => {
+			const project = makeProject();
+			vi.mocked(data.getProject).mockResolvedValue(project);
+			mockTaskWrites(stuck());
+			(await import("../lifecycle/executor")).setPreparedPersistTimingForTests({ delays: [0, 0, 0], timeoutMs: 30, resaveDelayMs: 60_000 });
+			const { noteLaunchedRun, AGENT_ALREADY_RUNNING_CANCEL_ERROR } = await import("../lifecycle/launched-runs");
+			noteLaunchedRun("task-1", succeeded);
+			const wedged = vi.mocked(data.updateTaskWith).getMockImplementation()!;
+			vi.mocked(data.updateTaskWith).mockRejectedValue(new Error("lock timeout"));
+
+			await expect(handlers.cancelTaskPreparation({ taskId: "task-1", projectId: project.id })).rejects.toThrow(AGENT_ALREADY_RUNNING_CANCEL_ERROR);
+			expect(await data.getTask(project, "task-1")).toMatchObject({ status: "in-progress", preparing: true });
+			expect(pty.destroySession).not.toHaveBeenCalled();
+			expect(git.removeWorktree).not.toHaveBeenCalled();
+
+			vi.mocked(data.updateTaskWith).mockImplementation(wedged);
+			const saved = await handlers.cancelTaskPreparation({ taskId: "task-1", projectId: project.id });
+			expect(saved).toMatchObject({ status: "in-progress", preparing: false, worktreePath: "/tmp/wt-a", branchName: "fix/dev3-a" });
+			expect(pty.destroySession).not.toHaveBeenCalled();
+			expect(git.removeWorktree).not.toHaveBeenCalled();
+		});
+	});
 
 	it("waits for tracked preparation processes to exit before removing the worktree", async () => {
 		const project = makeProject();
@@ -8873,6 +8920,46 @@ describe("handlers.getPtyUrl", () => {
 
 		const result = await handlers.getPtyUrl({ taskId: "task-1" });
 		expect(result).toEqual({ recoverable: true, sessionState });
+	});
+
+	describe("once a dev3 chat is primary", () => {
+		const chat = { id: "c1", configId: "dev3-never-ask", accountId: "a", accountLabel: "A" };
+		const arrange = (overrides: Partial<Task>, tmuxAlive = false) => {
+			const project = makeProject();
+			vi.mocked(pty.hasSession).mockReturnValue(false);
+			vi.mocked(pty.tmuxSessionExists).mockResolvedValue(tmuxAlive);
+			vi.mocked(pty.getPtyPort).mockReturnValue(9999);
+			vi.mocked(data.loadProjects).mockResolvedValue([project]);
+			vi.mocked(data.getTask).mockResolvedValue(makeTask({ status: "in-progress", worktreePath: "/tmp/wt", harnessChats: [chat], primaryChatId: "c1", ...overrides }));
+		};
+		beforeEach(() => setOwnHarnessEnabled(true));
+		afterEach(() => setOwnHarnessEnabled(false));
+
+		it.each([
+			["with stored panes", { panes: [{ agentCmd: "claude", sessionId: "sid-1", agentId: "builtin-claude", configId: "c" }] }],
+			["without stored panes", undefined],
+		])("answers ended for a gone terminal %s, restoring and launching nothing", async (_label, sessionState) => {
+			arrange({ sessionState });
+			expect(await handlers.getPtyUrl({ taskId: "task-1" })).toEqual({ ended: true });
+			expect(pty.createSession).not.toHaveBeenCalled();
+		});
+
+		it("still attaches to a live tmux session", async () => {
+			arrange({}, true);
+			expect(await handlers.getPtyUrl({ taskId: "task-1" })).toEqual({ url: expect.stringContaining("session=task-1") });
+		});
+
+		it("restores as before when the harness is off, so the terminal is primary again", async () => {
+			arrange({});
+			setOwnHarnessEnabled(false);
+			expect(await handlers.getPtyUrl({ taskId: "task-1" })).toEqual({ url: expect.stringContaining("session=task-1") });
+			expect(pty.createSession).toHaveBeenCalled();
+		});
+
+		it("lets an explicit resume through", async () => {
+			arrange({});
+			expect(await handlers.getPtyUrl({ taskId: "task-1", resume: true })).toEqual({ url: expect.stringContaining("session=task-1") });
+		});
 	});
 
 	it.each([
@@ -12352,11 +12439,11 @@ describe("handlers.spawnAgentInTask", () => {
 		expect(push).toHaveBeenCalledWith("taskUpdated", { projectId: project.id, task: updatedTask });
 	});
 
-	it("refuses a dev3 task plainly, before touching tmux or the task", async () => {
+	it("refuses a dev3 task's takeover before touching tmux or the task", async () => {
 		(data.getProject as any).mockResolvedValue(makeProject());
-		(data.getTask as any).mockResolvedValue(makeTask({ id: "abcd1234-full-id", worktreePath: "/tmp/wt", agentId: "builtin-dev3" }));
-		await expect(handlers.spawnAgentInTask({ taskId: "abcd1234-full-id", projectId: "proj-1", agentId: "builtin-claude", configId: "claude-default" }))
-			.rejects.toThrow("runs in dev3's own harness and has no terminal: no other agent can join it");
+		(data.getTask as any).mockResolvedValue(makeTask({ id: "abcd1234-full-id", worktreePath: "/tmp/wt", agentId: "builtin-dev3", status: "in-progress" }));
+		await expect(handlers.spawnAgentInTask({ taskId: "abcd1234-full-id", projectId: "proj-1", agentId: "builtin-claude", configId: "claude-default", asMain: true }))
+			.rejects.toThrow("dev3 Agent stays this task's primary agent");
 		expect(mockSpawn).not.toHaveBeenCalled();
 		expect(data.updateTask).not.toHaveBeenCalled();
 	});
@@ -15680,6 +15767,210 @@ describe("launchTaskPty", () => {
 		expect(pty.createSession).not.toHaveBeenCalled();
 	});
 
+	describe("once the terminal session exists", () => {
+		const settleWithin = <T>(work: Promise<T>, ms: number) => Promise.race([
+			work.then(() => "returned" as const, (error: unknown) => ({ rejected: String(error) })),
+			new Promise<"still preparing">((resolve) => setTimeout(() => resolve("still preparing"), ms)),
+		]);
+		afterEach(async () => {
+			(await import("../rpc-handlers/tmux-pty/task-launch")).setPostSessionTailBudgetForTests(null);
+		});
+
+		it("returns even when a post-session task write never settles", async () => {
+			(await import("../rpc-handlers/tmux-pty/task-launch")).setPostSessionTailBudgetForTests(50);
+			vi.mocked(data.updateTaskWith).mockImplementation(() => new Promise(() => {}));
+
+			const outcome = await settleWithin(launchTaskPty(makeProject(), makeTask(), "/tmp/wt", "builtin-claude", "claude-default"), 1_500);
+
+			expect(pty.createSession).toHaveBeenCalledTimes(1);
+			expect(outcome).toBe("returned");
+		});
+
+		it("reports the agent started once its session exists, while the post-session steps still run, and never for a session that failed", async () => {
+			(await import("../rpc-handlers/tmux-pty/task-launch")).setPostSessionTailBudgetForTests(300);
+			vi.mocked(data.updateTaskWith).mockImplementation(() => new Promise(() => {}));
+			const onAgentStarted = vi.fn();
+			const launch = launchTaskPty(makeProject(), makeTask(), "/tmp/wt", "builtin-claude", "claude-default", false, false, { onAgentStarted });
+
+			await vi.waitFor(() => expect(onAgentStarted).toHaveBeenCalledTimes(1));
+			expect(await settleWithin(launch, 50)).toBe("still preparing");
+			expect(await settleWithin(launch, 1_500)).toBe("returned");
+
+			bridgeLockedWrites();
+			const failed = vi.fn();
+			vi.mocked(pty.createSession).mockImplementationOnce(() => { throw new Error("spawn failed"); });
+			await expect(launchTaskPty(makeProject(), makeTask(), "/tmp/wt", "builtin-claude", "claude-default", false, false, { onAgentStarted: failed })).rejects.toThrow("spawn failed");
+			expect(failed).not.toHaveBeenCalled();
+		});
+
+		it("a post-session tmux timeout never fails a launch whose agent is already running", async () => {
+			const portPool = await import("../port-pool");
+			const ports = vi.spyOn(portPool, "getPortAssignments").mockReturnValue([50001]);
+			const { TmuxTimeoutError } = await import("../tmux");
+			const setEnvironment = vi.spyOn(tmux, "setEnvironment").mockRejectedValue(new TmuxTimeoutError(["set-environment"], 10_000));
+			try {
+				const outcome = await settleWithin(launchTaskPty(makeProject(), makeTask(), "/tmp/wt", "builtin-claude", "claude-default"), 1_500);
+
+				expect(setEnvironment).toHaveBeenCalled();
+				expect(outcome).toBe("returned");
+			} finally {
+				setEnvironment.mockRestore();
+				ports.mockRestore();
+			}
+		});
+
+		it("finishes a step that ran past the budget in the background, then the steps after it", async () => {
+			(await import("../rpc-handlers/tmux-pty/task-launch")).setPostSessionTailBudgetForTests(20);
+			let releaseBind: () => void = () => {};
+			vi.mocked(data.updateTaskWith).mockImplementationOnce(() => new Promise((resolve) => {
+				releaseBind = () => resolve({ task: makeTask(), result: true } as never);
+			}));
+			const portPool = await import("../port-pool");
+			const ports = vi.spyOn(portPool, "getPortAssignments").mockReturnValue([50001]);
+			const setEnvironment = vi.spyOn(tmux, "setEnvironment").mockResolvedValue(undefined);
+			try {
+				expect(await settleWithin(launchTaskPty(makeProject(), makeTask(), "/tmp/wt", "builtin-claude", "claude-default"), 1_500)).toBe("returned");
+				expect(setEnvironment).not.toHaveBeenCalled();
+
+				releaseBind();
+				await vi.waitFor(() => expect(setEnvironment).toHaveBeenCalledWith("dev3-task-1", "DEV3_PORT0", "50001", expect.anything()));
+			} finally {
+				setEnvironment.mockRestore();
+				ports.mockRestore();
+			}
+		});
+
+		it("a bind that lands after the card went back to To Do writes nothing onto it", async () => {
+			const cancelled = makeTask({ status: "todo" });
+			vi.mocked(data.getTask).mockResolvedValueOnce(cancelled).mockResolvedValueOnce(cancelled);
+
+			await launchTaskPty(makeProject(), makeTask(), "/tmp/wt", "builtin-claude", "claude-default");
+
+			const sessionWrites = vi.mocked(data.updateTask).mock.calls.filter(([, , updates]) => "sessionState" in updates && updates.sessionState?.panes[0]?.paneId);
+			expect(sessionWrites).toHaveLength(0);
+		});
+
+		/** Holds the next pane bind at the task lock until released, then runs it against the board as it is by then. */
+		function holdNextBind(): { reached: () => boolean; release: () => void } {
+			let release: () => void = () => {};
+			let reached = false;
+			vi.mocked(data.updateTaskWith).mockImplementationOnce(async (project, taskId, mutator) => {
+				reached = true;
+				await new Promise<void>((resolve) => { release = resolve; });
+				const current = await data.getTask(project, taskId);
+				const { updates, result } = await mutator(current);
+				if (Object.keys(updates).length > 0) await data.updateTask(project, taskId, updates);
+				return { task: current, result };
+			});
+			return { reached: () => reached, release: () => release() };
+		}
+		const paneBinds = () => vi.mocked(data.updateTask).mock.calls.filter(([, , updates]) => updates.sessionState?.panes[0]?.paneId);
+
+		it("a Cancel after the session started, inside the budget, stops the launch's remaining writes", async () => {
+			const project = makeProject();
+			const task = makeTask();
+			mockTaskWrites(task);
+			const portPool = await import("../port-pool");
+			const ports = vi.spyOn(portPool, "getPortAssignments").mockReturnValue([50001]);
+			const setEnvironment = vi.spyOn(tmux, "setEnvironment").mockResolvedValue(undefined);
+			const { invalidateTaskLaunches } = await import("../task-launch-generation");
+			const bind = holdNextBind();
+			try {
+				const launchA = launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default");
+				await vi.waitFor(() => expect(bind.reached()).toBe(true));
+
+				// What the Cancel does: its destroyTaskPty retires the launch, its write puts the card back in To Do.
+				invalidateTaskLaunches(task.id);
+				await data.updateTask(project, task.id, { status: "todo", worktreePath: null, branchName: null });
+				bind.release();
+
+				expect(await settleWithin(launchA, 1_500)).toBe("returned");
+				expect(paneBinds()).toHaveLength(0);
+				expect(setEnvironment).not.toHaveBeenCalled();
+				expect(pty.destroySession).not.toHaveBeenCalled();
+			} finally {
+				setEnvironment.mockRestore();
+				ports.mockRestore();
+			}
+		});
+
+		it("launch A's late steps never write onto, add a shell to, or stop launch B of the same card", async () => {
+			const project = makeProject({ kind: "virtual" } as Partial<Project>);
+			const task = makeTask();
+			mockTaskWrites(task);
+			const portPool = await import("../port-pool");
+			const ports = vi.spyOn(portPool, "getPortAssignments").mockReturnValue([50001]);
+			const setEnvironment = vi.spyOn(tmux, "setEnvironment").mockResolvedValue(undefined);
+			const splitWindow = vi.spyOn(tmux, "splitWindow").mockResolvedValue({ paneId: "%9" } as never);
+			const killSession = vi.spyOn(tmux, "killSession");
+			// Each launch opens a fresh session: the Cancel between them took A's down.
+			let sessionUp = false;
+			const hasSession = vi.spyOn(tmux, "hasSession").mockImplementation(async () => sessionUp);
+			vi.mocked(pty.createSession).mockImplementation(() => {
+				sessionUp = true;
+				vi.mocked(pty.tmuxSessionExists).mockResolvedValue(true);
+			});
+			const bind = holdNextBind();
+			try {
+				const launchA = launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default");
+				await vi.waitFor(() => expect(bind.reached()).toBe(true));
+				vi.mocked(pty.listPaneIds).mockResolvedValue(["%7"]);
+				sessionUp = false;
+				await launchTaskPty(project, task, "/tmp/wt", "builtin-claude", "claude-default");
+				const afterB = {
+					binds: paneBinds().length,
+					env: setEnvironment.mock.calls.length,
+					splits: splitWindow.mock.calls.length,
+					// The shell step starts by asking for the session: B's own step did.
+					shellSteps: hasSession.mock.calls.length,
+					createSessions: vi.mocked(pty.createSession).mock.calls.length,
+				};
+				expect(afterB.binds).toBe(1);
+				expect(afterB.shellSteps).toBeGreaterThan(2);
+				expect(paneBinds()[0]![2].sessionState!.panes[0]!.paneId).toBe("%7");
+				vi.mocked(pty.listPaneIds).mockResolvedValue(["%5"]);
+
+				bind.release();
+				expect(await settleWithin(launchA, 1_500)).toBe("returned");
+
+				expect(paneBinds()).toHaveLength(afterB.binds);
+				expect(setEnvironment).toHaveBeenCalledTimes(afterB.env);
+				expect(splitWindow).toHaveBeenCalledTimes(afterB.splits);
+				expect(hasSession).toHaveBeenCalledTimes(afterB.shellSteps);
+				expect(pty.createSession).toHaveBeenCalledTimes(afterB.createSessions);
+				expect(pty.destroySession).not.toHaveBeenCalled();
+				expect(killSession).not.toHaveBeenCalled();
+			} finally {
+				setEnvironment.mockRestore();
+				splitWindow.mockRestore();
+				killSession.mockRestore();
+				hasSession.mockRestore();
+				ports.mockRestore();
+				vi.mocked(pty.listPaneIds).mockResolvedValue(["%5"]);
+			}
+		});
+
+		it("never runs the project's setup script when a launch is told not to", async () => {
+			const project = makeProject({ setupScript: "touch SETUP_SENTINEL" });
+			const bun = globalThis as unknown as { Bun: { write: unknown } };
+			const originalWrite = bun.Bun.write;
+			const write = vi.fn(async () => 0);
+			bun.Bun.write = write;
+			const mentionsSentinel = () => [...write.mock.calls, ...vi.mocked(pty.createSession).mock.calls, ...mockSpawn.mock.calls]
+				.some((args) => JSON.stringify(args).includes("SETUP_SENTINEL"));
+			try {
+				await launchTaskPty(project, makeTask(), "/tmp/wt", "builtin-claude", "claude-default", false);
+				expect(mentionsSentinel()).toBe(false);
+
+				// Control: the same launch asked to run setup does write it, so the check above can fail.
+				await launchTaskPty(project, makeTask(), "/tmp/wt", "builtin-claude", "claude-default", true);
+				expect(mentionsSentinel()).toBe(true);
+			} finally {
+				bun.Bun.write = originalWrite;
+			}
+		});
+	});
+
 	it("injects the absolute task-local artifact starter path into the session", async () => {
 		const project = makeProject();
 		const task = makeTask();
@@ -16357,7 +16648,7 @@ describe("moveTaskToCustomColumn — resume logic", () => {
 
 		const result = await handlers.moveTaskToCustomColumn({ taskId: "task-1", projectId: "proj-1", customColumnId: "col-aaa" });
 
-		expect(git.createWorktree).toHaveBeenCalledWith(project, task, undefined);
+		expect(git.createWorktree).toHaveBeenCalledWith(project, task, undefined, undefined, { terminalAlive: expect.any(Function) });
 		expect(data.updateTask).toHaveBeenCalledWith(project, "task-1", expect.objectContaining({
 			status: "in-progress",
 			worktreePath: "/tmp/new-wt",
@@ -19663,6 +19954,30 @@ describe("dropQueuedAttention (dev3 attention --clear)", () => {
 	});
 });
 
+describe("dropQueuedAttentionReason (a closed question's badge)", () => {
+	afterEach(() => {
+		setTerminalFocus(false);
+		setPushMessage(() => {});
+	});
+
+	it("drops only that task's queued badge with that reason", () => {
+		const push = vi.fn();
+		setPushMessage(push);
+		setTerminalFocus(true);
+		pushCliAttention({ taskId: "task-a", projectId: "proj-1", reason: "The agent asks: Which db?" });
+		pushCliAttention({ taskId: "task-a", projectId: "proj-1", reason: "CI failed" });
+		pushCliAttention({ taskId: "task-b", projectId: "proj-1", reason: "The agent asks: Which db?" });
+
+		dropQueuedAttentionReason("task-a", "The agent asks: Which db?");
+		setTerminalFocus(false);
+
+		expect(push.mock.calls.map(([, payload]) => [payload.taskId, payload.reason])).toEqual([
+			["task-a", "CI failed"],
+			["task-b", "The agent asks: Which db?"],
+		]);
+	});
+});
+
 describe("dropQueuedQuestionsAttention (task left User questions)", () => {
 	afterEach(() => {
 		setTerminalFocus(false);
@@ -21014,5 +21329,300 @@ describe("replayed agent-request dialogs", () => {
 		const [replayed] = await handlers.listPendingCancellationRequests();
 		expect(replayed.requester).toEqual({ seq: 7, title: "Asker", taskId: "asker-7-2", variantIndex: 2, projectId: "proj-1", sameBoard: true });
 		resolveAgentRequest(requestId, { approved: false });
+	});
+});
+
+// The double dialog: an agent asks to complete its task (parked in Has Questions,
+// a merge-eligible column) and dev3 detects the merge of the same task. One
+// question per task: the agent's ask, which a CLI waits on, absorbs the merge offer.
+describe("a pending agent completion ask absorbs the merge offer", () => {
+	const FINGERPRINT = "v1:dev3/task-test:abc123";
+	let agentRequests: typeof import("../agent-requests");
+	let activities: typeof import("../lifecycle/activities");
+
+	beforeAll(async () => {
+		agentRequests = await import("../agent-requests");
+		activities = await import("../lifecycle/activities");
+	});
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.useFakeTimers();
+		stopMergeDetectionPoller();
+		_resetMergePollerState();
+		agentRequests._resetAgentRequestsForTests();
+		setAppForeground(true);
+		setActiveContext({ projectId: "proj-1", taskId: null });
+		_setScheduleRandomForTest(() => 0);
+		vi.mocked(mergeOfferHeld).mockReset().mockReturnValue(false);
+		vi.mocked(git.getHeadSha).mockResolvedValue("abc123");
+		vi.mocked(git.isWorktreeDirty).mockResolvedValue(false);
+		vi.mocked(git.fetchOrigin).mockResolvedValue(true);
+		vi.mocked(git.getCurrentBranch).mockResolvedValue("dev3/task-test");
+		vi.mocked(git.getUnpushedCount).mockResolvedValue(0);
+		vi.mocked(git.isContentMergedInto).mockResolvedValue(true);
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		vi.mocked(data.loadProjects).mockResolvedValue([makeProject()]);
+		vi.mocked(data.updateTask).mockImplementation(async (_project: Project, taskId: string, patch: Partial<Task>) => (
+			makeTask({ status: "user-questions", ...patch, id: taskId })
+		));
+		vi.mocked(loadSettings).mockResolvedValue({ updateChannel: "stable", taskSortOrder: "oldest-first" } as any);
+	});
+
+	afterEach(() => {
+		stopMergeDetectionPoller();
+		_resetMergePollerState();
+		agentRequests._resetAgentRequestsForTests();
+		setAppForeground(false);
+		setActiveContext({ projectId: null, taskId: null });
+		vi.mocked(data.updateTask).mockReset();
+		vi.useRealTimers();
+	});
+
+	function parked(overrides: Partial<Task> = {}): Task {
+		return makeTask({ status: "user-questions", worktreePath: "/tmp/test-worktree", branchName: "dev3/task-test", ...overrides });
+	}
+
+	function branchMergedPushes(push: ReturnType<typeof vi.fn>) {
+		return push.mock.calls.filter(([message]) => message === "branchMerged");
+	}
+
+	it("keeps the poller's merge offer off screen while the ask waits, but records it as unanswered", async () => {
+		const task = parked();
+		const other = parked({ id: "task-2", worktreePath: "/tmp/test-worktree-2" });
+		vi.mocked(data.loadTasks).mockResolvedValue([task, other]);
+		agentRequests.createAgentRequest("complete", task.id, "proj-1");
+		const push = vi.fn();
+		setPushMessage(push);
+
+		startMergeDetectionPoller();
+		await vi.advanceTimersByTimeAsync(60_000);
+
+		// Only the other task, which nobody asked about, is offered.
+		expect(branchMergedPushes(push).map(([, payload]) => payload.taskId)).toEqual(["task-2"]);
+		expect(data.updateTask).toHaveBeenCalledWith(expect.anything(), task.id, {
+			mergeCompletionPrompt: { fingerprint: FINGERPRINT, promptedAt: expect.any(String), dismissedAt: null, precise: true },
+		});
+	});
+
+	it("offers nothing for a task whose agent's ask was just approved", async () => {
+		const task = parked();
+		vi.mocked(data.loadTasks).mockResolvedValue([task]);
+		const push = vi.fn();
+		setPushMessage(push);
+
+		const approved = agentRequests.createAgentRequest("complete", task.id, "proj-1");
+		agentRequests.resolveAgentRequest(approved.requestId, { approved: true });
+		startMergeDetectionPoller();
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(branchMergedPushes(push)).toHaveLength(0);
+	});
+
+	it("leaves a pending cancel ask alone: only a completion ask asks the same question", async () => {
+		const task = parked();
+		vi.mocked(data.loadTasks).mockResolvedValue([task]);
+		agentRequests.createAgentRequest("cancel", task.id, "proj-1");
+		const push = vi.fn();
+		setPushMessage(push);
+
+		startMergeDetectionPoller();
+		await vi.advanceTimersByTimeAsync(60_000);
+
+		expect(branchMergedPushes(push)).toHaveLength(1);
+	});
+
+	it("tells the info panel not to prompt, even on a forced re-check, while the ask waits", async () => {
+		vi.mocked(data.getTask).mockResolvedValue(parked());
+		const { requestId } = agentRequests.createAgentRequest("complete", "task-1", "proj-1");
+		const params = { taskId: "task-1", projectId: "proj-1", fingerprint: FINGERPRINT };
+
+		expect(await handlers.prepareMergeCompletionPrompt(params)).toMatchObject({ shouldPrompt: false });
+		expect(await handlers.prepareMergeCompletionPrompt({ ...params, force: true })).toMatchObject({ shouldPrompt: false });
+		// The absorbed offer is recorded, so the decline can answer it.
+		expect(data.updateTask).toHaveBeenCalledWith(expect.anything(), "task-1", {
+			mergeCompletionPrompt: { fingerprint: FINGERPRINT, promptedAt: expect.any(String), dismissedAt: null, precise: true },
+		});
+
+		agentRequests.resolveAgentRequest(requestId, { approved: false });
+		// Held while the decline is judged against the merge, free once that is over.
+		expect(await handlers.prepareMergeCompletionPrompt({ ...params, force: true })).toMatchObject({ shouldPrompt: false });
+		agentRequests.endDeclineSettling("task-1", requestId);
+		_resetMergePollerState();
+		expect(await handlers.prepareMergeCompletionPrompt({ ...params, force: true })).toMatchObject({ shouldPrompt: true });
+	});
+
+	it("replays no merge offer for a task whose agent's ask waits, and replays it once nothing asks", async () => {
+		const offered = parked({ mergeCompletionPrompt: { fingerprint: FINGERPRINT, promptedAt: "2026-12-21T08:00:00.000Z", dismissedAt: null, precise: true } });
+		vi.mocked(data.loadTasks).mockResolvedValue([offered]);
+		const { requestId } = agentRequests.createAgentRequest("complete", offered.id, "proj-1");
+
+		expect(await handlers.listPendingMergeOffers()).toEqual([]);
+
+		agentRequests._resetAgentRequestsForTests();
+		expect(await handlers.listPendingMergeOffers()).toEqual([expect.objectContaining({ taskId: offered.id, fingerprint: FINGERPRINT })]);
+		void requestId;
+	});
+
+	// The decline answers the merge that had landed by then, seen by dev3 or not, and nothing after it.
+	describe("a declined ask", () => {
+		const declinedAt = Date.parse("2026-12-21T10:00:00.000Z");
+		let stored: Task;
+
+		function track(task: Task) {
+			stored = task;
+			vi.mocked(data.loadTasks).mockImplementation(async () => [stored]);
+			vi.mocked(data.getTask).mockImplementation(async () => stored);
+			vi.mocked(data.updateTask).mockImplementation(async (_p: Project, _id: string, patch: Partial<Task>) => (stored = { ...stored, ...patch }));
+		}
+
+		function decline(): string {
+			const { requestId } = agentRequests.createAgentRequest("complete", stored.id, "proj-1");
+			agentRequests.resolveAgentRequest(requestId, { approved: false });
+			return requestId;
+		}
+
+		beforeEach(() => {
+			vi.setSystemTime(declinedAt);
+			vi.mocked(git.commitOnRefAsOf).mockReset().mockResolvedValue("base-at-decline");
+		});
+
+		// The reported late duplicate: the merge landed before the decline, but the poller
+		// first sees it afterwards.
+		it("asks no second time about a merge that landed before the decline but was first seen after it", async () => {
+			track(parked());
+			const push = vi.fn();
+			setPushMessage(push);
+			const requestId = decline();
+			expect(await activities.settleDeclinedCompletionMerge("proj-1", stored.id, requestId, declinedAt)).toBe("merged-at-decline");
+			expect(git.commitOnRefAsOf).toHaveBeenCalledWith("/tmp/test-worktree", "origin/main", new Date(declinedAt));
+			expect(git.isContentMergedInto).toHaveBeenCalledWith("/tmp/test-worktree", "base-at-decline", expect.anything());
+			expect(stored.mergeCompletionPrompt).toMatchObject({ fingerprint: FINGERPRINT, dismissedAt: expect.any(String), precise: true });
+
+			stored = { ...stored, status: "review-by-user" };
+			startMergeDetectionPoller();
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(branchMergedPushes(push)).toHaveLength(0);
+		});
+
+		// Negative control: the same head merging after the decline is a new event.
+		it("still asks about a merge of the same head that landed after the decline", async () => {
+			track(parked());
+			const push = vi.fn();
+			setPushMessage(push);
+			vi.mocked(git.isContentMergedInto).mockImplementation(async (_wt: string, ref: string) => ref !== "base-at-decline");
+			const requestId = decline();
+			expect(await activities.settleDeclinedCompletionMerge("proj-1", stored.id, requestId, declinedAt)).toBe("not-merged");
+			expect(stored.mergeCompletionPrompt).toBeUndefined();
+
+			stored = { ...stored, status: "review-by-user" };
+			startMergeDetectionPoller();
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(branchMergedPushes(push).map(([, p]) => p.fingerprint)).toEqual([FINGERPRINT]);
+		});
+
+		it("dismisses a merge offer recorded before the decline, without looking at git", async () => {
+			track(parked({ mergeCompletionPrompt: { fingerprint: FINGERPRINT, promptedAt: "2026-12-21T09:59:00.000Z", dismissedAt: null, precise: true } }));
+			const push = vi.fn();
+			setPushMessage(push);
+			const requestId = decline();
+			expect(await activities.settleDeclinedCompletionMerge("proj-1", stored.id, requestId, declinedAt)).toBe("dismissed-offer");
+			expect(git.commitOnRefAsOf).not.toHaveBeenCalled();
+			expect(push).toHaveBeenCalledWith("mergePromptResolved", expect.objectContaining({ taskId: stored.id, fingerprint: FINGERPRINT }));
+		});
+
+		// Race: the poller ticks while the decline is being judged.
+		it("holds a poll that lands during the check, then offers it when the merge came after the decline", async () => {
+			track(parked());
+			const push = vi.fn();
+			setPushMessage(push);
+			let finishCheck!: (sha: string) => void;
+			vi.mocked(git.commitOnRefAsOf).mockReturnValue(new Promise((resolve) => { finishCheck = resolve; }));
+			vi.mocked(git.isContentMergedInto).mockImplementation(async (_wt: string, ref: string) => ref !== "base-at-decline");
+			stored = { ...stored, status: "review-by-user" };
+			startMergeDetectionPoller();
+			await vi.advanceTimersByTimeAsync(50_000);
+			const requestId = decline();
+			const settled = activities.settleDeclinedCompletionMerge("proj-1", stored.id, requestId, Date.now());
+
+			// The poll at 60 s lands 10 s into the check.
+			await vi.advanceTimersByTimeAsync(10_000);
+			expect(git.isContentMergedInto).toHaveBeenCalledWith("/tmp/test-worktree", "origin/main", expect.anything());
+			expect(branchMergedPushes(push)).toHaveLength(0);
+			// Recorded unanswered after the decline: the check must not take it for the declined one.
+			expect(stored.mergeCompletionPrompt).toMatchObject({ dismissedAt: null });
+
+			finishCheck("base-at-decline");
+			expect(await settled).toBe("not-merged");
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(branchMergedPushes(push)).toHaveLength(1);
+		});
+
+		it.each([
+			["fails", () => Promise.reject(new Error("git exploded")), "failed"],
+			["never answers", () => new Promise<string | null>(() => {}), "timed-out"],
+		] as const)("releases the held merge offer when the check %s", async (_label, check, outcome) => {
+			track(parked());
+			const push = vi.fn();
+			setPushMessage(push);
+			vi.mocked(git.commitOnRefAsOf).mockImplementation(check);
+			const requestId = decline();
+			const settled = activities.settleDeclinedCompletionMerge("proj-1", stored.id, requestId, declinedAt);
+			expect(agentRequests.completionAskAbsorbsMergeOffer(stored.id)).toBe(true);
+			await vi.advanceTimersByTimeAsync(activities.DECLINE_MERGE_CHECK_TIMEOUT_MS);
+			expect(await settled).toBe(outcome);
+			expect(agentRequests.completionAskAbsorbsMergeOffer(stored.id)).toBe(false);
+
+			stored = { ...stored, status: "review-by-user" };
+			startMergeDetectionPoller();
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(branchMergedPushes(push)).toHaveLength(1);
+		});
+
+		it("lets the hold lapse on its own if nobody ever judges the decline", async () => {
+			track(parked());
+			decline();
+			expect(agentRequests.completionAskAbsorbsMergeOffer(stored.id)).toBe(true);
+			vi.setSystemTime(declinedAt + agentRequests.DECLINE_MERGE_SETTLE_MAX_MS);
+			expect(agentRequests.completionAskAbsorbsMergeOffer(stored.id)).toBe(false);
+		});
+
+		// Re-review N1: an offer left unanswered for an earlier merge of this branch is no answer for its new head.
+		it("still judges the current head when the offer recorded before the decline is an older merge's", async () => {
+			const OLD = "v1:dev3/task-test:old999";
+			track(parked({ mergeCompletionPrompt: { fingerprint: OLD, promptedAt: "2026-12-20T09:00:00.000Z", dismissedAt: null, precise: true } }));
+			const push = vi.fn();
+			setPushMessage(push);
+			const requestId = decline();
+			expect(await activities.settleDeclinedCompletionMerge("proj-1", stored.id, requestId, declinedAt)).toBe("merged-at-decline");
+			expect(stored.mergeCompletionPrompt).toMatchObject({ fingerprint: FINGERPRINT, dismissedAt: expect.any(String) });
+
+			stored = { ...stored, status: "review-by-user" };
+			startMergeDetectionPoller();
+			await vi.advanceTimersByTimeAsync(60_000);
+			expect(branchMergedPushes(push)).toHaveLength(0);
+		});
+
+		// Re-review N3: a check that finishes after its timeout already released the offer, so it must not dismiss it.
+		it("dismisses nothing when a timed-out check finishes late", async () => {
+			track(parked());
+			let finishCheck!: (sha: string) => void;
+			vi.mocked(git.commitOnRefAsOf).mockReturnValue(new Promise((resolve) => { finishCheck = resolve; }));
+			const requestId = decline();
+			const settled = activities.settleDeclinedCompletionMerge("proj-1", stored.id, requestId, declinedAt);
+			await vi.advanceTimersByTimeAsync(activities.DECLINE_MERGE_CHECK_TIMEOUT_MS);
+			expect(await settled).toBe("timed-out");
+			finishCheck("base-at-decline");
+			await vi.advanceTimersByTimeAsync(10);
+			expect(git.isContentMergedInto).not.toHaveBeenCalledWith("/tmp/test-worktree", "base-at-decline", expect.anything());
+			expect(stored.mergeCompletionPrompt).toBeUndefined();
+		});
+
+		it("dismisses nothing when the head moved during the check: new work is a new event", async () => {
+			track(parked());
+			vi.mocked(git.getHeadSha).mockResolvedValueOnce("abc123").mockResolvedValue("def456");
+			const requestId = decline();
+			expect(await activities.settleDeclinedCompletionMerge("proj-1", stored.id, requestId, declinedAt)).toBe("skipped");
+			expect(stored.mergeCompletionPrompt).toBeUndefined();
+		});
 	});
 });

@@ -41,7 +41,12 @@ function formatCountdown(totalSeconds: number): string {
  * first batch takes the unsolicited-dialog turn once its rows have arrived.
  * Every other agent dialog keeps its own path.
  */
-export function AgentBatchRequestHost({ answer, onApproved }: { answer: BatchAnswer; onApproved?: (rows: BatchRow[]) => void }) {
+export function AgentBatchRequestHost({ answer, onApproved, held = false }: {
+	answer: BatchAnswer;
+	onApproved?: (rows: BatchRow[]) => void;
+	/** A `confirm()` dialog is on screen: the batch waits rather than stack over it. A batch already shown stays. */
+	held?: boolean;
+}) {
 	const batches = useAgentBatches();
 	const current = batches[0] ?? null;
 	const [settledId, setSettledId] = useState<string | null>(null);
@@ -59,7 +64,7 @@ export function AgentBatchRequestHost({ answer, onApproved }: { answer: BatchAns
 	}, [current, complete, settledId]);
 	const ready = current !== null && (complete || settledId === current.id);
 	// An all-launch batch waits for a pause only so long, like a lone launch; one that destroys work keeps the full rule.
-	const onScreen = useUnsolicitedDialogTurn(ready ? `batch:${current.id}` : null, true, true, {
+	const onScreen = useUnsolicitedDialogTurn(ready ? `batch:${current.id}` : null, !held, true, {
 		boundedWait: current !== null && current.rows.every((r) => r.kind === "launch"),
 	});
 

@@ -147,6 +147,7 @@ function renderTerminal(
 		projects?: Project[];
 		dispatch?: React.Dispatch<AppAction>;
 		navigate?: (route: Route) => void;
+		secondary?: { reopened: boolean; onEnded: () => void };
 	},
 ) {
 	const tasks = opts?.tasks ?? [makeTask()];
@@ -161,6 +162,7 @@ function renderTerminal(
 				projects={opts?.projects ?? [project]}
 				navigate={navigate}
 				dispatch={dispatch}
+				{...(opts?.secondary ? { secondary: true, ...opts.secondary } : {})}
 			/>
 		</I18nProvider>,
 	);
@@ -998,6 +1000,84 @@ describe("TaskTerminal", () => {
 			});
 
 			expect(screen.queryByText("Resume Session")).not.toBeInTheDocument();
+		});
+	});
+
+	describe("A terminal a chat took over", () => {
+		it("reports a session the host found gone instead of offering to restore it", async () => {
+			const onEnded = vi.fn();
+			mockedApi.request.getPtyUrl.mockResolvedValue({ ended: true });
+			await act(async () => { renderTerminal({ secondary: { reopened: false, onEnded } }); });
+			await waitFor(() => expect(onEnded).toHaveBeenCalledTimes(1));
+			expect(mockedApi.request.getPtyUrl).toHaveBeenCalledExactlyOnceWith({ taskId: "t1" });
+			expect(mockedApi.request.resumeTask).not.toHaveBeenCalled();
+			expect(screen.queryByText(/Resume|Start Fresh|Complete|Cancel Task/)).toBeNull();
+		});
+
+		it("hands back to the chat when its session ends, offering no lifecycle action", async () => {
+			const onEnded = vi.fn();
+			mockedApi.request.getPtyUrl.mockResolvedValue({ url: "ws://localhost/pty?session=t1" });
+			mockedApi.request.checkWorktreeState.mockResolvedValue("present");
+			await act(async () => { renderTerminal({ secondary: { reopened: false, onEnded } }); });
+			await screen.findByTestId("terminal-view");
+			act(() => { window.dispatchEvent(new CustomEvent("rpc:ptyDied", { detail: { taskId: "t1" } })); });
+			expect(onEnded).toHaveBeenCalledTimes(1);
+			expect(mockedApi.request.checkWorktreeState).not.toHaveBeenCalled();
+			expect(screen.queryByText("Terminal session ended")).toBeNull();
+			expect(screen.queryByText(/Complete|Cancel Task/)).toBeNull();
+			expect(mockedApi.request.moveTask).not.toHaveBeenCalled();
+		});
+
+		it("keeps Resume but never Complete or Cancel when a reopened terminal cannot attach", async () => {
+			mockedApi.request.getPtyUrl.mockRejectedValue(new Error("no pty"));
+			mockedApi.request.checkWorktreeState.mockResolvedValue("present");
+			await act(async () => { renderTerminal({ secondary: { reopened: true, onEnded: vi.fn() } }); });
+			await screen.findByText("Resume Session");
+			expect(mockedApi.request.getPtyUrl).toHaveBeenCalledWith({ taskId: "t1" });
+			expect(screen.queryByText(/^Complete$|Cancel Task/)).toBeNull();
+		});
+
+		it("offers to resume a reopened terminal's stored conversation, launching nothing until the user picks", async () => {
+			const user = userEvent.setup();
+			const onEnded = vi.fn();
+			const sessionState = { panes: [{ agentCmd: "claude", sessionId: "sid-1", agentId: "builtin-claude", configId: null }] };
+			mockedApi.request.getPtyUrl.mockResolvedValue({ ended: true });
+			mockedApi.request.resumeTask.mockResolvedValue("ws://localhost/pty?session=t1");
+			await act(async () => { renderTerminal({ tasks: [makeTask({ sessionState })], secondary: { reopened: true, onEnded } }); });
+			await screen.findByTestId("terminal-recovery-screen");
+			expect(onEnded).not.toHaveBeenCalled();
+			expect(mockedApi.request.getPtyUrl).toHaveBeenCalledExactlyOnceWith({ taskId: "t1" });
+			expect(mockedApi.request.resumeTask).not.toHaveBeenCalled();
+			expect(mockedApi.request.restartTask).not.toHaveBeenCalled();
+			await user.click(screen.getByRole("button", { name: "Resume Session" }));
+			expect(mockedApi.request.resumeTask).toHaveBeenCalledTimes(1);
+		});
+
+		it("offers the resume screen, never a launch, while it does not yet know a chat took over, then yields", async () => {
+			const onEnded = vi.fn();
+			mockedApi.request.getPtyUrl.mockResolvedValue({ ended: true });
+			const view = await act(async () => renderTerminal());
+			await screen.findByTestId("terminal-recovery-screen");
+			expect(screen.queryByRole("button", { name: "Resume Session" })).toBeNull();
+			expect(mockedApi.request.restartTask).not.toHaveBeenCalled();
+			expect(mockedApi.request.resumeTask).not.toHaveBeenCalled();
+			view.rerender(
+				<I18nProvider>
+					<TaskTerminal projectId="p1" taskId="t1" tasks={[makeTask()]} projects={[project]} navigate={vi.fn()} dispatch={vi.fn()} secondary onEnded={onEnded} />
+				</I18nProvider>,
+			);
+			expect(onEnded).toHaveBeenCalledTimes(1);
+			expect(mockedApi.request.getPtyUrl).toHaveBeenCalledTimes(1);
+		});
+
+		it("offers only a fresh start when a reopened terminal has no stored conversation", async () => {
+			mockedApi.request.getPtyUrl.mockResolvedValue({ ended: true });
+			await act(async () => { renderTerminal({ secondary: { reopened: true, onEnded: vi.fn() } }); });
+			await screen.findByTestId("terminal-recovery-screen");
+			expect(screen.queryByRole("button", { name: "Resume Session" })).toBeNull();
+			expect(screen.getByRole("button", { name: "Start Fresh" })).toBeInTheDocument();
+			expect(mockedApi.request.restartTask).not.toHaveBeenCalled();
+			expect(mockedApi.request.resumeTask).not.toHaveBeenCalled();
 		});
 	});
 

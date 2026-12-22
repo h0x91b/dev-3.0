@@ -12,7 +12,7 @@ interface ApprovalCardProps {
 	docked?: boolean;
 }
 
-const EXPIRED_KEY = { head: "harness.approvalExpiredHead", age: "harness.approvalExpiredAge", off: "harness.approvalExpiredOff" } as const;
+const EXPIRED_KEY = { head: "harness.approvalExpiredHead", age: "harness.approvalExpiredAge" } as const;
 
 /**
  * The batch the agent parked (H4b-2a): the host decides, the card only asks. Run is secondary and Don't run a ghost:

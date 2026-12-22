@@ -7,6 +7,8 @@ describe("resolveModelRate", () => {
 		expect(rate, "prices current Opus tier (4.5–4.8) at $5/$25 with derived cache rates").toEqual({ input: 5, output: 25, cacheWrite5m: 6.25, cacheWrite1h: 10, cacheRead: 0.25 });
 
 		// prices Opus 5.5 at $4/$20 with $0.20 cache reads
+		expect(resolveModelRate("claude-opus-5-6[1m]"), "prices Opus 5.6 at its published $4/$20 with $0.20 cache reads").toEqual({ input: 4, output: 20, cacheWrite5m: 5, cacheWrite1h: 8, cacheRead: 0.2 });
+		expect(resolveModelRate("claude-sonnet-5-6"), "prices Sonnet 5.6 at its published $2/$10 with $0.10 cache reads").toEqual({ input: 2, output: 10, cacheWrite5m: 2.5, cacheWrite1h: 4, cacheRead: 0.1 });
 		const rate2 = resolveModelRate("claude-opus-5-5[1m]");
 		expect(rate2, "prices Opus 5.5 at $4/$20 with $0.20 cache reads").toEqual({ input: 4, output: 20, cacheWrite5m: 5, cacheWrite1h: 8, cacheRead: 0.2 });
 

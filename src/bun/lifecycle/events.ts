@@ -121,6 +121,8 @@ export type LifecycleEvent =
 		};
 	}
 	| { type: "deleteRequested" }
+	/** A delete step aborted: clears the pushed "Shutting down" view so the task can be deleted again. */
+	| { type: "deleteFailed"; error: string }
 	/**
 	 * Confirmed reset to To Do. Only the UI's post-confirm RPC and an approved
 	 * `reset` agent request dispatch it; nothing infers consent from a move.
@@ -162,6 +164,14 @@ export type LifecycleEvent =
 		 * script or remove the worktree/branch it just protected.
 		 */
 		preserveWorkspace?: boolean;
+		/** The refusal found this task's terminal still running: it is not this run's to stop. */
+		preserveTerminal?: boolean;
+	}
+	| {
+		/** The prepared task could not be saved, while its agent already runs: it is kept, never torn down. */
+		type: "preparedPersistFailed";
+		runId: string;
+		error: string;
 	}
 	| {
 		type: "preparationCancelled";

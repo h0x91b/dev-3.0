@@ -18,6 +18,7 @@ const DOT_CLASS: Record<ToolState, string> = {
 	unfinished: "ring-1 ring-inset ring-fg-muted",
 	"not-run": "ring-1 ring-inset ring-fg-muted",
 	waiting: "bg-warning",
+	aborted: "bg-fg-muted",
 };
 
 /** Failed calls a later call of their turn redid and that worked (`fixedCalls`), held by the view: "1 failed, then fixed". */
@@ -86,6 +87,7 @@ export function ToolStep({ calls, taskId }: { calls: readonly ToolGroupCall[]; t
 	const fixed = failed.filter((call) => fixedIds.has(call.id)).length;
 	const running = calls.filter((call) => call.state === "running").length;
 	const waiting = calls.filter((call) => call.state === "waiting").length;
+	const aborted = calls.filter((call) => call.state === "aborted").length;
 	const summarized = calls.filter((call) => call.summarized).length;
 	const needsLook = calls.some((call) => call.state !== "done" && !(call.state === "failed" && fixedIds.has(call.id)));
 	const itemOf = (call: ToolGroupCall) => scopedItemId(call.scope === undefined ? scope : call.scope, call.id);
@@ -110,6 +112,7 @@ export function ToolStep({ calls, taskId }: { calls: readonly ToolGroupCall[]; t
 		...failedPart,
 		...(running ? [t.plural("harness.toolGroupRunning", running)] : []),
 		...(waiting ? [t.plural("harness.toolGroupWaiting", waiting)] : []),
+		...(aborted ? [t.plural("harness.toolGroupAborted", aborted)] : []),
 		...(summarized ? [t.plural("harness.toolGroupSummarized", summarized)] : []),
 		...(took ? [took] : []),
 	].join(" · ");

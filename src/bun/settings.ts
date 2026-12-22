@@ -362,6 +362,8 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 		experimentalOwnHarness: d.experimentalOwnHarness === true ? true : undefined,
 		// Balanced is the default and stays absent; an unknown level falls back to it.
 		harnessResponseStyle: harnessResponseStyleSetting(d.harnessResponseStyle),
+		// Default-on: only an explicit false stops copying a finished chat selection.
+		harnessAutoCopySelection: d.harnessAutoCopySelection === false ? false : undefined,
 		// Only a recorded pick survives; anything else falls back to the default view.
 		agentTrafficExperiment: d.agentTrafficExperiment === "1" || d.agentTrafficExperiment === "2"
 			? d.agentTrafficExperiment

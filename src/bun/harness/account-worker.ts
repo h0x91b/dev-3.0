@@ -7,11 +7,13 @@
  * A dead worker turns every live turn into `interrupted`. Never imports pi: the worker loads it.
  */
 import type { HarnessMcpTestResult } from "../../shared/harness-mcp";
+import type { HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 import type { HarnessMcpLaunch } from "./mcp-servers";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { isolatesUserCredentials, PI_PRIVACY_ENV, withoutUserCredentials } from "./privacy";
+import { AWS_FILE_ENV_KEYS } from "../../shared/aws-profiles";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import type {
 	HarnessEvent,
@@ -103,6 +105,18 @@ function definedEnv(env: NodeJS.ProcessEnv): Record<string, string> {
 }
 
 /**
+ * Bedrock streams over HTTP/1.1: Bun's `node:http2` client drops ConverseStream requests in bursts ("http2 request did
+ * not get a response"), whatever the profile or thread; HTTP/1.1 never failed. See the `bedrock-http1-transport` record.
+ */
+export const BEDROCK_TRANSPORT_ENV: Readonly<Record<string, string>> = Object.freeze({ AWS_BEDROCK_FORCE_HTTP1: "1" });
+
+/** Variables pi reads that the agent's own shell must not inherit. */
+export function piOnlyEnvKeys(accountEnv: Record<string, string> | undefined): string[] {
+	const files = Object.keys(accountEnv ?? {}).filter((key) => (AWS_FILE_ENV_KEYS as readonly string[]).includes(key));
+	return [...files, ...Object.keys(BEDROCK_TRANSPORT_ENV)];
+}
+
+/**
  * Worker env (design n1): dev3's env without any provider credential, then the account's, then what the harness forces.
  * A dev3 account is exactly its auth.json: a key in the user's shell must never sign a turn in (H8 item 1).
  */
@@ -113,7 +127,7 @@ export function harnessWorkerEnv(
 ): Record<string, string> {
 	const env = withoutUserCredentials(definedEnv(baseEnv));
 	// jiti would otherwise run its transform cache under $TMPDIR, which nothing hashes, instead of an extension's source.
-	return { ...env, ...accountEnv, PI_CODING_AGENT_DIR: agentDir, ...PI_PRIVACY_ENV, JITI_FS_CACHE: "false" };
+	return { ...env, ...accountEnv, ...BEDROCK_TRANSPORT_ENV, PI_CODING_AGENT_DIR: agentDir, ...PI_PRIVACY_ENV, JITI_FS_CACHE: "false" };
 }
 
 /**
@@ -128,6 +142,8 @@ export function harnessToolEnv(baseEnv: NodeJS.ProcessEnv): Record<string, strin
 }
 
 interface LiveTurn {
+	onBatch?: (leaf: string, resume: () => void, compactInstructions?: string) => void;
+	suspend?: (paused: boolean) => void;
 	onEvent?: (event: HarnessEvent) => void;
 	onConfirm?: (message: HarnessConfirmMessage) => void;
 	onTaskWatch?: (call: HarnessTaskWatchHostCall) => Promise<HarnessTaskWatchReply>;
@@ -202,6 +218,7 @@ export class HarnessAccountWorker {
 			agentDir: options.agentDir,
 			quickjsWasmPath: options.quickjsWasmPath,
 			toolEnv: harnessToolEnv(options.baseEnv ?? process.env),
+			piOnlyEnvKeys: piOnlyEnvKeys(options.accountEnv),
 		};
 		this.worker = new Worker(options.workerPath, {
 			name: "dev3-harness",
@@ -211,7 +228,19 @@ export class HarnessAccountWorker {
 		this.worker.on("message", (message: WorkerToHost) => {
 			this.beatsSinceCheck += 1;
 			if (message.type === "event") this.onWorkerEvent(message.runId, message.event);
-			else if (message.type === "confirm" || message.type === "confirm-closed") this.live.get(message.runId)?.onConfirm?.(message);
+			else if (message.type === "batch-complete") {
+				const { runId, leaf } = message;
+				const turn = this.live.get(runId);
+				if (!turn) return;
+				const resume = () => {
+					if (this.live.get(runId) !== turn) return;
+					turn.suspend?.(false);
+					this.send({ op: "next-step", runId });
+				};
+				turn.suspend?.(true);
+				if (turn.onBatch) turn.onBatch(leaf, resume, message.compactInstructions);
+				else resume();
+			} else if (message.type === "confirm" || message.type === "confirm-closed") this.live.get(message.runId)?.onConfirm?.(message);
 			else if (message.type === "task-watch") this.answerTaskWatch(message.runId, message.callId, message.call);
 			else if (message.type === "result") this.settle(message.runId, message.result);
 			else if (message.type === "stats") for (const waiter of this.statsWaiters.splice(0)) waiter(message.stats);
@@ -219,7 +248,7 @@ export class HarnessAccountWorker {
 			else if (message.type === "stray-error") options.onStrayError?.(message.error);
 			else if (message.type === "catalog-error") options.onCatalogError?.(message.reason);
 			else if (message.type === "loading-code") this.codeLoads = message.depth;
-			else if (message.type === "sign-in-providers" || message.type === "sign-out" || message.type === "steer-cancelled" || message.type === "mcp-probe") this.settleRequest(message.requestId, message);
+			else if (message.type === "sign-in-providers" || message.type === "sign-out" || message.type === "steer-cancelled" || message.type === "tool-aborted" || message.type === "mcp-probe") this.settleRequest(message.requestId, message);
 			else if (message.type === "sign-in-prompt") this.signIns.get(message.loginId)?.handlers.onPrompt(message.prompt);
 			else if (message.type === "sign-in-prompt-closed") this.signIns.get(message.loginId)?.handlers.onPromptClosed(message.promptId);
 			else if (message.type === "sign-in-event") this.signIns.get(message.loginId)?.handlers.onEvent(message.event);
@@ -264,6 +293,7 @@ export class HarnessAccountWorker {
 		deadlines: Partial<HarnessTurnDeadlines> = {},
 		onConfirm?: (message: HarnessConfirmMessage) => void,
 		onTaskWatch?: (call: HarnessTaskWatchHostCall) => Promise<HarnessTaskWatchReply>,
+		onBatch?: LiveTurn["onBatch"],
 	): Promise<HarnessTurnResult> {
 		// Never handed to the worker: the prompt provably did not reach pi.
 		if (this.exited || this.stopping) {
@@ -275,7 +305,7 @@ export class HarnessAccountWorker {
 		this.turnsStarted += 1;
 		const limits = { ...DEFAULT_TURN_DEADLINES, ...deadlines };
 		return new Promise((resolve) => {
-			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, resolve, clearDeadlines: () => {} };
+			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, onBatch, resolve, clearDeadlines: () => {} };
 			this.live.set(request.runId, turn);
 			this.armDeadlines(request.runId, turn, limits);
 			this.send({ op: "turn", request });
@@ -313,6 +343,13 @@ export class HarnessAccountWorker {
 		if (!this.live.has(runId)) return "not-running";
 		const reply = await this.request((requestId) => ({ op: "cancel-steer", requestId, runId, steerId }));
 		return reply.type === "steer-cancelled" ? reply.outcome : "not-running";
+	}
+
+	/** The user's Abort of one running call of turn `runId` (or of its child `subagentId`); a worker that dies meanwhile rejects. */
+	async abortToolCall(runId: string, toolCallId: string, subagentId?: string): Promise<HarnessToolAbortOutcome> {
+		if (!this.live.has(runId)) return "not-running";
+		const reply = await this.request((requestId) => ({ op: "abort-tool", requestId, runId, toolCallId, ...(subagentId ? { subagentId } : {}) }));
+		return reply.type === "tool-aborted" ? reply.outcome : "not-running";
 	}
 
 	/** The user's answer to the turn's live confirm; the worker ignores one that does not match what it asked. */
@@ -373,9 +410,14 @@ export class HarnessAccountWorker {
 		});
 	}
 
-	answerSignIn(loginId: string, promptId: string, answer: { value: string } | { cancel: true }): void {
+	answerSignIn(loginId: string, promptId: string, answer: { value: string; env?: Record<string, string> } | { cancel: true }): void {
 		if (!this.signIns.has(loginId)) return;
-		this.send({ op: "sign-in-answer", loginId, promptId, ...("cancel" in answer ? { cancel: true } : { value: answer.value }) });
+		this.send({
+			op: "sign-in-answer",
+			loginId,
+			promptId,
+			...("cancel" in answer ? { cancel: true } : { value: answer.value, ...(answer.env ? { env: answer.env } : {}) }),
+		});
 	}
 
 	cancelSignIn(loginId: string): void {
@@ -448,7 +490,20 @@ export class HarnessAccountWorker {
 			if (idleTimer) clearTimeout(idleTimer);
 			idleTimer = toolsRunning > 0 || confirming ? null : setTimeout(() => expire("idle-deadline"), limits.idleMs);
 		};
-		const wallTimer = setTimeout(() => expire("wall-deadline"), limits.wallMs);
+		let remaining = limits.wallMs;
+		let started = performance.now();
+		let wallTimer = setTimeout(() => expire("wall-deadline"), remaining);
+		turn.suspend = (paused) => {
+			if (paused) {
+				clearTimeout(wallTimer);
+				if (idleTimer) clearTimeout(idleTimer);
+				remaining -= performance.now() - started;
+			} else {
+				started = performance.now();
+				wallTimer = setTimeout(() => expire("wall-deadline"), remaining);
+				rearmIdle();
+			}
+		};
 		const userOnEvent = turn.onEvent;
 		turn.onEvent = (event) => {
 			if (event.type === "tool_execution_start") toolsRunning += 1;

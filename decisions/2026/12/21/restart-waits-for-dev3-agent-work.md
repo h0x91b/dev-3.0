@@ -1,3 +1,5 @@
+Partially superseded on 2026-12-21 by `decisions/2026/12/21/harness-planned-restart.md`. Active chats can yield their leases at a complete batch boundary.
+
 # App restarts wait for dev3 Agent work
 
 ## Context

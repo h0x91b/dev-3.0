@@ -101,17 +101,21 @@ function preparationFailureEffects(
 	error: string | null,
 	includeFailurePush: boolean,
 	preserveWorkspace = false,
+	preserveTerminal = false,
 ): LifecycleEffect[] {
 	const effects: LifecycleEffect[] = [
 		effect({ type: "cancelPreparationProcesses" }),
 		effect({ type: "clearTaskRuntime" }),
 		effect({ type: "releasePorts" }),
-		effect({ type: "gracefulAgentExit" }),
-		// Aborts on failure: an unconfirmed terminal teardown must not be followed by
-		// the cleanup script or worktree removal. The failure keeps the persisted
-		// preparation state, so the worktree survives for an explicit retry.
-		effect({ type: "destroyTaskPty" }, "abort"),
-		effect({ type: "killDevServer" }),
+		// A terminal found running before this run started anything is not this run's to stop.
+		...(preserveTerminal ? [] : [
+			effect({ type: "gracefulAgentExit" }),
+			// Aborts on failure: an unconfirmed terminal teardown must not be followed by
+			// the cleanup script or worktree removal. The failure keeps the persisted
+			// preparation state, so the worktree survives for an explicit retry.
+			effect({ type: "destroyTaskPty" }, "abort"),
+			effect({ type: "killDevServer" }),
+		]),
 	];
 	if (!preserveWorkspace && state.facts.usesWorktrees && (state.facts.hasWorktree || state.runtime.phase === "preparing")) {
 		// The folder at the derived path may be a stale leftover holding work (the
@@ -714,6 +718,7 @@ export function transition(state: LifecycleState, event: LifecycleEvent): Transi
 		case "resetRequested":
 			return resetTransition(state, event);
 		case "resetFailed":
+		case "deleteFailed":
 			return {
 				next: state,
 				effects: [
@@ -742,18 +747,22 @@ export function transition(state: LifecycleState, event: LifecycleEvent): Transi
 			};
 		}
 		case "deleteRequested": {
+			const failed: LifecycleEvent = { type: "deleteFailed", error: "Task delete failed" };
+			const tearsDown = ACTIVE_STATUSES.has(state.column.status) || state.facts.hasWorktree;
 			const effects: LifecycleEffect[] = [
 				effect({ type: "clearTaskRuntime" }),
 				...(state.runtime.phase === "preparing"
 					? [effect({ type: "cancelPreparationProcesses" })]
 					: []),
 				effect({ type: "releasePorts" }),
+				// Teardown takes seconds: show "Shutting down" now, as cancel does, so the delete never looks ignored.
+				...(tearsDown ? [effect({ type: "push", message: "taskUpdated", view: "shuttingDown" })] : []),
 				effect({ type: "gracefulAgentExit" }),
 				// A failed terminal teardown aborts before cleanup, workspace removal,
 				// and the record delete — the task stays deletable once the tree is gone.
-				effect({ type: "destroyTaskPty" }, "abort"),
+				effect({ type: "destroyTaskPty" }, "abort", failed),
 			];
-			if (ACTIVE_STATUSES.has(state.column.status) || state.facts.hasWorktree) {
+			if (tearsDown) {
 				effects.push(
 					effect({ type: "killDevServer" }),
 					effect({
@@ -774,7 +783,7 @@ export function transition(state: LifecycleState, event: LifecycleEvent): Transi
 				effects.push(effect({ type: "removeTaskWorkspace", allowDerivedPath: true }));
 			}
 			effects.push(
-				effect({ type: "deleteTaskRecord" }, "abort"),
+				effect({ type: "deleteTaskRecord" }, "abort", failed),
 				// Without it a deleted task lingers in every list the deleting view does not own.
 				effect({ type: "push", message: "taskRemoved" }),
 			);
@@ -815,12 +824,13 @@ export function transition(state: LifecycleState, event: LifecycleEvent): Transi
 						runtime,
 						worktreePath: event.worktreePath,
 						branchName: event.branchName,
+						retry: true,
+						expectedRunId: event.runId,
 					}, "abort", {
-						type: "preparationFailed",
+						// The agent already runs: a failed write must not become a teardown.
+						type: "preparedPersistFailed",
 						runId: event.runId,
 						error: "Failed to persist prepared task",
-						origin: event.origin,
-						target: event.target,
 					}),
 					// Pulling a task back out of Completed is an explicit "I want to do more
 					// here" — the branch is still merged, so without this the merge poller
@@ -854,7 +864,15 @@ export function transition(state: LifecycleState, event: LifecycleEvent): Transi
 					column: { status: "todo", customColumnId: null },
 					runtime: { phase: "idle" },
 				},
-				effects: preparationFailureEffects(state, event.error, true, event.preserveWorkspace === true),
+				effects: preparationFailureEffects(state, event.error, true, event.preserveWorkspace === true, event.preserveTerminal === true),
+			};
+		}
+		case "preparedPersistFailed": {
+			// The compensation sees the stored card: only this run, still preparing there, is stuck.
+			if (state.runtime.phase !== "preparing" || state.runtime.runId !== event.runId) return unchanged(state);
+			return {
+				next: state,
+				effects: [effect({ type: "retryPreparedSave", runId: event.runId })],
 			};
 		}
 		case "preparationCancelled": {
