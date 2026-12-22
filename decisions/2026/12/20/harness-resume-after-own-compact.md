@@ -1,5 +1,7 @@
 # The dev3 harness resumes the agent after its own compact, in the same turn
 
+Superseded on 2026-12-22 by `decisions/2026/12/22/harness-agent-cannot-compact.md`: the agent has no `compact` tool, so there is no compaction of its own to resume from. What pi does after its own compactions still holds.
+
 ## Context
 
 The user saw the harness agent treat its own `compact` as the end of the task. It asked to compact, finished its reply because the tool said so, and then waited for a new user message. The user ruled that after a compaction the agent goes on from its next step at once, and asked what happens today after both kinds of compaction.

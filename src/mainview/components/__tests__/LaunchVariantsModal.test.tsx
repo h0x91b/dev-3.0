@@ -970,7 +970,7 @@ describe("LaunchVariantsModal — coordinator on dev3", () => {
 
 	it("keeps foreign code on Ask even after switching agents", async () => {
 		const user = userEvent.setup();
-		renderModal(makeProject(), { agents: [claudeAgent, DEV3_AGENT], task: { ...coordinator, foreignCode: true } });
+		renderModal(makeProject(), { globalSettings: makeGlobalSettings({ experimentalOwnHarness: true }), agents: [claudeAgent, DEV3_AGENT], task: { ...coordinator, foreignCode: true } });
 		expect(getSelectedText(getModeButtons()[0])).toBe("Ask before changes");
 		await selectOption(user, getHarnessButtons()[0], "Claude");
 		await selectOption(user, getHarnessButtons()[0], "dev3 Agent");

@@ -1,5 +1,7 @@
 # dev3's own agent harness: Pi backend, Cordis frontend (H0 design)
 
+> D5 partly superseded on 2026-12-22 by `decisions/2026/12/22/canary-dev3-agent-default.md`: the setting stays off by default except in Canary builds, and an explicit opt-out has its own file.
+
 > Partly superseded on 2026-12-21 by `decisions/2026/12/21/chat-permissions.md`. Changing mode leaves pending approvals intact.
 
 > Partly superseded on 2026-12-21 by `decisions/2026/12/21/harness-turn-recovery.md`. A missed heartbeat alone no longer evicts a live lock owner. Recovery now checks the newest turn and its progress.

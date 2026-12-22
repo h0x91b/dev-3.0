@@ -5,6 +5,7 @@ import { installHarnessItemTabs } from "./harness-item-panel";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { OUTPUT_PANEL_ID, OutputPanel } from "./output-panel";
 import { SESSION_PANEL_ID, SessionPanel } from "./session-panel";
+import { CONTEXT_PANEL_ID, ContextPanel } from "./context-panel";
 import { decisionCount, subscribeDecisionCounts } from "../harness/decision-count";
 import "./registry";
 
@@ -28,6 +29,15 @@ export const BUILTIN_TASK_PANELS_PLUGIN: BuiltinPlugin = {
 					openable: isDev3Variant,
 					pinned: true,
 					badge: { count: decisionCount, subscribe: subscribeDecisionCounts, label: (t, count) => t.plural("sessionPanel.waitingBadge", count) },
+				});
+				// What the newest turn put in the model's context, right after Session; Session keeps the pinned column.
+				pluginCtx.taskPanels.register({
+					id: CONTEXT_PANEL_ID,
+					order: -5,
+					title: (t) => t("contextPanel.title"),
+					component: ContextPanel,
+					closable: false,
+					openable: isDev3Variant,
 				});
 				// The viewer closes itself (its own Close), so its tab has no ✕.
 				pluginCtx.taskPanels.register({

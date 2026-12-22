@@ -65,6 +65,7 @@ import { GIT_WORKFLOW_NOT_A_REPO_ERROR, gitWorkflowSwitchBlocker, hasGitWorkflow
 
 import { writeShellInit } from "../shell-init";
 import { previewShellPrompt } from "../shell-prompt-preview";
+import { ownHarnessOn } from "../../shared/own-harness";
 import { applyOwnHarnessSetting, countHarnessTasks } from "../harness-visibility-switch";
 import { DEV3_AGENT_ID, withoutDev3Agent } from "../../shared/dev3-agent";
 
@@ -468,14 +469,14 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 		// Written only by setTmuxTheme (the Beige sliders), after the snapshot was taken.
 		beigeDepth: stored.beigeDepth,
 		beigeWarmth: stored.beigeWarmth,
-		// A payload without the key (a partial patch, a snapshot older than the switch) must not
-		// turn the beta off and hide every harness task: only an explicit value changes it.
-		experimentalOwnHarness: Object.prototype.hasOwnProperty.call(params, "experimentalOwnHarness")
+		// A payload without a choice (a partial patch, a snapshot older than the switch) must not
+		// change it: that would hide every harness task, or undo an opt-out in Canary.
+		experimentalOwnHarness: typeof params.experimentalOwnHarness === "boolean"
 			? params.experimentalOwnHarness
 			: stored.experimentalOwnHarness,
 	};
 	await saveSettings(next);
-	await applyOwnHarnessSetting(next.experimentalOwnHarness === true, getPushMessage());
+	await applyOwnHarnessSetting(ownHarnessOn(next), getPushMessage());
 	await noteInterfaceModeChange(stored.simplifiedMode === true, next.simplifiedMode === true, stored.simplifiedModeSource === "fresh");
 	// Turning the artifact popup off after a freeze recovery turned it on is the
 	// user overruling us; the recovery stands down for good rather than switching

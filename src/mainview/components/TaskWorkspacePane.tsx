@@ -21,6 +21,7 @@ import { useContainerWidth } from "../hooks/useContainerWidth";
 import TaskDock from "../task-panels/TaskDock";
 import { openTaskPanel } from "../task-panels/dock-store";
 import { SESSION_PANEL_ID } from "../task-panels/session-panel";
+import { CONTEXT_PANEL_ID } from "../task-panels/context-panel";
 import { TerminalCompanion } from "../terminal-companion/TerminalCompanion";
 import { useYaziLauncher } from "./task-info-panel/useYaziLauncher";
 import { catchStrayFileDrag } from "../harness/stray-drop";
@@ -126,9 +127,11 @@ function TaskWorkspacePane({
 		});
 	}, [skipCopyModeReset, taskId, terminalVisible]);
 
-	// A dev3 task opens with its Session tab in the dock, behind whatever the user had in front.
+	// A dev3 task opens with its Session and Context tabs in the dock, behind whatever the user had in front.
 	useEffect(() => {
-		if (harness) openTaskPanel(conversationKey, SESSION_PANEL_ID, { activate: false });
+		if (!harness) return;
+		openTaskPanel(conversationKey, SESSION_PANEL_ID, { activate: false });
+		openTaskPanel(conversationKey, CONTEXT_PANEL_ID, { activate: false });
 	}, [harness, conversationKey]);
 
 	// The diff is an in-place overlay, so closing it reveals the already-mounted

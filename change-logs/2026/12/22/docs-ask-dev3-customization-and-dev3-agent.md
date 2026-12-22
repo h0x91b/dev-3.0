@@ -1,0 +1,1 @@
+The `ask-dev3` skill now answers how to change dev3 itself, from settings to extensions, with what extensions cannot touch and who has to trust them. It also covers dev3 Agent chats (accounts, permissions, migration, context, recovery, subagents) and Task Watch, and several outdated labels in it are corrected.

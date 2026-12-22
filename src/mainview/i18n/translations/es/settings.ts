@@ -959,7 +959,7 @@ const settings = {
 		"Mientras está desactivado la función no deja rastro: ni control en la cabecera, ni atajo, ni entrada de menú, ni comando de la paleta. Los mensajes se guardan en disco de todos modos, así que al activarla verás el historial que ya tienes. El estado de lectura es por navegador, así que leer en el escritorio deja el distintivo encendido en el móvil.",
 	"settings.ownHarness": "dev3 Agent (beta)",
 	"settings.ownHarnessDesc":
-		"dev3 Agent es el agente integrado en dev3: una tarea lo ejecuta como un chat en lugar de un terminal. Al activarlo, dev3 Agent aparece entre los agentes, Ajustes → Agentes muestra la sección dev3 Agent y Ajustes → Cuentas muestra las cuentas de dev3 Agent, donde inicias sesión. Beta: por ahora solo respuestas de texto.",
+		"dev3 Agent es el agente integrado en dev3: una tarea lo ejecuta como un chat en lugar de un terminal. Al activarlo, dev3 Agent aparece entre los agentes, Ajustes → Agentes muestra la sección dev3 Agent y Ajustes → Cuentas muestra las cuentas de dev3 Agent, donde inicias sesión. En las compilaciones Canary viene activado. Beta: por ahora solo respuestas de texto.",
 	"settings.ownHarnessCaveat":
 		"Mientras está desactivado, las tareas de dev3 Agent siguen en disco pero se ocultan en todas partes: el tablero, la búsqueda, la CLI de dev3 y las notificaciones. Vuelve a activarlo para verlas.",
 	"settings.ownHarnessHiddenCount_one": "{count} tarea de dev3 Agent se guarda en disco y está oculta.",

@@ -30,9 +30,15 @@ describe("coordinatorDialogDefault", () => {
 		expect(coordinatorDialogDefault(DEFAULT_AGENTS, terminal, false)).toEqual({ agentId: "builtin-codex", configId: "codex-default" });
 	});
 
+	it("keeps the preset while dev3 is on only by the Canary default, except for a task already on dev3", () => {
+		expect(coordinatorDialogDefault(DEFAULT_AGENTS, terminal, true)).toEqual({ agentId: "builtin-codex", configId: "codex-default" });
+		expect(coordinatorDialogDefault(DEFAULT_AGENTS, terminal, true, { agentId: DEV3_AGENT_ID, configId: DEV3_MODE_ASK_CHANGES })).toEqual({ agentId: DEV3_AGENT_ID, configId: DEV3_MODE_ASK_CHANGES });
+	});
+
 	it("preselects bypass for coordinators while keeping the default model", () => {
-		expect(coordinatorDialogDefault(DEFAULT_AGENTS, terminal, true)).toEqual({ agentId: DEV3_AGENT_ID, configId: DEV3_MODE_NEVER_ASK });
-		const own = { ...terminal, defaultLaunchAgentId: DEV3_AGENT_ID, defaultLaunchConfigId: "dev3-ask-changes|model=mock/model/1" };
+		const chosen = { ...terminal, experimentalOwnHarness: true };
+		expect(coordinatorDialogDefault(DEFAULT_AGENTS, chosen, true)).toEqual({ agentId: DEV3_AGENT_ID, configId: DEV3_MODE_NEVER_ASK });
+		const own = { ...chosen, defaultLaunchAgentId: DEV3_AGENT_ID, defaultLaunchConfigId: "dev3-ask-changes|model=mock/model/1" };
 		expect(coordinatorDialogDefault(DEFAULT_AGENTS, own, true)?.configId).toBe("dev3-never-ask|model=mock/model/1");
 		expect(coordinatorDialogDefault(DEFAULT_AGENTS, own, true, { foreignCode: true })?.configId).toBe(own.defaultLaunchConfigId);
 		expect(coordinatorDialogDefault(DEFAULT_AGENTS, own, true, { agentId: DEV3_AGENT_ID, configId: DEV3_MODE_ASK_CHANGES })?.configId).toBe(DEV3_MODE_ASK_CHANGES);

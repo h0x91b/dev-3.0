@@ -31,6 +31,7 @@ import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
 import { clampBeigeTone } from "../shared/beige-palette";
 import { harnessResponseStyleSetting } from "../shared/harness-response-style";
+import { ownHarnessOptedOut, recordOwnHarnessChoice } from "../shared/own-harness-opt-out";
 
 const log = createLogger("settings");
 
@@ -358,8 +359,8 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 		leanAgentProtocol: d.leanAgentProtocol === true ? true : undefined,
 		// Default-off local diagnostics — only an explicit true is a stored opt-in.
 		freezeDiagnosticsEnabled: d.freezeDiagnosticsEnabled === true ? true : undefined,
-		// Default-off beta: only an explicit true shows harness tasks.
-		experimentalOwnHarness: d.experimentalOwnHarness === true ? true : undefined,
+		// Only the user's choice; absent stays absent, and `ownHarnessOn` supplies the build's default.
+		experimentalOwnHarness: typeof d.experimentalOwnHarness === "boolean" ? d.experimentalOwnHarness : undefined,
 		// Balanced is the default and stays absent; an unknown level falls back to it.
 		harnessResponseStyle: harnessResponseStyleSetting(d.harnessResponseStyle),
 		// Default-on: only an explicit false stops copying a finished chat selection.
@@ -431,15 +432,21 @@ function withAutoExclusionsSidecar(settings: GlobalSettings): GlobalSettings {
 	return keys === null ? settings : { ...settings, autoAccountExclusions: keys.length ? keys : undefined };
 }
 
+/** An older build's save drops an explicit "off" for dev3 Agent; its own file still has it. */
+function withSidecars(settings: GlobalSettings): GlobalSettings {
+	const merged = withAutoExclusionsSidecar(settings);
+	return merged.experimentalOwnHarness === undefined && ownHarnessOptedOut(DEV3_HOME) ? { ...merged, experimentalOwnHarness: false } : merged;
+}
+
 export async function loadSettings(): Promise<GlobalSettings> {
 	try {
 		const file = Bun.file(SETTINGS_FILE);
-		if (!(await file.exists())) return withAutoExclusionsSidecar(missingSettingsDefaults());
-		return withAutoExclusionsSidecar(normalizeSettings(await file.json()));
+		if (!(await file.exists())) return withSidecars(missingSettingsDefaults());
+		return withSidecars(normalizeSettings(await file.json()));
 	} catch (err) {
 		log.error("Failed to load settings", { error: String(err) });
 		// The sidecars still stand: defaults alone would make the next save write them off (review 2577 D3).
-		return withAutoExclusionsSidecar({ ...DEFAULT_SETTINGS });
+		return withSidecars({ ...DEFAULT_SETTINGS });
 	}
 }
 
@@ -484,6 +491,7 @@ export async function saveSettings(
 		const exclusionsTemp = `${AUTO_EXCLUSIONS_FILE}.tmp`;
 		writeFileSync(exclusionsTemp, JSON.stringify({ version: AUTO_EXCLUSIONS_VERSION, keys: settings.autoAccountExclusions ?? [] }, null, 2));
 		renameSync(exclusionsTemp, AUTO_EXCLUSIONS_FILE);
+		recordOwnHarnessChoice(DEV3_HOME, settings.experimentalOwnHarness);
 		// The settings.json copy stays for builds that read it but predate the sidecar.
 		const tempFile = `${SETTINGS_FILE}.tmp`;
 		// The legacy key keeps an older co-installed build's single toggle on only while both are on.
@@ -530,11 +538,11 @@ export async function recordFavoriteUsages(
 
 export function loadSettingsSync(): GlobalSettings {
 	try {
-		if (!existsSync(SETTINGS_FILE)) return withAutoExclusionsSidecar(missingSettingsDefaults());
-		return withAutoExclusionsSidecar(normalizeSettings(JSON.parse(readFileSync(SETTINGS_FILE, "utf-8"))));
+		if (!existsSync(SETTINGS_FILE)) return withSidecars(missingSettingsDefaults());
+		return withSidecars(normalizeSettings(JSON.parse(readFileSync(SETTINGS_FILE, "utf-8"))));
 	} catch (err) {
 		log.error("Failed to load settings (sync)", { error: String(err) });
-		return withAutoExclusionsSidecar({ ...DEFAULT_SETTINGS });
+		return withSidecars({ ...DEFAULT_SETTINGS });
 	}
 }
 

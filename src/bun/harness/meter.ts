@@ -13,6 +13,7 @@ export interface SoftLimit {
 	soft: number;
 	compactsAt: number | null;
 }
+import { type CleanupEvent, type CleanupLimits, type CleanupState, cleanupAfter, cleanupUnder, MAX_BATCHES, MAX_IDLE_REPLIES, MAX_SMALL_BATCHES, NO_CLEANUP } from "./cleanup";
 import { SUBAGENT_EXTENSION } from "./subagents";
 import { SUBAGENT_TOOL } from "./protocol";
 import type { ExtensionFactory } from "./turn";
@@ -93,15 +94,19 @@ export interface LimitsRecord extends SoftLimit {
 
 /**
  * The soft-limit words new lines are written with; 2 names context_fold, 3 a one-pass cleanup target at 3/7 of the soft
- * limit, 4 the same words aiming at half of it. Lines already sent keep their version.
+ * limit, 4 the same words aiming at half of it, 5 a cleanup that stays on below the soft limit until a reading at that
+ * target (`cleanup.ts`), 6 the same without naming compact, a tool the agent no longer has. Lines already sent keep
+ * their version, so the prompt cache holds: pi appends the tool's removal and leaves the sent prefix alone.
  */
-export type MeterWords = 1 | 2 | 3 | 4;
-export const METER_WORDS: MeterWords = 4;
+export type MeterWords = 1 | 2 | 3 | 4 | 5 | 6;
+export const METER_WORDS: MeterWords = 6;
 
 /** The limits one meter line was written with, whether it repeats the soft-limit words, and which words. */
 export interface LineLimits extends SoftLimit {
 	repeat: boolean;
 	words: MeterWords;
+	/** Where the conversation's cleanup stood at that line; words 5 and later say nothing without it. */
+	cleanup?: CleanupState;
 }
 
 function limitsRecordOf(entry: BranchEntry): LimitsRecord | null {
@@ -129,11 +134,51 @@ export function recordMeterLimits(
 	return true;
 }
 
+const cleanupLimits = (limits: SoftLimit, words: MeterWords, window: number): CleanupLimits => ({ window, soft: limits.soft, target: cleanupTargetTokens(limits.soft, window, words) });
+
+/** What a branch entry means for the cleanup; null for one that means nothing to it. */
+function cleanupEvent(entry: BranchEntry): CleanupEvent | null {
+	if (entry.type === "compaction") return { kind: "compaction" };
+	const message = entry.type === "message" ? entry.message : undefined;
+	if (!message) return null;
+	if (message.role === "user") return { kind: "user" };
+	if (message.role === "assistant") return message.stopReason === "error" || message.stopReason === "aborted" ? null : { kind: "reply", tokens: contextOf(message) || null };
+	if (message.role !== "toolResult") return null;
+	const details = message.details as { drafts?: unknown; freedTokens?: unknown; editableTokens?: unknown; turns?: { tokens?: unknown }[] } | undefined;
+	if ((message.toolName === "context_edit" || message.toolName === "context_fold") && Array.isArray(details?.drafts)) return { kind: "edit", freed: count(details.freedTokens) };
+	if (message.toolName === "context_list" && typeof details?.editableTokens === "number") {
+		return { kind: "listed", clearable: details.editableTokens + (details.turns ?? []).reduce((sum, turn) => sum + count(turn.tokens), 0) };
+	}
+	return null;
+}
+
+/**
+ * The cleanup's state at each line, replayed over the whole branch rather than the request: a reply that crossed the
+ * soft limit still counts once the agent dropped it from its context.
+ */
+function cleanupAtLines(branch: readonly BranchEntry[], context: readonly MeterMessage[], legacy: SoftLimit, window: number): (end: number) => CleanupState {
+	const before = new Map<string, CleanupState>();
+	let limits = cleanupLimits(legacy, 1, window);
+	let state = NO_CLEANUP;
+	for (const entry of branch) {
+		if (entry.type === "message" && entry.message?.role === "assistant" && !before.has(key(entry.message))) before.set(key(entry.message), state);
+		const record = limitsRecordOf(entry);
+		if (record) {
+			limits = cleanupLimits(record, record.words ?? 1, window);
+			state = cleanupUnder(state, limits);
+			continue;
+		}
+		const event = cleanupEvent(entry);
+		if (event) state = cleanupAfter(state, event, limits);
+	}
+	return (end) => (end < context.length ? (before.get(key(context[end])) ?? NO_CLEANUP) : state);
+}
+
 /**
  * The limits of the line that ends just before `context[end]`: the newest limits entry before it, else `fallback`.
  * Lines before the first entry were written by an older build, so they name only the crossing.
  */
-export function limitsAtLines(branch: readonly BranchEntry[], context: readonly MeterMessage[], fallback: SoftLimit): (end: number) => LineLimits {
+export function limitsAtLines(branch: readonly BranchEntry[], context: readonly MeterMessage[], fallback: SoftLimit, contextWindow: number | null): (end: number) => LineLimits {
 	const shownAt = new Map<string, number>();
 	context.forEach((message, index) => {
 		if (!shownAt.has(key(message))) shownAt.set(key(message), index);
@@ -153,10 +198,11 @@ export function limitsAtLines(branch: readonly BranchEntry[], context: readonly 
 	}
 	const legacy = first?.before ?? fallback;
 	const start: LineLimits = { soft: legacy.soft, compactsAt: legacy.compactsAt, repeat: false, words: 1 };
+	const cleanupAt = contextWindow === null ? null : cleanupAtLines(branch, context, legacy, contextWindow);
 	return (end) => {
 		let limits = start;
 		for (const each of placed) if (each.at <= end) limits = each.limits;
-		return limits;
+		return limits.words >= 5 && cleanupAt ? { ...limits, cleanup: cleanupAt(end) } : limits;
 	};
 }
 
@@ -316,9 +362,48 @@ export function cleanupTargetPercent(soft: number, words: MeterWords = METER_WOR
 	return Math.max(1, Math.round(words === 3 ? (percent(soft) * 3) / 7 : percent(soft) / 2));
 }
 
+/** The target in tokens: a reading at or under it ends the cleanup. */
+export const cleanupTargetTokens = (soft: number, contextWindow: number, words: MeterWords = METER_WORDS) => Math.round((contextWindow * cleanupTargetPercent(soft, words)) / 100);
+
+/** Why a cleanup paused, for the one line that says so. */
+const PAUSE_WORDS = {
+	small: `the last ${MAX_SMALL_BATCHES} batches freed too little`,
+	budget: `${MAX_BATCHES} batches did not reach it`,
+	idle: `${MAX_IDLE_REPLIES} replies passed without an edit`,
+	exhausted: "context_list shows too little left to clear",
+	unread: "no usage reading came back",
+} as const;
+
+/**
+ * What a line of words 5 and later adds for where the cleanup stands: how much is left while it is on, below the soft limit too, and
+ * once each why it paused or that it is done. Null: nothing to say.
+ */
+export function cleanupWords(limits: LineLimits, contextWindow: number | null): string | null {
+	const state = limits.cleanup;
+	if (!state || state.reading === null || contextWindow === null) return null;
+	const share = (value: number) => `${percent(value / contextWindow)}% (${tokens(value)})`;
+	const target = cleanupTargetTokens(limits.soft, contextWindow, limits.words);
+	const over = state.reading / contextWindow >= limits.soft;
+	const limit = `over the ${percent(limits.soft)}% soft limit${limits.compactsAt === null ? "" : `, pi compacts at ${percent(limits.compactsAt)}%`}`;
+	const lead = over ? `${limit}: ` : "";
+	if (state.phase === "off") return state.news === "done" ? `cleanup done, target ${share(target)} reached` : null;
+	if (state.phase === "paused") {
+		if (state.news !== "paused" || state.reason === null) return over ? `${limit}, cleanup paused` : null;
+		const early = limits.compactsAt !== null && state.resumeAt >= limits.compactsAt * contextWindow;
+		const resumes = state.reason === "unread" ? "it resumes with the next reading" : state.resumeOnMessage ? "it resumes with the next user message" : early ? "pi compacts by itself if it fills" : `it resumes at ${share(state.resumeAt)}`;
+		return `${lead}cleanup paused ${tokens(state.reading - target)} above its ${percent(target / contextWindow)}% target, ${PAUSE_WORDS[state.reason]}: carry on with the task, ${resumes}`;
+	}
+	const until = `${lead}cleanup on until the context reads ${share(target)} or less`;
+	const batch = `one large batch of context_edit/context_fold on stale bulky output and finished topics${limits.words === 5 ? "; compact only as last resort" : ""}`;
+	if (state.edited === null) return `${until}, ${tokens(state.reading - target)} to go: before more work, ${batch}`;
+	const left = state.reading - state.edited - target;
+	if (left <= 0) return `${until}: this reading predates your last edits, which may be enough: carry on, the next one tells`;
+	return `${until}: this reading predates your last edits, ~${tokens(left)} to go by their estimate: before more work, ${batch}`;
+}
+
 /**
  * What a meter line at or above the soft limit adds: fixed words that say what to do, the same each time. A line an
- * older build pinned (`repeat: false`, or an older `words`) keeps the words it was sent with.
+ * older build pinned (`repeat: false`, or an older `words`) keeps the words it was sent with. Words 5 and later: {@link cleanupWords}.
  */
 export function softLimitWords(limits: LineLimits, contextWindow: number | null = null): string {
 	const soft = percent(limits.soft);
@@ -350,7 +435,8 @@ export function formatMeter(meter: Meter, softLimit: LineLimits | null = null): 
 		);
 	}
 	if (meter.costUsd !== null) parts.push(`cost so far $${meter.costUsd.toFixed(meter.costUsd < 1 ? 3 : 2)}`);
-	if (softLimit) parts.push(softLimitWords(softLimit, meter.contextWindow));
+	const words = softLimit && (softLimit.repeat && softLimit.words >= 5 ? cleanupWords(softLimit, meter.contextWindow) : softLimitWords(softLimit, meter.contextWindow));
+	if (words) parts.push(words);
 	return `[dev3 meter] ${parts.join(" · ")}`;
 }
 
@@ -366,7 +452,7 @@ export interface MeterLine {
  * `context` with a meter before every reply (the line that call saw) and a fresh one last. Same input, same bytes:
  * each line takes its timestamp from the message before it, and its numbers from what precedes it. With limits, every
  * line whose known fill is at or above the soft limit says so, with the limits pinned for that line, so the words too
- * depend only on what precedes them. A line pinned by an older build (`repeat: false`) names only the crossing, read
+ * depend only on what precedes them; a line of words 5 and later says it from the cleanup's state instead, on below that limit too. A line pinned by an older build (`repeat: false`) names only the crossing, read
  * from the line before; limits changed since that line count as crossed when the fill is already past (review 2697).
  */
 export function withMeters<M extends MeterMessage>(
@@ -383,7 +469,7 @@ export function withMeters<M extends MeterMessage>(
 		const meter = meterAt(context, end, hidden, contextWindow, pricing);
 		const now = fullness(meter);
 		const past = limits !== null && now !== null && now >= limits.soft;
-		const says = past && (limits.repeat || !(before !== null && before >= limits.soft && beforeLimits !== null && sameLimits(beforeLimits, limits)));
+		const says = limits !== null && limits.repeat && limits.words >= 5 ? true : past && (limits.repeat || !(before !== null && before >= limits.soft && beforeLimits !== null && sameLimits(beforeLimits, limits)));
 		before = now;
 		beforeLimits = limits;
 		return { role: "custom", customType: METER_CUSTOM_TYPE, content: formatMeter(meter, says ? limits : null), display: false, timestamp: context[end - 1]?.timestamp ?? 0 };
@@ -439,7 +525,7 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 			const hidden = meterHidden(branch, context, pricing);
 			const modelKey = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null;
 			const current = options.limits?.(modelKey, window) ?? null;
-			const limitsAt = current && limitsAtLines(branch, context, options.before?.(modelKey, window) ?? current);
+			const limitsAt = current && limitsAtLines(branch, context, options.before?.(modelKey, window) ?? current, window);
 			return { messages: withMeters(context, hidden, window, pricing, limitsAt) as unknown as typeof event.messages };
 		});
 	};

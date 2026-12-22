@@ -47,6 +47,6 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 		responseStyle: harnessResponseStyle(settings.harnessResponseStyle),
 		taskEnv: { ...await dev3TaskEnv(project, task, task.worktreePath, task.branchName), ...harnessSenderEnv(task.id, chatId), ...(dev3Own ? dev3AgentProofEnv(task.id) : {}) },
 		...(handoff?.summary ? { handoffSummary: handoff.summary } : {}),
-		appendSystemPrompt: [harnessSkillBodyFor(taskProtocolMode(project, task)), ...(notes ? [notes] : [])],
+		appendSystemPrompt: [{ part: "protocol", text: harnessSkillBodyFor(taskProtocolMode(project, task)) }, ...(notes ? [{ part: "notes" as const, text: notes }] : [])],
 	};
 }

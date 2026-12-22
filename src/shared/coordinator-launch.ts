@@ -22,7 +22,7 @@ export function coordinatorLaunchDefault(
 	return { agentId, configId };
 }
 
-type DialogSettings = Pick<GlobalSettings, "coordinatorAgentId" | "coordinatorConfigId" | "defaultAgentId" | "defaultConfigId" | "defaultLaunchAgentId" | "defaultLaunchConfigId">;
+type DialogSettings = Pick<GlobalSettings, "coordinatorAgentId" | "coordinatorConfigId" | "defaultAgentId" | "defaultConfigId" | "defaultLaunchAgentId" | "defaultLaunchConfigId" | "experimentalOwnHarness">;
 
 /** Resolve a new native coordinator's own choice, never a mode for an existing conversation. */
 export function coordinatorDev3Config(configId: string | null | undefined, foreignCode = false, defaultConfigId?: string): string {
@@ -41,7 +41,8 @@ export function migrationDev3Mode(settings: DialogSettings, coordinator: boolean
 }
 
 /**
- * What a coordinator's launch dialog preselects: dev3 while it is offered (Own harness on), else the coordinator preset.
+ * What a coordinator's launch dialog preselects: dev3 once the user turned Own harness on, else the coordinator preset.
+ * On only by the Canary default, dev3 is offered but preselected just for a task already on it: a default is no choice.
  * Only a dialog the user sees reads this — a start nobody watches keeps the preset, so no setting is rewritten.
  */
 export function coordinatorDialogDefault(
@@ -50,7 +51,7 @@ export function coordinatorDialogDefault(
 	dev3Offered: boolean,
 	task: Partial<Pick<Task, "agentId" | "configId" | "foreignCode">> = {},
 ): LaunchVariant | null {
-	if (!dev3Offered) return coordinatorLaunchDefault(agents, settings);
+	if (!dev3Offered || (settings.experimentalOwnHarness !== true && !isDev3Variant(task))) return coordinatorLaunchDefault(agents, settings);
 	const configId = isDev3Variant(task) && parseDev3ConfigId(task.configId)
 		? coordinatorDev3Config(task.configId, task.foreignCode)
 		: migrationDev3Mode(settings, true, task.foreignCode);
