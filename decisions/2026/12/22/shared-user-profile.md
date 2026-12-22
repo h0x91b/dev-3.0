@@ -22,6 +22,7 @@ prototype in `src/bun/prototypes/user-profile/` shows two synthetic agents shari
 | What a level is judged by | Questions about the topic first of all: a basic question or "what does this term mean?" points to a low level. Then command of the terminology and behaviour | Questions show gaps most directly |
 | What is not evidence | "Explain it more simply" never lowers a level | The person may be tired or short of time and still know the topic well |
 | "Explain it more simply" said to one agent | Only that agent answers more simply. Nothing is written to the profile | The state passes quickly and dev3 cannot tell when |
+| What the first version holds | Knowledge levels, plus answer preferences that only the person sets, in Settings | Preferences are cheap and make the page useful from day one; agents do not guess them |
 
 ## Risks
 
@@ -54,3 +55,4 @@ prototype in `src/bun/prototypes/user-profile/` shows two synthetic agents shari
 - **Telling running agents about every change:** always current, but interrupts them for small things.
 - **Explicit statements only (recommended, not chosen):** fewer mistakes, but the profile fills slowly.
 - **A shared "low on energy" mark or switch for every agent:** may be worth adding later; not in the first version.
+- **Goals and feedback records too (the prototype's set):** more records and notifications, and goals go stale quickly.
