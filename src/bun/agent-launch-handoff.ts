@@ -130,7 +130,9 @@ export async function deliverLaunchHandoff(opts: {
 				return false;
 			}
 			// A start that took back a kept folder was told to wait for the user: the note would hand it the brief again.
-			if (!task.preparing && ACTIVE_STATUSES.includes(task.status) && isRecoveredLaunch(task.id)) return await abandon(project, task, opts, { kind: "recovered" });
+			if (!task.preparing && isRecoveredLaunch(task.id)) {
+				return await abandon(project, task, opts, { kind: ACTIVE_STATUSES.includes(task.status) ? "recovered" : "no-agent" });
+			}
 			const panes = task.sessionState?.panes ?? [];
 			// Its preparation runs the setup script, so the deadline allows for that script's own timeout.
 			if (isDev3Variant(task)) deadline = startedAt + DEV3_SETUP_TIMEOUT_MS + MAX_WAIT_MS;

@@ -176,6 +176,18 @@ describe("deliverLaunchHandoff", () => {
 		}
 	});
 
+	it("types nothing into a recovered start back in To Do that still lists a pane", async () => {
+		getTask.mockResolvedValue(liveTask({ status: "todo" }));
+		markRecoveredLaunch("child-1234", true);
+		try {
+			await expect(deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", launchRunId: null, source })).resolves.toBe(false);
+			expect(sendMessageImmediately).not.toHaveBeenCalled();
+			expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("no agent is running") }));
+		} finally {
+			markRecoveredLaunch("child-1234", false);
+		}
+	});
+
 	it("waits for the pane and toasts when it never comes up", async () => {
 		getTask.mockResolvedValue(liveTask({ preparing: true }));
 		let clock = 0;
