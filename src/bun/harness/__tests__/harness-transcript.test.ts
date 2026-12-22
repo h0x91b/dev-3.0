@@ -1104,6 +1104,14 @@ describe("the context the agent's edits freed since the newest reply (live meter
 		expect(contextFreed).toBe(SHORTENED + A2 + BIG);
 	});
 
+	it("adds the old meter lines the next request left out, and nothing of them once a reply measured it", async () => {
+		const stamp = (cut?: unknown) => JSON.stringify({ type: "custom", customType: "dev3-meter-stamp", id: "s1", parentId: "e3", timestamp: at(5), data: { text: "time 09:00:00 · turn 1s", day: "2026-12-22", turnAt: 1, size: 9, ...(cut ? { cut } : {}) } });
+		expect((await read([...before, ...batch, stamp({ from: "r1", tokens: 700 })])).contextFreed).toBe(SHORTENED + A2 + BIG + 700);
+		expect((await read([...before, ...batch, stamp()])).contextFreed).toBe(SHORTENED + A2 + BIG);
+		const measuredAgain = assistant("a4", "s1", [{ type: "text", text: "done" }], measured(4_000));
+		expect(await read([...before, ...batch, stamp({ from: "r1", tokens: 700 }), measuredAgain])).toEqual({ contextTokens: 4_000, contextFreed: 0 });
+	});
+
 	it("adds a later edit while the next usage is withheld, each entry once, from its size at the measure", async () => {
 		const lines = [
 			...before,

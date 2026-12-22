@@ -3436,6 +3436,18 @@ describe("turn stats (parity W1)", () => {
 		await settledPushes();
 	});
 
+	it("reads the context again when a request left old meter lines out", async () => {
+		const stamp = { type: "custom", customType: "dev3-meter-stamp", id: "s1", parentId: "a1", timestamp: "t", data: { text: "time 09:00:00 · turn 1s", day: "2026-12-22", turnAt: 1, cut: { from: "u1", tokens: 700 } } };
+		writeSession([reply("a1", "u1", usageOf(5_000, 40, 0, 0)), stamp]);
+		const { conversations } = service({}, undefined, null, { events: [{ type: "dev3_meter_cut" }] });
+		const reads = vi.spyOn(conversations, "usage");
+		await conversations.send(project, task, "go");
+		await vi.waitFor(() => expect(lastStats()?.usage).toMatchObject({ contextTokens: 5_040, contextFreed: 700 }));
+		expect(reads).toHaveBeenCalledTimes(2);
+		release();
+		await settledPushes();
+	});
+
 	it("keeps time spent on a live approval apart, so the turn's own time leaves it out", async () => {
 		let clock = 0;
 		const { conversations } = service({ now: () => clock });

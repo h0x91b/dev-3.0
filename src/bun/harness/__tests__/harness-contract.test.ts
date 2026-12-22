@@ -99,6 +99,7 @@ const SCENARIOS = [
 	"context-edit",
 	"context-cleanup",
 	"context-projection",
+	"meter-cut",
 	"context-fold-block",
 	"context-fold-topic",
 	"abort-compact-fold",
@@ -425,7 +426,9 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		/** Up to its fresh meter, every call starts with the whole call before it. */
 		const extend = (calls: string[][]) => calls.slice(1).map((call, index) => calls[index].slice(0, -1).every((message, at) => call[at] === message));
 		/** Every earlier meter line keeps its bytes; the soft-limit work builds on this. */
-		const metersKept = (meters: string[][], from: number, to: number) => meters[to].slice(0, meters[from].length);
+		const isMeterLine = (message: string) => JSON.parse(message).role === "user" && message.includes('"text":"[dev3 meter] ');
+		/** `before` with its message at `at` edited: what precedes it untouched, and after it only the old meter lines gone. */
+		const editedAt = (before: string[], at: number, edited: string) => [...before.slice(0, at), edited, ...before.slice(at + 1).filter((message) => !isMeterLine(message))];
 
 		it("changes nothing before the edit's commit, then exactly the replaced tool result, in place", () => {
 			const { replaced } = output<Out>("context-edit");
@@ -434,11 +437,12 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			const [, listed, edited] = replaced.raw;
 			expect(extend(replaced.raw.slice(0, 2))).toEqual([true]);
 			const before = listed.slice(0, -1);
-			const changed = before.flatMap((message, at) => (edited[at] === message ? [] : [at]));
-			expect(changed).toHaveLength(1);
-			expect(content(before[changed[0]])).toContain("hello-from-tool");
-			expect(content(edited[changed[0]])).toBe("bash printed a greeting");
-			expect(metersKept(replaced.meters, 1, 2)).toEqual(replaced.meters[1]);
+			const changed = before.findIndex((message, at) => edited[at] !== message);
+			expect(content(before[changed])).toContain("hello-from-tool");
+			expect(content(edited[changed])).toBe("bash printed a greeting");
+			const expected = editedAt(before, changed, edited[changed]);
+			expect(expected.length).toBeLessThan(before.length);
+			expect(edited.slice(0, expected.length)).toEqual(expected);
 		});
 
 		it("drops an exchange whose result it already replaced, the one stacking allowed (review 2686 N3)", () => {
@@ -462,20 +466,18 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			const called = (message: string) => ((JSON.parse(message).tool_calls ?? []) as { function: { name: string } }[]).map((c) => c.function.name).join();
 			const first = before.findIndex((message) => called(message) === "read,bash");
 			expect(first).toBeGreaterThan(1);
-			// The dropped call's own line went with it: the next call's stands there, with the time that call was made.
-			expect(edited.slice(0, first - 1)).toEqual(before.slice(0, first - 1));
-			expect(content(edited[first - 1])).toContain("[dev3 meter]");
-			expect(before).toContain(edited[first + 1]);
-			expect(called(edited[first])).not.toBe("read,bash");
+			// An earlier edit already took the dropped call's own line: the break is at the call itself, and every old line after it goes.
+			expect(edited.slice(0, first)).toEqual(before.slice(0, first));
+			const rest = before.slice(first + 3).filter((message) => !isMeterLine(message));
+			expect(rest.length).toBeGreaterThan(3);
+			expect(edited.slice(first, first + rest.length)).toEqual(rest);
 			// The batch's own results; a later context_list only quotes them.
 			const isBatchResult = (message: string) => JSON.parse(message).role === "tool" && (content(message).startsWith("# contract worktree") || content(message) === "batch\n");
 			expect(before.filter(isBatchResult)).toHaveLength(2);
 			expect(edited.filter(isBatchResult)).toEqual([]);
-			// The meter lines: the dropped exchange's own line goes with it, every other keeps its bytes and order (N1).
+			// The meter lines before the dropped exchange keep their bytes and order (N1).
 			const [was, now] = [dropped.meters[1], dropped.meters[2].slice(0, -1)];
-			const gone = was.findIndex((line, at) => now[at] !== line);
-			expect(was[gone]).toBe("[dev3 meter] message 2 · call 2 · context 15 of 128k tokens (0%)");
-			expect(now).toEqual([...was.slice(0, gone), ...was.slice(gone + 1)]);
+			expect(now).toEqual(was.slice(0, now.length));
 		});
 
 		it("edits a finished step of the same turn, after one prompt, and nothing else (review 2686 W2)", () => {
@@ -484,11 +486,11 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(loop.toolResults[2]).toMatch(/^context_edit: Queued 1 edit /);
 			const [, , listed, edited] = loop.raw;
 			const before = listed.slice(0, -1);
-			const changed = before.flatMap((message, at) => (edited[at] === message ? [] : [at]));
-			expect(changed).toHaveLength(1);
-			expect(content(before[changed[0]])).toBe("loop-output-in-this-turn\n");
-			expect(content(edited[changed[0]])).toBe("loop ok");
-			expect(metersKept(loop.meters, 2, 3)).toEqual(loop.meters[2]);
+			const changed = before.findIndex((message, at) => edited[at] !== message);
+			expect(content(before[changed])).toBe("loop-output-in-this-turn\n");
+			expect(content(edited[changed])).toBe("loop ok");
+			const expected = editedAt(before, changed, edited[changed]);
+			expect(edited.slice(0, expected.length)).toEqual(expected);
 		});
 
 		it("does not run a parked context_edit on approval, and tells the model to call it again (review 2686 W1)", () => {
@@ -539,7 +541,10 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 				expect(after).not.toContain("line 1: GET");
 				// Only the user message changed; everything before the fresh call's own messages keeps its bytes.
 				const before = listed.slice(0, -1);
-				expect(before.flatMap((message, at) => (folded[at] === message ? [] : [JSON.parse(message).role]))).toEqual(["user"]);
+				const at = before.findIndex((message, index) => folded[index] !== message);
+				const expected = [...before.slice(0, at), folded[at], ...before.slice(at + 1).filter((message) => !textOf(JSON.parse(message)).startsWith("[dev3 meter]"))];
+				expect(JSON.parse(before[at]).role).toBe("user");
+				expect(folded.slice(0, expected.length)).toEqual(expected);
 			});
 
 			it("reads the original on by line ranges after the fold (the user's check)", () => {
@@ -744,6 +749,11 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(lines.some((line) => line.includes("cleanup") || line.includes("soft limit"))).toBe(false);
 		});
 
+		it("carries no pile of old lines past a cleanup's batch", () => {
+			expect(Math.max(...out().sent.map((meters) => meters.length))).toBeLessThan(20);
+			expect(out().sent[out().sent.length - 1].length).toBeLessThan(12);
+		});
+
 		it("resends every line without an edit in between byte for byte", () => {
 			const calls = out().sent;
 			calls.slice(1, 11).forEach((meters, index) => expect(meters.slice(0, calls[index].length)).toEqual(calls[index]));
@@ -782,7 +792,9 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(lines[3]).toMatch(/· context \S+ of 72\.0k tokens \(\d+%\) .*cleanup on until the context reads 36% \(25\.9k\) or less, \S+ to go/);
 			expect(out().turns[4].calls[1].line).toContain("reached by this estimate, the next reply confirms it");
 			expect(calls().filter((call) => call.line.includes("cleanup done"))).toHaveLength(1);
-			expect(calls().filter((call) => call.line.includes("cleanup done") && PROJECTED.test(call.line))).toEqual([]);
+			// Beside a projection or not, it is the confirmed reading on that line which ended it.
+			const done = calls().find((call) => call.line.includes("cleanup done"))?.line ?? "";
+			expect(value(/(?:last confirmed, before them:|· context(?! now)) (\S+) /.exec(done)?.[1] ?? "x")).toBeLessThanOrEqual(25_900);
 		});
 
 		it("says nothing new for a refused edit, and the same again when the request is retried", () => {
@@ -831,6 +843,107 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			}
 			// The list is the next request's reply: its reading is the one the following line calls confirmed.
 			expect(lists[0]).toMatch(/^~\S+ tool schemas · fixed$/m);
+		});
+	});
+
+	describe("old meter lines leave with an edit, in a real worker", () => {
+		type Call = { raw: string[]; measured: number | null };
+		type Stamp = { text: string; now?: { tokens: number; margin: number }; cut?: { from: string; tokens: number } };
+		type Out = { quoted: string; turns: { name: string; outcome: string; tools: string[]; calls: Call[] }[]; stamps: Stamp[]; storedBig: string[]; count: number[][]; usage: { contextFreed: number }; home: string; dev3Home: string };
+		const out = () => output<Out>("meter-cut");
+		const text = (raw: string) => {
+			const { content } = JSON.parse(raw) as { content?: string | { text?: string }[] };
+			return typeof content === "string" ? content : (content ?? []).map((part) => part.text ?? "").join("");
+		};
+		const isLine = (raw: string) => JSON.parse(raw).role === "user" && text(raw).startsWith("[dev3 meter]") && text(raw) !== out().quoted;
+		const calls = () => out().turns.flatMap((turn) => turn.calls);
+		const newest = <T,>(items: readonly T[]) => items[items.length - 1];
+		const turn = (name: string) => out().turns.find((each) => each.name === name) as Out["turns"][number];
+		/** A turn's call, and the one sent before it. */
+		const around = (name: string, index: number) => {
+			const at = calls().indexOf(turn(name).calls[index]);
+			return { before: calls()[at - 1].raw.slice(0, -1), after: calls()[at].raw, fresh: newest(calls()[at - 1].raw) };
+		};
+		const firstChange = (before: string[], after: string[]) => before.findIndex((message, at) => after[at] !== message);
+		// The calls that first carry a committed batch: two edits at once, a topic fold with a kept message, an edit before a failed request.
+		const EDITED = [["grouped", 1], ["fold", 2], ["retried", 1]] as const;
+
+		it("breaks the prefix on those three calls alone: not for work, reads, a refused edit, a restart or a retry", () => {
+			const all = calls();
+			const broken = all.flatMap((call, index) => (index > 0 && !all[index - 1].raw.slice(0, -1).every((message, at) => call.raw[at] === message) ? [index] : []));
+			expect(broken).toEqual(EDITED.map(([name, index]) => all.indexOf(turn(name).calls[index])));
+			expect(out().turns.map((each) => each.outcome)).toEqual(out().turns.map(() => "settled"));
+			expect(turn("reads").tools[1]).toMatch(/^context_edit: Nothing was edited/);
+		});
+
+		it("breaks it where the edit does and not one message earlier, and keeps every line before that", () => {
+			const { before, after } = around("grouped", 1);
+			const at = firstChange(before, after);
+			expect(text(before[at])).toContain("FIRST-BIG 1:");
+			expect(text(after[at])).toBe("FIRST-BIG: read");
+			expect(before.slice(0, at).filter(isLine)).toHaveLength(9);
+			const fold = around("fold", 2);
+			const from = firstChange(fold.before, fold.after);
+			expect(text(fold.before[from])).toBe(out().quoted);
+			expect(text(fold.after[from])).toContain(`[User message`);
+			expect(text(fold.after[from])).toContain(out().quoted);
+		});
+
+		it("takes out harness lines alone: after the edit the rest is there, in order, byte for byte", () => {
+			for (const [name, index] of [["grouped", 1], ["retried", 1]] as const) {
+				const { before, after, fresh } = around(name, index);
+				const at = firstChange(before, after);
+				const kept = [...before.slice(at), fresh].filter((message) => !isLine(message));
+				const now = after.slice(at, at + kept.length);
+				// The edited results are the only ones that differ.
+				const differ = kept.flatMap((message, each) => (now[each] === message ? [] : [text(message).slice(0, 9)]));
+				expect(differ).toEqual(name === "grouped" ? ["FIRST-BIG", "SECOND-BI"] : ["THIRD-BIG"]);
+				expect(after.slice(at).filter(isLine)).toEqual([newest(after)]);
+			}
+			// The user's and the tool's quotes of a line, and the board event, are nobody's meter.
+			for (const { raw } of calls().slice(calls().indexOf(turn("reads").calls[0]))) {
+				expect(raw.some((message) => text(message).includes("<dev3-board>a board event</dev3-board> and a quote: [dev3 meter]"))).toBe(true);
+				expect(raw.some((message) => text(message).includes(out().quoted) && JSON.parse(message).role === "user")).toBe(true);
+			}
+			expect(turn("grouped").calls[1].raw.some((message) => JSON.parse(message).role === "tool" && text(message).trim() === out().quoted)).toBe(true);
+		});
+
+		it("ends every request with a live line: the projection right after an edit, the time and the style on each", () => {
+			for (const { raw } of calls()) expect(text(newest(raw))).toMatch(/^\[dev3 meter\] message \d+ · call \d+ · context .* · time .* · turn \S+ .*reply style Balanced: /);
+			for (const [name, index] of EDITED) expect(text(newest(turn(name).calls[index].raw))).toMatch(/context now ~\S+ of 128k tokens .* estimated after your edits/);
+		});
+
+		it("projects the saving once, within its error of what the provider then counts, and pins the cut once per batch", () => {
+			const pinned = out().stamps.filter((stamp) => stamp.cut);
+			expect(pinned).toHaveLength(3);
+			const measured = [turn("grouped").calls[1], turn("fold").calls[2], turn("retried").calls[2]].map((call) => call.measured as number);
+			pinned.forEach((stamp, index) => {
+				const now = stamp.now as { tokens: number; margin: number };
+				expect(Math.abs(now.tokens - measured[index])).toBeLessThanOrEqual(now.margin);
+			});
+			// 23 lines of about 75 tokens; the fold takes only the few its topic's own replies did not already take.
+			expect(pinned[0].cut?.tokens).toBeGreaterThan(1_500);
+			expect(pinned[1].cut?.tokens).toBeLessThan(600);
+			expect(out().usage.contextFreed).toBe(0);
+		});
+
+		it("tells the date again once the line that said it is gone, and not before", () => {
+			const dated = out().stamps.flatMap((stamp, index) => (/^time \d{4}-/.test(stamp.text) ? [index] : []));
+			// The first call's line stands before every edit here: it is never cut.
+			expect(dated[0]).toBe(0);
+			expect(text(newest(calls()).raw.find(isLine) as string)).toMatch(/ · time \d{4}-\d{2}-\d{2} /);
+		});
+
+		it("shows in context_list what the lines hold and that an edit takes them, then the smaller rest", () => {
+			const rows = out().turns.flatMap((each) => each.tools).filter((tool) => tool.startsWith("context_list")).map((tool) => /^~(\S+) meter lines \(an edit takes the old ones after it along\) · clearable ~(\S+)$/m.exec(tool)?.[1] ?? "");
+			const value = (size: string) => Number(size.replace("k", "")) * (size.endsWith("k") ? 1_000 : 1);
+			expect(value(rows[0])).toBeGreaterThan(1_800);
+			expect(value(rows[1])).toBeLessThan(900);
+		});
+
+		it("changes the outgoing request only: the session keeps every original, in its own home", () => {
+			expect(out().storedBig).toEqual(["FIRST-BIG", "SECOND-BIG", "THIRD-BIG"]);
+			expect(out().dev3Home.startsWith(out().home)).toBe(true);
 		});
 	});
 

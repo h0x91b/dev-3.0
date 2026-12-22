@@ -528,7 +528,7 @@ export interface SessionUsage {
 	replies: number;
 	/** What the agent's context edits took out, by the same rough count its tools report. */
 	freedTokens: number;
-	/** The part of `contextTokens` the agent's edits committed after that reply took out, by the same rough count; 0 without a context. */
+	/** The part of `contextTokens` the agent's edits committed after that reply took out, old meter lines included, by the same rough count; 0 without a context. */
 	contextFreed: number;
 	/** The newest limits recorded with the window they belong to (`recordMeterLimits`). */
 	limits?: HarnessUsageLimits;
@@ -575,6 +575,7 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 	let contextFound = false;
 	let calledCost = 0;
 	let limitsFound = false;
+	let metersCut = 0;
 	// Context edits by target, newest first, as the transcript reads them: the target comes later in this walk.
 	const contextEdits = new ContextEdits<unknown>();
 	const sinceContext = new FreedSinceContext();
@@ -591,6 +592,9 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 				const limits = usageLimits(entry.data);
 				if (limits) usage.limits = limits;
 			}
+		}
+		if (!contextFound && !compactedSince && head.type === "custom" && line.whole().includes(`"${STAMP_ENTRY_TYPE}"`)) {
+			metersCut += count((parseLine(line) as { data?: { cut?: { tokens?: unknown } } } | null)?.data?.cut?.tokens);
 		}
 		let entryTokens: number | null = null;
 		if (head.type === "context_edit") {
@@ -651,7 +655,7 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 		if (entryTokens !== null) sinceContext.reach(head.id, entryTokens, contextFound);
 		if (wanted === null) break;
 	}
-	usage.contextFreed = usage.contextTokens === null ? 0 : sinceContext.freed;
+	usage.contextFreed = usage.contextTokens === null ? 0 : sinceContext.freed + metersCut;
 	return usage;
 }
 

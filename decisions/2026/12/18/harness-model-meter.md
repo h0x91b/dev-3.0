@@ -2,6 +2,8 @@
 
 Amended 2026-12-22 by `decisions/2026/12/22/harness-context-projection-after-edits.md`: right after an edit the context on the line is an estimate for the request being made, stored in that call's stamp, beside the last confirmed reading.
 
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/harness-meter-lines-leave-with-an-edit.md`: a context edit takes the old lines after it out of the request, so they no longer pile up past one, and the date is said again when its line goes.
+
 Amended 2026-12-22: a new line tells the time instead of the cost, from a stamp stored per call; see "The stamp".
 
 ## Context
