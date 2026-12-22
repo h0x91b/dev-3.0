@@ -10,6 +10,7 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
 import { AccountFilesRefused, configCommandRefusal, createAccountRuntime, signedInModels, signOutWithoutRuntime } from "../harness/account-dir";
+import { applyBedrockFloor } from "../harness/bedrock-catalog";
 import { applyChatgptCatalogs, catalogFailureReason, type ChatgptCatalogState } from "../harness/chatgpt-catalog";
 import {
 	HEARTBEAT_INTERVAL_MS,
@@ -105,6 +106,7 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 	try {
 		const runtime = await createAccountRuntime(pi.ModelRuntime, config.agentDir);
 		await applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: true, onError: onCatalogError });
+		applyBedrockFloor(runtime);
 		const available = await runtime.getAvailable();
 		return { models: signedInModels(available, (provider) => runtime.getProviderAuthStatus(provider)).map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id, ...(model.contextWindow > 0 ? { contextWindow: model.contextWindow } : {}), ...(model.reasoning ? { thinkingLevels: pi.getSupportedThinkingLevels(model) } : {}), ...(model.input?.includes("image") ? { images: true as const } : {}) })) };
 	} catch (error) {
@@ -306,7 +308,10 @@ parentPort?.on("message", async (request: HostToWorker) => {
 			whileLoadingCode,
 			onConfirm: (message) => post({ ...message, runId }),
 			...(request.request.taskWatch ? { callTaskWatch: (call: Parameters<TaskWatchCalls["call"]>[1]) => taskWatchCalls.call(runId, call) } : {}),
-			prepareRuntime: (runtime) => applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: false, onError: onCatalogError }),
+			prepareRuntime: async (runtime) => {
+				await applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: false, onError: onCatalogError });
+				applyBedrockFloor(runtime);
+			},
 		},
 	);
 	live.set(runId, handle);
