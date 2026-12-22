@@ -1,0 +1,1 @@
+The dev3 Agent chat no longer jumps up into its history while a reply streams or a turn ends: it keeps the line you are reading in place, keeps following the latest text until you scroll up, and no longer fights your scroll wheel while text arrives.
