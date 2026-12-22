@@ -34,8 +34,10 @@ import type { TaskSoundStatus } from "../task-sound-statuses";
 import type { ChangelogEntry, UpdateChangelog, UpdatePopoverPreview } from "./changelog";
 import type { TaskResetConsent, TaskResetResult, TaskStatus, WorktreeAccessState } from "./task-status";
 import type { TaskPriority } from "./task-priority";
+import type { AwsProfileList } from "../aws-profiles";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
+import type { HarnessContextManifest } from "../harness-context";
 import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
@@ -920,6 +922,11 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string };
 				response: HarnessConversation;
 			};
+			/** What the conversation's newest turn put in the model's context (the Context tab); null before the first turn. */
+			getHarnessContext: {
+				params: { taskId: string; projectId: string };
+				response: HarnessContextManifest | null;
+			};
 			/** dev3 harness accounts (Settings → Accounts), apart from every terminal agent's. Refused while the own harness is off. */
 			listHarnessAccounts: {
 				params: Record<string, never>;
@@ -964,10 +971,15 @@ export type AppRPCSchema = {
 				params: { sessionId: string; providerId: string; method: HarnessSignInMethod };
 				response: HarnessSignInState;
 			};
-			/** The answer goes to the sign-in as is and is never stored; `null` declines the prompt. */
+			/** The answer goes to the sign-in as is and is never stored; `null` declines the prompt. `env`: an AWS profile prompt's region and file. */
 			answerHarnessSignIn: {
-				params: { sessionId: string; promptId: string; value: string | null };
+				params: { sessionId: string; promptId: string; value: string | null; env?: Record<string, string> };
 				response: void;
+			};
+			/** Profile names and regions for a Bedrock sign-in: the default `~/.aws` files, or `configFile` alone. Never a key. */
+			listAwsProfiles: {
+				params: { configFile?: string | null };
+				response: AwsProfileList;
 			};
 			cancelHarnessSignIn: {
 				params: { sessionId: string };

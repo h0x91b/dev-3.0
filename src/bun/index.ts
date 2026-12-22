@@ -32,6 +32,7 @@ import {
 } from "./updater";
 import { loadSettings, loadSettingsSync } from "./settings";
 import { setOwnHarnessEnabled } from "./harness-visibility";
+import { ownHarnessOn } from "../shared/own-harness";
 import { configureHarnessRuntime } from "./harness/runner";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
 import { telemetryBootstrapScript } from "./analytics-identity";
@@ -642,7 +643,7 @@ setPushMessage((name, payload) => {
 // raise agent notifications. Queued entries flush when Focus Mode is disabled.
 setFocusMode(loadSettingsSync().focusMode === true);
 // Before any poller or CLI request reads a board: harness tasks stay hidden unless the beta is on.
-setOwnHarnessEnabled(loadSettingsSync().experimentalOwnHarness === true);
+setOwnHarnessEnabled(ownHarnessOn(loadSettingsSync()));
 
 applySavedTmuxPanePreferences(loadSettingsSync());
 

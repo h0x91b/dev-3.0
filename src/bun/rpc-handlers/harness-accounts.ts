@@ -3,8 +3,10 @@
  * Every handler refuses while `experimentalOwnHarness` is off. The registry is `harness/accounts.ts`,
  * sign-in sessions are `harness/sign-in.ts`.
  */
+import type { AwsProfileList } from "../../shared/aws-profiles";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../../shared/harness-context-limits";
+import { listAwsProfiles } from "../aws-profiles";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { fillProfileEmails, forgetProfileEmails } from "../harness/account-profile";
 import {
@@ -164,9 +166,13 @@ export const harnessAccountsHandlers = {
 		return signIns.start(params.sessionId, params.providerId, params.method);
 	},
 	/** `value: null` declines the prompt, which ends the sign-in. */
-	async answerHarnessSignIn(params: { sessionId: string; promptId: string; value: string | null }): Promise<void> {
+	async answerHarnessSignIn(params: { sessionId: string; promptId: string; value: string | null; env?: Record<string, string> }): Promise<void> {
 		requireOn();
-		signIns.answer(params.sessionId, params.promptId, params.value);
+		signIns.answer(params.sessionId, params.promptId, params.value, params.env);
+	},
+	async listAwsProfiles(params: { configFile?: string | null }): Promise<AwsProfileList> {
+		requireOn();
+		return listAwsProfiles(params.configFile);
 	},
 	async cancelHarnessSignIn(params: { sessionId: string }): Promise<void> {
 		signIns.cancel(params.sessionId);

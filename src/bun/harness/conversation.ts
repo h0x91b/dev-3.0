@@ -6,6 +6,8 @@
 import { randomUUID } from "node:crypto";
 import { checkpointBinding, clearInput, matchesInput, recoveryFor, type RetryInput, type RetryPlan } from "./recovery";
 import { mkdirSync } from "node:fs";
+import { type HarnessContextManifest, parseHarnessContextManifest } from "../../shared/harness-context";
+import { clearContextManifest, readContextManifest, writeContextManifest } from "./context-store";
 import { dev3FallbackAccount, type HarnessSignIn, isSubscriptionSignIn } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
 import { dev3ModelOrder } from "../../shared/agent-live-models";
@@ -48,7 +50,7 @@ import { type Dev3Mode, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
-import { type HarnessConfirmMessage, type HarnessEvent, type HarnessStopCause, type HarnessTurnDecision, type HarnessTurnOutcome, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
+import { CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, type HarnessConfirmMessage, type HarnessEvent, type HarnessStopCause, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnOutcome, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
 import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, pendingQuestion, questionCarried, readLedger, untoldDismissal, closedQuestions, newestLedgerPiVersion, runMcpProblems, runStarts, runStats, lastRunInterrupted, unsentRun, runStartOf, runAccounts, runRoute } from "./ledger";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { visibleApprovalText } from "../../shared/visible-text";
@@ -485,7 +487,7 @@ export interface ConversationDeps {
 
 export interface HarnessTurnContext {
 	taskEnv?: Record<string, string>;
-	appendSystemPrompt?: string[];
+	appendSystemPrompt?: HarnessSystemPart[];
 	handoffSummary?: string;
 	responseStyle?: HarnessResponseStyle;
 	/** Only a coordinator's primary conversation: the `task_watch` tool and its attention digest. */
@@ -1398,6 +1400,12 @@ export class HarnessConversations {
 	}
 
 	/** The conversation's totals for `/usage`, read from its session file; a running turn's reply counts once it ends. */
+	/** What the newest turn put in the context; null before the first. */
+	async context(project: StorageProject & { id: string }, task: ConversationTask): Promise<HarnessContextManifest | null> {
+		this.assertEnabled();
+		return readContextManifest(this.dir(project, task.id));
+	}
+
 	async usage(project: StorageProject & { id: string }, task: ConversationTask): Promise<HarnessUsage> {
 		this.assertEnabled();
 		const dir = this.dir(project, task.id);
@@ -1877,6 +1885,17 @@ export class HarnessConversations {
 			// A call codemode makes inside its own is not stored with the turn: a card for it would vanish at the reload (review 2571 W3).
 			const nested = typeof event.parentToolCallId === "string";
 			const toolCallId = typeof event.toolCallId === "string" && !nested ? event.toolCallId : null;
+			if (event.type === CONTEXT_MANIFEST_EVENT) {
+				const manifest = parseHarnessContextManifest(event.manifest);
+				if (!manifest) return;
+				void writeContextManifest(this.dir(project, task.id), manifest).catch((error) => log.warn("Could not store a turn's context list", { taskId: task.id.slice(0, 8), error: String(error) }));
+				this.deps.push({ ...ids, runId, kind: "context", context: manifest });
+				return;
+			}
+			if (event.type === CONTEXT_MANIFEST_FAILED_EVENT) {
+				log.warn("A turn's context list could not be built", { taskId: task.id.slice(0, 8), error: text(event.error, 300) });
+				return;
+			}
 			if (event.type === "message_update") {
 				const update = event.assistantMessageEvent as { type?: string; delta?: unknown; contentIndex?: unknown } | undefined;
 				if (update?.type?.startsWith("thinking_")) thinkingEvent(runId, update.type, update.contentIndex);
@@ -2176,6 +2195,8 @@ export class HarnessConversations {
 				forgetConversationBoard(task.id);
 				appendLedger(dir, { type: "new-conversation", at: new Date().toISOString(), generation: conversationGeneration(readLedger(dir)) + 1 });
 				clearInput(dir);
+				// The new conversation has loaded nothing yet: its Context tab reads none until its first turn.
+				await clearContextManifest(dir);
 			} finally {
 				acquired.lock.release();
 			}

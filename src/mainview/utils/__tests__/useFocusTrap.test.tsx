@@ -480,6 +480,21 @@ describe("useFocusTrap", () => {
 			cleanup();
 		});
 
+		it("ignores a layer opened before the dialog when the dialog is a layer itself", async () => {
+			// A file picker over the dialog that opened it: Tab must not jump back into the dialog behind.
+			const user = userEvent.setup();
+			const { panel, cleanup } = renderWithPanel(true);
+			const unregister = registerOverlayLayer(screen.getByRole("dialog"), () => {});
+
+			screen.getByText("first").focus();
+			await user.tab();
+
+			expect(document.activeElement).toBe(screen.getByText("middle"));
+			expect(panel.contains(document.activeElement)).toBe(false);
+			unregister();
+			cleanup();
+		});
+
 		it("leaves the dialog ring alone for a hover preview, which closes when focus moves on", async () => {
 			const user = userEvent.setup();
 			const { panel, cleanup } = renderWithPanel(true, true);

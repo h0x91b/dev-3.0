@@ -12,6 +12,7 @@ import { branchStatusCacheKey, readLatestTaskBranchStatus, subscribeBranchStatus
 import { BRANCH_STATUS_POLL_TIMEOUT_MS, getDefaultTaskCompareRef, requestBranchStatus } from "../components/task-info-panel/branchStatusRequest";
 import { taskHasGitBar } from "../task-header/builtin-git";
 import type { TaskPanelProps } from "./registry";
+import { FailedLine, Section } from "./panel-cards";
 import { APPROVAL_DECISION, focusDecisionCard, questionDecision, showDecision } from "../harness/DecisionDock";
 import { pendingDecisions, waitingApproval } from "../harness/decision-count";
 import { refreshHarnessUsage, useHarnessUsage } from "../harness/usage-live";
@@ -92,18 +93,6 @@ function fileDiffRequest(task: Task, project: Project, path: string): TaskInline
 	return { mode: "branch", pinMode: true, compareRef: compareRef || undefined, compareLabel: compareRef || baseBranch, focusFile: path };
 }
 
-function Section({ title, meta, testId, children }: { title: string; meta?: string; testId: string; children: React.ReactNode }) {
-	return (
-		<section className="harness-session-card rounded-xl bg-base/50 px-3.5 py-3 shadow-[0_0_0_1px_rgb(var(--border-default)/0.55)]" data-testid={testId}>
-			<div className="mb-2 flex items-baseline gap-2">
-				<h3 className="min-w-0 flex-1 truncate text-micro font-bold uppercase tracking-[0.07em] text-fg-2">{title}</h3>
-				{meta && <span className="flex-shrink-0 text-micro text-fg-3">{meta}</span>}
-			</div>
-			<div className="flex flex-col text-sm-plus text-fg">{children}</div>
-		</section>
-	);
-}
-
 const ICONS = {
 	reply: "message-square-text",
 	file: "file-pen-line",
@@ -123,18 +112,6 @@ function Row({ icon, testId, children }: { icon?: keyof typeof ICONS; testId?: s
 			{icon && <RowIcon name={icon} />}
 			{children}
 		</div>
-	);
-}
-
-function FailedLine({ message, onRetry }: { message: string; onRetry: () => void }) {
-	const t = useT();
-	return (
-		<p className="flex items-center gap-2 text-xs text-fg-3" role="status">
-			<span className="min-w-0 flex-1 truncate">{message}</span>
-			<button type="button" onClick={onRetry} className="shrink-0 rounded-md px-1.5 py-0.5 text-accent hover:text-accent-emphasis focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60">
-				{t("sessionPanel.retry")}
-			</button>
-		</p>
 	);
 }
 

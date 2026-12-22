@@ -15,6 +15,9 @@ export { DEFAULT_THINKING_LEVEL } from "../../../node_modules/@earendil-works/pi
 // pi-ai loads each OAuth flow by a variable import of a file next to it, which a bundle does not
 // have: without this every account sign-in and token refresh fails with "Cannot find module".
 export { registerBunOAuthFlows } from "@earendil-works/pi-ai/bun-oauth";
+// Bedrock's request code is imported the same way: without this every Bedrock turn fails with
+// "Cannot find module …/bedrock-converse-stream.js". Its literal import keeps the AWS SDK unloaded until the first Bedrock request.
+export { registerLazyBedrockProvider } from "@earendil-works/pi-ai/lazy-bedrock-provider";
 // The worker imports a consented agent part from bytes it has just hashed, through pi's own jiti
 // and the modules pi hands extensions: never from a path, so jiti's disk cache never runs instead.
 export { createJiti } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/jiti-static-loader.js";

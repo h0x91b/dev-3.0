@@ -2780,6 +2780,15 @@ describe("handlers.saveGlobalSettings", () => {
 
 		await handlers.saveGlobalSettings({ updateChannel: "beta", experimentalOwnHarness: false } as unknown as GlobalSettings);
 		expect(vi.mocked(saveSettings).mock.lastCall?.[0].experimentalOwnHarness).toBe(false);
+
+		vi.mocked(loadSettings).mockResolvedValue({ experimentalOwnHarness: false } as GlobalSettings);
+		await handlers.saveGlobalSettings({ updateChannel: "beta", experimentalOwnHarness: undefined } as unknown as GlobalSettings);
+		expect(vi.mocked(saveSettings).mock.lastCall?.[0].experimentalOwnHarness).toBe(false);
+
+		// Nobody chose: the save must not invent a choice.
+		vi.mocked(loadSettings).mockResolvedValue({} as GlobalSettings);
+		await handlers.saveGlobalSettings({ updateChannel: "beta" } as unknown as GlobalSettings);
+		expect(vi.mocked(saveSettings).mock.lastCall?.[0].experimentalOwnHarness).toBeUndefined();
 	});
 
 	// The Auto default is set from the account surfaces, never from this snapshot;

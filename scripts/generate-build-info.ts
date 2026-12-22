@@ -2,7 +2,14 @@
  * Generates src/shared/build-info.generated.ts with the current timestamp
  * baked in as a constant. Run before every build so the app title shows
  * the actual build time, not the startup time.
+ *
+ * `--channel=<name>` bakes in the channel the bundle is built for. Release builds pass the one
+ * they give Electrobun; without it the build has no channel and gets no channel default.
  */
+
+const channelFlag = process.argv.slice(2).find((arg) => arg.startsWith("--channel="));
+const buildChannel = channelFlag?.slice("--channel=".length) ?? "";
+if (channelFlag && !buildChannel) throw new Error("--channel needs a value");
 
 const getISOWeek = (d: Date): number => {
 	const date = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
@@ -77,6 +84,7 @@ export const BUILD_TIME = ${JSON.stringify(buildTime)};
 export const BUILD_COMMIT = ${JSON.stringify(buildCommit)};
 export const BUILD_BRANCH = ${JSON.stringify(buildBranch)};
 export const BUILD_VERSION = ${JSON.stringify(buildVersion)};
+export const BUILD_CHANNEL: string = ${JSON.stringify(buildChannel)};
 export const BUILD_ORDER = ${JSON.stringify(buildOrder)};
 export const BUILD_ELECTROBUN_VERSION = ${JSON.stringify(electrobunVersion)};
 export const UPDATES_DISABLED = ${JSON.stringify(process.env.DEV3_DISABLE_UPDATES === "1")};

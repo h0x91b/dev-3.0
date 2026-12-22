@@ -13,6 +13,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
 import { isolatesUserCredentials, PI_PRIVACY_ENV, withoutUserCredentials } from "./privacy";
+import { AWS_FILE_ENV_KEYS } from "../../shared/aws-profiles";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import type {
 	HarnessEvent,
@@ -104,6 +105,18 @@ function definedEnv(env: NodeJS.ProcessEnv): Record<string, string> {
 }
 
 /**
+ * Bedrock streams over HTTP/1.1: Bun's `node:http2` client drops ConverseStream requests in bursts ("http2 request did
+ * not get a response"), whatever the profile or thread; HTTP/1.1 never failed. See the `bedrock-http1-transport` record.
+ */
+export const BEDROCK_TRANSPORT_ENV: Readonly<Record<string, string>> = Object.freeze({ AWS_BEDROCK_FORCE_HTTP1: "1" });
+
+/** Variables pi reads that the agent's own shell must not inherit. */
+export function piOnlyEnvKeys(accountEnv: Record<string, string> | undefined): string[] {
+	const files = Object.keys(accountEnv ?? {}).filter((key) => (AWS_FILE_ENV_KEYS as readonly string[]).includes(key));
+	return [...files, ...Object.keys(BEDROCK_TRANSPORT_ENV)];
+}
+
+/**
  * Worker env (design n1): dev3's env without any provider credential, then the account's, then what the harness forces.
  * A dev3 account is exactly its auth.json: a key in the user's shell must never sign a turn in (H8 item 1).
  */
@@ -114,7 +127,7 @@ export function harnessWorkerEnv(
 ): Record<string, string> {
 	const env = withoutUserCredentials(definedEnv(baseEnv));
 	// jiti would otherwise run its transform cache under $TMPDIR, which nothing hashes, instead of an extension's source.
-	return { ...env, ...accountEnv, PI_CODING_AGENT_DIR: agentDir, ...PI_PRIVACY_ENV, JITI_FS_CACHE: "false" };
+	return { ...env, ...accountEnv, ...BEDROCK_TRANSPORT_ENV, PI_CODING_AGENT_DIR: agentDir, ...PI_PRIVACY_ENV, JITI_FS_CACHE: "false" };
 }
 
 /**
@@ -129,7 +142,7 @@ export function harnessToolEnv(baseEnv: NodeJS.ProcessEnv): Record<string, strin
 }
 
 interface LiveTurn {
-	onBatch?: (leaf: string, resume: () => void, compactInstructions?: string) => void;
+	onBatch?: (leaf: string, resume: () => void) => void;
 	suspend?: (paused: boolean) => void;
 	onEvent?: (event: HarnessEvent) => void;
 	onConfirm?: (message: HarnessConfirmMessage) => void;
@@ -205,6 +218,7 @@ export class HarnessAccountWorker {
 			agentDir: options.agentDir,
 			quickjsWasmPath: options.quickjsWasmPath,
 			toolEnv: harnessToolEnv(options.baseEnv ?? process.env),
+			piOnlyEnvKeys: piOnlyEnvKeys(options.accountEnv),
 		};
 		this.worker = new Worker(options.workerPath, {
 			name: "dev3-harness",
@@ -224,7 +238,7 @@ export class HarnessAccountWorker {
 					this.send({ op: "next-step", runId });
 				};
 				turn.suspend?.(true);
-				if (turn.onBatch) turn.onBatch(leaf, resume, message.compactInstructions);
+				if (turn.onBatch) turn.onBatch(leaf, resume);
 				else resume();
 			} else if (message.type === "confirm" || message.type === "confirm-closed") this.live.get(message.runId)?.onConfirm?.(message);
 			else if (message.type === "task-watch") this.answerTaskWatch(message.runId, message.callId, message.call);
@@ -396,9 +410,14 @@ export class HarnessAccountWorker {
 		});
 	}
 
-	answerSignIn(loginId: string, promptId: string, answer: { value: string } | { cancel: true }): void {
+	answerSignIn(loginId: string, promptId: string, answer: { value: string; env?: Record<string, string> } | { cancel: true }): void {
 		if (!this.signIns.has(loginId)) return;
-		this.send({ op: "sign-in-answer", loginId, promptId, ...("cancel" in answer ? { cancel: true } : { value: answer.value }) });
+		this.send({
+			op: "sign-in-answer",
+			loginId,
+			promptId,
+			...("cancel" in answer ? { cancel: true } : { value: answer.value, ...(answer.env ? { env: answer.env } : {}) }),
+		});
 	}
 
 	cancelSignIn(loginId: string): void {

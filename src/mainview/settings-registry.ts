@@ -1,4 +1,5 @@
 import type { TranslationKey } from "./i18n";
+import { ownHarnessOn } from "../shared/own-harness";
 import type { GlobalSettings } from "../shared/types";
 
 /** The durable-configuration categories shown by Global Settings. */
@@ -1156,7 +1157,7 @@ export function settingsEntriesOfSection(section: BuiltinSettingsSectionId): rea
 
 /** Whether a row is rendered under these settings: a beta-gated one only while its beta is on. */
 export function settingsEntryShown(entry: SettingsEntry, settings: Pick<GlobalSettings, "experimentalOwnHarness">): boolean {
-	return entry.requiresFlag === undefined || settings[entry.requiresFlag] === true;
+	return entry.requiresFlag === undefined || ownHarnessOn(settings);
 }
 
 /** Matches `query` against `entries` — the settings page passes what the sections slot holds. */

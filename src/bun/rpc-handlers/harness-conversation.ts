@@ -428,6 +428,10 @@ export const harnessConversationHandlers = {
 		conversations.reopen(task.id);
 		return conversations.compact(project, task, typeof params.instructions === "string" ? params.instructions : "");
 	},
+	async getHarnessContext(params: { projectId: string; taskId: string }) {
+		const { project, task } = await harnessTask(params);
+		return conversations.context(project, task);
+	},
 	async getHarnessUsage(params: { projectId: string; taskId: string }) {
 		const { project, task } = await harnessTask(params);
 		return conversations.usage(project, task);

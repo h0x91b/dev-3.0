@@ -9,11 +9,15 @@ import { type HarnessEffortDefaults, type HarnessModelRef, isHarnessThinkingLeve
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { AWS_FILE_ENV_KEYS, bedrockProfileEnv } from "../../shared/aws-profiles";
 import { type HarnessContextLimitsSetting, type HarnessContextLimitsState, parseContextLimitsSetting } from "../../shared/harness-context-limits";
 import { harnessAccountEmail, type HarnessAccountInfo, type HarnessAccountsState, parseHarnessSignIns, type HarnessSignIn } from "../../shared/harness-accounts";
+import { createLogger } from "../logger";
 import { DEV3_HOME } from "../paths";
 import { readProfileEmails } from "./account-profile";
 import type { HarnessAccount } from "./runner";
+
+const log = createLogger("harness-accounts");
 
 export function defaultHarnessAccountsRoot(): string {
 	return join(DEV3_HOME, "harness-accounts");
@@ -231,10 +235,29 @@ export function removeHarnessAccount(id: string, root: string = defaultHarnessAc
 	rmSync(dir, { recursive: true, force: true });
 }
 
+/**
+ * The AWS file variables a Bedrock profile sign-in stored. pi passes a credential's env per request,
+ * but the AWS SDK finds its config and credentials files through `process.env` only, so the worker must carry them.
+ */
+export function bedrockWorkerEnv(agentDir: string): Record<string, string> {
+	let auth: unknown;
+	try {
+		auth = JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8"));
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException)?.code !== "ENOENT") log.warn("Could not read a dev3 harness account's auth.json for its AWS files", { agentDir, error: String((error as Error)?.message ?? error) });
+		return {};
+	}
+	const env = (auth as { "amazon-bedrock"?: { env?: unknown } } | null)?.["amazon-bedrock"]?.env;
+	const stored = bedrockProfileEnv(env);
+	return Object.fromEntries(AWS_FILE_ENV_KEYS.flatMap((key) => (stored[key] ? [[key, stored[key]]] : [])));
+}
+
 /** A dev3 harness account's agent dir; never a terminal agent's account, whose env it would inherit. */
 export async function harnessAccount(accountId: string, root: string = defaultHarnessAccountsRoot()): Promise<HarnessAccount> {
 	if (!isRegisteredHarnessAccount(accountId, root)) throw new Error(`Unknown dev3 harness account ${accountId}`);
-	return { id: accountId, agentDir: harnessAccountDir(root, accountId) };
+	const agentDir = harnessAccountDir(root, accountId);
+	const env = bedrockWorkerEnv(agentDir);
+	return Object.keys(env).length > 0 ? { id: accountId, agentDir, env } : { id: accountId, agentDir };
 }
 
 /** The composer's accounts: dev3 harness accounts only. */

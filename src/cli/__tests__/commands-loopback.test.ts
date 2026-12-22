@@ -26,6 +26,7 @@ vi.mock("../../shared/build-info.generated", () => ({
 	BUILD_TIME: "Sat, 25 Jul 2026 · 00:00:00",
 	BUILD_COMMIT: "deadbeef",
 	BUILD_VERSION: "test",
+	BUILD_CHANNEL: "",
 }));
 
 import { handleCurrent } from "../commands/current";

@@ -1,5 +1,7 @@
 # One decisive context cleanup, aiming at 3/7 of the soft limit
 
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/harness-cleanup-until-target.md`: a cleanup is no longer one pass; words version 5 keep it on below the soft limit until a reading at the target.
+
 Superseded in part on 2026-12-21 by `decisions/2026/12/21/harness-context-80-40-95.md`: words version 4 aims at half the soft limit (40 % for the new 80 % default); version 3 lines keep the 3/7 below.
 
 ## Context

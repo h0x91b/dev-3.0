@@ -31,7 +31,11 @@ function collect(root: HTMLElement): HTMLElement[] {
  * yields nothing here. See `utils/overlay-layers.ts`.
  */
 function tabbablePanel(container: HTMLElement): { panel: HTMLElement; rows: HTMLElement[] } | null {
-	const layers = getTabbableOverlayLayerElements().filter((el) => !container.contains(el));
+	const all = getTabbableOverlayLayerElements();
+	// A dialog that is itself a layer (a picker over another dialog) answers only to layers opened above it.
+	let own = -1;
+	for (let i = 0; i < all.length; i++) if (all[i].contains(container)) own = i;
+	const layers = all.slice(own + 1).filter((el) => !container.contains(el));
 	const top = layers[layers.length - 1];
 	if (!top) return null;
 	const rows = collect(top);
