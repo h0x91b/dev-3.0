@@ -92,6 +92,37 @@ describe("chat history search", () => {
 		expect(await ids("postgres")).toEqual(["a"]);
 	});
 
+	const ask = () => agent("a", [{ type: "toolCall", id: "q", name: "ask_user", arguments: { question: "Which database?" } }]);
+	const answer = (status: string, text: string) => entry("r", { message: { role: "toolResult", toolCallId: "q", toolName: "ask_user", content: [{ type: "text", text }], details: { questionId: "q-1", status } } });
+
+	it("finds an answer the agent waited for, and shows it on the question's card", async () => {
+		ask();
+		answer("answered", "The user answered question q-1:\n\nTake needle\n\nplease");
+		expect((await search("needle")).hits).toMatchObject([{ entryId: "a", speaker: "you", matches: 1 }]);
+		expect(await ids("q-1")).toEqual([]);
+	});
+
+	it("reads such an answer again when the index has no room for its text", async () => {
+		ask();
+		answer("answered", "The user answered question q-1:\n\nneedle");
+		expect(await ids("needle", engine(0))).toEqual(["a"]);
+	});
+
+	it("leaves out what dev3 tells the agent about a question nobody answered", async () => {
+		ask();
+		answer("timeout", "Unanswered timeout:\n\nneedle");
+		expect(await ids("needle")).toEqual([]);
+	});
+
+	it.each([["answered", ["n"]], ["timeout", []]])("reads the user's own words from a delivered notice: %s", async (event, found) => {
+		const text = '[dev3] The user answered your question q-1 "Which wrapper?":\n\nTake needle';
+		writeFileSync(join(dir, INBOX_LOG_FILE), `${JSON.stringify({ id: "in", chars: text.length, sha256: inboxTextHash(text), question: { kind: "question", id: "q-1", event, question: "Which wrapper?", answer: "Take needle" } })}\n`);
+		writeFileSync(join(dir, LEDGER_FILE), `${JSON.stringify({ type: "run-start", runId: "r", at: at(1), pid: 1, instance: "i", inbox: ["in"] })}\n`);
+		user("n", text);
+		expect(await ids("needle")).toEqual(found);
+		expect(await ids("wrapper")).toEqual([]);
+	});
+
 	it("leaves out a branch the user edited away", async () => {
 		user("root", "start");
 		user("old", "needle in the old wording", "root");

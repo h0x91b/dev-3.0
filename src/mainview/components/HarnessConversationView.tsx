@@ -135,7 +135,7 @@ function QuestionNoticeCard({ part, projectId, taskId }: { part: HarnessQuestion
 				{t(answered ? "harness.questionYourAnswer" : part.event === "timeout" ? "harness.questionNoticeTimeout" : "harness.questionNoticeDismissed")}
 			</h3>
 			<p className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-xs text-fg-2 text-pretty">{ref(part.question)}</p>
-			{answered && <p className="mt-1.5 whitespace-pre-wrap break-words font-mono text-chat text-fg">{ref(part.answer ?? "")}</p>}
+			{answered && <p className="mt-1.5 whitespace-pre-wrap break-words font-mono text-chat text-fg" {...{ [CHAT_SEARCH_ATTR]: "" }}>{ref(part.answer ?? "")}</p>}
 		</article>
 	);
 }

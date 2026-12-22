@@ -8,6 +8,7 @@ import { open } from "node:fs/promises";
 import { join } from "node:path";
 import type { HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { type HarnessHistoryHit, type HarnessHistorySearchResult, HISTORY_SEARCH_PAGE, historyMatcher, historySnippet, MAX_HISTORY_SEARCH_PAGE, type SearchSegment, searchSegments } from "../../shared/harness-history-search";
+import { ASK_USER_TOOL, storedAnswer } from "./ask-user";
 import { INBOX_LOG_FILE, readInboxLog } from "./inbox";
 import { LEDGER_FILE, readLedger } from "./ledger";
 import { findHarnessSessionFile, headOf, Line, parseLine, toMessage } from "./transcript";
@@ -28,8 +29,10 @@ const STAMP_BYTES = 256;
 interface IndexedEntry {
 	id: string;
 	parentId: string | null;
-	/** Only a user or assistant message can hold text. */
+	/** Set for what can hold text: a message, or an `ask_user` result with the user's answer. */
 	role?: "user" | "assistant";
+	/** The message whose card shows this one's text. */
+	shownIn?: string;
 	offset: number;
 	length: number;
 	/** Null: not kept, or to be split again. */
@@ -43,6 +46,9 @@ type UserParts = (message: UserMessage) => { message: UserMessage; pastes: strin
 
 const NO_TIMES = () => new Map<number, Map<number, number>>();
 const NO_RESULTS = new Map();
+/** Far enough into a line to reach a tool result's name, past a long call id. */
+const RESULT_HEAD_BYTES = 2048;
+const ASK_USER_RESULT = `"toolName":"${ASK_USER_TOOL}"`;
 const breathe = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 function sizeOf(path: string): number {
@@ -155,7 +161,9 @@ class SessionTextIndex {
 	private add(line: Line, offset: number, length: number): void {
 		const { head } = headOf(line);
 		if (!head || head.type === "session") return;
-		const mayTalk = head.type === "message" && (head.role === undefined || head.role === "user" || head.role === "assistant");
+		const mayTalk =
+			head.type === "message" &&
+			(head.role === undefined || head.role === "user" || head.role === "assistant" || (head.role === "toolResult" && line.prefix(RESULT_HEAD_BYTES).includes(ASK_USER_RESULT)));
 		const entry: IndexedEntry = { id: head.id, parentId: head.parentId, offset, length, segments: null, at: "" };
 		if (mayTalk) this.read(entry, line);
 		this.entries.set(entry.id, entry);
@@ -165,12 +173,27 @@ class SessionTextIndex {
 	/** Fills an entry from its line; keeps the text while the budget has room, and returns it either way. */
 	private read(entry: IndexedEntry, line: Line): SearchSegment[] {
 		const stored = parseLine(line, true);
+		if (stored?.message?.role === "toolResult") return this.readAnswer(entry, stored);
 		const message = stored ? toMessage(stored, NO_RESULTS, NO_TIMES) : null;
 		if (message?.role !== "user" && message?.role !== "assistant") return [];
 		entry.role = message.role;
 		entry.at = message.at;
 		const split = message.role === "user" ? this.userParts(message) : { message, pastes: [] };
-		const segments = searchSegments(split.message, split.pastes);
+		return this.keep(entry, searchSegments(split.message, split.pastes));
+	}
+
+	private readAnswer(entry: IndexedEntry, stored: NonNullable<ReturnType<typeof parseLine>>): SearchSegment[] {
+		const text = storedAnswer(stored.message ?? {});
+		let asked = this.entries.get(entry.parentId ?? "");
+		while (asked && asked.role !== "assistant") asked = this.entries.get(asked.parentId ?? "");
+		if (!text?.trim() || !asked) return [];
+		entry.role = "user";
+		entry.at = stored.timestamp ?? "";
+		entry.shownIn = asked.id;
+		return this.keep(entry, [{ text, speaker: "you" }]);
+	}
+
+	private keep(entry: IndexedEntry, segments: SearchSegment[]): SearchSegment[] {
 		const chars = charsOf(segments);
 		if (this.chars + chars <= this.budget) {
 			this.chars += chars;
@@ -234,7 +257,7 @@ class SessionTextIndex {
 	}
 
 	private hit(entry: IndexedEntry, matches: number, rank: number, matcher: RegExp): HarnessHistoryHit {
-		const base = { rank, entryId: entry.id, at: entry.at, matches };
+		const base = { rank, entryId: entry.shownIn ?? entry.id, at: entry.at, matches };
 		for (const { text, speaker, from, pasted } of this.segmentsOf(entry)) {
 			matcher.lastIndex = 0;
 			const match = matcher.exec(text);

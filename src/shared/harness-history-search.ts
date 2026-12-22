@@ -82,6 +82,8 @@ function textSegments(text: string, speaker: SearchSegment["speaker"], from?: st
 
 function userSegments(part: HarnessUserPart, pastes: readonly string[]): SearchSegment[] {
 	if (part.kind === "pasted") return textSegments(pastes[part.index] ?? "", "you").map((segment) => ({ ...segment, pasted: true }));
+	// The user's answer; a timeout or a dismissal is dev3's own notice.
+	if (part.kind === "question") return part.event === "answered" ? textSegments(part.answer ?? "", "you") : [];
 	if (part.kind === "agent-message") {
 		const from = part.from.kind === "task" ? part.from.ref : part.from.label;
 		return [part.from.kind === "task" ? (part.from.title ?? "") : "", part.subject ?? "", part.body].flatMap((text) => textSegments(text, "traffic", from));
