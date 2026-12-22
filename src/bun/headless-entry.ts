@@ -51,6 +51,7 @@ import { configureWorktreeCleanupWorker } from "./worktree-cleanup-scheduler";
 import { startBackgroundSchedulers, stopBackgroundSchedulers } from "./background-schedulers";
 import { scheduleStartupHostImagePrune } from "./native-host-image-prune-schedule";
 import { setOwnHarnessEnabled } from "./harness-visibility";
+import { ownHarnessOn } from "../shared/own-harness";
 import { configureHarnessRuntime } from "./harness/runner";
 
 const log = createLogger("headless");
@@ -323,7 +324,7 @@ setPushMessage((name, payload) => {
 // agent notifications for a browser session.
 const startupSettings = await loadSettings();
 setFocusMode(startupSettings.focusMode === true);
-setOwnHarnessEnabled(startupSettings.experimentalOwnHarness === true);
+setOwnHarnessEnabled(ownHarnessOn(startupSettings));
 applySavedTmuxPanePreferences(startupSettings);
 
 // Port-tunnels module needs the same broadcast hook for `exposedPortsChanged`

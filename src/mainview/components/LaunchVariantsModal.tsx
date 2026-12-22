@@ -4,6 +4,7 @@ import { getTaskTitle, hasGitWorkflow, isCoordinatorTask } from "../../shared/ty
 import { isHarnessThinkingLevel, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { coordinatorDialogDefault, coordinatorLaunchDefault } from "../../shared/coordinator-launch";
 import { DEV3_AGENT_ID, applyLaunchRestrictions, launchDefault, parseDev3ConfigId } from "../../shared/dev3-agent";
+import { ownHarnessOn } from "../../shared/own-harness";
 import type { ScheduleMode } from "../../shared/schedule";
 import { launchFailureHintKey } from "../../shared/launch-failure";
 import { isAgentNotInstalledError } from "../../shared/agent-install";
@@ -85,7 +86,7 @@ function LaunchVariantsModal({
 		const coordinator = isCoordinatorTask(task)
 			? coordinatorDialogDefault(agents, globalSettings, agents.some((agent) => agent.id === DEV3_AGENT_ID), task)
 			: null;
-		const fallback = launchDefault(globalSettings, globalSettings.experimentalOwnHarness === true);
+		const fallback = launchDefault(globalSettings, ownHarnessOn(globalSettings));
 		let agentId: string | null = coordinator?.agentId ?? fallback.agentId ?? null;
 		let agent = agentId ? agents.find((a) => a.id === agentId) : null;
 
