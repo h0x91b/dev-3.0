@@ -1,8 +1,6 @@
-import type { AppState } from "./state";
+import type { BellMaps } from "./state";
 
 export const ATTENTION_BADGES_KEY = "dev3-attention-badges";
-
-export type AttentionBadges = Pick<AppState, "bellCounts" | "bellReasons" | "questionBells">;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -17,8 +15,8 @@ function isReason(value: unknown): value is string {
 }
 
 /** Badges left by the previous run. Anything malformed is dropped. */
-export function readAttentionBadges(maxReasons: number): AttentionBadges {
-	const badges: AttentionBadges = { bellCounts: new Map(), bellReasons: new Map(), questionBells: new Map() };
+export function readAttentionBadges(maxReasons: number): BellMaps {
+	const badges: BellMaps = { bellCounts: new Map(), bellReasons: new Map(), questionBells: new Map() };
 	try {
 		const stored: unknown = JSON.parse(localStorage.getItem(ATTENTION_BADGES_KEY) ?? "null");
 		if (!isRecord(stored) || stored.v !== 1) return badges;
@@ -41,7 +39,7 @@ export function readAttentionBadges(maxReasons: number): AttentionBadges {
 	return badges;
 }
 
-export function writeAttentionBadges({ bellCounts, bellReasons, questionBells }: AttentionBadges): void {
+export function writeAttentionBadges({ bellCounts, bellReasons, questionBells }: BellMaps): void {
 	try {
 		if (bellCounts.size === 0) {
 			localStorage.removeItem(ATTENTION_BADGES_KEY);

@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task, TaskStatus } from "../../shared/types";
 import { ATTENTION_BADGES_KEY, readAttentionBadges, writeAttentionBadges } from "../attention-badge-storage";
-import { MAX_ATTENTION_REASONS, useAppState } from "../state";
+import { type AppState, MAX_ATTENTION_REASONS, useAppState } from "../state";
 
 const WAITING = "Waiting for your answer";
 
@@ -89,9 +89,14 @@ describe("attention badges across restarts", () => {
 
 	it("restores them on the first render without multiplying", () => {
 		run();
-		const restored = run();
-		expect(restored.bellCounts.get("t1")).toBe(2);
-		expect(restored.bellReasons.get("t1")).toEqual(["Need DB credentials", WAITING]);
+		const renders: AppState[] = [];
+		renderHook(() => {
+			const store = useAppState();
+			renders.push(store[0]);
+			return store;
+		}).unmount();
+		expect(renders[0].bellCounts.get("t1")).toBe(2);
+		expect(renders[0].bellReasons.get("t1")).toEqual(["Need DB credentials", WAITING]);
 
 		const again = run(({ result }) => act(() => result.current[1]({ type: "addBell", taskId: "t1", reason: "Need DB credentials" })));
 		expect(again.bellCounts.get("t1")).toBe(3);
@@ -118,12 +123,14 @@ describe("attention badges across restarts", () => {
 		});
 	});
 
-	it.each(["completed", "cancelled"] as const)("drops the whole badge of a %s task", (status) => {
-		const state = run(({ result }) => act(() => result.current[1]({ type: "updateTask", task: task("t1", status) })));
-		expect(state.bellCounts.size).toBe(0);
-		expect(state.bellReasons.size).toBe(0);
-		expect(state.questionBells.size).toBe(0);
-		expect(localStorage.getItem(ATTENTION_BADGES_KEY)).toBeNull();
+	it("setTasks keeps the badge of a completed task", () => {
+		const state = run(({ result }) => {
+			act(() => result.current[1]({ type: "addBell", taskId: "t2", reason: "Review the result" }));
+			act(() => result.current[1]({ type: "navigate", route: { screen: "project", projectId: "p1" } }));
+			act(() => result.current[1]({ type: "setTasks", projectId: "p1", tasks: [task("t2", "completed")] }));
+		});
+		expect(state.bellCounts.get("t2")).toBe(1);
+		expect(state.bellReasons.get("t2")).toEqual(["Review the result"]);
 	});
 
 	it("removeTask keeps the badge, so a task moved to another project stays unread", () => {

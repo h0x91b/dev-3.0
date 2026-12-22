@@ -404,7 +404,7 @@ export type AppAction =
  * is now focused on. Returns the same map references untouched when there is
  * nothing to clear, so callers can spread them without forcing a re-render.
  */
-type BellMaps = Pick<AppState, "bellCounts" | "bellReasons" | "questionBells">;
+export type BellMaps = Pick<AppState, "bellCounts" | "bellReasons" | "questionBells">;
 
 function withoutKey<V>(map: Map<string, V>, key: string): Map<string, V> {
 	if (!map.has(key)) return map;
@@ -413,17 +413,22 @@ function withoutKey<V>(map: Map<string, V>, key: string): Map<string, V> {
 	return next;
 }
 
+function dropBell<T extends BellMaps>(state: T, taskId: string): T {
+	if (!state.bellCounts.has(taskId) && !state.bellReasons.has(taskId) && !state.questionBells.has(taskId)) return state;
+	return {
+		...state,
+		bellCounts: withoutKey(state.bellCounts, taskId),
+		bellReasons: withoutKey(state.bellReasons, taskId),
+		questionBells: withoutKey(state.questionBells, taskId),
+	};
+}
+
 function clearBellForRoute(state: BellMaps, route: Route): BellMaps {
 	let focusedTaskId: string | null = null;
 	if (route.screen === "task") focusedTaskId = route.taskId;
 	else if (route.screen === "project" && route.activeTaskId) focusedTaskId = route.activeTaskId;
 
-	if (!focusedTaskId) return { bellCounts: state.bellCounts, bellReasons: state.bellReasons, questionBells: state.questionBells };
-	return {
-		bellCounts: withoutKey(state.bellCounts, focusedTaskId),
-		bellReasons: withoutKey(state.bellReasons, focusedTaskId),
-		questionBells: withoutKey(state.questionBells, focusedTaskId),
-	};
+	return focusedTaskId ? dropBell(state, focusedTaskId) : state;
 }
 
 /** Take the User questions share of a badge back off a task that left that column. */
@@ -439,22 +444,6 @@ function dropQuestionBell(state: AppState, task: Task): AppState {
 	if (reasons.length > 0) bellReasons.set(task.id, reasons);
 	else bellReasons.delete(task.id);
 	return { ...state, bellCounts, bellReasons, questionBells: withoutKey(state.questionBells, task.id) };
-}
-
-function dropBell(state: AppState, taskId: string): AppState {
-	if (!state.bellCounts.has(taskId) && !state.bellReasons.has(taskId)) return state;
-	return {
-		...state,
-		bellCounts: withoutKey(state.bellCounts, taskId),
-		bellReasons: withoutKey(state.bellReasons, taskId),
-		questionBells: withoutKey(state.questionBells, taskId),
-	};
-}
-
-/** Bring a badge in line with the task's status, which may have changed while the app was closed. */
-function reconcileBell(state: AppState, task: Task): AppState {
-	if (task.status === "completed" || task.status === "cancelled") return dropBell(state, task.id);
-	return dropQuestionBell(state, task);
 }
 
 function normalizeProjectPath(path: string): string {
@@ -668,12 +657,12 @@ function reduceBoard(state: AppState, action: AppAction): AppState {
 			// per member project, and a project board holds nothing else anyway.
 			const others = state.currentProjectTasks.filter((task) => task.projectId !== action.projectId);
 			return {
-				...action.tasks.reduce(reconcileBell, state),
+				...action.tasks.reduce(dropQuestionBell, state),
 				currentProjectTasks: others.length > 0 ? [...others, ...action.tasks] : action.tasks,
 			};
 		}
 		case "updateTask": {
-			const next = reconcileBell(state, action.task);
+			const next = dropQuestionBell(state, action.task);
 			const exists = next.currentProjectTasks.some((t) => t.id === action.task.id);
 			if (exists) {
 				return {

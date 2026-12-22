@@ -3,7 +3,7 @@ import { plainTaskLinks } from "../components/TaskSeqLink";
 import userEvent from "@testing-library/user-event";
 import { agentRequestsHeldForInput, holdUnsolicitedDialogsForViewer } from "../unsolicited-dialog-turn";
 import App from "../App";
-import { ATTENTION_BADGES_KEY } from "../attention-badge-storage";
+import { ATTENTION_BADGES_KEY, writeAttentionBadges } from "../attention-badge-storage";
 import { resetBoardUrlForTests } from "../board-url";
 import { registerBoardViewCommandHandler, resetBoardViewCommandsForTests } from "../board-views/view-commands";
 import { MobileProvider } from "../hooks/useMobile";
@@ -4799,6 +4799,34 @@ it("digits follow the order just chosen, before the host has stored it", async (
 				await waitFor(() => expect(offerCompletion).toHaveBeenCalledWith(expect.objectContaining({
 					taskId: "t1", kind: "merge", branchName: "feat/replayed",
 				})));
+			});
+		});
+
+		it("rings a restored offer bell once when the offer is announced again", async () => {
+			const reason = "Branch merged. Is this task done?";
+			writeAttentionBadges({
+				bellCounts: new Map([["t-overflow", 1]]),
+				bellReasons: new Map([["t-overflow", [reason]]]),
+				questionBells: new Map(),
+			});
+			await withCompletionOfferStyle("inline", async () => {
+				vi.mocked(api.request.getProjects).mockResolvedValue([
+					{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+				]);
+				vi.mocked(api.request.getLastRoute).mockResolvedValue({
+					route: JSON.stringify({ screen: "project", projectId: "p1" }),
+				});
+				let answer: (choice: boolean) => void = () => {};
+				vi.mocked(offerCompletion).mockReturnValue(new Promise<boolean>((resolve) => { answer = resolve; }) as never);
+
+				await renderApp();
+				await fireBranchMerged("t-overflow", "p1", "fp-restored-1");
+
+				expect(await screen.findByText(reason)).toBeInTheDocument();
+				expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-count", "1");
+
+				await act(async () => answer(false));
+				await waitFor(() => expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-count", "0"));
 			});
 		});
 
