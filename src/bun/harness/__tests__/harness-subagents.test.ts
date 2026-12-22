@@ -41,7 +41,7 @@ const PARENT: HarnessTurnRequest = {
 	trustedExtensions: [{ id: "ext", name: "Ext", entry: "/x/agent.ts", hash: "h" } as never],
 	appendSystemPrompt: [{ part: "protocol", text: "the dev3 task protocol" }],
 	responseStyle: "rich",
-	questionNote: { kind: "aside", toolCallId: "call-ask", question: "Which?" },
+	questionNote: { open: [{ id: "q-1", question: "Which?" }], dismissed: [] },
 	defaultTools: ["+codemode"],
 	contextLimits: { soft: 0.5, hard: 0.8 },
 	newestLedgerPiVersion: "1.7.0",
@@ -172,7 +172,7 @@ describe("subagentRequest", () => {
 		appendSystemPrompt: "own",
 		// The style shapes what the user sees; a child answers its parent.
 		responseStyle: "excluded",
-		// The note is about the parent's own prompt and the user's question; a child has neither.
+		// The note is about the parent's own questions to the user; a child has neither.
 		questionNote: "excluded",
 		handoffSummary: "excluded",
 		defaultTools: "copied",

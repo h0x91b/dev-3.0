@@ -259,6 +259,8 @@ describe("wakeParentStateOf", () => {
 		expect(wakeParentStateOf(coordinator({ ...terminal, runtimeState: { runtime: "idle", updatedAt: 0 } } as Partial<Task>))).toBe("no-live-agent");
 		expect(wakeParentStateOf(coordinator({ ...terminal, draft: true }))).toBe("no-live-agent");
 		expect(wakeParentStateOf(coordinator({ ...terminal, status: "todo" }))).toBe("no-live-agent");
-		expect(wakeParentStateOf(coordinator({ ...native, status: "user-questions" }))).toBe("waiting-on-user");
+		expect(wakeParentStateOf(coordinator({ ...terminal, status: "user-questions" }))).toBe("waiting-on-user");
+		// Its open question holds nothing back; `wakeParentLiveState` reads what does from its ledger.
+		expect(wakeParentStateOf(coordinator({ ...native, status: "user-questions" }))).toBe("receivable");
 	});
 });

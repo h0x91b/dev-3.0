@@ -94,7 +94,7 @@ describe("a hibernated dev3 task is parked, not gone", () => {
 	it("refuses the user's own message, answer and decision until it is woken", async () => {
 		vi.mocked(data.getTask).mockResolvedValue(harness({ hibernated: true }) as never);
 		await expect(harnessConversationHandlers.sendHarnessMessage({ projectId: "p1", taskId: "t1", text: "hi" })).rejects.toThrow(HARNESS_TASK_HIBERNATED_ERROR);
-		await expect(harnessConversationHandlers.answerHarnessQuestion({ projectId: "p1", taskId: "t1", toolCallId: "c1", option: 0 })).rejects.toThrow(HARNESS_TASK_HIBERNATED_ERROR);
+		await expect(harnessConversationHandlers.answerHarnessQuestion({ projectId: "p1", taskId: "t1", questionId: "q-1", option: 0 })).rejects.toThrow(HARNESS_TASK_HIBERNATED_ERROR);
 		await expect(harnessConversationHandlers.decideHarnessApproval({ projectId: "p1", taskId: "t1", parkedAt: "x", argsHashes: ["h"], run: true })).rejects.toThrow(HARNESS_TASK_HIBERNATED_ERROR);
 	});
 

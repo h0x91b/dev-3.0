@@ -38,13 +38,13 @@ function conversation(messages: HarnessConversation["messages"] = []): HarnessCo
 		interrupted: false,
 		newerVersion: false,
 		queued: 0,
-		question: null,
+		questions: { open: [], settled: [] },
 		approval: null,
 		extensionFailure: null,
 		unsentTurn: null,
 		runStats: {},
 		composer: { account: { id: "acc-1", label: "Work", email: null, signedIn: true, status: "ready" }, choice: { accountId: "acc-1", model: { provider: "fake", id: "m" }, thinkingLevel: null } },
-	} as HarnessConversation;
+	} as unknown as HarnessConversation;
 }
 
 const reply = (id: string, blocks: HarnessBlock[]) => ({ id, role: "assistant" as const, at: "", blocks });

@@ -1,5 +1,7 @@
 # Other agents' messages reach a dev3 Agent while its question waits
 
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/ask-user-async-by-default.md`: every message, not only signed ones, now goes beside an open question, the asking run takes steers too, and an answer clicked during a run is taken at once.
+
 ## Context
 
 A waiting `ask_user` question held every queued agent message: `drain` returned and a run beside the question took no

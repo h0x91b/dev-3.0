@@ -45,7 +45,7 @@ function conversation(overrides: Partial<HarnessConversation> = {}): HarnessConv
 		newerVersion: false,
 		queued: 0,
 		queue: { items: [], together: true, held: false, waitsFor: null },
-		question: null,
+		questions: { open: [], settled: [] },
 		approval: null,
 		extensionFailure: null,
 		unsentTurn: null,
@@ -95,7 +95,7 @@ describe("Session panel", () => {
 	it("lists what waits on the user and brings the approval card into focus without arming Run", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({
 			approval: APPROVAL,
-			question: { toolCallId: "q1", question: "Which fix should I ship?", options: [] } as unknown as HarnessConversation["question"],
+			questions: { open: [{ id: "q1", toolCallId: "q1", question: "Which fix should I ship?", options: [] }], settled: [] },
 			queued: 2,
 			runningRunId: "r1",
 		}));
@@ -139,14 +139,14 @@ describe("Session panel", () => {
 	});
 
 	it("brings the waiting question into focus, not an earlier answered one", async () => {
-		const old: HarnessQuestion = { toolCallId: "q-old", question: "Old question?", options: ["Yes", "No"] };
-		const waiting: HarnessQuestion = { toolCallId: "q-new", question: "Which fix should I ship?", options: ["A", "B"] };
-		request.getHarnessConversation.mockResolvedValue(conversation({ question: waiting }));
+		const old: HarnessQuestion = { id: "q-old", toolCallId: "q-old", question: "Old question?", options: ["Yes", "No"] };
+		const waiting: HarnessQuestion = { id: "q-new", toolCallId: "q-new", question: "Which fix should I ship?", options: ["A", "B"] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ questions: { open: [waiting], settled: [] } }));
 		request.getBranchStatus.mockResolvedValue(branch([]));
 		renderPanel({
 			cards: (
 				<>
-					<QuestionRecord question={old} answer="Yes" projectId="p1" taskId="t1" />
+					<QuestionRecord question={old} settled={{ outcome: "answered", answer: "Yes", at: null }} projectId="p1" taskId="t1" />
 					<QuestionCard question={waiting} onAnswer={async () => true} projectId="p1" taskId="t1" />
 				</>
 			),
@@ -160,8 +160,8 @@ describe("Session panel", () => {
 	});
 
 	it("fronts the waiting question's tab in the decision dock and focuses its card", async () => {
-		const waiting: HarnessQuestion = { toolCallId: "q-new", question: "Which fix should I ship?", options: ["A", "B"] };
-		request.getHarnessConversation.mockResolvedValue(conversation({ question: waiting }));
+		const waiting: HarnessQuestion = { id: "q-new", toolCallId: "q-new", question: "Which fix should I ship?", options: ["A", "B"] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ questions: { open: [waiting], settled: [] } }));
 		request.getBranchStatus.mockResolvedValue(branch([]));
 		const decisions = [
 			{ key: APPROVAL_DECISION, label: "Run the calls?", card: <ApprovalCard approval={APPROVAL as HarnessApproval} onDecide={async () => {}} /> },
@@ -178,15 +178,15 @@ describe("Session panel", () => {
 		expect(focused.hasAttribute("data-reveal-focus")).toBe(true);
 	});
 
-	it("takes the newest card when a provider reused the waiting question's call id", async () => {
-		const old: HarnessQuestion = { toolCallId: "call_0", question: "Old question?", options: ["Yes", "No"] };
-		const waiting: HarnessQuestion = { toolCallId: "call_0", question: "Which fix should I ship?", options: ["A", "B"] };
-		request.getHarnessConversation.mockResolvedValue(conversation({ question: waiting }));
+	it("takes the waiting card when a provider reused the waiting question's call id", async () => {
+		const old: HarnessQuestion = { id: "q-old", toolCallId: "call_0", question: "Old question?", options: ["Yes", "No"] };
+		const waiting: HarnessQuestion = { id: "q-new", toolCallId: "call_0", question: "Which fix should I ship?", options: ["A", "B"] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ questions: { open: [waiting], settled: [] } }));
 		request.getBranchStatus.mockResolvedValue(branch([]));
 		renderPanel({
 			cards: (
 				<>
-					<QuestionRecord question={old} answer="Yes" projectId="p1" taskId="t1" />
+					<QuestionRecord question={old} settled={{ outcome: "answered", answer: "Yes", at: null }} projectId="p1" taskId="t1" />
 					<QuestionCard question={waiting} onAnswer={async () => true} projectId="p1" taskId="t1" />
 				</>
 			),
@@ -197,10 +197,10 @@ describe("Session panel", () => {
 	});
 
 	it("leaves focus alone when the waiting question has no card on screen", async () => {
-		const old: HarnessQuestion = { toolCallId: "q-old", question: "Old question?", options: ["Yes", "No"] };
-		request.getHarnessConversation.mockResolvedValue(conversation({ question: { toolCallId: "q-new", question: "Which fix should I ship?", options: [] } }));
+		const old: HarnessQuestion = { id: "q-old", toolCallId: "q-old", question: "Old question?", options: ["Yes", "No"] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ questions: { open: [{ id: "q-new", toolCallId: "q-new", question: "Which fix should I ship?", options: [] }], settled: [] } }));
 		request.getBranchStatus.mockResolvedValue(branch([]));
-		renderPanel({ cards: <QuestionRecord question={old} answer="Yes" projectId="p1" taskId="t1" /> });
+		renderPanel({ cards: <QuestionRecord question={old} settled={{ outcome: "answered", answer: "Yes", at: null }} projectId="p1" taskId="t1" /> });
 
 		const row = await screen.findByTestId("session-question");
 		row.focus();

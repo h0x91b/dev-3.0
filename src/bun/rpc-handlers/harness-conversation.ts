@@ -122,6 +122,7 @@ const defaultDeps: ConversationDeps = {
 	saveThinkingLevel: (ids, level) => saveChoice(ids, { harnessThinkingLevel: level }),
 	saveAccount: (ids, account) => saveChoice(ids, account),
 	saveChoice: (ids, choice) => saveChoice(ids, choice),
+	userIdleSeconds: async () => (await import("../user-activity")).getUserIdleSeconds(),
 	headSha: async (worktreePath) => (await import("../git")).getHeadSha(worktreePath),
 };
 
@@ -359,20 +360,20 @@ export const harnessConversationHandlers = {
 		conversations.reopen(task.id);
 		return conversations.edit(project, task, params.entryId, params.text, params.images, params.pastes);
 	},
-	async answerHarnessQuestion(params: { projectId: string; taskId: string; toolCallId: string; option?: number; text?: string }) {
+	async answerHarnessQuestion(params: { projectId: string; taskId: string; questionId: string; option?: number; text?: string }) {
 		const { project, task } = await harnessTask(params);
 		assertAwake(task);
 		const choice = Number.isInteger(params.option) ? { option: params.option as number } : typeof params.text === "string" ? { text: params.text } : null;
-		if (typeof params.toolCallId !== "string" || !choice) throw new Error("An answer names the question and an option or its text");
+		if (typeof params.questionId !== "string" || !choice) throw new Error("An answer names the question and an option or its text");
 		conversations.reopen(task.id);
-		return conversations.answer(project, task, params.toolCallId, choice);
+		return conversations.answer(project, task, params.questionId, choice);
 	},
-	async dismissHarnessQuestion(params: { projectId: string; taskId: string; toolCallId: string }) {
+	async dismissHarnessQuestion(params: { projectId: string; taskId: string; questionId: string }) {
 		const { project, task } = await harnessTask(params);
 		assertAwake(task);
-		if (typeof params.toolCallId !== "string" || !params.toolCallId) throw new Error("A dismissal names the question");
+		if (typeof params.questionId !== "string" || !params.questionId) throw new Error("A dismissal names the question");
 		conversations.reopen(task.id);
-		return conversations.dismissQuestion(project, task, params.toolCallId);
+		return conversations.dismissQuestion(project, task, params.questionId);
 	},
 	async decideHarnessApproval(params: { projectId: string; taskId: string; parkedAt: string; argsHashes: string[]; run: boolean }) {
 		const { project, task } = await harnessTask(params);

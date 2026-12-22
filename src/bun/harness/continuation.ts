@@ -37,7 +37,6 @@ export function canContinue(manager: Manager, point: ContinuationPoint, cwd: str
 		const m = entry.message;
 		if (m.role === "user" || m.role === "system" || m.role === "toolResult") return true;
 		if (m.role !== "assistant" || m.stopReason === "error" || m.stopReason === "aborted") return false;
-		const calls = m.content.filter(block => block.type === "toolCall");
-		return calls.length > 0 && !calls.some(call => call.name === "ask_user");
+		return m.content.some(block => block.type === "toolCall");
 	});
 }

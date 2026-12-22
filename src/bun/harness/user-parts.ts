@@ -55,6 +55,7 @@ export function splitRecordedPrompt(text: string, records: readonly InboxLogReco
 	return pieces.flatMap((piece, index): HarnessUserPart[] => {
 		const record = records[index];
 		if (record.origin) return [record.origin, ...envelopeTrailer(piece)];
+		if (record.question) return [record.question];
 		const split = record.pieces ? splitComposedPrompt(piece, record.pieces) : null;
 		if (!split) return [{ kind: "text", text: piece }];
 		// A queued message of the user's own keeps its chips; their indexes count across the whole joined turn.
@@ -116,7 +117,7 @@ export function batchParts(batch: readonly { id: string; text: string }[], log: 
 		const parts = splitRecordedPrompt(batch.map((message) => message.text.trim()).join(INBOX_SEPARATOR), records);
 		if (parts) return parts;
 	}
-	return batch.map((message) => log.get(message.id)?.origin ?? { kind: "text", text: message.text.trim() });
+	return batch.map((message) => log.get(message.id)?.origin ?? log.get(message.id)?.question ?? { kind: "text", text: message.text.trim() });
 }
 
 type UserMessage = Extract<HarnessTranscriptMessage, { role: "user" }>;
@@ -175,8 +176,8 @@ function steerTurn(record: Extract<LedgerRecord, { type: "steer" }>, end: Extrac
 	}
 	const sent = log.get(record.inbox);
 	if (!sent) return null;
-	// Another agent's message keeps its sender card, as it would in a turn of its own.
-	if (sent.origin) return { ...window, split: (message) => {
+	// Another agent's message keeps its sender card, and a question notice its own row, as it would in a turn of its own.
+	if (sent.origin || sent.question) return { ...window, split: (message) => {
 		const parts = splitRecordedPrompt(message.text, [sent]);
 		return parts && { ...message, parts, steered: true };
 	} };

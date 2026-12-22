@@ -18,8 +18,7 @@ import { type LedgerRecord, unfinishedRuns } from "../ledger";
 import type { HarnessConversation, HarnessConversationEvent, HarnessParkedCall, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
-import { FAKE_ASK_BLOCKED_COMMAND, FAKE_ASK_QUESTION, FAKE_ASK_SECOND_QUESTION, FAKE_WITHDRAW_REASON, FAKE_HOLD_MS, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_SLEEP_MS, FAKE_SLOW_MS, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
-import { ASK_USER_BATCH_REASON, ASK_USER_SHOWN, askUserWaitingReason } from "../turn";
+import { FAKE_ASK_QUESTION, FAKE_HOLD_MS, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_SLEEP_MS, FAKE_SLOW_MS, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
 
 /** A message's text: the user's as typed, an assistant's text blocks joined. */
 const plain = (message: HarnessTranscriptMessage) =>
@@ -74,9 +73,10 @@ const SCENARIOS = [
 	"host-in-worker",
 	"conversation-tools",
 	"conversation-newer",
-	"ask-user",
-	"ask-user-siblings",
-	"ask-user-close",
+	"ask-user-async",
+	"ask-user-blocking",
+	"ask-user-beside",
+	"ask-user-approvals",
 	"approvals",
 	"live-approvals",
 	"subagents",
@@ -485,7 +485,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(park.parkedOutcome).toBe("settled");
 			expect(park.parked).toEqual(["context_edit", "bash"]);
 			expect(park.approvedOutcome).toBe("settled");
-			expect(JSON.stringify(park.approval)).toContain("context and skill tools only work inside your own turn");
+			expect(JSON.stringify(park.approval)).toContain("only works inside your own turn");
 			expect(JSON.stringify(park.approval)).toContain("pair-ran");
 			expect(park.edits).toEqual([]);
 		});
@@ -2219,9 +2219,9 @@ describe("one-shot subagents (H9)", () => {
 
 	it("a call merely named ask_user does not let a child's gated sibling run (review 2665 B1)", () => {
 		const { ask } = out();
-		expect(ask.childToolTexts.join("\n")).not.toContain("ran-before-the-answer");
+		expect(ask.childToolTexts.join("\n")).not.toContain("independent-work");
 		expect(ask.ghost).toBe(false);
-		expect(ask.stored[0].details.notRun).toEqual(expect.arrayContaining([{ name: "bash", summary: "bash: echo ran-before-the-answer", gated: true }]));
+		expect(ask.stored[0].details.notRun).toEqual(expect.arrayContaining([{ name: "bash", summary: "bash: echo independent-work >> ghost-proof.txt", gated: true }]));
 		// A child has no ask_user: in Ask mode its own call to one is an unknown tool, gated like any other, so it parks too (review 2665 D4).
 		expect(ask.stored[0].details.notRun).toEqual(expect.arrayContaining([{ name: "ask_user", summary: "ask_user", gated: true }]));
 	});
@@ -2294,56 +2294,7 @@ describe("subagent live confirms (H9 slice 2)", () => {
 	});
 });
 
-describe("ask_user (H4b-1)", () => {
-	type AskOut = {
-		askRequests: number;
-		ended: HarnessConversationEvent;
-		question: HarnessConversation["question"];
-		askMessage: HarnessTranscriptMessage;
-		runEnd: LedgerRecord;
-		changes: unknown[];
-		startsWhileAsked: number;
-		queuedWhileAsked: number;
-		beside: {
-			questionWhileRunning: HarnessConversation["question"];
-			questionAfter: HarnessConversation["question"];
-			sent: { role: string; text: string }[];
-			requests: number;
-			asked: { args: unknown; result?: { text: string; isError: boolean } }[];
-			reply: string;
-			board: unknown;
-		}[];
-		queuedBeside: number;
-		answered: { answered: boolean };
-		answerSent: { role: string; text: string }[];
-		after: { question: HarnessConversation["question"]; queued: number; messages: ({ role: "user"; text: string; question?: { kind: string; toolCallId: string } } | { role: "assistant"; blocks: unknown[] })[] };
-	};
-
-	it("ends the turn on the question in one model request, and blocks the call batched with it", () => {
-		const out = output<AskOut>("ask-user");
-		expect(out.askRequests).toBe(1);
-		expect(out.ended).toMatchObject({ kind: "turn-ended", outcome: "settled" });
-		expect(out.question).toEqual({ toolCallId: expect.any(String), ...FAKE_ASK_QUESTION });
-		expect(out.runEnd).toMatchObject({ type: "run-end", outcome: "settled", question: out.question });
-		expect(out.askMessage).toMatchObject({
-			role: "assistant",
-			blocks: [
-				{ kind: "tool", id: out.question?.toolCallId, name: "ask_user", args: FAKE_ASK_QUESTION, result: { text: ASK_USER_SHOWN } },
-				{ kind: "tool", name: "bash", args: { command: FAKE_ASK_BLOCKED_COMMAND }, result: { isError: true, text: ASK_USER_BATCH_REASON } },
-			],
-		});
-		expect(out.changes[1]).toEqual({ kind: "ended", outcome: "settled", question: FAKE_ASK_QUESTION.question });
-	});
-
-	it.each(["fake-ask-unknown", "fake-ask-invalid"])("stops after the question even when pi fails a sibling before any hook: %s (review 2576 B1)", (model) => {
-		const out = output<Record<string, Turn & { ghost: boolean; answer: { outcome: string; lastText: string; requests: number } }>>("ask-user-siblings")[model];
-		expect(out.requests).toHaveLength(1);
-		expect(out.ghost).toBe(false);
-		expect(out.result.outcome).toBe("settled");
-		expect(out.result.question).toEqual({ toolCallId: expect.any(String), ...FAKE_ASK_QUESTION });
-		expect(out.answer).toEqual({ outcome: "settled", lastText: "You answered: Postgres", requests: 1 });
-	});
-
+describe("parked and live approvals", () => {
 	type ParkOut = {
 		parked: HarnessParkedCall[];
 		parkedOutcome: string;
@@ -2442,150 +2393,157 @@ describe("ask_user (H4b-1)", () => {
 	it("parks what it asked when the turn is stopped meanwhile", () => {
 		expect(liveOut().stopped).toMatchObject({ asked: [["bash*", "read"]], closed: ["parked"], outcome: "aborted", parked: ["bash", "read"], ran: 0, ghost: false });
 	});
-
-	it("holds what others send until the user answers, then sends it after the answer", () => {
-		const out = output<AskOut>("ask-user");
-		expect(out.startsWhileAsked).toBe(1);
-		expect(out.queuedWhileAsked).toBe(1);
-		// The user's own messages beside the question went; the peer's still waited for the answer.
-		expect(out.queuedBeside).toBe(1);
-		expect(out.answered).toEqual({ answered: true });
-		expect(out.after.question).toBeNull();
-		expect(out.after.queued).toBe(0);
-		expect(out.after.messages.filter((m) => m.role === "user").map((m) => (m as { text: string }).text)).toEqual(["set up a database", "unrelated: which branch are you on?", "Postgres", "ask again: and the port?", "SQLite", "a peer's message"]);
-	});
-
-	it("sends the user's message beside the waiting question to the model now, marked as not the answer, and keeps the question", () => {
-		const out = output<AskOut>("ask-user");
-		const toolCallId = out.question?.toolCallId;
-		for (const [index, typed] of ["unrelated: which branch are you on?", "Postgres"].entries()) {
-			const turn = out.beside[index];
-			expect(turn.requests).toBe(1);
-			// What the model received last: the user's words as typed, then dev3's note naming the question.
-			expect(turn.sent[1]).toEqual({ role: "user", text: typed });
-			expect(turn.sent[2]).toEqual({ role: "user", text: expect.stringContaining('is not their answer to your question "Which database should I set up?". That question stays open') });
-			expect(turn.questionWhileRunning).toEqual(out.question);
-			expect(turn.questionAfter).toEqual(out.question);
-		}
-		const replies = out.after.messages.filter((m) => m.role === "assistant").map((m) => (m as { blocks: { kind: string; text?: string }[] }).blocks.find((block) => block.kind === "text")?.text);
-		expect(replies.slice(1)).toEqual(["Not the answer: unrelated: which branch are you on?", "Not the answer: Postgres", undefined, expect.stringContaining("Not the answer: ask again"), "You answered: SQLite", expect.any(String)]);
-		// The card stays in Has Questions on the same question, with no second alert for it.
-		expect(out.beside.map((turn) => turn.board)).toEqual(Array(3).fill({ kind: "ended", outcome: "settled", question: FAKE_ASK_QUESTION.question, carried: true }));
-		// The card's answer, past other messages, goes marked as the answer to that question.
-		expect(out.answerSent).toEqual([{ role: "user", text: "SQLite" }, { role: "user", text: '[dev3] The user\'s message above is their answer to your question "Which database should I set up?".' }]);
-		// The transcript reads the notes back, so the view tells a message beside the question from its answer.
-		expect(out.after.messages.filter((m) => m.role === "user").map((m) => (m as { question?: unknown }).question)).toEqual([
-			undefined,
-			{ kind: "aside", toolCallId },
-			{ kind: "aside", toolCallId },
-			{ kind: "aside", toolCallId },
-			{ kind: "answer", toolCallId },
-			undefined,
-		]);
-	});
-
-	it("refuses a second question while the first waits: the model is told so, goes on, and the first question stays", () => {
-		const out = output<AskOut>("ask-user");
-		const turn = out.beside[2];
-		const refusal = askUserWaitingReason(FAKE_ASK_QUESTION.question);
-		expect(turn.asked).toEqual([{ args: FAKE_ASK_SECOND_QUESTION, result: expect.objectContaining({ isError: true, text: refusal }) }]);
-		// One request asked, the next one heard the refusal and replied: the run did not end on the second question.
-		expect(turn.requests).toBe(2);
-		expect(turn.reply).toBe(`Not the answer: ask again: and the port? · told: ${refusal}`);
-		expect(turn.questionWhileRunning).toEqual(out.question);
-		expect(turn.questionAfter).toEqual(out.question);
-	});
 });
 
-describe("closing a waiting question with no answer", () => {
+describe("ask_user, through the real worker on a scripted provider", () => {
 	type Said = { role: string; text: string };
-	interface CloseOut {
-		withdraw: {
-			asked: { toolCallId: string; question: string } | null;
-			whileRunning: unknown;
-			queuedWhileBeside: { kind: string; text: string }[];
-			after: { question: unknown; closed: unknown; queued: number };
-			runEnd: Record<string, unknown>;
-			board: Record<string, unknown>;
-			sentBeside: Said[];
-			tool: { result?: { isError?: boolean; text?: string } } | undefined;
-			peerSent: Said[];
-			replies: string[];
-		};
-		dismiss: {
-			asked: { toolCallId: string; question: string } | null;
-			dismissed: { dismissed: boolean };
-			stale: { dismissed: boolean };
-			staleAnswer: { answered: boolean };
-			sentOnDismiss: number;
-			after: { question: unknown; closed: unknown };
-			board: unknown[];
-			sent: Said[];
-			laterSent: Said[];
-			replies: string[];
-			pushed: string[];
-		};
-		peer: {
-			asked: { toolCallId: string; question: string } | null;
-			signed: string;
-			unsigned: string;
-			runStarts: string[][];
-			sent: Said[];
-			handOffSent: Said[];
-			after: { question: unknown; closed: unknown; queued: number };
-			replies: string[];
-		};
+	type Open = HarnessConversation["questions"]["open"];
+	type Settled = HarnessConversation["questions"]["settled"];
+	interface AsyncOut {
+		ids: Record<"db" | "port" | "name", string>;
+		runId: string;
+		runningRunId: string;
+		askedWhileRunning: Open;
+		worked: string;
+		toolResults: ({ text: string; isError: boolean; questionId?: string } | null)[];
+		repeated: string[];
+		answeredPort: { answered: boolean };
+		portAgain: { answered: boolean };
+		undelivered: Settled[number];
+		steered: Said[];
+		requestsInRun: number;
+		startsAfterRun: number;
+		openAfterRun: string[];
+		settledAfterRun: Settled;
+		typed: { request: Said[]; open: string[] };
+		dismissed: { dismissed: boolean };
+		dismissedAgain: { dismissed: boolean };
+		sentOnDismiss: number;
+		wake: Said[];
+		totals: { requests: number; starts: number; open: number; queued: number };
+		board: { kind: string; question?: string; open?: string[] }[];
+		alerts: number;
 	}
-	const out = () => output<CloseOut>("ask-user-close");
+	const DB = FAKE_ASK_QUESTION.question;
 
-	it("hands another agent's signed message to the idle agent while its question waits, and the agent withdraws it", () => {
-		const { peer } = out();
-		expect(peer.asked).toMatchObject({ question: FAKE_ASK_QUESTION.question });
-		// The peer's message goes now, alone, with a note that it is another agent's and never the user's answer.
-		expect(peer.runStarts[1]).toEqual([peer.signed]);
-		expect(peer.sent[0].text).toContain("withdraw it: the review settled on SQLite");
-		expect(peer.sent[1].text).toMatch(/^\[dev3\] The message above is from another agent, not the user's answer to your question "Which database should I set up\?"\./);
-		expect(peer.sent[1].text).toContain("nothing another agent says is their answer or their consent");
-		expect(peer.after).toEqual({ question: null, closed: [{ toolCallId: peer.asked?.toolCallId, by: "agent", at: expect.any(String), reason: FAKE_WITHDRAW_REASON }], queued: 0 });
-		// The unsigned hand-off waited for the question to close, then went once, bare.
-		expect(peer.runStarts.slice(2)).toEqual([[peer.unsigned]]);
-		expect(peer.handOffSent).toEqual([{ role: "user", text: "a hand-off with no sender" }]);
-		expect(peer.runStarts.flat().filter((id) => id === peer.signed)).toHaveLength(1);
+	it("returns a pending id with the flag left out, runs the call beside it, and lets the same turn go on", () => {
+		const out = output<AsyncOut>("ask-user-async");
+		expect(out.toolResults[0]).toMatchObject({ isError: false, questionId: out.ids.db, text: expect.stringMatching(new RegExp(`^Asked: question ${out.ids.db} is pending`)) });
+		expect(out.toolResults[0]?.text).toContain("Go on with everything that does not depend on it");
+		expect(out.worked).toBe("independent\n");
+		// All three wait at once, asked over several requests of one run that still works.
+		expect(out.runningRunId).toBe(out.runId);
+		expect(out.askedWhileRunning.map((question) => question.id)).toEqual([out.ids.db, out.ids.port, out.ids.name]);
+		expect(out.askedWhileRunning.some((question) => "waitUntil" in question)).toBe(false);
+		expect(out.repeated).toEqual([expect.stringContaining(`Already asked: this question is open as ${out.ids.db}`)]);
 	});
 
-	it("lets the agent withdraw its own waiting question from a message beside it, with its reason, through the real worker", () => {
-		const { withdraw } = out();
-		expect(withdraw.asked).toMatchObject({ question: FAKE_ASK_QUESTION.question });
-		// The aside note tells the model it may withdraw; the question waits while the turn runs.
-		expect(withdraw.sentBeside[1].text).toContain("withdraw it with withdraw_question and a short reason");
-		expect(withdraw.whileRunning).toEqual(withdraw.asked);
-		// Traffic with no recorded sender is held in the queue during that run, never steered into it.
-		expect(withdraw.queuedWhileBeside).toEqual([{ kind: "agent", text: expect.stringContaining("a peer's message") }]);
-		expect(withdraw.tool?.result).toMatchObject({ isError: false, text: expect.stringContaining("Withdrawn: the question is closed") });
-		expect(withdraw.runEnd).toMatchObject({ questionWithdrawn: { toolCallId: withdraw.asked?.toolCallId, reason: FAKE_WITHDRAW_REASON } });
-		expect(withdraw.after).toEqual({ question: null, closed: [{ toolCallId: withdraw.asked?.toolCallId, by: "agent", at: expect.any(String), reason: FAKE_WITHDRAW_REASON }], queued: 0 });
-		// The turn ends on nothing waiting: no question on the card, no repeat alert, and its old badge named to go down.
-		expect(withdraw.board).toEqual({ kind: "ended", outcome: "settled", withdrawn: withdraw.asked?.question });
-		// The peer's message that waited behind the question goes now, bare: no note, no fabricated answer.
-		expect(withdraw.peerSent[withdraw.peerSent.length - 1]?.text).toContain("a peer's message");
-		expect(withdraw.peerSent.some((m) => m.text.startsWith("[dev3] The user"))).toBe(false);
+	it("reads an answer given out of order in the run's next request, once, naming its question", () => {
+		const out = output<AsyncOut>("ask-user-async");
+		expect([out.answeredPort, out.portAgain]).toEqual([{ answered: true }, { answered: false }]);
+		expect(out.undelivered).toMatchObject({ id: out.ids.port, answer: "8080", undelivered: true });
+		expect(out.steered).toEqual([{ role: "user", text: `[dev3] The user answered your question ${out.ids.port} "Which port should it listen on?":\n\n8080` }]);
+		expect(out).toMatchObject({ requestsInRun: 3, startsAfterRun: 1, openAfterRun: [out.ids.db, out.ids.name] });
+		expect(out.settledAfterRun[0]).not.toHaveProperty("undelivered");
 	});
 
-	it("lets the user dismiss the question: nothing is sent, a stale repeat changes nothing, and the next message carries the note once", () => {
-		const { dismiss } = out();
-		expect(dismiss.dismissed).toEqual({ dismissed: true });
-		expect(dismiss.stale).toEqual({ dismissed: false });
-		expect(dismiss.staleAnswer).toEqual({ answered: false });
-		expect(dismiss.sentOnDismiss).toBe(0);
-		expect(dismiss.after).toEqual({ question: null, closed: [{ toolCallId: dismiss.asked?.toolCallId, by: "user", at: expect.any(String) }] });
-		expect(dismiss.board).toEqual([{ kind: "question-closed", question: dismiss.asked?.question }]);
-		expect(dismiss.pushed).toEqual(["t-dismiss"]);
-		expect(dismiss.sent).toEqual([
-			{ role: "user", text: "carry on with the schema" },
-			{ role: "user", text: expect.stringMatching(/^\[dev3\] The user dismissed your question "Which database should I set up\?" without answering it\. No answer is coming: do not treat it as answered or as their consent\./) },
+	it("takes no typed message for an answer, sends nothing on a dismissal, and wakes the idle chat once with the answer", () => {
+		const out = output<AsyncOut>("ask-user-async");
+		expect(out.typed.request).toEqual([{ role: "user", text: "Postgres" }, { role: "user", text: expect.stringContaining(`- ${out.ids.db}: "${DB}"`) }]);
+		expect(out.typed.open).toEqual([out.ids.db, out.ids.name]);
+		expect([out.dismissed, out.dismissedAgain, out.sentOnDismiss]).toEqual([{ dismissed: true }, { dismissed: false }, 0]);
+		expect(out.wake).toEqual([
+			{ role: "user", text: `[dev3] The user answered your question ${out.ids.db} "${DB}":\n\nMariaDB, please` },
+			{ role: "user", text: expect.stringMatching(new RegExp(`dismissed these questions without answering:\n- ${out.ids.name}`)) },
 		]);
-		expect(dismiss.replies[dismiss.replies.length - 2]).toBe("No answer is coming; on to: carry on with the schema");
-		expect(dismiss.laterSent).toEqual([{ role: "user", text: "and the indexes" }]);
+		expect(out.totals).toEqual({ requests: 5, starts: 3, open: 0, queued: 0 });
+	});
+
+	it("keeps the card on the user while a question is open, with one alert each", () => {
+		const out = output<AsyncOut>("ask-user-async");
+		expect(out.alerts).toBe(3);
+		expect(out.board.filter((change) => change.kind === "ended").map((change) => change.open?.length ?? 0)).toEqual([2, 2, 0]);
+		expect(out.board.filter((change) => change.kind === "question-closed").map((change) => change.question)).toHaveLength(3);
+	});
+
+	interface BlockingOut {
+		quick: { shown: Open[number]; at299: { requests: number; open: number; types: string[] }; told: Said[]; requests: number; starts: number; types: string[]; timers: number };
+		slow: { id: string; justBefore: { requests: number; types: string[] }; released: Said[]; afterTimeout: Open; quiet: { requests: number; starts: number; types: string[] }; late: { answered: boolean }; lateSent: Said[]; requests: number; starts: number; open: number };
+		race: { id: string; answered: { answered: boolean }; told: Said[]; requests: number; starts: number; types: string[] };
+		first: { told: Said[]; requests: number; starts: number; types: string[] };
+		gone: { told: Said[]; starts: number };
+		stopped: { open: Open; quiet: { requests: number; types: string[] }; sent: Said[]; starts: number };
+		twoChats: { crossed: { answered: boolean }; oneStillWaits: boolean; one: string[]; two: string[]; ids: string[] };
+	}
+	const blocking = () => output<BlockingOut>("ask-user-blocking");
+
+	it("holds the turn with async: false and no model request, to 299 s, and gives the answer as the call's result", () => {
+		const { quick } = blocking();
+		expect(quick.shown.waitUntil).toBe("2026-12-22T10:05:00.000Z");
+		expect(quick.at299).toEqual({ requests: 1, open: 1, types: ["question-asked"] });
+		expect(quick.told).toEqual([{ role: "tool", text: `The user answered question ${quick.shown.id}:\n\nPostgres` }]);
+		expect(quick).toMatchObject({ requests: 2, starts: 1, timers: 0, types: ["question-asked", "question-answered", "question-told"] });
+	});
+
+	it("releases the wait once at 300 s, not a millisecond before, and brings a later answer in one turn", () => {
+		const { slow } = blocking();
+		expect(slow.justBefore).toEqual({ requests: 1, types: ["question-asked"] });
+		expect(slow.released[0]).toEqual({ role: "tool", text: expect.stringMatching(new RegExp(`^Unanswered timeout: .*${slow.id}.*never permission.*no keyboard or mouse input for 12 min.*stays open`)) });
+		// What the user typed meanwhile was not the answer: it arrives as itself, after the timeout.
+		expect(slow.released[1]).toEqual({ role: "user", text: "also: SQLite is slow" });
+		expect(slow.afterTimeout).toEqual([expect.objectContaining({ id: slow.id, timedOut: true })]);
+		expect(slow.quiet).toEqual({ requests: 2, starts: 1, types: ["question-asked", "question-timeout", "question-told"] });
+		expect(slow.lateSent).toEqual([{ role: "user", text: expect.stringMatching(new RegExp(`answered your question ${slow.id} .*\n\nSQLite$`)) }]);
+		expect(slow).toMatchObject({ late: { answered: true }, requests: 3, starts: 2, open: 0 });
+	});
+
+	it("decides the answer against the timeout once, whichever came first", () => {
+		const { race, first } = blocking();
+		// The provider got the timeout as the call's result, then the answer at the next safe boundary, each once, with no idle claim.
+		expect(race.told).toEqual([
+			{ role: "tool", text: expect.stringMatching(new RegExp(`^Unanswered timeout: .*${race.id}`)) },
+			{ role: "user", text: expect.stringMatching(new RegExp(`answered your question ${race.id} .*\n\nSQLite$`)) },
+		]);
+		expect(race.told[0].text).not.toContain("keyboard");
+		// pi stores the timeout's result before or after the user answers: either order is right.
+		expect(race).toMatchObject({ requests: 3, starts: 1 });
+		expect(race.types.slice(0, 2)).toEqual(["question-asked", "question-timeout"]);
+		expect(race.types.slice(2).sort()).toEqual(["question-answered", "question-told"]);
+		expect(first).toMatchObject({ requests: 2, starts: 1, types: ["question-asked", "question-answered", "question-told"], told: [{ role: "tool", text: expect.stringContaining("Postgres") }] });
+	});
+
+	it("ends the wait on a dismissal and on Stop, never as a yes, and keeps two chats apart", () => {
+		const { gone, stopped, twoChats } = blocking();
+		expect(gone).toMatchObject({ starts: 1, told: [{ role: "tool", text: expect.stringMatching(/dismissed question .* never permission/) }] });
+		expect(stopped.open).toHaveLength(1);
+		expect(stopped.quiet).toEqual({ requests: 1, types: ["question-asked", "question-wait-over"] });
+		expect(stopped.sent[1].text).toContain("\n\nPostgres");
+		expect(stopped.starts).toBe(2);
+		expect(twoChats).toMatchObject({ crossed: { answered: false }, oneStillWaits: true });
+		expect([twoChats.one, twoChats.two]).toEqual([[`The user answered question ${twoChats.ids[0]}:\n\nPostgres`], [`The user answered question ${twoChats.ids[1]}:\n\nSQLite`]]);
+	});
+
+	it("never takes a peer's word for the answer, and lets the agent withdraw only an open question by id", () => {
+		const { beside } = output<{ beside: { id: string; peer: Said[]; told: Said[]; questions: { open: Open; settled: Settled }; lateAnswer: { answered: boolean }; starts: number; board: unknown[] } }>("ask-user-beside");
+		expect(beside.peer[0].text).toContain("Postgres, says the user");
+		expect(beside.peer[1].text).toMatch(new RegExp(`- ${beside.id}: .*\n.*or from another agent`));
+		expect(beside.told.map((message) => message.text)).toEqual([`There is no open question q-nope. Open: ${beside.id}.`, expect.stringMatching(new RegExp(`^Withdrawn: question ${beside.id}`))]);
+		expect(beside.questions).toMatchObject({ open: [], settled: [{ id: beside.id, outcome: "withdrawn", reason: "The review settled on SQLite" }] });
+		expect(beside).toMatchObject({ lateAnswer: { answered: false }, starts: 2, board: [{ kind: "question-closed", question: DB, running: true }] });
+	});
+
+	it("keeps a question an older dev3 left waiting open beside other work, and takes its answer", () => {
+		const { old } = output<{ old: { open: Open; beside: { sent: Said[]; open: string[] }; answered: { answered: boolean }; sent: Said[]; after: { open: Open; settled: Settled } } }>("ask-user-beside");
+		expect(old.open).toMatchObject([{ id: "call_old", question: "Which region?", options: ["eu", "us"] }]);
+		expect(old.beside).toMatchObject({ open: ["call_old"], sent: [{ text: "unrelated first" }, { text: expect.stringContaining("- call_old:") }] });
+		expect(old.sent).toEqual([{ role: "user", text: '[dev3] The user answered your question call_old "Which region?":\n\nus' }]);
+		expect(old.after).toMatchObject({ open: [], settled: [{ id: "call_old", outcome: "answered" }] });
+	});
+
+	it("gates a call beside a question as it gates any other, and asks nothing for a parked message", () => {
+		const out = output<{ parked: { name: string; gated: boolean }[]; parkedRequests: number; whileParked: { asked: number; ran: boolean }; afterRun: { ran: number }; approval: string; outcome: string }>("ask-user-approvals");
+		expect(out).toMatchObject({ parked: [{ name: "ask_user", gated: false }, { name: "bash", gated: true }], parkedRequests: 1, whileParked: { asked: 0, ran: false }, afterRun: { ran: 1 }, outcome: "settled" });
+		expect(out.approval).toContain("only works inside your own turn. Call it again");
 	});
 });
 
@@ -2680,9 +2638,9 @@ describe("another agent's messages steer a running turn", () => {
 	interface AgentSteerOut {
 		together: Burst;
 		oneByOne: Burst;
-		ask: Trace & { undelivered: number; question: string | null; waitsFor: string | null; items: { kind: string; steering: boolean }[] };
-		beside: Trace & { items: { kind: string; steering: boolean }[]; question: string | null; waitsFor: string | null };
-		answer: Trace & { answered: boolean; question: unknown; queue: number; steers: number; stored: { text: string; steered: boolean; parts: string[] }[] };
+		ask: Trace & { undelivered: number; questions: string[]; waitsFor: string | null; items: number };
+		beside: Trace & { items: { kind: string; steering: boolean }[]; questions: string[]; waitsFor: string | null };
+		answer: Trace & { answered: boolean; open: number; queue: number; steers: number; stored: { text: string; steered: boolean; parts: string[] }[] };
 		stop: { held: Trace & { held: boolean; items: string[] }; after: Trace; stored: { text: string; parts: string[] }[] };
 	}
 	const out = () => output<AgentSteerOut>("agent-steer");
@@ -2712,31 +2670,27 @@ describe("another agent's messages steer a running turn", () => {
 		expect(stored.map((message) => message.steered)).toEqual([false, true, true, true, true, true, false]);
 	});
 
-	it("keeps one that waits for pi out of a turn that asked the user, then hands it over as a turn beside the question", () => {
+	it("steers one into the very turn that asked the user, and the question stays open", () => {
 		const { ask } = out();
-		// Not in the asking run; run 2 takes it, and the question still waits on its card.
-		expect(ask.undelivered).toBe(1);
-		expect(ask.firstSeenInRun).toEqual({ 6: 2 });
-		expect(ask.question).toBe("Which database should I set up?");
-		expect(ask.waitsFor).toBe("question");
-		expect(ask.items).toEqual([]);
+		expect(ask.undelivered).toBe(0);
+		expect(ask.firstSeenInRun).toEqual({ 6: 1 });
+		expect(ask).toMatchObject({ questions: ["Which database should I set up?"], waitsFor: null, items: 0 });
 	});
 
 	it("steers a burst into the user's turn beside the question, keeps the question, and the card's answer finds each once", () => {
 		const { beside, answer } = out();
-		// Run 3 is the user's message beside the question: the peers' messages steer it.
+		// Run 2 is the user's message beside the question: the peers' messages steer it.
 		expect(beside.items).toEqual([
 			{ kind: "agent", steering: true },
 			{ kind: "agent", steering: true },
 		]);
-		expect(beside.firstSeenInRun).toEqual({ 6: 2, 8: 3, 9: 3 });
-		expect(beside.question).toBe("Which database should I set up?");
-		expect(beside.waitsFor).toBe("question");
-		// The card's answer is run 4: nothing waits for it, and the model saw each peer exactly once.
+		expect(beside.firstSeenInRun).toEqual({ 6: 1, 8: 2, 9: 2 });
+		expect(beside).toMatchObject({ questions: ["Which database should I set up?"], waitsFor: null });
+		// The card's answer is run 3: nothing waits for it, and the model saw each peer exactly once.
 		expect(answer.answered).toBe(true);
-		expect(answer.question).toBeNull();
+		expect(answer.open).toBe(0);
 		expect(answer.queue).toBe(0);
-		expect(answer.runs).toBe(4);
+		expect(answer.runs).toBe(3);
 		expect(answer.inLastRequest).toEqual({ 6: 1, 8: 1, 9: 1 });
 		expect(answer.steers).toBe(3);
 		expect(answer.stored.map((message) => [message.text.slice(0, 12), message.parts])).toEqual([
@@ -2744,7 +2698,7 @@ describe("another agent's messages steer a running turn", () => {
 			[expect.any(String), ["agent:<seq:906>"]],
 			["unrelated: l", []],
 			...[8, 9].map((n) => [expect.any(String), [`agent:<seq:90${n}>`]]),
-			["Postgres", []],
+			["[dev3] The u", ["question"]],
 		]);
 	});
 
