@@ -3,8 +3,8 @@ import { harnessOwnerTaskId } from "../../shared/harness-chats";
 const chains = new Map<string, Promise<unknown>>();
 
 /**
- * Model, effort and account edits of one task apply one at a time, in the order they arrive. Held Shift+arrows send
- * several at once, and parallel read-modify-writes once left an older pick stored, which the next turn then ran.
+ * Model, effort and account edits of one task apply one at a time, in the order they arrive. Held effort slider
+ * keys send several at once, and parallel read-modify-writes once left an older pick stored, which the next turn then ran.
  * Keyed by the owner task: its chats are stored on the same record.
  */
 export function inChoiceOrder<T>(ids: { projectId: string; taskId: string }, run: () => Promise<T>): Promise<T> {

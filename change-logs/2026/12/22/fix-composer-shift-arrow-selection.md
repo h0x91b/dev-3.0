@@ -1,0 +1,1 @@
+Shift+↑/↓ in the dev3 Agent message box selects text again, line by line, as in any text field, also while the command menu is open; it no longer changes the effort, which stays in the model menu and `/thinking`.

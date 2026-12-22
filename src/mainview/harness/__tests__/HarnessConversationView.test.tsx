@@ -3600,84 +3600,45 @@ describe("composer commands and skills (H8 item 6)", () => {
 
 		describe("Shift+↑/↓ in the message box", () => {
 			const shift = (key: "ArrowUp" | "ArrowDown", extra: Record<string, unknown> = {}) => fireEvent.keyDown(input(), { key, code: key, shiftKey: true, ...extra });
-			const levelsAsked = () => request.setHarnessThinkingLevel.mock.calls.map(([params]) => (params as { level: string | null }).level);
-
-			it("steps one level per press from the level Default runs, clamps at the ends, and keeps the draft and caret", async () => {
+			const mount = async () => {
 				request.listHarnessModels.mockResolvedValue([reasoning]);
-				request.setHarnessThinkingLevel.mockImplementation(async ({ level }: { level: string | null }) => composerWith(level));
 				renderView();
 				await screen.findByTestId("harness-composer");
 				await waitFor(() => expect(request.listHarnessModels).toHaveBeenCalled());
 				input().focus();
-				type("half a thought");
-				input().setSelectionRange(4, 4);
-				// Default runs High here (pi's medium, clamped up): up has nowhere to go and is still kept from the text.
-				expect(shift("ArrowUp")).toBe(false);
-				expect(request.setHarnessThinkingLevel).not.toHaveBeenCalled();
-				// Two presses before any save answers: the second steps from the first, not from the stale saved level.
-				shift("ArrowDown");
-				shift("ArrowDown");
-				expect(levelsAsked()).toEqual(["low", "off"]);
-				expect(shift("ArrowDown")).toBe(false);
-				expect(levelsAsked()).toEqual(["low", "off"]);
-				await waitFor(() => expect(screen.getByTestId("harness-settings-chip")).toHaveTextContent("· Off"));
-				expect(screen.getByTestId("harness-effort-announce")).toHaveTextContent("Effort: Off");
-				shift("ArrowUp");
-				expect(levelsAsked()).toEqual(["low", "off", "low"]);
-				expect(input()).toHaveValue("half a thought");
-				expect(input().selectionStart).toBe(4);
-				expect(input()).toHaveFocus();
-			});
+			};
 
-			it("climbs a model with Astra's six levels to Max, never past it, and shows them all on the slider", async () => {
-				const astra = { provider: "fake", id: "fake-markdown", name: "GPT-6.3 Astra", contextWindow: 400_000, thinkingLevels: ["minimal", "low", "medium", "high", "xhigh", "max"] };
-				request.listHarnessModels.mockResolvedValue([astra]);
-				request.setHarnessThinkingLevel.mockImplementation(async ({ level }: { level: string | null }) => composerWith(level));
-				renderView();
-				await screen.findByTestId("harness-composer");
-				await waitFor(() => expect(request.listHarnessModels).toHaveBeenCalled());
-				input().focus();
-				for (let i = 0; i < 5; i++) shift("ArrowUp");
-				expect(levelsAsked()).toEqual(["high", "xhigh", "max"]);
-				await waitFor(() => expect(screen.getByTestId("harness-settings-chip")).toHaveTextContent("· Max"));
-				fireEvent.click(screen.getByTestId("harness-settings-chip"));
-				const slider = await screen.findByRole("slider");
-				expect(slider).toHaveAttribute("aria-valuemax", "5");
-				expect(slider).toHaveAttribute("aria-valuetext", "Max");
-				expect(screen.getByTestId("harness-effort")).toHaveTextContent(/Minimal.*Max/);
-			});
-
-			it("starts from the account's own default effort when its settings name one", async () => {
-				request.listHarnessModels.mockResolvedValue([reasoning]);
-				request.getHarnessConversation.mockResolvedValue(conversation({ composer: { ...conversation().composer, choice: { ...choice, effortDefaults: { global: "high", models: { "fake/fake-markdown": "low" } } } } }));
-				request.setHarnessThinkingLevel.mockImplementation(async ({ level }: { level: string | null }) => composerWith(level));
-				renderView();
-				await screen.findByTestId("harness-composer");
-				await waitFor(() => expect(request.listHarnessModels).toHaveBeenCalled());
-				shift("ArrowUp");
-				expect(levelsAsked()).toEqual(["high"]);
-			});
-
-			it("leaves the keys alone with another modifier, while composing, or on a model without effort", async () => {
-				request.listHarnessModels.mockResolvedValue([reasoning]);
-				renderView();
-				await screen.findByTestId("harness-composer");
-				await waitFor(() => expect(request.listHarnessModels).toHaveBeenCalled());
-				expect(shift("ArrowDown", { altKey: true })).toBe(true);
-				expect(shift("ArrowDown", { ctrlKey: true })).toBe(true);
-				expect(shift("ArrowDown", { metaKey: true })).toBe(true);
-				expect(shift("ArrowDown", { isComposing: true })).toBe(true);
-				expect(fireEvent.keyDown(input(), { key: "ArrowDown", code: "ArrowDown" })).toBe(true);
+			// fireEvent returns false once a handler called preventDefault: true means the browser gets the key.
+			it.each([
+				["an empty box", "", 0, 0],
+				["the first line", "one\ntwo\nthree", 1, 1],
+				["a middle line", "one\ntwo\nthree", 5, 5],
+				["the last line", "one\ntwo\nthree", 10, 10],
+				["an existing selection", "one\ntwo\nthree", 2, 9],
+			])("leaves both keys to the browser in %s and never changes the effort", async (_where, draft, from, to) => {
+				await mount();
+				type(draft);
+				input().setSelectionRange(from, to);
+				for (const extra of [{}, { isComposing: true }]) {
+					expect(shift("ArrowUp", extra)).toBe(true);
+					expect(shift("ArrowDown", extra)).toBe(true);
+				}
+				expect(input()).toHaveValue(draft);
+				expect([input().selectionStart, input().selectionEnd]).toEqual([from, to]);
 				expect(request.setHarnessThinkingLevel).not.toHaveBeenCalled();
 			});
 
-			it("keeps Shift+↑/↓ for selecting text on a model without effort levels", async () => {
-				request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-markdown", name: "Fake" }]);
-				renderView();
-				await screen.findByTestId("harness-composer");
-				await waitFor(() => expect(request.listHarnessModels).toHaveBeenCalled());
+			it("leaves both keys to the browser while the command menu is open, whose highlight only plain arrows move", async () => {
+				await mount();
+				type("/");
+				const active = () => screen.getAllByRole("option").findIndex((option) => option.getAttribute("aria-selected") === "true");
+				await waitFor(() => expect(screen.getAllByRole("option").length).toBeGreaterThan(1));
+				expect(active()).toBe(0);
+				expect(shift("ArrowDown")).toBe(true);
 				expect(shift("ArrowUp")).toBe(true);
-				expect(request.setHarnessThinkingLevel).not.toHaveBeenCalled();
+				expect(active()).toBe(0);
+				expect(fireEvent.keyDown(input(), { key: "ArrowDown", code: "ArrowDown" })).toBe(false);
+				expect(active()).toBe(1);
 			});
 		});
 
@@ -3904,24 +3865,17 @@ describe("editing the newest message (H8 item 8)", () => {
 		expect(input().value).toBe("second ask");
 	});
 
-	it("gives ⇧↑ in an empty box to the effort step and ⌥⇧↑ to edit-last, never both at once", async () => {
+	it("leaves ⇧↑ in an empty box to the browser and opens edit-last on ⌥⇧↑ only, never while composing", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: thread }));
-		request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-markdown", name: "Fake", contextWindow: 200_000, thinkingLevels: ["off", "low", "high"] }]);
 		renderView();
 		await screen.findByText("second reply");
-		await waitFor(() => expect(request.listHarnessModels).toHaveBeenCalled());
 		input().focus();
-		fireEvent.keyDown(input(), { key: "ArrowDown", code: "ArrowDown", shiftKey: true });
-		expect(request.setHarnessThinkingLevel).toHaveBeenCalledTimes(1);
-		expect(screen.queryByTestId("harness-editing")).toBeNull();
-		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp", shiftKey: true });
-		expect(request.setHarnessThinkingLevel).toHaveBeenCalledTimes(2);
-		expect(screen.queryByTestId("harness-editing")).toBeNull();
+		expect(fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp", shiftKey: true })).toBe(true);
+		expect(input()).toHaveValue("");
 		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp", altKey: true, shiftKey: true, isComposing: true });
 		expect(screen.queryByTestId("harness-editing")).toBeNull();
 		fireEvent.keyDown(input(), { key: "ArrowUp", code: "ArrowUp", altKey: true, shiftKey: true });
 		expect(screen.getByTestId("harness-editing")).toBeInTheDocument();
-		expect(request.setHarnessThinkingLevel).toHaveBeenCalledTimes(2);
 	});
 
 	it("keeps the edit when the host refuses it, and says why", async () => {

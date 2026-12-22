@@ -62,8 +62,6 @@ const keymap = {
 	"keymap.shortcut.harnessQueueFlushRow": "Dirigir o enviar ahora un mensaje en cola (bandeja «A continuación» de dev3 Agent)",
 	"keymap.shortcut.harnessQueueMoveUp": "Subir un mensaje en cola (bandeja «A continuación» de dev3 Agent)",
 	"keymap.shortcut.harnessQueue": "Poner tu mensaje en cola para después de la ejecución del agente (chat de dev3 Agent, mientras trabaja)",
-	"keymap.shortcut.harnessEffortUp": "Subir el esfuerzo un paso para el próximo mensaje (campo de dev3 Agent)",
-	"keymap.shortcut.harnessEffortDown": "Bajar el esfuerzo un paso para el próximo mensaje (campo de dev3 Agent)",
 	"keymap.shortcut.harnessSteer": "Guiar al agente que trabaja: lee tu mensaje después del paso actual (chat de dev3 Agent)",
 	"keymap.shortcut.reviewCommentSend": "Enviar el comentario de review al agente",
 	"keymap.shortcut.mediaFrameBack": "Visor de medios: retroceder un fotograma",
