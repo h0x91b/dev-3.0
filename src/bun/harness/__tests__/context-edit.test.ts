@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { type ContextDraft, type ContextEditDraft, contextExtension, type ContextProjectedEntry, formatContextList, listContext, planContextEdits } from "../context-edit";
 import { isGatedTool } from "../approvals";
+import { TOKEN_SAMPLES, type TokenSample } from "./fixtures/token-samples";
+import type { LastRequest } from "../context-projection";
+import { type CountedMessage, countModel, countRequest, messageParts, sumOf } from "../context-tokens";
 
 const big = "x".repeat(4_000);
 const message = (id: string, role: string, content: unknown, extra: Record<string, unknown> = {}): ContextProjectedEntry => {
@@ -21,13 +24,15 @@ const history = (): ContextProjectedEntry[] => [
 ];
 const plan = (edits: Parameters<typeof planContextEdits>[2], entries = history(), pending: ContextEditDraft[] = []) => planContextEdits(entries, pending, edits);
 const targetOf = (draft: ContextDraft) => (draft.type === "context_edit" ? draft.targetId : draft.customType);
+/** One tool result's size, framing included. */
+const sizeOf = (text: string) => sumOf(messageParts({ role: "toolResult", content: text }, countModel(null)));
 const refusals = (result: ReturnType<typeof planContextEdits>) => ("refused" in result ? result.refused : []);
 
 describe("context_list (H10a)", () => {
 	it("lists only earlier replies and tool results, never user messages or the current turn", () => {
 		const list = listContext(history(), []);
 		expect(list.items.map((item) => item.id)).toEqual(["a1", "r1", "a2"]);
-		expect(list.items.find((item) => item.id === "r1")).toMatchObject({ kind: "tool result", tokens: 1_000, preview: expect.stringMatching(/^bash\(command=cat …\): x+/) });
+		expect(list.items.find((item) => item.id === "r1")).toMatchObject({ kind: "tool result", tokens: sizeOf(big), preview: expect.stringMatching(/^bash\(command=cat …\): x+/) });
 		expect(list.items.find((item) => item.id === "a1")?.preview).toBe("let me look · calls bash(command=cat …)");
 	});
 
@@ -48,7 +53,7 @@ describe("context_edit plan (H10a)", () => {
 	it("replaces a tool result with shorter text", () => {
 		expect(plan([{ id: "r1", action: "replace", text: "a long log, nothing failed" }])).toEqual({
 			drafts: [{ type: "context_edit", targetId: "r1", replacement: { content: "a long log, nothing failed" } }],
-			freedTokens: 1_000 - 7,
+			freedTokens: sizeOf(big) - sizeOf("a long log, nothing failed"),
 		});
 	});
 
@@ -123,7 +128,7 @@ describe("context_edit plan (H10a)", () => {
 
 	it("refuses a replacement that is not shorter, or empty", () => {
 		const small = history().map((entry) => (entry.sourceEntry.id === "r1" ? message("r1", "toolResult", [{ type: "text", text: "ok" }], { toolCallId: "c1", toolName: "bash" }) : entry));
-		expect(refusals(plan([{ id: "r1", action: "replace", text: "it said ok" }], small))).toEqual(["[r1]: a replacement must be shorter than what it replaces (~1 tokens)"]);
+		expect(refusals(plan([{ id: "r1", action: "replace", text: "it said ok" }], small))).toEqual(["[r1]: a replacement must be shorter than what it replaces (~6 tokens)"]);
 		expect(refusals(plan([{ id: "r1", action: "replace", text: "y".repeat(2_001) }]))).toEqual(["[r1]: a replacement is at most 2000 characters"]);
 		expect(refusals(plan([{ id: "r1", action: "replace", text: "  " }]))).toEqual(["[r1]: a replacement needs text"]);
 	});
@@ -169,7 +174,7 @@ describe("context_list diagnostics", () => {
 		const list = listContext([message("start", "user", request + board), message("a", "assistant", "Fixed " + big + " verified"), message("end", "user", "next")], []);
 		expect(list.turns[0].preview).toMatch(/^<seq:32> · Build failed · Investigate .* … .* today → Fixed .* … .* verified$/);
 		expect(list.turns[0].preview.length).toBeLessThanOrEqual(320);
-		expect(list.categories["board snapshots (finished turn fold only)"]).toBe(Math.ceil(board.length / 4));
+		expect(list.use.rows.find((row) => row.kind === "board")?.tokens).toBeGreaterThan(1_000);
 		expect(JSON.stringify(list)).not.toContain("_PRIVATE");
 	});
 
@@ -180,10 +185,11 @@ describe("context_list diagnostics", () => {
 			message("a", "assistant", "done", { usage: { input: 300, cacheRead: 200, output: 10 } }),
 			message("r", "toolResult", "data", { usage: { totalTokens: 999 } }),
 		], []);
-		expect(list).toMatchObject({ editable: 0, estimated: 1004, measured: 510, categories: { "system instructions (fixed)": 2, "compaction/branch summaries (fixed)": 1000 } });
-		expect(formatContextList(list)).toContain("provider usage: 510 tokens");
+		expect(list).toMatchObject({ editable: 0, use: { confirmed: 510, whole: false } });
+		expect(list.use.rows.map((row) => [row.kind, row.clearable])).toEqual(expect.arrayContaining([["system", 0], ["summary", 0], ["reply", 0]]));
+		expect(formatContextList(list)).toContain("this answer: 510 tokens");
 		expect(formatContextList(list)).not.toContain("HIDDEN");
-		expect(formatContextList(listContext([], []))).toContain("provider usage: unknown");
+		expect(formatContextList(listContext([], []))).toContain("with no provider reading for it");
 	});
 
 	it("exposes only projected text and safe tool hints in both details and text", () => {
@@ -221,7 +227,7 @@ describe("context_list diagnostics", () => {
 
 	it("does not count queued edits as committed savings or list overlapping turns", () => {
 		const list = listContext(history(), [{ type: "context_edit", targetId: "r1", replacement: { content: "summary" } }]);
-		expect(list.estimated).toBe(listContext(history(), []).estimated);
+		expect(list.use.estimated).toBe(listContext(history(), []).use.estimated);
 		expect(list.turns).toHaveLength(0);
 		expect(list.queued).toBe(1);
 	});
@@ -260,5 +266,88 @@ describe("context_list diagnostics", () => {
 		expect(list.items).toHaveLength(100);
 		expect(list.turns).toHaveLength(20);
 		expect(formatContextList(list).length).toBeLessThan(25_000);
+	});
+});
+
+describe("context_list breakdown", () => {
+	const model = countModel("gpt-5.6");
+	const usage = (totalTokens: number) => ({ provider: "p", model: "gpt-5.6", usage: { totalTokens } });
+	const secret = "SECRET-VALUE-9 ".repeat(300);
+	const entries = () => [
+		message("u1", "user", `first ${secret}`),
+		message("a1", "assistant", [{ type: "text", text: "let me look" }, call("c1", "bash")], usage(1_000)),
+		message("r1", "toolResult", [{ type: "text", text: secret }, { type: "image", data: secret }], { toolCallId: "c1", toolName: "bash" }),
+		message("u2", "user", "second"),
+		message("a3", "assistant", [call("c2", "context_list")], usage(20_000)),
+	];
+	const last = (extra: Partial<LastRequest> = {}): LastRequest => {
+		const system = { role: "system", content: secret, toolsAdded: [{ name: "bash", description: secret }] };
+		return { ...countRequest([system, ...entries().slice(0, 4).map((entry) => entry.messages[0] as CountedMessage), { role: "custom", customType: "dev3-meter", content: "[dev3 meter]" }], model), model, modelKey: "p/gpt-5.6", window: 100_000, target: 15_000, scales: new Map(), ...extra };
+	};
+	const listed = (extra?: Partial<LastRequest>, pending: ContextDraft[] = []) => listContext(entries(), pending, undefined, undefined, undefined, last(extra));
+
+	it("adds up: the rows to the count, and with the rest to the provider's own reading", () => {
+		const { use } = listed();
+		expect(use.confirmed).toBe(20_000);
+		expect(use.rows.reduce((sum, row) => sum + row.tokens, 0)).toBe(use.estimated);
+		expect(use.estimated + (use.unassigned as number)).toBe(20_000);
+		expect(use.rows.map((row) => row.kind)).toEqual(expect.arrayContaining(["system", "tools", "meter", "user", "reply", "results", "images"]));
+	});
+
+	it("tells what can be cleared from what is fixed, and never more than a kind holds", () => {
+		const { use } = listed();
+		const clearable = Object.fromEntries(use.rows.map((row) => [row.kind, row.clearable]));
+		expect(clearable).toMatchObject({ system: 0, tools: 0, meter: 0 });
+		expect(clearable.results).toBeGreaterThan(500);
+		for (const row of use.rows) expect(row.clearable).toBeLessThanOrEqual(row.tokens);
+	});
+
+	it("counts an entry once: editable by itself and inside a finished turn, or already queued", () => {
+		const row = (list: ReturnType<typeof listed>) => list.use.rows.find((each) => each.kind === "results");
+		const plain = row(listed());
+		expect(plain?.clearable).toBe(plain?.tokens);
+		const queued = listed({}, [{ type: "context_edit", targetId: "r1", replacement: { content: "read" } }]);
+		// Still in the request the reading counted, but nothing more to clear.
+		expect(row(queued)?.tokens).toBe(plain?.tokens);
+		expect(row(queued)?.clearable).toBe(0);
+		expect(formatContextList(queued)).toContain("1 edits are queued");
+	});
+
+	it("compares with no other model's reading, and says when it only estimates", () => {
+		const { use } = listed({ modelKey: "p/other" });
+		expect(use).toMatchObject({ confirmed: null, unassigned: null });
+		const text = formatContextList(listed({ modelKey: "p/other" }));
+		expect(text).toContain("Your context, estimated, with no provider reading for it: ~");
+		expect(text).toMatch(/^= ~\S+ estimated;/m);
+	});
+
+	it("names a count above the reading as such", () => {
+		const list = listContext(entries().map((entry) => (entry.sourceEntry.id === "a3" ? message("a3", "assistant", [call("c2", "context_list")], usage(3_000)) : entry)), [], undefined, undefined, undefined, last());
+		expect(formatContextList(list)).toMatch(/^-\S+ overcounted: dev3's count is above the provider's$/m);
+	});
+
+	it("still adds up when dev3 counts more than the provider did, as for Russian on o200k_base", () => {
+		const { text, gpt } = TOKEN_SAMPLES.find((sample) => sample.name === "Russian prose") as TokenSample;
+		const count = 40;
+		const russian = [message("u1", "user", text.repeat(count)), message("a1", "assistant", "готово", usage(1)), message("u2", "user", text), message("a2", "assistant", "вижу", usage(gpt * (count + 1) + 20))];
+		const request = countRequest(russian.slice(0, 3).map((entry) => entry.messages[0] as CountedMessage), model);
+		const { use, ...list } = listContext(russian, [], undefined, undefined, undefined, { ...request, model, modelKey: "p/gpt-5.6", window: 100_000, target: 5_000, scales: new Map() });
+		const over = -(use.unassigned as number);
+		// Counted above the reading, by what the sample is off, and named as that: no row absorbs or repeats it.
+		expect(over).toBeGreaterThan(0);
+		expect(over / (use.confirmed as number)).toBeLessThan(0.15);
+		expect(use.rows.reduce((sum, row) => sum + row.tokens, 0) - over).toBe(use.confirmed);
+		expect(use.rows.map((row) => row.kind).sort()).toEqual(["reply", "user"]);
+		for (const row of use.rows) expect(row.clearable).toBeLessThanOrEqual(row.tokens);
+		expect(formatContextList({ use, ...list })).toMatch(/^-\S+ overcounted: /m);
+	});
+
+	it("reads as sizes only: window, target, rows, and none of the context's own text in them", () => {
+		const text = formatContextList(listed());
+		expect(text).toContain("Your context as the provider counted your last request and this answer: 20.0k tokens of 100k (20%), 80.0k free. Cleanup target 15.0k (15%): 5.0k to go.");
+		expect(text).toMatch(/^~\S+ tool results · clearable ~\S+$/m);
+		expect(text).toMatch(/^~\S+ tool schemas · fixed$/m);
+		expect(text.slice(text.indexOf("Your context as"))).not.toContain("SECRET");
+		expect(JSON.stringify(listed().use)).not.toContain("SECRET");
 	});
 });

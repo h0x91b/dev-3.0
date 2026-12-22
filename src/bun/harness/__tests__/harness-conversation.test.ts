@@ -32,6 +32,7 @@ import { enqueueInbox, INBOX_DIR, MAX_INBOX_MESSAGE_CHARS, MAX_INBOX_MESSAGES, r
 import { appendLedger, readLedger } from "../ledger";
 import type { HarnessAskCall, HarnessAskReply } from "../ask-user";
 import { handClock } from "./fixtures/hand-clock";
+import { tokensOf } from "../context-tokens";
 import { writeContextManifest } from "../context-store";
 import { RestartGate } from "../../restart-gate";
 import { LOCK_FILE, markDev3HostThread } from "../lock";
@@ -3315,7 +3316,7 @@ describe("turn stats (parity W1)", () => {
 		});
 		const reads = vi.spyOn(conversations, "usage");
 		await conversations.send(project, task, "go");
-		await vi.waitFor(() => expect(lastStats()?.usage).toMatchObject({ contextTokens: 5_040, contextFreed: 1_000 }));
+		await vi.waitFor(() => expect(lastStats()?.usage).toMatchObject({ contextTokens: 5_040, contextFreed: tokensOf("x".repeat(4_000)) }));
 		// The turn's baseline and the edit: the custom entry beside it reads nothing of its own.
 		expect(reads).toHaveBeenCalledTimes(2);
 		expect(lastStats().stats.modelCalls).toBe(0);

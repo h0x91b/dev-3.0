@@ -29,6 +29,8 @@ export interface FakeRequestLog {
 	reasoningEffort?: string;
 	/** When the request landed, on this thread's `performance.now()`: a held answer's wait starts here. */
 	receivedAt: number;
+	/** `fake-measured`: what it counted this request as and reported, by {@link FakeOpenAI.count}. */
+	measured?: number;
 	/** A `boundary-<N>k` model's own count of the request and what pi let it answer with. */
 	boundary?: BoundaryCount;
 }
@@ -80,8 +82,21 @@ export interface FakeOpenAI {
 	 * the id of the newest `context_list` line holding that text.
 	 */
 	skillScript: { name: string; args: Record<string, unknown> }[][];
+	/** How `fake-measured` counts a text it was sent; {@link referenceTokens} unless a run brings a real tokenizer. */
+	count: (text: string) => number;
+	/** `fake-measured` answers one request with a 503: the first to come once this many script steps are left. */
+	failOnceAtStepsLeft: number | null;
 	stop(): void;
 }
+
+/**
+ * `fake-measured`'s own count: bytes over a fixed density, on purpose nothing like dev3's counter, so a test never
+ * compares dev3's estimate with itself.
+ */
+export const referenceTokens = (text: string) => Math.ceil(Buffer.byteLength(text, "utf8") / 3.6);
+/** What it counts for an image, and what it adds to every request for things no client sees. */
+export const MEASURED_IMAGE_TOKENS = 1_229;
+export const MEASURED_OVERHEAD_TOKENS = 1_500;
 
 /** What `GET …/codex/models` answers: one model pi's catalog lacks, one it has, and one the account must not see. */
 export const FAKE_CODEX_MODELS = {
@@ -144,12 +159,13 @@ export const FAKE_MODELS = [
 	"fake-abort-batch",
 	"fake-abort-child",
 	"fake-skill",
+	"fake-measured",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
 export function fakeModelsJson(baseUrl: string, apiKey = "fake"): string {
 	const models = FAKE_MODELS.map((id) =>
-		id === "fake-image" || id === "fake-vision"
+		id === "fake-image" || id === "fake-vision" || id === "fake-measured"
 			? { id, contextWindow: 128_000, input: ["text", "image"] }
 			: id === "fake-flaky"
 				? // Priced, so the attempt pi retries carries a cost (review 2662 D1): $1000 per million tokens.
@@ -273,6 +289,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 	const codexModelRequests: FakeOpenAI["codexModelRequests"] = [];
 	const strayRequests: string[] = [];
 	const skillScript: FakeOpenAI["skillScript"] = [];
+	const control = { count: referenceTokens as (text: string) => number, failOnceAtStepsLeft: null as number | null };
 	const encoder = new TextEncoder();
 	// `fake-flaky` fails its second call once, after streaming and reporting usage, as a dropped stream does.
 	let flakyFailed = false;
@@ -333,14 +350,23 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				if (prompt === "retry-unauthorized") return Response.json({ error: { message: "network timeout" } }, { status: 401 });
 				if (prompt === "retry-exhaust" || prompt === "retry-stop") return Response.json({ error: { message: "overloaded" } }, { status: 503 });
 			}
+			let answered = 5;
+			if (body.model === "fake-measured") {
+				if (control.failOnceAtStepsLeft === skillScript.length) {
+					control.failOnceAtStepsLeft = null;
+					return Response.json({ error: { message: "overloaded" } }, { status: 503 });
+				}
+				requests[requests.length - 1].measured = measureRequest(body, control.count);
+				answered = control.count(JSON.stringify(skillScript[0] ?? "skills done"));
+			}
 			const base = { id: "fake", object: "chat.completion.chunk", created: 0, model: body.model };
 			const sse = (payload: unknown) => encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
 			// `fake-afold` asks to compact with 100k of its 128k window filled, as an agent near the limit does: dev3's compact
 			// guard lets that request run, while pi itself compacts only past 111.6k.
 			const nearFull = body.model === "fake-afold" && (body.tools ?? []).length > 0 && messageText([...messages].reverse().find((m) => m.role === "user")).startsWith("afold-compact");
 			// `fake-coordinator` reports what it was really sent, at 4 characters a token, so an edit shows only once it left the request.
-			const sent = body.model === "fake-coordinator" || body.model === "fake-skill" ? Math.round(requests[requests.length - 1].raw.join("").length / 4) : null;
-			const usage = (prompt: number) => (sent !== null ? { prompt_tokens: sent, completion_tokens: 5, total_tokens: sent + 5 } : nearFull ? { prompt_tokens: 100_000, completion_tokens: 5, total_tokens: 100_005 } : { prompt_tokens: prompt, completion_tokens: 5, total_tokens: prompt + 5 });
+			const sent = requests[requests.length - 1].measured !== undefined ? (requests[requests.length - 1].measured as number) : body.model === "fake-coordinator" || body.model === "fake-skill" ? Math.round(requests[requests.length - 1].raw.join("").length / 4) : null;
+			const usage = (prompt: number) => (sent !== null ? { prompt_tokens: sent, completion_tokens: answered, total_tokens: sent + answered } : nearFull ? { prompt_tokens: 100_000, completion_tokens: 5, total_tokens: 100_005 } : { prompt_tokens: prompt, completion_tokens: 5, total_tokens: prompt + 5 });
 			const toolCalls = (calls: { name: string; args: unknown }[], finish = "tool_calls") => [
 				sse({
 					...base,
@@ -351,7 +377,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 								role: "assistant",
 								tool_calls: calls.map((c, index) => ({
 									index,
-									id: `call_${c.name}_${body.model === "fake-skill" ? requests.length : messages.length}_${index}`,
+									id: `call_${c.name}_${body.model === "fake-skill" || body.model === "fake-measured" ? requests.length : messages.length}_${index}`,
 									type: "function",
 									function: { name: c.name, arguments: JSON.stringify(c.args) },
 								})),
@@ -547,8 +573,8 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 															: tools.length === 5
 																? toolCalls([{ name: "context_read", args: { id: `${second}/topic` } }])
 																: text("folded both");
-			} else if (body.model === "fake-skill") {
-				const listings = messages.filter((m) => m.role === "tool").map(messageText).filter((said) => /^\[[^\]]+\] (?:turn|tool result|reply) · /m.test(said));
+			} else if (body.model === "fake-skill" || body.model === "fake-measured") {
+				const listings = messages.filter((m) => m.role === "tool").map(messageText).filter((said) => /^\[[^\]]+\] (?:turn|tool result|reply|block in a user message) · /m.test(said));
 				const find = (wanted: string) => /^\[([^\]]+)\]/.exec((listings[listings.length - 1] ?? "").split("\n").find((line) => line.startsWith("[") && line.includes(wanted)) ?? "")?.[1] ?? "missing";
 				const fill = (value: unknown): unknown =>
 					typeof value === "string" && value.startsWith("$context:") ? find(value.slice("$context:".length))
@@ -712,9 +738,23 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 		codexModelRequests,
 		strayRequests,
 		skillScript,
+		get count() { return control.count; },
+		set count(count) { control.count = count; },
+		get failOnceAtStepsLeft() { return control.failOnceAtStepsLeft; },
+		set failOnceAtStepsLeft(left) { control.failOnceAtStepsLeft = left; },
 		requests,
 		stop: () => server.stop(true),
 	};
+}
+
+/** Everything a request carries as `fake-measured` counts it: every message's text and calls, images, tool schemas. */
+function measureRequest(body: { messages?: ChatMessage[]; tools?: unknown[] }, count: (text: string) => number): number {
+	let sum = MEASURED_OVERHEAD_TOKENS + count(JSON.stringify(body.tools ?? []));
+	for (const message of (body.messages ?? []) as (ChatMessage & { tool_calls?: unknown })[]) {
+		const images = Array.isArray(message.content) ? (message.content as { type: string }[]).filter((part) => part.type === "image_url").length : 0;
+		sum += 4 + count(messageText(message)) + (message.tool_calls ? count(JSON.stringify(message.tool_calls)) : 0) + images * MEASURED_IMAGE_TOKENS;
+	}
+	return sum;
 }
 
 /** The strict `boundary-<N>k` provider ({@link BoundaryCount}). */

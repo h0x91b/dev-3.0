@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { contextLimits, type HarnessContextLimits, limitsForModel } from "../../../shared/harness-context-limits";
 import { MAX_BATCHES, MAX_IDLE_REPLIES, MAX_ROUNDS, MAX_SMALL_BATCHES, MAX_UNREAD_REPLIES } from "../cleanup";
 import { CLEANUP_POLICY } from "../context-edit";
-import { LIMITS_ENTRY_TYPE, limitsAtLines, type MeterMessage, type MeterPricing, METER_WORDS, recordMeterLimits, recordMeterStyle, type SoftLimit, styleAtLines, withMeters } from "../meter";
+import { formatMeter, LIMITS_ENTRY_TYPE, limitsAtLines, type MeterMessage, type MeterPricing, METER_WORDS, recordMeterLimits, recordMeterStyle, type SoftLimit, styleAtLines, withMeters } from "../meter";
 import { meterLimits } from "../turn";
 
 const PRICING: MeterPricing = { subscriptions: new Set(), subagentTool: null };
@@ -28,6 +28,9 @@ function chat(options: { window?: number; limits?: Partial<HarnessContextLimits>
 		withMeters(context, [], window, PRICING, limitsAtLines(branch as never, context, limits, window))
 			.filter((m) => m.role === "custom")
 			.map((m) => (m as { content: string }).content);
+	/** The same lines, the newest with a projection in its stamp. */
+	const projected = (now: { tokens: number; margin: number }) =>
+		formatMeter({ message: 1, call: 1, contextTokens: 0, contextWindow: window, costUsd: null }, limitsAtLines(branch as never, context, limits, window)(context.length), null, { text: "time 09:00:00", day: "2026-12-22", turnAt: 0, now }).split(" · time 09:00:00")[1]?.replace(/^ · /, "") || null;
 	const words = (line: string) => line.match(/ tokens(?: \(\d+%\))?(?: · (.*))?$/)?.[1] ?? null;
 	const self = {
 		branch,
@@ -35,7 +38,7 @@ function chat(options: { window?: number; limits?: Partial<HarnessContextLimits>
 		limits,
 		lines: all,
 		/** What the next call's line adds after the reading. */
-		says: () => words(all()[all().length - 1]),
+		says: (now?: { tokens: number; margin: number }) => (now ? projected(now) : words(all()[all().length - 1])),
 		user: () => (add({ role: "user" }), self),
 		/** A reply reading `percent` of the window; null reports no usage. */
 		reply: (percent: number | null, stopReason = "toolUse") => (add({ role: "assistant", stopReason, usage: percent === null ? undefined : { totalTokens: Math.round((percent / 100) * window) } }), self),
@@ -80,23 +83,24 @@ describe("the cleanup stays on from the soft limit down to its target", () => {
 		expect(now.self.says()).toBeNull();
 	});
 
-	it("names what is left at each reading, and that the line right after a batch predates it", () => {
+	it("names what is left at each reading; without a projection, a line after edits stands on that reading", () => {
 		const self = chat().user().reply(82);
 		const batch = "before more work, one large batch of context_edit/context_fold on stale bulky output and finished topics";
 		expect(self.says()).toBe(`over the 80% soft limit, pi compacts at 95%: cleanup on until the context reads 40% (400) or less, 420 to go: ${batch}`);
 		self.edit(60);
-		expect(self.says()).toBe(`over the 80% soft limit, pi compacts at 95%: cleanup on until the context reads 40% (400) or less: this reading predates your last edits, ~360 to go by their estimate: ${batch}`);
+		expect(self.says()).toBe(`over the 80% soft limit, pi compacts at 95%: cleanup on until the context reads 40% (400) or less, 420 to go: ${batch}`);
 		self.reply(76);
 		expect(self.says()).toBe(`cleanup on until the context reads 40% (400) or less, 360 to go: ${batch}`);
 	});
 
 	it("does not end on an estimate, only on a reading", () => {
-		const self = chat().user().reply(82).edit(900);
+		const self = chat({ words: 6 }).user().reply(82).edit(900);
 		expect(self.says()).toContain("cleanup on until");
 		expect(self.says()).toContain("which may be enough: carry on");
 		expect(asks(self.says())).toBe(false);
-		self.reply(60);
-		expect(asks(self.says())).toBe(true);
+		expect(asks(self.reply(60).says())).toBe(true);
+		// Words 7 never quote what a batch was to free: only a projection of the request, or the reading.
+		expect(asks(chat().user().reply(82).edit(900).says())).toBe(true);
 	});
 
 	it("goes on across user messages, a restart, and after the reply that crossed the limit left the context", () => {
@@ -215,7 +219,7 @@ describe("a cleanup that cannot reach its target pauses, once, with the reason",
 
 	it(`after ${MAX_UNREAD_REPLIES} replies without a usage reading, until one comes back; a failed reply counts for nothing`, () => {
 		const self = chat().user().reply(82).reply(null, "error").reply(null, "aborted").reply(null).edit().reply(null);
-		expect(self.says()).toContain("this reading predates your last edits");
+		expect(self.says()).toContain("420 to go");
 		self.reply(null);
 		expect(self.says()).toContain("no usage reading came back: carry on with the task, it resumes with the next reading");
 		expect(asks(self.reply(60).says())).toBe(true);
@@ -225,6 +229,49 @@ describe("a cleanup that cannot reach its target pauses, once, with the reason",
 		const self = chat().user().reply(82);
 		for (let turn = 0; turn < 200; turn++) self.user().reply(70).reply(70);
 		expect(self.lines().filter((line) => line.includes("cleanup")).length).toBeLessThanOrEqual(MAX_ROUNDS * (MAX_IDLE_REPLIES + 1) + 1);
+	});
+});
+
+describe("an estimate that is wrong right at the target", () => {
+	const TARGET = 400;
+	/** An agent that does what each line says, on estimates `bias` off and edits that free `frees`: the batches it sent, and how it ended. */
+	const comply = (bias: number, frees: number, margin = 30) => {
+		const self = chat().user().reply(82);
+		let held = 820;
+		let batches = 0;
+		let trail = "";
+		for (let call = 0; call < 200; call++) {
+			const now = self.says(batches > 0 && trail.endsWith("e") ? { tokens: held + bias, margin } : undefined);
+			if (now && asks(now)) {
+				batches += 1;
+				// The first batch lands just above the target; the rest free little.
+				held = batches === 1 ? TARGET + 5 : held - frees;
+				self.edit(frees);
+				trail += "e";
+			} else trail += "-";
+			held += 1;
+			self.reply(held / 10);
+		}
+		return { batches, trail, last: self.lines().filter((line) => line.includes("cleanup")).pop() ?? "" };
+	};
+
+	it.each([
+		["too low, so it says reached while the reading is above", -40, 2],
+		["too high, so it says above when the reading is about there", 60, 2],
+		["right, with edits that free next to nothing", 0, 0],
+		["right, with edits that do get there", 0, 12],
+	])("%s: a few batches, then done or paused, never a loop", (_, bias, frees) => {
+		const { batches, last } = comply(bias, frees);
+		expect(batches).toBeLessThanOrEqual(1 + MAX_SMALL_BATCHES + 1);
+		expect(last).toMatch(/cleanup (done|paused)/);
+	});
+
+	it("asks for nothing while the target is within the error, on either side of it", () => {
+		for (const tokens of [375, 399, 401, 425]) {
+			const said = chat().user().reply(82).edit().says({ tokens, margin: 30 });
+			expect(asks(said)).toBe(false);
+			expect(said).toContain("clear nothing more before that");
+		}
 	});
 });
 
@@ -261,7 +308,7 @@ describe("what ends or re-reads a cleanup from outside", () => {
 		self.user();
 		expect(self.lines().slice(0, sent.length - 1)).toEqual(sent.slice(0, -1));
 		expect(self.says()).toContain("cleanup on until the context reads 40% (400) or less, 360 to go");
-		expect(METER_WORDS).toBe(6);
+		expect(METER_WORDS).toBe(7);
 	});
 });
 
@@ -272,7 +319,9 @@ describe("every instruction the agent gets agrees with the meter", () => {
 			"Clean before more substantial work, but answer a waiting user first, and skip it if they are testing how the context fills",
 			"context_fold each finished topic and context_edit the rest in few large batches, stale bulky tool output first",
 			"keeping every active user instruction word for word, unanswered requests, exact facts, ids and paths, evidence you still need, the work still open and the next step",
-			"tokens a tool says it freed are an estimate",
+			"The meter line right after a batch already says, as an estimate, what the context holds now and how far the target is",
+			"only a confirmed reading ends the cleanup",
+			"clear nothing more while the line says the target is reached or about there",
 			"Never clear what you need just to reach it: if nothing more is safe to clear, carry on; the meter pauses by itself",
 			"You cannot summarise the whole conversation yourself",
 			"tell them to send /compact",
