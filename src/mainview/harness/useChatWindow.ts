@@ -1,0 +1,299 @@
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { HarnessConversation } from "../../shared/harness-conversation";
+import { type ChatHistoryNav, type ChatLocator, HISTORY_PAGE_MESSAGES, type HistoryAnchor, MAX_WINDOW_MESSAGES, type RevealOptions, type RevealResult } from "../../shared/harness-history";
+import { api } from "../rpc";
+import { type ChatTail, type ChatWindow, fitWindow, hasRoom, type HistorySide, type InView, longerEnd, openWindow, rowCount, windowAround, withPage, withTail } from "./chat-window";
+import { callsOf, messagesInView, rowsOf } from "./chat-window-view";
+import type { TranscriptScroll } from "./transcript-scroll";
+
+/** Another page loads once less than this many screens are left ahead of the reader. */
+const AHEAD_SCREENS = 1.5;
+/** A touch scroll goes on after the finger lifts, and WebKit drops it when the page moves: messages wait for its rest. */
+const SCROLL_REST_MS = 100;
+
+export type EdgeStatus = "idle" | "loading" | "failed";
+
+interface Held {
+	window: ChatWindow;
+	tail: ChatTail;
+	taken: number;
+}
+
+interface PendingReveal {
+	locator: ChatLocator;
+	options: RevealOptions;
+	resolve: (result: RevealResult) => void;
+	/** Its folded step was opened: the place shows on this commit or not at all. */
+	opened?: true;
+}
+
+interface ChatWindowOptions {
+	projectId: string;
+	taskId: string;
+	conversation: HarnessConversation | null;
+	/** Rows the running turn takes from the window's limit while it is on screen. */
+	liveRows: number;
+	/** Reads the newest stored messages again; the running turn then shows only what is newer than them. */
+	refreshTail: () => Promise<void>;
+	/** The transcript's elements and scroll position, filled in by the view that owns them. */
+	view: RefObject<ChatView | null>;
+	/** Opens the folded step that holds these calls of one message. */
+	openStep: (messageId: string) => void;
+}
+
+export interface ChatView extends TranscriptScroll {
+	scroller: () => HTMLElement | null;
+	stream: () => HTMLElement | null;
+	jumpToLatest: () => void;
+}
+
+const COARSE = "(pointer: coarse)";
+
+/**
+ * The window of stored messages a chat view shows (`chat-window.ts`), and what moves it: the reader coming near an
+ * end, a search hit or another link to one message, and the way back to the newest.
+ */
+export function useChatWindow({ projectId, taskId, conversation, liveRows, refreshTail, view, openStep }: ChatWindowOptions) {
+	const { sessionId, messages, truncated, runStarts, runAccounts, runStats, runMcp } = conversation ?? {};
+	const tail = useMemo<ChatTail | null>(
+		() => (sessionId !== undefined && messages ? { sessionId, messages, truncated: truncated === true, runs: { starts: runStarts ?? {}, accounts: runAccounts, stats: runStats ?? {}, mcp: runMcp } } : null),
+		// The run facts are read with the messages: they change together.
+		[sessionId, messages],
+	);
+	const [held, setHeld] = useState<Held | null>(null);
+	const [edges, setEdges] = useState<Record<HistorySide, EdgeStatus>>({ older: "idle", newer: "idle" });
+	const [pending, setPending] = useState<PendingReveal | null>(null);
+
+	const inView = useCallback((): InView | null => {
+		const scroller = view.current?.scroller();
+		const stream = view.current?.stream();
+		return scroller && stream ? messagesInView(scroller, stream) : null;
+	}, [view]);
+
+	// Settled while rendering, so no commit ever holds more than the limit or a turn's messages twice.
+	let shown = tail ? held : null;
+	if (tail && (!held || held.tail !== tail || held.taken !== liveRows)) {
+		const following = view.current?.isFollowing() ?? true;
+		const next = held?.tail === tail ? held.window : withTail(held?.window ?? null, tail, following);
+		const seen = following && !next.hasNewer ? null : inView();
+		shown = { tail, taken: liveRows, window: fitWindow(next, next.hasNewer ? 0 : liveRows, seen, next.hasNewer ? "newer" : longerEnd(next, seen)) };
+		setHeld(shown);
+	}
+	const current = useRef<Held | null>(null);
+	useLayoutEffect(() => {
+		current.current = shown;
+	});
+
+	/** The way the reader last went; null until they move, and after a jump. */
+	const heading = useRef<HistorySide | null>(null);
+	/** Raised by whatever replaces the window: a page asked for before it is dropped. */
+	const epoch = useRef(0);
+	const loading = useRef(false);
+	const mounted = useRef(true);
+	useEffect(() => {
+		mounted.current = true;
+		return () => { mounted.current = false; };
+	}, []);
+
+	const settleEdge = useCallback((side: HistorySide, status: EdgeStatus) => {
+		setEdges((edge) => (edge[side] === status ? edge : { ...edge, [side]: status }));
+	}, []);
+
+	const replaceWindow = useCallback((next: (now: Held) => ChatWindow) => {
+		epoch.current++;
+		loading.current = false;
+		heading.current = null;
+		setEdges({ older: "idle", newer: "idle" });
+		setHeld((now) => (now ? { ...now, window: next(now) } : now));
+	}, []);
+
+	const superseded = useRef<((result: RevealResult) => void) | null>(null);
+	/** The one reveal in flight, from its read to its scroll: a newer one, a jump or a restart ends it. */
+	const startReveal = useCallback((resolve: ((result: RevealResult) => void) | null) => {
+		superseded.current?.("superseded");
+		superseded.current = resolve;
+		setPending(null);
+	}, []);
+	useEffect(() => () => {
+		superseded.current?.("superseded");
+		superseded.current = null;
+	}, []);
+
+	/** Shows the newest messages, already read, and follows them. */
+	const toLatest = useCallback((discard = false) => {
+		startReveal(null);
+		if (discard || current.current?.window.hasNewer) replaceWindow((now) => fitWindow(openWindow(now.tail), now.taken, null, "older"));
+		else heading.current = null;
+		view.current?.jumpToLatest();
+	}, [replaceWindow, startReveal, view]);
+
+	const page = useCallback(
+		(session: string, anchor: HistoryAnchor, limit: number) => api.request.getHarnessHistoryPage({ projectId, taskId, sessionId: session, anchor, limit }),
+		[projectId, taskId],
+	);
+
+	/** The end a refresh of the newest messages was last asked for: twice for one end means they never meet. */
+	const stranded = useRef<string | null>(null);
+	const load = useCallback(async (side: HistorySide) => {
+		const now = current.current;
+		if (!now || loading.current) return;
+		const { window: from } = now;
+		const edge = side === "older" ? from.messages[0] : from.messages[from.messages.length - 1];
+		if (!edge) return;
+		loading.current = true;
+		settleEdge(side, "loading");
+		const mine = epoch.current;
+		try {
+			// A folded step of hundreds of calls is one row: pages grow with it, so passing it takes few of them.
+			const perRow = Math.ceil(from.messages.length / Math.max(1, rowCount(from)));
+			const got = await page(from.sessionId, side === "older" ? { before: edge.id } : { after: edge.id }, Math.min(MAX_WINDOW_MESSAGES / 2, HISTORY_PAGE_MESSAGES * perRow));
+			await scrollRest(view.current?.scroller() ?? null);
+			if (mine !== epoch.current || !mounted.current) return;
+			loading.current = false;
+			settleEdge(side, "idle");
+			if (got.status === "gone") {
+				// The conversation was edited or restarted elsewhere: what this window held is no longer its history.
+				await refreshTail();
+				if (mine === epoch.current && mounted.current && current.current?.window.sessionId === from.sessionId) toLatest(true);
+				return;
+			}
+			const seen = inView();
+			setHeld((held) => {
+				const at = held?.window.messages;
+				if (!held || !at || held.window.sessionId !== from.sessionId || (side === "older" ? at[0] : at[at.length - 1])?.id !== edge.id) return held;
+				const next = withPage(held.window, side, got, held.tail);
+				const taken = next.hasNewer ? 0 : held.taken;
+				// Before the reader moves, a page only fills the screen: nothing goes for it.
+				const keep = heading.current === null ? { first: at[0].id, last: at[at.length - 1].id } : seen;
+				return { ...held, window: fitWindow(next, taken, keep, side === "older" ? "newer" : "older") };
+			});
+			// Stored past the newest messages this view knows: read those, and the running turn moves on after them.
+			const newest = got.messages[got.messages.length - 1]?.id ?? edge.id;
+			if (side === "newer" && !got.hasNewer && !now.tail.messages.some((message) => message.id === newest)) {
+				if (stranded.current === newest) return toLatest(true);
+				stranded.current = newest;
+				await refreshTail();
+			}
+		} catch {
+			if (mine !== epoch.current || !mounted.current) return;
+			loading.current = false;
+			settleEdge(side, "failed");
+		}
+	}, [inView, page, refreshTail, settleEdge, toLatest, view]);
+
+	const status = useRef(edges);
+	status.current = edges;
+	/** Loads the next page when the reader is near an end they are heading for, or the screen is not full yet. */
+	const check = useCallback(() => {
+		const now = current.current;
+		const scroller = view.current?.scroller();
+		if (!now || !scroller || scroller.clientHeight === 0 || loading.current) return;
+		const { window: at } = now;
+		const ahead = scroller.clientHeight * AHEAD_SCREENS;
+		const above = scroller.scrollTop;
+		const below = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+		const to = heading.current;
+		if (to === null && !hasRoom(at, at.hasNewer ? 0 : now.taken)) return;
+		if (to !== "newer" && at.hasOlder && above < ahead && status.current.older === "idle") void load("older");
+		else if (to !== "older" && at.hasNewer && below < ahead && status.current.newer === "idle") void load("newer");
+	}, [load, view]);
+
+	const window = shown?.window ?? null;
+	// After the scroll position settled on the new rows; a page that added nothing changes no window, and ends here.
+	useEffect(() => {
+		check();
+	}, [window, check]);
+
+	const onMove = useCallback((direction: "up" | "down") => {
+		heading.current = direction === "up" ? "older" : "newer";
+		check();
+	}, [check]);
+
+	const reveal = useCallback((locator: ChatLocator, options: RevealOptions = {}) => new Promise<RevealResult>((settle) => {
+		const resolve = (result: RevealResult) => {
+			if (superseded.current === resolve) superseded.current = null;
+			settle(result);
+		};
+		startReveal(resolve);
+		const isMine = () => superseded.current === resolve;
+		const show = () => setPending({ locator, options, resolve });
+		const now = current.current;
+		if (!now) return resolve("failed");
+		if (now.window.sessionId !== locator.sessionId) return resolve("gone");
+		if (now.window.messages.some((message) => message.id === locator.entryId)) return show();
+		void (async () => {
+			try {
+				// The running turn's stored messages are in no page's tail until the newest are read again.
+				if (now.taken > 0) await refreshTail();
+				const got = await page(locator.sessionId, { around: locator.entryId }, HISTORY_PAGE_MESSAGES * 2);
+				if (!isMine()) return;
+				if (got.status === "gone" || current.current?.window.sessionId !== locator.sessionId) return resolve("gone");
+				const target = got.target ?? locator.entryId;
+				replaceWindow((held) => fitWindow(windowAround(got, held.tail), held.taken, { first: target, last: target }, "older"));
+				setPending({ locator: { ...locator, entryId: target }, options, resolve });
+			} catch {
+				if (isMine()) resolve("failed");
+			}
+		})();
+	}), [page, refreshTail, replaceWindow, startReveal]);
+
+	useLayoutEffect(() => {
+		if (!pending || !window) return;
+		const stream = view.current?.stream();
+		if (!stream) return;
+		const finish = (result: RevealResult) => {
+			setPending(null);
+			pending.resolve(result);
+		};
+		const { entryId } = pending.locator;
+		const at = window.messages.findIndex((message) => message.id === entryId);
+		if (at < 0) return finish("failed");
+		let rows = rowsOf(stream, entryId);
+		// A failed attempt a later reply replaced has no row: the nearest one stands for it.
+		for (let index = at + 1; rows.length === 0 && index < window.messages.length; index++) rows = rowsOf(stream, window.messages[index].id);
+		if (rows.length === 0) return finish("failed");
+		const visible = (place: Range | Element | null | undefined) => (place && place.getBoundingClientRect().height > 0 ? place : null);
+		let place: Range | Element | null = null;
+		for (const row of rows) place ??= visible(pending.options.target?.(row));
+		if (!place) {
+			const call = rows.flatMap(callsOf).find((candidate) => candidate.id === entryId)?.element;
+			const joined = !(rows[0].getAttribute("data-entry-id") ?? "").startsWith(entryId);
+			if (call && !visible(call) && (joined || pending.options.target) && !pending.opened) {
+				// Shown on the next commit, once the step is open.
+				openStep(entryId);
+				setPending({ ...pending, opened: true });
+				return;
+			}
+			place = (joined ? visible(call) : null) ?? rows[0];
+		}
+		view.current?.centre(place);
+		finish("shown");
+	}, [pending, window, view, openStep]);
+
+	const nav = useMemo<ChatHistoryNav>(() => ({ reveal }), [reveal]);
+	const retry = useCallback((side: HistorySide) => {
+		heading.current = side;
+		void load(side);
+	}, [load]);
+	/** The first message to read the tail from, while the window holds the newest ones. */
+	const readFrom = useCallback(() => (current.current && !current.current.window.hasNewer ? current.current.window.messages[0]?.id : undefined), []);
+
+	return { window, edges, nav, onMove, load: retry, toLatest, readFrom };
+}
+
+/** Resolves once a touch scroll has come to rest; at once with a mouse. */
+async function scrollRest(scroller: HTMLElement | null): Promise<void> {
+	if (!scroller || !globalThis.matchMedia?.(COARSE).matches) return;
+	await new Promise<void>((resolve) => {
+		let timer = setTimeout(done, SCROLL_REST_MS);
+		function done() {
+			scroller?.removeEventListener("scroll", again);
+			resolve();
+		}
+		function again() {
+			clearTimeout(timer);
+			timer = setTimeout(done, SCROLL_REST_MS);
+		}
+		scroller.addEventListener("scroll", again, { passive: true });
+	});
+}

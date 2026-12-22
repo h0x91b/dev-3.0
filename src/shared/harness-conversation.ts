@@ -633,6 +633,8 @@ export interface HarnessConversation {
 	earlierPrompts?: HarnessTranscriptMessage[];
 	/** The turn running in this dev3, if any. */
 	runningRunId: string | null;
+	/** How many assistant messages the running turn had finished, all of them in `messages`' session, at this read. */
+	runningEnded?: number;
 	/** The running turn's unstored assistant message as streamed so far; later pushes continue it. Null with no turn. */
 	runningMessage: HarnessStreamBlock[] | null;
 	/** The running turn's calls that already ended while their batch goes on, by call id: the transcript has them only once all end. */

@@ -696,6 +696,7 @@ export class HarnessConversations {
 			// Same tick as the check: pushes already sent are in `reply`, and every later one continues it.
 			const runningRunId = now?.runId ?? null;
 			const runningMessage = runningRunId ? (now as TaskTurn).message.map((block) => ({ ...block, text: block.kind === "thinking" ? clipMiddle(block.text, THINKING_LIMIT) : block.text })) : null;
+			const runningEnded = runningRunId ? (now as TaskTurn).messagesEnded : 0;
 			const runningToolResults = runningRunId && (now as TaskTurn).ended.size ? Object.fromEntries((now as TaskTurn).ended) : undefined;
 			const ledger = readLedger(dir);
 			const { messages, truncated, earlierPrompts } = newestMessages(withUserParts(transcript.messages, ledger, readInboxLog(dir)), transcript.truncated, view);
@@ -708,7 +709,7 @@ export class HarnessConversations {
 				const { typed, images, parts } = userMessage(target.input.text, target.input.images, target.input.pastes);
 				recovery.preview = { text: clipPrompt(typed), at: target.plan.checkpoint.origin, images: images.length, parts: parts?.map(clipPart) };
 			}
-			return { sessionId, messages, ...(earlierPrompts ? { earlierPrompts } : {}), questions: this.questionsView(task.id, dir, ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...(runningToolResults ? { runningToolResults } : {}), runStarts: runStarts(ledger), runAccounts: this.runAccountLabels(ledger, task, composer.accounts), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
+			return { sessionId, messages, ...(earlierPrompts ? { earlierPrompts } : {}), questions: this.questionsView(task.id, dir, ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...(runningEnded ? { runningEnded } : {}), ...(runningToolResults ? { runningToolResults } : {}), runStarts: runStarts(ledger), runAccounts: this.runAccountLabels(ledger, task, composer.accounts), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
 		}
 	}
 

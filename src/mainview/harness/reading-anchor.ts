@@ -15,6 +15,9 @@ export interface ReadingPlace {
 	scrollTop: number;
 }
 
+/** Marks a row that says more messages can load: never the line a reader holds. */
+export const PAGE_EDGE_ATTR = "data-page-edge";
+
 const TEXT_BLOCKS = "p, li, pre, tr, h1, h2, h3, h4, h5, h6, blockquote, figure, img, summary";
 const BLOCKS = `${TEXT_BLOCKS}, [data-testid]`;
 
@@ -28,6 +31,8 @@ export function captureReadingPlace(scroller: HTMLElement, content: HTMLElement)
 	let cut: HeldLine | null = null;
 	let around: HeldLine | null = null;
 	for (const row of content.children) {
+		// The page edges stay where they are while messages come in beside them.
+		if (row.hasAttribute(PAGE_EDGE_ATTR)) continue;
 		const rowRect = row.getBoundingClientRect();
 		if (rowRect.bottom <= topLine) continue;
 		if (rowRect.top >= view.bottom) break;

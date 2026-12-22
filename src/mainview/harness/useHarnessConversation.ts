@@ -9,8 +9,10 @@ import type {
 	HarnessToolResult,
 	HarnessTurnStats,
 	HarnessUserPart,
+	HarnessTranscriptMessage,
 } from "../../shared/harness-conversation";
 import { MAX_RUN_STARTS } from "../../shared/harness-conversation";
+import { TAIL_MESSAGES } from "../../shared/harness-history";
 import { api } from "../rpc";
 import { pendingDecisions, publishDecisionCount } from "./decision-count";
 
@@ -27,6 +29,9 @@ export interface HarnessLiveTurn {
 	/** How many images its prompt carries (A1). */
 	images?: number;
 	blocks: HarnessLiveBlock[];
+	/** Messages it had finished when `blocks` began, and where in `blocks` each one finished since ended. */
+	base?: number;
+	ends?: number[];
 	/** The last text or thinking block is still arriving; a delta of its kind continues it. */
 	open: boolean;
 	/** When the host started it (`turn-started.at`); absent when the view opened onto it mid-run (the ledger says then). */
@@ -109,7 +114,38 @@ export function runningRunIdOf(conversation: Pick<HarnessConversation, "runningR
 	return live?.runId ?? conversation.runningRunId;
 }
 
-export function useHarnessConversation(projectId: string, taskId: string) {
+/** A running turn's finished messages this view streams before it reads them back as stored ones. */
+export const REBASE_AFTER_MESSAGES = 12;
+
+/** How a chat view reads the conversation: only its newest messages, from the one its window starts at. */
+export interface TailRead {
+	from: () => string | undefined;
+}
+
+/**
+ * The live turn less the messages a read of the conversation already holds as stored ones. The host counts a turn's
+ * finished messages as it announces them, so its count says which of the streamed blocks those are.
+ */
+export function rebaseLive(turn: HarnessLiveTurn, { messages, runningEnded = 0 }: Pick<HarnessConversation, "messages" | "runningEnded">): HarnessLiveTurn {
+	const { ends = [], base = 0, startedAt, steers } = turn;
+	const stored = Math.max(0, Math.min(runningEnded - base, ends.length));
+	// Its prompt is stored before its first message: it can be there with none finished yet.
+	const prompted = stored > 0 || (startedAt !== undefined && messages.some((message) => message.role === "user" && !message.steered && message.at >= startedAt));
+	if (!prompted) return turn;
+	const cut = stored > 0 ? ends[stored - 1] : 0;
+	const has = (prompt: string, at: string) => messages.some((message) => message.role === "user" && message.at >= at && message.text === prompt);
+	const left = steers?.filter((steer) => steer.after > cut || (steer.after === cut && !has(steer.prompt, startedAt ?? ""))).map((steer) => ({ ...steer, after: steer.after - cut }));
+	const { parts: _parts, images: _images, steers: _steers, replaces: _replaces, ...kept } = turn;
+	return { ...kept, prompt: "", blocks: turn.blocks.slice(cut), ends: ends.slice(stored).map((end) => end - cut), base: base + stored, ...(left?.length ? { steers: left } : {}) };
+}
+
+/** The tool overlay less the calls whose results are stored. */
+function unstoredTools(tools: Record<string, HarnessToolLive>, messages: readonly HarnessTranscriptMessage[]): Record<string, HarnessToolLive> {
+	const stored = new Set(messages.flatMap((message) => (message.role === "assistant" ? message.blocks : [])).flatMap((block) => (block.kind === "tool" && block.result ? [block.id] : [])));
+	return Object.fromEntries(Object.entries(tools).filter(([id]) => !stored.has(id)));
+}
+
+export function useHarnessConversation(projectId: string, taskId: string, tail?: TailRead) {
 	const [state, setState] = useState<HarnessConversationState>({ status: "loading" });
 	const [live, setLive] = useState<HarnessLiveTurn | null>(null);
 	const [ended, setEnded] = useState<HarnessTurnEnd | null>(null);
@@ -136,19 +172,23 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 		if (ids.size > MAX_RUN_STARTS) ids.delete(ids.values().next().value!);
 	};
 
+	const tailRead = useRef(tail);
+	tailRead.current = tail;
+	/** Messages the running turn finished since the last read. */
+	const finished = useRef(0);
 	const reload = useCallback(async (historyOnly = false) => {
 		const mine = historyOnly ? generation.current : ++generation.current;
 		const history = ++historyGeneration.current;
 		const previousRun = active.current;
 		const revision = latestMode.current;
 		try {
-			let conversation = await api.request.getHarnessConversation({ projectId, taskId });
+			let conversation = await api.request.getHarnessConversation({ projectId, taskId, ...(tailRead.current ? { limit: TAIL_MESSAGES, from: tailRead.current.from() } : {}) });
 			if (mine !== generation.current) return;
 			if (historyOnly) {
 				if (history !== historyGeneration.current || previousRun !== active.current || conversation.runningRunId !== previousRun) return;
-				const { messages, truncated, runStarts, runStats } = conversation;
+				const { messages, truncated, runStarts, runStats, sessionId, earlierPrompts } = conversation;
 				setState((current) => current.status === "ready"
-					? { ...current, conversation: { ...current.conversation, messages, truncated, runStarts, runStats } }
+					? { ...current, conversation: { ...current.conversation, sessionId, messages, truncated, earlierPrompts, runStarts, runStats } }
 					: current);
 				return;
 			}
@@ -173,16 +213,16 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			setLive((current) => {
 				const { runningRunId, runningMessage, runningCompact } = conversation;
 				// Opened mid-message: start from what was streamed so far; the pushes that follow continue it.
-				if (runningRunId) return current?.runId === runningRunId ? current : { runId: runningRunId, prompt: "", blocks: runningMessage ?? [], open: true, ...(runningCompact ? { compact: true } : {}) };
+				if (runningRunId) return current?.runId === runningRunId ? (tailRead.current ? rebaseLive(current, conversation) : current) : { runId: runningRunId, prompt: "", blocks: runningMessage ?? [], open: true, base: conversation.runningEnded ?? 0, ...(runningCompact ? { compact: true } : {}) };
 				return null;
 			});
 			// Results are in the transcript now; only a running turn's tools still need the overlay, seeded with the
 			// calls of its batch that ended before this read. A push already here is newer and wins.
 			if (!conversation.runningRunId) setTools({});
-			else if (conversation.runningToolResults) {
-				const ended = conversation.runningToolResults;
+			else if (conversation.runningToolResults || tailRead.current) {
+				const ended = conversation.runningToolResults ?? {};
 				setTools((current) => {
-					const next = { ...current };
+					const next = tailRead.current ? unstoredTools(current, conversation.messages) : { ...current };
 					for (const [id, result] of Object.entries(ended)) next[id] = { ...next[id], result: next[id]?.result ?? result };
 					return next;
 				});
@@ -286,12 +326,16 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			}
 			// A subagent's events (H9) feed its card through `subagent-live.ts`, not this turn's blocks.
 			if (event.kind !== "assistant-delta" && event.kind !== "thinking-delta" && event.kind !== "thinking-done" && event.kind !== "assistant-done" && event.kind !== "tool-started") return;
+			if (event.kind === "assistant-done" && tailRead.current && ++finished.current >= REBASE_AFTER_MESSAGES) {
+				finished.current = 0;
+				void reload();
+			}
 			setLive((current) => {
 				if (!current || current.runId !== event.runId) return current;
 				if (event.kind === "assistant-delta") return appendDelta(current, "text", event.delta);
 				if (event.kind === "thinking-delta") return appendDelta(current, "thinking", event.delta);
 				if (event.kind === "thinking-done") return endThinking(current, event.durationMs);
-				if (event.kind === "assistant-done") return { ...current, open: false };
+				if (event.kind === "assistant-done") return { ...current, open: false, ends: [...(current.ends ?? []), current.blocks.length] };
 				if (current.blocks.some((block) => block.kind === "tool" && block.id === event.toolCallId)) return current;
 				return { ...current, blocks: [...current.blocks, { kind: "tool", id: event.toolCallId, name: event.name, args: event.args }], open: false };
 			});
