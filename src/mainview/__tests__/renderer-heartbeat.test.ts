@@ -288,6 +288,20 @@ describe("startRendererHeartbeat", () => {
 			expect(lastHeld()).toEqual([]);
 		});
 
+		it("keeps naming a launch for the 15 s after a held key is released, past the short step", () => {
+			queuedAgentRequests.ids = ["req-1"];
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltLeft", altKey: true }));
+			const launch = renderHook(() => useUnsolicitedDialogTurn("req-1", true, false, { boundedWait: true }));
+			stop = startRendererHeartbeat("win-a");
+			vi.advanceTimersByTime(30_000);
+			window.dispatchEvent(new KeyboardEvent("keyup", { key: "Alt", code: "AltLeft" }));
+			vi.advanceTimersByTime(10_000);
+			expect(lastHeld()).toEqual(["req-1"]);
+			vi.advanceTimersByTime(UNSOLICITED_DIALOG_IDLE_MS);
+			expect(lastHeld()).toEqual([]);
+			launch.unmount();
+		});
+
 		it("holds nothing that only waits behind another dialog, so an absent user's launch still approves itself", () => {
 			const onScreenDialog = renderHook(() => useUnsolicitedDialogTurn("confirm:1"));
 			expect(onScreenDialog.result.current).toBe(true);

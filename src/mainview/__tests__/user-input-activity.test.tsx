@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AgentRequestDialogScope from "../components/AgentRequestDialogScope";
-import { HELD_KEY_MAX_MS, isWorkKeyHeld, msUntilQuiet, noteAgentRequestInput, noteHostOptionDown, resetUserInputActivity, setHeldKeyLog, userInput } from "../user-input-activity";
+import { HELD_KEY_MAX_MS, isWorkKeyHeld, msUntilQuiet, logHostOptionProbeFailure, noteAgentRequestInput, noteHostOptionDown, resetUserInputActivity, setHeldKeyLog, userInput } from "../user-input-activity";
 import { artifactActivity, resetArtifactActivity } from "../artifact-activity";
 import { UNSOLICITED_DIALOG_IDLE_MS, agentRequestsHeldForInput, queuedAgentRequests, resetUnsolicitedDialogTurn, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
 
@@ -402,14 +402,16 @@ describe("the host's word that Option is down", () => {
 		expect(msUntilQuiet(15_000, Date.now(), { includeAnswers: false })).toBe(15_000);
 	});
 
-	it("is cleared by a blur and by a hidden page, until the host says down again", () => {
+	it("survives a blur and a hidden page, which clear only the page's own holds", () => {
 		noteHostOptionDown(true);
+		down("KeyA");
 		act(() => { window.dispatchEvent(new Event("blur")); });
-		expect(isWorkKeyHeld(Date.now())).toBe(false);
-		noteHostOptionDown(true);
 		setVisibility("hidden");
 		act(() => { document.dispatchEvent(new Event("visibilitychange")); });
-		expect(isWorkKeyHeld(Date.now())).toBe(false);
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
+		advance(HELD_KEY_MAX_MS - 100);
+		noteHostOptionDown(false);
+		expect(userInput.lastWorkInputAt).toBe(Date.now());
 	});
 });
 
@@ -420,10 +422,12 @@ describe("held-key diagnostics", () => {
 		return lines;
 	}
 
-	it("logs a modifier's start and its keyup with the held time, and never an ordinary key", () => {
+	it("logs Option's start and its keyup with the held time, and never another key", () => {
 		const lines = collect();
 		down("KeyA");
 		up("KeyA");
+		down("ShiftLeft", { shiftKey: true });
+		up("ShiftLeft");
 		down("AltLeft", { altKey: true });
 		advance(2_500);
 		up("AltLeft");
@@ -439,9 +443,9 @@ describe("held-key diagnostics", () => {
 
 		down("AltLeft", { altKey: true });
 		up("MetaLeft", { altKey: false });
-		down("ShiftLeft", { shiftKey: true });
-		act(() => { window.dispatchEvent(trusted(new MouseEvent("pointerdown", { shiftKey: false }))); });
-		down("ControlLeft", { ctrlKey: true });
+		down("AltLeft", { altKey: true });
+		act(() => { window.dispatchEvent(trusted(new MouseEvent("pointerdown", { altKey: false }))); });
+		down("AltRight", { altKey: true });
 		act(() => { window.dispatchEvent(new Event("blur")); });
 		down("AltRight", { altKey: true });
 		advance(HELD_KEY_MAX_MS + 1_000);
@@ -450,6 +454,13 @@ describe("held-key diagnostics", () => {
 		noteHostOptionDown(false);
 		expect(endReasons()).toEqual(["cmd-up", "flag-off", "blur", "cap", "host-release"]);
 		expect(lines.some((l) => l.extra.code === "HostOption")).toBe(true);
+	});
+
+	it("says once that the host probe failed", () => {
+		const lines = collect();
+		logHostOptionProbeFailure(new Error("no bridge"));
+		logHostOptionProbeFailure(new Error("no bridge"));
+		expect(lines).toEqual([{ message: "host probe failed", extra: { error: "Error: no bridge" } }]);
 	});
 
 	it("logs the hold an agent-dialog input is taken back from", () => {

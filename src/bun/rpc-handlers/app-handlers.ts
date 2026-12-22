@@ -1242,7 +1242,7 @@ export const appHandlers = {
 	interfaceOnboarding,
 	logRendererError,
 	logRendererDiagnostic,
-	isOptionKeyDown: () => isOptionKeyDown(),
+	isOptionKeyDown,
 	rendererHeartbeat: (beat: RendererBeat) => {
 		recordRendererHeartbeat(beat);
 		recordClientBeat(beat);

@@ -589,3 +589,126 @@ describe("a launch request while the user keeps working in the app", () => {
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 });
+
+/**
+ * 2026-12-22: dictation pastes its text a few seconds after Option is let go, so a launch dialog
+ * that opened on the 2 s step (or at the 45 s cap) right after the release swallowed the text.
+ */
+describe("a launch request after a held key is released", () => {
+	const OPTION = { key: "Alt", code: "AltLeft", altKey: true, bubbles: true };
+
+	function holdOption() {
+		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", OPTION)); });
+	}
+
+	function releaseOption() {
+		act(() => { document.body.dispatchEvent(new KeyboardEvent("keyup", { ...OPTION, altKey: false })); });
+	}
+
+	it("waits the full 15 s from the release, not the 2 s step, after Option was held for 30 s", () => {
+		holdOption();
+		render(<Probe id="launch" boundedWait />);
+		advance(30_000);
+		releaseOption();
+		advance(UNSOLICITED_DIALOG_IDLE_MS - 100);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(100 + 100);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("is held back past the 45 s cap while the window after a release at 44 s runs", () => {
+		holdOption();
+		render(<Probe id="launch" boundedWait />);
+		advance(LAUNCH_DIALOG_MAX_WAIT_MS - 1_000);
+		releaseOption();
+		advance(1_000 + 5_000);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(UNSOLICITED_DIALOG_IDLE_MS - 1_000 - 5_000 - 100);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(200);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("reports the queued launch as held for input during that window, and stops after it", () => {
+		queuedAgentRequests.ids = ["launch"];
+		holdOption();
+		render(<Probe id="launch" boundedWait />);
+		advance(30_000);
+		releaseOption();
+		advance(UNSOLICITED_DIALOG_IDLE_MS - 1_000);
+		expect(agentRequestsHeldForInput()).toEqual(["launch"]);
+		advance(1_000);
+		expect(agentRequestsHeldForInput()).toEqual([]);
+	});
+
+	it("leaves an unbounded dialog on its own 15 s window from the release", () => {
+		holdOption();
+		render(<Probe id="secret" />);
+		advance(20_000);
+		releaseOption();
+		advance(UNSOLICITED_DIALOG_IDLE_MS - 100);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(200);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("is back to the 2 s step once the window after the release has passed", () => {
+		holdOption();
+		render(<Probe id="launch" boundedWait />);
+		advance(2_000);
+		releaseOption();
+		// Clicking every second keeps the 15 s window from ever completing; the release window ends at 17 s.
+		for (let t = 0; t < 22_000; t += 1_000) { click(); advance(1_000); }
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(LAUNCH_DIALOG_SHORT_PAUSE_MS);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("is not held off by continuous typing: every keyup is a tap, so the 45 s cap still opens it", () => {
+		const typeLetter = () => {
+			act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", bubbles: true })); });
+			advance(100);
+			act(() => { document.body.dispatchEvent(new KeyboardEvent("keyup", { key: "a", code: "KeyA", bubbles: true })); });
+			advance(100);
+		};
+		typeLetter();
+		render(<Probe id="launch" boundedWait />);
+		for (let t = 0; t < LAUNCH_DIALOG_MAX_WAIT_MS - 400; t += 200) typeLetter();
+		expect(screen.queryByRole("dialog")).toBeNull();
+		for (let t = 0; t < 1_000; t += 200) typeLetter();
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	/** A launch that waited 20 s while the user kept clicking, then a key held for `heldMs` and released. */
+	function clickThenHoldKey(heldMs: number) {
+		click();
+		render(<Probe id="launch" boundedWait />);
+		for (let t = 0; t < 20_000; t += 1_000) { advance(1_000); click(); }
+		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", bubbles: true })); });
+		advance(heldMs);
+		act(() => { document.body.dispatchEvent(new KeyboardEvent("keyup", { key: "a", code: "KeyA", bubbles: true })); });
+	}
+
+	it("applies the full window after a key held 1.5 s", () => {
+		clickThenHoldKey(1_500);
+		advance(LAUNCH_DIALOG_SHORT_PAUSE_MS + 100);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(UNSOLICITED_DIALOG_IDLE_MS - LAUNCH_DIALOG_SHORT_PAUSE_MS);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("keeps the 2 s step after a key held only 0.5 s", () => {
+		clickThenHoldKey(500);
+		advance(LAUNCH_DIALOG_SHORT_PAUSE_MS - 100);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(200);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("does not change a launch that no key was held for: the 2 s step and the 45 s cap stay", () => {
+		typeInTerminal();
+		render(<Probe id="launch" boundedWait />);
+		advance(UNSOLICITED_DIALOG_IDLE_MS + 1_000);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+});

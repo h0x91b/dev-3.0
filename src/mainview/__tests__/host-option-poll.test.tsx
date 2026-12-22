@@ -1,15 +1,15 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HOST_OPTION_POLL_MS, resetHostOptionPoll, setHostOptionProbe } from "../host-option-poll";
-import { HELD_KEY_MAX_MS, isWorkKeyHeld, resetUserInputActivity } from "../user-input-activity";
+import { HELD_KEY_MAX_MS, isWorkKeyHeld, resetUserInputActivity, userInput } from "../user-input-activity";
 import { LAUNCH_DIALOG_MAX_WAIT_MS, LAUNCH_DIALOG_SHORT_PAUSE_MS, UNSOLICITED_DIALOG_IDLE_MS, resetUnsolicitedDialogTurn, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
 import { resetArtifactActivity } from "../artifact-activity";
 
 type WebviewWindow = Window & { __electrobunWebviewId?: number };
 const originalPlatform = Object.getOwnPropertyDescriptor(navigator, "platform");
 
-function Probe({ id, boundedWait = false }: { id: string | null; boundedWait?: boolean }) {
-	const turn = useUnsolicitedDialogTurn(id, true, false, { boundedWait });
+function Probe({ id, boundedWait = false, waitForQuiet = true }: { id: string | null; boundedWait?: boolean; waitForQuiet?: boolean }) {
+	const turn = useUnsolicitedDialogTurn(id, true, false, { boundedWait, waitForQuiet });
 	return turn ? <div role="dialog">{id}</div> : null;
 }
 
@@ -29,6 +29,11 @@ function setDesktopMac(on: boolean) {
 	if (on) win.__electrobunWebviewId = 1;
 	else Reflect.deleteProperty(win, "__electrobunWebviewId");
 	Object.defineProperty(navigator, "platform", { value: on ? "MacIntel" : "Linux x86_64", configurable: true });
+}
+
+/** A click: the page is busy, so a waiting dialog stays waiting while the probe is probed. */
+function click() {
+	act(() => { document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); });
 }
 
 function blur() {
@@ -53,7 +58,7 @@ afterEach(() => {
 });
 
 describe("a host that says Option is down", () => {
-	it("keeps a launch dialog off while the host says down, though the page saw no key, and opens it shortly after the host release", async () => {
+	it("keeps a launch dialog off while the host says down, though the page saw no key, and opens it 15 s after the host release", async () => {
 		const host = hostOption(true);
 		render(<Probe id="launch" boundedWait />);
 		await advance(30_000);
@@ -64,6 +69,8 @@ describe("a host that says Option is down", () => {
 		await advance(HOST_OPTION_POLL_MS);
 		expect(screen.queryByRole("dialog")).toBeNull();
 		await advance(LAUNCH_DIALOG_SHORT_PAUSE_MS + 100);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		await advance(UNSOLICITED_DIALOG_IDLE_MS);
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
@@ -85,14 +92,15 @@ describe("a host that says Option is down", () => {
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
-	it("keeps the hold through a window blur: the next poll adds it back", async () => {
+	it("keeps the hold through a window blur, with no gap before the next poll", async () => {
 		hostOption(true);
 		render(<Probe id="secret" />);
 		await advance(1_000);
 		blur();
-		expect(isWorkKeyHeld(Date.now())).toBe(false);
-		await advance(HOST_OPTION_POLL_MS);
 		expect(isWorkKeyHeld(Date.now())).toBe(true);
+		await advance(100);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		await advance(HOST_OPTION_POLL_MS);
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
@@ -113,6 +121,17 @@ describe("a host that says Option is down", () => {
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
+	it("leaves the hold as it was when the host errors later", async () => {
+		const host = hostOption(true);
+		render(<Probe id="secret" />);
+		await advance(1_000);
+		setHostOptionProbe(async () => { throw new Error("no bridge"); });
+		await advance(HOST_OPTION_POLL_MS * 2);
+		expect(host.calls).toBeGreaterThan(0);
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
 	it("does not wait forever for a host that never answers", async () => {
 		setHostOptionProbe(() => new Promise<boolean>(() => {}));
 		render(<Probe id="secret" />);
@@ -123,6 +142,69 @@ describe("a host that says Option is down", () => {
 });
 
 describe("when the host is asked", () => {
+	it("stopping the poll lets go of the hold without counting a release", async () => {
+		hostOption(true);
+		render(<Probe id="launch" boundedWait />);
+		await advance(LAUNCH_DIALOG_MAX_WAIT_MS + 100);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
+		expect(userInput.lastWorkInputAt).toBe(0);
+		expect(userInput.lastInputAt).toBe(0);
+	});
+
+	it("never asks for a dialog that does not wait for quiet", async () => {
+		const host = hostOption(true);
+		render(<Probe id="merged" waitForQuiet={false} />);
+		await advance(5_000);
+		expect(host.calls).toBe(0);
+	});
+
+	it("gives up on a call that hangs, asks again on the next tick and keeps the hold as it was", async () => {
+		let calls = 0;
+		setHostOptionProbe(() => { calls += 1; return calls === 1 ? new Promise<boolean>(() => {}) : Promise.resolve(true); });
+		click();
+		render(<Probe id="secret" />);
+		await advance(900);
+		expect(calls).toBe(1);
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
+		await advance(1_000);
+		expect(calls).toBeGreaterThan(1);
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
+	});
+
+	it("ignores the late answer of an abandoned call", async () => {
+		const replies: Array<(down: boolean) => void> = [];
+		let calls = 0;
+		setHostOptionProbe(() => {
+			calls += 1;
+			return calls === 1 ? new Promise<boolean>((resolve) => { replies.push(resolve); }) : Promise.resolve(false);
+		});
+		click();
+		render(<Probe id="secret" />);
+		await advance(1_600);
+		expect(calls).toBeGreaterThan(1);
+		await act(async () => { replies[0](true); });
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
+	});
+
+	it("ignores a late reply from a stopped session: the next session's gate and hold stay", async () => {
+		const replies: Array<(down: boolean) => void> = [];
+		setHostOptionProbe(() => new Promise<boolean>((resolve) => { replies.push(resolve); }));
+		const { rerender } = render(<Probe id="a" />);
+		rerender(<Probe id={null} />);
+		rerender(<Probe id="b" />);
+		expect(replies).toHaveLength(2);
+		expect(screen.queryByRole("dialog")).toBeNull();
+
+		await act(async () => { replies[0](false); });
+		expect(screen.queryByRole("dialog")).toBeNull();
+		await advance(HOST_OPTION_POLL_MS);
+		expect(replies).toHaveLength(2);
+
+		await act(async () => { replies[1](true); });
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
+	});
+
 	it("stops asking once no dialog waits, and lets go of the hold", async () => {
 		const host = hostOption(true);
 		const { rerender } = render(<Probe id="secret" />);

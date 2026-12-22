@@ -46,17 +46,26 @@ const MODIFIER_FLAG_OF_CODE: Record<string, "shiftKey" | "ctrlKey" | "altKey" | 
 /** The OS's word that Option is down, kept among the holds under a name no `KeyboardEvent.code` has. */
 const HOST_OPTION = "HostOption";
 
-type HoldEndReason = "keyup" | "cmd-up" | "flag-off" | "blur" | "hidden" | "cap" | "host-release" | "agent-dialog-reclaim";
+type HoldEndReason = "keyup" | "cmd-up" | "flag-off" | "blur" | "hidden" | "cap" | "host-release" | "poll-stop" | "agent-dialog-reclaim";
 type HeldKeyLog = (message: string, extra: Record<string, string | number>) => void;
 let heldKeyLog: HeldKeyLog | null = null;
 
-/** Where the modifier hold lines go (the app log). Holds of ordinary keys are never reported. */
+/** Where the Option hold lines go (the app log). No other key is reported. */
 export function setHeldKeyLog(sink: HeldKeyLog | null): void {
 	heldKeyLog = sink;
 }
 
 function isLoggedHold(code: string): boolean {
-	return code === HOST_OPTION || code in MODIFIER_FLAG_OF_CODE;
+	return code === HOST_OPTION || code === "AltLeft" || code === "AltRight";
+}
+
+let probeFailureLogged = false;
+
+/** The host probe failed: said once, in the same log, so a dead probe is not mistaken for "Option is up". */
+export function logHostOptionProbeFailure(error: unknown): void {
+	if (probeFailureLogged) return;
+	probeFailureLogged = true;
+	heldKeyLog?.("host probe failed", { error: String(error) });
 }
 
 function logHoldStart(code: string): void {
@@ -69,10 +78,14 @@ function logHoldEnd(code: string, since: number, now: number, reason: HoldEndRea
 	heldKeyLog?.("hold ended", { code, reason: now - since >= HELD_KEY_MAX_MS ? "cap" : reason, heldMs: now - since });
 }
 
+/** The OS's word on Option outlives the page losing focus; only the host's release ends it. */
 function clearHolds(reason: HoldEndReason): void {
 	const now = Date.now();
-	for (const [code, since] of heldKeys) logHoldEnd(code, since, now, reason);
-	heldKeys.clear();
+	for (const [code, since] of heldKeys) {
+		if (code === HOST_OPTION) continue;
+		logHoldEnd(code, since, now, reason);
+		heldKeys.delete(code);
+	}
 }
 
 export const userInput = {
@@ -105,19 +118,35 @@ function stampRelease(now: number): void {
 	userInput.lastWorkInputAt = now;
 }
 
+/** A tap or a typed letter is shorter; a dictation hold lasts seconds. */
+const HOLD_RELEASE_MIN_MS = 1_000;
+/** When a key held at least {@link HOLD_RELEASE_MIN_MS} was last let go: dictation pastes its text a few seconds later. 0 = none since load. */
+let lastHoldReleaseAt = 0;
+
+/** A release of a hold pressed at `since`; only a long one opens the post-release window. */
+function stampHoldRelease(now: number, since: number): void {
+	if (now - since >= HOLD_RELEASE_MIN_MS) lastHoldReleaseAt = now;
+	stampRelease(now);
+}
+
+/** Milliseconds until `windowMs` has passed since a held key was last released; 0 = no such release within it. */
+export function msUntilReleaseQuiet(windowMs: number, now: number): number {
+	return lastHoldReleaseAt === 0 ? 0 : Math.max(0, lastHoldReleaseAt + windowMs - now);
+}
+
 function releaseKey(e: KeyboardEvent): void {
 	const now = Date.now();
 	if (e.code === "MetaLeft" || e.code === "MetaRight") {
 		// macOS delivers no keyup for other keys while Cmd is down; a modifier the event still shows down stays held.
-		let droppedLive = false;
+		let oldestDropped: number | null = null;
 		for (const [code, since] of heldKeys) {
 			const flag = MODIFIER_FLAG_OF_CODE[code];
 			if (code === HOST_OPTION || (flag && flag !== "metaKey" && e.isTrusted && e[flag] === true)) continue;
 			heldKeys.delete(code);
 			logHoldEnd(code, since, now, "cmd-up");
-			if (now - since < HELD_KEY_MAX_MS) droppedLive = true;
+			if (now - since < HELD_KEY_MAX_MS) oldestDropped = Math.min(oldestDropped ?? since, since);
 		}
-		if (droppedLive) stampRelease(now);
+		if (oldestDropped !== null) stampHoldRelease(now, oldestDropped);
 		return;
 	}
 	const since = heldKeys.get(e.code);
@@ -125,7 +154,7 @@ function releaseKey(e: KeyboardEvent): void {
 	heldKeys.delete(e.code);
 	logHoldEnd(e.code, since, now, "keyup");
 	// An expired hold was already given up on: its late release is not activity.
-	if (now - since < HELD_KEY_MAX_MS) stampRelease(now);
+	if (now - since < HELD_KEY_MAX_MS) stampHoldRelease(now, since);
 }
 
 /** An event whose modifier flag is off proves that modifier is up, whatever happened to its `keyup`: that is a release too. */
@@ -134,16 +163,16 @@ function dropReleasedModifiers(e: Event): void {
 	// Only the browser's own events prove a key state: the terminal re-dispatches touch scrolls as wheels with every flag off.
 	if (!e.isTrusted || typeof flags.altKey !== "boolean") return;
 	const now = Date.now();
-	let droppedLive = false;
+	let oldestDropped: number | null = null;
 	for (const [code, since] of heldKeys) {
 		const flag = MODIFIER_FLAG_OF_CODE[code];
 		if (flag && flags[flag] === false) {
 			heldKeys.delete(code);
 			logHoldEnd(code, since, now, "flag-off");
-			if (now - since < HELD_KEY_MAX_MS) droppedLive = true;
+			if (now - since < HELD_KEY_MAX_MS) oldestDropped = Math.min(oldestDropped ?? since, since);
 		}
 	}
-	if (droppedLive) stampRelease(now);
+	if (oldestDropped !== null) stampHoldRelease(now, oldestDropped);
 }
 
 function onInput(e: Event): void {
@@ -187,7 +216,8 @@ function holdKey(e: KeyboardEvent, now: number): void {
  * hold that keeps its first press time, so the cap counts from there; up drops it and, like a
  * real `keyup`, restarts the quiet window.
  */
-export function noteHostOptionDown(down: boolean, now: number = Date.now()): void {
+export function noteHostOptionDown(down: boolean): void {
+	const now = Date.now();
 	const since = heldKeys.get(HOST_OPTION);
 	if (down) {
 		if (since !== undefined) return;
@@ -198,7 +228,15 @@ export function noteHostOptionDown(down: boolean, now: number = Date.now()): voi
 	if (since === undefined) return;
 	heldKeys.delete(HOST_OPTION);
 	logHoldEnd(HOST_OPTION, since, now, "host-release");
-	if (now - since < HELD_KEY_MAX_MS) stampRelease(now);
+	if (now - since < HELD_KEY_MAX_MS) stampHoldRelease(now, since);
+}
+
+/** Nobody is asking the host any more, so its hold means nothing: not a release, the quiet window is not restarted. */
+export function dropHostOptionHold(): void {
+	const since = heldKeys.get(HOST_OPTION);
+	if (since === undefined) return;
+	heldKeys.delete(HOST_OPTION);
+	logHoldEnd(HOST_OPTION, since, Date.now(), "poll-stop");
 }
 
 /** Whether a key pressed as work is still down, so the user is typing, dictating or shortcutting right now. */
@@ -271,8 +309,10 @@ export function resetUserInputActivity(): void {
 	userInput.lastWorkInputAt = 0;
 	lastWorkEvent = null;
 	workInputBefore = 0;
+	lastHoldReleaseAt = 0;
 	heldKeys.clear();
 	heldKeyLog = null;
+	probeFailureLogged = false;
 	heldByLastWorkEvent = null;
 	pointerX = Number.NaN;
 	pointerY = Number.NaN;
