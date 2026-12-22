@@ -465,25 +465,27 @@ function Select({
 		onOpen?.();
 	}
 
-	function commitOption(index: number) {
+	/** Returns false when there was no row to commit, so the list stays open. */
+	function commitOption(index: number): boolean {
 		const opt = rowOptions[index];
-		if (!opt) return;
+		if (!opt) return false;
 		setOpen(false);
 		if (opt.disabled) {
 			onOptionDisabledClick?.(opt.value);
-			return;
+			return true;
 		}
 		onChange(opt.value);
+		return true;
 	}
 
-	function commitFromQuery() {
+	function commitFromQuery(): boolean {
 		// Nothing was arrowed to: take what the user typed when it is a value
 		// of its own, and only otherwise fall back to the first row. Loose
 		// matching means "5.5" still lists the shipped "5", and committing
 		// that instead of the typed amount silently changes the value.
 		const typedRow = typedIsNew ? rowOptions.findIndex((o) => o.custom && o.value === trimmed) : -1;
 		const fallback = typedRow >= 0 ? typedRow : rowOptions.findIndex((o) => !o.alwaysShow);
-		commitOption(activeIndex >= 0 ? activeIndex : fallback);
+		return commitOption(activeIndex >= 0 ? activeIndex : fallback);
 	}
 
 	function handleInlineChange(text: string) {
@@ -539,8 +541,8 @@ function Select({
 				return;
 			case "Enter":
 				e.preventDefault();
-				commitFromQuery();
-				buttonRef.current?.focus();
+				// Nothing to pick: the list stays open, so typing stays in its field.
+				if (commitFromQuery()) buttonRef.current?.focus();
 				return;
 			case "Tab":
 				setOpen(false);

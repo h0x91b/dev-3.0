@@ -209,6 +209,25 @@ describe("Select — searchable + creatable", () => {
 		expect(filterField()).toHaveValue("xhi");
 	});
 
+	it("keeps the filter focused and the list open when Enter finds nothing to pick, so ArrowDown still reaches an alwaysShow row", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		const withAction: SelectOption[] = [
+			{ value: "alpha", label: "Alpha" },
+			{ value: "__action__", label: "+ Connect", alwaysShow: true },
+		];
+		render(<Select value="alpha" options={withAction} searchable searchPlaceholder="Filter models" onChange={onChange} />);
+		await user.click(openBtn());
+		const field = screen.getByRole("combobox", { name: "Filter models" });
+		await user.keyboard("zzz{Enter}");
+		expect(onChange).not.toHaveBeenCalled();
+		expect(field).toHaveFocus();
+		expect(screen.getByRole("listbox")).toBeInTheDocument();
+
+		await user.keyboard("{ArrowDown}{Enter}");
+		expect(onChange).toHaveBeenLastCalledWith("__action__");
+	});
+
 	it("blurs the user's own values in streamer mode: listed, typed and off-list ones, and the filter text", async () => {
 		const user = userEvent.setup();
 		render(<Select value="off-list" options={modes} allowCustom privateValues onChange={() => {}} />);
