@@ -85,12 +85,12 @@ describe("what a refusal leaves out", () => {
 	const image = (data: string) => ({ type: "image", data, mimeType: "image/png" });
 	const user = (...data: string[]) => ({ role: "user", content: [{ type: "text", text: "look" }, ...data.map(image)], timestamp: ++at });
 	const tool = (...data: string[]) => ({ role: "toolResult", content: [{ type: "text", text: "read" }, ...data.map(image)], timestamp: ++at });
-	const reply = (id = model.id) => ({ role: "assistant", content: [{ type: "text", text: "ok" }], stopReason: "stop", provider: model.provider, model: id });
-	const refusal = (errorMessage = BEDROCK, id = model.id) => ({ role: "assistant", content: [], stopReason: "error", errorMessage, provider: model.provider, model: id });
-	const notice = (messages: unknown[]) => ({ role: "custom", ...imagesLeftOutMessage(untoldImages(messages, model)!) });
+	const reply = (id = model.id) => ({ role: "assistant", content: [{ type: "text", text: "ok" }], stopReason: "stop", provider: model.provider, model: id, timestamp: ++at });
+	const refusal = (errorMessage = BEDROCK, id = model.id) => ({ role: "assistant", content: [], stopReason: "error", errorMessage, provider: model.provider, model: id, timestamp: ++at });
+	const notice = (messages: unknown[]) => ({ role: "custom", ...imagesLeftOutMessage(untoldImages(messages, model)!), timestamp: ++at });
 	/** The images the next request carries. */
-	const sent = (messages: unknown[], to = model) =>
-		withoutRefusedImages(messages as { content?: unknown }[], to).flatMap((message) => (Array.isArray(message.content) ? message.content : []).flatMap((block) => (block.type === "image" ? [block.data] : [])));
+	const sent = (messages: unknown[], to = model, branch: unknown[] = []) =>
+		withoutRefusedImages(messages as { content?: unknown }[], to, branch).flatMap((message) => (Array.isArray(message.content) ? message.content : []).flatMap((block) => (block.type === "image" ? [block.data] : [])));
 
 	it("takes a tool's images first and keeps the user's, then the user's when that request is refused too", () => {
 		const history: unknown[] = [user("mine"), tool("shot"), refusal()];
@@ -166,6 +166,25 @@ describe("what a refusal leaves out", () => {
 		expect(sent([user("a"), reply(), user("b"), refusal(LIMIT), user(), refusal(LIMIT)])).toEqual(["b"]);
 		expect(sent([user("a", "a"), refusal(LIMIT)])).toEqual(["a"]);
 		expect(sent([tool("a", "a"), refusal(LIMIT)])).toEqual(["a"]);
+	});
+
+	it("applies a notice where it stood when a fold or a compaction took it out of the context", () => {
+		const entries = (history: unknown[]) => (history as { role: string; timestamp: number }[]).map((message) =>
+			message.role === "custom" ? { ...message, type: "custom_message", timestamp: new Date(message.timestamp).toISOString() } : { type: "message", message },
+		);
+		const seen = (context: unknown[], history: unknown[]) => {
+			expect(untoldImages(context, model, entries(history))).toBeNull();
+			return sent(context, model, entries(history));
+		};
+		const history: unknown[] = [user("design"), reply(), user(), tool("shot"), refusal(), user()];
+		history.push(notice(history), reply(), tool("second"), reply(), user("mockup"));
+		const summary = { role: "user", content: [{ type: "text", text: "[folded]" }], timestamp: ++at };
+		// The turn with the notice is folded; the refusal before it stays, and is about the tool's image, not the design.
+		expect(seen([...history.slice(0, 5), summary, history[10]], history)).toEqual(["design", "mockup"]);
+		// An earlier turn is folded too: its later-stamped row does not pull the notice before the refusal.
+		expect(seen([history[0], history[1], summary, ...history.slice(3, 5), history[10]], history)).toEqual(["design", "mockup"]);
+		// Compacted: only the turn after the notice is left, whose tool image was never sent.
+		expect(seen([summary, ...history.slice(8)], history)).toEqual(["mockup"]);
 	});
 
 	it("falls back to the images accepted before when no new one explains the refusal", () => {

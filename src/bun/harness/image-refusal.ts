@@ -3,7 +3,7 @@ import { transientFailure } from "./retry";
 import type { ExtensionFactory } from "./turn";
 
 type Block = { type?: string; text?: unknown; data?: unknown; [key: string]: unknown };
-type Message = { role?: string; content?: unknown; stopReason?: string; errorMessage?: string; provider?: string; model?: string; customType?: string; details?: unknown; timestamp?: number; toolCallId?: string };
+type Message = { role?: string; content?: unknown; stopReason?: string; errorMessage?: string; provider?: string; model?: string; customType?: string; details?: unknown; timestamp?: number | string; toolCallId?: string };
 type ModelRef = { provider: string; id: string };
 
 /** What the model reads in place of an image it cannot take. */
@@ -97,26 +97,42 @@ function noticeOf(message: Message, model: ModelRef): ImagesLeftOut | null {
 	return details?.provider === model.provider && details.model === model.id && Array.isArray(details.images) ? (details as ImagesLeftOut) : null;
 }
 
+/** The context with each notice a fold or a compaction dropped back in its place: images it left out would else look accepted. */
+function withStoredNotices(context: readonly Message[], model: ModelRef, branch: readonly unknown[]): Message[] {
+	const messages = [...context];
+	const known = new Set(messages.flatMap((message) => JSON.stringify(noticeOf(message, model)) ?? []));
+	for (const entry of branch as readonly (Message & { type?: string })[]) {
+		const notice = entry.type === "custom_message" ? { ...entry, role: "custom" } : null;
+		const details = notice && noticeOf(notice, model);
+		if (!details || known.has(JSON.stringify(details))) continue;
+		// After the last older message: a summary row is stamped later than what follows it.
+		const at = new Date(entry.timestamp ?? 0).getTime();
+		let index = messages.length;
+		while (index > 0 && !(new Date(messages[index - 1].timestamp ?? Infinity).getTime() <= at)) index--;
+		messages.splice(index, 0, { ...notice, timestamp: at });
+	}
+	return messages;
+}
+
 /**
  * What `model`'s refusals in this history leave out, replayed in order. A refusal is about the images the model had not
  * answered before, a tool's ahead of the user's; one of their number, about the oldest. A notice then settles what it took out. `untold`: no notice says it yet.
- * `branch`: the session's entries, whose notices stand even when a compaction took them out of the context.
+ * `branch`: the session's entries, whose notices stand even when a fold or a compaction took them out of the context.
  */
-function replay(messages: readonly Message[], model: ModelRef, branch: readonly unknown[]): { isOut: (image: Image) => boolean; untold: ImagesLeftOut | null } | null {
+function replay(context: readonly Message[], model: ModelRef, branch: readonly unknown[]): { isOut: (image: Image) => boolean; untold: ImagesLeftOut | null } | null {
 	const ours = (message: Message) => message.role === "assistant" && message.provider === model.provider && message.model === model.id;
 	const refusalOf = (message: Message) => (ours(message) && message.stopReason === "error" ? imageRefusal(message.errorMessage) : null);
-	const stored = (branch as readonly (Message & { type?: string })[]).flatMap((entry) => (entry.type === "custom_message" ? (noticeOf({ ...entry, role: "custom" }, model) ?? []) : []));
-	if (stored.length === 0 && !messages.some((message) => refusalOf(message) || noticeOf(message, model))) return null;
+	const messages = withStoredNotices(context, model, branch);
+	if (!messages.some((message) => refusalOf(message) || noticeOf(message, model))) return null;
 
-	// A compaction can drop a notice and keep images it left out: without it they would look accepted.
-	const out = new Set<string>(stored.flatMap((notice) => notice.images));
-	let toolImages = stored.some((notice) => notice.toolImages === true);
+	const out = new Set<string>();
+	let toolImages = false;
 	const isOut = (image: Image) => out.has(image.key) || out.has(image.id) || (toolImages && image.role === "toolResult");
 	const accepted: Image[] = [];
 	let fresh: Image[] = [];
 	let untold: { mark: string; role: string }[] = [];
 	let tooMany = false;
-	let toolImagesTold = toolImages;
+	let toolImagesTold = false;
 	for (const message of messages) {
 		const refused = refusalOf(message);
 		const notice = noticeOf(message, model);
