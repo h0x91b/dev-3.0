@@ -615,6 +615,20 @@ describe("SpawnAgentModal", () => {
 			expect(mockedApi.request.spawnAgentInTask).not.toHaveBeenCalled();
 		});
 
+		it("does not spawn on Enter while Connect a provider is open over it", async () => {
+			const user = userEvent.setup();
+			renderModal();
+			await vi.waitFor(() => {
+				const agentBtn = document.getElementById("spawn-harness") as HTMLButtonElement;
+				expect(agentBtn?.textContent?.trim()).toBe("Claude");
+			});
+			await user.click(screen.getByRole("button", { name: "Model" }));
+			await user.click(screen.getByRole("option", { name: "+ Connect a provider…" }));
+			await screen.findByRole("heading", { name: "Connect a provider" });
+			await user.keyboard("{Enter}");
+			expect(mockedApi.request.spawnAgentInTask).not.toHaveBeenCalled();
+		});
+
 		it("does not spawn on Cmd/Ctrl/Shift+Enter", async () => {
 			renderModal();
 			await vi.waitFor(() => {

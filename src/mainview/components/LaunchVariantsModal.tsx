@@ -16,7 +16,7 @@ import { useT } from "../i18n";
 import { trackAgentLaunched, trackEvent } from "../analytics";
 import posthog from "../posthog";
 import { useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
-import { useFocusTrap } from "../utils/useFocusTrap";
+import { isTopmostTrap, useFocusTrap } from "../utils/useFocusTrap";
 import { useReducedMotion } from "../utils/useReducedMotion";
 import HelpSpot from "./HelpSpot";
 import Tooltip from "./Tooltip";
@@ -214,8 +214,9 @@ function LaunchVariantsModal({
 	useEffect(() => {
 		function handleKey(e: KeyboardEvent) {
 			if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
-				// A control already handled it (a Select picking a row that opens a dialog).
-				if (e.defaultPrevented) return;
+				// A control already handled it (a Select picking a row that opens a dialog),
+				// or a dialog opened over this one (Connect a provider) owns the key.
+				if (e.defaultPrevented || !isTopmostTrap(trapRef.current)) return;
 				// Only an "implicit" Enter (nothing interactive focused) should launch.
 				// If the user tab-focused a control, Enter must trigger that control's
 				// own action — the agent/config pickers render as <button> (Select.tsx),

@@ -717,6 +717,17 @@ describe("LaunchVariantsModal", () => {
 			await vi.waitFor(() => expect(mockedApi.request.spawnVariants).toHaveBeenCalledTimes(1));
 		});
 
+		it("Enter while Connect a provider is open over it does not launch", async () => {
+			const user = userEvent.setup();
+			mockedApi.request.spawnVariants.mockResolvedValue([]);
+			renderModal(makeProject());
+			await user.click(getModelButtons()[0]);
+			await user.click(screen.getByRole("option", { name: "+ Connect a provider…" }));
+			await screen.findByRole("heading", { name: "Connect a provider" });
+			await user.keyboard("{Enter}");
+			expect(mockedApi.request.spawnVariants).not.toHaveBeenCalled();
+		});
+
 		it("Enter does not trigger launch when the Cancel button is focused", async () => {
 			mockedApi.request.spawnVariants.mockResolvedValue([]);
 			renderModal(makeProject());
