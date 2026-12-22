@@ -47,6 +47,7 @@ import { branchForEdit, undoUnsentEdit } from "./edit";
 import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-tool";
 import { DISCUSSION_EXTENSION, discussionExtension, type HarnessDiscussionHost } from "./discussion-tool";
 import { askUserIdle, TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
+import { type ActingBudget, astraMost, budgetOnModel, limitsOfBudget, modelContext } from "../../shared/harness-context-budget";
 import { type HarnessContextLimits, isChatgptAstra, limitsForModel, limitsOnWindow, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
 import type { SoftLimit } from "./meter";
 
@@ -87,29 +88,35 @@ export interface OwnCompactionSettings {
 
 /**
  * pi's per-model `reserveTokens` for the hard limit, for every model the account has. A threshold the account's own pi
- * settings set explicitly wins: for every model when set globally, for one model when set for it.
+ * settings set explicitly wins: for every model when set globally, for one model when set for it. The user's own token
+ * limits (`hardTokens`) already took it into account.
  */
 export function hardLimitOverrides(
 	models: readonly { provider: string; id: string; contextWindow: number }[],
 	limitsFor: (modelKey: string, contextWindow: number) => HarnessContextLimits,
 	own: OwnCompactionSettings = {},
 ): Record<string, { reserveTokens: number }> {
-	if (typeof own.reserveTokens === "number") return {};
 	return Object.fromEntries(
-		models
-			.map((model) => ({ key: `${model.provider}/${model.id}`, window: model.contextWindow }))
-			.filter(({ key, window }) => window > 0 && typeof own.modelOverrides?.[key]?.reserveTokens !== "number")
-			.map(({ key, window }) => {
-				const { hard, atHard } = limitsFor(key, window);
-				return [key, { reserveTokens: reserveTokensFor(window, hard, atHard) }];
-			}),
+		models.flatMap((model) => {
+			const [key, window] = [`${model.provider}/${model.id}`, model.contextWindow];
+			if (!(window > 0)) return [];
+			const { hard, atHard, hardTokens } = limitsFor(key, window);
+			// pi compacts only past its point: one token more acts on reaching it.
+			if (hardTokens !== undefined) return [[key, { reserveTokens: window - hardTokens + 1 }]];
+			return ownReserve(key, own) !== null ? [] : [[key, { reserveTokens: reserveTokensFor(window, hard, atHard) }]];
+		}),
 	);
+}
+
+/** The `reserveTokens` the account's own pi settings name for a model, as pi resolves them. */
+function ownReserve(modelKey: string | null, own: OwnCompactionSettings): number | null {
+	const reserve = (modelKey ? own.modelOverrides?.[modelKey]?.reserveTokens : undefined) ?? own.reserveTokens;
+	return typeof reserve === "number" ? reserve : null;
 }
 
 /** Where pi compacts for one model: the hard limit, or null when the account's own pi settings decide (off, or their own threshold). */
 export function compactsAt(modelKey: string | null, hard: number, own: OwnCompactionSettings = {}): number | null {
-	if (own.enabled === false || typeof own.reserveTokens === "number") return null;
-	return modelKey && typeof own.modelOverrides?.[modelKey]?.reserveTokens === "number" ? null : hard;
+	return own.enabled === false || ownReserve(modelKey, own) !== null ? null : hard;
 }
 
 /** The meter's soft limit; none for a subagent, which has no context tools to act on it. */
@@ -121,6 +128,7 @@ export function meterLimits(
 	if (request.subagent) return null;
 	return (modelKey, contextWindow) => {
 		const set = limitsFor(modelKey, contextWindow);
+		if (set.hardTokens !== undefined) return { soft: set.soft, compactsAt: own.enabled === false ? null : set.hard, ...(set.target !== undefined ? { target: set.target } : {}) };
 		if (compactsAt(modelKey, set.hard, own) === null) return { soft: set.soft, compactsAt: null, ...(set.target !== undefined ? { target: set.target } : {}) };
 		// The words name where pi really compacts on this window, and warn before it (review 2690 N-b).
 		const acting = limitsOnWindow(set, contextWindow ?? 0);
@@ -325,6 +333,8 @@ export interface HarnessTurnHooks {
 	onConfirm?: (message: HarnessConfirmMessage) => void;
 	/** Runs on the account's runtime before the model is resolved: the worker puts the live model list in. */
 	prepareRuntime?: (runtime: Awaited<ReturnType<PiModule["ModelRuntime"]["create"]>>) => Promise<void>;
+	/** The largest window the account's own list names for a model (GPT-6.3 Astra on ChatGPT). */
+	listedMaxWindow?: (provider: string, id: string) => number | undefined;
 	/** Shared with the turn's subagents: one live confirm open at a time. Absent: the turn makes its own. */
 	confirmQueue?: ConfirmQueue;
 	/** Answers a `task_watch` call on the host; without it, or without `request.taskWatch`, the tool does not exist. */
@@ -679,13 +689,35 @@ export function startHarnessTurn(
 			const slash = modelKey?.indexOf("/") ?? -1;
 			return !!modelKey && slash > 0 && onAstra({ provider: modelKey.slice(0, slash), id: modelKey.slice(slash + 1) });
 		};
-		const limitsFor = (modelKey: string | null, contextWindow: number | null) => limitsForModel(request.contextLimits, modelKey, { contextWindow, chatgptAstra: astraKey(modelKey) });
 		const caps = readContextCaps(agentDir);
 		const withCap = <M extends { provider: string; id: string; contextWindow: number }>(model: M): M => (onAstra(model) ? cappedModel(model, caps) : model);
 		const ownCompaction = (settingsManager.getGlobalSettings().compaction ?? {}) as OwnCompactionSettings;
+		/** The window a model runs on without the user's own token limits, from the account's list: a session's copy may already be lowered. */
+		const standardWindow = (model: { provider: string; id: string; contextWindow: number }) => withCap(modelRuntime.getModel(model.provider, model.id) ?? model).contextWindow;
+		/** The user's own token limits as they act on a model; null without any. */
+		const budgetFor = (model: { provider: string; id: string; contextWindow: number }): ActingBudget | null => {
+			if (!request.contextBudget) return null;
+			const window = standardWindow(model);
+			if (!(window > 0)) return null;
+			const key = `${model.provider}/${model.id}`;
+			const astra = onAstra(model);
+			const facts = { window, chatgptAstra: astra, ...(astra ? astraMost(hooks.listedMaxWindow?.(model.provider, model.id), caps.get(key)) : {}), pi: { off: ownCompaction.enabled === false, reserve: ownReserve(key, ownCompaction) } };
+			return budgetOnModel(request.contextBudget, modelContext(request.contextLimits, key, facts));
+		};
+		const onWindow = <M extends { provider: string; id: string; contextWindow: number }>(model: M): M => {
+			const budget = budgetFor(model);
+			return budget ? { ...model, contextWindow: budget.ceiling } : withCap(model);
+		};
+		const limitsFor = (modelKey: string | null, contextWindow: number | null): HarnessContextLimits => {
+			const slash = modelKey?.indexOf("/") ?? -1;
+			const model = request.contextBudget && modelKey && slash > 0 ? modelRuntime.getModel(modelKey.slice(0, slash), modelKey.slice(slash + 1)) : undefined;
+			const budget = model && budgetFor(model);
+			return budget ? limitsOfBudget(budget) : limitsForModel(request.contextLimits, modelKey, { contextWindow, chatgptAstra: astraKey(modelKey) });
+		};
+		const runsOwnWindow = (model: { provider: string; id: string }) => request.contextBudget !== undefined || onAstra(model);
 		const limitsNow = meterLimits(request, limitsFor, ownCompaction);
 		// This route's window is dev3's own and may drop during a turn: the entry keeps which one its limits belong to.
-		const meterNow = limitsNow && ((modelKey: string | null, contextWindow: number | null): SoftLimit => ({ ...limitsNow(modelKey, contextWindow), ...(contextWindow !== null && astraKey(modelKey) ? { window: contextWindow } : {}) }));
+		const meterNow = limitsNow && ((modelKey: string | null, contextWindow: number | null): SoftLimit => ({ ...limitsNow(modelKey, contextWindow), ...(contextWindow !== null && (request.contextBudget || astraKey(modelKey)) ? { window: contextWindow } : {}) }));
 		const meterBefore = meterLimits(request, (modelKey, contextWindow) => limitsForModel(request.contextLimits, modelKey, { contextWindow, defaults: PRE_RECORD_CONTEXT_LIMITS, families: false }), ownCompaction);
 		const settingsOverrides = {
 			...PI_PRIVACY_SETTINGS,
@@ -693,7 +725,7 @@ export function startHarnessTurn(
 			retry: { provider: { maxRetries: 0 } },
 			...(request.defaultTools ? { defaultTools: request.defaultTools } : {}),
 			// The hard limit: pi's auto-compaction fires past `hard` of each model's window, whichever model the turn uses.
-			compaction: { modelOverrides: hardLimitOverrides(modelRuntime.getModels().map(withCap), limitsFor, ownCompaction) },
+			compaction: { modelOverrides: hardLimitOverrides(modelRuntime.getModels().map(onWindow), limitsFor, ownCompaction) },
 		};
 		pinSettingsOverrides(settingsManager, settingsOverrides);
 		settingsManager.getRetrySettings = retries.settings;
@@ -761,6 +793,7 @@ export function startHarnessTurn(
 											onBatch: undefined,
 											whileLoadingCode,
 											prepareRuntime,
+											listedMaxWindow: hooks.listedMaxWindow,
 											// Shared: one card open at a time across the turn and its children.
 											confirmQueue,
 											// Wrapped: the child asks through the parent's card, labelled with who is asking.
@@ -811,7 +844,7 @@ export function startHarnessTurn(
 							{ name: CONTEXT_EXTENSION, factory: contextExtension(skills.held, ledger) },
 							{ name: SKILLS_EXTENSION, factory: skills.factory },
 						]),
-				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined, onAstra) },
+				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined, runsOwnWindow) },
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
 				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, ledger, stamp: async (branch, call) => {
 					const idle = request.taskWatch && callTaskWatch && !request.subagent ? await askUserIdle(callTaskWatch) : undefined;
@@ -863,14 +896,14 @@ export function startHarnessTurn(
 		// What dev3 steers back after a compaction (the style, the skills) goes with one reply, not one reply each.
 		session.agent.steeringMode = "all";
 		if (request.approvals) guardTools(session);
-		if (session.model) session.agent.state.model = withCap(session.model);
-		guardRequestSize(pi, session, onAstra);
+		if (session.model) session.agent.state.model = onWindow(session.model);
+		guardRequestSize(pi, session, runsOwnWindow);
 		/** Pins the limits the meter's next lines are written with: the turn's model on its window. */
 		const pinMeterLimits = (live: AgentSession) => {
 			if (!meterNow || !meterBefore || !live.model) return;
 			const modelKey = `${live.model.provider}/${live.model.id}`;
 			const window = live.model.contextWindow > 0 ? live.model.contextWindow : null;
-			recordMeterLimits(live.sessionManager, meterNow(modelKey, window), meterBefore(modelKey, window));
+			recordMeterLimits(live.sessionManager, meterNow(modelKey, window), meterBefore(modelKey, window), window === null ? undefined : { now: window, standard: standardWindow(live.model) });
 		};
 		/** The provider refused a request for its size: from here on this account's window is what it takes. pi's own recovery follows. */
 		const learnCap = (live: AgentSession, reply: { stopReason?: string; errorMessage?: string; provider: string; model: string }) => {
@@ -881,7 +914,7 @@ export function startHarnessTurn(
 			if (cap === null) return;
 			const key = `${model.provider}/${model.id}`;
 			caps.set(key, cap);
-			const lowered = withCap(model);
+			const lowered = onWindow(model);
 			live.agent.state.model = lowered;
 			Object.assign(settingsOverrides.compaction.modelOverrides, hardLimitOverrides([lowered], limitsFor, ownCompaction));
 			settingsManager.applyOverrides(settingsOverrides);

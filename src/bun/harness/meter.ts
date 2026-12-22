@@ -102,12 +102,15 @@ interface BranchEntry {
  * What a limits entry stores; the first one on a branch also keeps what the lines before it were written with.
  * `repeat` marks lines that name the soft limit on every line at or above it; an entry without it, from an older
  * build, keeps its lines naming the limit only where it was crossed, as they were sent. `words` is the version of the
- * soft-limit words its lines carry; an entry without it wrote version 1.
+ * soft-limit words its lines carry; an entry without it wrote version 1. `shown`: the window its lines name, kept once a
+ * user's own ceiling moved it, with `shownBefore` for every line before; without it lines name the model's current window.
  */
 export interface LimitsRecord extends SoftLimit {
 	before?: SoftLimit;
 	repeat?: true;
 	words?: MeterWords;
+	shown?: number;
+	shownBefore?: number;
 }
 
 /**
@@ -124,6 +127,8 @@ export const METER_WORDS: MeterWords = 7;
 export interface LineLimits extends SoftLimit {
 	repeat: boolean;
 	words: MeterWords;
+	/** The window the line names, where it is pinned. */
+	shown?: number;
 	/** Where the conversation's cleanup stood at that line; words 5 and later say nothing without it. */
 	cleanup?: CleanupState;
 }
@@ -139,17 +144,21 @@ const sameLimits = (a: SoftLimit, b: SoftLimit) => a.soft === b.soft && a.compac
 /**
  * Pins the limits this turn's meter lines use, so a changed setting or default never rewrites a line already sent and the
  * prompt cache holds: only lines after the entry change. Appends nothing while they still match the newest entry.
+ * `windows`: the one the turn runs on and the one it would without the user's own ceiling; the first difference pins it.
  */
 export function recordMeterLimits(
 	manager: { getBranch(): unknown[]; appendCustomEntry(customType: string, data?: unknown): string },
 	current: SoftLimit,
 	before: SoftLimit,
+	windows?: { now: number; standard: number },
 ): boolean {
 	const records = (manager.getBranch() as BranchEntry[]).flatMap((entry) => limitsRecordOf(entry) ?? []);
 	const latest = records[records.length - 1];
-	if (latest?.repeat && (latest.words ?? 1) === METER_WORDS && sameLimits(latest, current)) return false;
+	const pinned = records.some((record) => record.shown !== undefined);
+	const shown = windows && (pinned || windows.now !== windows.standard) ? windows.now : undefined;
+	if (latest?.repeat && (latest.words ?? 1) === METER_WORDS && sameLimits(latest, current) && latest.shown === shown) return false;
 	const tokenBased = { ...(current.target !== undefined ? { target: current.target } : {}), ...(current.window !== undefined ? { window: current.window } : {}) };
-	const record: LimitsRecord = { soft: current.soft, compactsAt: current.compactsAt, ...tokenBased, repeat: true, words: METER_WORDS };
+	const record: LimitsRecord = { soft: current.soft, compactsAt: current.compactsAt, ...tokenBased, repeat: true, words: METER_WORDS, ...(shown !== undefined ? { shown } : {}), ...(shown !== undefined && !pinned ? { shownBefore: windows?.standard } : {}) };
 	manager.appendCustomEntry(LIMITS_ENTRY_TYPE, latest ? record : { ...record, before: { soft: before.soft, compactsAt: before.compactsAt } });
 	return true;
 }
@@ -294,13 +303,14 @@ function cleanupEvent(entry: BranchEntry): CleanupEvent | null {
  */
 function cleanupAtLines(branch: readonly BranchEntry[], context: readonly MeterMessage[], legacy: SoftLimit, window: number): (end: number) => CleanupState {
 	const before = new Map<string, CleanupState>();
-	let limits = cleanupLimits(legacy, 1, window);
+	const unpinned = branch.map(limitsRecordOf).find((record) => record?.shown !== undefined)?.shownBefore ?? window;
+	let limits = cleanupLimits(legacy, 1, unpinned);
 	let state = NO_CLEANUP;
 	for (const entry of branch) {
 		if (entry.type === "message" && entry.message?.role === "assistant" && !before.has(key(entry.message))) before.set(key(entry.message), state);
 		const record = limitsRecordOf(entry);
 		if (record) {
-			limits = cleanupLimits(record, record.words ?? 1, window);
+			limits = cleanupLimits(record, record.words ?? 1, record.shown ?? unpinned);
 			state = cleanupUnder(state, limits);
 			continue;
 		}
@@ -344,9 +354,11 @@ export function styleAtLines(branch: readonly BranchEntry[], context: readonly M
  */
 export function limitsAtLines(branch: readonly BranchEntry[], context: readonly MeterMessage[], fallback: SoftLimit, contextWindow: number | null): (end: number) => LineLimits {
 	const records = placedEntries(branch, context, limitsRecordOf);
-	const placed = records.map(({ at, value }) => ({ at, limits: { soft: value.soft, compactsAt: value.compactsAt, ...(typeof value.target === "number" ? { target: value.target } : {}), repeat: value.repeat === true, words: value.words ?? 1 } as LineLimits }));
+	const unpinned = records.find(({ value }) => value.shown !== undefined)?.value.shownBefore;
+	const shownOn = (window = unpinned) => (window !== undefined ? { shown: window } : {});
+	const placed = records.map(({ at, value }) => ({ at, limits: { soft: value.soft, compactsAt: value.compactsAt, ...(typeof value.target === "number" ? { target: value.target } : {}), repeat: value.repeat === true, words: value.words ?? 1, ...shownOn(value.shown) } as LineLimits }));
 	const legacy = records[0]?.value.before ?? fallback;
-	const start: LineLimits = { soft: legacy.soft, compactsAt: legacy.compactsAt, repeat: false, words: 1 };
+	const start: LineLimits = { soft: legacy.soft, compactsAt: legacy.compactsAt, repeat: false, words: 1, ...shownOn() };
 	const cleanupAt = contextWindow === null ? null : cleanupAtLines(branch, context, legacy, contextWindow);
 	return (end) => {
 		let limits = start;
@@ -659,7 +671,7 @@ export function withMeters<M extends MeterMessage>(
 	let beforeLimits: SoftLimit | null = null;
 	const line = (end: number): MeterLine => {
 		const limits = typeof limitsAt === "function" ? limitsAt(end) : limitsAt;
-		const meter = meterAt(context, end, hidden, contextWindow, pricing);
+		const meter = meterAt(context, end, hidden, limits?.shown ?? contextWindow, pricing);
 		const now = fullness(meter);
 		const past = limits !== null && now !== null && now >= limits.soft;
 		const says = limits !== null && limits.repeat && limits.words >= 5 ? true : past && (limits.repeat || !(before !== null && before >= limits.soft && beforeLimits !== null && sameLimits(beforeLimits, limits)));

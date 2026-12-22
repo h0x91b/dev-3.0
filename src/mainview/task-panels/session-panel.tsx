@@ -18,6 +18,7 @@ import { pendingDecisions, waitingApproval } from "../harness/decision-count";
 import { refreshHarnessUsage, useHarnessUsage } from "../harness/usage-live";
 import { contextPercent, contextSummary, liveContext } from "../harness/ComposerUsageMeter";
 import { formatTokens, formatUsd } from "../harness/composer-commands";
+import type { HarnessContextBudgets } from "../../shared/harness-context-budget";
 import { useNextHarnessModel } from "../harness/model-lists";
 
 export const SESSION_PANEL_ID = "builtin:session-panel";
@@ -80,7 +81,7 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 				)}
 				{waitsOnUser && since}
 				{hasGit && <FilesSection files={files} onOpen={openFile} />}
-				{conversation && <UsageSection projectId={task.projectId} taskId={taskId} choice={conversation.composer.choice} />}
+				{conversation && <UsageSection projectId={task.projectId} taskId={taskId} choice={conversation.composer.choice} budgets={conversation.composer.contextBudgets} />}
 			</div>
 		</div>
 	);
@@ -348,10 +349,10 @@ function UsageRow({ label, value, hint }: { label: string; value: string; hint?:
  * What the session used, from the same live store as the composer's meter, so the two never disagree.
  * Absent until a reply has spent anything; a failed read with nothing to show says so, with Retry.
  */
-function UsageSection({ projectId, taskId, choice }: { projectId: string; taskId: string; choice: HarnessComposerChoice | null }) {
+function UsageSection({ projectId, taskId, choice, budgets }: { projectId: string; taskId: string; choice: HarnessComposerChoice | null; budgets: HarnessContextBudgets | undefined }) {
 	const t = useT();
 	const { usage, error } = useHarnessUsage(projectId, taskId, choice?.accountId ?? null);
-	const model = useNextHarnessModel(choice);
+	const model = useNextHarnessModel(choice, budgets);
 	if (!usage) {
 		if (!error) return null;
 		return (

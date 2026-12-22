@@ -102,10 +102,11 @@ describe("ComposerUsageMeter context fill", () => {
 			expect(renderMeter(usage(189_000, { limits }), capped)).toHaveTextContent("26% left until compaction");
 		});
 
-		it("takes the point the last turn ran with, and the model's where the record leaves it to pi's settings", () => {
-			expect(renderMeter(usage(150_000, { limits: { ...limits, compactAt: 300_000 } }), astra)).toHaveTextContent("50% left until compaction");
-			cleanup();
-			expect(renderMeter(usage(150_000, { limits: { ...limits, compactAt: null } }), { ...astra, limits: { ...limits, compactAt: 500_000 } })).toHaveTextContent("70% left until compaction");
+		it("takes the next turn's point over the one the last turn ran with on the same window", async () => {
+			const meter = renderMeter(usage(150_000, { limits }), { ...astra, limits: { ...limits, cleanupAt: 200_000, compactAt: 300_000 } });
+			expect(meter).toHaveTextContent("50% left until compaction");
+			await openPanel(meter);
+			expect(screen.getByTestId("harness-usage-limits")).toHaveTextContent("Cleanup from 200k, compacts at 300k");
 		});
 
 		it("measures against the window when compaction is off", async () => {

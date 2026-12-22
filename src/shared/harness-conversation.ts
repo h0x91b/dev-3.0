@@ -2,6 +2,7 @@ import type { ChatHandoff } from "./harness-chats";
 import type { HarnessDiscussion, HarnessDiscussionPart } from "./harness-discussions";
 import type { HarnessMcpProblem } from "./harness-mcp";
 import type { HarnessContextManifest } from "./harness-context";
+import type { HarnessContextBudgets, ModelContext } from "./harness-context-budget";
 import type { HarnessSignInKind } from "./harness-accounts";
 
 /**
@@ -471,6 +472,20 @@ export interface HarnessModelOption extends HarnessModelRef {
 	limits?: HarnessUsageLimits;
 	/** What a chat with no model picked runs on this account. No model has it when the user must pick one. */
 	isDefault?: true;
+	/** Its standard token limits and what the user's own may reach; absent with an unknown window. */
+	context?: ModelContext;
+}
+
+/** What saving token limits did; `changed`: another window saved first, so nothing was written and `composer` is the current state. */
+export interface HarnessContextBudgetSaved {
+	composer: HarnessComposerState;
+	changed: boolean;
+}
+
+/** Token limits were saved: the set every chat shares, and the exception of the one chat it was saved from. */
+export interface HarnessContextBudgetChange {
+	taskId: string;
+	budgets: HarnessContextBudgets;
 }
 
 /**
@@ -612,6 +627,8 @@ export interface HarnessComposerState {
 	account: { id: string; label: string | null; email: string | null; signedIn: boolean; status: HarnessAccountStatus; signIns?: HarnessSignInKind[] } | null;
 	/** Null when that account cannot run a turn: the composer is disabled and names it. */
 	choice: HarnessComposerChoice | null;
+	/** The user's own token limits: every chat's, and this chat's exception. */
+	contextBudgets?: HarnessContextBudgets;
 	/** Every dev3 harness account, to switch to from the composer; only a signed-in one can be picked. */
 	accounts?: HarnessComposerAccount[];
 }

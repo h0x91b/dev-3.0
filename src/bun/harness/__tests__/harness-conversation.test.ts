@@ -397,6 +397,89 @@ describe("harness conversations", () => {
 		expect(requests[0].contextLimits).toEqual(setting);
 	});
 
+	describe("the user's own token limits", () => {
+		const SHARED = { target: 100_000, cleanup: 200_000, compact: 300_000, ceiling: 700_000 };
+		const OWN = { ...SHARED, compact: 250_000 };
+		/** The shared file and one chat's record, as two windows of dev3 share them. */
+		const store = () => {
+			const state: { shared: typeof SHARED | null; chat: typeof SHARED | null; changes: unknown[] } = { shared: null, chat: null, changes: [] };
+			const contextBudget: ConversationDeps["contextBudget"] = {
+				shared: () => state.shared,
+				change: (change) => change(state.shared, (next) => void (state.shared = next)),
+				saveChat: async (_ids, expected, next) => {
+					if (JSON.stringify(state.chat) !== JSON.stringify(expected)) return null;
+					state.chat = next;
+					return current();
+				},
+				model: (_account, model) => ({ standard: SHARED, most: model.contextWindow ?? 0, mostFrom: "window", pi: { off: false, reserve: null } }),
+				changed: (change) => void state.changes.push(change),
+			};
+			const current = () => ({ ...task, harnessContextBudget: state.chat });
+			return { state, current, over: { contextBudget, reloadTask: async () => current() } };
+		};
+		const none = { shared: null, chat: null };
+
+		it("runs a turn on the chat's own set, else the shared one, and says which the composer shows", async () => {
+			const { state, current, over } = store();
+			const { conversations } = service(over);
+			for (const [shared, chat, expected] of [[null, null, undefined], [SHARED, null, SHARED], [SHARED, OWN, OWN]] as const) {
+				Object.assign(state, { shared, chat });
+				expect((await conversations.composer(project, current())).contextBudgets).toEqual({ shared, chat });
+				await conversations.send(project, current(), "hi");
+				release();
+				await settledPushes();
+				expect(requests[requests.length - 1].contextBudget).toEqual(expected);
+			}
+		});
+
+		it("saves over what the window showed, tells the other chats, and leaves a running turn on its own", async () => {
+			const { state, current, over } = store();
+			const { conversations } = service(over);
+			await conversations.send(project, current(), "hi");
+			const saved = await conversations.setContextBudget(project, current(), none, { shared: SHARED, chat: null });
+			expect(saved).toMatchObject({ changed: false, composer: { contextBudgets: { shared: SHARED, chat: null } } });
+			expect(state.changes).toEqual([{ taskId: "t1", budgets: { shared: SHARED, chat: null } }]);
+			expect(requests).toHaveLength(1);
+			expect(requests[0].contextBudget).toBeUndefined();
+			release();
+			await settledPushes();
+		});
+
+		it("writes nothing when another window saved first, in either place", async () => {
+			const { state, current, over } = store();
+			const { conversations } = service(over);
+			Object.assign(state, { shared: SHARED });
+			expect(await conversations.setContextBudget(project, current(), none, { shared: null, chat: OWN })).toMatchObject({ changed: true, composer: { contextBudgets: { shared: SHARED, chat: null } } });
+			const stale = current();
+			state.chat = OWN;
+			expect(await conversations.setContextBudget(project, stale, { shared: SHARED, chat: null }, { shared: OWN, chat: SHARED })).toMatchObject({ changed: true, composer: { contextBudgets: { shared: SHARED, chat: OWN } } });
+			expect([state.shared, state.chat, state.changes]).toEqual([SHARED, OWN, []]);
+		});
+
+		it("drops a chat's exception without touching the shared set, and says nothing when nothing changed", async () => {
+			const { state, current, over } = store();
+			const { conversations } = service(over);
+			Object.assign(state, { shared: SHARED, chat: OWN });
+			await conversations.setContextBudget(project, current(), { shared: SHARED, chat: OWN }, { shared: SHARED, chat: OWN });
+			expect(state.changes).toEqual([]);
+			await conversations.setContextBudget(project, current(), { shared: SHARED, chat: OWN }, { shared: SHARED, chat: null });
+			expect([state.shared, state.chat]).toEqual([SHARED, null]);
+		});
+
+		it("refuses a set out of order before it writes anything", async () => {
+			const { state, current, over } = store();
+			await expect(service(over).conversations.setContextBudget(project, current(), none, { shared: { ...SHARED, cleanup: 300_000 }, chat: null })).rejects.toThrow("out of order");
+			expect(state.shared).toBeNull();
+		});
+
+		it("holds a message to the acting ceiling, not the model's larger window", async () => {
+			const { state, current, over } = store();
+			state.shared = { target: 10_000, cleanup: 20_000, compact: 40_000, ceiling: 60_000 };
+			const { conversations } = service({ ...over, defaultModel: () => null }, undefined, null, { models: () => [{ provider: "fake", id: "big", name: "Big", contextWindow: 400_000 }] as never });
+			await expect(conversations.send(project, current(), "x".repeat(300_000))).rejects.toThrow("60,000 window");
+		});
+	});
+
 	it("keeps every effort level a model lists, up to xhigh and max, and drops only names pi does not have", async () => {
 		const astra = ["minimal", "low", "medium", "high", "xhigh", "max"];
 		const listed = [

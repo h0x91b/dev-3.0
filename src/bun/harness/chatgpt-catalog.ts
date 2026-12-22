@@ -235,6 +235,10 @@ interface ProviderCatalogState {
 /** One account's fetched lists, by provider id. */
 export type ChatgptCatalogState = Record<string, ProviderCatalogState>;
 
+/** The largest window the account's own list names for a model; undefined when it names none or was never read. */
+export const listedMaxWindow = (state: ChatgptCatalogState, provider: string, id: string): number | undefined =>
+	state[provider]?.cache?.models.find((model) => model.slug === id)?.maxContextWindow;
+
 async function applySource(
 	runtime: CatalogRuntime,
 	source: ChatgptCatalogSource,

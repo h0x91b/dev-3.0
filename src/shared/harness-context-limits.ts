@@ -11,6 +11,8 @@ export interface HarnessContextLimits {
 	target?: number;
 	/** Compact on reaching `hard`; absent: only past it, as pi compares. */
 	atHard?: true;
+	/** The compaction point to the token, set with the user's own token limits (`harness-context-budget.ts`): it wins over the account's pi settings, which were already weighed in. */
+	hardTokens?: number;
 }
 
 /** Warn at 80 %, compact at 95 %: on a window under ~328k pi's reserve floor moves the compaction point lower ({@link effectiveHard}). */

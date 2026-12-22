@@ -15,6 +15,7 @@ import type { TranslationKey } from "../i18n";
 import { useLocale, useT } from "../i18n";
 import { contextSummary } from "../harness/ComposerUsageMeter";
 import { formatTokens } from "../harness/composer-commands";
+import type { HarnessContextBudgets } from "../../shared/harness-context-budget";
 import { useNextHarnessModel } from "../harness/model-lists";
 import { useHarnessUsage } from "../harness/usage-live";
 import { HARNESS_EVENT, useHarnessConversation } from "../harness/useHarnessConversation";
@@ -119,6 +120,7 @@ function ContextBody({ projectId, taskId, worktreePath }: { projectId: string; t
 	const { loaded, reload } = useHarnessContext(projectId, taskId);
 	const { state } = useHarnessConversation(projectId, taskId);
 	const choice = state.status === "ready" ? state.conversation.composer.choice : null;
+	const budgets = state.status === "ready" ? state.conversation.composer.contextBudgets : undefined;
 	const [open, setOpen] = useState<ReadonlySet<HarnessContextSection>>(OPEN_BY_DEFAULT);
 	const toggle = (section: HarnessContextSection) =>
 		setOpen((current) => {
@@ -142,7 +144,7 @@ function ContextBody({ projectId, taskId, worktreePath }: { projectId: string; t
 					</Section>
 				) : (
 					<>
-						<SummarySection projectId={projectId} taskId={taskId} manifest={loaded.manifest} choice={choice} />
+						<SummarySection projectId={projectId} taskId={taskId} manifest={loaded.manifest} choice={choice} budgets={budgets} />
 						{HARNESS_CONTEXT_SECTIONS.map((section) => (
 							<ItemsSection
 								key={section}
@@ -173,11 +175,11 @@ function SummaryRow({ label, value, testId }: { label: string; value: string; te
 }
 
 /** How much the loaded list takes, the measured context beside it, and when the list was taken. */
-function SummarySection({ projectId, taskId, manifest, choice }: { projectId: string; taskId: string; manifest: HarnessContextManifest; choice: HarnessComposerChoice | null }) {
+function SummarySection({ projectId, taskId, manifest, choice, budgets }: { projectId: string; taskId: string; manifest: HarnessContextManifest; choice: HarnessComposerChoice | null; budgets: HarnessContextBudgets | undefined }) {
 	const t = useT();
 	const [locale] = useLocale();
 	const { usage } = useHarnessUsage(projectId, taskId, choice?.accountId ?? null);
-	const model = useNextHarnessModel(choice);
+	const model = useNextHarnessModel(choice, budgets);
 	const loadedTokens = sum(manifest.items);
 	const at = new Date(manifest.at);
 	const time = Number.isNaN(at.getTime()) ? "" : new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);

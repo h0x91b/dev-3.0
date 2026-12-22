@@ -10,11 +10,13 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AWS_FILE_ENV_KEYS, bedrockProfileEnv } from "../../shared/aws-profiles";
+import { modelContext } from "../../shared/harness-context-budget";
 import { chatgptAstraPoints, type HarnessContextLimitsSetting, type HarnessContextLimitsState, parseContextLimitsSetting } from "../../shared/harness-context-limits";
 import { harnessAccountEmail, type HarnessAccountInfo, type HarnessAccountsState, parseHarnessSignIns, type HarnessSignIn } from "../../shared/harness-accounts";
 import { createLogger } from "../logger";
 import { DEV3_HOME } from "../paths";
 import { readProfileEmails } from "./account-profile";
+import type { HarnessModelInfo } from "./protocol";
 import type { HarnessAccount } from "./runner";
 
 const log = createLogger("harness-accounts");
@@ -130,18 +132,25 @@ export function piCompactionOff(id: string, root: string = defaultHarnessAccount
 	return settings?.compaction?.enabled === false;
 }
 
-/** The account's models with the token points GPT-6.3 Astra on ChatGPT runs on, so a view knows them before its first turn. */
-export function withAstraLimits(models: readonly HarnessModelOption[], id: string, root: string = defaultHarnessAccountsRoot()): HarnessModelOption[] {
-	if (!models.some((model) => model.chatgptAstra)) return [...models];
+/**
+ * The account's models with their token limits, so a view knows them before a first turn: what the user's own may reach
+ * for each, and the points GPT-6.3 Astra on ChatGPT runs on without any.
+ */
+export function withContextLimits<M extends ListedModel>(models: readonly M[], id: string, root: string = defaultHarnessAccountsRoot()): (Omit<M, "most"> & Pick<HarnessModelOption, "limits" | "context">)[] {
 	const setting = readHarnessContextLimits(id, root);
 	const reserve = readPiCompactionReserve(id, root);
 	const off = piCompactionOff(id, root);
-	return models.map((model) => {
-		if (!model.chatgptAstra || !model.contextWindow) return model;
+	return models.map(({ most, ...model }) => {
+		if (!model.contextWindow) return model;
 		const key = `${model.provider}/${model.id}`;
-		return { ...model, limits: chatgptAstraPoints(setting, key, model.contextWindow, { off, reserve: reserve.models[key] ?? reserve.global }) };
+		const pi = { off, reserve: reserve.models[key] ?? reserve.global };
+		const context = modelContext(setting, key, { window: model.contextWindow, chatgptAstra: model.chatgptAstra === true, ...(most ? { most: most.tokens, mostFrom: most.from } : {}), pi });
+		return { ...model, context, ...(model.chatgptAstra ? { limits: chatgptAstraPoints(setting, key, model.contextWindow, pi) } : {}) };
 	});
 }
+
+/** A listed model, with the most it may be given where the worker names that apart from its window. */
+type ListedModel = Pick<HarnessModelInfo, "provider" | "id" | "contextWindow" | "chatgptAstra" | "most">;
 
 /** The account's sign-ins, from its own auth.json; an email the token lacks comes from dev3's profile lookup. */
 export function readHarnessSignIns(root: string, id: string): HarnessSignIn[] {

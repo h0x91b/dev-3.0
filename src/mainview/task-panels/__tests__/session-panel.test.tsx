@@ -1,3 +1,4 @@
+import { CONTEXT_BUDGET_EVENT } from "../../harness/useHarnessConversation";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Context } from "cordis";
 import type { ReactNode } from "react";
@@ -416,6 +417,21 @@ describe("Session panel", () => {
 			act(() => applyUsageEvent({ kind: "turn-stats", projectId: "p1", taskId: "t1", usage: { ...USAGE, contextTokens: 410_000 } } as never));
 			expect(card.textContent).toContain("410k of 400k · 0% until compaction");
 			expect(screen.getByTestId("session-usage-bar").getAttribute("aria-valuenow")).toBe("100");
+		});
+
+		it("moves to the user's own token limits at once, with no turn run", async () => {
+			const context = { standard: { target: 160_000, cleanup: 350_000, compact: 400_000, ceiling: 600_000 }, most: 600_000, mostFrom: "dev3", pi: { off: false, reserve: null } };
+			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: null, choice: CHOICE, contextBudgets: { shared: null, chat: null } } }));
+			request.getBranchStatus.mockResolvedValue(branch([]));
+			request.getHarnessUsage.mockResolvedValue({ ...USAGE, contextTokens: 150_000, limits: { window: 600_000, cleanupAt: 350_000, compactAt: 400_000 } });
+			request.listHarnessModels.mockResolvedValue([{ provider: "anthropic", id: "opus", contextWindow: 600_000, context, limits: { window: 600_000, cleanupAt: 350_000, compactAt: 400_000 } }]);
+			renderPanel();
+
+			const card = await screen.findByTestId("session-usage");
+			await waitFor(() => expect(card.textContent).toContain("150k of 400k"));
+			const shared = { target: 100_000, cleanup: 200_000, compact: 300_000, ceiling: 600_000 };
+			act(() => void window.dispatchEvent(new CustomEvent(CONTEXT_BUDGET_EVENT, { detail: { taskId: "another", budgets: { shared, chat: null } } })));
+			expect(card.textContent).toContain("150k of 300k · 50% until compaction");
 		});
 
 		it("agrees with the composer on a context edit mid-turn: the same marked estimate, then the next measure", async () => {

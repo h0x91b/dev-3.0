@@ -9,6 +9,7 @@ import { mkdirSync } from "node:fs";
 import { type HarnessContextManifest, parseHarnessContextManifest } from "../../shared/harness-context";
 import { clearContextManifest, readContextManifest, writeContextManifest } from "./context-store";
 import { dev3FallbackAccount, type HarnessSignIn, isSubscriptionSignIn } from "../../shared/harness-accounts";
+import { activeBudget, budgetOnModel, budgetProblems, type HarnessContextBudget, type HarnessContextBudgets, type ModelContext, parseContextBudget, sameBudget } from "../../shared/harness-context-budget";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
 import { dev3DefaultModel, dev3ModelOrder } from "../../shared/agent-live-models";
 import type {
@@ -20,6 +21,8 @@ import type {
 	HarnessModelOption,
 	HarnessThinkingLevel,
 	HarnessUsage,
+	HarnessContextBudgetChange,
+	HarnessContextBudgetSaved,
 	HarnessEffortDefaults,
 	HarnessModelRef,
 	HarnessStreamBlock,
@@ -52,7 +55,7 @@ import { type Dev3Mode, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
-import { CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, type HarnessConfirmMessage, type HarnessEvent, type HarnessStopCause, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnOutcome, METER_CUT, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
+import { CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, type HarnessConfirmMessage, type HarnessEvent, type HarnessModelInfo, type HarnessStopCause, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnOutcome, METER_CUT, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
 import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, readLedger, newestLedgerPiVersion, runMcpProblems, runStartsBetween, runStarts, runStats, lastRunInterrupted, unsentRun, runStartOf, runAccounts, runRoute } from "./ledger";
 import { ANTHROPIC_PROVIDER } from "./anthropic-catalog";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
@@ -214,6 +217,8 @@ interface TaskTurn {
 	closed?: true;
 	/** The model's context window, for the steer's refusal past it; null when unknown. */
 	window?: { contextWindow: number; name: string } | null;
+	/** The user's own token limits it runs on, as they stood when it started. */
+	contextBudget?: HarnessContextBudget;
 	/** Holds an app restart off from the send until the turn's end and the queued turn after it are through. */
 	lease: Lease;
 }
@@ -495,6 +500,19 @@ export interface ConversationTask {
 	configId?: string | null;
 	/** The effort picked over the account's default. */
 	harnessThinkingLevel?: string | null;
+	/** The chat's own token limits, over the ones every chat shares. */
+	harnessContextBudget?: HarnessContextBudget | null;
+}
+
+/** Where the user's own token limits are kept, and what a model lets them reach. */
+export interface ContextBudgetStore {
+	shared: () => HarnessContextBudget | null;
+	/** Runs `change` on the shared set while nothing else may write it. */
+	change: <T>(change: (current: HarnessContextBudget | null, write: (next: HarnessContextBudget | null) => void) => Promise<T>) => Promise<T>;
+	/** Stores the chat's own set when it is still `expected`; null when it is not. */
+	saveChat: (ids: TaskIds, expected: HarnessContextBudget | null, next: HarnessContextBudget | null) => Promise<ConversationTask | null>;
+	model: (accountId: string, model: HarnessModelInfo) => ModelContext | undefined;
+	changed: (change: HarnessContextBudgetChange) => void;
 }
 
 export interface ConversationDeps {
@@ -503,6 +521,8 @@ export interface ConversationDeps {
 	harnessAccounts: () => Promise<{ accounts: HarnessComposerAccount[]; activeId: string | null }>;
 	/** The account's context limits (H10c), read at every turn's start. */
 	contextLimits?: (accountId: string) => HarnessContextLimitsSetting | null;
+	/** The user's own token limits; absent: none can be set. */
+	contextBudget?: ContextBudgetStore;
 	/** The account's startup model (its settings.json), when set. */
 	defaultModel: (accountId: string) => HarnessModelRef | null;
 	/** What Default runs as on the account (its settings.json); absent, the composer steps from pi's default. */
@@ -680,7 +700,7 @@ export class HarnessConversations {
 	async composer(project: StorageProject, task: ConversationTask): Promise<HarnessComposerState> {
 		const { accounts, activeId } = await this.deps.harnessAccounts();
 		const locked = task.foreignCode || this.turns.get(task.id)?.foreignCode;
-		const permissions: Pick<HarnessComposerState, "mode" | "modeLocked"> = { mode: locked ? DEV3_MODE_ASK_CHANGES : this.mode(task), ...(locked ? { modeLocked: true } : {}) };
+		const permissions: Pick<HarnessComposerState, "mode" | "modeLocked" | "contextBudgets"> = { ...(this.deps.contextBudget ? { contextBudgets: this.budgets(task) } : {}), mode: locked ? DEV3_MODE_ASK_CHANGES : this.mode(task), ...(locked ? { modeLocked: true } : {}) };
 		// Not fixed yet: the account a dev3 launch would pick, so launch, composer and first turn agree (review 2582 N5).
 		const accountId = task.accountId ?? dev3FallbackAccount(accounts, activeId, (account) => account.signedIn)?.id ?? null;
 		if (!accountId) return { ...permissions, account: null, choice: null, accounts };
@@ -696,6 +716,30 @@ export class HarnessConversations {
 		const thinkingLevel = isHarnessThinkingLevel(task.harnessThinkingLevel) ? task.harnessThinkingLevel : null;
 		const effortDefaults = this.deps.effortDefaults?.(accountId);
 		return { ...permissions, account, choice: { accountId, model, thinkingLevel, ...(held ? { heldModel: true as const } : {}), ...(effortDefaults ? { effortDefaults } : {}) }, accounts };
+	}
+
+	private budgets(task: ConversationTask): HarnessContextBudgets {
+		return { shared: this.deps.contextBudget?.shared() ?? null, chat: parseContextBudget(task.harnessContextBudget) };
+	}
+
+	/**
+	 * Saves the token limits for every chat and this chat's own, both or neither, only over the ones the caller saw. The
+	 * next turn runs on them; a running one keeps its own.
+	 */
+	async setContextBudget(project: StorageProject & { id: string }, task: ConversationTask, expected: HarnessContextBudgets, next: HarnessContextBudgets): Promise<HarnessContextBudgetSaved> {
+		this.assertEnabled();
+		const store = this.deps.contextBudget;
+		if (!store) throw new Error("This dev3 cannot store context limits");
+		for (const budget of [next.shared, next.chat]) if (budget && Object.keys(budgetProblems(budget)).length > 0) throw new Error("These context limits are out of order or out of range");
+		const saved = await store.change(async (shared, write) => {
+			if (!sameBudget(shared, expected.shared)) return null;
+			const stored = sameBudget(expected.chat, next.chat) ? (sameBudget(parseContextBudget(task.harnessContextBudget), expected.chat) ? task : null) : await store.saveChat({ projectId: project.id, taskId: task.id }, expected.chat, next.chat);
+			if (stored && !sameBudget(shared, next.shared)) write(next.shared);
+			return stored;
+		});
+		if (!saved) return { composer: await this.composer(project, (await this.deps.reloadTask?.({ projectId: project.id, taskId: task.id })) ?? task), changed: true };
+		if (!sameBudget(expected.shared, next.shared) || !sameBudget(expected.chat, next.chat)) store.changed({ taskId: task.id, budgets: next });
+		return { composer: await this.composer(project, saved), changed: false };
 	}
 
 	/**
@@ -890,7 +934,7 @@ export class HarnessConversations {
 	 * pi's per-provider one, which may be an older model (review 2661 S3); `mustPick` when the account has models but no
 	 * default. A list that cannot be read leaves the default null and the window unknown.
 	 */
-	private async turnModel(worker: HarnessAccountWorker, extensionSet: string, accountId: string, picked: HarnessModelRef | null): Promise<{ model: HarnessModelRef | null; contextWindow: number | null; name: string | null; mustPick?: true }> {
+	private async turnModel(worker: HarnessAccountWorker, extensionSet: string, accountId: string, picked: HarnessModelRef | null, budget: HarnessContextBudget | null = null): Promise<{ model: HarnessModelRef | null; contextWindow: number | null; name: string | null; mustPick?: true }> {
 		try {
 			// The default comes from the worker the composer lists with: a worker of another extension set may know another list.
 			const source = picked || !extensionSet ? worker : this.deps.worker({ ...(await this.deps.account(accountId)), extensionSet: "" });
@@ -901,7 +945,8 @@ export class HarnessConversations {
 			const keyed = picked ? sameModelOn(listed, picked) : head;
 			const model = keyed ? { provider: keyed.provider, id: keyed.id } : picked;
 			const info = keyed;
-			return { model, contextWindow: info?.contextWindow ?? null, name: info?.name || (model ? `${model.provider}/${model.id}` : null) };
+			const limits = budget && info ? this.deps.contextBudget?.model(accountId, info) : undefined;
+			return { model, contextWindow: (limits ? budgetOnModel(budget as HarnessContextBudget, limits).ceiling : info?.contextWindow) ?? null, name: info?.name || (model ? `${model.provider}/${model.id}` : null) };
 		} catch {
 			return { model: picked, contextWindow: null, name: null };
 		}
@@ -2245,6 +2290,7 @@ export class HarnessConversations {
 			const routeRun = options.retry?.runId ?? options.planned?.runId;
 			const choice = routeRun ? await this.retryRoute(project, task, routeRun, composed.choice) : composed.choice;
 			if (!choice) throw new HarnessNoAccountError();
+			entry.contextBudget = activeBudget(composed.contextBudgets) ?? undefined;
 			entry.modelPicked = choice.model !== null && !choice.heldModel;
 			// A planned resume acts unasked: once the chat moved to another account it waits for the user.
 			if (options.planned && composed.choice?.accountId !== choice.accountId) throw new HarnessNoAccountError();
@@ -2253,7 +2299,7 @@ export class HarnessConversations {
 			// A broken list never blocks the chat: the turn runs without MCP.
 			entry.mcp = await this.deps.mcpServers?.({ foreignCode: task.foreignCode === true, compact: entry.compact !== undefined }).catch(() => undefined);
 			entry.worker = this.deps.worker({ ...(await this.deps.account(choice.accountId)), extensionSet: entry.extensions.set });
-			const { model, contextWindow, name, mustPick } = options.retry && !choice.model ? { model: null, contextWindow: null, name: null, mustPick: undefined } : await this.turnModel(entry.worker, entry.extensions.set, choice.accountId, choice.model);
+			const { model, contextWindow, name, mustPick } = options.retry && !choice.model ? { model: null, contextWindow: null, name: null, mustPick: undefined } : await this.turnModel(entry.worker, entry.extensions.set, choice.accountId, choice.model, entry.contextBudget);
 			if (mustPick) throw new HarnessModelChoiceError();
 			entry.window = contextWindow !== null ? { contextWindow, name: name ?? "this model" } : null;
 			// The composer says so before Send; this is the same refusal for a caller that did not ask first.
@@ -2532,6 +2578,7 @@ export class HarnessConversations {
 			route: runRoute(choice),
 			...(entry.modelPicked ? { modelPicked: true as const } : {}),
 			contextLimits: this.deps.contextLimits?.(choice.accountId) ?? undefined,
+			contextBudget: entry.contextBudget,
 			approvals: entry.approvals,
 			liveConfirmMs: this.deps.liveConfirmMs ?? HARNESS_LIVE_CONFIRM_MS,
 			onConfirm: (message) => this.onConfirm(ids, entry, message, openNow),

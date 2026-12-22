@@ -255,6 +255,25 @@ describe("limits pinned in the session, so a changed setting or default rewrites
 		expect(branch[2].data).toEqual({ soft: 0.6, compactsAt: 0.75, repeat: true, words: 7 });
 	});
 
+	it("pins the window lines name once a ceiling of the user's own moves it, for the lines before it too", () => {
+		const { branch, manager } = store();
+		const window = (now: number) => ({ now, standard: 1_000 });
+		expect(recordMeterLimits(manager, NEW, OLD, window(1_000))).toBe(true);
+		expect(branch[0].data).not.toHaveProperty("shown");
+		const before = [user(1), reply(2, 100)];
+		branch.push(...before.map(message));
+		const all = [...before, user(3), reply(4, 200), user(5), reply(6, 300), user(7)];
+		const read = (count: number, current: number) =>
+			withMeters(all.slice(0, count), [], current, PRICING, limitsAtLines(branch as never, all.slice(0, count), OLD, current)).flatMap((m) => (m.role === "custom" ? [/of (\S+) tokens/.exec((m as { content: string }).content)?.[1]] : []));
+		expect(recordMeterLimits(manager, NEW, OLD, window(500))).toBe(true);
+		expect(recordMeterLimits(manager, NEW, OLD, window(500))).toBe(false);
+		branch.push(...all.slice(2, 4).map(message));
+		expect(read(4, 500)).toEqual(["1.0k", "500", "500"]);
+		expect(recordMeterLimits(manager, NEW, OLD, window(1_000))).toBe(true);
+		branch.push(...all.slice(4).map(message));
+		expect(read(7, 1_000)).toEqual(["1.0k", "500", "1.0k", "1.0k"]);
+	});
+
 	it("records the same limits again, with repeat, after an entry an older build wrote without it", () => {
 		const { branch, manager } = store();
 		branch.push({ type: "custom", customType: LIMITS_ENTRY_TYPE, data: { ...NEW, before: OLD } });

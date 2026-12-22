@@ -178,6 +178,7 @@ describe("subagentRequest", () => {
 		handoffSummary: "excluded",
 		defaultTools: "copied",
 		contextLimits: "copied",
+		contextBudget: "copied",
 		newestLedgerPiVersion: "excluded",
 		approvals: "copied",
 		liveConfirmMs: "copied",
