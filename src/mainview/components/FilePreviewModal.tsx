@@ -32,6 +32,8 @@ interface FilePreviewModalProps {
 	path: string;
 	/** 1-based line to scroll to and highlight (from a :line[:col] link suffix). */
 	line?: number;
+	/** The opener's line about what this shows, under the file name. */
+	note?: string;
 	/** Task the path was clicked in, so this modal's toasts name their origin. */
 	taskId?: string;
 	/** The owning project; without it a selection cannot become a review comment. */
@@ -167,7 +169,7 @@ function FileViewerSlot({ viewer, builtin, props }: { viewer: ViewerChoice; buil
  * sessions always use it (a host-side open would be invisible there), and its
  * footer hands the file to the viewer's own browser instead.
  */
-export default function FilePreviewModal({ path, line, taskId, projectId, task, onClose }: FilePreviewModalProps) {
+export default function FilePreviewModal({ path, line, note, taskId, projectId, task, onClose }: FilePreviewModalProps) {
 	const t = useT();
 	const trapRef = useFocusTrap<HTMLDivElement>();
 	const [preview, setPreview] = useState<FilePreviewResult | null>(null);
@@ -519,10 +521,11 @@ export default function FilePreviewModal({ path, line, taskId, projectId, task, 
 							{fileName}
 						</h2>
 						{dirName && (
-							<p className="text-fg-muted text-xs font-mono truncate" title={dirName}>
+							<p className="streamer-private text-fg-muted text-xs font-mono truncate" title={dirName}>
 								{middleTruncate(dirName, DIR_MAX_CHARS)}
 							</p>
 						)}
+						{note && <p className="text-fg-3 text-xs text-pretty" data-testid="file-preview-note">{note}</p>}
 					</div>
 					{/* View controls: inline on wide screens, their own row under the title on
 					    narrow ones so the close button never wraps away from the file name. */}
