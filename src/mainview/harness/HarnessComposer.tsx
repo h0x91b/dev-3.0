@@ -277,6 +277,11 @@ function harnessSkills(): Promise<AgentSkillInfo[]> {
 }
 
 const MAX_INPUT_HEIGHT_PX = 200;
+/** Queue and Steer give up their key caps, then their words, before their row wraps: a draft must not move the chat. */
+const STEER_ACTION =
+	"flex h-8 shrink-0 items-center justify-center gap-1.5 !rounded-full !px-3 !py-0 text-sm [@container(max-width:34rem)]:!w-8 [@container(max-width:34rem)]:!px-0 [@container(max-width:34rem)]:max-sm:!w-[36px] [@container(max-width:34rem)]:[@media(pointer:coarse)]:!w-[36px] max-sm:after:-inset-x-[5px] [@media(pointer:coarse)]:after:-inset-x-[5px]";
+const STEER_WORD = "[@container(max-width:34rem)]:sr-only";
+const STEER_KEY = "rounded px-1 font-sans text-micro max-sm:hidden [@media(pointer:coarse)]:hidden [@container(max-width:42rem)]:hidden";
 const HINT_KEY = "me-1 rounded border border-edge/70 px-1 font-sans text-fg-2";
 const NO_QUEUE: HarnessQueue = { items: [], together: true, held: false, waitsFor: null };
 
@@ -1294,7 +1299,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 
 	return (
 		<div
-			className="dev3-ui harness-composer bg-base pb-3 pt-2"
+			className="dev3-ui harness-composer bg-base pb-5 pt-2 max-sm:pb-3 [@media(pointer:coarse)]:pb-3"
 			data-testid="harness-composer"
 			onDragOver={onDragOver}
 			onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDragging(false)}
@@ -1344,7 +1349,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 						</button>
 					</div>
 				)}
-				<div className="flex flex-col">
+				<div className="relative flex flex-col">
 				<HarnessQueueTray projectId={projectId} taskId={taskId} queue={queue} running={running} onError={setError} onRestore={restoreEdit} onRecall={recall} recalling={recallingOf(taskId)} />
 				<div
 					className={`relative flex flex-col gap-1 rounded-[22px] border border-edge bg-raised p-1.5 shadow-[0_10px_30px_rgb(var(--dev3-shadow)/0.14)] transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-[3px] focus-within:ring-accent/15 ${dragging ? "ring-2 ring-accent/60" : ""}`}
@@ -1407,11 +1412,11 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 						aria-controls={suggesting ? listId : undefined}
 						aria-activedescendant={suggesting ? `${listId}-${active}` : undefined}
 						placeholder={t(questionPending ? "harness.besideQuestionPlaceholder" : approvalPending ? "harness.approvalPlaceholder" : running && !editing ? "harness.steerPlaceholder" : "harness.composerPlaceholder")}
-						className="max-h-[11rem] min-h-[2.75rem] w-full resize-none !border-0 !bg-transparent px-2 pb-1 pt-2 font-mono text-base focus:shadow-none focus-visible:outline-none sm:text-chat"
+						className="max-h-[11rem] min-h-[2.75rem] w-full resize-none !border-0 !bg-transparent px-2 pb-1 pt-2 font-mono text-base placeholder:truncate focus:shadow-none focus-visible:outline-none sm:text-chat"
 						style={chatTextScaleStyle(textScale)}
 						data-testid="harness-composer-input"
 					/>
-					<div className={`flex min-w-0 items-center gap-1.5 ${COMPOSER_ROW_GAP} ${steering ? "flex-wrap" : ""}`}>
+					<div className={`flex min-w-0 items-center gap-1.5 ${COMPOSER_ROW_GAP}`} data-testid="harness-control-row">
 						{choice && (
 							<>
 								<button
@@ -1484,29 +1489,30 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 						)}
 						{!choice && <span className="flex-1" />}
 						{steering ? (
-							<div className={`ms-auto flex items-center gap-1.5 ${COMPOSER_ROW_GAP}`}>
+							<div className={`ms-auto flex shrink-0 items-center gap-1.5 ${COMPOSER_ROW_GAP}`}>
 								<button
 									type="button"
 									onClick={() => void enqueue()}
 									disabled={!canSteer}
 									title={t("harness.queueTitle")}
-									className={`ghost flex h-8 shrink-0 items-center gap-1.5 !rounded-full !px-3 !py-0 text-sm font-medium ${PILL_HIT_TARGET}`}
+									className={`ghost font-medium ${PILL_HIT_TARGET} ${STEER_ACTION}`}
 									data-testid="harness-queue"
 								>
-									{t("harness.queue")}
-									<kbd aria-hidden="true" className="rounded bg-edge/35 px-1 font-sans text-micro text-fg-2 max-sm:hidden [@media(pointer:coarse)]:hidden">⇥</kbd>
+									<HarnessIcon name="list-plus" className="hidden size-3.5 [@container(max-width:34rem)]:block" />
+									<span className={STEER_WORD}>{t("harness.queue")}</span>
+									<kbd aria-hidden="true" className={`bg-edge/35 text-fg-2 ${STEER_KEY}`}>⇥</kbd>
 								</button>
 								<button
 									type="button"
 									onClick={() => void steer()}
 									disabled={!canSteer}
 									title={t("harness.steerTitle")}
-									className={`primary flex h-8 shrink-0 items-center gap-1.5 !rounded-full !px-3 !py-0 text-sm ${PILL_HIT_TARGET}`}
+									className={`primary ${PILL_HIT_TARGET} ${STEER_ACTION}`}
 									data-testid="harness-steer"
 								>
 									<HarnessIcon name="corner-up-right" className="size-3.5" />
-									{t("harness.steer")}
-									<kbd aria-hidden="true" className="rounded bg-base-ink/20 px-1 font-sans text-micro max-sm:hidden [@media(pointer:coarse)]:hidden">↵</kbd>
+									<span className={STEER_WORD}>{t("harness.steer")}</span>
+									<kbd aria-hidden="true" className={`bg-base-ink/20 ${STEER_KEY}`}>↵</kbd>
 								</button>
 								<button
 									type="button"
@@ -1546,15 +1552,16 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 						)}
 					</div>
 				</div>
-				</div>
-				{steering && (
-					<p className="flex flex-wrap gap-x-3.5 gap-y-0.5 px-3 text-micro text-fg-3 max-sm:hidden [@media(pointer:coarse)]:hidden" data-testid="harness-steer-hints">
+				{/* Lies in the composer's own bottom padding, one line, so its coming and going moves nothing. */}
+				{steering && choice && !error && (
+					<p className="absolute inset-x-0 top-full mt-1 flex h-4 flex-wrap gap-x-3.5 overflow-hidden whitespace-nowrap px-3 text-micro leading-4 text-fg-3 max-sm:hidden [@media(pointer:coarse)]:hidden" data-testid="harness-steer-hints">
 						<span aria-hidden="true"><kbd className={HINT_KEY}>↵</kbd>{t("harness.hintSteer")}</span>
 						<span aria-hidden="true"><kbd className={HINT_KEY}>⇥</kbd>{t("harness.hintQueue")}</span>
 						<span aria-hidden="true"><kbd className={HINT_KEY}>⇧↵</kbd>{t("harness.hintNewline")}</span>
 						<span aria-hidden="true"><kbd className={HINT_KEY}>Esc</kbd>{t("harness.hintStop")}</span>
 					</p>
 				)}
+				</div>
 				<p className="sr-only" aria-live="polite">
 					{stashNotice}
 				</p>
