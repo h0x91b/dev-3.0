@@ -57,6 +57,7 @@ export function buildHandoffMessage(reportsDir: string, launcherNote?: string | 
 		`Report progress and your final result as a FILE under ${reportsDir}/ , then message back ` +
 		`only its absolute path plus one line saying what it is — ${why} Questions and one-line status ` +
 		"still go straight in a message, with the envelope's reply command when it carries one.",
+		"Once it is reported and preserved, request completion yourself per your dev3 protocol, unless the user holds it.",
 	];
 	const note = launcherNote?.trim();
 	if (note) parts.push(`Standing instructions from your launcher:\n${note}`);

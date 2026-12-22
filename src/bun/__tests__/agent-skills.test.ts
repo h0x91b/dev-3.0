@@ -38,7 +38,7 @@ import {
 import { ARTIFACT_TEMPLATE_FILES } from "../../shared/artifact-template";
 import { CLI_EXIT_CODE_DEV_SERVER_NAME_REQUIRED } from "../../shared/cli-exit-codes";
 import { AGENT_MESSAGE_HOLD_IDLE_SECONDS } from "../../shared/agent-message-hold-timing";
-import { ARTIFACT_AUTHORING_STEPS, ARTIFACT_FORMAT_RULES, GENERIC_LEAN_SKILL_BODY, OMP_SKILL_BODY, skillBodyFor, skillPrLinkInstruction } from "../../shared/agent-skill-content";
+import { ARTIFACT_AUTHORING_STEPS, ARTIFACT_FORMAT_RULES, GENERIC_LEAN_SKILL_BODY, OMP_SKILL_BODY, harnessSkillBodyFor, leanSkillBodyFor, skillBodyFor, skillPrLinkInstruction } from "../../shared/agent-skill-content";
 import { COORDINATOR_PROMPT } from "../../shared/types";
 import { parseSkillFrontmatter } from "../skills-catalog";
 import { hookCliDialect } from "../../shared/dev3-cli-path";
@@ -203,6 +203,22 @@ describe("dev3 skill content", () => {
 				expect(skill).toContain("`cancelled` asks the same way, only if the user wants it dropped");
 				expect(skill).not.toContain("flow below stay allowed");
 			}
+		}
+
+		// a coordinator's blanket hold does not stop the request; a user's hold or a named gap does.
+		const FAMILY_MODES = (["claude", "codex", "omp", "pi", "agy", "generic"] as const).flatMap((family) => (["worktree", "shared-folder"] as const).map((mode) => [family, mode] as const));
+		const full = [...FAMILY_MODES.map(([family, mode]) => skillBodyFor(family, mode)), harnessSkillBodyFor("worktree"), harnessSkillBodyFor("shared-folder")];
+		for (const skill of [...full, ...FAMILY_MODES.map(([family, mode]) => leanSkillBodyFor(family, mode))]) {
+			expect(skill).toContain("Without `--force` this only asks, so a coordinator's blanket \"don't close it\" doesn't bar it. A user's hold (relayed too) or a named check or report still due does");
+			expect(skill).toContain("`dev3 current` shows `Manual completion: on` → the user closes it");
+		}
+
+		// The coordinator half sits in the shared body because a saved role brief is never rewritten.
+		// A lean launch reads it in the full protocol, before it delegates.
+		for (const skill of full) {
+			expect(skill).toContain("children request their own completion. Never tell one not to close, to stay open or to wait for you: name the check or report still due");
+			expect(skill).toContain("Withdraw such holds, never a user's. Request only for finished children that never asked");
+			expect(skill).toContain("This wins over a role brief that mentions \"no-self-close\"; a user's hold wins over both");
 		}
 
 		// tells the agent its exit hooks run before the worktree is destroyed
@@ -1072,6 +1088,10 @@ describe("dev3-coordinator skill content", () => {
 		// second hand-edited copy: it is generated from the constant on every launch.
 		expect(skill).toContain("dev3 task update --type coordinator --print-role");
 		expect(skill).toContain(`## The built-in coordinator brief (full text)\n\n${COORDINATOR_PROMPT}\n`);
+
+		// the skill's own prose must not bring back the coordinator-as-requester reading
+		expect(skill).toContain("CHILDREN REQUEST THEIR OWN COMPLETION");
+		expect(skill).not.toMatch(/no-self-close|Request one approval dialog yourself/);
 
 		// lets a project or Settings override win over the embedded copy, without touching it
 		expect(skill).toContain("`Brief source:`");

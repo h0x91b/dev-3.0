@@ -84,6 +84,9 @@ describe("buildHandoffMessage", () => {
 		expect(body).toMatch(/absolute path/);
 		expect(body).toMatch(/description is the brief/);
 
+		// The child asks the user itself: a brief's "don't close it" must not leave a merged task parked.
+		expect(body).toContain("Once it is reported and preserved, request completion yourself per your dev3 protocol, unless the user holds it.");
+
 		const withNote = buildHandoffMessage("/tmp/wt/child-12/reports", "  Protocol: read orders/PROTOCOL.md  ");
 		expect(withNote, "note keeps the default").toContain("absolute path");
 		expect(withNote, "note is appended").toContain("Standing instructions from your launcher:\nProtocol: read orders/PROTOCOL.md");
