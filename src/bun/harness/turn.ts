@@ -417,7 +417,7 @@ export function startHarnessTurn(
 	let mcp: TurnMcp | null = null;
 	let discovery: ToolDiscovery | null = null;
 	// A subagent's turn starts none of its own (depth 1).
-	const children = request.subagent ? null : new SubagentPool();
+	const children = request.subagent ? null : new SubagentPool(undefined, request.planned?.leaf);
 	const aborts = new ToolCallAborts();
 	let subscriptions: ReadonlySet<string> = new Set();
 	let resolveDone!: (result: HarnessTurnResult) => void;
@@ -655,7 +655,7 @@ export function startHarnessTurn(
 		}
 		// Every spawn gets a fresh session: appending to another child's would mix two runs (review 2665 W1).
 		if (existing && request.subagent) {
-			finish("error", `subagent session ${request.sessionId} already exists`);
+			finish("error", `subagent session ${request.sessionId} already exists; it was left as it is and nothing ran`);
 			return;
 		}
 		if (request.planned && (!existing || sessionHeaderVersion !== pi.CURRENT_SESSION_VERSION ||
@@ -663,9 +663,18 @@ export function startHarnessTurn(
 			finish("error", "The planned restart no longer matches this session");
 			return;
 		}
-		const sessionManager = existing
-			? pi.SessionManager.open(existing, request.sessionDir)
-			: pi.SessionManager.create(request.cwd, request.sessionDir, { id: request.sessionId, ...(request.subagent?.parentSession ? { parentSession: request.subagent.parentSession } : {}) });
+		let sessionManager: ReturnType<PiModule["SessionManager"]["open"]>;
+		try {
+			sessionManager = existing
+				? pi.SessionManager.open(existing, request.sessionDir)
+				: pi.SessionManager.create(request.cwd, request.sessionDir, { id: request.sessionId, ...(request.subagent?.parentSession ? { parentSession: request.subagent.parentSession } : {}) });
+		} catch (error) {
+			const { code, syscall } = error as NodeJS.ErrnoException;
+			if (!request.subagent || !code) throw error;
+			// The parent's model reads this: the cause, never the user's paths or a stack.
+			finish("error", `could not create the subagent's session file: ${code}${syscall ? ` (${syscall})` : ""}`);
+			return;
+		}
 		if (request.planned && (sessionManager.getSessionId() !== request.sessionId || sessionManager.getLeafId() !== request.planned.leaf || !completeBatch(sessionManager))) {
 			finish("error", "The last tool batch could not be verified");
 			return;

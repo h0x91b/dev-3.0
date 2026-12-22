@@ -5293,6 +5293,39 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return out;
 	},
 
+	/** Subagents across app updates: each phase is a dev3 process of its own, and a planned restart carries the run over. */
+	async "subagent-restart"() {
+		const home = process.env.HOME as string;
+		const env = { PATH: process.env.PATH, HOME: home, DEV3_HOME: join(home, ".dev3.0"), TMPDIR: join(workDir, "tmp"), DEV3_TEST_ROOT: join(workDir, "dev3") };
+		for (const dir of [env.DEV3_HOME, env.TMPDIR, env.DEV3_TEST_ROOT, join(workDir, "project")]) mkdirSync(dir, { recursive: true });
+		const phases: Record<string, unknown> = {};
+		for (const phase of ["same-build", "work", "first-update", "second-update"]) {
+			const child = spawnChild(process.execPath, [join(import.meta.dir, "subagent-restart-host.ts"), chunkPath, workDir, phase], { cwd: workDir, env, stdio: ["ignore", "ignore", "inherit"] });
+			const code = await new Promise((done) => child.on("close", done));
+			if (code !== 0) throw new Error(`${phase} exited ${code}`);
+			phases[phase] = JSON.parse(readFileSync(join(workDir, `${phase}.json`), "utf8"));
+		}
+
+		// A child's session id that really is taken: refused before its model, and the stored session keeps its bytes.
+		const worker = spawnWorker();
+		const child = { sessionId: "taken-sub-1", sessionDir: join(sessionDir, "subagents"), subagent: { role: "worker" as const }, model: { provider: "fake", id: "fake-text" } };
+		const first = await observe(worker, request(child));
+		const bytes = readFileSync(first.result.sessionFile as string, "utf8");
+		const duplicate = await observe(worker, request(child));
+		const taken = {
+			first: first.result.outcome,
+			duplicate: { outcome: duplicate.result.outcome, error: duplicate.result.error, requests: duplicate.requests.length },
+			untouched: readFileSync(first.result.sessionFile as string, "utf8") === bytes,
+			files: readdirSync(child.sessionDir).length,
+		};
+		// Storage that cannot be created keeps its own cause.
+		const blocked = join(workDir, "blocked");
+		writeFileSync(blocked, "a file where the folder goes");
+		const storage = await observe(worker, request({ ...child, sessionId: "blocked-sub-1", sessionDir: join(blocked, "subagents") }));
+		await worker.terminate();
+		return { ...phases, taken, storage: { outcome: storage.result.outcome, error: storage.result.error, requests: storage.requests.length } };
+	},
+
 	async "subagent-confirms"() {
 		// H9 slice 2: a child's gated batch asks through the parent's live confirm, labelled, one card at a time.
 		const worker = spawnWorker();
