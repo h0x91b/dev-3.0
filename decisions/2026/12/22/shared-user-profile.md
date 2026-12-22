@@ -23,6 +23,9 @@ prototype in `src/bun/prototypes/user-profile/` shows two synthetic agents shari
 | What is not evidence | "Explain it more simply" never lowers a level | The person may be tired or short of time and still know the topic well |
 | "Explain it more simply" said to one agent | Only that agent answers more simply. Nothing is written to the profile | The state passes quickly and dev3 cannot tell when |
 | What the first version holds | Knowledge levels, plus answer preferences that only the person sets, in Settings | Preferences are cheap and make the page useful from day one; agents do not guess them |
+| Default state | On for everyone. The first notification explains what the profile is and where to turn it off | More people see the benefit |
+| Ageing | None. A record lives until someone changes or deletes it | Simplest rule |
+| Notifications when many records change | One per change, never merged | Full transparency |
 
 ## Risks
 
@@ -39,6 +42,11 @@ prototype in `src/bun/prototypes/user-profile/` shows two synthetic agents shari
   person's own, or the protection of manual records is lost.
 - Judging by behaviour is less certain than by explicit statements, and records apply at once, so wrong levels will happen.
   The notification has to say what the level was based on.
+- On by default means agents assess people who were not asked, and levels travel to the model provider inside the prompt.
+  The first notification must say so. Nothing about the profile goes to telemetry.
+- Without ageing the list only grows. When it no longer fits the prompt limit, the starting prompt needs a rule for which
+  topics to leave out; `dev3 user-profile` still returns all of them.
+- Notifications may come in bursts during the first days.
 
 ## Alternatives considered
 
@@ -56,3 +64,6 @@ prototype in `src/bun/prototypes/user-profile/` shows two synthetic agents shari
 - **Explicit statements only (recommended, not chosen):** fewer mistakes, but the profile fills slowly.
 - **A shared "low on energy" mark or switch for every agent:** may be worth adding later; not in the first version.
 - **Goals and feedback records too (the prototype's set):** more records and notifications, and goals go stale quickly.
+- **Off until the person agrees (recommended, not chosen):** no surprise, fewer users.
+- **Agent records expire after half a year (recommended, not chosen):** self-cleaning, one more rule to explain.
+- **Merge notifications within a few minutes (recommended, not chosen), or a daily summary:** calmer, less direct.
