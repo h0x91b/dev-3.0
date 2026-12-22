@@ -13,6 +13,7 @@ import { agentPromptLedger } from "../agent-prompt-ledger";
 import {
 	AGENT_MESSAGE_BATCH_MAX_BYTES,
 	AGENT_MESSAGE_BATCH_MAX_MESSAGES,
+	HELD_MESSAGE_WITHDRAWN,
 	agentMessageHoldKey,
 	deferHeldAgentMessagesForTask,
 	flushHeldAgentMessagesForTask,
@@ -65,6 +66,18 @@ describe("holdAgentMessage — the idle window", () => {
 		expect(one.deliver).toHaveBeenCalledTimes(1);
 		expect(one.submit).toHaveBeenCalledTimes(1);
 		expect(pendingAgentMessageHoldCount()).toBe(0);
+	});
+
+	it("drops a withdrawn message without a report, and still types the one beside it", async () => {
+		const report = vi.fn();
+		const withdrawn = { ...message(), report, verify: async () => HELD_MESSAGE_WITHDRAWN };
+		const other = { ...message(), report };
+		holdAgentMessage(KEY, withdrawn, {});
+		holdAgentMessage(KEY, other, {});
+		await vi.advanceTimersByTimeAsync(AGENT_MESSAGE_HOLD_IDLE_MS);
+		expect(withdrawn.deliver).not.toHaveBeenCalled();
+		expect(other.deliver).toHaveBeenCalledTimes(1);
+		expect(report).not.toHaveBeenCalled();
 	});
 
 	it("collapses a burst into every text in arrival order and ONE Enter", async () => {

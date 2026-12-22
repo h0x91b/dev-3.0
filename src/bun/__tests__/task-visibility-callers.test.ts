@@ -54,6 +54,7 @@ const CALLERS: Record<string, Classification> = {
 	"src/bun/rpc-handlers/task-lifecycle.ts": { filtered: "RPC surface" },
 	"src/bun/rpc-handlers/tmux-pty/task-launch.ts": { filtered: "launches visible tasks only" },
 	"src/bun/rpc-handlers/tmux-pty/tmux-control.ts": { filtered: "tmux sessions of visible tasks" },
+	"src/bun/reply-reminders.ts": { unfiltered: "a hidden recipient still holds the message a reminder waits for; hidden is not gone" },
 	"src/bun/scheduled-launch-scheduler.ts": { unfiltered: "a hidden prerequisite is waiting, not gone; hidden waiters are skipped" },
 	"src/bun/scheduled-message-scheduler.ts": { filtered: "a hidden task's queue waits untouched until the setting is on" },
 	"src/bun/self-update-watch.ts": { filtered: "counts agents at risk; a hidden task runs no agent in H1" },

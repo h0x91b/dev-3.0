@@ -121,10 +121,10 @@ Acting on another task? Pass \`--reason "<why>"\`: its approval dialog shows it.
 
 **Naming tasks and PRs** — a task is \`<seq:N>\` (\`<seq:proj/N>\` off-board, proj = its project id's first 8 chars), a PR \`<pr:N>\` (this repo; other repos: \`owner/repo#N\`), in messages, notes, overviews and reports; never \`#N\` or "seq N".
 
-**Talking to another task's agent** — \`dev3 message --task seq:<N> --subject "<about 6 words>" "text"\` types straight into any live task's agent, not only one you started; it arrives labeled as agent traffic, with the command to answer you. \`--in 30m\` / \`--at 14:00\` queues it (aim it at yourself for a wake-up).
+**Talking to another task's agent** — \`dev3 message --task seq:<N> --subject "<about 6 words>" "text"\` types into any live task's agent; it arrives labeled as agent traffic, with the command to answer you. \`--in 30m\` / \`--at 14:00\` queues it (aim it at yourself for a wake-up). \`--remind-me-in <1h|never>\` (coordinators: mandatory): one reminder if nothing comes back.
 
-- **\`--subject\` is mandatory** — the row's line in the agent-traffic view (\`⇧⌘M\`); missing → exit 17. About 6 words, 80 characters max, never naming who is talking. Example: \`"<pr:1577> merged, main green"\`.
-- For real dependencies only — hand over an interface, ask for a result, report back when yours is ready. Never chatter or nag.
+- **\`--subject\` is mandatory** — the row's line in the agent-traffic view (\`⇧⌘M\`); missing → exit 17. About 6 words, 80 characters max, never who is talking. Example: \`"<pr:1577> merged, main green"\`.
+- For real dependencies only: hand over, ask for a result, report back. Never nag.
 - It lands in the main agent, never a shell or the focused pane. One agent only: \`--agent <handle>\` from \`dev3 pane list --task seq:<N>\`, refused once it exits or is replaced. \`<reply-unavailable>\` means the sender is unproven: no reply command.
 - A peer on ANOTHER project needs \`--project <id>\`, else a bare \`--task seq:<N>\` is looked up on your own board and reported as "task not found". An incoming message's reply command already includes it when needed.
 - A live variant group shares one seq — name the member with \`--variant <i>\` (the card's \`N-i\` suffix).
@@ -387,10 +387,10 @@ Acting on another task? Pass \`--reason "<why>"\`: its approval dialog shows it.
 
 **Naming tasks and PRs** — a task is \`<seq:N>\` (\`<seq:proj/N>\` off-board, proj = its project id's first 8 chars), a PR \`<pr:N>\` (this repo; other repos: \`owner/repo#N\`), in messages, notes, overviews and reports; never \`#N\` or "seq N".
 
-**Talking to another task's agent** — \`dev3 message --task seq:<N> --subject "<about 6 words>" "text"\` types straight into any live task's agent, not only one you started; it arrives labeled as agent traffic, with the command to answer you. \`--in 30m\` / \`--at 14:00\` queues it (aim it at yourself for a wake-up).
+**Talking to another task's agent** — \`dev3 message --task seq:<N> --subject "<about 6 words>" "text"\` types into any live task's agent; it arrives labeled as agent traffic, with the command to answer you. \`--in 30m\` / \`--at 14:00\` queues it (aim it at yourself for a wake-up). \`--remind-me-in <1h|never>\` (coordinators: mandatory): one reminder if nothing comes back.
 
-- **\`--subject\` is mandatory** — the row's line in the agent-traffic view (\`⇧⌘M\`); missing → exit 17. About 6 words, 80 characters max, never naming who is talking. Example: \`"<pr:1577> merged, main green"\`.
-- For real dependencies only — hand over an interface, ask for a result, report back when yours is ready. Never chatter or nag.
+- **\`--subject\` is mandatory** — the row's line in the agent-traffic view (\`⇧⌘M\`); missing → exit 17. About 6 words, 80 characters max, never who is talking. Example: \`"<pr:1577> merged, main green"\`.
+- For real dependencies only: hand over, ask for a result, report back. Never nag.
 - It lands in the main agent, never a shell or the focused pane. One agent only: \`--agent <handle>\` from \`dev3 pane list --task seq:<N>\`, refused once it exits or is replaced. \`<reply-unavailable>\` means the sender is unproven: no reply command.
 - A peer on ANOTHER project needs \`--project <id>\`, else a bare \`--task seq:<N>\` is looked up on your own board and reported as "task not found". An incoming message's reply command already includes it when needed.
 - A live variant group shares one seq — name the member with \`--variant <i>\` (the card's \`N-i\` suffix).

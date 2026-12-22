@@ -13,7 +13,7 @@
 
 import { randomUUID } from "node:crypto";
 import { mkdir, unlink, writeFile } from "node:fs/promises";
-import { AGENT_MESSAGE_SPILL_THRESHOLD_BYTES, type AgentMessageSource, type Task } from "../shared/types";
+import { AGENT_MESSAGE_SPILL_THRESHOLD_BYTES, type AgentMessageSource, type Task, isCoordinatorTask } from "../shared/types";
 import {
 	AGENT_MESSAGE_BURST_SEPARATOR,
 	heldBatchSenders,
@@ -76,7 +76,7 @@ function typedBytes(task: Task, text: string, envelope: AgentMessageEnvelope | n
 	const subject = envelope.subject ?? undefined;
 	return utf8Length(envelope.sender
 		? wrapExternalSenderMessage(text, envelope.sender, subject)
-		: wrapAgentMessage(text, envelope.source, task.projectId, subject));
+		: wrapAgentMessage(text, envelope.source, task.projectId, subject, false, isCoordinatorTask(task)));
 }
 
 /**

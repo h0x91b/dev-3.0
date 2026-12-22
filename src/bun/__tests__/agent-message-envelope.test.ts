@@ -39,6 +39,16 @@ describe("wrapAgentMessage", () => {
 		expect(wrapAgentMessage("hi", { taskId: "t-1", seq: 1310 }, PROJECT_A, "s", true)).toContain("<reply-unavailable>");
 	});
 
+	it("gives a coordinator receiver a reply command with the reminder choice left open, and nobody else", async () => {
+		const source = { taskId: "t-1", seq: 1310, projectId: PROJECT_A, agent: AGENT };
+		const out = wrapAgentMessage("hi", source, PROJECT_A, "s", true, true);
+		expect(out).toContain('--task seq:1310 --remind-me-in "<1h|never>" --subject');
+		expect(wrapAgentMessage("hi", source, PROJECT_A, "s", true)).not.toContain("--remind-me-in");
+		// Pasted unfilled, the slot is refused rather than read as a choice.
+		const { readReplyReminderFlags } = await import("../../shared/reply-reminder");
+		expect(readReplyReminderFlags({ "remind-me-in": "<1h|never>" }).error).toContain("--remind-me-in never");
+	});
+
 	it("wraps the text with the sender seq and a reply command, and nothing else", () => {
 		const out = wrapAgentMessage(
 			"do the thing",
