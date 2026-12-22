@@ -108,8 +108,14 @@ export function resetClaudeModValidationForTests(): void {
 	validated.clear();
 }
 
-/** Null when it did not answer in time or could not start. */
-async function ask(argv: string[], env: Env): Promise<{ exitCode: number; stdout: string; output: string } | null> {
+type Answer = { exitCode: number; stdout: string; output: string };
+
+/** Null when it gave no answer twice: a busy machine's one timeout would cost the session its messages until a restart. */
+async function ask(argv: string[], env: Env): Promise<Answer | null> {
+	return (await askOnce(argv, env)) ?? (await askOnce(argv, env));
+}
+
+async function askOnce(argv: string[], env: Env): Promise<Answer | null> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let proc: ReturnType<typeof spawn> | undefined;
 	try {

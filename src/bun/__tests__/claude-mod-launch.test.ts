@@ -79,6 +79,20 @@ describe("a Claude launch", () => {
 		expect(await launch()).toEqual({ modRefused });
 	});
 
+	it("asks once more when Claude gives no answer, and only once", async () => {
+		const answers = vi.mocked(spawn).getMockImplementation()!;
+		const silent = () => { throw new Error("no answer"); };
+		vi.mocked(spawn).mockImplementationOnce(silent);
+		expect(await launch()).toHaveProperty("flag");
+		vi.mocked(spawn).mockClear().mockImplementation(silent);
+		expect(await launch()).toEqual({ modRefused: "unknown" });
+		expect(spawn).toHaveBeenCalledTimes(2);
+		vi.mocked(spawn).mockClear().mockImplementation(answers);
+		list = () => ({ exitCode: 1, stdout: "", stderr: "disableSideloadFlags" });
+		expect(await launch()).toEqual({ modRefused: "policy" });
+		expect(spawn, "a refusal is an answer").toHaveBeenCalledTimes(1);
+	});
+
 	it("asks about the code once per Claude and mod, and about the policy at every launch", async () => {
 		await launch();
 		expect(await launch()).toHaveProperty("flag");
