@@ -116,8 +116,10 @@ unsupported product operation fails with the typed `unsupported` code.
 ## Tests
 
 ```bash
-bun run test                     # contract conformance (both adapters) + capture shaping + port + isolation
-bun run test:full                # + tmux-backend.live-e2e against a real tmux server
+# contract conformance (both adapters) + capture shaping + port + isolation
+bunx vitest run --config vitest.config.bun.ts src/bun/terminal-backend/__tests__/{contract-conformance,capture,isolation,native-backend,tmux-backend,tmux-port}.test.ts
+# CI-only: against a real tmux server
+bunx vitest run --config vitest.config.bun.ts src/bun/terminal-backend/__tests__/tmux-backend.live-e2e.test.ts
 bun run test:native-capture-e2e  # capture against a REAL native host (parser on in the test only)
 bun run test:capture-cost-e2e    # incremental parser cost: off vs per-cell vs compact, 1/4/6 real panes
 ```

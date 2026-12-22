@@ -55,8 +55,10 @@ registry guarantee tmux has no lock for). See each scenario's `verification.note
 ## Running
 
 ```bash
-bun run test         # fast: corpus.test.ts + isolation.test.ts (no tmux)
-bun run test:full    # + parity-corpus.live-e2e.test.ts against a real tmux server
+# fast: no tmux
+bunx vitest run --config vitest.config.bun.ts src/bun/terminal-parity/__tests__/{corpus,isolation}.test.ts
+# CI-only: against a real tmux server
+bunx vitest run --config vitest.config.bun.ts src/bun/terminal-parity/__tests__/parity-corpus.live-e2e.test.ts
 ```
 
 ## Reusing against a native backend later (CUT-001)

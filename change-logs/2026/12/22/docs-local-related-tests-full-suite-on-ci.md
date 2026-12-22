@@ -1,0 +1,1 @@
+Contributors and agents working on dev-3.0 no longer have to run a whole local test tier before a pull request or after a rebase: the local gate is `bun run lint` plus the suites a change affects, and GitHub Actions runs the full suite, which must be green on the pull request's current head before merging or enabling auto-merge.
