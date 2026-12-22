@@ -1,0 +1,271 @@
+/**
+ * What the context holds right now, for a request the provider has not counted yet. The newest reply's usage is exact
+ * but describes the request before it, so an edit made since shows only a reply later. A projection starts from that
+ * confirmed reading and adds only what changed since, counted by dev3; the next reply's usage replaces it.
+ */
+import type { CountedMessage, CountModel, RequestCount } from "./context-tokens";
+import { countRequest, messageKey, messageParts, sumOf } from "./context-tokens";
+
+/** An estimate of the context as the request being made carries it, and how far off it may be either way. */
+export interface ContextNow {
+	tokens: number;
+	margin: number;
+}
+
+/** What one call's stamp keeps of its request: dev3's count of it, and the projection when edits made one necessary. */
+export interface CallCount {
+	size: number;
+	now?: ContextNow;
+}
+
+/** The request just made, as `context_list` breaks it down: the meter writes it on every call, in this process only. */
+export interface LastRequest extends RequestCount {
+	model: CountModel;
+	/** `provider/id`; a reading of another model does not measure this one. */
+	modelKey: string | null;
+	window: number | null;
+	/** Where a cleanup aims, in tokens; null for a chat without limits. */
+	target: number | null;
+	/** What the provider's own readings say a message costs per token dev3 counts ({@link measuredScales}). */
+	scales: ReadonlyMap<string, number>;
+}
+
+/** Shared by the meter, which fills it, and the context tools, which read it. */
+export interface RequestLedger {
+	last: LastRequest | null;
+}
+
+/** Counting error of what changed and no reading measured, beside what the last reading itself shows. */
+const COUNT_ERROR = 0.08;
+/** The same for a message whose cost two readings measured: they also hold what came in beside it. */
+const MEASURED_ERROR = 0.04;
+/** The error of a count no reading of this model corrects: a first call after a compaction or a model switch. */
+const UNANCHORED_ERROR = 0.2;
+/** How far a reading may correct the count: beyond it, something other than token density differs. */
+const CORRECTION = { least: 0.7, most: 1.6 };
+const MEASURED_CORRECTION = { least: 0.3, most: 3 };
+/** Below this, a meter line and the framing around a message weigh too much in the difference of two readings. */
+const MIN_MEASURED_TOKENS = 1_000;
+/** The meter line each call adds, which no session entry holds. */
+const METER_LINE_TOKENS = 50;
+const MIN_MARGIN = 500;
+
+type Usage = { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown; totalTokens?: unknown };
+type ReplyMessage = CountedMessage & { stopReason?: string; usage?: Usage & { reasoning?: unknown } };
+
+export interface ProjectionEntry {
+	id?: string;
+	type: string;
+	targetId?: string;
+	replacement?: { content?: unknown } | null;
+	/** A `custom_message` entry's own text. */
+	content?: unknown;
+	message?: ReplyMessage;
+}
+
+const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
+const failed = (message: ReplyMessage | undefined) => message?.role === "assistant" && (message.stopReason === "error" || message.stopReason === "aborted");
+const between = (value: number, { least, most }: { least: number; most: number }) => Math.min(most, Math.max(least, value));
+
+/** What a reply's usage says its request and answer held together; 0 when it says nothing. */
+export function confirmedTokens(message: ReplyMessage | undefined): number {
+	if (message?.role !== "assistant" || failed(message)) return 0;
+	const { usage } = message;
+	return count(usage?.totalTokens) || count(usage?.input) + count(usage?.output) + count(usage?.cacheRead) + count(usage?.cacheWrite);
+}
+
+/** The request alone, as the provider counted it: its reading less the answer. */
+function confirmedInput(reply: ReplyMessage, model: CountModel): number {
+	return Math.max(0, confirmedTokens(reply) - (count(reply.usage?.output) || sumOf(messageParts(reply, model))));
+}
+
+export const modelKeyOf = (message: CountedMessage): string => `${message.provider ?? ""}/${message.model ?? ""}`;
+
+/**
+ * What each large message really cost, from readings the session already has: between two replies with no edit in
+ * between, the request grew by exactly what came in. The factor is that growth over dev3's count of it, so one
+ * provider's token density, or an image, needs no guess. Keyed by {@link messageKey}, for the message as it came in.
+ */
+export function measuredScales(branch: readonly ProjectionEntry[], model: CountModel, modelKey: string | null): Map<string, number> {
+	const scales = new Map<string, number>();
+	let before: ReplyMessage | null = null;
+	let since: ReplyMessage[] = [];
+	let comparable = false;
+	for (const { type, message, content } of branch) {
+		if (type === "compaction") before = null;
+		else if (type === "context_edit") comparable = false;
+		else if (type === "custom_message") since.push({ role: "custom", content });
+		else if (type === "message" && message && !failed(message)) {
+			if (message.role !== "assistant") {
+				since.push(message);
+				if (message.role === "system") comparable = false;
+				continue;
+			}
+			if (confirmedTokens(message) === 0 || modelKeyOf(message) !== modelKey) {
+				before = null;
+				continue;
+			}
+			// Thinking the next turn no longer carries would read as a smaller message.
+			const lostThinking = !model.keepsReasoning && since.some(({ role }) => role === "user") && count(before?.usage?.reasoning) > 0;
+			const counted = since.reduce((sum, each) => sum + sumOf(messageParts(each, model)), 0);
+			if (before && comparable && !lostThinking && counted >= MIN_MEASURED_TOKENS) {
+				const scale = between((confirmedInput(message, model) - confirmedTokens(before) - METER_LINE_TOKENS) / counted, MEASURED_CORRECTION);
+				for (const each of since) if (each.role !== "custom") scales.set(messageKey(each), scale);
+			}
+			before = message;
+			since = [];
+			comparable = true;
+		}
+	}
+	return scales;
+}
+
+/** Every entry an edit changed, by message key: a measured cost no longer describes it. */
+export function editedKeys(branch: readonly ProjectionEntry[]): Set<string> {
+	const targets = new Set(branch.flatMap((entry) => (entry.type === "context_edit" && entry.targetId ? [entry.targetId] : [])));
+	return new Set(branch.flatMap((entry) => (entry.id && entry.message && targets.has(entry.id) ? [messageKey(entry.message)] : [])));
+}
+
+interface UnseenEdits {
+	/** Index of the newest reply with usage since the last compaction; -1 when there is none. */
+	anchor: number;
+	/** Entries changed since that reply, by index: edits the provider has not counted yet. */
+	targets: number[];
+}
+
+/**
+ * The edits committed since the last confirmed reading that changed something it counted. pi's own omission of a failed
+ * attempt is none of them: it targets a reply newer than the reading, which never counted it.
+ */
+export function unseenEdits(branch: readonly ProjectionEntry[]): UnseenEdits {
+	let anchor = -1;
+	let from = 0;
+	branch.forEach((entry, index) => {
+		if (entry.type === "compaction") {
+			anchor = -1;
+			from = index;
+		} else if (entry.type === "message" && confirmedTokens(entry.message) > 0) anchor = from = index;
+	});
+	const at = new Map(branch.map((entry, index) => [entry.id, index]));
+	const targets = branch.slice(from).flatMap((entry) => {
+		if (entry.type !== "context_edit") return [];
+		const target = at.get(entry.targetId) ?? -1;
+		return target < 0 || (anchor < 0 ? failed(branch[target].message) : target > anchor) ? [] : [target];
+	});
+	return { anchor, targets: [...new Set(targets)] };
+}
+
+/** Where in the request the earliest unseen edit is: everything from there on is sent anew. */
+function editedFrom(messages: readonly CountedMessage[], branch: readonly ProjectionEntry[], targets: readonly number[]): number {
+	if (targets.length === 0) return Number.POSITIVE_INFINITY;
+	const time = branch[Math.min(...targets)].message?.timestamp;
+	if (time === undefined) return 0;
+	const index = messages.findIndex((message) => message.role !== "system" && (message.timestamp ?? -1) >= time);
+	return index < 0 ? Number.POSITIVE_INFINITY : index;
+}
+
+export interface CallMade {
+	request: RequestCount;
+	scales: ReadonlyMap<string, number>;
+	call: CallCount;
+}
+
+/**
+ * The count of the request about to go out and, when edits the provider has not counted changed it, what the context
+ * holds now. `messages`: the request but for its fresh meter line. `sizeBefore`: dev3's count of the request a reply
+ * answered; null when no build stored it.
+ */
+export function countCall(
+	messages: readonly CountedMessage[],
+	branch: readonly ProjectionEntry[],
+	model: CountModel,
+	modelKey: string | null,
+	sizeBefore: (reply: CountedMessage) => number | null,
+): CallMade {
+	const unseen = unseenEdits(branch);
+	const from = editedFrom(messages, branch, unseen.targets);
+	const scales = measuredScales(branch, model, modelKey);
+	const edited = editedKeys(branch);
+	const request = countRequest(messages, model, from, (message) => (edited.has(messageKey(message)) ? 1 : (scales.get(messageKey(message)) ?? 1)));
+	// Unscaled, so the next reading corrects the count itself.
+	const size = countRequest(messages, model, from).total;
+	if (unseen.targets.length === 0) return { request, scales, call: { size } };
+	const reply = unseen.anchor < 0 ? undefined : branch[unseen.anchor].message;
+	const before = reply && modelKeyOf(reply) === modelKey ? sizeBefore(reply) : null;
+	const now = reply && before ? anchored({ messages, branch, model, scales, reply, sizeBefore: before, unseen }, request.unsureReasoning) : unanchored(request);
+	return { request, scales, call: { size, now } };
+}
+
+function unanchored(request: RequestCount): ContextNow {
+	return { tokens: request.total, margin: Math.round(request.total * UNANCHORED_ERROR) + request.unsureReasoning };
+}
+
+interface Anchor {
+	messages: readonly CountedMessage[];
+	branch: readonly ProjectionEntry[];
+	model: CountModel;
+	scales: ReadonlyMap<string, number>;
+	reply: ReplyMessage;
+	sizeBefore: number;
+	unseen: UnseenEdits;
+}
+
+/**
+ * The confirmed reading, plus what came in since, less what the edits took out. What a pair of readings measured counts
+ * at that cost. For the rest, how far the last reading was from dev3's count of the same request is either denser text,
+ * which scales the change too, or something fixed the count misses, which does not: the middle, with both in the margin.
+ */
+function anchored({ messages, branch, model, scales, reply, sizeBefore, unseen }: Anchor, lostReasoning: number): ContextNow {
+	const ratio = between(confirmedInput(reply, model) / sizeBefore, CORRECTION);
+	const scale = (1 + ratio) / 2;
+	const doubt = COUNT_ERROR + Math.abs(ratio - 1) / 2;
+	let change = 0;
+	let error = 0;
+	const move = (tokens: number, measured: number | undefined, sign: 1 | -1) => {
+		change += sign * tokens * (measured ?? scale);
+		error += tokens * (measured === undefined ? doubt : measured * MEASURED_ERROR);
+	};
+	const at = messages.findIndex((message) => messageKey(message) === messageKey(reply));
+	const since = messages.filter((message, index) => (at >= 0 ? index > at : (message.timestamp ?? 0) > (reply.timestamp ?? 0)));
+	for (const message of since) move(sumOf(messageParts(message, model)), undefined, 1);
+	const lines = messages.filter((message) => message.customType === "dev3-meter");
+	const line = lines.length ? lines.reduce((sum, message) => sum + sumOf(messageParts(message, model)), 0) / lines.length : 0;
+	for (const target of unseen.targets) {
+		const { id } = branch[target];
+		const message = entryMessage(branch[target]);
+		if (!message) continue;
+		const edits = branch.flatMap((entry, index) => (entry.type === "context_edit" && entry.targetId === id ? [{ index, entry }] : []));
+		const earlier = edits.filter(({ index }) => index < unseen.anchor).pop()?.entry;
+		const measured = earlier ? undefined : scales.get(messageKey(message));
+		const was = versionTokens(message, earlier, model);
+		const is = versionTokens(message, edits[edits.length - 1].entry, model);
+		// A folded user message keeps its own words around the fold, at their own cost; a result becomes new text.
+		move(was, measured, -1);
+		move(is, message.role === "user" ? measured : undefined, 1);
+		if (message.role !== "assistant" || is > 0 || was === 0) continue;
+		// A dropped reply takes its thinking along, and the meter line before it.
+		move(line, undefined, -1);
+		if (model.keepsReasoning) move(messageParts(message, model).reasoning ?? 0, 1, -1);
+	}
+	return {
+		tokens: Math.max(0, Math.round(confirmedTokens(reply) + change - lostReasoning)),
+		margin: Math.max(MIN_MARGIN, Math.round(error)) + lostReasoning,
+	};
+}
+
+function entryMessage(entry: ProjectionEntry): CountedMessage | undefined {
+	return entry.type === "custom_message" ? { role: "custom", content: entry.content } : entry.message;
+}
+
+/** A message's visible tokens as one edit left it, or as stored without one; its thinking is counted apart. */
+function versionTokens(message: CountedMessage, edit: ProjectionEntry | undefined, model: CountModel): number {
+	if (edit && !edit.replacement) return 0;
+	const { reasoning: _reasoning, ...parts } = messageParts(edit ? { ...message, content: edit.replacement?.content } : message, model);
+	return sumOf(parts);
+}
+
+/** Where an estimate stands to a target: past it only when its whole error is. */
+export function standsTo(now: ContextNow, target: number): "above" | "near" | "reached" {
+	if (now.tokens - now.margin > target) return "above";
+	return now.tokens + now.margin <= target ? "reached" : "near";
+}

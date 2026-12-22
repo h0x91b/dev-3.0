@@ -18,7 +18,7 @@ import { type LedgerRecord, unfinishedRuns } from "../ledger";
 import type { HarnessConversation, HarnessConversationEvent, HarnessParkedCall, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
-import { FAKE_ASK_QUESTION, FAKE_HOLD_MS, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_SLEEP_MS, FAKE_SLOW_MS, FAKE_THINK_COMMAND, FAKE_THINKING } from "./fixtures/fake-openai";
+import { FAKE_ASK_QUESTION, FAKE_HOLD_MS, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_SLEEP_MS, FAKE_SLOW_MS, FAKE_THINK_COMMAND, FAKE_THINKING, MEASURED_OVERHEAD_TOKENS } from "./fixtures/fake-openai";
 
 /** A message's text: the user's as typed, an assistant's text blocks joined. */
 const plain = (message: HarnessTranscriptMessage) =>
@@ -97,6 +97,7 @@ const SCENARIOS = [
 	"meter-subscription",
 	"context-edit",
 	"context-cleanup",
+	"context-projection",
 	"context-fold-block",
 	"context-fold-topic",
 	"abort-compact-fold",
@@ -428,7 +429,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		it("changes nothing before the edit's commit, then exactly the replaced tool result, in place", () => {
 			const { replaced } = output<Out>("context-edit");
 			expect(replaced.outcome).toBe("settled");
-			expect(replaced.toolResults[1]).toBe("context_edit: Queued 1 edit (~3 tokens freed). They take effect from your next call; the meter counts them once that call has replied.");
+			expect(replaced.toolResults[1]).toMatch(/^context_edit: Queued 1 edit \(~\d+ tokens to free, estimated\)\. They take effect from your next call: its meter line says what the context holds then/);
 			const [, listed, edited] = replaced.raw;
 			expect(extend(replaced.raw.slice(0, 2))).toEqual([true]);
 			const before = listed.slice(0, -1);
@@ -528,7 +529,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 				expect(out.outcome).toBe("settled");
 				expect(out.promptChars).toBeGreaterThan(150_000);
 				expect(out.toolResults[0]).toMatch(/^context_list: .*\n\[\w+\/b1\] block in a user message · ~\d+ tokens · a block of 3,400 lines/s);
-				expect(out.toolResults[1]).toMatch(/^context_edit: Queued 1 edit \(~\d+ tokens freed\)/);
+				expect(out.toolResults[1]).toMatch(/^context_edit: Queued 1 edit \(~\S+ tokens to free, estimated\)/);
 				const [, listed, folded] = out.raw;
 				expect(textOf(userOf(listed))).toContain("line 3400: GET");
 				const after = textOf(userOf(folded));
@@ -579,7 +580,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 				const [from, second] = out.userIds;
 				expect(out.toolResults[0]).toContain(`Finished turns, for context_fold`);
 				expect(out.toolResults[0]).toMatch(new RegExp(`\\[${from}\\] turn · 4 entries · ~\\d+ tokens · topic-work 1 → work 1 done\\n\\[${second}\\] turn · 4 entries`));
-				expect(out.toolResults[1]).toMatch(/^context_fold: Queued the fold of 8 messages \(~\d+ tokens freed\)/);
+				expect(out.toolResults[1]).toMatch(/^context_fold: Queued the fold of 8 messages \(~\S+ tokens to free, estimated\)/);
 				expect(out.toolResults[2]).toContain(`The 8 messages of the folded topic, in order:\n[${from}] user · ~`);
 			});
 
@@ -721,7 +722,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			const done = all.findIndex((line) => line.includes("cleanup done, target 40% (48.0k) reached"));
 			expect(done).toBeGreaterThan(0);
 			expect(percentOf(all[done])).toBeLessThanOrEqual(40);
-			expect(all.slice(0, done).every((line) => line.includes("cleanup on until the context reads 40% (48.0k) or less"))).toBe(true);
+			expect(all.slice(0, done).every((line) => /cleanup on until (the context|a reply) reads 40% \(48\.0k\) or less/.test(line))).toBe(true);
 			expect(all.slice(0, done).filter((line) => percentOf(line) < 80).length).toBeGreaterThan(5);
 			expect(all.slice(done + 1).some((line) => line.includes("cleanup"))).toBe(false);
 			// One batch per user message: 82 % took four of them, and the third ran in a new worker.
@@ -745,6 +746,90 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		it("resends every line without an edit in between byte for byte", () => {
 			const calls = out().sent;
 			calls.slice(1, 11).forEach((meters, index) => expect(meters.slice(0, calls[index].length)).toEqual(calls[index]));
+		});
+	});
+
+	describe("what the agent is told right after its own edits, in a real worker", () => {
+		type Call = { line: string; measured: number | null };
+		type Out = { turns: { outcome: string; tools: string[]; calls: Call[] }[]; requestsOfCleanup: number; extends: boolean[]; keptInHistory: string[]; lastRequestKeepsRule: boolean; compactions: number; home: string; dev3Home: string };
+		const out = () => output<Out>("context-projection");
+		const value = (text: string) => Number(text.replace("k", "")) * (text.endsWith("k") ? 1_000 : 1);
+		const PROJECTED = /context now ~(\S+) of 72\.0k tokens \(~\d+%\), estimated after your edits ±(\S+) · ~\S+ free · last confirmed, before them: (\S+) \(\d+%\)/;
+		const calls = () => out().turns.flatMap((turn) => turn.calls);
+		const projected = (call: Call) => {
+			const [, now, margin, before] = PROJECTED.exec(call.line) ?? [];
+			return { now: value(now), margin: value(margin), before: value(before) };
+		};
+
+		it("says it in the very request that carries the tool result, within its error of what the provider then counts", () => {
+			const told = calls().filter((call) => call.measured !== null && PROJECTED.test(call.line));
+			// One batch, two edits in one message, a topic fold with a kept message, an edit in a new worker, a dropped image.
+			expect(told).toHaveLength(5);
+			for (const call of told) {
+				const { now, margin, before } = projected(call);
+				// 50 for the line's own rounding.
+				expect(Math.abs(now - (call.measured as number))).toBeLessThanOrEqual(margin + 50);
+				expect(margin).toBeLessThanOrEqual(2_000);
+				// What the line said before: the reading that predates the edits.
+				expect(before - (call.measured as number)).toBeGreaterThan(margin);
+			}
+		});
+
+		it("names the distance to the target at once, and ends the cleanup only on the confirmed reading", () => {
+			const lines = out().turns[3].calls.map((call) => call.line);
+			expect(lines[2]).toMatch(/cleanup on until a reply reads 36% \(25\.9k\) or less: ~\S+k to go by this estimate: before more work, /);
+			expect(lines[3]).toMatch(/· context \S+ of 72\.0k tokens \(\d+%\) .*cleanup on until the context reads 36% \(25\.9k\) or less, \S+ to go/);
+			expect(out().turns[4].calls[1].line).toContain("reached by this estimate, the next reply confirms it");
+			expect(calls().filter((call) => call.line.includes("cleanup done"))).toHaveLength(1);
+			expect(calls().filter((call) => call.line.includes("cleanup done") && PROJECTED.test(call.line))).toEqual([]);
+		});
+
+		it("says nothing new for a refused edit, and the same again when the request is retried", () => {
+			expect(out().turns[3].tools[3]).toMatch(/^context_edit: Nothing was edited/);
+			expect(PROJECTED.test(out().turns[3].calls[5].line)).toBe(false);
+			const failed = calls().findIndex((call) => call.measured === null);
+			expect(PROJECTED.exec(calls()[failed].line)?.[0]).toBeDefined();
+			expect(PROJECTED.exec(calls()[failed].line)?.[0]).toBe(PROJECTED.exec(calls()[failed + 1].line)?.[0]);
+		});
+
+		it("commits two edits of one message together: one new line, both in it", () => {
+			const { tools, calls: sent } = out().turns[3];
+			expect(tools.slice(5, 7)).toEqual([expect.stringMatching(/^context_edit: Queued 1 edit /), expect.stringMatching(/^context_edit: Queued 1 edit /)]);
+			const { now, before } = projected(sent[6]);
+			// The code file alone is under 10k; with the pasted block it is more.
+			expect(before - now).toBeGreaterThan(10_000);
+		});
+
+		it("costs no request of its own, and breaks the cached prefix only where an edit does", () => {
+			expect(out().requestsOfCleanup).toBe(9);
+			const all = calls();
+			// The retry resends the request whose edit already broke it.
+			const broken = all.flatMap((call, index) => (PROJECTED.test(call.line) && all[index - 1].measured !== null ? [index] : []));
+			expect(out().extends.flatMap((kept, index) => (kept ? [] : [index + 1]))).toEqual(broken);
+		});
+
+		it("keeps the history and the kept rule whole, compacts nothing, and stays in its own home", () => {
+			expect(out().turns.map((turn) => turn.outcome)).toEqual(Array.from({ length: 6 }, () => "settled"));
+			expect(out().keptInHistory).toEqual(["notes.md", "code.ts", "russian.txt", "log.txt"]);
+			expect(out().lastRequestKeepsRule).toBe(true);
+			expect(out().compactions).toBe(0);
+			expect(out().dev3Home.startsWith(out().home)).toBe(true);
+		});
+
+		it("breaks context_list down by the same count: the rows and the rest add up to the provider's own reading", () => {
+			const lists = out().turns.flatMap((turn) => turn.tools).filter((text) => text.startsWith("context_list"));
+			expect(lists).toHaveLength(3);
+			for (const list of lists) {
+				const confirmed = value(/^= (\S+) confirmed;/m.exec(list)?.[1] ?? "");
+				const rows = [...list.matchAll(/^~(\S+) (?:system|tool|dev3|meter|board|user|folded|compaction|replies|thinking|images)[^·\n]* · (?:fixed|clearable)/gm)].map((row) => value(row[1]));
+				const rest = value(/^(\S+) unassigned:/m.exec(list)?.[1] ?? "");
+				expect(rows.length).toBeGreaterThanOrEqual(6);
+				expect(Math.abs(rows.reduce((sum, row) => sum + row, rest) - confirmed)).toBeLessThan(100 * rows.length);
+				// Of the rest, 1,500 are the overhead this provider adds and no client sees.
+				expect(Math.abs(rest - MEASURED_OVERHEAD_TOKENS) / confirmed).toBeLessThan(0.12);
+			}
+			// The list is the next request's reply: its reading is the one the following line calls confirmed.
+			expect(lists[0]).toMatch(/^~\S+ tool schemas · fixed$/m);
 		});
 	});
 
@@ -989,12 +1074,12 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect((calls[calls.length - 1] as string[]).filter((line) => WORDS.test(line)).length).toBeGreaterThan(0);
 			// One entry per change, the first with what came before it; unchanged limits add none.
 			expect(changed.records).toEqual([
-				{ soft: 0.2, compactsAt: 0.75, repeat: true, words: 6, before: { soft: 0.2, compactsAt: 0.75 } },
-				{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 6 },
+				{ soft: 0.2, compactsAt: 0.75, repeat: true, words: 7, before: { soft: 0.2, compactsAt: 0.75 } },
+				{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 7 },
 			]);
 			expect(changed.softRecords).toBe(1);
 			// Under the defaults the lines before the first entry keep the old 60 % default they were written with.
-			expect(changed.plainRecords).toEqual([{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 6, before: { soft: 0.6, compactsAt: 0.75 } }]);
+			expect(changed.plainRecords).toEqual([{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 7, before: { soft: 0.6, compactsAt: 0.75 } }]);
 			expect(changed.users).toEqual(["one", "two", "three"]);
 		});
 
@@ -1010,7 +1095,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(wide.compactsAt * 1_050_000).toBeCloseTo(300_000, -1);
 			expect(wide.before).toEqual({ soft: 0.6, compactsAt: 0.85 });
 			// 272k: no family default (review 2697 N2), so 80/95 with pi's reserve floor (94 %), or the account's values.
-			expect(only(astra.mini)).toEqual({ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 6, before: { soft: 0.6, compactsAt: 0.85 } });
+			expect(only(astra.mini)).toEqual({ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 7, before: { soft: 0.6, compactsAt: 0.85 } });
 			expect(only(astra.miniAccount)).toMatchObject({ soft: 0.5, compactsAt: 0.6 });
 			expect(only(astra.account).soft * 1_050_000).toBeCloseTo(220_000, -1);
 			expect(only(astra.override)).toMatchObject({ soft: 0.3, compactsAt: 0.4 });
@@ -1019,10 +1104,10 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		it("records each window's limits as one conversation moves between 272k and 1.05M, and resends each model the lines it saw unchanged", () => {
 			const { astra, astraSwitchMeters } = output<Out>("context-limits");
 			const [mini, wide, ...back] = astra.switch as { soft: number; compactsAt: number; before?: unknown }[];
-			expect(mini).toEqual({ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 6, before: { soft: 0.6, compactsAt: 0.85 } });
+			expect(mini).toEqual({ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 7, before: { soft: 0.6, compactsAt: 0.85 } });
 			expect(wide.soft * 1_050_000).toBeCloseTo(220_000, -1);
 			expect(wide.compactsAt * 1_050_000).toBeCloseTo(300_000, -1);
-			expect(back).toEqual([{ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 6 }, wide]);
+			expect(back).toEqual([{ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 7 }, wide]);
 			// Lines render against the window in use, so each model's own requests extend each other; its cache is its own.
 			for (const turns of [[0, 2], [1, 3]]) {
 				const calls = turns.flatMap((index) => astraSwitchMeters[index]);

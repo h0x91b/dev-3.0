@@ -8,7 +8,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessToolResult, type HarnessTranscriptMessage, type HarnessUsageLimits } from "../../shared/harness-conversation";
 import { APPROVAL_MESSAGE_TYPE, type ApprovalDetails, PARKED_BATCH_REASON, PARKED_REASON } from "./approvals";
 import { ASK_USER_TOOL, LEGACY_ASK_USER_SHOWN } from "./ask-user";
-import { tokensOf } from "./context-edit";
+import { tokensOf } from "./context-tokens";
 import { base64ImageFacts } from "./image-size";
 import { type BlockFoldRecord, FOLD_ENTRY_TYPE, isBlockFoldRecord, isTopicFoldRecord, type TopicFoldRecord } from "./context-fold";
 import { EDIT_ENTRY_TYPE } from "./edit";

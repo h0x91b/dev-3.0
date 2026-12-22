@@ -31,7 +31,9 @@ import {
 	userBlocks,
 } from "./context-fold";
 import { blockPreview, PREVIEW_CHARS, replyPreview, resultPreview, turnPreview } from "./context-preview";
-import { contextOf, type MeterMessage } from "./meter";
+import { confirmedTokens, type LastRequest, modelKeyOf, type RequestLedger } from "./context-projection";
+import { addParts, type ContextKind, type CountedMessage, countModel, type CountModel, countRequest, type KindTokens, messageKey, messageParts, scaled, sumOf, tokensOf } from "./context-tokens";
+import { type MeterMessage, tokens as short } from "./meter";
 import type { ExtensionFactory } from "./turn";
 
 export { CONTEXT_EXTENSION };
@@ -100,18 +102,6 @@ function blocksOf(content: unknown): Block[] {
 	return Array.isArray(content) ? (content as Block[]).filter((block) => block && typeof block === "object") : [];
 }
 
-/** A rough token count of message content, the one the tools and the Session usage both report. */
-export function tokensOf(content: unknown): number {
-	let chars = 0;
-	for (const block of blocksOf(content)) {
-		if (typeof block.text === "string") chars += block.text.length;
-		else if (typeof block.thinking === "string") chars += block.thinking.length;
-		else if (block.type === "toolCall") chars += String(block.name ?? "").length + JSON.stringify(block.arguments ?? {}).length;
-		else if (block.type === "image") chars += 4_000;
-	}
-	return Math.max(1, Math.ceil(chars / 4));
-}
-
 function toolCallIds(content: unknown): string[] {
 	return blocksOf(content).flatMap((block) => (block.type === "toolCall" && typeof block.id === "string" ? [block.id] : []));
 }
@@ -123,9 +113,13 @@ function blockBody(content: unknown, block: UserBlock): string {
 }
 
 /** A block's rough size in context, by the same count as {@link tokensOf}. */
-function blockTokens(content: unknown, block: UserBlock): number {
-	return block.kind === "image" ? tokensOf([{ type: "image" }]) : tokensOf(blockBody(content, block));
+function blockTokens(content: unknown, block: UserBlock, model: CountModel): number {
+	return tokensOf(block.kind === "image" ? [(content as unknown[])[block.part]] : blockBody(content, block), model);
 }
+
+/** How entries are counted: the model's own rules, and what the provider's readings say of each message. */
+type Counting = Pick<LastRequest, "model" | "scales">;
+const NO_READINGS: Counting = { model: countModel(null), scales: new Map() };
 
 const heldReason = (skill: string) => `it holds the text of the pinned skill ${skill}, which dev3 would put back; unload the skill first`;
 
@@ -147,8 +141,13 @@ class ContextView {
 	/** Entries a draft queued in this run touches: nothing else may fold them before it commits. */
 	readonly queued = new Set<string>();
 
+	readonly model: CountModel;
+	private readonly scales: ReadonlyMap<string, number>;
+
 	/** `held`: entries with a pinned skill's text, which stay until the skill is unloaded. */
-	constructor(entries: readonly ContextProjectedEntry[], pending: readonly ContextDraft[], private readonly held: ReadonlyMap<string, string> = new Map()) {
+	constructor(entries: readonly ContextProjectedEntry[], pending: readonly ContextDraft[], private readonly held: ReadonlyMap<string, string> = new Map(), counting: Counting = NO_READINGS) {
+		this.model = counting.model;
+		this.scales = counting.scales;
 		let tailStart = entries.length;
 		const addFold = (record: unknown) => {
 			if (isBlockFoldRecord(record)) this.folds.set(record.target, [...(this.folds.get(record.target) ?? []), record]);
@@ -277,16 +276,37 @@ class ContextView {
 		const content = this.held.has(entryId) ? undefined : this.userContent(entryId);
 		if (content === undefined) return [];
 		const folded = new Set(this.foldsOf(entryId).map((fold) => fold.block.n));
-		return userBlocks(content).filter((block) => !folded.has(block.n) && blockTokens(content, block) >= MIN_BLOCK_TOKENS);
+		return userBlocks(content).filter((block) => !folded.has(block.n) && blockTokens(content, block, this.model) >= MIN_BLOCK_TOKENS);
+	}
+
+	/** What the entry costs per token dev3 counts, as long as nothing edited what the provider measured. */
+	scaleOf(id: string): number {
+		const message = this.byId.get(id)?.sourceEntry.message as CountedMessage | undefined;
+		return message && !this.edited.has(id) ? (this.scales.get(messageKey(message)) ?? 1) : 1;
+	}
+
+	/** A message's size by kind, as the entry's own readings price it. */
+	parts(id: string, message: CountedMessage): KindTokens {
+		return scaled(messageParts(message, this.model), this.scaleOf(id));
+	}
+
+	/** A foldable block's size, at its message's cost. */
+	blockSize(id: string, block: UserBlock): number {
+		return Math.round(blockTokens(this.userContent(id), block, this.model) * this.scaleOf(id));
+	}
+
+	/** What the entry would cost holding `content`: its message stays, framing included. */
+	replacedTokens(id: string, content: unknown): number {
+		return sumOf(messageParts({ role: this.byId.get(id)?.sourceEntry.message?.role ?? "user", content }, this.model));
 	}
 
 	/** What it costs in context now: a replaced result, committed or queued, counts as its replacement. */
 	tokens(id: string): number {
 		const queued = this.queuedContent.get(id);
-		if (queued !== undefined) return tokensOf(queued);
+		if (queued !== undefined) return this.replacedTokens(id, queued);
 		const entry = this.byId.get(id);
-		const projected = entry?.messages[0] as { content?: unknown } | undefined;
-		return tokensOf(projected?.content ?? entry?.sourceEntry.message?.content);
+		const message = entry?.messages[0] ?? entry?.sourceEntry.message;
+		return message ? sumOf(this.parts(id, message as CountedMessage)) : 0;
 	}
 }
 
@@ -300,73 +320,80 @@ function largest<T extends { tokens: number }>(rows: T[], limit: number, order: 
 	return rows.filter((row) => selected.has(row));
 }
 
-type ProjectedMessage = MeterMessage & { content?: unknown; summary?: string; toolCallId?: string };
+type ProjectedMessage = MeterMessage & CountedMessage & { toolCallId?: string };
 
-function boardChars(text: string): number {
-	const close = "</dev3-board>";
-	let chars = 0;
-	let start = text.indexOf("<dev3-board");
-	while (start >= 0) {
-		const end = text.indexOf(close, start);
-		if (end < 0) break;
-		chars += end + close.length - start;
-		start = text.indexOf("<dev3-board", end + close.length);
-	}
-	return chars;
+/** One line of the breakdown: what a kind of content holds, and the most of it an edit or a turn fold could take out. */
+export interface ContextRow {
+	kind: ContextKind;
+	tokens: number;
+	clearable: number;
 }
 
-function breakdown(entries: readonly ContextProjectedEntry[], view: ContextView) {
-	const categories = new Map<string, number>();
+/** What the last request held, by kind. The rows and `unassigned` add up to `confirmed` when there is a reading. */
+export interface ContextUse {
+	/** The provider's count of that request and this answer; null when it gave none, or another model's. */
+	confirmed: number | null;
+	window: number | null;
+	target: number | null;
+	rows: ContextRow[];
+	/** The rows' sum: dev3's own count. */
+	estimated: number;
+	/** `confirmed` less `estimated`: what the count misses, or, below zero, overstates. */
+	unassigned: number | null;
+	/** Whether the request itself was counted, meter lines included; false: only what the session stores of it. */
+	whole: boolean;
+}
+
+/** The most of each kind the agent can clear: whole finished turns by a fold, the rest entry by entry; nothing twice. */
+function clearableParts(entries: readonly ContextProjectedEntry[], view: ContextView): KindTokens {
+	const clearable: KindTokens = {};
+	const latestTurn = view.turnStarts(entries).pop() ?? 0;
+	entries.forEach((entry, index) => {
+		const { id } = entry.sourceEntry;
+		const message = entry.messages[0] as ProjectedMessage | undefined;
+		if (!message || view.queued.has(id)) return;
+		if ((index < latestTurn && view.inTopic(entry)) || view.offLimits(id) === null) addParts(clearable, view.parts(id, message));
+		else if (message.role === "user") {
+			for (const block of view.foldableBlocks(id)) addParts(clearable, { [block.kind === "image" ? "images" : "user"]: view.blockSize(id, block) });
+		}
+	});
+	return clearable;
+}
+
+/** The request the model just answered, with that answer: what its reading measured, so the two compare like for like. */
+function contextUse(entries: readonly ContextProjectedEntry[], view: ContextView, last: LastRequest | null): ContextUse {
+	const messages = entries.flatMap((entry) => entry.messages as ProjectedMessage[]);
+	const reply = [...messages].reverse().find((message) => message.role === "assistant");
+	const kinds: KindTokens = { ...(last?.kinds ?? countRequest(messages, view.model).kinds) };
+	if (last && reply) addParts(kinds, messageParts(reply, view.model));
+	const measured = !reply || (last && modelKeyOf(reply) !== last.modelKey) ? null : confirmedTokens(reply) || null;
+	const clearable = clearableParts(entries, view);
+	const rows = (Object.entries(kinds) as [ContextKind, number][])
+		.filter(([, tokens]) => tokens > 0)
+		.map(([kind, tokens]) => ({ kind, tokens, clearable: Math.min(tokens, clearable[kind] ?? 0) }))
+		.sort((a, b) => b.tokens - a.tokens);
+	const estimated = rows.reduce((sum, row) => sum + row.tokens, 0);
+	return { confirmed: measured, window: last?.window ?? null, target: last?.target ?? null, rows, estimated, unassigned: measured === null ? null : measured - estimated, whole: last !== null };
+}
+
+/** What the rows leave to the listing: each entry's own size, and the calls its previews name. */
+function entrySizes(entries: readonly ContextProjectedEntry[], view: ContextView) {
 	const sizes = new Map<string, number>();
 	const calls = new Map<string, Block>();
-	let measured: number | null = null;
-	let estimated = 0;
-	let unknown = 0;
-	const add = (name: string, tokens: number) => {
-		categories.set(name, (categories.get(name) ?? 0) + tokens);
-		estimated += tokens;
-	};
 	for (const entry of entries) {
-		const id = entry.sourceEntry.id;
 		for (const message of entry.messages as ProjectedMessage[]) {
-			const role = message.role;
-			if (role === "assistant") measured = contextOf(message) || null;
-			const content = message.content ?? message.summary;
-			if (content == null) {
-				unknown++;
-				continue;
-			}
-			const tokens = tokensOf(content);
-			sizes.set(id, (sizes.get(id) ?? 0) + tokens);
-			if (role === "assistant") {
-				for (const block of blocksOf(content)) {
-					if (block.type === "toolCall" && typeof block.id === "string") calls.set(block.id, block);
-				}
-			}
-			if (role === "user") {
-				let chars = 0;
-				for (const block of blocksOf(content)) {
-					if (block.type !== "text" || typeof block.text !== "string") continue;
-					chars += boardChars(block.text);
-				}
-				const boards = Math.min(tokens, Math.ceil(chars / 4));
-				if (boards) add("board snapshots (finished turn fold only)", boards);
-				if (tokens > boards) add(!view.queued.has(id) && view.carrier(id) ? "folded topics (turn fold)" : "user messages (block or finished turn fold only)", tokens - boards);
-			} else if (role === "assistant" || role === "toolResult") {
-				const kind = role === "assistant" ? "replies incl. calls/thinking" : "tool results";
-				add(`${kind} (${view.offLimits(id) ? "no direct edit" : role === "assistant" ? "drop with results" : "replace or drop with reply"})`, tokens);
-			} else if (role === "system") add("system instructions (fixed)", tokens);
-			else if (role === "compactionSummary" || role === "branchSummary") add("compaction/branch summaries (fixed)", tokens);
-			else add("other messages (no direct edit)", tokens);
+			sizes.set(entry.sourceEntry.id, (sizes.get(entry.sourceEntry.id) ?? 0) + sumOf(view.parts(entry.sourceEntry.id, message)));
+			if (message.role !== "assistant") continue;
+			for (const block of blocksOf(message.content)) if (block.type === "toolCall" && typeof block.id === "string") calls.set(block.id, block);
 		}
 	}
-	return { sizes, calls, totals: { categories: Object.fromEntries(categories), estimated, unknown, measured, queued: view.queued.size } };
+	return { sizes, calls };
 }
 
 /** Select before rendering. Budget 12k characters for entries plus at most 20 turn previews. */
-export function listContext(entries: readonly ContextProjectedEntry[], pending: readonly ContextDraft[], limit = DEFAULT_LIST_LIMIT, order: Order = "time", held?: ReadonlyMap<string, string>) {
-	const view = new ContextView(entries, pending, held);
-	const { sizes, calls, totals } = breakdown(entries, view);
+export function listContext(entries: readonly ContextProjectedEntry[], pending: readonly ContextDraft[], limit = DEFAULT_LIST_LIMIT, order: Order = "time", held?: ReadonlyMap<string, string>, last: LastRequest | null = null) {
+	const view = new ContextView(entries, pending, held, last ?? undefined);
+	const { sizes, calls } = entrySizes(entries, view);
 	const editable = entries.flatMap((entry): Candidate[] => {
 		const id = entry.sourceEntry.id;
 		const message = entry.messages[0] as ProjectedMessage | undefined;
@@ -377,7 +404,7 @@ export function listContext(entries: readonly ContextProjectedEntry[], pending: 
 			return view.foldableBlocks(id).map((block) => ({
 				id: blockId(id, block.n),
 				kind: "block in a user message",
-				tokens: blockTokens(content, block),
+				tokens: view.blockSize(id, block),
 				preview: () => {
 					if (block.kind === "image") return "an image";
 					const body = blockBody(content, block);
@@ -408,7 +435,8 @@ export function listContext(entries: readonly ContextProjectedEntry[], pending: 
 		items, order, turns,
 		editable: editable.length,
 		editableTokens: editable.reduce((sum, item) => sum + item.tokens, 0),
-		...totals,
+		use: contextUse(entries, view, last),
+		queued: view.queued.size,
 	};
 }
 
@@ -434,9 +462,45 @@ function finishedTurns(entries: readonly ContextProjectedEntry[], view: ContextV
 	});
 }
 
+const KIND_NAMES: Record<ContextKind, string> = {
+	system: "system instructions",
+	tools: "tool schemas",
+	notes: "dev3 notes and skills sent as messages",
+	meter: "meter lines",
+	board: "board snapshots",
+	user: "user messages",
+	folded: "folded topics",
+	summary: "compaction and branch summaries",
+	reply: "replies and tool calls",
+	reasoning: "thinking, hidden part included",
+	results: "tool results",
+	images: "images",
+};
+
+/** The totals, then a line per kind. Only sizes: no text of the context is ever in them. */
+function useLines(use: ContextUse): string[] {
+	const share = (value: number) => (use.window === null ? "" : ` (${Math.round((value / use.window) * 100)}%)`);
+	const held = use.confirmed ?? use.estimated;
+	const about = use.confirmed === null ? "~" : "";
+	const free = use.window === null ? "" : ` of ${short(use.window)}${share(held)}, ${about}${short(Math.max(0, use.window - held))} free`;
+	const target = use.target === null ? "" : ` Cleanup target ${short(use.target)}${share(use.target)}: ${held > use.target ? `${about}${short(held - use.target)} to go` : "reached"}.`;
+	const head = use.confirmed === null ? `Your context, estimated, with no provider reading for it: ~${short(held)} tokens` : `Your context as the provider counted your last request and this answer: ${short(held)} tokens`;
+	const clearable = use.rows.reduce((sum, row) => sum + row.clearable, 0);
+	const off = use.unassigned ?? 0;
+	return [
+		`${head}${free}.${target}`,
+		`What it holds, by dev3's own count (~), and the most of it you could clear, before the summaries that replace it:`,
+		...use.rows.map((row) => `~${short(row.tokens)} ${KIND_NAMES[row.kind]} · ${row.clearable > 0 ? `clearable ~${short(row.clearable)}` : "fixed"}`),
+		...(use.unassigned === null
+			? []
+			: [off >= 0 ? `${short(off)} unassigned: in the provider's count and not in dev3's (token density, tool encoding, overhead)` : `-${short(-off)} overcounted: dev3's count is above the provider's`]),
+		`${use.confirmed === null ? `= ~${short(use.estimated)} estimated` : `= ${short(use.confirmed)} confirmed`}; clearable at most ~${short(clearable)}, fixed ~${short(Math.max(0, use.estimated - clearable))}.${use.whole ? "" : " Meter lines are not counted here."}`,
+	];
+}
+
 export function formatContextList(list: ReturnType<typeof listContext>): string {
 	const order = list.order === "size" ? "largest first" : list.order === "type" ? "by type, oldest first within type" : "oldest first";
-	const head = `${list.editable} entries (~${list.editableTokens} tokens) can be edited or folded; the ${list.items.length} largest, ${order}:`;
+	const head = `${list.editable} entries (~${short(list.editableTokens)} tokens) can be edited or folded; the ${list.items.length} largest, ${order}:`;
 	const lines = list.items.map((item) => `[${item.id}] ${item.kind} · ~${item.tokens} tokens · ${item.preview}`);
 	const turns = list.turns.length
 		? [
@@ -447,10 +511,8 @@ export function formatContextList(list: ReturnType<typeof listContext>): string 
 	return [
 		...(lines.length ? [head, ...lines, "Batch edits to avoid re-sending later entries repeatedly. Fold a block when done with it: context_read reads it back."] : ["No direct edits available."]),
 		...turns,
-		`Last projected reply's provider usage: ${list.measured === null ? "unknown" : list.measured + " tokens"}. Committed projection: ~${list.estimated} tokens (roughly 4 chars/token, images ~1000 each).`,
-		...Object.entries(list.categories).map(([name, tokens]) => `~${tokens} ${name}`),
-		`Unknown: tool schemas, injected messages, provider overhead${list.unknown ? `, ${list.unknown} unscored messages` : ""}. Turns overlap entries. Estimates are not savings.`,
-		...(list.queued ? [`${list.queued} edits pending, excluded from candidates but still counted above.`] : []),
+		...useLines(list.use),
+		...(list.queued ? [`${list.queued} edits are queued: left out of the candidates, still counted above, and out of the context from your next call, whose meter line says what it holds then.`] : []),
 	].join("\n");
 }
 
@@ -465,8 +527,9 @@ export function planContextEdits(
 	pending: readonly ContextDraft[],
 	edits: readonly ContextEditRequest[],
 	held?: ReadonlyMap<string, string>,
+	counting?: Counting,
 ): ContextEditPlan {
-	const view = new ContextView(entries, pending, held);
+	const view = new ContextView(entries, pending, held, counting);
 	const refused: string[] = [];
 	const drafts: ContextDraft[] = [];
 	const newFolds = new Map<string, BlockFoldRecord[]>();
@@ -514,7 +577,7 @@ export function planContextEdits(
 				continue;
 			}
 			const before = view.tokens(edit.id);
-			const after = tokensOf(text);
+			const after = view.replacedTokens(edit.id, text);
 			if (after >= before) {
 				refused.push(`[${edit.id}]: a replacement must be shorter than what it replaces (~${before} tokens)`);
 				continue;
@@ -568,14 +631,14 @@ function planFold(view: ContextView, edit: ContextEditRequest): BlockFoldRecord 
 	const block = userBlocks(content).find((candidate) => candidate.n === ref.n);
 	if (!block) return "that message has no such block";
 	if (view.foldsOf(ref.entryId).some((fold) => fold.block.n === ref.n)) return "it is already folded";
-	const before = blockTokens(content, block);
+	const before = blockTokens(content, block, view.model);
 	if (before < MIN_BLOCK_TOKENS) return `it is too small to fold (~${before} tokens, the floor is ${MIN_BLOCK_TOKENS})`;
 	const summary = (edit.text ?? "").trim();
 	if (!summary) return "a fold needs a summary in text";
 	if (summary.length > MAX_FOLD_SUMMARY_CHARS) return `a fold's summary is at most ${MAX_FOLD_SUMMARY_CHARS} characters`;
-	const after = tokensOf(blockMarker(ref.entryId, block, summary));
+	const after = tokensOf(blockMarker(ref.entryId, block, summary), view.model);
 	if (after >= before) return `the folded block must be shorter than the block (~${before} tokens)`;
-	return { kind: "block", target: ref.entryId, block, summary, freedTokens: before - after };
+	return { kind: "block", target: ref.entryId, block, summary, freedTokens: Math.max(0, view.blockSize(ref.entryId, block) - after) };
 }
 
 interface ToolSessionContext {
@@ -588,11 +651,11 @@ interface ToolSessionContext {
  */
 export const CLEANUP_POLICY =
 	"Once the meter says you are over the soft limit, a cleanup is on, across calls and turns, until the meter reads its target: falling back under the soft limit does not end it. Clean before more substantial work, but answer a waiting user first, and skip it if they are testing how the context fills. Start from this list, then context_fold each finished topic and context_edit the rest in few large batches, stale bulky tool output first, keeping every active user instruction word for word, unanswered requests, exact facts, ids and paths, evidence you still need, the work still open and the next step. " +
-	"Only the meter's reading ends it: tokens a tool says it freed are an estimate, and the first line after a batch still predates it. Never clear what you need just to reach it: if nothing more is safe to clear, carry on; the meter pauses by itself and says why. " +
+	"The meter line right after a batch already says, as an estimate, what the context holds now and how far the target is; the next reply's usage confirms it, and only a confirmed reading ends the cleanup. Never stop because of what a batch was to free, and clear nothing more while the line says the target is reached or about there. Never clear what you need just to reach it: if nothing more is safe to clear, carry on; the meter pauses by itself and says why. " +
 	"You cannot summarise the whole conversation yourself: pi does it alone when the context nears its hard limit, and you then go on from the summary. If the user asks for that, tell them to send /compact.";
 
 /** The context tools, and the boundary that commits what `context_edit` queued before the next model call. `held`: entries they leave alone. */
-export function contextExtension(held: (ctx: ToolSessionContext) => ReadonlyMap<string, string> = () => new Map()): ExtensionFactory {
+export function contextExtension(held: (ctx: ToolSessionContext) => ReadonlyMap<string, string> = () => new Map(), ledger: RequestLedger = { last: null }): ExtensionFactory {
 	return (pi) => {
 		let pending: ContextDraft[] = [];
 		pi.on("agent_start", () => {
@@ -618,7 +681,7 @@ export function contextExtension(held: (ctx: ToolSessionContext) => ReadonlyMap<
 				additionalProperties: false,
 			} as never,
 			async execute(_toolCallId: string, params: { limit?: number; order?: Order }, _signal: unknown, _onUpdate: unknown, ctx: ToolSessionContext) {
-				const list = listContext(ctx.sessionManager.buildSessionProjection().entries, pending, params.limit, params.order, held(ctx));
+				const list = listContext(ctx.sessionManager.buildSessionProjection().entries, pending, params.limit, params.order, held(ctx), ledger.last);
 				return { content: [{ type: "text" as const, text: formatContextList(list) }], details: list };
 			},
 		});
@@ -653,7 +716,7 @@ export function contextExtension(held: (ctx: ToolSessionContext) => ReadonlyMap<
 				additionalProperties: false,
 			} as never,
 			async execute(_toolCallId: string, params: { edits: ContextEditRequest[] }, _signal: unknown, _onUpdate: unknown, ctx: ToolSessionContext) {
-				const plan: ContextEditPlan = planContextEdits(ctx.sessionManager.buildSessionProjection().entries, pending, params.edits ?? [], held(ctx));
+				const plan: ContextEditPlan = planContextEdits(ctx.sessionManager.buildSessionProjection().entries, pending, params.edits ?? [], held(ctx), ledger.last ?? undefined);
 				if ("refused" in plan) {
 					return { content: [{ type: "text" as const, text: `Nothing was edited:\n${plan.refused.join("\n")}` }], details: plan as ContextEditPlan };
 				}
@@ -662,7 +725,7 @@ export function contextExtension(held: (ctx: ToolSessionContext) => ReadonlyMap<
 				pending = [...pending.filter((draft) => !(draft.type === "context_edit" && refolded.has(draft.targetId))), ...plan.drafts];
 				// A fold counts once, by its record: its message's edit is bookkeeping.
 				const count = plan.drafts.filter((draft) => draft.type === "custom" || !refolded.has(draft.targetId)).length;
-				const text = `Queued ${count} edit${count === 1 ? "" : "s"} (~${plan.freedTokens} tokens freed). They take effect from your next call; the meter counts them once that call has replied.`;
+				const text = `Queued ${count} edit${count === 1 ? "" : "s"} (~${short(plan.freedTokens)} tokens to free, estimated). They take effect from your next call: its meter line says what the context holds then, and how far the target is.`;
 				return { content: [{ type: "text" as const, text }], details: plan as ContextEditPlan };
 			},
 		});
@@ -688,11 +751,11 @@ export function contextExtension(held: (ctx: ToolSessionContext) => ReadonlyMap<
 				additionalProperties: false,
 			} as never,
 			async execute(_toolCallId: string, params: TopicFoldRequest, _signal: unknown, _onUpdate: unknown, ctx: ToolSessionContext) {
-				const plan = planTopicFold(ctx.sessionManager.buildSessionProjection().entries, pending, params ?? { from: "", to: "" });
+				const plan = planTopicFold(ctx.sessionManager.buildSessionProjection().entries, pending, params ?? { from: "", to: "" }, ledger.last ?? undefined);
 				if ("refused" in plan) return { content: [{ type: "text" as const, text: `Nothing was folded:\n${plan.refused.join("\n")}` }], details: plan as ContextEditPlan };
 				pending = [...pending, ...plan.drafts];
 				const folded = plan.drafts.filter((draft) => draft.type === "context_edit").length;
-				const text = `Queued the fold of ${folded} messages (~${plan.freedTokens} tokens freed). It takes effect from your next call; the meter counts it once that call has replied.`;
+				const text = `Queued the fold of ${folded} messages (~${short(plan.freedTokens)} tokens to free, estimated). It takes effect from your next call: its meter line says what the context holds then, and how far the target is.`;
 				return { content: [{ type: "text" as const, text }], details: plan as ContextEditPlan };
 			},
 		});
@@ -786,8 +849,8 @@ export interface TopicFoldRequest {
  * Checks a topic fold against the context: whole finished turns from `from` to the end of `to`'s turn, every tool call
  * with its result inside. Its drafts put one summary in `from`'s place and drop every other entry of the range.
  */
-export function planTopicFold(entries: readonly ContextProjectedEntry[], pending: readonly ContextDraft[], request: TopicFoldRequest): ContextEditPlan {
-	const view = new ContextView(entries, pending);
+export function planTopicFold(entries: readonly ContextProjectedEntry[], pending: readonly ContextDraft[], request: TopicFoldRequest, counting?: Counting): ContextEditPlan {
+	const view = new ContextView(entries, pending, undefined, counting);
 	const refuse = (why: string): ContextEditPlan => ({ refused: [why] });
 	const starts = view.turnStarts(entries);
 	const fromAt = view.position.get(request.from);
@@ -826,7 +889,7 @@ export function planTopicFold(entries: readonly ContextProjectedEntry[], pending
 	};
 	const content = carrierContent(record, range);
 	const before = ids.reduce((sum, id) => sum + view.tokens(id), 0);
-	const after = tokensOf(content);
+	const after = view.replacedTokens(request.from, content);
 	if (after >= before) return refuse(`the summary, with what it keeps, must be shorter than the topic (~${before} tokens)`);
 	record.freedTokens = before - after;
 	return {

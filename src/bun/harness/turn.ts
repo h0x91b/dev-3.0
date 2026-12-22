@@ -19,7 +19,8 @@ import { cappedModel, readContextCaps, refusedWindow, writeContextCap } from "./
 import { guardRequestSize, requestTokens } from "./context-guard";
 import { lunaCompaction } from "./luna-compaction";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
-import { contextOf, METER_CUSTOM_TYPE, meterExtension, meterStamp, recordMeterLimits, recordMeterStyle, resumedTurnStart, STAMP_ENTRY_TYPE, subscriptionProviders } from "./meter";
+import { confirmedTokens, type RequestLedger } from "./context-projection";
+import { METER_CUSTOM_TYPE, meterExtension, meterStamp, recordMeterLimits, recordMeterStyle, resumedTurnStart, STAMP_ENTRY_TYPE, subscriptionProviders } from "./meter";
 import { askUserExtension, type HarnessAskCall, type HarnessAskReply } from "./ask-user";
 import { QUESTION_NOTE_EXTENSION, questionNoteExtension } from "./question-note";
 import { handoffContext } from "./handoff-context";
@@ -704,6 +705,7 @@ export function startHarnessTurn(
 		let droppedFiles: { path: string; reason: InstructionSkip; linkTarget?: string }[] = [];
 		mcp = turnMcp(request);
 		const systemParts: HarnessSystemPart[] = [...(request.appendSystemPrompt ?? []), ...(userGlobal.ok ? [{ part: "user-global" as const, text: renderUserGlobalInstructions(userGlobal) }] : [])];
+		const ledger: RequestLedger = { last: null };
 		// Read on use: the loader resolves the catalog only in `reload` below.
 		const skills = skillLifecycle({ catalog: () => resourceLoader.getSkills().skills, parse: pi.parseFrontmatter, cwd: request.cwd });
 		const resourceLoader: InstanceType<PiModule["DefaultResourceLoader"]> = new pi.DefaultResourceLoader({
@@ -796,14 +798,14 @@ export function startHarnessTurn(
 				...(request.subagent
 					? []
 					: [
-							{ name: CONTEXT_EXTENSION, factory: contextExtension(skills.held) },
+							{ name: CONTEXT_EXTENSION, factory: contextExtension(skills.held, ledger) },
 							{ name: SKILLS_EXTENSION, factory: skills.factory },
 						]),
 				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined, onAstra) },
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
-				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, stamp: async (branch) => {
+				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, ledger, stamp: async (branch, call) => {
 					const idle = request.taskWatch && callTaskWatch && !request.subagent ? await askUserIdle(callTaskWatch) : undefined;
-					sessionManager.appendCustomEntry(STAMP_ENTRY_TYPE, meterStamp(branch, Date.now(), turnAt, idle));
+					sessionManager.appendCustomEntry(STAMP_ENTRY_TYPE, meterStamp(branch, Date.now(), turnAt, idle, call));
 					stamped();
 				} }) },
 			],
@@ -863,7 +865,7 @@ export function startHarnessTurn(
 		const learnCap = (live: AgentSession, reply: { stopReason?: string; errorMessage?: string; provider: string; model: string }) => {
 			const model = live.model;
 			if (!model || !onAstra(model) || reply.provider !== model.provider || reply.model !== model.id || !pi.isContextOverflow(reply as never)) return;
-			const accepted = Math.max(0, ...live.sessionManager.getBranch().map((entry) => (entry.type === "message" && entry.message.role === "assistant" && entry.message.provider === model.provider && entry.message.model === model.id ? contextOf(entry.message as never) : 0)));
+			const accepted = Math.max(0, ...live.sessionManager.getBranch().map((entry) => (entry.type === "message" && entry.message.role === "assistant" && entry.message.provider === model.provider && entry.message.model === model.id ? confirmedTokens(entry.message as never) : 0)));
 			const cap = refusedWindow(reply.errorMessage ?? "", { window: model.contextWindow, refused: requestTokens(pi, live), accepted });
 			if (cap === null) return;
 			const key = `${model.provider}/${model.id}`;

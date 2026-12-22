@@ -19,6 +19,8 @@ export interface SoftLimit {
 	window?: number;
 }
 import { type CleanupEvent, type CleanupLimits, type CleanupState, cleanupAfter, cleanupUnder, MAX_BATCHES, MAX_IDLE_REPLIES, MAX_SMALL_BATCHES, NO_CLEANUP } from "./cleanup";
+import { type CallCount, confirmedTokens, type ContextNow, countCall, type RequestLedger, standsTo } from "./context-projection";
+import { type CountedMessage, countModel, messageKey } from "./context-tokens";
 import { SUBAGENT_EXTENSION } from "./subagents";
 import { SUBAGENT_TOOL } from "./protocol";
 import type { ExtensionFactory } from "./turn";
@@ -81,7 +83,10 @@ export interface MeterPricing {
 }
 
 interface BranchEntry {
+	id?: string;
 	type: string;
+	/** What a `context_edit` changes. */
+	targetId?: string;
 	message?: MeterMessage;
 	/** What a compaction, branch summary or `usage` entry spent on its own model call. */
 	usage?: Usage;
@@ -106,11 +111,12 @@ export interface LimitsRecord extends SoftLimit {
 /**
  * The soft-limit words new lines are written with; 2 names context_fold, 3 a one-pass cleanup target at 3/7 of the soft
  * limit, 4 the same words aiming at half of it, 5 a cleanup that stays on below the soft limit until a reading at that
- * target (`cleanup.ts`), 6 the same without naming compact, a tool the agent no longer has. Lines already sent keep
- * their version, so the prompt cache holds: pi appends the tool's removal and leaves the sent prefix alone.
+ * target (`cleanup.ts`), 6 the same without naming compact, a tool the agent no longer has, 7 the distance to the target
+ * from the projection after an edit, outside a cleanup too. Lines already sent keep their version, so the prompt cache
+ * holds: pi appends the tool's removal and leaves the sent prefix alone.
  */
-export type MeterWords = 1 | 2 | 3 | 4 | 5 | 6;
-export const METER_WORDS: MeterWords = 6;
+export type MeterWords = 1 | 2 | 3 | 4 | 5 | 6 | 7;
+export const METER_WORDS: MeterWords = 7;
 
 /** The limits one meter line was written with, whether it repeats the soft-limit words, and which words. */
 export interface LineLimits extends SoftLimit {
@@ -163,8 +169,11 @@ export function recordMeterStyle(manager: { getBranch(): unknown[]; appendCustom
 	return true;
 }
 
-/** What one call's line says of the clock, fixed as the call is made: no later timezone, clock or wording changes it. */
-export interface MeterStamp {
+/**
+ * What one call's line cannot re-create later, fixed as the call is made: no later timezone, clock or wording changes
+ * it. `size` and `now` are dev3's count of that request ({@link CallCount}); an older build stored neither.
+ */
+export interface MeterStamp extends Partial<CallCount> {
 	text: string;
 	/** The local day it was made on, `YYYY-MM-DD`. */
 	day: string;
@@ -209,13 +218,13 @@ function toldDay(branch: readonly BranchEntry[]): string | null {
 }
 
 /** The stamp of a call made at `now`. `idleSeconds`: a coordinator's user, null when unknown; undefined says nothing of them. */
-export function meterStamp(branch: readonly unknown[], now: number, turnAt: number, idleSeconds?: number | null): MeterStamp {
+export function meterStamp(branch: readonly unknown[], now: number, turnAt: number, idleSeconds?: number | null, call?: CallCount): MeterStamp {
 	const at = new Date(now);
 	const day = `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
 	const clock = `${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`;
 	const date = toldDay(branch as readonly BranchEntry[]) === day ? "" : `${day} `;
 	const user = idleSeconds === undefined ? "" : ` · user last active ${lastActive(idleSeconds)}`;
-	return { text: `time ${date}${clock} · turn ${span(now - turnAt)}${user}`, day, turnAt };
+	return { text: `time ${date}${clock} · turn ${span(now - turnAt)}${user}`, day, turnAt, ...call };
 }
 
 /**
@@ -231,8 +240,8 @@ export function resumedTurnStart(branch: readonly unknown[], entryId: string | u
 	return stamp?.turnAt ?? prompt?.message?.timestamp ?? now;
 }
 
-/** The stamp of the line that ends just before `context[end]`: the one written before the reply there, or for the call being made. */
-export function stampAtLines(branch: readonly BranchEntry[], context: readonly MeterMessage[]): (end: number) => MeterStamp | null {
+/** Each reply's stamp, by the reply's key, and the one written since the newest reply: the call being made. */
+function stampsByReply(branch: readonly BranchEntry[]): { byReply: Map<string, MeterStamp>; pending: MeterStamp | null } {
 	const byReply = new Map<string, MeterStamp>();
 	let pending: MeterStamp | null = null;
 	for (const entry of branch) {
@@ -241,6 +250,12 @@ export function stampAtLines(branch: readonly BranchEntry[], context: readonly M
 		if (pending && !byReply.has(key(entry.message))) byReply.set(key(entry.message), pending);
 		pending = null;
 	}
+	return { byReply, pending };
+}
+
+/** The stamp of the line that ends just before `context[end]`: the one written before the reply there, or for the call being made. */
+export function stampAtLines(branch: readonly BranchEntry[], context: readonly MeterMessage[]): (end: number) => MeterStamp | null {
+	const { byReply, pending } = stampsByReply(branch);
 	return (end) => (end < context.length ? (byReply.get(key(context[end])) ?? null) : pending);
 }
 
@@ -252,7 +267,7 @@ function cleanupEvent(entry: BranchEntry): CleanupEvent | null {
 	const message = entry.type === "message" ? entry.message : undefined;
 	if (!message) return null;
 	if (message.role === "user") return { kind: "user" };
-	if (message.role === "assistant") return message.stopReason === "error" || message.stopReason === "aborted" ? null : { kind: "reply", tokens: contextOf(message) || null };
+	if (message.role === "assistant") return message.stopReason === "error" || message.stopReason === "aborted" ? null : { kind: "reply", tokens: confirmedTokens(message) || null };
 	if (message.role !== "toolResult") return null;
 	const details = message.details as { drafts?: unknown; freedTokens?: unknown; editableTokens?: unknown; turns?: { tokens?: unknown }[] } | undefined;
 	if ((message.toolName === "context_edit" || message.toolName === "context_fold") && Array.isArray(details?.drafts)) return { kind: "edit", freed: count(details.freedTokens) };
@@ -383,14 +398,7 @@ function entryCost(entry: BranchEntry, pricing: MeterPricing, before: string | u
 /** Entries that are not messages but record a model call's spend: a compaction's summary, a branch summary, `usage`. */
 const SPENDING_ENTRIES = new Set(["compaction", "branch_summary", "usage"]);
 
-/** Tokens a reply reports for its whole request, as pi counts context: 0 for a failed or aborted one. */
-export function contextOf(message: MeterMessage): number {
-	if (message.role !== "assistant" || message.stopReason === "error" || message.stopReason === "aborted") return 0;
-	const usage = message.usage;
-	return count(usage?.totalTokens) || count(usage?.input) + count(usage?.output) + count(usage?.cacheRead) + count(usage?.cacheWrite);
-}
-
-const key = (message: MeterMessage) => `${message.role}:${message.timestamp ?? ""}`;
+const key = messageKey;
 
 /** The branch's user messages and spend that `context` does not show, each placed by its position on the branch. */
 export function meterHidden(branch: readonly BranchEntry[], context: readonly MeterMessage[], pricing: MeterPricing): MeterHidden[] {
@@ -451,7 +459,7 @@ export function meterAt(context: readonly MeterMessage[], end: number, hidden: r
 			summarizedAt = each.timestamp ?? Infinity;
 		} else if (each.role === "assistant") {
 			call += 1;
-			if ((each.timestamp ?? -Infinity) > summarizedAt) contextTokens = contextOf(each) || contextTokens;
+			if ((each.timestamp ?? -Infinity) > summarizedAt) contextTokens = confirmedTokens(each) || contextTokens;
 			replyProvider = each.provider;
 		}
 		const spent = costOf(each, pricing, replyProvider);
@@ -498,19 +506,44 @@ const PAUSE_WORDS = {
 	unread: "no usage reading came back",
 } as const;
 
+/** Where the target is from a projection after an edit, as its error allows: the next reply's usage decides. */
+function distanceWords(now: ContextNow, target: number): string {
+	const stands = standsTo(now, target);
+	if (stands === "above") return `~${tokens(now.tokens - target)} to go by this estimate`;
+	return stands === "reached" ? "reached by this estimate, the next reply confirms it" : "this estimate is about there, within its error: the next reply tells";
+}
+
 /**
- * What a line of words 5 and later adds for where the cleanup stands: how much is left while it is on, below the soft limit too, and
- * once each why it paused or that it is done. Null: nothing to say.
+ * What a line of words 5 and later adds for where the cleanup stands: how much is left while it is on, below the soft
+ * limit too, and once each why it paused or that it is done. Words 7: with a projection the distance is that of the
+ * context after the edits, and it is said for an edit outside a cleanup too. Null: nothing to say.
  */
-export function cleanupWords(limits: LineLimits, contextWindow: number | null): string | null {
+export function cleanupWords(limits: LineLimits, contextWindow: number | null, now?: ContextNow): string | null {
+	if (limits.words < 7 || contextWindow === null || !now) return measuredCleanupWords(limits, contextWindow);
+	const target = cleanupTargetTokens(limits.soft, contextWindow, limits.words, limits.target);
+	const goal = `${percent(target / contextWindow)}% (${tokens(target)})`;
+	const distance = distanceWords(now, target);
+	if (limits.cleanup?.phase !== "on") return [measuredCleanupWords(limits, contextWindow), `cleanup target ${goal}: ${distance}`].filter(Boolean).join(" · ");
+	const over = now.tokens / contextWindow >= limits.soft ? `${overWords(limits, contextWindow)}: ` : "";
+	const until = `${over}cleanup on until a reply reads ${goal} or less: ${distance}`;
+	return standsTo(now, target) === "above" ? `${until}: before more work, ${batchWords(limits.words)}` : `${until}; clear nothing more before that, carry on`;
+}
+
+function overWords(limits: LineLimits, contextWindow: number): string {
+	// Limits set in tokens are named in tokens too: a whole percent of the window would blur them.
+	const at = (fraction: number, suffix = "") => `${percent(fraction)}%${suffix}${limits.target === undefined ? "" : ` (${tokens(Math.round(fraction * contextWindow))})`}`;
+	return `over the ${at(limits.soft, " soft limit")}${limits.compactsAt === null ? "" : `, pi compacts at ${at(limits.compactsAt)}`}`;
+}
+const batchWords = (words: MeterWords) => `one large batch of context_edit/context_fold on stale bulky output and finished topics${words === 5 ? "; compact only as last resort" : ""}`;
+
+/** {@link cleanupWords} from the last reading alone. */
+function measuredCleanupWords(limits: LineLimits, contextWindow: number | null): string | null {
 	const state = limits.cleanup;
 	if (!state || state.reading === null || contextWindow === null) return null;
 	const share = (value: number) => `${percent(value / contextWindow)}% (${tokens(value)})`;
 	const target = cleanupTargetTokens(limits.soft, contextWindow, limits.words, limits.target);
-	// Limits set in tokens are named in tokens too: a whole percent of the window would blur them.
-	const at = (fraction: number, suffix = "") => `${percent(fraction)}%${suffix}${limits.target === undefined ? "" : ` (${tokens(Math.round(fraction * contextWindow))})`}`;
 	const over = state.reading / contextWindow >= limits.soft;
-	const limit = `over the ${at(limits.soft, " soft limit")}${limits.compactsAt === null ? "" : `, pi compacts at ${at(limits.compactsAt)}`}`;
+	const limit = overWords(limits, contextWindow);
 	const lead = over ? `${limit}: ` : "";
 	if (state.phase === "off") return state.news === "done" ? `cleanup done, target ${share(target)} reached` : null;
 	if (state.phase === "paused") {
@@ -520,8 +553,9 @@ export function cleanupWords(limits: LineLimits, contextWindow: number | null): 
 		return `${lead}cleanup paused ${tokens(state.reading - target)} above its ${percent(target / contextWindow)}% target, ${PAUSE_WORDS[state.reason]}: carry on with the task, ${resumes}`;
 	}
 	const until = `${lead}cleanup on until the context reads ${share(target)} or less`;
-	const batch = `one large batch of context_edit/context_fold on stale bulky output and finished topics${limits.words === 5 ? "; compact only as last resort" : ""}`;
-	if (state.edited === null) return `${until}, ${tokens(state.reading - target)} to go: before more work, ${batch}`;
+	const batch = batchWords(limits.words);
+	// Words 7 without a projection: what was edited since never reached the context, so the reading stands.
+	if (state.edited === null || limits.words >= 7) return `${until}, ${tokens(state.reading - target)} to go: before more work, ${batch}`;
 	const left = state.reading - state.edited - target;
 	if (left <= 0) return `${until}: this reading predates your last edits, which may be enough: carry on, the next one tells`;
 	return `${until}: this reading predates your last edits, ~${tokens(left)} to go by their estimate: before more work, ${batch}`;
@@ -550,13 +584,25 @@ export function softLimitWords(limits: LineLimits, contextWindow: number | null 
 	return `${over}: before a step that could reach ${at}%, ${keep}`;
 }
 
+/** The context after edits the provider has not counted yet: now, free, and the last confirmed reading, never mixed up. */
+function projectionWords(now: ContextNow, confirmed: number | null, contextWindow: number): string[] {
+	const share = (value: number) => percent(value / contextWindow);
+	return [
+		`context now ~${tokens(now.tokens)} of ${tokens(contextWindow)} tokens (~${share(now.tokens)}%), estimated after your edits ±${tokens(Math.ceil(now.margin / 100) * 100)}`,
+		`~${tokens(Math.max(0, contextWindow - now.tokens))} free`,
+		confirmed === null ? "no confirmed reading yet" : `last confirmed, before them: ${tokens(confirmed)} (${share(confirmed)}%)`,
+	];
+}
+
 /**
  * One line, in the same words every time, so the model can rely on it. A stamped line says the time; one from an older
  * build has no stamp and keeps the cost it was sent with.
  */
 export function formatMeter(meter: Meter, softLimit: LineLimits | null = null, style: string | null = null, stamp: MeterStamp | null = null): string {
 	const parts = [`message ${meter.message}`, `call ${meter.call}`];
-	if (meter.contextWindow !== null) {
+	const now = stamp?.now;
+	if (meter.contextWindow !== null && now) parts.push(...projectionWords(now, meter.contextTokens, meter.contextWindow));
+	else if (meter.contextWindow !== null) {
 		parts.push(
 			meter.contextTokens === null
 				? `context unknown of ${tokens(meter.contextWindow)} tokens`
@@ -565,7 +611,7 @@ export function formatMeter(meter: Meter, softLimit: LineLimits | null = null, s
 	}
 	if (stamp) parts.push(stamp.text);
 	else if (meter.costUsd !== null) parts.push(`cost so far $${meter.costUsd.toFixed(meter.costUsd < 1 ? 3 : 2)}`);
-	const words = softLimit && (softLimit.repeat && softLimit.words >= 5 ? cleanupWords(softLimit, meter.contextWindow) : softLimitWords(softLimit, meter.contextWindow));
+	const words = softLimit && (softLimit.repeat && softLimit.words >= 5 ? cleanupWords(softLimit, meter.contextWindow, now) : softLimitWords(softLimit, meter.contextWindow));
 	if (words) parts.push(words);
 	if (style) parts.push(style);
 	return `[dev3 meter] ${parts.join(" · ")}`;
@@ -639,7 +685,9 @@ export interface MeterOptions {
 	/** What lines before a session's first limits entry were written with ({@link PRE_RECORD_CONTEXT_LIMITS}). */
 	before?: ((modelKey: string | null, contextWindow: number | null) => SoftLimit) | null;
 	/** Writes the stamp of the call being made into the session, before its line is built from it. */
-	stamp?: (branch: readonly unknown[]) => Promise<void>;
+	stamp?: (branch: readonly unknown[], call?: CallCount) => Promise<void>;
+	/** Where the request just counted is left for `context_list`. */
+	ledger?: RequestLedger;
 }
 
 /**
@@ -650,7 +698,6 @@ export interface MeterOptions {
 export function meterExtension(options: MeterOptions): ExtensionFactory {
 	return (pi) => {
 		pi.on("context_with_system", async (event, ctx) => {
-			await options.stamp?.(ctx.sessionManager.getBranch());
 			const context = event.messages as unknown as MeterMessage[];
 			const window = ctx.model && ctx.model.contextWindow > 0 ? ctx.model.contextWindow : null;
 			const subagent = pi.getAllTools().find((tool) => tool.name === SUBAGENT_TOOL);
@@ -658,12 +705,26 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 				subscriptions: options.subscriptions(),
 				subagentTool: subagent?.sourceInfo?.path === `<inline:${SUBAGENT_EXTENSION}>` ? SUBAGENT_TOOL : null,
 			};
-			const branch = ctx.sessionManager.getBranch() as unknown as BranchEntry[];
-			const hidden = meterHidden(branch, context, pricing);
 			const modelKey = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null;
 			const current = options.limits?.(modelKey, window) ?? null;
-			const limitsAt = current && limitsAtLines(branch, context, options.before?.(modelKey, window) ?? current, window);
-			return { messages: withMeters(context, hidden, window, pricing, limitsAt, styleAtLines(branch, context), stampAtLines(branch, context)) as unknown as typeof event.messages };
+			const before = current && (options.before?.(modelKey, window) ?? current);
+			const lines = () => {
+				const branch = ctx.sessionManager.getBranch() as unknown as BranchEntry[];
+				const limitsAt = before && limitsAtLines(branch, context, before, window);
+				return { branch, limits: limitsAt?.(context.length) ?? null, messages: withMeters(context, meterHidden(branch, context, pricing), window, pricing, limitsAt, styleAtLines(branch, context), stampAtLines(branch, context)) };
+			};
+			let call: CallCount | undefined;
+			if (options.limits) {
+				const { branch, limits, messages } = lines();
+				const model = countModel(ctx.model?.id);
+				const { byReply } = stampsByReply(branch);
+				// All but the fresh line: it depends on this count.
+				const counted = countCall(messages.slice(0, -1) as CountedMessage[], branch, model, modelKey, (reply) => byReply.get(key(reply))?.size ?? null);
+				call = counted.call;
+				if (options.ledger) options.ledger.last = { ...counted.request, scales: counted.scales, model, modelKey, window, target: limits && window ? cleanupTargetTokens(limits.soft, window, limits.words, limits.target) : null };
+			}
+			await options.stamp?.(ctx.sessionManager.getBranch(), call);
+			return { messages: lines().messages as unknown as typeof event.messages };
 		});
 	};
 }

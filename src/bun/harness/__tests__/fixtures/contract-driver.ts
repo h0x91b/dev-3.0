@@ -1418,6 +1418,80 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	/**
+	 * What the agent is told right after its edits, against what the provider then counts. `fake-measured` counts by a rule
+	 * of its own; `CONTRACT_TOKENIZER` names a module whose `countTokens` counts instead, for an accuracy run by hand.
+	 */
+	async "context-projection"() {
+		const WINDOW = 72_000;
+		if (process.env.CONTRACT_TOKENIZER) fake.count = ((await import(process.env.CONTRACT_TOKENIZER)) as { countTokens: (text: string) => number }).countTokens;
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.measured = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: [{ id: "fake-measured", contextWindow: WINDOW, input: ["text", "image"] }] };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		const repo = resolve(import.meta.dir, "../../../../..");
+		const read = (path: string) => readFileSync(join(repo, path), "utf8");
+		const files: Record<string, string> = {
+			"notes.md": ["harness-model-meter", "harness-context-limits", "harness-model-managed-context"].map((name) => read(`decisions/2026/12/18/${name}.md`)).join("\n"),
+			"code.ts": read("src/mainview/state.ts"),
+			"russian.txt": [...read("src/mainview/i18n/translations/ru/help.ts").matchAll(/"([^"]{40,})"/g)].map((match) => match[1]).join("\n"),
+			"log.txt": Array.from({ length: 500 }, (_, i) => `2026-12-22T09:${String(i % 60).padStart(2, "0")}:07.${i}Z worker-${i % 7} GET /api/v2/tasks/${(i * 7_919).toString(16)}f3a?limit=50 200 ${i % 97}ms`).join("\n"),
+		};
+		for (const [name, body] of Object.entries(files)) writeFileSync(join(worktree, name), `CONTENT-OF ${name}\n${body.slice(0, 44_000)}\n`);
+		writePng(join(worktree, "picture.png"), 1_024);
+		const cat = (name: string) => ({ name: "bash", args: { command: `cat ${name}` } });
+		const echo = { name: "bash", args: { command: "echo working" } };
+		const list = { name: "context_list", args: { limit: 40 } };
+		const edit = (...edits: { id: string; action: string; text?: string }[]) => ({ name: "context_edit", args: { edits } });
+		const handled = (name: string) => ({ id: `$context:CONTENT-OF ${name}`, action: "replace", text: `${name}: read, nothing left to do in it` });
+		let worker = spawnWorker();
+		const turns: { outcome: string; tools: string[]; calls: { line: string; measured: number | null }[] }[] = [];
+		const turn = async (prompt: string, script: (typeof fake.skillScript)[number][]) => {
+			fake.skillScript.splice(0, Number.POSITIVE_INFINITY, ...script);
+			const from = fake.requests.length;
+			const observed = await observe(worker, request({ sessionId: "projection", prompt, model: { provider: "measured", id: "fake-measured" } }));
+			turns.push({ outcome: observed.result.outcome, tools: observed.toolResults, calls: fake.requests.slice(from).map((r) => ({ line: r.meters[r.meters.length - 1], measured: r.measured ?? null })) });
+		};
+		const pasted = `\`\`\`\nPASTED-BLOCK\n${files["russian.txt"].slice(0, 12_000)}\n\`\`\``;
+		await turn("Topic one: прочитай заметки. Правило: никогда не трогай package.json.", [[cat("notes.md")]]);
+		await turn("Topic two: compare the code with the Russian help text.", [[cat("code.ts")], [cat("russian.txt")]]);
+		await turn(`Topic three: вот выдержка из справки, посмотри картинку и лог.\n\n${pasted}`, [[{ name: "read", args: { path: "picture.png" } }], [cat("log.txt")]]);
+		const before = fake.requests.length;
+		await turn("Free some context by hand, a little at a time.", [
+			[list],
+			[edit(handled("log.txt"))],
+			[echo],
+			[edit({ id: "missing", action: "drop" })],
+			[echo],
+			// Two calls in one message: one commit, one cache break.
+			[edit(handled("code.ts")), edit({ id: "$context:PASTED-BLOCK", action: "fold", text: "справка: прочитана" })],
+			[{ name: "context_fold", args: { from: "$context:Topic one", to: "$context:Topic one", done: "notes read", keep: ["$context:Topic one"] } }],
+			[list],
+		]);
+		const requestsOfCleanup = fake.requests.length - before;
+		await worker.terminate();
+		worker = spawnWorker();
+		await turn("Go on in a new worker.", [[edit(handled("russian.txt"))], [echo]]);
+		// The request right after the edit fails once: its retry has to say the same of the same edit.
+		fake.failOnceAtStepsLeft = 1;
+		await turn("One more, on a provider that fails once.", [[list], [edit({ id: "$context:picture.png", action: "drop" })], [{ name: "bash", args: { command: "echo last" } }]]);
+		await worker.terminate();
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		const raw = fake.requests.map((r) => r.raw);
+		const file = readFileSync(findHarnessSessionFile(sessionDir, "projection") as string, "utf8");
+		return {
+			turns,
+			requestsOfCleanup,
+			// Every request between two edits must start with the one before it, byte for byte, but for its own fresh line.
+			extends: raw.slice(1).map((next, index) => raw[index].slice(0, -1).every((message, at) => next[at] === message)),
+			keptInHistory: Object.keys(files).filter((name) => file.includes(`CONTENT-OF ${name}`)),
+			lastRequestKeepsRule: fake.requests[fake.requests.length - 1].raw.join("").includes("никогда не трогай package.json"),
+			compactions: file.split("\n").filter((line) => line.startsWith('{"type":"compaction"')).length,
+			home: process.env.HOME,
+			dev3Home: DEV3_HOME,
+			...(process.env.CONTRACT_TOKENIZER ? { bodies: fake.requests.map((r) => ({ raw: r.raw, schema: r.schema, measured: r.measured })) } : {}),
+		};
+	},
+
 	/** Request 1: a ~150 KB pasted log is folded in the model's context, read back by line ranges, and kept in the history. */
 	async "context-fold-block"() {
 		const worker = spawnWorker();

@@ -1,5 +1,7 @@
 # The dev3 harness shows the model a meter, re-created append-only on every call
 
+Amended 2026-12-22 by `decisions/2026/12/22/harness-context-projection-after-edits.md`: right after an edit the context on the line is an estimate for the request being made, stored in that call's stamp, beside the last confirmed reading.
+
 Amended 2026-12-22: a new line tells the time instead of the cost, from a stamp stored per call; see "The stamp".
 
 ## Context
