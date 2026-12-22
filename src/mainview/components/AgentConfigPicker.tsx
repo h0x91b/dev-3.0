@@ -315,7 +315,10 @@ function AgentConfigPicker({
 	const storedAgent = agents.find((a) => a.id === agentId);
 	const isDev3 = agentId === DEV3_AGENT_ID;
 	// A dev3 favorite applied from another harness may need an account that serves its model, so the menu reads them too.
-	const dev3FavoriteInMenu = showFavorites && favMenuOpen && favorites.some((f) => f.agentId === DEV3_AGENT_ID);
+	// Kept once the menu was opened: a switch still waiting after it closes must see an account being removed.
+	const favMenuOpened = useRef(false);
+	if (favMenuOpen) favMenuOpened.current = true;
+	const dev3FavoriteInMenu = showFavorites && favMenuOpened.current && favorites.some((f) => f.agentId === DEV3_AGENT_ID);
 	const harnessAccounts = useHarnessAccounts(isDev3 || dev3FavoriteInMenu);
 	const dev3Account = isDev3 ? dev3LaunchAccount(harnessAccounts, accountId) : null;
 	const harnessSignIn = useHarnessSignIn();
@@ -652,6 +655,7 @@ function AgentConfigPicker({
 					if (found) applySwitched.current(fav, found.target, found.listed);
 					else toast.info(t("launch.favoriteModelUnavailable", { model: selectorModelName(fav.selector) }));
 				};
+				if (stale()) return;
 				// A launch being sent has the old selection: the answer waits, and counts only if that launch fails.
 				if (launchingNow.current) answerAfterLaunch.current = settle;
 				else settle();

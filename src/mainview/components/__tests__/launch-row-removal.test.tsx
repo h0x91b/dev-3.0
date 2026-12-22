@@ -239,3 +239,51 @@ it("applies a favorite whose list answered during a launch that then failed", as
 	await user.click(screen.getByRole("button", { name: "Launch" }));
 	expect(mocks.spawnVariants.mock.calls[1][0].variants[0]).toMatchObject({ configId: opusConfig, accountId: "acct-max", harnessThinkingLevel: "medium" });
 });
+
+it("keeps the newest favorite's answer when an older one answers later during a launch that fails", async () => {
+	const gpt = { ...opus, selector: "openai-codex/gpt", provider: "openai-codex", id: "gpt", name: "GPT" };
+	const accounts = await mocks.listHarnessAccounts();
+	mocks.listHarnessAccounts.mockResolvedValue({ ...accounts, accounts: [...accounts.accounts, { id: "acct-gpt", label: "ChatGPT", signIns: [{ provider: "openai-codex", type: "oauth" }], createdAt: 3 }] });
+	const lists = mocks.getAgentLiveModels.getMockImplementation()!;
+	let releaseGpt: (value: unknown) => void = () => {};
+	const gptList = new Promise((resolve) => (releaseGpt = resolve));
+	mocks.getAgentLiveModels.mockImplementation((params: { accountId?: string }) => (params.accountId === "acct-gpt" ? gptList : lists(params)));
+	let fail: (error: Error) => void = () => {};
+	mocks.spawnVariants.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+	const user = userEvent.setup();
+	const gptFavorite = { agentId: DEV3_AGENT.id, configId: "dev3-ask-changes|model=openai-codex/gpt", uses: 0, lastUsedAt: 2, harnessThinkingLevel: "medium" };
+	const both = { ...settings, favorites: [...settings.favorites!, gptFavorite] } as GlobalSettings;
+	render(<I18nProvider><LaunchVariantsModal task={task} project={project} targetStatus="in-progress" agents={agents} globalSettings={both} dispatch={vi.fn()} onClose={vi.fn()} /></I18nProvider>);
+	await screen.findByLabelText("Effort");
+	for (const name of [/opus/i, /gpt/i]) {
+		await user.click(screen.getByRole("button", { name: "Favorites" }));
+		await user.click(await screen.findByRole("menuitemradio", { name }));
+	}
+	await user.click(screen.getByRole("button", { name: "Launch" }));
+	await act(async () => releaseGpt({ status: "resolved", models: [gpt] }));
+	await releaseOpusList();
+	await act(async () => fail(new Error("boom")));
+	await user.click(await screen.findByRole("button", { name: "Launch" }));
+	expect(mocks.spawnVariants.mock.calls[1][0].variants[0]).toMatchObject({ configId: gptFavorite.configId, accountId: "acct-gpt" });
+});
+
+it.each([false, true])("applies a dev3 favorite from another agent's row, unless its account was removed meanwhile (removed: %s)", async (removed) => {
+	const claude = { id: "builtin-claude", name: "Claude", baseCommand: "claude", configurations: [{ id: "c-default", name: "Default" }], defaultConfigId: "c-default" } as CodingAgent;
+	const onClaude = { ...settings, defaultLaunchAgentId: claude.id, defaultLaunchConfigId: "c-default" } as GlobalSettings;
+	const user = userEvent.setup();
+	render(<I18nProvider><LaunchVariantsModal task={task} project={project} targetStatus="in-progress" agents={[claude, DEV3_AGENT]} globalSettings={onClaude} dispatch={vi.fn()} onClose={vi.fn()} /></I18nProvider>);
+	await user.click(await screen.findByRole("button", { name: "Favorites" }));
+	await waitFor(() => expect(mocks.getAgentLiveModels).toHaveBeenCalled());
+	await user.click(await screen.findByRole("menuitemradio", { name: /opus/i }));
+	await waitFor(() => expect(mocks.getAgentLiveModels).toHaveBeenCalledWith({ agentId: DEV3_AGENT.id, accountId: "acct-max" }));
+	if (removed) {
+		const { accounts } = await mocks.listHarnessAccounts();
+		mocks.listHarnessAccounts.mockResolvedValue({ accounts: [accounts[0]], defaultId: "acct-bedrock" });
+		await act(async () => void window.dispatchEvent(new CustomEvent("rpc:harnessAccountsChanged")));
+	}
+	await releaseOpusList();
+	await waitFor(() => expect(mocks.toastInfo).toHaveBeenCalled());
+	expect(mocks.toastInfo.mock.calls[0][0]).toContain(removed ? "not available on this account" : "Switched to the Claude Max");
+	await user.click(screen.getByRole("button", { name: "Launch" }));
+	expect(mocks.spawnVariants.mock.calls[0][0].variants[0]).toMatchObject(removed ? { agentId: claude.id, configId: "c-default" } : { configId: opusConfig, accountId: "acct-max", harnessThinkingLevel: "medium" });
+});
