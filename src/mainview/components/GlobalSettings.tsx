@@ -33,11 +33,8 @@ const USER_SCROLL_EVENTS = ["wheel", "touchstart", "keydown", "pointerdown"] as 
  */
 function followGrowingAnchor(element: HTMLElement): () => void {
 	if (typeof ResizeObserver === "undefined") return () => {};
-	let first = true;
-	const observer = new ResizeObserver(() => {
-		if (first) first = false;
-		else element.scrollIntoView?.({ behavior: "smooth", block: "start" });
-	});
+	// The first call counts too: rows that arrived before the observer looked would otherwise go unseen.
+	const observer = new ResizeObserver(() => element.scrollIntoView?.({ behavior: "smooth", block: "start" }));
 	const stop = () => {
 		observer.disconnect();
 		window.clearTimeout(timer);

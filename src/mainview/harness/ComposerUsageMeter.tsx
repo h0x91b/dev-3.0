@@ -18,7 +18,7 @@ export type MeterModel = Pick<HarnessModelOption, "contextWindow" | "limits">;
 const limitsOf = (model: MeterModel | undefined): HarnessUsageLimits | null => model?.limits ?? null;
 
 /** What the progress is measured against: the compaction point where one is known, else the window. */
-function fullAt(model: MeterModel | undefined): { tokens: number; compaction: boolean } | null {
+export function fullAt(model: MeterModel | undefined): { tokens: number; compaction: boolean } | null {
 	const compactAt = limitsOf(model)?.compactAt;
 	if (compactAt) return { tokens: compactAt, compaction: true };
 	return model?.contextWindow ? { tokens: model.contextWindow, compaction: false } : null;

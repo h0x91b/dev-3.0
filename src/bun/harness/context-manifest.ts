@@ -3,11 +3,19 @@
  * so the host can test it and the import boundary holds; `turn.ts` feeds it the loader's and session's lists.
  */
 import { basename } from "node:path";
-import { HARNESS_CONTEXT_DETAIL_CHARS, HARNESS_CONTEXT_MAX_ITEMS, type HarnessContextItem, type HarnessContextManifest, type HarnessContextScope } from "../../shared/harness-context";
+import { HARNESS_CONTEXT_DETAIL_CHARS, HARNESS_CONTEXT_MAX_ITEMS, type HarnessContextItem, type HarnessContextManifest, type HarnessContextScope, type HarnessContextSkill } from "../../shared/harness-context";
 import { type HarnessMcpProblem, harnessMcpNamespace } from "../../shared/harness-mcp";
 import { isInsideDir } from "./instruction-files";
 import { redactSecrets } from "./mcp-servers";
 import type { HarnessSystemPart } from "./protocol";
+
+export interface ContextSkillInput {
+	name: string;
+	description: string;
+	filePath: string;
+	listed: boolean;
+	state?: HarnessContextSkill;
+}
 
 export interface ContextManifestInput {
 	runId: string;
@@ -27,8 +35,8 @@ export interface ContextManifestInput {
 	/** dev3's sections pi appends to it, in order. */
 	appended: readonly HarnessSystemPart[];
 	contextFiles: readonly { path: string; content: string }[];
-	/** pi leaves a skill with `disableModelInvocation` out of the prompt: only the user can invoke it. */
-	skills: readonly { name: string; description: string; filePath: string; disableModelInvocation?: boolean }[];
+	/** Every skill of the chat; `listed` is false for one the prompt does not name. */
+	skills: readonly ContextSkillInput[];
 	tools: readonly { name: string; description?: string; parameters?: unknown; promptGuidelines?: unknown; exposure?: string }[];
 	activeTools: readonly string[];
 	mcpServers: readonly string[];
@@ -69,6 +77,17 @@ export function isMemoryFile(path: string): boolean {
 	return /^memory\b/i.test(basename(path)) || /[\\/]memor(y|ies)[\\/]/i.test(path);
 }
 
+/** The skills section on its own: a turn sends it again when a skill's state changed. */
+export function contextSkillItems(skills: readonly ContextSkillInput[], fileSize?: (path: string) => number | undefined): HarnessContextItem[] {
+	return skills.flatMap((skill): HarnessContextItem[] => {
+		// Nothing of it is here and nobody can act on it.
+		if (!skill.listed && !skill.state) return [];
+		const chars = skill.listed ? skill.name.length + skill.description.length + skill.filePath.length + SKILL_LISTING_OVERHEAD : 0;
+		const body = skill.filePath ? fileSize?.(skill.filePath) : undefined;
+		return [{ section: "skills", name: skill.name, ...(skill.filePath ? { path: skill.filePath } : {}), detail: clip(skill.description), chars, onDemand: true, ...(body ? { onDemandChars: body } : {}), ...(skill.state ? { skill: skill.state } : {}) }];
+	});
+}
+
 export function contextManifest(input: ContextManifestInput): HarnessContextManifest {
 	const items: HarnessContextItem[] = [];
 	let known = 0;
@@ -93,12 +112,9 @@ export function contextManifest(input: ContextManifestInput): HarnessContextMani
 	for (const file of input.skippedFiles ?? []) {
 		items.push({ section: fileSection(file.path), name: basename(file.path), path: file.path, scope: file.scope ?? scopeOf(file.path), chars: 0, skipped: file.reason, ...(file.linkTarget ? { linkTarget: file.linkTarget } : {}) });
 	}
-	for (const skill of input.skills) {
-		if (skill.disableModelInvocation) continue;
-		const chars = skill.name.length + skill.description.length + skill.filePath.length + SKILL_LISTING_OVERHEAD;
-		known += chars;
-		const body = input.fileSize?.(skill.filePath);
-		items.push({ section: "skills", name: skill.name, path: skill.filePath, detail: clip(skill.description), chars, onDemand: true, ...(body ? { onDemandChars: body } : {}) });
+	for (const item of contextSkillItems(input.skills, input.fileSize)) {
+		known += item.chars;
+		items.push(item);
 	}
 	// What is left is pi's own text: its base instructions and the tool list it writes into the prompt.
 	items.unshift({ section: "system", name: "pi-base", part: "pi-base", chars: Math.max(0, input.systemPrompt.length - known) });

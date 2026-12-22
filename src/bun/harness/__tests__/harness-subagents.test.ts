@@ -38,6 +38,7 @@ const PARENT: HarnessTurnRequest = {
 	taskEnv: { DEV3_TASK_ID: "task-1" },
 	extensionPaths: ["/dev3/ext.ts"],
 	skillPaths: ["/dev3/harness-skills"],
+	contextChoices: { hiddenSkills: ["secret-sauce"], serversOff: ["docs"], skills: { release: { id: "c1", text: "loaded" } }, tools: { mcp__docs__search: { id: "c2", loaded: false, server: "docs" } } },
 	trustedExtensions: [{ id: "ext", name: "Ext", entry: "/x/agent.ts", hash: "h" } as never],
 	appendSystemPrompt: [{ part: "protocol", text: "the dev3 task protocol" }],
 	responseStyle: "rich",
@@ -166,6 +167,8 @@ describe("subagentRequest", () => {
 		extensionPaths: "copied",
 		// A child's answer goes to its parent, never on screen: it has no use for the inline UI block catalog.
 		skillPaths: "excluded",
+		// Only what the user took off the agent's list: loaded texts and tools are the conversation's own.
+		contextChoices: "own",
 		trustedExtensions: "copied",
 		// A child spawns no MCP server of its own: every one would start another process (MCP v1 ruling).
 		mcpServers: "excluded",
@@ -194,6 +197,11 @@ describe("subagentRequest", () => {
 		if (kind === "copied") expect(request[key]).toEqual(PARENT[key]);
 		else if (kind === "excluded") expect(request[key]).toBeUndefined();
 		else expect(request[key]).not.toEqual(PARENT[key]);
+	});
+
+	it("hides from a child only the skills the user took off the parent's list", () => {
+		expect(request.contextChoices).toEqual({ hiddenSkills: ["secret-sauce"], serversOff: [], skills: {}, tools: {} });
+		expect(subagentRequest({ ...PARENT, contextChoices: undefined }, "1", { task: "t" }, undefined, undefined)).not.toHaveProperty("contextChoices");
 	});
 
 	it("shares a live policy with children already started and those launched after a change", () => {

@@ -271,8 +271,16 @@ export function skillScope(policy: Pick<HarnessSkillPolicy, "worktree" | "foreig
  * moment. `extra` is what an extension added; it never replaces a catalog skill. The host sets `foreignCode` from the
  * task it just read, and this is the last hop before pi.
  */
-export function turnSkills<T extends { name: string }>(request: { cwd: string; foreignCode: boolean; skillPaths?: string[] }, extra: readonly T[] = [], home?: string): (LoaderSkill | T)[] {
+export function turnSkills<T extends { name: string; disableModelInvocation?: boolean }>(
+	request: { cwd: string; foreignCode: boolean; skillPaths?: string[]; contextChoices?: { hiddenSkills: readonly string[] } },
+	extra: readonly T[] = [],
+	home?: string,
+): (LoaderSkill | T)[] {
 	const own = loaderSkills(harnessSkillCatalog({ home, dev3Dirs: request.skillPaths, worktree: request.cwd, foreignCode: request.foreignCode }).skills);
 	const names = new Set([...own.map((skill) => skill.name), ...TERMINAL_ONLY_SKILLS]);
-	return [...own, ...extra.filter((skill) => !names.has(skill.name) && !CLAIMED_SOURCE.test(skill.name))];
+	const hidden = new Set(request.contextChoices?.hiddenSkills ?? []);
+	return [...own, ...extra.filter((skill) => !names.has(skill.name) && !CLAIMED_SOURCE.test(skill.name))].map((skill) =>
+		// One its own file or its source keeps from the agent already stays as it is.
+		hidden.has(skill.name) && !skill.disableModelInvocation ? { ...skill, disableModelInvocation: true, explicit: true as const, hiddenHere: true as const } : skill,
+	);
 }

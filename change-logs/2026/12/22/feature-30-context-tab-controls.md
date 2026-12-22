@@ -1,0 +1,3 @@
+Short: Change a chat's context yourself
+
+The Context tab of a dev3 Agent chat is now interactive: hide a skill from the agent, load, unload or pin its text, switch an approved MCP server off and load or unload its tools, for that chat only. Changes go out with your next message, can be undone until then, and the tab says how many tokens the provider may have to read again first; "Use shared settings" returns the chat to the shared list. The model menu now links to your MCP servers in Settings, which lists servers found in your other apps as soon as you open it, without starting or enabling any.

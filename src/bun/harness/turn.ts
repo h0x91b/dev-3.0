@@ -32,9 +32,9 @@ import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeS
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
-import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
+import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
-import { skillLifecycle, SKILLS_EXTENSION } from "./skill-lifecycle";
+import { skillLifecycle, SKILLS_EXTENSION, type SkillSessionWriter } from "./skill-lifecycle";
 import { turnSkills } from "./skill-catalog";
 import { harnessContextFiles, type InstructionSkip, readUserGlobalInstructions, renderUserGlobalInstructions } from "./instruction-files";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
@@ -44,7 +44,7 @@ import { PROFILE_SECTION } from "./system-cut";
 import { loadProfileSection } from "../user-profile-store";
 import { ToolCallAborts } from "./tool-abort";
 import type { HarnessToolAbortOutcome } from "../../shared/harness-conversation";
-import { contextManifest } from "./context-manifest";
+import { contextManifest, contextSkillItems } from "./context-manifest";
 import { responseStyleInstruction, responseStyleReminder } from "../../shared/harness-response-style";
 import { holdsProfileRecords, profileReminder } from "../../shared/user-profile";
 import { branchForEdit, undoUnsentEdit } from "./edit";
@@ -207,6 +207,9 @@ export function harnessLoaderSources(extensionPaths: string[] = []) {
 		systemPromptOverride: () => undefined,
 	};
 }
+
+/** Tools whose step may load a skill's text or take one out. */
+const CONTEXT_CHANGING_TOOL = /^(?:skill_|context_|read$)/;
 
 /** A global file that is absent or blank is not one the loader left out: the Context tab does not list it. */
 const QUIET_INSTRUCTION_MISSES = new Set(["ENOENT", "empty"]);
@@ -954,6 +957,38 @@ export function startHarnessTurn(
 				// Not kept for later: another turn learns it from one refused request again.
 			}
 		};
+		const fileSize = (path: string): number | undefined => {
+			try {
+				return statSync(path).size;
+			} catch {
+				return undefined;
+			}
+		};
+		const skillContext = (live: AgentSession) => ({ sessionManager: live.sessionManager, model: live.model }) as unknown as Parameters<typeof skills.list>[0];
+		/** The user's clicks in the Context tab, between the last turn and this message: what they took out is not in its request. */
+		let choicesApplied = false;
+		const applyContextChoices = (live: AgentSession) => {
+			const refresh = (live as unknown as { _refreshFinalizedContext?: () => void })._refreshFinalizedContext;
+			if (typeof refresh !== "function") throw new Error("This pi build cannot change a chat's context between turns");
+			if (!skills.applyChoices(skillContext(live), live.sessionManager as unknown as SkillSessionWriter, request.contextChoices?.skills ?? {})) return;
+			refresh.call(live);
+			choicesApplied = true;
+			onEvent({ type: "entry_appended", entry: { type: "context_edit" } });
+		};
+		let skillsSent = "";
+		const skillsText = (live: AgentSession) => JSON.stringify(contextSkillItems(skills.list(skillContext(live)), fileSize));
+		/** The skills' state again, once a step or a cleanup may have changed it. */
+		const sendSkills = (live: AgentSession) => {
+			if (request.subagent) return;
+			try {
+				const text = skillsText(live);
+				if (text === skillsSent) return;
+				skillsSent = text;
+				onEvent({ type: CONTEXT_SKILLS_EVENT, items: JSON.parse(text) });
+			} catch {
+				// The list is for the user to read; a turn never fails over it.
+			}
+		};
 		// Only the conversation's own turn: a subagent's or a compaction's context is not the one the user reads about.
 		// Sent at the run's start, so a prompt an extension command answers (no run, no model request) sends none.
 		let manifestSent = request.subagent !== undefined || request.compact !== undefined;
@@ -968,6 +1003,7 @@ export function startHarnessTurn(
 			manifestSent = true;
 			tools.changed = false;
 			try {
+				skillsSent = skillsText(session);
 				onEvent({
 					type: CONTEXT_MANIFEST_EVENT,
 					manifest: contextManifest({
@@ -985,7 +1021,7 @@ export function startHarnessTurn(
 						systemPrompt: session.systemPrompt,
 						appended: systemParts,
 						contextFiles: resourceLoader.getAgentsFiles().agentsFiles,
-						skills: resourceLoader.getSkills().skills,
+						skills: skills.list(skillContext(session)),
 						tools: session.getAllTools(),
 						activeTools: session.getActiveToolNames(),
 						mcpServers: mcp?.launches.map((launch) => launch.name) ?? [],
@@ -997,13 +1033,7 @@ export function startHarnessTurn(
 							...(request.responseStyle ? [{ part: "response-style" as const, text: responseStyleInstruction(request.responseStyle) }] : []),
 							...(request.handoffSummary ? [{ part: "handoff" as const, text: request.handoffSummary }] : []),
 						],
-						fileSize: (path) => {
-							try {
-								return statSync(path).size;
-							} catch {
-								return undefined;
-							}
-						},
+						fileSize,
 					}),
 				});
 			} catch (err) {
@@ -1065,6 +1095,7 @@ export function startHarnessTurn(
 			// pi stores the call before tool_execution_start and the results before turn_end.
 			if (event.type === "turn_end" && event.toolResults.length) checkpointBoundary();
 			if (event.type === "turn_end" && tools.changed) listAgain();
+			if (session && ((event.type === "turn_end" && event.toolResults.some((result) => CONTEXT_CHANGING_TOOL.test(result.toolName))) || event.type === "compaction_end")) sendSkills(session);
 			const message = (event as { message?: { role?: string } }).message;
 			const steerId = event.type === "message_start" && message?.role === "user" ? steerIds.get(message) : undefined;
 			if (steerId) {
@@ -1119,6 +1150,11 @@ export function startHarnessTurn(
 				return;
 			}
 			edit = branched;
+		}
+		// A resumed run carries the choices its message went out with; anything newer waits for the next message.
+		if (request.contextChoices && !request.subagent && !request.compact && !request.planned && !request.continuation) {
+			applyContextChoices(session);
+			tools.applyChoices(sessionManager as never, request.contextChoices.tools);
 		}
 		// After an edit: the branch it left may have loaded other tools. A parked call from before tools loaded on demand
 		// needs its tool declared once more to run.
@@ -1181,6 +1217,8 @@ export function startHarnessTurn(
 			if (leftOut) await session.sendCustomMessage(imagesLeftOutMessage(leftOut), { deliverAs: "nextTurn" });
 			await session.prompt(request.prompt, request.images?.length ? { images: request.images.map((image) => ({ type: "image" as const, ...image })) } : undefined);
 		}
+		// A prompt an extension command answered made no list, and changed nothing to report unless a click took effect.
+		if (skillsSent || request.compact || choicesApplied) sendSkills(session);
 		if (!aborted && !parked && providerError) finish("error", providerError);
 		else finish(aborted ? "aborted" : "settled");
 	};

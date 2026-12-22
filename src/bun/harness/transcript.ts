@@ -417,7 +417,8 @@ export async function readBranchLines(lines: AsyncIterable<Line>, dir: string, {
 	const topics = new Map<string, TopicFoldRecord>();
 	const topicOf = new Map<string, string>();
 	const markFold = (data: unknown) => {
-		if (isBlockFoldRecord(data)) blockFolds.set(data.target, [...(blockFolds.get(data.target) ?? []), data]);
+		// A skill the user unloaded is their own doing: the history shows their message as sent, with no mark of the agent's.
+		if (isBlockFoldRecord(data) && data.skill === undefined) blockFolds.set(data.target, [...(blockFolds.get(data.target) ?? []), data]);
 		if (isTopicFoldRecord(data)) {
 			// Newest first: an older fold from the same message must not overwrite it (review 2728 W2).
 			if (!topics.has(data.from)) topics.set(data.from, data);

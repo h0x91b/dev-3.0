@@ -24,7 +24,9 @@ import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { worktreeIdentity } from "../../continuation";
 import { appendLedger, readLedger } from "../../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../../lock";
-import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, type HarnessWorkerStats, CONTEXT_MANIFEST_EVENT, SUBAGENT_CONFIRM_WAIT } from "../../protocol";
+import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, type HarnessWorkerStats, CONTEXT_MANIFEST_EVENT, CONTEXT_SKILLS_EVENT, SUBAGENT_CONFIRM_WAIT } from "../../protocol";
+import type { HarnessContextManifest } from "../../../../shared/harness-context";
+import { type HarnessContextChange, type HarnessContextChoices, type HarnessSkillChoice, NO_CONTEXT_CHOICES, pendingContextChoices, pendingCount } from "../../../../shared/harness-context-choices";
 import { runHarnessTaskTurn } from "../../run-turn";
 import { harnessSessionId } from "../../ledger";
 import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
@@ -154,6 +156,8 @@ interface TurnObservation {
 	subagentEvents: HarnessEvent[];
 	/** Every context list the turn sent, as it crossed the wire. */
 	manifests: unknown[];
+	/** Every newer skills list it sent after that. */
+	skills: unknown[];
 	/** `settledAfterMs`: from the request landing at the fake to the turn's result, both on this thread's clock. */
 	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean; meters: string[]; raw: string[]; settledAfterMs: number }[];
 }
@@ -198,12 +202,14 @@ async function observe(
 	const toolResults: string[] = [];
 	const subagentEvents: HarnessEvent[] = [];
 	const manifests: unknown[] = [];
+	const skills: unknown[] = [];
 	const startedAt = performance.now();
 	const onEvent = (event: HarnessEvent) => {
 		events[event.type] = (events[event.type] ?? 0) + 1;
 		firstEventAtMs[event.type] ??= Math.round(performance.now() - startedAt);
 		if (event.type.startsWith("subagent_")) subagentEvents.push(event);
 		if (event.type === CONTEXT_MANIFEST_EVENT) manifests.push(event.manifest);
+		if (event.type === CONTEXT_SKILLS_EVENT) skills.push(event.items);
 		if (event.type === "tool_execution_end") {
 			const content = ((event.result as { content?: { type: string; text?: string }[] })?.content ?? [])
 				.map((c) => (c.type === "text" ? c.text : `[${c.type}]`))
@@ -227,7 +233,7 @@ async function observe(
 		raw: r.raw,
 		settledAfterMs: Math.round(settledAt - r.receivedAt),
 	}));
-	return { result, hostElapsedMs, events, firstEventAtMs, toolResults, subagentEvents, manifests, requests };
+	return { result, hostElapsedMs, events, firstEventAtMs, toolResults, subagentEvents, manifests, skills, requests };
 }
 
 function writePng(path: string, size: number): void {
@@ -662,6 +668,59 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		await worker.terminate();
 		catalog.stop();
 		return { first, second, switched, compacted, afterCompact, reconsented, wentDown, cameBack, allOff, other, beforeEdit, edited, scripts, gated, gatedRun, slow, foreign, evolved };
+	},
+	/** The user's own Load and Unload of MCP tools in the Context tab, beside the agent's: what each next message declares. */
+	async "tool-choices"() {
+		const catalog = startMcpCatalog();
+		const tool = (name: string, description: string): CatalogTool => ({ name, description, inputSchema: { type: "object", properties: { title: { type: "string" } } } });
+		catalog.servers.set("tracker", { tools: [tool("create_issue", "Create an issue in a project"), tool("list_issues", "List issues of a project")] });
+		catalog.servers.set("metrics", { tools: [tool("query_range", "Query a metric over a time range")] });
+		const ISSUE = "mcp__tracker__create_issue";
+		const QUERY = "mcp__metrics__query_range";
+		let consent = "tracker-1";
+		const launches = (...names: string[]): HarnessMcpLaunch[] => names.map((name) => ({ name, transport: "http", url: catalog.urlOf(name), headers: {}, approval: name === "tracker" ? consent : `${name}-1` }));
+		const click = (id: string, name: string, loaded: boolean) => ({ [name]: { id, loaded, server: name === ISSUE ? "tracker" : "metrics" } });
+		let worker = spawnWorker();
+		const turn = async (sessionId: string, tools: HarnessContextChoices["tools"], steps: (typeof fake.skillScript)[number][] = [], overrides: Partial<HarnessTurnRequest> = {}) => {
+			fake.skillScript.splice(0, Number.POSITIVE_INFINITY, ...steps);
+			const from = fake.requests.length;
+			const callsBefore = catalog.calls.length;
+			const observed = await observe(worker, request({ sessionId, prompt: "go on", model: { provider: "fake", id: "fake-skill" }, mcpServers: launches("tracker", "metrics"), mcpSecrets: [], contextChoices: { ...NO_CONTEXT_CHOICES, tools }, ...overrides }));
+			const sent = fake.requests.slice(from).filter((r) => r.tools.length > 0);
+			return {
+				outcome: observed.result.outcome,
+				declared: sent.map((r) => r.tools.filter((name) => name.startsWith("mcp__")).sort()),
+				raw: JSON.stringify(sent[0]?.raw ?? null),
+				results: observed.toolResults,
+				reached: catalog.calls.slice(callsBefore).length,
+				listed: (observed.manifests as HarnessContextManifest[])[observed.manifests.length - 1]?.items.filter((item) => item.section === "mcp").map((item) => `${item.name}${item.onDemand ? "" : " loaded"}`).sort() ?? [],
+			};
+		};
+		const call = (name: string) => ({ name, args: { title: "one" } });
+		const use = (name: string, id: string) => ({ name, args: { ids: [id] } });
+
+		const loadClick = click("c1", ISSUE, true);
+		const loaded = await turn("main", loadClick, [[call(ISSUE)], [use("tool_load", QUERY)], [call(QUERY)]]);
+		await worker.terminate();
+		worker = spawnWorker();
+		const restarted = await turn("main", loadClick, [[use("tool_unload", ISSUE)]]);
+		const agentUnloaded = await turn("main", loadClick);
+		const both = { ...loadClick, ...click("c2", QUERY, false) };
+		const userUnloaded = await turn("main", both, [[call(QUERY)], [use("tool_load", QUERY)], [call(QUERY)]]);
+		const agentReloaded = await turn("main", both);
+		const userReloaded = await turn("main", { ...both, ...click("c3", ISSUE, true) });
+		const all = { ...both, ...click("c3", ISSUE, true) };
+		const serverOff = await turn("main", all, [[{ name: "tool_search", args: { queries: ["create an issue"] } }], [call(ISSUE)]], { mcpServers: launches("metrics") });
+		const serverBack = await turn("main", all);
+		consent = "tracker-2";
+		const newConsent = await turn("main", all);
+		const other = await turn("other", {});
+		const whileOff = await turn("late", loadClick, [], { mcpServers: launches("metrics") });
+		const afterOff = await turn("late", loadClick);
+		const foreign = await turn("foreign", loadClick, [], { foreignCode: true });
+		await worker.terminate();
+		catalog.stop();
+		return { loaded, restarted, agentUnloaded, userUnloaded, agentReloaded, userReloaded, serverOff, serverBack, newConsent, other, whileOff, afterOff, foreign };
 	},
 	/** What 10 servers with 20 tools each add to a request, before anything is searched and with three tools loaded. */
 	async "mcp-payload"() {
@@ -2260,6 +2319,131 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			main, batch, ways, pinned, pinnedCompact: pinnedCompact.outcome, folded, auto,
 			autoOrder: autoEntries.flatMap((entry) => (entry.type === "compaction" ? ["compaction"] : entry.type === "custom_message" ? [entry.customType] : [])),
 			spoofed, budget, stale, gone, branch, stopped: stopped.outcome, resumed,
+		};
+	},
+
+	/** The Context tab's choices on a real worker and a real host: what each one makes the next request carry. */
+	async "context-choices"() {
+		const skillsDir = join(process.env.HOME as string, ".agents", "skills");
+		const fileOf = (name: string) => join(skillsDir, name, "SKILL.md");
+		const bodyOf = (name: string) => `${name.toUpperCase()}-BODY\n${Array.from({ length: 80 }, (_, i) => `${i + 1}. The ${name} rule number ${i + 1}: check it before you go on.`).join("\n")}`;
+		const write = (name: string, extra = "") => {
+			mkdirSync(join(skillsDir, name), { recursive: true });
+			writeFileSync(fileOf(name), `---\nname: ${name}\ndescription: Synthetic ${name} skill\n${extra}---\n\n${bodyOf(name)}\n`);
+		};
+		for (const name of ["alpha", "beta", "gamma"]) write(name);
+		write("secret", "disable-model-invocation: true\n");
+		const files = () => ["alpha", "beta", "gamma", "secret"].map((name) => readFileSync(fileOf(name), "utf8")).join("");
+		const filesBefore = files();
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		writePng(join(workDir, "input.png"), 8);
+		const image = readFileSync(join(workDir, "input.png")).toString("base64");
+		const load = (name: string, pin?: boolean) => ({ name: "skill_load", args: { name, ...(pin === undefined ? {} : { pin }) } });
+		const read = (name: string, range: Record<string, number> = {}) => ({ name: "read", args: { path: fileOf(name), ...range } });
+		const bash = (command: string) => ({ name: "bash", args: { command } });
+		const choose = (skills: Record<string, HarnessSkillChoice>, hiddenSkills: string[] = []): HarnessContextChoices => ({ ...NO_CONTEXT_CHOICES, skills, hiddenSkills });
+		let worker = spawnWorker();
+		const states: Record<string, unknown> = {};
+		const turn = async (sessionId: string, prompt: string, script: (typeof fake.skillScript)[number][], overrides: Partial<HarnessTurnRequest> = {}) => {
+			fake.skillScript.splice(0, Number.POSITIVE_INFINITY, ...script);
+			const from = fake.requests.length;
+			const observed = await observe(worker, request({ sessionId, prompt, model: { provider: "fake", id: "fake-skill" }, ...overrides }));
+			const sent = fake.requests.slice(from).filter((r) => r.tools.length > 0);
+			states[sessionId] = observed.skills[observed.skills.length - 1] ?? (observed.manifests[0] as HarnessContextManifest | undefined)?.items.filter((item) => item.section === "skills") ?? states[sessionId];
+			return { outcome: observed.result.outcome, error: observed.result.error ?? null, tools: observed.toolResults, raw: sent.map((r) => r.raw), system: sent.map((r) => r.system), schemas: sent.map((r) => r.schema), skills: observed.skills };
+		};
+		const compact = (sessionId: string, contextChoices: HarnessContextChoices) => turn(sessionId, "/compact", [], { compact: {}, contextChoices });
+		const restart = async () => {
+			await worker.terminate();
+			worker = spawnWorker();
+		};
+
+		// Every way a skill's text comes in, then out by the user's word in one message, and it stays out.
+		const out = choose({ alpha: { id: "a1", text: "unloaded", pinned: false }, gamma: { id: "g1", text: "unloaded", pinned: false } });
+		const main = [
+			await turn("choices", "/skill:alpha OWN-WORDS stay", [
+				[load("beta", true)],
+				[read("gamma")],
+				[read("alpha", { offset: 1, limit: 20 })],
+				[bash(`echo BEFORE-CAT; cat ${JSON.stringify(fileOf("alpha"))}; echo AFTER-CAT`)],
+			], { images: [{ mimeType: "image/png", data: image }] }),
+			await turn("choices", "take them out", [[bash("echo hi")]], { contextChoices: out }),
+		];
+		await restart();
+		main.push(await turn("choices", "after a restart", [[bash("echo hi again")]], { contextChoices: out }));
+		const session = findHarnessSessionFile(sessionDir, "choices") as string;
+		const stored = readFileSync(session, "utf8");
+		const transcript = (await readHarnessTranscript(sessionDir, "choices")).messages.filter((message) => message.role === "user").map((message) => (message.role === "user" ? message.text : ""));
+		// The agent loads one of them again: that is a new copy, and the old click does not take it out a second time.
+		main.push(await turn("choices", "load it again", [[load("alpha")]], { contextChoices: out }), await turn("choices", "and on", [], { contextChoices: out }));
+
+		// A reply that never came: the same message goes on with what it went out with.
+		const cut = stored.split("\n").filter(Boolean);
+		const lastUser = cut.map((line) => (JSON.parse(line) as { message?: { role?: string } }).message?.role).lastIndexOf("user");
+		const retryId = (JSON.parse(cut[lastUser]) as { id: string }).id;
+		writeFileSync(join(sessionDir, "fixture_choices-retry.jsonl"), `${cut.slice(0, lastUser + 1).map((line, index) => (index === 0 ? JSON.stringify({ ...JSON.parse(line), id: "choices-retry" }) : line)).join("\n")}\n`);
+		const retried = await turn("choices-retry", "", [], { resumeEntryId: retryId, contextChoices: out });
+
+		// Load with a pin, a cleanup, unpin, a cleanup: back while it is pinned, gone after.
+		const pinnedIn = choose({ alpha: { id: "p1", text: "loaded", pinned: true } });
+		const unpinned = choose({ alpha: { id: "p2", pinned: false } });
+		const pins = [await turn("pins", "one", [], { contextChoices: pinnedIn })];
+		await compact("pins", pinnedIn);
+		await restart();
+		pins.push(await turn("pins", "two", [], { contextChoices: pinnedIn }), await turn("pins", "three", [], { contextChoices: unpinned }));
+		await compact("pins", unpinned);
+		pins.push(await turn("pins", "four", [], { contextChoices: unpinned }));
+		const reloaded = choose({ alpha: { id: "p3", text: "loaded" } });
+		pins.push(await turn("pins", "five", [], { contextChoices: reloaded }), await turn("pins", "six", [], { contextChoices: choose({ alpha: { id: "p4", text: "unloaded", pinned: false } }) }));
+
+		// Off the agent's list, a skill marked user-only that the user loads, and someone else's code.
+		const hidden = await turn("hidden", "try it", [[load("beta")]], { contextChoices: choose({}, ["beta"]) });
+		const userOnly = await turn("user-only", "use it", [], { contextChoices: choose({ secret: { id: "s1", text: "loaded" } }) });
+		const foreign = await turn("foreign", "look", [], { foreignCode: true, contextChoices: choose({ alpha: { id: "f1", text: "loaded" } }) });
+
+		// An edited message goes back before the click: the click still counts on the new branch.
+		await turn("edited", "/skill:alpha start", []);
+		await turn("edited", "second", [], { contextChoices: out });
+		const second = (await readHarnessTranscript(sessionDir, "edited")).messages.filter((message) => message.role === "user").pop();
+		const edited = await turn("edited", "second, edited", [], { edit: { entryId: second?.id ?? "" }, contextChoices: out });
+		await worker.terminate();
+
+		// The host: a click during a turn waits for the next message, stays in its chat, and a restart starts over.
+		const world = askWorld("choices");
+		const [one, two] = [world.task("choices-1"), world.task("choices-2")];
+		const ask = async (task: typeof one, text: string, next: typeof world.script.next = () => null) => {
+			const from = world.provider.requests.length;
+			world.script.next = (_n, messages) => next(world.provider.requests.length - from, messages);
+			const ends = world.ends(task.id);
+			await world.conversations.send(world.project, task, text);
+			await world.ends_(task.id, ends + 1);
+			return world.provider.requests.slice(from).filter((r) => r.tools.length > 0).map((r) => r.raw);
+		};
+		const change = (task: typeof one, each: HarnessContextChange) => world.conversations.changeContext(world.project, task, each);
+		await change(one, { kind: "skill-text", skill: "alpha", text: "loaded" });
+		await change(two, { kind: "skill-text", skill: "alpha", text: "loaded" });
+		const loaded = [...(await ask(one, "one")), ...(await ask(two, "one"))];
+		let waiting: unknown;
+		const during = await ask(one, "two", async (n) => {
+			if (n > 1) return null;
+			waiting = pendingContextChoices(await change(one, { kind: "skill-text", skill: "alpha", text: "unloaded" }));
+			return "echo in the middle";
+		});
+		const next = await ask(one, "three");
+		await waitFor(() => pendingCount(pendingContextChoices(world.conversations.contextChoices(world.project, one))) === 0, "the choices to be marked as sent");
+		const other = await ask(two, "two");
+		await change(one, { kind: "skill-listed", skill: "beta", listed: false });
+		await world.conversations.restart(world.project, one, "");
+		const afterRestart = world.conversations.contextChoices(world.project, one);
+		const fresh = await ask(one, "a new conversation");
+		await waitFor(() => world.pushes.some((push) => push.taskId === one.id && push.kind === "context"), "the context list");
+		const context = await world.conversations.context(world.project, one);
+		await world.stop();
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		return {
+			bodies: Object.fromEntries(["alpha", "beta", "gamma", "secret"].map((name) => [name, bodyOf(name)])),
+			filesUnchanged: files() === filesBefore, image, main, stored, transcript, retried, pins, hidden, userOnly, foreign, edited, states,
+			host: { loaded, during, waiting, next, other, afterRestart, fresh, context },
 		};
 	},
 

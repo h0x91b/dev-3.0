@@ -6,8 +6,10 @@
 import { randomUUID } from "node:crypto";
 import { checkpointBinding, clearInput, matchesInput, recoveryFor, type RetryInput, type RetryPlan } from "./recovery";
 import { mkdirSync } from "node:fs";
-import { type HarnessContextManifest, parseHarnessContextManifest } from "../../shared/harness-context";
+import { type HarnessContextManifest, parseHarnessContextItems, parseHarnessContextManifest, withContextSkills } from "../../shared/harness-context";
+import type { HarnessContextChange, HarnessContextChoices, HarnessContextChoicesState } from "../../shared/harness-context-choices";
 import { clearContextManifest, readContextManifest, writeContextManifest } from "./context-store";
+import { forgetSessionChoices, markChoicesApplied, readContextChoices, saveContextChange } from "./context-choices";
 import { dev3FallbackAccount, type HarnessSignIn, isSubscriptionSignIn } from "../../shared/harness-accounts";
 import { activeBudget, budgetOnModel, budgetProblems, type HarnessContextBudget, type HarnessContextBudgets, type ModelContext, parseContextBudget, sameBudget } from "../../shared/harness-context-budget";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
@@ -55,7 +57,7 @@ import { type Dev3Mode, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
-import { CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, type HarnessConfirmMessage, type HarnessEvent, type HarnessModelInfo, type HarnessStopCause, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnOutcome, METER_CUT, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
+import { CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, type HarnessConfirmMessage, type HarnessEvent, type HarnessModelInfo, type HarnessStopCause, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnOutcome, METER_CUT, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
 import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, readLedger, newestLedgerPiVersion, runMcpProblems, runStartsBetween, runStarts, runStats, lastRunInterrupted, unsentRun, runStartOf, runAccounts, runRoute } from "./ledger";
 import { ANTHROPIC_PROVIDER } from "./anthropic-catalog";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
@@ -182,6 +184,10 @@ interface TaskTurn {
 	extensions: TurnAgentExtensions;
 	/** The approved MCP servers it connects, resolved as it starts; none for a `/compact` or someone else's code. */
 	mcp?: HarnessTaskTurn["mcp"];
+	/** The user's context choices it goes out with: the newest for a new message, the last message's own for anything that goes on. */
+	context: { sent: HarnessContextChoices; before: HarnessContextChoices; changes: boolean };
+	/** What this turn put in the model's context, with its skills' newest states. */
+	manifest?: HarnessContextManifest;
 	/** Set once someone asked the turn to stop; its run-end records who. */
 	stoppedBy: HarnessStoppedBy | null;
 	/** The assistant message being streamed, as already pushed: a view opening mid-reply starts from it. */
@@ -649,6 +655,8 @@ const windowLimit = (model: string, contextWindow: number) =>
 export class HarnessConversations {
 	/** The turn running or starting in this dev3, by task id. */
 	private turns = new Map<string, TaskTurn>();
+	/** The context list being written, by task. */
+	private readonly contextWrites = new Map<string, Promise<HarnessContextManifest | null>>();
 	/** Each task's board moves, chained so they land in the order the turn produced them. */
 	private boardMoves = new Map<string, Promise<void>>();
 	/** Tasks `stopTask` is tearing down: nothing new is queued or sent until `reopen`. */
@@ -1722,6 +1730,46 @@ export class HarnessConversations {
 		return readContextManifest(this.dir(project, task.id));
 	}
 
+	contextChoices(project: StorageProject & { id: string }, task: ConversationTask): HarnessContextChoicesState {
+		this.assertEnabled();
+		return readContextChoices(this.dir(project, task.id));
+	}
+
+	/** One click in the Context tab: it waits for the next message; the running turn keeps what it went out with. */
+	async changeContext(project: StorageProject & { id: string }, task: ConversationTask, change: HarnessContextChange): Promise<HarnessContextChoicesState> {
+		this.assertEnabled();
+		const choices = await saveContextChange(this.dir(project, task.id), change);
+		this.deps.push({ projectId: project.id, taskId: task.id, runId: "", kind: "context-choices", choices });
+		return choices;
+	}
+
+	private async markSent(project: StorageProject & { id: string }, task: ConversationTask, sent: HarnessContextChoices): Promise<void> {
+		try {
+			const choices = await markChoicesApplied(this.dir(project, task.id), sent);
+			this.deps.push({ projectId: project.id, taskId: task.id, runId: "", kind: "context-choices", choices });
+		} catch (error) {
+			log.warn("Could not store a chat's context choices", { taskId: task.id.slice(0, 8), error: String(error) });
+		}
+	}
+
+	/** One write at a time: a skills update builds on the list written before it. */
+	private storeContext(project: StorageProject & { id: string }, task: ConversationTask, next: (dir: string) => Promise<HarnessContextManifest | null>): Promise<HarnessContextManifest | null> {
+		const dir = this.dir(project, task.id);
+		const write = (this.contextWrites.get(task.id) ?? Promise.resolve(null)).then(async () => {
+			const manifest = await next(dir);
+			if (manifest) await writeContextManifest(dir, manifest);
+			return manifest;
+		}).catch((error) => {
+			log.warn("Could not store a turn's context list", { taskId: task.id.slice(0, 8), error: String(error) });
+			return null;
+		});
+		this.contextWrites.set(task.id, write);
+		void write.then(() => {
+			if (this.contextWrites.get(task.id) === write) this.contextWrites.delete(task.id);
+		});
+		return write;
+	}
+
 	async usage(project: StorageProject & { id: string }, task: ConversationTask): Promise<HarnessUsage> {
 		this.assertEnabled();
 		const dir = this.dir(project, task.id);
@@ -2286,7 +2334,9 @@ export class HarnessConversations {
 		const approvals = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
 		// A planned restart skips decide(). Its checkpoint and canRetry verify this mode before dispatch.
 		Atomics.store(approvals, 0, options.planned ? Number(this.approvalsOn(task)) : -1);
-		const entry: TaskTurn = { lease, approvals, foreignCode: !!task.foreignCode, cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed } : {}), subagents: new Map(), running: new Map(), ended: new Map(), steers: new Map() };
+		const choices = readContextChoices(this.dir(project, task.id));
+		const newMessage = !compact && !approval && !options.retry && !options.planned;
+		const entry: TaskTurn = { context: { sent: newMessage ? choices.chosen : choices.applied, before: choices.applied, changes: newMessage && JSON.stringify(choices.chosen) !== JSON.stringify(choices.applied) }, lease, approvals, foreignCode: !!task.foreignCode, cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed } : {}), subagents: new Map(), running: new Map(), ended: new Map(), steers: new Map() };
 		entry.fromCards = !!inboxIds && !!parts?.length && parts.every((part) => part.kind === "discussion" || part.kind === "question");
 		entry.retry = options.retry;
 		entry.planned = options.planned;
@@ -2311,6 +2361,10 @@ export class HarnessConversations {
 			entry.extensions = await turnAgentExtensions(task, this.activeAgentExtensions);
 			// A broken list never blocks the chat: the turn runs without MCP.
 			entry.mcp = await this.deps.mcpServers?.({ foreignCode: task.foreignCode === true, compact: entry.compact !== undefined }).catch(() => undefined);
+			if (entry.mcp && entry.context.sent.serversOff.length) {
+				const off = new Set(entry.context.sent.serversOff);
+				entry.mcp = { ...entry.mcp, servers: entry.mcp.servers.filter((server) => !off.has(server.name)), problems: entry.mcp.problems.filter((problem) => !off.has(problem.name)) };
+			}
 			entry.worker = this.deps.worker({ ...(await this.deps.account(choice.accountId)), extensionSet: entry.extensions.set });
 			const { model, contextWindow, name, mustPick } = options.retry && !choice.model ? { model: null, contextWindow: null, name: null, mustPick: undefined } : await this.turnModel(entry.worker, entry.extensions.set, choice.accountId, choice.model, entry.contextBudget);
 			if (mustPick) throw new HarnessModelChoiceError();
@@ -2439,8 +2493,25 @@ export class HarnessConversations {
 			if (event.type === CONTEXT_MANIFEST_EVENT) {
 				const manifest = parseHarnessContextManifest(event.manifest);
 				if (!manifest) return;
-				void writeContextManifest(this.dir(project, task.id), manifest).catch((error) => log.warn("Could not store a turn's context list", { taskId: task.id.slice(0, 8), error: String(error) }));
+				entry.manifest = manifest;
 				this.deps.push({ ...ids, runId, kind: "context", context: manifest });
+				void this.storeContext(project, task, async () => manifest);
+				return;
+			}
+			if (event.type === CONTEXT_SKILLS_EVENT) {
+				const skills = parseHarnessContextItems(event.items);
+				const shown = (manifest: HarnessContextManifest) => this.deps.push({ ...ids, runId, kind: "context", context: manifest });
+				if (entry.manifest) {
+					const manifest = (entry.manifest = withContextSkills(entry.manifest, skills));
+					shown(manifest);
+					void this.storeContext(project, task, async () => manifest);
+				} else {
+					// A `/compact` builds no list of its own: the last turn's gets the new states.
+					void this.storeContext(project, task, async (dir) => {
+						const manifest = await readContextManifest(dir);
+						return manifest && withContextSkills(manifest, skills);
+					}).then((manifest) => manifest && shown(manifest));
+				}
 				return;
 			}
 			if (event.type === CONTEXT_MANIFEST_FAILED_EVENT) {
@@ -2590,6 +2661,7 @@ export class HarnessConversations {
 			worker,
 			trustedExtensions: entry.extensions.extensions.map((ext) => ({ id: ext.id, name: ext.name, path: ext.path, sha256: ext.agentSha256 })),
 			...(entry.mcp ? { mcp: entry.mcp } : {}),
+			contextChoices: entry.context.sent,
 			prompt,
 			...(entry.images ? { images: entry.images } : {}),
 			...(entry.pieces ? { promptPieces: entry.pieces } : {}),
@@ -2661,6 +2733,7 @@ export class HarnessConversations {
 					...(entry.compact ? { compact: true as const } : {}),
 					...(entry.edit ? { replaces: entry.edit.entryId } : {}),
 				});
+				if (entry.context.changes) void this.markSent(project, task, entry.context.sent);
 				this.pushAnyQuestions(project, task);
 				this.pushDiscussions(project, task);
 				// Stop pressed while the turn was starting: the worker already has it, so this reaches pi's cancel guard.
@@ -2686,6 +2759,8 @@ export class HarnessConversations {
 		void turn
 			.then(
 				async (result) => {
+					// The message never reached the model: what it was to change still waits.
+					if (entry.context.changes && result.promptSent === false) await this.markSent(project, task, entry.context.before);
 					const drainNext = after(result.outcome === "settled" && result.promptSent !== false);
 					const recover = !entry.stoppedBy && !entry.steers.size && (result.outcome === "interrupted" || result.outcome === "error");
 					if (recover && entry.runId && await this.retry(project, task, entry.runId, true, entry).catch(() => false)) {
@@ -2789,7 +2864,9 @@ export class HarnessConversations {
 				appendLedger(dir, { type: "new-conversation", at: new Date().toISOString(), generation: conversationGeneration(readLedger(dir)) + 1 });
 				clearInput(dir);
 				// The new conversation has loaded nothing yet: its Context tab reads none until its first turn.
+				await this.contextWrites.get(task.id);
 				await clearContextManifest(dir);
+				await forgetSessionChoices(dir);
 			} finally {
 				acquired.lock.release();
 			}

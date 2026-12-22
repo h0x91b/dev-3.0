@@ -16,6 +16,7 @@ vi.mock("../../../rpc", () => ({
 			disableHarnessMcpServer: vi.fn(),
 			removeHarnessMcpServer: vi.fn(),
 			listHarnessMcpImports: vi.fn(),
+			discoverHarnessMcpServers: vi.fn(),
 			importHarnessMcpServers: vi.fn(),
 			testHarnessMcpServer: vi.fn(),
 		},
@@ -55,9 +56,34 @@ beforeEach(() => {
 	vi.mocked(isRemote).mockReturnValue(false);
 	vi.mocked(confirm).mockResolvedValue(true);
 	vi.mocked(api.request.listHarnessMcpServers).mockResolvedValue(overview([server()]));
+	vi.mocked(api.request.discoverHarnessMcpServers).mockResolvedValue({ found: [], unreadable: [] });
 });
 
 describe("HarnessMcpSection", () => {
+	it("names what other apps have as it opens, and only opens the import dialog from there", async () => {
+		vi.mocked(api.request.discoverHarnessMcpServers).mockResolvedValue({ found: [{ name: "notes", app: "cursor", transport: "stdio", added: false }, { name: "files", app: "claude-code", transport: "stdio", added: true }], unreadable: ["codex"] });
+		vi.mocked(api.request.listHarnessMcpImports).mockResolvedValue({ candidates: [], unreadable: [] });
+		render(<HarnessMcpSection t={t} />);
+		const found = await screen.findByTestId("harness-mcp-discovered");
+		expect(found).toHaveTextContent("notes");
+		expect(found).toHaveTextContent("Cursor");
+		expect(found).not.toHaveTextContent("files");
+		expect(found).toHaveTextContent("Codex");
+		expect(api.request.listHarnessMcpImports).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByTestId("harness-mcp-discovered-import"));
+		expect(await screen.findByTestId("harness-mcp-import-dialog")).toBeInTheDocument();
+		expect(api.request.importHarnessMcpServers).not.toHaveBeenCalled();
+		expect(api.request.approveHarnessMcpServer).not.toHaveBeenCalled();
+		expect(api.request.testHarnessMcpServer).not.toHaveBeenCalled();
+	});
+
+	it("never looks into other apps from a browser", async () => {
+		vi.mocked(isRemote).mockReturnValue(true);
+		render(<HarnessMcpSection t={t} />);
+		await screen.findByTestId("harness-mcp-remote");
+		expect(api.request.discoverHarnessMcpServers).not.toHaveBeenCalled();
+	});
+
 	it("turns a server on only through the consent, which shows its source, exact command and variables masked", async () => {
 		render(<HarnessMcpSection t={t} />);
 		const row = await screen.findByTestId("harness-mcp-row-files");

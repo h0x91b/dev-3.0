@@ -1,0 +1,149 @@
+/**
+ * What the user changed in one dev3 Agent chat's context, from its Context tab: skills taken off the agent's list, skill
+ * texts loaded or taken out, MCP servers switched off, tools loaded or taken out. It never touches a skill's file, the shared
+ * MCP list or another chat (`decisions/2026/12/22/harness-context-choices.md`).
+ */
+
+export interface HarnessSkillChoice {
+	/** One click's id: the session records it, so a retry or a restart never applies it twice. */
+	id: string;
+	text?: "loaded" | "unloaded";
+	pinned?: boolean;
+}
+
+export interface HarnessToolChoice {
+	id: string;
+	loaded: boolean;
+	server: string;
+}
+
+export interface HarnessContextChoices {
+	hiddenSkills: string[];
+	serversOff: string[];
+	/** By the skill's catalog name: the newest click on each. */
+	skills: Record<string, HarnessSkillChoice>;
+	/** By the tool's full name (`mcp__server__tool`). */
+	tools: Record<string, HarnessToolChoice>;
+}
+
+/** `chosen` is what the tab shows; `applied` is what the newest message went out with. A difference waits for the next one. */
+export interface HarnessContextChoicesState {
+	chosen: HarnessContextChoices;
+	applied: HarnessContextChoices;
+}
+
+export type HarnessContextChange =
+	| { kind: "skill-listed"; skill: string; listed: boolean }
+	/** `text: null` takes a waiting click back. */
+	| { kind: "skill-text"; skill: string; text: "loaded" | "unloaded" | null }
+	| { kind: "skill-pin"; skill: string; pinned: boolean }
+	| { kind: "server"; server: string; on: boolean }
+	| { kind: "tool"; server: string; tool: string; loaded: boolean }
+	/** Everything that waits for the next message, taken back. */
+	| { kind: "undo" }
+	/** The chat follows the shared settings again: every skill listed, every approved server on. What is loaded stays. */
+	| { kind: "inherit" };
+
+export const NO_CONTEXT_CHOICES: HarnessContextChoices = { hiddenSkills: [], serversOff: [], skills: {}, tools: {} };
+
+const MAX_NAME_CHARS = 300;
+const MAX_ENTRIES = 1_000;
+
+const isName = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= MAX_NAME_CHARS;
+const isRecord = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+const names = (value: unknown): string[] => (Array.isArray(value) ? [...new Set(value.filter(isName))].slice(0, MAX_ENTRIES) : []);
+
+function entries<T>(value: unknown, parse: (entry: Record<string, unknown>) => T | null): Record<string, T> {
+	const out: [string, T][] = [];
+	for (const [name, entry] of isRecord(value) ? Object.entries(value).slice(0, MAX_ENTRIES) : []) {
+		const parsed = isName(name) && isRecord(entry) && isName(entry.id) ? parse(entry) : null;
+		if (parsed) out.push([name, parsed]);
+	}
+	return Object.fromEntries(out);
+}
+
+/** A stored set with every field checked; anything unreadable counts as not chosen. */
+export function parseContextChoices(value: unknown): HarnessContextChoices {
+	const raw = isRecord(value) ? value : {};
+	return {
+		hiddenSkills: names(raw.hiddenSkills),
+		serversOff: names(raw.serversOff),
+		skills: entries(raw.skills, (entry): HarnessSkillChoice | null => {
+			const text = entry.text === "loaded" || entry.text === "unloaded" ? entry.text : undefined;
+			const pinned = typeof entry.pinned === "boolean" ? entry.pinned : undefined;
+			return text === undefined && pinned === undefined ? null : { id: entry.id as string, ...(text ? { text } : {}), ...(pinned !== undefined ? { pinned } : {}) };
+		}),
+		tools: entries(raw.tools, (entry): HarnessToolChoice | null => (typeof entry.loaded === "boolean" && isName(entry.server) ? { id: entry.id as string, loaded: entry.loaded, server: entry.server } : null)),
+	};
+}
+
+const toggled = (list: readonly string[], name: string, present: boolean): string[] => (present ? [...new Set([...list, name])] : list.filter((each) => each !== name));
+
+function without<T>(record: Record<string, T>, name: string): Record<string, T> {
+	const { [name]: _gone, ...rest } = record;
+	return rest;
+}
+
+const keyOf = (change: HarnessContextChange): string | null =>
+	change.kind === "server" ? change.server : change.kind === "tool" ? change.tool : "skill" in change ? change.skill : null;
+
+/** The state after one click. `id` names that click. Throws on a change no Context tab sends. */
+export function changeContextChoices(state: HarnessContextChoicesState, change: HarnessContextChange, id: string): HarnessContextChoicesState {
+	const { chosen, applied } = state;
+	if (change.kind === "undo") return { chosen: applied, applied };
+	if (change.kind === "inherit") {
+		return { applied, chosen: { ...chosen, hiddenSkills: [], serversOff: [] } };
+	}
+	const name = keyOf(change);
+	if (!isName(name)) throw new Error("This context change names nothing");
+	const next = ((): HarnessContextChoices => {
+		switch (change.kind) {
+			case "skill-listed":
+				return { ...chosen, hiddenSkills: toggled(chosen.hiddenSkills, name, !change.listed) };
+			case "server":
+				return { ...chosen, serversOff: toggled(chosen.serversOff, name, !change.on) };
+			case "skill-text": {
+				const before = applied.skills[name];
+				if (change.text === null) return { ...chosen, skills: before ? { ...chosen.skills, [name]: before } : without(chosen.skills, name) };
+				// Taking a text out lets go of its pin too: a pinned text would come straight back.
+				return { ...chosen, skills: { ...chosen.skills, [name]: { id, text: change.text, ...(change.text === "unloaded" ? { pinned: false } : {}) } } };
+			}
+			case "skill-pin": {
+				const waiting = chosen.skills[name];
+				const loads = waiting?.text === "loaded" && waiting.id !== applied.skills[name]?.id;
+				return { ...chosen, skills: { ...chosen.skills, [name]: { id, ...(loads ? { text: "loaded" as const } : {}), pinned: change.pinned } } };
+			}
+			case "tool": {
+				if (!isName(change.server)) throw new Error("This context change names nothing");
+				const [before, waiting] = [applied.tools[name], chosen.tools[name]];
+				// The opposite of a click that still waits takes that click back.
+				if (waiting && waiting.id !== before?.id && waiting.loaded !== change.loaded) return { ...chosen, tools: before ? { ...chosen.tools, [name]: before } : without(chosen.tools, name) };
+				return { ...chosen, tools: { ...chosen.tools, [name]: { id, loaded: change.loaded, server: change.server } } };
+			}
+			default:
+				throw new Error("Unknown context change");
+		}
+	})();
+	return { chosen: next, applied };
+}
+
+export interface PendingContextChoices {
+	/** Taken off the list, or put back on it. */
+	skillsListed: { skill: string; listed: boolean }[];
+	skills: { skill: string; text?: "loaded" | "unloaded"; pinned?: boolean }[];
+	servers: { server: string; on: boolean }[];
+	tools: { tool: string; server: string; loaded: boolean }[];
+}
+
+/** What the next message will change. */
+export function pendingContextChoices({ chosen, applied }: HarnessContextChoicesState): PendingContextChoices {
+	const flips = (now: readonly string[], before: readonly string[]) => [...now.filter((name) => !before.includes(name)).map((name) => ({ name, off: true })), ...before.filter((name) => !now.includes(name)).map((name) => ({ name, off: false }))];
+	return {
+		skillsListed: flips(chosen.hiddenSkills, applied.hiddenSkills).map(({ name, off }) => ({ skill: name, listed: !off })),
+		skills: Object.entries(chosen.skills).filter(([name, choice]) => applied.skills[name]?.id !== choice.id).map(([skill, { text, pinned }]) => ({ skill, ...(text ? { text } : {}), ...(pinned !== undefined ? { pinned } : {}) })),
+		servers: flips(chosen.serversOff, applied.serversOff).map(({ name, off }) => ({ server: name, on: !off })),
+		tools: Object.entries(chosen.tools).filter(([name, choice]) => applied.tools[name]?.id !== choice.id).map(([tool, { server, loaded }]) => ({ tool, server, loaded })),
+	};
+}
+
+export const pendingCount = (pending: PendingContextChoices): number => pending.skillsListed.length + pending.skills.length + pending.servers.length + pending.tools.length;

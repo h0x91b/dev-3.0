@@ -8,6 +8,7 @@ import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-ch
 import type { HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { type HarnessContextBudget, type HarnessContextBudgets, parseContextBudget, sameBudget } from "../../shared/harness-context-budget";
 import { changeSharedBudget, readSharedBudget } from "../harness/context-budget-store";
+import type { HarnessContextChange } from "../../shared/harness-context-choices";
 import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
 import { HISTORY_PAGE_MESSAGES, type HarnessHistoryPage, type HistoryAnchor, MAX_WINDOW_MESSAGES } from "../../shared/harness-history";
 import { type HarnessHistorySearchParams, MAX_HISTORY_QUERY_CHARS } from "../../shared/harness-history-search";
@@ -610,6 +611,17 @@ export const harnessConversationHandlers = {
 		assertAwake(task);
 		conversations.reopen(task.id);
 		return conversations.compact(project, task, typeof params.instructions === "string" ? params.instructions : "");
+	},
+	async getHarnessContextChoices(params: { projectId: string; taskId: string }) {
+		const { project, task } = await harnessTask(params);
+		return conversations.contextChoices(project, task);
+	},
+	/** This chat only, and only from its next message on: no skill file, server list or other chat changes. */
+	async changeHarnessContext(params: { projectId: string; taskId: string; change: HarnessContextChange }) {
+		return inChoiceOrder(params, async () => {
+			const { project, task } = await harnessTask(params);
+			return conversations.changeContext(project, task, params.change);
+		});
 	},
 	async getHarnessContext(params: { projectId: string; taskId: string }) {
 		const { project, task } = await harnessTask(params);
