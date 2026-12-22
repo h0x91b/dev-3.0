@@ -23,6 +23,7 @@ import {
 	wrapHeldBatchPointer,
 } from "../shared/agent-message-envelope";
 import { utf8Length } from "../shared/pane-input";
+import { AGENT_MESSAGE_LOG_MAX_ROW_BYTES } from "../shared/agent-message-log";
 import { qualifyRefsFor } from "../shared/task-refs";
 import * as data from "./data";
 import { taskDir } from "./git";
@@ -48,7 +49,7 @@ export type AgentMessageEnvelope =
  * directory on cleanup. The name carries a random suffix and the file is created
  * exclusively: two spills in the same millisecond used to overwrite each other.
  */
-async function writeTaskMessageFile(task: Task, kind: "message" | "burst", content: string): Promise<string> {
+async function writeTaskMessageFile(task: Task, kind: "message" | "burst" | "body", content: string): Promise<string> {
 	const project = await data.getProject(task.projectId);
 	const stamp = new Date().toISOString().replace(/[:.]/g, "-");
 	const dir = `${taskDir(project, task)}/messages`;
@@ -56,6 +57,29 @@ async function writeTaskMessageFile(task: Task, kind: "message" | "burst", conte
 	await mkdir(dir, { recursive: true });
 	await writeFile(path, content, { encoding: "utf8", flag: "wx" });
 	return path;
+}
+
+/**
+ * Keep the whole text of a message that travels as text and that its log row would cut: until Claude confirms it, this
+ * file is the only complete copy. Null when the row holds it, or the file could not be written.
+ */
+export async function saveMessageBody(task: Task, text: string): Promise<string | null> {
+	if (utf8Length(JSON.stringify(text)) <= AGENT_MESSAGE_LOG_MAX_ROW_BYTES / 2) return null;
+	try {
+		return await writeTaskMessageFile(task, "body", text);
+	} catch (err) {
+		log.warn("A message's text could not be saved before sending", { taskId: task.id.slice(0, 8), error: String(err) });
+		return null;
+	}
+}
+
+/** The recipient has the text now. Never throws. */
+export async function discardMessageBody(path: string): Promise<void> {
+	try {
+		await unlink(path);
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code !== "ENOENT") log.warn("Could not remove a delivered message's saved text", { error: String(err) });
+	}
 }
 
 /** The pointer the agent receives in place of a body that cannot be typed whole. */

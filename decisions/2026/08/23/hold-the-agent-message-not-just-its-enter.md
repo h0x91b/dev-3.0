@@ -1,5 +1,7 @@
 # Hold the whole agent message, not just its Enter
 
+> Superseded in part on 2026-12-22 by `decisions/2026/12/22/peer-messages-through-the-claude-mod.md`: a Claude session launched with dev3's mod gets peer messages through it, not by this path. Other sessions are unchanged.
+
 > Superseded in part on 2026-09-27 by `decisions/2026/09/27/batch-held-backlog-and-clock-human-typing.md`: the per-hold `humanHeld` flag is replaced by a per-task last-keystroke clock; the 60 s window and "no ceiling" rule are unchanged.
 
 ## Context

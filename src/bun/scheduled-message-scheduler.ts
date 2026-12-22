@@ -15,9 +15,9 @@ import {
 	MESSAGE_DRAFT_CHANGED_ERROR,
 } from "../shared/types";
 import * as data from "./data";
-import { AGENT_PROMPT_QUEUED_FOR_HARNESS, type AgentPromptDelivery } from "../shared/agent-prompt-delivery";
+import { AGENT_PROMPT_CLAUDE_MOD, AGENT_PROMPT_QUEUED_FOR_HARNESS, AGENT_PROMPT_QUEUED_IN_CLAUDE, type AgentPromptDelivery } from "../shared/agent-prompt-delivery";
 import type { AgentMessageOrigin } from "../shared/agent-message-log";
-import { type AgentPromptEpilogue, announceHeldBehindPrompt, deliverAgentPrompt, handoffPaneBehindPrompt, type AgentPromptReleaseCheck } from "./agent-prompt-delivery";
+import { type AgentPromptEpilogue, announceHeldBehindPrompt, deliverAgentPrompt, handoffPaneBehindPrompt, type AgentPromptReleaseCheck, withEpilogue } from "./agent-prompt-delivery";
 import { agentPromptLedger } from "./agent-prompt-ledger";
 import { boardRecipientKey, forgetBoardBaseline, forgetObligationsShown } from "./coordinator-board-baselines";
 import { coordinatorTrailer } from "./coordinator-obligations";
@@ -26,10 +26,11 @@ import { agentMessageView, type ExternalSenderStamp, wrapAgentMessage, wrapExter
 import type { HarnessInboxOrigin } from "../shared/harness-conversation";
 import { primaryChat, routesToHarness, speaksForTask, targetChatId } from "./harness-sender";
 import type { ExternalSender } from "../shared/external-senders";
-import { type AgentMessageEnvelope, spillOversizedAgentMessage } from "./agent-message-spill";
+import { type AgentMessageEnvelope, discardMessageBody, saveMessageBody, spillOversizedAgentMessage } from "./agent-message-spill";
+import { deliverClaudePeerMessage, replyMayStillArrive, resolveClaudePeerRoute, settleEndedClaudeSessions, takePeerTurn } from "./claude-peer-delivery";
 import { appendAgentMessageLog, appendAgentMessageLogReceipt } from "./agent-message-log";
 import { AGENT_MESSAGE_HOOK_MAX_CHARS, HELD_MESSAGE_WITHDRAWN } from "./agent-message-hold";
-import { readFile, unlink } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { resolveScheduledMessageAuthorPane } from "./scheduled-message-author";
 import { type AgentPaneRole, agentPaneRoles, isSoleMainAgent } from "./agent-message-target";
 import { replyReminderText } from "../shared/reply-reminder";
@@ -151,17 +152,17 @@ interface TargetDelivery {
 
 /**
  * Size `message` for the recipient it resolved to. A dev3 conversation takes the whole body through its
- * inbox, so a body a queued message keeps at rest is read back and handed over as text; a terminal can
+ * inbox and a Claude session through dev3's mod, so a body a queued message keeps at rest is read back and handed over as text; a terminal can
  * only be typed one read at a time, so it gets the spill pointer. `stored` names a body file that the
  * conversation's inbox makes redundant once it took the text. Null: the stored body is unreadable.
  */
 async function sizeForRecipient(
 	task: Task,
 	message: ScheduledMessage,
-	harness: boolean,
+	takesWhole: boolean,
 	envelope: AgentMessageEnvelope | null,
 ): Promise<{ message: ScheduledMessage; stored: string | null } | null> {
-	if (!harness) {
+	if (!takesWhole) {
 		if (message.spilledPath) return { message, stored: null };
 		const { text, spilledPath } = await spillOversizedAgentMessage(task, message.text, envelope);
 		return { message: { ...message, text, ...(spilledPath ? { spilledPath } : {}) }, stored: null };
@@ -177,13 +178,13 @@ async function sizeForRecipient(
 	}
 }
 
-/** The conversation's inbox holds the body now; nothing points at its file any more. */
-async function discardStoredBody(task: Task, path: string): Promise<void> {
-	try {
-		await unlink(path);
-	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") log.warn("Could not remove a delivered message's stored body", { taskId: task.id.slice(0, 8), error: String(err) });
-	}
+/**
+ * Whether an agent or dev3 itself wrote this, not the user in the app. Only such traffic goes through dev3's mod, where
+ * Claude reads it as a plugin's message. `fromCli`: a `dev3 message` whose sender nothing else identifies.
+ */
+function isPeerTraffic(message: ScheduledMessage, sender: ExternalSenderStamp | undefined, fromCli: boolean): boolean {
+	if (message.origin === "user") return false;
+	return fromCli || !!(sender || message.source || message.author || message.replyReminder || message.at || message.origin === "dev3");
 }
 
 async function deliverToTarget(
@@ -192,6 +193,25 @@ async function deliverToTarget(
 	hold: boolean,
 	sender?: ExternalSenderStamp,
 	releaseCheck?: AgentPromptReleaseCheck,
+	fromCli = false,
+): Promise<TargetDelivery> {
+	const arrivedAt = Date.now();
+	const release = isPeerTraffic(message, sender, fromCli) ? await takePeerTurn(task.id) : null;
+	try {
+		return await deliverInTurn(task, message, hold, sender, releaseCheck, release && { arrivedAt, release });
+	} finally {
+		release?.();
+	}
+}
+
+/** `turn`: set for peer traffic only; released as soon as nothing later can overtake this message. */
+async function deliverInTurn(
+	task: Task,
+	message: ScheduledMessage,
+	hold: boolean,
+	sender: ExternalSenderStamp | undefined,
+	releaseCheck: AgentPromptReleaseCheck | undefined,
+	turn: { arrivedAt: number; release: () => void } | null,
 ): Promise<TargetDelivery> {
 	// Agent-to-agent traffic is wrapped at delivery time, so the queue (and the
 	// card chip that previews it) keeps the plain text the sender wrote.
@@ -210,6 +230,10 @@ async function deliverToTarget(
 	// conversation and a terminal since the message was queued. The spill measures the
 	// envelope with `--agent`, the longest it gets, so a pointer fits one pty read.
 	const harness = routesToHarness(task, target);
+	const route = !harness && turn ? await resolveClaudePeerRoute(task, target, message.author ?? null, turn.arrivedAt) : null;
+	if (route?.kind !== "mod") turn?.release();
+	if (route?.kind === "refused") return { delivery: route.delivery, sent: message };
+	const mod = route?.kind === "mod" ? route : null;
 	// A coordinator's picture of the board goes stale between the messages it
 	// receives, so a message reaching one ends on what moved meanwhile — once per
 	// burst, built when the text is actually typed: the whole board the first time,
@@ -232,7 +256,7 @@ async function deliverToTarget(
 	const envelope: AgentMessageEnvelope | null = sender
 		? { sender, subject: message.subject }
 		: message.source ? { source: message.source, subject: message.subject } : null;
-	const sized = await sizeForRecipient(task, message, harness, envelope);
+	const sized = await sizeForRecipient(task, message, harness || !!mod, envelope);
 	if (!sized) return { delivery: { status: "not-delivered", reason: "backend-failure", detail: "the queued message's stored body could not be read" }, sent: message };
 	const atRest = message;
 	message = sized.message;
@@ -245,7 +269,7 @@ async function deliverToTarget(
 	// writing three in a row, or several peers reporting at once) then become one
 	// agent turn, and no text lands in the middle of the user's own line. See
 	// agent-message-hold.ts. A conversation has no pane hook to drain into.
-	const hook = hold && !harness && !sender && message.source
+	const hook = hold && !harness && !mod && !sender && message.source
 		? {
 			text: await hookText(task, message, message.source, alone, text),
 			notice: hookNotice(message.source, message.subject),
@@ -253,11 +277,17 @@ async function deliverToTarget(
 		}
 		: undefined;
 	const harnessOrigin = harness ? harnessMessageOrigin(task, message, sender) : undefined;
-	const delivery = await deliverAgentPrompt(task, text, target, { hold, epilogue, author: message.author ?? null, hook, harnessOrigin, harness, releaseCheck });
+	const bodyPath = mod ? sized.stored ?? await saveMessageBody(task, message.text) : sized.stored;
+	const answer = mod
+		? await deliverClaudePeerMessage(task, mod, { id: message.id, text: await withEpilogue(text, epilogue), bodyPath }, releaseCheck, turn?.release)
+		: await deliverAgentPrompt(task, text, target, { hold, epilogue, author: message.author ?? null, hook, harnessOrigin, harness, releaseCheck });
+	// Until Claude confirms it, the saved text is the only whole copy, so the log row has to name it.
+	const kept = mod && bodyPath && answer.status !== "delivered";
+	const delivery = kept ? { ...answer, detail: `${answer.detail ?? "not confirmed"}. Its full text is in ${bodyPath}` } : answer;
 	// Refused, the stored body is still the only whole copy: the log row keeps pointing at it.
 	const refused = delivery.status === "not-delivered";
 	if (refused) epilogue.lost?.();
-	if (sized.stored && !refused) await discardStoredBody(task, sized.stored);
+	if (bodyPath && !refused && !kept) await discardMessageBody(bodyPath);
 	if (message.source) announceAgentMessage(task, message, delivery);
 	const chatId = targetChatId(task, target);
 	const agentRole = chatId ? (primaryChat(task) === chatId ? "main" : "agent") : await recipientRole(task, delivery.paneId);
@@ -467,6 +497,7 @@ async function fireReplyReminder(project: Project, task: Task, message: Schedule
 	const reminder = message.replyReminder!;
 	const nothing = (detail: string) => ({ delivery: { status: "not-delivered", detail } as AgentPromptDelivery, task });
 	if (reminder.awaitingMessageId) return nothing("the message it waits for was not sent yet");
+	if (reminder.answeredBy && replyMayStillArrive(reminder.answeredBy)) return nothing("a reply waits in Claude's queue");
 	const heldAt = heldReminders.get(message.id);
 	if (heldAt !== undefined && Date.now() - heldAt < HELD_REMINDER_RETRY_MS) return nothing("already waiting for a quiet pane");
 
@@ -479,11 +510,14 @@ async function fireReplyReminder(project: Project, task: Task, message: Schedule
 		await claim();
 		return nothing("the task is finished");
 	}
-	const reportGone = () => notifyOutcome(project, task, {
-		toast: `Reply reminder not delivered — the agent that set it is gone: "${messagePreview(message.text)}"`,
-		level: "error",
-		reason: `Reply reminder dropped (the agent that set it is gone): "${messagePreview(message.text)}"`,
-	});
+	const reportUndelivered = (delivery: AgentPromptDelivery) => {
+		const why = delivery.reason === AGENT_PROMPT_CLAUDE_MOD ? delivery.detail : "the agent that set it is gone";
+		notifyOutcome(project, task, {
+			toast: `Reply reminder not delivered — ${why}: "${messagePreview(message.text)}"`,
+			level: "error",
+			reason: `Reply reminder dropped (${why}): "${messagePreview(message.text)}"`,
+		});
+	};
 	const elapsed = Date.now() - new Date(reminder.sentAt ?? message.at).getTime();
 	const plain = { ...message, text: replyReminderText(reminder, elapsed, task.projectId) };
 	const withNote = (note: Parameters<typeof replyReminderText>[3]) => ({ ...message, text: replyReminderText(reminder, elapsed, task.projectId, note) });
@@ -521,9 +555,11 @@ async function fireReplyReminder(project: Project, task: Task, message: Schedule
 	else if (!await claim()) return nothing("answered or cancelled");
 	// The row never holds the private note: the log can be copied to a folder others read.
 	if (heldAt === undefined) await recordMessageAttempt(task, plain, delivery);
-	if (delivery.status === "not-delivered") reportGone();
+	if (delivery.status === "not-delivered") reportUndelivered(delivery);
 	return { delivery, task };
 }
+
+const unreadInClaude = (id: string, delivery: { reason?: string }) => (delivery.reason === AGENT_PROMPT_QUEUED_IN_CLAUDE ? id : undefined);
 
 async function fireQueuedMessage(
 	project: Project,
@@ -547,7 +583,7 @@ async function fireQueuedMessage(
 	await recordMessageAttempt(task, sent, delivery);
 	if (delivery.status === "not-delivered") await dropUnsentReminder(message);
 	else {
-		if (from) await endRemindersAnsweredBy(from, task, destinationOf(message, delivery));
+		if (from) await endRemindersAnsweredBy(from, task, destinationOf(message, delivery), unreadInClaude(message.id, delivery));
 		if (message.startsReminder) {
 			await startReplyReminder(message.startsReminder, task, destinationOf(message, delivery), message.author)
 				.catch((err) => log.warn("Could not start the reply reminder of a delivered message", { taskId: task.id.slice(0, 8), error: String(err) }));
@@ -562,7 +598,7 @@ async function fireQueuedMessage(
 	}
 	const preview = messagePreview(sent.text);
 	if (delivery.status === "not-delivered") {
-		const who = !message.author ? "no live agent" : message.source ? "the addressed agent is gone" : "the agent that scheduled it is gone";
+		const who = delivery.reason === AGENT_PROMPT_CLAUDE_MOD ? delivery.detail : !message.author ? "no live agent" : message.source ? "the addressed agent is gone" : "the agent that scheduled it is gone";
 		notifyOutcome(project, task, {
 			toast: `Scheduled message not delivered — ${who}: "${preview}"`,
 			level: "error",
@@ -584,6 +620,8 @@ async function fireQueuedMessage(
 				? "delivered late"
 				: delivery.reason === AGENT_PROMPT_QUEUED_FOR_HARNESS
 					? "fired late, queued for the agent's next turn"
+					: delivery.reason === AGENT_PROMPT_QUEUED_IN_CLAUDE
+						? "fired late, waiting for Claude's next step"
 					: "fired late, landing once the terminal is quiet";
 		notifyOutcome(project, task, {
 			toast: `Scheduled message ${what}: "${preview}"`,
@@ -842,6 +880,8 @@ export async function sendMessageImmediately(
 		from?: ReplySender | null;
 		/** Remind the sender once if no message comes back in time. */
 		reminder?: ReplyReminderRequest | null;
+		/** Sent with `dev3 message`: agent traffic even when no sender could be identified. */
+		fromCli?: boolean;
 	} = {},
 ): Promise<SentMessage> {
 	const { from, reminder } = opts;
@@ -854,7 +894,7 @@ export async function sendMessageImmediately(
 			...(sent.paneId ? { paneId: sent.paneId } : {}),
 			...(sent.agentRole ? { agentRole: sent.agentRole } : {}),
 		};
-		if (from) await endRemindersAnsweredBy(from, task, to);
+		if (from) await endRemindersAnsweredBy(from, task, to, unreadInClaude(sent.messageId, sent));
 		if (!reminder) return sent;
 		try {
 			return { ...sent, reminder: await addReplyReminder(reminder, { recipient: task, subject: opts.subject ?? "", to, author: opts.author }) };
@@ -900,11 +940,11 @@ async function sendNow(
 		...(origin ? { origin } : {}),
 		...(opts.author ? { author: opts.author } : {}),
 	};
-	const { delivery, sent } = await deliverToTarget(task, message, opts.hold !== false, stamp, opts.releaseCheck);
+	const { delivery, sent } = await deliverToTarget(task, message, opts.hold !== false, stamp, opts.releaseCheck, opts.fromCli);
 	await recordMessageAttempt(task, sent, delivery, external ?? undefined);
 	if (delivery.status === "not-delivered") {
 		// A bound message says which agent is gone; a bare refusal keeps the old wording.
-		const why = message.author || delivery.reason === "pane-absent" ? delivery.detail : undefined;
+		const why = message.author || delivery.reason === "pane-absent" || delivery.reason === AGENT_PROMPT_CLAUDE_MOD ? delivery.detail : undefined;
 		throw new Error(`Could not deliver the message — ${why ?? "the task has no live agent session."}`);
 	}
 	return { ...delivery, spilledPath: sent.spilledPath ?? null, messageId: id };
@@ -1063,6 +1103,7 @@ export async function runScheduledMessageTick(): Promise<void> {
 	const late = firstTick;
 	firstTick = false;
 	try {
+		await settleEndedClaudeSessions();
 		const projects = [...await data.loadProjects(), ...await data.loadVirtualProjects()];
 		for (const project of projects) {
 			try {

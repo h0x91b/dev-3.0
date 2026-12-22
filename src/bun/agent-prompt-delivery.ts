@@ -95,7 +95,7 @@ export interface AgentPromptReleaseCheck {
 	onRefused?: (why: string) => void;
 }
 
-function composeReleaseVerify(
+export function composeReleaseVerify(
 	bound: (() => Promise<string | null>) | undefined,
 	check: AgentPromptReleaseCheck | undefined,
 ): (() => Promise<string | null>) | undefined {

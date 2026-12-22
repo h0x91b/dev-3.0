@@ -223,6 +223,8 @@ export async function handleMessage(
 			replyUnavailable?: string;
 			heldBehindPrompt?: boolean;
 			queuedForHarness?: boolean;
+			queuedInClaude?: boolean;
+			takenByClaude?: boolean;
 		} & ReminderOutcome;
 		const shortId = data.taskId.slice(0, 8);
 		const role = data.agentRole ? AGENT_ROLE_LABELS[data.agentRole] : undefined;
@@ -236,6 +238,7 @@ export async function handleMessage(
 				messageId: data.messageId ?? null,
 				...(data.heldBehindPrompt ? { heldBehindPrompt: true } : {}),
 				...(data.queuedForHarness ? { queuedForHarness: true } : {}),
+				...(data.queuedInClaude ? { queuedInClaude: true } : {}),
 			})}\n`);
 			if (data.status === "unconfirmed") process.exit(CLI_EXIT_CODE_DELIVERY_UNCONFIRMED);
 			return;
@@ -266,6 +269,17 @@ export async function handleMessage(
 					`idle; while it works, the message steers the running turn at its next step. If the agent is waiting ` +
 					`for the user's answer to its question, it still gets the message, which never answers that question: ` +
 					`only the user does. Do not send it again.\n${reminderLine}`,
+			);
+			return;
+		}
+		if (data.takenByClaude) {
+			process.stdout.write(`Message delivered to task ${shortId}${recipient}: its Claude took it.\n${reminderLine}`);
+			return;
+		}
+		if (data.queuedInClaude) {
+			process.stdout.write(
+				`Message handed to task ${shortId}${recipient}: its Claude is working or shows a prompt and reads it at its ` +
+					`next step. Do not send it again.\n${reminderLine}`,
 			);
 			return;
 		}

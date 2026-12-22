@@ -92,6 +92,8 @@ export interface ReplyReminder {
 	sentAt?: string;
 	/** The scheduled message whose delivery starts the timer. Until then nothing counts as a reply. */
 	awaitingMessageId?: string;
+	/** A message back is in the sender's Claude queue, unread. It ends the reminder only once Claude took it. */
+	answeredBy?: string;
 }
 
 /** Who sent a message, as far as dev3 could tell: what a reminder is matched against. */

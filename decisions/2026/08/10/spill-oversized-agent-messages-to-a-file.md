@@ -1,5 +1,7 @@
 # Spill oversized agent messages to a file
 
+> Superseded in part on 2026-12-22 by `decisions/2026/12/22/peer-messages-through-the-claude-mod.md`: a Claude session launched with dev3's mod gets peer messages through it, not by this path. Other sessions are unchanged.
+
 > Amended on 2026-12-21 by `decisions/2026/12/21/deliver-long-messages-whole-to-dev3-conversations.md`: the spill now serves terminal recipients only, decided at delivery; a dev3 conversation gets the whole text, and a queued body stored at rest is read back for it.
 
 > Superseded in part on 2026-09-27 by `decisions/2026/09/27/batch-held-backlog-and-clock-human-typing.md`: spill files are now `message-<stamp>-<suffix>.md`, created exclusively, so two spills in one millisecond no longer overwrite each other.

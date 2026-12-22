@@ -79,6 +79,17 @@ export const AGENT_PROMPT_HELD_BEHIND_PROMPT = "behind-prompt";
 /** The `reason` of a `held` verdict for a harness task: the text waits in its inbox for the agent's next turn. */
 export const AGENT_PROMPT_QUEUED_FOR_HARNESS = "harness-inbox";
 
+/** The `reason` of every other verdict on a message handed to a Claude session through dev3's mod. Never typed. */
+export const AGENT_PROMPT_CLAUDE_MOD = "claude-mod";
+
+/** The `reason` of a `held` verdict for that session: Claude has the message and reads it at its next step. */
+export const AGENT_PROMPT_QUEUED_IN_CLAUDE = "claude-queue";
+
+/** A `held` message that no longer needs this app process: it is on disk, or in the agent's own queue. */
+export function heldOutsideDev3(delivery: { reason?: string }): boolean {
+	return delivery.reason === AGENT_PROMPT_QUEUED_FOR_HARNESS || delivery.reason === AGENT_PROMPT_QUEUED_IN_CLAUDE;
+}
+
 /**
  * Whether the input may reach the agent without another send — the test a caller must
  * use before re-sending. `held` counts: it has not landed YET, but it will, and a

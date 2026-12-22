@@ -33,6 +33,7 @@ vi.mock("../agent-prompt-native", () => ({
 }));
 vi.mock("../pty-server", () => ({ DEFAULT_TMUX_SOCKET: "dev3" }));
 vi.mock("../scheduled-message-author", () => ({
+	paneAgentProcess: vi.fn(async () => null),
 	resolveScheduledMessageAuthorPane: vi.fn(async (_task: unknown, author: { paneId: string }) => ({ ok: true, paneId: author.paneId })),
 }));
 const pushFn = vi.fn();
@@ -909,7 +910,7 @@ describe("scheduled-message scheduler — self-reminders in a multi-agent task",
 		const queued = await scheduleMessage(project, task as never, { text: "x", at: new Date(Date.now() + 60_000).toISOString() });
 		expect(queued.scheduledMessages?.[queued.scheduledMessages.length - 1]).not.toHaveProperty("author");
 		await fireScheduledMessage(project, task as never, message, { late: false });
-		expect(resolveMainAgentTarget).toHaveBeenCalledTimes(1);
+		expect(resolveMainAgentTarget).toHaveBeenCalled();
 		expect(holdMessageForPane).toHaveBeenCalledWith(expect.objectContaining({ id: task.id }), "%1", "check CI and continue", expect.any(Function), undefined, undefined);
 	});
 

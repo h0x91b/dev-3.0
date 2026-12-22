@@ -48,6 +48,7 @@ vi.mock("../scheduled-message-author", () => {
 	};
 	return {
 		AGENT_IDENTITY_UNSUPPORTED_DETAIL: "unsupported",
+		paneAgentProcess: vi.fn(async () => null),
 		captureSenderAgent: vi.fn(identity),
 		readPaneAgentIdentity: vi.fn(identity),
 		captureScheduledMessageAuthor: vi.fn(async (task: Task, pane: string | null) => { const found = inPane(task, pane); return found ? authorOf(found) : null; }),
