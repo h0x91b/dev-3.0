@@ -471,8 +471,7 @@ function AgentConfigPicker({
 	// capability they have never heard of.
 	const lockedGroups = lockedModelGroups(selectedAgent, catalog);
 	const lockedByLabel = new Map(lockedGroups.map((group) => [group.label, group.locked as RecommendedModel]));
-	// What a Model row shows beside its name. The filter matches it too, so a word
-	// the user can see on a row finds that row.
+	// What a Model row shows beside its name: a price or availability note wins over the provider.
 	const modelCaption = (label: string): string | null | undefined => {
 		const offered = lockedByLabel.get(label);
 		const unavailableReason = unavailableByLabel.get(label);
@@ -480,6 +479,10 @@ function AgentConfigPicker({
 		if (unavailableReason) return unavailableModelCaption(unavailableReason, t);
 		return providerCaptions.get(label);
 	};
+	// The filter matches the provider a row shows, not a price note: "vs Fable 5" on
+	// every open-source row would make "fable" list them all.
+	const searchableProvider = (label: string): string | undefined =>
+		lockedByLabel.has(label) || unavailableByLabel.has(label) ? undefined : providerCaptions.get(label) ?? undefined;
 	// Headings only earn their space when there are two kinds of row to tell
 	// apart; one heading over an undivided list is decoration.
 	const builtinSection = lockedGroups.length > 0 ? t("launch.modelSectionBuiltin") : undefined;
@@ -665,14 +668,13 @@ function AgentConfigPicker({
 								label: g.label,
 								disabled: (groupRequiresPxpipeProxy(g) && !pxpipeProxyEnabled) || !!g.unavailable,
 								section: builtinSection,
-								searchText: modelCaption(g.label) ?? undefined,
+								searchText: searchableProvider(g.label),
 							})),
 							...lockedGroups.map((g) => ({
 								value: g.label,
 								label: g.label,
 								disabled: true,
 								section: openSourceSection,
-								searchText: modelCaption(g.label) ?? undefined,
 							})),
 							// `custom` so it renders as its own plain row: it is an action,
 							// and captioning it with a provider or a price would be a lie.

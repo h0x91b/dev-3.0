@@ -21,6 +21,7 @@ vi.mock("../../rpc", () => ({
 }));
 
 import AgentConfigPicker, { type AgentConfigSelection } from "../AgentConfigPicker";
+import { api } from "../../rpc";
 import { I18nProvider } from "../../i18n";
 import type { CodingAgent } from "../../../shared/types";
 
@@ -178,6 +179,22 @@ describe("AgentConfigPicker", () => {
 
 		await user.keyboard("{Enter}");
 		expect(onChange).toHaveBeenLastCalledWith({ agentId: "builtin-claude", configId: "opus-bypass-xhigh" });
+	});
+
+	it("does not match a locked model's price note, only the names and providers rows show", async () => {
+		const user = userEvent.setup();
+		// No provider connected: the open-source rows show "$N/M vs Fable 5" in place of a provider.
+		const catalogGet = vi.mocked(api.request.modelCatalogGet);
+		const connected = await catalogGet();
+		catalogGet.mockResolvedValue({ providers: [], models: [] } as never);
+		onTestFinished(() => void catalogGet.mockResolvedValue(connected));
+		render(<Harness initial={{ agentId: "builtin-claude", configId: "fable-auto-medium" }} />);
+
+		await user.click(model());
+		await waitFor(() => expect(screen.getAllByRole("option").some((o) => /vs Fable/.test(o.textContent ?? ""))).toBe(true));
+		await user.type(screen.getByPlaceholderText("Search models…"), "fable");
+		const rows = screen.getAllByRole("option").map((o) => o.textContent?.trim());
+		expect(rows).toEqual(["Fable 5", "+ Connect a provider…"]);
 	});
 
 	it("shows the field labels by default (Settings and single-picker dialogs)", () => {
