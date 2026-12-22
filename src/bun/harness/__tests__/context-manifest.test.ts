@@ -67,6 +67,35 @@ describe("contextManifest", () => {
 		expect(isMemoryFile("/repo/AGENTS.md")).toBe(false);
 	});
 
+	it("lists each of the user's own files by name and scope instead of one global row, with skipped files and the cut block", () => {
+		const block = "wrapper ".repeat(10);
+		const manifest = contextManifest({
+			...base,
+			appended: [{ part: "protocol", text: "p".repeat(3_000) }, { part: "user-global", text: block + "r".repeat(700) + "c".repeat(300) }],
+			userFiles: [
+				{ path: "/home/u/.agents/AGENTS.md", content: "c".repeat(300), cutDev3Block: true },
+				{ path: "/home/u/.claude/rules/personal-rules.md", content: "r".repeat(700) },
+			],
+			userDirs: ["/home/u/.agents", "/acct"],
+			contextFiles: [{ path: "/acct/AGENTS.md", content: "a".repeat(50) }, { path: "/repo/AGENTS.md", content: "b".repeat(80) }],
+			skippedFiles: [{ path: "/repo/CLAUDE.md", reason: "foreign-code" }, { path: "/home/u/.agents/AGENTS.md", reason: "EACCES", scope: "user" }],
+		});
+		expect(manifest.items.some((item) => item.part === "user-global")).toBe(false);
+		expect(manifest.items.filter((item) => item.section === "instructions").map(({ name, scope, chars, skipped, cutDev3Block }) => ({ name, scope, chars, skipped, cutDev3Block }))).toEqual([
+			{ name: "AGENTS.md", scope: "user", chars: 300, skipped: undefined, cutDev3Block: true },
+			{ name: "personal-rules.md", scope: "user", chars: 700, skipped: undefined, cutDev3Block: undefined },
+			{ name: "AGENTS.md", scope: "user", chars: 50, skipped: undefined, cutDev3Block: undefined },
+			{ name: "AGENTS.md", scope: "project", chars: 80, skipped: undefined, cutDev3Block: undefined },
+			{ name: "CLAUDE.md", scope: "project", chars: 0, skipped: "foreign-code", cutDev3Block: undefined },
+			{ name: "AGENTS.md", scope: "user", chars: 0, skipped: "EACCES", cutDev3Block: undefined },
+		]);
+		// The block's wrapper text is not a file: it stays in pi's base, so the system prompt still adds up.
+		const skillChars = manifest.items.find((item) => item.section === "skills")!.chars;
+		expect(manifest.items.find((item) => item.part === "pi-base")!.chars).toBe(10_000 - 3_000 - 300 - 700 - 50 - 80 - skillChars);
+		const parsed = parseHarnessContextManifest(JSON.parse(JSON.stringify(manifest)));
+		expect(parsed?.items.find((item) => item.cutDev3Block)).toMatchObject({ scope: "user", name: "AGENTS.md" });
+	});
+
 	it("leaves out a skill hidden from the model, and its listing stays in pi's base text (review 2844 #2)", () => {
 		const manifest = contextManifest({
 			...base,

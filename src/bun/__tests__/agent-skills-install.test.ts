@@ -361,7 +361,7 @@ describe("installAgentSkills", () => {
 			expect(readlinkSync(global())).toBe("../dotfiles/not-yet.md");
 			expect(readFileSync(join(tempHome, "dotfiles", "not-yet.md"), "utf-8")).toContain("<!-- dev3:start -->");
 			// Only dev3's block in it: nothing for the dev3 Agent.
-			expect(readUserGlobalInstructions(tempHome)).toMatchObject({ ok: false, reason: "empty" });
+			expect(readUserGlobalInstructions(tempHome)).toMatchObject({ ok: false, reason: "dev3-block-only" });
 		});
 	});
 });

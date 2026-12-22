@@ -13,7 +13,10 @@ export const USER_GLOBAL_INSTRUCTIONS_TAG = "user_global_instructions";
 export const CONTEXT_FILE_CANDIDATES = ["AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"] as const;
 
 export type InstructionFile = { path: string; realPath: string; content: string };
-export type InstructionRead = ({ ok: true } & InstructionFile) | { ok: false; path: string; reason: string };
+export type InstructionRead = ({ ok: true; cutDev3Block?: true } & InstructionFile) | { ok: false; path: string; reason: string };
+
+/** Why the loader left a file out on purpose; the Context tab lists it with that reason. */
+export type InstructionSkip = "foreign-code" | "duplicate" | "outside-checkout" | "user-global-link";
 
 function errorCode(error: unknown): string {
 	return (error as NodeJS.ErrnoException)?.code ?? String(error);
@@ -65,14 +68,16 @@ export const DEV3_AGENTS_MD_BLOCK = /<!-- dev3:start -->[\s\S]*?<!-- dev3:end --
 
 /**
  * The user's `~/.agents/AGENTS.md`, or why there is none. dev3's own block in it sends terminal agents to the terminal
- * skill, which contradicts the protocol a harness turn carries, so it is cut; a file with nothing else counts as none.
+ * skill, which contradicts the protocol a harness turn carries, so it is cut; a file with nothing else is
+ * `dev3-block-only`, and `cutDev3Block` marks a file the cut shortened.
  */
 export function readUserGlobalInstructions(home: string): InstructionRead {
 	const read = readInstructionFile(userGlobalInstructionsPath(home));
 	if (!read.ok) return read;
 	const content = read.content.replace(DEV3_AGENTS_MD_BLOCK, "");
-	if (!content.trim()) return { ok: false, path: read.path, reason: "empty" };
-	return { ...read, content };
+	const cut = content !== read.content;
+	if (!content.trim()) return { ok: false, path: read.path, reason: cut ? "dev3-block-only" : "empty" };
+	return { ...read, content, ...(cut ? { cutDev3Block: true as const } : {}) };
 }
 
 /** Its own block, after dev3's protocol and before pi's project context, so the model can tell whose rules these are. */
@@ -104,6 +109,8 @@ export interface ContextFilePolicy {
 	home: string;
 	/** Reads a fallback candidate; a test passes its own. */
 	read?: (path: string) => InstructionRead;
+	/** Told about each file left out, so the Context tab can list it. */
+	onSkip?: (path: string, reason: InstructionSkip) => void;
 }
 
 /**
@@ -114,9 +121,11 @@ export interface ContextFilePolicy {
  * - the user's global file only ever arrives as the turn's own block: any path resolving to it is dropped, and a checkout
  *   link to it ends that directory's search, as the file pi stopped at;
  * - two paths to one file load once. Files outside the checkout (the account dir's, ancestors') stay as pi found them.
+ * Each drop is reported to `onSkip`.
  */
 export function harnessContextFiles<T extends { path: string; content: string }>(files: T[], policy: ContextFilePolicy): T[] {
 	const { cwd, foreignCode, home } = policy;
+	const skip = policy.onSkip ?? (() => {});
 	const read = policy.read ?? ((path: string) => readInstructionFile(path));
 	const checkout = realOrSelf(cwd);
 	const globalFile = realOrSelf(userGlobalInstructionsPath(home));
@@ -125,10 +134,14 @@ export function harnessContextFiles<T extends { path: string; content: string }>
 	const kept: T[] = [];
 	for (const file of files) {
 		const fromCheckout = isInsideDir(file.path, cwd);
-		if (fromCheckout && foreignCode) continue;
+		if (fromCheckout && foreignCode) {
+			skip(file.path, "foreign-code");
+			continue;
+		}
 		let chosen: T | undefined = file;
 		let realPath = realOrSelf(file.path);
 		if (fromCheckout && verdict(realPath) === "outside") {
+			skip(file.path, "outside-checkout");
 			chosen = undefined;
 			const dir = dirname(file.path);
 			const after = CONTEXT_FILE_CANDIDATES.indexOf(basename(file.path) as (typeof CONTEXT_FILE_CANDIDATES)[number]);
@@ -138,11 +151,15 @@ export function harnessContextFiles<T extends { path: string; content: string }>
 				if (verdict(next.realPath) === "own") {
 					chosen = { ...file, path: next.path, content: next.content };
 					realPath = next.realPath;
-				}
+				} else skip(next.path, "user-global-link");
 				break;
 			}
 		}
-		if (!chosen || seen.has(realPath)) continue;
+		if (!chosen) continue;
+		if (seen.has(realPath)) {
+			skip(chosen.path, realPath === globalFile ? "user-global-link" : "duplicate");
+			continue;
+		}
 		seen.add(realPath);
 		kept.push(chosen);
 	}

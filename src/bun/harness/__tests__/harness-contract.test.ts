@@ -1541,10 +1541,15 @@ describe("the user's ~/.agents/AGENTS.md in every turn's first model request", (
 		expect(fresh.manifests).toHaveLength(1);
 		const items = fresh.manifests[0].items;
 		const system = items.filter((item) => item.section === "system");
-		expect(system.map((item) => item.part)).toEqual(expect.arrayContaining(["pi-base", "protocol", "user-global"]));
+		expect(system.map((item) => item.part)).toEqual(expect.arrayContaining(["pi-base", "protocol"]));
+		// The global file is listed by name under the user's own files, not as an anonymous system row.
+		expect(system.some((item) => item.part === "user-global")).toBe(false);
 		expect(system.find((item) => item.part === "protocol")?.chars).toBe("CONTRACT-DEV3-PROTOCOL".length);
 		expect(system.find((item) => item.part === "pi-base")?.chars).toBeGreaterThan(0);
-		expect(items.filter((item) => item.section === "instructions").map((item) => item.name)).toEqual(["AGENTS.md"]);
+		expect(items.filter((item) => item.section === "instructions").map(({ name, scope, skipped }) => ({ name, scope, skipped }))).toEqual([
+			{ name: "AGENTS.md", scope: "user", skipped: undefined },
+			{ name: "AGENTS.md", scope: "project", skipped: undefined },
+		]);
 		expect(items.some((item) => item.section === "tools" && item.name === "read")).toBe(true);
 	});
 
@@ -1557,7 +1562,10 @@ describe("the user's ~/.agents/AGENTS.md in every turn's first model request", (
 	it("marks a foreign-code turn's list, without the branch's own files", () => {
 		const [manifest] = out().foreign.manifests;
 		expect(manifest.foreignCode).toBe(true);
-		expect(manifest.items.some((item) => item.section === "instructions" && !item.skipped)).toBe(false);
+		const instructions = manifest.items.filter((item) => item.section === "instructions");
+		expect(instructions.some((item) => item.scope === "project" && !item.skipped)).toBe(false);
+		// The branch's file is still named, as left out on purpose.
+		expect(instructions.find((item) => item.scope === "project")).toMatchObject({ name: "AGENTS.md", skipped: "foreign-code" });
 	});
 
 	it("lists a global file that could not be read with its reason, and a missing one not at all", () => {

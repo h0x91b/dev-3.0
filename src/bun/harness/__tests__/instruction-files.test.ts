@@ -97,9 +97,12 @@ describe("readUserGlobalInstructions", () => {
 		write(file, "USER BEFORE\n\n<!-- dev3:start -->\n## dev-3.0 Managed Worktree\n\nLoad the /dev3 skill.\n<!-- dev3:end -->\nUSER AFTER\n");
 		const read = readUserGlobalInstructions(home);
 		expect(read).toMatchObject({ ok: true, content: "USER BEFORE\n\nUSER AFTER\n" });
-		// A file holding only dev3's block, as a fresh install leaves it, adds nothing.
+		expect(read).toMatchObject({ cutDev3Block: true });
+		// A file holding only dev3's block, as a fresh install leaves it, adds nothing, and says why.
 		writeFileSync(file, "<!-- dev3:start -->\nLoad the /dev3 skill.\n<!-- dev3:end -->\n");
-		expect(readUserGlobalInstructions(home)).toMatchObject({ ok: false, reason: "empty" });
+		expect(readUserGlobalInstructions(home)).toMatchObject({ ok: false, reason: "dev3-block-only" });
+		writeFileSync(file, "USER ONLY\n");
+		expect(readUserGlobalInstructions(home)).not.toHaveProperty("cutDev3Block");
 	});
 
 	it("matches the markers the installer writes", () => {
@@ -121,11 +124,10 @@ describe("harnessContextFiles", () => {
 
 	it("drops only the checkout's own files for foreign code", () => {
 		const files = [file("/acct/agent/AGENTS.md"), file("/home/u/AGENTS.md"), file("/wt/task/AGENTS.md"), file("/wt/task-sibling/AGENTS.md")];
-		expect(harnessContextFiles(files, { cwd: "/wt/task", foreignCode: true, home: "/home/u" }).map((f) => f.path)).toEqual([
-			"/acct/agent/AGENTS.md",
-			"/home/u/AGENTS.md",
-			"/wt/task-sibling/AGENTS.md",
-		]);
+		const skipped: [string, string][] = [];
+		const policy = { cwd: "/wt/task", foreignCode: true, home: "/home/u", onSkip: (path: string, reason: string) => skipped.push([path, reason]) };
+		expect(harnessContextFiles(files, policy).map((f) => f.path)).toEqual(["/acct/agent/AGENTS.md", "/home/u/AGENTS.md", "/wt/task-sibling/AGENTS.md"]);
+		expect(skipped).toEqual([["/wt/task/AGENTS.md", "foreign-code"]]);
 	});
 
 	it("keeps the user's own files, regular or linked inside the checkout", () => {
@@ -142,8 +144,10 @@ describe("harnessContextFiles", () => {
 		mkdirSync(checkout);
 		symlinkSync(secret, join(checkout, "AGENTS.md"));
 		write(join(checkout, "CLAUDE.md"), "FALLBACK");
-		const out = harnessContextFiles([file(join(checkout, "AGENTS.md"))], { cwd: checkout, foreignCode: false, home });
+		const skipped: [string, string][] = [];
+		const out = harnessContextFiles([file(join(checkout, "AGENTS.md"))], { cwd: checkout, foreignCode: false, home, onSkip: (path, reason) => skipped.push([path, reason]) });
 		expect(out).toEqual([{ path: join(checkout, "CLAUDE.md"), content: "FALLBACK" }]);
+		expect(skipped).toEqual([[join(checkout, "AGENTS.md"), "outside-checkout"]]);
 	});
 
 	it("drops a host link with no fallback, and rejects a fallback that escapes too", () => {
@@ -207,7 +211,15 @@ describe("harnessContextFiles", () => {
 		write(join(root, "AGENTS.md"), "ANCESTOR");
 		symlinkSync(join(root, "AGENTS.md"), join(root, "ancestor-alias.md"));
 		const files = [file(join(agentDir, "AGENTS.md")), file(join(root, "AGENTS.md")), file(join(root, "ancestor-alias.md")), file(join(checkout, "AGENTS.md"))];
-		expect(harnessContextFiles(files, { cwd: checkout, foreignCode: false, home }).map((f) => f.path)).toEqual([join(root, "AGENTS.md")]);
+		const skipped: [string, string][] = [];
+		const onSkip = (path: string, reason: string) => skipped.push([path, reason]);
+		expect(harnessContextFiles(files, { cwd: checkout, foreignCode: false, home, onSkip }).map((f) => f.path)).toEqual([join(root, "AGENTS.md")]);
+		// Every path that did not load is reported, with the reason the Context tab shows.
+		expect(skipped).toEqual([
+			[join(agentDir, "AGENTS.md"), "user-global-link"],
+			[join(root, "ancestor-alias.md"), "duplicate"],
+			[join(checkout, "AGENTS.md"), "user-global-link"],
+		]);
 	});
 });
 
