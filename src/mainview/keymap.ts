@@ -256,6 +256,7 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 	{ id: "harness-stash", primary: [{ code: "KeyS", mods: ["Ctrl"] }], descKey: "keymap.shortcut.harnessStash", category: "create", conflictGroup: "harness-composer" },
 	{ id: "harness-stop", primary: [], display: { mac: "Esc", other: "Esc" }, remappable: false, fixedReasonKey: "keymap.fixed.reserved", descKey: "keymap.shortcut.harnessStop", category: "create", conflictGroup: "harness-composer" },
 	// While the agent works: Enter steers it at its next step, Tab (with a draft) queues for after the run.
+	// With no run Tab sends like Enter; one id for both, so a remapped key keeps both jobs.
 	{ id: "harness-steer", primary: [], display: { mac: "↵", other: "Enter" }, remappable: false, fixedReasonKey: "keymap.fixed.composerSend", descKey: "keymap.shortcut.harnessSteer", category: "create", conflictGroup: "harness-composer" },
 	{ id: "harness-queue", primary: [{ code: "Tab", mods: [] }], descKey: "keymap.shortcut.harnessQueue", category: "create", conflictGroup: "harness-composer" },
 	// A focused row of the "Up next" tray.
