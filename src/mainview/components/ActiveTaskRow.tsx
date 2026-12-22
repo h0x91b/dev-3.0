@@ -277,7 +277,9 @@ function ActiveTaskRow({
 			}}
 			onKeyDown={(e) => {
 				if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
-					if (e.defaultPrevented || (canNavigate && e.target !== e.currentTarget)) return;
+					// A row outside the tab order relies on its controls for keyboard access.
+					// React also bubbles keys from portals outside the row's DOM subtree.
+					if (canNavigate ? e.target !== e.currentTarget : !e.currentTarget.contains(e.target as Node)) return;
 					e.preventDefault();
 					const rect = e.currentTarget.getBoundingClientRect();
 					contextMenu.open({ x: rect.left + 24, y: rect.top + 24 });

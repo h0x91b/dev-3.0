@@ -725,13 +725,19 @@ function makeTask(overrides?: Partial<Task>): Task {
 		expect(toggle.tabIndex).toBe(0);
 		toggle.focus();
 		expect(toggle).toHaveFocus();
-		const preventMenu = (e: KeyboardEvent) => e.preventDefault();
-		toggle.addEventListener("keydown", preventMenu);
-		await user.keyboard(shortcut);
-		expect(screen.queryByTestId("sidebar-task-menu-t1")).not.toBeInTheDocument();
-		toggle.removeEventListener("keydown", preventMenu);
 		await user.keyboard(shortcut);
 		expect(screen.queryByTestId("sidebar-task-menu-t1")).toBeInTheDocument();
+	});
+
+	it("ignores Shift+F10 from a focused status menu item in the portal", async () => {
+		const { user } = renderFocusedTask(false);
+		const rail = screen.getByTestId("sidebar-status-rail-t1");
+		await user.click(within(rail).getByRole("button", { name: /Stage 2 of 7\. Move to/i }));
+		const item = screen.getByRole("button", { name: /Your Review/ });
+		item.focus();
+		expect(item).toHaveFocus();
+		await user.keyboard("{Shift>}{F10}{/Shift}");
+		expect(screen.queryByTestId("sidebar-task-menu-t1")).not.toBeInTheDocument();
 	});
 
 	it("lets nested buttons take focus even when returning to the board is disabled", async () => {
