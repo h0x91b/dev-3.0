@@ -1082,11 +1082,12 @@ button:focus-visible .dev3-overflow-scroll[data-overflowing] > .dev3-overflow-sc
    On a phone-width viewport, centered modal/palette panels keep their fixed
    `w-[..rem]` width and overflow off-screen. Clamp every modal (role="dialog"
    + aria-modal) to the viewport minus a gutter and let it scroll. Bottom sheets
-   opt out via [data-bottom-sheet] (they own their full-width/85dvh layout).
+   opt out via [data-bottom-sheet] (they own their full-width/85dvh layout), and
+   a view that fills the window via [data-full-window].
    Authored after `@tailwind utilities`, so this wins over the fixed-width
    utilities at equal-or-lower specificity (later source order). */
 @media (max-width: 767px) {
-	[role="dialog"][aria-modal="true"]:not([data-bottom-sheet]) {
+	[role="dialog"][aria-modal="true"]:not([data-bottom-sheet], [data-full-window]) {
 		max-width: calc(100vw - 1.5rem);
 		max-height: calc(100dvh - 1.5rem);
 		overflow-y: auto;
@@ -1116,7 +1117,9 @@ html[data-image-viewer="open"] [data-terminal="true"] {
 
 /* The HTML artifact lightbox is the same modal card over the same scrim, so it
    needs the identical workaround — whether or not it is expanded fullscreen. */
-html[data-artifact-viewer="open"] [data-terminal="true"] {
+html[data-artifact-viewer="open"] [data-terminal="true"],
+/* An expanded chat chart covers the whole window, a terminal beside the chat included. */
+html[data-chart-expanded="open"] [data-terminal="true"] {
 	visibility: hidden;
 }
 
