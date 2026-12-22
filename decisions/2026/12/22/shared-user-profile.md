@@ -54,7 +54,7 @@ throwaway prototype with two synthetic agents came first; it was removed when th
 ### Settled while building
 
 - A new topic needs `--new`. Without it the command answers with the known topics, so agents reuse them.
-- The block in the prompt is capped at 1600 characters. On Windows it is dropped when the command line would not fit,
+- The block in the prompt is capped at 2100 characters: 1600 at first, raised by about what the check below takes, so topics keep their room. On Windows it is dropped when the command line would not fit,
   because an agent that starts without the profile beats one that does not start.
 - Reasons written by agents never enter another agent's prompt. The CLI shows them, labelled as notes, and not to a task
   on someone else's code: they describe chats about other work.
@@ -70,6 +70,22 @@ throwaway prototype with two synthetic agents came first; it was removed when th
 - A suggestion against a level the person set makes no notification; it waits on the page.
 - A silenced project drops the notification, and Focus Mode queues it. The page marks such changes as new either way.
 - Notifications about the profile are not written to the notification log, so erasing leaves no copy there.
+
+### Checked before every reply (added 2026-12-22)
+
+- The block tells the agent to check every reply against the profile before sending it (`SECTION_CHECK`). Levels set depth
+  and terms, preferences set structure and format. The user's explicit instructions beat the profile, the profile beats
+  general style and format rules, and the reply style decides the rest. It is one text for every agent, and it is left out
+  while nothing is recorded.
+- In a dev3 Agent chat the chart rules of Balanced and Rich arrive after the system prompt and pull the other way, so the
+  meter line of every model call ends with a one-clause reminder beside the style's (`profileReminder`). It names no
+  profile data: the values live only in the system prompt, read fresh each turn. It is pinned with the style reminder, so
+  no sent line changes, and it adds about 25 tokens to each line.
+- Once the profile is off or empty, a chat that was told to check it is told to ignore it instead. A model that takes
+  system updates in place still has the old block above, and removing it would break the prompt cache.
+- Terminal agents get no reminder during a chat: dev3 has no per-call channel there, and a CLI call per reply costs too much.
+  A dev3 Agent turn that is already running keeps the profile it started with.
+- Tests show what each request carries, not how well a model obeys it. No real model was asked.
 
 ## Risks
 

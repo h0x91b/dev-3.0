@@ -48,6 +48,7 @@ makes pi fold mid-conversation system patches (task notes) into a rebuilt head.
   between a subscription and an API key therefore changes no past line, and `/usage` agrees.
 - `meterAt` is the seam H10 reads soft and hard limits from.
 - The line ends with a one-clause response-style reminder, pinned per line; see `decisions/2026/12/20/harness-response-style-as-conversation-message.md`.
+  While a user profile has something to check, a second clause beside it says to check it; see `decisions/2026/12/22/shared-user-profile.md`.
 
 ## The stamp (2026-12-22)
 

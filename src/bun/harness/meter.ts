@@ -31,7 +31,7 @@ export const METER_CUSTOM_TYPE = "dev3-meter";
 /** A custom entry with the soft limit the meter used from there on; the model never sees it. */
 export const LIMITS_ENTRY_TYPE = "dev3-context-limits";
 
-/** A custom entry with the response-style reminder the meter carries from there on; the model never sees the entry. */
+/** A custom entry with the reminders the meter carries from there on (response style, user profile check); the model never sees the entry. */
 export const STYLE_ENTRY_TYPE = "dev3-meter-style";
 
 /** A custom entry per model call with the time words of its line; the model never sees the entry. */
@@ -160,12 +160,16 @@ const styleOf = (entry: BranchEntry): string | null => {
 	return typeof text === "string" ? text : null;
 };
 
+/** The reminder texts pinned on this branch so far, oldest first. */
+export const pinnedMeterStyles = (manager: { getBranch(): unknown[] }): string[] => (manager.getBranch() as BranchEntry[]).flatMap((entry) => styleOf(entry) ?? []);
+
 /**
- * Pins the style reminder for the lines from here on, as its exact text: a changed setting, or new words in a later
- * build, never rewrites a line already sent. Its own entry, because a limits entry restarts a running cleanup.
+ * Pins the reminders (the style, and the user profile check while a profile has something to check) for the lines from
+ * here on, as their exact text: a changed setting, or new words in a later build, never rewrites a line already sent.
+ * Its own entry, because a limits entry restarts a running cleanup.
  */
 export function recordMeterStyle(manager: { getBranch(): unknown[]; appendCustomEntry(customType: string, data?: unknown): string }, text: string): boolean {
-	const pinned = (manager.getBranch() as BranchEntry[]).flatMap((entry) => styleOf(entry) ?? []);
+	const pinned = pinnedMeterStyles(manager);
 	if (pinned[pinned.length - 1] === text) return false;
 	manager.appendCustomEntry(STYLE_ENTRY_TYPE, { text });
 	return true;
@@ -324,7 +328,7 @@ function placedEntries<T>(branch: readonly BranchEntry[], context: readonly Mete
 	return placed;
 }
 
-/** The style reminder of the line that ends just before `context[end]`; null for one sent before the first was pinned. */
+/** The reminders of the line that ends just before `context[end]`; null for one sent before the first was pinned. */
 export function styleAtLines(branch: readonly BranchEntry[], context: readonly MeterMessage[]): (end: number) => string | null {
 	const placed = placedEntries(branch, context, styleOf);
 	return (end) => {

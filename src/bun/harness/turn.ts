@@ -20,7 +20,7 @@ import { guardRequestSize, requestTokens } from "./context-guard";
 import { lunaCompaction } from "./luna-compaction";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
 import { confirmedTokens, type RequestLedger } from "./context-projection";
-import { METER_CUSTOM_TYPE, meterExtension, meterStamp, recordMeterLimits, recordMeterStyle, resumedTurnStart, STAMP_ENTRY_TYPE, subscriptionProviders } from "./meter";
+import { METER_CUSTOM_TYPE, meterExtension, meterStamp, recordMeterLimits, pinnedMeterStyles, recordMeterStyle, resumedTurnStart, STAMP_ENTRY_TYPE, subscriptionProviders } from "./meter";
 import { askUserExtension, type HarnessAskCall, type HarnessAskReply } from "./ask-user";
 import { QUESTION_NOTE_EXTENSION, questionNoteExtension } from "./question-note";
 import { handoffContext } from "./handoff-context";
@@ -42,6 +42,7 @@ import { ToolCallAborts } from "./tool-abort";
 import type { HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 import { contextManifest } from "./context-manifest";
 import { responseStyleInstruction, responseStyleReminder } from "../../shared/harness-response-style";
+import { profileReminder } from "../../shared/user-profile";
 import { branchForEdit, undoUnsentEdit } from "./edit";
 import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-tool";
 import { DISCUSSION_EXTENSION, discussionExtension, type HarnessDiscussionHost } from "./discussion-tool";
@@ -1051,7 +1052,11 @@ export function startHarnessTurn(
 		}
 		pinMeterLimits(session);
 		// A subagent answers its parent, never the user: its meter names no style.
-		if (request.responseStyle && !request.subagent) recordMeterStyle(session.sessionManager, responseStyleReminder(request.responseStyle));
+		if (request.responseStyle && !request.subagent) {
+			const section = request.appendSystemPrompt?.find((each) => each.part === "profile")?.text;
+			const profile = profileReminder(section, pinnedMeterStyles(session.sessionManager));
+			recordMeterStyle(session.sessionManager, [responseStyleReminder(request.responseStyle), ...(profile ? [profile] : [])].join(" · "));
+		}
 		const goesOn = request.planned ? undefined : (request.continuation?.entryId ?? request.resumeEntryId);
 		if (request.planned || goesOn) turnAt = resumedTurnStart(session.sessionManager.getBranch(), goesOn, turnAt);
 		promptSent = true;
