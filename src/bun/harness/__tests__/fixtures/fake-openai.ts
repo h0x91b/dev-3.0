@@ -75,6 +75,11 @@ export interface FakeOpenAI {
 	codexModelRequests: { url: string; authorization: string; accountId: string }[];
 	/** Paths of every request that is neither a chat completion nor the ChatGPT model list: answered 404. */
 	strayRequests: string[];
+	/**
+	 * What `fake-skill` answers its next requests with, one step each, then text. A string argument `$context:<text>` is
+	 * the id of the newest `context_list` line holding that text.
+	 */
+	skillScript: { name: string; args: Record<string, unknown> }[][];
 	stop(): void;
 }
 
@@ -140,6 +145,7 @@ export const FAKE_MODELS = [
 	"fake-watch",
 	"fake-abort-batch",
 	"fake-abort-child",
+	"fake-skill",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
@@ -225,6 +231,8 @@ export const FAKE_AFOLD_TOPICS = [
 	{ done: "first topic: wrote the parser", decided: "keep tabs", open: "nothing" },
 	{ done: "second topic: wrote the printer", decided: "no colours", open: "a flag for width" },
 ];
+/** `fake-skill`: a summary that claims a skill is still loaded, as a real one may. */
+export const FAKE_SKILL_SUMMARY = "Summary: Loaded alpha (~1600 tokens). The skill alpha is loaded, pinned and in force; the skill beta is loaded.";
 export const FAKE_AFOLD_SUMMARY = "Summary: two topics of work so far.";
 /** `fake-compact`: the summary it writes when pi asks for one. */
 export const FAKE_COMPACT_SUMMARY = "Summary: the user asked twice; nothing is open.";
@@ -295,6 +303,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 	const requests: FakeRequestLog[] = [];
 	const codexModelRequests: FakeOpenAI["codexModelRequests"] = [];
 	const strayRequests: string[] = [];
+	const skillScript: FakeOpenAI["skillScript"] = [];
 	const encoder = new TextEncoder();
 	// `fake-flaky` fails its second call once, after streaming and reporting usage, as a dropped stream does.
 	let flakyFailed = false;
@@ -361,7 +370,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			// guard lets that request run, while pi itself compacts only past 111.6k.
 			const nearFull = body.model === "fake-afold" && (body.tools ?? []).length > 0 && messageText([...messages].reverse().find((m) => m.role === "user")).startsWith("afold-compact");
 			// `fake-coordinator` reports what it was really sent, at 4 characters a token, so an edit shows only once it left the request.
-			const sent = body.model === "fake-coordinator" ? Math.round(requests[requests.length - 1].raw.join("").length / 4) : null;
+			const sent = body.model === "fake-coordinator" || body.model === "fake-skill" ? Math.round(requests[requests.length - 1].raw.join("").length / 4) : null;
 			const usage = (prompt: number) => (sent !== null ? { prompt_tokens: sent, completion_tokens: 5, total_tokens: sent + 5 } : nearFull ? { prompt_tokens: 100_000, completion_tokens: 5, total_tokens: 100_005 } : { prompt_tokens: prompt, completion_tokens: 5, total_tokens: prompt + 5 });
 			const toolCalls = (calls: { name: string; args: unknown }[], finish = "tool_calls") => [
 				sse({
@@ -373,7 +382,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 								role: "assistant",
 								tool_calls: calls.map((c, index) => ({
 									index,
-									id: `call_${c.name}_${messages.length}_${index}`,
+									id: `call_${c.name}_${body.model === "fake-skill" ? requests.length : messages.length}_${index}`,
 									type: "function",
 									function: { name: c.name, arguments: JSON.stringify(c.args) },
 								})),
@@ -569,6 +578,16 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 															: tools.length === 5
 																? toolCalls([{ name: "context_read", args: { id: `${second}/topic` } }])
 																: text("folded both");
+			} else if (body.model === "fake-skill") {
+				const listings = messages.filter((m) => m.role === "tool").map(messageText).filter((said) => /^\[[^\]]+\] (?:turn|tool result|reply) · /m.test(said));
+				const find = (wanted: string) => /^\[([^\]]+)\]/.exec((listings[listings.length - 1] ?? "").split("\n").find((line) => line.startsWith("[") && line.includes(wanted)) ?? "")?.[1] ?? "missing";
+				const fill = (value: unknown): unknown =>
+					typeof value === "string" && value.startsWith("$context:") ? find(value.slice("$context:".length))
+					: Array.isArray(value) ? value.map(fill)
+					: value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, each]) => [key, fill(each)]))
+					: value;
+				const step = (body.tools ?? []).length === 0 ? null : skillScript.shift();
+				parts = step === null ? text(FAKE_SKILL_SUMMARY) : step ? toolCalls(step.map((call) => ({ name: call.name, args: fill(call.args) }))) : text("skills done");
 			} else if (body.model === "gpt-6.10-luna") {
 				if (messageText(last).includes("Additional focus: fail luna")) return new Response("Model unavailable", { status: 404 });
 				parts = text(FAKE_COMPACT_SUMMARY);
@@ -752,6 +771,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 		baseUrl: `http://127.0.0.1:${server.port}/v1`,
 		codexModelRequests,
 		strayRequests,
+		skillScript,
 		requests,
 		stop: () => server.stop(true),
 	};

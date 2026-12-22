@@ -29,7 +29,8 @@ import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, 
 import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { withoutTerminalSkills } from "./skills";
-import { harnessContextFiles, readUserGlobalInstructions, renderUserGlobalInstructions } from "./instruction-files";
+import { skillLifecycle, SKILLS_EXTENSION } from "./skill-lifecycle";
+import { harnessContextFiles, type InstructionSkip, readUserGlobalInstructions, renderUserGlobalInstructions } from "./instruction-files";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
 import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SUBAGENT_ROLES, SubagentPool, subagentExtension } from "./subagents";
 import { ToolCallAborts } from "./tool-abort";
@@ -186,7 +187,7 @@ export function harnessLoaderSources(extensionPaths: string[] = [], skillPaths: 
 	};
 }
 
-/** A global file that is absent, or holds only dev3's own block, is normal: the Context tab does not call it skipped. */
+/** A global file that is absent or blank is not one the loader left out: the Context tab does not list it. */
 const QUIET_INSTRUCTION_MISSES = new Set(["ENOENT", "empty"]);
 
 /** No `mcp.json` from the account dir or the project: MCP comes back as a list dev3 asks consent for (H5). */
@@ -790,22 +791,30 @@ export function startHarnessTurn(
 		const home = process.env.HOME || homedir();
 		// Read every turn, a child's too, so an edit reaches the next one; it is system text, never a message, so a resume does not repeat it.
 		const userGlobal = readUserGlobalInstructions(home);
+		// Files pi found and the safety rules dropped, kept for the Context tab; a reload of the loader starts the list over.
+		let droppedFiles: { path: string; reason: InstructionSkip; linkTarget?: string }[] = [];
 		mcp = turnMcp(request);
 		const systemParts: HarnessSystemPart[] = [...(request.appendSystemPrompt ?? []), ...(userGlobal.ok ? [{ part: "user-global" as const, text: renderUserGlobalInstructions(userGlobal) }] : [])];
-		const resourceLoader = new pi.DefaultResourceLoader({
+		// Read on use: the loader resolves the catalog only in `reload` below.
+		const skills = skillLifecycle({ catalog: () => resourceLoader.getSkills().skills, parse: pi.parseFrontmatter, cwd: request.cwd });
+		const resourceLoader: InstanceType<PiModule["DefaultResourceLoader"]> = new pi.DefaultResourceLoader({
 			cwd: request.cwd,
 			agentDir,
 			settingsManager,
 			// Never undefined: pi would then discover an `APPEND_SYSTEM.md` in the agent dir or the project.
 			appendSystemPrompt: systemParts.map((part) => part.text),
 			...harnessLoaderSources(request.extensionPaths, request.skillPaths, home),
-			agentsFilesOverride: (base) => ({
-				agentsFiles: harnessContextFiles(base.agentsFiles, {
-					cwd: request.cwd,
-					foreignCode: request.foreignCode,
-					home,
-				}),
-			}),
+			agentsFilesOverride: (base) => {
+				droppedFiles = [];
+				return {
+					agentsFiles: harnessContextFiles(base.agentsFiles, {
+						cwd: request.cwd,
+						foreignCode: request.foreignCode,
+						home,
+						onSkip: (path, reason, linkTarget) => droppedFiles.push({ path, reason, ...(linkTarget ? { linkTarget } : {}) }),
+					}),
+				};
+			},
 			// The terminal protocol would contradict the harness body this turn carries (no panes, turns own the status).
 			skillsOverride: withoutTerminalSkills,
 			// The CLI adds these itself; the SDK does not (docs/sdk.md).
@@ -883,8 +892,13 @@ export function startHarnessTurn(
 				{ name: TOOL_SEARCH_EXTENSION, factory: pi.createToolSearchExtension(), replaceable: true },
 				{ name: "mcp", factory: pi.createMcpExtension(mcp ? mcpExtensionOptions(pi, mcp.launches, mcp.recorder) : { loadConfig: NO_MCP_CONFIG }), replaceable: true },
 				...trustedTier.parts.map((part) => ({ name: trustedExtensionName(part.id), factory: verifiedPartFactory(pi, part) as ExtensionFactory })),
-				// A subagent runs one short task: it has no long history to manage.
-				...(request.subagent ? [] : [{ name: CONTEXT_EXTENSION, factory: contextExtension() }]),
+				// A subagent runs one short task: it has no long history to manage. The skills come after: they read what the context tools commit.
+				...(request.subagent
+					? []
+					: [
+							{ name: CONTEXT_EXTENSION, factory: contextExtension(skills.held) },
+							{ name: SKILLS_EXTENSION, factory: skills.factory },
+						]),
 				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined) },
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
 				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, stamp: async (branch) => {
@@ -933,6 +947,8 @@ export function startHarnessTurn(
 		}
 		session = created.session;
 		tagSteers(session);
+		// What dev3 steers back after a compaction (the style, the skills) goes with one reply, not one reply each.
+		session.agent.steeringMode = "all";
 		if (request.approvals) guardTools(session);
 		// Only the conversation's own turn: a subagent's or a compaction's context is not the one the user reads about.
 		// Sent at the run's start, so a prompt an extension command answers (no run, no model request) sends none.
@@ -948,7 +964,13 @@ export function startHarnessTurn(
 						at: new Date().toISOString(),
 						...(request.model ? { model: `${request.model.provider}/${request.model.id}` } : {}),
 						foreignCode: request.foreignCode,
-						skippedFiles: !userGlobal.ok && !QUIET_INSTRUCTION_MISSES.has(userGlobal.reason) ? [{ path: userGlobal.path, reason: userGlobal.reason }] : [],
+						skippedFiles: [
+							...(!userGlobal.ok && !QUIET_INSTRUCTION_MISSES.has(userGlobal.reason) ? [{ path: userGlobal.path, reason: userGlobal.reason, scope: "user" as const }] : []),
+							...droppedFiles,
+						],
+						userFiles: userGlobal.ok ? [{ path: userGlobal.path, content: userGlobal.content, cutDev3Block: userGlobal.cutDev3Block }] : [],
+						userDirs: [agentDir, join(home, ".agents")],
+						taskDir: request.cwd,
 						systemPrompt: session.systemPrompt,
 						appended: systemParts,
 						contextFiles: resourceLoader.getAgentsFiles().agentsFiles,

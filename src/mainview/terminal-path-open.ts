@@ -21,11 +21,13 @@ export interface OpenFilePreviewDetail {
 	taskId?: string;
 	/** "opener": on close the keyboard stays with the opener that remains on screen, not the task terminal. */
 	returnFocus?: "opener";
+	/** A line under the file name saying what the opener is showing (e.g. the file as it is on disk now). */
+	note?: string;
 }
 
-export function openFilePreview(path: string, line?: number, taskId?: string, returnFocus?: OpenFilePreviewDetail["returnFocus"]): void {
+export function openFilePreview(path: string, line?: number, taskId?: string, returnFocus?: OpenFilePreviewDetail["returnFocus"], note?: string): void {
 	window.dispatchEvent(
-		new CustomEvent<OpenFilePreviewDetail>(OPEN_FILE_PREVIEW_EVENT, { detail: { path, line, taskId, returnFocus } }),
+		new CustomEvent<OpenFilePreviewDetail>(OPEN_FILE_PREVIEW_EVENT, { detail: { path, line, taskId, returnFocus, ...(note ? { note } : {}) } }),
 	);
 }
 

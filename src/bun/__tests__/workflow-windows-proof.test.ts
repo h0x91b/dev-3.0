@@ -436,3 +436,24 @@ describe("nothing publishes to the updater feed without the Windows proof", () =
 		).toEqual([]);
 	});
 });
+
+// `build-info.generated.ts` is gitignored, so a runner has it only if the job makes it. This job never
+// builds the app before its tests, and one new import (abf575545) stopped every Canary publish.
+describe("the packaged proof generates build info before anything imports it", () => {
+	const steps = (jobs(PACKAGE_WORKFLOW).get("package-runtime") ?? "").split(/^ {6}- /m).slice(1);
+	const generate = steps.findIndex((step) => /^\s*run: bun scripts\/generate-build-info\.ts\s*$/m.test(step));
+	const firstTest = steps.findIndex((step) => /bun run test:|vitest run/.test(step));
+
+	it("before the first test step", () => {
+		expect(firstTest, "package-runtime runs no tests; this guard can no longer read it").toBeGreaterThanOrEqual(0);
+		expect(
+			generate,
+			"package-runtime never runs scripts/generate-build-info.ts, so its tests die on a clean runner with \"Cannot find module './build-info.generated'\"",
+		).toBeGreaterThanOrEqual(0);
+		expect(generate, "generate-build-info must run before the first test step").toBeLessThan(firstTest);
+	});
+
+	it("on every OS leg, with no condition", () => {
+		expect(steps[generate], "an `if:` leaves some leg of the matrix without the generated module").not.toMatch(/^\s*if:/m);
+	});
+});

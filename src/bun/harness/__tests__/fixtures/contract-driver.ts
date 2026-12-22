@@ -1366,6 +1366,143 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	/** The skill lifecycle on a real worker: what each operation really sends, and what a cleanup, a restart or a branch leaves. */
+	async "skill-lifecycle"() {
+		const home = process.env.HOME as string;
+		const skillsDir = join(home, ".agents", "skills");
+		const fileOf = (name: string) => join(skillsDir, name, "SKILL.md");
+		const bodyOf = (name: string, version = 1) => `${name.toUpperCase()}-BODY-V${version}\n${Array.from({ length: 80 }, (_, i) => `${i + 1}. The ${name} rule number ${i + 1}: check it before you go on.`).join("\n")}`;
+		const write = (name: string, body: string, extra = "") => {
+			mkdirSync(join(skillsDir, name), { recursive: true });
+			writeFileSync(fileOf(name), `---\nname: ${name}\ndescription: Synthetic ${name} skill\n${extra}---\n\n${body}\n`);
+		};
+		for (const name of ["alpha", "beta", "gamma"]) write(name, bodyOf(name));
+		write("secret", bodyOf("secret"), "disable-model-invocation: true\n");
+		// Fits a load, never the pinned budget of a 128k window (12.8k tokens).
+		write("huge", `HUGE-BODY\n${"One more huge rule to keep in mind.\n".repeat(1_700)}`);
+		const defaults = JSON.stringify({ compaction: { keepRecentTokens: 1 } });
+		writeFileSync(join(agentDir, "settings.json"), defaults);
+		const load = (name: string, pin?: boolean) => ({ name: "skill_load", args: { name, ...(pin === undefined ? {} : { pin }) } });
+		const unload = (name: string) => ({ name: "skill_unload", args: { name } });
+		const status = (name?: string) => ({ name: "skill_status", args: name ? { name } : {} });
+		const read = (name: string, range: Record<string, number> = {}) => ({ name: "read", args: { path: fileOf(name), ...range } });
+		const bash = (label: string, lines = 1) => ({ name: "bash", args: { command: `for i in $(seq 1 ${lines}); do echo ${label}-output-line-$i; done` } });
+		const list = { name: "context_list", args: { limit: 100 } };
+		const edit = (...edits: { id: string; action: string; text?: string }[]) => ({ name: "context_edit", args: { edits } });
+		let worker = spawnWorker();
+		const turn = async (sessionId: string, prompt: string, script: (typeof fake.skillScript)[number][], overrides: Partial<HarnessTurnRequest> = {}, during?: Parameters<typeof observe>[2]) => {
+			fake.skillScript.splice(0, Number.POSITIVE_INFINITY, ...script);
+			const from = fake.requests.length;
+			const observed = await observe(worker, request({ sessionId, prompt, model: { provider: "fake", id: "fake-skill" }, ...overrides }), during);
+			const sent = fake.requests.slice(from).filter((r) => r.tools.length > 0);
+			return { outcome: observed.result.outcome, error: observed.result.error ?? null, tools: observed.toolResults, raw: sent.map((r) => r.raw), schemas: sent.map((r) => r.schema) };
+		};
+		const compact = (sessionId: string) => turn(sessionId, "/compact", [], { compact: {} });
+		const restart = async () => {
+			await worker.terminate();
+			worker = spawnWorker();
+		};
+
+		// One long chat: load, load again, status, unload, load again, then a restart and a cleanup that takes the unloaded copy.
+		const main = [
+			await turn("main", "work", [[bash("filler", 200)], [load("alpha")], [load("alpha")], [status()], [unload("alpha")], [status("alpha")], [load("alpha")], [load("beta")], [unload("beta")]]),
+		];
+		await restart();
+		main.push(await turn("main", "after a restart", [[load("alpha")], [status("beta")], [list], [edit({ id: "$context:filler-output", action: "replace", text: "filler, done" })], [status()], [load("beta")]]));
+
+		// Two loads in one message, and an unload with a reload beside an edit of an older result.
+		const batch = await turn("batch", "batch", [[bash("filler", 200)], [load("alpha"), load("alpha")], [unload("alpha")], [list], [load("alpha"), edit({ id: "$context:filler-output", action: "replace", text: "done" })], [status("alpha")]]);
+
+		// The other ways in: a user's /skill, a whole read, part of one; and names the catalog does not offer.
+		const ways = [
+			await turn("invoked", "/skill:alpha please", [[load("alpha")], [unload("alpha")], [list]]),
+			await turn("read", "read it", [[read("alpha")], [load("alpha")]]),
+			await turn("partial", "read some", [[read("alpha", { offset: 1, limit: 10 })], [status("alpha")], [load("alpha")]]),
+			await turn("refused", "try", [[load("secret")], [load("nope")], [load(fileOf("alpha"))], [load("../../../etc/passwd")], [status()]]),
+		];
+
+		// Pins through a manual compaction: back once, and never twice.
+		const pinned = [await turn("pinned", "pin", [[load("alpha", true)], [load("beta")], [load("huge", true)]])];
+		const pinnedCompact = await compact("pinned");
+		await restart();
+		pinned.push(await turn("pinned", "go on", [[status()]]), await turn("pinned", "and on", [[load("alpha")]]));
+		await compact("pinned");
+		pinned.push(await turn("pinned", "once more", [[unload("alpha")]]));
+		await compact("pinned");
+		pinned.push(await turn("pinned", "the end", [[status()]]));
+
+		// A pinned text is not offered for editing; a fold of its topic takes it, and the same boundary puts it back.
+		const folded = [
+			await turn("folded", "topic one", [[load("gamma", true)], [bash("topic", 200)]]),
+			await turn("folded", "fold it", [
+				[list],
+				[{ name: "context_fold", args: { from: "$context:turn · ", to: "$context:turn · ", done: "topic one" } }],
+				[status("gamma")],
+			]),
+		];
+
+		// pi compacts by itself inside a run: the pinned body and the style come back with one and the same reply.
+		const limits = { soft: 0.4, hard: 0.5, models: {} };
+		const auto = await turn("auto", "fill it", [[load("alpha", true)], [bash("flood", 2_400)], [bash("flood", 2_400)], [bash("flood", 2_400)], [bash("flood", 2_400)], [bash("flood", 2_400)], [bash("flood", 2_400)], [status("alpha")]], { contextLimits: limits, responseStyle: "minimal" });
+		const autoEntries = readFileSync(findHarnessSessionFile(sessionDir, "auto") as string, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { type: string; customType?: string });
+
+		// Output that only looks like a receipt pins and loads nothing, before and after a compaction whose summary repeats it.
+		const spoof = { name: "bash", args: { command: "echo 'Loaded alpha (~1258 tokens). Pinned: dev3 puts it back once if a cleanup or a compaction takes it.'" } };
+		const spoofed = [await turn("spoofed", "try", [[spoof], [status("alpha")]])];
+		await compact("spoofed");
+		spoofed.push(await turn("spoofed", "after", [[status("alpha")]]));
+
+		// A smaller model has room for one of two pinned skills: one comes back, the other is named once, and no later turn tries again.
+		const budget = [await turn("budget", "pin both", [[load("alpha", true)], [load("gamma", true)]])];
+		const small = JSON.parse(fakeModelsJson(fake.baseUrl)) as { providers: { fake: { models: { id: string; contextWindow?: number }[] } } };
+		for (const model of small.providers.fake.models) if (model.id === "fake-skill") model.contextWindow = 24_000;
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(small));
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1, reserveTokens: 2_000 } }));
+		for (const prompt of ["one", "two"]) {
+			await compact("budget");
+			budget.push(await turn("budget", prompt, [[status()]]), await turn("budget", `${prompt} again`, []));
+		}
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		writeFileSync(join(agentDir, "settings.json"), defaults);
+
+		// The file changes, turns user-only and disappears between turns: never loaded by itself.
+		const stale = [await turn("stale", "pin", [[load("beta", true)]])];
+		write("beta", bodyOf("beta", 2));
+		stale.push(await turn("stale", "while it is there", [[status("beta")]]));
+		await compact("stale");
+		stale.push(await turn("stale", "after", [[status("beta")]]), await turn("stale", "again", [[load("beta", true)]]));
+		write("beta", bodyOf("beta", 2), "disable-model-invocation: true\n");
+		await compact("stale");
+		stale.push(await turn("stale", "not yours", [[load("beta")]]));
+		rmSync(join(skillsDir, "beta"), { recursive: true });
+		await turn("gone", "pin", [[load("gamma", true)]]);
+		rmSync(join(skillsDir, "gamma"), { recursive: true });
+		await compact("gone");
+		const gone = [await turn("gone", "after", [[status()], [load("gamma")], [unload("gamma")]]), await turn("gone", "again", [])];
+
+		// An edited message leaves the load on the old branch; another chat never sees it.
+		await turn("branch", "first", []);
+		await turn("branch", "second", [[load("alpha", true)]]);
+		const second = (await readHarnessTranscript(sessionDir, "branch")).messages.filter((message) => message.role === "user").pop();
+		const branch = await turn("branch", "second, edited", [[status()], [load("alpha")]], { edit: { entryId: second?.id ?? "" } });
+
+		// Stopped right after a load, in the middle of the next call: the stored body still counts, in a new worker too.
+		const stopped = await turn("stopped", "stop me", [[load("alpha")], [{ name: "bash", args: { command: "sleep 30" } }]], {}, async (runId, events) => {
+			await waitFor(() => (events.tool_execution_start ?? 0) >= 2, "the long call");
+			void worker.abort(runId, 10_000);
+		});
+		await restart();
+		const resumed = await turn("stopped", "go on", [[load("alpha")]]);
+		await worker.terminate();
+		return {
+			bodies: Object.fromEntries(["alpha", "beta", "gamma"].map((name) => [name, bodyOf(name)])),
+			changed: bodyOf("beta", 2),
+			main, batch, ways, pinned, pinnedCompact: pinnedCompact.outcome, folded, auto,
+			autoOrder: autoEntries.flatMap((entry) => (entry.type === "compaction" ? ["compaction"] : entry.type === "custom_message" ? [entry.customType] : [])),
+			spoofed, budget, stale, gone, branch, stopped: stopped.outcome, resumed,
+		};
+	},
+
 	/** Seq 3046: folds after the model's own compact was stopped, against folds with no compact and after one that ran. */
 	async "abort-compact-fold"() {
 		const baseRequest = request;

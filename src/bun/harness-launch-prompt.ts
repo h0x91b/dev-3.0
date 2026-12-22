@@ -4,23 +4,47 @@ import { createLogger } from "./logger";
 
 const log = createLogger("harness-launch-prompt");
 
+export type LaunchPromptOutcome = "queued" | "skipped" | "failed";
+
+const MAX_OUTCOMES = 500;
+/** Outcome per preparation run, oldest evicted first. */
+const outcomes = new Map<string, LaunchPromptOutcome>();
+
+/** The outcome the start recorded for a preparation run, removed on read; null while it has not settled. */
+export function takeLaunchPrompt(runId: string): LaunchPromptOutcome | null {
+	const outcome = outcomes.get(runId) ?? null;
+	outcomes.delete(runId);
+	return outcome;
+}
+
+function recordLaunchPrompt(runId: string, outcome: LaunchPromptOutcome): void {
+	outcomes.delete(runId);
+	outcomes.set(runId, outcome);
+	while (outcomes.size > MAX_OUTCOMES) outcomes.delete(outcomes.keys().next().value!);
+}
+
 /**
- * A dev3 variant just started from To Do: its description is its first message, as a terminal agent's launch prompt is
+ * A dev3 variant just started: from To Do its description is its first message, as a terminal agent's launch prompt is
  * (decision B), ahead of anything a peer queued while it started. A scratch placeholder sends nothing: the task waits
  * for the user. A failure leaves the task started and says on its card that the description never went out.
  */
-export async function queueHarnessLaunchPrompt(task: Task): Promise<void> {
-	if (!task.description.trim() || isScratchPlaceholderDescription(task.description)) return;
+export async function queueHarnessLaunchPrompt(task: Task, run: { runId: string; withDescription: boolean }): Promise<void> {
+	const outcome = await sendLaunchPrompt(task, run.withDescription);
+	recordLaunchPrompt(run.runId, outcome);
+}
+
+async function sendLaunchPrompt(task: Task, withDescription: boolean): Promise<LaunchPromptOutcome> {
+	if (!withDescription || !task.description.trim() || isScratchPlaceholderDescription(task.description)) return "skipped";
 	try {
 		await (await import("./rpc-handlers/harness-conversation")).enqueueHarnessPrompt(task, task.description, { first: true });
+		return "queued";
 	} catch (error) {
 		const reason = `The task's description could not be sent to its agent: ${String((error as Error)?.message ?? error)}`;
 		log.warn("Could not queue a dev3 variant's description", { taskId: task.id.slice(0, 8), error: String(error) });
-		try {
-			const { applyHarnessTurnChange } = await import("./harness-turn-status");
-			await applyHarnessTurnChange({ projectId: task.projectId, taskId: task.id }, { kind: "ended", outcome: "error", error: reason });
-		} catch (statusError) {
-			log.warn("Could not mark a dev3 variant's unsent description", { taskId: task.id.slice(0, 8), error: String(statusError) });
-		}
+		// Not awaited: the card move goes through the lifecycle actor that is running this effect.
+		void import("./harness-turn-status")
+			.then(({ applyHarnessTurnChange }) => applyHarnessTurnChange({ projectId: task.projectId, taskId: task.id }, { kind: "ended", outcome: "error", error: reason }))
+			.catch((statusError) => log.warn("Could not mark a dev3 variant's unsent description", { taskId: task.id.slice(0, 8), error: String(statusError) }));
+		return "failed";
 	}
 }

@@ -40,8 +40,10 @@ export function contextSummary(t: TFunction, usage: HarnessUsage, contextWindow:
  * Where the meter's share of the row is too narrow for the whole line, these words leave the screen but stay in the
  * button's name, so its name always holds what it shows (WCAG 2.5.3). Written out whole, or Tailwind never generates them.
  */
-const NARROW_SR = "sr-only whitespace-nowrap [@container(min-width:16rem)]:not-sr-only";
-const WIDE_ONLY = "hidden [@container(min-width:16rem)]:inline";
+const NARROW_SR = "sr-only whitespace-nowrap [@container(min-width:19.5rem)]:not-sr-only [@container(min-width:19.5rem)]:!whitespace-nowrap";
+const WIDE_ONLY = "hidden [@container(min-width:19.5rem)]:inline";
+/** The share left: beside the pie wherever it fits; the pie alone in the tightest row, never words over the next button. */
+const ROOMY_SR = "sr-only whitespace-nowrap [@container(min-width:8.5rem)]:not-sr-only [@container(min-width:8.5rem)]:!whitespace-nowrap";
 
 /** Session totals can pass a billion tokens: the panel reads "11.8B" there instead of "11762.4M". */
 const usageTokens = (count: number) => (count >= 999_950_000 ? `${(count / 1_000_000_000).toFixed(1)}B` : formatTokens(count));
@@ -226,7 +228,7 @@ export function ComposerUsageMeter({ usage, usageError, contextWindow, onOpen, o
 	return (
 		<>
 			{/* Takes the row's free space and sizes its words to it: the full line only where it fits. */}
-			<span className="flex min-w-0 flex-1 justify-end [container-type:inline-size]">
+			<span className="flex min-w-[2.125rem] flex-1 justify-end [container-type:inline-size]">
 			<button
 				ref={triggerRef}
 				type="button"
@@ -245,7 +247,7 @@ export function ComposerUsageMeter({ usage, usageError, contextWindow, onOpen, o
 				{spent && tokens !== null && <span className={left === null ? "whitespace-nowrap" : NARROW_SR}>{t("harness.meterTokens", { tokens })}</span>}
 				{spent && tokens !== null && left !== null && <Separator />}
 				{left !== null && (
-					<span className={`whitespace-nowrap ${danger ? "text-danger" : ""}`}>
+					<span className={`${ROOMY_SR} ${danger ? "text-danger" : ""}`}>
 						<LeftWords text={t("harness.meterLeft", { percent: approx(estimated, String(left)) })} />
 					</span>
 				)}

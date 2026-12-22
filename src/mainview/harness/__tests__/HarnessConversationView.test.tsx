@@ -2489,6 +2489,63 @@ describe("HarnessConversationView following the latest message", () => {
 			globalThis.ResizeObserver = original;
 		}
 	});
+
+	it("mounts no row again when the page of messages slides", async () => {
+		const page = (from: number) => conversation({ truncated: true, messages: Array.from({ length: 4 }, (_, i) => ({ id: `m${from + i}`, role: "user" as const, text: `message ${from + i}`, at: "" })) });
+		request.getHarnessConversation.mockResolvedValueOnce(page(1)).mockResolvedValue(page(3));
+		renderView();
+		const kept = await screen.findByText("message 4");
+		push({ kind: "turn-started", runId: "run-1", prompt: "message 5", at: "2026-01-01T00:00:00Z" });
+		push({ kind: "turn-ended", runId: "run-1", outcome: "settled" });
+		await screen.findByText("message 6");
+		expect(screen.queryByText("message 1")).toBeNull();
+		expect(screen.getByText("message 4")).toBe(kept);
+	});
+
+	it("keeps following when the browser reports a scroll position the view itself set", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored }));
+		renderView();
+		await screen.findByText("q");
+		const el = screen.getByTestId("harness-transcript");
+		const box = { scrollHeight: 1000, clientHeight: 400 };
+		geometry(el, box);
+		el.scrollTop = 1000;
+		fireEvent.scroll(el);
+		// A tool step folded: the view follows to the new, higher bottom, and more arrives before the scroll event.
+		box.scrollHeight = 700;
+		push({ kind: "turn-started", runId: "run-1", prompt: "go", at: "2026-01-01T00:00:00Z" });
+		expect(el.scrollTop).toBe(700);
+		box.scrollHeight = 1400;
+		fireEvent.scroll(el);
+		expect(screen.queryByTestId("harness-jump-latest")).toBeNull();
+	});
+
+	it("does not pull back to the bottom while the reader wheels up", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored }));
+		renderView();
+		await screen.findByText("q");
+		const el = screen.getByTestId("harness-transcript");
+		geometry(el, { scrollHeight: 1000, clientHeight: 400 });
+		push({ kind: "turn-started", runId: "run-1", prompt: "go", at: "2026-01-01T00:00:00Z" });
+		fireEvent.wheel(el, { deltaY: -100 });
+		el.scrollTop = 500;
+		push({ kind: "assistant-delta", runId: "run-1", delta: "more" });
+		expect(el.scrollTop).toBe(500);
+		fireEvent.scroll(el);
+		expect(screen.getByTestId("harness-jump-latest")).toBeInTheDocument();
+	});
+
+	it("keeps the settled height scrollable under the transcript, as WebKit cuts the position while rows mount", async () => {
+		const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(1234);
+		try {
+			request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored }));
+			renderView();
+			await screen.findByText("q");
+			expect(screen.getByTestId("harness-scroll-floor").style.height).toBe("1234px");
+		} finally {
+			height.mockRestore();
+		}
+	});
 });
 
 describe("HarnessConversationView review 2571 fixes", () => {
@@ -4336,6 +4393,37 @@ describe("steering a running turn and queueing for after it", () => {
 		fireEvent.keyDown(input(), { key: "Tab", code: "Tab" });
 		await waitFor(() => expect(request.queueHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "then open a PR" }));
 		await waitFor(() => expect(input().value).toBe(""));
+	});
+
+	// No layout engine here: these guard the structure that keeps the height (composer-height-ignores-the-draft).
+	it("lays the shortcut hints outside the flow, so the first letter does not push the chat", async () => {
+		request.getHarnessConversation.mockResolvedValue(running());
+		renderView();
+		await screen.findByTestId("harness-stop");
+		expect(screen.queryByTestId("harness-steer-hints")).toBeNull();
+		type("s");
+		expect(screen.getByTestId("harness-steer-hints")).toHaveClass("absolute", "overflow-hidden");
+	});
+
+	it("keeps Queue, Steer and Stop named and on a row that never wraps", async () => {
+		request.getHarnessConversation.mockResolvedValue(running());
+		renderView();
+		await screen.findByTestId("harness-stop");
+		type("s");
+		expect(screen.getByTestId("harness-control-row")).not.toHaveClass("flex-wrap");
+		for (const name of ["Queue", "Steer", "Stop"]) expect(screen.getByRole("button", { name })).toBeInTheDocument();
+	});
+
+	it("gives the hints' place to an error", async () => {
+		request.steerHarnessMessage.mockRejectedValue(new Error("offline"));
+		request.getHarnessConversation.mockResolvedValue(running());
+		renderView();
+		await screen.findByTestId("harness-stop");
+		type("s");
+		fireEvent.keyDown(input(), { key: "Enter", code: "Enter" });
+		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("offline");
+		expect(screen.getByTestId("harness-steer")).toBeInTheDocument();
+		expect(screen.queryByTestId("harness-steer-hints")).toBeNull();
 	});
 
 	it("lets Tab complete an open mention while the agent works, and queues the draft once the picker is closed", async () => {

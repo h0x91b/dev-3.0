@@ -221,7 +221,8 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, accoun
 				data-testid="harness-settings-chip"
 			>
 				<span className="truncate text-fg">{modelName}</span>
-				{effort && <span className="shrink-0 text-fg-2">· {effort}</span>}
+				{/* On a phone the model's name gets the room; the effort stays in the button's name and its panel. */}
+				{effort && <span className="shrink-0 text-fg-2 [@container(max-width:28rem)]:hidden">· {effort}</span>}
 				<svg viewBox="0 0 16 16" aria-hidden="true" className="size-3 shrink-0 text-fg-2" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
 					<path d="M6 3.5 10.5 8 6 12.5" />
 				</svg>

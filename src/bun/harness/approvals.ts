@@ -15,6 +15,7 @@ export const TOOL_SEARCH_EXTENSION = "tool-search";
 export const SUBAGENT_EXTENSION = "dev3-subagent";
 export const CONTEXT_EXTENSION = "dev3-context";
 export const TASK_WATCH_EXTENSION = "dev3-task-watch";
+export const SKILLS_EXTENSION = "dev3-skills";
 
 /**
  * The tools that never wait for an approval, by identity: pi's own read-only built-ins, dev3's question and pi's
@@ -37,6 +38,10 @@ const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 	["context_edit", `<inline:${CONTEXT_EXTENSION}>`],
 	["context_read", `<inline:${CONTEXT_EXTENSION}>`],
 	["context_fold", `<inline:${CONTEXT_EXTENSION}>`],
+	// They read only skill files the catalog already lists, as `read` may, and change only what the model holds.
+	["skill_load", `<inline:${SKILLS_EXTENSION}>`],
+	["skill_unload", `<inline:${SKILLS_EXTENSION}>`],
+	["skill_status", `<inline:${SKILLS_EXTENSION}>`],
 	// Changes only the coordinator's own watch memo (acks, snoozes, next checks): never a task, a file or the board.
 	["task_watch", `<inline:${TASK_WATCH_EXTENSION}>`],
 ]);
@@ -73,16 +78,19 @@ export function isGatedTool(name: string, sourcePath: string | undefined): boole
 	return sourcePath === undefined || UNGATED_TOOLS.get(name) !== sourcePath;
 }
 
+const OWN_TURN_TOOLS: ReadonlySet<string> = new Set(["context_list", "context_edit", "context_fold", "skill_load", "skill_unload", "skill_status"]);
+
 /**
  * dev3's context tools queue edits for the run they are called in; an approved batch runs before the next run starts,
- * which would drop them unseen (review 2686 W1). dev3 does not run them for the model: it is told to call them again.
+ * which would drop them unseen (review 2686 W1). A skill's body is tracked by its own stored result, which an approved
+ * batch does not write. dev3 does not run them for the model: it is told to call them again.
  */
 export function runsOnlyInItsTurn(name: string, sourcePath: string | undefined): boolean {
-	return (name === "context_list" || name === "context_edit" || name === "context_fold") && sourcePath === UNGATED_TOOLS.get(name);
+	return OWN_TURN_TOOLS.has(name) && sourcePath === UNGATED_TOOLS.get(name);
 }
 
 /** What dev3 reports for a parked call it did not run on approval. */
-export const CALL_AGAIN_TEXT = "Not run: context tools only work inside your own turn. Call it again if you still need it.";
+export const CALL_AGAIN_TEXT = "Not run: context and skill tools only work inside your own turn. Call it again if you still need it.";
 
 function canonical(value: unknown): unknown {
 	if (Array.isArray(value)) return value.map(canonical);

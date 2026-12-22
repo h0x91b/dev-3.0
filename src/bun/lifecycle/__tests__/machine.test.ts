@@ -427,8 +427,8 @@ describe("task lifecycle transition table", () => {
 		expect(transition(state("todo"), persist.compensatingEvent!).effects).toEqual([]);
 	});
 
-	it("queues the launch prompt only on a first start from To Do, never on a reopen", () => {
-		const queues = (origin: "completed" | "todo") => {
+	it("settles the launch prompt on every start, with the description only on a first start from To Do", () => {
+		const queueEffect = (origin: "completed" | "todo") => {
 			const preparing = state("in-progress", {
 				runtime: { phase: "preparing", stage: "creating-worktree", runId: "run", origin: { status: origin, customColumnId: null } },
 			});
@@ -440,10 +440,10 @@ describe("task lifecycle transition table", () => {
 				origin: { status: origin, customColumnId: null },
 				target: { status: "in-progress", customColumnId: null },
 				mode: "activation",
-			}).effects.some((effect) => effect.type === "queueLaunchPrompt");
+			}).effects.find((effect) => effect.type === "queueLaunchPrompt");
 		};
-		expect(queues("todo"), "first start").toBe(true);
-		expect(queues("completed"), "reopen").toBe(false);
+		expect(queueEffect("todo"), "first start").toMatchObject({ runId: "run", withDescription: true });
+		expect(queueEffect("completed"), "reopen").toMatchObject({ runId: "run", withDescription: false });
 	});
 
 	it("clears a deleted custom column without launching the built-in agent, and on a terminal task without repeating teardown", () => {
