@@ -9,7 +9,7 @@ const request = vi.hoisted(() => ({ getMessageOffer: vi.fn(), sendMessageOffer: 
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 
 const copyText = vi.hoisted(() => vi.fn());
-vi.mock("../../utils/clipboard", () => ({ copyTextToClipboard: copyText }));
+vi.mock("../../utils/clipboard", () => ({ copyTextInClick: copyText }));
 const openTask = vi.hoisted(() => vi.fn());
 vi.mock("../../task-ref-open", async (original) => ({ ...(await original<object>()), openTaskBySeq: openTask }));
 
@@ -48,9 +48,9 @@ describe("OfferCard", () => {
 		render(card());
 		await ready();
 		expect(screen.getByTestId("offer-text").textContent).toBe(TEXT);
-		expect(screen.getByTestId("offer-recipient").textContent).toBe("#7 Publish the fix · Shop");
+		expect(screen.getByTestId("offer-recipient").textContent).toBe("#7Publish the fixShop");
 		expect(screen.queryByText("what the model wrote")).toBeNull();
-		expect(screen.getByRole("button", { name: "Send to #7" })).toHaveAccessibleDescription(/Publish the fix.*You may commit.*Goes as your own message/s);
+		expect(screen.getByRole("button", { name: "Send to task #7" })).toHaveAccessibleDescription(/Publish the fix.*You may commit.*Goes as your own message/s);
 		expect(request.sendMessageOffer).not.toHaveBeenCalled();
 	});
 
@@ -88,7 +88,7 @@ describe("OfferCard", () => {
 
 	it.each([
 		[{ kind: "changed", reason: "input" }, /got a new message/],
-		[{ kind: "blocked", reason: "approval-open" }, /waits for your approval/],
+		[{ kind: "blocked", reason: "approval-open" }, /waits for your answer/],
 		[{ kind: "unknown" }, /will not send it again/],
 	] as [MessageOfferState, RegExp][])("offers no send in %o, only the reason and the task", async (state, reason) => {
 		request.getMessageOffer.mockResolvedValue(view(state));
@@ -109,7 +109,7 @@ describe("OfferCard", () => {
 		request.getMessageOffer.mockResolvedValueOnce(view({ kind: "ready" }, { question: { text: "Publish?", answers: true } }));
 		const { unmount } = render(card());
 		await ready();
-		expect(screen.getByTestId("offer-send")).toHaveTextContent("Send answer to #7");
+		expect(screen.getByTestId("offer-send")).toHaveTextContent("Send answer to task #7");
 		unmount();
 		request.getMessageOffer.mockResolvedValueOnce(view({ kind: "ready" }, { question: { text: "Publish?", answers: false } }));
 		render(card());
@@ -139,48 +139,64 @@ describe("OfferCard", () => {
 	});
 
 	describe("for a terminal agent", () => {
-		const inTerminal = () => {
-			const base = view();
-			request.getMessageOffer.mockResolvedValue({ ...base, recipient: { ...base.recipient, agent: "Claude", terminal: true } });
-		};
-		const copyButton = async () => {
-			const button = await screen.findByTestId("offer-copy");
-			now += 1_000;
-			return button;
+		const inTerminal = (terminal: "direct" | "manual", state?: MessageOfferState, over: Partial<MessageOfferView> = {}) => {
+			const base = view(state, over);
+			return { ...base, recipient: { ...base.recipient, agent: "Claude", terminal } };
 		};
 
-		it("copies the exact text, then opens the task, and never sends or calls it sent", async () => {
-			inTerminal();
+		it("sends to a connected Claude in place: one primary button, no copy, no navigation", async () => {
+			request.getMessageOffer.mockResolvedValue(inTerminal("direct"));
+			request.sendMessageOffer.mockResolvedValue(inTerminal("direct", { kind: "queued", at: "" }));
 			render(card());
-			const button = await copyButton();
+			const button = await ready();
+			expect(button).toHaveClass("primary");
+			expect(button).toHaveAccessibleDescription(/straight into its Claude session. It does not answer permission prompts/);
+			expect(screen.queryByTestId("offer-copy")).toBeNull();
+			fireEvent.click(button);
+			await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Not read yet."));
+			expect(screen.getByTestId("offer-status")).not.toHaveClass("text-success-strong");
 			expect(screen.queryByTestId("offer-send")).toBeNull();
-			expect(button).toHaveAccessibleName("Copy and open #7");
-			expect(button).toHaveAccessibleDescription(/paste it there and send it yourself/);
-			let finish: (copied: boolean) => void = () => {};
-			copyText.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
-			fireEvent.click(button);
-			fireEvent.click(button);
-			expect(copyText).toHaveBeenCalledExactlyOnceWith(TEXT);
+			expect(copyText).not.toHaveBeenCalled();
 			expect(openTask).not.toHaveBeenCalled();
-			await act(async () => finish(true));
-			expect(openTask).toHaveBeenCalledExactlyOnceWith({ seq: 7, projectId: "p2", taskId: "t2" }, expect.anything());
-			expect(request.sendMessageOffer).not.toHaveBeenCalled();
-			expect(screen.getByTestId("offer-card")).toHaveAttribute("data-state", "ready");
 		});
 
-		it("stays in the chat with the text and says so when the clipboard refuses", async () => {
-			inTerminal();
-			copyText.mockResolvedValue(false);
+		it("offers copying beside another try when the session never picked it up, and keeps the reason once the task moved on", async () => {
+			request.getMessageOffer.mockResolvedValue(inTerminal("direct", { kind: "ready" }, { notSent: { reason: "unreached" } }));
+			const { unmount } = render(card());
+			await ready();
+			expect(screen.getByTestId("offer-failure")).toHaveTextContent("did not pick it up");
+			expect(screen.getByTestId("offer-copy")).toBeInTheDocument();
+			unmount();
+			request.getMessageOffer.mockResolvedValue(inTerminal("direct", { kind: "changed", reason: "status" }, { notSent: { reason: "dropped" } }));
 			render(card());
-			fireEvent.click(await copyButton());
-			expect(await screen.findByRole("alert")).toHaveTextContent("Could not copy. Select the text above");
+			expect(await screen.findByTestId("offer-failure")).toHaveTextContent("Not sent: Claude was stopped");
+		});
+
+		it("only copies for one it cannot reach, and stays where it is", async () => {
+			request.getMessageOffer.mockResolvedValue(inTerminal("manual"));
+			render(card());
+			const button = await screen.findByTestId("offer-copy");
+			expect(screen.queryByTestId("offer-send")).toBeNull();
+			expect(button).not.toHaveClass("primary");
+			fireEvent.click(button);
+			await waitFor(() => expect(button).toHaveTextContent("Copied"));
+			expect(copyText).toHaveBeenCalledExactlyOnceWith(TEXT);
 			expect(openTask).not.toHaveBeenCalled();
-			expect(screen.getByTestId("offer-text").textContent).toBe(TEXT);
+			expect(request.sendMessageOffer).not.toHaveBeenCalled();
+		});
+
+		it("says so when copying failed, selects the text for the user, and copies on the next try", async () => {
+			request.getMessageOffer.mockResolvedValue(inTerminal("manual"));
+			copyText.mockResolvedValueOnce(false);
+			render(card());
+			fireEvent.click(await screen.findByTestId("offer-copy"));
+			expect(await screen.findByRole("alert")).toHaveTextContent("Could not copy. The text above is selected");
+			expect(window.getSelection()?.toString()).toBe(TEXT);
 			expect(screen.getByLabelText("composer")).toHaveValue("draft");
-			copyText.mockResolvedValue(true);
 			fireEvent.click(screen.getByTestId("offer-copy"));
-			await waitFor(() => expect(openTask).toHaveBeenCalledOnce());
+			await waitFor(() => expect(screen.getByTestId("offer-copy")).toHaveTextContent("Copied"));
 			expect(screen.queryByRole("alert")).toBeNull();
+			expect(openTask).not.toHaveBeenCalled();
 		});
 	});
 

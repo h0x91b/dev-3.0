@@ -42,6 +42,9 @@ import { isOwnHarnessEnabled } from "../../harness-visibility";
 import { deliverHarnessOffer, harnessOfferTarget } from "../../rpc-handlers/harness-conversation";
 import { offerHost, sendOffer, viewOffer } from "../service";
 import { claimAttempt, lastAttempt } from "../store";
+import { writeClaudeInboxLink } from "../../../shared/claude-inbox";
+import { ACK_TIMEOUT_MS, ackFromClaude, resetClaudeInboxForTests, setClaudeInboxEndpoint, TAKE_TIMEOUT_MS, takeForClaude } from "../../claude-inbox";
+import { agentPromptLedger } from "../../agent-prompt-ledger";
 
 const CHAT = "11111111-1111-4111-8111-111111111111";
 const source = { projectId: "p1", taskId: "src" };
@@ -260,14 +263,148 @@ describe("the user's click", () => {
 	});
 });
 
-describe("a task whose agent runs in a terminal", () => {
+const SESSION = "aaaaaaaa-1111-4111-8111-111111111111";
+const NEXT_SESSION = "bbbbbbbb-1111-4111-8111-111111111111";
+const pane = (over: object = {}) => ({ panes: [{ sessionId: SESSION, paneId: "%1", main: true, ...over }] }) as unknown as Task["sessionState"];
+const claudeAt = { taskId: "dst", sessionId: SESSION, paneId: "%1" };
+
+describe("a live Claude Code terminal", () => {
+	const connected = (over: Partial<Task> = {}) => {
+		terminal({ sessionState: pane(), ...over });
+		setClaudeInboxEndpoint(join(home.dir, "sockets", "1.sock"));
+		writeClaudeInboxLink(SESSION, { protocol: 1, taskId: "dst", paneId: "%1" }, home.dir);
+	};
+	/** The session's mod: it takes what waits and says what became of it. */
+	const take = () => vi.waitFor(async () => {
+		const message = await takeForClaude(claudeAt);
+		expect(message).not.toBeNull();
+		return message!;
+	});
+	afterEach(() => {
+		resetClaudeInboxForTests();
+		vi.restoreAllMocks();
+	});
+
+	it("gets the exact text as the user's, once for a double click, and is called sent only when its turn began", async () => {
+		connected();
+		const reply = await offerHost(source).call({ task: "seq:2", message: text });
+		expect(reply.ok && reply.text).toMatch(/button that sends this text.*Nothing is sent yet/);
+		const id = reply.ok ? reply.offerId : "";
+		expect(await viewOffer(source, id)).toMatchObject({ state: { kind: "ready" }, recipient: { agent: "Claude", terminal: "direct" } });
+		expect(await takeForClaude(claudeAt)).toBeNull();
+		const clicks = [sendOffer(source, id), sendOffer(source, id)];
+		const message = await take();
+		expect(message).toMatchObject({ origin: "user", text, sessionId: SESSION });
+		expect((await viewOffer(source, id)).state.kind).toBe("sending");
+		await ackFromClaude(claudeAt, message.id, "started");
+		await Promise.all(clicks);
+		expect((await sendOffer(source, id)).state).toMatchObject({ kind: "sent", mode: "started" });
+		expect(await takeForClaude(claudeAt)).toBeNull();
+		expect(deliverHarnessOffer).not.toHaveBeenCalled();
+	});
+
+	it("is waiting, not sent, while Claude works, then tells how it ended", async () => {
+		connected({ status: "in-progress" });
+		const id = await offer();
+		expect(await viewOffer(source, id)).toMatchObject({ working: true });
+		const click = sendOffer(source, id);
+		const message = await take();
+		await ackFromClaude(claudeAt, message.id, "queued");
+		expect((await click).state.kind).toBe("queued");
+		expect((await sendOffer(source, id)).state.kind).toBe("queued");
+		push.mockClear();
+		await ackFromClaude(claudeAt, message.id, "dropped", "the session was stopped");
+		expect(push).toHaveBeenCalledWith("messageOfferChanged", { ...source, offerId: id });
+		expect(await viewOffer(source, id)).toMatchObject({ state: { kind: "ready" }, notSent: { reason: "dropped" } });
+	});
+
+	it("does not claim a queued message once its session is gone", async () => {
+		connected();
+		const id = await offer();
+		const click = sendOffer(source, id);
+		await ackFromClaude(claudeAt, (await take()).id, "queued");
+		await click;
+		target().sessionState = pane({ sessionId: NEXT_SESSION });
+		expect((await viewOffer(source, id)).state).toEqual({ kind: "unknown" });
+	});
+
+	it("was not sent when the session never asks, and may be clicked again", async () => {
+		connected();
+		const id = await offer();
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const click = sendOffer(source, id);
+		await vi.advanceTimersByTimeAsync(TAKE_TIMEOUT_MS + 1_000);
+		expect(await click).toMatchObject({ state: { kind: "ready" }, notSent: { reason: "unreached" } });
+	});
+
+	it("is unknown when the session has the text and falls silent, and never goes twice", async () => {
+		connected();
+		let silence = () => {};
+		const real = globalThis.setTimeout;
+		vi.spyOn(globalThis, "setTimeout").mockImplementation(((fn: () => void, ms?: number) => {
+			if (ms !== ACK_TIMEOUT_MS) return real(fn, ms);
+			silence = fn;
+			return undefined;
+		}) as never);
+		const id = await offer();
+		const click = sendOffer(source, id);
+		await take();
+		expect((await sendOffer(source, id)).state.kind).toBe("sending");
+		expect(await takeForClaude(claudeAt)).toBeNull();
+		silence();
+		expect((await click).state).toEqual({ kind: "unknown" });
+		expect((await sendOffer(source, id)).state).toEqual({ kind: "unknown" });
+		expect(await takeForClaude(claudeAt)).toBeNull();
+	});
+
+	it("gets nothing when the task moves on between the click and the hand-over", async () => {
+		connected();
+		const id = await offer();
+		const click = sendOffer(source, id);
+		await vi.waitFor(() => expect(files()).toContain(`${id}.1.claim`));
+		target().status = "review-by-user";
+		await vi.waitFor(async () => {
+			await takeForClaude(claudeAt);
+			expect(files()).toContain(`${id}.1.result.json`);
+		});
+		expect(await click).toMatchObject({ state: { kind: "changed", reason: "status" }, notSent: { reason: "changed" } });
+	});
+
+	it("is refused while a prompt is open there: a message must not look like its answer", async () => {
+		connected();
+		const id = await offer();
+		vi.spyOn(agentPromptLedger, "isPromptOpen").mockImplementation((taskId, paneId) => taskId === "dst" && paneId === "%1");
+		expect((await sendOffer(source, id)).state).toEqual({ kind: "blocked", reason: "approval-open" });
+		expect(await refusal()).toMatch(/a message cannot answer it/);
+		expect(files().filter((name) => name.endsWith(".claim"))).toEqual([]);
+	});
+
+	it("never passes a conversation's message to the next one in the same pane", async () => {
+		connected();
+		const id = await offer();
+		target().sessionState = pane({ sessionId: NEXT_SESSION });
+		writeClaudeInboxLink(NEXT_SESSION, { protocol: 1, taskId: "dst", paneId: "%1" }, home.dir);
+		expect((await sendOffer(source, id)).state).toEqual({ kind: "changed", reason: "conversation" });
+	});
+
+	it("falls back to copying once its pane runs something else, and names the other project's task by its own id", async () => {
+		connected({ projectId: "p2" });
+		const id = await offer({ task: "dst" });
+		expect((await viewOffer(source, id)).recipient).toMatchObject({ projectName: "Billing", terminal: "direct" });
+		target().sessionState = pane({ paneId: "%2" });
+		expect(await sendOffer(source, id)).toMatchObject({ state: { kind: "ready" }, recipient: { terminal: "manual" } });
+		expect(files()).toEqual([`${id}.json`]);
+	});
+});
+
+describe("a terminal dev3 cannot reach", () => {
 	it("gets a card to copy from, and never a send, whoever asks for one", async () => {
 		terminal();
 		const reply = await offerHost(source).call({ task: "seq:2", message: text });
-		expect(reply.ok && reply.text).toMatch(/copies it and opens that task.*paste and send it there/);
+		expect(reply.ok && reply.text).toMatch(/only copies it: they open that task, paste and send it themselves/);
 		const id = reply.ok ? reply.offerId : "";
 		await Promise.all([sendOffer(source, id), sendOffer(source, id)]);
-		expect(await sendOffer(source, id)).toMatchObject({ text, state: { kind: "ready" }, recipient: { agent: "Claude", terminal: true } });
+		expect(await sendOffer(source, id)).toMatchObject({ text, state: { kind: "ready" }, recipient: { agent: "Claude", terminal: "manual" } });
 		expect(files()).toEqual([`${id}.json`]);
 		expect(deliverHarnessOffer).not.toHaveBeenCalled();
 		expect(push).not.toHaveBeenCalled();
@@ -275,7 +412,7 @@ describe("a task whose agent runs in a terminal", () => {
 
 	it("is offered whatever its terminal shows and whichever agent runs there", async () => {
 		terminal({ status: "in-progress", agentId: "own-script" });
-		expect((await viewOffer(source, await offer())).recipient).toMatchObject({ agent: null, terminal: true });
+		expect((await viewOffer(source, await offer())).recipient).toMatchObject({ agent: null, terminal: "manual" });
 	});
 
 	it.each([
@@ -292,7 +429,7 @@ describe("a task whose agent runs in a terminal", () => {
 
 	it("cannot name one terminal agent, and has no question to answer", async () => {
 		terminal();
-		expect(await refusal({ agent: encodeAgentHandle(author) })).toMatch(/only the user can pass/);
+		expect(await refusal({ agent: encodeAgentHandle(author) })).toMatch(/cannot be named/);
 		expect(await refusal({ answers: "q1" })).toMatch(/no waiting question/);
 	});
 });

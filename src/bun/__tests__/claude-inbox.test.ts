@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const home = vi.hoisted(() => ({ dir: "" }));
 vi.mock("../paths", () => ({ get DEV3_HOME() { return home.dir; } }));
 vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
-vi.mock("../message-offers/service", () => ({}));
 
 import { claudeInboxBellPath, claudeInboxDir, claudeInboxEndpoint, readClaudeInboxReceipt, ringClaudeInboxBell, writeClaudeInboxLink } from "../../shared/claude-inbox";
 import type { Task } from "../../shared/types";

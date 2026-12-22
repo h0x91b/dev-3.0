@@ -76,6 +76,11 @@ export async function copyTextKeepingSelection(text: string): Promise<boolean> {
 	} catch {
 		/* fall through to the copy-event path */
 	}
+	return copyThroughCopyEvent(text);
+}
+
+/** Answers the browser's own `copy` command: no focus, no selection, and true only when the text was handed over. */
+function copyThroughCopyEvent(text: string): boolean {
 	let written = false;
 	const onCopy = (event: ClipboardEvent) => {
 		if (!event.clipboardData) return;
@@ -90,5 +95,31 @@ export async function copyTextKeepingSelection(text: string): Promise<boolean> {
 		return false;
 	} finally {
 		document.removeEventListener("copy", onCopy, true);
+	}
+}
+
+/** A write still unanswered by then counts as failed: some webviews leave the promise open for good. */
+const CLIPBOARD_ANSWER_MS = 2_000;
+
+/**
+ * Copy from inside a click, for text the user is about to rely on. The synchronous way goes first, while the click still
+ * counts: once the async clipboard has refused, that moment has passed and nothing else may write. Never hangs, and
+ * true only when the browser confirmed it. Leaves the page's focus and selection alone.
+ */
+export async function copyTextInClick(text: string): Promise<boolean> {
+	if (copyThroughCopyEvent(text)) return true;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		if (!navigator.clipboard?.writeText) return false;
+		return await Promise.race([
+			navigator.clipboard.writeText(text).then(() => true),
+			new Promise<boolean>((resolve) => {
+				timer = setTimeout(() => resolve(false), CLIPBOARD_ANSWER_MS);
+			}),
+		]);
+	} catch {
+		return false;
+	} finally {
+		clearTimeout(timer);
 	}
 }

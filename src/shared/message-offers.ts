@@ -1,6 +1,7 @@
 /**
  * An inline task button: a message the agent proposes for another task and only the user passes on, as the user. A click
- * sends it to a dev3 conversation; for a terminal agent it copies the text and opens the task, and nothing is sent.
+ * sends it to a dev3 conversation or to a Claude Code terminal launched with dev3's mod; for any other terminal the
+ * card only lets the user copy the text, and nothing is sent.
  * The host stores the offer; the card renders this view and nothing the model wrote beside `text`.
  * See decisions/2026/12/22/inline-task-message-button.md.
  */
@@ -28,8 +29,11 @@ export type OfferBlockReason =
 	| "chat-gone"
 	| "approval-open"
 	| "source-closed";
-/** Nothing was sent, proven: another click is safe. */
-export type OfferNotSentReason = "busy" | "refused" | "changed" | "blocked";
+/**
+ * The recipient did not get it, proven: another click is safe. `unreached`: the terminal's Claude never asked for it.
+ * `dropped`: it left Claude's queue unread.
+ */
+export type OfferNotSentReason = "busy" | "refused" | "changed" | "blocked" | "unreached" | "dropped";
 
 export type OfferSentMode = "started" | "steered" | "answered";
 
@@ -38,6 +42,8 @@ export type MessageOfferState =
 	| { kind: "changed"; reason: OfferChangeReason }
 	| { kind: "blocked"; reason: OfferBlockReason }
 	| { kind: "sending" }
+	/** Claude has it and reads it once its current turn ends. Not read yet, and it may still be dropped. */
+	| { kind: "queued"; at: string }
 	| { kind: "sent"; mode: OfferSentMode; at: string }
 	/** dev3 cannot tell whether it arrived: never sent again. */
 	| { kind: "unknown" };
@@ -53,8 +59,8 @@ export interface MessageOfferRecipient {
 	title: string;
 	/** Which agent of the task: a terminal agent when dev3 knows it, a dev3 conversation only when the task has several. */
 	agent: string | null;
-	/** Its agent runs in a terminal: the user pastes the text there, and dev3 never calls it sent. */
-	terminal?: true;
+	/** Its agent runs in a terminal. `direct`: the button reaches it. `manual`: only the user can pass the text on. */
+	terminal?: "direct" | "manual";
 }
 
 export interface MessageOfferView {

@@ -1,12 +1,16 @@
 /**
  * Whom an inline task button names, and whether that recipient is still what the user was shown: a dev3 conversation,
- * which gets the text from dev3, or a task whose agent runs in a terminal, where the user pastes it.
+ * which gets the text from dev3, or a task whose agent runs in a terminal: a Claude session with dev3's mod gets it from
+ * dev3 too, any other only from the user.
  */
 import { chatIdFromHandle, decodeAgentHandle } from "../../shared/agent-handle";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { harnessChatId, harnessConversationKey } from "../../shared/harness-chats";
+import { mainPaneEntry } from "../../shared/main-pane-entry";
 import type { OfferBlockReason, OfferChangeReason } from "../../shared/message-offers";
 import { ACTIVE_STATUSES, type Task } from "../../shared/types";
+import { agentPromptLedger } from "../agent-prompt-ledger";
+import { claudeInboxTarget } from "../claude-inbox";
 import { getAllAgents } from "../agents";
 import { hasChat, primaryChat } from "../harness-sender";
 import { isOwnHarnessEnabled } from "../harness-visibility";
@@ -53,7 +57,7 @@ export async function bindTarget(projectId: string, task: Task, handle: string |
 		return { ...common, kind: "chat", conversationId, context };
 	}
 	if (handle !== undefined) {
-		throw new Error(decodeAgentHandle(handle) ? "That agent runs in a terminal, where only the user can pass the message: omit `agent`" : "`agent` is not a handle from `dev3 pane list`");
+		throw new Error(decodeAgentHandle(handle) ? "A terminal agent cannot be named: omit `agent` for the task's main one" : "`agent` is not a handle from `dev3 pane list`");
 	}
 	return { ...common, kind: "terminal", agent: await terminalAgent(task), context: terminalContext(task) };
 }
@@ -79,16 +83,19 @@ async function checkChat(task: Task, target: Extract<OfferTarget, { kind: "chat"
 	return { ...facts, verdict: now.approvalOpen ? { kind: "blocked", reason: "approval-open" } : { kind: "ready" } };
 }
 
-/** Nothing is typed for the user, so what the terminal shows does not matter here: only whether the task moved on. */
+/** Where nothing is sent, what the terminal shows does not matter: only whether the task moved on. */
 function checkTerminal(task: Task, target: Extract<OfferTarget, { kind: "terminal" }>): OfferCheck {
 	const now = terminalContext(task);
 	if (now.agentId !== target.context.agentId) return changed("agent");
 	if (now.status !== target.context.status || now.since !== target.context.since) return changed("status");
-	return { verdict: { kind: "ready" }, questions: [], working: false };
+	if ((now.sessionId ?? null) !== (target.context.sessionId ?? null)) return changed("conversation");
+	const direct = claudeInboxTarget(task);
+	if (direct && agentPromptLedger.isPromptOpen(task.id, direct.paneId ?? "")) return blocked("approval-open");
+	return { verdict: { kind: "ready" }, questions: [], working: direct !== null && task.status === "in-progress" };
 }
 
 function terminalContext(task: Task): TerminalOfferContext {
-	return { status: task.status, since: task.statusEnteredAt ?? task.movedAt ?? null, agentId: task.agentId ?? null };
+	return { status: task.status, since: task.statusEnteredAt ?? task.movedAt ?? null, agentId: task.agentId ?? null, sessionId: mainPaneEntry(task.sessionState?.panes ?? [])?.sessionId ?? null };
 }
 
 async function terminalAgent(task: Task): Promise<string | null> {
