@@ -18,7 +18,7 @@ import { SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
 import { readThinkingTimes, type ThinkingTimes } from "./thinking-times";
 import { clipMiddle, clipToolArgs, fitTranscriptBudget, THINKING_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "./tool-view";
 
-interface SessionEntry {
+export interface SessionEntry {
 	type: string;
 	tokensBefore?: unknown;
 	customType?: string;
@@ -134,13 +134,13 @@ function blocksOf(content: unknown, results: Map<string, HarnessToolResult>, thi
 
 /** The newest messages a transcript returns; older ones stay in the file. */
 export const TRANSCRIPT_MESSAGE_LIMIT = 200;
-const CHUNK_BYTES = 64 * 1024;
-const PREFIX_BYTES = 512;
+export const CHUNK_BYTES = 64 * 1024;
+export const PREFIX_BYTES = 512;
 // pi writes every entry as {type, id, parentId, timestamp, ...} and every message as {role, ...}.
 const ENTRY_PREFIX = /^\{"type":"([^"\\]*)","id":"([^"\\]*)","parentId":(?:null|"([^"\\]*)")/;
 const ROLE_PREFIX = /"message":\{"role":"([a-zA-Z]+)"/;
 
-interface EntryHead {
+export interface EntryHead {
 	type: string;
 	id: string;
 	parentId: string | null;
@@ -149,7 +149,7 @@ interface EntryHead {
 }
 
 /** One line of the file as the chunks it was read in: joined only if it is parsed. */
-class Line {
+export class Line {
 	private joined: Buffer | null = null;
 
 	constructor(private readonly pieces: Buffer[]) {}
@@ -181,8 +181,9 @@ class ContextEdits<T> {
 	private readonly edits = new Map<string, { replacement: T | null; repliesAfter: number }>();
 	private replies = 0;
 
-	edit(targetId: string, replacement: T | null): void {
-		if (!this.edits.has(targetId)) this.edits.set(targetId, { replacement, repliesAfter: this.replies });
+	/** `repliesBetween`: replies between this edit and the first line read, when the edit is newer than all of them. */
+	edit(targetId: string, replacement: T | null, repliesBetween = 0): void {
+		if (!this.edits.has(targetId)) this.edits.set(targetId, { replacement, repliesAfter: this.replies - repliesBetween });
 	}
 
 	/** Called once per assistant reply, after its own edit was looked up. */
@@ -197,7 +198,7 @@ class ContextEdits<T> {
 }
 
 /** The id fields from the line's first bytes, so a tool result megabytes long is never parsed to be skipped. */
-function headOf(line: Line): { head: EntryHead | null; parsed?: SessionEntry } {
+export function headOf(line: Line): { head: EntryHead | null; parsed?: SessionEntry } {
 	const prefix = line.prefix(PREFIX_BYTES).toString("utf8");
 	const match = ENTRY_PREFIX.exec(prefix);
 	if (match) {
@@ -225,7 +226,7 @@ const dropImageData = (_match: string, head: string) => `${head}"data":""`;
 // Only a user's attachment shows its size; a tool result's image is never named, so its head is not decoded.
 const USER_LINE = '"role":"user"';
 
-function parseLine(line: Line, withoutImageData = false): SessionEntry | null {
+export function parseLine(line: Line, withoutImageData = false): SessionEntry | null {
 	try {
 		const text = line.whole().toString("utf8");
 		const entry = JSON.parse(withoutImageData ? text.replace(IMAGE_DATA, text.includes(USER_LINE) ? cutImageData : dropImageData) : text) as SessionEntry;
@@ -237,7 +238,7 @@ function parseLine(line: Line, withoutImageData = false): SessionEntry | null {
 }
 
 /** The file's lines, last first, read in chunks from the end; each byte is copied at most once more. */
-async function* linesFromEnd(path: string): AsyncGenerator<Line> {
+export async function* linesFromEnd(path: string): AsyncGenerator<Line> {
 	const file = await open(path, "r");
 	try {
 		let position = (await file.stat()).size;
@@ -272,7 +273,7 @@ export function collapseSkillCommand(text: string): string {
 	return match ? `/skill:${match[1]}${match[2] ? ` ${match[2]}` : ""}` : text;
 }
 
-function toMessage(entry: SessionEntry, results: Map<string, HarnessToolResult>, thinkingTimes: () => ThinkingTimes): HarnessTranscriptMessage | null {
+export function toMessage(entry: SessionEntry, results: Map<string, HarnessToolResult>, thinkingTimes: () => ThinkingTimes): HarnessTranscriptMessage | null {
 	const { message } = entry;
 	if (entry.type !== "message" || !message) return null;
 	const base = { id: entry.id as string, at: entry.timestamp ?? "" };
@@ -298,7 +299,7 @@ function toMessage(entry: SessionEntry, results: Map<string, HarnessToolResult>,
 }
 
 /** What came of a parked batch (H4b-2a), from the message dev3's extension stored ahead of the next prompt. */
-function toCustomMessage(entry: SessionEntry): HarnessTranscriptMessage | null {
+export function toCustomMessage(entry: SessionEntry): HarnessTranscriptMessage | null {
 	if (entry.type !== "custom_message" || typeof entry.id !== "string") return null;
 	if (entry.customType === "dev3-crash-continuation" && typeof entry.content === "string" && entry.content.trim()) {
 		return { id: entry.id, at: entry.timestamp ?? "", role: "crash-continuation", blocks: [{ kind: "text", text: entry.content }] };
@@ -319,13 +320,16 @@ function toCustomMessage(entry: SessionEntry): HarnessTranscriptMessage | null {
 
 const HELD_FOR_THE_USER: ReadonlySet<string> = new Set([PARKED_REASON, PARKED_BATCH_REASON]);
 
+/** A stopped reply with nothing in it: only the message before it says whether it is shown (`withoutQuestionCuts`). */
+const emptyStop = (message: HarnessTranscriptMessage) => message.role === "assistant" && !!message.stopped && !message.error && message.blocks.length === 0;
+
 /**
  * Drops the empty, aborted message pi stores when dev3 cuts a run after a parked batch, or an older dev3 did after a question
  * (review 2576 B1): the turn ended waiting for the user, nobody stopped it.
  */
 export function withoutQuestionCuts(messages: HarnessTranscriptMessage[]): HarnessTranscriptMessage[] {
 	return messages.filter((message, index) => {
-		if (message.role !== "assistant" || !message.stopped || message.error || message.blocks.length > 0) return true;
+		if (!emptyStop(message)) return true;
 		const previous = messages[index - 1];
 		const waited =
 			previous?.role === "assistant" &&
@@ -347,15 +351,44 @@ export async function readHarnessTranscript(
 	dir: string,
 	sessionId: string,
 	limit = TRANSCRIPT_MESSAGE_LIMIT,
-): Promise<{ messages: HarnessTranscriptMessage[]; truncated: boolean }> {
+): Promise<{ messages: HarnessTranscriptMessage[]; truncated: boolean; broken?: true }> {
 	const file = findHarnessSessionFile(dir, sessionId);
 	return file ? readHarnessTranscriptFile(file, limit) : { messages: [], truncated: false };
 }
 
+/** What entries newer than a page say about the messages in it: they were written after it, so its own lines never do. */
+export interface NewerMarks {
+	/** The agent's context edits, newest first, each with the replies written between it and the page's end. */
+	edits: { line: Line; repliesBetween: number }[];
+	/** The agent's block and topic folds, newest first. */
+	folds: Line[];
+}
+
 /** {@link readHarnessTranscript} of one session file: a subagent's, found by {@link findSubagentSessionFile}. */
-export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT_MESSAGE_LIMIT): Promise<{ messages: HarnessTranscriptMessage[]; truncated: boolean }> {
+export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT_MESSAGE_LIMIT): Promise<{ messages: HarnessTranscriptMessage[]; truncated: boolean; broken?: true }> {
+	const { messages, more, broken } = await readBranchLines(linesFromEnd(file), dirname(file), { limit });
+	return { messages: fitTranscriptBudget(messages), truncated: more, ...(broken ? { broken } : {}) };
+}
+
+/**
+ * The messages of a stretch of one session file, oldest first, from its lines newest first. The newest line starts
+ * the branch; lines of other branches are skipped, unless `branch` says the lines are one branch's already, and gives
+ * what newer entries say of them. Stops once it holds `limit` messages.
+ * `more`: older lines remain on the branch. `broken`: the branch names a parent the lines never had.
+ */
+export async function readBranchLines(lines: AsyncIterable<Line>, dir: string, { limit = Infinity, branch }: { limit?: number; branch?: NewerMarks } = {}): Promise<{ messages: HarnessTranscriptMessage[]; more: boolean; broken: boolean }> {
 	const newestFirst: HarnessTranscriptMessage[] = [];
-	const page = (truncated: boolean) => ({ messages: fitTranscriptBudget(withoutQuestionCuts(newestFirst.reverse())), truncated });
+	// An empty stopped reply may yet be dropped: it never fills the page, and never ends it before its question is read.
+	let counted = 0;
+	const add = (message: HarnessTranscriptMessage) => {
+		newestFirst.push(message);
+		if (!emptyStop(message)) counted++;
+	};
+	const full = () => counted >= limit && !emptyStop(newestFirst[newestFirst.length - 1]);
+	const page = (more: boolean, broken = false) => {
+		const messages = withoutQuestionCuts(newestFirst.reverse());
+		return { messages: messages.length > limit ? messages.slice(-limit) : messages, more: more || messages.length > limit, broken };
+	};
 	// A tool's result is written after the call it answers, so the backward walk meets it first.
 	const results = new Map<string, HarnessToolResult>();
 	// Parents are always written before their children, so one backward pass walks the active branch.
@@ -367,16 +400,27 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 	let fullPage: boolean | null = null;
 	// The agent's context edits by target (H10a). An edit is written after its target, and the newest one wins.
 	const contextEdits = new ContextEdits<string>();
+	const markEdit = (entry: SessionEntry | null, repliesBetween = 0) => {
+		if (typeof entry?.targetId === "string") contextEdits.edit(entry.targetId, entry.replacement ? clipMiddle(textOf(entry.replacement.content), TOOL_TEXT_LIMIT) : null, repliesBetween);
+	};
 	// dev3's own record beside the session; a subagent's folder has none. Read once, on the first reply.
 	let thinkingTimes: ThinkingTimes | undefined;
-	const timesOf = () => (thinkingTimes ??= readThinkingTimes(dirname(file)));
+	const timesOf = () => (thinkingTimes ??= readThinkingTimes(dir));
 	// Its block folds by user message: each record is written after its target, so the walk meets it first.
 	const blockFolds = new Map<string, BlockFoldRecord[]>();
 	// Its topic folds by carrier, and which topic each folded entry went into: the newest fold wins.
 	const topics = new Map<string, TopicFoldRecord>();
+	const topicOf = new Map<string, string>();
+	const markFold = (data: unknown) => {
+		if (isBlockFoldRecord(data)) blockFolds.set(data.target, [...(blockFolds.get(data.target) ?? []), data]);
+		if (isTopicFoldRecord(data)) {
+			// Newest first: an older fold from the same message must not overwrite it (review 2728 W2).
+			if (!topics.has(data.from)) topics.set(data.from, data);
+			for (const id of data.entries) if (!topicOf.has(id)) topicOf.set(id, data.from);
+		}
+	};
 	// dev3's note on what the user message before it is to the waiting question: written after it, so met first.
 	let questionNote: { kind: "aside" | "answer"; toolCallId: string } | null = null;
-	const topicOf = new Map<string, string>();
 	const markTopic = (message: HarnessTranscriptMessage) => {
 		const topic = topicOf.get(message.id);
 		if (topic === undefined) return;
@@ -386,21 +430,18 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 			message.topicFold = { messages: record.entries.length, userMessages: record.userMessages, kept: record.keep.length, done: record.done, decided: record.decided, open: record.open, freedTokens: record.freedTokens };
 		}
 	};
-	for await (const line of linesFromEnd(file)) {
+	for (const { line, repliesBetween } of branch?.edits ?? []) markEdit(parseLine(line, true), repliesBetween);
+	for (const line of branch?.folds ?? []) markFold(parseLine(line, true)?.data);
+	for await (const line of lines) {
 		const { head, parsed } = headOf(line);
 		// The session header is the tree's root, never a leaf; pi's own index skips it too.
 		if (!head || head.type === "session") continue;
-		if (wanted !== undefined && head.id !== wanted) continue;
+		if (!branch && wanted !== undefined && head.id !== wanted) continue;
 		wanted = head.parentId;
 		const meterEntry = head.type === "custom" && [LIMITS_ENTRY_TYPE, STYLE_ENTRY_TYPE, STAMP_ENTRY_TYPE].some((type) => line.whole().includes(`"${type}"`) && (parsed ?? parseLine(line, true))?.customType === type);
 		const foldEntry = head.type === "custom" && line.whole().includes(`"${FOLD_ENTRY_TYPE}"`) ? (parsed ?? parseLine(line, true)) : null;
 		if (foldEntry?.customType === FOLD_ENTRY_TYPE) {
-			if (isBlockFoldRecord(foldEntry.data)) blockFolds.set(foldEntry.data.target, [...(blockFolds.get(foldEntry.data.target) ?? []), foldEntry.data]);
-			if (isTopicFoldRecord(foldEntry.data)) {
-				// Newest first: an older fold from the same message must not overwrite it (review 2728 W2).
-				if (!topics.has(foldEntry.data.from)) topics.set(foldEntry.data.from, foldEntry.data);
-				for (const id of foldEntry.data.entries) if (!topicOf.has(id)) topicOf.set(id, foldEntry.data.from);
-			}
+			markFold(foldEntry.data);
 			if (wanted === null) break;
 			continue;
 		}
@@ -415,8 +456,7 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 		}
 		if (fullPage !== null) return page(fullPage);
 		if (head.type === "context_edit") {
-			const entry = parsed ?? parseLine(line, true);
-			if (typeof entry?.targetId === "string") contextEdits.edit(entry.targetId, entry.replacement ? clipMiddle(textOf(entry.replacement.content), TOOL_TEXT_LIMIT) : null);
+			markEdit(parsed ?? parseLine(line, true));
 		} else if (head.type === "custom") {
 			// Edit markers and other custom entries carry no message.
 		} else if (head.type === "message" && head.role === "toolResult") {
@@ -434,7 +474,7 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 			if (message?.role === "assistant" && contextEdits.agentEdit(head.id)?.replacement === null && !topicOf.has(head.id)) message.dropped = true;
 			if (message) markTopic(message);
 			if (entry?.message?.role === "assistant") contextEdits.passReply();
-			if (message) newestFirst.push(message);
+			if (message) add(message);
 			if (entry?.message?.role === "user" || entry?.message?.role === "assistant") {
 				if (message?.role === "user" && questionNote) message.question = questionNote;
 				questionNote = null;
@@ -444,7 +484,7 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 				if (folds) message.folds = foldsOf(folds, entry?.message?.content);
 				childUser = message;
 			}
-			if (newestFirst.length >= limit) {
+			if (full()) {
 				if (message?.role !== "user" || wanted === null) return page(wanted !== null);
 				fullPage = true;
 			}
@@ -452,22 +492,22 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 			const entry = parsed ?? parseLine(line, true);
 			if (typeof entry?.id === "string") {
 				const tokensBefore = typeof entry.tokensBefore === "number" && Number.isFinite(entry.tokensBefore) ? entry.tokensBefore : null;
-				newestFirst.push({ id: entry.id, at: entry.timestamp ?? "", role: "compaction", tokensBefore });
+				add({ id: entry.id, at: entry.timestamp ?? "", role: "compaction", tokensBefore });
 			}
-			if (newestFirst.length >= limit) return page(wanted !== null);
+			if (full()) return page(wanted !== null);
 		} else if (head.type === "custom_message") {
 			const entry = parsed ?? parseLine(line, true);
 			if (entry?.customType === QUESTION_NOTE_TYPE) questionNote = storedQuestionNote(entry.details);
 			const message = entry ? toCustomMessage(entry) : null;
 			if (message) {
 				markTopic(message);
-				newestFirst.push(message);
+				add(message);
 			}
-			if (newestFirst.length >= limit) return page(wanted !== null);
+			if (full()) return page(wanted !== null);
 		}
 		if (wanted === null) break;
 	}
-	return page(false);
+	return page(false, wanted !== null && wanted !== undefined);
 }
 
 /** A conversation's totals as the session file holds them, with cost per provider so a subscription can be left out. */

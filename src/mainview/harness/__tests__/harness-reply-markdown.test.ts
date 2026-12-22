@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HarnessTranscriptMessage } from "../../../shared/harness-conversation";
-import { replyMarkdown, replyTurns, turnMarkdown } from "../message-markdown";
+import { replyMarkdown, replyTurns, turnMarkdown } from "../../../shared/harness-reply-markdown";
 
 const RICH = "## Plan\n\n1. Read `README.md`\n   - nested *item*\n\n```ts\nfunction answer() {\n\treturn 6 * 7;   \n}\n```\n\n| Step | State |\n| --- | --- |\n| read | done |\n\nSee [the docs](https://example.com/docs).  \nnext line.";
 

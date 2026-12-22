@@ -36,7 +36,7 @@ const APPROVAL = {
 function conversation(overrides: Partial<HarnessConversation> = {}): HarnessConversation {
 	return {
 		messages: [],
-		truncated: false,
+		truncated: false, sessionId: "session-1",
 		runningRunId: null,
 		runningMessage: null,
 		runStarts: {},

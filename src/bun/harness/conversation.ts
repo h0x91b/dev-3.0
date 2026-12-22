@@ -39,6 +39,7 @@ import type {
 	HarnessSubagentTranscript,
 	HarnessQuestionPart,
 	HarnessQuestions,
+	HarnessTranscriptMessage,
 	FailedAgentExtension,
 	HarnessToolAbortOutcome,
 	HarnessToolResult,
@@ -51,7 +52,7 @@ import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
 import { CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, type HarnessConfirmMessage, type HarnessEvent, type HarnessStopCause, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnOutcome, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
-import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, readLedger, newestLedgerPiVersion, runMcpProblems, runStarts, runStats, lastRunInterrupted, unsentRun, runStartOf, runAccounts, runRoute } from "./ledger";
+import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, readLedger, newestLedgerPiVersion, runMcpProblems, runStartsBetween, runStarts, runStats, lastRunInterrupted, unsentRun, runStartOf, runAccounts, runRoute } from "./ledger";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { acquireRunLock, runLockLive } from "./lock";
@@ -72,7 +73,10 @@ import { appendThinkingTimes, ThinkingClock } from "./thinking-times";
 import { LiveUsage, TrailingThrottle, TURN_STATS_PUSH_MS, TurnStatsTracker } from "./turn-stats";
 import { clipMiddle, clipToolArgs, subagentRole, subagentUsage, THINKING_LIMIT, toolProgressTail, toolResultView, turnOutcome, wireCount } from "./tool-view";
 import type { HarnessQuestionNote } from "./question-note";
-import { findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript, readHarnessTranscriptFile, readHarnessUsage, readStoredToolCalls, readUserMessageImage, readUserMessageText, type StoredToolCall } from "./transcript";
+import { readHistoryPage } from "./history-index";
+import { replyTurns, turnMarkdown } from "../../shared/harness-reply-markdown";
+import { type HarnessHistoryPage, type HistoryAnchor, MAX_WINDOW_CHARS, messageChars } from "../../shared/harness-history";
+import { findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript, readHarnessTranscriptFile, TRANSCRIPT_MESSAGE_LIMIT, readHarnessUsage, readStoredToolCalls, readUserMessageImage, readUserMessageText, type StoredToolCall } from "./transcript";
 import { BUNDLED_PI_SESSION_VERSION, readSessionHeaderVersion, versionRefusal } from "./versions";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
@@ -87,6 +91,11 @@ export const MAX_PUSHED_ERROR_CHARS = 2_000;
 export const DELTA_FLUSH_MS = 60;
 /** A transcript read that raced a message's end is retried this many times in all, then served as is. */
 export const MAX_TRANSCRIPT_READS = 3;
+/** The user's own older prompts sent beside the newest messages. */
+const EARLIER_PROMPT_CHARS = 200_000;
+const REPLY_PAGE_MESSAGES = 50;
+/** A copied reply stops growing here. */
+const MAX_REPLY_CHARS = 4_000_000;
 export const DELTA_FLUSH_CHARS = 4_096;
 /** A running tool's output tail is pushed at most this often. */
 export const TOOL_PROGRESS_MS = 250;
@@ -323,6 +332,36 @@ function clipPart(part: HarnessUserPart): HarnessUserPart {
 }
 
 type StreamKind = HarnessStreamBlock["kind"];
+
+/** The newest messages; when the session lost an entry they hang on, read past the loss as a history page is. */
+async function readTail(dir: string, sessionId: string): Promise<{ messages: HarnessTranscriptMessage[]; truncated: boolean }> {
+	const tail = await readHarnessTranscript(dir, sessionId);
+	const file = tail.broken ? findHarnessSessionFile(dir, sessionId) : null;
+	const page = file ? await readHistoryPage(file, "tail", TRANSCRIPT_MESSAGE_LIMIT) : null;
+	return page ? { messages: page.messages, truncated: page.hasOlder } : tail;
+}
+
+/** What a chat view opens with: `limit` messages, or from `from` on, within the window's text limit. */
+function newestMessages(all: HarnessTranscriptMessage[], truncated: boolean, view: { limit?: number; from?: string }): { messages: HarnessTranscriptMessage[]; truncated: boolean; earlierPrompts?: HarnessTranscriptMessage[] } {
+	if (!view.limit) return { messages: all, truncated };
+	const known = view.from ? all.findIndex((message) => message.id === view.from) : -1;
+	const wanted = known >= 0 ? known : Math.max(0, all.length - view.limit);
+	let first = all.length;
+	for (let chars = 0; first > wanted; first--) {
+		chars += messageChars(all[first - 1]);
+		if (chars > MAX_WINDOW_CHARS && first < all.length) break;
+	}
+	const prompts: HarnessTranscriptMessage[] = [];
+	let chars = 0;
+	for (let index = first - 1; index >= 0 && chars < EARLIER_PROMPT_CHARS; index--) {
+		const message = all[index];
+		if (message.role !== "user" && message.role !== "compaction") continue;
+		chars += messageChars(message);
+		if (chars > EARLIER_PROMPT_CHARS && prompts.length > 0) break;
+		prompts.unshift(message);
+	}
+	return { messages: all.slice(first), truncated: truncated || first > 0, earlierPrompts: prompts };
+}
 
 /**
  * Coalesces pi's per-token text and thinking deltas into a few pushes (each push is a message to every connected
@@ -632,7 +671,11 @@ export class HarnessConversations {
 		return this.mode(task) === DEV3_MODE_ASK_CHANGES;
 	}
 
-	async conversation(project: StorageProject & { id: string }, task: ConversationTask): Promise<HarnessConversation> {
+	/**
+	 * `limit`: only that many of the newest messages, from `from` on when it is among them, and the user's older prompts
+	 * apart. Without it, all the tail reader holds.
+	 */
+	async conversation(project: StorageProject & { id: string }, task: ConversationTask, view: { limit?: number; from?: string } = {}): Promise<HarnessConversation> {
 		this.assertEnabled();
 		if (!this.turns.has(task.id)) {
 			this.board({ projectId: project.id, taskId: task.id }, (ids) => this.deps.reconcile(ids));
@@ -646,8 +689,8 @@ export class HarnessConversations {
 			const turn = this.turns.get(task.id);
 			const ended = turn?.messagesEnded;
 			const dir = this.dir(project, task.id);
-			const transcript = await readHarnessTranscript(dir, harnessSessionId(task.id, readLedger(dir)));
-			const { truncated } = transcript;
+			const sessionId = harnessSessionId(task.id, readLedger(dir));
+			const transcript = await readTail(dir, sessionId);
 			const now = this.turns.get(task.id);
 			if (attempt < MAX_TRANSCRIPT_READS && now && (now !== turn || now.messagesEnded !== ended)) continue;
 			// Same tick as the check: pushes already sent are in `reply`, and every later one continues it.
@@ -655,7 +698,7 @@ export class HarnessConversations {
 			const runningMessage = runningRunId ? (now as TaskTurn).message.map((block) => ({ ...block, text: block.kind === "thinking" ? clipMiddle(block.text, THINKING_LIMIT) : block.text })) : null;
 			const runningToolResults = runningRunId && (now as TaskTurn).ended.size ? Object.fromEntries((now as TaskTurn).ended) : undefined;
 			const ledger = readLedger(dir);
-			const messages = withUserParts(transcript.messages, ledger, readInboxLog(dir));
+			const { messages, truncated, earlierPrompts } = newestMessages(withUserParts(transcript.messages, ledger, readInboxLog(dir)), transcript.truncated, view);
 			const asked = runningRunId ? (now as TaskTurn).live : null;
 			const approval = runningRunId ? (asked && !asked.answered ? asked.approval : null) : await this.approvalView(project, task, ledger);
 			const state = this.runState(project, task);
@@ -665,15 +708,57 @@ export class HarnessConversations {
 				const { typed, images, parts } = userMessage(target.input.text, target.input.images, target.input.pastes);
 				recovery.preview = { text: clipPrompt(typed), at: target.plan.checkpoint.origin, images: images.length, parts: parts?.map(clipPart) };
 			}
-			return { messages, questions: this.questionsView(task.id, dir, ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...(runningToolResults ? { runningToolResults } : {}), runStarts: runStarts(ledger), runAccounts: this.runAccountLabels(ledger, task, composer), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
+			return { sessionId, messages, ...(earlierPrompts ? { earlierPrompts } : {}), questions: this.questionsView(task.id, dir, ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...(runningToolResults ? { runningToolResults } : {}), runStarts: runStarts(ledger), runAccounts: this.runAccountLabels(ledger, task, composer.accounts), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
 		}
 	}
 
+	/**
+	 * A page of the current conversation's stored messages next to one of them. It never opens the session or changes
+	 * what the model reads. "gone": the conversation restarted, or the message left the active branch.
+	 */
+	async history(project: StorageProject & { id: string }, task: ConversationTask, sessionId: string, anchor: HistoryAnchor, limit: number): Promise<HarnessHistoryPage> {
+		this.assertEnabled();
+		const dir = this.dir(project, task.id);
+		const ledger = readLedger(dir);
+		const file = sessionId === harnessSessionId(task.id, ledger) ? findHarnessSessionFile(dir, sessionId) : null;
+		const page = file ? await readHistoryPage(file, anchor, limit) : null;
+		if (!page) return { status: "gone" };
+		const messages = withUserParts(page.messages, ledger, readInboxLog(dir));
+		const starts = messages.length > 0 ? runStartsBetween(ledger, messages[0].at, messages[messages.length - 1].at) : {};
+		const shown = new Set(Object.keys(starts));
+		const accounts = this.runAccountLabels(ledger, task, (await this.deps.harnessAccounts()).accounts, shown);
+		return { ...page, status: "ok", messages, runs: { starts, accounts, stats: runStats(ledger, shown), mcp: runMcpProblems(ledger, shown) } };
+	}
+
+	/** The whole reply of the ended turn whose last message is `entryId`, as Markdown, however many messages it took; null when gone. */
+	async replyMarkdown(project: StorageProject & { id: string }, task: ConversationTask, sessionId: string, entryId: string): Promise<string | null> {
+		const written: HarnessTranscriptMessage[] = [];
+		const starts = new Map<string, string>();
+		let anchor: HistoryAnchor = { around: entryId };
+		for (let chars = 0; chars < MAX_REPLY_CHARS; ) {
+			const page = await this.history(project, task, sessionId, anchor, REPLY_PAGE_MESSAGES);
+			if (page.status !== "ok" || (written.length === 0 && page.target !== entryId)) return null;
+			const upTo = written.length === 0 ? page.messages.findIndex((message) => message.id === entryId) + 1 : page.messages.length;
+			for (const [runId, at] of Object.entries(page.runs.starts)) starts.set(runId, at);
+			// Only the words are copied: tool bodies are let go page by page.
+			const pieces = page.messages.slice(0, upTo).map((message) => (message.role === "assistant" ? { ...message, blocks: message.blocks.filter((block) => block.kind === "text") } : message));
+			written.unshift(...pieces);
+			for (const piece of pieces) if (piece.role === "assistant") for (const block of piece.blocks) if (block.kind === "text") chars += block.text.length;
+			const end = written[written.length - 1];
+			const runAt = [...starts.values()].filter((at) => at <= end.at).sort().pop();
+			const begun = runAt ? written[0].at < runAt : written.some((message) => message.role === "user" && !message.steered);
+			if (begun || !page.hasOlder) break;
+			anchor = { before: written[0].id };
+		}
+		const turn = replyTurns(written, starts, null).get(written.length - 1);
+		return turn ? turnMarkdown(written, turn) : null;
+	}
+
 	/** `runAccounts` as labels: the registry's, else the one stored with the conversation, else nothing to name it by. */
-	private runAccountLabels(ledger: LedgerRecord[], task: ConversationTask, composer: HarnessComposerState): Record<string, string> {
-		const labels = new Map((composer.accounts ?? []).map((account) => [account.id, account.label]));
+	private runAccountLabels(ledger: LedgerRecord[], task: ConversationTask, accounts: HarnessComposerState["accounts"], shown?: ReadonlySet<string>): Record<string, string> {
+		const labels = new Map((accounts ?? []).map((account) => [account.id, account.label]));
 		const named: Record<string, string> = {};
-		for (const [runId, accountId] of Object.entries(runAccounts(ledger))) {
+		for (const [runId, accountId] of Object.entries(runAccounts(ledger, shown))) {
 			const label = labels.get(accountId) ?? (accountId === task.accountId ? task.accountLabel : null);
 			if (label) named[runId] = label;
 		}

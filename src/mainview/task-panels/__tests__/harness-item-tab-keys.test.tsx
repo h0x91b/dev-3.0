@@ -32,7 +32,7 @@ type EventBody = HarnessConversationEvent extends infer E ? (E extends unknown ?
 function conversation(messages: HarnessConversation["messages"] = []): HarnessConversation {
 	return {
 		messages,
-		truncated: false,
+		truncated: false, sessionId: "session-1",
 		runningRunId: null,
 		runningMessage: null,
 		interrupted: false,

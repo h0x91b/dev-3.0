@@ -9,7 +9,7 @@ vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 const ids = { projectId: "p1", taskId: "t1" };
 const running: HarnessConversation = {
 	messages: [],
-	truncated: false,
+	truncated: false, sessionId: "session-1",
 	runningRunId: "run-1",
 	runningMessage: [],
 	runStarts: {},

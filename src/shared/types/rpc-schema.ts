@@ -39,6 +39,7 @@ import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } fr
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
 import type { HarnessContextManifest } from "../harness-context";
 import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
+import type { HarnessHistoryPage, HistoryAnchor } from "../harness-history";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
 import type { TaskLineageIndex } from "./task-origin";
@@ -919,8 +920,19 @@ export type AppRPCSchema = {
 			};
 			/** A harness task's text-only transcript, its running turn and the composer's account and model. */
 			getHarnessConversation: {
-				params: { taskId: string; projectId: string };
+				/** `limit`: at most that many of the newest messages, or from message `from` on when it is still near them. */
+				params: { taskId: string; projectId: string; limit?: number; from?: string };
 				response: HarnessConversation;
+			};
+			/** Stored messages next to one of them, older or newer, of the conversation `sessionId` names. */
+			getHarnessHistoryPage: {
+				params: { taskId: string; projectId: string; sessionId: string; anchor: HistoryAnchor; limit: number };
+				response: HarnessHistoryPage;
+			};
+			/** An ended turn's whole reply as Markdown, by its last message: the view may hold only its end. */
+			getHarnessReplyMarkdown: {
+				params: { taskId: string; projectId: string; sessionId: string; entryId: string };
+				response: string | null;
 			};
 			/** What the conversation's newest turn put in the model's context (the Context tab); null before the first turn. */
 			getHarnessContext: {

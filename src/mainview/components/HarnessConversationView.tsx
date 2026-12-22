@@ -5,7 +5,7 @@ import { editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type Ha
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { CopyButton, type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
-import { replyTurns, turnMarkdown } from "../harness/message-markdown";
+import { replyTurns, turnMarkdown } from "../../shared/harness-reply-markdown";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
 import { ToolAbortRunContext } from "../harness/AbortToolButton";
 import { useLastSeenMarker } from "../harness/last-seen";

@@ -37,7 +37,7 @@ const URL = "https://github.com/h0x91b/dev-3.0/pull/2764";
 function conversation(messages: HarnessTranscriptMessage[]): HarnessConversation {
 	return {
 		messages,
-		truncated: false,
+		truncated: false, sessionId: "session-1",
 		runningRunId: null,
 		runningMessage: null,
 		runStarts: {},

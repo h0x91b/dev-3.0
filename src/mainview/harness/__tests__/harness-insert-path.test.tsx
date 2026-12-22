@@ -26,7 +26,7 @@ const choice = { accountId: "acc-1", model: { provider: "fake", id: "fake" }, th
 function conversation(over: Partial<HarnessConversation> = {}): HarnessConversation {
 	return {
 		messages: [],
-		truncated: false,
+		truncated: false, sessionId: "session-1",
 		runningRunId: null,
 		runningMessage: null,
 		runStarts: {},

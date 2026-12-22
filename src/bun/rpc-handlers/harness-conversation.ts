@@ -6,6 +6,7 @@ import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../..
 import { afterChoices, inChoiceOrder } from "../harness/choice-order";
 import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
 import type { HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessThinkingLevel } from "../../shared/harness-conversation";
+import { HISTORY_PAGE_MESSAGES, type HarnessHistoryPage, type HistoryAnchor, MAX_WINDOW_MESSAGES } from "../../shared/harness-history";
 import { ACTIVE_STATUSES, type HarnessSkillList, type Project, type Task } from "../../shared/types";
 import * as data from "../data";
 import { isOwnHarnessEnabled } from "../harness-visibility";
@@ -247,12 +248,35 @@ export function drainAllHarnessInboxes(tasks: readonly Task[]): void {
 	}
 }
 
+/** A page size a caller may ask for, or undefined for none. */
+function pageSize(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isInteger(value) && value > 0 ? Math.min(value, MAX_WINDOW_MESSAGES) : undefined;
+}
+
+function historyAnchor(value: unknown): HistoryAnchor | null {
+	const { before, after, around } = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+	if (typeof before === "string") return { before };
+	if (typeof after === "string") return { after };
+	return typeof around === "string" ? { around } : null;
+}
+
 export const harnessConversationHandlers = {
-	async getHarnessConversation(params: { projectId: string; taskId: string }) {
+	async getHarnessConversation(params: { projectId: string; taskId: string; limit?: number; from?: string }) {
 		const { project, task } = await harnessTask(params);
-		const result = await conversations.conversation(project, task);
+		const result = await conversations.conversation(project, task, { ...(pageSize(params.limit) ? { limit: pageSize(params.limit) } : {}), ...(typeof params.from === "string" ? { from: params.from } : {}) });
 		const handoff = chatHandoff(project, task, task.id);
 		return handoff ? { ...result, handoff } : result;
+	},
+	async getHarnessHistoryPage(params: { projectId: string; taskId: string; sessionId: string; anchor: HistoryAnchor; limit: number }): Promise<HarnessHistoryPage> {
+		const { project, task } = await harnessTask(params);
+		const anchor = historyAnchor(params.anchor);
+		if (!anchor || typeof params.sessionId !== "string") return { status: "gone" };
+		return conversations.history(project, task, params.sessionId, anchor, pageSize(params.limit) ?? HISTORY_PAGE_MESSAGES);
+	},
+	async getHarnessReplyMarkdown(params: { projectId: string; taskId: string; sessionId: string; entryId: string }) {
+		const { project, task } = await harnessTask(params);
+		if (typeof params.sessionId !== "string" || typeof params.entryId !== "string") return null;
+		return conversations.replyMarkdown(project, task, params.sessionId, params.entryId);
 	},
 	async listHarnessModels(params: { accountId: string }) {
 		return conversations.models(params.accountId);

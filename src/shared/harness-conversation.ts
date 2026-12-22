@@ -90,6 +90,8 @@ interface HarnessMessageBase {
 	at: string;
 	/** The agent folded this message into a topic summary in its own context: the id of the message carrying it. */
 	topic?: string;
+	/** Entries between this message and the one before it are missing from the session file. */
+	gap?: true;
 }
 
 /** A finished topic the agent folded into one summary in its own context (`context_fold`); the history keeps it whole. */
@@ -616,12 +618,19 @@ export interface HarnessRecovery {
 }
 
 export interface HarnessConversation {
+	/** pi's id of the session these messages are stored in: a Restart starts another. */
+	sessionId: string;
 	handoff?: ChatHandoff & { summary?: string };
 	recovery?: HarnessRecovery;
 	/** The newest messages only, oldest first. */
 	messages: HarnessTranscriptMessage[];
 	/** Older messages exist that `messages` leaves out. */
 	truncated: boolean;
+	/**
+	 * The user's own recent messages, and compactions, older than `messages`, oldest first: what the composer recalls and
+	 * edits when one long turn fills `messages`. Only with a `limit`.
+	 */
+	earlierPrompts?: HarnessTranscriptMessage[];
 	/** The turn running in this dev3, if any. */
 	runningRunId: string | null;
 	/** The running turn's unstored assistant message as streamed so far; later pushes continue it. Null with no turn. */
