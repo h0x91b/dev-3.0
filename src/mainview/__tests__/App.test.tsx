@@ -4806,7 +4806,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 				bellReasons: new Map([["t-overflow", ["blocked"]]]),
 				questionBells: new Map(),
 				offerBells: new Map(),
-			});
+			}, { bellCounts: new Map(), bellReasons: new Map(), questionBells: new Map(), offerBells: new Map() });
 			const stored = localStorage.getItem(ATTENTION_BADGES_KEY);
 			await withCompletionOfferStyle("inline", async () => {
 				vi.mocked(api.request.getProjects).mockResolvedValue([
@@ -4834,13 +4834,45 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			});
 		});
 
+		it("keeps one offer bell when the offer toast is evicted, and none once it settles", async () => {
+			const reason = "Branch merged. Is this task done?";
+			await withCompletionOfferStyle("inline", async () => {
+				vi.mocked(api.request.getProjects).mockResolvedValue([
+					{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+				]);
+				vi.mocked(api.request.getLastRoute).mockResolvedValue({
+					route: JSON.stringify({ screen: "project", projectId: "p1" }),
+				});
+				let answer: (choice: boolean) => void = () => {};
+				vi.mocked(offerCompletion).mockReturnValue(new Promise<boolean>((resolve) => { answer = resolve; }) as never);
+
+				await renderApp();
+				await fireBranchMerged("t-overflow", "p1", "fp-evicted-1");
+				expect(await screen.findByText(reason)).toBeInTheDocument();
+				act(() => {
+					for (let index = 1; index <= 5; index += 1) {
+						window.dispatchEvent(new CustomEvent("rpc:cliToast", {
+							detail: { taskId: "t-other", projectId: "p1", message: `Filler ${index}`, level: "info" },
+						}));
+					}
+				});
+
+				await waitFor(() => expect(screen.queryByText(reason)).not.toBeInTheDocument());
+				expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-count", "1");
+
+				await act(async () => answer(false));
+				await waitFor(() => expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-count", "0"));
+				expect(localStorage.getItem(ATTENTION_BADGES_KEY)).toBeNull();
+			});
+		});
+
 		it("drops a restored badge of a task that is no longer active", async () => {
 			writeAttentionBadges({
 				bellCounts: new Map([["t-overflow", 1]]),
 				bellReasons: new Map([["t-overflow", ["blocked"]]]),
 				questionBells: new Map(),
 				offerBells: new Map(),
-			});
+			}, { bellCounts: new Map(), bellReasons: new Map(), questionBells: new Map(), offerBells: new Map() });
 			vi.mocked(api.request.getProjects).mockResolvedValue([
 				{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
 			]);

@@ -895,13 +895,15 @@ export function canGoForward(state: AppState): boolean {
 export function useAppState() {
 	const store = useReducer(reducer, initialState, (state) => ({ ...state, ...readAttentionBadges(MAX_ATTENTION_REASONS) }));
 	const { bellCounts, bellReasons, questionBells, offerBells } = store[0];
-	// The first render's maps are never written back, so a value from another version survives.
-	// Compared by reference: StrictMode runs the effect twice.
-	const mounted = useRef(store[0]);
+	// What this window last saved, at first the maps it started with: an unchanged mount writes
+	// nothing, so another version's value survives. By reference: StrictMode runs the effect twice.
+	const baseline = useRef<BellMaps>(store[0]);
 	useEffect(() => {
-		const first = mounted.current;
-		if (bellCounts === first.bellCounts && bellReasons === first.bellReasons && questionBells === first.questionBells && offerBells === first.offerBells) return;
-		writeAttentionBadges({ bellCounts, bellReasons, questionBells, offerBells });
+		const last = baseline.current;
+		if (bellCounts === last.bellCounts && bellReasons === last.bellReasons && questionBells === last.questionBells && offerBells === last.offerBells) return;
+		const current = { bellCounts, bellReasons, questionBells, offerBells };
+		writeAttentionBadges(current, last);
+		baseline.current = current;
 	}, [bellCounts, bellReasons, questionBells, offerBells]);
 	return store;
 }

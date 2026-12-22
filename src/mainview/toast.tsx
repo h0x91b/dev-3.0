@@ -26,6 +26,8 @@ export type ToastSource = "settings" | "update" | "dashboard" | "terminal" | "me
 export interface ToastOrigin {
 	/** Task identity. Also the durable fallback when capacity eviction drops the toast. */
 	taskId?: string;
+	/** Its bell is already raised, so eviction adds none. */
+	bellRaised?: boolean;
 	/** Project identity, for a toast that belongs to a project but to no single task. */
 	projectId?: string;
 	/** App area, for a toast that belongs to neither. */
@@ -184,7 +186,7 @@ const NARROW_VIEWPORT_PX = 768;
 
 /** Agent messages stay in the agent-traffic log, so a dropped one never earns a bell. */
 function bellsOnOverflow(entry: ToastEntry): boolean {
-	return !!entry.taskId && entry.variant !== "agent";
+	return !!entry.taskId && entry.variant !== "agent" && !entry.bellRaised;
 }
 
 /** Oldest agent toasts that must go so the incoming one fits its per-variant cap. */
@@ -244,6 +246,7 @@ function emit(message: string, variant: ToastVariant, opts?: ToastOpts): void {
 		variant,
 		durationMs: opts?.durationMs ?? DEFAULT_DURATION_MS,
 		taskId: opts?.taskId,
+		bellRaised: opts?.bellRaised,
 		projectId: opts?.projectId,
 		source: opts?.source,
 		contextDetail: opts?.contextDetail,

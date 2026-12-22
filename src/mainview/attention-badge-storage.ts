@@ -40,7 +40,7 @@ export function readAttentionBadges(maxReasons: number): BellMaps {
 }
 
 /** The badges without what pending offers raised. */
-function durableBadges({ bellCounts, bellReasons, offerBells }: BellMaps) {
+function durableBadges({ bellCounts, bellReasons, questionBells, offerBells }: BellMaps): BellMaps {
 	const counts = new Map(bellCounts);
 	const reasons = new Map(bellReasons);
 	for (const [taskId, offered] of offerBells) {
@@ -51,22 +51,44 @@ function durableBadges({ bellCounts, bellReasons, offerBells }: BellMaps) {
 		if (count > 0 && rest.length > 0) reasons.set(taskId, rest);
 		else reasons.delete(taskId);
 	}
-	return { counts, reasons };
+	return { bellCounts: counts, bellReasons: reasons, questionBells, offerBells: new Map() };
 }
 
-export function writeAttentionBadges(badges: BellMaps): void {
-	const { counts, reasons } = durableBadges(badges);
+function entryOf({ bellCounts, bellReasons, questionBells }: BellMaps, taskId: string): string {
+	return JSON.stringify([bellCounts.get(taskId), bellReasons.get(taskId), questionBells.get(taskId)]);
+}
+
+function copyEntry<V>(from: Map<string, V>, to: Map<string, V>, taskId: string): void {
+	const value = from.get(taskId);
+	if (value === undefined) to.delete(taskId);
+	else to.set(taskId, value);
+}
+
+/**
+ * Saves what this window changed since `baseline`, task by task. Every other task stays as stored,
+ * so one window cannot bring back a badge another one already took down.
+ */
+export function writeAttentionBadges(current: BellMaps, baseline: BellMaps): void {
+	const mine = durableBadges(current);
+	const before = durableBadges(baseline);
 	try {
-		if (counts.size === 0) {
-			localStorage.removeItem(ATTENTION_BADGES_KEY);
-			return;
+		// Stored lists are already capped; an unreadable or other-version value reads as empty.
+		const merged = readAttentionBadges(Number.POSITIVE_INFINITY);
+		for (const taskId of new Set([...mine.bellCounts.keys(), ...before.bellCounts.keys()])) {
+			if (entryOf(mine, taskId) === entryOf(before, taskId)) continue;
+			copyEntry(mine.bellCounts, merged.bellCounts, taskId);
+			copyEntry(mine.bellReasons, merged.bellReasons, taskId);
+			copyEntry(mine.questionBells, merged.questionBells, taskId);
 		}
-		localStorage.setItem(ATTENTION_BADGES_KEY, JSON.stringify({
+		const next = merged.bellCounts.size === 0 ? null : JSON.stringify({
 			version: 1,
-			counts: Object.fromEntries(counts),
-			reasons: Object.fromEntries(reasons),
-			questions: Object.fromEntries(badges.questionBells),
-		}));
+			counts: Object.fromEntries(merged.bellCounts),
+			reasons: Object.fromEntries(merged.bellReasons),
+			questions: Object.fromEntries(merged.questionBells),
+		});
+		if (next === localStorage.getItem(ATTENTION_BADGES_KEY)) return;
+		if (next === null) localStorage.removeItem(ATTENTION_BADGES_KEY);
+		else localStorage.setItem(ATTENTION_BADGES_KEY, next);
 	} catch {
 		// Private mode or full quota: badges just do not survive a restart.
 	}

@@ -13,6 +13,8 @@ function task(id: string, status: TaskStatus): Task {
 
 const read = () => readAttentionBadges(MAX_ATTENTION_REASONS);
 
+const none = () => ({ bellCounts: new Map(), bellReasons: new Map(), questionBells: new Map(), offerBells: new Map() });
+
 function store(value: unknown) {
 	localStorage.setItem(ATTENTION_BADGES_KEY, typeof value === "string" ? value : JSON.stringify(value));
 }
@@ -37,10 +39,10 @@ describe("attention badge storage", () => {
 			questionBells: new Map([["t1", { count: 1, reason: WAITING }]]),
 			offerBells: new Map(),
 		};
-		writeAttentionBadges(badges);
+		writeAttentionBadges(badges, none());
 		expect(read()).toEqual(badges);
 
-		writeAttentionBadges({ bellCounts: new Map(), bellReasons: new Map(), questionBells: new Map(), offerBells: new Map() });
+		writeAttentionBadges(none(), badges);
 		expect(localStorage.getItem(ATTENTION_BADGES_KEY)).toBeNull();
 	});
 
@@ -263,5 +265,66 @@ describe("completion offer bells", () => {
 		expect(state.bellCounts.get("t1")).toBe(2);
 		expect(read().bellCounts.get("t1")).toBe(1);
 		expect(read().bellReasons.get("t1")).toEqual(["Need DB credentials"]);
+	});
+});
+
+describe("attention badges across windows", () => {
+	type BadgeWindow = ReturnType<typeof openWindow>;
+	const openWindow = () => renderHook(() => useAppState());
+	const send = (app: BadgeWindow, action: Parameters<ReturnType<typeof useAppState>[1]>[0]) => act(() => app.result.current[1](action));
+
+	/** Two windows that both restored a badge on t1. */
+	function twoWindows(): [BadgeWindow, BadgeWindow] {
+		run(({ result }) => act(() => result.current[1]({ type: "addBell", taskId: "t1" })));
+		return [openWindow(), openWindow()];
+	}
+
+	it("does not bring back a badge read in the other window", () => {
+		const [a, b] = twoWindows();
+		send(a, { type: "clearBell", taskId: "t1" });
+		send(b, { type: "addBell", taskId: "u" });
+
+		expect([...read().bellCounts]).toEqual([["u", 1]]);
+		expect(b.result.current[0].bellCounts.has("t1")).toBe(true);
+	});
+
+	it("counts a bell both windows raised once", () => {
+		const [a, b] = twoWindows();
+		send(a, { type: "addBell", taskId: "x", reason: "same push" });
+		send(b, { type: "addBell", taskId: "x", reason: "same push" });
+
+		expect(read().bellCounts.get("x")).toBe(1);
+	});
+
+	it("still overwrites the stored entry with its own change to that task", () => {
+		const [a, b] = twoWindows();
+		send(a, { type: "addBell", taskId: "t1" });
+		expect(read().bellCounts.get("t1")).toBe(2);
+
+		send(b, { type: "clearBell", taskId: "t1" });
+		expect(localStorage.getItem(ATTENTION_BADGES_KEY)).toBeNull();
+	});
+
+	it("keeps entries only storage has", () => {
+		const app = openWindow();
+		writeAttentionBadges({ ...none(), bellCounts: new Map([["z", 3]]) }, none());
+		send(app, { type: "addBell", taskId: "t1" });
+
+		expect([...read().bellCounts]).toEqual([["z", 3], ["t1", 1]]);
+	});
+
+	it("skips the write when the stored value would not change", () => {
+		const badges = run(({ result }) => act(() => result.current[1]({ type: "addBell", taskId: "t1" })));
+		const stored = localStorage.getItem(ATTENTION_BADGES_KEY);
+		const setItem = vi.fn();
+		const removeItem = vi.fn();
+
+		vi.stubGlobal("localStorage", { getItem: () => stored, setItem, removeItem });
+		writeAttentionBadges(badges, none());
+		vi.stubGlobal("localStorage", { getItem: () => null, setItem, removeItem });
+		writeAttentionBadges(none(), none());
+
+		expect(setItem).not.toHaveBeenCalled();
+		expect(removeItem).not.toHaveBeenCalled();
 	});
 });
