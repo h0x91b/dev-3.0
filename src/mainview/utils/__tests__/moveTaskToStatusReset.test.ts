@@ -53,7 +53,7 @@ describe("moveTaskToStatus → To Do on a task with a run (T16)", () => {
 		expect(api.request.resetTaskToTodo).toHaveBeenCalledTimes(1);
 		expect(api.request.moveTask).not.toHaveBeenCalled();
 		expect(dispatch).toHaveBeenLastCalledWith({ type: "updateTask", task: running });
-		expect(toast.error).toHaveBeenCalledWith("task.resetFailed", { taskId: "t1" });
+		expect(toast.error).toHaveBeenCalledWith("task.resetFailed", { taskId: "t1", projectId: "p1" });
 	});
 
 	it("leaves the task's screen only once the reset went through", async () => {

@@ -158,7 +158,7 @@ export async function resetTaskToTodoWithConsent({
 	} catch (err) {
 		onFailure?.(err);
 		if (revertOnFailure) dispatch({ type: "updateTask", task });
-		toast.error(t("task.resetFailed", { error: String(err) }), { taskId: task.id });
+		toast.error(t("task.resetFailed", { error: String(err) }), { taskId: task.id, projectId: project.id });
 		return "failed";
 	} finally {
 		onMovingChange?.(false);
@@ -282,7 +282,7 @@ export async function moveTaskToStatus({
 		onFailure?.(err);
 		if (revertOnFailure) {
 			dispatch({ type: "updateTask", task });
-			toast.error(t("task.failedMove", { error: String(err) }), { taskId: task.id });
+			toast.error(t("task.failedMove", { error: String(err) }), { taskId: task.id, projectId: project.id });
 		} else {
 			console.error("moveTaskToStatus failed:", err);
 		}

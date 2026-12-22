@@ -88,6 +88,12 @@ describe("moveTaskToStatus", () => {
 		});
 	});
 
+	it("links the failure toast to the task from any project's board", async () => {
+		mockedMoveTask.mockRejectedValue(new Error("offline"));
+		await moveTaskToStatus({ task, project, newStatus: "completed", dispatch: vi.fn(), t });
+		expect(mockedToastError).toHaveBeenCalledWith("task.failedMove", { taskId: "t1", projectId: "p1" });
+	});
+
 	it("hands the server the attached repo its unsaved-work dialog checked, on the retry too", async () => {
 		const inFolder = { ...task, attachedRepo: "/wt/linked" } as Task;
 		mockedMoveTask.mockRejectedValueOnce(new Error("environment broken"));
