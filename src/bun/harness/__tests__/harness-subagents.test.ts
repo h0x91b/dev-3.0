@@ -20,6 +20,7 @@ import {
 	subagentWallMs,
 } from "../subagents";
 import type { HarnessTurnHandle } from "../turn";
+import { USER_ABORT_REASON } from "../tool-abort";
 
 const PARENT: HarnessTurnRequest = {
 	runId: "run-1",
@@ -31,6 +32,7 @@ const PARENT: HarnessTurnRequest = {
 	images: [{ data: "aGk=", mimeType: "image/png" }],
 	model: { provider: "fake", id: "parent-model" },
 	thinkingLevel: "high",
+	dropReplayBefore: 1_700_000_000_000,
 	foreignCode: true,
 	projectTrusted: true,
 	taskEnv: { DEV3_TASK_ID: "task-1" },
@@ -54,6 +56,7 @@ class FakeChild {
 	readonly aborts: number[] = [];
 	private settle!: (result: HarnessTurnResult) => void;
 	readonly handle: HarnessTurnHandle;
+	readonly toolAborts: string[] = [];
 
 	constructor(
 		readonly request: HarnessTurnRequest,
@@ -65,6 +68,7 @@ class FakeChild {
 		this.handle = {
 			done,
 			steer: () => false,
+			nextStep: () => {},
 			cancelSteer: () => "cancelled",
 			abort: async (graceMs) => {
 				this.aborts.push(graceMs);
@@ -72,6 +76,10 @@ class FakeChild {
 				return "aborted";
 			},
 			answerConfirm: () => false,
+			abortToolCall: (toolCallId) => {
+				this.toolAborts.push(toolCallId);
+				return "aborting";
+			},
 		};
 	}
 
@@ -136,6 +144,7 @@ describe("subagentRequest", () => {
 		retries: "excluded",
 		resumeEntryId: "excluded",
 		continuation: "excluded",
+		planned: "excluded",
 		worktreeIdentity: "excluded",
 		retrySince: "excluded",
 		checkpoint: "excluded",
@@ -147,6 +156,8 @@ describe("subagentRequest", () => {
 		edit: "excluded",
 		model: "own",
 		thinkingLevel: "copied",
+		// A child starts a fresh session: no earlier reply of another account is in it.
+		dropReplayBefore: "excluded",
 		foreignCode: "copied",
 		projectTrusted: "copied",
 		taskEnv: "own",
@@ -179,6 +190,15 @@ describe("subagentRequest", () => {
 		if (kind === "copied") expect(request[key]).toEqual(PARENT[key]);
 		else if (kind === "excluded") expect(request[key]).toBeUndefined();
 		else expect(request[key]).not.toEqual(PARENT[key]);
+	});
+
+	it("shares a live policy with children already started and those launched after a change", () => {
+		const approvals = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+		const parent = { ...PARENT, approvals };
+		const child = subagentRequest(parent, 1, { task: "t" }, undefined, undefined);
+		Atomics.store(approvals, 0, 1);
+		expect(child.approvals).toBe(approvals);
+		expect(subagentRequest(parent, 2, { task: "t" }, undefined, undefined).approvals).toBe(approvals);
 	});
 
 	it("asks live for as long as the parent does, and not at all when approvals are off", () => {
@@ -359,6 +379,8 @@ describe("SubagentPool.answerConfirm", () => {
 		const child = (name: string, takes: boolean): HarnessTurnHandle => ({
 			done: new Promise(() => {}),
 			steer: () => false,
+			nextStep: () => {},
+			abortToolCall: () => "not-running",
 			cancelSteer: () => "cancelled",
 			abort: async () => "aborted",
 			answerConfirm: (answer) => (takes ? (taken.push(`${name}:${answer.confirmId}`), true) : false),
@@ -557,6 +579,46 @@ describe("runSubagent", () => {
 		controller.abort();
 		expect((await running).details).toMatchObject({ outcome: "aborted", stopCause: "cancelled" });
 		expect(host.pool.liveCount).toBe(0);
+	});
+
+	it("names the user's Abort of this one call, not a turn stop, and tells the parent's model so", async () => {
+		const children: FakeChild[] = [];
+		const host = hostWith(children);
+		const controller = new AbortController();
+		const running = runSubagent(host, "call_1", { task: "t" }, undefined, controller.signal);
+		await vi.waitFor(() => expect(children).toHaveLength(1));
+		controller.abort(USER_ABORT_REASON);
+		const { details, answer } = await running;
+		expect(children[0].aborts).toHaveLength(1);
+		expect(details).toMatchObject({ outcome: "aborted", stopCause: "user-aborted" });
+		expect(subagentToolResult(details, answer).content[0].text).toContain("the user aborted it");
+		expect(host.pool.liveCount).toBe(0);
+	});
+
+	it("an Abort while the call waits for a slot starts no child and names the user", async () => {
+		const children: FakeChild[] = [];
+		const host = hostWith(children, { pool: new SubagentPool(0) });
+		const controller = new AbortController();
+		const running = runSubagent(host, "call_1", { task: "t" }, undefined, controller.signal);
+		controller.abort(USER_ABORT_REASON);
+		expect((await running).details).toMatchObject({ outcome: "aborted", stopCause: "user-aborted" });
+		expect(children).toEqual([]);
+	});
+
+	it("routes an Abort of a call inside a live child to that child alone, by its subagent id", async () => {
+		const children: FakeChild[] = [];
+		const host = hostWith(children);
+		const first = runSubagent(host, "call_1", { task: "a" }, undefined, undefined);
+		const second = runSubagent(host, "call_2", { task: "b" }, undefined, undefined);
+		await vi.waitFor(() => expect(children).toHaveLength(2));
+		expect(host.pool.abortToolCall(children[1].request.runId, "inner_7")).toBe("aborting");
+		expect(children[1].toolAborts).toEqual(["inner_7"]);
+		expect(children[0].toolAborts).toEqual([]);
+		expect(host.pool.abortToolCall("run-1:sub:99", "inner_7")).toBe("not-running");
+		children[0].finish({});
+		children[1].finish({});
+		await Promise.all([first, second]);
+		expect(host.pool.abortToolCall(children[1].request.runId, "inner_7")).toBe("not-running");
 	});
 
 	it("never starts a child once the turn was stopped", async () => {

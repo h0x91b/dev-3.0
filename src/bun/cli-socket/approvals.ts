@@ -6,7 +6,7 @@ import { ACTIVE_STATUSES, DEFAULT_PRIORITY, agentLaunchAutoApproveMs, getPrimary
 import { coordinatorDialogDefault, coordinatorLaunchDefault } from "../../shared/coordinator-launch";
 import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { getAllAgents } from "../agents";
-import { createAgentRequest, getAgentRequestState, joinAgentRequest, setAgentRequestLaunchChoice, voidAgentRequest } from "../agent-requests";
+import { createAgentRequest, endDeclineSettling, getAgentRequestState, joinAgentRequest, setAgentRequestLaunchChoice, voidAgentRequest } from "../agent-requests";
 import * as data from "../data";
 import { DESTRUCTIVE_APPROVAL_TARGET, type AgentApprovalNotAttached, type AgentApprovalStatus, type DestructiveApprovalKind } from "../../shared/agent-approval";
 import type { AgentLaunchChoice, LaunchVariant } from "../../shared/types";
@@ -98,6 +98,28 @@ async function unparkAfterDecline(project: Project, task: Task, askerWaiting: bo
 	} catch (err) {
 		log.warn("Could not move the declined task out of Has Questions", { taskId: task.id.slice(0, 8), newStatus, error: String(err) });
 	}
+}
+
+/** Declines whose merge check already started: every waiter of one request runs this path. */
+const declineChecksStarted = new Set<string>();
+
+/**
+ * The user said the task is not done: the merge that had landed by then gets the same
+ * answer instead of asking a second time. Runs in the background, bounded, once per
+ * request; the CLI hears the decline without waiting for git or the network.
+ */
+function settleDeclinedMergeInBackground(project: Project, task: Task, requestId: string): void {
+	if (declineChecksStarted.has(requestId)) return;
+	declineChecksStarted.add(requestId);
+	const known = getAgentRequestState("complete", task.id);
+	const declinedAt = known.state === "answered" && known.requestId === requestId ? known.resolvedAt : Date.now();
+	void import("../lifecycle/activities")
+		.then(({ settleDeclinedCompletionMerge }) => settleDeclinedCompletionMerge(project.id, task.id, requestId, declinedAt))
+		.catch((err) => log.warn("Could not judge the merge a declined completion answers", { taskId: task.id.slice(0, 8), error: String(err) }))
+		.finally(() => {
+			endDeclineSettling(task.id, requestId);
+			setTimeout(() => declineChecksStarted.delete(requestId), 60_000);
+		});
 }
 
 /** Connections of every CLI waiting on a request: the original ask, retries, re-attaches. */
@@ -241,6 +263,7 @@ export async function requestDestructiveApproval(
 	const { approved, stale, attachedRepo } = await request.decision;
 	if (!approved) {
 		resetConsentByRequestId.delete(request.requestId);
+		if (kind === "complete" && !stale) settleDeclinedMergeInBackground(project, task, request.requestId);
 		if (parked && !stale) await unparkAfterDecline(project, task, askerStillWaiting(request.requestId));
 		if (!stale) return { approved: false };
 		// Voided: the task finished or vanished by another path. Its live status lets
@@ -395,7 +418,7 @@ export async function requestAgentLaunchApproval(opts: {
 	// Read before any await. A dialog already open for this task is joined: launching beside it would ignore its answer.
 	const skipDialog = opts.preApproved === true && getAgentRequestState("launch", task.id).state !== "pending";
 	// A coordinator's own preset is what a start nobody watches launches; the dialog preselects dev3 while it is offered.
-	const coordinatorPreset = !opts.suggested && isCoordinatorTask(task) ? await coordinatorPresets() : null;
+	const coordinatorPreset = !opts.suggested && isCoordinatorTask(task) ? await coordinatorPresets(task) : null;
 	const suggested = opts.suggested ?? coordinatorPreset?.unattended ?? null;
 	if (isExternalSenderRequester(requester) && opts.launcherNote) {
 		throw new Error("--handoff-file does not apply with --as-sender: a sender's launch gets no handoff note.");
@@ -415,11 +438,11 @@ export async function requestAgentLaunchApproval(opts: {
 	return performApprovedLaunch(opts, choice, defaultPriority);
 }
 
-async function coordinatorPresets(): Promise<{ unattended: LaunchVariant | null; dialog: LaunchVariant | null }> {
+async function coordinatorPresets(task: Task): Promise<{ unattended: LaunchVariant | null; dialog: LaunchVariant | null }> {
 	const [agents, settings] = await Promise.all([getAllAgents(), loadSettings()]);
 	return {
 		unattended: coordinatorLaunchDefault(agents, settings),
-		dialog: coordinatorDialogDefault(agents, settings, isOwnHarnessEnabled()),
+		dialog: coordinatorDialogDefault(agents, settings, isOwnHarnessEnabled(), task),
 	};
 }
 
@@ -473,6 +496,7 @@ async function askLaunchApproval(opts: {
 		taskTitle: getTaskTitle(task),
 		targetStatus,
 		scratch: task.scratch === true,
+		...(task.foreignCode ? { foreignCode: true } : {}),
 		...(isExternalSenderRequester(requester)
 			? { requesterSeq: 0, requesterTitle: requester.label, requesterSender: requester }
 			: { requesterSeq: requester.seq, requesterTitle: requester.title, requesterTaskId: requester.taskId, requesterProjectId: askerProjectId }),

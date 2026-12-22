@@ -413,6 +413,24 @@ describe("Codex model/CLI version notice (issue #1667)", () => {
 
 		expect(sharedPure.buildModelVersionGateWrapper).not.toHaveBeenCalled();
 	});
+
+	it("launches Claude Opus 5.6 / Sonnet 5.6 unpaused: Claude Code takes an explicit id on any version", async () => {
+		for (const model of ["claude-opus-5-6[1m]", "claude-sonnet-5-6"]) {
+			vi.mocked(agents.resolveCommandForProject).mockResolvedValue({
+				command: `claude --model '${model}'`,
+				extraEnv: {},
+				agent: { baseCommand: "claude" },
+				config: undefined,
+				agentFamily: "claude",
+				launchModel: model,
+			} as never);
+
+			await launchTaskPty(makeProject(), makeTask(), WORKTREE);
+
+			expect(agents.getCodexVersionCached, model).not.toHaveBeenCalled();
+			expect(sharedPure.buildModelVersionGateWrapper, model).not.toHaveBeenCalled();
+		}
+	});
 });
 
 describe("OpenCode V2 launch", () => {
@@ -1399,7 +1417,7 @@ describe("a new launch supersedes the previous run's failure", () => {
 		expect(mainAgentNeverStarted(persisted)).toBe(true);
 	});
 
-	it("keeps the new binding of a live replacement when a later pane-id write fails", async () => {
+	it("keeps a live replacement, launched and with its new binding, when a later pane-id write fails", async () => {
 		// A Claude-like agent takes the new id before it starts; the default mock agent takes none.
 		vi.mocked(agents.supportsPreAssignedSessionId).mockReturnValue(true);
 		vi.mocked(getAgentAdapter).mockReturnValue({ trustKinds: [], hooksSpec: () => null } as never);
@@ -1416,7 +1434,8 @@ describe("a new launch supersedes the previous run's failure", () => {
 			return { task: persisted, result };
 		}) as never);
 
-		await expect(launchTaskPty(makeProject(), task, WORKTREE, null, null, false, true, { freshSessionId: "attempt-1", freshWithTaskPrompt: true })).rejects.toThrow("pane binding write failed after spawn");
+		// The agent already runs: failing the launch now would tear it down over bookkeeping.
+		await launchTaskPty(makeProject(), task, WORKTREE, null, null, false, true, { freshSessionId: "attempt-1", freshWithTaskPrompt: true });
 
 		expect(pty.createSession).toHaveBeenCalledTimes(1);
 		expect(persisted.sessionState?.panes[0]).toMatchObject({ sessionId: "attempt-1" });

@@ -275,6 +275,24 @@ describe("sendPromptToNativeAgentPane — another app process owns the lease", (
 	});
 });
 
+describe("sendPromptToNativePane — a release check cannot cross to another process", () => {
+	it("refuses a peer-owned pane instead of forwarding, so the check is never skipped", async () => {
+		const { terminal, writes } = fakeTerminal("observer");
+		vi.mocked(nativePaneTerminal).mockReturnValue(terminal);
+		vi.mocked(resolvePaneOwner).mockResolvedValue({ kind: "peer", pid: 4242, endpoint: "/sock/4242.sock" });
+		const verify = vi.fn(async () => null);
+
+		await expect(
+			sendPromptToNativePane(task(), NATIVE_FIRST_PANE_ID, "wake", { hold: true, verify, localRelease: true }),
+		).resolves.toMatchObject({ status: "not-delivered", reason: "read-only" });
+
+		expect(forwardToOwner).not.toHaveBeenCalled();
+		expect(verify).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(AGENT_PROMPT_ENTER_DELAY_MS * 2);
+		expect(writes).toEqual([]);
+	});
+});
+
 describe("sendPromptToNativeAgentPane — vacant / unprovable lease", () => {
 	it("claims a vacant lease and delivers, or gives up when the lease is taken before the claim lands", async () => {
 		for (const [claimed, expected] of [["writer", ["check CI"]], ["observer", []]] as const) {

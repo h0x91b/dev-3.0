@@ -1,12 +1,13 @@
 import "../harness/conversation.css";
 import "../harness/timeline.css";
 import { type KeyboardEvent, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessQuestion, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
+import { editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessClosedQuestion, type HarnessConversationEvent, type HarnessMessageImage, type HarnessQuestion, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { CopyButton, type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
 import { replyTurns, turnMarkdown } from "../harness/message-markdown";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
+import { ToolAbortRunContext } from "../harness/AbortToolButton";
 import { useLastSeenMarker } from "../harness/last-seen";
 import { runCallMessages, runLastMessages } from "../harness/run-scope";
 import { isStopEscape, promptHistory } from "../harness/composer-keys";
@@ -14,11 +15,11 @@ import { TurnFooter, TurnStatus } from "../harness/TurnStatus";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { APPROVAL_DECISION, DecisionDock, DecisionIcon, DecisionMarker, DOCKED_ACTIONS, DOCKED_CARD, DOCKED_EYEBROW, type DockedDecision, questionDecision } from "../harness/DecisionDock";
 import { carryLiveItemTabs, ItemScopeContext, liveItemScope, scopedItemId, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
-import { isTouchPrimary } from "../utils/platform";
+import { useComposerEntryFocus } from "../harness/composer-entry-focus";
 import { harnessOwnerTaskId, type HarnessChat } from "../../shared/harness-chats";
 import { ConversationHandoff, HandoffFailed, HandoffProgress } from "../harness/ConversationHandoff";
 import HarnessComposer from "../harness/HarnessComposer";
-import { type HarnessLiveBlock, type HarnessLiveSteer, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
+import { HARNESS_EVENT, type HarnessLiveBlock, type HarnessLiveSteer, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
 import { type TranslationKey, useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { toast } from "../toast";
@@ -29,7 +30,7 @@ import { TaskRefText } from "./TaskRefText";
 import { OPEN_SETTINGS_SECTION_EVENT, type OpenSettingsSectionDetail, type Route } from "../state";
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import { HarnessReplyMarkdown } from "./pr-review/markdown";
-import { modelDividers } from "../harness/model-dividers";
+import { accountDividers, modelDividers } from "../harness/model-dividers";
 import { TurnRecovery } from "../harness/TurnRecovery";
 import { TOUCH_TARGET } from "../harness/touch-target";
 import type { HarnessEdit } from "../harness/HarnessComposer";
@@ -44,6 +45,7 @@ import { MessageFolds } from "../harness/MessageFolds";
 import { ContextMarker } from "../harness/ContextMarker";
 import { TopicFoldGroup } from "../harness/TopicFold";
 import { useReplyComments } from "../harness/ReplyComments";
+import { CHAT_TEXT_ATTR } from "../harness/reply-selection";
 import type { ReviewComment } from "../../shared/review";
 import { type Dev3Event, Dev3EventRow, eventGlyph } from "../harness/Dev3EventRows";
 import { splitDev3Envelopes } from "../../shared/dev3-chat-envelopes";
@@ -200,10 +202,10 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 							<div className="min-w-0 flex-1">
 								{steered && index === 0 && <SteeredKicker />}
 								{(part.text || editedHere(index)) && (
-									<p className="whitespace-pre-wrap break-words font-mono text-chat text-fg">
+									<p className="whitespace-pre-wrap break-words font-mono text-chat text-fg" {...{ [CHAT_TEXT_ATTR]: "" }}>
 										<TaskRefText text={part.text} contextProjectId={projectId} taskId={taskId} pathLinks={false} />
 										{editedHere(index) && (
-											<span className="select-none whitespace-nowrap text-micro text-fg-3" data-testid="harness-edited">
+											<span className="select-none whitespace-nowrap text-micro text-fg-3" data-testid="harness-edited" data-quote-skip="">
 												{part.text ? " · " : ""}
 												{t("harness.edited")}
 											</span>
@@ -367,15 +369,21 @@ function answerIndex(messages: readonly HarnessTranscriptMessage[], asked: numbe
  * one dev3 marked as the answer is. Keyed by the asking message's index; the answer's own index is folded into the
  * question's card and not shown again as a bubble. A running turn's prompt answers the last one, unless sent beside it.
  */
-export function questionAnswers(messages: readonly HarnessTranscriptMessage[], livePrompt: { text: string; parts?: HarnessUserPart[]; images?: number; at?: string; aside?: boolean } | null): {
+export function questionAnswers(
+	messages: readonly HarnessTranscriptMessage[],
+	livePrompt: { text: string; parts?: HarnessUserPart[]; images?: number; at?: string; aside?: boolean } | null,
+	closed: ReadonlyMap<string, unknown> = NO_CLOSED_QUESTIONS,
+): {
 	answers: Map<number, { text: string; at: string | null }>;
 	folded: Set<number>;
 	liveFolded: boolean;
 } {
 	const answers = new Map<number, { text: string; at: string | null }>();
 	const folded = new Set<number>();
+	// A question closed unanswered has no answer: the message after it is the user's own, never folded into it.
+	const open = (message: HarnessTranscriptMessage | undefined) => asksQuestion(message) && !closed.has(lastQuestionId((message as Extract<HarnessTranscriptMessage, { role: "assistant" }>).blocks) as string);
 	for (let index = 0; index < messages.length - 1; index++) {
-		if (!asksQuestion(messages[index])) continue;
+		if (!open(messages[index])) continue;
 		const at = answerIndex(messages, index);
 		const answer = at < 0 ? null : answerText(messages[at]);
 		if (answer === null) continue;
@@ -383,10 +391,12 @@ export function questionAnswers(messages: readonly HarnessTranscriptMessage[], l
 		folded.add(at);
 	}
 	const last = messages.length - 1;
-	const liveFolded = livePrompt !== null && !livePrompt.aside && asksQuestion(messages[last]) && !livePrompt.images && !livePrompt.parts?.some((part) => part.kind !== "text");
+	const liveFolded = livePrompt !== null && !livePrompt.aside && open(messages[last]) && !livePrompt.images && !livePrompt.parts?.some((part) => part.kind !== "text");
 	if (liveFolded) answers.set(last, { text: livePrompt.text, at: livePrompt.at || null });
 	return { answers, folded, liveFolded };
 }
+
+const NO_CLOSED_QUESTIONS: ReadonlyMap<string, HarnessClosedQuestion> = new Map();
 
 /** How the user answers a question from its card: one of its options, or their own words. */
 export type HarnessAnswerChoice = { option: number } | { text: string };
@@ -401,8 +411,12 @@ interface QuestionCardProps {
 	question: HarnessQuestion;
 	/** True once it went: false when the question no longer waits, and the draft stays. */
 	onAnswer: (toolCallId: string, choice: HarnessAnswerChoice) => Promise<boolean>;
-	/** A turn sent beside the question runs: the answer waits for it to end, and can be drafted meanwhile. */
+	/** Closes the question unanswered; true once it went, false when it no longer waits. */
+	onDismiss?: (toolCallId: string) => Promise<boolean>;
+	/** A turn sent beside the question runs: an answer given now goes as it ends; dismissing waits for it. */
 	busy?: boolean;
+	/** The answer the user already gave while that turn ran: it goes first when the turn ends. */
+	queued?: string;
 	projectId: string;
 	taskId: string;
 	/** Shown in the decision dock: amber frame, its kind named, its answers pinned. */
@@ -416,7 +430,7 @@ const ANSWER_CONTROL = "min-h-9 text-sm max-sm:min-h-[44px] [@media(pointer:coar
  * The `ask_user` question the conversation waits on (H4b-1): an option, its text taken from the host's record, or the
  * user's own words typed here. Only this card answers it; the composer's messages go beside it.
  */
-export function QuestionCard({ question, onAnswer, busy = false, projectId, taskId, docked = false }: QuestionCardProps) {
+export function QuestionCard({ question, onAnswer, onDismiss, busy = false, queued, projectId, taskId, docked = false }: QuestionCardProps) {
 	const t = useT();
 	const [sending, setSending] = useState(false);
 	// A ref, not state: two clicks in one render both read the same state (review 2576 W1).
@@ -430,6 +444,7 @@ export function QuestionCard({ question, onAnswer, busy = false, projectId, task
 	const other = useRef<HTMLButtonElement>(null);
 	const headingId = `harness-question-${question.toolCallId}`;
 	const hintId = `${headingId}-wait`;
+	const answered = queued !== undefined;
 	// One line that grows with the text: the kit's tall textarea would push the question out of the docked card.
 	useLayoutEffect(() => {
 		const node = field.current;
@@ -443,7 +458,7 @@ export function QuestionCard({ question, onAnswer, busy = false, projectId, task
 		else answerDrafts.delete(draftKey);
 	};
 	const send = async (choice: HarnessAnswerChoice) => {
-		if (inFlight.current || busy) return;
+		if (inFlight.current || answered) return;
 		inFlight.current = true;
 		setSending(true);
 		setError(null);
@@ -459,6 +474,20 @@ export function QuestionCard({ question, onAnswer, busy = false, projectId, task
 	const sendText = () => {
 		const text = draft.trim();
 		if (text) void send({ text });
+	};
+	const dismiss = async () => {
+		if (!onDismiss || inFlight.current || busy) return;
+		inFlight.current = true;
+		setSending(true);
+		setError(null);
+		try {
+			if (await onDismiss(question.toolCallId)) answerDrafts.delete(draftKey);
+		} catch (err) {
+			setError(t("harness.questionDismissFailed", { error: String((err as Error)?.message ?? err) }));
+		} finally {
+			inFlight.current = false;
+			setSending(false);
+		}
 	};
 	const startWriting = () => {
 		setWriting(true);
@@ -496,8 +525,9 @@ export function QuestionCard({ question, onAnswer, busy = false, projectId, task
 					<button
 						key={index}
 						type="button"
-						disabled={sending || busy}
-						aria-describedby={busy ? hintId : undefined}
+						disabled={sending || answered}
+						aria-describedby={busy || answered ? hintId : undefined}
+						aria-pressed={answered ? option === queued : undefined}
 						onClick={() => void send({ option: index })}
 						className={`max-w-full text-left break-words ${ANSWER_CONTROL}`}
 						data-testid="harness-question-option"
@@ -505,12 +535,12 @@ export function QuestionCard({ question, onAnswer, busy = false, projectId, task
 						{option}
 					</button>
 				))}
-				{!writing && (
+				{!writing && !answered && (
 					<button ref={other} type="button" onClick={startWriting} className={`ghost ${ANSWER_CONTROL}`} data-testid="harness-question-other">
 						{t("harness.questionOther")}
 					</button>
 				)}
-				{writing && (
+				{writing && !answered && (
 					<div className="flex basis-full items-end gap-2">
 						<textarea
 							ref={field}
@@ -524,12 +554,29 @@ export function QuestionCard({ question, onAnswer, busy = false, projectId, task
 							className="!max-h-32 !min-h-0 min-w-0 flex-1 !resize-none"
 							data-testid="harness-question-answer-field"
 						/>
-						<button type="button" disabled={sending || busy || !draft.trim()} aria-describedby={busy ? hintId : undefined} onClick={sendText} className={`shrink-0 ${ANSWER_CONTROL}`} data-testid="harness-question-send">
+						<button type="button" disabled={sending || !draft.trim()} aria-describedby={busy ? hintId : undefined} onClick={sendText} className={`shrink-0 ${ANSWER_CONTROL}`} data-testid="harness-question-send">
 							{t("harness.questionSendAnswer")}
 						</button>
 					</div>
 				)}
-				{busy && (
+				{onDismiss && !answered && (
+					<button
+						type="button"
+						disabled={sending || busy}
+						aria-describedby={busy ? hintId : undefined}
+						title={t("harness.questionDismissHint")}
+						onClick={() => void dismiss()}
+						className={`ghost ms-auto ${ANSWER_CONTROL}`}
+						data-testid="harness-question-dismiss"
+					>
+						{t("harness.questionDismiss")}
+					</button>
+				)}
+				{answered ? (
+					<p id={hintId} role="status" className="basis-full whitespace-pre-wrap break-words text-xs text-fg-3" data-testid="harness-question-queued">
+						{t("harness.questionAnswerQueued", { answer: queued })}
+					</p>
+				) : busy && (
 					<p id={hintId} className="basis-full text-xs text-fg-3" data-testid="harness-question-wait">
 						{t("harness.questionWaitsForTurn")}
 					</p>
@@ -547,13 +594,14 @@ const OPTION_CHIP = "inline-flex max-w-full items-center gap-1.5 rounded-full px
  * the question and when it was answered, its options as chips (the chosen one marked, the rest struck through) or the
  * user's own words under them. A question nobody answered keeps its options plain.
  */
-export function QuestionRecord({ question, answer, answeredAt, projectId, taskId }: { question: HarnessQuestion; answer?: string; answeredAt?: string | null; projectId: string; taskId: string }) {
+export function QuestionRecord({ question, answer, answeredAt, closed, projectId, taskId }: { question: HarnessQuestion; answer?: string; answeredAt?: string | null; closed?: HarnessClosedQuestion; projectId: string; taskId: string }) {
 	const t = useT();
 	const [locale] = useLocale();
 	const headingId = `harness-question-${question.toolCallId}`;
-	const answered = answer !== undefined;
+	const answered = answer !== undefined && !closed;
 	const chosen = answered ? question.options.findIndex((option) => option === answer.trim()) : -1;
-	const when = answered ? clockMinute(answeredAt, locale) : null;
+	const when = answered ? clockMinute(answeredAt, locale) : closed ? clockMinute(closed.at, locale) : null;
+	const whenKey = closed ? (closed.by === "agent" ? "harness.questionWithdrawnAt" : "harness.questionDismissedAt") : "harness.questionAnsweredAt";
 	return (
 		<section
 			className="flex min-w-0 flex-col gap-2 rounded-xl border border-edge/55 bg-raised px-3 py-2.5"
@@ -561,6 +609,7 @@ export function QuestionRecord({ question, answer, answeredAt, projectId, taskId
 			data-testid="harness-question"
 			data-tool-call-id={question.toolCallId}
 			data-answered={answered ? "true" : undefined}
+			data-closed={closed?.by}
 		>
 			<div className="flex min-w-0 items-start gap-2">
 				<DecisionIcon decisionKey={questionDecision(question.toolCallId)} className="mt-[3px] size-3.5 shrink-0 text-fg-3" />
@@ -570,7 +619,7 @@ export function QuestionRecord({ question, answer, answeredAt, projectId, taskId
 				</h4>
 				{when && (
 					<time dateTime={when.iso} title={when.full} className="mt-px shrink-0 whitespace-nowrap text-micro font-medium text-fg-3" data-testid="harness-question-when">
-						{t("harness.questionAnsweredAt", { time: when.minute })}
+						{t(whenKey, { time: when.minute })}
 					</time>
 				)}
 			</div>
@@ -579,7 +628,7 @@ export function QuestionRecord({ question, answer, answeredAt, projectId, taskId
 					{question.options.map((option, index) => (
 						<li
 							key={index}
-							className={`${OPTION_CHIP} ${index === chosen ? "bg-accent/[0.13] font-semibold text-accent-emphasis ring-accent/60" : answered ? "text-fg-3 line-through decoration-fg-3/50 ring-edge/50" : "text-fg-2 ring-edge/50"}`}
+							className={`${OPTION_CHIP} ${index === chosen ? "bg-accent/[0.13] font-semibold text-accent-emphasis ring-accent/60" : answered || closed ? "text-fg-3 line-through decoration-fg-3/50 ring-edge/50" : "text-fg-2 ring-edge/50"}`}
 							aria-current={index === chosen ? "true" : undefined}
 							data-testid={index === chosen ? "harness-question-chosen" : undefined}
 						>
@@ -591,6 +640,12 @@ export function QuestionRecord({ question, answer, answeredAt, projectId, taskId
 						</li>
 					))}
 				</ul>
+			)}
+			{closed?.by === "agent" && closed.reason && (
+				<div className="flex min-w-0 items-baseline gap-2 rounded-lg border-s-[3px] border-edge bg-elevated px-2.5 py-1.5" data-testid="harness-question-withdrawn">
+					<span className="shrink-0 whitespace-nowrap text-micro font-bold text-fg-2">{t("harness.questionWithdrawnLabel")}</span>
+					<span className="min-w-0 whitespace-pre-wrap break-words text-sm-plus text-fg-2">{closed.reason}</span>
+				</div>
 			)}
 			{answered && chosen < 0 && (
 				<div className="flex min-w-0 items-baseline gap-2 rounded-lg border-s-[3px] border-accent bg-accent/[0.08] px-2.5 py-1.5" data-testid="harness-question-answer">
@@ -614,6 +669,7 @@ function toolState(result: HarnessToolResult | undefined, running: boolean, wait
 	// A parked call's stored "not run" is pi's placeholder while the user decides: it waits, it was not skipped.
 	if (waiting && (!result || result.notRun)) return "waiting";
 	if (result?.notRun) return "not-run";
+	if (result?.userAborted) return "aborted";
 	if (result) return result.isError ? "failed" : "done";
 	return running ? "running" : "unfinished";
 }
@@ -640,6 +696,8 @@ export interface AgentMessageProps {
 	dropped?: boolean;
 	/** The `ask_user` question the conversation waits on: the decision dock shows it, this message marks where. */
 	pendingQuestion?: HarnessQuestion | null;
+	/** Questions closed unanswered, by call id: their records say dismissed or withdrawn. */
+	closedQuestions?: ReadonlyMap<string, HarnessClosedQuestion>;
 	/** How the user answered this message's question, when they did (H8 item 9), and when. */
 	questionAnswer?: string;
 	questionAnsweredAt?: string | null;
@@ -692,7 +750,7 @@ export function McpTurnNote({ problems }: { problems: HarnessMcpProblem[] }) {
 	);
 }
 
-const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, scopes, batches, streaming = false, error, stopped = false, dropped = false, pendingQuestion = null, questionAnswer, questionAnsweredAt, at = null, day = false, glyph = null, turnStats, newestTurn = false, mcpProblems, copyText, copyResting = false }: AgentMessageProps) {
+const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, scopes, batches, streaming = false, error, stopped = false, dropped = false, pendingQuestion = null, closedQuestions, questionAnswer, questionAnsweredAt, at = null, day = false, glyph = null, turnStats, newestTurn = false, mcpProblems, copyText, copyResting = false }: AgentMessageProps) {
 	const t = useT();
 	const ownScope = useContext(ItemScopeContext);
 	const answeredId = questionAnswer === undefined ? null : lastQuestionId(blocks);
@@ -722,7 +780,7 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 		if (question) {
 			endStep();
 			// The question it waits on sits in the decision dock; the stream's one waiting line points there.
-			if (pendingQuestion?.toolCallId !== block.id) shown.push(<QuestionRecord key={block.id} question={question} answer={answeredId === block.id ? questionAnswer : undefined} answeredAt={answeredId === block.id ? questionAnsweredAt : undefined} projectId={projectId} taskId={taskId} />);
+			if (pendingQuestion?.toolCallId !== block.id) shown.push(<QuestionRecord key={block.id} question={question} answer={answeredId === block.id ? questionAnswer : undefined} answeredAt={answeredId === block.id ? questionAnsweredAt : undefined} closed={closedQuestions?.get(block.id)} projectId={projectId} taskId={taskId} />);
 			return;
 		}
 		const state = toolState(result, toolsRun, waitingIds?.has(block.id) === true);
@@ -915,7 +973,7 @@ export default function HarnessConversationView(props: HarnessConversationViewPr
 
 function TaskConversation({ projectId, taskId, chat, navigate, hibernated = false, onWake, review, handoffSource = null }: HarnessConversationViewProps) {
 	const t = useT();
-	const { state, live, tools, ended, liveStats, reload, setModel, setThinkingLevel } = useHarnessConversation(projectId, taskId);
+	const { state, live, tools, ended, liveStats, reload, setMode, setModel, setThinkingLevel, setAccount } = useHarnessConversation(projectId, taskId);
 	const stored = state.status === "ready" ? state.conversation.messages : null;
 	useLastSeenMarker(taskId, stored ? (stored[stored.length - 1]?.id ?? null) : undefined);
 	const decideApproval = useCallback(
@@ -936,12 +994,29 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		[projectId, taskId, reload],
 	);
 	useEffect(() => () => closeAttachmentPreviewOf(`${projectId}/${taskId}`), [projectId, taskId]);
+	// An answer given during a turn never went: the question closed first (withdrawn, replaced), or sending failed.
+	useEffect(() => {
+		const onEvent = (e: Event) => {
+			const event = (e as CustomEvent<HarnessConversationEvent>).detail;
+			if (event.kind !== "answer-dropped" || event.projectId !== projectId || event.taskId !== taskId) return;
+			if (event.error) toast.error(t("harness.sendFailed", { error: event.error }));
+			else toast.info(t("harness.questionAnswerDropped", { answer: visibleApprovalText(event.answer) }));
+		};
+		window.addEventListener(HARNESS_EVENT, onEvent);
+		return () => window.removeEventListener(HARNESS_EVENT, onEvent);
+	}, [projectId, taskId, t]);
+	const dismissQuestion = useCallback(
+		async (toolCallId: string) => {
+			const { dismissed } = await api.request.dismissHarnessQuestion({ projectId, taskId, toolCallId });
+			// Either way this view reads the conversation again: the question closed here, or was already gone.
+			await reload();
+			return dismissed;
+		},
+		[projectId, taskId, reload],
+	);
 	const composerInput = useRef<HTMLTextAreaElement>(null);
 	const focusComposer = useCallback(() => composerInput.current?.focus(), []);
-	useLayoutEffect(() => {
-		// Keyboard navigation keeps focus on the tab strip. A new chat takes focus after its dialog closes.
-		if (chat && state.status === "ready" && !isTouchPrimary() && document.activeElement === document.body) composerInput.current?.focus({ preventScroll: true });
-	}, [chat?.id, state.status]);
+	useComposerEntryFocus(taskId, composerInput, state.status === "ready");
 	const dropImages = useRef<((files: File[], place?: StrayDropPlace) => void) | null>(null);
 	// A drop on the side panels' drawer is not attached: the drawer steps aside so the composer's note and the
 	// conversation to drop on show. Panels are portaled, so this is where such a drop arrives.
@@ -1013,12 +1088,18 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const storedToolIds = useMemo(() => (liveRunId ? new Set(runCallMessages(messages, liveRunId, runStarts).keys()) : new Set<string>()), [messages, liveRunId, runStarts]);
 	// A prompt of images or pastes only has no text, and is still a prompt this window knows.
 	const livePrompt = live?.prompt || live?.images || live?.parts?.length ? live : null;
+	const closedList = state.status === "ready" ? state.conversation.closedQuestions : undefined;
+	const closedQuestions = useMemo(() => new Map((closedList ?? []).map((closed) => [closed.toolCallId, closed])), [closedList]);
 	const { answers, folded, liveFolded } = useMemo(
-		() => questionAnswers(messages, livePrompt && { text: livePrompt.prompt, parts: livePrompt.parts, images: livePrompt.images, at: livePrompt.startedAt, aside: livePrompt.question !== undefined }),
-		[messages, livePrompt?.prompt, livePrompt?.parts, livePrompt?.images, livePrompt?.startedAt, livePrompt?.question],
+		() => questionAnswers(messages, livePrompt && { text: livePrompt.prompt, parts: livePrompt.parts, images: livePrompt.images, at: livePrompt.startedAt, aside: livePrompt.question !== undefined }, closedQuestions),
+		[messages, livePrompt?.prompt, livePrompt?.parts, livePrompt?.images, livePrompt?.startedAt, livePrompt?.question, closedQuestions],
 	);
 	const dividers = useMemo(() => modelDividers(messages), [messages]);
-	const merged = useMemo(() => mergedToolSteps(messages, folded, dividers), [messages, folded, dividers]);
+	const runAccounts = state.status === "ready" ? state.conversation.runAccounts : undefined;
+	const accountSwitches = useMemo(() => accountDividers(messages, runStarts, runAccounts), [messages, runStarts, runAccounts]);
+	// A reply on another account or model starts its own step group, under its divider.
+	const switches = useMemo(() => new Map([...dividers, ...accountSwitches]), [dividers, accountSwitches]);
+	const merged = useMemo(() => mergedToolSteps(messages, folded, switches), [messages, folded, switches]);
 	const liveTurn = useMemo(
 		() => live && { ...live, blocks: live.blocks.filter((block) => block.kind !== "tool" || !storedToolIds.has(block.id)) },
 		[live, storedToolIds],
@@ -1327,7 +1408,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 			? [{
 					key: questionDecision(pendingQuestion.toolCallId),
 					label: visibleApprovalText(pendingQuestion.question),
-					card: <QuestionCard key={pendingQuestion.toolCallId} question={pendingQuestion} onAnswer={answerQuestion} busy={running !== null} projectId={projectId} taskId={taskId} docked />,
+					card: <QuestionCard key={pendingQuestion.toolCallId} question={pendingQuestion} onAnswer={answerQuestion} onDismiss={dismissQuestion} busy={running !== null} queued={state.conversation.queuedAnswer?.toolCallId === pendingQuestion.toolCallId ? state.conversation.queuedAnswer.text : undefined} projectId={projectId} taskId={taskId} docked />,
 				}]
 			: []),
 	];
@@ -1381,13 +1462,20 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		const waitsHere = pendingApproval && blocks.some((block) => block.kind === "tool" && block.id === pendingApproval.calls[0]?.toolCallId);
 		return (
 			<ItemScopeContext.Provider key={key} value={storedItemScope(message.id)}>
-				{dividers.has(index) && (
+				{switches.has(index) && (
 					<div className="flex items-center gap-3 text-xs text-fg-muted" data-testid="harness-model-divider">
 						<span aria-hidden className="h-px flex-1 bg-edge" />
-						<span>{t("harness.modelChanged", { model: dividers.get(index) as string })}</span>
+						{accountSwitches.has(index) && (
+							<span data-testid="harness-account-divider">
+								{t("harness.accountChanged")} <span className="streamer-private">{accountSwitches.get(index)}</span>
+							</span>
+						)}
+						{accountSwitches.has(index) && dividers.has(index) && <span aria-hidden>·</span>}
+						{dividers.has(index) && <span>{t("harness.modelChanged", { model: dividers.get(index) as string })}</span>}
 						<span aria-hidden className="h-px flex-1 bg-edge" />
 					</div>
 				)}
+				<ToolAbortRunContext.Provider value={storedToolsRun && index > lastPrompt ? running : null}>
 				<AgentMessage
 					blocks={blocks}
 					scopes={run?.scopes}
@@ -1400,6 +1488,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					stopped={message.stopped}
 					dropped={message.dropped}
 					pendingQuestion={pendingQuestion}
+					closedQuestions={closedQuestions}
 					questionAnswer={answers.get(index)?.text}
 					questionAnsweredAt={answers.get(index)?.at}
 					{...timeOf(message.at)}
@@ -1411,6 +1500,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					mcpProblems={turnEnds.has(index) ? state.conversation.runMcp?.[turnEnds.get(index) as string] : undefined}
 					{...replyCopy(index, run?.last ?? index)}
 				/>
+				</ToolAbortRunContext.Provider>
 				{waitsHere && pendingApproval.expired && <StreamRow><ApprovalCard approval={pendingApproval} onDecide={decideApproval} /></StreamRow>}
 			</ItemScopeContext.Provider>
 		);
@@ -1426,7 +1516,9 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 				if (segment.blocks.length > 0)
 					rows.push(
 						<ItemScopeContext.Provider key={`live:${index}`} value={liveItemScope(liveTurn.runId)}>
-							<AgentMessage blocks={segment.blocks} tools={tools} toolsRun heldIds={heldIds} waitingIds={waitingIds} projectId={projectId} taskId={taskId} streaming={last && liveTurn.open} glyph={speaker("agent")} />
+							<ToolAbortRunContext.Provider value={liveTurn.runId}>
+								<AgentMessage blocks={segment.blocks} tools={tools} toolsRun heldIds={heldIds} waitingIds={waitingIds} projectId={projectId} taskId={taskId} streaming={last && liveTurn.open} glyph={speaker("agent")} />
+							</ToolAbortRunContext.Provider>
 						</ItemScopeContext.Provider>,
 					);
 				if (segment.steer) {
@@ -1470,14 +1562,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 							: <HandoffFailed handoff={handoff} migrating={migrating} />
 					) : (
 						// The stream rows' container (StreamRow). Its size containment also makes it the containing block of fixed descendants: portal a popover.
-						<div ref={followContent} className={`${HARNESS_COLUMN} harness-stream flex flex-col gap-5 py-5 [container-type:inline-size]`} style={{
-							...chatTextScaleStyle(textScale),
-							"--phase-you": JSON.stringify(t("harness.you")),
-							"--phase-actions": JSON.stringify(t("harness.timelineActions")),
-							"--phase-answer": JSON.stringify(t("harness.timelineAnswer")),
-							"--phase-metrics": JSON.stringify(t("harness.timelineMetrics")),
-							"--phase-code": JSON.stringify(t("harness.timelineCode")),
-						} as React.CSSProperties} data-testid="harness-stream">
+						<div ref={followContent} className={`${HARNESS_COLUMN} harness-stream flex flex-col gap-5 py-5 [container-type:inline-size]`} style={chatTextScaleStyle(textScale)} data-testid="harness-stream">
 							{handoff && (
 								<ConversationHandoff handoff={handoff} onToggle={(open) => {
 									const el = scrollRef.current;
@@ -1527,7 +1612,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					</ToolStepChoicesContext.Provider>
 					</FixedToolsContext.Provider>
 					</OpenToolsContext.Provider>
-					{replyComments.chip}
+					{replyComments.menu}
 				</div>
 				{!stuck && !empty && !handoffAlone && (
 					<div className="dev3-ui absolute bottom-3 left-1/2 -translate-x-1/2">
@@ -1557,8 +1642,10 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 				lastEnd={shownEnd?.notRun && (running || recovery) ? null : shownEnd}
 				hibernated={hibernated}
 				onWake={onWake}
+				onMode={setMode}
 				onModel={setModel}
 				onThinkingLevel={setThinkingLevel}
+				onAccount={setAccount}
 				navigate={navigate}
 				editing={activeEdit}
 				onEditLast={startEdit}

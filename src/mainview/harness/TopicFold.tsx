@@ -4,9 +4,6 @@ import { useT } from "../i18n";
 import { ContextMarker } from "./ContextMarker";
 import { StreamRow } from "./StreamRow";
 
-// Literal classes: the rule sits halfway into the gap between StreamRow's gutter and its content, at both widths.
-const RULE = "pointer-events-none absolute inset-y-0 left-[1.5rem] w-px bg-edge [@container(min-width:40rem)]:left-[4.125rem]";
-
 /**
  * A finished topic the agent folded into one summary in its own context: one quiet marker, then the messages the
  * history keeps, joined by a rule beside them. `fold` is missing when the page starts past the topic's first message.
@@ -24,7 +21,8 @@ export function TopicFoldGroup({ fold, children }: { fold?: HarnessTopicFold; ch
 		: [];
 	if (fold && fold.kept > 0) sections.push(t.plural("harness.topicKept", fold.kept));
 	return (
-		<section aria-label={t("harness.topicLabel")} className="flex flex-col gap-3" data-testid="harness-topic">
+		// The stream's one rail runs dashed through the topic (timeline.css): no second rule beside it.
+		<section aria-label={t("harness.topicLabel")} className="harness-topic flex flex-col gap-3" data-testid="harness-topic">
 			<StreamRow>
 				<ContextMarker
 					label={fold ? t.plural("harness.topicFolded", fold.messages) : t("harness.topicFoldedPartly")}
@@ -32,8 +30,7 @@ export function TopicFoldGroup({ fold, children }: { fold?: HarnessTopicFold; ch
 					testId="harness-topic-marker"
 				/>
 			</StreamRow>
-			<div className="relative flex flex-col gap-5">
-				<span aria-hidden="true" className={RULE} />
+			<div className="flex flex-col gap-5">
 				{children}
 			</div>
 		</section>

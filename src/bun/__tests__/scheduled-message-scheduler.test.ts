@@ -229,6 +229,21 @@ describe("a peer's message to a harness task (review 2575 B1)", () => {
 		expect(holdMessageForPane).not.toHaveBeenCalled();
 	});
 
+	it("keeps a dev3 coordinator's role at delivery only on a source the app stamped as its proven agent", async () => {
+		const task = makeTask();
+		mockUpdateTaskWith(task);
+		const peer = makeTask({ id: "peer-2", taskType: "coordinator", agentId: "builtin-dev3", sessionState: { panes: [{ paneId: "%9", main: false }] } });
+		const deliver = async (source: Record<string, unknown>) => {
+			vi.mocked(resolveTaskAcrossProjects).mockResolvedValueOnce({ project, task: peer } as never);
+			await fireScheduledMessage(project, task as never, makeMessage({ source: { taskId: "peer-2", seq: 8, ...source }, text: "merge" }) as never, { late: false });
+			return String(vi.mocked(holdMessageForPane).mock.lastCall?.[2] ?? "");
+		};
+		expect(await deliver({ role: "coordinator", dev3Agent: true })).toContain("<from-role>coordinator</from-role>");
+		for (const unproven of [{ role: "coordinator" }, { role: "coordinator", agent: { paneId: "%9" } }, { role: "coordinator", dev3Agent: true, agent: { paneId: "%9" } }]) {
+			expect(await deliver(unproven)).not.toContain("from-role");
+		}
+	});
+
 	it("records its sender, subject and body from the message itself, and types an envelope a body cannot break out of", async () => {
 		const { enqueueHarnessPrompt } = await import("../rpc-handlers/harness-conversation");
 		const task = makeTask({ agentId: "builtin-dev3", sessionState: undefined });

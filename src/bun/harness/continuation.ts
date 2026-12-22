@@ -29,11 +29,13 @@ export function canContinue(manager: Manager, point: ContinuationPoint, cwd: str
 	const branch = manager.getBranch();
 	const index = branch.findIndex(e => e.id === point.entryId && e.type === "message" && e.message.role === "user");
 	if (index < 0) return false;
-	return branch.slice(index + 1).every(entry => {
+	const tail = branch.slice(index + 1);
+	if (tail.filter(e => e.type === "message" && e.message.role === "user").length !== (point.steers?.length ?? 0)) return false;
+	return tail.every(entry => {
 		if (entry.type === "branch_summary") return false;
 		if (entry.type !== "message") return true;
 		const m = entry.message;
-		if (m.role === "system" || m.role === "toolResult") return true;
+		if (m.role === "user" || m.role === "system" || m.role === "toolResult") return true;
 		if (m.role !== "assistant" || m.stopReason === "error" || m.stopReason === "aborted") return false;
 		const calls = m.content.filter(block => block.type === "toolCall");
 		return calls.length > 0 && !calls.some(call => call.name === "ask_user");

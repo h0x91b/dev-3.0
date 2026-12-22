@@ -1,4 +1,4 @@
-import { harnessSenderEnv } from "../harness-sender";
+import { dev3AgentProofEnv, harnessSenderEnv } from "../harness-sender";
 import { setOwnHarnessEnabled } from "../harness-visibility";
 import codexQuestionHookTrace from "./fixtures/codex-0.154-question-hooks.json";
 import { agentPromptLedger } from "../agent-prompt-ledger";
@@ -815,6 +815,11 @@ describe("agent.spawn window", () => {
 });
 
 describe("handleRequest dispatch", () => {
+	it("keeps native chat permission changes out of the agent socket", async () => {
+		const response = await handleRequest(makeRequest("setHarnessMode", { taskId: "t", projectId: "p", mode: "dev3-never-ask" }));
+		expect(response).toMatchObject({ ok: false, error: "Unknown method: setHarnessMode" });
+	});
+
 	it("returns error for unknown method", async () => {
 		const resp = await handleRequest(makeRequest("unknown.method"));
 		expect(resp.ok).toBe(false);
@@ -2332,6 +2337,21 @@ describe("task.create", () => {
 			const asCoordinator = await handleRequest(makeRequest("epic.create", { name: "Coordinated", sourceTaskId: "parent-0" }));
 			expect(asCoordinator.ok).toBe(true);
 			expect(epicStore.epics.map((e) => e.name)).toEqual(["Payments v2", "Old effort", "From the shell", "Coordinated"]);
+		});
+
+		it("lets a dev3 coordinator create epics only through its own proven agent", async ({ onTestFinished }) => {
+			setOwnHarnessEnabled(true);
+			onTestFinished(() => setOwnHarnessEnabled(false));
+			const parent = { ...wire(undefined), taskType: "coordinator" as const, agentId: "builtin-dev3" };
+			vi.mocked(data.loadTasks).mockImplementation(async (p) => (p.id === "proj-2" ? [parent] : []));
+			const asTerminal = await handleRequest(makeRequest("epic.create", { name: "Joined", sourceTaskId: "parent-0", sourcePaneId: "%5", sourcePid: 7 }));
+			expect(asTerminal.error).toMatch(/^epic-create-forbidden: /);
+			const noSigns = await handleRequest(makeRequest("epic.create", { name: "Unproven", sourceTaskId: "parent-0" }));
+			expect(noSigns.error).toMatch(/^epic-create-forbidden: /);
+			const proof = dev3AgentProofEnv(parent.id).DEV3_AGENT_PROOF;
+			const asOwn = await handleRequest(makeRequest("epic.create", { name: "Own", sourceTaskId: "parent-0", sourceDev3Proof: proof }));
+			expect(asOwn.ok).toBe(true);
+			expect(epicStore.epics.map((e) => e.name)).toEqual(["Payments v2", "Old effort", "Own"]);
 		});
 
 		it("task.update --epic changes only that task, --no-epic clears it, and children are untouched", async () => {
@@ -4850,6 +4870,47 @@ describe("message.send — the sender's role travels to the envelope", () => {
 		expect(vi.mocked(sendMessageImmediately).mock.lastCall?.[3]).toMatchObject({ chatId: first });
 		expect((await sendFrom(sender, { ...claim(second), taskId: sender.id })).ok).toBe(true);
 		expect(vi.mocked(sendMessageImmediately).mock.lastCall?.[3]).toBeNull();
+	});
+
+	it("stamps a dev3 coordinator's role only for its own proven agent, never for a joined terminal agent", async ({ onTestFinished }) => {
+		setOwnHarnessEnabled(true);
+		onTestFinished(() => setOwnHarnessEnabled(false));
+		const sessionState = { panes: [{ paneId: "%5", main: false }] } as unknown as Task["sessionState"];
+		const sender = makeTask({ id: SENDER, seq: 1, taskType: "coordinator", agentId: "builtin-dev3", sessionState });
+		const proof = dev3AgentProofEnv(SENDER).DEV3_AGENT_PROOF;
+		const unproven = [{}, { sourcePaneId: "%5", sourcePid: 777 }, { sourceDev3Proof: "f".repeat(64) }, { sourceDev3Proof: dev3AgentProofEnv(TARGET).DEV3_AGENT_PROOF }];
+		for (const extra of unproven) {
+			expect((await sendFrom(sender, extra)).ok).toBe(true);
+			expect(vi.mocked(sendMessageImmediately).mock.lastCall?.[3]?.role).toBeUndefined();
+		}
+		expect((await sendFrom(sender, { sourceDev3Proof: proof })).ok).toBe(true);
+		const source = vi.mocked(sendMessageImmediately).mock.lastCall?.[3];
+		expect(source).toMatchObject({ taskId: SENDER, dev3Agent: true, role: "coordinator" });
+		expect(JSON.stringify(source)).not.toContain(proof);
+	});
+
+	it("queues a dev3 coordinator's scheduled message with its role only on proof, and never stores the proof", async ({ onTestFinished }) => {
+		setOwnHarnessEnabled(true);
+		onTestFinished(() => setOwnHarnessEnabled(false));
+		const sender = makeTask({ id: SENDER, seq: 1, taskType: "coordinator", agentId: "builtin-dev3" });
+		const proof = dev3AgentProofEnv(SENDER).DEV3_AGENT_PROOF;
+		const at = new Date(Date.now() + 3_600_000).toISOString();
+		vi.mocked(scheduleMessage).mockImplementation(async (_project, task) => task as never);
+		const queue = async (extra: Record<string, unknown>) => {
+			const tasks = [sender, makeTask({ id: TARGET, seq: 2 })];
+			vi.mocked(data.loadProjects).mockResolvedValue([makeProject()]);
+			vi.mocked(data.loadVirtualProjects).mockResolvedValue([]);
+			vi.mocked(data.getProject).mockResolvedValue(makeProject());
+			vi.mocked(data.loadTasks).mockResolvedValue(tasks);
+			vi.mocked(data.getTask).mockImplementation(async (_p, id) => tasks.find((t) => t.id === id)!);
+			const resp = await handleRequest(makeRequest("message.schedule", { subject: "later", taskId: TARGET, projectId: "proj-1", sourceTaskId: SENDER, text: "merge", at, ...extra }));
+			if (resp.error) throw new Error(resp.error);
+			return vi.mocked(scheduleMessage).mock.lastCall?.[2];
+		};
+		expect((await queue({}))?.source?.role).toBeUndefined();
+		const queued = await queue({ sourceDev3Proof: proof });
+		expect(queued?.source).toMatchObject({ taskId: SENDER, dev3Agent: true, role: "coordinator" });
+		expect(JSON.stringify(vi.mocked(scheduleMessage).mock.calls)).not.toContain(proof);
 	});
 
 	it("stamps role coordinator when a coordinator task sends, and no role for an ordinary one", async () => {

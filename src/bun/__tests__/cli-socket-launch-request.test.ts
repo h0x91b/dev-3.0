@@ -665,7 +665,7 @@ describe("task.move — agent-initiated launch approval", () => {
 
 	it("a coordinator's dialog proposes dev3 while Own harness is on, but an unwatched or explicit start keeps its preset", async () => {
 		const { setOwnHarnessEnabled } = await import("../harness-visibility");
-		const { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES } = await import("../../shared/dev3-agent");
+		const { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK } = await import("../../shared/dev3-agent");
 		const { DEFAULT_COORDINATOR_CONFIG_ID } = await import("../../shared/coordinator-launch");
 		const target = makeTask({ taskType: "coordinator" });
 		setupBoard(target);
@@ -679,9 +679,17 @@ describe("task.move — agent-initiated launch approval", () => {
 			const asked = requestAgentLaunchApproval(req);
 			await vi.waitFor(() => expect(pushFn).toHaveBeenCalledWith("agentLaunchRequested", expect.anything()));
 			const [, payload] = pushFn.mock.calls.find(([name]) => name === "agentLaunchRequested") as [string, Record<string, unknown>];
-			expect(payload.suggested).toEqual({ agentId: DEV3_AGENT_ID, configId: DEV3_MODE_ASK_CHANGES });
+			expect(payload.suggested).toEqual({ agentId: DEV3_AGENT_ID, configId: DEV3_MODE_NEVER_ASK });
 			resolveAgentRequest(payload.requestId as string, { approved: false });
 			await asked;
+
+			pushFn.mockClear();
+			const foreign = requestAgentLaunchApproval({ ...req, task: { ...target, foreignCode: true } });
+			await vi.waitFor(() => expect(pushFn).toHaveBeenCalledWith("agentLaunchRequested", expect.objectContaining({
+				foreignCode: true, suggested: { agentId: DEV3_AGENT_ID, configId: "dev3-ask-changes" },
+			})));
+			resolveAgentRequest(pushFn.mock.calls.find(([name]) => name === "agentLaunchRequested")![1].requestId, { approved: false });
+			await foreign;
 
 			await requestAgentLaunchApproval({ ...req, preApproved: true });
 			expect(launchTaskWithAgentChoice).toHaveBeenLastCalledWith(expect.objectContaining({

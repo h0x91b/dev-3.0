@@ -18,6 +18,7 @@ import { getActiveAgentDirSessionEnv, getActiveCodexSessionEnv, otherAccountsEnv
 import { ENV_UNSET } from "../../shared/agent-accounts";
 import { getAllAgents, resolveCommandForAgent, saveAllAgents } from "../agents";
 import { DEV3_HOME } from "../paths";
+import { LLM_PROVIDER } from "../../shared/types";
 
 const ctx = { taskTitle: "t", taskDescription: "d", projectName: "p", projectPath: "/p", worktreePath: "/w" };
 const mockedOmpEnv = vi.mocked(getActiveAgentDirSessionEnv);
@@ -133,6 +134,28 @@ describe("a preset that pins the account directory variable", () => {
 	});
 });
 
+describe("Claude 5.6 launch arguments", () => {
+	it("launches a fresh install's default as the explicit `claude-opus-5-6[1m]` id at Medium effort", async () => {
+		const resolved = await resolveCommandForAgent("builtin-claude", null, ctx);
+		expect(resolved.launchModel).toBe("claude-opus-5-6[1m]");
+		expect(resolved.command).toMatch(/--model '?claude-opus-5-6\[1m\]'?(\s|$)/);
+		expect(resolved.command).not.toMatch(/--model '?(opus|default)'?(\s|$)/);
+		expect(resolved.command).toMatch(/--effort '?medium'?/);
+	});
+
+	it("launches Sonnet 5.6 only when its preset is picked, with the exact id", async () => {
+		const resolved = await resolveCommandForAgent("builtin-claude", "claude-auto-sonnet56-xhigh", ctx);
+		expect(resolved.launchModel).toBe("claude-sonnet-5-6");
+		expect(resolved.command).toMatch(/--model '?claude-sonnet-5-6'?(\s|$)/);
+		expect(resolved.command).toMatch(/--effort '?xhigh'?/);
+	});
+
+	it("keeps an explicitly picked Opus 5.5 preset on Opus 5.5", async () => {
+		const resolved = await resolveCommandForAgent("builtin-claude", "claude-auto-opus55-medium", ctx);
+		expect(resolved.command).toMatch(/--model '?claude-opus-5-5\[1m\]'?(\s|$)/);
+	});
+});
+
 describe("retired agent defaults", () => {
 	it("moves an install still on omp's old shipped default, and only that", async () => {
 		const { migrateRetiredAgentDefaults } = await import("../agents");
@@ -145,5 +168,32 @@ describe("retired agent defaults", () => {
 		expect(moved.defaultConfigId).toBe("omp-yolo");
 		expect(kept.defaultConfigId).toBe("omp-write");
 		expect(other.defaultConfigId).toBe("omp-default");
+	});
+
+	it("moves Claude from the shipped Opus 5.5 default to Opus 5.6, but never a pick, a custom preset or a Bedrock agent", async () => {
+		const { migrateRetiredAgentDefaults } = await import("../agents");
+		const claude = { id: "builtin-claude", name: "Claude", baseCommand: "claude", configurations: [] };
+		const [moved, picked, custom, bedrock] = migrateRetiredAgentDefaults([
+			{ ...claude, defaultConfigId: "claude-auto-opus55-medium" },
+			{ ...claude, defaultConfigId: "claude-auto-opus55-high" },
+			{ ...claude, defaultConfigId: "my-own-preset" },
+			{ ...claude, defaultConfigId: "claude-auto-opus55-medium", llmProvider: LLM_PROVIDER.BedrockClaude },
+		]);
+		expect(moved.defaultConfigId).toBe("claude-auto-opus56-medium");
+		expect(picked.defaultConfigId).toBe("claude-auto-opus55-high");
+		expect(custom.defaultConfigId).toBe("my-own-preset");
+		expect(bedrock.defaultConfigId).toBe("claude-auto-opus55-medium");
+	});
+
+	it("moves the global launch default the same way, and leaves another agent's default alone", async () => {
+		const { migrateRetiredSettingsDefault } = await import("../agents");
+		const claude = { id: "builtin-claude", name: "Claude", baseCommand: "claude", configurations: [] };
+		const settings = { defaultAgentId: "builtin-claude", defaultConfigId: "claude-auto-opus55-medium", tipsDisabled: true };
+		expect(migrateRetiredSettingsDefault(settings, [claude])).toEqual({ ...settings, defaultConfigId: "claude-auto-opus56-medium" });
+		expect(migrateRetiredSettingsDefault(settings, [{ ...claude, llmProvider: LLM_PROVIDER.BedrockClaude }])).toBe(settings);
+		const codex = { defaultAgentId: "builtin-codex", defaultConfigId: "claude-auto-opus55-medium" };
+		expect(migrateRetiredSettingsDefault(codex, [claude])).toBe(codex);
+		const explicit = { defaultAgentId: "builtin-claude", defaultConfigId: "claude-bypass-opus55-medium" };
+		expect(migrateRetiredSettingsDefault(explicit, [claude])).toBe(explicit);
 	});
 });

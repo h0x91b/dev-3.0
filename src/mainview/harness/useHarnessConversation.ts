@@ -1,3 +1,4 @@
+import type { Dev3Mode } from "../../shared/dev3-agent";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
 	HarnessBlock,
@@ -118,6 +119,16 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 	const [tools, setTools] = useState<Record<string, HarnessToolLive>>({});
 	const [liveStats, setLiveStats] = useState<HarnessLiveStats | null>(null);
 	const generation = useRef(0);
+	// A mode push can overtake a transcript read or a settings RPC, even during the initial load.
+	const latestMode = useRef<{ mode: Dev3Mode } | null>(null);
+	const applyMode = useCallback((mode: Dev3Mode) => {
+		latestMode.current = { mode };
+		setState((current) => {
+			if (current.status !== "ready") return current;
+			const { conversation } = current;
+			return { ...current, conversation: { ...conversation, composer: { ...conversation.composer, mode } } };
+		});
+	}, []);
 	const historyGeneration = useRef(0);
 	const active = useRef<string | null>(null);
 	const retired = useRef(new Set<string>());
@@ -132,8 +143,9 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 		const mine = historyOnly ? generation.current : ++generation.current;
 		const history = ++historyGeneration.current;
 		const previousRun = active.current;
+		const revision = latestMode.current;
 		try {
-			const conversation = await api.request.getHarnessConversation({ projectId, taskId });
+			let conversation = await api.request.getHarnessConversation({ projectId, taskId });
 			if (mine !== generation.current) return;
 			if (historyOnly) {
 				if (history !== historyGeneration.current || previousRun !== active.current || conversation.runningRunId !== previousRun) return;
@@ -142,6 +154,9 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 					? { ...current, conversation: { ...current.conversation, messages, truncated, runStarts, runStats } }
 					: current);
 				return;
+			}
+			if (latestMode.current && latestMode.current !== revision) {
+				conversation = { ...conversation, composer: { ...conversation.composer, mode: latestMode.current.mode } };
 			}
 			// A retry can start while the initial read is pending. Keep the transcript
 			// from that read without replacing the new run, its stats or its deltas.
@@ -159,13 +174,23 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			}
 			setState({ status: "ready", conversation });
 			setLive((current) => {
-				const { runningRunId, runningMessage, runningCompact } = conversation;
-				// Opened mid-message: start from what was streamed so far; the pushes that follow continue it.
-				if (runningRunId) return current?.runId === runningRunId ? current : { runId: runningRunId, prompt: "", blocks: runningMessage ?? [], open: true, ...(runningCompact ? { compact: true } : {}) };
+				const { runningRunId, runningMessage, runningCompact, question } = conversation;
+				// Opened mid-message: start from what was streamed so far; the pushes that follow continue it. A turn sent
+				// beside the question keeps its card.
+				if (runningRunId) return current?.runId === runningRunId ? current : { runId: runningRunId, prompt: "", blocks: runningMessage ?? [], open: true, ...(runningCompact ? { compact: true } : {}), ...(question ? { question } : {}) };
 				return null;
 			});
-			// Results are in the transcript now; only a running turn's tools still need the overlay.
+			// Results are in the transcript now; only a running turn's tools still need the overlay, seeded with the
+			// calls of its batch that ended before this read. A push already here is newer and wins.
 			if (!conversation.runningRunId) setTools({});
+			else if (conversation.runningToolResults) {
+				const ended = conversation.runningToolResults;
+				setTools((current) => {
+					const next = { ...current };
+					for (const [id, result] of Object.entries(ended)) next[id] = { ...next[id], result: next[id]?.result ?? result };
+					return next;
+				});
+			}
 			const { runningRunId, runningStats } = conversation;
 			setLiveStats((current) =>
 				!runningRunId ? null : current?.runId === runningRunId && current.stats ? current : { runId: runningRunId, stats: runningStats ?? null, receivedAt: performance.now() },
@@ -176,6 +201,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 	}, [projectId, taskId]);
 
 	useEffect(() => {
+		latestMode.current = null;
 		active.current = null;
 		retired.current.clear();
 		newest.current = 0;
@@ -192,11 +218,29 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 		const onEvent = (e: Event) => {
 			const event = (e as CustomEvent<HarnessConversationEvent>).detail;
 			if (event.projectId !== projectId || event.taskId !== taskId) return;
+			if (event.kind === "mode-changed") return applyMode(event.mode);
 			if (event.kind === "turn-ended" && active.current && event.runId !== active.current) {
 				// A previous run's final tool results can arrive after its successor starts.
 				// Move open tool tabs to the stored rows without ending the new run.
 				retire(event.runId);
 				void reload(true);
+				return;
+			}
+			// Closed while no turn ran, here or in another window: what waits and the transcript's record change.
+			if (event.kind === "question-closed") {
+				void reload();
+				return;
+			}
+			// Answered while a turn ran beside the question: the card shows the answer waiting for that turn's end.
+			if (event.kind === "answer-queued") {
+				setState((current) => current.status === "ready" && current.conversation.question?.toolCallId === event.toolCallId
+					? { ...current, conversation: { ...current.conversation, queuedAnswer: { toolCallId: event.toolCallId, text: event.answer } } }
+					: current);
+				return;
+			}
+			// The question closed before the answer could go: the view says so; the card and the record change.
+			if (event.kind === "answer-dropped") {
+				void reload();
 				return;
 			}
 			if (event.kind !== "queued" && event.kind !== "restarted" && retired.current.has(event.runId)) return;
@@ -269,17 +313,23 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 		};
 		window.addEventListener(HARNESS_EVENT, onEvent);
 		return () => window.removeEventListener(HARNESS_EVENT, onEvent);
-	}, [projectId, taskId, reload]);
+	}, [projectId, taskId, reload, applyMode]);
 
 	// The dock tab and the Show rail count what waits on the user while no Session panel is on screen.
 	useEffect(() => {
 		if (state.status === "ready") publishDecisionCount(taskId, pendingDecisions(state.conversation));
 	}, [state, taskId]);
 
+	const setMode = useCallback(async (mode: Dev3Mode) => {
+		const revision = latestMode.current;
+		const saved = await api.request.setHarnessMode({ projectId, taskId, mode });
+		if (saved.mode && revision === latestMode.current) applyMode(saved.mode);
+	}, [projectId, taskId, applyMode]);
+
 	const setModel = useCallback(
 		async (model: HarnessModelRef | null) => {
 			const composer = await api.request.setHarnessModel({ projectId, taskId, model });
-			setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, composer } } : current));
+			setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, composer: { ...composer, mode: current.conversation.composer.mode } } } : current));
 		},
 		[projectId, taskId],
 	);
@@ -287,10 +337,18 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 	const setThinkingLevel = useCallback(
 		async (level: HarnessThinkingLevel | null) => {
 			const composer = await api.request.setHarnessThinkingLevel({ projectId, taskId, level });
+			setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, composer: { ...composer, mode: current.conversation.composer.mode } } } : current));
+		},
+		[projectId, taskId],
+	);
+
+	const setAccount = useCallback(
+		async (accountId: string, model: HarnessModelRef | null, level: HarnessThinkingLevel | null) => {
+			const composer = await api.request.setHarnessAccount({ projectId, taskId, accountId, model, level });
 			setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, composer } } : current));
 		},
 		[projectId, taskId],
 	);
 
-	return { state, live, tools, ended, liveStats, reload, setModel, setThinkingLevel };
+	return { state, live, tools, ended, liveStats, reload, setMode, setModel, setThinkingLevel, setAccount };
 }

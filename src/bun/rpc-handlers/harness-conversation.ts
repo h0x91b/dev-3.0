@@ -3,16 +3,17 @@
  * handler refuses while `experimentalOwnHarness` is off. The work is in `harness/conversation.ts`.
  */
 import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
+import { afterChoices, inChoiceOrder } from "../harness/choice-order";
 import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
-import type { HarnessAgentMessagePart, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessThinkingLevel } from "../../shared/harness-conversation";
+import type { HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { ACTIVE_STATUSES, type Project, type Task } from "../../shared/types";
 import * as data from "../data";
 import { isOwnHarnessEnabled } from "../harness-visibility";
-import { isDev3Variant } from "../../shared/dev3-agent";
+import { type Dev3Mode, isDev3Variant } from "../../shared/dev3-agent";
 import { dev3FallbackAccount } from "../../shared/harness-accounts";
 import { type ConversationDeps, HarnessConversations } from "../harness/conversation";
 import { chunkPiVersion } from "../harness/account-worker";
-import { harnessAccountDefaultModel, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns } from "../harness/accounts";
+import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns } from "../harness/accounts";
 import { listHarnessSkills } from "../harness/skills";
 import { dev3ModelOrder, type AgentLiveModels, type LiveModel } from "../../shared/agent-live-models";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
@@ -51,15 +52,17 @@ async function loadHarnessTask(ids: { projectId: string; taskId: string }): Prom
 	return { project, task: chatId ? conversationTask(owner, chatId) : owner };
 }
 
-async function saveChoice(ids: { projectId: string; taskId: string }, patch: Partial<Pick<Task, "configId" | "harnessThinkingLevel" | "accountId" | "accountLabel">>) {
+/** One write of a task's or chat's choice. A chat keeps every field it is given: an account without its model is a route pi cannot run. */
+async function saveChoice(ids: { projectId: string; taskId: string }, patch: Partial<Pick<Task, "harnessThinkingLevel" | "accountId" | "accountLabel" | "configId">>) {
 	const { project } = await loadHarnessTask(ids);
 	if (!harnessChatId(ids.taskId)) {
 		await data.updateTask(project, ids.taskId, patch);
 		return;
 	}
 	await updateChat(project, ids.taskId, (chat) => ({
-		...chat, configId: patch.configId ?? chat.configId, accountId: patch.accountId ?? chat.accountId,
+		...chat, accountId: patch.accountId ?? chat.accountId,
 		accountLabel: patch.accountLabel ?? chat.accountLabel,
+		configId: patch.configId ?? chat.configId,
 		...("harnessThinkingLevel" in patch ? { harnessThinkingLevel: patch.harnessThinkingLevel } : {}),
 	}));
 }
@@ -76,6 +79,7 @@ const defaultDeps: ConversationDeps = {
 	harnessAccounts: async () => harnessComposerAccounts(),
 	contextLimits: (accountId) => readHarnessContextLimits(accountId),
 	defaultModel: (accountId) => harnessAccountDefaultModel(harnessAccountDir(defaultHarnessAccountsRoot(), accountId)),
+	effortDefaults: (accountId) => harnessAccountEffortDefaults(harnessAccountDir(defaultHarnessAccountsRoot(), accountId)),
 	account: (accountId) => harnessAccount(accountId),
 	signIns: (accountId) => readHarnessSignIns(defaultHarnessAccountsRoot(), accountId),
 	worker: harnessAccountWorker,
@@ -89,6 +93,7 @@ const defaultDeps: ConversationDeps = {
 	turnStatus: async (ids, change) => (await import("../harness-turn-status")).applyHarnessTurnChange(ids, change),
 	reconcile: async (ids) => (await import("../harness-turn-status")).reconcileHarnessTask(ids),
 	turnContext: async (ids) => (await import("../harness-turn-context")).harnessTurnContext(ids),
+	reloadTask: async (ids) => (await harnessTask(ids)).task,
 	liveTask: async (ids) => {
 		const { task } = await loadHarnessTask(ids);
 		const id = harnessChatId(task.id);
@@ -97,9 +102,23 @@ const defaultDeps: ConversationDeps = {
 	},
 	dropped: (ids, drop) => log.warn("Dropped a harness inbox file that can never be sent", { taskId: ids.taskId.slice(0, 8), ...drop }),
 	// Lazy, like the board moves: tests mock these modules partially, and a top-level import breaks them.
-	saveConfigId: (ids, configId) => saveChoice(ids, { configId }),
+	async saveConfigId(ids, change) {
+		const { project } = await loadHarnessTask(ids);
+		const chatId = harnessChatId(ids.taskId);
+		if (chatId) {
+			const owner = await updateChat(project, ids.taskId, (chat, task) => ({ ...chat, configId: change(conversationTask(task, chatId)) }));
+			return conversationTask(owner, chatId);
+		}
+		const { task } = await data.updateTaskWith(project, ids.taskId, (current) => {
+			if (!isDev3Variant(current)) throw new Error("Only a harness task has a conversation");
+			return { updates: { configId: change(current) }, result: null };
+		});
+		getPushMessage()?.("taskUpdated", { projectId: project.id, task });
+		return task;
+	},
 	saveThinkingLevel: (ids, level) => saveChoice(ids, { harnessThinkingLevel: level }),
 	saveAccount: (ids, account) => saveChoice(ids, account),
+	saveChoice: (ids, choice) => saveChoice(ids, choice),
 	headSha: async (worktreePath) => (await import("../git")).getHeadSha(worktreePath),
 };
 
@@ -173,7 +192,7 @@ async function harnessTask(params: { projectId: string; taskId: string }): Promi
 export async function enqueueHarnessPrompt(
 	task: Task,
 	text: string,
-	options: { first?: boolean; origin?: HarnessAgentMessagePart; chatId?: string } = {},
+	options: { first?: boolean; origin?: HarnessInboxOrigin; chatId?: string } = {},
 ): Promise<{ id: string }> {
 	const { chatId, ...delivery } = options;
 	const { project, task: fresh } = await harnessTask({ projectId: task.projectId, taskId: harnessConversationKey(task.id, chatId) });
@@ -235,19 +254,36 @@ export const harnessConversationHandlers = {
 		return conversations.models(params.accountId);
 	},
 	async setHarnessModel(params: { projectId: string; taskId: string; model: HarnessModelRef | null }) {
+		return inChoiceOrder(params, async () => {
+			const { project, task } = await harnessTask(params);
+			return conversations.setModel(project, task, params.model ?? null);
+		});
+	},
+	async setHarnessMode(params: { projectId: string; taskId: string; mode: Dev3Mode }) {
 		const { project, task } = await harnessTask(params);
-		return conversations.setModel(project, task, params.model ?? null);
+		return conversations.setMode(project, task, params.mode);
 	},
 	async setHarnessThinkingLevel(params: { projectId: string; taskId: string; level: HarnessThinkingLevel | null }) {
-		const { project, task } = await harnessTask(params);
-		return conversations.setThinkingLevel(project, task, params.level ?? null);
+		return inChoiceOrder(params, async () => {
+			const { project, task } = await harnessTask(params);
+			return conversations.setThinkingLevel(project, task, params.level ?? null);
+		});
+	},
+	async setHarnessAccount(params: { projectId: string; taskId: string; accountId: string; model: HarnessModelRef | null; level: HarnessThinkingLevel | null }) {
+		if (typeof params.accountId !== "string" || !params.accountId) throw new Error("Name the account to switch to");
+		return inChoiceOrder(params, async () => {
+			const { project, task } = await harnessTask(params);
+			return conversations.setAccount(project, task, params.accountId, params.model ?? null, params.level ?? null);
+		});
 	},
 	async sendHarnessMessage(params: { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] }) {
+		// A message sent right after an account, model or effort pick runs on that pick, never the one it replaced.
+		await afterChoices(params);
 		const { project, task } = await harnessTask(params);
 		assertAwake(task);
 		// The user's own message: a task they still write to is not being torn down.
 		conversations.reopen(task.id);
-		const sent = await conversations.send(project, task, params.text, { images: params.images, pastes: params.pastes });
+		const sent = await conversations.sendOrQueue(project, task, params.text, { images: params.images, pastes: params.pastes });
 		const id = harnessChatId(task.id);
 		if (id && chatOf(task, id).continuationError) {
 			await updateChat(project, task.id, (chat) => ({ ...chat, continuationError: undefined }));
@@ -328,6 +364,13 @@ export const harnessConversationHandlers = {
 		conversations.reopen(task.id);
 		return conversations.answer(project, task, params.toolCallId, choice);
 	},
+	async dismissHarnessQuestion(params: { projectId: string; taskId: string; toolCallId: string }) {
+		const { project, task } = await harnessTask(params);
+		assertAwake(task);
+		if (typeof params.toolCallId !== "string" || !params.toolCallId) throw new Error("A dismissal names the question");
+		conversations.reopen(task.id);
+		return conversations.dismissQuestion(project, task, params.toolCallId);
+	},
 	async decideHarnessApproval(params: { projectId: string; taskId: string; parkedAt: string; argsHashes: string[]; run: boolean }) {
 		const { project, task } = await harnessTask(params);
 		assertAwake(task);
@@ -404,5 +447,9 @@ export const harnessConversationHandlers = {
 	async abortHarnessTurn(params: { projectId: string; taskId: string; runId?: string }) {
 		const { task } = await harnessTask(params);
 		return { aborted: conversations.abort(task.id, "user", params.runId) };
+	},
+	async abortHarnessToolCall(params: { projectId: string; taskId: string; runId: string; toolCallId: string; subagentId?: string }) {
+		const { task } = await harnessTask(params);
+		return { outcome: await conversations.abortToolCall(task.id, params.runId, params.toolCallId, params.subagentId) };
 	},
 };

@@ -30,7 +30,7 @@ import {
 	taskUsesWorktree,
 	taskResetConsentMatches,
 } from "../../shared/types";
-import { voidAgentRequestsForTask } from "../agent-requests";
+import { completionAskAbsorbsMergeOffer, voidAgentRequestsForTask } from "../agent-requests";
 import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { assertLaunchAgentsInstalled } from "../agent-launch-availability";
 import { requestGracefulAgentExit } from "../agent-graceful-exit";
@@ -81,6 +81,7 @@ import {
 	launchTaskPty,
 	resolveResumeTargets,
 	restoreReopenedExtraPanes,
+	taskTerminalAlive,
 	agentOfLegacyPane,
 	savedAgentVerdict,
 } from "../rpc-handlers/tmux-pty";
@@ -117,6 +118,11 @@ import {
 import { headlessScriptFiles, runHeadlessScript, type HeadlessScriptFiles } from "./headless-script-run";
 import { runDev3Setup } from "./dev3-setup";
 import { getMergeCompletionFingerprint } from "./merge-fingerprint";
+import { reclaimRefusalFlags } from "./reclaim-refusal";
+import { isRecoveredLaunch, markRecoveredLaunch, RECOVERED_LAUNCH_NOTE } from "../recovered-launch";
+import { invalidateTaskLaunches } from "../task-launch-generation";
+import { forgetLaunchedRun, launchedRun, noteLaunchedRun, PREPARED_PERSIST_FAILED_REASON } from "./launched-runs";
+import { lifecycleStateFromTask } from "./state";
 import type {
 	LifecycleColumn,
 	LifecycleEvent,
@@ -386,7 +392,7 @@ async function launchReopenedMain(
 	agentId: string | null | undefined,
 	configId: string | null | undefined,
 	resume: boolean,
-	extraOpts: { branchName?: string },
+	extraOpts: { branchName?: string; onAgentStarted?: () => void },
 	opts: Parameters<typeof launchTaskPty>[7],
 ): Promise<void> {
 	try {
@@ -405,7 +411,7 @@ async function launchReopenedMain(
  * conversation. `task.agentId` is the card's agent — the last extra spawned — so it names no main:
  * the first saved slot (the main pane, else whichever pane is first) launches on its own agent.
  */
-async function launchReopenedPty(rootProject: Project, project: Project, task: Task, worktreePath: string, launch: PreparationLaunch, extraOpts: { branchName?: string }): Promise<void> {
+async function launchReopenedPty(rootProject: Project, project: Project, task: Task, worktreePath: string, launch: PreparationLaunch, extraOpts: { branchName?: string; onAgentStarted?: () => void }): Promise<void> {
 	// A column agent is a one-shot reviewer of a board column, not a saved agent: resume skips it too.
 	const saved = task.sessionState?.panes ?? [];
 	const panes = saved.filter((pane) => !pane.columnAgent);
@@ -494,6 +500,88 @@ async function runCowClones(project: Project, task: Task, worktreePath: string, 
 	getPushMessage()?.("taskUpdated", { projectId: project.id, task: updated });
 }
 
+/** Pauses before each attempt to save a prepared task; each attempt gets `PREPARED_PERSIST_TIMEOUT_MS`. */
+const PREPARED_PERSIST_DELAYS_MS = [0, 1_000, 3_000];
+const PREPARED_PERSIST_TIMEOUT_MS = 20_000;
+/** After a whole round failed, the recorded success is saved again after this pause, doubling up to 4x. */
+const PREPARED_RESAVE_DELAY_MS = 15_000;
+const DEFAULT_PREPARED_PERSIST_TIMING = { delays: PREPARED_PERSIST_DELAYS_MS, timeoutMs: PREPARED_PERSIST_TIMEOUT_MS, resaveDelayMs: PREPARED_RESAVE_DELAY_MS };
+let preparedPersistTiming = DEFAULT_PREPARED_PERSIST_TIMING;
+
+export function setPreparedPersistTimingForTests(timing: typeof DEFAULT_PREPARED_PERSIST_TIMING | null): void {
+	preparedPersistTiming = timing ?? DEFAULT_PREPARED_PERSIST_TIMING;
+}
+
+/** Writes `updates` only while the stored card is still preparing `runId`; null when it moved on. */
+async function writeIfRunCurrent(project: Project, taskId: string, runId: string, updates: Partial<Task>): Promise<Task | null> {
+	let stale = false;
+	const { task } = await data.updateTaskWith(project, taskId, (current) => {
+		const runtime = lifecycleStateFromTask(project, current).runtime;
+		stale = runtime.phase !== "preparing" || runtime.runId !== runId;
+		return { updates: stale ? {} : updates, result: null };
+	});
+	return stale ? null : task;
+}
+
+/**
+ * A whole round of saving a started task failed. Badge once, keep showing its running agent, then
+ * dispatch the recorded success again after a pause, until it lands or the run stops being current.
+ */
+function retryPreparedSave(ctx: LifecycleExecutionContext, runId: string): void {
+	const taskId = ctx.task.id;
+	const run = launchedRun(taskId, runId);
+	if (!run) return;
+	run.failedSaves += 1;
+	if (run.failedSaves === 1) pushCliAttention({ taskId, projectId: ctx.task.projectId, reason: PREPARED_PERSIST_FAILED_REASON });
+	const delay = preparedPersistTiming.resaveDelayMs * 2 ** Math.min(run.failedSaves - 1, 2);
+	// The pause is a timer, not detached work: nothing waits on it, and a forgotten run makes it a no-op.
+	setTimeout(() => ctx.hooks.runDetached((async () => {
+		if (launchedRun(taskId, runId) !== run) return;
+		const stored = await data.getTask(ctx.project, taskId);
+		const runtime = lifecycleStateFromTask(ctx.project, stored).runtime;
+		if (runtime.phase !== "preparing" || runtime.runId !== runId) {
+			// A late attempt landed meanwhile, or the card moved on: nothing left to save.
+			forgetLaunchedRun(taskId, runId);
+			getPushMessage()?.("taskUpdated", { projectId: ctx.project.id, task: stored });
+			return;
+		}
+		await ctx.hooks.dispatchFollowUp(ctx.project.id, taskId, run.succeeded, stored);
+	})().catch((error) => log.warn("Saving the started task again failed", { taskId: taskId.slice(0, 8), error: String(error) }))), delay);
+}
+
+/** The card as it will read once saved, pushed while the save is stuck: its running agent can be opened. */
+function pushLaunchedView(project: Project, task: Task, updates: Partial<Task>): void {
+	getPushMessage()?.("taskUpdated", { projectId: project.id, task: { ...task, ...updates } });
+}
+
+/**
+ * The write that turns a prepared task into a running one, after its agent already started: a stalled
+ * write must not keep the card preparing forever. An attempt past its time box may still land later,
+ * which writes the same row.
+ */
+async function persistPreparedTask(taskId: string, write: () => Promise<Task | null>, onFirstFailure: () => void): Promise<Task | null> {
+	let lastError: unknown = null;
+	for (const [attempt, delay] of preparedPersistTiming.delays.entries()) {
+		if (attempt === 1) onFirstFailure();
+		if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		try {
+			return await Promise.race([
+				write(),
+				new Promise<never>((_, reject) => {
+					timer = setTimeout(() => reject(new Error(`saving the prepared task took over ${preparedPersistTiming.timeoutMs} ms`)), preparedPersistTiming.timeoutMs);
+				}),
+			]);
+		} catch (error) {
+			lastError = error;
+			log.warn("Saving the prepared task failed; retrying", { taskId: taskId.slice(0, 8), attempt: attempt + 1, error: String(error) });
+		} finally {
+			clearTimeout(timer);
+		}
+	}
+	throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
 async function preparationStep<T>(
 	task: Task,
 	runId: string,
@@ -533,6 +621,24 @@ async function preparationStep<T>(
 		});
 		throw error;
 	}
+}
+
+function preparationSucceededEvent(effect: Extract<LifecycleEffect, { type: "prepareTask" }>, worktreePath: string, branchName: string | null) {
+	return {
+		type: "preparationSucceeded",
+		runId: effect.runId,
+		worktreePath,
+		branchName,
+		origin: effect.origin,
+		target: effect.target,
+		mode: effect.successPatch,
+		columnReserved: effect.columnReserved,
+	} as const;
+}
+
+/** From the moment its agent's session is confirmed, Cancel preparation saves the start instead of stopping it. */
+function agentStarted(task: Task, effect: Extract<LifecycleEffect, { type: "prepareTask" }>, worktreePath: string, branchName: string | null): () => void {
+	return () => noteLaunchedRun(task.id, preparationSucceededEvent(effect, worktreePath, branchName));
 }
 
 async function prepareTask(
@@ -590,7 +696,7 @@ async function prepareTask(
 				runDev3Setup(project, launchProject, task, workDir, effect.runId, opsWorktree?.branchName)
 			));
 			if (!harness) await preparationStep(task, effect.runId, "launching-pty", "launchTaskPty", async () => {
-				const extraOpts = opsWorktree ? { branchName: opsWorktree.branchName } : {};
+				const extraOpts = { ...(opsWorktree ? { branchName: opsWorktree.branchName } : {}), onAgentStarted: agentStarted(task, effect, workDir, opsWorktree?.branchName ?? null) };
 				if (effect.isReopen) {
 					await launchReopenedPty(project, launchProject, task, workDir, launch, extraOpts);
 					return;
@@ -613,10 +719,11 @@ async function prepareTask(
 			"creating-worktree",
 			"createWorktree",
 			() => launch.label === "variant" || launch.label === "attempt"
-				? git.createWorktree(resolvedProject, task, launch.existingBranch ?? undefined, launch.variantBranchName)
-				: git.createWorktree(resolvedProject, task, launch.existingBranch ?? undefined),
+				? git.createWorktree(resolvedProject, task, launch.existingBranch ?? undefined, launch.variantBranchName, { terminalAlive: () => taskTerminalAlive(task) })
+				: git.createWorktree(resolvedProject, task, launch.existingBranch ?? undefined, undefined, { terminalAlive: () => taskTerminalAlive(task) }),
 		);
 		if (worktree.variantBranchesKept) await noteFreshVariantBranch(project, task, worktree.variantBranchesKept);
+		markRecoveredLaunch(task.id, worktree.adopted === true);
 		const resolved = await preparationStep(
 			task,
 			effect.runId,
@@ -624,7 +731,8 @@ async function prepareTask(
 			"resolveOperationalProjectConfig",
 			() => resolveOperationalProjectConfig(resolvedProject, worktree.worktreePath, { foreignCode: task.foreignCode }),
 		);
-		if (resolved.sparseCheckoutEnabled && resolved.sparseCheckoutPaths?.length) {
+		// A folder taken back from an earlier run already had both, and a clone replaces its paths.
+		if (!worktree.adopted && resolved.sparseCheckoutEnabled && resolved.sparseCheckoutPaths?.length) {
 			await preparationStep(
 				task,
 				effect.runId,
@@ -633,7 +741,7 @@ async function prepareTask(
 				() => git.applySparseCheckout(worktree.worktreePath, resolved.sparseCheckoutPaths!),
 			);
 		}
-		await preparationStep(
+		if (!worktree.adopted) await preparationStep(
 			task,
 			effect.runId,
 			"cloning-shared-paths",
@@ -649,15 +757,21 @@ async function prepareTask(
 			"launching-pty",
 			"launchTaskPty",
 			async () => {
-				const extraOpts = { branchName: worktree.branchName };
+				const extraOpts = { branchName: worktree.branchName, onAgentStarted: agentStarted(task, effect, worktree.worktreePath, worktree.branchName) };
+				// A taken-back folder runs no setup: it could overwrite the kept work.
 				if (effect.isReopen) {
-					await launchReopenedPty(project, resolved, task, worktree.worktreePath, launch, extraOpts);
+					await launchReopenedPty(project, worktree.adopted ? { ...resolved, setupScript: "" } : resolved, task, worktree.worktreePath, launch, extraOpts);
+					return;
+				}
+				// Nor does it get the assignment again: the agent is told to wait for the user.
+				if (worktree.adopted) {
+					await launchTaskPty(resolved, { ...task, description: RECOVERED_LAUNCH_NOTE }, worktree.worktreePath, launch.agentId, launch.configId, false, false, extraOpts);
 					return;
 				}
 				await launchTaskPty(resolved, taskWithLaunchDescription(task), worktree.worktreePath, launch.agentId, launch.configId, true, false, extraOpts);
 			},
 		);
-		return worktree;
+		return { worktreePath: worktree.worktreePath, branchName: worktree.branchName };
 	}, reportStage);
 }
 
@@ -1060,7 +1174,7 @@ export async function activateTask(
 	opts?: { isReopen?: boolean },
 ): Promise<{ worktreePath: string; branchName: string | null }> {
 	const runId = crypto.randomUUID();
-	return prepareTask(project, task, {
+	const { worktreePath, branchName } = await prepareTask(project, task, {
 		type: "prepareTask",
 		runId,
 		origin: { status: task.status, customColumnId: task.customColumnId ?? null },
@@ -1077,6 +1191,7 @@ export async function activateTask(
 		},
 		onError: "abort",
 	}, async () => {});
+	return { worktreePath, branchName };
 }
 
 async function killPreparationProcesses(taskId: string): Promise<void> {
@@ -1143,6 +1258,9 @@ function pushEffect(effect: Extract<LifecycleEffect, { type: "push" }>, ctx: Lif
 			return;
 		case "branchMerged": {
 			const { finding, noticeOnly, shouldNotify } = effect.payload;
+			// Checked here, synchronously before the push: the prompt is already saved
+			// unanswered, so the agent's decline can answer it and a restart re-offers it.
+			if (!noticeOnly && completionAskAbsorbsMergeOffer(ctx.sourceTask.id)) return;
 			const payload: BunMessagePayload<"branchMerged"> = {
 				taskId: ctx.sourceTask.id,
 				projectId: ctx.project.id,
@@ -1317,16 +1435,7 @@ export async function executeLifecycleEffect(
 							});
 					}
 				});
-				return {
-					type: "preparationSucceeded",
-					runId: effect.runId,
-					worktreePath: prepared.worktreePath,
-					branchName: prepared.branchName,
-					origin: effect.origin,
-					target: effect.target,
-					mode: effect.successPatch,
-					columnReserved: effect.columnReserved,
-				};
+				return preparationSucceededEvent(effect, prepared.worktreePath, prepared.branchName);
 			};
 			if (effect.awaitCompletion) {
 				try {
@@ -1352,7 +1461,7 @@ export async function executeLifecycleEffect(
 							error: error instanceof Error ? error.message : String(error),
 							origin: effect.origin,
 							target: effect.target,
-							...(error instanceof Error && error.name === "WorkspaceReclaimRefusedError" ? { preserveWorkspace: true } : {}),
+							...reclaimRefusalFlags(error),
 						}, ctx.stateTask),
 					)
 					.catch((error) => {
@@ -1368,6 +1477,9 @@ export async function executeLifecycleEffect(
 			await requestGracefulAgentExit(ctx.sourceTask);
 			return {};
 		case "destroyTaskPty":
+			// Whatever a launch still has in flight must not write onto, or into, what replaces this terminal.
+			invalidateTaskLaunches(ctx.sourceTask.id);
+			forgetLaunchedRun(ctx.sourceTask.id);
 			// A harness turn writes into the worktree from its worker: it ends before anything below removes it.
 			if (isDev3Variant(ctx.sourceTask)) await stopHarnessTaskTurn(ctx.sourceTask.id);
 			if (ctx.sourceTask.harnessChats?.length) {
@@ -1640,9 +1752,22 @@ export async function executeLifecycleEffect(
 					...(effect.guards?.ifStatus ? { ifStatus: effect.guards.ifStatus } : {}),
 					...(effect.guards?.ifStatusNot ? { ifStatusNot: effect.guards.ifStatusNot } : {}),
 				};
-			const persisted = Object.keys(guards).length > 0
-				? await data.updateTask(ctx.project, ctx.task.id, updates, guards)
-				: await data.updateTask(ctx.project, ctx.task.id, updates);
+			const expectedRunId = effect.expectedRunId;
+			const write = (): Promise<Task | null> => expectedRunId
+				? writeIfRunCurrent(ctx.project, ctx.task.id, expectedRunId, updates)
+				: Object.keys(guards).length > 0
+					? data.updateTask(ctx.project, ctx.task.id, updates, guards)
+					: data.updateTask(ctx.project, ctx.task.id, updates);
+			const stuckTask = ctx.task;
+			const written = effect.retry
+				? await persistPreparedTask(ctx.task.id, write, () => pushLaunchedView(ctx.project, stuckTask, updates))
+				: await write();
+			if (expectedRunId) forgetLaunchedRun(ctx.task.id, expectedRunId);
+			if (written === null) {
+				log.warn("Prepared task not saved: the card no longer prepares this run", { taskId: ctx.task.id.slice(0, 8), runId: expectedRunId });
+				return { stop: true };
+			}
+			const persisted = written;
 			const accepted = persisted.status === effect.column.status
 				&& (persisted.customColumnId ?? null) === effect.column.customColumnId;
 			if (!accepted) {
@@ -1797,8 +1922,10 @@ export async function executeLifecycleEffect(
 		case "queueLaunchPrompt":
 			{
 				const fresh = await data.getTask(ctx.project, ctx.task.id);
+				// A taken-back folder's agent gets the recovery note, never its assignment again.
+				const prompt = isRecoveredLaunch(fresh.id) ? { ...fresh, description: RECOVERED_LAUNCH_NOTE } : fresh;
 				if (isDev3Variant(fresh)) {
-					await (await import("../harness-launch-prompt")).queueHarnessLaunchPrompt(fresh, { runId: effect.runId, withDescription: effect.withDescription });
+					await (await import("../harness-launch-prompt")).queueHarnessLaunchPrompt(prompt, { runId: effect.runId, withDescription: effect.withDescription });
 				}
 			}
 			return {};
@@ -1812,6 +1939,9 @@ export async function executeLifecycleEffect(
 					.then((m) => m.fireArmedMessageDraft(ctx.project, ctx.task.id))
 					.catch((err) => log.warn("Armed message draft could not be fired", { taskId: ctx.task.id.slice(0, 8), error: String(err) }));
 			}
+			return {};
+		case "retryPreparedSave":
+			retryPreparedSave(ctx, effect.runId);
 			return {};
 		case "raisePrAttention":
 			pushCliAttention({ taskId: ctx.task.id, projectId: ctx.task.projectId, reason: effect.reason });

@@ -5,10 +5,12 @@ import type { Handler } from "./shared";
 import { requirePaneTask } from "./task-resolution";
 import { assertTaskHasTerminal, NO_PANE_REFUSAL } from "../dev3-task-terminal";
 import { withAgentPanes } from "../agent-message-target";
+import { hasExternalAgents } from "../../shared/dev3-agent";
 
 async function requireTerminalPaneTask(params: Record<string, unknown>) {
 	const found = await requirePaneTask(params);
-	assertTaskHasTerminal(found.task, NO_PANE_REFUSAL);
+	// A dev3 task has panes only while terminal agents that joined it run.
+	if (!hasExternalAgents(found.task)) assertTaskHasTerminal(found.task, NO_PANE_REFUSAL);
 	return found;
 }
 

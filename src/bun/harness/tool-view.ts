@@ -7,6 +7,7 @@ import { visibleApprovalText } from "../../shared/visible-text";
 import { SUBAGENT_TOOL } from "./protocol";
 import type { HarnessBlock, HarnessSubagentSummary, HarnessSubagentUsage, HarnessToolResult, HarnessTranscriptMessage, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import { ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON } from "./turn";
+import { USER_ABORTED_DETAIL } from "./tool-abort";
 
 /** Results dev3's own extensions give a call they held back. */
 const NOT_RUN_REASONS: ReadonlySet<string> = new Set([
@@ -155,7 +156,8 @@ function timing(value: unknown): number | undefined {
 
 export function toolResultView(result: unknown, isError: boolean, source: ToolResultSource = {}): HarnessToolResult {
 	const { toolName, entryId } = source;
-	const { content, details } = (result ?? {}) as { content?: unknown; details?: { patch?: unknown } };
+	const { content, details } = (result ?? {}) as { content?: unknown; details?: { patch?: unknown; [USER_ABORTED_DETAIL]?: unknown } };
+	const userAborted = isError && details?.[USER_ABORTED_DETAIL] === true;
 	const patch = typeof details?.patch === "string" && details.patch ? clipMiddle(details.patch, TOOL_PATCH_LIMIT) : undefined;
 	const text = contentText(content);
 	const notRun = isError && NOT_RUN_REASONS.has(text);
@@ -171,6 +173,7 @@ export function toolResultView(result: unknown, isError: boolean, source: ToolRe
 		...(subagent ? { subagent } : {}),
 		...(durationMs !== undefined ? { durationMs } : {}),
 		...(exitCode !== undefined ? { exitCode } : {}),
+		...(userAborted ? { userAborted: true as const } : {}),
 		...(!isSubagent && text.length > TOOL_TEXT_LIMIT ? { lines: lineCount(text) } : {}),
 	};
 }

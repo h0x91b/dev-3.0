@@ -2,8 +2,9 @@ import { useEffect, useRef } from "react";
 import type { Dispatch, DragEvent, MutableRefObject } from "react";
 import { ACTIVE_STATUSES, type CodingAgent, type Project, type Task } from "../../shared/types";
 import { harnessConversationKey } from "../../shared/harness-chats";
-import { useWorkspaceChats } from "../harness/chat-selection";
+import { markDev3TerminalEnded, markTaskTerminalEnded, useDev3TaskTerminal, useWorkspaceChats } from "../harness/chat-selection";
 import { useAgents } from "../hooks/useAgents";
+import { DEV3_CONVERSATION_TAB, Dev3TaskTabs } from "./Dev3TaskTabs";
 import { TaskAgentTabs, agentTabId } from "./TaskAgentTabs";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { getTaskOpenMode, taskClosedHomeRoute, type AppAction, type Route } from "../state";
@@ -106,13 +107,18 @@ function TaskWorkspacePane({
 	// remount because that would mutate user-owned tmux state.
 	// A dev3 task has no terminal: its agent runs inside dev3.
 	const standalone = isDev3Variant(task);
-	const { chats, chat } = useWorkspaceChats(task);
+	const { chats, chat, primary: chatPrimary, terminal, reopened } = useWorkspaceChats(task);
 	const tabbed = !!chats?.length && !!task && !task.hibernated && !task.preparing && !task.shuttingDown && ACTIVE_STATUSES.includes(task.status);
 	const selected = tabbed ? chat : undefined;
+	// Once a chat took over, the terminal is optional: its end never offers to close the task or revives its agent.
+	const secondary = tabbed ? chatPrimary : undefined;
+	const terminalMounted = !secondary || terminal !== "ended";
+	// Terminal agents that joined a dev3 task get a Terminal tab beside its conversation, which stays primary.
+	const joined = useDev3TaskTerminal(standalone ? task : undefined);
 	const conversationKey = harnessConversationKey(taskId, selected?.id);
-	const harness = standalone || !!selected;
+	const harness = (standalone && !joined.selected) || !!selected;
 	const agents = useAgents(selected?.handoff !== undefined);
-	const terminalVisible = !inlineDiffRequest && !standalone;
+	const terminalVisible = !inlineDiffRequest && (!standalone || joined.selected);
 	useEffect(() => {
 		if (!terminalVisible || skipCopyModeReset) return;
 		api.request.exitCopyModeAllPanes({ taskId }).catch(() => {
@@ -141,14 +147,17 @@ function TaskWorkspacePane({
 	}, [inlineDiffRequest, harness]);
 
 	const panel = (id?: string) => {
-		if (!tabbed) return {};
+		if (!tabbed && !joined.shown) return {};
 		const tab = agentTabId(taskId, id);
 		return { role: "tabpanel", id: `${tab}-panel`, "aria-labelledby": tab };
 	};
 
 	return (
 		<div ref={workspaceRef} className="relative flex h-full w-full flex-col overflow-hidden" data-task-workspace={taskId} data-help-id={immersive ? undefined : "terminal.task"} data-tour-anchor={immersive ? undefined : "task.terminal"}>
-			{tabbed && !inlineDiffRequest && <TaskAgentTabs key={task.id} task={task} chats={chats} selected={selected} dispatch={dispatch} />}
+			{joined.shown && !inlineDiffRequest && task && <Dev3TaskTabs task={task} terminalSelected={joined.selected} />}
+			{tabbed && !inlineDiffRequest && (
+				<TaskAgentTabs key={task.id} task={task} chats={chats} selected={selected} primary={secondary} terminal={secondary ? terminal : "shown"} dispatch={dispatch} />
+			)}
 			<div
 				className={inlineDiffRequest ? "hidden" : "relative flex min-h-0 min-w-0 flex-1"}
 				// A dev3 task has no worktree upload: a file that misses the conversation and lands on the dock must not
@@ -164,7 +173,7 @@ function TaskWorkspacePane({
 				   then remounts again once the new url arrives — producing
 				   the "clean of screen of the task we leave" flicker. */}
 				{standalone && (
-					<div className="flex min-w-0 min-h-0 flex-1 flex-col">
+					<div {...panel(joined.shown ? DEV3_CONVERSATION_TAB : undefined)} inert={joined.selected} className={joined.selected ? "hidden" : "flex min-w-0 min-h-0 flex-1 flex-col"}>
 						{/* Preparing (its setup script can run for minutes): progress and Cancel, like a terminal task's. */}
 						{task?.preparing && project ? (
 							<TaskPreparingView
@@ -176,58 +185,92 @@ function TaskWorkspacePane({
 								}}
 							/>
 						) : (
-							<HarnessConversationView
+							// Same explorer as a terminal task's; no yazi, which needs a terminal. Insert path reaches the composer.
+							<TerminalCompanion
 								projectId={projectId}
 								taskId={taskId}
-								navigate={navigate}
-								hibernated={task?.hibernated === true}
-								review={task?.review}
-								onWake={async () => dispatch({ type: "updateTask", task: await api.request.wakeDev3Task({ projectId, taskId }) })}
-							/>
+								rootLabel={task?.branchName ?? task?.title ?? ""}
+								enabled={!immersive && !isNarrow && !!task?.worktreePath}
+								rootSectionLabel={task?.branchName ?? undefined}
+								onEditFolders={() => navigate({ screen: "project-settings", projectId, tab: "project" })}
+							>
+								<HarnessConversationView
+									projectId={projectId}
+									taskId={taskId}
+									navigate={navigate}
+									hibernated={task?.hibernated === true}
+									review={task?.review}
+									onWake={async () => dispatch({ type: "updateTask", task: await api.request.wakeDev3Task({ projectId, taskId }) })}
+								/>
+							</TerminalCompanion>
 						)}
+					</div>
+				)}
+				{standalone && joined.shown && task && (
+					<div {...panel()} inert={!joined.selected} className={joined.selected ? "flex min-w-0 min-h-0 flex-1 flex-col" : "hidden"}>
+						<TaskTerminal
+							key={taskId}
+							projectId={projectId}
+							taskId={taskId}
+							tasks={tasks}
+							projects={projects}
+							navigate={navigate}
+							dispatch={dispatch}
+							hideInfoPanel
+							background={!joined.selected}
+							secondary
+							onEnded={() => markDev3TerminalEnded(task)}
+						/>
 					</div>
 				)}
 				{!standalone && (
-					<div {...panel()} inert={!!selected} className={selected ? "hidden" : "flex min-w-0 min-h-0 flex-1 flex-col"}>
-						<TerminalCompanion
-							projectId={projectId}
-							taskId={taskId}
-							rootLabel={task?.branchName ?? task?.title ?? ""}
-							enabled={!immersive && !isNarrow && !!task?.worktreePath}
-							onOpenYazi={task ? yazi.launch : undefined}
-							rootSectionLabel={task?.branchName ?? undefined}
-							onEditFolders={() => navigate({ screen: "project-settings", projectId, tab: "project" })}
-						>
-							<TaskTerminal
-								key={taskId}
-								projectId={projectId}
-								taskId={taskId}
-								tasks={tasks}
-								projects={projects}
-								navigate={navigate}
-								dispatch={dispatch}
-								hideInfoPanel
-								background={!!selected}
-							/>
-						</TerminalCompanion>
-						{yazi.dialog}
-					</div>
-				)}
-				{tabbed && chats.map((entry) => (
-					<div key={entry.id} {...panel(entry.id)} className={entry === selected ? "flex min-w-0 min-h-0 flex-1 flex-col" : "hidden"}>
-						{entry === selected && (
-							<HarnessConversationView
-								projectId={projectId}
-								taskId={conversationKey}
-								navigate={navigate}
-								review={task.review}
-								chat={entry}
-								handoffSource={handoffSourceName(task, agents)}
-							/>
+					// One explorer for the terminal and its chat tabs: switching tabs never moves the tree.
+					<TerminalCompanion
+						projectId={projectId}
+						taskId={taskId}
+						rootLabel={task?.branchName ?? task?.title ?? ""}
+						enabled={!immersive && !isNarrow && !!task?.worktreePath}
+						// yazi opens in the terminal, which a selected chat tab hides.
+						onOpenYazi={task && terminalMounted && !selected ? yazi.launch : undefined}
+						rootSectionLabel={task?.branchName ?? undefined}
+						onEditFolders={() => navigate({ screen: "project-settings", projectId, tab: "project" })}
+					>
+						{terminalMounted && (
+							<div {...panel()} inert={!!selected} className={selected ? "hidden" : "flex min-w-0 min-h-0 flex-1 flex-col"}>
+								<TaskTerminal
+									key={taskId}
+									projectId={projectId}
+									taskId={taskId}
+									tasks={tasks}
+									projects={projects}
+									navigate={navigate}
+									dispatch={dispatch}
+									hideInfoPanel
+									background={!!selected}
+									secondary={!!secondary}
+									reopened={reopened}
+									onEnded={secondary ? () => markTaskTerminalEnded(taskId, secondary.id) : undefined}
+								/>
+								{yazi.dialog}
+							</div>
 						)}
-					</div>
-				))}
-				<TaskDock key={conversationKey} taskId={conversationKey} covered={!!inlineDiffRequest || immersive} canDock={!isNarrow} task={task} dev3={harness} chatTab={!!selected} paneWidth={paneWidth} />
+						{tabbed && chats.map((entry) => (
+							<div key={entry.id} {...panel(entry.id)} className={entry === selected ? "flex min-w-0 min-h-0 flex-1 flex-col" : "hidden"}>
+								{entry === selected && (
+									<HarnessConversationView
+										projectId={projectId}
+										taskId={conversationKey}
+										navigate={navigate}
+										review={task.review}
+										chat={entry}
+										handoffSource={handoffSourceName(task, agents)}
+									/>
+								)}
+							</div>
+						))}
+					</TerminalCompanion>
+				)}
+				<TaskDock key={conversationKey} taskId={conversationKey} covered={!!inlineDiffRequest || immersive} canDock={!isNarrow} task={task} dev3={standalone || !!selected} chatTab={!!selected} paneWidth={paneWidth} />
 			</div>
 
 			{inlineDiffRequest && task && project && (

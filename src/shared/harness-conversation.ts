@@ -29,10 +29,23 @@ export interface HarnessToolResult {
 	exitCode?: number;
 	/** Lines of the whole text, set only when `text` was clipped: what a card counts ("184 lines") then. */
 	lines?: number;
+	/** The user aborted this call while it ran: `text` is its partial output, and the model was told not to rerun it. */
+	userAborted?: true;
 }
+
+/**
+ * The answer to the user's Abort of one running call. `aborting`: its cancel is on its way, the call settles as
+ * aborted. `not-running`: it already ended (or never started under that id). `stale`: the chat runs another turn, or
+ * none. `unsupported`: the tool cannot stop on its own. `ambiguous`: the provider gave two running calls one id.
+ * `unknown`: no id at all.
+ */
+export type HarnessToolAbortOutcome = "aborting" | "not-running" | "stale" | "unsupported" | "ambiguous" | "unknown";
 
 /** dev3's own tool that starts a subagent: the host and the renderer name it from here. */
 export const SUBAGENT_TOOL = "subagent";
+
+/** The tools a user may abort one call of while the turn goes on: both are dev3's own and stop on their signal. */
+export const ABORTABLE_TOOLS: ReadonlySet<string> = new Set(["bash", SUBAGENT_TOOL]);
 
 /** One subagent as its parent's stored result describes it: what its card shows once the turn is over. */
 export interface HarnessSubagentSummary {
@@ -102,6 +115,9 @@ export interface HarnessAgentMessagePart {
 	subject?: string;
 	body: string;
 }
+
+/** Known sender of a delivered prompt. Absence is never evidence of a human sender. */
+export type HarnessInboxOrigin = "user" | HarnessAgentMessagePart;
 
 /**
  * One piece of a user-role turn. Only the host makes an `agent-message` part, from what it recorded when it
@@ -322,8 +338,8 @@ export interface HarnessApproval {
 	calls: HarnessApprovalCall[];
 	/** When the host parked it: with the calls' hashes, what a decision is bound to (review 2577 W4). */
 	parkedAt: string;
-	/** Why it can no longer run: the worktree's HEAD moved, it waited past its age, or the task no longer asks first. Null while it can. */
-	expired: "head" | "age" | "off" | null;
+	/** Why it can no longer run: the worktree's HEAD moved, or it waited past its age. Null while it can. */
+	expired: "head" | "age" | null;
 	/** False when a call could not be shown in full: Run is not offered, the user can still decline or write. */
 	reviewable: boolean;
 	/** Asked inside the running turn (H4b-2b): answered there, or parked once `until` passes unanswered. */
@@ -336,6 +352,14 @@ export interface HarnessApproval {
 export interface HarnessApprovalBinding {
 	parkedAt: string;
 	argsHashes: string[];
+}
+
+/** A question closed without an answer: the user dismissed it, or the agent withdrew it with a short reason. */
+export interface HarnessClosedQuestion {
+	toolCallId: string;
+	by: "user" | "agent";
+	at: string;
+	reason?: string;
 }
 
 /** A question the agent asked with `ask_user`: its turn ended on it, and the user's next message answers it. */
@@ -361,9 +385,29 @@ export interface HarnessModelOption extends HarnessModelRef {
 	images?: true;
 }
 
+/**
+ * `wanted` as an account lists it: the exact provider and id, else the one entry with that id under another provider
+ * key (ChatGPT's `openai` vs Codex's `openai-codex`). Never a guess between two keys, never another model.
+ */
+export function sameModelOn<M extends HarnessModelRef>(models: readonly M[], wanted: HarnessModelRef): M | undefined {
+	const exact = models.find((model) => model.provider === wanted.provider && model.id === wanted.id);
+	if (exact) return exact;
+	const keyed = models.filter((model) => model.id === wanted.id);
+	return keyed.length === 1 ? keyed[0] : undefined;
+}
+
 /** pi's reasoning effort levels (`ThinkingLevel`), lowest first. */
 export const HARNESS_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export type HarnessThinkingLevel = (typeof HARNESS_THINKING_LEVELS)[number];
+
+/** The level pi runs for `level` on a model offering `levels` (pi-ai's `clampThinkingLevel`): the next one up, else down. */
+export function clampEffort(level: HarnessThinkingLevel, levels: readonly HarnessThinkingLevel[]): HarnessThinkingLevel | null {
+	if (levels.includes(level)) return level;
+	const at = HARNESS_THINKING_LEVELS.indexOf(level);
+	const up = HARNESS_THINKING_LEVELS.slice(at + 1).find((candidate) => levels.includes(candidate));
+	const down = HARNESS_THINKING_LEVELS.slice(0, at).reverse().find((candidate) => levels.includes(candidate));
+	return up ?? down ?? null;
+}
 
 export function isHarnessThinkingLevel(value: unknown): value is HarnessThinkingLevel {
 	return typeof value === "string" && (HARNESS_THINKING_LEVELS as readonly string[]).includes(value);
@@ -431,18 +475,46 @@ export interface HarnessComposerChoice {
 	model: HarnessModelRef | null;
 	/** Null: the account's default effort (its settings), else pi's. */
 	thinkingLevel: HarnessThinkingLevel | null;
+	/** What Default runs as on this account, from its settings.json; absent when dev3 cannot read them. */
+	effortDefaults?: HarnessEffortDefaults;
+}
+
+/** pi's `defaultThinkingLevel` and `modelThinkingLevels` (keyed `provider/id`) of an account's settings. */
+export interface HarnessEffortDefaults {
+	global: HarnessThinkingLevel | null;
+	models: Record<string, HarnessThinkingLevel>;
+}
+
+/** pi's own effort when no setting names one (`DEFAULT_THINKING_LEVEL`). */
+export const PI_DEFAULT_THINKING_LEVEL: HarnessThinkingLevel = "medium";
+
+/** The level Default runs on `model` (`thinkingLevelFor` in turn.ts), clamped to what the model offers; null without levels. */
+export function defaultEffortOf(
+	model: { provider: string; id: string; thinkingLevels?: readonly HarnessThinkingLevel[] } | undefined,
+	defaults: HarnessEffortDefaults | undefined,
+): HarnessThinkingLevel | null {
+	const levels = model?.thinkingLevels ?? [];
+	if (!model || levels.length === 0) return null;
+	const wanted = defaults?.models[`${model.provider}/${model.id}`] ?? defaults?.global ?? PI_DEFAULT_THINKING_LEVEL;
+	return clampEffort(wanted, levels);
 }
 
 export type HarnessAccountStatus = "ready" | "signed-out" | "removed" | "not-harness";
 
 export interface HarnessComposerState {
+	/** Effective tool policy, including restrictions. */
+	mode?: import("./dev3-agent").Dev3Mode;
+	modeLocked?: boolean;
 	/**
-	 * The variant's account: fixed at launch or by its first turn, the registry default until then; null when there is
-	 * none. `label` is the stored one once removed. `not-harness`: an id dev3 never fixed (a pre-#2578 pi account).
+	 * The conversation's account: picked at launch, stamped by its first turn, or switched in the composer; the registry
+	 * default until then; null when there is none. `label` is the stored one once removed. `not-harness`: an id dev3
+	 * never stamped (a pre-#2578 pi account).
 	 */
 	account: { id: string; label: string | null; email: string | null; signedIn: boolean; status: HarnessAccountStatus; signIns?: HarnessSignInKind[] } | null;
 	/** Null when that account cannot run a turn: the composer is disabled and names it. */
 	choice: HarnessComposerChoice | null;
+	/** Every dev3 harness account, to switch to from the composer; only a signed-in one can be picked. */
+	accounts?: HarnessComposerAccount[];
 }
 
 /** An installed extension whose agent part failed to load, and pi's error, raw: the view words it. */
@@ -523,12 +595,19 @@ export interface HarnessConversation {
 	runningRunId: string | null;
 	/** The running turn's unstored assistant message as streamed so far; later pushes continue it. Null with no turn. */
 	runningMessage: HarnessStreamBlock[] | null;
+	/** The running turn's calls that already ended while their batch goes on, by call id: the transcript has them only once all end. */
+	runningToolResults?: Record<string, HarnessToolResult>;
 	/** The running turn is the user's `/compact`. */
 	runningCompact?: true;
 	/** When the newest runs of this conversation started (ledger `run-start.at`), by run id: what tells stored messages apart by run. */
 	runStarts: Record<string, string>;
 	/** The running turn's numbers so far; later `turn-stats` pushes replace them. */
 	runningStats?: HarnessTurnStats;
+	/**
+	 * The account each run was sent on, by run id, as its label (the stored one once removed): the transcript marks where
+	 * it changed. A run from before the conversation could change account has none.
+	 */
+	runAccounts?: Record<string, string>;
 	/** The ended runs' numbers (ledger `run-end.stats`), by run id; a run from before dev3 kept them has none. */
 	runStats: Record<string, HarnessTurnStats>;
 	/** Approved MCP servers the ended runs could not use, by run id (ledger `run-end.mcp`); absent from an older host. */
@@ -543,6 +622,10 @@ export interface HarnessConversation {
 	queue: HarnessQueue;
 	/** The question the last turn ended on, while no turn has answered it; null while a turn runs. */
 	question: HarnessQuestion | null;
+	/** Questions closed unanswered in this conversation: their records say so instead of folding an answer. */
+	closedQuestions?: HarnessClosedQuestion[];
+	/** The user's answer to `question`, given while a turn ran beside it: it goes first when that turn ends. */
+	queuedAnswer?: { toolCallId: string; text: string };
 	/** The batch the last turn parked for the user's approval, while no turn has decided it. */
 	approval: HarnessApproval | null;
 	/** The newest turn failed to load this agent extension and never ran, until a later turn starts. */
@@ -619,6 +702,13 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "steer-delivered"; steerId: string; prompt: string; at: string; parts?: HarnessUserPart[]; images?: number }
 		/** The user restarted the task: what the view shows belongs to the old conversation. */
 		| { kind: "restarted" }
+		| { kind: "mode-changed"; mode: import("./dev3-agent").Dev3Mode }
+		/** The user dismissed the waiting question `toolCallId` without answering it: read the conversation again. */
+		| { kind: "question-closed"; toolCallId: string }
+		/** The user answered `toolCallId` while a turn ran beside it: the answer goes first when that turn ends. */
+		| { kind: "answer-queued"; toolCallId: string; answer: string }
+		/** The queued answer to `toolCallId` never reached the agent: the question closed first, or sending failed (`error`). */
+		| { kind: "answer-dropped"; toolCallId: string; answer: string; error?: string }
 		/** The running turn asks before a call that can change things (`approval.live`), or stopped asking (null). */
 		| { kind: "approval"; approval: HarnessApproval | null }
 		/**

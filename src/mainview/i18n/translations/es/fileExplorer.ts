@@ -23,6 +23,7 @@ const fileExplorer = {
 	"fileExplorer.copyRelativePath": "Copiar ruta relativa",
 	"fileExplorer.copyPath": "Copiar ruta",
 	"fileExplorer.insertPath": "Insertar ruta en la terminal",
+	"fileExplorer.insertPathMessage": "Insertar ruta en el mensaje",
 	"fileExplorer.openSystem": "Abrir con la app del sistema",
 	"fileExplorer.reveal": "Mostrar en el gestor de archivos",
 	"fileExplorer.revealFinder": "Mostrar en Finder",

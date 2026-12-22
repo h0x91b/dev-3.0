@@ -23,7 +23,9 @@ import { buildProjectTerminalEnv, buildTaskLifecycleEnv, generatedScriptLaunch, 
 import { sessionStateOrLostCodexPane } from "./resume";
 import { launchTaskPty } from "./task-launch";
 import { findTaskAcrossProjects, markTerminalAttached } from "./task-state";
-import { isDev3Variant } from "../../../shared/dev3-agent";
+import { hasExternalAgents, isDev3Variant } from "../../../shared/dev3-agent";
+import { attachDev3TerminalSession, forgetEndedDev3Terminal } from "./dev3-terminal";
+import { primaryChat } from "../../harness-sender";
 
 export async function openFileBrowser(params: { taskId: string; projectId: string }): Promise<{ notInstalled: true; installCommand: string; linuxHint?: boolean } | void> {
 	log.info("→ openFileBrowser", params);
@@ -135,6 +137,15 @@ export async function getPtyUrl(params: { taskId: string; resume?: boolean }) {
 		// A view that mounted before it knew the task's host asks for a terminal a harness task never has:
 		// nothing to launch, and nothing to complain about.
 		if (foundTask && isDev3Variant(foundTask)) {
+			// Its terminal lives only while agents that joined it run: reattach to that, never restore or launch one.
+			if (foundProject && await attachDev3TerminalSession(foundProject, foundTask)) {
+				log.info("Reattached to a dev3 task's terminal", { taskId: params.taskId.slice(0, 8) });
+				return { url: ptyWsUrl(pty.getPtyPort(), params.taskId) };
+			}
+			if (hasExternalAgents(foundTask)) {
+				await forgetEndedDev3Terminal(foundTask.id);
+				return { ended: true as const };
+			}
 			log.info("Harness task — no terminal to restore", { taskId: params.taskId.slice(0, 8) });
 			return { url: ptyWsUrl(pty.getPtyPort(), params.taskId) };
 		}
@@ -162,6 +173,11 @@ export async function getPtyUrl(params: { taskId: string; resume?: boolean }) {
 				? await nativeTaskPanesAlive(params.taskId)
 				: await pty.tmuxSessionExists(params.taskId, foundTask.tmuxSocket ?? DEFAULT_TMUX_SOCKET);
 
+			// Once a chat is primary the terminal is optional: opening a view never restores or launches it, only an explicit resume does.
+			if (!sessionAlive && !params.resume && primaryChat(foundTask)) {
+				log.info("Chat is primary and the terminal session is gone — nothing restored", { taskId: params.taskId.slice(0, 8) });
+				return { ended: true as const };
+			}
 			if (sessionAlive && identity === "native") {
 				// The host and shell outlived this app process — rebind to them. This
 				// must never go through launchTaskPty: creating a second session for a

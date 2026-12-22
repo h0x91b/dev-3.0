@@ -7,7 +7,7 @@ import { harnessTaskDataDir } from "../shared/project-storage";
 import type { Project, Task } from "../shared/types";
 import { agentPromptLedger } from "./agent-prompt-ledger";
 import * as data from "./data";
-import { harnessBoardMove, harnessIdleState, type HarnessTurnChange } from "./harness/board";
+import { closedQuestionReason, harnessBoardMove, harnessIdleState, type HarnessTurnChange } from "./harness/board";
 import { isOwnHarnessEnabled } from "./harness-visibility";
 import { isDev3Variant } from "../shared/dev3-agent";
 import { hookMoveKeepsCustomColumn } from "../shared/agent-hooks";
@@ -15,7 +15,7 @@ import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
 import { moveTask } from "./rpc-handlers";
 import { recordTaskActivity } from "./task-activity";
-import { raiseTurnAttention } from "./turn-attention";
+import { raiseTurnAttention, withdrawTurnAttention } from "./turn-attention";
 
 const log = createLogger("harness-turn-status");
 
@@ -27,6 +27,9 @@ function ownsCard(task: Task, key: string): boolean {
 
 async function applyMove(project: Project, task: Task, change: HarnessTurnChange): Promise<void> {
 	if (change.kind !== "idle") recordTaskActivity(task.id);
+	// The badge a closed question raised goes down with it, whatever the card does next.
+	const closed = closedQuestionReason(change);
+	if (closed) withdrawTurnAttention(task, closed);
 	const move = harnessBoardMove(change, task.status);
 	if (!move) return;
 	let updated = task;

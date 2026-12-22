@@ -19,6 +19,7 @@ import { taskWatchHandlers } from "./cli-socket/task-watch-commands";
 import { projectSettingsHandlers } from "./cli-socket/project-settings-commands";
 import { log, type Handler } from "./cli-socket/shared";
 import { statsHandlers } from "./cli-socket/stats-commands";
+import { taskWatchWakeHandlers } from "./cli-socket/task-watch-wake-commands";
 import { systemHandlers } from "./cli-socket/system-commands";
 import { taskHandlers } from "./cli-socket/task-commands";
 import { withQualifiedTaskRef } from "./cli-socket/task-resolution";
@@ -75,6 +76,7 @@ const handlers: Record<string, Handler> = {
 	...prWatchHandlers,
 	...taskWatchHandlers,
 	...statsHandlers,
+	...taskWatchWakeHandlers,
 	...systemHandlers,
 	...taskHandlers,
 	...epicHandlers,

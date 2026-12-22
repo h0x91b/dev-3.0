@@ -128,6 +128,7 @@ const pushMessageHandlers: Record<string, (payload: any) => void> = {
 	systemLoadUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:systemLoadUpdated", { detail: payload })),
 	agentRateLimitsUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:agentRateLimitsUpdated", { detail: payload })),
 	updateDownloadProgress: (payload) => window.dispatchEvent(new CustomEvent("rpc:updateDownloadProgress", { detail: payload })),
+	restartWaitChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:restartWaitChanged", { detail: payload })),
 	cloneProgress: (payload) => window.dispatchEvent(new CustomEvent("rpc:cloneProgress", { detail: payload })),
 	columnAgentFailed: (payload) => window.dispatchEvent(new CustomEvent("rpc:columnAgentFailed", { detail: payload })),
 	taskPreparationFailed: (payload) => window.dispatchEvent(new CustomEvent("rpc:taskPreparationFailed", { detail: payload })),
@@ -699,8 +700,8 @@ function initBrowserApi(): ApiShape {
 		// attaches to the same-origin upgrade request automatically.
 		async getPtyUrl(params: { taskId: string; resume?: boolean }) {
 			const result = await rpcRequest("getPtyUrl", params);
-			// If the server signals a recoverable session, pass it through
-			if (result && typeof result === "object" && "recoverable" in result) {
+			// A recovery offer or an ended session passes through; only a URL is rebuilt for this transport.
+			if (result && typeof result === "object" && ("recoverable" in result || "ended" in result)) {
 				return result;
 			}
 			// Otherwise build our own WS URL for the browser transport

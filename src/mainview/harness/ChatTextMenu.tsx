@@ -1,0 +1,434 @@
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { REVIEW_CHAT_EXCERPT_LIMIT } from "../../shared/review";
+import { useLocale, useT } from "../i18n";
+import { toast } from "../toast";
+import { copyTextKeepingSelection } from "../utils/clipboard";
+import { blockMarkdown, rangeMarkdown } from "./chat-text-markdown";
+import { type ChatSelection, chatTextBlockAt, rangeQuoteText, readChatSelection } from "./reply-selection";
+import { HarnessIcon } from "./HarnessIcon";
+import { chatAutoCopyEnabled } from "./selection-autocopy";
+
+const GAP = 6;
+const EDGE = 8;
+/** How long a selection must hold still, with no pointer down, before the menu shows (keyboard and touch selections). */
+const SETTLE_MS = 200;
+/** How long an item shows Copied before the menu closes. */
+const DONE_MS = 650;
+
+interface Box {
+	top: number;
+	left: number;
+	width: number;
+	height: number;
+}
+
+interface MenuState {
+	/** One finished selection or one clicked block: what every action of this menu acts on, read when it opened. */
+	key: string;
+	excerpt: string;
+	markdown: string;
+	quotable: boolean;
+	/** The selection itself, still on screen, or the block a right-click with nothing selected acts on. */
+	origin: "selection" | "block";
+	range: Range | null;
+	block: Element | null;
+	/** Content coordinates of the scroller: below = where the menu starts, above = where a flipped menu ends. */
+	below: number;
+	above: number;
+	x: number;
+	centred: boolean;
+	highlight: Box | null;
+	autoCopied: boolean;
+	done: "copy" | "markdown" | null;
+}
+
+type Placement = Pick<MenuState, "below" | "above" | "x" | "centred" | "highlight">;
+
+function selectionKey(range: Range, excerpt: string): string {
+	return `${range.startOffset}:${range.endOffset}:${excerpt}`;
+}
+
+function inside(range: Range, x: number, y: number): boolean {
+	const rects = typeof range.getClientRects === "function" ? Array.from(range.getClientRects()) : [];
+	return rects.some((rect) => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom);
+}
+
+function rangeRects(range: Range): { first: DOMRect; last: DOMRect } {
+	const rects = typeof range.getClientRects === "function" ? range.getClientRects() : null;
+	const whole = range.getBoundingClientRect();
+	return { first: rects?.[0] ?? whole, last: rects?.[rects.length - 1] ?? whole };
+}
+
+function editable(target: EventTarget | null): boolean {
+	return target instanceof HTMLElement && (target.isContentEditable || target.matches("input, textarea, select"));
+}
+
+interface UseChatTextMenuOptions {
+	taskId: string;
+	scrollRef: RefObject<HTMLDivElement | null>;
+	onComment: (excerpt: string) => void;
+}
+
+/**
+ * One menu for the conversation's text — Copy, Copy as Markdown, Comment on this text — shown
+ * when a selection in one message is finished and on a right-click. A right-click inside the
+ * selection keeps it; anywhere else it acts on the clicked block and leaves nothing selected.
+ * A finished selection made by the user is copied as plain text by itself unless that is off.
+ */
+export function useChatTextMenu({ taskId, scrollRef, onComment }: UseChatTextMenuOptions): { menu: ReactNode; isOpen: boolean; close: () => void } {
+	const t = useT();
+	const [locale] = useLocale();
+	const [state, setState] = useState<MenuState | null>(null);
+	const stateRef = useRef<MenuState | null>(null);
+	stateRef.current = state;
+	const menuRef = useRef<HTMLDivElement>(null);
+	const pointerDown = useRef(false);
+	/** The user, not code, is selecting in the conversation: a primary press in it, or Shift-arrows outside a field. */
+	const userSelecting = useRef(false);
+	const mouseSelection = useRef(false);
+	const settle = useRef<ReturnType<typeof setTimeout> | null>(null);
+	/** The selection a right press found, before WebKit selects the clicked word on its own; null = no press, so a key opened the menu. */
+	const press = useRef<{ selection: ChatSelection | null } | null>(null);
+	/** One automatic copy per selection: a re-measure never writes it again, nor over an explicit copy. */
+	const handledKey = useRef<string | null>(null);
+	/** The selection whose automatic copy landed, so a menu reopened on it by right-click still says so. */
+	const autoCopiedKey = useRef<string | null>(null);
+	const focusBefore = useRef<HTMLElement | null>(null);
+	const focusFirst = useRef(false);
+	const [announcement, setAnnouncement] = useState("");
+	const menuOpen = state !== null;
+	useEffect(() => {
+		if (!menuOpen) setAnnouncement("");
+	}, [menuOpen]);
+
+	const menuFocused = useCallback(() => !!menuRef.current && menuRef.current.contains(document.activeElement), []);
+
+	const close = useCallback(() => {
+		if (menuFocused()) focusBefore.current?.focus({ preventScroll: true });
+		focusBefore.current = null;
+		setState(null);
+	}, [menuFocused]);
+
+	const place = useCallback((rects: { first: DOMRect; last: DOMRect } | null, point: { x: number; y: number } | null, block: Element | null): Placement | null => {
+		const scroller = scrollRef.current;
+		if (!scroller) return null;
+		const host = scroller.getBoundingClientRect();
+		const toY = (y: number) => y - host.top + scroller.scrollTop;
+		const toX = (x: number) => x - host.left + scroller.scrollLeft;
+		const box = block?.getBoundingClientRect();
+		const highlight = box ? { top: toY(box.top), left: toX(box.left), width: box.width, height: box.height } : null;
+		if (point) return { below: toY(point.y), above: toY(point.y), x: toX(point.x), centred: false, highlight };
+		if (!rects) return null;
+		return { below: toY(rects.last.bottom) + GAP, above: toY(rects.first.top) - GAP, x: toX(rects.last.right), centred: true, highlight };
+	}, [scrollRef]);
+
+	const openFor = useCallback((selected: ChatSelection, point: { x: number; y: number } | null, focus: boolean) => {
+		const placement = place(rangeRects(selected.range), point, null);
+		if (!placement) return;
+		const key = selectionKey(selected.range, selected.excerpt);
+		const range = selected.range.cloneRange();
+		focusFirst.current = focus;
+		if (focus) focusBefore.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+		setState({
+			key,
+			excerpt: selected.excerpt,
+			markdown: rangeMarkdown(range),
+			quotable: selected.quotable,
+			origin: "selection",
+			range,
+			block: null,
+			...placement,
+			autoCopied: autoCopiedKey.current === key,
+			done: null,
+		});
+		return key;
+	}, [place]);
+
+	/** A finished selection: the menu beside its end, and the plain text on the clipboard when the user made it. */
+	const finishSelection = useCallback(() => {
+		const selected = userSelecting.current ? readChatSelection(window.getSelection(), scrollRef.current) : null;
+		if (!selected) {
+			if (stateRef.current?.origin === "selection" && !menuFocused()) setState(null);
+			return;
+		}
+		const key = openFor(selected, null, false);
+		if (!key || !mouseSelection.current || !chatAutoCopyEnabled() || handledKey.current === key) return;
+		handledKey.current = key;
+		void copyTextKeepingSelection(selected.excerpt).then((ok) => {
+			if (!ok) return;
+			autoCopiedKey.current = key;
+			setState((current) => (current?.key === key ? { ...current, autoCopied: true } : current));
+		});
+	}, [openFor, scrollRef, menuFocused]);
+
+	useEffect(() => {
+		const clearSettle = () => {
+			if (settle.current) clearTimeout(settle.current);
+			settle.current = null;
+		};
+		const inScroller = (target: EventTarget | null) => target instanceof Node && !!scrollRef.current?.contains(target);
+		const onDown = (event: PointerEvent) => {
+			if (stateRef.current && !menuRef.current?.contains(event.target as Node | null)) setState(null);
+			press.current = null;
+			if (event.button === 2 || event.ctrlKey) {
+				press.current = { selection: readChatSelection(window.getSelection(), scrollRef.current) };
+				return;
+			}
+			if (event.button !== 0 || menuRef.current?.contains(event.target as Node | null)) return;
+			pointerDown.current = true;
+			userSelecting.current = inScroller(event.target);
+			mouseSelection.current = userSelecting.current && event.pointerType !== "touch";
+		};
+		const onUp = (event: PointerEvent) => {
+			if (event.button !== 0 || !pointerDown.current) return;
+			pointerDown.current = false;
+			clearSettle();
+			// After this event's default action, so a click that collapses the selection is seen collapsed.
+			settle.current = setTimeout(finishSelection, 0);
+		};
+		const onKey = (event: KeyboardEvent) => {
+			if (event.key === "Shift" || event.key === "Escape" || event.key === "ContextMenu" || menuRef.current?.contains(event.target as Node | null)) return;
+			const extends_ = event.shiftKey && /^(Arrow|Home|End|Page)/.test(event.key);
+			userSelecting.current = extends_ && !editable(event.target);
+			mouseSelection.current = userSelecting.current;
+		};
+		const onChange = () => {
+			const selection = window.getSelection();
+			const current = stateRef.current;
+			if (!selection || selection.isCollapsed) {
+				clearSettle();
+				if (current?.origin === "selection" && !menuFocused()) setState(null);
+				return;
+			}
+			if (pointerDown.current || !userSelecting.current) return;
+			clearSettle();
+			settle.current = setTimeout(finishSelection, SETTLE_MS);
+		};
+		document.addEventListener("pointerdown", onDown, true);
+		document.addEventListener("pointerup", onUp, true);
+		document.addEventListener("keydown", onKey, true);
+		document.addEventListener("selectionchange", onChange);
+		return () => {
+			clearSettle();
+			document.removeEventListener("pointerdown", onDown, true);
+			document.removeEventListener("pointerup", onUp, true);
+			document.removeEventListener("keydown", onKey, true);
+			document.removeEventListener("selectionchange", onChange);
+		};
+	}, [finishSelection, menuFocused, scrollRef]);
+
+	// Right-click: on the selection it keeps the selection; elsewhere it acts on the clicked block. Shift keeps the native menu.
+	// On the document, not the scroller: the scroller mounts after a loading state, and an effect bound to it would miss it.
+	useEffect(() => {
+		const onContextMenu = (event: MouseEvent) => {
+			const pressed = press.current?.selection ?? null;
+			const keyboard = press.current === null;
+			press.current = null;
+			const scroller = scrollRef.current;
+			if (event.shiftKey || !scroller || !scroller.contains(event.target as Node | null)) return;
+			if (keyboard) {
+				const selected = readChatSelection(window.getSelection(), scroller);
+				if (!selected) return;
+				event.preventDefault();
+				openFor(selected, null, true);
+				return;
+			}
+			if (pressed && inside(pressed.range, event.clientX, event.clientY)) {
+				event.preventDefault();
+				const selection = window.getSelection();
+				if (selection && (selection.rangeCount === 0 || selection.getRangeAt(0).toString() !== pressed.range.toString())) {
+					selection.removeAllRanges();
+					selection.addRange(pressed.range);
+				}
+				openFor(pressed, { x: event.clientX, y: event.clientY }, false);
+				return;
+			}
+			const hit = chatTextBlockAt(event.target as Node | null, scroller);
+			if (!hit) return;
+			event.preventDefault();
+			// WebKit selects the clicked word before this event: that selection is not the user's, and neither is an older one elsewhere.
+			window.getSelection()?.removeAllRanges();
+			const range = document.createRange();
+			range.selectNodeContents(hit.block);
+			const excerpt = rangeQuoteText(range);
+			const placement = place(null, { x: event.clientX, y: event.clientY }, hit.block);
+			if (!excerpt || !placement) return;
+			focusFirst.current = false;
+			setState({ key: `block:${excerpt}`, excerpt, markdown: blockMarkdown(hit.block), quotable: hit.quotable, origin: "block", range: null, block: hit.block, ...placement, autoCopied: false, done: null });
+		};
+		document.addEventListener("contextmenu", onContextMenu);
+		return () => document.removeEventListener("contextmenu", onContextMenu);
+	}, [scrollRef, openFor, place]);
+
+	// Another conversation never inherits this one's menu.
+	useEffect(() => {
+		setState(null);
+		handledKey.current = null;
+		autoCopiedKey.current = null;
+	}, [taskId]);
+
+	// Text streamed above the target moves it: the menu and the block's tint follow.
+	useEffect(() => {
+		const content = scrollRef.current?.firstElementChild;
+		if (!state || !content || typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(() => {
+			const current = stateRef.current;
+			if (!current) return;
+			if (current.block && !current.block.isConnected) return setState(null);
+			if (current.origin === "selection" && current.range && current.centred) {
+				const placement = place(rangeRects(current.range), null, null);
+				if (placement) setState((latest) => (latest === current ? { ...latest, ...placement } : latest));
+			} else if (current.block) {
+				const placement = place(null, { x: 0, y: 0 }, current.block);
+				if (placement) setState((latest) => (latest === current ? { ...latest, highlight: placement.highlight } : latest));
+			}
+		});
+		observer.observe(content);
+		return () => observer.disconnect();
+	}, [state !== null, place, scrollRef]);
+
+	// Below the target when it fits in view, otherwise above it, and always inside the scroller's sides.
+	useLayoutEffect(() => {
+		const menu = menuRef.current;
+		const scroller = scrollRef.current;
+		if (!menu || !scroller || !state) return;
+		const position = () => {
+			const height = menu.offsetHeight;
+			const width = menu.offsetWidth;
+			const bottom = scroller.scrollTop + scroller.clientHeight - EDGE;
+			const top = state.below + height <= bottom ? state.below : Math.max(scroller.scrollTop + EDGE, state.above - height);
+			const wanted = state.centred ? state.x - width / 2 : state.x;
+			const max = scroller.scrollLeft + scroller.clientWidth - width - EDGE;
+			menu.style.top = `${top}px`;
+			menu.style.left = `${Math.max(scroller.scrollLeft + EDGE, Math.min(wanted, max))}px`;
+		};
+		position();
+		if (focusFirst.current) {
+			focusFirst.current = false;
+			menu.querySelector<HTMLElement>("[role=menuitem]:not([aria-disabled=true])")?.focus({ preventScroll: true });
+		}
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(position);
+		observer.observe(menu);
+		return () => observer.disconnect();
+	}, [state, scrollRef]);
+
+	useEffect(() => {
+		if (!state?.done) return;
+		const timer = setTimeout(close, DONE_MS);
+		return () => clearTimeout(timer);
+	}, [state?.done, close]);
+
+	const copy = (kind: "copy" | "markdown") => {
+		const current = stateRef.current;
+		if (!current || current.done) return;
+		handledKey.current = current.key;
+		void copyTextKeepingSelection(kind === "copy" ? current.excerpt : current.markdown).then((ok) => {
+			if (ok) {
+				setAnnouncement(kind === "copy" ? t("harness.copied") : t("harness.chatTextCopiedMarkdown"));
+				setState((latest) => (latest?.key === current.key ? { ...latest, done: kind } : latest));
+			} else {
+				setAnnouncement(t("harness.copyFailed"));
+				toast.error(t("harness.copyFailed"));
+				close();
+			}
+		});
+	};
+
+	const tooLong = !!state && state.excerpt.length > REVIEW_CHAT_EXCERPT_LIMIT;
+	const comment = () => {
+		const current = stateRef.current;
+		if (!current?.quotable || current.excerpt.length > REVIEW_CHAT_EXCERPT_LIMIT) return;
+		handledKey.current = current.key;
+		setState(null);
+		focusBefore.current = null;
+		window.getSelection()?.removeAllRanges();
+		onComment(current.excerpt);
+	};
+
+	const onMenuKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+		const items = Array.from(menuRef.current?.querySelectorAll<HTMLElement>("[role=menuitem]:not([aria-disabled=true])") ?? []);
+		if (!items.length) return;
+		const at = items.indexOf(document.activeElement as HTMLElement);
+		const go = (index: number) => {
+			event.preventDefault();
+			items[(index + items.length) % items.length].focus();
+		};
+		if (event.key === "ArrowDown") go(at + 1);
+		else if (event.key === "ArrowUp") go(at < 0 ? items.length - 1 : at - 1);
+		else if (event.key === "Home") go(0);
+		else if (event.key === "End") go(items.length - 1);
+		else if (event.key === "Tab") close();
+	};
+
+	const number = new Intl.NumberFormat(locale);
+	const item = "flex h-8 max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px] w-full items-center gap-2.5 rounded-md px-2.5 text-start text-xs text-fg outline-none transition-colors hover:bg-overlay-hover focus-visible:bg-overlay-hover focus-visible:ring-2 focus-visible:ring-accent/60 motion-safe:active:scale-[0.98]";
+	const glyph = (name: "clipboard" | "markdown" | "message-square-text", done: boolean) => (
+		<HarnessIcon name={done ? "check-check" : name} className={`size-4 shrink-0 ${done ? "text-success" : "text-fg-3"}`} />
+	);
+
+	const menu = (
+		<>
+			{state?.highlight && (
+				<div
+					aria-hidden="true"
+					data-testid="chat-text-target"
+					className="pointer-events-none absolute z-[9] rounded-md bg-accent/10 ring-1 ring-accent/35"
+					style={{ top: state.highlight.top - 2, left: state.highlight.left - 4, width: state.highlight.width + 8, height: state.highlight.height + 4 }}
+				/>
+			)}
+			{state && (
+				<div
+					ref={menuRef}
+					role="menu"
+					aria-label={t("harness.chatTextMenu")}
+					data-testid="chat-text-menu"
+					data-origin={state.origin}
+					// Keeps the selection: a press on an item would otherwise collapse it before the click.
+					onMouseDown={(event) => event.preventDefault()}
+					onKeyDown={onMenuKey}
+					onBlur={(event) => {
+						if (!menuRef.current?.contains(event.relatedTarget as Node | null) && state.origin === "selection" && window.getSelection()?.isCollapsed !== false) setState(null);
+					}}
+					style={{ top: state.below, left: state.x }}
+					className="absolute z-10 flex w-max min-w-[13.5rem] max-w-[22rem] flex-col gap-0.5 rounded-lg border border-edge bg-overlay p-1 shadow-lg"
+				>
+					<button type="button" role="menuitem" tabIndex={0} data-testid="chat-text-copy" onClick={() => copy("copy")} className={item}>
+						{glyph("clipboard", state.done === "copy")}
+						<span>{state.done === "copy" ? t("harness.copied") : t("harness.chatTextCopy")}</span>
+						{state.autoCopied && !state.done && <span data-testid="chat-text-auto-copied" className="ms-auto ps-3 text-micro text-fg-3">{t("harness.chatTextAutoCopied")}</span>}
+					</button>
+					<button type="button" role="menuitem" tabIndex={-1} data-testid="chat-text-copy-markdown" onClick={() => copy("markdown")} className={item}>
+						{glyph("markdown", state.done === "markdown")}
+						<span>{state.done === "markdown" ? t("harness.chatTextCopiedMarkdown") : t("harness.chatTextCopyMarkdown")}</span>
+					</button>
+					{state.quotable && (
+						<button
+							type="button"
+							role="menuitem"
+							tabIndex={-1}
+							data-testid="chat-text-comment"
+							aria-disabled={tooLong || undefined}
+							onClick={comment}
+							className={`${item} ${tooLong ? "h-auto cursor-default items-start py-1.5 text-fg-muted hover:bg-transparent" : ""}`}
+						>
+							{glyph("message-square-text", false)}
+							<span className="flex flex-col gap-0.5">
+								<span>{t("harness.chatTextComment")}</span>
+								{tooLong && (
+									<span data-testid="reply-comment-too-long" className="text-pretty text-micro text-fg-3">
+										{t("harness.replyCommentTooLong", { limit: number.format(REVIEW_CHAT_EXCERPT_LIMIT), length: number.format(state.excerpt.length) })}
+									</span>
+								)}
+							</span>
+						</button>
+					)}
+				</div>
+			)}
+			{/* Mounted with the menu only: the chat's own announcer stays the one region at rest. */}
+			{state && <span className="sr-only" aria-live="polite" aria-atomic="true" data-testid="chat-text-announcement">{announcement}</span>}
+		</>
+	);
+
+	return { menu, isOpen: state !== null, close };
+}

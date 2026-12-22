@@ -310,6 +310,16 @@ export function dropQueuedAttention(taskId: string): void {
 	}
 }
 
+/** Drop a task's queued attention events for one `reason` only: its cause went away, and other reasons stay. */
+export function dropQueuedAttentionReason(taskId: string, reason: string): void {
+	for (let i = queuedTerminalNotifications.length - 1; i >= 0; i--) {
+		const queued = queuedTerminalNotifications[i];
+		if (queued.kind === "attention" && queued.payload.taskId === taskId && queued.payload.reason === reason) {
+			queuedTerminalNotifications.splice(i, 1);
+		}
+	}
+}
+
 export function pushCliToast(payload: TerminalFocusToastPayload): void {
 	if (isProjectSilenced(payload.projectId)) return;
 	if (isNotificationSuppressed()) {

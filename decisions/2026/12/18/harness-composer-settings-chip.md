@@ -1,3 +1,5 @@
+Partly superseded on 2026-12-21 by `decisions/2026/12/21/chat-account-switch.md`: effort is a stepped slider with a separate Default reset, and the account is switchable.
+
 # One settings chip in the dev3 composer, effort saved beside the config
 
 ## Context

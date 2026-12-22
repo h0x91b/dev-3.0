@@ -49,6 +49,7 @@ import { AGENT_MESSAGE_SPILL_THRESHOLD_BYTES, type Task } from "../../shared/typ
 import { buildHandoffMessage, deliverLaunchHandoff, HANDOFF_SUBJECT } from "../agent-launch-handoff";
 import { queueHarnessLaunchPrompt } from "../harness-launch-prompt";
 import { noteAgentExited, noteAgentLaunched, noteAgentSessionStarted, resetAgentSessionRecordsForTests } from "../agent-session-receipts";
+import { markRecoveredLaunch, RECOVERED_LAUNCH_NOTE } from "../recovered-launch";
 
 const project = { id: "p1", path: "/tmp/proj" };
 const source = { taskId: "parent", seq: 7, title: "Parent" };
@@ -161,6 +162,18 @@ describe("deliverLaunchHandoff", () => {
 		getTask.mockResolvedValue(liveTask({ status: "cancelled" }));
 		await expect(deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", launchRunId: null, source })).resolves.toBe(false);
 		expect(sendMessageImmediately).not.toHaveBeenCalled();
+	});
+
+	it("types nothing into a start that took back a kept folder: its agent waits for the user, the brief is not sent again", async () => {
+		getTask.mockResolvedValue(liveTask());
+		markRecoveredLaunch("child-1234", true);
+		try {
+			await expect(deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", launchRunId: null, source })).resolves.toBe(false);
+			expect(sendMessageImmediately).not.toHaveBeenCalled();
+			expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("interrupted run") }));
+		} finally {
+			markRecoveredLaunch("child-1234", false);
+		}
 	});
 
 	it("waits for the pane and toasts when it never comes up", async () => {
@@ -772,6 +785,22 @@ describe("deliverLaunchHandoff — a dev3 variant", () => {
 		expect(seen.polls()).toBe(6);
 		expect(seen.handoffsSeenAtPoll.every((n) => n === 0)).toBe(true);
 		expect(handoffCalls()).toHaveLength(1);
+	});
+
+	it("on a taken-back folder the agent gets only the recovery note: no assignment again, no handoff", async () => {
+		markRecoveredLaunch("child-1234", true);
+		try {
+			const recover = () => queueHarnessLaunchPrompt(dev3Task({ description: RECOVERED_LAUNCH_NOTE }) as unknown as Task, { runId: RUN, withDescription: true });
+			script((poll) => (poll <= 2 ? preparingRun(RUN) : prepared()), { 3: recover });
+			await expect(run()).resolves.toBe(false);
+		} finally {
+			markRecoveredLaunch("child-1234", false);
+		}
+		expect(enqueueHarnessPrompt).toHaveBeenCalledTimes(1);
+		expect(JSON.stringify(enqueueHarnessPrompt.mock.calls[0])).toContain(RECOVERED_LAUNCH_NOTE);
+		expect(JSON.stringify(enqueueHarnessPrompt.mock.calls[0])).not.toContain("Do it");
+		expect(handoffCalls()).toHaveLength(0);
+		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("interrupted run") }));
 	});
 
 	it("sends when the start has no description to queue, as on a reopen from Completed", async () => {

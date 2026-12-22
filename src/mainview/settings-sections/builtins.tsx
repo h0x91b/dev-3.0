@@ -166,6 +166,7 @@ function BuiltinDev3AgentSection() {
 			t={s.t}
 			globalSettings={s.globalSettings}
 			onResponseStyleChange={s.handleHarnessResponseStyleChange}
+			onAutoCopyToggle={s.handleHarnessAutoCopyToggle}
 		/>
 	);
 }

@@ -25,7 +25,8 @@ vi.mock("../global-settings/HarnessSignInModal", () => ({
 }));
 vi.mock("../ConnectProviderModal", () => ({ default: () => <div data-testid="connect-provider-modal" /> }));
 
-import AgentConfigPicker, { type AgentConfigSelection, clampEffort } from "../AgentConfigPicker";
+import AgentConfigPicker, { type AgentConfigSelection } from "../AgentConfigPicker";
+import { clampEffort } from "../../../shared/harness-conversation";
 import type { HarnessThinkingLevel } from "../../../shared/harness-conversation";
 import { I18nProvider } from "../../i18n";
 import { setStreamerMode } from "../../streamer-mode";

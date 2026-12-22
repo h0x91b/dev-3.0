@@ -8,7 +8,7 @@
  * following focus via `resolveAgentPromptTargetPane`.
  */
 
-import { primaryChat } from "./harness-sender";
+import { primaryChat, terminalIsSecondary } from "./harness-sender";
 import type { ScheduledMessageAuthor, Task } from "../shared/types";
 import type { PaneRunListing } from "../shared/pane-runs";
 import { chatAgentHandle, encodeAgentHandle } from "../shared/agent-handle";
@@ -52,12 +52,12 @@ async function livePaneIds(task: Task): Promise<string[]> {
 export async function agentPaneRoles(task: Task): Promise<Map<string, AgentPaneRole>> {
 	const roles = new Map<string, AgentPaneRole>();
 	if (taskTerminalBackendIdentity(task) === "native") {
-		roles.set(NATIVE_FIRST_PANE_ID, primaryChat(task) ? "agent" : "main");
+		roles.set(NATIVE_FIRST_PANE_ID, terminalIsSecondary(task) ? "agent" : "main");
 		// The sidecar also lists the main pane (an OpenCode V2 launch writes one): never demote it.
 		for (const agent of await listNativeTaskAgents(task)) if (!roles.has(agent.paneId)) roles.set(agent.paneId, "agent");
 	} else {
 		const panes = task.sessionState?.panes ?? [];
-		const main = primaryChat(task) ? null : mainPaneEntry(panes);
+		const main = terminalIsSecondary(task) ? null : mainPaneEntry(panes);
 		for (const pane of panes) {
 			if (pane.paneId && !roles.has(pane.paneId)) roles.set(pane.paneId, pane === main ? "main" : "agent");
 		}
@@ -95,7 +95,7 @@ export async function withAgentPanes(task: Task, listing: PaneRunListing): Promi
  * id yet (Codex before its hook), uses its oldest live pane. A swap reorders the list, but tmux never reuses a `%N`.
  */
 export function mainAgentPaneId(task: Task, live: string[]): string | null {
-	if (primaryChat(task)) return null;
+	if (terminalIsSecondary(task)) return null;
 	if (taskTerminalBackendIdentity(task) === "native") return NATIVE_FIRST_PANE_ID;
 	const entries = task.sessionState?.panes ?? [];
 	if (entries.length === 0) return oldestTmuxPane(live);

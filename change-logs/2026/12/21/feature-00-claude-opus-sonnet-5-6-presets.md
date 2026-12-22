@@ -1,0 +1,3 @@
+Short: Claude Opus 5.6 default, Sonnet 5.6 presets
+
+Claude Opus 5.6 (`claude-opus-5-6[1m]`) and Claude Sonnet 5.6 (`claude-sonnet-5-6`) get the full preset set, listed above their 5.5 twins in every mode group, and Claude now launches on Auto (Opus 5.6, Medium) by default: new installs start there and an install still on the shipped Opus 5.5 default moves once, while an explicit pick, a custom preset or a Bedrock-routed Claude agent keeps its choice. Usage costs price them at $4/$20 and $2/$10 per million tokens; on Bedrock they map to the `global.`/`us.` profiles, are marked missing in the EU and Japan, and never fill the `opus`/`sonnet` alias slots of a launch that did not pick them.

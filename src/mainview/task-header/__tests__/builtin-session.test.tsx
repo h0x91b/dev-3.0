@@ -98,9 +98,17 @@ describe("session items", () => {
 		expect(screen.getAllByRole("button")).toHaveLength(2);
 	});
 
-	it("draws only what a dev3 task's inbox serves: messages later, scheduled ones, and hibernate", () => {
+	it("draws what a dev3 task serves: + Agent beside it, messages later, scheduled ones, and hibernate", () => {
 		renderSession({ task: { ...baseTask, agentId: "builtin-dev3" } as Task });
-		expect(labels()).toEqual(["Message agent", "Hibernate", "scheduled-chip"]);
+		expect(labels()).toEqual(["Add another agent to this task", "Message agent", "Hibernate", "scheduled-chip"]);
+	});
+
+	it("offers no + Agent on a dev3 task that cannot open a tmux terminal or is not running", () => {
+		for (const extra of [{ terminalBackend: "native" }, { hibernated: true }, { preparing: true }]) {
+			renderSession({ task: { ...baseTask, agentId: "builtin-dev3", ...extra } as Task });
+			expect(labels(), JSON.stringify(extra)).not.toContain("Add another agent to this task");
+			cleanup();
+		}
 	});
 
 	it("shows only the pane controls once the task has no live session", () => {
