@@ -23,6 +23,7 @@ Rejected: typed keys, channels, Claude's cross-session messages, hook context, a
 - Only sessions started or resumed after the update can receive. Others keep the copy button.
 - After Esc, Claude drops queued prompts and refuses new ones until the user types. The card says it was not sent.
 - Whether `plugin list` itself is refused under `disableSideloadFlags` was not tested: it needs a system policy file. The policy files are read first for that reason.
+- The launch check asks about policy only. `plugin list` still says `enabled: true` for a module the engine refuses, for example one that hooks an event twice without a matcher. Only `claude-mod-engine.test.ts` catches that. In a session, a refused mod never says hello, so the card falls back to copying.
 - The engine follows `$` only into functions declared at the top of the module, and refuses the whole module otherwise. Plain stubs do not catch this; `claude-mod-engine.test.ts` does, where Claude is installed.
 
 ## Alternatives considered
