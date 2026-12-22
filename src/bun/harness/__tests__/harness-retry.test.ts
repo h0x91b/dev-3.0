@@ -38,6 +38,11 @@ describe("one automatic retry budget", () => {
 		retries.event({ type: "message_end", message: { role: "assistant", stopReason: "error", errorMessage: "Validation error: This model doesn't support the image field" } });
 		expect(retries.blocked).toBe(true);
 		retries.forgive();
+		// A refusal pi would retry by itself (a 5xx, OpenRouter's "Provider returned error") spends none of the budget.
+		retries.response({ status: 500, headers: {} });
+		retries.hold();
+		expect(retries.settings().enabled).toBe(false);
+		retries.forgive();
 		retries.event({ type: "message_end", message: { role: "assistant", stopReason: "error", errorMessage: "fetch failed" } });
 		expect(retries.blocked).toBe(false);
 		expect(retries.settings().enabled).toBe(true);

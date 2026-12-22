@@ -25,7 +25,7 @@ import { askUserExtension, type HarnessAskCall, type HarnessAskReply } from "./a
 import { QUESTION_NOTE_EXTENSION, questionNoteExtension } from "./question-note";
 import { handoffContext } from "./handoff-context";
 import { accountReplayContext } from "./account-replay";
-import { imageRefusal, imageRefusalContext, imagesLeftOutMessage, MAX_IMAGE_RETRIES, untoldImages } from "./image-refusal";
+import { imageRefusal, imageRefusalContext, IMAGES_LEFT_OUT_TYPE, imagesLeftOutMessage, MAX_IMAGE_RETRIES, untoldImages } from "./image-refusal";
 import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-style";
 import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
@@ -946,7 +946,7 @@ export function startHarnessTurn(
 			const leftOut = untoldImages(history.includes(reply) ? history : [...history, reply], live.model);
 			if (!leftOut) return false;
 			imageRetries++;
-			retries.forgive();
+			retries.hold();
 			mark("attempt");
 			// Queued, not sent after the run: pi goes on by itself when a steer already waits, and the notice must go with it.
 			void live.sendCustomMessage(imagesLeftOutMessage(leftOut), { deliverAs: "steer" });
@@ -997,6 +997,7 @@ export function startHarnessTurn(
 			const projected = projectSessionEvent(event as unknown as { type: string } & Record<string, unknown>);
 			if (!projected) return;
 			retries.event(projected);
+			if (event.type === "message_start" && event.message.role === "custom" && event.message.customType === IMAGES_LEFT_OUT_TYPE) retries.forgive();
 			if (event.type === "turn_start" && retryPending) {
 				mark("attempt");
 				retryPending = false;
@@ -1015,7 +1016,8 @@ export function startHarnessTurn(
 			if (event.type === "tool_execution_start" || (streamed && steerPendingPoint)) checkpointBoundary();
 			if (event.type === "message_end" && event.message.role === "assistant") {
 				const reply = event.message;
-				if (session) learnCap(session, reply);
+				// "image size exceeds the limit of N" is no word about the context window.
+				if (session && !imageRefusal(reply.errorMessage)) learnCap(session, reply);
 				providerError = reply.stopReason === "error" ? reply.errorMessage || "The model returned an error" : undefined;
 				if (session && answerRefusal(session, reply)) {
 					// The run goes on without the image: this error blocks nothing.

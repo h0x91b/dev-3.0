@@ -2272,7 +2272,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const told = await notices(sessionId);
 			const valid = await observe(worker, request({ sessionId, model, prompt: "and this one?", ...attach("valid.png") }));
 			return {
-				refused: { outcome: refused.result.outcome, requests: refused.requests.length },
+				refused: { outcome: refused.result.outcome, requests: refused.requests.length, retries: refused.events.auto_retry_start ?? 0 },
 				told,
 				valid: { outcome: valid.result.outcome, sent: valid.requests.map((req) => req.raw.join("").includes(png("valid.png"))), others: valid.requests.some((req) => req.raw.join("").includes(data) || req.raw.join("").includes(png("unsuitable.png"))) },
 				toldAfter: await notices(sessionId),
@@ -2281,6 +2281,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const afterTool = await later("after-tool", "fake-refuse-tool-image", { prompt: "read the png" });
 		const afterWebp = await later("after-webp", "fake-refuse-webp", { prompt: "what is this", ...attach("unsuitable.png") });
 		const afterSize = await later("after-size", "fake-refuse-size", { prompt: "what is this", ...attach("unsuitable.png") });
+		const afterWrapped = await later("after-wrapped", "fake-refuse-wrapped", { prompt: "what is this", ...attach("unsuitable.png") });
 		const stuckTold = await notices("stuck");
 		// A steer sent while the refused request is out: pi goes on with it by itself, and the notice goes along.
 		const steeredRequest = request({ sessionId: "steered", model: { provider: "fake", id: "fake-refuse-tool-image" }, prompt: "read the png" });
@@ -2302,7 +2303,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			stored,
 			stuckTold,
 			steered,
-			later: { afterTool, afterWebp, afterSize },
+			later: { afterTool, afterWebp, afterSize, afterWrapped },
 		};
 	},
 

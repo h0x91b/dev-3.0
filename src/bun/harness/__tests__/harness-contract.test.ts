@@ -1629,15 +1629,15 @@ describe("features the chunk must carry", () => {
 
 	it("sends an image the user attaches after a refusal, whichever image was refused, and tells the user what was left out (review 2864)", () => {
 		type Notice = { attached: boolean; returned: boolean; toolImages: boolean };
-		type Later = { refused: { outcome: string; requests: number }; told: Notice[]; valid: { outcome: string; sent: boolean[]; others: boolean }; toldAfter: Notice[] };
-		const out = output<{ stuckTold: Notice[]; steered: { lastText: string }; later: Record<"afterTool" | "afterWebp" | "afterSize", Later> }>("image-refusal");
+		type Later = { refused: { outcome: string; requests: number; retries: number }; told: Notice[]; valid: { outcome: string; sent: boolean[]; others: boolean }; toldAfter: Notice[] };
+		const out = output<{ stuckTold: Notice[]; steered: { lastText: string }; later: Record<"afterTool" | "afterWebp" | "afterSize" | "afterWrapped", Later> }>("image-refusal");
 		const valid = { outcome: "settled", sent: [true], others: false };
 		const tool = [{ attached: false, returned: true, toolImages: true }];
 		const attached = [{ attached: true, returned: false, toolImages: false }];
 		// The read, the refused call, the retry without its image.
-		expect(out.later.afterTool).toEqual({ refused: { outcome: "settled", requests: 3 }, told: tool, valid, toldAfter: tool });
-		for (const later of [out.later.afterWebp, out.later.afterSize]) {
-			expect(later).toEqual({ refused: { outcome: "settled", requests: 2 }, told: attached, valid, toldAfter: attached });
+		expect(out.later.afterTool).toEqual({ refused: { outcome: "settled", requests: 3, retries: 0 }, told: tool, valid, toldAfter: tool });
+		for (const later of [out.later.afterWebp, out.later.afterSize, out.later.afterWrapped]) {
+			expect(later).toEqual({ refused: { outcome: "settled", requests: 2, retries: 0 }, told: attached, valid, toldAfter: attached });
 		}
 		// A chat an older build left on the refusal: the next message says it too.
 		expect(out.stuckTold).toEqual(tool);

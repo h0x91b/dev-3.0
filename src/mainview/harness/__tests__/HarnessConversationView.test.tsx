@@ -3124,6 +3124,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [
 			{ id: "u", at: "t", role: "user", text: "look" },
 			{ id: "e", at: "t", role: "assistant", blocks: [], error: "400 no images please" },
+			{ id: "s", at: "t", role: "user", text: "mind the margins", steered: true },
 			left("n1", true, false), left("n2", false, false), left("n3", false, true),
 			{ id: "a", at: "t", role: "assistant", blocks: [{ kind: "text", text: "Done" }] },
 		] }));

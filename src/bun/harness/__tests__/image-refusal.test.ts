@@ -134,6 +134,12 @@ describe("what a refusal leaves out", () => {
 		expect(texts(model)).toContain("you do not see them");
 	});
 
+	it("keeps an image the model was answering when the user stopped it or the stream broke", () => {
+		const cut = (stopReason: string, errorMessage?: string) => ({ ...reply(), stopReason, errorMessage });
+		expect(sent([user("good"), cut("aborted"), user("huge"), refusal(WEBP)])).toEqual(["good"]);
+		expect(sent([user("good"), cut("error", "fetch failed"), user("huge"), refusal(WEBP)])).toEqual(["good"]);
+	});
+
 	it("falls back to the images accepted before when no new one explains the refusal", () => {
 		expect(sent([user("a"), reply(), user(), refusal(WEBP)])).toEqual([]);
 	});

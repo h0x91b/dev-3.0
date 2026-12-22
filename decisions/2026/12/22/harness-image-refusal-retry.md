@@ -16,12 +16,13 @@ Three requests to Bedrock `converse` (us-west-2) on 2026-12-22, each with a synt
 - After an `every` refusal of a tool's image, later tool images stay out too, unless the model took one before.
 - An image the user attaches later is always sent once, whatever was refused before it.
 
-Each refusal that takes something out adds a `dev3-images-left-out` message: the chat shows it to the user (role `images-left-out`), its text tells the model, and its details hold the images' hashes, so a later context edit cannot shift the blame to another image. `turn.ts` queues that message as the refusal lands, so it sends the turn on together with any waiting steer, up to `MAX_IMAGE_RETRIES` times. Another model never reads it. Those refusals leave no `blocked`, `failed` or `partial` mark, and `TurnRetries.forgive` clears their 400, so a network failure afterwards still gets the automatic retries and recovery, and a crash later in the turn still continues (`canContinue`). The session keeps the images, and another model of the chat still gets them. The catalog stays as it is.
+Each refusal that takes something out adds a `dev3-images-left-out` message: the chat shows it to the user (role `images-left-out`), its text tells the model, and its details hold the images' hashes, so a later context edit cannot shift the blame to another image. `turn.ts` queues that message as the refusal lands, so it sends the turn on together with any waiting steer, up to `MAX_IMAGE_RETRIES` times. Another model never reads it. Those refusals leave no `blocked`, `failed` or `partial` mark, and `TurnRetries.hold` keeps pi from retrying the refusal itself until the notice goes out (`forgive`), so a network failure afterwards still gets the automatic retries and recovery, and a crash later in the turn still continues (`canContinue`). The session keeps the images, and another model of the chat still gets them. The catalog stays as it is.
 
 ## 4. Risks
 
 - On a model that takes no images at all, each new attachment costs one refused call before the turn goes on. That is the price of never dropping a valid one on a misread wording.
 - Several new images in one refused request go out together, since the error does not say which one it is about; the notice tells the user.
+- A tool's image taken out beside an unsuitable attachment stays out for that model even when the agent reads the file again, since a repeat read must not loop. After a model switch, images only the other model saw count as new.
 - A compaction can drop the notice, so the next tool image costs one more refused call.
 - A provider wording a refusal in words neither pattern knows stays stuck as before.
 

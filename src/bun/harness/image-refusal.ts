@@ -121,7 +121,9 @@ function replay(messages: readonly Message[], model: ModelRef): { isOut: (image:
 			toolImages = toolImagesTold;
 			untold = [];
 		} else if (ours(message)) {
-			if (message.stopReason === "error" || message.stopReason === "aborted") continue;
+			// A reply that began proves the provider took the images, even when it was stopped or cut off.
+			const failed = message.stopReason === "error" || message.stopReason === "aborted";
+			if (failed && !(Array.isArray(message.content) && message.content.length > 0)) continue;
 			accepted.push(...fresh.filter((image) => !isOut(image)));
 			fresh = [];
 		} else if (carriesImages(message)) {

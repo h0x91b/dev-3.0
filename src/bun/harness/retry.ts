@@ -34,7 +34,12 @@ export class TurnRetries {
 		this.after = retryAfterMs(Object.entries(headers).find(([key]) => key.toLowerCase() === "retry-after")?.[1]);
 	}
 
-	/** A refusal dev3 answers itself (an image left out) must not block the retries of the call that follows it. */
+	/** dev3 answers this failure itself (an image left out): pi must not retry it, nor spend the turn's budget on it. */
+	hold(): void {
+		this.denied = true;
+	}
+
+	/** That answer is on its way: the call it starts has its retries again. */
 	forgive(): void {
 		this.denied = false;
 		this.after = 0;

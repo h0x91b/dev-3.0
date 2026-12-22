@@ -132,6 +132,8 @@ export const FAKE_IMAGE_REFUSAL = "This model doesn't support the image field fo
 export const FAKE_UNSUITABLE: Record<string, string> = {
 	"fake-refuse-webp": "This model does not support images in WebP format",
 	"fake-refuse-size": "This model does not support images exceeding 8000 pixels",
+	// OpenRouter's wrapper, which pi would retry by itself.
+	"fake-refuse-wrapped": "Provider returned error: image exceeds 5 MB maximum",
 };
 
 export const FAKE_MODELS = [
