@@ -1630,7 +1630,7 @@ describe("features the chunk must carry", () => {
 	it("sends an image the user attaches after a refusal, whichever image was refused, and tells the user what was left out (review 2864)", () => {
 		type Notice = { attached: boolean; returned: boolean; toolImages: boolean };
 		type Later = { refused: { outcome: string; requests: number }; told: Notice[]; valid: { outcome: string; sent: boolean[]; others: boolean }; toldAfter: Notice[] };
-		const out = output<{ stuckTold: Notice[]; later: Record<"afterTool" | "afterWebp" | "afterSize", Later> }>("image-refusal");
+		const out = output<{ stuckTold: Notice[]; steered: { lastText: string }; later: Record<"afterTool" | "afterWebp" | "afterSize", Later> }>("image-refusal");
 		const valid = { outcome: "settled", sent: [true], others: false };
 		const tool = [{ attached: false, returned: true, toolImages: true }];
 		const attached = [{ attached: true, returned: false, toolImages: false }];
@@ -1641,6 +1641,10 @@ describe("features the chunk must carry", () => {
 		}
 		// A chat an older build left on the refusal: the next message says it too.
 		expect(out.stuckTold).toEqual(tool);
+		// A steer that waits while the provider refuses: one next call takes both, and the user is still told.
+		const none = { image: false, leftOut: false };
+		expect(out.steered).toMatchObject({ outcome: "settled", sent: [none, { image: true, leftOut: false }, { image: false, leftOut: true }], rows: ["user", "assistant", "assistant", "user", "images-left-out", "assistant"] });
+		expect(out.steered.lastText).toContain("done after");
 	});
 
 	it("sends a user's attached image to a model that reads images, and pi's note in its place to one that does not (A1)", () => {

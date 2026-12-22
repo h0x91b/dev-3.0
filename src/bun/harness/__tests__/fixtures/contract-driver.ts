@@ -81,7 +81,8 @@ writeFileSync(join(worktree, "README.md"), "# contract worktree\n");
 // Outside the repo, so jiti cannot fall back to the repo's node_modules.
 for (const file of readdirSync(EXTENSIONS)) copyFileSync(join(EXTENSIONS, file), join(extDir, file));
 
-const fake = startFakeOpenAI({ imagePath: join(workDir, "big.png"), unsuitableImagePath: join(workDir, "unsuitable.png"), slowMs: FAKE_SLOW_MS });
+let whileRefusing: (() => Promise<void>) | undefined;
+const fake = startFakeOpenAI({ beforeImageRefusal: () => whileRefusing?.(), imagePath: join(workDir, "big.png"), unsuitableImagePath: join(workDir, "unsuitable.png"), slowMs: FAKE_SLOW_MS });
 writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
 writeFileSync(join(agentDir, "auth.json"), "{}");
 
@@ -2281,6 +2282,16 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const afterWebp = await later("after-webp", "fake-refuse-webp", { prompt: "what is this", ...attach("unsuitable.png") });
 		const afterSize = await later("after-size", "fake-refuse-size", { prompt: "what is this", ...attach("unsuitable.png") });
 		const stuckTold = await notices("stuck");
+		// A steer sent while the refused request is out: pi goes on with it by itself, and the notice goes along.
+		const steeredRequest = request({ sessionId: "steered", model: { provider: "fake", id: "fake-refuse-tool-image" }, prompt: "read the png" });
+		whileRefusing = async () => {
+			whileRefusing = undefined;
+			worker.steer(steeredRequest.runId, { id: "s1", text: "mind the margins" });
+			// It crosses a message port: it must be in pi's queue before the refusal lands.
+			await Bun.sleep(300);
+		};
+		const steeredTurn = await observe(worker, steeredRequest);
+		const steered = { outcome: steeredTurn.result.outcome, lastText: steeredTurn.result.lastText, sent: sent(steeredTurn), rows: (await readHarnessTranscript(sessionDir, "steered")).messages.map((m) => m.role) };
 		await worker.terminate();
 		return {
 			fresh: { outcome: fresh.result.outcome, sent: sent(fresh), states },
@@ -2290,6 +2301,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			other: { outcome: other.result.outcome, sent: sent(other) },
 			stored,
 			stuckTold,
+			steered,
 			later: { afterTool, afterWebp, afterSize },
 		};
 	},

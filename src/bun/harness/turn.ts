@@ -939,11 +939,18 @@ export function startHarnessTurn(
 			retries.response(info);
 			return response?.(info, model);
 		};
-		/** The images the provider just refused, when leaving them out changes the next call. */
-		const refusedImages = (live: AgentSession, reply?: AgentSession["messages"][number]) => {
-			if (request.compact || imageRetries >= MAX_IMAGE_RETRIES || !imageRefusal(providerError)) return null;
+		/** The provider refused an image: go on without it (`image-refusal.ts`). False when there is nothing more to leave out. */
+		const answerRefusal = (live: AgentSession, reply: AgentSession["messages"][number]): boolean => {
+			if (request.compact || aborted || imageRetries >= MAX_IMAGE_RETRIES || !imageRefusal(providerError)) return false;
 			const history = live.messages;
-			return untoldImages(reply && !history.includes(reply) ? [...history, reply] : history, live.model);
+			const leftOut = untoldImages(history.includes(reply) ? history : [...history, reply], live.model);
+			if (!leftOut) return false;
+			imageRetries++;
+			retries.forgive();
+			mark("attempt");
+			// Queued, not sent after the run: pi goes on by itself when a steer already waits, and the notice must go with it.
+			void live.sendCustomMessage(imagesLeftOutMessage(leftOut), { deliverAs: "steer" });
+			return true;
 		};
 		let retryPending = false;
 		const delivered = [...(request.planned?.crashBoundary?.steers ?? [])];
@@ -1010,9 +1017,8 @@ export function startHarnessTurn(
 				const reply = event.message;
 				if (session) learnCap(session, reply);
 				providerError = reply.stopReason === "error" ? reply.errorMessage || "The model returned an error" : undefined;
-				// A refused image is answered below by a retry without it, so it does not block the run.
-				if (session && refusedImages(session, reply)) {
-					// Nothing to mark: the retry marks its own attempt.
+				if (session && answerRefusal(session, reply)) {
+					// The run goes on without the image: this error blocks nothing.
 				} else if (providerError) mark(retries.blocked ? "blocked" : "failed", undefined, retries.retryAt);
 				else if ((reply.stopReason === "stop" || reply.stopReason === "length") && !reply.content.some((block) => block.type === "toolCall")) mark("completed");
 				else if (!partial) mark("partial");
@@ -1082,17 +1088,6 @@ export function startHarnessTurn(
 			const leftOut = untoldImages(session.messages, session.model);
 			if (leftOut) await session.sendCustomMessage(imagesLeftOutMessage(leftOut), { deliverAs: "nextTurn" });
 			await session.prompt(request.prompt, request.images?.length ? { images: request.images.map((image) => ({ type: "image" as const, ...image })) } : undefined);
-		}
-		// The provider refused an image the catalog said this model takes: go on without it (`image-refusal.ts`). A tool's
-		// images go first, so an attachment refused with them can take a second try.
-		while (!aborted && !parked && !cancel.signal.aborted) {
-			const leftOut = refusedImages(session);
-			if (!leftOut) break;
-			providerError = undefined;
-			imageRetries++;
-			retries.forgive();
-			mark("attempt");
-			await session.sendCustomMessage(imagesLeftOutMessage(leftOut), { triggerTurn: true });
 		}
 		if (!aborted && !parked && providerError) finish("error", providerError);
 		else finish(aborted ? "aborted" : "settled");

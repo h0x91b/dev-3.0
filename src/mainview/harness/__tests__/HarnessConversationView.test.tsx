@@ -3130,8 +3130,8 @@ describe("composer commands and skills (H8 item 6)", () => {
 		renderView();
 		const rows = await screen.findAllByTestId("harness-images-left-out");
 		expect(rows.map((row) => row.textContent)).toEqual([
-			"The provider refused an image you attached, so the model did not see it. Attach it in another format or size, or pick another model.",
-			"The provider refused an image a tool returned, so the model did not see it.",
+			"The provider refused one or more images you attached, so the model did not see them. Attach them in another format or size, or pick another model.",
+			"The provider refused one or more images from tools, so the model did not see them.",
 			"The provider refuses images from tools for this model, so dev3 leaves them out. Images you attach are still sent.",
 		]);
 		expect(screen.queryByText(/no images please/)).not.toBeInTheDocument();

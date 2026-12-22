@@ -113,6 +113,8 @@ export interface FakeOpenAIOptions {
 	imagePath?: string;
 	/** The one PNG the `fake-refuse-webp` and `fake-refuse-size` models refuse; they take any other. */
 	unsuitableImagePath?: string;
+	/** Awaited before `fake-refuse-tool-image` answers its refusal, so a test can act while that request is out. */
+	beforeImageRefusal?: () => Promise<void> | void;
 	/** How long `fake-slow` waits before streaming. */
 	slowMs?: number;
 	/** The pause between `fake-markdown`'s chunks, so a viewer sees the reply stream in. */
@@ -380,6 +382,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			}
 			// As Bedrock does: pi sends a tool's images in a user message of their own, under this text.
 			if (body.model === "fake-refuse-tool-image" && requests[requests.length - 1].raw.some((message) => message.includes('"image_url"') && message.includes("Attached image(s) from tool result:"))) {
+				await options.beforeImageRefusal?.();
 				return Response.json({ error: { message: FAKE_IMAGE_REFUSAL } }, { status: 400 });
 			}
 			if (FAKE_UNSUITABLE[body.model] && options.unsuitableImagePath) {

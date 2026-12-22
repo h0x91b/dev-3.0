@@ -23,6 +23,11 @@ describe("imageRefusal", () => {
 		"This model does not support images or audio",
 		"This model does not support images in tool results",
 		'400 {"message":"This model does not support images"}',
+		"Image input modality is not enabled for models/example",
+		"Image input is not enabled for this model",
+		"400 At most 0 image(s) may be provided in one prompt.",
+		"400 unknown variant `image_url`, expected `text`",
+		"500 image input is not supported - hint: if this is unexpected, you may need to provide the mmproj",
 	])("takes %j as no image at all", (error) => expect(imageRefusal(error)).toBe("every"));
 
 	it.each([
@@ -39,6 +44,18 @@ describe("imageRefusal", () => {
 		"messages.1.content.0.image.source.base64: image exceeds 5 MB maximum: 6000000 bytes > 5242880 bytes",
 		"At least one of the image dimensions exceed max allowed size: 8000 pixels",
 		"400 Could not process image",
+		"The provided image is not supported.",
+		"This type of image is not supported.",
+		"These images are not supported by the API",
+		"messages.0.content.0.image.source.base64.data: Image does not match the provided media type image/png",
+		"messages.0.content.0.image.source.base64.media_type: Input should be 'image/jpeg', 'image/png', 'image/gif' or 'image/webp'",
+		"The image data you provided does not represent a valid image.",
+		"Invalid 'input[0].content[1].image_url'. Expected a base64-encoded data URL",
+		"Invalid MIME type. Only image types are supported.",
+		"Unsupported MIME type: image/bmp",
+		"Provided image is not valid.",
+		"Too many images in request: 101 > 100",
+		"At most 5 image(s) may be provided in one prompt.",
 		"You uploaded an unsupported image. Please make sure your image is valid.",
 	])("takes %j as this image only", (error) => expect(imageRefusal(error)).toBe("one"));
 
@@ -51,6 +68,9 @@ describe("imageRefusal", () => {
 		"Validation error: malformed tool call",
 		"does not support the 'temperature' parameter with images",
 		"The model does not support image generation",
+		"The model does not support the image tool",
+		"This model does not support image tools",
+		"Unsupported image model: example",
 		"400 The model does not support image detail high",
 	])("takes %j as no image refusal", (error) => expect(imageRefusal(error)).toBeNull());
 });
@@ -98,6 +118,20 @@ describe("what a refusal leaves out", () => {
 		expect(sent(history)).toEqual(["fine", "good", "next"]);
 		// Reading the refused file again is no new try, or an agent could loop on it.
 		expect(sent([...history, tool("webp")])).toEqual(["fine", "good", "next"]);
+	});
+
+	it("keeps an image the model answered before when the agent reads it again beside an unsuitable one", () => {
+		expect(sent([tool("a"), reply(), tool("a"), tool("webp"), refusal(WEBP)])).toEqual(["a", "a"]);
+	});
+
+	it("does not tell another model that images it gets are missing", () => {
+		const history: unknown[] = [tool("shot"), refusal()];
+		history.push(notice(history), user());
+		const other = { provider: model.provider, id: "global.anthropic.claude-opus-5-5" };
+		const texts = (to: typeof model) => JSON.stringify(withoutRefusedImages(history as { content?: unknown }[], to));
+		expect(texts(other)).not.toContain("you do not see them");
+		expect(sent(history, other)).toEqual(["shot"]);
+		expect(texts(model)).toContain("you do not see them");
 	});
 
 	it("falls back to the images accepted before when no new one explains the refusal", () => {

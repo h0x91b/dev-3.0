@@ -16,7 +16,7 @@ Three requests to Bedrock `converse` (us-west-2) on 2026-12-22, each with a synt
 - After an `every` refusal of a tool's image, later tool images stay out too, unless the model took one before.
 - An image the user attaches later is always sent once, whatever was refused before it.
 
-Each refusal that takes something out adds a `dev3-images-left-out` message: the chat shows it to the user (role `images-left-out`), its text tells the model, and its details hold the images' hashes, so a later context edit cannot shift the blame to another image. In `turn.ts` that message also sends the turn on, up to `MAX_IMAGE_RETRIES` times. Those refusals leave no `blocked`, `failed` or `partial` mark, and `TurnRetries.forgive` clears their 400, so a network failure afterwards still gets the automatic retries and recovery. The session keeps the images, and another model of the chat still gets them. The catalog stays as it is.
+Each refusal that takes something out adds a `dev3-images-left-out` message: the chat shows it to the user (role `images-left-out`), its text tells the model, and its details hold the images' hashes, so a later context edit cannot shift the blame to another image. `turn.ts` queues that message as the refusal lands, so it sends the turn on together with any waiting steer, up to `MAX_IMAGE_RETRIES` times. Another model never reads it. Those refusals leave no `blocked`, `failed` or `partial` mark, and `TurnRetries.forgive` clears their 400, so a network failure afterwards still gets the automatic retries and recovery, and a crash later in the turn still continues (`canContinue`). The session keeps the images, and another model of the chat still gets them. The catalog stays as it is.
 
 ## 4. Risks
 

@@ -20,7 +20,9 @@ const ABOUT_ALL = String.raw`(?=\s*(?:$|[;,!"'\x60}]|\.(?!\w)|at all\b|yet\b|as 
 /** No image is taken there, as each provider words it: Bedrock ("the image field"), OpenAI (`image_url`), OpenRouter ("image input"). */
 const EVERY_IMAGE = new RegExp([
 	String.raw`${NOT_TAKEN}(?:images?(?: (?:inputs?|content|field))?|image_url(?: content)?|vision(?: input)?)${ABOUT_ALL}`,
-	String.raw`\bimages?(?: inputs?| content)? (?:is |are )?(?:not (?:currently )?supported|unsupported)${ABOUT_ALL}`,
+	String.raw`(?<!\b(?:these|provided|attached|type of) )\b(?:images|image (?:inputs?|content|modality|input modality)) (?:is |are )?(?:not (?:currently )?(?:supported|enabled)|unsupported)(?:${ABOUT_ALL}|(?=\s+-))`,
+	String.raw`\bat most 0 images?\b`,
+	String.raw`\bunknown variant \W?image_url\b`,
 	String.raw`\bunsupported content type:? image_url\b`,
 	String.raw`\bimage_url is only supported by certain models\b`,
 	String.raw`\bsupport image inputs?${ABOUT_ALL}`,
@@ -29,9 +31,16 @@ const EVERY_IMAGE = new RegExp([
 
 /** One image is unsuitable: its format, size, address or bytes. */
 const ONE_IMAGE = new RegExp([
-	String.raw`${NOT_TAKEN}(?:images?|image_url)\b(?! (?:generation|outputs?|editing|detail)\b)`,
+	String.raw`${NOT_TAKEN}(?:images?|image_url)\b(?! (?:generation|outputs?|editing|detail|tools?|models?)\b)`,
 	String.raw`\bimage (?:file |media |mime )?(?:type|format|size|dimension|resolution|url)s?\b.{0,60}?(?:\bnot (?:supported|allowed)|\bunsupported|\bexceeds?|\btoo (?:large|big|small)|\binvalid)\b`,
-	String.raw`\b(?:unsupported|invalid) image\b(?! (?:generation|outputs?|editing|detail)\b)`,
+	String.raw`\b(?:unsupported|invalid) image\b(?! (?:generation|outputs?|editing|detail|tools?|models?|tags?)\b)`,
+	String.raw`\bimages? (?:is |are )?(?:not (?:supported|valid)|unsupported)\b`,
+	String.raw`\b(?:unsupported|invalid) mime type\b.{0,40}\bimage\b`,
+	String.raw`\binvalid ['"][^'"]*\bimage_url\b`,
+	String.raw`\bmedia_type: input should be 'image/`,
+	String.raw`\bimage does not match the provided media type\b`,
+	String.raw`\bnot represent a valid image\b`,
+	String.raw`\b(?:too many images|at most \d+ images?)\b`,
 	String.raw`\bimages? (?:exceeds?|(?:is|are) too (?:large|big|small))\b`,
 	String.raw`\b(?:could not|cannot|unable to|failed to) (?:process|decode|read|download) (?:the |this |your |input )*images?\b`,
 	String.raw`\bimage was specified using the\b`,
@@ -39,8 +48,10 @@ const ONE_IMAGE = new RegExp([
 
 /** What a provider's error says about images: `every` it takes none there, `one` is unsuitable, null when it is no image refusal. */
 export function imageRefusal(error: string | undefined): "every" | "one" | null {
-	if (!error || transientFailure(error)) return null;
-	return EVERY_IMAGE.test(error) ? "every" : ONE_IMAGE.test(error) ? "one" : null;
+	if (!error) return null;
+	// Before the transient check: llama.cpp answers "image input is not supported" with a 500.
+	if (EVERY_IMAGE.test(error)) return "every";
+	return ONE_IMAGE.test(error) && !transientFailure(error) ? "one" : null;
 }
 
 export interface ImagesLeftOut {
@@ -95,7 +106,8 @@ function replay(messages: readonly Message[], model: ModelRef): { isOut: (image:
 		const notice = noticeOf(message, model);
 		if (refused) {
 			const sent = fresh.filter((image) => !isOut(image));
-			const suspects = sent.length > 0 ? sent : accepted.filter((image) => !isOut(image));
+			const unseen = sent.filter((image) => !accepted.some((seen) => seen.key === image.key));
+			const suspects = [unseen, sent, accepted.filter((image) => !isOut(image))].find((images) => images.length > 0) ?? [];
 			const tools = suspects.filter((image) => image.role === "toolResult");
 			const left = tools.length > 0 ? tools : suspects;
 			if (refused === "every" && tools.length > 0 && !accepted.some((image) => image.role === "toolResult")) toolImages = true;
@@ -142,9 +154,12 @@ export function imagesLeftOutMessage(details: ImagesLeftOut): { customType: stri
 
 /** The messages `model` can be sent: {@link IMAGE_LEFT_OUT} in place of each image its provider refused; nothing else changes. */
 export function withoutRefusedImages<T>(messages: readonly T[], model: ModelRef | undefined): T[] {
-	const plan = model ? replay(messages as readonly Message[], model) : null;
-	if (!plan) return [...messages];
-	return messages.map((item) => {
+	if (!model) return [...messages];
+	const plan = replay(messages as readonly Message[], model);
+	// Another model's notice says the images are missing, and this one gets them.
+	const own = messages.filter((item) => (item as Message).customType !== IMAGES_LEFT_OUT_TYPE || noticeOf(item as Message, model));
+	if (!plan) return own;
+	return own.map((item) => {
 		const message = item as Message;
 		if (!carriesImages(message)) return item;
 		const content: Block[] = [];
