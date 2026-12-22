@@ -205,6 +205,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	forgetLaunchedRun(TASK_ID);
+	markRecoveredLaunch(TASK_ID, false);
 	setPreparedPersistTimingForTests(null);
 	cleanup(repo);
 	vi.clearAllMocks();
