@@ -99,6 +99,9 @@ export type HeldAgentMessageReport =
 	/** `paths`: batch files that still hold the undelivered messages, so they stay readable. */
 	| { kind: "dropped"; messages: number; why: string; paths?: string[] };
 
+/** A `verify` verdict: nobody wants this message any more, so it goes quietly. Not a failure. */
+export const HELD_MESSAGE_WITHDRAWN = "";
+
 /**
  * Characters one hook drain may hand the agent. Claude Code saves any hook context
  * over 10 000 characters to a file and shows only a preview; this stays clear of it.
@@ -172,6 +175,7 @@ export interface HeldAgentMessage {
 	 * Asked when the hold releases, before anything is typed: null when this message may
 	 * still go to this pane, otherwise why not. A message bound to one agent that is no
 	 * longer the one in the pane is dropped and reported, never typed. Absent means "yes".
+	 * {@link HELD_MESSAGE_WITHDRAWN} drops it without a report.
 	 */
 	verify?: () => Promise<string | null>;
 	/**
@@ -937,7 +941,7 @@ export function sendHeldAgentMessagesNow(taskId: string): number {
 	return released;
 }
 
-/** Take out every message whose `verify` refuses this pane now, and say so for each one. */
+/** Take out every message whose `verify` refuses this pane now, and say so unless it was withdrawn. */
 async function dropUnverified(hold: Hold): Promise<void> {
 	const kept: HeldDelivery[] = [];
 	for (const delivery of hold.deliveries) {
@@ -949,6 +953,10 @@ async function dropUnverified(hold: Hold): Promise<void> {
 		}
 		if (refusal === null) {
 			kept.push(delivery);
+			continue;
+		}
+		if (refusal === HELD_MESSAGE_WITHDRAWN) {
+			log.info("held agent message withdrawn before it was typed", hold.context);
 			continue;
 		}
 		log.warn("held agent message dropped: its agent is not the one in this pane", { ...hold.context, why: refusal });

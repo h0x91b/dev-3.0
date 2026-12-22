@@ -646,6 +646,37 @@ describe("message.scheduled.list / cancel — the CLI queue verbs", () => {
 		expect(messages[1]).toMatchObject({ fromSeq: null, subject: "second" });
 	});
 
+	it("keeps reply reminders apart from messages and shows the private note to the agent that wrote it only", async () => {
+		const reminder = (seq: number, extra: Record<string, unknown> = {}) => ({
+			recipient: { taskId: `r${seq}`, projectId: "proj-1", seq }, subject: `ask ${seq}`, delayMs: 3_600_000, sentAt: "2098-12-31T23:00:00.000Z", ...extra,
+		});
+		const task = makeTask({ scheduledMessages: [
+			queued("wake", "2099-01-03T00:00:00.000Z"),
+			queued("rem-b", "2099-01-02T00:00:00.000Z", { origin: "dev3", replyReminder: reminder(8) }),
+			queued("rem-a", "2099-01-01T00:00:00.000Z", { origin: "dev3", author: { paneId: "%1", sessionId: "conv-s", paneToken: "gen-9", agentProcess: "909@x" }, replyReminder: reminder(7, { note: "SECRET next step" }) }),
+			queued("rem-c", "2099-01-04T00:00:00.000Z", { origin: "dev3", replyReminder: reminder(9, { sentAt: undefined, awaitingMessageId: "later" }) }),
+		] });
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		vi.mocked(data.loadTasks).mockResolvedValue([task]);
+		const list = async (sourceTaskId?: string, sourcePaneId?: string) => (await handleRequest(makeRequest("message.scheduled.list", { taskId: task.id, projectId: "proj-1", ...(sourceTaskId ? { sourceTaskId } : {}), ...(sourcePaneId ? { sourcePaneId } : {}) }))).data as {
+			messages: Array<Record<string, unknown>>; reminders: Array<Record<string, unknown>>; reminderCount: number;
+		};
+		const own = await list(task.id, "%1");
+		expect(own.messages).toEqual([expect.objectContaining({ id: "wake", kind: "scheduled-message", origin: null })]);
+		expect(own.reminderCount).toBe(3);
+		expect(own.reminders.map((r) => [r.id, r.kind, r.state, r.at])).toEqual([
+			["rem-a", "reply-reminder", "counting", "2099-01-01T00:00:00.000Z"],
+			["rem-b", "reply-reminder", "counting", "2099-01-02T00:00:00.000Z"],
+			["rem-c", "reply-reminder", "not-started", null],
+		]);
+		expect(own.reminders[0]).toMatchObject({ note: "SECRET next step", subject: "ask 7", recipient: { ref: "<seq:7>", seq: 7 } });
+		for (const viewer of ["r7", task.id, undefined]) {
+			const theirs = await list(viewer);
+			expect(JSON.stringify(theirs)).not.toContain("SECRET");
+			expect(theirs.reminders[0]).toMatchObject({ note: null, hasNote: true });
+		}
+	});
+
 	it("cancel goes through the locked by-ref core and reports what it removed", async () => {
 		const task = makeTask();
 		vi.mocked(data.getProject).mockResolvedValue(makeProject());
@@ -4846,7 +4877,7 @@ describe("message.send — the sender's role travels to the envelope", () => {
 		vi.mocked(data.loadTasks).mockResolvedValue(tasks);
 		vi.mocked(data.getTask).mockImplementation(async (_p, id) => tasks.find((t) => t.id === id)!);
 		return handleRequest(
-			makeRequest("message.send", { subject: "merge it", taskId: TARGET, projectId: "proj-1", sourceTaskId: SENDER, text: "merge", ...extra }),
+			makeRequest("message.send", { subject: "merge it", taskId: TARGET, projectId: "proj-1", sourceTaskId: SENDER, text: "merge", remindNever: true, ...extra }),
 		);
 	}
 
@@ -4907,7 +4938,7 @@ describe("message.send — the sender's role travels to the envelope", () => {
 			vi.mocked(data.getProject).mockResolvedValue(makeProject());
 			vi.mocked(data.loadTasks).mockResolvedValue(tasks);
 			vi.mocked(data.getTask).mockImplementation(async (_p, id) => tasks.find((t) => t.id === id)!);
-			const resp = await handleRequest(makeRequest("message.schedule", { subject: "later", taskId: TARGET, projectId: "proj-1", sourceTaskId: SENDER, text: "merge", at, ...extra }));
+			const resp = await handleRequest(makeRequest("message.schedule", { subject: "later", taskId: TARGET, projectId: "proj-1", sourceTaskId: SENDER, text: "merge", remindNever: true, at, ...extra }));
 			if (resp.error) throw new Error(resp.error);
 			return vi.mocked(scheduleMessage).mock.lastCall?.[2];
 		};
@@ -4915,6 +4946,39 @@ describe("message.send — the sender's role travels to the envelope", () => {
 		const queued = await queue({ sourceDev3Proof: proof });
 		expect(queued?.source).toMatchObject({ taskId: SENDER, dev3Agent: true, role: "coordinator" });
 		expect(JSON.stringify(vi.mocked(scheduleMessage).mock.calls)).not.toContain(proof);
+	});
+
+	it("makes only a verified coordinator writing to another task choose --remind-me-in, and touches nothing when it did not", async () => {
+		const coordinator = makeTask({ id: SENDER, seq: 1, taskType: "coordinator" });
+		const refused = await sendFrom(coordinator, { remindNever: undefined });
+		expect(refused).toMatchObject({ ok: false, error: expect.stringContaining("--remind-me-in never") });
+		expect(refused.error).toContain("--remind-me-in 1h");
+		const at = new Date(Date.now() + 3_600_000).toISOString();
+		const base = { subject: "s", projectId: "proj-1", sourceTaskId: SENDER, text: "x" };
+		expect((await handleRequest(makeRequest("message.schedule", { ...base, taskId: TARGET, at }))).error).toContain("Nothing was sent or scheduled");
+		expect(sendMessageImmediately).not.toHaveBeenCalled();
+		expect(scheduleMessage).not.toHaveBeenCalled();
+
+		// Its own wake-up is no message to another agent.
+		expect((await handleRequest(makeRequest("message.schedule", { ...base, taskId: SENDER, at }))).ok).toBe(true);
+		for (const taskType of [undefined, "pr-review", "board-cleanup"] as const) {
+			expect((await sendFrom(makeTask({ id: SENDER, seq: 1, ...(taskType ? { taskType } : {}) }), { remindNever: undefined })).ok, String(taskType)).toBe(true);
+		}
+		expect((await sendFrom(coordinator, { remindNever: undefined, remindInMs: 3_600_000, remindText: "check the PR", sourcePaneId: "%1" })).ok).toBe(true);
+		expect(vi.mocked(sendMessageImmediately).mock.lastCall?.[4]).toMatchObject({ reminder: { task: { id: SENDER }, delayMs: 3_600_000, note: "check the PR" } });
+		// The note is no part of the outbound text or subject.
+		expect(JSON.stringify(vi.mocked(sendMessageImmediately).mock.lastCall?.slice(1, 4))).not.toContain("check the PR");
+	});
+
+	it("refuses a malformed reminder request before anything is sent", async () => {
+		const sender = makeTask({ id: SENDER, seq: 1 });
+		const bad = [
+			{ remindText: "note", remindNever: undefined }, { remindText: "note" }, { remindInMs: 5 }, { remindInMs: 0, remindNever: undefined },
+			{ remindInMs: Number.MAX_VALUE, remindNever: undefined }, { remindInMs: "1h", remindNever: undefined }, { remindInMs: 60_000, remindNever: undefined, remindText: "  " },
+			{ remindInMs: 60_000, remindNever: undefined, taskId: SENDER }, { remindInMs: 60_000, remindNever: undefined, sourceTaskId: undefined },
+		];
+		for (const extra of bad) expect((await sendFrom(sender, extra)).ok, JSON.stringify(extra)).toBe(false);
+		expect(sendMessageImmediately).not.toHaveBeenCalled();
 	});
 
 	it("stamps role coordinator when a coordinator task sends, and no role for an ordinary one", async () => {
