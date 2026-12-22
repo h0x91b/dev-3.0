@@ -430,7 +430,7 @@ bun run dev          # Build + launch the app locally (no HMR)
 bun run build        # Staging build
 bun run build:prod   # Production build
 bun run lint         # TypeScript type-check
-bun run test         # Tests (fast subset; `bun run test:full` for CI parity)
+bunx vitest run <path>   # Renderer tests for a change (configs: AGENTS.md); CI runs the full suite
 ```
 
 Built on [Electrobun](https://electrobun.dev) (native webview, no Chromium) and
