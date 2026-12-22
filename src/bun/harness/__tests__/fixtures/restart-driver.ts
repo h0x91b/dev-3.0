@@ -208,6 +208,10 @@ async function host(root: string, scenario: string, phase: string) {
 		assert.equal(rows.filter(r => r.message?.role === "toolResult").length, final ? 0 : resumed ? 3 : 2);
 		assert.equal(rows.filter(r => r.message?.role === "user").length, steer && !sending ? 2 : 1);
 		const answers = rows.filter(r => r.message?.role === "assistant");
+		// The turn's clock runs on through the restart: every call's stamp names one start.
+		const stamps = rows.filter(r => r.customType === "dev3-meter-stamp");
+		assert.ok(stamps.length >= answers.filter(r => r.message.stopReason !== "aborted").length);
+		if (!resumed) assert.equal(new Set(stamps.map(r => r.data.turnAt)).size, 1);
 		assert.equal(answers.length, paused || final || changed ? 1 : resumed ? 3 : 2);
 		assert.equal(answers.filter(r => r.message.stopReason === "aborted").length, stop ? 1 : 0);
 	}

@@ -84,13 +84,14 @@ function spawnWorker(
 	accountEnv: Record<string, string> = {},
 	policy: Partial<HarnessWorkerPolicy> = {},
 	baseEnv?: NodeJS.ProcessEnv,
+	workerPath = WORKER_PATH,
 ): HarnessAccountWorker {
 	return new HarnessAccountWorker({
 		accountId: "contract",
 		agentDir,
 		accountEnv,
 		baseEnv,
-		workerPath: WORKER_PATH,
+		workerPath,
 		chunkPath,
 		quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined,
 		onStrayError: (error) => strayErrors.push(error),
@@ -129,6 +130,22 @@ interface TurnObservation {
 	manifests: unknown[];
 	/** `settledAfterMs`: from the request landing at the fake to the turn's result, both on this thread's clock. */
 	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean; meters: string[]; raw: string[]; settledAfterMs: number }[];
+}
+
+/** Rewrites a session as a build from before the meter's own entries left it: without them, its entries linked past them. */
+function asOlderBuild(sessionId: string): void {
+	const file = findHarnessSessionFile(sessionDir, sessionId) as string;
+	const parents = new Map<string, string | null>();
+	const kept = readFileSync(file, "utf8").split("\n").filter(Boolean).flatMap((line) => {
+		const entry = JSON.parse(line) as { id: string; parentId?: string | null; customType?: string };
+		const parentId = entry.parentId && parents.has(entry.parentId) ? (parents.get(entry.parentId) ?? null) : entry.parentId;
+		if (entry.customType === "dev3-meter-stamp" || entry.customType === "dev3-meter-style") {
+			parents.set(entry.id, parentId ?? null);
+			return [];
+		}
+		return [JSON.stringify(parentId === entry.parentId ? entry : { ...entry, parentId })];
+	});
+	writeFileSync(file, `${kept.join("\n")}\n`);
 }
 
 /** Waits for a turn to reach a state; a fixed sleep races the chunk load on a slow CI box. */
@@ -1145,6 +1162,51 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	/**
+	 * The meter's clock on a real worker whose time the driver sets: at each model call the worker asks how long the user
+	 * was away, and that is when the next moment is put in. `calls`: seconds from midnight, and the user's idle seconds.
+	 */
+	async "meter-clock"() {
+		const clock = join(agentDir, "test-clock");
+		const start = new Date();
+		const midnight = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1).getTime();
+		const at = (seconds: number) => writeFileSync(clock, String(midnight + seconds * 1_000));
+		const clockWorker = () => spawnWorker({}, {}, undefined, resolve(import.meta.dir, "clock-worker.ts"));
+		let worker = clockWorker();
+		const turns: Record<string, { fresh: string[]; raw: string[][] }[]> = {};
+		const turn = async (sessionId: string, begins: number, calls: [number, number | null | "silent"][] | null, extra: Partial<HarnessTurnRequest> = {}) => {
+			at(begins);
+			const script = [...(calls ?? [])];
+			const answer = async (call: HarnessTaskWatchHostCall): Promise<HarnessTaskWatchReply> => {
+				if (call.action !== "user-idle") return { ok: true, entries: [] };
+				const [moment, idle] = script.shift() ?? [begins, null];
+				at(moment);
+				return idle === "silent" ? new Promise(() => {}) : { ok: true, userIdleSeconds: idle };
+			};
+			const observed = await observe(worker, request({ sessionId, prompt: `at ${begins}`, responseStyle: "balanced", ...(calls ? { taskWatch: { digest: true } } : {}), ...extra }), undefined, undefined, undefined, calls ? answer : undefined);
+			if (observed.result.outcome !== "settled") throw new Error(`${sessionId} ${begins}: ${observed.result.outcome} ${observed.result.error ?? ""}`);
+			const text = (raw: string) => (JSON.parse(raw) as { content: string | { text?: string }[] }).content;
+			const line = (raw: string) => (typeof text(raw) === "string" ? (text(raw) as string) : (text(raw) as { text?: string }[]).map((part) => part.text ?? "").join(""));
+			(turns[sessionId] ??= []).push({ fresh: observed.requests.map((r) => line(r.raw[r.raw.length - 1])), raw: observed.requests.map((r) => r.raw) });
+		};
+		// Over midnight inside one turn, with the user there and then 37 minutes away.
+		await turn("coordinator", -40, [[-40, 3], [94, 2_220]]);
+		await turn("coordinator", 200, [[201, null], [205, "silent"]]);
+		await worker.terminate();
+		worker = clockWorker();
+		await turn("coordinator", 1_000, [[1_001, 7_300], [4_903, 200_000]]);
+		await turn("ordinary", 5_000, null);
+		await turn("ordinary", 5_100, null);
+		await worker.terminate();
+		rmSync(clock);
+		const day = (ms: number) => {
+			const date = new Date(ms);
+			return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
+		};
+		const stamps = readFileSync(findHarnessSessionFile(sessionDir, "coordinator") as string, "utf8").split("\n").filter((line) => line.includes('"dev3-meter-stamp"')).length;
+		return { turns, days: [day(midnight - 1), day(midnight)], stamps, shown: JSON.stringify((await readHarnessTranscript(sessionDir, "coordinator")).messages) };
+	},
+
 	/** H10a: the model lists its context, replaces an old tool result, is refused a stacked edit, then drops a whole exchange. */
 	async "context-edit"() {
 		const worker = spawnWorker();
@@ -1221,7 +1283,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			return observed;
 		};
 		// Evidence that must stay, then four handled topics of about 18, 15, 8 and 6 % of the window.
-		await say("coordinator", `fill keep-1 ${Math.round(WINDOW * 0.325 - base)}`);
+		await say("coordinator", `fill keep-1 ${Math.round(WINDOW * 0.32 - base)}`);
 		for (const [topic, share] of [[2, 0.18], [3, 0.15], [4, 0.08], [1, 0.06]]) await say("coordinator", `fill stale-${topic} ${Math.round(WINDOW * share)}`);
 		await say("ordinary", `fill keep-1 ${Math.round(WINDOW * 0.55 - base)}`);
 		const cleanup: TurnObservation[] = [];
@@ -1393,12 +1455,19 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
 		models.providers.anthropic = { baseUrl: fake.baseUrl, api: "openai-completions", models: [{ id: "fake-bash", contextWindow: 128_000, cost: { input: 1000, output: 1000, cacheRead: 0, cacheWrite: 0 } }] };
 		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
-		const meters = async (credential: object) => {
+		const meters = async (credential: { type: string }  & Record<string, unknown>) => {
 			writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ anthropic: credential }));
-			const worker = spawnWorker();
-			const observed = await observe(worker, request({ model: { provider: "anthropic", id: "fake-bash" } }));
-			await worker.terminate();
-			return { outcome: observed.result.outcome, error: observed.result.error, meters: observed.requests.map((r) => r.meters[r.meters.length - 1]) };
+			const turn = async (sessionId: string) => {
+				const worker = spawnWorker();
+				const observed = await observe(worker, request({ sessionId, model: { provider: "anthropic", id: "fake-bash" } }));
+				await worker.terminate();
+				return observed;
+			};
+			const observed = await turn(`billed-${credential.type}`);
+			// The same chat as an older build left it: its lines carry the cost they were sent with, the new ones none.
+			asOlderBuild(`billed-${credential.type}`);
+			const resumed = await turn(`billed-${credential.type}`);
+			return { outcome: observed.result.outcome, error: observed.result.error, meters: observed.requests.map((r) => r.meters[r.meters.length - 1]), old: resumed.requests[1]?.meters };
 		};
 		const subscription = await meters({ type: "oauth", access: "sk-ant-oat-fake", refresh: "r", expires: Date.now() + 86_400_000 });
 		const apiKey = await meters({ type: "api_key", key: "sk-ant-api-fake" });
@@ -2552,6 +2621,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const calls: HarnessTaskWatchCall[] = [];
 		let digestCalls = 0;
 		const handler = (call: HarnessTaskWatchHostCall) => {
+			if (call.action === "user-idle") return Promise.resolve<HarnessTaskWatchReply>({ ok: true, userIdleSeconds: null });
 			if (call.action === "digest") digestCalls++;
 			else calls.push(call);
 			return answerTaskWatchCall(backend, "task-contract", call, Date.now());

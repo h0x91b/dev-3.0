@@ -11,7 +11,7 @@ import { tokensOf } from "./context-edit";
 import { base64ImageFacts } from "./image-size";
 import { type BlockFoldRecord, FOLD_ENTRY_TYPE, isBlockFoldRecord, isTopicFoldRecord, type TopicFoldRecord } from "./context-fold";
 import { EDIT_ENTRY_TYPE } from "./edit";
-import { LIMITS_ENTRY_TYPE, STYLE_ENTRY_TYPE } from "./meter";
+import { LIMITS_ENTRY_TYPE, STAMP_ENTRY_TYPE, STYLE_ENTRY_TYPE } from "./meter";
 import { QUESTION_NOTE_TYPE, storedQuestionNote } from "./question-note";
 import { SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
 import { readThinkingTimes, type ThinkingTimes } from "./thinking-times";
@@ -391,7 +391,7 @@ export async function readHarnessTranscriptFile(file: string, limit = TRANSCRIPT
 		if (!head || head.type === "session") continue;
 		if (wanted !== undefined && head.id !== wanted) continue;
 		wanted = head.parentId;
-		const meterEntry = head.type === "custom" && [LIMITS_ENTRY_TYPE, STYLE_ENTRY_TYPE].some((type) => line.whole().includes(`"${type}"`) && (parsed ?? parseLine(line, true))?.customType === type);
+		const meterEntry = head.type === "custom" && [LIMITS_ENTRY_TYPE, STYLE_ENTRY_TYPE, STAMP_ENTRY_TYPE].some((type) => line.whole().includes(`"${type}"`) && (parsed ?? parseLine(line, true))?.customType === type);
 		const foldEntry = head.type === "custom" && line.whole().includes(`"${FOLD_ENTRY_TYPE}"`) ? (parsed ?? parseLine(line, true)) : null;
 		if (foldEntry?.customType === FOLD_ENTRY_TYPE) {
 			if (isBlockFoldRecord(foldEntry.data)) blockFolds.set(foldEntry.data.target, [...(blockFolds.get(foldEntry.data.target) ?? []), foldEntry.data]);
