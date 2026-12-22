@@ -1494,6 +1494,51 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	/**
+	 * Old meter lines leave with an edit and only then: every payload is kept as sent. The chat is far below its soft limit,
+	 * and both the user and a tool quote a meter line word for word.
+	 */
+	async "meter-cut"() {
+		const quoted = "[dev3 meter] message 1 · call 1 · context 9 of 10 tokens (90%) · time 00:00:00 · turn 0s";
+		const bash = (command: string) => ({ name: "bash", args: { command } });
+		const big = (label: string) => bash(`for i in $(seq 1 300); do echo "${label} $i: a line of old output nobody needs"; done`);
+		const steps = (count: number, label: string) => Array.from({ length: count }, (_, index) => [bash(`echo ${label}-${index}`)]);
+		const list = { name: "context_list", args: { limit: 60 } };
+		const replace = (label: string) => ({ name: "context_edit", args: { edits: [{ id: `$context:${label}`, action: "replace", text: `${label}: read` }] } });
+		let worker = spawnWorker();
+		const turns: { name: string; outcome: string; tools: string[]; calls: { raw: string[]; measured: number | null }[] }[] = [];
+		const turn = async (name: string, prompt: string, script: (typeof fake.skillScript)[number][]) => {
+			fake.skillScript.splice(0, Number.POSITIVE_INFINITY, ...script);
+			const from = fake.requests.length;
+			const observed = await observe(worker, request({ sessionId: "cut", prompt, model: { provider: "fake", id: "fake-measured" }, responseStyle: "balanced" }));
+			turns.push({ name, outcome: observed.result.outcome, tools: observed.toolResults, calls: fake.requests.slice(from).map((r) => ({ raw: r.raw, measured: r.measured ?? null })) });
+		};
+		await turn("prefix", "Topic one: look around. Never touch package.json.", steps(6, "one"));
+		await turn("work", quoted, [[bash(`echo '${quoted}'`)], [big("FIRST-BIG")], ...steps(8, "two"), [big("SECOND-BIG")], ...steps(8, "three")]);
+		await turn("reads", `<dev3-board>a board event</dev3-board> and a quote: ${quoted}`, [[list], [{ name: "context_edit", args: { edits: [{ id: "missing", action: "drop" }] } }], [{ name: "context_read", args: { id: "missing/b1" } }], [bash("echo after-reads")]]);
+		await turn("grouped", "Clear the big outputs.", [[replace("FIRST-BIG"), replace("SECOND-BIG")], [bash("echo after-group")], [list]]);
+		await turn("fold", "Fold the second topic.", [[list], [{ name: "context_fold", args: { from: "$context:turn · 4", to: "$context:turn · 4", done: "the second topic", keep: ["$context:turn · 4"] } }], [bash("echo after-fold")]]);
+		await worker.terminate();
+		worker = spawnWorker();
+		await turn("restarted", "Go on.", [[big("THIRD-BIG")], ...steps(3, "four"), [list]]);
+		fake.failOnceAtStepsLeft = 1;
+		await turn("retried", "Once more.", [[replace("THIRD-BIG")], [bash("echo after-retry")]]);
+		await worker.terminate();
+		const file = readFileSync(findHarnessSessionFile(sessionDir, "cut") as string, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { type: string; customType?: string; data?: { text?: string; cut?: unknown; now?: unknown }; message?: { role?: string; content?: unknown } });
+		const stamps = file.filter((entry) => entry.customType === "dev3-meter-stamp");
+		return {
+			quoted,
+			turns,
+			stamps: stamps.map((entry) => entry.data),
+			storedResults: file.filter((entry) => entry.message?.role === "toolResult").map((entry) => JSON.stringify(entry.message?.content).slice(0, 80)),
+			storedBig: ["FIRST-BIG", "SECOND-BIG", "THIRD-BIG"].filter((label) => file.some((entry) => entry.message?.role === "toolResult" && JSON.stringify(entry.message.content).includes(`${label} 300:`))),
+			count: turns.map((each) => each.calls.map((call) => fake.count(call.raw.join("")))),
+			usage: await readHarnessUsage(sessionDir, "cut"),
+			home: process.env.HOME,
+			dev3Home: DEV3_HOME,
+		};
+	},
+
 	/** Request 1: a ~150 KB pasted log is folded in the model's context, read back by line ranges, and kept in the history. */
 	async "context-fold-block"() {
 		const worker = spawnWorker();

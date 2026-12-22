@@ -5,7 +5,8 @@
  *
  * The request stays append-only, which a provider's prompt cache needs (review 2662 B1): each past call's meter is
  * re-created at its own place with the same bytes, a pure function of what came before it, and the fresh one goes
- * last. `meterAt` is the seam anything that later manages the context for the model reads its numbers from.
+ * last. Only a context edit, which re-sends what follows it anyway, takes the old lines after it out (`meter-cut.ts`).
+ * `meterAt` is the seam anything that later manages the context for the model reads its numbers from.
  */
 
 import { isSubscriptionSignIn } from "../../shared/harness-accounts";
@@ -19,8 +20,9 @@ export interface SoftLimit {
 	window?: number;
 }
 import { type CleanupEvent, type CleanupLimits, type CleanupState, cleanupAfter, cleanupUnder, MAX_BATCHES, MAX_IDLE_REPLIES, MAX_SMALL_BATCHES, NO_CLEANUP } from "./cleanup";
-import { type CallCount, confirmedTokens, type ContextNow, countCall, type RequestLedger, standsTo } from "./context-projection";
-import { type CountedMessage, countModel, messageKey } from "./context-tokens";
+import { type CallCount, confirmedTokens, type ContextNow, countCall, type LinesOut, type RequestLedger, standsTo } from "./context-projection";
+import { type CountedMessage, countModel, messageKey, messageParts, sumOf } from "./context-tokens";
+import { type CutEntry, cutReplies, editedSinceRequest } from "./meter-cut";
 import { SUBAGENT_EXTENSION } from "./subagents";
 import { SUBAGENT_TOOL } from "./protocol";
 import type { ExtensionFactory } from "./turn";
@@ -206,13 +208,18 @@ export function lastActive(idleSeconds: number | null): string {
 	return minutes < 48 * 60 ? `${Math.floor(minutes / 60)}h ago` : `${Math.floor(minutes / 1_440)}d ago`;
 }
 
-/** The local day the newest answered line was sent on: a failed call's line leaves the context, its date with it. */
-function toldDay(branch: readonly BranchEntry[]): string | null {
+const cutOf = (entry: CutEntry) => stampOf(entry as BranchEntry)?.cut ?? null;
+
+/** The local day the newest line still in the context names: a failed call's line is gone, and so is a cut one or a dropped reply's. */
+function toldDay(branch: readonly BranchEntry[], cutFrom: string | null): string | null {
+	const cut = cutReplies(branch as readonly CutEntry[], cutOf, cutFrom);
+	const dropped = new Set((branch as readonly CutEntry[]).flatMap((entry) => (entry.type === "context_edit" && !entry.replacement ? [entry.targetId] : [])));
 	let day: string | null = null;
-	let sent: string | null = null;
+	let sent: MeterStamp | null = null;
 	for (const entry of branch) {
-		sent = stampOf(entry)?.day ?? sent;
-		if (entry.type === "message" && entry.message?.role === "assistant" && entry.message.stopReason !== "error") day = sent;
+		sent = stampOf(entry) ?? sent;
+		if (entry.type !== "message" || entry.message?.role !== "assistant" || entry.message.stopReason === "error") continue;
+		if (sent?.text.startsWith(`time ${sent.day} `) && !cut.has(key(entry.message)) && !dropped.has(entry.id)) day = sent.day;
 	}
 	return day;
 }
@@ -222,7 +229,7 @@ export function meterStamp(branch: readonly unknown[], now: number, turnAt: numb
 	const at = new Date(now);
 	const day = `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
 	const clock = `${two(at.getHours())}:${two(at.getMinutes())}:${two(at.getSeconds())}`;
-	const date = toldDay(branch as readonly BranchEntry[]) === day ? "" : `${day} `;
+	const date = toldDay(branch as readonly BranchEntry[], call?.cut?.from ?? null) === day ? "" : `${day} `;
 	const user = idleSeconds === undefined ? "" : ` · user last active ${lastActive(idleSeconds)}`;
 	return { text: `time ${date}${clock} · turn ${span(now - turnAt)}${user}`, day, turnAt, ...call };
 }
@@ -631,7 +638,8 @@ export interface MeterLine {
  * line whose known fill is at or above the soft limit says so, with the limits pinned for that line, so the words too
  * depend only on what precedes them; a line of words 5 and later says it from the cleanup's state instead, on below that limit too. A line pinned by an older build (`repeat: false`) names only the crossing, read
  * from the line before; limits changed since that line count as crossed when the fill is already past (review 2697).
- * Each line carries the stamp and the style reminder pinned for it, if any.
+ * Each line carries the stamp and the style reminder pinned for it, if any. `isCut` leaves a past line out, by the reply
+ * it stands before; the fresh one always stays.
  */
 export function withMeters<M extends MeterMessage>(
 	context: readonly M[],
@@ -641,6 +649,7 @@ export function withMeters<M extends MeterMessage>(
 	limitsAt: LineLimits | null | ((end: number) => LineLimits | null) = null,
 	styleAt: (end: number) => string | null = () => null,
 	stampAt: (end: number) => MeterStamp | null = () => null,
+	isCut: (reply: M, line: MeterLine) => boolean = () => false,
 ): (M | MeterLine)[] {
 	let before: number | null = null;
 	let beforeLimits: SoftLimit | null = null;
@@ -656,7 +665,11 @@ export function withMeters<M extends MeterMessage>(
 	};
 	const out: (M | MeterLine)[] = [];
 	context.forEach((message, index) => {
-		if (message.role === "assistant" && index > 0) out.push(line(index));
+		if (message.role === "assistant" && index > 0) {
+			// Built even when cut: an older build's line reads the one before it.
+			const past = line(index);
+			if (!isCut(message, past)) out.push(past);
+		}
 		out.push(message);
 	});
 	out.push(line(context.length));
@@ -675,6 +688,14 @@ export async function subscriptionProviders(listCredentials: () => Promise<reado
 		// Wrong only for a subscription, and only in the cost segment.
 	}
 	return new Set(credentials.filter((credential) => isSubscriptionSignIn(credential.providerId, credential.type)).map((credential) => credential.providerId));
+}
+
+/** Of the lines out now, those a request had sent and none had left out when the branch ended at `index`. */
+function linesOutSince(branch: readonly BranchEntry[], index: number, out: ReadonlyMap<string, MeterLine>): LinesOut {
+	const until = branch.slice(0, index + 1);
+	const earlier = cutReplies(until as readonly CutEntry[], cutOf);
+	const sent = new Set(until.flatMap(({ message }) => (message?.role === "assistant" ? [key(message)] : [])));
+	return { lines: [...out].flatMap(([reply, line]) => (sent.has(reply) && !earlier.has(reply) ? [line] : [])), counted: (reply) => !earlier.has(messageKey(reply)) };
 }
 
 export interface MeterOptions {
@@ -708,20 +729,31 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 			const modelKey = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null;
 			const current = options.limits?.(modelKey, window) ?? null;
 			const before = current && (options.before?.(modelKey, window) ?? current);
-			const lines = () => {
+			const lines = (cutFrom: string | null = null) => {
 				const branch = ctx.sessionManager.getBranch() as unknown as BranchEntry[];
 				const limitsAt = before && limitsAtLines(branch, context, before, window);
-				return { branch, limits: limitsAt?.(context.length) ?? null, messages: withMeters(context, meterHidden(branch, context, pricing), window, pricing, limitsAt, styleAtLines(branch, context), stampAtLines(branch, context)) };
+				const cut = cutReplies(branch as readonly CutEntry[], cutOf, cutFrom);
+				const shown = new Map<string, MeterLine>();
+				const out = new Map<string, MeterLine>();
+				const isCut = (reply: MeterMessage, line: MeterLine) => {
+					(cut.has(key(reply)) ? out : shown).set(key(reply), line);
+					return cut.has(key(reply));
+				};
+				return { branch, shown, out, limits: limitsAt?.(context.length) ?? null, messages: withMeters(context, meterHidden(branch, context, pricing), window, pricing, limitsAt, styleAtLines(branch, context), stampAtLines(branch, context), isCut) };
 			};
 			let call: CallCount | undefined;
 			if (options.limits) {
-				const { branch, limits, messages } = lines();
+				// Only a chat that stamps its calls can pin a cut; one that cannot keeps every line.
+				const cutFrom = options.stamp ? editedSinceRequest(ctx.sessionManager.getBranch() as unknown as CutEntry[], (entry) => stampOf(entry as BranchEntry) !== null) : null;
+				const { branch, limits, messages, shown, out } = lines(cutFrom);
 				const model = countModel(ctx.model?.id);
 				const { byReply } = stampsByReply(branch);
 				// All but the fresh line: it depends on this count.
-				const counted = countCall(messages.slice(0, -1) as CountedMessage[], branch, model, modelKey, (reply) => byReply.get(key(reply))?.size ?? null);
-				call = counted.call;
-				if (options.ledger) options.ledger.last = { ...counted.request, scales: counted.scales, model, modelKey, window, target: limits && window ? cleanupTargetTokens(limits.soft, window, limits.words, limits.target) : null };
+				const counted = countCall(messages.slice(0, -1) as CountedMessage[], branch, model, modelKey, (reply) => byReply.get(key(reply))?.size ?? null, (anchor) => linesOutSince(branch, anchor, out));
+				const size = (line: MeterLine) => sumOf(messageParts(line, model));
+				const newlyOut = cutFrom === null ? [] : linesOutSince(branch, branch.length - 1, out).lines;
+				call = { ...counted.call, ...(cutFrom === null ? {} : { cut: { from: cutFrom, tokens: newlyOut.reduce((sum, line) => sum + size(line as MeterLine), 0) } }) };
+				if (options.ledger) options.ledger.last = { ...counted.request, scales: counted.scales, lines: new Map([...shown].map(([reply, line]) => [reply, size(line)])), model, modelKey, window, target: limits && window ? cleanupTargetTokens(limits.soft, window, limits.words, limits.target) : null };
 			}
 			await options.stamp?.(ctx.sessionManager.getBranch(), call);
 			return { messages: lines().messages as unknown as typeof event.messages };

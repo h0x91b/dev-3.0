@@ -249,6 +249,8 @@ export interface HarnessSteer {
 
 /** The event a turn emits when pi took steer `steerId` into its conversation, just before that user message's own events. */
 export const STEER_DELIVERED = "steer_delivered";
+/** A call left old meter lines out of its request, and its stamp, in the file by now, says how much they held. */
+export const METER_CUT = "dev3_meter_cut";
 
 /**
  * A recall's answer: `cancelled` once pi can no longer take that steer (it left pi's queue, or never reached it), `taken`

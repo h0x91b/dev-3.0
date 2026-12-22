@@ -282,7 +282,7 @@ describe("context_list breakdown", () => {
 	];
 	const last = (extra: Partial<LastRequest> = {}): LastRequest => {
 		const system = { role: "system", content: secret, toolsAdded: [{ name: "bash", description: secret }] };
-		return { ...countRequest([system, ...entries().slice(0, 4).map((entry) => entry.messages[0] as CountedMessage), { role: "custom", customType: "dev3-meter", content: "[dev3 meter]" }], model), model, modelKey: "p/gpt-5.6", window: 100_000, target: 15_000, scales: new Map(), ...extra };
+		return { ...countRequest([system, ...entries().slice(0, 4).map((entry) => entry.messages[0] as CountedMessage), { role: "custom", customType: "dev3-meter", content: "[dev3 meter]" }], model), model, modelKey: "p/gpt-5.6", window: 100_000, target: 15_000, scales: new Map(), lines: new Map(), ...extra };
 	};
 	const listed = (extra?: Partial<LastRequest>, pending: ContextDraft[] = []) => listContext(entries(), pending, undefined, undefined, undefined, last(extra));
 
@@ -313,6 +313,20 @@ describe("context_list breakdown", () => {
 		expect(formatContextList(queued)).toContain("1 edits are queued");
 	});
 
+	it("counts the old meter lines an edit would take along: from the earliest entry it could clear, less what a queued edit takes", () => {
+		const dated = entries().map(({ sourceEntry }, at) => message(sourceEntry.id, sourceEntry.message?.role ?? "", sourceEntry.message?.content, { ...sourceEntry.message, timestamp: at }));
+		// The line before a1 goes with a1; a3 is the latest reply, and its line is after everything an edit may touch.
+		const lines = new Map([["assistant:1", 50], ["assistant:4", 70]]);
+		const meter = (pending: ContextDraft[] = []) => {
+			const { use } = listContext(dated, pending, undefined, undefined, undefined, last({ lines, kinds: { ...last().kinds, meter: 200 } }));
+			return use.rows.find((row) => row.kind === "meter");
+		};
+		expect(meter()).toMatchObject({ tokens: 200, clearable: 120 });
+		// The queued edit of a1's result already takes a3's line along; a1 can still go, with its own.
+		expect(meter([{ type: "context_edit", targetId: "r1", replacement: { content: "read" } }])?.clearable).toBe(50);
+		expect(meter([{ type: "context_edit", targetId: "u1", replacement: { content: "folded" } }])?.clearable).toBe(0);
+	});
+
 	it("compares with no other model's reading, and says when it only estimates", () => {
 		const { use } = listed({ modelKey: "p/other" });
 		expect(use).toMatchObject({ confirmed: null, unassigned: null });
@@ -331,7 +345,7 @@ describe("context_list breakdown", () => {
 		const count = 40;
 		const russian = [message("u1", "user", text.repeat(count)), message("a1", "assistant", "готово", usage(1)), message("u2", "user", text), message("a2", "assistant", "вижу", usage(gpt * (count + 1) + 20))];
 		const request = countRequest(russian.slice(0, 3).map((entry) => entry.messages[0] as CountedMessage), model);
-		const { use, ...list } = listContext(russian, [], undefined, undefined, undefined, { ...request, model, modelKey: "p/gpt-5.6", window: 100_000, target: 5_000, scales: new Map() });
+		const { use, ...list } = listContext(russian, [], undefined, undefined, undefined, { ...request, model, modelKey: "p/gpt-5.6", window: 100_000, target: 5_000, scales: new Map(), lines: new Map() });
 		const over = -(use.unassigned as number);
 		// Counted above the reading, by what the sample is off, and named as that: no row absorbs or repeats it.
 		expect(over).toBeGreaterThan(0);

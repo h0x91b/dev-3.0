@@ -4,6 +4,7 @@
  * confirmed reading and adds only what changed since, counted by dev3; the next reply's usage replaces it.
  */
 import type { CountedMessage, CountModel, RequestCount } from "./context-tokens";
+import type { MeterCut } from "./meter-cut";
 import { countRequest, messageKey, messageParts, sumOf } from "./context-tokens";
 
 /** An estimate of the context as the request being made carries it, and how far off it may be either way. */
@@ -16,6 +17,8 @@ export interface ContextNow {
 export interface CallCount {
 	size: number;
 	now?: ContextNow;
+	/** The old meter lines this request is the first to leave out. */
+	cut?: MeterCut;
 }
 
 /** The request just made, as `context_list` breaks it down: the meter writes it on every call, in this process only. */
@@ -28,6 +31,8 @@ export interface LastRequest extends RequestCount {
 	target: number | null;
 	/** What the provider's own readings say a message costs per token dev3 counts ({@link measuredScales}). */
 	scales: ReadonlyMap<string, number>;
+	/** The size of each meter line in it, by the key of the reply it stands before; the fresh line is not among them. */
+	lines: ReadonlyMap<string, number>;
 }
 
 /** Shared by the meter, which fills it, and the context tools, which read it. */
@@ -64,12 +69,12 @@ export interface ProjectionEntry {
 }
 
 const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
-const failed = (message: ReplyMessage | undefined) => message?.role === "assistant" && (message.stopReason === "error" || message.stopReason === "aborted");
+export const failedReply = (message: ReplyMessage | undefined) => message?.role === "assistant" && (message.stopReason === "error" || message.stopReason === "aborted");
 const between = (value: number, { least, most }: { least: number; most: number }) => Math.min(most, Math.max(least, value));
 
 /** What a reply's usage says its request and answer held together; 0 when it says nothing. */
 export function confirmedTokens(message: ReplyMessage | undefined): number {
-	if (message?.role !== "assistant" || failed(message)) return 0;
+	if (message?.role !== "assistant" || failedReply(message)) return 0;
 	const { usage } = message;
 	return count(usage?.totalTokens) || count(usage?.input) + count(usage?.output) + count(usage?.cacheRead) + count(usage?.cacheWrite);
 }
@@ -95,7 +100,7 @@ export function measuredScales(branch: readonly ProjectionEntry[], model: CountM
 		if (type === "compaction") before = null;
 		else if (type === "context_edit") comparable = false;
 		else if (type === "custom_message") since.push({ role: "custom", content });
-		else if (type === "message" && message && !failed(message)) {
+		else if (type === "message" && message && !failedReply(message)) {
 			if (message.role !== "assistant") {
 				since.push(message);
 				if (message.role === "system") comparable = false;
@@ -150,7 +155,7 @@ export function unseenEdits(branch: readonly ProjectionEntry[]): UnseenEdits {
 	const targets = branch.slice(from).flatMap((entry) => {
 		if (entry.type !== "context_edit") return [];
 		const target = at.get(entry.targetId) ?? -1;
-		return target < 0 || (anchor < 0 ? failed(branch[target].message) : target > anchor) ? [] : [target];
+		return target < 0 || (anchor < 0 ? failedReply(branch[target].message) : target > anchor) ? [] : [target];
 	});
 	return { anchor, targets: [...new Set(targets)] };
 }
@@ -164,6 +169,14 @@ function editedFrom(messages: readonly CountedMessage[], branch: readonly Projec
 	return index < 0 ? Number.POSITIVE_INFINITY : index;
 }
 
+/** The meter lines the last reading counted and this request leaves out. */
+export interface LinesOut {
+	lines: readonly CountedMessage[];
+	/** Whether the reading still counted the line before `reply`: a line cut earlier is not taken off again with its reply. */
+	counted: (reply: CountedMessage) => boolean;
+}
+const NO_LINES_OUT: LinesOut = { lines: [], counted: () => true };
+
 export interface CallMade {
 	request: RequestCount;
 	scales: ReadonlyMap<string, number>;
@@ -173,7 +186,7 @@ export interface CallMade {
 /**
  * The count of the request about to go out and, when edits the provider has not counted changed it, what the context
  * holds now. `messages`: the request but for its fresh meter line. `sizeBefore`: dev3's count of the request a reply
- * answered; null when no build stored it.
+ * answered; null when no build stored it. `linesOut`: what was cut of the meter's lines since the reading at an index.
  */
 export function countCall(
 	messages: readonly CountedMessage[],
@@ -181,6 +194,7 @@ export function countCall(
 	model: CountModel,
 	modelKey: string | null,
 	sizeBefore: (reply: CountedMessage) => number | null,
+	linesOut: (anchor: number) => LinesOut = () => NO_LINES_OUT,
 ): CallMade {
 	const unseen = unseenEdits(branch);
 	const from = editedFrom(messages, branch, unseen.targets);
@@ -192,7 +206,7 @@ export function countCall(
 	if (unseen.targets.length === 0) return { request, scales, call: { size } };
 	const reply = unseen.anchor < 0 ? undefined : branch[unseen.anchor].message;
 	const before = reply && modelKeyOf(reply) === modelKey ? sizeBefore(reply) : null;
-	const now = reply && before ? anchored({ messages, branch, model, scales, reply, sizeBefore: before, unseen }, request.unsureReasoning) : unanchored(request);
+	const now = reply && before ? anchored({ messages, branch, model, scales, reply, sizeBefore: before, unseen, linesOut: linesOut(unseen.anchor) }, request.unsureReasoning) : unanchored(request);
 	return { request, scales, call: { size, now } };
 }
 
@@ -208,6 +222,7 @@ interface Anchor {
 	reply: ReplyMessage;
 	sizeBefore: number;
 	unseen: UnseenEdits;
+	linesOut: LinesOut;
 }
 
 /**
@@ -215,7 +230,7 @@ interface Anchor {
  * at that cost. For the rest, how far the last reading was from dev3's count of the same request is either denser text,
  * which scales the change too, or something fixed the count misses, which does not: the middle, with both in the margin.
  */
-function anchored({ messages, branch, model, scales, reply, sizeBefore, unseen }: Anchor, lostReasoning: number): ContextNow {
+function anchored({ messages, branch, model, scales, reply, sizeBefore, unseen, linesOut }: Anchor, lostReasoning: number): ContextNow {
 	const ratio = between(confirmedInput(reply, model) / sizeBefore, CORRECTION);
 	const scale = (1 + ratio) / 2;
 	const doubt = COUNT_ERROR + Math.abs(ratio - 1) / 2;
@@ -228,7 +243,8 @@ function anchored({ messages, branch, model, scales, reply, sizeBefore, unseen }
 	const at = messages.findIndex((message) => messageKey(message) === messageKey(reply));
 	const since = messages.filter((message, index) => (at >= 0 ? index > at : (message.timestamp ?? 0) > (reply.timestamp ?? 0)));
 	for (const message of since) move(sumOf(messageParts(message, model)), undefined, 1);
-	const lines = messages.filter((message) => message.customType === "dev3-meter");
+	for (const line of linesOut.lines) move(sumOf(messageParts(line, model)), undefined, -1);
+	const lines = [...messages.filter((message) => message.customType === "dev3-meter"), ...linesOut.lines];
 	const line = lines.length ? lines.reduce((sum, message) => sum + sumOf(messageParts(message, model)), 0) / lines.length : 0;
 	for (const target of unseen.targets) {
 		const { id } = branch[target];
@@ -244,13 +260,20 @@ function anchored({ messages, branch, model, scales, reply, sizeBefore, unseen }
 		move(is, message.role === "user" ? measured : undefined, 1);
 		if (message.role !== "assistant" || is > 0 || was === 0) continue;
 		// A dropped reply takes its thinking along, and the meter line before it.
-		move(line, undefined, -1);
+		if (linesOut.counted(message)) move(line, undefined, -1);
 		if (model.keepsReasoning) move(messageParts(message, model).reasoning ?? 0, 1, -1);
 	}
 	return {
 		tokens: Math.max(0, Math.round(confirmedTokens(reply) + change - lostReasoning)),
 		margin: Math.max(MIN_MARGIN, Math.round(error)) + lostReasoning,
 	};
+}
+
+/** An entry's content as `edit` leaves it, or as stored without one, in a form two of them compare by. */
+export function contentAfter(entry: ProjectionEntry, edit: ProjectionEntry | undefined): string {
+	if (edit && !edit.replacement) return "";
+	const content = edit ? edit.replacement?.content : (entry.content ?? entry.message?.content);
+	return JSON.stringify(typeof content === "string" ? [{ type: "text", text: content }] : (content ?? []));
 }
 
 function entryMessage(entry: ProjectionEntry): CountedMessage | undefined {

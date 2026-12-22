@@ -344,19 +344,27 @@ export interface ContextUse {
 	whole: boolean;
 }
 
-/** The most of each kind the agent can clear: whole finished turns by a fold, the rest entry by entry; nothing twice. */
-function clearableParts(entries: readonly ContextProjectedEntry[], view: ContextView): KindTokens {
+/**
+ * The most of each kind the agent can clear: whole finished turns by a fold, the rest entry by entry; nothing twice. The
+ * old meter lines after the earliest of them go with it, but for those a queued edit already takes.
+ */
+function clearableParts(entries: readonly ContextProjectedEntry[], view: ContextView, lines: ReadonlyMap<string, number>): KindTokens {
 	const clearable: KindTokens = {};
 	const latestTurn = view.turnStarts(entries).pop() ?? 0;
+	let meter = 0;
+	let queuedAbove = false;
 	entries.forEach((entry, index) => {
 		const { id } = entry.sourceEntry;
 		const message = entry.messages[0] as ProjectedMessage | undefined;
+		if (view.queued.has(id)) queuedAbove = true;
 		if (!message || view.queued.has(id)) return;
 		if ((index < latestTurn && view.inTopic(entry)) || view.offLimits(id) === null) addParts(clearable, view.parts(id, message));
 		else if (message.role === "user") {
 			for (const block of view.foldableBlocks(id)) addParts(clearable, { [block.kind === "image" ? "images" : "user"]: view.blockSize(id, block) });
 		}
+		if (message.role === "assistant" && !queuedAbove && sumOf(clearable) > 0) meter += lines.get(messageKey(message)) ?? 0;
 	});
+	if (meter > 0) clearable.meter = meter;
 	return clearable;
 }
 
@@ -367,7 +375,7 @@ function contextUse(entries: readonly ContextProjectedEntry[], view: ContextView
 	const kinds: KindTokens = { ...(last?.kinds ?? countRequest(messages, view.model).kinds) };
 	if (last && reply) addParts(kinds, messageParts(reply, view.model));
 	const measured = !reply || (last && modelKeyOf(reply) !== last.modelKey) ? null : confirmedTokens(reply) || null;
-	const clearable = clearableParts(entries, view);
+	const clearable = clearableParts(entries, view, last?.lines ?? new Map());
 	const rows = (Object.entries(kinds) as [ContextKind, number][])
 		.filter(([, tokens]) => tokens > 0)
 		.map(([kind, tokens]) => ({ kind, tokens, clearable: Math.min(tokens, clearable[kind] ?? 0) }))
@@ -466,7 +474,7 @@ const KIND_NAMES: Record<ContextKind, string> = {
 	system: "system instructions",
 	tools: "tool schemas",
 	notes: "dev3 notes and skills sent as messages",
-	meter: "meter lines",
+	meter: "meter lines (an edit takes the old ones after it along)",
 	board: "board snapshots",
 	user: "user messages",
 	folded: "folded topics",

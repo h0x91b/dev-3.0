@@ -1,5 +1,7 @@
 # The agent reads its context after an edit in the very next request, as an estimate anchored on the last reading
 
+Extended on 2026-12-22 by `decisions/2026/12/22/harness-meter-lines-leave-with-an-edit.md`: the projection also takes off the old meter lines an edit leaves out, and `context_list` counts them as clearable.
+
 ## Context
 
 A reply's usage describes the request before it. `context_edit` commits at `turn_end`, and the next request's meter line still quoted the reading that predates the edit, so an agent saw 211k, then 187k, then 163k one call late, and stopped early or cleaned too much. `context_list` was off by a third and more: 108k estimated where the provider counted 163k.
