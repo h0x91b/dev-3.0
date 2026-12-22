@@ -59,7 +59,9 @@ import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { acquireRunLock, runLockLive } from "./lock";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
-import { type AnswerChoice, type QuestionChat, type QuestionClock, QuestionDesk, realQuestionClock } from "./question-desk";
+import type { AnswerChoice } from "./question-answer";
+import { loadPictures, readQuestionPicture } from "./question-pictures";
+import { type QuestionChat, type QuestionClock, QuestionDesk, realQuestionClock } from "./question-desk";
 import { noticeRefused, noticeText, type QuestionNotice, questionsAskedAfter, questionState } from "./questions";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
 import { checkedAnchor, checkedDiscussionText, checkedMessageId, discussionNotices, discussionsAfter, discussionsView, discussionThreads, leftToAnswer, newDiscussionId, unansweredRead } from "./discussions";
@@ -1705,7 +1707,11 @@ export class HarnessConversations {
 			if (closed !== undefined) this.questionClosed(project, task, closed);
 			return reply;
 		}
-		const { reply, asked } = this.desk.ask(chat, runId, call);
+		const loaded = call.pictures?.length ? await loadPictures(task.worktreePath, call.pictures) : { pictures: [] };
+		if ("error" in loaded) return { ok: false, error: loaded.error };
+		// Reading them took time: the turn may have ended meanwhile.
+		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry) return { ok: false, error: "The turn is ending: nothing was asked" };
+		const { reply, asked } = this.desk.ask(chat, runId, call, loaded.pictures);
 		if (asked === undefined) return reply;
 		this.pushQuestions(project, task);
 		this.board(ids, (target) => this.deps.turnStatus(target, { kind: "asked", question: asked }));
@@ -1744,6 +1750,13 @@ export class HarnessConversations {
 		if (question === null) return { answered: false };
 		void this.deliverNotices(project, task).finally(() => this.questionClosed(project, task, question));
 		return { answered: true };
+	}
+
+	/** Picture `index` of question `id`, from dev3's own copy; null when there is none. */
+	questionPicture(project: StorageProject & { id: string }, task: ConversationTask, id: string, index: number): Promise<string | null> {
+		this.assertEnabled();
+		const dir = this.dir(project, task.id);
+		return readQuestionPicture(dir, readLedger(dir), id, index);
 	}
 
 	/**

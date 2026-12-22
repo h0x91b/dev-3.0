@@ -5,7 +5,7 @@
 import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
 import { afterChoices, inChoiceOrder } from "../harness/choice-order";
 import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
-import type { HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessThinkingLevel } from "../../shared/harness-conversation";
+import type { HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
 import { HISTORY_PAGE_MESSAGES, type HarnessHistoryPage, type HistoryAnchor, MAX_WINDOW_MESSAGES } from "../../shared/harness-history";
 import { type HarnessHistorySearchParams, MAX_HISTORY_QUERY_CHARS } from "../../shared/harness-history-search";
@@ -403,11 +403,12 @@ export const harnessConversationHandlers = {
 		conversations.reopen(task.id);
 		return conversations.edit(project, task, params.entryId, params.text, params.images, params.pastes);
 	},
-	async answerHarnessQuestion(params: { projectId: string; taskId: string; questionId: string; option?: number; text?: string }) {
+	async answerHarnessQuestion(params: { projectId: string; taskId: string; questionId: string; option?: number; text?: string; picks?: HarnessQuestionPick[] }) {
 		const { project, task } = await harnessTask(params);
 		assertAwake(task);
-		const choice = Number.isInteger(params.option) ? { option: params.option as number } : typeof params.text === "string" ? { text: params.text } : null;
-		if (typeof params.questionId !== "string" || !choice) throw new Error("An answer names the question and an option or its text");
+		const text = typeof params.text === "string" ? { text: params.text } : null;
+		const choice = Array.isArray(params.picks) ? { picks: params.picks } : Number.isInteger(params.option) ? { option: params.option as number, ...text } : text;
+		if (typeof params.questionId !== "string" || !choice) throw new Error("An answer names the question and an option, its text or a pick for each item");
 		conversations.reopen(task.id);
 		return conversations.answer(project, task, params.questionId, choice);
 	},
@@ -457,6 +458,10 @@ export const harnessConversationHandlers = {
 		if (!isOwnHarnessEnabled()) return { dataUrl: null };
 		const { task } = await harnessTask(params);
 		return { dataUrl: task.worktreePath ? await readWorktreeImage(task.worktreePath, params.src) : null };
+	},
+	async readHarnessQuestionPicture(params: { projectId: string; taskId: string; questionId: string; index: number }) {
+		const { project, task } = await harnessTask(params);
+		return { dataUrl: await conversations.questionPicture(project, task, params.questionId, params.index) };
 	},
 	async readHarnessMessageImage(params: { projectId: string; taskId: string; entryId: string; index: number }) {
 		const { project, task } = await harnessTask(params);

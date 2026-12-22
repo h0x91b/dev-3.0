@@ -92,6 +92,12 @@ describe("chat history search", () => {
 		expect(await ids("postgres")).toEqual(["a"]);
 	});
 
+	it("finds a decision sheet's items and their options", async () => {
+		agent("a", [{ type: "toolCall", id: "q", name: "ask_user", arguments: { question: "Findings", items: [{ question: "Fix the race?", options: ["Later"] }, null, { question: 7 }] } }]);
+		expect(await ids("race")).toEqual(["a"]);
+		expect(await ids("later")).toEqual(["a"]);
+	});
+
 	const ask = () => agent("a", [{ type: "toolCall", id: "q", name: "ask_user", arguments: { question: "Which database?" } }]);
 	const answer = (status: string, text: string) => entry("r", { message: { role: "toolResult", toolCallId: "q", toolName: "ask_user", content: [{ type: "text", text }], details: { questionId: "q-1", status } } });
 

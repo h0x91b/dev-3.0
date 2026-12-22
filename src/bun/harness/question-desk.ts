@@ -7,6 +7,8 @@
 import { randomUUID } from "node:crypto";
 import { ASK_USER_WAIT_MS, type HarnessAskCall, type HarnessAskReply } from "./ask-user";
 import { appendLedger, type LedgerRecord, readLedger } from "./ledger";
+import { type AnswerChoice, composeAnswer } from "./question-answer";
+import { type LoadedPicture, pictureChanged, samePictures, storePictures } from "./question-pictures";
 import { adoptLegacyQuestion, lostAnswers, MAX_ANSWER_CHARS, MAX_OPEN_QUESTIONS, newQuestionId, type QuestionNotice, type QuestionState, questionState, sessionHolds } from "./questions";
 import { clearQueuedAnswer, readQueuedAnswer } from "./queued-answer";
 
@@ -47,7 +49,7 @@ interface Wait {
 	resolve: (reply: HarnessAskReply) => void;
 }
 
-export type AnswerChoice = { option: number } | { text: string };
+const sameItems = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 const keyOf = (chat: string, id: string) => `${chat}\u0000${id}`;
 
@@ -64,17 +66,19 @@ export class QuestionDesk {
 	}
 
 	/** The question is stored before the reply, so the id the agent gets is always one the user can answer. */
-	ask(chat: QuestionChat, runId: string, call: Extract<HarnessAskCall, { action: "ask" }>): { reply: Promise<HarnessAskReply>; asked?: string } {
+	ask(chat: QuestionChat, runId: string, call: Extract<HarnessAskCall, { action: "ask" }>, pictures: LoadedPicture[] = []): { reply: Promise<HarnessAskReply>; asked?: string } {
 		const records = readLedger(chat.dir);
 		const { open } = questionState(records);
-		const same = open.find((each) => each.question === call.question);
+		const same = open.find((each) => each.question === call.question && sameItems(each.items, call.items) && samePictures(records, each.id, pictures));
 		if (same) return { reply: Promise.resolve({ ok: true, status: "pending", questionId: same.id, repeated: true }) };
 		if (open.length >= MAX_OPEN_QUESTIONS) {
 			return { reply: Promise.resolve({ ok: false, error: `Not asked: ${open.length} of your questions already wait for the user (${open.map((each) => each.id).join(", ")}). Go on with what does not depend on them, or withdraw one that is no longer needed.` }) };
 		}
 		const id = newQuestionId(records, randomUUID);
+		// Before the record: a question is never open without what it shows.
+		const stored = storePictures(chat.dir, id, pictures);
 		const deadline = call.wait ? new Date(this.deps.clock.now() + ASK_USER_WAIT_MS).toISOString() : undefined;
-		appendLedger(chat.dir, { type: "question-asked", runId, at: this.at(), id, toolCallId: call.toolCallId, question: call.question, options: call.options, ...(deadline ? { deadline } : {}) });
+		appendLedger(chat.dir, { type: "question-asked", runId, at: this.at(), id, toolCallId: call.toolCallId, question: call.question, options: call.options, ...(deadline ? { deadline } : {}), ...(call.items ? { items: call.items } : {}), ...(stored.length ? { pictures: stored } : {}) });
 		if (!deadline) return { reply: Promise.resolve({ ok: true, status: "pending", questionId: id }), asked: call.question };
 		const reply = new Promise<HarnessAskReply>((resolve) => this.waits.set(keyOf(chat.key, id), { runId, resolve }));
 		this.arm(chat, id, deadline);
@@ -101,13 +105,12 @@ export class QuestionDesk {
 
 	/** The user's answer; the question's text when this one counts, null when the question no longer waits. */
 	answer(chat: QuestionChat, id: string, choice: AnswerChoice): string | null {
-		const open = questionState(this.read(chat)).open.find((each) => each.id === id);
+		const records = this.read(chat);
+		const open = questionState(records).open.find((each) => each.id === id);
 		if (!open) return null;
-		const text = "option" in choice ? open.options[choice.option] : typeof choice.text === "string" ? choice.text.trim() : "";
-		if (text === undefined) throw new Error(`The question has no option ${"option" in choice ? choice.option : ""}`);
-		if (!text) throw new Error("An empty answer is not sent");
+		const { text, picks } = composeAnswer(open, choice, (index) => pictureChanged(chat.dir, records, id, index));
 		if (text.length > MAX_ANSWER_CHARS) throw new Error(`An answer is limited to ${MAX_ANSWER_CHARS} characters`);
-		return this.settle(chat, id, (notice) => ({ type: "question-answered", at: this.at(), id, text, notice })) ? open.question : null;
+		return this.settle(chat, id, (notice) => ({ type: "question-answered", at: this.at(), id, text, notice, ...(picks ? { picks } : {}) })) ? open.question : null;
 	}
 
 	/** The user closes the question unanswered; its text when this did it. */

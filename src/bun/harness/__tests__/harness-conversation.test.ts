@@ -2126,6 +2126,42 @@ describe("harness conversations", () => {
 				expect((await conversations.conversation(project, task)).questions).toMatchObject({ open: [], settled: [{ id, outcome: "answered", answer: "SQLite" }] });
 			});
 
+			it("sends a whole decision sheet's answers as one message", async () => {
+				const { conversations } = service();
+				await conversations.send(project, task, "review it");
+				const items = [{ question: "Fix the race?", options: ["Fix", "Skip"] }, { question: "Name it", options: [] }];
+				const reply = await askTo({ action: "ask", toolCallId: "c1", question: "Findings", options: [], items, wait: false });
+				const id = reply.ok ? reply.questionId : "";
+				release();
+				await turnsEnded(1);
+				await expect(conversations.answer(project, task, id, { picks: [{ options: [0] }] })).rejects.toThrow(/does not fit/);
+				await expect(conversations.answer(project, task, id, { picks: [{ options: [0] }, { options: [], text: "atlas" }] })).resolves.toEqual({ answered: true });
+				await vi.waitFor(() => expect(requests).toHaveLength(2));
+				expect(requests[1].prompt).toBe(answerText(id, "1. Fix the race?\n   → Fix\n2. Name it\n   → “atlas”", "Findings"));
+				release();
+				await turnsEnded(2);
+			});
+
+			it("asks about pictures only when each one can be shown, and serves its own copies", async () => {
+				const { conversations } = service();
+				await conversations.send(project, task, "draw two");
+				const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+				const files = ["a.png", "b.png"].map((name) => join(dev3Home, name));
+				for (const file of files) writeFileSync(file, png);
+				const call = { action: "ask" as const, toolCallId: "c1", question: "Which look?", options: ["Calm", "Bold"], wait: false };
+				await expect(askTo({ ...call, pictures: [files[0], join(dev3Home, "none.png")] })).resolves.toMatchObject({ ok: false, error: expect.stringContaining("none.png") });
+				expect(await openIds(conversations)).toEqual([]);
+				const reply = await askTo({ ...call, pictures: files });
+				const id = reply.ok ? reply.questionId : "";
+				await expect(conversations.questionPicture(project, task, id, 1)).resolves.toBe(`data:image/png;base64,${png.toString("base64")}`);
+				await expect(conversations.questionPicture(project, task, "q-other", 0)).resolves.toBeNull();
+				// A turn that is stopped while the files are read asks nothing.
+				const late = askTo({ ...call, question: "Again?", pictures: files });
+				release();
+				await turnsEnded(1);
+				await expect(late).resolves.toMatchObject({ ok: false });
+			});
+
 			it("answers several open questions by id, in any order", async () => {
 				const { conversations } = service();
 				await conversations.send(project, task, "set it up");

@@ -1,7 +1,7 @@
 // dev3-test: real-locales (reads non-English dictionaries; see src/mainview/i18n/test-dictionaries.ts)
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { type HarnessBlock, type HarnessComposerState, type HarnessConversation, type HarnessConversationEvent, type HarnessQuestion, type HarnessSettledQuestion, type HarnessThinkingLevel, type HarnessTurnStats, type HarnessUsage, SUBAGENT_TOOL } from "../../../shared/harness-conversation";
+import { changedPictureNote, type HarnessBlock, type HarnessComposerState, type HarnessConversation, type HarnessConversationEvent, type HarnessQuestion, type HarnessSettledQuestion, type HarnessThinkingLevel, type HarnessTurnStats, type HarnessUsage, SUBAGENT_TOOL } from "../../../shared/harness-conversation";
 import { harnessConversationKey } from "../../../shared/harness-chats";
 import HarnessConversationView, { type AgentMessageProps, _resetAnswerDrafts, sameOwnTools } from "../../components/HarnessConversationView";
 import { mergedToolSteps } from "../transcript-rows";
@@ -1944,7 +1944,7 @@ describe("HarnessConversationView ask_user (H4b-1)", () => {
 					asked,
 					{ id: "u2", role: "user" as const, text: "also fix the tests", at: "" },
 					{ id: "a2", role: "assistant" as const, blocks: [{ kind: "text" as const, text: "Fixing them." }], at: "" },
-					{ id: "u3", role: "user" as const, text: "", at: "", parts: [{ kind: "question", id: "q-1", event: "answered", question: "Which port?", answer: "8080" }] },
+					{ id: "u3", role: "user" as const, text: "", at: "", parts: [{ kind: "question", id: "q-1", event: "answered", question: "Which port?", answer: `8080\n\n${changedPictureNote("a.png", "/copy/q-1-1")}` }] },
 					{ id: "u4", role: "user" as const, text: "", at: "", parts: [{ kind: "question", id: "q-2", event: "timeout", question: "Which host?" }] },
 				],
 				...settles({ id: "q-1", toolCallId: "call_0", outcome: "answered", at: "", answer: "8080" }),
