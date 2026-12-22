@@ -178,7 +178,10 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 	};
 	const account = limitsForModel(setting, null);
 	const windowOf = (key: string) => models?.find((model) => `${model.provider}/${model.id}` === key)?.contextWindow;
-	const limitsOf = (key: string) => limitsForModel(setting, key, { contextWindow: windowOf(key) });
+	/** GPT-6.3 Astra on a ChatGPT sign-in has token limits of its own. */
+	const onAstra = (key: string) => models?.find((model) => `${model.provider}/${model.id}` === key)?.chatgptAstra === true;
+	const familyOf = (key: string) => modelFamily(key, windowOf(key), onAstra(key));
+	const limitsOf = (key: string) => limitsForModel(setting, key, { contextWindow: windowOf(key), chatgptAstra: onAstra(key) });
 	const saveAccount = (field: Field, percent: number) => {
 		const { limits, note } = applyLimit(account, field, percent, t);
 		setNotes((n) => ({ ...n, account: note }));
@@ -203,7 +206,7 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 	const overridden = Object.keys(setting.models ?? {});
 	const piOnlyModels = Object.keys(piReserve.models).filter((key) => !overridden.includes(key));
 	// A listed model on a family's token limits gets its row without an override: it does not run on the account's values.
-	const familyRows = (models ?? []).map((model) => `${model.provider}/${model.id}`).filter((key) => !overridden.includes(key) && modelFamily(key, windowOf(key)) !== null);
+	const familyRows = (models ?? []).map((model) => `${model.provider}/${model.id}`).filter((key) => !overridden.includes(key) && familyOf(key) !== null);
 	const addable = (models ?? []).map((model) => `${model.provider}/${model.id}`).filter((key) => !overridden.includes(key) && !familyRows.includes(key));
 	const custom = setting.soft !== undefined || setting.hard !== undefined;
 	const isDefault = account.soft === DEFAULT_CONTEXT_LIMITS.soft && account.hard === DEFAULT_CONTEXT_LIMITS.hard;
@@ -258,7 +261,7 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 					const window = windowOf(key);
 					const limits = limitsOf(key);
 					const tokensLine = window ? modelTokensLine(limits, window, piReserveFor(key), t) : null;
-					const family = familyRows.includes(key) ? modelFamily(key, window) : null;
+					const family = familyRows.includes(key) ? familyOf(key) : null;
 					const describedBy = [rowNote, family && `${rowNote}-family`, tokensLine && `${rowNote}-tokens`].filter(Boolean).join(" ");
 					return (
 						<div key={key} className="flex flex-wrap items-center gap-x-3 gap-y-1.5" data-testid={`context-limits-model-${key}`}>
@@ -279,7 +282,13 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 							)}
 							{family && (
 								<p id={`${rowNote}-family`} className="basis-full text-xs text-fg-2" data-testid={`context-limits-family-${key}`}>
-									{t("harnessAccounts.familyDefault", { family: family.family, window: formatTokens(familyMinWindow(family)), soft: formatTokens(family.softTokens), hard: formatTokens(family.hardTokens) })}
+									{t(family.targetTokens ? "harnessAccounts.familyDefaultTarget" : "harnessAccounts.familyDefault", {
+										family: family.family,
+										window: formatTokens(familyMinWindow(family)),
+										soft: formatTokens(family.softTokens),
+										hard: formatTokens(family.hardTokens),
+										target: formatTokens(family.targetTokens ?? 0),
+									})}
 								</p>
 							)}
 							<p id={rowNote} aria-live="polite" className="basis-full text-xs text-fg-2 empty:hidden">

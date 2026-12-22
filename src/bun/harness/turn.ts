@@ -15,9 +15,11 @@ import { bindParkedMcp, MCP_STARTUP_WAIT_MS, mcpExtensionOptions, McpStatusRecor
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { cappedModel, readContextCaps, refusedWindow, writeContextCap } from "./context-cap";
+import { guardRequestSize, requestTokens } from "./context-guard";
 import { lunaCompaction } from "./luna-compaction";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
-import { METER_CUSTOM_TYPE, meterExtension, meterStamp, recordMeterLimits, recordMeterStyle, resumedTurnStart, STAMP_ENTRY_TYPE, subscriptionProviders } from "./meter";
+import { contextOf, METER_CUSTOM_TYPE, meterExtension, meterStamp, recordMeterLimits, recordMeterStyle, resumedTurnStart, STAMP_ENTRY_TYPE, subscriptionProviders } from "./meter";
 import { askUserExtension, type HarnessAskCall, type HarnessAskReply } from "./ask-user";
 import { QUESTION_NOTE_EXTENSION, questionNoteExtension } from "./question-note";
 import { handoffContext } from "./handoff-context";
@@ -41,7 +43,7 @@ import { responseStyleInstruction, responseStyleReminder } from "../../shared/ha
 import { branchForEdit, undoUnsentEdit } from "./edit";
 import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-tool";
 import { askUserIdle, TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
-import { type HarnessContextLimits, limitsForModel, limitsOnWindow, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
+import { type HarnessContextLimits, isChatgptAstra, limitsForModel, limitsOnWindow, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
 import type { SoftLimit } from "./meter";
 
 export type PiModule = typeof import("./pi-entry");
@@ -93,7 +95,10 @@ export function hardLimitOverrides(
 		models
 			.map((model) => ({ key: `${model.provider}/${model.id}`, window: model.contextWindow }))
 			.filter(({ key, window }) => window > 0 && typeof own.modelOverrides?.[key]?.reserveTokens !== "number")
-			.map(({ key, window }) => [key, { reserveTokens: reserveTokensFor(window, limitsFor(key, window).hard) }]),
+			.map(({ key, window }) => {
+				const { hard, atHard } = limitsFor(key, window);
+				return [key, { reserveTokens: reserveTokensFor(window, hard, atHard) }];
+			}),
 	);
 }
 
@@ -112,10 +117,10 @@ export function meterLimits(
 	if (request.subagent) return null;
 	return (modelKey, contextWindow) => {
 		const set = limitsFor(modelKey, contextWindow);
-		if (compactsAt(modelKey, set.hard, own) === null) return { soft: set.soft, compactsAt: null };
+		if (compactsAt(modelKey, set.hard, own) === null) return { soft: set.soft, compactsAt: null, ...(set.target !== undefined ? { target: set.target } : {}) };
 		// The words name where pi really compacts on this window, and warn before it (review 2690 N-b).
 		const acting = limitsOnWindow(set, contextWindow ?? 0);
-		return { soft: acting.soft, compactsAt: acting.hard };
+		return { soft: acting.soft, compactsAt: acting.hard, ...(acting.target !== undefined ? { target: acting.target } : {}) };
 	};
 }
 
@@ -662,18 +667,28 @@ export function startHarnessTurn(
 		// before trust is resolved (the SDK default is `?? true`).
 		// Built over pi's own file storage, without the settings that load or run code (`withoutCodeSettings`).
 		const settingsManager = pi.SettingsManager.fromStorage(withoutCodeSettings(new pi.FileSettingsStorage(request.cwd, agentDir)), { projectTrusted: false });
-		const limitsFor = (modelKey: string | null, contextWindow: number | null) => limitsForModel(request.contextLimits, modelKey, { contextWindow });
+		const onAstra = (model: { provider: string; id: string }) => isChatgptAstra(model, subscriptions);
+		const astraKey = (modelKey: string | null) => {
+			const slash = modelKey?.indexOf("/") ?? -1;
+			return !!modelKey && slash > 0 && onAstra({ provider: modelKey.slice(0, slash), id: modelKey.slice(slash + 1) });
+		};
+		const limitsFor = (modelKey: string | null, contextWindow: number | null) => limitsForModel(request.contextLimits, modelKey, { contextWindow, chatgptAstra: astraKey(modelKey) });
+		const caps = readContextCaps(agentDir);
+		const withCap = <M extends { provider: string; id: string; contextWindow: number }>(model: M): M => (onAstra(model) ? cappedModel(model, caps) : model);
 		const ownCompaction = (settingsManager.getGlobalSettings().compaction ?? {}) as OwnCompactionSettings;
-		const meterNow = meterLimits(request, limitsFor, ownCompaction);
+		const limitsNow = meterLimits(request, limitsFor, ownCompaction);
+		// This route's window is dev3's own and may drop during a turn: the entry keeps which one its limits belong to.
+		const meterNow = limitsNow && ((modelKey: string | null, contextWindow: number | null): SoftLimit => ({ ...limitsNow(modelKey, contextWindow), ...(contextWindow !== null && astraKey(modelKey) ? { window: contextWindow } : {}) }));
 		const meterBefore = meterLimits(request, (modelKey, contextWindow) => limitsForModel(request.contextLimits, modelKey, { contextWindow, defaults: PRE_RECORD_CONTEXT_LIMITS, families: false }), ownCompaction);
-		pinSettingsOverrides(settingsManager, {
+		const settingsOverrides = {
 			...PI_PRIVACY_SETTINGS,
 			// The session can omit a failed response without replaying earlier tools. No nested transport retries.
 			retry: { provider: { maxRetries: 0 } },
 			...(request.defaultTools ? { defaultTools: request.defaultTools } : {}),
 			// The hard limit: pi's auto-compaction fires past `hard` of each model's window, whichever model the turn uses.
-			compaction: { modelOverrides: hardLimitOverrides(modelRuntime.getModels(), limitsFor, ownCompaction) },
-		});
+			compaction: { modelOverrides: hardLimitOverrides(modelRuntime.getModels().map(withCap), limitsFor, ownCompaction) },
+		};
+		pinSettingsOverrides(settingsManager, settingsOverrides);
 		settingsManager.getRetrySettings = retries.settings;
 		// The trusted tier: verified here again, and never on someone else's code (review 2593 W2b, W3).
 		const trustedTier = verifyTrustedExtensions(request.trustedExtensions ?? [], request.foreignCode);
@@ -784,7 +799,7 @@ export function startHarnessTurn(
 							{ name: CONTEXT_EXTENSION, factory: contextExtension(skills.held) },
 							{ name: SKILLS_EXTENSION, factory: skills.factory },
 						]),
-				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined) },
+				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined, onAstra) },
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
 				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, stamp: async (branch) => {
 					const idle = request.taskWatch && callTaskWatch && !request.subagent ? await askUserIdle(callTaskWatch) : undefined;
@@ -835,6 +850,35 @@ export function startHarnessTurn(
 		// What dev3 steers back after a compaction (the style, the skills) goes with one reply, not one reply each.
 		session.agent.steeringMode = "all";
 		if (request.approvals) guardTools(session);
+		if (session.model) session.agent.state.model = withCap(session.model);
+		guardRequestSize(pi, session, onAstra);
+		/** Pins the limits the meter's next lines are written with: the turn's model on its window. */
+		const pinMeterLimits = (live: AgentSession) => {
+			if (!meterNow || !meterBefore || !live.model) return;
+			const modelKey = `${live.model.provider}/${live.model.id}`;
+			const window = live.model.contextWindow > 0 ? live.model.contextWindow : null;
+			recordMeterLimits(live.sessionManager, meterNow(modelKey, window), meterBefore(modelKey, window));
+		};
+		/** The provider refused a request for its size: from here on this account's window is what it takes. pi's own recovery follows. */
+		const learnCap = (live: AgentSession, reply: { stopReason?: string; errorMessage?: string; provider: string; model: string }) => {
+			const model = live.model;
+			if (!model || !onAstra(model) || reply.provider !== model.provider || reply.model !== model.id || !pi.isContextOverflow(reply as never)) return;
+			const accepted = Math.max(0, ...live.sessionManager.getBranch().map((entry) => (entry.type === "message" && entry.message.role === "assistant" && entry.message.provider === model.provider && entry.message.model === model.id ? contextOf(entry.message as never) : 0)));
+			const cap = refusedWindow(reply.errorMessage ?? "", { window: model.contextWindow, refused: requestTokens(pi, live), accepted });
+			if (cap === null) return;
+			const key = `${model.provider}/${model.id}`;
+			caps.set(key, cap);
+			const lowered = withCap(model);
+			live.agent.state.model = lowered;
+			Object.assign(settingsOverrides.compaction.modelOverrides, hardLimitOverrides([lowered], limitsFor, ownCompaction));
+			settingsManager.applyOverrides(settingsOverrides);
+			pinMeterLimits(live);
+			try {
+				writeContextCap(agentDir, key, cap);
+			} catch {
+				// Not kept for later: another turn learns it from one refused request again.
+			}
+		};
 		// Only the conversation's own turn: a subagent's or a compaction's context is not the one the user reads about.
 		// Sent at the run's start, so a prompt an extension command answers (no run, no model request) sends none.
 		let manifestSent = request.subagent !== undefined || request.compact !== undefined;
@@ -953,6 +997,7 @@ export function startHarnessTurn(
 			if (event.type === "tool_execution_start" || (streamed && steerPendingPoint)) checkpointBoundary();
 			if (event.type === "message_end" && event.message.role === "assistant") {
 				const reply = event.message;
+				if (session) learnCap(session, reply);
 				providerError = reply.stopReason === "error" ? reply.errorMessage || "The model returned an error" : undefined;
 				if (providerError) mark(retries.blocked ? "blocked" : "failed", undefined, retries.retryAt);
 				else if ((reply.stopReason === "stop" || reply.stopReason === "length") && !reply.content.some((block) => block.type === "toolCall")) mark("completed");
@@ -975,12 +1020,7 @@ export function startHarnessTurn(
 			}
 			edit = branched;
 		}
-		const turnModel = session.model;
-		if (meterNow && meterBefore && turnModel) {
-			const modelKey = `${turnModel.provider}/${turnModel.id}`;
-			const window = turnModel.contextWindow > 0 ? turnModel.contextWindow : null;
-			recordMeterLimits(session.sessionManager, meterNow(modelKey, window), meterBefore(modelKey, window));
-		}
+		pinMeterLimits(session);
 		// A subagent answers its parent, never the user: its meter names no style.
 		if (request.responseStyle && !request.subagent) recordMeterStyle(session.sessionManager, responseStyleReminder(request.responseStyle));
 		const goesOn = request.planned ? undefined : (request.continuation?.entryId ?? request.resumeEntryId);

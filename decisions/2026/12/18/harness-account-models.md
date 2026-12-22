@@ -1,5 +1,7 @@
 # A dev3 harness account is exactly its own credentials, and its ChatGPT lists come from the backend
 
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/chatgpt-astra-token-window.md`: GPT-6.3 Astra no longer takes the window the ChatGPT list suggests; it runs 600k, or the list's `max_context_window` when that is lower.
+
 ## Context
 
 The first real run of the dev3 harness on a ChatGPT sign-in offered Gemini and API-key GPT models and preselected

@@ -1,5 +1,7 @@
 # The dev3 Agent's context cleanup stays on until a reading at its target
 
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/chatgpt-astra-token-window.md`: a model may name its own target (`HarnessContextLimits.target`); half the soft limit stays the rule elsewhere.
+
 Superseded in part on 2026-12-22 by `decisions/2026/12/22/harness-agent-cannot-compact.md`: the compact tool and its guard are gone, the standing policy moved to `context_list`, and new lines use words version 6 (5 without naming compact). The cleanup itself is unchanged.
 
 ## Context

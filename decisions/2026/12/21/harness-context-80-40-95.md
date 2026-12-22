@@ -1,5 +1,7 @@
 # dev3 Agent context defaults: warn at 80 %, clean up toward 40 %, compact at 95 % within pi's reserve
 
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/chatgpt-astra-token-window.md`: GPT-6.3 Astra on a ChatGPT sign-in has fixed token limits instead of 80 / 40 / 95.
+
 Superseded in part on 2026-12-22 by `decisions/2026/12/22/harness-cleanup-until-target.md`: a cleanup is no longer one pass; words version 5 keep it on below the soft limit until a reading at the target.
 
 ## Context

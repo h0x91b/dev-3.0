@@ -61,6 +61,23 @@ describe("ComposerUsageMeter context fill", () => {
 		expect(meter.querySelector("circle.stroke-danger")).toBeNull();
 	});
 
+	it("names the token limits of a model on dev3's own window and turns red near its compaction point", async () => {
+		const limits = { window: 600_000, cleanupAt: 350_000, compactAt: 400_000 };
+		const meter = renderMeter(usage(360_000, { limits }), 600_000);
+		expect(meter).toHaveTextContent("40% context left");
+		expect(pie(meter)).toHaveClass("stroke-danger");
+		await openPanel(meter);
+		expect(screen.getByTestId("harness-usage-limits")).toHaveTextContent(/350k.*400k/);
+	});
+
+	it("is not red below 90% of the compaction point, and shows no limits of another window", async () => {
+		const limits = { window: 600_000, cleanupAt: 350_000, compactAt: 400_000 };
+		const meter = renderMeter(usage(200_000, { limits }), 272_000);
+		expect(pie(meter)).not.toHaveClass("stroke-danger");
+		await openPanel(meter);
+		expect(screen.queryByTestId("harness-usage-limits")).toBeNull();
+	});
+
 	it("keeps the red warning on what is used, now with an almost full sector", async () => {
 		const meter = renderMeter(usage(184_000), WINDOW);
 		expect(meter).toHaveTextContent("8% context left");

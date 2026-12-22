@@ -8,6 +8,11 @@ import { TOUCH_TARGET } from "./touch-target";
 /** At this share of the window used, the meter turns red: pi compacts well before it on the defaults. */
 const CONTEXT_DANGER_PERCENT = 90;
 
+/** The last turn's token limits, where they belong to the window shown; a switched model's own come with its first turn. */
+function limitsOn(usage: HarnessUsage | null, contextWindow: number | undefined) {
+	return usage?.limits && usage.limits.window === contextWindow ? usage.limits : null;
+}
+
 /**
  * What the context holds now: the newest reply's measure, less what the agent's edits committed since took out.
  * Only the reply's figure is measured; after an edit it is an estimate until the next reply measures again.
@@ -54,7 +59,7 @@ const totalTokens = (usage: HarnessUsage) => usage.tokens.input + usage.tokens.o
  * What fills the window, growing from empty like the panel's gauge; the words beside it say what is left.
  * A dashed outline is an amount not known yet.
  */
-function ContextPie({ percent }: { percent: number | null }) {
+function ContextPie({ percent, danger }: { percent: number | null; danger: boolean }) {
 	if (percent === null) {
 		return (
 			<svg viewBox="0 0 16 16" aria-hidden="true" className="size-4 shrink-0" data-ring="unknown">
@@ -63,7 +68,7 @@ function ContextPie({ percent }: { percent: number | null }) {
 		);
 	}
 	// A stroke as wide as the diameter fills a sector from the centre. pathLength lets the dash animate in percent.
-	const tone = percent >= CONTEXT_DANGER_PERCENT ? "stroke-danger" : "stroke-accent";
+	const tone = danger ? "stroke-danger" : "stroke-accent";
 	return (
 		<svg viewBox="0 0 16 16" aria-hidden="true" className="size-4 shrink-0 -rotate-90" fill="none">
 			<circle cx="8" cy="8" r="6.7" strokeWidth="1.5" className={tone} />
@@ -221,7 +226,10 @@ export function ComposerUsageMeter({ usage, usageError, contextWindow, onOpen, o
 	// total, cache reads and all, lives in the panel and never stands in for it (review 2720 W1).
 	const tokens = context ? approx(estimated, formatTokens(context.tokens)) : null;
 	const cost = usage?.costUsd != null ? `$${formatUsd(usage.costUsd)}` : null;
-	const danger = percent !== null && percent >= CONTEXT_DANGER_PERCENT;
+	const limits = limitsOn(usage, contextWindow);
+	// A compaction point far below the window's end is the edge that matters, so the warning counts from it.
+	const fill = context && limits?.compactAt ? (context.tokens / limits.compactAt) * 100 : percent;
+	const danger = fill !== null && fill >= CONTEXT_DANGER_PERCENT;
 	const failed = usage === null && usageError !== null;
 	const spent = usage !== null && usage.replies > 0;
 
@@ -240,7 +248,7 @@ export function ComposerUsageMeter({ usage, usageError, contextWindow, onOpen, o
 			>
 				{/* Says what the button is; "Usage unavailable" already does. */}
 				{!failed && <span className="sr-only">{t("harness.meterName")} </span>}
-				<ContextPie percent={percent} />
+				<ContextPie percent={percent} danger={danger} />
 				{usage === null && !failed && <span className="sr-only">{t("harness.usageLoading")}</span>}
 				{failed && <span className="whitespace-nowrap">{t("harness.meterFailed")}</span>}
 				{usage !== null && !spent && <span className="sr-only">{t("harness.usageNone")}</span>}
@@ -287,6 +295,13 @@ export function ComposerUsageMeter({ usage, usageError, contextWindow, onOpen, o
 												{t("harness.usageFree", { free: approx(estimated, formatTokens(Math.max(0, contextWindow - context.tokens))) })}
 											</p>
 										) : null}
+										{limits && (
+											<p className="mt-0.5 text-xs tabular-nums text-fg-3 text-pretty" data-testid="harness-usage-limits">
+												{limits.compactAt === null
+													? t("harness.usageCleanupAt", { cleanup: formatTokens(limits.cleanupAt) })
+													: t("harness.usageLimits", { cleanup: formatTokens(limits.cleanupAt), compact: formatTokens(limits.compactAt) })}
+											</p>
+										)}
 									</>
 								) : (
 									<p className="mt-0.5 text-sm-plus text-fg-2 text-pretty">{t("harness.sessionContextUnknown")}</p>

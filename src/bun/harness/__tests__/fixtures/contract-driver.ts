@@ -40,6 +40,7 @@ import { HarnessSignIns } from "../../sign-in";
 import { harnessAccountDir, listHarnessAccounts } from "../../accounts";
 import type { HarnessSignInState } from "../../../../shared/harness-accounts";
 import { BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_ASK_QUESTION, FAKE_BIG_FILE, FAKE_CHUNKS_FILE, FAKE_COMPACT_SLOW_INSTRUCTIONS, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { JUMP_FILE, startFakeChatgpt } from "./fake-chatgpt";
 import { composePrompt } from "../../prompt-pastes";
 import { FOLD_ENTRY_TYPE } from "../../context-fold";
 import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
@@ -90,10 +91,11 @@ function spawnWorker(
 	policy: Partial<HarnessWorkerPolicy> = {},
 	baseEnv?: NodeJS.ProcessEnv,
 	workerPath = WORKER_PATH,
+	dir = agentDir,
 ): HarnessAccountWorker {
 	return new HarnessAccountWorker({
 		accountId: "contract",
-		agentDir,
+		agentDir: dir,
 		accountEnv,
 		baseEnv,
 		workerPath,
@@ -2936,6 +2938,139 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
 		writeFileSync(join(agentDir, "settings.json"), "{}");
 		return out;
+	},
+
+	/**
+	 * GPT-6.3 Astra on a ChatGPT sign-in (`fake-chatgpt.ts`), over the real route: the account's OAuth credential, the
+	 * live model list and the Responses API. Where cleanup and compaction really start on dev3's 600k window, and what
+	 * happens when the server takes less than that.
+	 */
+	async "astra-chatgpt"() {
+		const chatgpt = startFakeChatgpt();
+		const ASTRA = "gpt-6.3-astra";
+		const LUNA = "gpt-6.1-luna";
+		const SOL = "gpt-6.2-sol";
+		const key = `openai/${ASTRA}`;
+		writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ openai: { type: "oauth", access: "chatgpt-token", refresh: "r", expires: Date.now() + 86_400_000 } }));
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { openai: { baseUrl: chatgpt.baseUrl } } }));
+		const list = (slugs: string[], max: number | undefined = 872_000) => slugs.map((slug) => ({ slug, context_window: 272_000, ...(max ? { max_context_window: max } : {}) }));
+		const capsFile = join(agentDir, "dev3-context-caps.json");
+		let worker = spawnWorker();
+		/** A worker that knows nothing yet: the list it reads is `slugs`, and no refusal is remembered. */
+		const fresh = async (slugs: string[], limit: number, named = true, max?: number) => {
+			await worker.terminate();
+			rmSync(capsFile, { force: true });
+			chatgpt.models = list(slugs, max);
+			chatgpt.limits = { [ASTRA]: limit, [SOL]: 272_000, [LUNA]: 272_000 };
+			chatgpt.named = named;
+			worker = spawnWorker();
+		};
+		const entries = (sessionId: string) =>
+			readFileSync(findHarnessSessionFile(sessionDir, sessionId) as string, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { type: string; customType?: string; tokensBefore?: number; data?: unknown; details?: { dev3Parts?: number; dev3PartsModel?: string; dev3Luna?: string } });
+		const send = async (sessionId: string, prompt: string, extra: Partial<HarnessTurnRequest> = {}, id = ASTRA) => {
+			const from = chatgpt.requests.length;
+			const turn = await observe(worker, request({ sessionId, prompt, model: { provider: "openai", id }, ...extra }));
+			return { outcome: turn.result.outcome, error: turn.result.error ?? null, text: turn.result.lastText, requests: chatgpt.requests.slice(from) };
+		};
+		const compactions = (sessionId: string) => entries(sessionId).filter((entry) => entry.type === "compaction").map((entry) => ({ before: entry.tokensBefore ?? 0, parts: entry.details?.dev3Parts ?? null, model: entry.details?.dev3PartsModel ?? entry.details?.dev3Luna ?? null }));
+		const limits = (sessionId: string) => entries(sessionId).filter((entry) => entry.customType === "dev3-context-limits").map((entry) => entry.data);
+		const windows = async () => Object.fromEntries((await worker.models()).map((model) => [model.id, model.contextWindow ?? null]));
+		const text = (name: string, tokens: number) => `${name} ${"x".repeat(Math.round(tokens * 3.5))}`;
+
+		// Thresholds: a short first message counted by the server as exactly `at` tokens with its 5-token answer.
+		await fresh([ASTRA, SOL], 872_000);
+		const listed = await windows();
+		// A short history: keeping one recent token lets pi summarize it.
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		const base = (await send("calibrate", "overcount:100000")).requests[0].input - 100_000;
+		const at = async (tokens: number, extra: Partial<HarnessTurnRequest> = {}) => {
+			const sessionId = `at-${tokens}-${++runSeq}`;
+			const first = await send(sessionId, `overcount:${tokens - 5 - base}`, extra);
+			const alone = compactions(sessionId).map((each) => each.before);
+			const second = await send(sessionId, "next", extra);
+			return { alone, measured: first.requests[0].input + 5, outcomes: [first.outcome, second.outcome], compactions: compactions(sessionId).map((each) => each.before), refused: [...first.requests, ...second.requests].some((each) => each.refused), meter: second.requests.filter((each) => !each.summary)[0]?.meter ?? null };
+		};
+		const thresholds: Record<string, unknown> = {};
+		for (const tokens of [220_001, 272_001, 300_001, 320_001, 349_999, 350_000, 380_001, 399_999, 400_000, 400_001]) thresholds[tokens] = await at(tokens);
+		const pinned = limits(readdirSync(sessionDir).filter((name) => name.includes("at-400000")).map((name) => name.replace(/^.*(at-400000-\d+).*$/, "$1"))[0]);
+		const override = await at(300_001, { contextLimits: { models: { [key]: { soft: 0.3, hard: 0.5 } } } });
+		const usage = await readHarnessUsage(sessionDir, readdirSync(sessionDir).filter((name) => name.includes("at-350000")).map((name) => name.replace(/^.*(at-350000-\d+).*$/, "$1"))[0]);
+
+		// A context below the compaction point plus a large new message: together past it, and past the window.
+		const spill = async (sessionId: string, context: number, message: number) => {
+			await send(sessionId, `overcount:${context - 5 - base}`);
+			const second = await send(sessionId, text("mine", message));
+			return { ...second, compactions: compactions(sessionId).map((each) => each.before) };
+		};
+		const spills = { past400: await spill("spill-400", 390_000, 100_000), past600: await spill("spill-600", 399_000, 230_000), under400: await spill("spill-under", 300_000, 90_000) };
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { enabled: false } }));
+		const compactionOff = await spill("spill-off", 399_000, 230_000);
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+
+		// The server takes less: a long chat of real text, one message at a time, until it is refused.
+		const grow = async (sessionId: string, turns: number, each: number) => {
+			const out = [];
+			for (let turn = 1; turn <= turns; turn++) out.push(await send(sessionId, text(`turn${turn}`, each)));
+			return out;
+		};
+		const refusedRun = async (sessionId: string, turns: number, each: number) => {
+			const from = chatgpt.requests.length;
+			const run = await grow(sessionId, turns, each);
+			return { outcomes: run.map((turn) => turn.outcome), last: run[run.length - 1], requests: chatgpt.requests.slice(from), compactions: compactions(sessionId), limits: limits(sessionId), windows: await windows() };
+		};
+		await fresh([ASTRA, LUNA, SOL], 272_000);
+		const named = await refusedRun("cap-named", 6, 50_000);
+		await worker.terminate();
+		worker = spawnWorker();
+		const restarted = { windows: await windows(), next: await send("cap-named", "after a restart"), limits: limits("cap-named").length };
+
+		// The same chat on another account, then this account signed out and in again: neither inherits the refusal.
+		const otherDir = join(workDir, "agent-other");
+		mkdirSync(otherDir);
+		for (const name of ["auth.json", "models.json"]) writeFileSync(join(otherDir, name), readFileSync(join(agentDir, name)));
+		await worker.terminate();
+		worker = spawnWorker({}, {}, undefined, WORKER_PATH, otherDir);
+		const otherAccount = { windows: await windows(), next: await send("cap-named", "on another account"), limits: limits("cap-named").slice(-1)[0], stored: existsSync(join(otherDir, "dev3-context-caps.json")) };
+		await worker.terminate();
+		worker = spawnWorker();
+		const own = (await windows())[ASTRA];
+		const auth = readFileSync(join(agentDir, "auth.json"));
+		await worker.signOut("openai");
+		writeFileSync(join(agentDir, "auth.json"), auth);
+		await worker.terminate();
+		worker = spawnWorker();
+		const accounts = { otherAccount, own, signedInAgain: (await windows())[ASTRA] };
+		await fresh([ASTRA], 272_000, false);
+		const unnamed = await refusedRun("cap-unnamed", 6, 50_000);
+		await fresh([ASTRA], 120_000, false);
+		const lower = await refusedRun("cap-lower", 3, 50_000);
+
+		// A tool batch takes the request past the server's limit: the retry goes on from its results.
+		await fresh([ASTRA], 272_000);
+		await grow("cap-tools", 5, 50_000);
+		rmSync(join(worktree, JUMP_FILE), { force: true });
+		const batch = await send("cap-tools", "jump:2");
+		const tools = { ...batch, ran: existsSync(join(worktree, JUMP_FILE)) ? readFileSync(join(worktree, JUMP_FILE), "utf8").trim().split("\n").length : 0, compactions: compactions("cap-tools").length };
+
+		// One message the server can never take: it fails clearly, and the next message goes through.
+		await fresh([ASTRA], 272_000);
+		await send("giant", "hello");
+		const giant = { first: await send("giant", text("giant", 330_000)), next: await send("giant", "shorter"), compactions: compactions("giant") };
+
+		// To a 272k model and back, with 380k in the conversation.
+		await fresh([ASTRA, SOL], 872_000);
+		await grow("switch", 7, 54_000);
+		const switched = { sol: await send("switch", "on sol", {}, SOL), back: await send("switch", "back on astra"), compactions: compactions("switch"), limits: limits("switch") };
+
+		await fresh([ASTRA], 500_000, true, 500_000);
+		const lowerMax = await windows();
+		await fresh([ASTRA], 872_000);
+		chatgpt.models = null;
+		const offline = await windows();
+		await worker.terminate();
+		chatgpt.stop();
+		writeFileSync(join(agentDir, "auth.json"), "{}");
+		return { listed, thresholds, pinned, override, usageLimits: usage.limits ?? null, spills, compactionOff, named, restarted, accounts, unnamed, lower, tools, giant, switched, lowerMax, offline };
 	},
 
 	/**

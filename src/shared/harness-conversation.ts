@@ -418,6 +418,8 @@ export interface HarnessModelOption extends HarnessModelRef {
 	thinkingLevels?: HarnessThinkingLevel[];
 	/** The model reads images; absent: pi swaps an attached image for a note that it was left out. */
 	images?: true;
+	/** GPT-6.3 Astra on a ChatGPT sign-in: it runs dev3's own window and token limits (`CHATGPT_ASTRA_LIMITS`). */
+	chatgptAstra?: true;
 }
 
 /**
@@ -467,6 +469,15 @@ export interface HarnessUsage {
 	 * their difference, an estimate until the next reply measures it again. 0 when there are none, or no context.
 	 */
 	contextFreed: number;
+	/** Where the last turn's cleanup starts and pi compacts, in tokens of `window`; only for a model on dev3's own window. */
+	limits?: HarnessUsageLimits;
+}
+
+export interface HarnessUsageLimits {
+	window: number;
+	cleanupAt: number;
+	/** Null when the account's own pi settings decide it. */
+	compactAt: number | null;
 }
 
 /** What a running turn is busy with besides its calls: pi compacting the context, or waiting to retry a failed request. */
