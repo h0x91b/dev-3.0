@@ -3,6 +3,7 @@
  * is opaque, so two Claude accounts looked the same; Anthropic's own profile endpoint names the email.
  * It is kept in dev3's own file in the account dir: pi rewrites auth.json on every token refresh.
  */
+import { createHash } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createLogger } from "../logger";
@@ -56,12 +57,15 @@ const PROFILE_LOOKUPS: Record<string, (access: string, fetchImpl: typeof fetch) 
 	},
 };
 
-function oauthAccessTokens(agentDir: string): Record<string, string> {
+type OAuthToken = { access: string; expires?: number };
+
+function oauthAccessTokens(agentDir: string): Record<string, OAuthToken> {
 	try {
-		const auth = JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8")) as Record<string, { type?: unknown; access?: unknown }>;
-		const tokens: Record<string, string> = {};
+		const auth = JSON.parse(readFileSync(join(agentDir, "auth.json"), "utf8")) as Record<string, { type?: unknown; access?: unknown; expires?: unknown }>;
+		const tokens: Record<string, OAuthToken> = {};
 		for (const [provider, credential] of Object.entries(auth ?? {})) {
-			if (credential?.type === "oauth" && typeof credential.access === "string" && credential.access) tokens[provider] = credential.access;
+			if (credential?.type !== "oauth" || typeof credential.access !== "string" || !credential.access) continue;
+			tokens[provider] = { access: credential.access, ...(typeof credential.expires === "number" ? { expires: credential.expires } : {}) };
 		}
 		return tokens;
 	} catch {
@@ -69,9 +73,16 @@ function oauthAccessTokens(agentDir: string): Record<string, string> {
 	}
 }
 
+/** Names one token without keeping it: pi's refresh writes a new token, which earns a new attempt. */
+function tokenKey(access: string): string {
+	return createHash("sha256").update(access).digest("hex").slice(0, 16);
+}
+
 /**
  * Looks up and stores the emails an account's sign-ins are missing. Resolves true when one was added.
- * Each account is tried once per `attempted` set, so a failing lookup is not retried on every list.
+ * Each token is tried once per `attempted` set, so a failing lookup is not retried on every list, yet
+ * an expired token's 401 does not stick once pi refreshes it (dev3 never refreshes it itself: refresh
+ * tokens rotate, and only pi holds auth.json's lock).
  */
 export async function fillProfileEmails(
 	accountId: string,
@@ -81,14 +92,18 @@ export async function fillProfileEmails(
 ): Promise<boolean> {
 	const known = readProfileEmails(agentDir);
 	let added = false;
-	for (const [provider, access] of Object.entries(oauthAccessTokens(agentDir))) {
+	for (const [provider, { access, expires }] of Object.entries(oauthAccessTokens(agentDir))) {
 		const lookup = PROFILE_LOOKUPS[provider];
-		const key = `${accountId}:${provider}`;
+		const key = `${accountId}:${provider}:${tokenKey(access)}`;
 		if (!lookup || known[provider] || attempted.has(key)) continue;
+		// An expired token (pi stores `expires` in ms and refreshes on use) can only answer 401: wait for pi's refresh.
+		if (expires !== undefined && expires <= Date.now()) continue;
 		attempted.add(key);
 		try {
 			const email = await lookup(access, fetchImpl);
 			if (!email) continue;
+			// The sign-in may have changed while the lookup ran: an old token's email is not the new one's.
+			if (oauthAccessTokens(agentDir)[provider]?.access !== access) continue;
 			writeProfileEmails(agentDir, { ...readProfileEmails(agentDir), [provider]: email });
 			added = true;
 		} catch (error) {

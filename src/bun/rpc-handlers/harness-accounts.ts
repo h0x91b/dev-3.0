@@ -39,7 +39,7 @@ function defaultDeps(): SignInDeps {
 let deps = defaultDeps();
 let signIns = new HarnessSignIns(deps);
 let fetchProfile: typeof fetch = fetch;
-/** `account:provider` pairs already looked up this run: a failing lookup is not repeated on every list. */
+/** `account:provider:token` keys already looked up this run: a failing lookup is not repeated on every list. */
 const emailLookups = new Set<string>();
 
 /** Test-only. */
