@@ -686,11 +686,12 @@ describe("AgentConfigPicker — a favorite the current dev3 account does not ser
 		listHarnessAccounts.mockResolvedValue({ accounts: [bedrock, max], defaultId: "acct-bedrock" });
 		let release: (value: unknown) => void = () => {};
 		listsByAccount({ "acct-bedrock": [bedrockAstra, bedrockOpus], "acct-max": new Promise((resolve) => (release = resolve)) });
-		const { onSelect, onLevel } = await applyFavorite();
+		const { onSelect, onLevel, onAccount } = await applyFavorite();
 		await act(async () => {
 			await new Promise((resolve) => setTimeout(resolve, 20));
 		});
 		expect(onSelect).not.toHaveBeenCalled();
+		expect(onAccount).not.toHaveBeenCalled();
 		await act(async () => release({ status: "resolved", models: [opus] }));
 		await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith({ agentId: DEV3_AGENT.id, configId: favorite }));
 		expect(onSelect).toHaveBeenCalledTimes(1);
@@ -698,18 +699,99 @@ describe("AgentConfigPicker — a favorite the current dev3 account does not ser
 		expect(onLevel).toHaveBeenLastCalledWith("medium");
 	});
 
-	it("puts the account back and keeps the selection when the switched-to account lacks the model too", async () => {
-		listHarnessAccounts.mockResolvedValue({ accounts: [bedrock, max], defaultId: "acct-bedrock" });
-		listsByAccount({ "acct-bedrock": [bedrockAstra, bedrockOpus], "acct-max": [model("anthropic", "fable-5", "Fable 5")] });
-		const { onSelect, onLevel, onAccount } = await applyFavorite();
-		await waitFor(() => expect(onAccount).toHaveBeenLastCalledWith("acct-bedrock"));
-		expect(toastInfo).toHaveBeenCalledWith("claude-opus-5-5 is not available on this account, so the favorite was not applied.");
+	async function settle() {
 		await act(async () => {
 			await new Promise((resolve) => setTimeout(resolve, 20));
 		});
-		for (const [picked] of onSelect.mock.calls) expect(picked).toEqual({ agentId: DEV3_AGENT.id, configId: start });
+	}
+
+	function expectNothingChanged({ onSelect, onLevel, onAccount }: { onSelect: ReturnType<typeof vi.fn>; onLevel: ReturnType<typeof vi.fn>; onAccount: ReturnType<typeof vi.fn> }) {
+		expect(onAccount).not.toHaveBeenCalled();
+		expect(onSelect).not.toHaveBeenCalled();
 		expect(onLevel).not.toHaveBeenCalled();
 		expect(screen.getByLabelText("Effort")).toHaveTextContent("Low");
+	}
+
+	it("never touches the account or the selection when the other account lacks the model too", async () => {
+		listHarnessAccounts.mockResolvedValue({ accounts: [bedrock, max], defaultId: "acct-bedrock" });
+		listsByAccount({ "acct-bedrock": [bedrockAstra, bedrockOpus], "acct-max": [model("anthropic", "fable-5", "Fable 5")] });
+		const spies = await applyFavorite();
+		await waitFor(() => expect(toastInfo).toHaveBeenCalledWith("claude-opus-5-5 is not available on this account, so the favorite was not applied."));
+		await settle();
+		expectNothingChanged(spies);
+	});
+
+	describe("while the other account's list loads (review 2852)", () => {
+		function pendingLists() {
+			const releases: Array<(value: unknown) => void> = [];
+			getAgentLiveModels.mockImplementation(({ accountId }: { accountId?: string }) =>
+				accountId === "acct-max" ? new Promise((resolve) => releases.push(resolve)) : Promise.resolve({ status: "resolved", models: [bedrockAstra, bedrockOpus] }),
+			);
+			return releases;
+		}
+
+		beforeEach(() => {
+			listHarnessAccounts.mockResolvedValue({ accounts: [bedrock, max], defaultId: "acct-bedrock" });
+		});
+
+		it("keeps the old account, model and effort together, so a launch during the wait sends the old pair (point 1)", async () => {
+			pendingLists();
+			const spies = await applyFavorite();
+			await settle();
+			expectNothingChanged(spies);
+			expect(toastInfo).not.toHaveBeenCalled();
+		});
+
+		it("says so and changes nothing when the list cannot be read (point 2)", async () => {
+			const releases = pendingLists();
+			const spies = await applyFavorite();
+			await waitFor(() => expect(releases).toHaveLength(1));
+			await act(async () => releases[0]({ status: "unknown" }));
+			await waitFor(() => expect(toastInfo).toHaveBeenCalledWith("claude-opus-5-5 is not available on this account, so the favorite was not applied."));
+			await settle();
+			expectNothingChanged(spies);
+		});
+
+		it("drops the favorite when the user picks by hand before the list arrives (point 3)", async () => {
+			const releases = pendingLists();
+			const spies = await applyFavorite();
+			const user = userEvent.setup();
+			await user.click(screen.getByLabelText("Effort"));
+			await user.click(await screen.findByRole("option", { name: "High" }));
+			await act(async () => releases[0]({ status: "resolved", models: [opus] }));
+			await settle();
+			expect(spies.onAccount).not.toHaveBeenCalled();
+			expect(spies.onSelect).not.toHaveBeenCalled();
+			expect(spies.onLevel).toHaveBeenLastCalledWith("high");
+			expect(toastInfo).not.toHaveBeenCalled();
+		});
+
+		it("applies a repeated click once, on the newest answer, and ignores the stale one (point 3)", async () => {
+			const releases = pendingLists();
+			const spies = await applyFavorite();
+			const user = userEvent.setup();
+			await user.click(screen.getByRole("button", { name: "Favorites" }));
+			await user.click(await screen.findByRole("menuitemradio", { name: favoriteRow }));
+			await waitFor(() => expect(releases).toHaveLength(2));
+			await act(async () => releases[1]({ status: "resolved", models: [opus] }));
+			await waitFor(() => expect(spies.onSelect).toHaveBeenLastCalledWith({ agentId: DEV3_AGENT.id, configId: favorite }));
+			await act(async () => releases[0]({ status: "resolved", models: [] }));
+			await settle();
+			expect(spies.onAccount).toHaveBeenLastCalledWith("acct-max");
+			expect(spies.onLevel).toHaveBeenLastCalledWith("medium");
+			expect(toastInfo).toHaveBeenCalledTimes(1);
+			expect(toastInfo).toHaveBeenCalledWith("Switched to the Claude Max account to apply Claude Opus 5.5.", { privateText: "Claude Max" });
+		});
+	});
+
+	it("prefers a subscription account over an earlier API-key one for the provider", async () => {
+		const apiKey = { id: "acct-key", label: "Anthropic API", signIns: [{ provider: "anthropic", type: "api_key" }], createdAt: 2 };
+		listHarnessAccounts.mockResolvedValue({ accounts: [bedrock, apiKey, max], defaultId: "acct-bedrock" });
+		listsByAccount({ "acct-bedrock": [bedrockAstra, bedrockOpus], "acct-key": [opus], "acct-max": [opus] });
+		const { onSelect, onAccount } = await applyFavorite();
+		await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith({ agentId: DEV3_AGENT.id, configId: favorite }));
+		expect(onAccount).toHaveBeenCalledWith("acct-max");
+		expect(onAccount).not.toHaveBeenCalledWith("acct-key");
 	});
 
 	it("also switches when the current account's list arrives after the click without the model", async () => {
