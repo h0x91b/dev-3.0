@@ -104,9 +104,8 @@ export interface EnvelopeMessageEvent {
 	from: EnvelopeSender;
 	subject?: string;
 	body: string;
-	/** The printed reply command, or why there is none. */
+	/** The printed reply command; absent when the message has no route back. */
 	replyWith?: string;
-	replyUnavailable?: string;
 }
 
 export interface ArtifactMessageEvent {
@@ -415,7 +414,6 @@ function envelopeMessage(inner: string[], raw: string): EnvelopeMessageEvent | n
 		...(header.has("subject") ? { subject: header.get("subject") } : {}),
 		body: restoreNeutralized(split.body),
 		...(header.has("reply-with") ? { replyWith: header.get("reply-with") } : {}),
-		...(header.has("reply-unavailable") ? { replyUnavailable: header.get("reply-unavailable") } : {}),
 	};
 }
 

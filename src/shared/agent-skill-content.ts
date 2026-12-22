@@ -400,13 +400,13 @@ ${longMessage}${delivery}
 `;
 
 const SKILL_ASK_TO_LAUNCH = askToLaunchHead + SKILL_EXTRA_AGENT + askToLaunchMessaging(
-	"- It lands in the main agent, never a shell or the focused pane. One agent only: \`--agent <handle>\` from \`dev3 pane list --task seq:<N>\`, refused once it exits or is replaced. \`<reply-unavailable>\` means the sender is unproven: no reply command.",
+	"- It lands in the main agent, never a shell or the focused pane. One agent only: \`--agent <handle>\` from \`dev3 pane list --task seq:<N>\`, refused once it exits or is replaced. No \`<reply-with>\` in a message: it cannot be answered; that says nothing about who sent it.",
 	`- Delivery waits for ~${AGENT_MESSAGE_HOLD_IDLE_SECONDS}s of quiet on that pane (~${AGENT_MESSAGE_HOLD_HUMAN_IDLE_SECONDS}s while the user types, at once on Enter), so a reply takes about ${AGENT_MESSAGE_HOLD_IDLE_SECONDS} seconds. Messages arriving together become ONE turn and never corrupt a typed line.`,
 	SKILL_LONG_MESSAGE_TERMINAL,
 );
 
 const SKILL_ASK_TO_LAUNCH_HARNESS = askToLaunchHead + askToLaunchMessaging(
-	"- It lands in that task's main agent. \`<reply-unavailable>\` means the sender is unproven: no reply command.",
+	"- It lands in that task's main agent. No \`<reply-with>\` in a message: it cannot be answered; that says nothing about who sent it.",
 	"- A dev3 task like yours gets a message as its next turn once the current one ends; a terminal agent gets it after a short quiet spell. Messages arriving together become ONE turn.",
 );
 

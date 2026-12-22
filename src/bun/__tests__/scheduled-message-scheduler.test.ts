@@ -489,7 +489,7 @@ describe("cancel / send-now / immediate", () => {
 		const text = vi.mocked(holdMessageForPane).mock.calls[0]![2];
 		expect(text).not.toContain("<reply-with>");
 		expect(text).not.toContain("dev3 message --task");
-		expect(text).toContain("<reply-unavailable>agent identity cannot be verified on Windows yet</reply-unavailable>");
+		expect(text).not.toContain("cannot be verified");
 	});
 
 	it("delivers a cross-task schedule even when its sender has completed", async () => {

@@ -1,4 +1,6 @@
 > Superseded on 2026-10-26 in part by `decisions/2026/10/26/compact-agent-handles-and-sole-agent-replies.md`: the handle is now `<pane>.<generation digest>`, resolved by the app, and a reply drops `--agent` when the sender is its task's only agent.
+>
+> Updated on 2026-12-22 by `decisions/2026/12/22/reply-route-for-dev3-conversations.md`: an unproven sender's envelope no longer carries `<reply-unavailable>`, only no reply command, and a dev3 task's own conversation gets a task-level one.
 
 # Address messages to one agent process, and route replies back to it
 
