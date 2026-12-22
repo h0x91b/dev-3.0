@@ -48,6 +48,10 @@ export interface RendererBeat {
 	inputIdleMs?: number;
 	/** Since input inside an artifact iframe; forgeable by the artifact, so weaker than `inputIdleMs`. */
 	artifactInputIdleMs?: number;
+	/** Since the last key or click here or in an artifact; 0 while a key is held; null when untouched. Holds a restart. */
+	typingIdleMs?: number | null;
+	/** Some dev3 Agent chat in this page holds unsent input; never the input. Holds a restart. */
+	unsentDraft?: boolean;
 	projectId?: string | null;
 	taskId?: string | null;
 	/** Fed to `agent-requests.ts`: requests this page queued but has not drawn yet. */

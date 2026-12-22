@@ -11,7 +11,8 @@ import { callSummary, SUBAGENT_EXTENSION } from "./approvals";
 export { SUBAGENT_EXTENSION };
 import { type HarnessConfirmAnswer, type HarnessConfirmSubagent, type HarnessEvent, type HarnessSubagentEvent, type HarnessSubagentRole, type HarnessTurnUsage, type HarnessTurnOutcome, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT, SUBAGENT_DIR, SUBAGENT_EVENT_TASK_CHARS, SUBAGENT_TOOL } from "./protocol";
 import type { ExtensionFactory, HarnessTurnHandle } from "./turn";
-import { HARNESS_THINKING_LEVELS } from "../../shared/harness-conversation";
+import { HARNESS_THINKING_LEVELS, type HarnessToolAbortOutcome } from "../../shared/harness-conversation";
+import { isUserAbort, type ToolCallAborts } from "./tool-abort";
 
 /** Children's session files, inside the task's conversation folder: older builds read that folder non-recursively. */
 export const SUBAGENT_ROLES: readonly HarnessSubagentRole[] = ["worker", "scout"];
@@ -90,7 +91,8 @@ export interface SubagentDetails {
 	sessionFile?: string;
 	outcome: HarnessTurnOutcome;
 	/** Why it stopped early, when it did. */
-	stopCause?: "wall-deadline" | "idle-deadline" | "cancelled";
+	/** `user-aborted`: the user's Abort of this one call; `cancelled`: the parent turn's Stop. */
+	stopCause?: "wall-deadline" | "idle-deadline" | "cancelled" | "user-aborted";
 	error?: string;
 	usage: HarnessTurnUsage;
 	/** From the moment the child got its slot. */
@@ -180,7 +182,7 @@ export function subagentRequest(
 		// The hard limit holds for a child's session too; it gets no soft-limit words, having no context tools.
 		...(parent.contextLimits ? { contextLimits: parent.contextLimits } : {}),
 		// A child asks live through the parent's card; unanswered, its batch parks, which for a one-shot child means not run.
-		...(parent.approvals ? { approvals: true, ...(parent.liveConfirmMs ? { liveConfirmMs: parent.liveConfirmMs } : {}) } : {}),
+		...(parent.approvals ? { approvals: parent.approvals, ...(parent.liveConfirmMs ? { liveConfirmMs: parent.liveConfirmMs } : {}) } : {}),
 		subagent: {
 			role: params.role ?? "worker",
 			...(parentSessionFile ? { parentSession: relative(sessionDir, parentSessionFile) } : {}),
@@ -193,6 +195,8 @@ export class SubagentPool {
 	private running = 0;
 	private readonly waiting: { start: () => void; cancel: () => void }[] = [];
 	private readonly live = new Set<HarnessTurnHandle>();
+	/** Live children by run id, which is their `subagentId`: a call inside one is aborted through it. */
+	private readonly byRun = new Map<string, HarnessTurnHandle>();
 	private stopped = false;
 	private spawned = 0;
 	/** A child did not stop within its grace, or still held its session when the turn closed (review 2665 W3). */
@@ -238,9 +242,18 @@ export class SubagentPool {
 		if (next && !this.stopped) next.start();
 	}
 
-	track(handle: HarnessTurnHandle): () => void {
+	track(handle: HarnessTurnHandle, runId?: string): () => void {
 		this.live.add(handle);
-		return () => this.live.delete(handle);
+		if (runId) this.byRun.set(runId, handle);
+		return () => {
+			this.live.delete(handle);
+			if (runId && this.byRun.get(runId) === handle) this.byRun.delete(runId);
+		};
+	}
+
+	/** The user's Abort of one call inside the live child `subagentId`. */
+	abortToolCall(subagentId: string, toolCallId: string): HarnessToolAbortOutcome {
+		return this.byRun.get(subagentId)?.abortToolCall(toolCallId) ?? "not-running";
 	}
 
 	get liveCount(): number {
@@ -296,7 +309,7 @@ export function subagentToolResult(details: SubagentDetails, answer: string): { 
 	const clipped = clipTail(answer, SUBAGENT_RESULT_LIMIT);
 	const finalDetails: SubagentDetails = { ...details, ...(clipped.truncated ? { truncated: true as const } : {}) };
 	const failed = details.outcome !== "settled";
-	const why = details.stopCause === "wall-deadline" ? "it ran past its time limit" : details.stopCause === "idle-deadline" ? "it went silent" : details.stopCause === "cancelled" ? "the turn was stopped" : details.error;
+	const why = details.stopCause === "wall-deadline" ? "it ran past its time limit" : details.stopCause === "idle-deadline" ? "it went silent" : details.stopCause === "cancelled" ? "the turn was stopped" : details.stopCause === "user-aborted" ? "the user aborted it" : details.error;
 	const lines: string[] = [];
 	if (clipped.text) lines.push(clipped.text);
 	if (failed) lines.push(`The subagent did not finish (${details.outcome}${why ? `: ${why}` : ""}).`);
@@ -337,6 +350,8 @@ export interface SubagentToolHost {
 	thinkingLevels?: (model: { provider: string; id: string }) => readonly string[] | undefined;
 	/** A model's display name; undefined for a model the account does not know. */
 	modelLabel?: (model: { provider: string; id: string }) => string | undefined;
+	/** The parent turn's abortable calls: the `subagent` tool registers through it, so the user can abort one child. */
+	aborts?: ToolCallAborts;
 }
 
 /** Runs one child to its end under the wall and idle deadlines and the parent's stop. */
@@ -366,7 +381,7 @@ export async function runSubagent(
 	};
 	const queuedAt = performance.now();
 	if (!(await host.pool.acquire(signal))) {
-		return { details: { ...base, outcome: "aborted", stopCause: "cancelled", usage: NO_USAGE, durationMs: 0, queuedMs: Math.round(performance.now() - queuedAt), notRun: [] }, answer: "" };
+		return { details: { ...base, outcome: "aborted", stopCause: isUserAbort(signal) ? "user-aborted" : "cancelled", usage: NO_USAGE, durationMs: 0, queuedMs: Math.round(performance.now() - queuedAt), notRun: [] }, answer: "" };
 	}
 	const startedAt = performance.now();
 	let toolsRunning = 0;
@@ -400,7 +415,7 @@ export async function runSubagent(
 			onProgress(progress.join("\n"), { ...base });
 		}
 	};
-	const onAbort = () => stop("cancelled");
+	const onAbort = () => stop(isUserAbort(signal) ? "user-aborted" : "cancelled");
 	let result: HarnessTurnResult;
 	let untrack: () => void = () => {};
 	const wallTimer = setTimeout(() => stop("wall-deadline"), subagentWallMs(params.timeoutMinutes, limits));
@@ -421,7 +436,7 @@ export async function runSubagent(
 		});
 		started = true;
 		handle = host.startChild(request, onEvent, { subagentId: base.subagentId, label });
-		untrack = host.pool.track(handle);
+		untrack = host.pool.track(handle, request.runId);
 		signal?.addEventListener("abort", onAbort, { once: true });
 		if (signal?.aborted) onAbort();
 		armIdle();
@@ -457,7 +472,7 @@ export async function runSubagent(
 /** The parent's `subagent` tool. Never gated itself: each child's own changing calls are (`UNGATED_TOOLS`). */
 export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 	return (pi) => {
-		pi.registerTool({
+		const tool = {
 			name: SUBAGENT_TOOL,
 			label: "Subagent",
 			exposure: "model-only",
@@ -495,7 +510,8 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 				);
 				return subagentToolResult(details, answer);
 			},
-		} as never);
+		};
+		pi.registerTool((host.aborts ? host.aborts.wrap(tool as never) : tool) as never);
 	};
 }
 

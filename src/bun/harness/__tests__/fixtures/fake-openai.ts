@@ -27,6 +27,43 @@ export interface FakeRequestLog {
 	reasoningEffort?: string;
 	/** When the request landed, on this thread's `performance.now()`: a held answer's wait starts here. */
 	receivedAt: number;
+	/** A `boundary-<N>k` model's own count of the request and what pi let it answer with. */
+	boundary?: BoundaryCount;
+}
+
+/**
+ * `boundary-<N>k` models are a strict provider with an N-thousand-token window, as OpenAI's own API is: the input is
+ * counted as pi estimates it (characters / 3.5) plus any `overcount:<n>` marker (what the provider counts above pi's
+ * estimate), and a request whose input plus `max_tokens` passes the window is refused as a context overflow. A
+ * prompt's `reply:<n>` asks for an n-token answer, cut at `max_tokens` with `length`; `jump:<k>` makes k parallel bash
+ * calls of about 13k tokens of real output each. A summary request (no tools) answers with a short summary.
+ */
+export interface BoundaryCount {
+	window: number;
+	input: number;
+	maxTokens: number | null;
+	summary: boolean;
+	refused: boolean;
+	completion: number;
+	finish: string | null;
+}
+
+const BOUNDARY_MODEL = /^boundary-(\d+)k$/;
+/** A Luna on the strict provider, with OpenAI's 272k window: dev3 sends it compaction summaries that fit. */
+export const BOUNDARY_LUNA = "gpt-6.20-luna";
+/** One `jump` call's output: 450 lines of 101 characters, under the bash tool's 50 KB / 2,000-line cut, about 13k tokens. */
+export const BOUNDARY_JUMP_COMMAND = "for i in $(seq 1 450); do printf '%0100d\\n' 0; done";
+export const BOUNDARY_SUMMARY = "Summary: a boundary run; the padded history is summarized.";
+
+function markerSum(texts: readonly string[], name: string): number {
+	let sum = 0;
+	for (const text of texts) for (const match of text.matchAll(new RegExp(`\\b${name}:(\\d+)`, "g"))) sum += Number(match[1]);
+	return sum;
+}
+
+function boundaryText(message: ChatMessage & { tool_calls?: { function?: { name?: string; arguments?: string } }[] }): string {
+	const calls = (message.tool_calls ?? []).map((call) => `${call.function?.name ?? ""}${call.function?.arguments ?? ""}`).join("");
+	return messageText(message) + calls;
 }
 
 export interface FakeOpenAI {
@@ -55,6 +92,10 @@ export interface FakeOpenAIOptions {
 	slowMs?: number;
 	/** The pause between `fake-markdown`'s chunks, so a viewer sees the reply stream in. */
 	markdownChunkMs?: number;
+	/** Override fake-bash per request. Await a barrier to hold a call; null finishes the turn. */
+	streamBarrier?: Promise<void>;
+	/** Bash commands to run, other tool calls (`{ calls }`, e.g. an `ask_user`), or null to finish with text. */
+	bashReply?: (requestNumber: number) => Promise<string | string[] | { calls: { name: string; args: unknown }[] } | null>;
 }
 
 export const FAKE_MODELS = [
@@ -92,6 +133,10 @@ export const FAKE_MODELS = [
 	"fake-compact-park",
 	"fake-steer",
 	"fake-afold",
+	"fake-mcp",
+	"fake-watch",
+	"fake-abort-batch",
+	"fake-abort-child",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
@@ -136,6 +181,8 @@ export const FAKE_ASK_QUESTION = { question: "Which database should I set up?", 
 export const FAKE_ASK_BLOCKED_COMMAND = "echo ran-before-the-answer";
 /** What `fake-ask` tries to ask in a run beside its waiting question when that run's message says "ask again". */
 export const FAKE_ASK_SECOND_QUESTION = { question: "Which port should it listen on?", options: ["3000", "8080"] };
+/** What `fake-ask` gives as its reason when a message beside its question says "withdraw". */
+export const FAKE_WITHDRAW_REASON = "You settled on SQLite in the brief";
 /** What a run that went on past its question would do: write this file into the worktree. */
 export const FAKE_ASK_GHOST_FILE = "ghost-proof.txt";
 /** What `fake-park` asks to run (H4b-2a): every run appends a line, so a count is a proof of how often it ran. */
@@ -151,6 +198,15 @@ export const FAKE_PARK_COMMAND = `echo parked-ran >> ${FAKE_PARK_FILE}`;
 export const FAKE_STEER_AGENT_ENVELOPE = "<dev3-ai-message>";
 export const FAKE_STEER_TOOL_MS = 1_500;
 export const FAKE_STEER_FINAL_MS = 1_500;
+
+/**
+ * `fake-abort-batch` (the user's Abort of one call): one parallel batch of a long bash with a background child, a
+ * subagent on `fake-abort-child` whose own bash runs as long, and two short healthy siblings; after the batch, text
+ * that echoes every result. Each long command writes its shell's and its child's pid into the worktree.
+ */
+export const FAKE_ABORT_LONG_COMMAND = "sleep 600 & echo $! > long-child.pid; echo $$ > long-shell.pid; echo long-started; wait";
+export const FAKE_ABORT_CHILD_COMMAND = "sleep 600 & echo $! > sub-child.pid; echo $$ > sub-shell.pid; echo sub-started; wait";
+export const FAKE_ABORT_SIBLINGS = ["sleep 1.5; echo sibling-a-ok", "sleep 2.5; echo sibling-b-ok"];
 
 /** What `fake-context`'s loop step runs before it edits its own output. */
 export const FAKE_CONTEXT_LOOP_COMMAND = "echo loop-output-in-this-turn";
@@ -185,9 +241,11 @@ function isMeter(message: ChatMessage): boolean {
 }
 
 /** dev3's note beside a prompt sent while a question waits (`question-note.ts`): read the way a model would. */
-function questionNote(message: ChatMessage | undefined): "aside" | "answer" | null {
+function questionNote(message: ChatMessage | undefined): "aside" | "answer" | "dismissed" | null {
 	if (message?.role !== "user") return null;
 	const said = messageText(message);
+	if (said.startsWith("[dev3] The user dismissed your question ")) return "dismissed";
+	if (said.startsWith("[dev3] The message above is from another agent, ")) return "aside";
 	if (!said.startsWith("[dev3] The user's message above ")) return null;
 	return said.includes("is not their answer") ? "aside" : "answer";
 }
@@ -255,6 +313,8 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				messages?: ChatMessage[];
 				tools?: { function?: { name?: string } }[];
 				reasoning_effort?: string;
+				max_tokens?: number;
+				max_completion_tokens?: number;
 			};
 			// dev3's meters ride on every call as user messages: logged, then set aside so the scripts below see the
 			// conversation as a model would read it.
@@ -277,6 +337,8 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 					.map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content)))
 					.join("\n"),
 			});
+			const boundaryWindow = body.model === BOUNDARY_LUNA ? 272 : Number(BOUNDARY_MODEL.exec(body.model)?.[1] ?? 0);
+			if (boundaryWindow) return boundaryResponse(body, boundaryWindow * 1_000, requests[requests.length - 1], encoder);
 			if (body.model === "fake-text") {
 				const prompt = messageText(last);
 				const attempts = requests.filter((r) => r.lastText === prompt).length;
@@ -289,7 +351,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			const base = { id: "fake", object: "chat.completion.chunk", created: 0, model: body.model };
 			const sse = (payload: unknown) => encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
 			// `fake-afold` asks to compact with 100k of its 128k window filled, as an agent near the limit does: dev3's compact
-			// guard lets that request run, while pi itself compacts only past 108.8k.
+			// guard lets that request run, while pi itself compacts only past 111.6k.
 			const nearFull = body.model === "fake-afold" && (body.tools ?? []).length > 0 && messageText([...messages].reverse().find((m) => m.role === "user")).startsWith("afold-compact");
 			const usage = (prompt: number) => (nearFull ? { prompt_tokens: 100_000, completion_tokens: 5, total_tokens: 100_005 } : { prompt_tokens: prompt, completion_tokens: 5, total_tokens: prompt + 5 });
 			const toolCalls = (calls: { name: string; args: unknown }[], finish = "tool_calls") => [
@@ -321,6 +383,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			const isPrompt = (m: ChatMessage) =>
 				m.role === "user" &&
 				questionNote(m) === null &&
+				!messageText(m).startsWith("[dev3 task watch]") &&
 				(typeof m.content === "string" || !(m.content as { type: string }[]).some((c) => c.type === "image_url"));
 			let promptIndex = -1;
 			messages.forEach((m, i) => {
@@ -333,7 +396,12 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			const reasoning = (...chunks: string[]) =>
 				chunks.map((reasoning_content) => sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", reasoning_content }, finish_reason: null }] }));
 			let parts: Uint8Array[];
-			if (body.model === "fake-flaky") {
+			if (body.model === "fake-bash" && options.bashReply) {
+				const command = await options.bashReply(requests.length);
+				parts = command === null ? text("finished without replay")
+					: typeof command === "object" && !Array.isArray(command) ? toolCalls(command.calls)
+					: toolCalls([command].flat().map(cmd => ({ name: "bash", args: { command: cmd } })));
+			} else if (body.model === "fake-flaky") {
 				const calls = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
 				parts =
 					calls === 0
@@ -420,6 +488,11 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 								: tools.length === 2
 									? toolCalls([{ name: "context_read", args: { id: `${from}/topic` } }])
 									: text("topic folded");
+			} else if (body.model === "fake-watch") {
+				// Native Task Watch: the prompt `watch <json>` calls task_watch with those arguments once, then echoes its result.
+				const args = messageText(messages[promptIndex]).match(/^watch (\{.*\})$/s)?.[1];
+				const tools = messages.slice(promptIndex + 1).filter((m) => m.role === "tool");
+				parts = !args ? text("watching") : tools.length === 0 ? toolCalls([{ name: "task_watch", args: JSON.parse(args) }]) : text(`watch got: ${messageText(tools[0])}`);
 			} else if (body.model === "fake-afold") {
 				// Abort-then-fold (seq 3046): `afold-work <n>` runs one bash call; `afold-compact[ slowly]` asks to compact;
 				// `afold-fold` lists, folds its first two finished turns in two separate calls, lists again and reads both back.
@@ -561,9 +634,14 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				// A run beside the waiting question: "ask again" tries a second question, and the reply says what dev3 told it.
 				const { said, images, steers, toolText, rounds } = besideAsk;
 				parts =
-					said.includes("ask again") && rounds === 0
+					said.includes("withdraw") && rounds === 0
+						? toolCalls([{ name: "withdraw_question", args: { reason: FAKE_WITHDRAW_REASON } }])
+						: said.includes("ask again") && rounds === 0
 						? toolCalls([{ name: "ask_user", args: FAKE_ASK_SECOND_QUESTION }])
 						: text([`Not the answer: ${said}`, images ? `with ${images} image(s)` : "", ...steers.map((steer) => `steer: ${steer}`), toolText ? `told: ${toolText}` : ""].filter(Boolean).join(" · "));
+			} else if (body.model === "fake-ask" && questionNote(messages[promptIndex + 1]) === "dismissed") {
+				// The user dismissed the question: what the model says shows it heard no answer, only the next message.
+				parts = text(`No answer is coming; on to: ${messageText(messages[promptIndex])}`);
 			} else if (body.model === "fake-ask") {
 				// Asks once; the prompt after an answered question is the answer, which it echoes.
 				const answered = messages
@@ -590,6 +668,15 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				parts = [...reasoning(...FAKE_THINKING), ...toolCalls([{ name: "bash", args: { command: FAKE_THINK_COMMAND } }])];
 			} else if (body.model === "fake-markdown") {
 				parts = text(...FAKE_MARKDOWN_REPLY);
+			} else if (body.model === "fake-mcp") {
+				// Calls every MCP `echo` tool it was offered once, then says what they answered (or which tools it saw).
+				const offered = (body.tools ?? []).map((t) => t.function?.name ?? "");
+				const echoes = offered.filter((name) => /^mcp__.+__echo$/.test(name));
+				parts = afterTool
+					? text(`mcp said: ${messages.slice(promptIndex + 1).filter((m) => m.role === "tool").map(messageText).join(" | ")}`)
+					: echoes.length
+						? toolCalls(echoes.map((name) => ({ name, args: { text: "ping" } })))
+						: text(`no mcp tools; offered: ${offered.join(",")}`);
 			} else if (afterTool || body.model === "fake-text" || body.model === "fake-vision" || body.model === "fake-slow" || body.model === "fake-reasoning") {
 				parts = text(`done after ${messages.length} messages`);
 			} else if (body.model === "fake-read-big") {
@@ -601,6 +688,16 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				parts = toolCalls([{ name: "codemode", args: { code: "return 6 * 7;" } }]);
 			} else if (body.model === "fake-image") {
 				parts = toolCalls([{ name: "read", args: { path: options.imagePath ?? "missing.png" } }]);
+			} else if (body.model === "fake-abort-batch") {
+				parts = afterTool
+					? text(`parent got: ${messages.slice(promptIndex + 1).filter((m) => m.role === "tool").map(messageText).join(" || ")}`)
+					: toolCalls([
+							{ name: "bash", args: { command: FAKE_ABORT_LONG_COMMAND } },
+							{ name: "subagent", args: { task: "run the slow child command", label: "slow child", model: "fake/fake-abort-child" } },
+							...FAKE_ABORT_SIBLINGS.map((command) => ({ name: "bash", args: { command } })),
+						]);
+			} else if (body.model === "fake-abort-child") {
+				parts = afterTool ? text("child finished") : toolCalls([{ name: "bash", args: { command: FAKE_ABORT_CHILD_COMMAND } }]);
 			} else if (body.model === "fake-batch") {
 				parts = toolCalls([
 					{ name: "read", args: { path: "README.md" } },
@@ -633,6 +730,10 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				async start(controller) {
 					if (delay) await Bun.sleep(delay);
 					try {
+						if (options.streamBarrier) {
+							controller.enqueue(text("streaming")[0]);
+							await options.streamBarrier;
+						}
 						for (const part of parts) {
 							controller.enqueue(part);
 							if (gap) await Bun.sleep(gap);
@@ -654,4 +755,60 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 		requests,
 		stop: () => server.stop(true),
 	};
+}
+
+/** The strict `boundary-<N>k` provider ({@link BoundaryCount}). */
+function boundaryResponse(
+	body: { model: string; messages?: ChatMessage[]; tools?: unknown[]; max_tokens?: number; max_completion_tokens?: number },
+	window: number,
+	log: FakeRequestLog,
+	encoder: TextEncoder,
+): Response {
+	const all = (body.messages ?? []) as (ChatMessage & { tool_calls?: { function?: { name?: string; arguments?: string } }[] })[];
+	const texts = all.map(boundaryText);
+	const chars = texts.reduce((sum, text) => sum + text.length, 0);
+	const input = Math.ceil(chars / 3.5) + markerSum(texts, "overcount");
+	const maxTokens = body.max_completion_tokens ?? body.max_tokens ?? null;
+	const summary = (body.tools ?? []).length === 0;
+	const conversation = all.filter((m) => m.role !== "system" && m.role !== "developer" && !isMeter(m) && !isResponseStyle(m));
+	let promptIndex = -1;
+	conversation.forEach((m, i) => {
+		if (m.role === "user") promptIndex = i;
+	});
+	const prompt = messageText(conversation[promptIndex]);
+	const afterTool = conversation.slice(promptIndex + 1).some((m) => m.role === "tool");
+	const count: BoundaryCount = { window, input, maxTokens, summary, refused: false, completion: 0, finish: null };
+	log.boundary = count;
+	if (input + (maxTokens ?? 0) > window) {
+		count.refused = true;
+		const asked = maxTokens === null ? `your messages resulted in ${input} tokens` : `you requested ${input + maxTokens} tokens (${input} in the messages, ${maxTokens} in the completion)`;
+		const message = `This model's maximum context length is ${window} tokens. However, ${asked}. Please reduce the length of the messages or completion.`;
+		return Response.json({ error: { message, type: "invalid_request_error", param: "messages", code: "context_length_exceeded" } }, { status: 400 });
+	}
+	const base = { id: "fake", object: "chat.completion.chunk", created: 0, model: body.model };
+	const sse = (payload: unknown) => encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
+	const finish = (reason: string, completion: number) => {
+		count.completion = completion;
+		count.finish = reason;
+		return sse({ ...base, choices: [{ index: 0, delta: {}, finish_reason: reason }], usage: { prompt_tokens: input, completion_tokens: completion, total_tokens: input + completion } });
+	};
+	const jumps = Number(prompt.match(/\bjump:(\d+)/)?.[1] ?? 0);
+	let parts: Uint8Array[];
+	if (!summary && jumps > 0 && !afterTool) {
+		const calls = Array.from({ length: jumps }, (_, index) => ({ index, id: `call_jump_${conversation.length}_${index}`, type: "function", function: { name: "bash", arguments: JSON.stringify({ command: BOUNDARY_JUMP_COMMAND }) } }));
+		parts = [sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", tool_calls: calls }, finish_reason: null }] }), finish("tool_calls", 10)];
+	} else {
+		const wanted = summary ? 50 : Number(prompt.match(/\breply:(\d+)/)?.[1] ?? 5);
+		const completion = maxTokens === null ? wanted : Math.min(wanted, maxTokens);
+		const reply = summary ? BOUNDARY_SUMMARY : `answered ${completion} tokens`;
+		parts = [sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", content: reply }, finish_reason: null }] }), finish(completion < wanted ? "length" : "stop", completion)];
+	}
+	const stream = new ReadableStream({
+		start(controller) {
+			for (const part of parts) controller.enqueue(part);
+			controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+			controller.close();
+		},
+	});
+	return new Response(stream, { headers: { "content-type": "text/event-stream" } });
 }

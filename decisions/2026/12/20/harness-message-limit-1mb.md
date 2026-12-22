@@ -59,7 +59,7 @@ by lines (`harness-context-folds`), the user asked for about 1 MB.
 - Characters / 4 undercounts a log. The 20% headroom covers about 3.3 characters a token, so a dense paste near the
   limit can still overflow a 272k window.
 - The overflow behaviour above is read from pi's code, not seen on a provider.
-- A 1 MB paste opened as a dock tab renders as one `<pre>`; it has not been measured on a slow machine.
+- A 1 MB paste opened in the attachment preview renders as one `<pre>`; it has not been measured on a slow machine.
 - Images are not counted in the estimate, on either side. A message with screenshots can pass the check and still
   crowd the window.
 - The remote websocket keeps Bun's 16 MB frame. A send of 16 MB of images is about 21 MB base64-encoded and could

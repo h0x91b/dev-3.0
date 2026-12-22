@@ -1,6 +1,6 @@
-import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessMessageImage, type HarnessPromptImage, MAX_PROMPT_IMAGE_BYTES, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES } from "../../shared/harness-conversation";
+import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessMessageImage, type HarnessPendingSource, type HarnessPromptImage, MAX_PROMPT_IMAGE_BYTES, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES } from "../../shared/harness-conversation";
 import { api } from "../rpc";
-import { type AttachmentRead, boundedReadCache, READ_FAILED } from "./read-cache";
+import { type AttachmentRead, boundedReadCache, pendingSourceKey, READ_FAILED, readPending } from "./read-cache";
 
 /** An image in the composer's tray: what goes to the host, plus what the tray shows. */
 export interface TrayImage extends HarnessPromptImage {
@@ -14,7 +14,7 @@ export interface TrayImage extends HarnessPromptImage {
  * Why something stayed out of the tray, an edited message's attachment is missing, or a draft lost its attachments;
  * the tray says so instead of dropping it silently.
  */
-export type TrayRefusal = "type" | "count" | "size" | "total" | "unreadable" | "gone" | "pasteCount" | "pasteTotal" | "messageTotal" | "cleared";
+export type TrayRefusal = "type" | "pdf" | "unavailable" | "drawer" | "count" | "size" | "total" | "unreadable" | "gone" | "pasteCount" | "pasteTotal" | "messageTotal" | "cleared";
 
 const ACCEPTED: ReadonlySet<string> = new Set(HARNESS_PROMPT_IMAGE_TYPES);
 const MB = 1024 * 1024;
@@ -29,15 +29,20 @@ export function base64Bytes(data: string): number {
 	return Math.floor((data.length * 3) / 4) - padding;
 }
 
+/** A PDF gets its own refusal: it is the file people most often expect to attach. */
+const isPdf = (file: { type: string; name?: string }) => file.type === "application/pdf" || /\.pdf$/i.test(file.name ?? "");
+
 /** Which files fit after what the tray already holds, in order, and why each other one did not. */
-export function admitImages(current: readonly { bytes: number }[], files: readonly { type: string; size: number }[]): { admitted: number[]; refused: TrayRefusal[] } {
+export function admitImages(current: readonly { bytes: number }[], files: readonly { type: string; size: number; name?: string }[]): { admitted: number[]; refused: TrayRefusal[] } {
 	const admitted: number[] = [];
 	const refused: TrayRefusal[] = [];
 	let count = current.length;
 	let total = current.reduce((sum, image) => sum + image.bytes, 0);
 	files.forEach((file, index) => {
 		const reason: TrayRefusal | null = !ACCEPTED.has(file.type)
-			? "type"
+			? isPdf(file)
+				? "pdf"
+				: "type"
 			: count >= MAX_PROMPT_IMAGES
 				? "count"
 				: file.size > MAX_PROMPT_IMAGE_BYTES
@@ -108,6 +113,13 @@ const imageReads = boundedReadCache(MAX_CACHED_IMAGE_CHARS);
 
 export function messageImageUrl(projectId: string, taskId: string, entryId: string, index: number): Promise<AttachmentRead> {
 	return imageReads.read(`${taskId}/${entryId}/${index}`, () => api.request.readHarnessMessageImage({ projectId, taskId, entryId, index }).then((answer) => answer.dataUrl));
+}
+
+/** An image on a message the session has not stored yet (a steer, a queued message, the running prompt). */
+export function pendingImageUrl(projectId: string, taskId: string, source: HarnessPendingSource, index: number): Promise<AttachmentRead> {
+	return readPending(imageReads, `${taskId}/${pendingSourceKey(source)}/${index}`, () =>
+		api.request.readHarnessPendingAttachment({ projectId, taskId, source, kind: "image", index }).then((answer) => answer.value),
+	);
 }
 
 /** Tests only: how much base64 the read cache holds. */

@@ -21,6 +21,8 @@ const SAME_IN_EVERY_LOCALE = new Set<string>([
 	// Prompts copied for an agent to run. Agent-facing text is English everywhere.
 	"header.devServerHintPrompt",
 	"bugHunters.nextPrompt",
+	// The MCP transport's protocol name, as MCP clients print it in every language.
+	"harness.mcp.form.http",
 	// Command-palette rows that name a language; the label is the language itself.
 	"command.localeRu",
 	"command.localeEs",

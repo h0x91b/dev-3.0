@@ -33,6 +33,15 @@ function push(event: EventBody) {
 	});
 }
 
+it("keeps a permission update that arrives before the initial transcript", async () => {
+	let resolve!: (value: HarnessConversation) => void;
+	request.getHarnessConversation.mockReturnValueOnce(new Promise<HarnessConversation>((done) => { resolve = done; }));
+	const { result } = renderHook(() => useHarnessConversation(ids.projectId, ids.taskId));
+	push({ kind: "mode-changed", mode: "dev3-ask-changes" });
+	await act(async () => resolve({ ...running, composer: { ...running.composer, mode: "dev3-never-ask" } }));
+	expect(result.current.state).toMatchObject({ status: "ready", conversation: { composer: { mode: "dev3-ask-changes" } } });
+});
+
 it("keeps the new retry and the original transcript when a read started before the retry", async () => {
 	let resolve!: (value: HarnessConversation) => void;
 	const pending = new Promise<HarnessConversation>((done) => { resolve = done; });

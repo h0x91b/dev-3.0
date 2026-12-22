@@ -27,6 +27,7 @@ export {
 	queueTerminalFocusToast,
 	queueTerminalFocusAttention,
 	dropQueuedAttention,
+	dropQueuedAttentionReason,
 	dropQueuedQuestionsAttention,
 	isProjectSilenced,
 	setStreamerPrivacy,
@@ -105,12 +106,14 @@ import { heldAgentMessageHandlers } from "./rpc-handlers/held-agent-messages";
 import { harnessChatHandlers } from "./rpc-handlers/harness-chats";
 import { harnessConversationHandlers } from "./rpc-handlers/harness-conversation";
 import { harnessAccountsHandlers } from "./rpc-handlers/harness-accounts";
+import { harnessMcpHandlers } from "./rpc-handlers/harness-mcp";
 
 export const handlers = {
 	...secretHandlers,
 	...harnessConversationHandlers,
 	...harnessChatHandlers,
 	...harnessAccountsHandlers,
+	...harnessMcpHandlers,
 	...appHandlers,
 	...terminalPathHandlers,
 	...fileExplorerHandlers,

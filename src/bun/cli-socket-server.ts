@@ -15,14 +15,17 @@ import { liveHandlers } from "./cli-socket/live-commands";
 import { messageHandlers } from "./cli-socket/message-commands";
 import { paneHandlers } from "./cli-socket/pane-commands";
 import { prWatchHandlers } from "./cli-socket/pr-watch-commands";
+import { taskWatchHandlers } from "./cli-socket/task-watch-commands";
 import { projectSettingsHandlers } from "./cli-socket/project-settings-commands";
 import { log, type Handler } from "./cli-socket/shared";
 import { statsHandlers } from "./cli-socket/stats-commands";
+import { taskWatchWakeHandlers } from "./cli-socket/task-watch-wake-commands";
 import { systemHandlers } from "./cli-socket/system-commands";
 import { taskHandlers } from "./cli-socket/task-commands";
 import { withQualifiedTaskRef } from "./cli-socket/task-resolution";
 import { uiHandlers } from "./cli-socket/ui-commands";
 import { secretCliHandlers } from "./cli-socket/secret-commands";
+import { taskWatchMemoryHandlers } from "./cli-socket/task-watch-memory-commands";
 
 const SOCKETS_DIR = `${DEV3_HOME}/sockets`;
 
@@ -71,12 +74,15 @@ const handlers: Record<string, Handler> = {
 	...messageHandlers,
 	...externalSenderHandlers,
 	...prWatchHandlers,
+	...taskWatchHandlers,
 	...statsHandlers,
+	...taskWatchWakeHandlers,
 	...systemHandlers,
 	...taskHandlers,
 	...epicHandlers,
 	...projectSettingsHandlers,
 	...liveHandlers,
+	...taskWatchMemoryHandlers,
 };
 
 export async function handleRequest(req: CliRequest, signal?: AbortSignal): Promise<CliResponse> {

@@ -276,7 +276,7 @@ function mergeAgentWithDefault(
  *  to warrant a one-time resync of already-onboarded users' stored order
  *  (mergeWithDefaults otherwise preserves stored order forever). See
  *  decisions/ for the write-up. */
-export const AGENTS_LAYOUT_REVISION = 17;
+export const AGENTS_LAYOUT_REVISION = 18;
 
 /** One-time reorder of each built-in agent's configurations to match the
  *  current DEFAULT_AGENTS declared order. Custom (non-default) configs are
@@ -315,16 +315,30 @@ export function applyLayoutResync(agents: CodingAgent[]): CodingAgent[] {
 const RETIRED_AGENT_DEFAULT_CONFIG: Record<string, readonly string[]> = {
 	// omp's default became Bypass (auto-approve) on 2026-10-16.
 	"builtin-omp": ["omp-default"],
+	// Claude's default moved from Opus 5.5 to Opus 5.6 (Auto, Medium) on 2026-12-21.
+	"builtin-claude": ["claude-auto-opus55-medium"],
 };
 
+/** The default an agent on a retired shipped value moves to, or null to leave it. An agent
+ *  routed through a third-party backend stays: that backend may not serve the new model. */
+function successorDefault(agent: CodingAgent | undefined, configId: string | undefined): string | null {
+	const def = agent && DEFAULT_AGENTS.find((a) => a.id === agent.id);
+	const retired = agent && RETIRED_AGENT_DEFAULT_CONFIG[agent.id];
+	if (!def?.defaultConfigId || !retired || !configId || !retired.includes(configId) || agent.llmProvider) return null;
+	return def.defaultConfigId;
+}
+
 export function migrateRetiredAgentDefaults(agents: CodingAgent[]): CodingAgent[] {
-	const defAgentById = new Map(DEFAULT_AGENTS.map((a) => [a.id, a]));
 	return agents.map((agent) => {
-		const def = defAgentById.get(agent.id);
-		const retired = RETIRED_AGENT_DEFAULT_CONFIG[agent.id];
-		if (!def?.defaultConfigId || !retired || !agent.defaultConfigId || !retired.includes(agent.defaultConfigId)) return agent;
-		return { ...agent, defaultConfigId: def.defaultConfigId };
+		const next = successorDefault(agent, agent.defaultConfigId);
+		return next ? { ...agent, defaultConfigId: next } : agent;
 	});
+}
+
+/** The same one-time move for the global launch default (`settings.defaultConfigId`). */
+export function migrateRetiredSettingsDefault<T extends { defaultAgentId: string; defaultConfigId: string }>(settings: T, agents: CodingAgent[]): T {
+	const next = successorDefault(agents.find((a) => a.id === settings.defaultAgentId), settings.defaultConfigId);
+	return next ? { ...settings, defaultConfigId: next } : settings;
 }
 
 /** Remove keys with undefined values so they don't shadow defaults in spread. */
@@ -519,7 +533,7 @@ export async function getAllAgentsWithStoreState(): Promise<{ agents: CodingAgen
 		const fresh = await resolveAgents();
 		if (fresh.persist) await saveAgents(fresh.agents);
 		if (fresh.persist && fresh.layoutDue) {
-			await saveSettings({ ...fresh.settings, agentsLayoutRevision: AGENTS_LAYOUT_REVISION });
+			await saveSettings({ ...migrateRetiredSettingsDefault(fresh.settings, fresh.agents), agentsLayoutRevision: AGENTS_LAYOUT_REVISION });
 		}
 		return { agents: fresh.agents, storeUnreadable: fresh.storeUnreadable };
 	});

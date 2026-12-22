@@ -1,6 +1,6 @@
 import { isSetupPending } from "../../setup-failure-watch";
 import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
-import { getPrimaryStopTarget, taskProtocolMode } from "../../../shared/types";
+import { ACTIVE_STATUSES, getPrimaryStopTarget, taskProtocolMode } from "../../../shared/types";
 import * as data from "../../data";
 import * as git from "../../git";
 import { folderWorkDir } from "../../task-folder";
@@ -36,9 +36,21 @@ import { applyAgentHooksToCommand, applyModelVersionNotice, discardOpenCodePane,
 import { rootProjectFor } from "../../ops-worktree";
 import { rememberVariantBedrockProfile } from "../../bedrock-profile-pref";
 import { prepareOpenCodeLaunch, startOpenCodePrompt, writeOpenCodeLaunchScript } from "../../opencode-server";
-import { assertTaskHasTerminal, NO_EXTRA_AGENT_REFUSAL } from "../../dev3-task-terminal";
+import { assertCanAddTerminalAgent, DEV3_JOIN_TAKEOVER_REFUSAL } from "../../dev3-task-terminal";
+import { isDev3Variant } from "../../../shared/dev3-agent";
+import { dev3TerminalAlive, openDev3TerminalSession, withDev3TerminalLock } from "./dev3-terminal";
 
-export async function spawnAgentInTask(params: {
+type SpawnAgentParams = Parameters<typeof spawnAgentInTaskOnce>[0];
+
+/** A dev3 task opens its terminal for the first agent that joins it, so joins there take turns. */
+export async function spawnAgentInTask(params: SpawnAgentParams): Promise<SpawnAgentResult> {
+	const project = await data.getProject(params.projectId);
+	const task = await data.getTask(project, params.taskId);
+	if (!isDev3Variant(task)) return spawnAgentInTaskOnce(params);
+	return withDev3TerminalLock(task.id, () => spawnAgentInTaskOnce(params));
+}
+
+async function spawnAgentInTaskOnce(params: {
 	prompt?: string;
 	taskId: string;
 	projectId: string;
@@ -68,7 +80,15 @@ export async function spawnAgentInTask(params: {
 	const project = await data.getProject(params.projectId);
 	const task = await data.getTask(project, params.taskId);
 
-	assertTaskHasTerminal(task, NO_EXTRA_AGENT_REFUSAL);
+	assertCanAddTerminalAgent(task);
+	// dev3's own conversation keeps the task: a joining agent only assists, beside it.
+	const dev3 = isDev3Variant(task);
+	if (dev3 && (params.handoff || params.handoffFromPaneId || params.asMain || params.closeSource || params.window)) {
+		throw new Error(DEV3_JOIN_TAKEOVER_REFUSAL);
+	}
+	if (dev3 && (task.hibernated || task.preparing || task.shuttingDown || task.draft || !ACTIVE_STATUSES.includes(task.status))) {
+		throw new Error("The task is not running: wake it before adding an agent.");
+	}
 	if (!task.worktreePath) {
 		throw new Error("Task has no worktree — cannot spawn agent");
 	}
@@ -242,7 +262,9 @@ export async function spawnAgentInTask(params: {
 			await pty.installPaneHooks(session, socket);
 			await pty.refreshStalePaneHooks(socket, session);
 		}
-		if (params.window) {
+		if (dev3 && !(await dev3TerminalAlive(task))) {
+			handle = await openDev3TerminalSession(project, task, task.worktreePath, `bash "${scriptPath}"`);
+		} else if (params.window) {
 			handle = await openTaskPaneInNamedWindow({
 				task,
 				placement: "right",
@@ -258,8 +280,10 @@ export async function spawnAgentInTask(params: {
 			const native = taskTerminalBackendIdentity(task) === "native";
 			// The handoff and trust steps above are slow: panes may have been registered since `task` was read.
 			// A main agent that left takes its entry with it: a lone survivor anchors as main, several extras have none.
-			const registered = withSoleAgentAsMain((await data.getTask(project, task.id)).sessionState?.panes ?? []);
-			const main = mainPaneEntry(registered);
+			const stored = (await data.getTask(project, task.id)).sessionState?.panes ?? [];
+			const registered = dev3 ? stored : withSoleAgentAsMain(stored);
+			// A dev3 task's terminal has no main agent: the first agent that joined anchors the layout.
+			const main = dev3 ? registered.find((pane) => !!pane.paneId && !pane.parked) : mainPaneEntry(registered);
 			handle = await splitExtraAgentPane({
 				task,
 				mainPaneId: native ? NATIVE_FIRST_PANE_ID : main?.paneId ?? null,
@@ -312,13 +336,15 @@ export async function spawnAgentInTask(params: {
 	let tookMain = false;
 	try {
 		// A lone agent left behind by a closed main pane is the task's own: flag it before a second one joins.
-		const existingPanes = withSoleAgentAsMain((await data.getTask(project, task.id)).sessionState?.panes ?? []);
+		const storedPanes = (await data.getTask(project, task.id)).sessionState?.panes ?? [];
+		// A dev3 task keeps no parked agents (nothing resumes them) and never hands its role to one.
+		const existingPanes = dev3 ? storedPanes.filter((pane) => !pane.parked) : withSoleAgentAsMain(storedPanes);
 		const appended = [...existingPanes, paneEntry];
 		const promoted = asMain && newPaneId && handle.backend === "tmux" ? withMainPane(appended, newPaneId) : null;
 		tookMain = !!promoted;
 		const updated = await data.updateTask(project, task.id, {
-			agentId: launchedAgentId,
-			configId: launchedConfigId,
+			// The task-level agent is the one Start Fresh relaunches; a dev3 task's stays dev3.
+			...(dev3 ? {} : { agentId: launchedAgentId, configId: launchedConfigId }),
 			...(promoted && task.primaryChatId ? { primaryChatId: null } : {}),
 			...(handle.backend === "tmux" ? { sessionState: { panes: promoted ?? appended } } : {}),
 		});

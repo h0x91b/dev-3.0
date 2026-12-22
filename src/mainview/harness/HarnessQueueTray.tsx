@@ -1,10 +1,14 @@
 import { type DragEvent, type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { HarnessQueue, HarnessQueueItem } from "../../shared/harness-conversation";
-import { type TranslationKey, useT } from "../i18n";
+import { type TFunction, type TranslationKey, useT } from "../i18n";
 import { matchesShortcut } from "../keymap";
 import { api } from "../rpc";
 import { SpeakerBadge } from "./StreamRow";
 import { HarnessIcon } from "./HarnessIcon";
+import { openAttachmentPreview, type PreviewItem } from "./AttachmentPreview";
+import { pendingImageUrl } from "./composer-images";
+import { pendingPastedText } from "./composer-pastes";
+import { pendingSourceKey } from "./read-cache";
 
 interface HarnessQueueTrayProps {
 	projectId: string;
@@ -78,12 +82,47 @@ function SteerPending({ recalling }: { recalling: boolean }) {
 	);
 }
 
-function Attachments({ item }: { item: HarnessQueueItem }) {
+/** A user's own queued message's attachments for the preview: pastes first, then images, as the row counts them. */
+function previewItemsOf(item: HarnessQueueItem, projectId: string, taskId: string, t: TFunction): PreviewItem[] {
+	const source = { inbox: item.id };
+	const scope = `${projectId}/${taskId}/${pendingSourceKey(source)}`;
+	return [
+		...Array.from({ length: item.pastes }, (_, index): PreviewItem => ({ key: `${scope}/pasted/${index}`, kind: "pasted", label: t("harness.pastedTextLabel", { n: String(index + 1) }), read: () => pendingPastedText(projectId, taskId, source, index) })),
+		...Array.from({ length: item.images }, (_, index): PreviewItem => ({ key: `${scope}/image/${index}`, kind: "image", label: t("harness.imageLabel", { n: String(index + 1) }), read: () => pendingImageUrl(projectId, taskId, source, index) })),
+	];
+}
+
+const ATTACHMENT_PILL = "ms-1.5 inline-flex shrink-0 rounded-md bg-edge/30 px-1.5 text-micro text-fg-2 tabular-nums";
+
+/** A row's attachment counts; on the user's own message each opens the preview at its first image or paste. */
+function Attachments({ item, projectId, taskId }: { item: HarnessQueueItem; projectId: string; taskId: string }) {
 	const t = useT();
+	if (item.images === 0 && item.pastes === 0) return null;
+	if (item.kind === "agent") {
+		return (
+			<>
+				{item.images > 0 && <span className={ATTACHMENT_PILL}>{t.plural("harness.queueImages", item.images)}</span>}
+				{item.pastes > 0 && <span className={ATTACHMENT_PILL}>{t.plural("harness.queuePastes", item.pastes)}</span>}
+			</>
+		);
+	}
+	const items = previewItemsOf(item, projectId, taskId, t);
+	const pill = (label: string, at: number, testId: string) => (
+		<button
+			type="button"
+			tabIndex={-1}
+			onClick={(event) => openAttachmentPreview(items, at, event.currentTarget)}
+			aria-haspopup="dialog"
+			className={`ghost ${ATTACHMENT_PILL} !border-0 !py-0 hover:!translate-y-0 hover:bg-edge/50 hover:text-fg`}
+			data-testid={testId}
+		>
+			{label}
+		</button>
+	);
 	return (
 		<>
-			{item.images > 0 && <span className="ms-1.5 inline-flex shrink-0 rounded-md bg-edge/30 px-1.5 text-micro text-fg-2 tabular-nums">{t.plural("harness.queueImages", item.images)}</span>}
-			{item.pastes > 0 && <span className="ms-1.5 inline-flex shrink-0 rounded-md bg-edge/30 px-1.5 text-micro text-fg-2 tabular-nums">{t.plural("harness.queuePastes", item.pastes)}</span>}
+			{item.images > 0 && pill(t.plural("harness.queueImages", item.images), item.pastes, "harness-queue-images")}
+			{item.pastes > 0 && pill(t.plural("harness.queuePastes", item.pastes), 0, "harness-queue-pastes")}
 		</>
 	);
 }
@@ -234,6 +273,12 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError, onRestor
 				setFocusId(next.id);
 				rows.current.get(next.id)?.focus();
 			}
+			return;
+		}
+		if (item.kind !== "agent" && item.images + item.pastes > 0 && e.key === " " && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
+			// Space is reserved in the keymap: hand-written here, listed there as `harness-queue-preview`.
+			e.preventDefault();
+			openAttachmentPreview(previewItemsOf(item, projectId, taskId, t), 0, e.currentTarget);
 			return;
 		}
 		if (item.kind === "steer" && onRecall && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && (e.key === "Enter" || e.key === "Delete" || e.key === "Backspace")) {
@@ -451,7 +496,7 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError, onRestor
 													{item.subject ?? item.text}
 												</span>
 											)}
-											<Attachments item={item} />
+											<Attachments item={item} projectId={projectId} taskId={taskId} />
 										</span>
 										{item.kind === "steer" ? (
 											<span className="flex shrink-0 items-center gap-1">

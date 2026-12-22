@@ -115,6 +115,18 @@ describe("pasted text chips in the composer (A2)", () => {
 		await waitFor(() => expect(chips()).toHaveLength(0));
 	});
 
+	it("a Send refused by an app restart under way is queued, not lost: the composer empties with no error", async () => {
+		request.sendHarnessMessage.mockResolvedValue({ queued: "q-1" });
+		await renderView();
+		fireEvent.change(screen.getByTestId("harness-composer-input"), { target: { value: "after the update" } });
+		paste(lines(25));
+		fireEvent.click(screen.getByTestId("harness-send"));
+		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "after the update", pastes: [lines(25)] }));
+		await waitFor(() => expect(screen.getByTestId("harness-composer-input")).toHaveValue(""));
+		expect(chips()).toHaveLength(0);
+		expect(screen.queryByText(/Not sent:/)).not.toBeInTheDocument();
+	});
+
 	it("sends a paste with no words, and removes a chip with its ✕", async () => {
 		await renderView();
 		const send = screen.getByTestId("harness-send");
@@ -197,7 +209,7 @@ describe("pasted text chips in the composer (A2)", () => {
 		fireEvent.click(screen.getByTestId("harness-send"));
 		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalled());
 		push({ runId: "run-1", kind: "turn-started", prompt: "", at: "", parts: [{ kind: "pasted", index: 0, lines: 42, chars: 400 }] });
-		const shown = await screen.findByTestId("harness-message-pastes");
+		const shown = await screen.findByTestId("harness-message-paste");
 		expect(shown).toHaveTextContent("42 lines");
 	});
 

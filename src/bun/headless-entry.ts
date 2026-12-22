@@ -576,6 +576,8 @@ setOnPtyDied((sessionKey) => {
 		} else {
 			log.info("PTY died", { taskId: sessionKey.slice(0, 8) });
 			pushToBrowserClients("ptyDied", { taskId: sessionKey });
+			// A dev3 task's terminal held only agents that joined it: with it gone the task is its own agent's again.
+			void import("./rpc-handlers/tmux-pty/dev3-terminal").then((m) => m.forgetEndedDev3Terminal(sessionKey));
 		}
 	} catch (err) {
 		log.error("Failed to notify about PTY death", { sessionKey: sessionKey.slice(0, 8), error: String(err) });

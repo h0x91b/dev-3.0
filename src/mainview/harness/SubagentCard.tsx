@@ -1,20 +1,21 @@
 import { HarnessIcon } from "./HarnessIcon";
-import { memo, useContext, useEffect, useId, useState } from "react";
+import { memo, useContext, useEffect, useId, useRef, useState } from "react";
+import { AbortToolButton, canAbortTool, ToolAbortRunContext } from "./AbortToolButton";
 import type { HarnessSubagentTranscript, HarnessSubagentUsage, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import { useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
 import { HARNESS_FIT } from "./column";
 import { formatTokens, formatUsd } from "./composer-commands";
-import { OpenToolsContext, ToolCard, type ToolCardProps, type ToolState } from "./HarnessBlocks";
+import { OpenToolsContext, ToolCard, type ToolCardProps, type ToolState, toolSummary } from "./HarnessBlocks";
 import { InlineToolsContext, ItemScopeContext, itemPanelId, openHarnessItem, publishHarnessItem, scopedItemId, subagentItemId, useItemInFront, useItemTabOpen, useItemTabsAvailable } from "./item-tabs";
 import { useSubagentLive, type SubagentLiveTool } from "./subagent-live";
 
-type Verdict = "running" | "done" | "stopped" | "failed" | "no-result";
+type Verdict = "running" | "done" | "stopped" | "aborted" | "failed" | "no-result";
 
-const VERDICT_TONE: Record<Verdict, string> = { running: "text-accent", done: "text-agent", stopped: "text-warning-strong", failed: "text-danger", "no-result": "text-fg-muted" };
+const VERDICT_TONE: Record<Verdict, string> = { running: "text-accent", done: "text-agent", stopped: "text-warning-strong", aborted: "text-fg-3", failed: "text-danger", "no-result": "text-fg-muted" };
 
-const VERDICT_ICON = { done: "check-check", failed: "triangle-alert", stopped: "circle-stop", "no-result": "circle-minus" } as const;
+const VERDICT_ICON = { done: "check-check", failed: "triangle-alert", stopped: "circle-stop", aborted: "circle-minus", "no-result": "circle-minus" } as const;
 
 /** How a child ended, as a small mark beside its word: the card's colour stays the subagent's own. */
 function VerdictMark({ verdict }: { verdict: Verdict }) {
@@ -32,6 +33,7 @@ export function subagentModelName(label: string | null | undefined, model: strin
 }
 
 function verdictOf(outcome: HarnessTurnOutcome | undefined, state: ToolState): Verdict {
+	if (state === "aborted") return "aborted";
 	if (outcome === "settled") return "done";
 	if (outcome === "aborted") return "stopped";
 	if (outcome) return "failed";
@@ -41,6 +43,7 @@ function verdictOf(outcome: HarnessTurnOutcome | undefined, state: ToolState): V
 function childToolState(tool: { result?: SubagentLiveTool["result"] }, childRunning: boolean): ToolState {
 	if (!tool.result) return childRunning ? "running" : "unfinished";
 	if (tool.result.notRun) return "not-run";
+	if (tool.result.userAborted) return "aborted";
 	return tool.result.isError ? "failed" : "done";
 }
 
@@ -115,6 +118,8 @@ function useSubagentView({ id, args, result, state, projectId, taskId }: ToolCar
 	return {
 		summary,
 		subagentId,
+		/** The parent turn the child runs in, while its pushes are live: what its rows' Abort names. */
+		runId: live && !live.end ? live.runId : null,
 		cardKey,
 		verdict,
 		label: summary?.label ?? live?.label ?? (typeof args.label === "string" && args.label ? args.label : t("harnessSubagent.kind")),
@@ -159,7 +164,7 @@ function SubagentHeadline({ view, trailing }: { view: SubagentView; trailing?: R
 	const t = useT();
 	const { verdict, label, role } = view;
 	const word =
-		verdict === "running" ? t("harness.toolRunning") : verdict === "done" ? t("harnessSubagent.done") : verdict === "stopped" ? t("harnessSubagent.stopped") : verdict === "failed" ? t("harnessSubagent.failed") : t("harness.toolNoResult");
+		verdict === "running" ? t("harness.toolRunning") : verdict === "done" ? t("harnessSubagent.done") : verdict === "stopped" ? t("harnessSubagent.stopped") : verdict === "aborted" ? t("harness.toolAborted") : verdict === "failed" ? t("harnessSubagent.failed") : t("harness.toolNoResult");
 	return (
 		<>
 			{/* One line, as the mockup: the label keeps its length up to 60% of the row, then the facts truncate first. */}
@@ -185,7 +190,7 @@ function SubagentHeadline({ view, trailing }: { view: SubagentView; trailing?: R
 /** What the child was asked, its model, its own tool calls and its answer. */
 function SubagentBody({ view, projectId, taskId, fill = false }: { view: SubagentView; projectId: string; taskId: string; fill?: boolean }) {
 	const t = useT();
-	const { summary, cardKey, verdict, model, task, stored, liveTools, tools, answer, usage, durationMs } = view;
+	const { summary, cardKey, verdict, model, task, stored, liveTools, tools, answer, usage, durationMs, runId, subagentId } = view;
 	const childRunning = verdict === "running";
 	// A tab has the height for all of it; the card keeps each part short.
 	const taskBox = fill ? "" : "max-h-40 overflow-auto";
@@ -211,19 +216,23 @@ function SubagentBody({ view, projectId, taskId, fill = false }: { view: Subagen
 				{!tools && stored?.status === "failed" && <p className="text-xs text-danger">{t("harnessSubagent.loadFailed")}</p>}
 				{stored?.status === "ready" && stored.transcript.truncated && !liveTools && <p className="text-xs text-fg-muted">{t("harnessSubagent.truncated")}</p>}
 				{tools && tools.length === 0 && !childRunning && <p className="text-xs text-fg-muted">{t("harnessSubagent.noSteps")}</p>}
-				{tools?.map((tool) => (
-					<ToolCard
-						key={tool.id}
-						id={`${cardKey}/${tool.id}`}
-						name={tool.name}
-						args={tool.args}
-						result={tool.result}
-						tail={"tail" in tool ? tool.tail : undefined}
-						state={childToolState(tool, childRunning)}
-						projectId={projectId}
-						taskId={taskId}
-					/>
-				))}
+				{/* A step is the child's call, not the parent's: its Abort names the child, never the parent's own call id. */}
+				<ToolAbortRunContext.Provider value={null}>
+					{tools?.map((tool) => (
+						<ToolCard
+							key={tool.id}
+							id={`${cardKey}/${tool.id}`}
+							name={tool.name}
+							args={tool.args}
+							result={tool.result}
+							tail={"tail" in tool ? tool.tail : undefined}
+							state={childToolState(tool, childRunning)}
+							projectId={projectId}
+							taskId={taskId}
+							abortTarget={runId && subagentId ? { runId, toolCallId: tool.id, subagentId } : undefined}
+						/>
+					))}
+				</ToolAbortRunContext.Provider>
 			</div>
 			{answer && (
 				<div className="min-w-0">
@@ -237,13 +246,23 @@ function SubagentBody({ view, projectId, taskId, fill = false }: { view: Subagen
 	);
 }
 
+/** The Abort for the parent's `subagent` call itself, while the child runs: it stops that child and its own steps. */
+function useSubagentAbort({ id, name, args, state, projectId, taskId }: ToolCardProps, view: SubagentView, returnFocusTo?: React.RefObject<HTMLElement | null>) {
+	const turnRunId = useContext(ToolAbortRunContext);
+	const runId = turnRunId ?? view.runId;
+	if (state !== "running" || view.verdict !== "running" || !runId || !canAbortTool(name)) return null;
+	return <AbortToolButton projectId={projectId} taskId={taskId} target={{ runId, toolCallId: id }} summary={view.label || toolSummary(name, args)} returnFocusTo={returnFocusTo} />;
+}
+
 /** A subagent's dock tab: the card's line as its heading, then all of it; its steps open in place, never as more tabs. */
 export function SubagentDetail(props: ToolCardProps) {
 	const view = useSubagentView(props, () => true);
+	const abort = useSubagentAbort(props, view);
 	return (
 		<InlineToolsContext.Provider value={true}>
 			<div className="flex min-w-0 items-center gap-2" data-testid="harness-subagent-detail" data-subagent-card={view.cardKey}>
 				<SubagentHeadline view={view} />
+				{abort}
 			</div>
 			<SubagentBody view={view} projectId={props.projectId} taskId={props.taskId} fill />
 		</InlineToolsContext.Provider>
@@ -267,6 +286,8 @@ export const SubagentCard = memo(function SubagentCard(props: ToolCardProps) {
 	// Steps are read for the inline body only; a tab reads its own.
 	const view = useSubagentView(props, isOpen);
 	const { cardKey, subagentId, verdict } = view;
+	const rowRef = useRef<HTMLButtonElement>(null);
+	const abort = useSubagentAbort(props, view, rowRef);
 	const open = isOpen(cardKey);
 	const itemId = subagentItemId(scopedItemId(scope, cardKey));
 	const panelId = itemPanelId(taskId, itemId);
@@ -304,7 +325,9 @@ export const SubagentCard = memo(function SubagentCard(props: ToolCardProps) {
 			data-state={verdict}
 			data-selected={selected || undefined}
 		>
+			<div className={`flex min-w-0 items-center gap-1 ${abort ? "pe-1.5" : ""}`}>
 			<button
+				ref={rowRef}
 				type="button"
 				aria-expanded={asTab ? undefined : open}
 				aria-controls={asTab ? undefined : bodyId}
@@ -314,6 +337,8 @@ export const SubagentCard = memo(function SubagentCard(props: ToolCardProps) {
 			>
 				<SubagentHeadline view={view} trailing={mark} />
 			</button>
+			{abort}
+			</div>
 			{!asTab && (
 				<div id={bodyId} hidden={!open} className={open ? "flex min-w-0 flex-col gap-3 px-3 pb-3" : undefined} data-testid="harness-subagent-body">
 					{open && <SubagentBody view={view} projectId={projectId} taskId={taskId} />}

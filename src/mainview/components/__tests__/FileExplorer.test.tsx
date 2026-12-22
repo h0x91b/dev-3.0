@@ -25,6 +25,7 @@ import FileExplorerFrame from "../FileExplorerFrame";
 import { quoteForShell } from "../../file-menu/builtins";
 import { installFileMenuBuiltins } from "../../file-menu/__tests__/install-builtins";
 import { OPEN_FILE_PREVIEW_EVENT } from "../../terminal-path-open";
+import { subscribeTerminalPaste } from "../../terminal-paste-request";
 import {
 	_resetFileExplorerPrefs,
 	getFileExplorerPrefs,
@@ -83,10 +84,16 @@ beforeEach(async () => {
 	_resetFileExplorerPrefs();
 	mounts = 0;
 	serveTree();
+	// The terminals the frame sits beside: Insert is offered only where one listens.
+	const stops = ["task-1", "project-proj-1"].map((target) => subscribeTerminalPaste(target, () => {}));
+	stopTerminals = () => stops.forEach((stop) => stop());
 });
+
+let stopTerminals = () => {};
 
 afterEach(() => {
 	localStorage.removeItem("dev3-file-explorer");
+	stopTerminals();
 });
 
 describe("file explorer preferences", () => {

@@ -23,6 +23,7 @@ const fileExplorer = {
 	"fileExplorer.copyRelativePath": "Копировать относительный путь",
 	"fileExplorer.copyPath": "Копировать путь",
 	"fileExplorer.insertPath": "Вставить путь в терминал",
+	"fileExplorer.insertPathMessage": "Вставить путь в сообщение",
 	"fileExplorer.openSystem": "Открыть в системном приложении",
 	"fileExplorer.reveal": "Показать в файловом менеджере",
 	"fileExplorer.revealFinder": "Показать в Finder",

@@ -77,7 +77,7 @@ code reaches a turn, and it needs a source, a consent model and a kill switch.
   board-view toggle, review 2594 D2) retires every set worker
   (`retireHarnessExtensionWorkers`, review 2594 W2): a running turn finishes on the old code, then the worker stops.
 - **MCP returns here.** Turns read no `mcp.json` (review 2591); MCP servers come back as a list the user consents to in
-  this tier, never as an account or project file.
+  this tier, never as an account or project file. Done in `decisions/2026/12/21/harness-mcp-servers.md`.
 
 ## Risks
 

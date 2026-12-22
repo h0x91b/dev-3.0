@@ -85,7 +85,7 @@ function rowKinds(): string[] {
 	return Array.from(screen.getByTestId("harness-transcript").querySelectorAll('[data-testid="harness-user-message"], [data-testid^="harness-event-"]:not([data-testid*="-toggle"]):not([data-testid*="-details"]):not([data-testid*="-original"]):not([data-testid*="-rows"]):not([data-testid*="-url"]), [data-testid="harness-traffic-message"], [data-testid="harness-envelope-message"], [data-testid="harness-artifact-message"], [data-testid="harness-reviews"]')).map((node) => node.getAttribute("data-testid") as string);
 }
 
-const glyphs = () => screen.getAllByTestId("harness-row-glyph").map((node) => node.getAttribute("data-glyph"));
+const glyphs = () => screen.getAllByTestId("harness-row-mark").map((node) => node.getAttribute("data-mark"));
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -113,6 +113,19 @@ describe("dev3 events in a user-role turn", () => {
 		expect(within(boardEvent).queryByTestId("harness-event-details")).toBeNull();
 		expect(screen.getByTestId("harness-transcript").textContent).not.toContain("<dev3-");
 		expect(screen.getByTestId("harness-transcript").textContent).not.toContain("Board state as of this message");
+	});
+
+	it("says a board's time on a 24-hour clock in English too, at midnight and at noon", async () => {
+		for (const [hour, shown] of [[0, "00:07"], [12, "12:07"]] as const) {
+			const at = new Date(2026, 11, 21, hour, 7).toISOString();
+			const midday = renderCoordinatorBoard({ at, projectName: "dev-3.0", live: [row(3049)], finished: [], omitted: 0 }, new Date(at));
+			request.getHarnessConversation.mockResolvedValue(conversation([{ id: "u1", role: "user", text: midday, at }]));
+			renderView();
+			const boardEvent = await screen.findByTestId("harness-event-board");
+			expect(boardEvent).toHaveTextContent(`as of ${shown}`);
+			expect(boardEvent.textContent).not.toMatch(/\b[AP]M\b/);
+			cleanup();
+		}
 	});
 
 	it("labels a changes-only board by what changed, collapsed to one line", async () => {

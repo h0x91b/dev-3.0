@@ -351,13 +351,15 @@ describe("context limits (H10c)", () => {
 		// The panel sits beside the radio, not inside it.
 		expect(screen.getByTestId("harness-account-a2").contains(panel)).toBe(false);
 		const warn = within(panel).getByLabelText("Warn the agent at");
-		expect(warn).toHaveValue(70);
+		expect(warn).toHaveValue(80);
+		expect(within(panel).getByLabelText("Compact at")).toHaveValue(95);
+		expect(within(panel).getByText(/A warned agent cleans up toward half of Warn\./)).toBeInTheDocument();
 		// What the percent is of, at the field itself.
 		expect(within(panel).getAllByText("% of context window")).toHaveLength(2);
 		await user.clear(warn);
 		await user.type(warn, "97{Enter}");
 		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenCalledWith({ accountId: "a2", setting: { soft: 0.9, hard: 0.95 } }));
-		expect(within(panel).getByTestId("context-limits-note")).toHaveTextContent("Set to 90%, the highest allowed. Compact at moved to 95% to stay 5 points above Warn.");
+		expect(within(panel).getByTestId("context-limits-note")).toHaveTextContent(/^Set to 90%, the highest allowed\.$/);
 		await waitFor(() => expect(toggle).toHaveTextContent("Context limits (custom)"));
 	});
 
@@ -368,7 +370,7 @@ describe("context limits (H10c)", () => {
 		const compact = within(panel).getByLabelText("Compact at");
 		await user.clear(compact);
 		await user.type(compact, "70{Escape}");
-		expect(compact).toHaveValue(85);
+		expect(compact).toHaveValue(95);
 		expect(mockedApi.request.setHarnessContextLimits).not.toHaveBeenCalled();
 	});
 
@@ -378,7 +380,7 @@ describe("context limits (H10c)", () => {
 		const panel = await openLimits(user);
 		await user.click(within(panel).getByRole("button", { name: "Add model override" }));
 		await user.click(await screen.findByRole("option", { name: "anthropic/claude-x" }));
-		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { models: { "anthropic/claude-x": { soft: 0.7, hard: 0.85 } } } }));
+		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { models: { "anthropic/claude-x": { soft: 0.8, hard: 0.95 } } } }));
 		await user.click(await within(panel).findByRole("button", { name: "Remove the override for anthropic/claude-x" }));
 		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { models: {} } }));
 	});
@@ -395,7 +397,7 @@ describe("context limits (H10c)", () => {
 		await user.click(within(panel).getByRole("button", { name: "Add model override" }));
 		await user.type(await screen.findByRole("combobox"), "local/my-model");
 		await user.click(screen.getByRole("option", { name: "Add “local/my-model”" }));
-		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { models: { "local/my-model": { soft: 0.7, hard: 0.85 } } } }));
+		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { models: { "local/my-model": { soft: 0.8, hard: 0.95 } } } }));
 		expect(within(panel).getByTestId("context-limits-add-note")).toBeEmptyDOMElement();
 	});
 
@@ -425,6 +427,27 @@ describe("context limits (H10c)", () => {
 		// Where the window fits the limits, the row still says what its percents are in tokens.
 		expect(within(panel).getByTestId("context-limits-tokens-wide/m")).toHaveTextContent("Warns at 70% = 140k and compacts at 85% = 170k of its 200k-token window.");
 		expect(within(panel).getByLabelText("wide/m: Compact at")).toHaveAccessibleDescription(/170k of its 200k-token window/);
+	});
+
+	it("lists where the 95 % default really compacts on each window under 328k, after pi's 16,384-token reserve", async () => {
+		mockedApi.request.listHarnessModels.mockResolvedValue([
+			{ provider: "openai", id: "gpt-5", name: "GPT-5", contextWindow: 272_000 },
+			{ provider: "anthropic", id: "claude-x", name: "Claude X", contextWindow: 200_000 },
+			{ provider: "local", id: "m", name: "Local", contextWindow: 128_000 },
+			{ provider: "wide", id: "m", name: "Wide", contextWindow: 400_000 },
+			{ provider: "openai", id: "gpt-4.1", name: "GPT-4.1", contextWindow: 1_047_576 },
+		]);
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		expect(await within(panel).findByTestId("context-limits-effective")).toHaveTextContent(
+			"Smaller windows compact earlier, to leave room for the reply: openai/gpt-5 (94%), anthropic/claude-x (92%), local/m (87%).",
+		);
+		// An override's row turns the same point into tokens: 255.6k of 272k, not 258.4k.
+		await user.click(within(panel).getByRole("button", { name: "Add model override" }));
+		await user.click(await screen.findByRole("option", { name: "openai/gpt-5" }));
+		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { models: { "openai/gpt-5": { soft: 0.8, hard: 0.95 } } } }));
+		expect(await within(panel).findByTestId("context-limits-tokens-openai/gpt-5")).toHaveTextContent(/pi compacts earlier, at 94% = 25[56]\.?\d?k, and warns at 80% = 21[78]\.?\d?k/);
 	});
 
 	it("gives a GPT Astra model on a 1.05M window a row on its built-in token limits, with no Remove, until an override replaces it", async () => {

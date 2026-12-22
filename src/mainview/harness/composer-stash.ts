@@ -1,5 +1,6 @@
 import type { TrayImage } from "./composer-images";
 import { type TrayPaste, trayPaste } from "./composer-pastes";
+import { CHAT_STASH_STORAGE_PREFIX, registerUnsentDraftSource, unsentDraftsChanged } from "./unsent-drafts";
 
 /** A draft set aside with ⌃S: its words, pastes, images and caret, until ⌃S or the next send brings it back. */
 export interface StashedDraft {
@@ -19,7 +20,12 @@ export const MAX_STASHED_IMAGE_BYTES = 32 * 1024 * 1024;
 export type StashRefusal = "full" | "tooBig";
 
 const stashes = new Map<string, StashedDraft[]>();
-const storageKey = (chatId: string) => `dev3-chat-stash:${chatId}`;
+const storageKey = (chatId: string) => `${CHAT_STASH_STORAGE_PREFIX}${chatId}`;
+
+// A stash is unsent text too: a pending restart waits for it (storage holds the ones this page has not read yet).
+registerUnsentDraftSource(function* () {
+	for (const [chatKey, drafts] of stashes) if (drafts.length) yield { chatKey, kind: "stash" as const };
+});
 
 interface StoredDraft {
 	text: string;
@@ -47,6 +53,7 @@ function fromStorage(chatId: string): StashedDraft[] {
 }
 
 function persist(chatId: string, drafts: StashedDraft[]): void {
+	unsentDraftsChanged();
 	try {
 		sessionStorage.removeItem(storageKey(chatId));
 		if (drafts.length === 0) return;

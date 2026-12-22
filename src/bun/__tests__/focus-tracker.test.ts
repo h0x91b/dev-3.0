@@ -13,6 +13,7 @@ import {
 	FocusTracker,
 	type FocusTrackerDeps,
 	forgetClientBeat,
+	msUntilClientsQuiet,
 	recordClientBeat,
 	resetClientBeats,
 	sampleClients,
@@ -280,5 +281,33 @@ describe("FocusTracker", () => {
 		release();
 		await stopped;
 		expect(settled).toBe(true);
+	});
+});
+
+describe("msUntilClientsQuiet", () => {
+	beforeEach(() => resetClientBeats());
+	const beat = { clientId: "win", visible: true, desktop: true, focused: true, inputIdleMs: 0, projectId: null, taskId: null };
+
+	it("is quiet with no window, and with windows that cannot say or were never touched", () => {
+		expect(msUntilClientsQuiet(30_000, 10_000)).toBe(0);
+		recordClientBeat({ ...beat, clientId: "old" }, 10_000);
+		recordClientBeat({ ...beat, clientId: "untouched", typingIdleMs: null }, 10_000);
+		recordClientBeat({ ...beat, clientId: "bad", typingIdleMs: Number.NaN }, 10_000);
+		expect(msUntilClientsQuiet(30_000, 10_000)).toBe(0);
+	});
+
+	it("ages each beat to now and waits for the window that typed last", () => {
+		recordClientBeat({ ...beat, clientId: "desk", typingIdleMs: 20_000 }, 10_000);
+		recordClientBeat({ ...beat, clientId: "tab", desktop: false, typingIdleMs: 5_000 }, 10_000);
+		expect(msUntilClientsQuiet(30_000, 10_000)).toBe(25_000);
+		expect(msUntilClientsQuiet(30_000, 14_000)).toBe(21_000);
+		// A held key is reported as 0 on every beat, so the wait never runs out while it is down.
+		recordClientBeat({ ...beat, clientId: "desk", typingIdleMs: 0 }, 16_000);
+		expect(msUntilClientsQuiet(30_000, 16_000)).toBe(30_000);
+	});
+
+	it("drops a window that stopped beating", () => {
+		recordClientBeat({ ...beat, typingIdleMs: 0 }, 10_000);
+		expect(msUntilClientsQuiet(30_000, 25_000)).toBe(0);
 	});
 });

@@ -57,6 +57,11 @@ interface TaskTerminalProps {
 	dispatch: Dispatch<AppAction>;
 	hideInfoPanel?: boolean;
 	background?: boolean;
+	/** A chat took over: report the session's end through `onEnded` instead of offering to close the task. */
+	secondary?: boolean;
+	/** The user asked for this terminal back: a missing session shows the resume offer instead of `onEnded`. */
+	reopened?: boolean;
+	onEnded?: () => void;
 }
 
 const PTY_CONNECT_TIMEOUT_MS = 10_000;
@@ -89,7 +94,7 @@ function LaunchFailureBlock({ failure, showTitle = true }: { failure: NonNullabl
 	);
 }
 
-function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, hideInfoPanel, background = false }: TaskTerminalProps) {
+function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, hideInfoPanel, background = false, secondary = false, reopened = false, onEnded }: TaskTerminalProps) {
 	const t = useT();
 	const touchInput = !isElectrobun && isTouchPrimary();
 	// Which pane is scrolled into history, by pane id (the single tmux view uses
@@ -138,6 +143,11 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 	// Async session reads check this after their await: a teardown may have begun meanwhile.
 	const sessionGoneRef = useRef(sessionGone);
 	sessionGoneRef.current = sessionGone;
+	// Read by listeners registered once per task.
+	const secondaryRef = useRef(secondary);
+	secondaryRef.current = secondary;
+	const endedRef = useRef(onEnded);
+	endedRef.current = onEnded;
 
 	// Detect native backend from the task record (available before state loads).
 	const isNative = task?.terminalBackend === "native";
@@ -315,7 +325,9 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 			try {
 				const result = await api.request.getPtyUrl({ taskId });
 				if (cancelled) return;
-				if ("recoverable" in result) {
+				if ("ended" in result) {
+					showEndedSession();
+				} else if ("recoverable" in result) {
 					debugLog("terminal", "[TaskTerminal] Recoverable session detected", result.sessionState);
 					setRecoverable(result.sessionState);
 					setHibernated(result.hibernated === true);
@@ -512,13 +524,32 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 	useEffect(() => {
 		function onPtyDied(e: Event) {
 			const detail = (e as CustomEvent).detail;
-			if (detail?.taskId === taskId && !sessionGone) {
-				void classifyAndSetError();
-			}
+			if (detail?.taskId !== taskId || sessionGone) return;
+			if (secondaryRef.current) endedRef.current?.();
+			else void classifyAndSetError();
 		}
 		window.addEventListener("rpc:ptyDied", onPtyDied);
 		return () => window.removeEventListener("rpc:ptyDied", onPtyDied);
 	}, [taskId, task?.worktreePath, sessionGone]);
+
+	// The host found no session to attach and, a chat being primary, restored nothing. Until this view knows the
+	// chat took over (its agents load later), or once the user reopened it, it shows the resume offer: never a launch.
+	const [sessionAbsent, setSessionAbsent] = useState(false);
+	function showEndedSession() {
+		setSessionAbsent(true);
+		setRecoverable(task?.sessionState ?? { panes: [] });
+		setHibernated(false);
+	}
+	const yieldsToChat = secondary && !reopened;
+	useEffect(() => {
+		if (sessionAbsent && yieldsToChat) endedRef.current?.();
+	}, [sessionAbsent, yieldsToChat]);
+
+	// A replaced terminal that ends hands the view back to the chat: no native "host gone" screen either.
+	const nativeEnded = secondary && isNative && absentReads >= NATIVE_ABSENT_READS;
+	useEffect(() => {
+		if (nativeEnded) endedRef.current?.();
+	}, [nativeEnded]);
 
 	// Fallback timeout for cases where ptyDied doesn't fire
 	useEffect(() => {
@@ -578,6 +609,11 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 		const result = await api.request.getPtyUrl({ taskId });
 		if ("url" in result) return true;
 		setPtyUrl(null);
+		if (!("recoverable" in result) || secondaryRef.current) {
+			if ("ended" in result) showEndedSession();
+			else endedRef.current?.();
+			return false;
+		}
 		setRecoverable(result.sessionState);
 		setHibernated(result.hibernated === true);
 		return false;
@@ -635,6 +671,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 				else setPtyUrl(result.url);
 				return true;
 			}
+			if (!("recoverable" in result)) return false;
 			setRecoverable(result.sessionState);
 			setHibernated(result.hibernated === true);
 			return true;
@@ -882,13 +919,17 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 		);
 	}
 
+	// Handed back to the chat: no resume card flashes before the tab goes away.
+	if (sessionAbsent && yieldsToChat) return null;
+
 	if (recoverable) {
 		// A hibernated task with no stored panes has no conversation to resume —
 		// only the plain-shell button is honest there.
 		const launchFailure = task?.launchFailure;
 		// The conversation was never created, so there is nothing to resume: only a fresh start helps.
 		const neverStarted = !hibernated && !!task && mainAgentNeverStarted(task);
-		const canResume = !hibernated || recoverable.panes.length > 0;
+		// A replaced terminal resumes only a stored conversation: Resume must never start the old agent afresh.
+		const canResume = (!hibernated && !secondary && !sessionAbsent) || recoverable.panes.length > 0;
 		return (
 			<div className="flex items-center justify-center h-full">
 				<div
@@ -993,18 +1034,23 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 								{restarting ? t("terminal.connecting") : neverStarted ? t("terminal.launchAgain") : t("terminal.resumeAgentSession")}
 							</button>
 						)}
-						<button
-							onClick={() => handleMove("completed")}
-							className={`flex-1 px-4 py-2 ${isSessionEnded ? "bg-elevated text-fg-2 hover:bg-elevated-hover" : "bg-accent-fill text-white hover:bg-accent-fill-hover"} rounded text-sm font-medium transition-colors`}
-						>
-							{t("terminal.complete")}
-						</button>
-						<button
-							onClick={() => handleMove("cancelled")}
-							className="flex-1 px-4 py-2 bg-danger/10 text-danger rounded text-sm font-medium hover:bg-danger/20 transition-colors"
-						>
-							{t("terminal.cancelTask")}
-						</button>
+						{/* Once a chat took over, this terminal is optional: its end is no reason to close the task. */}
+						{!secondary && (
+							<>
+								<button
+									onClick={() => handleMove("completed")}
+									className={`flex-1 px-4 py-2 ${isSessionEnded ? "bg-elevated text-fg-2 hover:bg-elevated-hover" : "bg-accent-fill text-white hover:bg-accent-fill-hover"} rounded text-sm font-medium transition-colors`}
+								>
+									{t("terminal.complete")}
+								</button>
+								<button
+									onClick={() => handleMove("cancelled")}
+									className="flex-1 px-4 py-2 bg-danger/10 text-danger rounded text-sm font-medium hover:bg-danger/20 transition-colors"
+								>
+									{t("terminal.cancelTask")}
+								</button>
+							</>
+						)}
 					</div>
 				</div>
 			</div>

@@ -5,10 +5,13 @@
  */
 import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessQuestionNote } from "./question-note";
-import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessQuestion, HarnessTurnOutcome } from "../../shared/harness-conversation";
+import type { HarnessTaskWatchHostCall, HarnessTaskWatchReply, HarnessTaskWatchTurn } from "./task-watch-tool";
+import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessQuestion, HarnessToolAbortOutcome, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
+import type { HarnessMcpProblem, HarnessMcpTestResult } from "../../shared/harness-mcp";
+import type { HarnessMcpLaunch } from "./mcp-servers";
 
 /** One harness turn: one user message, run to settle, then everything task-specific is dropped. */
 export interface HarnessTurnRequest {
@@ -28,6 +31,9 @@ export interface HarnessTurnRequest {
 	retries?: number;
 	/** The prompt is already in this session. Continue only from this exact user entry. */
 	resumeEntryId?: string;
+	planned?: import("./ledger").PlannedRestart & { crashBoundary?: import("./ledger").ContinuationPoint };
+	continuation?: import("./ledger").ContinuationPoint;
+	worktreeIdentity?: string;
 	retrySince?: string;
 	/** A host-owned checkpoint needs synchronous progress marks before this worker can execute tools. */
 	checkpoint?: true;
@@ -40,12 +46,17 @@ export interface HarnessTurnRequest {
 	 * that message's parent first, so the old message and its replies stay in the file on a branch of their own.
 	 */
 	edit?: { entryId: string };
-	/** The account's soft and hard context limits, per model too (`limitsForModel`); omitted: the defaults (70 % and 85 %, family token limits first). */
+	/** The account's soft and hard context limits, per model too (`limitsForModel`); omitted: the defaults (80 % and 95 %, family token limits first). */
 	contextLimits?: HarnessContextLimitsSetting;
 	/** Omitted: pi's own default from the account's settings. */
 	model?: { provider: string; id: string };
 	/** Reasoning effort for this turn; absent = the account's default, else pi's (never the session's last one). */
 	thinkingLevel?: string;
+	/**
+	 * Epoch ms: assistant messages older than this may come from another account, so their signed or encrypted reasoning
+	 * is left out of every request, as pi does for another model. Absent: the conversation never changed account.
+	 */
+	dropReplayBefore?: number;
 	/** Branch code from someone else (a PR review): the project is never trusted. */
 	foreignCode: boolean;
 	/** The account's saved trust decision for this project; ignored for foreign code. Default false. */
@@ -60,6 +71,10 @@ export interface HarnessTurnRequest {
 	skillPaths?: string[];
 	/** Installed extensions' agent parts (the trusted tier); the worker drops them on a `foreignCode` turn. */
 	trustedExtensions?: TrustedExtensionRef[];
+	/** The MCP servers the user approved, resolved on the host; the worker drops them on a foreign, compact or subagent turn. */
+	mcpServers?: HarnessMcpLaunch[];
+	/** Every secret `mcpServers` carries: redacted from the errors the turn reports. */
+	mcpSecrets?: string[];
 	appendSystemPrompt?: string[];
 	handoffSummary?: string;
 	/** The user's response style: sent as a conversation message when the context lacks it (`responseStyleExtension`). Omitted: none is sent. */
@@ -70,14 +85,16 @@ export interface HarnessTurnRequest {
 	defaultTools?: string[];
 	/** The newest pi version the task's ledger names (D2): a newer one than ours refuses the turn. */
 	newestLedgerPiVersion?: string;
-	/** The user asks to approve tool calls that can change things (H4b-2a): such a call parks its batch. */
-	approvals?: boolean;
+	/** Fixed for a standalone turn. A chat shares one atomic flag with its worker and children for the duration of a turn. */
+	approvals?: boolean | Int32Array;
 	/** With approvals on, a gated batch first waits this long for the user's answer inside the turn, then parks (H4b-2b). */
 	liveConfirmMs?: number;
 	/** What becomes of the batch the last turn parked, as the host decided it after its checks. */
 	decision?: HarnessTurnDecision;
 	/** Set on a one-shot subagent's turn (H9): no `ask_user`, no subagents of its own, its role's tools. */
 	subagent?: HarnessSubagentRun;
+	/** A coordinator's primary conversation: the `task_watch` tool, answered by the host, and the attention digest. */
+	taskWatch?: HarnessTaskWatchTurn;
 }
 
 /** `worker` has the parent's tools; `scout` only reads. */
@@ -193,12 +210,16 @@ export interface HarnessTurnResult {
 	promptSent?: boolean;
 	/** The `ask_user` question the turn ended on, if it settled on one. */
 	question?: HarnessQuestion;
+	/** The waiting question the agent withdrew with `withdraw_question`, and the reason it gave. */
+	withdrawn?: { toolCallId: string; reason: string };
 	/** The batch the turn parked for the user's approval. */
 	parked?: HarnessParkedCall[];
 	/** The session's token use and cost after the turn. */
 	usage?: HarnessTurnUsage;
 	/** A subagent of this turn did not stop in time and may still run: the worker is not safe to reuse. */
 	childrenHung?: true;
+	/** MCP servers that offered no tool by the turn's end, and why (redacted). */
+	mcp?: HarnessMcpProblem[];
 }
 
 /**
@@ -226,12 +247,15 @@ export type HarnessSteerCancelOutcome = "cancelled" | "taken" | "not-running";
 export type HarnessEvent = { type: string } & Record<string, unknown>;
 
 export type HostToWorker =
+	| { op: "next-step"; runId: string }
 	| { op: "turn"; request: HarnessTurnRequest }
 	| { op: "abort"; runId: string; graceMs: number }
 	/** The user's message for the running turn, delivered at its next step; ignored once the turn has ended. */
 	| { op: "steer"; runId: string; steer: HarnessSteer }
 	/** The user takes steer `steerId` back: answered with `steer-cancelled`, decided atomically with pi's next drain. */
 	| { op: "cancel-steer"; requestId: string; runId: string; steerId: string }
+	/** The user's Abort of one running call of turn `runId`, or of its live child `subagentId`: answered with `tool-aborted`. */
+	| { op: "abort-tool"; requestId: string; runId: string; toolCallId: string; subagentId?: string }
 	/** Ignored unless it names the confirm the turn is waiting on, with the same hashes in the same order. */
 	| ({ op: "confirm-answer"; runId: string } & HarnessConfirmAnswer)
 	/** Memory and turn counters, for the recycle policy and the memory regression check. */
@@ -246,7 +270,11 @@ export type HostToWorker =
 	| { op: "sign-in-answer"; loginId: string; promptId: string; value?: string; cancel?: boolean; env?: Record<string, string> }
 	| { op: "sign-in-cancel"; loginId: string }
 	/** Removes one provider's credential from the account. */
-	| { op: "sign-out"; requestId: string; providerId: string };
+	| { op: "sign-out"; requestId: string; providerId: string }
+	/** The user's Test connection of one approved MCP server: connect, list tools, close. */
+	| { op: "mcp-probe"; requestId: string; server: HarnessMcpLaunch; secrets: string[] }
+	/** The host's answer to the turn's `task-watch` call `callId`. */
+	| { op: "task-watch-reply"; callId: string; reply: HarnessTaskWatchReply };
 
 /** What a running sign-in shows the user; the provider's own words, relayed as they come. */
 export type HarnessSignInEvent =
@@ -277,6 +305,7 @@ export interface HarnessWorkerStats {
 }
 
 export type WorkerToHost =
+	| { type: "batch-complete"; runId: string; leaf: string; compactInstructions?: string }
 	| { type: "event"; runId: string; event: HarnessEvent }
 	| { type: "result"; runId: string; result: HarnessTurnResult }
 	| (HarnessConfirmMessage & { runId: string })
@@ -297,7 +326,11 @@ export type WorkerToHost =
 	| { type: "sign-in-event"; loginId: string; event: HarnessSignInEvent }
 	| { type: "sign-in-done"; loginId: string; ok: boolean; cancelled?: boolean; error?: string }
 	| { type: "sign-out"; requestId: string; error?: string }
-	| { type: "steer-cancelled"; requestId: string; outcome: HarnessSteerCancelOutcome };
+	| { type: "steer-cancelled"; requestId: string; outcome: HarnessSteerCancelOutcome }
+	| { type: "tool-aborted"; requestId: string; outcome: HarnessToolAbortOutcome }
+	| { type: "mcp-probe"; requestId: string; result: HarnessMcpTestResult }
+	/** A `task_watch` call the running turn's model made; the host answers with `task-watch-reply`. */
+	| { type: "task-watch"; runId: string; callId: string; call: HarnessTaskWatchHostCall };
 
 export const HEARTBEAT_INTERVAL_MS = 1_000;
 

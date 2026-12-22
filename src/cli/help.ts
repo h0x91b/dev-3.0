@@ -12,6 +12,8 @@ import { MAX_MESSAGE_SUBJECT_LENGTH, MESSAGE_SUBJECT_WORD_GUIDANCE } from "../sh
 import type { CliCommandSpec } from "../shared/codex-exec-policy";
 import { PANE_RUN_VERB } from "../bun/pane-run-store";
 import { DEV_SERVER_LOG_SINK_VERB } from "../shared/dev-server-log";
+import { WATCH_MEMORY_HELP_LINES, WATCH_MEMORY_HELP_USAGE } from "./commands/task-watch-memory";
+import { WATCH_NOTIFY_HELP_LINES } from "./commands/task-watch-notify";
 import { CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT, CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA, CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED, CLI_EXIT_CODE_BULK_PARTIAL_FAILURE, CLI_EXIT_CODE_HIBERNATE_DECLINED, CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE, CLI_EXIT_CODE_LAUNCH_DECLINED, CLI_EXIT_CODE_PANE_NO_ROOM, CLI_EXIT_CODE_RESUME_ALREADY_RUNNING, CLI_EXIT_CODE_RESUME_UNAVAILABLE, CLI_EXIT_CODE_TASK_NOT_HIBERNATED } from "../shared/cli-exit-codes";
 
 /** The bulk selectors every multi-task command shares (`src/cli/bulk.ts`). */
@@ -129,7 +131,7 @@ const COMMANDS: CommandHelp[] = [
 					"From a task worktree, asks the user to approve and pick the agent in the app.",
 					"The configured launch auto-approval policy applies; decline exits 10.",
 					"Outside a task worktree, runs directly as a user-initiated launch.",
-					"The target terminal must already be running; no task or worktree is created.",
+					"The target terminal must already be running; no task or worktree is created. A dev3 Agent task opens one for the agent (tmux only; it stays primary, so no --handoff, --as-main or --window).",
 					"A task whose terminal is gone (after a restart) needs agent resume first.",
 				],
 			},
@@ -406,6 +408,26 @@ const COMMANDS: CommandHelp[] = [
 					`From another task's worktree, asks the user to approve in the app; decline exits ${CLI_EXIT_CODE_LAUNCH_DECLINED}.`,
 					"--reason <text> Why you ask, shown in the approval dialog (plain text, max 500 chars).",
 					`A task that is not hibernated exits ${CLI_EXIT_CODE_TASK_NOT_HIBERNATED}; nothing is launched.`,
+				],
+			},
+			{
+				name: "watch",
+				usage: `dev3 task watch list [--parent <id|seq:N>] [--project <id>] [--all] [--limit <N>] [--json]\n  ${WATCH_MEMORY_HELP_USAGE}\n  dev3 task watch notify on|off|status [--json]`,
+				summary: "What needs a parent's attention among the tasks it created, across projects.",
+				details: [
+					"Read-only. The parent is the current task (its whole variant group) unless --parent names one.",
+					"One line per child, actionable first, each with its concrete reason: an approval or",
+					"prompt waiting, input needed, an agent gone from a working column, a launch failure,",
+					"a merged PR on an open task, failing CI, changes requested, ready for review.",
+					"Board column and agent runtime are shown apart. Unknown activity is reported as",
+					"unknown, never as stalled. PR state comes from the last poll; nothing calls GitHub.",
+					"--all          Include completed and cancelled children.",
+					"--limit <N>    Quiet items before the rest fold into one line (default 20, 0 = all).",
+					"--json         The full snapshot: conditions with stable event ids and versions.",
+					"",
+					...WATCH_MEMORY_HELP_LINES,
+					"",
+					...WATCH_NOTIFY_HELP_LINES,
 				],
 			},
 		],

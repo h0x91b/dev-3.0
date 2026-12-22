@@ -6,6 +6,9 @@
  * - recycling: after an idle timeout, after `maxTurns`, or once a turn's abort hung (n2).
  * A dead worker turns every live turn into `interrupted`. Never imports pi: the worker loads it.
  */
+import type { HarnessMcpTestResult } from "../../shared/harness-mcp";
+import type { HarnessToolAbortOutcome } from "../../shared/harness-conversation";
+import type { HarnessMcpLaunch } from "./mcp-servers";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Worker } from "node:worker_threads";
@@ -28,6 +31,7 @@ import type {
 	HostToWorker,
 	WorkerToHost,
 } from "./protocol";
+import type { HarnessTaskWatchHostCall, HarnessTaskWatchReply } from "./task-watch-tool";
 
 export interface HarnessWorkerPolicy {
 	/** A worker with no live turn is stopped after this long; memory returns to the floor. */
@@ -138,8 +142,11 @@ export function harnessToolEnv(baseEnv: NodeJS.ProcessEnv): Record<string, strin
 }
 
 interface LiveTurn {
+	onBatch?: (leaf: string, resume: () => void, compactInstructions?: string) => void;
+	suspend?: (paused: boolean) => void;
 	onEvent?: (event: HarnessEvent) => void;
 	onConfirm?: (message: HarnessConfirmMessage) => void;
+	onTaskWatch?: (call: HarnessTaskWatchHostCall) => Promise<HarnessTaskWatchReply>;
 	resolve: (result: HarnessTurnResult) => void;
 	stopCause?: HarnessStopCause;
 	clearDeadlines: () => void;
@@ -221,14 +228,27 @@ export class HarnessAccountWorker {
 		this.worker.on("message", (message: WorkerToHost) => {
 			this.beatsSinceCheck += 1;
 			if (message.type === "event") this.onWorkerEvent(message.runId, message.event);
-			else if (message.type === "confirm" || message.type === "confirm-closed") this.live.get(message.runId)?.onConfirm?.(message);
+			else if (message.type === "batch-complete") {
+				const { runId, leaf } = message;
+				const turn = this.live.get(runId);
+				if (!turn) return;
+				const resume = () => {
+					if (this.live.get(runId) !== turn) return;
+					turn.suspend?.(false);
+					this.send({ op: "next-step", runId });
+				};
+				turn.suspend?.(true);
+				if (turn.onBatch) turn.onBatch(leaf, resume, message.compactInstructions);
+				else resume();
+			} else if (message.type === "confirm" || message.type === "confirm-closed") this.live.get(message.runId)?.onConfirm?.(message);
+			else if (message.type === "task-watch") this.answerTaskWatch(message.runId, message.callId, message.call);
 			else if (message.type === "result") this.settle(message.runId, message.result);
 			else if (message.type === "stats") for (const waiter of this.statsWaiters.splice(0)) waiter(message.stats);
 			else if (message.type === "models") this.settleModels(message.requestId, message.models, message.error);
 			else if (message.type === "stray-error") options.onStrayError?.(message.error);
 			else if (message.type === "catalog-error") options.onCatalogError?.(message.reason);
 			else if (message.type === "loading-code") this.codeLoads = message.depth;
-			else if (message.type === "sign-in-providers" || message.type === "sign-out" || message.type === "steer-cancelled") this.settleRequest(message.requestId, message);
+			else if (message.type === "sign-in-providers" || message.type === "sign-out" || message.type === "steer-cancelled" || message.type === "tool-aborted" || message.type === "mcp-probe") this.settleRequest(message.requestId, message);
 			else if (message.type === "sign-in-prompt") this.signIns.get(message.loginId)?.handlers.onPrompt(message.prompt);
 			else if (message.type === "sign-in-prompt-closed") this.signIns.get(message.loginId)?.handlers.onPromptClosed(message.promptId);
 			else if (message.type === "sign-in-event") this.signIns.get(message.loginId)?.handlers.onEvent(message.event);
@@ -272,6 +292,8 @@ export class HarnessAccountWorker {
 		onEvent?: (event: HarnessEvent) => void,
 		deadlines: Partial<HarnessTurnDeadlines> = {},
 		onConfirm?: (message: HarnessConfirmMessage) => void,
+		onTaskWatch?: (call: HarnessTaskWatchHostCall) => Promise<HarnessTaskWatchReply>,
+		onBatch?: LiveTurn["onBatch"],
 	): Promise<HarnessTurnResult> {
 		// Never handed to the worker: the prompt provably did not reach pi.
 		if (this.exited || this.stopping) {
@@ -283,10 +305,21 @@ export class HarnessAccountWorker {
 		this.turnsStarted += 1;
 		const limits = { ...DEFAULT_TURN_DEADLINES, ...deadlines };
 		return new Promise((resolve) => {
-			const turn: LiveTurn = { onEvent, onConfirm, resolve, clearDeadlines: () => {} };
+			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, onBatch, resolve, clearDeadlines: () => {} };
 			this.live.set(request.runId, turn);
 			this.armDeadlines(request.runId, turn, limits);
 			this.send({ op: "turn", request });
+		});
+	}
+
+	/** Answers a turn's `task_watch` call through the handler its caller gave; a turn without one is refused, never hung. */
+	private answerTaskWatch(runId: string, callId: string, call: HarnessTaskWatchHostCall): void {
+		const handler = this.live.get(runId)?.onTaskWatch;
+		const reply = handler
+			? handler(call).catch((error: unknown): HarnessTaskWatchReply => ({ ok: false, error: String((error as Error)?.message ?? error) }))
+			: Promise.resolve<HarnessTaskWatchReply>({ ok: false, error: "task_watch is not available in this conversation" });
+		void reply.then((answer) => {
+			if (!this.exited) this.send({ op: "task-watch-reply", callId, reply: answer });
 		});
 	}
 
@@ -312,6 +345,13 @@ export class HarnessAccountWorker {
 		return reply.type === "steer-cancelled" ? reply.outcome : "not-running";
 	}
 
+	/** The user's Abort of one running call of turn `runId` (or of its child `subagentId`); a worker that dies meanwhile rejects. */
+	async abortToolCall(runId: string, toolCallId: string, subagentId?: string): Promise<HarnessToolAbortOutcome> {
+		if (!this.live.has(runId)) return "not-running";
+		const reply = await this.request((requestId) => ({ op: "abort-tool", requestId, runId, toolCallId, ...(subagentId ? { subagentId } : {}) }));
+		return reply.type === "tool-aborted" ? reply.outcome : "not-running";
+	}
+
 	/** The user's answer to the turn's live confirm; the worker ignores one that does not match what it asked. */
 	answerConfirm(runId: string, answer: HarnessConfirmAnswer): void {
 		if (this.live.has(runId)) this.send({ op: "confirm-answer", runId, ...answer });
@@ -333,6 +373,13 @@ export class HarnessAccountWorker {
 		this.modelWaiters.delete(requestId);
 		if (models) waiter.resolve(models);
 		else waiter.reject(new Error(error ?? "the harness worker listed no models"));
+	}
+
+	/** The user's Test connection of one approved MCP server; the error in the result is already redacted. */
+	async probeMcp(server: HarnessMcpLaunch, secrets: string[]): Promise<HarnessMcpTestResult> {
+		const reply = await this.request((requestId) => ({ op: "mcp-probe", requestId, server, secrets }));
+		if (reply.type !== "mcp-probe") throw new Error("the harness worker did not test the server");
+		return reply.result;
 	}
 
 	/** The providers this account's runtime can sign in to. */
@@ -443,7 +490,20 @@ export class HarnessAccountWorker {
 			if (idleTimer) clearTimeout(idleTimer);
 			idleTimer = toolsRunning > 0 || confirming ? null : setTimeout(() => expire("idle-deadline"), limits.idleMs);
 		};
-		const wallTimer = setTimeout(() => expire("wall-deadline"), limits.wallMs);
+		let remaining = limits.wallMs;
+		let started = performance.now();
+		let wallTimer = setTimeout(() => expire("wall-deadline"), remaining);
+		turn.suspend = (paused) => {
+			if (paused) {
+				clearTimeout(wallTimer);
+				if (idleTimer) clearTimeout(idleTimer);
+				remaining -= performance.now() - started;
+			} else {
+				started = performance.now();
+				wallTimer = setTimeout(() => expire("wall-deadline"), remaining);
+				rearmIdle();
+			}
+		};
 		const userOnEvent = turn.onEvent;
 		turn.onEvent = (event) => {
 			if (event.type === "tool_execution_start") toolsRunning += 1;

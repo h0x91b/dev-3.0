@@ -50,6 +50,7 @@ import { loadSettings } from "../settings";
 import { taskTerminalBackendIdentity } from "../task-terminal-backend";
 import { getActiveSessionIds, tmuxSessionExists } from "../pty-server";
 import { checkOnce, _resetWatchState } from "../self-update-watch";
+import { restartGate } from "../restart-gate";
 import { QUIET_HOLD_MS } from "../../shared/self-update";
 
 const mockBuildPlan = vi.mocked(buildPlan);
@@ -94,6 +95,7 @@ beforeEach(() => {
 	vi.useFakeTimers();
 	vi.setSystemTime(new Date("2026-08-21T12:00:00Z"));
 	_resetWatchState();
+	restartGate.resetForTests();
 	mockSettings.mockResolvedValue({ updateChannel: "stable", remoteSilentUpdate: true } as never);
 	mockReadState.mockReturnValue(null);
 	mockClients.mockReturnValue(0);
@@ -110,6 +112,31 @@ beforeEach(() => {
 
 afterEach(() => {
 	vi.useRealTimers();
+});
+
+describe("dev3 Agent work", () => {
+	it("holds the silent update until the last dev3 Agent turn ends, then applies it once by itself", async () => {
+		mockBuildPlan.mockResolvedValue(planResult(TARBALL));
+		const turn = restartGate.admit("harness:p1:t1")!;
+		await tickPastTheHold();
+		expect(mockRun).not.toHaveBeenCalled();
+		expect(restartGate.state()).toMatchObject({ phase: "waiting", source: "update-silent", working: 1 });
+		// Later polls join the waiting restart; none starts a second one.
+		await checkOnce(vi.fn());
+		turn.release();
+		await vi.waitFor(() => expect(mockRun).toHaveBeenCalledOnce());
+		expect(mockRun).toHaveBeenCalledWith({ channel: "stable", restart: true, silent: true });
+	});
+
+	it("still counts a failure of the update it applied after the wait", async () => {
+		mockBuildPlan.mockResolvedValue(planResult(TARBALL));
+		mockRun.mockResolvedValue({ ok: false, restarting: false, message: "tar extract failed" });
+		const turn = restartGate.admit("harness:p1:t1")!;
+		await tickPastTheHold();
+		turn.release();
+		await vi.waitFor(() => expect(mockRecordFailure).toHaveBeenCalledWith("1.46.0", "tar extract failed"));
+		expect(restartGate.isSealed()).toBe(false);
+	});
 });
 
 describe("a failed update CHECK", () => {

@@ -1,7 +1,7 @@
-import { composedPromptLength, type HarnessModelOption, type HarnessPastedPart, isChipPaste, MAX_MESSAGE_CHARS, MAX_PROMPT_PASTES, messageTokens, overContextWindow, pastedLineCount, windowMessageTokens } from "../../shared/harness-conversation";
+import { composedPromptLength, type HarnessModelOption, type HarnessPastedPart, type HarnessPendingSource, isChipPaste, MAX_MESSAGE_CHARS, MAX_PROMPT_PASTES, messageTokens, overContextWindow, pastedLineCount, windowMessageTokens } from "../../shared/harness-conversation";
 import { api } from "../rpc";
 import type { TrayRefusal } from "./composer-images";
-import { type AttachmentRead, boundedReadCache } from "./read-cache";
+import { type AttachmentRead, boundedReadCache, pendingSourceKey, readPending } from "./read-cache";
 
 /** Text pasted as a chip (A2): it goes to the host as is, and the host builds the prompt from it. */
 export interface TrayPaste {
@@ -59,6 +59,13 @@ const pasteReads = boundedReadCache(MAX_CACHED_PASTE_CHARS);
 
 export function messagePastedText(projectId: string, taskId: string, entryId: string, index: number): Promise<AttachmentRead> {
 	return pasteReads.read(`${taskId}/${entryId}/${index}`, () => api.request.readHarnessPastedText({ projectId, taskId, entryId, index }).then((answer) => answer.text));
+}
+
+/** A pasted text on a message the session has not stored yet. */
+export function pendingPastedText(projectId: string, taskId: string, source: HarnessPendingSource, index: number): Promise<AttachmentRead> {
+	return readPending(pasteReads, `${taskId}/${pendingSourceKey(source)}/${index}`, () =>
+		api.request.readHarnessPendingAttachment({ projectId, taskId, source, kind: "pasted", index }).then((answer) => answer.value),
+	);
 }
 
 /** A stored message's pastes back into tray chips, for an edit, and the reads that came back empty. */

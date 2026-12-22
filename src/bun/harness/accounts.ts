@@ -1,4 +1,4 @@
-import type { HarnessModelRef } from "../../shared/harness-conversation";
+import { type HarnessEffortDefaults, type HarnessModelRef, isHarnessThinkingLevel } from "../../shared/harness-conversation";
 /**
  * dev3 harness accounts on disk: `<root>/accounts.json` and one agent dir per account,
  * `<root>/<id>/` (the harness worker's `PI_CODING_AGENT_DIR`: auth.json, models.json, settings.json).
@@ -268,6 +268,23 @@ export function harnessComposerAccounts(root: string = defaultHarnessAccountsRoo
 		})),
 		activeId: defaultId,
 	};
+}
+
+/** What Default runs as on this account: pi's `defaultThinkingLevel` and `modelThinkingLevels` in its settings.json. */
+export function harnessAccountEffortDefaults(agentDir: string): HarnessEffortDefaults {
+	const defaults: HarnessEffortDefaults = { global: null, models: {} };
+	try {
+		const file = join(agentDir, "settings.json");
+		if (!existsSync(file)) return defaults;
+		const settings = JSON.parse(readFileSync(file, "utf8")) as { defaultThinkingLevel?: unknown; modelThinkingLevels?: unknown };
+		if (isHarnessThinkingLevel(settings.defaultThinkingLevel)) defaults.global = settings.defaultThinkingLevel;
+		if (settings.modelThinkingLevels && typeof settings.modelThinkingLevels === "object") {
+			for (const [key, level] of Object.entries(settings.modelThinkingLevels)) if (isHarnessThinkingLevel(level)) defaults.models[key] = level;
+		}
+	} catch {
+		// Unreadable settings: pi falls back to its own default too.
+	}
+	return defaults;
 }
 
 /** The account's startup model in its settings.json (`defaultProvider` + `defaultModel`). */

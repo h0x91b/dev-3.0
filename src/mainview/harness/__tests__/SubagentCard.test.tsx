@@ -104,7 +104,7 @@ describe("SubagentCard (H9 slice 4)", () => {
 		// Collapsed, one line of facts: the model without its provider, time, all tokens, cost. No count was stored.
 		expect(screen.getByTestId("harness-subagent-meta")).toHaveTextContent(/^m · 2 sec · 1.5k tok$/);
 		expect(request.getHarnessSubagentTranscript).not.toHaveBeenCalled();
-		const header = screen.getByRole("button", { name: /scan logs/ });
+		const header = screen.getByRole("button", { name: /^Subagent scan logs/ });
 		expect(header).toHaveAttribute("aria-expanded", "false");
 		fireEvent.click(header);
 		expect(header).toHaveAttribute("aria-expanded", "true");
@@ -136,7 +136,7 @@ describe("SubagentCard (H9 slice 4)", () => {
 		const { rerender } = render(card({ result: stored({ outcome: "aborted", usage: { ...usage, billing: "subscription" } }), state: "done" }));
 		expect(screen.getByText("Stopped")).toBeInTheDocument();
 		expect(screen.getByTestId("harness-subagent-meta").textContent).not.toContain("$");
-		fireEvent.click(screen.getByRole("button", { name: /scan logs/ }));
+		fireEvent.click(screen.getByRole("button", { name: /^Subagent scan logs/ }));
 		expect(screen.getByTestId("harness-subagent-usage")).toHaveTextContent("1.2k in · 340 out · on a subscription · 2 sec");
 		rerender(card({ result: stored({ outcome: "error", usage: { ...usage, priced: false } }), state: "done" }));
 		expect(screen.getByText("Failed")).toBeInTheDocument();
@@ -149,7 +149,7 @@ describe("SubagentCard (H9 slice 4)", () => {
 	it("says how many of its calls never ran, and marks a scout read-only", () => {
 		render(card({ result: stored({ notRun: 2, role: "scout" }), state: "done" }));
 		expect(screen.getByText("Read-only")).toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: /scan logs/ }));
+		fireEvent.click(screen.getByRole("button", { name: /^Subagent scan logs/ }));
 		expect(screen.getByTestId("harness-subagent-not-run")).toHaveTextContent("2 calls not run");
 	});
 
@@ -164,7 +164,7 @@ describe("SubagentCard (H9 slice 4)", () => {
 		expect(screen.getByTestId("harness-subagent")).toHaveAttribute("data-subagent-id", "run-1:sub:1");
 		expect(screen.getByTestId("harness-subagent-meta")).toHaveTextContent(/^m · 1 tool$/);
 		expect(screen.getByText("Read-only")).toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: /scan logs/ }));
+		fireEvent.click(screen.getByRole("button", { name: /^Subagent scan logs/ }));
 		expect(screen.getByTestId("harness-tool-card")).toHaveAttribute("data-state", "running");
 		expect(screen.getByTestId("harness-tool-tail")).toHaveTextContent("building");
 		act(() => {
@@ -195,7 +195,7 @@ describe("SubagentCard (H9 slice 4)", () => {
 		render(card({ result: stored(), state: "done" }));
 		expect(screen.getByTestId("harness-subagent")).toHaveAttribute("data-subagent-id", "run-1:sub:1");
 		expect(screen.queryByText("Read-only")).not.toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: /scan logs/ }));
+		fireEvent.click(screen.getByRole("button", { name: /^Subagent scan logs/ }));
 		// Its steps come from its own session, not from the newer child's pushes.
 		await waitFor(() => expect(request.getHarnessSubagentTranscript).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", subagentId: "run-1:sub:1" }));
 		expect(screen.queryByText("other.ts")).not.toBeInTheDocument();
@@ -268,7 +268,7 @@ describe("SubagentCard (H9 slice 4)", () => {
 		expect(subagentAnswer("an answer that mentions [subagent \"x\"] mid-line\nand goes on")).toBe("an answer that mentions [subagent \"x\"] mid-line\nand goes on");
 		request.getHarnessSubagentTranscript.mockResolvedValue(null);
 		render(card({ result: { ...stored(), text: '\n\n[subagent "scan logs" · settled · 2 s]' }, state: "done" }));
-		fireEvent.click(screen.getByRole("button", { name: /scan logs/ }));
+		fireEvent.click(screen.getByRole("button", { name: /^Subagent scan logs/ }));
 		// A child stopped before it wrote its file ran nothing: that is not a failure.
 		expect(await screen.findByText("No steps were recorded.")).toBeInTheDocument();
 		expect(screen.queryByTestId("harness-subagent-answer")).not.toBeInTheDocument();
@@ -277,7 +277,7 @@ describe("SubagentCard (H9 slice 4)", () => {
 	it("says so when its steps cannot be read", async () => {
 		request.getHarnessSubagentTranscript.mockRejectedValue(new Error("boom"));
 		render(card({ result: stored(), state: "done" }));
-		fireEvent.click(screen.getByRole("button", { name: /scan logs/ }));
+		fireEvent.click(screen.getByRole("button", { name: /^Subagent scan logs/ }));
 		expect(await screen.findByText("Couldn’t load its steps.")).toBeInTheDocument();
 		// The host's message may name a path: it goes to the log, never into the view (review 2679 N3).
 		expect(screen.queryByText(/boom/)).not.toBeInTheDocument();
@@ -309,7 +309,7 @@ describe("SubagentCard: the answer as a reply", () => {
 	].join("\n\n");
 	const open = (text: string) => {
 		render(card({ result: { text, isError: false, subagent: summary }, state: "done" }));
-		fireEvent.click(screen.getByRole("button", { name: /scan logs/ }));
+		fireEvent.click(screen.getByRole("button", { name: /^Subagent scan logs/ }));
 		return screen.getByTestId("harness-subagent-answer");
 	};
 

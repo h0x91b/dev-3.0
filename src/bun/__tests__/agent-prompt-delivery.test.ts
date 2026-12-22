@@ -269,6 +269,20 @@ describe("deliverAgentPrompt — a held dev3 message", () => {
 		expect(sendPromptToNativeAgentPane).not.toHaveBeenCalled();
 		expect(holdMessageForPane).not.toHaveBeenCalled();
 	});
+
+	it("asks the native arm to keep a release-checked message local, never forwarded past its check", async () => {
+		vi.mocked(resolveMainAgentTarget).mockResolvedValue({ ok: true, paneId: "pane-1", author: { ...AUTHOR, paneId: "pane-1" } });
+		vi.mocked(sendPromptToNativePane).mockResolvedValue(HELD);
+		await deliverAgentPrompt(task({ terminalBackend: "native" } as Partial<Task>), "wake", { kind: "agent" }, {
+			hold: true,
+			releaseCheck: { verify: async () => null },
+		});
+		expect(sendPromptToNativePane).toHaveBeenCalledWith(expect.anything(), "pane-1", "wake", {
+			hold: true,
+			verify: expect.any(Function),
+			localRelease: true,
+		});
+	});
 });
 
 /** A permission menu open in `paneId`, as a status hook reports it. */

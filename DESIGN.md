@@ -343,7 +343,7 @@ This is the signature visual element of dev-3.0. Every kanban column and card us
 
 ### Dark Agent conversation exception
 
-The built-in Agent chat uses the board’s 115° gradient behind prose and the composer. Inline stats, cards, tools and the composer use translucent fills without per-row blur. Session keeps a tinted surface over the solid dock. Code and tables have denser fills, and charts keep their own opaque backgrounds. With reduced transparency, use the ordinary chat surfaces. Keep these rules in `src/mainview/harness/conversation.css` so the shared UI kit, artifacts, terminal and other themes retain their existing surfaces.
+The built-in Agent chat uses the board’s 115° gradient behind prose and the composer. Inline stats, cards, tools and the composer use translucent fills without per-row blur. The docked Inspector lets the app's own gradient through a light tint, its tab strip is transparent, and Session cards use the chat's translucent card fill. A drawer over a narrow chat frosts the transcript under a 90% column fill, dense enough to read where the blur is not painted, and falls back to the solid raised surface without backdrop-filter. Code and tables have denser fills, and charts keep their own opaque backgrounds. With reduced transparency, use the ordinary chat surfaces. Keep these rules in `src/mainview/harness/conversation.css` so the shared UI kit, artifacts, terminal and other themes retain their existing surfaces.
 
 ### Glass Variables
 

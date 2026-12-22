@@ -21,7 +21,8 @@ import * as data from "./data";
 import { createLogger } from "./logger";
 import { nativeTaskPanesAlive } from "./native-task-panes";
 import { readRemoteState, recordUpdateFailure } from "./remote-state";
-import { buildPlan, chooseRestartStrategy, runSelfUpdate } from "./self-update";
+import { buildPlan, chooseRestartStrategy, runSelfUpdate, type SelfUpdateOutcome } from "./self-update";
+import { restartWhenIdle } from "./restart-gate";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
 
 const log = createLogger("self-update-watch");
@@ -358,7 +359,17 @@ export async function checkOnce(push: (name: string, payload: unknown) => void):
 	}
 
 	log.info("Applying update silently", { version: plan.version, reason: verdict.reason });
-	const outcome = await runSelfUpdate({ channel, restart: true, silent: true });
+	// Through the gate: with dev3 Agent work running it waits for it, then installs and restarts by itself.
+	const applied = await restartWhenIdle("update-silent", async () => {
+		const outcome = await runSelfUpdate({ channel, restart: true, silent: true });
+		recordSilentOutcome(outcome, state, failedAttempts, plan.version);
+		return outcome;
+	});
+	if ("waiting" in applied) log.info("Silent update waits for dev3 Agent work", { version: plan.version, working: applied.waiting });
+}
+
+/** What one silent attempt leaves for the next poll: its failure counted, a refusal not. */
+function recordSilentOutcome(outcome: SelfUpdateOutcome, state: WatchState, failedAttempts: number, version: string): void {
 	if (outcome.ok) return;
 
 	// A REFUSAL IS NOT AN ATTEMPT. `runSelfUpdate` re-checks the feed, so a network
@@ -372,7 +383,7 @@ export async function checkOnce(push: (name: string, payload: unknown) => void):
 	state.failedAttempts = failedAttempts + 1;
 	state.lastFailureMs = Date.now();
 	state.quietSinceMs = null;
-	recordUpdateFailure(plan.version, outcome.message);
+	recordUpdateFailure(version, outcome.message);
 	log.error("Silent update failed — the server is still running the old build", {
 		error: outcome.message,
 		attempt: state.failedAttempts,

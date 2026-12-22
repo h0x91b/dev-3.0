@@ -1,6 +1,5 @@
 import type { ComponentType } from "react";
 import { isSharedClip, taskSharedMedia, type Project } from "../../shared/types";
-import { isDev3Variant } from "../../shared/dev3-agent";
 import { resolveDevServers } from "../../shared/dev-servers";
 import { useT, type TranslationKey } from "../i18n";
 import { ArtifactsIcon, ImagesIcon } from "../components/TaskIcons";
@@ -138,8 +137,6 @@ function ArtifactsItem() {
 }
 
 const notVirtual = (scope: TaskHeaderScope) => scope.project.kind !== "virtual";
-// The file explorer opens beside a terminal a dev3 task does not have; its scripts and dev server run headless.
-const hasTerminal = (scope: TaskHeaderScope) => !isDev3Variant(scope.task);
 
 function item(id: string, component: ComponentType<SlotItemProps>, when?: TaskHeaderItem["when"]): TaskHeaderItem {
 	return { id: `builtin:runtime.${id}`, region: "runtime", label: `taskHeaderItem.runtime.${id}` as TranslationKey, component, when };
@@ -148,7 +145,7 @@ function item(id: string, component: ComponentType<SlotItemProps>, when?: TaskHe
 /** The runtime bar, left to right; registration order is display order. */
 export const RUNTIME_ITEMS: readonly TaskHeaderItem[] = [
 	item("open-in", OpenInItem),
-	item("file-explorer", FileExplorerItem, hasTerminal),
+	item("file-explorer", FileExplorerItem),
 	item("scripts", ScriptsItem, notVirtual),
 	item("dev-server", DevServerItem, notVirtual),
 	item("dev-server-setup", DevServerSetupItem, notVirtual),

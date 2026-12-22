@@ -45,10 +45,51 @@ describe("managed CLI agent spawning", () => {
 		expect(push).not.toHaveBeenCalled();
 		expect(tmuxPtyHandlers.spawnAgentInTask).not.toHaveBeenCalled();
 	});
-	it("refuses a dev3 task in plain words before asking anybody, never pointing at agent resume", async () => {
-		const error = await spawnCliAgent({ ...options(), task: { ...task, agentId: "builtin-dev3" } }).catch((e: Error) => e);
-		expect(String(error)).toContain("dev3's own harness and has no terminal");
-		expect(String(error)).not.toContain("agent resume");
+	it("asks before a terminal agent joins a dev3 task with no terminal yet, saying dev3 stays primary", async () => {
+		const dev3 = { ...task, agentId: "builtin-dev3" } as Task;
+		vi.mocked(getTask).mockResolvedValue(dev3);
+		vi.mocked(taskTerminalAlive).mockResolvedValue(false);
+		const pending = spawnCliAgent({ ...options(), task: dev3 });
+		await answer(true);
+		expect(push.mock.calls[0][1]).toMatchObject({ spawn: { choice: { agentId: "agent-1" }, joinsDev3: true } });
+		expect(await pending).toMatchObject({ approved: true, spawn: { paneId: "%9" } });
+		expect(tmuxPtyHandlers.spawnAgentInTask).toHaveBeenCalledWith(expect.objectContaining({ taskId: task.id, agentId: "agent-1", handoff: false }));
+		vi.mocked(taskTerminalAlive).mockResolvedValue(true);
+	});
+	it("starts nothing in a dev3 task when the user declines, and never tells an ordinary task it joins dev3", async () => {
+		const dev3 = { ...task, agentId: "builtin-dev3" } as Task;
+		vi.mocked(getTask).mockResolvedValue(dev3);
+		const pending = spawnCliAgent({ ...options(), task: dev3 });
+		await answer(false);
+		expect(await pending).toEqual({ approved: false });
+		expect(tmuxPtyHandlers.spawnAgentInTask).not.toHaveBeenCalled();
+		vi.mocked(getTask).mockResolvedValue(task);
+		push.mockClear();
+		const plain = spawnCliAgent(options());
+		await answer(false);
+		await plain;
+		expect(push.mock.calls[0][1].spawn.joinsDev3).toBeUndefined();
+	});
+	it("starts nothing when a dev3 task is hibernated or completed while its approval waits", async () => {
+		const dev3 = { ...task, agentId: "builtin-dev3" } as Task;
+		for (const change of [{ hibernated: true }, { status: "completed" }, { status: "cancelled" }]) {
+			_resetAgentRequestsForTests(); push.mockClear();
+			vi.mocked(getTask).mockResolvedValue(dev3);
+			const pending = spawnCliAgent({ ...options(), task: dev3 });
+			await vi.waitFor(() => expect(push).toHaveBeenCalledWith("agentLaunchRequested", expect.anything()));
+			vi.mocked(getTask).mockResolvedValue({ ...dev3, ...change } as Task);
+			const assertion = expect(pending, JSON.stringify(change)).rejects.toThrow("start or wake it first");
+			await answer(true); await assertion;
+		}
+		expect(tmuxPtyHandlers.spawnAgentInTask).not.toHaveBeenCalled();
+	});
+	it("refuses takeover flags and the native backend for a dev3 task before asking anybody", async () => {
+		const dev3 = { ...task, agentId: "builtin-dev3" } as Task;
+		for (const extra of [{ handoff: true }, { window: "Agents" }, { asMain: true }]) {
+			await expect(spawnCliAgent({ ...options(), task: dev3, ...extra })).rejects.toThrow("dev3 Agent stays this task's primary agent");
+		}
+		await expect(spawnCliAgent({ ...options(), task: { ...dev3, terminalBackend: "native" } as Task })).rejects.toThrow("only through tmux");
+		await expect(spawnCliAgent({ ...options(), task: { ...dev3, hibernated: true } })).rejects.toThrow("start or wake it first");
 		expect(push).not.toHaveBeenCalled();
 		expect(tmuxPtyHandlers.spawnAgentInTask).not.toHaveBeenCalled();
 	});

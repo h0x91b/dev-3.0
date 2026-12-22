@@ -2,7 +2,9 @@ import type { AgentClosedTaskPayload } from "../agent-closed-task";
 import type { AutoHibernateSuggestion } from "../auto-hibernate";
 import type { InterfaceOnboardingRequest, InterfaceOnboardingResponse } from "../interface-onboarding";
 import type { RPCSchema } from "electrobun/bun";
+import type { HarnessMcpImportListing, HarnessMcpOverview, HarnessMcpServerInput, HarnessMcpServerView, HarnessMcpTestResult } from "../harness-mcp";
 import type { PageMemoryCounters } from "../page-memory";
+import type { RestartWaitState } from "../restart-wait";
 import type { ConversationMatch } from "../conversation-search-core";
 import type { ImportConversationsResult, ImportableConversationView } from "../conversation-import-model";
 import type { SpawnAgentResult, TaskHandoffOptions } from "../conversation-handoff-model";
@@ -35,7 +37,7 @@ import type { TaskPriority } from "./task-priority";
 import type { AwsProfileList } from "../aws-profiles";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
-import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPromptImage, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessUsage } from "../harness-conversation";
+import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
 import type { TaskLineageIndex } from "./task-origin";
@@ -239,6 +241,44 @@ export type AppRPCSchema = {
 			setBuiltinBoardViewEnabled: {
 				params: { viewId: string; enabled: boolean };
 				response: void;
+			};
+			/** MCP servers of dev3 agent chats (`shared/harness-mcp.ts`); never a secret value, only names and masks. */
+			listHarnessMcpServers: {
+				params: void;
+				response: HarnessMcpOverview;
+			};
+			/** Adds (no `previousName`) or edits a server; it stays off until approved. Desktop only. */
+			saveHarnessMcpServer: {
+				params: { server: HarnessMcpServerInput; previousName?: string };
+				response: HarnessMcpServerView;
+			};
+			/** The consent: `hash` is the one the dialog showed, a definition that changed since is refused. Desktop only. */
+			approveHarnessMcpServer: {
+				params: { name: string; hash: string };
+				response: HarnessMcpServerView;
+			};
+			disableHarnessMcpServer: {
+				params: { name: string };
+				response: void;
+			};
+			removeHarnessMcpServer: {
+				params: { name: string };
+				response: void;
+			};
+			/** Reads other MCP clients' user-level configs: parses files only, runs and contacts nothing. Desktop only. */
+			listHarnessMcpImports: {
+				params: void;
+				response: HarnessMcpImportListing;
+			};
+			/** Adds the chosen candidates, off. Desktop only. */
+			importHarnessMcpServers: {
+				params: { keys: string[] };
+				response: HarnessMcpServerView[];
+			};
+			/** Connects one approved server once and lists its tools. Desktop only. */
+			testHarnessMcpServer: {
+				params: { name: string };
+				response: HarnessMcpTestResult;
 			};
 			/** The kill switch. A remote session may only turn it off. */
 			setExtensionsEnabled: {
@@ -957,9 +997,21 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; model: HarnessModelRef | null };
 				response: HarnessComposerState;
 			};
+			setHarnessMode: {
+				params: { taskId: string; projectId: string; mode: import("../dev3-agent").Dev3Mode };
+				response: HarnessComposerState;
+			};
 			/** The effort for the variant's next turns (null: the account's default); stored in `Task.harnessThinkingLevel`. */
 			setHarnessThinkingLevel: {
 				params: { taskId: string; projectId: string; level: HarnessThinkingLevel | null };
+				response: HarnessComposerState;
+			};
+			/**
+			 * The account, model and effort for the conversation's next turns, stored together: a running turn and its retries
+			 * keep the route they started on. `model` must be one the account lists; null runs its default.
+			 */
+			setHarnessAccount: {
+				params: { taskId: string; projectId: string; accountId: string; model: HarnessModelRef | null; level: HarnessThinkingLevel | null };
 				response: HarnessComposerState;
 			};
 			/** Wakes a hibernated dev3 task; what waited in its inbox is sent to its agent. */
@@ -974,7 +1026,8 @@ export type AppRPCSchema = {
 			/** Resolves once the turn holds the task's lock; its progress arrives as `harnessConversationEvent`. */
 			sendHarnessMessage: {
 				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] };
-				response: { runId: string };
+				/** `queued`: an app restart is under way, so the message waits in the queue and goes once dev3 is back. */
+				response: { runId: string } | { queued: string };
 			};
 			/**
 			 * The composer's Enter while a turn may run: steered into the running turn at its next step, sent when none
@@ -1036,12 +1089,20 @@ export type AppRPCSchema = {
 			};
 			/**
 			 * Answers the `ask_user` question `toolCallId` from its card: its option `option`, taken from the host's record,
-			 * or the user's own `text`. False when that question no longer waits (answered, replaced, or a turn runs): never
-			 * a second answer.
+			 * or the user's own `text`. `queued` while a turn of this dev3 runs beside it: the answer goes first when that turn
+			 * ends, to that question only. False when it no longer waits, or another dev3 runs a turn: never a second answer.
 			 */
 			answerHarnessQuestion: {
 				params: { taskId: string; projectId: string; toolCallId: string; option?: number; text?: string };
-				response: { answered: boolean };
+				response: { answered: boolean; queued?: true };
+			};
+			/**
+			 * Closes the waiting `ask_user` question `toolCallId` without answering it. False when that question no longer
+			 * waits or a turn runs: nothing else is ever closed.
+			 */
+			dismissHarnessQuestion: {
+				params: { taskId: string; projectId: string; toolCallId: string };
+				response: { dismissed: boolean };
 			};
 			/** Runs or declines the batch the agent parked (H4b-2a), named by when it parked and its hashes; false when it no longer waits. */
 			decideHarnessApproval: {
@@ -1062,6 +1123,11 @@ export type AppRPCSchema = {
 			readHarnessPastedText: {
 				params: { taskId: string; projectId: string; entryId: string; index: number };
 				response: { text: string | null };
+			};
+			/** An image (data URL) or pasted text on a message the session has not stored yet; null when gone. */
+			readHarnessPendingAttachment: {
+				params: { taskId: string; projectId: string; source: HarnessPendingSource; kind: "image" | "pasted"; index: number };
+				response: { value: string | null };
 			};
 			/** Replaces the newest user message `entryId` with `text` (H8 item 8): the session branches, files stay as they are. */
 			editHarnessMessage: {
@@ -1097,6 +1163,11 @@ export type AppRPCSchema = {
 			abortHarnessTurn: {
 				params: { taskId: string; projectId: string; runId?: string };
 				response: { aborted: boolean };
+			};
+			/** Aborts one running call of that turn (bash, subagent; a child's step by `subagentId`); the rest of the turn goes on. */
+			abortHarnessToolCall: {
+				params: { taskId: string; projectId: string; runId: string; toolCallId: string; subagentId?: string };
+				response: { outcome: HarnessToolAbortOutcome };
 			};
 			moveTask: {
 				// `clientPlayedSound`: the initiating renderer owns this move's sound — it
@@ -1222,7 +1293,9 @@ export type AppRPCSchema = {
 				// a hibernated task is never auto-restored just by opening it.
 				response:
 					| { url: string }
-					| { recoverable: true; sessionState: TaskSessionState; hibernated?: true };
+					| { recoverable: true; sessionState: TaskSessionState; hibernated?: true }
+					// A chat is primary and the terminal session is gone: nothing was restored or launched.
+					| { ended: true };
 			};
 			getPanePtyUrl: {
 				params: { taskId: string; paneId: string };
@@ -1443,18 +1516,39 @@ export type AppRPCSchema = {
 				response: { ok: boolean; error?: string };
 			};
 			applyUpdate: {
-				params: void;
+				/** `automatic`: the countdown ran out, nobody clicked. `discardDrafts`: the user agreed to lose the unsent drafts. */
+				params: { automatic?: boolean; discardDrafts?: boolean } | void;
 				/**
 				 * `restarting: false` means the update is INSTALLED but this process is not
 				 * going to be replaced — a headless server with nothing out there to relaunch
 				 * it. The button has to stop spinning and say so, or it reads "Restarting…"
 				 * forever for an update that already succeeded.
+				 * `waiting`: dev3 Agent work holds the restart off; it runs on its own once
+				 * that many conversations are through (`restartWaitChanged` follows it). `drafts`: with no work
+				 * left, unsent chat input in that many windows holds it; the renderer asks before discarding it.
 				 */
-				response: { restarting: boolean; message?: string };
+				response: { restarting: boolean; message?: string; waiting?: number; drafts?: number };
 			};
 			getUpdateRestartContext: {
 				params: void;
-				response: { headless: boolean; remoteActive: boolean; workingTasks: number };
+				/** `agentsWorking`: dev3 Agent conversations a restart would wait for. */
+				response: { headless: boolean; remoteActive: boolean; workingTasks: number; agentsWorking?: number };
+			};
+			/** Whether an app restart waits for dev3 Agent work, as `restartWaitChanged` pushes it. */
+			getRestartWait: {
+				params: void;
+				response: RestartWaitState;
+			};
+			/** The user agreed to lose the unsent drafts there are now; later input still holds the restart. */
+			discardDraftsAndRestart: {
+				/** `clientId`: this page's heartbeat id, so only its own click counts as part of the agreement. */
+				params: { clientId?: string } | void;
+				response: { agreed: boolean };
+			};
+			/** Drops a restart that still waits; false once it runs. */
+			cancelPendingRestart: {
+				params: void;
+				response: { cancelled: boolean };
 			};
 			saveLastRoute: {
 				params: { route: string };
@@ -1494,7 +1588,7 @@ export type AppRPCSchema = {
 			/** Copy the bundle into Applications, then quit and relaunch from there; `ok: true` arrives just before the quit. */
 			moveAppToApplications: {
 				params: void;
-				response: { ok: true; destination: string } | { ok: false; error: string };
+				response: { ok: true; destination: string; waiting?: number; drafts?: number } | { ok: false; error: string };
 			};
 			/** macOS: the live tmux server can lose (or has lost) folder access for task terminals. */
 			getTmuxServerNotice: {
@@ -2211,6 +2305,10 @@ export type AppRPCSchema = {
 					inputIdleMs?: number;
 					/** Since input inside an artifact iframe, which the artifact's script could forge. */
 					artifactInputIdleMs?: number;
+					/** Since the last key or click, 0 while a key is held, null when untouched: a pending restart waits on it. */
+					typingIdleMs?: number | null;
+					/** Some dev3 Agent chat in this page holds unsent input (never the input itself): a pending restart waits on it. */
+					unsentDraft?: boolean;
 					/** On screen, so focus time is credited per window instead of to the last route reported. */
 					projectId?: string | null;
 					taskId?: string | null;
@@ -2738,6 +2836,8 @@ export type AppRPCSchema = {
 			 */
 			agentRateLimitsUpdated: AgentRateLimitsReport;
 			updateDownloadProgress: { status: string; progress?: number };
+			/** The host's restart gate changed: waiting for dev3 Agent work, restarting, or a deferred restart failed. */
+			restartWaitChanged: RestartWaitState;
 			/**
 			 * Live `git clone` output for the Add Project modal — the last few
 			 * stderr lines, terminal-style (`\r` rewrites collapsed). Correlated
@@ -2857,7 +2957,8 @@ export type AppRPCSchema = {
 			 * `clear: true` (`dev3 attention --clear`) lowers the badge and drops
 			 * every accumulated reason instead of adding one.
 			 */
-			cliAttention: { taskId: string; reason: string; kind?: "questions"; clear?: boolean };
+			/** `withdraw`: take back the one bell with this `reason`; `clear`: every bell on the task. */
+			cliAttention: { taskId: string; reason: string; kind?: "questions"; clear?: boolean; withdraw?: boolean };
 			/** A task's count of messages waiting behind an open agent prompt changed; 0 clears it. */
 			heldAgentMessages: { taskId: string; count: number };
 			/**

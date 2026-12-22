@@ -10,6 +10,7 @@ import { dev3TaskEnv } from "../harness-task-env";
 import { harnessTurnContext } from "../harness-turn-context";
 import { harnessSkillBodyFor } from "../../shared/agent-skill-content";
 import { loadSettings } from "../settings";
+import { primarySender } from "../harness-sender";
 import type { GlobalSettings } from "../../shared/types";
 
 const project = { id: "p1", path: "/repo", kind: undefined } as unknown as Project;
@@ -49,6 +50,16 @@ describe("a dev3 harness turn's context", () => {
 			prompts.push(context.appendSystemPrompt);
 		}
 		expect(prompts[0]).toEqual(prompts[1]);
+	});
+
+	it("hands a dev3 task's own conversation the proof its coordinator commands need, and nothing else gets it", async () => {
+		const dev3 = { ...task, agentId: "builtin-dev3", taskType: "coordinator" } as unknown as Task;
+		vi.mocked(data.getTask).mockResolvedValue(dev3);
+		const proof = (await harnessTurnContext(ids)).taskEnv?.DEV3_AGENT_PROOF;
+		expect(proof).toMatch(/^[a-f0-9]{64}$/);
+		expect(await primarySender(dev3, { sourceDev3Proof: proof })).toBe(true);
+		vi.mocked(data.getTask).mockResolvedValue(task);
+		expect((await harnessTurnContext(ids)).taskEnv).not.toHaveProperty("DEV3_AGENT_PROOF");
 	});
 
 	it("gives a task with no folder yet nothing", async () => {

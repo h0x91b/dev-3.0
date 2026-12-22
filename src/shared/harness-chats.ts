@@ -3,6 +3,8 @@ export interface ChatHandoff {
 	state: "preparing" | "ready" | "partial" | "failed";
 	error?: string;
 	ownerPid?: number;
+	/** ISO time the summary started, so a reopened view shows the true wait. Older records lack it. */
+	startedAt?: string;
 }
 
 export interface HarnessChat {

@@ -1,5 +1,7 @@
 # Other agents' messages steer a running harness turn
 
+Superseded in part on 2026-12-21 by `decisions/2026/12/21/harness-agent-messages-beside-waiting-question.md`: a run beside a waiting question now takes agent steers (`TaskTurn.beside` is gone), and an idle task sends them beside the question instead of holding them for its answer.
+
 ## Context
 
 A `dev3 message` to a harness task during a long run waited in the inbox until the run ended, then went out joined with

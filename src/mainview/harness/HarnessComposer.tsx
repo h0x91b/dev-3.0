@@ -1,12 +1,15 @@
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { takeHandoffInstruction } from "./chat-selection";
 import { type ClipboardEvent, type DragEvent, type MutableRefObject, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerState, type HarnessMessageImage, type HarnessModelOption, type HarnessPastedPart, type HarnessModelRef, type HarnessQueue, type HarnessQueuedMessage, type HarnessQueueItem, type HarnessThinkingLevel, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES, MAX_PROMPT_PASTES } from "../../shared/harness-conversation";
+import { defaultEffortOf, HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerAccount, type HarnessComposerState, type HarnessMessageImage, type HarnessModelOption, type HarnessPastedPart, type HarnessModelRef, type HarnessQueue, type HarnessQueuedMessage, type HarnessQueueItem, type HarnessThinkingLevel, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES, MAX_PROMPT_PASTES } from "../../shared/harness-conversation";
 import type { AgentSkillInfo } from "../../shared/types";
 import { useT, type TranslationKey } from "../i18n";
 import { api, getRpcConnectionState } from "../rpc";
 import { RPC_STATUS_EVENT } from "../diagnostics";
 import { _resetHarnessModels, cachedHarnessModels, loadHarnessModels } from "./model-lists";
+import { effortLabelKey } from "./effort-labels";
+import { nextModelOf, stepEffort } from "./effort-step";
+import { usePendingEffort } from "./usePendingEffort";
 import type { Route } from "../state";
 import { isMac, isRemote, isTouchPrimary } from "../utils/platform";
 import { matchesShortcut, paletteShortcutKeys } from "../keymap";
@@ -17,8 +20,12 @@ import ComposerUsageMeter from "./ComposerUsageMeter";
 import { _resetUsageLive, refreshHarnessUsage, useHarnessUsage } from "./usage-live";
 import HarnessAccountName from "./HarnessAccountName";
 import HarnessSettingsChip, { type SettingsChipOpen } from "./HarnessSettingsChip";
+import { type AccountSwitchPlan, planAccountSwitch } from "./account-switch";
 import type { HarnessTurnEnd } from "./useHarnessConversation";
 import { admitImages, base64Bytes, hasFiles, filesOf, missedReads, readImageFiles, rememberSentImages, type TrayImage, type TrayRefusal, trayFromMessage } from "./composer-images";
+import type { StrayDropPlace } from "./stray-drop";
+import { subscribeTerminalPaste } from "../terminal-paste-request";
+import { toast } from "../toast";
 import { chipText, overMessageLimit, pasteRefusal, type TrayPaste, trayPaste, trayPastesFromMessage, windowRefusal } from "./composer-pastes";
 import { AttachmentTray } from "./AttachmentTray";
 import { chatTextScaleStyle, useChatTextScale } from "./chat-text-size";
@@ -27,6 +34,9 @@ import HarnessStashStrip from "./HarnessStashStrip";
 import { HarnessIcon } from "./HarnessIcon";
 import { caretOnFirstLine, caretOnLastLine, type HistoryPrompt } from "./composer-keys";
 import { _resetComposerStash, MAX_STASHED_DRAFTS, popStashedDraft, stashDraft, stashedDrafts } from "./composer-stash";
+import { CHAT_DRAFT_STORAGE_PREFIX, noteDraftProject, registerUnsentDraftSource, unsentDraftsChanged } from "./unsent-drafts";
+
+const NO_ACCOUNTS: readonly HarnessComposerAccount[] = [];
 
 const NO_ACCOUNT_MESSAGE = {
 	none: "harness.noAccount",
@@ -38,7 +48,7 @@ const NO_ACCOUNT_MESSAGE = {
 
 /** Only an added chat's plain text survives a reload of this window. Attachments stay in the bounded tray. */
 const drafts = new Map<string, string>();
-const draftKey = (id: string) => `dev3-chat-draft:${id}`;
+const draftKey = (id: string) => `${CHAT_DRAFT_STORAGE_PREFIX}${id}`;
 
 function textDraft(id: string): string {
 	const text = drafts.get(id);
@@ -48,6 +58,7 @@ function textDraft(id: string): string {
 
 function rememberText(id: string, text: string): void {
 	drafts.set(id, text);
+	unsentDraftsChanged();
 	if (harnessOwnerTaskId(id) === id) return;
 	try {
 		// A full store must not restore an older draft after a reload.
@@ -72,6 +83,7 @@ export const MAX_DRAFT_ATTACHMENT_BYTES = 32 * 1024 * 1024;
 /** Pasted text counts as it sits in memory: two bytes a character. */
 const draftBytes = ({ images, pastes }: Attachments) => images.reduce((bytes, image) => bytes + image.bytes, 0) + pastes.reduce((bytes, paste) => bytes + paste.text.length * 2, 0);
 export function rememberAttachmentDraft(taskId: string, draft: Attachments): void {
+	unsentDraftsChanged();
 	attachmentDrafts.delete(taskId);
 	clearedDrafts.delete(taskId);
 	if (draft.images.length === 0 && draft.pastes.length === 0) return void pinnedDrafts.delete(taskId);
@@ -110,6 +122,15 @@ interface Browse {
 	copies: Map<string, HistoryCopy>;
 }
 const browses = new Map<string, Browse>();
+
+// What every chat of this page holds unsent: a pending restart waits for it (`unsent-drafts.ts`).
+registerUnsentDraftSource(function* () {
+	for (const [chatKey, text] of drafts) if (text.trim()) yield { chatKey, kind: "text" as const };
+	for (const chatKey of attachmentDrafts.keys()) yield { chatKey, kind: "attachments" as const };
+	for (const [chatKey, browse] of browses) {
+		for (const copy of browse.copies.values()) if (copy.text !== copy.original) yield { chatKey, kind: "text" as const };
+	}
+});
 
 /** The message this window last sent per task, until its turn shows whether the prompt reached the model. */
 const sent = new Map<string, { text: string; runId: string | null } & Attachments>();
@@ -296,8 +317,11 @@ interface HarnessComposerProps {
 	/** The task is hibernated: the composer offers Wake instead of sending. */
 	hibernated?: boolean;
 	onWake?: () => Promise<void>;
-	/** A model for the next turns (null: the account's default); the account is fixed per variant. */
+	onMode: (mode: import("../../shared/dev3-agent").Dev3Mode) => Promise<void>;
+	/** A model for the next turns (null: the account's default). */
 	onModel: (model: HarnessModelRef | null) => Promise<void>;
+	/** Another account for the next turns, with the model and effort it runs there, stored together. */
+	onAccount: (accountId: string, model: HarnessModelRef | null, level: HarnessThinkingLevel | null) => Promise<void>;
 	/** An effort for the next turns (null: the account's default). */
 	onThinkingLevel: (level: HarnessThinkingLevel | null) => Promise<void>;
 	navigate: (route: Route) => void;
@@ -309,7 +333,7 @@ interface HarnessComposerProps {
 	onEditLast?: () => void;
 	onEditEnd?: () => void;
 	/** Set by the composer: images dropped anywhere on the conversation land in its tray. */
-	dropRef?: MutableRefObject<((files: File[]) => void) | null>;
+	dropRef?: MutableRefObject<((files: File[], place?: StrayDropPlace) => void) | null>;
 	/** Set by the composer while a turn runs: the view's Escape stops it exactly as Stop does. */
 	stopRef?: MutableRefObject<(() => void) | null>;
 	/** The user's own prompts in this chat, newest first: ↑ and ↓ recall them as editable copies. */
@@ -317,7 +341,7 @@ interface HarnessComposerProps {
 }
 const NO_HISTORY: readonly HistoryPrompt[] = [];
 
-function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onModel, onThinkingLevel, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, dropRef, stopRef, history = NO_HISTORY }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onMode, onModel, onAccount, onThinkingLevel, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, dropRef, stopRef, history = NO_HISTORY }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => textDraft(taskId));
 	const [images, setImages] = useState<TrayImage[]>(() => attachmentDrafts.get(taskId)?.images ?? []);
@@ -351,6 +375,9 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const ownInputRef = useRef<HTMLTextAreaElement>(null);
 	const inputRef = givenInputRef ?? ownInputRef;
 	const { choice, account } = composer;
+	const accounts = composer.accounts ?? NO_ACCOUNTS;
+	// The settings chip also stands in for an account that can no longer run, when another one can.
+	const switchable = !choice && accounts.some((entry) => entry.signedIn && entry.id !== account?.id);
 	const running = runningRunId !== null;
 
 	useEffect(() => {
@@ -448,6 +475,14 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const textRef = useRef(text);
 	textRef.current = text;
 	const editingRef = useRef(editing);
+	// An edit in progress lives only in the box: the draft memory keeps the draft it borrowed the box from.
+	useEffect(() => {
+		noteDraftProject(taskId, projectId);
+		return registerUnsentDraftSource(() => {
+			const box = textRef.current;
+			return editingRef.current && box.trim() && box !== original.current ? [{ chatKey: taskId, kind: "text" as const }] : [];
+		});
+	}, [taskId, projectId]);
 	editingRef.current = editing;
 	const shownTask = useRef(taskId);
 	shownTask.current = taskId;
@@ -511,9 +546,15 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		inputRef.current?.focus();
 	};
 	const attachable = !!choice && !newerVersion && !hibernated;
+	// The note above the box says why; the tray points at it rather than the drop doing nothing.
+	const refuseFiles = (files: File[]) => files.length > 0 && setRefused(["unavailable"]);
 	useEffect(() => {
 		if (!dropRef) return;
-		dropRef.current = attachable ? (files) => void attach(files) : null;
+		dropRef.current = (files, place) => {
+			if (!attachable) return void refuseFiles(files);
+			if (place !== "drawer") return void attach(files);
+			if (files.length > 0) setRefused(["drawer"]);
+		};
 		return () => {
 			dropRef.current = null;
 		};
@@ -526,6 +567,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		if (copy) copy.text = value;
 		// An edit's text is not the draft: the draft is what comes back afterwards.
 		else if (!editing) rememberText(taskId, value);
+		if (copy || editing) unsentDraftsChanged();
 		if (error) setError(null);
 	};
 
@@ -677,11 +719,51 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		);
 	};
 
+	const accountSwitch = useRef<Promise<AccountSwitchPlan> | null>(null);
 	const chooseModel = (model: HarnessModelRef | null) => {
 		onModel(model).catch((err) => setError(t("harness.modelChangeFailed", { error: String((err as Error)?.message ?? err) })));
 	};
+	/**
+	 * Lists the new account's models first: the model stays when it is there, else that account's default runs, and the
+	 * effort is clamped the way pi would. The chip says what changed; a list that cannot be read changes nothing.
+	 */
+	const chooseAccount = (accountId: string): Promise<AccountSwitchPlan> => {
+		setError(null);
+		const switching = (async () => {
+			try {
+				const plan = planAccountSwitch(choice, await loadHarnessModels(accountId));
+				await onAccount(accountId, plan.model, plan.level);
+				return plan;
+			} catch (err) {
+				setError(t("harness.accountChangeFailed", { error: String((err as Error)?.message ?? err) }));
+				throw err;
+			}
+		})();
+		accountSwitch.current = switching;
+		const settled = () => {
+			if (accountSwitch.current === switching) accountSwitch.current = null;
+		};
+		switching.then(settled, settled);
+		return switching;
+	};
 	const chooseThinkingLevel = (level: HarnessThinkingLevel | null) => {
 		onThinkingLevel(level).catch((err) => setError(t("harness.effortChangeFailed", { error: String((err as Error)?.message ?? err) })));
+	};
+	// Shift+↑/↓ steps lead the saved level, so the chip and the next press never read a stale one.
+	const effortSteps = usePendingEffort(choice?.thinkingLevel ?? null);
+	const [effortSaid, setEffortSaid] = useState("");
+	const shownChoice = choice && effortSteps.current !== choice.thinkingLevel ? { ...choice, thinkingLevel: effortSteps.current } : choice;
+	/** One effort step for the next message; false when the model has no effort, so the key keeps selecting text. */
+	const stepEffortBy = (direction: 1 | -1): boolean => {
+		const model = nextModelOf(choice, models);
+		const levels = model?.thinkingLevels ?? [];
+		if (!choice || levels.length <= 1) return false;
+		const level = stepEffort(levels, effortSteps.latest.current, defaultEffortOf(model, choice.effortDefaults), direction);
+		if (level !== undefined && effortSteps.pick(level)) {
+			chooseThinkingLevel(level);
+			setEffortSaid(t("harness.effortNow", { level: t(effortLabelKey(level)) }));
+		}
+		return true;
 	};
 	// The chip needs the model's name, window and effort levels: listed once per account, then on each open.
 	useEffect(() => {
@@ -689,6 +771,30 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	}, [choice?.accountId]);
 
 	const writable = !!choice && !newerVersion && !hibernated;
+
+	// The file explorer's Insert path, addressed to the task: a chat on screen takes it at the caret.
+	// A chat tab mounts only while selected, and then the task's terminal (background) does not listen.
+	const insertPath = useRef<(inserted: string) => void>(() => {});
+	insertPath.current = (inserted) => {
+		const input = inputRef.current;
+		if (!input) return;
+		if (!writable) return void toast.info(t(hibernated ? "harness.insertPathUnavailable" : "harness.insertPathBlocked"));
+		const current = textRef.current;
+		const start = Math.min(input.selectionStart ?? current.length, current.length);
+		const end = Math.min(input.selectionEnd ?? start, current.length);
+		const before = current.slice(0, start);
+		const after = current.slice(end);
+		const body = /^\s/.test(after) ? inserted.trimEnd() : inserted;
+		const piece = (before && !/\s$/.test(before) ? " " : "") + body;
+		const caretAt = start + piece.length;
+		updateText(before + piece + after);
+		setCaret(caretAt);
+		requestAnimationFrame(() => {
+			input.focus();
+			input.setSelectionRange(caretAt, caretAt);
+		});
+	};
+	useEffect(() => subscribeTerminalPaste(harnessOwnerTaskId(taskId), (inserted) => insertPath.current(inserted), "message"), [taskId]);
 
 	const wake = async () => {
 		if (!onWake || waking) return;
@@ -704,7 +810,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	};
 	// Text typed after a paste can still pass the limit: Send waits, and the tray says why (review 2701 W1).
 	const overLimit = pastes.length > 0 && overMessageLimit(text, pastes);
-	const chosenModel = choice?.model ? models?.find((model) => model.provider === choice.model?.provider && model.id === choice.model?.id) : models?.[0];
+	const chosenModel = nextModelOf(choice, models);
 	// Checked again on every model switch: the same draft goes to a model whose context holds it.
 	const tooBig = overLimit ? null : windowRefusal(text, pastes, chosenModel);
 	const overAttachments = overAttachmentLimits({ images, pastes });
@@ -1026,11 +1132,23 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		if (!canSend) return;
 		setSending(true);
 		setError(null);
+		// Enter right after an account pick sends on that account: never ahead of its save, never after it failed.
+		const switching = accountSwitch.current;
+		if (switching && !(await switching.then(() => true, () => false))) {
+			setSending(false);
+			return;
+		}
 		sent.set(taskId, { text, images, pastes, runId: null });
 		try {
-			const { runId } = await api.request.sendHarnessMessage({ projectId, taskId, text, ...payload() });
-			rememberSentImages(taskId, runId, images);
+			const result = await api.request.sendHarnessMessage({ projectId, taskId, text, ...payload() });
 			clearDraft();
+			// dev3 restarts for an update: the message waits in the queue and goes once it is back.
+			if ("queued" in result) {
+				sent.delete(taskId);
+				return;
+			}
+			const { runId } = result;
+			rememberSentImages(taskId, runId, images);
 			const mine = sent.get(taskId);
 			if (mine?.text === text) mine.runId = runId;
 			setSentRunId(runId);
@@ -1097,6 +1215,13 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			stashOrRestore();
 			return;
 		}
+		if (writable && !e.nativeEvent.isComposing) {
+			const direction = matchesShortcut(e.nativeEvent, "harness-effort-up", { typing: false }) ? 1 : matchesShortcut(e.nativeEvent, "harness-effort-down", { typing: false }) ? -1 : 0;
+			if (direction && stepEffortBy(direction)) {
+				e.preventDefault();
+				return;
+			}
+		}
 		// Tab with a draft while the agent works: the message waits for after this run. An empty box keeps Tab for focus.
 		if (steering && !e.nativeEvent.isComposing && matchesShortcut(e.nativeEvent, "harness-queue", { typing: false })) {
 			e.preventDefault();
@@ -1133,7 +1258,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
 		const files = filesOf(e.clipboardData?.files);
 		if (files.length === 0) return pasteText(e);
-		if (!attachable) return;
+		if (!attachable) return void refuseFiles(files);
 		// A page's caption still pastes; a copied file's own name is not text the user meant (review 2693 N6).
 		const pasted = e.clipboardData.types.includes("text/plain") ? e.clipboardData.getData("text/plain").trim() : "";
 		const names = new Set(files.map((file) => file.name));
@@ -1164,6 +1289,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		e.stopPropagation();
 		setDragging(false);
 		if (attachable) void attach(filesOf(e.dataTransfer.files));
+		else refuseFiles(filesOf(e.dataTransfer.files));
 	};
 
 	return (
@@ -1198,8 +1324,8 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 				{!choice && !hibernated && (
 					<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-2" data-testid="harness-no-account">
 						<span>{t(NO_ACCOUNT_MESSAGE[account?.status ?? "none"])}</span>
-						{/* Settings can sign an account in, never bring a removed or foreign one back to this task. */}
-						{(!account || account.status === "signed-out") && (
+						{/* Settings can sign an account in; another signed-in account is one pick away in the settings chip. */}
+						{(!account || account.status === "signed-out" || !switchable) && (
 							<button
 								type="button"
 								className="px-2.5 py-1 text-xs"
@@ -1260,6 +1386,9 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 					<div className="px-1 pt-1 empty:hidden">
 						<AttachmentTray images={images} pastes={pastes} refused={[...new Set([...refused, ...overAttachments, ...(overLimit ? ["messageTotal" as const] : [])])]} tooBig={tooBig} blindModel={blindModel} onRemoveImage={removeImage} onRemovePaste={removePaste} />
 					</div>
+					<span className="sr-only" aria-live="polite" data-testid="harness-effort-announce">
+						{effortSaid}
+					</span>
 					<textarea
 						ref={inputRef}
 						rows={1}
@@ -1282,7 +1411,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 						style={chatTextScaleStyle(textScale)}
 						data-testid="harness-composer-input"
 					/>
-					<div className={`flex min-w-0 items-center gap-1.5 ${COMPOSER_ROW_GAP}`}>
+					<div className={`flex min-w-0 items-center gap-1.5 ${COMPOSER_ROW_GAP} ${steering ? "flex-wrap" : ""}`}>
 						{choice && (
 							<>
 								<button
@@ -1314,12 +1443,17 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 								/>
 								<HarnessSettingsChip
 									account={account}
-									choice={choice}
+									choice={shownChoice}
+									accounts={accounts}
+									onAccount={chooseAccount}
 									models={models}
 									modelsFailed={modelsFailed}
 									running={running}
 									disabled={!writable}
 									onOpen={loadModels}
+									mode={composer.mode}
+									modeLocked={composer.modeLocked}
+									onMode={onMode}
 									onModel={chooseModel}
 									onThinkingLevel={chooseThinkingLevel}
 									open={chipOpen}
@@ -1328,9 +1462,29 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 								<ComposerUsageMeter usage={usage} usageError={usageError} contextWindow={chosenModel?.contextWindow} onOpen={() => void refreshHarnessUsage(projectId, taskId)} openSignal={usageOpen} />
 							</>
 						)}
+						{switchable && (
+							<HarnessSettingsChip
+								account={account}
+								choice={null}
+								accounts={accounts}
+								onAccount={chooseAccount}
+								models={null}
+								modelsFailed={false}
+								running={running}
+								disabled={newerVersion || hibernated}
+								onOpen={() => {}}
+								mode={composer.mode}
+								modeLocked={composer.modeLocked}
+								onMode={onMode}
+								onModel={chooseModel}
+								onThinkingLevel={chooseThinkingLevel}
+								open={chipOpen}
+								triggerClassName={PILL_HIT_TARGET}
+							/>
+						)}
 						{!choice && <span className="flex-1" />}
 						{steering ? (
-							<>
+							<div className={`ms-auto flex items-center gap-1.5 ${COMPOSER_ROW_GAP}`}>
 								<button
 									type="button"
 									onClick={() => void enqueue()}
@@ -1365,7 +1519,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 								>
 									<HarnessIcon name="stopDisc" className="size-2.5 text-fg-2" />
 								</button>
-							</>
+							</div>
 						) : running ? (
 							<button
 								type="button"

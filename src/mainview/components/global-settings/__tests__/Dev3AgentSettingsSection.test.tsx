@@ -14,11 +14,11 @@ const baseSettings: GlobalSettings = {
 	updateChannel: "stable",
 };
 
-function renderSection(settings: Partial<GlobalSettings>, onChange = vi.fn()) {
+function renderSection(settings: Partial<GlobalSettings>, onChange = vi.fn(), onAutoCopy = vi.fn()) {
 	const view = render(
-		<Dev3AgentSettingsSection t={identityT as never} globalSettings={{ ...baseSettings, ...settings }} onResponseStyleChange={onChange} />,
+		<Dev3AgentSettingsSection t={identityT as never} globalSettings={{ ...baseSettings, ...settings }} onResponseStyleChange={onChange} onAutoCopyToggle={onAutoCopy} />,
 	);
-	return { onChange, ...view };
+	return { onChange, onAutoCopy, ...view };
 }
 
 describe("Dev3AgentSettingsSection", () => {
@@ -60,5 +60,20 @@ describe("Dev3AgentSettingsSection", () => {
 		renderSection({ experimentalOwnHarness: true, harnessResponseStyle: "minimal" });
 		expect(screen.getByTestId("harness-response-style-minimal").getAttribute("aria-checked")).toBe("true");
 		expect(screen.getByTestId("harness-response-style-balanced").getAttribute("aria-checked")).toBe("false");
+	});
+
+	it("copies a finished selection automatically unless the user turned it off", async () => {
+		const user = userEvent.setup();
+		const { onAutoCopy, unmount } = renderSection({ experimentalOwnHarness: true });
+		const toggle = within(document.getElementById("settings-entry-harness-auto-copy-selection") as HTMLElement).getByRole("switch", { name: "settings.harnessAutoCopySelection" });
+		expect(toggle.getAttribute("aria-checked")).toBe("true");
+		await user.click(toggle);
+		expect(onAutoCopy).toHaveBeenCalledWith(false);
+		unmount();
+		const off = renderSection({ experimentalOwnHarness: true, harnessAutoCopySelection: false });
+		const stored = screen.getByRole("switch", { name: "settings.harnessAutoCopySelection" });
+		expect(stored.getAttribute("aria-checked")).toBe("false");
+		await user.click(stored);
+		expect(off.onAutoCopy).toHaveBeenCalledWith(true);
 	});
 });

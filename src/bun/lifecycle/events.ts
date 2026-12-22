@@ -162,6 +162,14 @@ export type LifecycleEvent =
 		 * script or remove the worktree/branch it just protected.
 		 */
 		preserveWorkspace?: boolean;
+		/** The refusal found this task's terminal still running: it is not this run's to stop. */
+		preserveTerminal?: boolean;
+	}
+	| {
+		/** The prepared task could not be saved, while its agent already runs: it is kept, never torn down. */
+		type: "preparedPersistFailed";
+		runId: string;
+		error: string;
 	}
 	| {
 		type: "preparationCancelled";

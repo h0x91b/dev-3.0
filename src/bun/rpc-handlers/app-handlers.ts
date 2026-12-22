@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve as resolvePath } from "node:path";
 import { PATHS, Updater, Utils } from "../electrobun-platform";
 import { getLaunchLocationIssue as detectLaunchLocation, installBundleCopy, scheduleRelaunch } from "../launch-location";
+import { restartWhenIdle } from "../restart-gate";
 import { readHostClipboardImage } from "../clipboard-image-reader";
 import { resolveDroppedFilePath as resolveDragPath, type DroppedFile } from "../drag-file-paths";
 import type { AgentSkillInfo, LaunchLocationIssue, AutoConfigureResult, BoardCopyOffer, ChangelogEntry, ExternalApp, FolderEntry, FolderListing, GitInitOffer, Project, SharedArtifact, TipState, UpdatePopoverPreview } from "../../shared/types";
@@ -87,24 +88,37 @@ async function getLaunchLocationIssue(): Promise<LaunchLocationIssue> {
 
 // "Move to Applications" from the launch-location gate. On success the app quits a beat
 // later (so this reply reaches the renderer) and a detached helper reopens the new copy.
-async function moveAppToApplications(): Promise<{ ok: true; destination: string } | { ok: false; error: string }> {
+// The copy goes now; the relaunch is a restart, so it waits for dev3 Agent work (restart-gate.ts).
+async function moveAppToApplications(): Promise<{ ok: true; destination: string; waiting?: number; drafts?: number } | { ok: false; error: string }> {
 	const issue = await getLaunchLocationIssue();
 	if (!issue) return { ok: false, error: "dev3 is not running from an installer location." };
 	log.info("→ moveAppToApplications", { from: issue.bundlePath, to: issue.destination });
+	let launch: string;
 	try {
-		const { launch, replaced } = await installBundleCopy(issue.bundlePath, issue.destination);
-		log.info("moveAppToApplications: relaunching", { launch, replaced, eject: issue.volumePath });
-		scheduleRelaunch(launch, issue.volumePath);
+		const installed = await installBundleCopy(issue.bundlePath, issue.destination);
+		launch = installed.launch;
+		log.info("moveAppToApplications: copied", { launch, replaced: installed.replaced });
 	} catch (err) {
 		const error = err instanceof Error ? err.message : String(err);
 		log.error("moveAppToApplications failed", { error });
 		return { ok: false, error };
 	}
-	setTimeout(() => {
-		markQuitConfirmed();
-		Utils.quit();
-	}, 300);
-	return { ok: true, destination: issue.destination };
+	try {
+		const outcome = await restartWhenIdle("move-to-applications", async () => {
+			log.info("moveAppToApplications: relaunching", { launch, eject: issue.volumePath });
+			scheduleRelaunch(launch, issue.volumePath);
+			setTimeout(() => {
+				markQuitConfirmed();
+				Utils.quit();
+			}, 300);
+			return { restarting: true };
+		});
+		return "waiting" in outcome ? { ok: true, destination: issue.destination, waiting: outcome.waiting, drafts: outcome.drafts } : { ok: true, destination: issue.destination };
+	} catch (err) {
+		const error = err instanceof Error ? err.message : String(err);
+		log.error("moveAppToApplications: relaunch failed", { error });
+		return { ok: false, error };
+	}
 }
 
 // Renderer-initiated quit (Cmd+Q). WKWebView swallows the native menu Cmd+Q

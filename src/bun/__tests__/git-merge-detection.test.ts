@@ -22,8 +22,9 @@ vi.mock("../spawn", async () => {
 	return createSpawnMock(() => ghPrListResponse);
 });
 
-import { isBranchMergedViaGitHubPR, isContentMergedInto, runGitPipe } from "../git";
-import { createTestRepo, cleanup, makeTaskCommits, g, spawnedCommands, type TestRepo } from "./git-test-helpers";
+import { commitOnRefAsOf, isBranchMergedViaGitHubPR, isContentMergedInto, runGitPipe } from "../git";
+import { createTestRepo, cleanup, makeTaskCommits, g, GIT_ENV, spawnedCommands, type TestRepo } from "./git-test-helpers";
+import { execSync } from "child_process";
 
 // Anything that would put a shell (or WSL) between us and git.
 const SHELLS = /^(bash|sh|zsh|dash|cmd|cmd\.exe|powershell|powershell\.exe|pwsh|wsl|wsl\.exe)$/i;
@@ -695,5 +696,45 @@ describe("isBranchMergedViaGitHubPR", () => {
 
 		const result = await isBranchMergedViaGitHubPR(repo.local);
 		expect(result).toBe(false);
+	});
+});
+
+// A declined completion answers only the merge that existed when the user declined:
+// the base is judged as it stood then, fetched or not, so a later merge still asks.
+describe("commitOnRefAsOf", () => {
+	let repo: TestRepo;
+
+	beforeEach(() => {
+		repo = createTestRepo();
+	});
+
+	afterEach(() => {
+		cleanup(repo);
+	});
+
+	const at = (iso: string) => ({ ...GIT_ENV, GIT_COMMITTER_DATE: iso, GIT_AUTHOR_DATE: iso });
+
+	it("judges a squash merge against the base as it stood at the decline, not as fetched later", async () => {
+		g("git checkout -b task-branch", repo.local);
+		makeTaskCommits(repo.local);
+		g("git push -u origin task-branch", repo.local);
+		g("git checkout main", repo.local);
+		execSync('git commit --allow-empty -m "base before"', { cwd: repo.local, env: at("2026-12-21T10:00:00Z"), stdio: "pipe" });
+		g("git merge --squash task-branch", repo.local);
+		execSync('git commit -m "squash: task (#1)"', { cwd: repo.local, env: at("2026-12-21T10:05:00Z"), stdio: "pipe" });
+		g("git push origin main", repo.local);
+		g("git checkout task-branch", repo.local);
+
+		const beforeMerge = await commitOnRefAsOf(repo.local, "origin/main", new Date("2026-12-21T10:02:00Z"));
+		const afterMerge = await commitOnRefAsOf(repo.local, "origin/main", new Date("2026-12-21T10:06:00Z"));
+		expect(beforeMerge).toBe(g("git rev-parse origin/main~1", repo.local).trim());
+		expect(afterMerge).toBe(g("git rev-parse origin/main", repo.local).trim());
+		expect(await isContentMergedInto(repo.local, beforeMerge!)).toBe(false);
+		expect(await isContentMergedInto(repo.local, afterMerge!)).toBe(true);
+	});
+
+	it("answers null before the ref's first commit and for an unknown ref", async () => {
+		expect(await commitOnRefAsOf(repo.local, "origin/main", new Date("2000-01-01T00:00:00Z"))).toBeNull();
+		expect(await commitOnRefAsOf(repo.local, "origin/nope", new Date())).toBeNull();
 	});
 });

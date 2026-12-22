@@ -13,6 +13,7 @@ import ClaudeModsSection from "../components/global-settings/ClaudeModsSection";
 import DeveloperToolsSection from "../components/global-settings/DeveloperToolsSection";
 import EpicsSettingsSection from "../components/global-settings/EpicsSettingsSection";
 import ExtensionsSettingsSection from "../components/global-settings/ExtensionsSettingsSection";
+import HarnessMcpSection from "../components/global-settings/HarnessMcpSection";
 import KeyboardSettingsSection from "../components/global-settings/KeyboardSettingsSection";
 import ModelCatalogSection from "../components/global-settings/ModelCatalogSection";
 import NotificationSettingsSection from "../components/global-settings/NotificationSettingsSection";
@@ -165,6 +166,7 @@ function BuiltinDev3AgentSection() {
 			t={s.t}
 			globalSettings={s.globalSettings}
 			onResponseStyleChange={s.handleHarnessResponseStyleChange}
+			onAutoCopyToggle={s.handleHarnessAutoCopyToggle}
 		/>
 	);
 }
@@ -216,7 +218,10 @@ function BuiltinModelsSection() {
 function BuiltinExtensionsSection() {
 	const s = useSettingsController();
 	return (
-		<ExtensionsSettingsSection t={s.t} />
+		<>
+			<ExtensionsSettingsSection t={s.t} />
+			{s.globalSettings.experimentalOwnHarness === true && <HarnessMcpSection t={s.t} />}
+		</>
 	);
 }
 

@@ -8,8 +8,9 @@
  */
 
 import { primaryChat } from "./harness-sender";
+import { isDev3Variant } from "../shared/dev3-agent";
 import type { PaneSessionEntry, Project, Task } from "../shared/types";
-import { MAIN_AGENT_NATIVE_REFUSAL, type MainAgentOutcome } from "../shared/main-agent";
+import { DEV3_STAYS_PRIMARY_REFUSAL, MAIN_AGENT_NATIVE_REFUSAL, type MainAgentOutcome } from "../shared/main-agent";
 import type { TaskAgentPane } from "../shared/task-panes";
 import { getAllAgents } from "./agents";
 import { mainPaneEntry, withMainPane } from "../shared/main-pane-entry";
@@ -47,7 +48,7 @@ const choicesCache = new Map<string, { signature: string; at: number; choices: T
  * Stop and Make primary can disappear. Keep its liveness cache shorter than a pane poll.
  */
 export async function mainAgentChoices(task: Task, live: readonly string[]): Promise<TaskAgentPane[] | undefined> {
-	if (taskTerminalBackendIdentity(task) === "native") return undefined;
+	if (taskTerminalBackendIdentity(task) === "native" || isDev3Variant(task)) return undefined;
 	const entries = task.sessionState?.panes ?? [];
 	const candidates = entries.filter((entry) => canBeMainAgent(entry) && live.includes(entry.paneId!));
 	const chatPrimary = !!primaryChat(task);
@@ -79,6 +80,7 @@ export function _resetMainAgentChoicesCacheForTests(): void {
 
 /** Why `paneId` cannot become the main agent, or null when it can. */
 export async function mainAgentRefusal(task: Task, paneId: string): Promise<string | null> {
+	if (isDev3Variant(task)) return DEV3_STAYS_PRIMARY_REFUSAL;
 	if (taskTerminalBackendIdentity(task) === "native") return MAIN_AGENT_NATIVE_REFUSAL;
 	const entry = (task.sessionState?.panes ?? []).find((pane) => pane.paneId === paneId);
 	if (!entry) return `Pane ${paneId} is not an agent pane dev3 launched for this task.`;

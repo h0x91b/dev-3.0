@@ -14,20 +14,24 @@ import { applyChatgptCatalogs, catalogFailureReason, type ChatgptCatalogState } 
 import {
 	HEARTBEAT_INTERVAL_MS,
 	type HarnessModelInfo,
+	type HarnessSteer,
 	type HarnessTurnResult,
 	type HarnessWorkerData,
 	type HarnessWorkerStats,
 	type HostToWorker,
 	type WorkerToHost,
 } from "../harness/protocol";
+import { probeMcpServer } from "../harness/mcp-turn";
 import { runSignIn, type SignInHandle, type SignInRuntime, signInProviders } from "../harness/sign-in-runner";
 import { type HarnessTurnHandle, type PiModule, startHarnessTurn } from "../harness/turn";
+import { TaskWatchCalls } from "../harness/task-watch-tool";
 import { inheritWorkerEnvInSpawns } from "../harness/worker-spawn-env";
 
 const config = workerData as HarnessWorkerData;
 const live = new Map<string, HarnessTurnHandle>();
+const taskWatchCalls = new TaskWatchCalls((message) => post(message));
 /** Turns waiting for pi to load. An abort that arrives meanwhile is kept, not dropped. */
-const loading = new Set<string>();
+const loading = new Map<string, HarnessSteer[]>();
 const abortedWhileLoading = new Set<string>();
 let piModule: Promise<PiModule> | null = null;
 let turnsServed = 0;
@@ -200,6 +204,10 @@ process.on("unhandledRejection", (reason) =>
 setInterval(() => post({ type: "heartbeat", at: Date.now() }), HEARTBEAT_INTERVAL_MS);
 
 parentPort?.on("message", async (request: HostToWorker) => {
+	if (request.op === "next-step") {
+		live.get(request.runId)?.nextStep();
+		return;
+	}
 	if (request.op === "abort") {
 		const handle = live.get(request.runId);
 		if (handle) await handle.abort(request.graceMs);
@@ -207,17 +215,34 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		return;
 	}
 	if (request.op === "steer") {
-		live.get(request.runId)?.steer(request.steer);
+		const queued = loading.get(request.runId);
+		if (queued) queued.push(request.steer);
+		else live.get(request.runId)?.steer(request.steer);
 		return;
 	}
 	if (request.op === "cancel-steer") {
-		// A turn still loading pi dropped its steers: nothing of it can reach the model.
+		const queued = loading.get(request.runId);
+		if (queued) {
+			const index = queued.findIndex(steer => steer.id === request.steerId);
+			if (index >= 0) queued.splice(index, 1);
+			post({ type: "steer-cancelled", requestId: request.requestId, outcome: "cancelled" });
+			return;
+		}
 		const handle = live.get(request.runId);
 		post({ type: "steer-cancelled", requestId: request.requestId, outcome: handle ? handle.cancelSteer(request.steerId) : "not-running" });
 		return;
 	}
+	if (request.op === "abort-tool") {
+		const handle = live.get(request.runId);
+		post({ type: "tool-aborted", requestId: request.requestId, outcome: handle ? handle.abortToolCall(request.toolCallId, request.subagentId) : "not-running" });
+		return;
+	}
 	if (request.op === "confirm-answer") {
 		live.get(request.runId)?.answerConfirm(request);
+		return;
+	}
+	if (request.op === "task-watch-reply") {
+		taskWatchCalls.reply(request.callId, request.reply);
 		return;
 	}
 	if (request.op === "stats") {
@@ -228,13 +253,25 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		post({ type: "models", requestId: request.requestId, ...(await listModels()) });
 		return;
 	}
+	if (request.op === "mcp-probe") {
+		let result: Awaited<ReturnType<typeof probeMcpServer>>;
+		try {
+			result = await probeMcpServer(await whileLoadingCode(loadPi), request.server, request.secrets);
+		} catch (error) {
+			piModule = null;
+			result = { ok: false, error: `pi did not load: ${String((error as Error)?.message ?? error)}`, durationMs: 0 };
+		}
+		post({ type: "mcp-probe", requestId: request.requestId, result });
+		return;
+	}
 	if (request.op !== "turn") {
 		await handleSignIn(request);
 		return;
 	}
 	const { runId } = request.request;
 	let pi: PiModule;
-	loading.add(runId);
+	const queued: HarnessSteer[] = [];
+	loading.set(runId, queued);
 	try {
 		pi = await whileLoadingCode(loadPi);
 	} catch (error) {
@@ -261,18 +298,22 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		{ ...request.request, taskEnv, taskEnvUnset: config.piOnlyEnvKeys ?? [] },
 		(event) => post({ type: "event", runId, event }),
 		{
+			onBatch: (leaf, compactInstructions) => post({ type: "batch-complete", runId, leaf, compactInstructions }),
 			onSession: (session) => {
 				sessionsCreated += 1;
 				sessionGone.register(session, undefined);
 			},
 			whileLoadingCode,
 			onConfirm: (message) => post({ ...message, runId }),
+			...(request.request.taskWatch ? { callTaskWatch: (call: Parameters<TaskWatchCalls["call"]>[1]) => taskWatchCalls.call(runId, call) } : {}),
 			prepareRuntime: (runtime) => applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: false, onError: onCatalogError }),
 		},
 	);
 	live.set(runId, handle);
+	for (const steer of queued) handle.steer(steer);
 	const result = await handle.done;
 	live.delete(runId);
+	taskWatchCalls.endRun(runId);
 	turnsServed += 1;
 	post({ type: "result", runId, result });
 });

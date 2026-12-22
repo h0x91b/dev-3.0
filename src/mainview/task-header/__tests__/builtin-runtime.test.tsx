@@ -63,9 +63,9 @@ describe("runtime items", () => {
 		expect(order()).toEqual(["open-in", "file-explorer", "ports", "images", "artifacts"]);
 	});
 
-	it("gives a dev3 task its scripts and dev server, which run headless, but no file explorer, which needs a terminal", () => {
+	it("gives a dev3 task the same runtime bar, file explorer included: it sits beside the conversation", () => {
 		renderRuntime({ task: { ...baseTask, agentId: "builtin-dev3" } as Task });
-		expect(order()).toEqual(["open-in", "scripts", "dev-server", "ports", "images", "artifacts"]);
+		expect(order()).toEqual(["open-in", "file-explorer", "scripts", "dev-server", "ports", "images", "artifacts"]);
 	});
 
 	it("draws nothing on the narrow summary bar", () => {

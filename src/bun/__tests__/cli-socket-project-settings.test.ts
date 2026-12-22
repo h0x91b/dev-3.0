@@ -1,5 +1,5 @@
 import { setOwnHarnessEnabled } from "../harness-visibility";
-import { harnessSenderEnv } from "../harness-sender";
+import { dev3AgentProofEnv, harnessSenderEnv } from "../harness-sender";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Project, ProjectSettingsUpdate, Task } from "../../shared/types";
 
@@ -96,6 +96,22 @@ describe("projects.settings.set", () => {
 		await expect(set(claim(first))).rejects.toThrow(/^project-setting-forbidden: /);
 		expect(update).not.toHaveBeenCalled();
 		await expect(set(claim(second))).resolves.toMatchObject({ value: false });
+		expect(update).toHaveBeenCalledTimes(1);
+	});
+
+	it("gives a dev3 coordinator's switches only to a caller proving it is the task's own agent", async () => {
+		const owner = taskOf("coordinator")!;
+		owner.task.agentId = "builtin-dev3";
+		owner.task.sessionState = { panes: [{ paneId: "%7", main: false }] } as unknown as Task["sessionState"];
+		resolveTask.mockResolvedValue(owner);
+		const params = { projectId: "proj-1", key: "gitWorkflow", value: false, sourceTaskId: owner.task.id };
+		const forged = { ...params, sourceDev3Proof: "0".repeat(64) };
+		const otherTask = { ...params, sourceDev3Proof: dev3AgentProofEnv("task-2").DEV3_AGENT_PROOF };
+		for (const unproven of [params, { ...params, sourcePaneId: "%7", sourcePid: 42 }, forged, otherTask]) {
+			await expect(set(unproven)).rejects.toThrow(/^project-setting-forbidden: /);
+		}
+		expect(update).not.toHaveBeenCalled();
+		await expect(set({ ...params, sourceDev3Proof: dev3AgentProofEnv(owner.task.id).DEV3_AGENT_PROOF })).resolves.toMatchObject({ value: false });
 		expect(update).toHaveBeenCalledTimes(1);
 	});
 

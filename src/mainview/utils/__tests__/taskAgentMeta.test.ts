@@ -49,4 +49,11 @@ describe("getTaskAgentMeta", () => {
 		expect(meta.agent).toBeNull();
 		expect(meta.configLabel).toBe("");
 	});
+
+	it("names the dev3 chat that took over from the terminal, while dev3 is offered", () => {
+		const dev3: CodingAgent = { id: "builtin-dev3", name: "dev3 Agent", baseCommand: "", configurations: [{ id: "dev3-ask-changes", name: "Ask before changing tools" }], defaultConfigId: "dev3-ask-changes" };
+		const migrated = makeTask({ agentId: "builtin-claude", configId: "c2", primaryChatId: "c1", harnessChats: [{ id: "c1", configId: "dev3-ask-changes", accountId: "a", accountLabel: "A" }] });
+		expect(getTaskAgentMeta(migrated, [claude, dev3]).agent?.id).toBe("builtin-dev3");
+		expect(getTaskAgentMeta(migrated, [claude]).agent?.id).toBe("builtin-claude");
+	});
 });

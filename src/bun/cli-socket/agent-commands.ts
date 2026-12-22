@@ -1,4 +1,4 @@
-import { primaryChat } from "../harness-sender";
+import { terminalIsSecondary } from "../harness-sender";
 import { getPrimaryStopTarget } from "../../shared/types";
 import { AGENT_STATUS_HOOK_EVENTS, SELF_PARKING_HARNESSES, getAgentHookTargetStatus, hookEventStartsTurn, hookMoveKeepsCustomColumn, type AgentStatusHookEvent } from "../../shared/agent-hooks";
 import { CLAUDE_STOP_FAILURE_ERRORS, describeClaudeStopFailure, describeCodexTurnError, type ClaudeStopFailureError } from "../../shared/agent-stop-failure";
@@ -48,7 +48,7 @@ async function handoffSourceOf(task: Task, handle: string): Promise<{ paneId: st
 async function claudeReturnedToInput(event: ClaudeIdleEvent): Promise<void> {
 	await agentPromptLedger.run(event.taskId, async () => {
 		const { project, task } = await resolveTaskFromParams({ projectId: event.projectId, taskId: event.taskId });
-		if (primaryChat(task) || !claudeSessionWatches.isCurrentIdle(event)) return;
+		if (terminalIsSecondary(task) || !claudeSessionWatches.isCurrentIdle(event)) return;
 		if (task.status !== "in-progress" && task.status !== "review-by-ai") return;
 		if (task.hibernated || task.worktreePath !== event.cwd) return;
 		const panes = task.sessionState?.panes ?? [];
@@ -75,7 +75,7 @@ async function codexTurnFailed(failure: CodexTurnFailure): Promise<void> {
 	await agentPromptLedger.run(failure.taskId, async () => {
 		const { project, task } = await resolveTaskFromParams({ projectId: failure.projectId, taskId: failure.taskId });
 		if (task.status !== "in-progress" && task.status !== "review-by-ai") return;
-		if (primaryChat(task) || task.hibernated) return;
+		if (terminalIsSecondary(task) || task.hibernated) return;
 		// A subagent's or `codex exec`'s failed turn says nothing about the user's own conversation.
 		if (!(await isInteractiveCodexConversation(failure.sessionId, await taskCodexHomes(project, task)))) return;
 		log.info("Codex turn ended on an error", { taskId: task.id.slice(0, 8), sessionId: failure.sessionId });
@@ -107,7 +107,7 @@ export const agentHandlers: Record<string, Handler> = {
 						? claudeApprovals.stopBesideBusyMain(task.id, current.status, sessionId)
 						: claudeApprovals.stopParent(task.id, current.status, sessionId, stopTarget);
 				}
-				if (primaryChat(current)) target = null;
+				if (terminalIsSecondary(current)) target = null;
 				if (target && heldForOtherPane(current, target, [sessionId], params.sessionEnded === true ? "SessionEnd" : "Stop")) target = null;
 				const keepCustomColumn = target !== null && hookMoveKeepsCustomColumn(false, target);
 				if (target && (target !== current.status || (current.customColumnId != null && !keepCustomColumn))) {
@@ -173,7 +173,7 @@ export const agentHandlers: Record<string, Handler> = {
 			if (paneConversation && paneConversation !== sessionId) claudeApprovals.endSession(task.id, paneConversation);
 		}).finally(() => scheduleClaudeBackgroundExpiry(task.id, task.projectId));
 		const verdict = noteAgentExited(task.id, sessionId, exitCode);
-		if (primaryChat(task)) {
+		if (terminalIsSecondary(task)) {
 			const { invalidateMainAgentChoices } = await import("../main-agent");
 			invalidateMainAgentChoices(task.id);
 			return { moved: false };
@@ -391,14 +391,14 @@ export const agentHandlers: Record<string, Handler> = {
 			? questionState.resumeStatus : task.status;
 		let target = getAgentHookTargetStatus(event, currentStatus, getPrimaryStopTarget(project.autoReviewEnabled, task.taskType), rememberedResumeStatus);
 		// Only a Stop that would have moved the card may park it; a finished task stays finished.
-		const approvalHold = !primaryChat(task) && event === "Stop" && harness === "codex" && typeof params.approvalHold === "string"
+		const approvalHold = !terminalIsSecondary(task) && event === "Stop" && harness === "codex" && typeof params.approvalHold === "string"
 			&& (target !== null || task.status === "user-questions") ? params.approvalHold : null;
 		if (questionState.pending || approvalHold) target = "user-questions";
 		else if (questionState.resumeStatus && task.status === "user-questions" && event !== "Stop") {
 			target = event === "Interrupt" || event === "SessionEnd" ? "review-by-user" : questionState.resumeStatus;
 		}
 		// A To Do card has no run to report on — not even a pending question.
-		if (primaryChat(task) || task.status === "todo" || agyHold) target = null;
+		if (terminalIsSecondary(task) || task.status === "todo" || agyHold) target = null;
 		if (SELF_PARKING_HARNESSES.has(harness) && task.status === "user-questions" && event !== "UserPromptSubmit") target = null;
 		// An extra pane's Stop beside a main agent still mid-turn does not end the run.
 		if (event === "Stop" && hookPane && target !== null && target !== "user-questions" && mainAgentBusyBeside(task, hookPane)) target = null;
@@ -575,7 +575,7 @@ export const agentHandlers: Record<string, Handler> = {
 		const reason = describeClaudeStopFailure(failure);
 
 		// A To Do task has no turn to park: the failing agent outlived its run.
-		if (primaryChat(task) || task.status === "completed" || task.status === "cancelled" || task.status === "todo") {
+		if (terminalIsSecondary(task) || task.status === "completed" || task.status === "cancelled" || task.status === "todo") {
 			return { task, moved: false, reason };
 		}
 
