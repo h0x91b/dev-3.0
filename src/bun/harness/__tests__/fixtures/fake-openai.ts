@@ -713,7 +713,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			} else if (body.model === "fake-shell-env") {
 				parts = toolCalls([{ name: "bash", args: { command: "echo GEMINI_API_KEY=$GEMINI_API_KEY" } }]);
 			} else if (body.model === "fake-env") {
-				const vars = ["PI_CODING_AGENT_DIR", "ACCOUNT_ONLY", "TASK_ONLY", "PI_OFFLINE", "PI_SKIP_VERSION_CHECK", "PI_TELEMETRY", "DEV3_SUBAGENT"];
+				const vars = ["PI_CODING_AGENT_DIR", "ACCOUNT_ONLY", "TASK_ONLY", "PI_OFFLINE", "PI_SKIP_VERSION_CHECK", "PI_TELEMETRY", "DEV3_SUBAGENT", "AWS_CONFIG_FILE"];
 				parts = toolCalls([{ name: "bash", args: { command: `echo ${vars.map((v) => `${v}=$${v}`).join(" ")}` } }]);
 			} else {
 				parts = toolCalls([{ name: "bash", args: { command: "echo hello-from-tool task=$DEV3_TASK_ID" } }]);

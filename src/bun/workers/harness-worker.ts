@@ -10,6 +10,7 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
 import { AccountFilesRefused, configCommandRefusal, createAccountRuntime, signedInModels, signOutWithoutRuntime } from "../harness/account-dir";
+import { applyBedrockFloor } from "../harness/bedrock-catalog";
 import { applyChatgptCatalogs, catalogFailureReason, type ChatgptCatalogState } from "../harness/chatgpt-catalog";
 import {
 	HEARTBEAT_INTERVAL_MS,
@@ -73,6 +74,7 @@ function loadPi(): Promise<PiModule> {
 		// Without node_modules, `quickjs-wasi/quickjs.wasm` cannot be resolved; the chunk ships a copy.
 		if (config.quickjsWasmPath) pi.setEmbeddedQuickJSWasmPath(config.quickjsWasmPath);
 		pi.registerBunOAuthFlows();
+		pi.registerLazyBedrockProvider();
 		return pi;
 	});
 	return piModule;
@@ -104,6 +106,7 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 	try {
 		const runtime = await createAccountRuntime(pi.ModelRuntime, config.agentDir);
 		await applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: true, onError: onCatalogError });
+		applyBedrockFloor(runtime);
 		const available = await runtime.getAvailable();
 		return { models: signedInModels(available, (provider) => runtime.getProviderAuthStatus(provider)).map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id, ...(model.contextWindow > 0 ? { contextWindow: model.contextWindow } : {}), ...(model.reasoning ? { thinkingLevels: pi.getSupportedThinkingLevels(model) } : {}), ...(model.input?.includes("image") ? { images: true as const } : {}) })) };
 	} catch (error) {
@@ -123,7 +126,7 @@ const cancelledEarly = new Set<string>();
 
 async function handleSignIn(request: Extract<HostToWorker, { op: `sign-${string}` }>): Promise<void> {
 	if (request.op === "sign-in-answer") {
-		signIns.get(request.loginId)?.answer(request.promptId, request.value, request.cancel === true);
+		signIns.get(request.loginId)?.answer(request.promptId, request.value, request.cancel === true, request.env);
 		return;
 	}
 	if (request.op === "sign-in-cancel") {
@@ -289,11 +292,12 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		post({ type: "result", runId, result: unstartedResult(runId, "aborted", pi.VERSION) });
 		return;
 	}
+	// The task's own env still wins over the shell credentials handed back to its commands.
+	const taskEnv = { ...config.toolEnv, ...request.request.taskEnv };
 	const handle = startHarnessTurn(
 		pi,
 		config.agentDir,
-		// The task's own env still wins over the shell credentials handed back to its commands.
-		{ ...request.request, taskEnv: { ...config.toolEnv, ...request.request.taskEnv } },
+		{ ...request.request, taskEnv, taskEnvUnset: config.piOnlyEnvKeys ?? [] },
 		(event) => post({ type: "event", runId, event }),
 		{
 			onBatch: (leaf, compactInstructions) => post({ type: "batch-complete", runId, leaf, compactInstructions }),
@@ -304,7 +308,10 @@ parentPort?.on("message", async (request: HostToWorker) => {
 			whileLoadingCode,
 			onConfirm: (message) => post({ ...message, runId }),
 			...(request.request.taskWatch ? { callTaskWatch: (call: Parameters<TaskWatchCalls["call"]>[1]) => taskWatchCalls.call(runId, call) } : {}),
-			prepareRuntime: (runtime) => applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: false, onError: onCatalogError }),
+			prepareRuntime: async (runtime) => {
+				await applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: false, onError: onCatalogError });
+				applyBedrockFloor(runtime);
+			},
 		},
 	);
 	live.set(runId, handle);

@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import Select, { type SelectOption } from "../Select";
@@ -173,6 +173,50 @@ describe("Select — searchable + creatable", () => {
 		await user.click(openBtn());
 		expect(filterField()).toHaveFocus();
 		expect(screen.getByRole("listbox")).not.toBeNull();
+	});
+
+	it("opens from the closed trigger on a typed letter, seeding the filter so typing just continues", async () => {
+		const user = userEvent.setup();
+		render(<CreatableHarness />);
+		openBtn().focus();
+		await user.keyboard("xh");
+		expect(filterField()).toHaveFocus();
+		expect(filterField()).toHaveValue("xh");
+		expect(screen.getByRole("option", { name: "X-High" })).not.toBeNull();
+		expect(screen.queryByRole("option", { name: "Auto" })).toBeNull();
+	});
+
+	it("steps from the typed text to the first match on ArrowDown, and to the last row on ArrowUp", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		render(<CreatableHarness onChange={onChange} />);
+		await user.click(openBtn());
+		await user.keyboard("x{ArrowDown}{Enter}");
+		expect(onChange).toHaveBeenLastCalledWith("xhigh");
+
+		await user.click(openBtn());
+		await user.keyboard("x{ArrowUp}{Enter}");
+		expect(onChange).toHaveBeenLastCalledWith("x");
+	});
+
+	it("keeps every key of a burst that lands before the filter field takes focus", () => {
+		render(<CreatableHarness />);
+		const trigger = openBtn();
+		trigger.focus();
+		act(() => {
+			for (const key of ["x", "h", "i"]) trigger.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+		});
+		expect(filterField()).toHaveValue("xhi");
+	});
+
+	it("blurs the user's own values in streamer mode: listed, typed and off-list ones, and the filter text", async () => {
+		const user = userEvent.setup();
+		render(<Select value="off-list" options={modes} allowCustom privateValues onChange={() => {}} />);
+		expect(screen.getByText("off-list").closest(".streamer-private")).not.toBeNull();
+		await user.click(openBtn());
+		await user.type(screen.getByRole("combobox"), "typed");
+		expect(screen.getByRole("combobox")).toHaveClass("streamer-private");
+		for (const option of screen.getAllByRole("option")) expect(option.querySelector(".streamer-private")).not.toBeNull();
 	});
 
 	it("filters options loosely, so “xhigh” finds “X-High”", async () => {
@@ -469,5 +513,65 @@ describe("growList", () => {
 		} finally {
 			for (const spy of restore) spy.mockRestore();
 		}
+	});
+});
+
+describe("Select — preferPrefixMatch", () => {
+	const profiles = [
+		{ value: "my-prod", label: "my-prod" },
+		{ value: "prod", label: "prod" },
+		{ value: "prod-admin", label: "prod-admin" },
+		{ value: "staging", label: "staging" },
+	];
+	function renderProfiles(onChange: (v: string) => void, prefer = true) {
+		render(
+			<Select
+				value=""
+				options={profiles}
+				allowCustom
+				preferPrefixMatch={prefer}
+				searchLabel="Profile"
+				onChange={onChange}
+			/>,
+		);
+	}
+
+	it("commits the first row starting with the typed text on Enter", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		renderProfiles(onChange);
+		await user.click(screen.getByRole("button"));
+		await user.type(screen.getByRole("combobox", { name: "Profile" }), "stag");
+		const field = screen.getByRole("combobox", { name: "Profile" });
+		expect(field).toHaveAttribute("aria-activedescendant", screen.getByRole("option", { name: "staging" }).id);
+		await user.keyboard("{Enter}");
+		expect(onChange).toHaveBeenCalledWith("staging");
+	});
+
+	it("prefers an exact name over an earlier row that only contains it", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		renderProfiles(onChange);
+		await user.click(screen.getByRole("button"));
+		await user.type(screen.getByRole("combobox", { name: "Profile" }), "PROD{Enter}");
+		expect(onChange).toHaveBeenCalledWith("prod");
+	});
+
+	it("still commits the typed text when no row starts with it", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		renderProfiles(onChange);
+		await user.click(screen.getByRole("button"));
+		await user.type(screen.getByRole("combobox", { name: "Profile" }), "rod-ad{Enter}");
+		expect(onChange).toHaveBeenCalledWith("rod-ad");
+	});
+
+	it("keeps the typed text without the option", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		renderProfiles(onChange, false);
+		await user.click(screen.getByRole("button"));
+		await user.type(screen.getByRole("combobox", { name: "Profile" }), "stag{Enter}");
+		expect(onChange).toHaveBeenCalledWith("stag");
 	});
 });

@@ -79,6 +79,7 @@ interface ListboxProps {
 	grow?: boolean;
 	maxHeight?: string;
 	renderOption?: (option: SelectOption, where: "row" | "trigger") => ReactNode;
+	privateValues?: boolean;
 	onHover: (index: number) => void;
 	onPick: (index: number) => void;
 	onDismiss: () => void;
@@ -112,6 +113,7 @@ function SelectListbox({
 	grow,
 	maxHeight,
 	renderOption,
+	privateValues,
 	onHover,
 	onPick,
 	onDismiss,
@@ -233,7 +235,7 @@ function SelectListbox({
 					>
 						{/* The lock is the option's state, not its content, so it survives a
 						    caller's renderOption — a custom row must not silently drop it. */}
-						<OverflowScroll className="flex-1" fullText={opt.label}>
+						<OverflowScroll className={privateValues ? "flex-1 streamer-private" : "flex-1"} fullText={privateValues ? undefined : opt.label}>
 							{renderOption && !opt.custom ? (
 								opt.disabled ? (
 									<span className="flex items-center gap-1.5 opacity-70">
@@ -300,7 +302,7 @@ function SelectListbox({
 					autoComplete="off"
 					onChange={(e) => search.onQueryChange(e.target.value)}
 					onKeyDown={search.onKeyDown}
-					className="w-full bg-elevated text-fg text-sm rounded-md px-2.5 py-1.5 border border-edge focus:border-accent outline-none placeholder:text-fg-muted"
+					className={`w-full bg-elevated text-fg text-sm rounded-md px-2.5 py-1.5 border border-edge focus:border-accent outline-none placeholder:text-fg-muted${privateValues ? " streamer-private" : ""}`}
 				/>
 			</div>
 			<div id={listboxId} role="listbox" className="overflow-y-auto overscroll-contain max-h-64">
@@ -309,6 +311,12 @@ function SelectListbox({
 		</div>,
 		document.body,
 	);
+}
+
+/** The next highlighted row. With none highlighted (a creatable list while typing), Down starts at the first, Up at the last. */
+function stepActive(current: number, step: number, last: number): number {
+	if (current === -1) return step > 0 ? 0 : last;
+	return Math.min(last, Math.max(0, current + step));
 }
 
 function Select({
@@ -325,6 +333,7 @@ function Select({
 	inlineSearch,
 	matchOn = "labelAndValue",
 	allowCustom,
+	preferPrefixMatch,
 	placeholder,
 	searchPlaceholder,
 	searchLabel,
@@ -334,6 +343,7 @@ function Select({
 	emptyLabel = "Nothing matches",
 	inputMode,
 	triggerClassName,
+	privateValues,
 }: {
 	id?: string;
 	value: string;
@@ -360,6 +370,10 @@ function Select({
 	/** Let the typed text commit as the value, so a list the app shipped never
 	 *  caps what the user can enter (model ids, modes, budgets). */
 	allowCustom?: boolean;
+	/** For a creatable list where a partial name is rarely meant (AWS profiles):
+	 *  while typing, highlight the exact match, else the first row starting with
+	 *  the query, so Enter takes it. Typed text still commits when none does. */
+	preferPrefixMatch?: boolean;
 	/** Trigger text when nothing is selected. */
 	placeholder?: string;
 	searchPlaceholder?: string;
@@ -377,6 +391,8 @@ function Select({
 	inputMode?: "text" | "decimal";
 	/** Extra classes for the trigger button, such as a larger touch target. */
 	triggerClassName?: string;
+	/** Values are the user's own (profile names, paths): blurred in streamer mode wherever they show. */
+	privateValues?: boolean;
 }) {
 	const [open, setOpen] = useState(false);
 	const [activeIndex, setActiveIndex] = useState(-1);
@@ -414,6 +430,23 @@ function Select({
 	const unfilteredSelectedIndex = (currentCustom ? [currentCustom, ...options] : options).findIndex((o) => o.value === value);
 	const selected = declared ?? currentCustom;
 
+	/** Row to highlight for a fresh query: a creatable list highlights nothing
+	 *  unless `preferPrefixMatch` finds a row the query names. */
+	function typingActiveIndex(q: string): number {
+		if (!allowCustom) return 0;
+		if (!preferPrefixMatch) return -1;
+		const needle = q.trim().toLowerCase();
+		const rows = withSearch && needle ? options.filter((o) => looseIncludes(matchText(o), needle)) : options;
+		const names = (o: SelectOption) => [o.value.toLowerCase(), o.label.toLowerCase()];
+		const exact = rows.findIndex((o) => names(o).includes(needle));
+		return exact >= 0 ? exact : rows.findIndex((o) => names(o).some((n) => n.startsWith(needle)));
+	}
+
+	const seeding = useRef(false);
+	useEffect(() => {
+		seeding.current = false;
+	}, [open]);
+
 	function openList(index = selectedIndex === -1 ? 0 : selectedIndex) {
 		setQuery("");
 		setTyped(false);
@@ -450,7 +483,7 @@ function Select({
 		// instead of taking the first row. While typing, the in-panel rule
 		// applies: a creatable list highlights nothing.
 		if (!text.trim()) setActiveIndex(unfilteredSelectedIndex);
-		else setActiveIndex(allowCustom ? -1 : 0);
+		else setActiveIndex(typingActiveIndex(text));
 		if (!open) {
 			setOpen(true);
 			onOpen?.();
@@ -478,8 +511,7 @@ function Select({
 	}
 
 	function moveActive(step: number) {
-		const last = rowOptions.length - 1;
-		setActiveIndex((i) => Math.min(last, Math.max(0, (i === -1 ? 0 : i) + step)));
+		setActiveIndex((i) => stepActive(i, step, rowOptions.length - 1));
 	}
 
 	function handleSearchKeyDown(e: ReactKeyboardEvent<HTMLInputElement>) {
@@ -514,7 +546,7 @@ function Select({
 				e.preventDefault();
 				if (!open) return openList();
 				const step = e.key === "ArrowDown" ? 1 : -1;
-				setActiveIndex((i) => Math.min(last, Math.max(0, (i === -1 ? 0 : i) + step)));
+				setActiveIndex((i) => stepActive(i, step, last));
 				return;
 			}
 			case "Home":
@@ -534,8 +566,21 @@ function Select({
 				commitOption(activeIndex);
 				return;
 			default: {
-				// With a filter field the panel's input owns typing.
-				if (withSearch || e.key.length !== 1 || e.altKey || e.ctrlKey || e.metaKey) return;
+				if (e.key.length !== 1 || e.altKey || e.ctrlKey || e.metaKey) return;
+				// With a filter field the panel's input owns typing: a key on the closed trigger opens it, seeded.
+				if (withSearch) {
+					if (open) return;
+					e.preventDefault();
+					// Keys landing before the panel's field takes focus extend the seed instead of replacing it.
+					if (seeding.current) setQuery((q) => q + e.key);
+					else {
+						seeding.current = true;
+						openList();
+						setQuery(e.key);
+					}
+					setActiveIndex(allowCustom ? -1 : 0);
+					return;
+				}
 				const match = rowOptions.findIndex((o) => o.label.toLowerCase().startsWith(e.key.toLowerCase()));
 				if (match === -1) return;
 				e.preventDefault();
@@ -651,7 +696,10 @@ function Select({
 					open ? "border-accent" : "border-edge hover:border-edge-active"
 				}${triggerClassName ? ` ${triggerClassName}` : ""}`}
 			>
-				<OverflowScroll className={selected ? "" : "text-fg-muted"} fullText={selected?.label ?? placeholder}>
+				<OverflowScroll
+					className={selected ? (privateValues ? "streamer-private" : "") : "text-fg-muted"}
+					fullText={selected && privateValues ? undefined : (selected?.label ?? placeholder)}
+				>
 					{selected
 						? (renderOption && !selected.custom ? renderOption(selected, "trigger") : selected.label)
 						: (placeholder ?? "")}
@@ -673,6 +721,7 @@ function Select({
 					grow={growList}
 					maxHeight={maxListHeight}
 					renderOption={renderOption}
+					privateValues={privateValues}
 					onHover={setActiveIndex}
 					onPick={commitOption}
 					onDismiss={closeList}
@@ -685,7 +734,7 @@ function Select({
 						// A creatable field highlights nothing while typing: pre-highlighting
 						// the first match makes Enter take a shipped option over the value
 						// the user is in the middle of writing.
-						onQueryChange: (q) => { setQuery(q); setActiveIndex(allowCustom ? -1 : 0); },
+						onQueryChange: (q) => { setQuery(q); setActiveIndex(q.trim() ? typingActiveIndex(q) : allowCustom ? -1 : 0); },
 						onKeyDown: handleSearchKeyDown,
 					} : undefined}
 				/>
