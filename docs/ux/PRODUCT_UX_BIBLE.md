@@ -13,7 +13,7 @@ Last updated: see `git log -- docs/ux/PRODUCT_UX_BIBLE.md` — a date written by
 
 Canonical UX architecture reference for dev-3.0. It defines how the app organizes navigation, screens, surfaces, actions, and design-token roles, and **where** new features should live. Agents must consult this (via the `ux-principal` skill) before adding a destination, surface, or action.
 
-It is deliberately **not** the craft rulebook. Colour, contrast, typography, copy, motion, layout grammar and accessibility belong to the `better-*` skills; §9a keeps only this project's deltas and its documented overrides of them. Changing how an existing control looks or feels does not need this file at all — see the skill table in `AGENTS.md`.
+It is deliberately **not** the craft rulebook. Colour, contrast, typography, copy, motion, layout grammar and accessibility belong to the `better-*` skills; §9a keeps only this project's deltas and its documented overrides of them. Changing how an existing control looks or feels does not need this file at all — see `docs/agents/ui.md`.
 
 ### 1.0 North-star principle — the user is the star; optimize for the lazy human — `Observed`
 

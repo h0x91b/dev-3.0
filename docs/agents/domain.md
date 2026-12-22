@@ -4,16 +4,17 @@ How the engineering skills should consume this repo's domain documentation when 
 
 ## Before exploring, read these
 
-- **`AGENTS.md`** at the repo root — this repo's primary domain/architecture doc and coding conventions. There is no separate `CONTEXT.md`; `CLAUDE.md` is a symlink to `AGENTS.md`. Also skim `concept.md` (product concept + status), `DESIGN.md` (design system), and `docs/ux/PRODUCT_UX_BIBLE.md` (UX placement) when the work touches product concept, visual design, or UX.
+- **`AGENTS.md`** at the repo root — this repo's house rules, with a routing table to the area guides in `docs/agents/`. Architecture is in `docs/agents/architecture.md`. There is no separate `CONTEXT.md`; `CLAUDE.md` is a symlink to `AGENTS.md`. Also skim `concept.md` (product concept + status), `DESIGN.md` (design system), and `docs/ux/PRODUCT_UX_BIBLE.md` (UX placement) when the work touches product concept, visual design, or UX.
 - **`decisions/`** — architectural decision records live here as `decisions/YYYY/MM/DD/slug.md`, NOT under `docs/adr/` (`decisions/README.md` maps the pre-2026-08-06 `NNN-slug.md` names to their new paths). Read the ones that touch the area you're about to work in.
 
-If a referenced file doesn't exist, **proceed silently** — don't flag its absence or suggest creating it upfront. The `/domain-modeling` skill creates domain docs lazily when terms or decisions actually get resolved. New decision records are named `decisions/YYYY/MM/DD/slug.md` — never numbered, see AGENTS.md § Decision records — with the required sections (Context / Investigation / Decision / Risks / Alternatives).
+If a referenced file doesn't exist, **proceed silently** — don't flag its absence or suggest creating it upfront. The `/domain-modeling` skill creates domain docs lazily when terms or decisions actually get resolved. New decision records are named `decisions/YYYY/MM/DD/slug.md` — never numbered, see `docs/agents/delivery.md`, "Decision records" — with the required sections (Context / Investigation / Decision / Risks / Alternatives).
 
 ## File structure (single-context)
 
 ```
 /
-├── AGENTS.md            ← primary domain + conventions doc (CLAUDE.md → symlink)
+├── AGENTS.md            ← house rules + routing table (CLAUDE.md → symlink)
+├── docs/agents/         ← area guides: architecture, data, telemetry, UI, i18n, delivery
 ├── concept.md           ← product concept + implementation status
 ├── DESIGN.md            ← design system
 ├── docs/glossary.md     ← project vocabulary (task lifecycle, model routing)

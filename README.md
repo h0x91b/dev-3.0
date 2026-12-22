@@ -366,7 +366,7 @@ rate-limit tracking and skill directories differ per agent — the full grid is 
 | [CLI exit codes](docs/cli-exit-codes.md) | The `dev3` exit-code contract, for scripting |
 | [Diagnostic logs](docs/diagnostic-logs.md) | What is logged locally, for how long, and what is redacted |
 | [Contributing](CONTRIBUTING.md) | Setup, the pre-PR checklist, and what review looks like here |
-| [AGENTS.md](AGENTS.md) | Architecture and house rules — the deep reference behind the contributing guide |
+| [AGENTS.md](AGENTS.md) | House rules, with a table routing to the architecture and area guides in `docs/agents/` |
 
 ## Telemetry
 
@@ -409,8 +409,9 @@ browser on the remote-access server cannot read it either.
 ### The rules this project holds itself to
 
 These are not aspirations — they are the constraints any change touching telemetry has to meet.
-See [AGENTS.md](AGENTS.md#telemetry-anonymous-always-opt-out-always-respected-mandatory) for the
-contributor-facing version.
+See [AGENTS.md](AGENTS.md#telemetry--anonymous-always-opt-out-always-respected-mandatory) for the
+contributor-facing version, and [docs/agents/telemetry.md](docs/agents/telemetry.md) for how each rule
+is met in code.
 
 1. **Everything sent is anonymous, always.** No project names, repo paths, task titles, branch
    names, prompts, diffs, file contents, terminal output, or anything else that could identify you
@@ -438,8 +439,8 @@ Built on [Electrobun](https://electrobun.dev) (native webview, no Chromium) and
 for GPU-accelerated terminals, and tmux underneath.
 
 Contributions welcome — start with [CONTRIBUTING.md](CONTRIBUTING.md): setup, the rules PRs most
-often bounce on, and what review looks like here. [AGENTS.md](AGENTS.md) is the deep reference
-behind it — the architecture doc and the house rules in one file.
+often bounce on, and what review looks like here. [AGENTS.md](AGENTS.md) holds the house
+rules behind it and links the architecture and area guides.
 
 ## Star history
 
