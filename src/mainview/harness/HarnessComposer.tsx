@@ -26,7 +26,7 @@ import type { StrayDropPlace } from "./stray-drop";
 import type { OpenChatSearch } from "./ChatSearch";
 import { subscribeTerminalPaste } from "../terminal-paste-request";
 import { toast } from "../toast";
-import { chipText, overMessageLimit, pasteRefusal, type TrayPaste, trayPaste, trayPastesFromMessage, windowRefusal } from "./composer-pastes";
+import { chipText, editedPaste, overMessageLimit, pasteRefusal, type TrayPaste, trayPaste, trayPastesFromMessage, windowRefusal } from "./composer-pastes";
 import { AttachmentTray } from "./AttachmentTray";
 import { chatTextScaleStyle, useChatTextScale } from "./chat-text-size";
 import HarnessQueueTray, { type SteerRecallOutcome } from "./HarnessQueueTray";
@@ -112,7 +112,10 @@ interface Snapshot extends Attachments {
 interface HistoryCopy extends Snapshot {
 	original: string;
 	loading?: boolean;
+	/** One of its pastes was edited: a change of the user's, like changed words. */
+	pasteEdited?: boolean;
 }
+const copyChanged = (copy: HistoryCopy) => copy.text !== copy.original || !!copy.pasteEdited;
 /**
  * ↑/↓ browsing per chat: the draft from before it, the prompt on show, and every copy the user changed meanwhile.
  * The draft memory keeps the pre-browse draft untouched; a reload ends the browse with that draft.
@@ -129,7 +132,7 @@ registerUnsentDraftSource(function* () {
 	for (const [chatKey, text] of drafts) if (text.trim()) yield { chatKey, kind: "text" as const };
 	for (const chatKey of attachmentDrafts.keys()) yield { chatKey, kind: "attachments" as const };
 	for (const [chatKey, browse] of browses) {
-		for (const copy of browse.copies.values()) if (copy.text !== copy.original) yield { chatKey, kind: "text" as const };
+		for (const copy of browse.copies.values()) if (copyChanged(copy)) yield { chatKey, kind: "text" as const };
 	}
 });
 
@@ -409,6 +412,8 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const stash = useRef<string | null>(null);
 	const stashedAttachments = useRef<Attachments | null>(null);
 	const original = useRef("");
+	/** Pastes of the message being edited that the user rewrote. */
+	const editedPastes = useRef(new Set<string>());
 	const endedHere = useRef(false);
 	const endEdit = () => {
 		endedHere.current = true;
@@ -421,11 +426,12 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 				// Editing borrows the box from the pre-browse draft; a recalled copy the user changed is stashed, not lost.
 				browses.delete(taskId);
 				const copy = browse.copies.get(browse.shown);
-				if (copy && !copy.loading && copy.text !== copy.original && !stashDraft(taskId, { text: copy.text, images: copy.images, pastes: copy.pastes, caret: copy.caret })) setStashed(stashedDrafts(taskId));
+				if (copy && !copy.loading && copyChanged(copy) && !stashDraft(taskId, { text: copy.text, images: copy.images, pastes: copy.pastes, caret: copy.caret })) setStashed(stashedDrafts(taskId));
 			}
 			stash.current ??= textDraft(taskId);
 			stashedAttachments.current ??= attachmentDrafts.get(taskId) ?? NO_ATTACHMENTS;
 			original.current = editing.text;
+			editedPastes.current.clear();
 			endedHere.current = false;
 			setText(editing.text);
 			updateImages([]);
@@ -472,7 +478,10 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			rememberText(taskId, restored);
 			stash.current = null;
 			setImages(stashedAttachments.current?.images ?? []);
-			setPastes(stashedAttachments.current?.pastes ?? []);
+			const rewritten = endedHere.current ? [] : pastesRef.current.filter((paste) => editedPastes.current.has(paste.key));
+			const restoredPastes = [...rewritten, ...(stashedAttachments.current?.pastes ?? [])];
+			setPastes(restoredPastes);
+			if (rewritten.length) rememberAttachmentDraft(taskId, { images: stashedAttachments.current?.images ?? [], pastes: restoredPastes });
 			setRefused([]);
 			setLoadingAttachments(false);
 			stashedAttachments.current = null;
@@ -488,7 +497,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		noteDraftProject(taskId, projectId);
 		return registerUnsentDraftSource(() => {
 			const box = textRef.current;
-			return editingRef.current && box.trim() && box !== original.current ? [{ chatKey: taskId, kind: "text" as const }] : [];
+			return editingRef.current && ((box.trim() && box !== original.current) || editedPastes.current.size > 0) ? [{ chatKey: taskId, kind: "text" as const }] : [];
 		});
 	}, [taskId, projectId]);
 	editingRef.current = editing;
@@ -544,6 +553,17 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		updatePastes(pastesRef.current.filter((paste) => paste.key !== key));
 		setRefused([]);
 		inputRef.current?.focus();
+	};
+	/** An edited paste takes its own place and nothing else moves; refused while a send is carrying the old text away. */
+	const editPaste = (key: string, edited: string): boolean => {
+		if (sending || !pastesRef.current.some((paste) => paste.key === key)) return false;
+		const copy = shownCopy();
+		if (copy) copy.pasteEdited = true;
+		else if (editing) editedPastes.current.add(key);
+		updatePastes(pastesRef.current.map((paste) => (paste.key === key ? editedPaste(paste, edited) : paste)));
+		if (copy || editing) unsentDraftsChanged();
+		setRefused([]);
+		return true;
 	};
 	const attachable = !!choice && !newerVersion && !hibernated;
 	// The note above the box says why; the tray points at it rather than the drop doing nothing.
@@ -1432,7 +1452,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 					)}
 					{!editing && <HarnessStashStrip drafts={stashed} busy={hasDraft} keys={stashKeys} onRestore={stashOrRestore} />}
 					<div className="px-1 pt-1 empty:hidden">
-						<AttachmentTray images={images} pastes={pastes} refused={[...new Set([...refused, ...overAttachments, ...(overLimit ? ["messageTotal" as const] : [])])]} tooBig={tooBig} blindModel={blindModel} onRemoveImage={removeImage} onRemovePaste={removePaste} />
+						<AttachmentTray conversation={`${projectId}/${taskId}`} images={images} pastes={pastes} refused={[...new Set([...refused, ...overAttachments, ...(overLimit ? ["messageTotal" as const] : [])])]} tooBig={tooBig} blindModel={blindModel} onRemoveImage={removeImage} onRemovePaste={removePaste} onEditPaste={editPaste} />
 					</div>
 					<span className="sr-only" aria-live="polite" data-testid="harness-effort-announce">
 						{effortSaid}

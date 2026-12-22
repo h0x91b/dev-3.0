@@ -119,8 +119,8 @@ describe("the attachment preview", () => {
 		expect((await findPreview("Pasted text 1"))).toBeInTheDocument();
 		// A paste is text, never markup.
 		const text = await screen.findByTestId("harness-attachment-preview-text");
-		expect(text.tagName).toBe("PRE");
-		expect(text).toHaveTextContent("<img src=x onerror=alert(1)>");
+		expect(text).toHaveValue("<img src=x onerror=alert(1)>\nsecond line");
+		expect(text).toHaveAttribute("readonly");
 		expect(text.querySelector("img")).toBeNull();
 		fireEvent.click(screen.getByTestId("harness-attachment-preview-next"));
 		expect((await findPreview("Image 1"))).toHaveTextContent("1440 × 900 · 2 KB");
@@ -211,7 +211,7 @@ describe("the attachment preview", () => {
 		push({ runId: "run-1", kind: "turn-started", prompt: "from the queue", at: "", images: 1, parts: [{ kind: "text", text: "from the queue" }, { kind: "pasted", index: 0, lines: 30, chars: 900 }] });
 		const prompt = (await screen.findByText("from the queue")).closest("[data-testid=harness-user-message]") as HTMLElement;
 		fireEvent.click(within(prompt).getByTestId("harness-message-paste"));
-		expect(await screen.findByTestId("harness-attachment-preview-text")).toHaveTextContent("pending paste 0");
+		expect(await screen.findByTestId("harness-attachment-preview-text")).toHaveValue("pending paste 0");
 		expect(request.readHarnessPendingAttachment).toHaveBeenCalledWith({ ...ids, source: { run: "run-1" }, kind: "pasted", index: 0 });
 		escape();
 		// From the keyboard: Space on the focused row, which stays the tray's one tab stop.
