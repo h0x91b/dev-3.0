@@ -326,6 +326,8 @@ export interface HarnessParkedCall {
 	summary: string;
 	/** An MCP tool's server approval when it parked: replayed only while that same approval is loaded. */
 	mcpApproval?: string;
+	/** Who registered the tool when it parked (pi's `sourceInfo.path`): another one under the same name never runs. */
+	source?: string;
 }
 
 /** A parked call as the card shows it: in full, so the user sees exactly what Run would run (review 2577 W5). */

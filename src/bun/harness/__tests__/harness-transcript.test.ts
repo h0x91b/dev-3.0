@@ -6,7 +6,7 @@ import type { HarnessTranscriptMessage } from "../../../shared/harness-conversat
 import { clipToolArgs, fitTranscriptBudget, SHORTENED_LIMIT, TRANSCRIPT_BODY_BUDGET, THINKING_LIMIT, TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "../tool-view";
 import { ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON } from "../turn";
 import { QUESTION_NOTE_TYPE } from "../question-note";
-import { APPROVAL_MESSAGE_TYPE, CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, PARKED_BATCH_REASON, PARKED_REASON } from "../approvals";
+import { APPROVAL_MESSAGE_TYPE, CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, NEVER_ASKED_REASON, PARKED_BATCH_REASON, PARKED_REASON, TOOL_REPLACED_REASON } from "../approvals";
 import { collapseSkillCommand, findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript as readPage, readHarnessTranscriptFile, readHarnessUsage, readUserMessageImage, readUserMessageText, subagentFileIn, withoutQuestionCuts } from "../transcript";
 import { SUBAGENT_DIR } from "../protocol";
 import { THINKING_TIMES_FILE } from "../thinking-times";
@@ -408,7 +408,7 @@ describe("toolResultView: calls dev3 held back (review 2576 N1)", () => {
 		// Review 2590 W2: a declined call, and one changed after its approval, did not fail either.
 		expect(toolResultView(result(DENIED_REASON), true).notRun).toBe(true);
 		expect(toolResultView(result(DENIED_BATCH_REASON), true).notRun).toBe(true);
-		expect(toolResultView(result(CHANGED_AFTER_APPROVAL_REASON), true).notRun).toBe(true);
+		for (const reason of [CHANGED_AFTER_APPROVAL_REASON, NEVER_ASKED_REASON, TOOL_REPLACED_REASON]) expect(toolResultView(result(reason), true).notRun).toBe(true);
 		expect(toolResultView(result("ENOENT: no such file"), true).notRun).toBeUndefined();
 		expect(toolResultView(result(CANCELLED_TOOL_REASON), false).notRun).toBeUndefined();
 	});

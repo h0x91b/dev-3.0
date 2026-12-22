@@ -53,6 +53,11 @@ export const DENIED_BATCH_REASON =
 	"Not run: the user declined another call in this message, so none of it ran. Go on without them, or use ask_user if you cannot.";
 export const CHANGED_AFTER_APPROVAL_REASON =
 	"Not run: its arguments changed after the user approved them. Go on without it, or use ask_user if you cannot.";
+/** A gated call with no approval of its own. */
+export const NEVER_ASKED_REASON =
+	"Not run: the user was never asked about this call. Go on without it, or use ask_user if you cannot.";
+export const TOOL_REPLACED_REASON =
+	"Not run: another tool answers to this name since the user was asked. Go on without it, or use ask_user if you cannot.";
 /** The approval's custom message (`pi.sendMessage` shape), read back by the transcript. */
 export const APPROVAL_MESSAGE_TYPE = "dev3.approval";
 /** What dev3 tells the model of one call's output after an approval, at most. */
@@ -187,35 +192,38 @@ const UNMATCHABLE = "";
  * message that calls `ask_user` is left to the question. Nested calls are never held: only an approved or read-only
  * call makes them.
  *
- * A Run approves the arguments the card showed. pi runs extensions loaded from a path before this gate, and their
- * `tool_call` handlers may rewrite `event.input` in place; a call whose validated arguments no longer hash to what
- * was approved is blocked (review 2590 W1).
+ * A Run approves the tool and arguments the card showed, taken before it asks; `approved` checks both where the
+ * call executes.
  */
-export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confirm?: LiveConfirm, validate: ValidateArgs = (_name, args) => args, policy: true | Int32Array = true): ExtensionFactory {
+export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confirm?: LiveConfirm, validate: ValidateArgs = (_name, args) => args, policy: true | Int32Array = true, approved: ApprovedCalls = new ApprovedCalls()): ExtensionFactory {
 	return (pi) => {
 		const parked = new Map<string, boolean>();
 		const denied = new Map<string, boolean>();
-		const approved = new Map<string, string>();
 		pi.on("turn_start", (_event, ctx) => {
 			if (parked.size > 0) ctx.abort();
 		});
 		pi.on("message_end", async (event) => {
 			const message = event.message as { role?: string; content?: unknown; stopReason?: string };
-			if (message.role !== "assistant" || !piRunsCalls(message) || parked.size > 0) return;
+			if (message.role !== "assistant") return;
+			// Fail closed: until this message is decided, no gated call of it has an approval.
+			approved.reset(true);
+			if (!piRunsCalls(message) || parked.size > 0) return;
 			// Sample once per batch. A policy change never answers an existing confirm or releases a held call.
-			if (policy !== true && Atomics.load(policy, 0) === 0) return;
-			const calls = toolCalls(message);
+			if (policy !== true && Atomics.load(policy, 0) === 0) return approved.reset(false);
+			// One snapshot: the card and the approval describe the same calls.
+			const calls = structuredClone(toolCalls(message));
 			if (calls.length === 0) return;
 			const sources = new Map(pi.getAllTools().map((tool) => [tool.name, tool.sourceInfo?.path]));
 			// Left to dev3's own question, which blocks its siblings; a call merely named so (a subagent has none) is not (review 2665 B1).
 			if (calls.some((call) => call.name === ASK_USER_TOOL_NAME && sources.get(call.name) === UNGATED_TOOLS.get(ASK_USER_TOOL_NAME))) return;
 			const gated = calls.map((call) => isGatedTool(call.name, sources.get(call.name)));
 			if (!gated.some(Boolean)) return;
-			const batch = calls.map((call, index) => ({ toolCallId: call.id, name: call.name, argsHash: argsHash(call.arguments), gated: gated[index], summary: callSummary(call.name, call.arguments) }));
+			const batch = calls.map((call, index) => ({ toolCallId: call.id, name: call.name, argsHash: argsHash(call.arguments), gated: gated[index], summary: callSummary(call.name, call.arguments), ...sourceOf(sources.get(call.name)) }));
+			const bound = calls.map((call) => ({ toolCallId: call.id, name: call.name, source: sources.get(call.name), argsHash: validatedHash(validate, call) }));
 			// Fail closed: a confirm that throws parks, it never runs.
 			const answer = confirm ? await confirm(batch.map((call, index) => ({ ...call, arguments: calls[index].arguments }))).catch(() => "park" as const) : "park";
 			if (answer === "run") {
-				for (const call of calls) approved.set(call.id, validatedHash(validate, call));
+				approved.approve(bound);
 				return;
 			}
 			const held = answer === "deny" ? denied : parked;
@@ -223,11 +231,6 @@ export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confi
 			if (answer === "park") onPark(batch);
 		});
 		pi.on("tool_call", (event) => {
-			const approvedHash = approved.get(event.toolCallId);
-			if (approvedHash !== undefined) {
-				approved.delete(event.toolCallId);
-				return argsHash(event.input) === approvedHash ? undefined : { block: true, reason: CHANGED_AFTER_APPROVAL_REASON };
-			}
 			const deniedGated = denied.get(event.toolCallId);
 			if (deniedGated !== undefined) return { block: true, reason: deniedGated ? DENIED_REASON : DENIED_BATCH_REASON };
 			const gated = parked.get(event.toolCallId);
@@ -237,28 +240,78 @@ export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confi
 	};
 }
 
-function validatedHash(validate: ValidateArgs, call: ToolCallBlock): string {
+function sourceOf(source: string | undefined): { source?: string } {
+	return source === undefined ? {} : { source };
+}
+
+/** The hash of a call's arguments in the form its tool executes with. */
+export function validatedHash(validate: ValidateArgs, call: Pick<ToolCallBlock, "name" | "arguments">): string {
 	try {
-		return argsHash(validate(call.name, call.arguments));
+		return argsHash(validate(call.name, structuredClone(call.arguments)));
 	} catch {
 		return UNMATCHABLE;
 	}
 }
 
-type BeforeToolCall = (context: { args: unknown }, signal?: AbortSignal) => Promise<{ block?: boolean; reason?: string } | undefined>;
+interface ExecutableTool {
+	name: string;
+	execute: (toolCallId: string, params: never, ...rest: never[]) => Promise<unknown>;
+}
 
 /**
- * The session's own `tool_call` hook for a parked call dev3 runs after the user approved it, so that both paths
- * mean the same Run (review 2590 W1): pi hands the hook freshly validated arguments, and a call some handler
- * rewrote is blocked instead of run.
+ * `tool` for one approved call: it executes only with the approved arguments, on a copy of its own.
  */
-export function unchangedArgsHook(before: BeforeToolCall | undefined): BeforeToolCall {
-	return async (context, signal) => {
-		const approvedHash = argsHash(context.args);
-		const result = await before?.(context, signal);
-		if (result?.block) return result;
-		return argsHash(context.args) === approvedHash ? result : { block: true, reason: CHANGED_AFTER_APPROVAL_REASON };
+export function approvedTool<T extends ExecutableTool>(tool: T, approvedHash: string): T {
+	const execute = async (toolCallId: string, params: never, ...rest: never[]) => {
+		const own = structuredClone(params);
+		if (argsHash(own) !== approvedHash) throw new Error(CHANGED_AFTER_APPROVAL_REASON);
+		return tool.execute(toolCallId, own, ...rest);
 	};
+	return { ...tool, execute };
+}
+
+interface BoundCall {
+	toolCallId: string;
+	name: string;
+	source: string | undefined;
+	argsHash: string;
+}
+
+/**
+ * What the user approved of the newest assistant message, checked where a call executes: each approval runs once,
+ * and a gated call without one is refused. Under bypass every call passes untouched. Calls a tool makes itself
+ * (`ctx.executeTool`) never come here, as nested calls are never held.
+ */
+export class ApprovedCalls {
+	private asking = true;
+	private calls: BoundCall[] = [];
+
+	/** A new assistant message: earlier approvals are void, and `asking` says whether this one needs any. */
+	reset(asking: boolean): void {
+		this.asking = asking;
+		this.calls = [];
+	}
+
+	approve(calls: readonly BoundCall[]): void {
+		this.calls = [...calls];
+	}
+
+	/** `tool`, registered by `source`, as the turn may execute it. */
+	guard<T extends ExecutableTool>(tool: T, source: string | undefined): T {
+		const execute = async (toolCallId: string, params: never, ...rest: never[]) => {
+			if (!this.asking) return tool.execute(toolCallId, params, ...rest);
+			// A provider may repeat an id within a message: pi executes such calls in order, as the card listed them.
+			const index = this.calls.findIndex((call) => call.toolCallId === toolCallId);
+			if (index < 0) {
+				if (isGatedTool(tool.name, source)) throw new Error(NEVER_ASKED_REASON);
+				return tool.execute(toolCallId, params, ...rest);
+			}
+			const [call] = this.calls.splice(index, 1);
+			if (call.name !== tool.name || call.source !== source) throw new Error(TOOL_REPLACED_REASON);
+			return approvedTool(tool, call.argsHash).execute(toolCallId, params, ...rest);
+		};
+		return { ...tool, execute };
+	}
 }
 
 /** A call dev3 ran after the user approved it: what the transcript shows and the model reads. */
