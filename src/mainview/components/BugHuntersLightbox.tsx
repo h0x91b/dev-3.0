@@ -67,6 +67,8 @@ function BugHuntersLightbox({ task, project, onClose }: BugHuntersLightboxProps)
 	useEffect(() => {
 		function handleKey(e: KeyboardEvent) {
 			if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+				// A control already handled it (a Select picking a row that opens a dialog).
+				if (e.defaultPrevented) return;
 				const tag = (document.activeElement as HTMLElement | null)?.tagName;
 				if (tag === "INPUT" || tag === "TEXTAREA") return;
 				if (!launching && globalSettings) handleLaunch();

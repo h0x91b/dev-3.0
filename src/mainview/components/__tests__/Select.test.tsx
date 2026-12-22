@@ -228,6 +228,19 @@ describe("Select — searchable + creatable", () => {
 		expect(onChange).toHaveBeenLastCalledWith("__action__");
 	});
 
+	it("still picks an alwaysShow row on Enter when the query names it", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		const withAction: SelectOption[] = [
+			{ value: "alpha", label: "Alpha" },
+			{ value: "__action__", label: "+ Connect", alwaysShow: true },
+		];
+		render(<Select value="alpha" options={withAction} searchable searchPlaceholder="Filter models" onChange={onChange} />);
+		await user.click(openBtn());
+		await user.keyboard("connect{Enter}");
+		expect(onChange).toHaveBeenLastCalledWith("__action__");
+	});
+
 	it("highlights no alwaysShow row when a key typed on the closed trigger matches nothing else", async () => {
 		const user = userEvent.setup();
 		const onChange = vi.fn();

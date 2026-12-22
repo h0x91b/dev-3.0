@@ -423,9 +423,9 @@ function Select({
 		: undefined;
 	const trimmed = query.trim();
 	// Each field on its own: joined, "sope" would find "Opus" + "OpenRouter" across the seam.
-	const matches = (o: SelectOption, needle: string) =>
-		!!o.alwaysShow ||
+	const textMatches = (o: SelectOption, needle: string) =>
 		[o.label, matchOn === "label" ? undefined : o.value, o.searchText].some((f) => !!f && looseIncludes(f, needle));
+	const matches = (o: SelectOption, needle: string) => !!o.alwaysShow || textMatches(o, needle);
 	const filtered = withSearch && trimmed ? options.filter((o) => matches(o, trimmed)) : options;
 	const typedIsNew = !!(allowCustom && trimmed) &&
 		!options.some((o) => o.value === trimmed || o.label.toLowerCase() === trimmed.toLowerCase());
@@ -444,8 +444,8 @@ function Select({
 	function typingActiveIndex(q: string): number {
 		const needle = q.trim().toLowerCase();
 		const rows = withSearch && needle ? options.filter((o) => matches(o, needle)) : options;
-		// A query nothing matches highlights nothing, so Enter never runs a row kept by `alwaysShow`.
-		if (!allowCustom) return rows.findIndex((o) => !o.alwaysShow);
+		// Only a row the query names is highlighted: Enter never runs one merely kept by `alwaysShow`.
+		if (!allowCustom) return needle ? rows.findIndex((o) => textMatches(o, needle)) : rows.findIndex((o) => !o.alwaysShow);
 		if (!preferPrefixMatch) return -1;
 		const names = (o: SelectOption) => [o.value.toLowerCase(), o.label.toLowerCase()];
 		const exact = rows.findIndex((o) => names(o).includes(needle));
@@ -486,7 +486,9 @@ function Select({
 		// matching means "5.5" still lists the shipped "5", and committing
 		// that instead of the typed amount silently changes the value.
 		const typedRow = typedIsNew ? rowOptions.findIndex((o) => o.custom && o.value === trimmed) : -1;
-		const fallback = typedRow >= 0 ? typedRow : rowOptions.findIndex((o) => !o.alwaysShow);
+		const fallback = typedRow >= 0
+			? typedRow
+			: rowOptions.findIndex((o) => (trimmed ? textMatches(o, trimmed) : !o.alwaysShow));
 		return commitOption(activeIndex >= 0 ? activeIndex : fallback);
 	}
 

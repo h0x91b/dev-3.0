@@ -155,6 +155,8 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 	useEffect(() => {
 		function handleKey(e: KeyboardEvent) {
 			if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+				// A control already handled it (a Select picking a row that opens a dialog).
+				if (e.defaultPrevented) return;
 				// Only an "implicit" Enter (nothing interactive focused) should spawn.
 				// The agent/config pickers render as <button> (Select.tsx), so a
 				// keyboard user tab-focusing one and pressing Enter must open that

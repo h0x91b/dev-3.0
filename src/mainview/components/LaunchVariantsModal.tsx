@@ -214,6 +214,8 @@ function LaunchVariantsModal({
 	useEffect(() => {
 		function handleKey(e: KeyboardEvent) {
 			if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+				// A control already handled it (a Select picking a row that opens a dialog).
+				if (e.defaultPrevented) return;
 				// Only an "implicit" Enter (nothing interactive focused) should launch.
 				// If the user tab-focused a control, Enter must trigger that control's
 				// own action — the agent/config pickers render as <button> (Select.tsx),

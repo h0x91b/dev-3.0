@@ -136,6 +136,14 @@ function renderModal(onClose = vi.fn()) {
 	);
 }
 
+function pressHandledEnter() {
+	// What a Select's Enter looks like once it picked a row: already handled, and the
+	// dialog it opened has pulled focus onto a plain container.
+	const ev = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+	ev.preventDefault();
+	document.body.dispatchEvent(ev);
+}
+
 describe("SpawnAgentModal", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -594,6 +602,17 @@ describe("SpawnAgentModal", () => {
 			await vi.waitFor(() => {
 				expect(mockedApi.request.spawnAgentInTask).toHaveBeenCalled();
 			});
+		});
+
+		it("does not spawn on an Enter a control already handled", async () => {
+			renderModal();
+			await vi.waitFor(() => {
+				const agentBtn = document.getElementById("spawn-harness") as HTMLButtonElement;
+				expect(agentBtn?.textContent?.trim()).toBe("Claude");
+			});
+			(screen.getByRole("dialog") as HTMLElement).focus();
+			pressHandledEnter();
+			expect(mockedApi.request.spawnAgentInTask).not.toHaveBeenCalled();
 		});
 
 		it("does not spawn on Cmd/Ctrl/Shift+Enter", async () => {
