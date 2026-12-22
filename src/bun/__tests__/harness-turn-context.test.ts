@@ -28,7 +28,7 @@ describe("a dev3 harness turn's context", () => {
 		const context = await harnessTurnContext(ids);
 		expect(dev3TaskEnv).toHaveBeenCalledWith(project, task, "/wt", "feat/x");
 		expect(context.taskEnv).toEqual({ DEV3_TASK_ID: "t1", DEV3_PORT0: "4100" });
-		expect(context.appendSystemPrompt).toEqual([harnessSkillBodyFor("worktree")]);
+		expect(context.appendSystemPrompt).toEqual([{ part: "protocol", text: harnessSkillBodyFor("worktree") }]);
 	});
 
 	it("adds the task's recent notes as their own block", async () => {
@@ -36,8 +36,9 @@ describe("a dev3 harness turn's context", () => {
 		vi.mocked(data.getTask).mockResolvedValue({ ...task, notes: [note] } as unknown as Task);
 		const context = await harnessTurnContext(ids);
 		expect(context.appendSystemPrompt).toHaveLength(2);
-		expect(context.appendSystemPrompt?.[1]).toContain("## Recent dev3 notes on this task");
-		expect(context.appendSystemPrompt?.[1]).toContain("the lock is taken twice");
+		expect(context.appendSystemPrompt?.[1]).toMatchObject({ part: "notes" });
+		expect(context.appendSystemPrompt?.[1]?.text).toContain("## Recent dev3 notes on this task");
+		expect(context.appendSystemPrompt?.[1]?.text).toContain("the lock is taken twice");
 	});
 
 	it("reads the response style fresh each turn, Balanced when none is stored, and leaves the system prompt alone", async () => {

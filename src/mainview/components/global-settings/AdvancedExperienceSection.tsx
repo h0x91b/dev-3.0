@@ -1,4 +1,5 @@
 import type { GlobalSettings } from "../../../shared/types";
+import { ownHarnessOn } from "../../../shared/own-harness";
 import type { TFunction } from "../../i18n";
 import SettingsEntry from "./SettingsEntry";
 import SettingsSection from "./SettingsSection";
@@ -31,7 +32,7 @@ export default function AdvancedExperienceSection({
 	const trafficEnabled = globalSettings.experimentalAgentTraffic !== false;
 	// Default-off: only an explicit true opts in.
 	const freezeEnabled = globalSettings.freezeDiagnosticsEnabled === true;
-	const ownHarnessEnabled = globalSettings.experimentalOwnHarness === true;
+	const ownHarnessEnabled = ownHarnessOn(globalSettings);
 	const hiddenHarnessCount = !ownHarnessEnabled && harnessTaskCount ? harnessTaskCount : 0;
 	const freezeSupported = freezeDiagnostics?.supported === true;
 

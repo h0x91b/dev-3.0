@@ -129,3 +129,55 @@ describe("sanitizeFavorites", () => {
 		expect(sanitizeFavorites(raw)).toHaveLength(MAX_FAVORITES);
 	});
 });
+
+describe("dev3 effort as part of a favorite", () => {
+	const live = "dev3-never-ask|model=anthropic/claude-opus-5-6";
+	it("keys a favorite on its effort: the same model at another effort is a separate favorite", () => {
+		let favs = toggleFavorite([], "builtin-dev3", live, 1, "high");
+		favs = toggleFavorite(favs, "builtin-dev3", live, 2, null);
+		expect(favs).toEqual([{ ...fav("builtin-dev3", live, 0, 1), harnessThinkingLevel: "high" }, fav("builtin-dev3", live, 0, 2)]);
+		expect(isFavorite(favs, "builtin-dev3", live, "high")).toBe(true);
+		expect(isFavorite(favs, "builtin-dev3", live, "low")).toBe(false);
+		expect(toggleFavorite(favs, "builtin-dev3", live, 3, "high")).toEqual([fav("builtin-dev3", live, 0, 2)]);
+	});
+
+	it("counts a launch only toward the favorite saved with that effort", () => {
+		const favs = [{ ...fav("builtin-dev3", live, 0, 0), harnessThinkingLevel: "high" as const }, fav("builtin-dev3", live, 0, 0)];
+		const next = recordFavoriteUsage(favs, "builtin-dev3", live, 9, "high");
+		expect(next.map((f) => f.uses)).toEqual([1, 0]);
+		expect(recordFavoriteUsage(favs, "builtin-dev3", live, 9, undefined).map((f) => f.uses)).toEqual([0, 1]);
+	});
+
+	describe("a launch under another provider key (review 2842, second round)", () => {
+		const on = (provider: string, preset = "dev3-never-ask") => `${preset}|model=${provider}/gpt-6.3-astra`;
+		const high = (configId: string, uses = 0) => ({ ...fav("builtin-dev3", configId, uses, 0), harnessThinkingLevel: "high" as const });
+		const usesAfter = (favs: FavoriteAgentConfig[], configId: string, effort: "high" | "low" = "high") =>
+			recordFavoriteUsage(favs, "builtin-dev3", configId, 9, effort).map((f) => f.uses);
+
+		it("counts toward the favorite that was applied", () => {
+			const next = recordFavoriteUsage([high(on("openai"))], "builtin-dev3", on("openai-codex"), 9, "high");
+			expect(next).toEqual([{ ...high(on("openai"), 1), lastUsedAt: 9 }]);
+		});
+
+		it("counts only the exact favorite when both keys are saved, and only the top-ranked one when neither is exact", () => {
+			expect(usesAfter([high(on("openai"), 5), high(on("openai-codex"))], on("openai-codex"))).toEqual([5, 1]);
+			expect(usesAfter([high(on("openai"), 1), high(on("azure"), 4)], on("openai-codex"))).toEqual([1, 5]);
+		});
+
+		it("does not count another effort, mode, model or agent", () => {
+			const favs = [high(on("openai"))];
+			expect(recordFavoriteUsage(favs, "builtin-dev3", on("openai-codex"), 9, "low")).toBe(favs);
+			expect(recordFavoriteUsage(favs, "builtin-dev3", on("openai-codex", "dev3-ask-changes"), 9, "high")).toBe(favs);
+			expect(recordFavoriteUsage(favs, "builtin-dev3", "dev3-never-ask|model=openai-codex/gpt-6.2", 9, "high")).toBe(favs);
+			expect(recordFavoriteUsage(favs, "builtin-omp", on("openai-codex"), 9, "high")).toBe(favs);
+		});
+	});
+
+	it("keeps a known effort from disk and drops an unknown one", () => {
+		const raw = [
+			{ agentId: "builtin-dev3", configId: live, uses: 1, lastUsedAt: 1, harnessThinkingLevel: "xhigh" },
+			{ agentId: "builtin-dev3", configId: "dev3-never-ask", uses: 1, lastUsedAt: 1, harnessThinkingLevel: "turbo" },
+		];
+		expect(sanitizeFavorites(raw)?.map((f) => f.harnessThinkingLevel)).toEqual(["xhigh", undefined]);
+	});
+});

@@ -68,6 +68,18 @@ const BODIES: Record<HarnessResponseStyle, { name: string; body: string }> = {
 	rich: { name: "Rich", body: RICH },
 };
 
+/** One clause per level for the meter line of every model call: the full instruction is sent once and drifts out of focus. */
+const REMINDERS: Record<HarnessResponseStyle, string> = {
+	minimal: "reply style Minimal: prose and Markdown by default, inline UI only where it is clearly better than text",
+	balanced: "reply style Balanced: proactively prefer native dev3 inline UI for structured info and charts for trends, prose for explanation",
+	rich: "reply style Rich: lead with native dev3 inline UI, actively use cards, diagrams and charts wherever they help",
+};
+
+/** The level's short reminder. New words reach new meter lines only: a line keeps the text pinned for it. */
+export function responseStyleReminder(level: HarnessResponseStyle): string {
+	return REMINDERS[level];
+}
+
 /** What the agent is told for one level: byte-stable, so a message already sent re-reads the same. */
 export function responseStyleInstruction(level: HarnessResponseStyle): string {
 	const { name, body } = BODIES[level];

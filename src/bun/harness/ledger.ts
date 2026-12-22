@@ -78,6 +78,7 @@ export interface PlannedRestart {
 	file: string;
 	steers: string[];
 	steerDigest: string;
+	/** Only in a point an older build wrote: a compact the agent had asked for (`dropOldCompactRequest`). */
 	compactInstructions?: string;
 }
 

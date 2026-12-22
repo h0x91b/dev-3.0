@@ -8,6 +8,7 @@ import {
 	type HarnessResponseStyle,
 	RESPONSE_STYLE_MESSAGE_TYPE,
 	responseStyleInstruction,
+	responseStyleReminder,
 } from "../../../shared/harness-response-style";
 import { harnessSkillBodyFor, leanSkillBodyFor, skillBodyFor, type SkillFamily } from "../../../shared/agent-skill-content";
 
@@ -144,5 +145,15 @@ describe("the response style after pi's own compaction inside a run", () => {
 		expect(runAsksAgain([finished, compaction], true)).toBe(true);
 		expect(runAsksAgain([finished, { type: "custom_message" }, compaction], false)).toBe(true);
 		expect(runAsksAgain([], false)).toBe(false);
+	});
+});
+
+describe("the reminder on each meter line", () => {
+	it("says in one short clause per level what to do, not just its name", () => {
+		expect(HARNESS_RESPONSE_STYLES.map(responseStyleReminder)).toEqual([
+			"reply style Minimal: prose and Markdown by default, inline UI only where it is clearly better than text",
+			"reply style Balanced: proactively prefer native dev3 inline UI for structured info and charts for trends, prose for explanation",
+			"reply style Rich: lead with native dev3 inline UI, actively use cards, diagrams and charts wherever they help",
+		]);
 	});
 });

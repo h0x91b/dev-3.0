@@ -76,7 +76,10 @@ export function bundledVersionOf(chunkPath: string): string | null {
 
 const defaultDeps: ConversationDeps = {
 	dev3Home: DEV3_HOME,
-	harnessAccounts: async () => harnessComposerAccounts(),
+	harnessAccounts: async () => {
+		void import("./harness-accounts").then((m) => m.lookUpMissingHarnessEmails());
+		return harnessComposerAccounts();
+	},
 	contextLimits: (accountId) => readHarnessContextLimits(accountId),
 	defaultModel: (accountId) => harnessAccountDefaultModel(harnessAccountDir(defaultHarnessAccountsRoot(), accountId)),
 	effortDefaults: (accountId) => harnessAccountEffortDefaults(harnessAccountDir(defaultHarnessAccountsRoot(), accountId)),
@@ -424,6 +427,10 @@ export const harnessConversationHandlers = {
 		assertAwake(task);
 		conversations.reopen(task.id);
 		return conversations.compact(project, task, typeof params.instructions === "string" ? params.instructions : "");
+	},
+	async getHarnessContext(params: { projectId: string; taskId: string }) {
+		const { project, task } = await harnessTask(params);
+		return conversations.context(project, task);
 	},
 	async getHarnessUsage(params: { projectId: string; taskId: string }) {
 		const { project, task } = await harnessTask(params);

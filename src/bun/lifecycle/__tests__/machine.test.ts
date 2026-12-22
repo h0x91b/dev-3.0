@@ -579,6 +579,8 @@ describe("task lifecycle transition table", () => {
 			expect(effects.find((e) => e.type === "removeTaskWorkspace")).toMatchObject({ allowDerivedPath: true });
 			const plain = transition(state("todo", { facts: { hasWorktree: false, usesWorktrees: false, hasPrIdentity: false, peerReviewEnabled: true } }), { type: "deleteRequested" });
 			expect(plain.effects.some((e) => e.type === "removeTaskWorkspace")).toBe(false);
+			// Nothing slow to wait for, so no "Shutting down" flash before the card disappears.
+			expect(plain.effects).not.toContainEqual(expect.objectContaining({ view: "shuttingDown" }));
 		}
 	});
 
@@ -763,6 +765,7 @@ describe("task lifecycle transition table", () => {
 			"clearTaskRuntime",
 			"cancelPreparationProcesses",
 			"releasePorts",
+			"push",
 			"gracefulAgentExit",
 			"destroyTaskPty",
 			"killDevServer",
@@ -772,6 +775,8 @@ describe("task lifecycle transition table", () => {
 			"deleteTaskRecord",
 			"push",
 		]);
+		// The slow teardown shows as "Shutting down" at once, as on cancel, so the delete never looks ignored.
+		expect(result.effects[3]).toMatchObject({ message: "taskUpdated", view: "shuttingDown" });
 		expect(result.effects.find((effect) => effect.type === "runCleanupScript")).toMatchObject({
 			allowDerivedPath: true,
 		});
@@ -785,6 +790,22 @@ describe("task lifecycle transition table", () => {
 		expect(running.effects.find((candidate) => candidate.type === "destroyTaskPty")).toMatchObject({ onError: "abort" });
 		expect(types.indexOf("destroyTaskPty")).toBeLessThan(types.indexOf("runCleanupScript"));
 		expect(types.indexOf("removeTaskWorkspace")).toBeLessThan(types.indexOf("deleteTaskRecord"));
+	});
+
+	it("clears the Shutting down view when either aborting delete step fails, so the delete can be retried", () => {
+		const running = transition(state("in-progress"), { type: "deleteRequested" });
+		for (const type of ["destroyTaskPty", "deleteTaskRecord"] as const) {
+			expect(running.effects.find((candidate) => candidate.type === type), type).toMatchObject({
+				onError: "abort",
+				compensatingEvent: { type: "deleteFailed" },
+			});
+		}
+
+		const failed = transition(state("in-progress"), { type: "deleteFailed", error: "host did not exit" });
+		expect(failed.effects).toEqual([
+			expect.objectContaining({ type: "push", message: "taskUpdated", view: "current" }),
+			expect.objectContaining({ type: "reject", message: "host did not exit", onError: "abort" }),
+		]);
 	});
 
 	it("declares merge prompt resolution and PR identity pushes, and routes PR promotion and review-agent fallback through moveRequested", () => {

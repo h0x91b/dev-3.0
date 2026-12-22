@@ -1,3 +1,4 @@
+import { ownHarnessOn } from "../../shared/own-harness";
 import type { Context, Fiber } from "cordis";
 import type { ComponentType } from "react";
 import type { BuiltinPlugin } from "../plugins/runtime";
@@ -204,7 +205,7 @@ function BuiltinClaudeModsSection() {
 function BuiltinAccountsSection() {
 	const s = useSettingsController();
 	return (
-		<AgentAccountsSection t={s.t} ownHarness={s.globalSettings.experimentalOwnHarness === true} />
+		<AgentAccountsSection t={s.t} ownHarness={ownHarnessOn(s.globalSettings)} />
 	);
 }
 
@@ -220,7 +221,7 @@ function BuiltinExtensionsSection() {
 	return (
 		<>
 			<ExtensionsSettingsSection t={s.t} />
-			{s.globalSettings.experimentalOwnHarness === true && <HarnessMcpSection t={s.t} />}
+			{ownHarnessOn(s.globalSettings) && <HarnessMcpSection t={s.t} />}
 		</>
 	);
 }

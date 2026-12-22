@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatMeter, type MeterMessage, METER_CUSTOM_TYPE, meterAt, meterExtension, meterHidden, subscriptionProviders, withMeters } from "../meter";
+import { formatMeter, lastActive, type MeterMessage, METER_CUSTOM_TYPE, meterAt, meterExtension, meterHidden, meterStamp, resumedTurnStart, span, STAMP_ENTRY_TYPE, stampAtLines, subscriptionProviders, withMeters } from "../meter";
 import type { MeterPricing } from "../meter";
 
 const NO_BASE: never[] = [];
@@ -186,35 +186,90 @@ describe("formatMeter", () => {
 });
 
 describe("meterExtension", () => {
-	it("re-creates the meters from context_with_system, with no cost for a subscription provider", () => {
-		type Handler = (event: { messages: unknown[] }, ctx: unknown) => { messages: unknown[] } | undefined;
+	it("re-creates the meters from context_with_system, with no cost for a subscription provider", async () => {
+		type Handler = (event: { messages: unknown[] }, ctx: unknown) => Promise<{ messages: unknown[] }>;
 		const handlers = new Map<string, Handler>();
 		meterExtension({ subscriptions: () => new Set(["openai-codex"]) })({ on: (event: string, fn: Handler) => handlers.set(event, fn), getAllTools: () => [] } as never);
 		expect([...handlers.keys()]).toEqual(["context_with_system"]);
-		const run = (provider: string) => {
+		const run = async (provider: string) => {
 			const messages = [system, user(1), reply(2, { totalTokens: 100, cost: 0.5 }, "toolUse", provider), toolResult(3)];
-			const out = handlers.get("context_with_system")?.({ messages }, { model: { provider, contextWindow: 1_000 }, sessionManager: { getBranch: () => [] } })?.messages ?? [];
+			const out = (await handlers.get("context_with_system")?.({ messages }, { model: { provider, contextWindow: 1_000 }, sessionManager: { getBranch: () => [] } }))?.messages ?? [];
 			expect(messages).toHaveLength(4);
 			return out;
 		};
-		const codex = run("openai-codex");
+		const codex = await run("openai-codex");
 		expect(codex).toHaveLength(6);
 		expect(codex[codex.length - 1]).toEqual({ role: "custom", customType: METER_CUSTOM_TYPE, content: "[dev3 meter] message 1 · call 2 · context 100 of 1.0k tokens (10%)", display: false, timestamp: 3 });
-		const anthropic = run("anthropic");
+		const anthropic = await run("anthropic");
 		expect(text(anthropic[anthropic.length - 1])).toContain("cost so far $0.500");
 	});
 
-	it("counts a subagent's spend only while dev3's own extension holds the subagent tool (review 2665 D7)", () => {
-		type Handler = (event: { messages: unknown[] }, ctx: unknown) => { messages: unknown[] } | undefined;
-		const meter = (path: string) => {
+	it("counts a subagent's spend only while dev3's own extension holds the subagent tool (review 2665 D7)", async () => {
+		type Handler = (event: { messages: unknown[] }, ctx: unknown) => Promise<{ messages: unknown[] }>;
+		const meter = async (path: string) => {
 			let handler: Handler | undefined;
 			meterExtension({ subscriptions: () => new Set(["fake"]) })({ on: (_: string, fn: Handler) => (handler = fn), getAllTools: () => [{ name: "subagent", sourceInfo: { path } }] } as never);
 			const messages = [user(1), reply(2), toolResult(3, { usage: { cost: 0.25, priced: true, billing: "api" } })];
-			const out = handler?.({ messages }, { model: { provider: "openai-codex", contextWindow: 0 }, sessionManager: { getBranch: () => [] } })?.messages ?? [];
+			const out = (await handler?.({ messages }, { model: { provider: "openai-codex", contextWindow: 0 }, sessionManager: { getBranch: () => [] } }))?.messages ?? [];
 			return text(out[out.length - 1]);
 		};
-		expect(meter("<inline:dev3-subagent>")).toBe("[dev3 meter] message 1 · call 2 · cost so far $0.250");
-		expect(meter("/extensions/look-alike.ts")).toBe("[dev3 meter] message 1 · call 2");
+		expect(await meter("<inline:dev3-subagent>")).toBe("[dev3 meter] message 1 · call 2 · cost so far $0.250");
+		expect(await meter("/extensions/look-alike.ts")).toBe("[dev3 meter] message 1 · call 2");
+	});
+});
+
+describe("the stamp of a call", () => {
+	const at = (text: string) => new Date(text).getTime();
+	const stamped = (now: number, turnAt = now, idle?: number | null, branch: unknown[] = []) => ({ type: "custom", customType: STAMP_ENTRY_TYPE, data: meterStamp(branch, now, turnAt, idle) });
+
+	it("writes spans and the user's last activity short", () => {
+		expect([0, 14_900, 134_000, 3_900_000, -5].map(span)).toEqual(["0s", "14s", "2m14s", "1h05m", "0s"]);
+		expect([0, 59, 60, 2_220, 3_600, 90_000, 200_000, null].map(lastActive)).toEqual(["now", "now", "1m ago", "37m ago", "1h ago", "25h ago", "2d ago", "unknown"]);
+	});
+
+	it("says the user's local time without an offset, and the date only on a chat's first call and a new local day", () => {
+		const first = stamped(at("2026-12-22T23:59:50"));
+		const answered = [first, { type: "message", message: reply(1) }];
+		expect(first.data.text).toBe("time 2026-12-22 23:59:50 · turn 0s");
+		expect(meterStamp(answered, at("2026-12-22T23:59:59"), at("2026-12-22T23:59:50")).text).toBe("time 23:59:59 · turn 9s");
+		expect(meterStamp(answered, at("2026-12-23T00:00:00"), at("2026-12-22T23:59:50"), 5).text).toBe("time 2026-12-23 00:00:00 · turn 10s · user last active now");
+		// A failed first call took its line, and the date, out of the context: its retry says it again.
+		expect(meterStamp([first, { type: "message", message: reply(1, {}, "error") }], at("2026-12-22T23:59:55"), at("2026-12-22T23:59:50")).text).toBe("time 2026-12-22 23:59:55 · turn 5s");
+	});
+
+	it("keeps each sent line's own words and cost: an unstamped one its cost, a stamped one its time in whatever timezone it was made", () => {
+		const context = [user(1), reply(2, { cost: 0.01 }), toolResult(3), reply(4, { cost: 0.01 }), toolResult(5)];
+		const old = [...entries(context.slice(0, 4))];
+		const zone = process.env.TZ;
+		try {
+			process.env.TZ = "Asia/Tokyo";
+			const branch = [...old, ...entries([context[4]]), stamped(at("2026-12-22T10:00:00Z"))];
+			const lines = (all: MeterMessage[], entriesOf: unknown[]) => withMeters(all, [], null, PRICED, null, undefined, stampAtLines(entriesOf as never, all)).filter(isLine).map(text);
+			const sent = lines(context, branch);
+			expect(sent).toEqual(["[dev3 meter] message 1 · call 1", "[dev3 meter] message 1 · call 2 · cost so far $0.010", "[dev3 meter] message 1 · call 3 · time 2026-12-22 19:00:00 · turn 0s"]);
+			process.env.TZ = "America/New_York";
+			const next = [...context, reply(6), toolResult(7)];
+			const later = [...branch, ...entries(next.slice(5)), stamped(at("2026-12-22T10:00:09Z"), at("2026-12-22T10:00:00Z"), undefined, [])];
+			expect(lines(next, later).slice(0, 3)).toEqual(sent);
+			expect(lines(next, later)[3]).toContain("05:00:09 · turn 9s");
+			// The agent dropped a reply: the line of the next one is still its own, not the dropped one's.
+			expect(lines([context[0], ...next.slice(5)], later)[0]).toContain("time 2026-12-22 19:00:00");
+		} finally {
+			if (zone === undefined) delete process.env.TZ;
+			else process.env.TZ = zone;
+		}
+	});
+
+	it("counts a turn that goes on without a new prompt from its own start", () => {
+		const branch = [stamped(500, 100), { type: "message", id: "u2", message: user(1_000) }];
+		// A planned restart: the newest stamp is this turn's.
+		expect(resumedTurnStart([...branch, stamped(1_500, 990)], undefined, 9_000)).toBe(990);
+		// A retry of a prompt no call answered yet: the message itself, never the turn before it.
+		expect(resumedTurnStart(branch, "u2", 9_000)).toBe(1_000);
+		expect(resumedTurnStart([...branch, stamped(1_500, 990)], "u2", 9_000)).toBe(990);
+		// A chat from before the stamps, and an empty one.
+		expect(resumedTurnStart(branch.slice(1), undefined, 9_000)).toBe(1_000);
+		expect(resumedTurnStart([], undefined, 9_000)).toBe(9_000);
 	});
 });
 

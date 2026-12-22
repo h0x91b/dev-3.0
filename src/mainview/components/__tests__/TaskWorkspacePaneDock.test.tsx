@@ -8,6 +8,7 @@ import { installTaskPanelBuiltins } from "../../task-panels/__tests__/install-bu
 import { getTaskDock } from "../../task-panels/dock-store";
 import { SESSION_PANEL_ID } from "../../task-panels/session-panel";
 import { setFileExplorerMode } from "../../file-explorer-prefs";
+import { CONTEXT_PANEL_ID } from "../../task-panels/context-panel";
 
 vi.mock("../../rpc", () => ({
 	api: { request: {
@@ -221,13 +222,16 @@ describe("TaskWorkspacePane — harness task", () => {
 		expect(dragOver(conversation)).toBe("copy");
 	});
 
-	it("opens the Session tab behind the conversation on a dev3 task, and never on a terminal task", () => {
+	it("opens the Session and Context tabs behind the conversation on a dev3 task, and never on a terminal task", () => {
 		const { unmount } = renderPane();
 		expect(getTaskDock("t1").open).not.toContain(SESSION_PANEL_ID);
+		expect(getTaskDock("t1").open).not.toContain(CONTEXT_PANEL_ID);
 		unmount();
 		renderPane({ tasks: [{ ...task, agentId: "builtin-dev3" }] });
-		expect(getTaskDock("t1").open).toContain(SESSION_PANEL_ID);
+		expect(getTaskDock("t1").open).toEqual(expect.arrayContaining([SESSION_PANEL_ID, CONTEXT_PANEL_ID]));
+		expect(getTaskDock("t1").active).toBe(SESSION_PANEL_ID);
 		expect(screen.getByRole("tab", { name: "Session" })).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: "Context" })).toBeInTheDocument();
 	});
 
 	it("hands the pane's measured width to the dock: under 1180 px a dev3 task's panels wait in a closed drawer", () => {

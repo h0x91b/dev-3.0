@@ -265,6 +265,8 @@ export default function (pi) {
   switches it off everywhere (it works from a remote browser too: only towards off), and keeps offering it after you
   reopen the task. Settings → Extensions turns it back on. A part that loads but throws later, in an event handler,
   fails that turn as an ordinary error, without the Disable action.
+- **Run means what the card showed.** With "Ask before changing tools" on, a call whose tool or arguments a handler
+  changed after the user pressed Run is not run, and the agent is told so. A `tool_call` handler may still block a call.
 - **Its own worker.** Turns run in a worker per account and set of agent parts, so an extension's module state never
   reaches a turn that did not load it, a PR review's included. Disabling, updating or removing one, or the kill
   switch, retires the workers that loaded the old set: they finish a running turn and stop.

@@ -20,7 +20,7 @@ import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPoli
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { appendLedger, readLedger } from "../../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../../lock";
-import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, type HarnessWorkerStats, SUBAGENT_CONFIRM_WAIT } from "../../protocol";
+import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, type HarnessWorkerStats, CONTEXT_MANIFEST_EVENT, SUBAGENT_CONFIRM_WAIT } from "../../protocol";
 import { runHarnessTaskTurn } from "../../run-turn";
 import { harnessSessionId } from "../../ledger";
 import { argsHash } from "../../approvals";
@@ -34,7 +34,7 @@ import { HarnessConversations } from "../../conversation";
 import { HarnessSignIns } from "../../sign-in";
 import { harnessAccountDir, listHarnessAccounts } from "../../accounts";
 import type { HarnessSignInState } from "../../../../shared/harness-accounts";
-import { BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_BIG_FILE, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_BIG_FILE, FAKE_CHUNKS_FILE, FAKE_COMPACT_SLOW_INSTRUCTIONS, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import { composePrompt } from "../../prompt-pastes";
 import { FOLD_ENTRY_TYPE } from "../../context-fold";
 import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
@@ -84,13 +84,14 @@ function spawnWorker(
 	accountEnv: Record<string, string> = {},
 	policy: Partial<HarnessWorkerPolicy> = {},
 	baseEnv?: NodeJS.ProcessEnv,
+	workerPath = WORKER_PATH,
 ): HarnessAccountWorker {
 	return new HarnessAccountWorker({
 		accountId: "contract",
 		agentDir,
 		accountEnv,
 		baseEnv,
-		workerPath: WORKER_PATH,
+		workerPath,
 		chunkPath,
 		quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined,
 		onStrayError: (error) => strayErrors.push(error),
@@ -125,8 +126,26 @@ interface TurnObservation {
 	toolResults: string[];
 	/** The subagent events of the parent's run, whole (H9 slice 3). */
 	subagentEvents: HarnessEvent[];
+	/** Every context list the turn sent, as it crossed the wire. */
+	manifests: unknown[];
 	/** `settledAfterMs`: from the request landing at the fake to the turn's result, both on this thread's clock. */
 	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean; meters: string[]; raw: string[]; settledAfterMs: number }[];
+}
+
+/** Rewrites a session as a build from before the meter's own entries left it: without them, its entries linked past them. */
+function asOlderBuild(sessionId: string): void {
+	const file = findHarnessSessionFile(sessionDir, sessionId) as string;
+	const parents = new Map<string, string | null>();
+	const kept = readFileSync(file, "utf8").split("\n").filter(Boolean).flatMap((line) => {
+		const entry = JSON.parse(line) as { id: string; parentId?: string | null; customType?: string };
+		const parentId = entry.parentId && parents.has(entry.parentId) ? (parents.get(entry.parentId) ?? null) : entry.parentId;
+		if (entry.customType === "dev3-meter-stamp" || entry.customType === "dev3-meter-style") {
+			parents.set(entry.id, parentId ?? null);
+			return [];
+		}
+		return [JSON.stringify(parentId === entry.parentId ? entry : { ...entry, parentId })];
+	});
+	writeFileSync(file, `${kept.join("\n")}\n`);
 }
 
 /** Waits for a turn to reach a state; a fixed sleep races the chunk load on a slow CI box. */
@@ -151,11 +170,13 @@ async function observe(
 	const firstEventAtMs: Record<string, number> = {};
 	const toolResults: string[] = [];
 	const subagentEvents: HarnessEvent[] = [];
+	const manifests: unknown[] = [];
 	const startedAt = performance.now();
 	const onEvent = (event: HarnessEvent) => {
 		events[event.type] = (events[event.type] ?? 0) + 1;
 		firstEventAtMs[event.type] ??= Math.round(performance.now() - startedAt);
 		if (event.type.startsWith("subagent_")) subagentEvents.push(event);
+		if (event.type === CONTEXT_MANIFEST_EVENT) manifests.push(event.manifest);
 		if (event.type === "tool_execution_end") {
 			const content = ((event.result as { content?: { type: string; text?: string }[] })?.content ?? [])
 				.map((c) => (c.type === "text" ? c.text : `[${c.type}]`))
@@ -177,7 +198,7 @@ async function observe(
 		raw: r.raw,
 		settledAfterMs: Math.round(settledAt - r.receivedAt),
 	}));
-	return { result, hostElapsedMs, events, firstEventAtMs, toolResults, subagentEvents, requests };
+	return { result, hostElapsedMs, events, firstEventAtMs, toolResults, subagentEvents, manifests, requests };
 }
 
 function writePng(path: string, size: number): void {
@@ -401,6 +422,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const fileMode = (await import("node:fs")).statSync(join(dev3Home, "harness-mcp-servers.json")).mode & 0o777;
 		return {
 			own: { outcome: own.result.outcome, toolResults: own.toolResults, mcp: own.result.mcp ?? [], activeTools: own.result.activeTools.filter((tool) => tool.startsWith("mcp__")), resultJson: JSON.stringify(own.result) },
+			manifestJson: JSON.stringify(own.manifests),
 			startsAfterOwn,
 			probes,
 			unapprovedProbe,
@@ -479,7 +501,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "local",
 			models: [
 				{ id: "fake-compact", contextWindow: 20_000 },
-				{ id: "fake-resume", contextWindow: 20_000 },
+				{ id: "fake-chunks", contextWindow: 20_000 },
 				{ id: "fake-read-big", contextWindow: 100 },
 				...["gpt-6-luna", "gpt-6.10-luna", "gpt-6.2-luna"].map((id) => ({ id, contextWindow: 272_000, maxTokens: 128_000 })),
 			],
@@ -502,17 +524,23 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				saved: checkpoints(sessionId).map((entry) => [entry.fromHook, entry.usage?.totalTokens, entry.details?.dev3Luna]),
 			};
 		};
-		const own = await run("own");
-		const manual = await run("own", { compact: { instructions: "manual focus" } });
-		writeFileSync(join(worktree, "chunks.txt"), "first\nsecond\nthird\nfourth");
-		await run("failure", { model: { provider: "local", id: "fake-resume" } });
-		const fallback = await run("failure", { compact: { instructions: "fail luna" } });
+		await run("manual");
+		const manual = await run("manual", { compact: { instructions: "manual focus" } });
+		await run("manual");
+		const again = await run("manual", { compact: {} });
+		writeFileSync(join(worktree, FAKE_CHUNKS_FILE), "first\nsecond\nthird\nfourth");
+		const chunks = { provider: "local", id: "fake-chunks" };
+		await run("failure", { model: chunks });
+		await run("failure", { model: chunks, compact: {} });
+		await run("failure", { model: chunks });
+		const fallback = await run("failure", { model: chunks, compact: { instructions: "fail luna" } });
 		const files = checkpoints("failure").map((entry) => entry.details.readFiles);
-		const abort = await run("stop", { prompt: "please compact slowly" }, true);
+		await run("stop");
+		const abort = await run("stop", { compact: { instructions: FAKE_COMPACT_SLOW_INSTRUCTIONS } }, true);
 		writeFileSync(join(worktree, FAKE_BIG_FILE), "a".repeat(4_000));
 		const auto = await run("auto", { model: { provider: "local", id: "fake-read-big" } });
 		await worker.terminate();
-		return { own, manual, fallback, abort, auto, files };
+		return { manual, again, fallback, abort, auto, files };
 	},
 
 	/** H8 items 1 and 2: only the account's own providers, and the ChatGPT list from the backend it signs in to. */
@@ -727,16 +755,13 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 
 	/**
 	 * H10b. A provider with a 100-token window on the fake endpoint, so its 15- and 25-token replies cross the limits:
-	 * the soft-limit words, pi's auto-compaction at the hard limit, and the model's own `compact`.
+	 * the soft-limit words, and pi's auto-compaction at the hard limit.
 	 */
 	async "context-limits"() {
 		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
 		models.providers.small = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: ["fake-bash", "fake-text", "fake-read-big"].map((id) => ({ id, contextWindow: 100 })) };
 		// GPT Astra as a 1.05M-window provider lists it, and as openai lists it at 272k.
 		models.providers.big = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: [{ id: "gpt-astra", contextWindow: 1_050_000 }, { id: "gpt-astra-mini", contextWindow: 272_000 }] };
-		// pi compacts past 15k of a 20k window: a 25-token reading is far under it, yet leaves no 16k next step, so the compact tool runs.
-		const OWN_COMPACT_MODELS = ["fake-compact", "fake-resume", "fake-compact-ask", "fake-compact-park"];
-		models.providers.tight = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: OWN_COMPACT_MODELS.map((id) => ({ id, contextWindow: 20_000 })) };
 		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
 		// pi keeps 20k recent tokens by default, which would leave nothing this small to compact.
 		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
@@ -777,37 +802,12 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		// Hard limit at 15 %: pi compacts once the context passes it; under the defaults it does not.
 		const hardTurns = [await turn("hard", "one", small("fake-text"), { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.1, hard: 0.15 } } }), await turn("hard", "two", small("fake-text"), { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.1, hard: 0.15 } } })];
 		const undersized = [await turn("roomy", "one", small("fake-text")), await turn("roomy", "two", small("fake-text"))];
-		// The model's own compact: queued once, refused the second time, run once the turn settles.
-		const before = fake.requests.length;
-		const compacted = await turn("own", "please compact", { provider: "tight", id: "fake-compact" });
-		// Read as the turn reports: it waits for the compaction it started.
-		const summaries = entries("own").filter((entry) => entry.type === "compaction").map((entry) => entry.summary ?? "");
-		const summaryAsks = fake.requests.slice(before).filter((r) => r.model === "fake-compact" && r.tools.length === 0);
-		// Review 2690 N4: a stop while that compaction runs; the next turn is told it did not happen (W1).
-		const stopFrom = fake.requests.length;
-		const stoppedCompact = await turn("own-stop", "please compact slowly", { provider: "tight", id: "fake-compact" }, undefined, async (runId) => {
-			await waitFor(() => fake.requests.slice(stopFrom).some((r) => r.model === "fake-compact" && r.tools.length === 0), "the slow summary request");
-			worker.abort(runId, 10_000);
-		});
-		const notices = entries("own-stop").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-notice");
-		// The user's check: a chunked file read interrupted by the agent's own compact resumes from the saved line, unasked.
-		writeFileSync(join(worktree, "chunks.txt"), ["line one", "line two", "line three", "line four", "line five"].join("\n"));
-		const resumed = await turn("resume", "read chunks.txt two lines at a time", { provider: "tight", id: "fake-resume" });
-		// Review 2709 W1: compact, then a question. The turn ends waiting for the answer, with no resume after it.
-		const compactAsk = await turn("compact-ask", "compact, then ask me", { provider: "tight", id: "fake-compact-ask" });
-		// Review 2709 D1: compact, then a gated call the user must approve. The turn ends parked, with no resume after it.
-		const compactPark = await observe(worker, request({ sessionId: "compact-park", prompt: "compact, then run it", model: { provider: "tight", id: "fake-compact-park" }, approvals: true }));
-		// The same model on a 128k window: 25 tokens leave ample room, so both of its compact calls are declined.
-		const roomyFrom = fake.requests.length;
-		const ownRoomy = await turn("own-roomy", "please compact", { provider: "fake", id: "fake-compact" });
-		const roomySummaryAsks = fake.requests.slice(roomyFrom).filter((r) => r.model === "fake-compact" && r.tools.length === 0).length;
 		// pi's own compaction past the hard limit between a tool call and its reply: the run goes on by itself. Compacting at
 		// 50 %, the 25-token replies stay under it; the big read's result alone passes it.
 		writeFileSync(join(worktree, "big.txt"), "big file line\n".repeat(40));
 		const midLimits = { soft: 0.9, hard: 0.95, models: { "small/fake-text": { soft: 0.4, hard: 0.5 }, "small/fake-read-big": { soft: 0.4, hard: 0.5 } } };
 		await turn("mid-run", "one", small("fake-text"), midLimits);
 		const midRun = await turn("mid-run", "two", small("fake-read-big"), midLimits);
-		const afterStop = await turn("own-stop", "and now?", { provider: "fake", id: "fake-text" });
 		await worker.terminate();
 		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
 		writeFileSync(join(agentDir, "settings.json"), "{}");
@@ -829,54 +829,64 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			astraSwitchMeters: astraSwitch.map((observed) => observed.requests.map((r) => r.meters)),
 			hard: { outcomes: hardTurns.map((observed) => observed.result.outcome), compactions: entries("hard").filter((entry) => entry.type === "compaction").length },
 			roomy: { outcomes: undersized.map((observed) => observed.result.outcome), compactions: entries("roomy").filter((entry) => entry.type === "compaction").length },
-			own: {
-				outcome: compacted.result.outcome,
-				lastText: compacted.result.lastText,
-				resumes: entries("own").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
-				toolResults: compacted.toolResults,
-				summaries,
-				askedWith: summaryAsks.map((r) => r.lastText.includes("Additional focus: keep the open task list")),
-			},
-			ownRoomy: {
-				outcome: ownRoomy.result.outcome,
-				lastText: ownRoomy.result.lastText,
-				toolResults: ownRoomy.toolResults,
-				summaryAsks: roomySummaryAsks,
-				compactions: entries("own-roomy").filter((entry) => entry.type === "compaction").length,
-				resumes: entries("own-roomy").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
-				notices: entries("own-roomy").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-notice").length,
-			},
-			resume: {
-				outcome: resumed.result.outcome,
-				lastText: resumed.result.lastText,
-				toolResults: resumed.toolResults,
-				compactions: entries("resume").filter((entry) => entry.type === "compaction").length,
-				resumes: entries("resume").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
-				users: (await readHarnessTranscript(sessionDir, "resume")).messages.filter((m) => m.role === "user").length,
-			},
-			compactAsk: {
-				asked: compactAsk.result.question?.question ?? null,
-				compactions: entries("compact-ask").filter((entry) => entry.type === "compaction").length,
-				resumes: entries("compact-ask").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
-				stopped: (await readHarnessTranscript(sessionDir, "compact-ask")).messages.some((m) => m.role === "assistant" && m.stopped === true),
-			},
-			compactPark: {
-				parked: compactPark.result.parked?.map((call) => call.name) ?? null,
-				compactions: entries("compact-park").filter((entry) => entry.type === "compaction").length,
-				resumes: entries("compact-park").filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
-				stopped: (await readHarnessTranscript(sessionDir, "compact-park")).messages.some((m) => m.role === "assistant" && m.stopped === true),
-			},
 			midRun: {
 				outcome: midRun.result.outcome,
 				lastText: midRun.result.lastText,
 				order: entries("mid-run").flatMap((entry) => (entry.type === "compaction" ? ["compaction"] : entry.type === "message" ? [(entry as { message?: { role?: string } }).message?.role ?? "?"] : [])),
 			},
-			ownStop: {
-				outcome: stoppedCompact.result.outcome,
-				compactions: entries("own-stop").filter((entry) => entry.type === "compaction").length,
-				notices: notices.map((entry) => String(entry.content)),
-				toldNext: afterStop.requests.some((r) => r.raw.some((text) => text.includes("Your compact request from the last turn was stopped"))),
-			},
+		};
+	},
+
+	/**
+	 * Only pi and the user compact: a new chat, and one an older build left with a `compact` tool, on a real worker. What
+	 * the model is offered, what a call out of habit gets, `/compact`, and pi's own compaction past the hard limit.
+	 */
+	async "no-agent-compact"() {
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.small = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: [{ id: "fake-compact", contextWindow: 100 }] };
+		// A model that takes later system messages in place: pi then keeps the sent prefix, the old tool's text included.
+		models.providers.inplace = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: [{ id: "fake-compact", contextWindow: 100, compat: { supportsMidConvoSystemMessages: true } }] };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		let worker = spawnWorker();
+		const limits = { soft: 0.2, hard: 0.95 };
+		const turn = async (sessionId: string, overrides: Partial<HarnessTurnRequest>) => {
+			const from = fake.requests.length;
+			const { result, toolResults } = await observe(worker, request({ sessionId, model: { provider: "small", id: "fake-compact" }, contextLimits: limits, responseStyle: "rich", ...overrides }));
+			const { outcome, lastText, activeTools } = result;
+			return { outcome, lastText, activeTools, toolResults, requests: fake.requests.slice(from).map(({ tools, schema, system, meters, raw }) => ({ tools, schema, system, meters, raw })) };
+		};
+		const file = (sessionId: string) => findHarnessSessionFile(sessionDir, sessionId) as string;
+		type Row = { type: string; customType?: string; message?: { role?: string; toolsRemoved?: { name: string }[] } };
+		const rows = (sessionId: string) => readFileSync(file(sessionId), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Row);
+		const fresh = await turn("fresh", { prompt: "please compact" });
+		const freshCompactions = rows("fresh").filter((row) => row.type === "compaction").length;
+		// A chat an older build wrote: its loadout held `compact`, the agent called it, and its lines carry words 5.
+		const old = await turn("old", { prompt: "please compact", extensionPaths: [join(extDir, "old-compact.ts")] });
+		const inplace = { provider: "inplace", id: "fake-compact" };
+		const oldInPlace = await turn("in-place", { prompt: "please compact", model: inplace, extensionPaths: [join(extDir, "old-compact.ts")] });
+		await worker.terminate();
+		for (const name of ["old", "in-place"]) writeFileSync(file(name), readFileSync(file(name), "utf8").replace('"words":6', '"words":5'));
+		worker = spawnWorker();
+		const resumedInPlace = await turn("in-place", { prompt: "go on", model: inplace });
+		const resumed = await turn("old", { prompt: "go on" });
+		const removed = rows("old").flatMap((row) => row.message?.toolsRemoved?.map((tool) => tool.name) ?? []);
+		const manual = await turn("old", { prompt: "/compact", compact: { instructions: "keep the plan" } });
+		const after = await turn("old", { prompt: "and now?" });
+		// The emergency path: past the hard limit pi compacts by itself, with no call from the agent.
+		const hard = { soft: 0.1, hard: 0.15 };
+		const auto = [await turn("auto", { prompt: "one", contextLimits: hard }), await turn("auto", { prompt: "two", contextLimits: hard })];
+		await worker.terminate();
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		const shown = (await readHarnessTranscript(sessionDir, "old")).messages;
+		return {
+			fresh, freshCompactions, old, resumed, oldInPlace, resumedInPlace, removed, manual, after, auto,
+			compactions: { old: rows("old").filter((row) => row.type === "compaction").length, auto: rows("auto").filter((row) => row.type === "compaction").length },
+			customs: rows("old").filter((row) => row.type === "custom_message").map((row) => row.customType),
+			shownCompactCall: JSON.stringify(shown).includes("Compaction requested: finish this reply now."),
+			home: process.env.HOME,
+			dev3Home: DEV3_HOME,
 		};
 	},
 
@@ -1101,6 +1111,102 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	/**
+	 * The style reminder on the meter of every call: first and follow-up calls, a changed level, a new worker, a chat
+	 * from before the reminder, two chats at once, a topic fold, pi's compactions, and a subagent, which gets none.
+	 */
+	async "style-meter"() {
+		let worker = spawnWorker();
+		type Call = { raw: string[]; meters: string[] };
+		const chats: Record<string, Call[][]> = {};
+		const turn = async (sessionId: string, prompt: string, responseStyle?: HarnessTurnRequest["responseStyle"], extra: Partial<HarnessTurnRequest> = {}) => {
+			const observed = await observe(worker, request({ sessionId, prompt, ...(responseStyle ? { responseStyle } : {}), ...extra }));
+			if (observed.result.outcome !== "settled") throw new Error(`${sessionId} "${prompt}": ${observed.result.outcome} ${observed.result.error ?? ""}`);
+			(chats[sessionId] ??= []).push(observed.requests.filter((r) => r.meters.length > 0).map((r) => ({ raw: r.raw, meters: r.meters })));
+			return observed;
+		};
+		await turn("main", "one", "balanced");
+		await turn("main", "two", "balanced");
+		await turn("main", "three", "rich");
+		await turn("main", "four", "minimal");
+		await worker.terminate();
+		worker = spawnWorker();
+		await turn("main", "five", "minimal");
+		// A chat from a build without the reminder: the same session file, no entry of ours in it.
+		await turn("old", "one");
+		await turn("old", "two", "balanced");
+		// Two chats of one worker at the same time, told apart by the prompt each request carries.
+		const from = fake.requests.length;
+		const pair = await Promise.all((["rich", "minimal"] as const).map((level) => observe(worker, request({ sessionId: `pair-${level}`, prompt: `pair ${level}`, responseStyle: level }))));
+		const parallel = Object.fromEntries((["rich", "minimal"] as const).map((level) => [level, fake.requests.slice(from).filter((r) => r.raw.some((line) => line.includes(`pair ${level}`))).map((r) => r.meters)]));
+		const topic = { model: { provider: "fake", id: "fake-topic" } };
+		for (const prompt of ["topic-work 1", "topic-work 2", "topic-fold", "topic-after"]) await turn("fold", prompt, "rich", topic);
+		const beforeChild = fake.requests.length;
+		await observe(worker, request({ sessionId: "parent", prompt: "spawn fake-text", model: { provider: "fake", id: "fake-subagent" }, responseStyle: "rich" }));
+		const spawned = fake.requests.slice(beforeChild).map((r) => ({ model: r.model, meters: r.meters }));
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		await turn("main", "/compact", "rich", { compact: { instructions: "keep the plan" }, model: { provider: "fake", id: "fake-text" } });
+		await turn("main", "six", "rich");
+		await worker.terminate();
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		const entries = (sessionId: string) => readFileSync(findHarnessSessionFile(sessionDir, sessionId) as string, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { type: string; customType?: string; data?: { text?: string }; details?: { level?: string } });
+		return {
+			chats,
+			parallel,
+			parallelOutcomes: pair.map((observed) => observed.result.outcome),
+			spawned,
+			compactions: entries("main").filter((entry) => entry.type === "compaction").length,
+			pinned: entries("main").flatMap((entry) => (entry.customType === "dev3-meter-style" ? [entry.data?.text ?? "?"] : [])),
+			fullStyles: entries("main").flatMap((entry) => (entry.type === "custom_message" && entry.customType === "dev3.response-style" ? [entry.details?.level ?? "?"] : [])),
+			shown: JSON.stringify((await readHarnessTranscript(sessionDir, "main")).messages),
+		};
+	},
+
+	/**
+	 * The meter's clock on a real worker whose time the driver sets: at each model call the worker asks how long the user
+	 * was away, and that is when the next moment is put in. `calls`: seconds from midnight, and the user's idle seconds.
+	 */
+	async "meter-clock"() {
+		const clock = join(agentDir, "test-clock");
+		const start = new Date();
+		const midnight = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1).getTime();
+		const at = (seconds: number) => writeFileSync(clock, String(midnight + seconds * 1_000));
+		const clockWorker = () => spawnWorker({}, {}, undefined, resolve(import.meta.dir, "clock-worker.ts"));
+		let worker = clockWorker();
+		const turns: Record<string, { fresh: string[]; raw: string[][] }[]> = {};
+		const turn = async (sessionId: string, begins: number, calls: [number, number | null | "silent"][] | null, extra: Partial<HarnessTurnRequest> = {}) => {
+			at(begins);
+			const script = [...(calls ?? [])];
+			const answer = async (call: HarnessTaskWatchHostCall): Promise<HarnessTaskWatchReply> => {
+				if (call.action !== "user-idle") return { ok: true, entries: [] };
+				const [moment, idle] = script.shift() ?? [begins, null];
+				at(moment);
+				return idle === "silent" ? new Promise(() => {}) : { ok: true, userIdleSeconds: idle };
+			};
+			const observed = await observe(worker, request({ sessionId, prompt: `at ${begins}`, responseStyle: "balanced", ...(calls ? { taskWatch: { digest: true } } : {}), ...extra }), undefined, undefined, undefined, calls ? answer : undefined);
+			if (observed.result.outcome !== "settled") throw new Error(`${sessionId} ${begins}: ${observed.result.outcome} ${observed.result.error ?? ""}`);
+			const text = (raw: string) => (JSON.parse(raw) as { content: string | { text?: string }[] }).content;
+			const line = (raw: string) => (typeof text(raw) === "string" ? (text(raw) as string) : (text(raw) as { text?: string }[]).map((part) => part.text ?? "").join(""));
+			(turns[sessionId] ??= []).push({ fresh: observed.requests.map((r) => line(r.raw[r.raw.length - 1])), raw: observed.requests.map((r) => r.raw) });
+		};
+		// Over midnight inside one turn, with the user there and then 37 minutes away.
+		await turn("coordinator", -40, [[-40, 3], [94, 2_220]]);
+		await turn("coordinator", 200, [[201, null], [205, "silent"]]);
+		await worker.terminate();
+		worker = clockWorker();
+		await turn("coordinator", 1_000, [[1_001, 7_300], [4_903, 200_000]]);
+		await turn("ordinary", 5_000, null);
+		await turn("ordinary", 5_100, null);
+		await worker.terminate();
+		rmSync(clock);
+		const day = (ms: number) => {
+			const date = new Date(ms);
+			return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
+		};
+		const stamps = readFileSync(findHarnessSessionFile(sessionDir, "coordinator") as string, "utf8").split("\n").filter((line) => line.includes('"dev3-meter-stamp"')).length;
+		return { turns, days: [day(midnight - 1), day(midnight)], stamps, shown: JSON.stringify((await readHarnessTranscript(sessionDir, "coordinator")).messages) };
+	},
+
 	/** H10a: the model lists its context, replaces an old tool result, is refused a stacked edit, then drops a whole exchange. */
 	async "context-edit"() {
 		const worker = spawnWorker();
@@ -1150,6 +1256,60 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			transcriptText: JSON.stringify(transcript),
 			park: { parkedOutcome: parked.result.outcome, parked: (parked.result.parked ?? []).map((call) => call.name), approvedOutcome: approved.result.outcome, approval, edits: edits("ctx-park") },
 			stop: { outcome: stopped.result.outcome, toolResults: stopped.toolResults, edits: edits("ctx-stop") },
+		};
+	},
+
+	/**
+	 * A coordinator's day on a 120k window (soft 80 %, target 40 %): work fills it to about 82 %, then one batch per user
+	 * message clears it, with a new worker in the middle and an ordinary chat at about 55 % beside it.
+	 */
+	async "context-cleanup"() {
+		const WINDOW = 120_000;
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.cleanup = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: [{ id: "fake-coordinator", contextWindow: WINDOW }] };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		const model = { provider: "cleanup", id: "fake-coordinator" };
+		let worker = spawnWorker();
+		const turn = (sessionId: string, prompt: string) => observe(worker, request({ sessionId, prompt, model, responseStyle: "balanced" }));
+		const calibration = await turn("calibrate", "hello");
+		const base = Number(calibration.requests[0].raw.join("").length) / 4;
+		const newest = (observed: TurnObservation) => observed.requests.map((r) => r.meters[r.meters.length - 1]);
+		const lines: Record<string, string[][]> = { coordinator: [], ordinary: [] };
+		const sent: string[][] = [];
+		const say = async (sessionId: "coordinator" | "ordinary", prompt: string) => {
+			const observed = await turn(sessionId, prompt);
+			lines[sessionId].push(newest(observed));
+			if (sessionId === "coordinator") sent.push(...observed.requests.map((r) => r.meters));
+			return observed;
+		};
+		// Evidence that must stay, then four handled topics of about 18, 15, 8 and 6 % of the window.
+		await say("coordinator", `fill keep-1 ${Math.round(WINDOW * 0.32 - base)}`);
+		for (const [topic, share] of [[2, 0.18], [3, 0.15], [4, 0.08], [1, 0.06]]) await say("coordinator", `fill stale-${topic} ${Math.round(WINDOW * share)}`);
+		await say("ordinary", `fill keep-1 ${Math.round(WINDOW * 0.55 - base)}`);
+		const cleanup: TurnObservation[] = [];
+		for (let index = 0; index < 5; index++) {
+			if (index === 2) {
+				await worker.terminate();
+				worker = spawnWorker();
+			}
+			cleanup.push(await say("coordinator", "coordinate 1"));
+			await say("ordinary", "coordinate 1");
+		}
+		await worker.terminate();
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		const entries = readFileSync(findHarnessSessionFile(sessionDir, "coordinator") as string, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { type: string; message?: { role?: string; content?: unknown } });
+		const shown = JSON.stringify((await readHarnessTranscript(sessionDir, "coordinator")).messages);
+		return {
+			lines,
+			sent,
+			toolResults: cleanup.map((observed) => observed.toolResults.map((result) => result.slice(0, 160))),
+			outcomes: cleanup.map((observed) => observed.result.outcome),
+			compactions: entries.filter((entry) => entry.type === "compaction").length,
+			// The tool output the session still holds word for word, and the cleared topics whose output the user still sees.
+			keptChars: entries.filter((entry) => entry.message?.role === "toolResult").reduce((sum, entry) => sum + JSON.stringify(entry.message?.content).length, 0),
+			shownTopics: [1, 2, 3, 4].filter((topic) => shown.includes(`stale-${topic}\\n0000`)),
+			home: process.env.HOME,
+			dev3Home: DEV3_HOME,
 		};
 	},
 
@@ -1220,12 +1380,12 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				.split("\n")
 				.filter(Boolean)
 				.map((line) => JSON.parse(line) as { type: string; id: string; parentId?: string | null; customType?: string; data?: unknown; targetId?: string; replacement?: unknown; message?: { role?: string } });
-		const variant = async (sessionId: string, stop: "none" | "inflight" | "before" | "complete", history: string[] = [], foldPrompt = "afold-fold", notesChange = false, work = ["afold-work 1", "afold-work 2"]) => {
+		const variant = async (sessionId: string, stop: "none" | "inflight" | "complete", history: string[] = [], foldPrompt = "afold-fold", notesChange = false, work = ["afold-work 1", "afold-work 2"]) => {
 			const turns: TurnObservation[] = [];
 			// A note added between turns changes dev3's system text, as a task note does on a real board.
 			let notes = 0;
-			const request = (overrides: Partial<HarnessTurnRequest>) => baseRequest({ ...overrides, ...(notesChange ? { appendSystemPrompt: [`[notes] ${++notes}`] } : {}) });
-			for (const prompt of history) await observe(worker, request({ sessionId, prompt, model }));
+			const request = (overrides: Partial<HarnessTurnRequest>) => baseRequest({ ...overrides, ...(notesChange ? { appendSystemPrompt: [{ part: "notes" as const, text: `[notes] ${++notes}` }] } : {}) });
+			for (const prompt of history) await observe(worker, request({ sessionId, prompt, model, ...(prompt === "/compact" ? { compact: {} } : {}) }));
 			const at = (name: string) => ({ name, t: Math.round(performance.now()) });
 			const timeline: { name: string; t: number }[] = [];
 			for (const prompt of work) turns.push(await observe(worker, request({ sessionId, prompt, model })));
@@ -1234,14 +1394,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				const from = fake.requests.length;
 				timeline.push(at("compact turn start"));
 				turns.push(
-					await observe(worker, request({ sessionId, prompt: stop === "complete" ? "afold-compact" : stop === "before" ? "afold-compact hold" : "afold-compact slowly", model }), async (runId) => {
+					await observe(worker, request({ sessionId, prompt: "/compact", model, compact: stop === "complete" ? {} : { instructions: FAKE_COMPACT_SLOW_INSTRUCTIONS } }), async (runId) => {
 						if (stop === "complete") return;
-						if (stop === "before") {
-							// The held reply after the compact call: the run has not settled, so nothing is compacting yet.
-							await waitFor(() => fake.requests.slice(from).filter((r) => r.model === "fake-afold" && r.tools.length > 0).length === 2, "the reply after the compact call");
-						} else {
-							await waitFor(() => fake.requests.slice(from).some((r) => r.model === "fake-afold" && r.tools.length === 0), "the slow summary request");
-						}
+						await waitFor(() => fake.requests.slice(from).some((r) => r.model === "fake-afold" && r.tools.length === 0), "the slow summary request");
 						timeline.push(at("abort sent"));
 						await worker.abort(runId, 10_000);
 						timeline.push(at("abort returned"));
@@ -1267,8 +1422,6 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				folds: all.filter((entry) => entry.type === "custom" && entry.customType === FOLD_ENTRY_TYPE).map((entry) => entry.data),
 				edits: all.filter((entry) => entry.type === "context_edit").map((entry) => ({ targetId: entry.targetId, dropped: entry.replacement === null })),
 				compactions: all.filter((entry) => entry.type === "compaction").length,
-				notices: all.filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-notice").length,
-				resumes: all.filter((entry) => entry.type === "custom_message" && entry.customType === "dev3.compact-resume").length,
 				systemMessages: all.filter((entry) => entry.type === "message" && entry.message?.role === "system").length,
 				summaryRequests: fake.requests.slice(compactFrom, foldFrom).filter((r) => r.model === "fake-afold" && r.tools.length === 0).length,
 				entryCount: entries(sessionId).length,
@@ -1279,13 +1432,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const out = {
 			none: await variant("afold-none", "none"),
 			inflight: await variant("afold-inflight", "inflight"),
-			before: await variant("afold-before", "before"),
 			complete: await variant("afold-complete", "complete"),
 			// The user's session: an earlier compaction that ran, more work, then the stopped one.
-			prior: await variant("afold-prior", "inflight", ["afold-work 0", "afold-compact"]),
-			priorNone: await variant("afold-prior-none", "none", ["afold-work 0", "afold-compact"]),
-			// The stopped turn itself, with its notice, folded.
-			stoppedTurn: await variant("afold-stopped-turn", "inflight", [], "afold-fold 1 2"),
+			prior: await variant("afold-prior", "inflight", ["afold-work 0", "/compact"]),
+			priorNone: await variant("afold-prior-none", "none", ["afold-work 0", "/compact"]),
 			// No compact at all: the system text changes between turns, so pi records a system message inside each.
 			notes: await variant("afold-notes", "none", [], "afold-fold", true),
 			// The coordinator's turns: peer agent messages with board snapshots, folded as one span with nothing kept.
@@ -1305,12 +1455,19 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
 		models.providers.anthropic = { baseUrl: fake.baseUrl, api: "openai-completions", models: [{ id: "fake-bash", contextWindow: 128_000, cost: { input: 1000, output: 1000, cacheRead: 0, cacheWrite: 0 } }] };
 		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
-		const meters = async (credential: object) => {
+		const meters = async (credential: { type: string }  & Record<string, unknown>) => {
 			writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ anthropic: credential }));
-			const worker = spawnWorker();
-			const observed = await observe(worker, request({ model: { provider: "anthropic", id: "fake-bash" } }));
-			await worker.terminate();
-			return { outcome: observed.result.outcome, error: observed.result.error, meters: observed.requests.map((r) => r.meters[r.meters.length - 1]) };
+			const turn = async (sessionId: string) => {
+				const worker = spawnWorker();
+				const observed = await observe(worker, request({ sessionId, model: { provider: "anthropic", id: "fake-bash" } }));
+				await worker.terminate();
+				return observed;
+			};
+			const observed = await turn(`billed-${credential.type}`);
+			// The same chat as an older build left it: its lines carry the cost they were sent with, the new ones none.
+			asOlderBuild(`billed-${credential.type}`);
+			const resumed = await turn(`billed-${credential.type}`);
+			return { outcome: observed.result.outcome, error: observed.result.error, meters: observed.requests.map((r) => r.meters[r.meters.length - 1]), old: resumed.requests[1]?.meters };
 		};
 		const subscription = await meters({ type: "oauth", access: "sk-ant-oat-fake", refresh: "r", expires: Date.now() + 86_400_000 });
 		const apiKey = await meters({ type: "api_key", key: "sk-ant-api-fake" });
@@ -1704,7 +1861,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	},
 
 	async "worker-env"() {
-		const worker = spawnWorker({ ACCOUNT_ONLY: "account-value" });
+		const worker = spawnWorker({ ACCOUNT_ONLY: "account-value", AWS_CONFIG_FILE: "/bedrock/only" });
 		const turn = await observe(
 			worker,
 			request({
@@ -1812,8 +1969,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const systems = (from: number) => fake.requests.slice(from).map((r) => r.system);
 		const turn = async (overrides: Partial<HarnessTurnRequest>) => {
 			const before = fake.requests.length;
-			const observed = await observe(worker, request({ model: { provider: "fake", id: "fake-text" }, appendSystemPrompt: [PROTOCOL_SENTINEL], ...overrides }));
-			return { outcome: observed.result.outcome, error: observed.result.error, systems: systems(before), raw: observed.requests.map((r) => r.raw.join("\n")) };
+			const observed = await observe(worker, request({ model: { provider: "fake", id: "fake-text" }, appendSystemPrompt: [{ part: "protocol", text: PROTOCOL_SENTINEL }], ...overrides }));
+			return { outcome: observed.result.outcome, error: observed.result.error, systems: systems(before), raw: observed.requests.map((r) => r.raw.join("\n")), manifests: observed.manifests };
 		};
 		const fresh = await turn({ sessionId: "global-session" });
 		const resumed = await turn({ sessionId: "global-session", prompt: "again" });
@@ -2464,6 +2621,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const calls: HarnessTaskWatchCall[] = [];
 		let digestCalls = 0;
 		const handler = (call: HarnessTaskWatchHostCall) => {
+			if (call.action === "user-idle") return Promise.resolve<HarnessTaskWatchReply>({ ok: true, userIdleSeconds: null });
 			if (call.action === "digest") digestCalls++;
 			else calls.push(call);
 			return answerTaskWatchCall(backend, "task-contract", call, Date.now());
@@ -3726,6 +3884,62 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			homeEntries: readdirSync(process.env.HOME!),
 			agentDirEntries: readdirSync(agentDir).sort(),
 		};
+	},
+	/** Bedrock's AWS profile step against the real pi provider: dev3's form, then region and file stored with the profile. */
+	async "bedrock-profile-sign-in"() {
+		const root = join(workDir, "bedrock-accounts");
+		const states = new Map<string, HarnessSignInState>();
+		const signIns = new HarnessSignIns({
+			root,
+			worker: (account) =>
+				new HarnessAccountWorker({
+					accountId: account.id,
+					agentDir: account.agentDir,
+					workerPath: WORKER_PATH,
+					chunkPath,
+					quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined,
+				}),
+			push: (state) => states.set(state.sessionId, state),
+			accountsChanged: () => {},
+		});
+		const state = (id: string) => states.get(id) ?? signIns.get(id)!;
+		const until = (id: string, ok: (s: HarnessSignInState) => boolean, what: string) => waitFor(() => ok(state(id)), what);
+
+		const session = await signIns.open(null);
+		await until(session.sessionId, (s) => s.phase !== "loading", "providers");
+		const offered = state(session.sessionId).providers.some((p) => p.id === "amazon-bedrock" && !!p.apiKey);
+
+		// Bearer token: the runtime's own secret field, not dev3's form.
+		signIns.start(session.sessionId, "amazon-bedrock", "api_key");
+		await until(session.sessionId, (s) => s.prompt?.type === "select", "the bearer method choice");
+		signIns.answer(session.sessionId, state(session.sessionId).prompt!.id, "bearer-token");
+		await until(session.sessionId, (s) => s.prompt?.type === "secret", "the bearer token prompt");
+		const bearerPromptKind = state(session.sessionId).prompt!.kind ?? null;
+		signIns.answer(session.sessionId, state(session.sessionId).prompt!.id, null);
+		await until(session.sessionId, (s) => s.phase !== "running", "the declined bearer sign-in");
+
+		signIns.start(session.sessionId, "amazon-bedrock", "api_key");
+		await until(session.sessionId, (s) => s.prompt?.type === "select", "the method choice");
+		const method = state(session.sessionId).prompt!;
+		const methodPromptKind = method.kind ?? null;
+		const methodOptions = (method.options ?? []).map((o) => o.id);
+		signIns.answer(session.sessionId, method.id, "aws-profile");
+		await until(session.sessionId, (s) => s.prompt?.type === "text", "the profile prompt");
+		const profilePromptKind = state(session.sessionId).prompt!.kind ?? null;
+		signIns.answer(session.sessionId, state(session.sessionId).prompt!.id, "contract-profile", {
+			AWS_REGION: "us-west-2",
+			AWS_CONFIG_FILE: "/fake/contract/aws-config",
+			AWS_SECRET_ACCESS_KEY: "must-not-be-stored",
+		});
+		await until(session.sessionId, (s) => s.phase === "succeeded" || s.phase === "failed", "the profile sign-in");
+		const phase = state(session.sessionId).phase;
+		const error = state(session.sessionId).error;
+		await signIns.close(session.sessionId);
+		const auth = JSON.parse(readFileSync(join(harnessAccountDir(root, session.accountId), "auth.json"), "utf8"));
+		const { harnessAccount } = await import("../../accounts");
+		const account = await harnessAccount(session.accountId, root);
+		const label = listHarnessAccounts(root).accounts.find((a) => a.id === session.accountId)?.label ?? null;
+		return { offered, bearerPromptKind, methodPromptKind, methodOptions, profilePromptKind, phase, error, stored: auth["amazon-bedrock"] ?? null, workerEnv: account.env ?? null, label };
 	},
 	async memory() {
 		const worker = spawnWorker({}, { maxTurns: 1_000 });

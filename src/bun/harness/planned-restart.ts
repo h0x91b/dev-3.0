@@ -62,6 +62,20 @@ export function validSession(point: PlannedRestart, file: string | undefined, cw
 		worktreeIdentity(cwd) === point.worktree && sessionDigest(file) === point.file;
 }
 
+/** The custom message that takes back an older build's promise to compact. */
+export const OLD_COMPACT_REQUEST_TYPE = "dev3.compact-dropped";
+export const OLD_COMPACT_REQUEST =
+	"[dev3] Your compact request will not run: dev3 was updated and you no longer have that tool. Nothing was compacted and nothing is queued, so do not stop for it: go on with the task.";
+
+/**
+ * A point an older build wrote may hold the agent's compact request, whose result told it to finish and be resumed.
+ * Without this the agent would stop and wait for a resume that never comes.
+ */
+export async function dropOldCompactRequest(session: Pick<Session, "sendCustomMessage">, point: PlannedRestart): Promise<void> {
+	if (point.compactInstructions === undefined) return;
+	await session.sendCustomMessage({ customType: OLD_COMPACT_REQUEST_TYPE, content: OLD_COMPACT_REQUEST, display: false });
+}
+
 /** pi 1.7.0 has agent.continue(), but only AgentSession owns compaction, retries and before-settle handlers. */
 export async function resumeBatch(session: Session, signal: AbortSignal, prepare: Session["agent"]["prepareNextTurnWithContext"]): Promise<void> {
 	const runtime = session as unknown as {

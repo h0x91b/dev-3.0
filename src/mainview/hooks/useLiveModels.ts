@@ -43,3 +43,25 @@ export function useLiveModels(agent: CodingAgent | undefined | null, accountId?:
 	}, [agentId, accountId, signIns]);
 	return answer && answer.agentId === agentId ? answer.models : null;
 }
+
+/** The default account's lists for several agents at once, keyed by agent id. An agent is absent while loading or unknown. */
+export function useLiveModelsByAgent(agentIds: readonly string[]): ReadonlyMap<string, LiveModel[]> {
+	const [lists, setLists] = useState<ReadonlyMap<string, LiveModel[]>>(new Map());
+	const key = JSON.stringify(agentIds);
+	useEffect(() => {
+		setLists((prev) => (prev.size > 0 ? new Map() : prev));
+		let cancelled = false;
+		for (const agentId of JSON.parse(key) as string[]) {
+			Promise.resolve()
+				.then(() => api.request.getAgentLiveModels({ agentId }))
+				.then((result) => {
+					if (!cancelled && result?.status === "resolved") setLists((prev) => new Map(prev).set(agentId, result.models));
+				})
+				.catch(() => {});
+		}
+		return () => {
+			cancelled = true;
+		};
+	}, [key]);
+	return lists;
+}
