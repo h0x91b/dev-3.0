@@ -1,5 +1,7 @@
 # The agent reads its context after an edit in the very next request, as an estimate anchored on the last reading
 
+Extended on 2026-12-22 by `decisions/2026/12/22/superseded-system-text-leaves-the-request.md`: the projection also takes off superseded system text, without an edit too, and counts system text as the model's route sends it.
+
 Extended on 2026-12-22 by `decisions/2026/12/22/harness-meter-lines-leave-with-an-edit.md`: the projection also takes off the old meter lines an edit leaves out, and `context_list` counts them as clearable.
 
 ## Context

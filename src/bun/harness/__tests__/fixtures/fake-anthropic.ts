@@ -14,6 +14,8 @@ export interface FakeAnthropic {
 	/** Models a generation is refused for, with the HTTP status. */
 	denied: Record<string, number>;
 	messages: { credential: string; bearer: boolean; model: string }[];
+	/** Per generation, every system text it carried, in order: the `system` field, then each `system` message. */
+	system: string[][];
 	listed: { credential: string; bearer: boolean }[];
 	stop(): void;
 }
@@ -30,8 +32,10 @@ const SSE = (model: string) =>
 		.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
 		.join("");
 
+const textOf = (content: unknown): string => (typeof content === "string" ? content : Array.isArray(content) ? content.map((part: { text?: string }) => part.text ?? "").join("") : "");
+
 export function startFakeAnthropic(): FakeAnthropic {
-	const fake: Omit<FakeAnthropic, "baseUrl" | "stop"> = { lists: {}, denied: {}, messages: [], listed: [] };
+	const fake: Omit<FakeAnthropic, "baseUrl" | "stop"> = { lists: {}, denied: {}, messages: [], system: [], listed: [] };
 	const server = Bun.serve({
 		port: 0,
 		hostname: "127.0.0.1",
@@ -49,8 +53,9 @@ export function startFakeAnthropic(): FakeAnthropic {
 				return Response.json({ data: list.map((id) => ({ type: "model", id })), has_more: false });
 			}
 			if (req.method !== "POST" || path !== "/v1/messages") return new Response("not found", { status: 404 });
-			const { model } = (await req.json()) as { model: string };
+			const { model, system, messages } = (await req.json()) as { model: string; system?: unknown; messages?: { role: string; content?: unknown }[] };
 			fake.messages.push({ ...from, model });
+			fake.system.push([textOf(system), ...(messages ?? []).filter(({ role }) => role === "system").map(({ content }) => textOf(content))].filter(Boolean));
 			const status = fake.denied[model];
 			if (status) return Response.json({ type: "error", error: { type: status === 404 ? "not_found_error" : "permission_error", message: `model: ${model}` } }, { status });
 			return new Response(SSE(model), { headers: { "content-type": "text/event-stream" } });

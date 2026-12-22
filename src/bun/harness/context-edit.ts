@@ -34,6 +34,7 @@ import { blockPreview, PREVIEW_CHARS, replyPreview, resultPreview, turnPreview }
 import { confirmedTokens, type LastRequest, modelKeyOf, type RequestLedger } from "./context-projection";
 import { addParts, type ContextKind, type CountedMessage, countModel, type CountModel, countRequest, type KindTokens, messageKey, messageParts, scaled, sumOf, tokensOf } from "./context-tokens";
 import { type MeterMessage, tokens as short } from "./meter";
+import type { SectionUse } from "./system-cut";
 import type { ExtensionFactory } from "./turn";
 
 export { CONTEXT_EXTENSION };
@@ -342,6 +343,8 @@ export interface ContextUse {
 	unassigned: number | null;
 	/** Whether the request itself was counted, meter lines included; false: only what the session stores of it. */
 	whole: boolean;
+	/** The system text by section, sizes only; empty when no request was counted. */
+	sections: readonly SectionUse[];
 }
 
 /**
@@ -381,7 +384,7 @@ function contextUse(entries: readonly ContextProjectedEntry[], view: ContextView
 		.map(([kind, tokens]) => ({ kind, tokens, clearable: Math.min(tokens, clearable[kind] ?? 0) }))
 		.sort((a, b) => b.tokens - a.tokens);
 	const estimated = rows.reduce((sum, row) => sum + row.tokens, 0);
-	return { confirmed: measured, window: last?.window ?? null, target: last?.target ?? null, rows, estimated, unassigned: measured === null ? null : measured - estimated, whole: last !== null };
+	return { confirmed: measured, window: last?.window ?? null, target: last?.target ?? null, rows, estimated, unassigned: measured === null ? null : measured - estimated, whole: last !== null, sections: last?.sections ?? [] };
 }
 
 /** What the rows leave to the listing: each entry's own size, and the calls its previews name. */
@@ -398,7 +401,7 @@ function entrySizes(entries: readonly ContextProjectedEntry[], view: ContextView
 	return { sizes, calls };
 }
 
-/** Select before rendering. Budget 12k characters for entries plus at most 20 turn previews. */
+/** Select before rendering. Budget 12k characters for entries plus at most 20 turn previews; `limit` holds for both. */
 export function listContext(entries: readonly ContextProjectedEntry[], pending: readonly ContextDraft[], limit = DEFAULT_LIST_LIMIT, order: Order = "time", held?: ReadonlyMap<string, string>, last: LastRequest | null = null) {
 	const view = new ContextView(entries, pending, held, last ?? undefined);
 	const { sizes, calls } = entrySizes(entries, view);
@@ -432,7 +435,7 @@ export function listContext(entries: readonly ContextProjectedEntry[], pending: 
 	});
 	const selected = largest(editable, Math.max(1, Math.min(limit, MAX_LIST_LIMIT)), order);
 	if (order === "type") selected.sort((a, b) => a.kind.localeCompare(b.kind));
-	const turns = finishedTurns(entries, view, order, sizes);
+	const finished = finishedTurns(entries, view, order, sizes, Math.max(1, Math.min(limit, MAX_LISTED_TURNS)));
 	let remaining = 12_000;
 	const items = selected.map(({ preview, ...item }) => {
 		const text = remaining >= PREVIEW_CHARS ? preview() : "…";
@@ -440,7 +443,7 @@ export function listContext(entries: readonly ContextProjectedEntry[], pending: 
 		return { ...item, preview: text };
 	});
 	return {
-		items, order, turns,
+		items, order, ...finished,
 		editable: editable.length,
 		editableTokens: editable.reduce((sum, item) => sum + item.tokens, 0),
 		use: contextUse(entries, view, last),
@@ -455,7 +458,7 @@ export interface TurnItem {
 	preview: string;
 }
 
-function finishedTurns(entries: readonly ContextProjectedEntry[], view: ContextView, order: Order, sizes: Map<string, number>): TurnItem[] {
+function finishedTurns(entries: readonly ContextProjectedEntry[], view: ContextView, order: Order, sizes: Map<string, number>, limit: number): { turns: TurnItem[]; finishedTurns: number; finishedTokens: number } {
 	const starts = view.turnStarts(entries);
 	const turns = starts.slice(0, -1).flatMap((start, index) => {
 		const projected = entries.slice(start, starts[index + 1]).filter((entry) => entry.messages.length);
@@ -463,11 +466,12 @@ function finishedTurns(entries: readonly ContextProjectedEntry[], view: ContextV
 		const range = projected.filter((entry) => view.inTopic(entry));
 		return [{ id: range[0].sourceEntry.id, range, tokens: range.reduce((sum, entry) => sum + (sizes.get(entry.sourceEntry.id) ?? 0), 0) }];
 	});
-	return largest(turns, MAX_LISTED_TURNS, order).map(({ id, range, tokens }) => {
+	const listed = largest(turns, limit, order).map(({ id, range, tokens }) => {
 		const first = range[0].messages[0] as ProjectedMessage;
 		const last = range.reverse().find((entry) => view.role(entry.sourceEntry.id) === "assistant")?.messages[0] as ProjectedMessage | undefined;
 		return { id, entries: range.length, tokens, preview: turnPreview(first.role === "user" ? first.content : undefined, last?.role === "assistant" ? last.content : undefined) };
 	});
+	return { turns: listed, finishedTurns: turns.length, finishedTokens: turns.reduce((sum, turn) => sum + turn.tokens, 0) };
 }
 
 const KIND_NAMES: Record<ContextKind, string> = {
@@ -499,10 +503,24 @@ function useLines(use: ContextUse): string[] {
 		`${head}${free}.${target}`,
 		`What it holds, by dev3's own count (~), and the most of it you could clear, before the summaries that replace it:`,
 		...use.rows.map((row) => `~${short(row.tokens)} ${KIND_NAMES[row.kind]} · ${row.clearable > 0 ? `clearable ~${short(row.clearable)}` : "fixed"}`),
+		...sectionLines(use),
 		...(use.unassigned === null
 			? []
 			: [off >= 0 ? `${short(off)} unassigned: in the provider's count and not in dev3's (token density, tool encoding, overhead)` : `-${short(-off)} overcounted: dev3's count is above the provider's`]),
 		`${use.confirmed === null ? `= ~${short(use.estimated)} estimated` : `= ${short(use.confirmed)} confirmed`}; clearable at most ~${short(clearable)}, fixed ~${short(Math.max(0, use.estimated - clearable))}.${use.whole ? "" : " Meter lines are not counted here."}`,
+	];
+}
+
+/** The system text by section: what each holds in force, and what of it dev3 will leave out by itself. */
+function sectionLines(use: ContextUse): string[] {
+	if (use.sections.length === 0) return [];
+	const old = use.sections.reduce((sum, each) => sum + each.superseded, 0);
+	const active = use.sections.reduce((sum, each) => sum + each.active, 0);
+	const fixed = active + (use.rows.find(({ kind }) => kind === "tools")?.tokens ?? 0);
+	return [
+		`  system instructions by section: ${use.sections.map((each) => `${each.section} ~${short(each.active)}${each.versions ? ` + ~${short(each.superseded)} in ${each.versions} outdated` : ""}`).join(" · ")}`,
+		...(old > 0 ? [`  ~${short(old)} of it is outdated: dev3 leaves it out itself once an edit before it, a model switch or its size makes the provider re-read it`] : []),
+		...(use.target !== null && fixed >= use.target ? ["  The cleanup target is out of reach: the system instructions and tools alone hold more. Clear only what you no longer need."] : []),
 	];
 }
 
@@ -513,6 +531,7 @@ export function formatContextList(list: ReturnType<typeof listContext>): string 
 	const turns = list.turns.length
 		? [
 				"Finished turns, for context_fold (a topic runs from one turn's id to another's, both included, to the end of that turn):",
+				...(list.turns.length < list.finishedTurns ? [`${list.turns.length} of ${list.finishedTurns} shown, the largest; all of them hold ~${short(list.finishedTokens)} tokens`] : []),
 				...list.turns.map((turn) => `[${turn.id}] turn · ${turn.entries} entries · ~${turn.tokens} tokens · ${turn.preview}`),
 			]
 		: [];
@@ -685,7 +704,7 @@ export function contextExtension(held: (ctx: ToolSessionContext) => ReadonlyMap<
 			promptSnippet: "List what your context holds, to free space with context_edit",
 			parameters: {
 				type: "object",
-				properties: { order: { type: "string", enum: ["time", "size", "type"], description: "Show largest candidates chronologically (default), largest first or grouped by type" }, limit: { type: "integer", minimum: 1, maximum: MAX_LIST_LIMIT, description: `How many of the largest entries to show (default ${DEFAULT_LIST_LIMIT})` } },
+				properties: { order: { type: "string", enum: ["time", "size", "type"], description: "Show largest candidates chronologically (default), largest first or grouped by type" }, limit: { type: "integer", minimum: 1, maximum: MAX_LIST_LIMIT, description: `How many of the largest entries to show (default ${DEFAULT_LIST_LIMIT}), and at most how many finished turns` } },
 				additionalProperties: false,
 			} as never,
 			async execute(_toolCallId: string, params: { limit?: number; order?: Order }, _signal: unknown, _onUpdate: unknown, ctx: ToolSessionContext) {
