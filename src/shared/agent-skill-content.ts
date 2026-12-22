@@ -523,7 +523,7 @@ function skillStatusHarness(mode: ProtocolMode): string {
 	return `
 ## Task status management
 
-You run in dev3's own harness, not a terminal. dev3 moves this task's card from your turns: a turn that starts → \`in-progress\`, one that ends → review, a failure or an open \`ask_user\` question → \`user-questions\`, even while you work. **Never call \`dev3 task move\` for these.** To ask the user something, use \`ask_user\`: by default it returns at once and you go on with what does not depend on the answer; \`async: false\` waits up to 5 minutes. No answer is never permission. Custom-column moves and the \`completed\` request below stay yours.
+You run in dev3's own harness, not a terminal. dev3 moves this task's card from your turns: a turn that starts → \`in-progress\`, one that ends → review, a failure or an open \`ask_user\` question → \`user-questions\`, even while you work. **Never call \`dev3 task move\` for these.** To ask the user something, use \`ask_user\`: by default it returns at once and you go on with what does not depend on the answer; \`async: false\` waits up to 5 minutes. No answer is never permission. When **another task** needs the user's own word (a permission, a decision, an answer), never tell them to go there and type it: call \`offer_task_message\` with the exact text, which shows a button that passes it on as theirs. Until they do, it is not their answer: never act as if it were. Custom-column moves and the \`completed\` request below stay yours.
 ${SKILL_CUSTOM_COLUMNS}${skillCompletionRequest(mode, true)}`;
 }
 

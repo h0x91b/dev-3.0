@@ -16,11 +16,18 @@ import { taskProtocolMode } from "../shared/types";
 import * as data from "./data";
 import { dev3TaskEnv } from "./harness-task-env";
 import type { HarnessTurnContext } from "./harness/conversation";
+import type { HarnessOfferHost } from "./harness/offer-tool";
 import { createLogger } from "./logger";
 import { loadSettings } from "./settings";
 import { getUserIdleSeconds } from "./user-activity";
 
 const log = createLogger("harness-turn-context");
+
+/** Loaded at the first call: the service reaches the terminal delivery path, which a turn itself never needs. */
+function messageOffers(ids: { projectId: string; taskId: string }): HarnessOfferHost {
+	let host: Promise<HarnessOfferHost> | undefined;
+	return { call: async (call) => (await (host ??= import("./message-offers/service").then((m) => m.offerHost(ids)))).call(call) };
+}
 
 export async function harnessTurnContext(ids: { projectId: string; taskId: string }): Promise<HarnessTurnContext> {
 	const project = await data.getProject(ids.projectId);
@@ -46,6 +53,7 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 	});
 	return {
 		...(taskWatch ? { taskWatch } : {}),
+		...(task.foreignCode ? {} : { messageOffers: messageOffers(ids) }),
 		responseStyle: harnessResponseStyle(settings.harnessResponseStyle),
 		taskEnv: { ...await dev3TaskEnv(project, task, task.worktreePath, task.branchName), ...harnessSenderEnv(task.id, chatId), ...(dev3Own ? dev3AgentProofEnv(task.id) : {}) },
 		...(handoff?.summary ? { handoffSummary: handoff.summary } : {}),

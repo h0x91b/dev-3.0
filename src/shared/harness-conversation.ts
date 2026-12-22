@@ -34,6 +34,8 @@ export interface HarnessToolResult {
 	lines?: number;
 	/** The user aborted this call while it ran: `text` is its partial output, and the model was told not to rerun it. */
 	userAborted?: true;
+	/** An `offer_task_message` call's stored offer: its card asks the host for everything it shows. */
+	offerId?: string;
 }
 
 /**

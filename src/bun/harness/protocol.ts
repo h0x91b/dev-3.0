@@ -6,6 +6,7 @@
 import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessQuestionNote } from "./question-note";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
+import type { HarnessOfferCall, HarnessOfferReply } from "./offer-tool";
 import type { HarnessTaskWatchHostCall, HarnessTaskWatchReply, HarnessTaskWatchTurn } from "./task-watch-tool";
 import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessToolAbortOutcome, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
@@ -108,6 +109,8 @@ export interface HarnessTurnRequest {
 	subagent?: HarnessSubagentRun;
 	/** A coordinator's primary conversation: the `task_watch` tool, answered by the host, and the attention digest. */
 	taskWatch?: HarnessTaskWatchTurn;
+	/** A dev3 chat's own turn: the `offer_task_message` tool, answered by the host. */
+	messageOffers?: true;
 }
 
 /** `worker` has the parent's tools; `scout` only reads. */
@@ -285,7 +288,9 @@ export type HostToWorker =
 	/** The host's answer to the turn's `task-watch` call `callId`. */
 	| { op: "task-watch-reply"; callId: string; reply: HarnessTaskWatchReply }
 	/** The host's answer to the turn's `ask-user` call `callId`; for a blocking question, once its wait is over. */
-	| { op: "ask-user-reply"; callId: string; reply: HarnessAskReply };
+	| { op: "ask-user-reply"; callId: string; reply: HarnessAskReply }
+	/** The host's answer to the turn's `message-offer` call `callId`. */
+	| { op: "message-offer-reply"; callId: string; reply: HarnessOfferReply };
 
 /** What a running sign-in shows the user; the provider's own words, relayed as they come. */
 export type HarnessSignInEvent =
@@ -343,7 +348,9 @@ export type WorkerToHost =
 	/** A `task_watch` call the running turn's model made; the host answers with `task-watch-reply`. */
 	| { type: "task-watch"; runId: string; callId: string; call: HarnessTaskWatchHostCall }
 	/** The running turn's model asks the user, or withdraws a question; answered with `ask-user-reply`. */
-	| { type: "ask-user"; runId: string; callId: string; call: HarnessAskCall };
+	| { type: "ask-user"; runId: string; callId: string; call: HarnessAskCall }
+	/** An `offer_task_message` call; the host answers with `message-offer-reply`. */
+	| { type: "message-offer"; runId: string; callId: string; call: HarnessOfferCall };
 
 export const HEARTBEAT_INTERVAL_MS = 1_000;
 

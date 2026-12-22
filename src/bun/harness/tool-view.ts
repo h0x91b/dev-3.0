@@ -3,6 +3,7 @@
  * a write's content can run to megabytes, and every push goes to every connected renderer.
  */
 import { CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, NEVER_ASKED_REASON, PARKED_BATCH_REASON, PARKED_REASON, TOOL_REPLACED_REASON, visibleSummary } from "./approvals";
+import { OFFER_TOOL } from "../../shared/message-offers";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { SUBAGENT_TOOL } from "./protocol";
 import type { HarnessBlock, HarnessSubagentSummary, HarnessSubagentUsage, HarnessToolResult, HarnessTranscriptMessage, HarnessTurnOutcome } from "../../shared/harness-conversation";
@@ -159,7 +160,7 @@ function timing(value: unknown): number | undefined {
 
 export function toolResultView(result: unknown, isError: boolean, source: ToolResultSource = {}): HarnessToolResult {
 	const { toolName, entryId } = source;
-	const { content, details } = (result ?? {}) as { content?: unknown; details?: { patch?: unknown; questionId?: unknown; [USER_ABORTED_DETAIL]?: unknown } };
+	const { content, details } = (result ?? {}) as { content?: unknown; details?: { patch?: unknown; questionId?: unknown; offerId?: unknown; [USER_ABORTED_DETAIL]?: unknown } };
 	const userAborted = isError && details?.[USER_ABORTED_DETAIL] === true;
 	const patch = typeof details?.patch === "string" && details.patch ? clipMiddle(details.patch, TOOL_PATCH_LIMIT) : undefined;
 	const text = contentText(content);
@@ -178,6 +179,7 @@ export function toolResultView(result: unknown, isError: boolean, source: ToolRe
 		...(durationMs !== undefined ? { durationMs } : {}),
 		...(exitCode !== undefined ? { exitCode } : {}),
 		...(userAborted ? { userAborted: true as const } : {}),
+		...(toolName === OFFER_TOOL && !isError && typeof details?.offerId === "string" && details.offerId.length <= 64 ? { offerId: details.offerId } : {}),
 		...(!isSubagent && text.length > TOOL_TEXT_LIMIT ? { lines: lineCount(text) } : {}),
 	};
 }

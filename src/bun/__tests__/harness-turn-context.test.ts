@@ -63,6 +63,12 @@ describe("a dev3 harness turn's context", () => {
 		expect((await harnessTurnContext(ids)).taskEnv).not.toHaveProperty("DEV3_AGENT_PROOF");
 	});
 
+	it("lets a turn offer messages to other tasks, never one on somebody else's code", async () => {
+		expect((await harnessTurnContext(ids)).messageOffers).toBeDefined();
+		vi.mocked(data.getTask).mockResolvedValue({ ...task, foreignCode: true } as unknown as Task);
+		expect(await harnessTurnContext(ids)).not.toHaveProperty("messageOffers");
+	});
+
 	it("gives a task with no folder yet nothing", async () => {
 		vi.mocked(data.getTask).mockResolvedValue({ ...task, worktreePath: null } as unknown as Task);
 		expect(await harnessTurnContext(ids)).toEqual({});

@@ -84,6 +84,8 @@ import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { clipBoardsWhole } from "../../shared/clip-boards-whole";
 import { boardRecipientKey, forgetBoardBaseline } from "../coordinator-board-baselines";
+import { chatContextChange, chatOfferContext, type ChatOfferContext, OfferContextChangedError, openQuestions } from "./offer-context";
+import type { HarnessOfferHost } from "./offer-tool";
 import type { HarnessTaskWatchHost } from "./task-watch-tool";
 
 /** Pushes carry at most this much of a prompt or an error; the transcript has the whole text. */
@@ -277,6 +279,8 @@ interface SendOptions {
 	pastes?: unknown;
 	/** An edit's: when the message it replaces was sent. Questions asked since go with the old branch. */
 	editedAt?: string;
+	/** Asked under the turn's lock, from the ledger as it is then; a throw starts nothing. */
+	check?: (records: LedgerRecord[]) => void;
 }
 
 /**
@@ -516,6 +520,17 @@ export interface ConversationDeps {
 	restartGate?: RestartGate;
 }
 
+export interface ChatOfferTarget {
+	context: ChatOfferContext;
+	questions: { id: string; text: string }[];
+	working: boolean;
+	/** The user's Run or Don't run is waited for: nothing may read as that decision. */
+	approvalOpen: boolean;
+}
+
+/** What became of a click on an inline task button; `sent: false` means nothing was sent. */
+export type OfferDelivery = { sent: true; mode: "started" | "steered" | "answered" } | { sent: false; reason: "changed" | "busy" | "approval" | "refused"; detail?: string };
+
 export interface HarnessTurnContext {
 	taskEnv?: Record<string, string>;
 	appendSystemPrompt?: HarnessSystemPart[];
@@ -523,6 +538,8 @@ export interface HarnessTurnContext {
 	responseStyle?: HarnessResponseStyle;
 	/** Only a coordinator's primary conversation: the `task_watch` tool and its attention digest. */
 	taskWatch?: HarnessTaskWatchHost;
+	/** Stores the inline task buttons the turn's `offer_task_message` proposes. */
+	messageOffers?: HarnessOfferHost;
 }
 
 type TaskIds = { projectId: string; taskId: string };
@@ -1004,6 +1021,56 @@ export class HarnessConversations {
 		const filed = this.file(project, task, message, false);
 		this.steerFiled(project, task, entry, filed);
 		return this.turns.get(task.id)?.steers.has(filed.id) ? { mode: "steered", id: filed.id } : { mode: "queued", id: filed.id };
+	}
+
+	/** What an inline task button to this chat is bound to, and what its card says about the chat now. */
+	async offerTarget(project: StorageProject & { id: string }, task: ConversationTask): Promise<ChatOfferTarget> {
+		this.assertEnabled();
+		const dir = this.dir(project, task.id);
+		const records = readLedger(dir);
+		const live = this.turns.get(task.id)?.live;
+		const approvalOpen = (!!live && !live.answered) || (await this.approvalWaits(records, task));
+		return { context: chatOfferContext(task.id, records), questions: openQuestions(records), working: this.turns.has(task.id) || runLockLive(dir), approvalOpen };
+	}
+
+	/**
+	 * The user's click on an inline task button in another chat: this chat's Enter, or its question card's answer when
+	 * the button names that question. It goes now or not at all: never queued for a moment the user did not see.
+	 * A throw means dev3 cannot tell whether it went.
+	 */
+	async deliverOffer(project: StorageProject & { id: string }, task: ConversationTask, text: string, expected: ChatOfferContext, answers?: string): Promise<OfferDelivery> {
+		const { context, approvalOpen } = await this.offerTarget(project, task);
+		if (chatContextChange(expected, context) !== null) return { sent: false, reason: "changed" };
+		if (approvalOpen) return { sent: false, reason: "approval" };
+		const dir = this.dir(project, task.id);
+		const moved = (records: LedgerRecord[]) => chatContextChange(expected, chatOfferContext(task.id, records)) !== null;
+		const before = new Set(this.waiting(project, task).map((message) => message.id));
+		try {
+			if (answers !== undefined) {
+				const { answered } = await this.answer(project, task, answers, { text });
+				return answered ? { sent: true, mode: "answered" } : { sent: false, reason: "changed" };
+			}
+			const entry = this.turns.get(task.id);
+			if (entry) {
+				if (!this.takesSteers(entry) || moved(readLedger(dir))) return { sent: false, reason: "busy" };
+				await this.steer(project, task, text);
+				return { sent: true, mode: "steered" };
+			}
+			if (runLockLive(dir)) return { sent: false, reason: "busy" };
+			await this.send(project, task, text, {
+				check: (records) => {
+					if (moved(records)) throw new OfferContextChangedError();
+				},
+			});
+			return { sent: true, mode: "started" };
+		} catch (error) {
+			if (error instanceof OfferContextChangedError) return { sent: false, reason: "changed" };
+			if (error instanceof RestartSealedError || error instanceof HarnessTaskBusyError) return { sent: false, reason: "busy" };
+			// Nothing on disk took the text: it was refused whole. Otherwise nobody can say, and it must not go twice.
+			const untouched = !moved(readLedger(dir)) && this.waiting(project, task).every((message) => before.has(message.id));
+			if (!untouched) throw error;
+			return { sent: false, reason: "refused", detail: error instanceof Error ? error.message : String(error) };
+		}
 	}
 
 	/** The user's message while dev3 restarts: it waits in the queue, which goes once dev3 runs again. */
@@ -1950,7 +2017,10 @@ export class HarnessConversations {
 				Atomics.compareExchange(approvals, 0, -1, Number(this.approvalsOn(fresh)));
 				return this.turnDecision(task, records, inboxIds !== undefined, approval);
 			};
-			const question = (records: LedgerRecord[]) => turnQuestions(records, options);
+			const question = (records: LedgerRecord[]) => {
+				options.check?.(records);
+				return turnQuestions(records, options);
+			};
 			return await this.start(project, task, prompt, { ...choice, model }, entry, release, inboxIds, parts, decide, question);
 		} catch (error) {
 			release();

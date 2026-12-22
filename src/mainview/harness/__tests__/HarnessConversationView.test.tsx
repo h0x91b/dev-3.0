@@ -4154,6 +4154,22 @@ describe("stream rows and tool steps (slice 3b)", () => {
 		expect(actions.firstElementChild).toBe(within(row).getByRole("button", { name: "Copy message" }));
 	});
 
+	it("keeps a button to another task outside the folded steps, within one reply and across replies", async () => {
+		const offer = tool("o1", "offer_task_message", { text: "shown", isError: false, offerId: "11111111-1111-4111-8111-111111111111" } as never);
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [
+			said("u1", ""), reply("a1", "", [tool("t1", "bash", ok), tool("t2", "read", ok), offer, tool("t3", "bash", ok), tool("t4", "read", ok)]),
+			reply("a2", "", [tool("t5", "bash", ok), tool("t6", "bash", ok)]), reply("a3", "", [{ ...offer, id: "o2" } as never]), reply("a4", "", [tool("t7", "bash", ok), tool("t8", "bash", ok)]),
+		] }));
+		renderView();
+		const cards = await screen.findAllByTestId("offer-card");
+		expect(cards).toHaveLength(2);
+		for (const shown of cards) expect(shown).toBeVisible();
+		for (const group of screen.getAllByTestId("harness-tool-group-body")) {
+			expect(group).not.toBeVisible();
+			expect(within(group).queryByTestId("offer-card")).toBeNull();
+		}
+	});
+
 	it("folds a settled step under one line and opens it on a click", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [said("u1", ""), reply("a1", "", [tool("t1", "bash", ok), tool("t2", "read", ok), tool("t3", "bash", ok)])] }));
 		renderView();
