@@ -73,7 +73,7 @@ export function errorEvent(effect: LifecycleEffect, error: unknown): LifecycleEv
 			error: error instanceof Error ? error.message : String(error),
 		};
 	}
-	if (effect.compensatingEvent.type === "teardownFailed") {
+	if (effect.compensatingEvent.type === "teardownFailed" || effect.compensatingEvent.type === "deleteFailed") {
 		return {
 			...effect.compensatingEvent,
 			error: error instanceof Error ? error.message : String(error),
