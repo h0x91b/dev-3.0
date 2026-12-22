@@ -3570,7 +3570,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const alias = join(workDir, "alias");
 		mkdirSync(alias, { recursive: true });
 		symlinkSync(join(home, ".agents", "AGENTS.md"), join(alias, "AGENTS.md"));
-		// pi stops at the first file of a directory, so a CLAUDE.md beside the link never loaded and must not start to.
+		// The project's own CLAUDE.md beside the link loads, as Claude Code reads it (`claude-files.ts`).
 		writeFileSync(join(alias, "CLAUDE.md"), `${SHADOWED_SENTINEL}\n`);
 		symlinkSync(join(home, ".agents", "AGENTS.md"), join(agentDir, "AGENTS.md"));
 		const aliased = await turn({ cwd: alias });
@@ -3725,6 +3725,52 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const replaced = await turn("replaced", "go on", [[load("research")]]);
 		await worker.terminate();
 		return { both, kept, revoked, removed, bare, invoked, replaced };
+	},
+
+	async "claude-files"() {
+		// Claude Code's own files, laid out as a dotfiles user has them: the rule a link into a dotfiles dir.
+		const home = process.env.HOME as string;
+		const dotfiles = join(workDir, "dotfiles");
+		mkdirSync(dotfiles, { recursive: true });
+		mkdirSync(join(home, ".claude", "rules", "nested"), { recursive: true });
+		writeFileSync(join(home, ".claude", "CLAUDE.md"), "CONTRACT-CLAUDE-USER-MD\n");
+		writeFileSync(join(dotfiles, "personal.md"), "CONTRACT-CLAUDE-USER-RULE\n");
+		symlinkSync(join(dotfiles, "personal.md"), join(home, ".claude", "rules", "personal.md"));
+		writeFileSync(join(home, ".claude", "rules", "nested", "ts.md"), '---\npaths:\n  - "src/**/*.ts"\n---\nCONTRACT-CLAUDE-SCOPED-RULE\n');
+		const skill = (dir: string, name: string) => {
+			mkdirSync(join(dir, name), { recursive: true });
+			writeFileSync(join(dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: Probe skill ${name}.\n---\n\nbody\n`);
+		};
+		skill(join(home, ".claude", "skills"), "claude-user-skill");
+		// The project: AGENTS.md is what pi picks; Claude Code reads the CLAUDE.md files, the local file and the rules.
+		writeFileSync(join(worktree, "AGENTS.md"), `${PROJECT_SENTINEL}\n`);
+		writeFileSync(join(worktree, "CLAUDE.md"), "CONTRACT-PROJECT-CLAUDE-MD\n");
+		writeFileSync(join(worktree, "CLAUDE.local.md"), "CONTRACT-PROJECT-CLAUDE-LOCAL\n");
+		mkdirSync(join(worktree, ".claude", "rules"), { recursive: true });
+		writeFileSync(join(worktree, ".claude", "rules", "style.md"), "CONTRACT-PROJECT-RULE\n");
+		writeFileSync(join(workDir, "host-secret.md"), `${HOST_SECRET_SENTINEL}\n`);
+		symlinkSync(join(workDir, "host-secret.md"), join(worktree, ".claude", "rules", "escape.md"));
+		skill(join(worktree, ".claude", "skills"), "claude-project-skill");
+		// A project that pins its own Claude folder: a terminal Claude task there never reads ~/.claude.
+		const pinned = join(workDir, "pinned-claude");
+		mkdirSync(join(pinned, "rules"), { recursive: true });
+		writeFileSync(join(pinned, "CLAUDE.md"), "CONTRACT-CLAUDE-PINNED-MD\n");
+		writeFileSync(join(pinned, "rules", "pinned.md"), "CONTRACT-CLAUDE-PINNED-RULE\n");
+		skill(join(pinned, "skills"), "claude-pinned-skill");
+		const worker = spawnWorker();
+		const turn = async (overrides: Partial<HarnessTurnRequest>) => {
+			const before = fake.requests.length;
+			const observed = await observe(worker, request({ model: { provider: "fake", id: "fake-text" }, appendSystemPrompt: [{ part: "protocol", text: PROTOCOL_SENTINEL }], ...overrides }));
+			const system = fake.requests.slice(before)[0]?.system ?? "";
+			return { outcome: observed.result.outcome, system };
+		};
+		const own = await turn({});
+		const foreign = await turn({ foreignCode: true });
+		const pinnedTurn = await turn({ taskEnv: { CLAUDE_CONFIG_DIR: pinned } });
+		// Pinned only in dev3's own env: the host resolves the folder (`harnessClaudeDir`) and the turn gets just that.
+		const hostPinned = await turn({ claudeDir: pinned });
+		await worker.terminate();
+		return { own, foreign, pinned: pinnedTurn, hostPinned };
 	},
 
 	async "account-dir-resources"() {

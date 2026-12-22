@@ -4,6 +4,7 @@
  */
 import { withdrawCompletionRequest } from "../agent-requests";
 import { noteLastWord } from "../task-last-word";
+import { homedir } from "node:os";
 import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
 import { afterChoices, inChoiceOrder } from "../harness/choice-order";
 import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
@@ -28,6 +29,8 @@ import type { CoordinatorDev3Block } from "../../shared/coordinator-launch";
 import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns, withContextLimits } from "../harness/accounts";
 import { harnessSkillCatalog, harnessSkillRows, harnessSkillsDir, skillScope } from "../harness/skill-catalog";
 import { imageGenHost } from "./harness-image-gen";
+import { harnessClaudeDir } from "../harness-task-env";
+import { claudeUserDir } from "../harness/claude-files";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
 import { readWorktreeImage, worktreeMediaPath } from "../harness/worktree-image";
 import { mintFileLink } from "../file-links";
@@ -779,9 +782,12 @@ export const harnessConversationHandlers = {
 	/** The renderer names only the task: its folder and trust are read here, from the task as it is now. */
 	async listHarnessSkills(params: { projectId: string; taskId: string }): Promise<HarnessSkillList> {
 		if (!isOwnHarnessEnabled()) return { scope: "off", skills: [] };
-		const { task } = await harnessTask(params);
-		const policy = { worktree: task.worktreePath ?? null, foreignCode: task.foreignCode === true };
-		const catalog = harnessSkillCatalog({ ...policy, dev3Dirs: [harnessSkillsDir(DEV3_HOME)] });
+		const { project, task } = await harnessTask(params);
+		const home = process.env.HOME || homedir();
+		// The same Claude folder a turn reads (`harnessClaudeDir`), so the list and the turn cannot disagree.
+		const claudeDir = task.worktreePath ? await harnessClaudeDir(project, task, task.worktreePath, home) : claudeUserDir(home, process.env);
+		const policy = { worktree: task.worktreePath ?? null, foreignCode: task.foreignCode === true, claudeDir };
+		const catalog = harnessSkillCatalog({ ...policy, home, dev3Dirs: [harnessSkillsDir(DEV3_HOME)] });
 		if (catalog.invalid.length) log.warn("Skills left out: their frontmatter is not valid YAML", { taskId: task.id, files: catalog.invalid });
 		const scope = skillScope(policy);
 		const [failed] = catalog.unreadable;

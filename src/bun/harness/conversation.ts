@@ -614,6 +614,7 @@ export interface HarnessTurnContext {
 	/** The user's profile topics, unless the label under answers is off. */
 	profileTopics?: readonly ProfileTopic[];
 	taskEnv?: Record<string, string>;
+	claudeDir?: string;
 	appendSystemPrompt?: HarnessSystemPart[];
 	handoffSummary?: string;
 	responseStyle?: HarnessResponseStyle;

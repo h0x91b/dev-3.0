@@ -59,6 +59,20 @@ describe("the user's and dev3's own skills", () => {
 		expect(MANAGED_SKILL_FILES.some((file) => file.includes("dev3-ui-blocks") || file.includes("dev3-charts"))).toBe(false);
 	});
 
+	it("adds the Claude folder's skills after ~/.agents/skills, under the project's, and names the folder in the scope", () => {
+		const claudeDir = join(home, ".claude");
+		skill(shared(), "tdd", "name: tdd\ndescription: Shared copy");
+		skill(join(claudeDir, "skills"), "tdd", "name: tdd\ndescription: Claude copy");
+		skill(join(claudeDir, "skills"), "personal");
+		skill(join(claudeDir, "skills"), "dev3-tmux");
+		skill(own(), "personal", "name: personal\ndescription: Project copy");
+		const rows = harnessSkillRows(catalog({ claudeDir }).skills).map((row) => `${row.source}:${row.name}: ${row.description}${row.shadowed ? " (shadowed)" : ""}`);
+		expect(rows).toEqual(["project:personal: Project copy", "global:personal: About personal (shadowed)", "global:tdd: Shared copy"]);
+		expect(names({ claudeDir, foreignCode: true })).toEqual(["personal", "tdd"]);
+		expect(names({ worktree: null })).toEqual(["tdd"]);
+		expect(skillScope({ worktree, foreignCode: false, claudeDir })).not.toBe(skillScope({ worktree, foreignCode: false, claudeDir: join(base, "pinned") }));
+	});
+
 	/** `project-skills` in `harness-contract.test.ts` compares the same tree with pi's own scan. */
 	it("keeps pi's scan rules: nested folders, root files, ignore files, YAML, links, and one skill per folder", () => {
 		buildSkillTree(shared(), join(base, "elsewhere"));

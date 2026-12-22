@@ -6,8 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("electrobun/bun", () => ({ Utils: {}, PATHS: {}, Updater: {}, BrowserWindow: class {}, default: {} }));
 vi.mock("../data", () => ({ getProject: vi.fn(), getTask: vi.fn() }));
 vi.mock("../rpc-handlers/shared", () => ({ getPushMessage: () => null }));
+/** `harness-task-env.test.ts` covers how the folder is resolved; here only that the list reads the one it names. */
+vi.mock("../harness-task-env", () => ({ harnessClaudeDir: vi.fn(async (_project: unknown, _task: unknown, _worktree: string, home: string) => `${home}/.claude`) }));
 
 import * as data from "../data";
+import { harnessClaudeDir } from "../harness-task-env";
 import { writeSkill } from "../harness/__tests__/fixtures/skill-tree";
 import { setOwnHarnessEnabled } from "../harness-visibility";
 import { harnessConversationHandlers } from "../rpc-handlers/harness-conversation";
@@ -47,6 +50,16 @@ describe("listHarnessSkills", () => {
 		expect(skills.map((skill) => [skill.name, skill.source])).toEqual([["ideation-2", "project"], ["video-x", "global"]]);
 		theTask({ foreignCode: true });
 		expect((await list({ foreignCode: false })).skills.map((skill) => skill.name)).toEqual(["video-x"]);
+	});
+
+	it("adds the Claude folder the task's turn reads, and names it in the scope", async () => {
+		const before = await list();
+		const pinned = join(scratch, "pinned-claude");
+		writeSkill(join(pinned, "skills"), "pinned-skill");
+		vi.mocked(harnessClaudeDir).mockResolvedValueOnce(pinned);
+		const after = await list();
+		expect(after.skills.map((skill) => skill.name)).toEqual(["ideation-2", "pinned-skill", "video-x"]);
+		expect(after.scope).not.toBe(before.scope);
 	});
 
 	it("changes the scope with the trust and the worktree, and keeps it otherwise", async () => {

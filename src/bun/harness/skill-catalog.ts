@@ -1,7 +1,8 @@
 /**
  * The one skill catalog of a dev3 Agent: the worker's turn, `/skill:` expansion and the composer's list all read it, so
  * what the user is offered is what the model has. dev3's own skills come first, then the task worktree's
- * (`.agents/skills`, `.claude/skills`), then `~/.agents/skills`. See `decisions/2026/12/22/harness-project-skills.md`.
+ * (`.agents/skills`, `.claude/skills`), then `~/.agents/skills` and the user's Claude folder's `skills`. See
+ * `decisions/2026/12/22/harness-project-skills.md` and `decisions/2026/12/21/harness-loads-claude-code-files.md`.
  * pi's scan rules (`loadSkillsFromDir`) are kept, and the `project-skills` contract scenario compares the two.
  */
 import { type Dirent, readdirSync, realpathSync, type Stats, statSync } from "node:fs";
@@ -62,6 +63,8 @@ export interface HarnessSkillPolicy {
 	worktree: string | null;
 	/** Someone else's code: none of the worktree's skills load, however a path leads there. */
 	foreignCode: boolean;
+	/** Claude Code's user folder for this task (`harnessClaudeDir`): its `skills` are the user's own, after `~/.agents/skills`. */
+	claudeDir?: string;
 }
 
 interface FoundSkill extends Omit<HarnessSkill, "name" | "source" | "shadowed"> {
@@ -237,7 +240,8 @@ export function harnessSkillCatalog(policy: HarnessSkillPolicy): HarnessSkillCat
 	// A task that works in HOME itself: these folders are the user's own there, not a project's.
 	const projectRoots = policy.foreignCode || !checkout || checkout === rootOf(home) ? [] : PROJECT_SKILL_DIRS.map((dir) => join(policy.worktree as string, dir));
 	const project = collect(projectRoots, checkout, (name) => DEV3_SKILL_NAMES.has(name));
-	const global = collect([join(home, ".agents", "skills")], null, (name) => TERMINAL_ONLY_SKILLS.has(name) || (HARNESS_ONLY_NAMES.has(name) && dev3.has(name)));
+	const globalRoots = [join(home, ".agents", "skills"), ...(policy.claudeDir ? [join(policy.claudeDir, "skills")] : [])];
+	const global = collect(globalRoots, null, (name) => TERMINAL_ONLY_SKILLS.has(name) || (HARNESS_ONLY_NAMES.has(name) && dev3.has(name)));
 	const entries = (found: Map<string, FoundSkill>, source: HarnessSkillSource, shadowed: (name: string) => boolean = () => false): HarnessSkill[] =>
 		[...found.values()]
 			.sort((a, b) => byText(a.declaredName, b.declaredName))
@@ -288,8 +292,8 @@ export function harnessSkillRows(skills: readonly HarnessSkill[]): HarnessSkillI
 }
 
 /** Names whose skills a composer holds: another task's folder, or the same one under other trust, is another scope. */
-export function skillScope(policy: Pick<HarnessSkillPolicy, "worktree" | "foreignCode">): string {
-	return `${policy.foreignCode ? "foreign" : "own"}:${policy.worktree ?? ""}`;
+export function skillScope(policy: Pick<HarnessSkillPolicy, "worktree" | "foreignCode" | "claudeDir">): string {
+	return `${policy.foreignCode ? "foreign" : "own"}:${policy.worktree ?? ""}${policy.claudeDir ? `:${policy.claudeDir}` : ""}`;
 }
 
 /**
@@ -301,8 +305,9 @@ export function turnSkills<T extends { name: string; disableModelInvocation?: bo
 	request: { cwd: string; foreignCode: boolean; skillPaths?: string[]; contextChoices?: { hiddenSkills: readonly string[] }; taskEnv?: Record<string, string> },
 	extra: readonly T[] = [],
 	home?: string,
+	claudeDir?: string,
 ): (LoaderSkill | T)[] {
-	const own = loaderSkills(harnessSkillCatalog({ home, dev3Dirs: request.skillPaths, worktree: request.cwd, foreignCode: request.foreignCode }).skills);
+	const own = loaderSkills(harnessSkillCatalog({ home, dev3Dirs: request.skillPaths, worktree: request.cwd, foreignCode: request.foreignCode, claudeDir }).skills);
 	const names = new Set([...own.map((skill) => skill.name), ...TERMINAL_ONLY_SKILLS]);
 	const hidden = new Set(request.contextChoices?.hiddenSkills ?? []);
 	// Artifacts turned off: their skills become the user's alone, so `/skill:dev3-artifact` still works.

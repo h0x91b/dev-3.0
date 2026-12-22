@@ -74,6 +74,7 @@ const SCENARIOS = [
 	"foreign-trust",
 	"foreign-bypass",
 	"global-agents",
+	"claude-files",
 	"trusted-tier",
 	"project-skills",
 	"project-skill-pins",
@@ -2127,6 +2128,50 @@ describe("D1 trust: a foreignCode worktree's .pi never loads", () => {
 	});
 });
 
+describe("Claude Code's files in a turn, as Claude Code reads them", () => {
+	type ClaudeTurn = { outcome: string; system: string };
+	const out = () => output<{ own: ClaudeTurn; foreign: ClaudeTurn; pinned: ClaudeTurn; hostPinned: ClaudeTurn }>("claude-files");
+	const count = (text: string, needle: string) => text.split(needle).length - 1;
+
+	it("carries ~/.claude/CLAUDE.md and every rule once, in the user's block before the project's files", () => {
+		const { system, outcome } = out().own;
+		expect(outcome).toBe("settled");
+		for (const marker of ["CONTRACT-CLAUDE-USER-MD", "CONTRACT-CLAUDE-USER-RULE", "CONTRACT-CLAUDE-SCOPED-RULE"]) expect(count(system, marker)).toBe(1);
+		expect(system).toMatch(/<user_global_instructions path="[^"]*nested\/ts\.md" applies_to="src\/\*\*\/\*\.ts">/);
+		expect(system.indexOf("CONTRACT-CLAUDE-USER-RULE")).toBeLessThan(system.indexOf("CONTRACT-PROJECT-AGENTS-MD"));
+	});
+
+	it("adds the checkout's CLAUDE.md, CLAUDE.local.md and .claude/rules beside pi's AGENTS.md, never a host file", () => {
+		const { system } = out().own;
+		for (const marker of ["CONTRACT-PROJECT-AGENTS-MD", "CONTRACT-PROJECT-CLAUDE-MD", "CONTRACT-PROJECT-CLAUDE-LOCAL", "CONTRACT-PROJECT-RULE"]) expect(count(system, marker)).toBe(1);
+		expect(system).not.toContain("CONTRACT-HOST-SECRET");
+	});
+
+	it("offers ~/.claude/skills beside the checkout's .claude/skills", () => {
+		const { system } = out().own;
+		expect(system).toContain("claude-user-skill");
+		expect(system).toContain("claude-project-skill");
+	});
+
+	it.each(["pinned", "hostPinned"] as const)("reads a pinned CLAUDE_CONFIG_DIR's CLAUDE.md, rules and skills instead of ~/.claude's, never both (%s)", (which) => {
+		const { system, outcome } = out()[which];
+		expect(outcome).toBe("settled");
+		for (const marker of ["CONTRACT-CLAUDE-PINNED-MD", "CONTRACT-CLAUDE-PINNED-RULE", "claude-pinned-skill"]) expect(count(system, marker)).toBeGreaterThan(0);
+		for (const marker of ["CONTRACT-CLAUDE-USER-MD", "CONTRACT-CLAUDE-USER-RULE", "CONTRACT-CLAUDE-SCOPED-RULE", "claude-user-skill"]) expect(system).not.toContain(marker);
+		expect(system).toContain("CONTRACT-PROJECT-CLAUDE-MD");
+	});
+
+	it("keeps the user's files on someone else's branch and drops every file and skill of the checkout", () => {
+		const { system, outcome } = out().foreign;
+		expect(outcome).toBe("settled");
+		expect(system).toContain("CONTRACT-CLAUDE-USER-RULE");
+		expect(system).toContain("claude-user-skill");
+		for (const marker of ["CONTRACT-PROJECT-AGENTS-MD", "CONTRACT-PROJECT-CLAUDE-MD", "CONTRACT-PROJECT-CLAUDE-LOCAL", "CONTRACT-PROJECT-RULE", "claude-project-skill"]) {
+			expect(system).not.toContain(marker);
+		}
+	});
+});
+
 describe("the user's ~/.agents/AGENTS.md in every turn's first model request", () => {
 	type GlobalTurn = { outcome: string; systems: string[]; raw: string[]; manifests: HarnessContextManifest[]; beforeManifest: string[] };
 	type GlobalOut = Record<"fresh" | "resumed" | "edited" | "subagent" | "foreign" | "escaped" | "escapedTwice" | "inRepoLink" | "aliased" | "broken" | "cyclic" | "fifo" | "directory" | "unreadable", GlobalTurn> & {
@@ -2164,10 +2209,10 @@ describe("the user's ~/.agents/AGENTS.md in every turn's first model request", (
 		expect(out().foreign.systems[0]).not.toContain("CONTRACT-PROJECT-AGENTS-MD");
 	});
 
-	it("loads once when the account dir's and the project's AGENTS.md are links to it, and keeps pi's first-file rule", () => {
+	it("loads once when the account dir's and the project's AGENTS.md are links to it, and the CLAUDE.md beside them loads", () => {
 		expect(out().aliased.raw.map((raw) => count(raw, GLOBAL))).toEqual([1]);
 		expect(out().aliased.systems[0]).toContain("<user_global_instructions");
-		expect(out().aliased.systems[0]).not.toContain("CONTRACT-SHADOWED-CLAUDE-MD");
+		expect(count(out().aliased.systems[0] ?? "", "CONTRACT-SHADOWED-CLAUDE-MD")).toBe(1);
 	});
 
 	it("never lets a checkout link send a host file, and follows the project's own links", () => {

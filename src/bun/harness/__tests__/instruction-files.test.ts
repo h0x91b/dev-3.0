@@ -114,7 +114,7 @@ describe("readUserGlobalInstructions", () => {
 	it("renders its own tagged block with the content, not a pointer to read it", () => {
 		const read = readInstructionFile(write(join(home, ".agents", "AGENTS.md"), "Always X.\n"));
 		if (!read.ok) throw new Error(read.reason);
-		const block = renderUserGlobalInstructions(read);
+		const block = renderUserGlobalInstructions([read]);
 		expect(block).toContain(`<${USER_GLOBAL_INSTRUCTIONS_TAG} path="${join(home, ".agents", "AGENTS.md")}">\nAlways X.\n</${USER_GLOBAL_INSTRUCTIONS_TAG}>`);
 	});
 });
