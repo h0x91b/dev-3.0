@@ -748,7 +748,7 @@ async function prepareTask(
 			"runCowClones",
 			() => runCowClones(resolved, task, worktree.worktreePath),
 		);
-		if (harness) await preparationStep(task, effect.runId, "running-setup", "runDev3Setup", () => (
+		if (harness && !worktree.adopted) await preparationStep(task, effect.runId, "running-setup", "runDev3Setup", () => (
 			runDev3Setup(project, resolved, task, worktree.worktreePath, effect.runId, worktree.branchName)
 		));
 		if (!harness) await preparationStep(
@@ -1924,7 +1924,9 @@ export async function executeLifecycleEffect(
 				const fresh = await data.getTask(ctx.project, ctx.task.id);
 				// A taken-back folder's agent gets the recovery note, never its assignment again.
 				const prompt = isRecoveredLaunch(fresh.id) ? { ...fresh, description: RECOVERED_LAUNCH_NOTE } : fresh;
-				if (isDev3Variant(fresh)) await (await import("../harness-launch-prompt")).queueHarnessLaunchPrompt(prompt);
+				if (isDev3Variant(fresh)) {
+					await (await import("../harness-launch-prompt")).queueHarnessLaunchPrompt(prompt, { runId: effect.runId, withDescription: effect.withDescription });
+				}
 			}
 			return {};
 		case "launchColumnAgent":

@@ -80,6 +80,8 @@ vi.mock("../../rpc-handlers/settings-config", () => ({
 	})),
 }));
 const pushMessage = vi.hoisted(() => vi.fn());
+const runDev3Setup = vi.hoisted(() => vi.fn(async () => null));
+vi.mock("../dev3-setup", () => ({ runDev3Setup }));
 const queueHarnessLaunchPrompt = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("../../harness-launch-prompt", () => ({ queueHarnessLaunchPrompt }));
 vi.mock("../../rpc-handlers/shared", () => ({
@@ -102,7 +104,7 @@ import { launchTaskPty, launchColumnAgent } from "../../rpc-handlers/tmux-pty";
 import { pushCliAttention } from "../../rpc-handlers/shared";
 import { _resetFetchState } from "../../git";
 import { isRecoveredLaunch, markRecoveredLaunch, RECOVERED_LAUNCH_NOTE } from "../../recovered-launch";
-import { DEV3_AGENT_ID } from "../../../shared/dev3-agent";
+import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK } from "../../../shared/dev3-agent";
 import { executeLifecycleEffect, setPreparedPersistTimingForTests } from "../executor";
 import { cancelPreparationEvent, forgetLaunchedRun, launchedRun } from "../launched-runs";
 import { transition } from "../machine";
@@ -123,14 +125,14 @@ function boardTask(): Task {
 }
 
 /** The input `spawnVariants` sends for one variant of a To Do card with no source branch. */
-function singleVariantStart(runId: string): LifecycleEvent {
+function singleVariantStart(runId: string, agent: { agentId: string; configId: string } = { agentId: "builtin-claude", configId: "claude-default" }): LifecycleEvent {
 	return {
 		type: "moveRequested",
 		target: { status: "in-progress", customColumnId: null },
 		runId,
-		taskPatch: { agentId: "builtin-claude", configId: "claude-default", existingBranch: undefined, worktreePath: null, branchName: null, scheduledLaunch: null, preparationError: null },
+		taskPatch: { ...agent, existingBranch: undefined, worktreePath: null, branchName: null, scheduledLaunch: null, preparationError: null },
 		preparation: {
-			launch: { label: "variant", agentId: "builtin-claude", configId: "claude-default", existingBranch: undefined, variantBranchName: undefined },
+			launch: { label: "variant", ...agent, existingBranch: undefined, variantBranchName: undefined },
 			awaitCompletion: false,
 			publishColumn: true,
 		},
@@ -203,6 +205,7 @@ beforeEach(() => {
 });
 afterEach(() => {
 	forgetLaunchedRun(TASK_ID);
+	markRecoveredLaunch(TASK_ID, false);
 	setPreparedPersistTimingForTests(null);
 	cleanup(repo);
 	vi.clearAllMocks();
@@ -389,19 +392,32 @@ describe("saving a task whose agent already started", () => {
 });
 
 describe("a dev3 Agent start over a taken-back folder", () => {
+	it("runs the project setup on the first start and not when the Cancel's folder is taken back", async () => {
+		const dev3Start = (runId: string) => singleVariantStart(runId, { agentId: DEV3_AGENT_ID, configId: DEV3_MODE_NEVER_ASK });
+		const first = await run(state(), dev3Start("run-1"));
+		const wt = (first.outcome as { worktreePath: string }).worktreePath;
+		expect(runDev3Setup).toHaveBeenCalledTimes(1);
+		agentWorked(wt);
+		await run(state(), { type: "preparationCancelled", runId: "run-1" });
+
+		const retry = await run(state(), dev3Start("run-2"));
+		expect(retry.outcome).toMatchObject({ type: "preparationSucceeded", worktreePath: wt, branchName: RENAMED });
+		expect(runDev3Setup).toHaveBeenCalledTimes(1);
+	});
+
 	it("queues the recovery note as its first prompt, never the brief", async () => {
 		board.set(TASK_ID, { ...boardTask(), agentId: DEV3_AGENT_ID, status: "in-progress" });
 		const ctx = { project: project(), sourceTask: boardTask(), task: boardTask(), stateTask: boardTask(), hooks: {} } as unknown as LifecycleExecutionContext;
 		markRecoveredLaunch(TASK_ID, true);
 		try {
-			await executeLifecycleEffect({ type: "queueLaunchPrompt", onError: "continue" } as never, ctx);
+			await executeLifecycleEffect({ type: "queueLaunchPrompt", runId: "run-r", withDescription: true, onError: "continue" } as never, ctx);
 		} finally {
 			markRecoveredLaunch(TASK_ID, false);
 		}
 		expect(queueHarnessLaunchPrompt).toHaveBeenCalledTimes(1);
-		expect(queueHarnessLaunchPrompt).toHaveBeenCalledWith(expect.objectContaining({ description: RECOVERED_LAUNCH_NOTE }));
+		expect(queueHarnessLaunchPrompt).toHaveBeenCalledWith(expect.objectContaining({ description: RECOVERED_LAUNCH_NOTE }), { runId: "run-r", withDescription: true });
 
-		await executeLifecycleEffect({ type: "queueLaunchPrompt", onError: "continue" } as never, ctx);
-		expect(queueHarnessLaunchPrompt).toHaveBeenLastCalledWith(expect.objectContaining({ description: BRIEF }));
+		await executeLifecycleEffect({ type: "queueLaunchPrompt", runId: "run-r", withDescription: true, onError: "continue" } as never, ctx);
+		expect(queueHarnessLaunchPrompt).toHaveBeenLastCalledWith(expect.objectContaining({ description: BRIEF }), { runId: "run-r", withDescription: true });
 	});
 });

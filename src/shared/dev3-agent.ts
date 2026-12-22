@@ -12,6 +12,9 @@ export function isDev3Variant(task: { agentId?: string | null } | null | undefin
 	return task?.agentId === DEV3_AGENT_ID;
 }
 
+/** How long a dev3 variant's setup script may run during preparation before it is stopped. */
+export const DEV3_SETUP_TIMEOUT_MS = 30 * 60_000;
+
 type ExternalAgentsTask = { agentId?: string | null; sessionState?: { panes: ReadonlyArray<{ paneId?: string | null; parked?: boolean }> } | null };
 
 /** A dev3 task that terminal agents joined through `+ Agent`: its tmux session and Terminal tab live only while they do. */
