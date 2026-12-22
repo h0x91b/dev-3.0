@@ -4334,6 +4334,7 @@ function App() {
 						taskDevServers={state.taskDevServers}
 						taskResourceUsage={state.taskResourceUsage}
 						activeTaskId={route.activeTaskId}
+						returnToBoardOnActiveTaskClick={globalSettings.returnToBoardOnActiveTaskClick}
 						taskView={route.taskView}
 						navigationGuardRef={navigationGuardRef}
 						isTerminalFullscreen={terminalImmersiveVisible}

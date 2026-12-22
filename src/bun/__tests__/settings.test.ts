@@ -161,6 +161,7 @@ describe("saveSettings", () => {
 			["importShellEnv", undefined, false, undefined],
 			["prOriginTaskLink", undefined, false, undefined],
 			["confirmExtraAgentClose", undefined, false, undefined],
+			["returnToBoardOnActiveTaskClick", undefined, false, undefined],
 			// Legacy key of the removed low-battery feature: `true` is the proof startup needs
 			// to delete dev3's files, and the `false` it stores afterwards must survive.
 			["lowBatteryEnabled", undefined, false, true],
@@ -438,6 +439,7 @@ describe("saveSettings", () => {
 			completedTours: ["first-task"],
 			reviewModePrompt: "Review the diff and report only blockers.",
 			taskOpenMode: "fullscreen",
+			returnToBoardOnActiveTaskClick: false,
 			digitsFollowSpaces: true,
 			defaultDiffViewMode: "unified",
 			remoteSilentUpdate: false,
