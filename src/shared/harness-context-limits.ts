@@ -1,3 +1,5 @@
+import type { HarnessUsageLimits } from "./harness-conversation";
+
 /**
  * When the dev3 harness agent is told its context is filling (soft) and when pi compacts it (hard), as fractions of
  * the model's context window. The hard limit always stays above the soft one.
@@ -95,6 +97,25 @@ export function modelFamily(modelKey: string | null, contextWindow: number | nul
 /** The smallest window a family's limits apply on: its hard limit plus pi's reserve floor. */
 export function familyMinWindow(family: ModelFamilyLimits): number {
 	return family.hardTokens + MIN_RESERVE_TOKENS;
+}
+
+/** What the account's own pi settings say about compaction: switched off, or a `reserveTokens` that wins over dev3's hard limit. */
+export interface PiOwnCompaction {
+	off: boolean;
+	reserve: number | null;
+}
+
+/**
+ * The token points the next turn on GPT-6.3 Astra (ChatGPT) runs with, before any turn recorded them (`recordMeterLimits`):
+ * the same limits, plus the compaction point the account's own pi settings set, which a record leaves null.
+ */
+export function chatgptAstraPoints(setting: HarnessContextLimitsSetting, modelKey: string, window: number, pi: PiOwnCompaction): HarnessUsageLimits {
+	const set = limitsForModel(setting, modelKey, { contextWindow: window, chatgptAstra: true });
+	if (pi.off || pi.reserve !== null) {
+		return { window, cleanupAt: Math.round(set.soft * window), compactAt: pi.off || pi.reserve === null ? null : Math.max(1, window - pi.reserve) };
+	}
+	const acting = limitsOnWindow(set, window);
+	return { window, cleanupAt: Math.round(acting.soft * window), compactAt: Math.round(acting.hard * window) };
 }
 
 /** One account's limits as the user set them (H10c): its own values, and per `provider/id` model values that win over them. */

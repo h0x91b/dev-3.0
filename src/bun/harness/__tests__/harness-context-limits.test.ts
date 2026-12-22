@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHATGPT_ASTRA_WINDOW, contextLimits, DEFAULT_CONTEXT_LIMITS, effectiveHard, isChatgptAstra, limitsForModel, limitsOnWindow, MIN_RESERVE_TOKENS, modelFamily, parseContextLimitsSetting, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../../shared/harness-context-limits";
+import { CHATGPT_ASTRA_WINDOW, chatgptAstraPoints, contextLimits, DEFAULT_CONTEXT_LIMITS, effectiveHard, isChatgptAstra, limitsForModel, limitsOnWindow, MIN_RESERVE_TOKENS, modelFamily, parseContextLimitsSetting, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../../shared/harness-context-limits";
 import { isGatedTool } from "../approvals";
 import { NO_CLEANUP } from "../cleanup";
 import { CLEANUP_POLICY, contextExtension } from "../context-edit";
@@ -120,6 +120,23 @@ describe("GPT-6.3 Astra on a ChatGPT sign-in", () => {
 		expect(on(600_000, { models: { [KEY]: { soft: 0.3, hard: 0.5 } } })).toEqual({ soft: 0.3, hard: 0.5 });
 		// The account's general values never replace token defaults, as for the other families.
 		expect(inTokens(600_000, on(600_000, { soft: 0.5, hard: 0.6 }))).toEqual({ cleanup: 350_000, target: 160_000, compact: 400_000 });
+	});
+
+	it("resolves the points a view shows to the ones a turn records", () => {
+		const recorded = (window: number, setting: object) => {
+			const { soft, compactsAt } = meterLimits({}, (key, contextWindow) => limitsForModel(setting, key, { contextWindow, chatgptAstra: true }))!(KEY, window);
+			return { window, cleanupAt: Math.round(soft * window), compactAt: Math.round(compactsAt! * window) };
+		};
+		const none = { off: false, reserve: null };
+		expect(chatgptAstraPoints({}, KEY, 600_000, none)).toEqual({ window: 600_000, cleanupAt: 350_000, compactAt: 400_000 });
+		for (const window of [600_000, 500_000, 272_000]) {
+			for (const setting of [{}, { soft: 0.5, hard: 0.6 }, { models: { [KEY]: { soft: 0.3, hard: 0.5 } } }]) expect(chatgptAstraPoints(setting, KEY, window, none)).toEqual(recorded(window, setting));
+		}
+	});
+
+	it("takes the compaction point of the account's own pi settings, or none when they switch it off", () => {
+		expect(chatgptAstraPoints({}, KEY, 600_000, { off: false, reserve: 100_000 })).toEqual({ window: 600_000, cleanupAt: 350_000, compactAt: 500_000 });
+		expect(chatgptAstraPoints({}, KEY, 600_000, { off: true, reserve: 100_000 }).compactAt).toBeNull();
 	});
 
 	it("tells the model the token points it really runs on", () => {

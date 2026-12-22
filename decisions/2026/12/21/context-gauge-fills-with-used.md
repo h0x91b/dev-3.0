@@ -1,5 +1,7 @@
 # Context gauges fill with what is used, words say what is left
 
+> Amended on 2026-12-22 by `decisions/2026/12/22/context-progress-counts-to-compaction.md`: for GPT-6.3 Astra on ChatGPT, used and left are measured against the compaction point, not the window.
+
 ## Context
 
 `usage-popover-remaining-gauge.md` made the composer's context pie and the usage panel's ring fill with what is LEFT, to match the "% context left" text. In use it read backwards: a fresh session with "85% context left" showed an almost full blue pie, which people read as "almost out of context". Progress rings and usage meters conventionally grow as they fill.

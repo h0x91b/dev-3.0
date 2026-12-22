@@ -403,6 +403,21 @@ describe("Session panel", () => {
 			expect(screen.getByTestId("session-usage-bar").firstElementChild?.className).toContain("bg-danger");
 		});
 
+		it("measures GPT-6.3 Astra on ChatGPT against its compaction point, as the composer does", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: null, choice: CHOICE } }));
+			request.getBranchStatus.mockResolvedValue(branch([]));
+			request.getHarnessUsage.mockResolvedValue({ ...USAGE, contextTokens: 189_000 });
+			request.listHarnessModels.mockResolvedValue([{ provider: "anthropic", id: "opus", contextWindow: 600_000, chatgptAstra: true, limits: { window: 600_000, cleanupAt: 350_000, compactAt: 400_000 } }]);
+			renderPanel();
+
+			const card = await screen.findByTestId("session-usage");
+			await waitFor(() => expect(card.textContent).toContain("189k of 400k · 53% until compaction"));
+			expect(screen.getByTestId("session-usage-bar").getAttribute("aria-valuenow")).toBe("47");
+			act(() => applyUsageEvent({ kind: "turn-stats", projectId: "p1", taskId: "t1", usage: { ...USAGE, contextTokens: 410_000 } } as never));
+			expect(card.textContent).toContain("410k of 400k · 0% until compaction");
+			expect(screen.getByTestId("session-usage-bar").getAttribute("aria-valuenow")).toBe("100");
+		});
+
 		it("agrees with the composer on a context edit mid-turn: the same marked estimate, then the next measure", async () => {
 			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: null, choice: CHOICE } }));
 			request.getBranchStatus.mockResolvedValue(branch([]));
