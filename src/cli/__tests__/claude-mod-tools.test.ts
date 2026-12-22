@@ -17,7 +17,7 @@ describe("which tools a launch gets", () => {
 	});
 
 	it("adds nothing to the mod without tools", () => {
-		expect(claudeToolsSource({ modName: "m", cli: "/c", dev3Home: "/h", tools: [] })).toEqual({ functions: "", hooks: "" });
+		expect(claudeToolsSource({ modName: "m", cli: "/c", dev3Home: "/h", tools: [] })).toEqual({ functions: "", hooks: "", atStart: "" });
 	});
 
 	it("registers and serves only the tools it was given, in an interactive session", async () => {

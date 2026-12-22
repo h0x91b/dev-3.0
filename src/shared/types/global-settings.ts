@@ -156,6 +156,11 @@ export interface GlobalSettings {
 	 */
 	experimentalTerminalBidi?: boolean;
 	/**
+	 * Pilot, off unless explicitly `true`: Claude Code sessions get a native tool that reads their task. Set by hand in
+	 * settings.json; it has no switch until measured. See decisions/2026/12/22/claude-tools-pilot-reads-only.md.
+	 */
+	experimentalClaudeTools?: boolean;
+	/**
 	 * Beta: the agent-traffic readout in the header and its 30-day log. On by
 	 * default — absent means "never chose", and an explicit `false` is the user
 	 * saying "off", which must survive a restart. While off the feature leaves no

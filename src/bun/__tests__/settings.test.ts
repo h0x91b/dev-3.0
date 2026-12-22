@@ -170,6 +170,7 @@ describe("saveSettings", () => {
 			["experimentalTerminalBidi", undefined, false, true],
 			// Default-off: only an explicit true is a stored opt-in.
 			["freezeDiagnosticsEnabled", undefined, undefined, true],
+			["experimentalClaudeTools", undefined, undefined, true],
 			// Absent = the docked panel; an explicit false is a choice and must survive a restart.
 			["openArtifactsInPopup", undefined, false, true],
 		];
@@ -412,6 +413,7 @@ describe("saveSettings", () => {
 			strictAgentCustomBinaryPaths: { "builtin-codex": "/opt/wrappers/codex-wrapper" },
 			keyboardShortcuts: { "go-to-project": { primary: "Mod+KeyJ", alias: null } },
 			experimentalTerminalBidi: true,
+			experimentalClaudeTools: true,
 			hiddenControls: ["builtin:session.bug-hunters", "stats-nav", "bug-hunters"],
 			personalHiddenControls: ["builtin:session.bug-hunters", "stats-nav", "bug-hunters"],
 			simplifiedMode: false,

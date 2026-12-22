@@ -1,5 +1,5 @@
 /** When a Claude launch gets dev3's mod, and that every doubt leaves the command as it was. */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("bun:ffi", () => ({ dlopen: vi.fn(), FFIType: {}, suffix: "dylib", ptr: vi.fn(), CString: class {}, JSCallback: class {} }));
 vi.mock("electrobun/bun", () => ({ Utils: {}, PATHS: {}, Updater: {}, BrowserWindow: class {}, default: {} }));
 vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
+vi.mock("../settings", async (importOriginal) => ({ ...(await importOriginal<typeof import("../settings")>()), loadSettings: vi.fn() }));
 vi.mock("../hook-cli-capability", () => ({ hookCliSupports: vi.fn() }));
 vi.mock("../claude-version", () => ({ detectClaudeVersion: vi.fn() }));
 vi.mock("../spawn", () => ({ spawn: vi.fn(), spawnSync: vi.fn(() => ({ exitCode: 1, stdout: "", stderr: "" })) }));
@@ -17,7 +18,9 @@ import { claudePolicyFiles, policyForbidsSideloading, resetClaudeModValidationFo
 import { detectClaudeVersion } from "../claude-version";
 import { hookCliSupports } from "../hook-cli-capability";
 import { applyAgentHooksToCommand } from "../rpc-handlers/tmux-pty/task-launch";
+import { loadSettings } from "../settings";
 import { spawn, spawnSync } from "../spawn";
+import type { GlobalSettings } from "../../shared/types";
 
 let home = "";
 let folder = "";
@@ -28,7 +31,7 @@ let list: (dir: string) => { exitCode: number; stdout: string; stderr?: string }
 /** The exit code of `claude plugin validate <dir>`. */
 let validateExit = 0;
 const loaded = (dir: string) => ({ exitCode: 0, stdout: JSON.stringify([{ id: "dev3-inbox@inline", installPath: dir, enabled: true }]) });
-const launch = (program = "claude") => setupAgentHooks(folder, "claude", { program, env: { CLAUDE_CONFIG_DIR: config } });
+const launch = (program = "claude", foreignCode?: boolean) => setupAgentHooks(folder, "claude", { program, foreignCode, env: { CLAUDE_CONFIG_DIR: config } });
 const flag = async () => (await launch())?.flag;
 const validations = () => vi.mocked(spawn).mock.calls.filter(([argv]) => (argv as string[])[2] === "validate").length;
 
@@ -42,6 +45,7 @@ beforeEach(() => {
 	list = loaded;
 	validateExit = 0;
 	resetClaudeModValidationForTests();
+	vi.mocked(loadSettings).mockResolvedValue({} as GlobalSettings);
 	vi.mocked(hookCliSupports).mockResolvedValue(true);
 	vi.mocked(detectClaudeVersion).mockResolvedValue({ major: 2, minor: 1, patch: 352 });
 	vi.mocked(spawn).mockReset().mockImplementation(((argv: string[]) => {
@@ -101,6 +105,17 @@ describe("a Claude launch", () => {
 		expect(await launch()).toEqual({ modRefused: "policy" });
 	});
 
+	it("carries the read tool only with the pilot on, and never in somebody else's code", async () => {
+		const source = async (foreignCode?: boolean) => readFileSync(join((await launch("claude", foreignCode))!.flag!.split(" ")[1]!, "hooks/register.js"), "utf8");
+		const plain = await source();
+		expect(plain).not.toContain("tool.register");
+		vi.mocked(loadSettings).mockResolvedValue({ experimentalClaudeTools: true } as GlobalSettings);
+		const pilot = await source();
+		expect(pilot).toContain('"mcp__dev3-inbox__read_task"');
+		expect(pilot).not.toMatch(/mcp__dev3-inbox__(add_note|send_message)/);
+		expect(await source(true)).toBe(plain);
+	});
+
 	it.each(["my-claude-wrapper", "npx", "'/opt/my", "claude-next"])("never adds a flag to %s", async (program) => {
 		expect(await launch(program)).toEqual({ modRefused: "unsupported" });
 		expect(spawn).not.toHaveBeenCalled();
@@ -112,7 +127,7 @@ it("never leaves a session resumed without the mod looking connected through its
 	writeClaudeInboxLink(session, { protocol: 1, taskId: "t1", paneId: "%1" }, home);
 	validateExit = 1;
 	const command = `claude --resume ${session}`;
-	expect(await applyAgentHooksToCommand(folder, "claude", command, { env: { CLAUDE_CONFIG_DIR: config } })).toBe(command);
+	expect(await applyAgentHooksToCommand(folder, "claude", command, { foreignCode: false, env: { CLAUDE_CONFIG_DIR: config } })).toBe(command);
 	expect(readClaudeInboxLink(session, home)).toBeNull();
 });
 
@@ -121,7 +136,7 @@ it("starts Claude with its usual command when the check of the mod hangs, after 
 	const kill = vi.fn();
 	try {
 		vi.mocked(spawn).mockImplementation((() => ({ stdout: new ReadableStream(), stderr: new ReadableStream(), exited: new Promise(() => {}), kill })) as never);
-		const started = applyAgentHooksToCommand(folder, "claude", "claude --model x 'go'", { env: { CLAUDE_CONFIG_DIR: config } });
+		const started = applyAgentHooksToCommand(folder, "claude", "claude --model x 'go'", { foreignCode: false, env: { CLAUDE_CONFIG_DIR: config } });
 		await vi.advanceTimersByTimeAsync(6_000);
 		expect(await started).toBe("claude --model x 'go'");
 		expect(kill).toHaveBeenCalledTimes(2);

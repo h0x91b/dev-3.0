@@ -308,7 +308,9 @@ export async function applyAgentHooksToCommand(
 	worktreePath: string,
 	baseCommand: string,
 	command: string,
-	options?: {
+	options: {
+		/** Required, so that no launch forgets to say whose code it runs in. */
+		foreignCode: boolean | undefined;
 		stopTarget?: Task["status"];
 		permissionMode?: PermissionMode;
 		family?: AgentFamily;
@@ -900,6 +902,7 @@ async function launchTaskPtyOnce(
 	// went to the wrapper's shell (`zsh --hook …`: "no such option").
 	const stopTarget = getPrimaryStopTarget(project.autoReviewEnabled, task.taskType);
 	tmuxCmd = await applyAgentHooksToCommand(worktreePath, resolvedBaseCmd, tmuxCmd, {
+		foreignCode: task.foreignCode,
 		env,
 		stopTarget,
 		permissionMode: resolvedPermissionMode,
@@ -1316,6 +1319,7 @@ export async function launchColumnAgent(
 	};
 	await ensureAgentTrust(worktreePath, rootProject.path, resolvedBaseCmd, launchAccountId, task.foreignCode, resolvedAgentFamily, env, { project: rootProject, task });
 	tmuxCmd = await applyAgentHooksToCommand(worktreePath, resolvedBaseCmd, tmuxCmd, {
+		foreignCode: task.foreignCode,
 		env,
 		stopTarget: getPrimaryStopTarget(project.autoReviewEnabled, task.taskType),
 		permissionMode: resolvedPermissionMode,

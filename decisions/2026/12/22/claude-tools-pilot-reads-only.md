@@ -14,13 +14,14 @@ The Claude Code mods audit proposed three dev3 commands as native tools (`$.tool
 - Every call is refused, pointing to Bash, unless: Bash is offered in the session, no PreToolUse hook but dev3's own covers Bash, and `$.tool.check` says `allow` (not `ask`) for the full command in both spellings of the CLI. Only the main conversation may call.
 - The CLI runs by argument list with free text on stdin, inside the sandbox when the session has one. The app's own rules (a coordinator's reminder choice, sender proof, limits) apply unchanged.
 - A write with an unknown outcome is never repeated: the same call is refused for the rest of the session.
+- Switched on by `"experimentalClaudeTools": true` in dev3's `settings.json`; there is no switch in the app until the pilot is measured. It takes effect in sessions started afterwards, and only where `claudeModFlag` loads the mod. While off, the mod is the same file as without the pilot.
 - Served at `tool.run`, after Claude's permission check. No `tool.check`, consent or permission hook is registered.
 
 ## Risks
 - On a machine with any PreToolUse hook on Bash (RTK, for example) the pilot stays silent.
 - A PreToolUse hook that comes from a plugin, a skill or another mod is not seen. For reading one's own task card that was accepted.
 - In a mode that asks, Claude may ask about `read_task` although `dev3 current` in Bash is pre-approved. dev3 adds no rule for it.
-- Claude refuses the whole module if one part breaks its rules for `$` and `on`, so a mistake here would also stop messages. Plain stubs do not show it; Claude's own engine does.
+- Claude refuses the whole module if one part breaks its rules (`$` passed to a nested function, `on` passed to any, an event hooked twice), so a mistake here would also stop messages. Plain stubs do not show it; `claude-mod-engine.test.ts` does, where Claude is installed. At launch `claude plugin validate` then leaves the whole mod out.
 
 ## Alternatives considered
 - **`$.tool.call({ tool: "Bash" })` from the mod.** It would run PreToolUse hooks and the sandbox, but turns every ask into an allow, ignores deny rules and puts text back into a shell command.

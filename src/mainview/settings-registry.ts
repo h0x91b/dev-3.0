@@ -1055,6 +1055,8 @@ export const SETTINGS_GLOBAL_FIELD_EXCLUSIONS = [
 	"autoConfigureNewProjects",
 	// The Add Project dialog's in-project storage switch, remembered where it is flipped.
 	"newProjectsStoreInProject",
+	// A pilot without a switch, set by hand in settings.json.
+	"experimentalClaudeTools",
 	// Edited inside the artifact-template entry, which is registered by `artifactTemplate`.
 	"artifactTemplatePath",
 ] as const satisfies readonly (keyof GlobalSettings)[];
@@ -1081,6 +1083,7 @@ export const GLOBAL_SETTINGS_FIELDS = [
 	"agentCustomBinaryPaths",
 	"strictAgentCustomBinaryPaths",
 	"experimentalTerminalBidi",
+	"experimentalClaudeTools",
 	"hiddenControls",
 	"personalHiddenControls",
 	"simplifiedModeSource",

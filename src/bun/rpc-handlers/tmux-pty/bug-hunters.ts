@@ -163,6 +163,7 @@ async function spawnSingleBugHunterPane(opts: {
 	};
 	await ensureAgentTrust(opts.worktreePath, opts.project.path, resolvedBaseCmd, launchAccountId, opts.task.foreignCode, resolvedAgentFamily, env, { project: opts.project, task: opts.task });
 	tmuxCmd = await applyAgentHooksToCommand(opts.worktreePath, resolvedBaseCmd, tmuxCmd, {
+		foreignCode: opts.task.foreignCode,
 		env,
 		stopTarget: getPrimaryStopTarget(opts.project.autoReviewEnabled, opts.task.taskType),
 		family: resolvedAgentFamily,

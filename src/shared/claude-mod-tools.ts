@@ -81,13 +81,16 @@ export interface ClaudeToolsOptions {
 	tools: readonly ClaudeTool[];
 }
 
+export interface ClaudeToolsSource { functions: string; hooks: string; atStart: string }
+const NO_TOOLS: ClaudeToolsSource = { functions: "", hooks: "", atStart: "" };
+
 /**
- * The two parts the mod's module needs: `functions` at its top level, `hooks` inside `register`. Claude refuses to load
- * a module that passes `$` to a nested function or `on` to any, so they cannot be one call. Both are empty without
- * tools: the mod is then the same file as without the pilot.
+ * The parts the mod's module needs: `functions` at its top level, `hooks` inside `register`, `atStart` inside its one
+ * `session.start` hook. Claude refuses to load a module that passes `$` to a nested function, passes `on` to any, or
+ * hooks an event twice. All are empty without tools: the mod is then the same file as without the pilot.
  */
-export function claudeToolsSource(options: ClaudeToolsOptions): { functions: string; hooks: string } {
-	if (options.tools.length === 0) return { functions: "", hooks: "" };
+export function claudeToolsSource(options: ClaudeToolsOptions): ClaudeToolsSource {
+	if (options.tools.length === 0) return NO_TOOLS;
 	const spellings = [...new Set(["dev3", hookCliDialect().cli])];
 	const specs = options.tools.map((tool) => CLAUDE_TOOL_SPECS[tool]);
 	return {
@@ -101,16 +104,8 @@ const TOOL_SPECS = ${JSON.stringify(Object.fromEntries(specs.map((spec) => [spec
 ${RUNTIME}`,
 		hooks: `${specs.map((spec) => `
 	on("tool.run", { tool: ${JSON.stringify(`mcp__${options.modName}__${spec.name}`)} }, ($, e) => serveTool($, TOOL_SPECS.${spec.name}, e)).catch(() => ({ deny: ${spec.isReadOnly ? '"The dev3 tool failed."' : "UNKNOWN_OUTCOME"} }));`).join("")}
-	on("session.start", async ($, e, next) => {
-		const started = await next(e);
-		try {
-			if (e.isInteractive && !(await hasBashGate($))) for (const spec of Object.values(TOOL_SPECS)) await $.tool.register(spec);
-		} catch {
-			// The agent still has the dev3 command in Bash.
-		}
-		return started;
-	});
 `,
+		atStart: "\n\t\tif (e.isInteractive) await offerTools($);",
 	};
 }
 
@@ -167,6 +162,14 @@ const bashObjection = async ($, typed) => {
 		if (verdict.decision !== "allow") return "the permission check for this command says " + verdict.decision;
 	}
 	return null;
+};
+
+const offerTools = async ($) => {
+	try {
+		if (!(await hasBashGate($))) for (const spec of Object.values(TOOL_SPECS)) await $.tool.register(spec);
+	} catch {
+		// The agent still has the dev3 command in Bash.
+	}
 };
 
 const clipOutput = (output) => (output.length > TOOL_OUTPUT_LIMIT ? output.slice(0, TOOL_OUTPUT_LIMIT) + "\n[cut: use the dev3 command in Bash for the rest]" : output);

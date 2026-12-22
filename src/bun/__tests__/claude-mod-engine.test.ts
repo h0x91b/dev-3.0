@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { Readable } from "node:stream";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { isCliVersionAtLeast, parseCliVersion } from "../../shared/agent-model-cli-requirements";
+import { CLAUDE_TOOLS } from "../../shared/claude-mod-tools";
 import { CLAUDE_MOD_MIN_VERSION, writeClaudeMod } from "../../shared/claude-mod";
 import { claudeModRefusal } from "../claude-mod-preflight";
 
@@ -54,5 +55,13 @@ describe.skipIf(!isCliVersionAtLeast(version, parseCliVersion(CLAUDE_MOD_MIN_VER
 		mkdirSync(join(mod, "hooks"), { recursive: true });
 		copyFileSync(join(__dirname, "fixtures/claude-mod-engine.txt"), join(mod, "hooks/register.test.ts"));
 		expect(claude("plugin", "test", mod)).toMatch(/2 pass\s+0 fail/);
+	}, 60_000);
+
+	it("still takes messages with the pilot's tools in it, which run nothing Claude or Bash would refuse", () => {
+		const withTools = writeClaudeMod({ dev3Home: home, cli: "/x/dev3", tools: CLAUDE_TOOLS });
+		expect(claude("plugin", "validate", withTools)).toContain("Validation passed");
+		copyFileSync(join(__dirname, "fixtures/claude-mod-engine.txt"), join(withTools, "hooks/register.test.ts"));
+		copyFileSync(join(__dirname, "fixtures/claude-mod-tools-engine.txt"), join(withTools, "hooks/tools.test.ts"));
+		expect(claude("plugin", "test", withTools)).toMatch(/8 pass\s+0 fail/);
 	}, 60_000);
 });

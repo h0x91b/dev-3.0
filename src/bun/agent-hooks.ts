@@ -33,6 +33,8 @@ import { CLAUDE_INBOX_TAKE } from "../shared/claude-inbox";
 import { CLAUDE_MOD_MIN_VERSION, writeClaudeMod } from "../shared/claude-mod";
 import { isCliVersionAtLeast, parseCliVersion } from "../shared/agent-model-cli-requirements";
 import { type ClaudeModRefusal, claudeModRefusal } from "./claude-mod-preflight";
+import { claudeToolsFor } from "../shared/claude-mod-tools";
+import { loadSettings } from "./settings";
 import { detectClaudeVersion } from "./claude-version";
 import { hookCliSupports } from "./hook-cli-capability";
 import { writePiStatusExtension } from "../shared/pi-status-extension";
@@ -106,6 +108,8 @@ export async function setupAgentHooks(
 		program?: string;
 		/** The environment of the launch: the account decides which policy Claude follows. */
 		env?: Record<string, string>;
+		/** The checkout is somebody else's code: the session gets no dev3 tools. */
+		foreignCode?: boolean;
 	},
 ): Promise<AgentHookLaunch | null> {
 	const spec = getAgentAdapter(baseCommand, options?.family).hooksSpec(options);
@@ -121,7 +125,7 @@ export async function setupAgentHooks(
 	}
 
 	if (spec.kind === "claude") {
-		const mod = await claudeModFlag(options?.program ?? baseCommand, options?.env);
+		const mod = await claudeModFlag(options?.program ?? baseCommand, options?.env, options?.foreignCode);
 		if (options?.claudeSettingsFile && !isDev3OwnedFolder(worktreePath)) {
 			const claudeSettingsFile = writeClaudeFlagSettings(options.claudeSettingsFile, {
 				stopTarget: spec.stopTarget,
@@ -225,13 +229,14 @@ export async function setupAgentHooks(
  * Lets dev3 hand messages to this Claude session. With any doubt the session runs as it always did, and `modRefused` says
  * why messages cannot get there.
  */
-async function claudeModFlag(command: string, env?: Record<string, string>): Promise<{ flag: string } | { modRefused: ClaudeModRefusal }> {
+async function claudeModFlag(command: string, env?: Record<string, string>, foreignCode?: boolean): Promise<{ flag: string } | { modRefused: ClaudeModRefusal }> {
 	const binary = command.trim().split(/\s+/)[0] ?? "";
 	if (!/(^|[\\/])claude(\.exe)?$/.test(binary)) return { modRefused: "unsupported" };
 	try {
 		if (!(await hookCliSupports(CLAUDE_INBOX_TAKE))) return { modRefused: "unsupported" };
 		if (!isCliVersionAtLeast(await detectClaudeVersion(binary), parseCliVersion(CLAUDE_MOD_MIN_VERSION)!)) return { modRefused: "unsupported" };
-		const dir = writeClaudeMod();
+		const pilot = (await loadSettings()).experimentalClaudeTools;
+		const dir = writeClaudeMod({ tools: claudeToolsFor({ pilot, foreignCode }) });
 		const modRefused = await claudeModRefusal(binary, dir, env);
 		return modRefused ? { modRefused } : { flag: `--plugin-dir ${quoteIfUnsafe(dir)}` };
 	} catch (err) {

@@ -53,8 +53,8 @@ export function claudeModEngine(options: EngineOptions = {}) {
 		hooks.set(`${event}:${matcher}`, entry);
 		return { catch: (handler: () => unknown) => void (entry.onError = handler) };
 	};
-	const { functions, hooks: wiring } = claudeToolsSource({ modName: "dev3-inbox", cli: options.cli ?? "/fake/dev3", dev3Home: options.dev3Home ?? "/fake/home", tools: options.tools ?? ALL_TOOLS });
-	new Function("on", `${functions}\n${wiring}`)(on);
+	const { functions, hooks: wiring, atStart } = claudeToolsSource({ modName: "dev3-inbox", cli: options.cli ?? "/fake/dev3", dev3Home: options.dev3Home ?? "/fake/home", tools: options.tools ?? ALL_TOOLS });
+	new Function("on", `${functions}\n${wiring}\non("session.start", async ($, e, next) => { const started = await next(e);${atStart} return started; });`)(on);
 
 	return {
 		checked, ran, registered, hooks,

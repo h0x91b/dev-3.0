@@ -1,0 +1,48 @@
+// Runs inside Claude Code's own mod engine, like claude-mod-engine.txt. It plays the engine's part, so it proves the wiring, not a session's verdicts.
+import { expect, test } from 'claude-code/testing'
+const engine = (on, { decision = 'allow', hooks, sandbox, exitCode = 0, own = 'allow' } = {}) => {
+  const seen = { registered: [], checked: [], ran: [] }
+  on('session.start', ($, e) => ({ ...e }))
+  on('settings.read', () => ({ value: { ...(hooks ? { hooks } : {}), ...(sandbox ? { sandbox } : {}) } }))
+  on('tool.register', ($, e) => { seen.registered.push(e.name); return { value: { tool: 'mcp__dev3-inbox__' + e.name } } })
+  on('tool.list', () => ({ value: [{ name: 'Bash', description: 'x' }] }))
+  on('tool.check', ($, e) => { if (e.tool === 'Bash') { seen.checked.push(e.input.command); return { decision } } return { decision: own, reason: 'rule' } })
+  on('process.run', ($, e) => { seen.ran.push(e); return { value: { exitCode, stdout: 'ran', stderr: '' } } })
+  return seen
+}
+const PEER = { tool: 'mcp__dev3-inbox__send_message', task: 'seq:12', subject: 'Сборка', text: `it's "ok"\n$(x)` }
+test('allowed: serves a call through the real event chain', async ($, on) => {
+  const seen = engine(on)
+  const got = await $.tool.call(PEER)
+  expect(got.deny).toBe(undefined)
+  expect(seen.checked.length).toBe(2)
+  expect(seen.ran.length).toBe(1)
+  expect(seen.ran[0].stdin ?? seen.ran[0].init?.stdin).toBe(PEER.text)
+})
+test('denied Bash: runs nothing', async ($, on) => {
+  const seen = engine(on, { decision: 'deny' })
+  const got = await $.tool.call({ tool: 'mcp__dev3-inbox__read_task' })
+  expect(JSON.stringify(got)).toContain('Nothing was done')
+  expect(seen.ran.length).toBe(0)
+})
+test('foreign Bash hook: runs nothing', async ($, on) => {
+  const seen = engine(on, { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'guard' }] }] } })
+  await $.tool.call({ tool: 'mcp__dev3-inbox__read_task' })
+  expect(seen.ran.length).toBe(0)
+})
+test('the tool itself refused: the hook is never reached', async ($, on) => {
+  const seen = engine(on, { own: 'deny' })
+  await $.tool.call({ tool: 'mcp__dev3-inbox__read_task' })
+  expect(seen.ran.length).toBe(0)
+  expect(seen.checked.length).toBe(0)
+})
+test('subagent: runs nothing', async ($, on) => {
+  const seen = engine(on)
+  await $.tool.call({ tool: 'mcp__dev3-inbox__read_task', agentId: 'a1' })
+  expect(seen.ran.length).toBe(0)
+})
+test('registers at an interactive start', async ($, on) => {
+  const seen = engine(on)
+  await $.session.start({ source: 'startup', isInteractive: true, cwd: '/tmp' })
+  expect(seen.registered).toEqual(['read_task', 'add_note', 'send_message'])
+})

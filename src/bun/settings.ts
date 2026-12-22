@@ -337,6 +337,8 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 			typeof d.remotePort === "number" && Number.isInteger(d.remotePort) && d.remotePort >= 1 && d.remotePort <= 65535
 				? d.remotePort
 				: undefined,
+		// Default-off pilot: only an explicit true is a stored opt-in.
+		experimentalClaudeTools: d.experimentalClaudeTools === true ? true : undefined,
 		// Default-on beta toggle — an explicit false is the opt-out and must survive.
 		experimentalTerminalBidi:
 			typeof d.experimentalTerminalBidi === "boolean" ? d.experimentalTerminalBidi : undefined,
