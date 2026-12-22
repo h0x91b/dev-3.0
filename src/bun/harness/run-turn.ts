@@ -104,6 +104,8 @@ export interface HarnessTaskTurn {
 	appendSystemPrompt?: HarnessSystemPart[];
 	handoffSummary?: string;
 	responseStyle?: HarnessResponseStyle;
+	progress?: HarnessTurnRequest["progress"];
+	progressReminders?: HarnessTurnRequest["progressReminders"];
 	defaultTools?: string[];
 	deadlines?: Partial<HarnessTurnDeadlines>;
 	onEvent?: (event: HarnessEvent) => void;
@@ -324,6 +326,8 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				appendSystemPrompt: turn.appendSystemPrompt,
 				...(turn.handoffSummary ? { handoffSummary: turn.handoffSummary } : {}),
 				...(turn.responseStyle ? { responseStyle: turn.responseStyle } : {}),
+				...(turn.progress ? { progress: turn.progress } : {}),
+				...(turn.progressReminders === false ? { progressReminders: false as const } : {}),
 				...(question.note ? { questionNote: question.note } : {}),
 				...(turn.taskWatch ? { taskWatch: { digest: true } } : {}),
 				...(turn.messageOffers && !turn.task.foreignCode ? { messageOffers: true as const } : {}),

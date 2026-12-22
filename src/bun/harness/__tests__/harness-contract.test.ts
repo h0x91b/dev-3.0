@@ -8,6 +8,7 @@
  * that changes any of these behaviours fails here, not in a user's task.
  */
 import { PROFILE_CHECK_REMINDER, PROFILE_GONE_REMINDER } from "../../../shared/user-profile";
+import { HARNESS_PROGRESS_RULES } from "../../../shared/harness-progress";
 import { HARNESS_RESPONSE_STYLES, type HarnessResponseStyle, responseStyleInstruction, responseStyleReminder } from "../../../shared/harness-response-style";
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -102,6 +103,7 @@ const SCENARIOS = [
 	"profile-check",
 	"meter-clock",
 	"meter-subscription",
+	"working-updates",
 	"context-edit",
 	"context-cleanup",
 	"context-projection",
@@ -507,6 +509,89 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		}
 		expect(out.stamps).toBe(6);
 		expect(out.shown).not.toContain("user last active");
+	});
+
+	describe("working updates", () => {
+		type Turn = { outcome: string; left: number; raw: string[][]; lines: string[] };
+		type Job = { outcome: string; left: number; requests: number; later: number; parked: number; reminded: number[]; did: string[]; results: string[]; answer: string };
+		const out = () => output<{ turns: Record<string, Turn[]>; jobs: Record<string, Job>; compacted: { outcome: string; asked: string }; stampsWithReminder: number; shown: string }>("working-updates");
+		/** Per call of a turn: how long and how many batches its own line says the user saw nothing; null without a reminder. */
+		const reminded = (chat: string, turn = 0) => out().turns[chat][turn].lines.map((line) => /the user has seen no update for (\S+ and \d+) tool batch/.exec(line)?.[1] ?? null);
+		const RULES = JSON.stringify(HARNESS_PROGRESS_RULES).slice(1, -1);
+
+		it("reminds the agent on the call right after a long silent command, and is quiet again once it said something", () => {
+			// The command itself blocks the agent: nothing is promised while it runs.
+			expect(reminded("long-command")).toEqual([null, "10m00s and 1", null]);
+			expect(reminded("short")).toEqual([null, null, null]);
+		});
+
+		it("counts a parallel batch once, and starts over only with something the user can see", () => {
+			expect(reminded("parallel")).toEqual([null, null, null, null, null, null, "0s and 6", null]);
+			expect(reminded("card")).toEqual([...Array(11).fill(null), "0s and 6"]);
+			expect(reminded("hidden-text")).toEqual([null, null, null, null, null, null, "0s and 6"]);
+		});
+
+		it("backs off when it is ignored, and stops after three", () => {
+			expect(reminded("ignored")).toEqual([null, "10m00s and 1", null, "12m40s and 3", null, "17m50s and 5", null, null]);
+		});
+
+		it("tells a retried call again, and never the first call of a new message, worker, compacted chat or restarted turn", () => {
+			expect(reminded("retry")).toEqual([null, "1m20s and 1", "1m20s and 1", null]);
+			expect([1, 2, 3].map((turn) => reminded("ignored", turn))).toEqual([[null, null], [null, "1m20s and 1"], [null, "1m20s and 1"]]);
+			expect(reminded("planned", 1)).toEqual([null, "0s and 7"]);
+		});
+
+		it("does not count the time the user is asked, and reminds no discussion, subagent or chat without it", () => {
+			for (const chat of ["approval", "question", "off", "discussion", "child"]) expect([chat, ...new Set(reminded(chat))]).toEqual([chat, null]);
+		});
+
+		it("asks the provider for nothing more than the agent's own calls", () => {
+			for (const [chat, turns] of Object.entries(out().turns)) for (const turn of turns) expect([chat, turn.outcome, turn.left]).toEqual([chat, "settled", 0]);
+			expect(Object.fromEntries(["short", "long-command", "ignored", "parallel", "retry"].map((chat) => [chat, out().turns[chat][0].raw.length]))).toEqual({ short: 3, "long-command": 3, ignored: 8, parallel: 8, retry: 4 });
+		});
+
+		it("changes nothing of the work: an update beside a call, or none at all, runs the same steps in as many requests as without the protocol", () => {
+			const { baseline, heeded, ignored } = out().jobs;
+			expect(baseline).toEqual({ outcome: "settled", left: 0, requests: 5, later: 0, parked: 0, reminded: [], did: ["edit", "build", "fix", "verify"], results: baseline.results, answer: "All done." });
+			expect(baseline.results).toHaveLength(4);
+			expect(heeded).toEqual({ ...baseline, reminded: [3, 5] });
+			expect(ignored).toEqual({ ...baseline, reminded: [3] });
+		});
+
+		it("starts nothing again after a stop, a wait for approval or a reply without a call", () => {
+			const { stopped, waiting, "report-only": reportOnly } = out().jobs;
+			expect(stopped).toMatchObject({ outcome: "aborted", left: 2, requests: 2, later: 0, reminded: [2], did: ["build", "fix"], answer: "" });
+			expect(waiting).toMatchObject({ outcome: "settled", parked: 1, left: 1, requests: 2, later: 0, reminded: [2], did: ["build"], answer: "" });
+			// The limit of the protocol: a model that reports without a call ends its own turn, and dev3 does not go on for it.
+			expect(reportOnly).toMatchObject({ outcome: "settled", left: 2, requests: 2, later: 0, reminded: [2], did: ["build"], answer: "" });
+		});
+
+		it("sends every past line again byte for byte, over messages and a new worker", () => {
+			for (const [chat, turns] of Object.entries(out().turns)) {
+				// The compaction, the restart (its file was cut back) and the promotion change the start of the request themselves.
+				const runs = chat === "ignored" ? [turns.slice(0, 3), turns.slice(3)] : turns.map((turn) => [turn]);
+				for (const run of runs) {
+					const calls = run.flatMap((turn) => turn.raw);
+					calls.slice(1).forEach((raw, index) => {
+						// A failed call's own line leaves with it; everything before stays.
+						const before = chat === "retry" ? calls[index].slice(0, -1) : calls[index];
+						expect(raw.slice(0, before.length)).toEqual(before);
+					});
+				}
+			}
+			expect(out().stampsWithReminder).toBe(5);
+		});
+
+		it("puts the rules in the prompt once, for ordinary chats only, and shows the user none of it", () => {
+			const systems = (chat: string, turn = 0) => out().turns[chat][turn].raw.map((raw) => raw.join("\n").split(RULES).length - 1);
+			for (const chat of ["short", "ignored", "discussion", "planned", "promoted"]) expect([chat, ...new Set(systems(chat))]).toEqual([chat, 1]);
+			expect(systems("planned", 1)).toEqual([1, 1]);
+			for (const chat of ["off", "child"]) expect([chat, ...new Set(systems(chat))]).toEqual([chat, 0]);
+			expect(systems("promoted", 1)).toEqual([0, 0]);
+			expect(out().compacted.outcome).toBe("settled");
+			expect(out().compacted.asked).not.toContain("the user has seen no update");
+			expect(out().shown).not.toMatch(/the user has seen no update|Working updates/);
+		});
 	});
 
 	it("steers the response style back after pi's own compaction inside a run, before the next reply and with no extra call", () => {

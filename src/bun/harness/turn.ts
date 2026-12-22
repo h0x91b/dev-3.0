@@ -21,7 +21,9 @@ import { guardRequestSize, requestTokens } from "./context-guard";
 import { lunaCompaction } from "./luna-compaction";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
 import { confirmedTokens, type RequestLedger } from "./context-projection";
-import { METER_CUSTOM_TYPE, meterExtension, meterStamp, recordMeterLimits, pinnedMeterStyles, recordMeterStyle, resumedTurnStart, STAMP_ENTRY_TYPE, subscriptionProviders } from "./meter";
+import { METER_CUSTOM_TYPE, meterExtension, meterStamp, recordMeterLimits, pinnedMeterStyles, recordMeterStyle, resumedTurnStart, span, STAMP_ENTRY_TYPE, stampOf, subscriptionProviders } from "./meter";
+import { progressReminder, QuietClock, reminderDue, silenceOf, visibleUpdate } from "./progress";
+import { HARNESS_PROGRESS_RULES } from "../../shared/harness-progress";
 import { askUserExtension, type HarnessAskCall, type HarnessAskReply } from "./ask-user";
 import { QUESTION_NOTE_EXTENSION, questionNoteExtension } from "./question-note";
 import { handoffContext } from "./handoff-context";
@@ -379,6 +381,22 @@ export function startHarnessTurn(
 	const startedAt = performance.now();
 	/** When the turn began, for the meter: this run, unless it goes on with an earlier one's turn. */
 	let turnAt = Date.now();
+	/** Working updates are for the user, whom a subagent never talks to. */
+	const cadence = request.subagent ? undefined : request.progress;
+	const quiet = new QuietClock();
+	let endBackoff: (() => void) | undefined;
+	let firstCall = true;
+	/** The reminder of the call being made; null when none is due. The first call of a run, a resumed one too, never has it. */
+	const remind = (branch: readonly unknown[], cleaning: boolean): string | null => {
+		const first = firstCall;
+		firstCall = false;
+		if (!cadence || first || cleaning || request.compact || request.progressReminders === false) return null;
+		const silence = silenceOf(branch as Parameters<typeof silenceOf>[0], turnAt, stampOf);
+		const { sinceUpdate, sinceMark } = quiet.read();
+		if (!reminderDue(silence, sinceMark, cadence)) return null;
+		quiet.reminded();
+		return progressReminder(silence.batches, span(sinceUpdate));
+	};
 	/** Set once the turn can note where a crash may continue from. */
 	let stamped: () => void = () => {};
 	let session: AgentSession | null = null;
@@ -512,6 +530,8 @@ export function startHarnessTurn(
 						cancel.signal.addEventListener("abort", onAbort, { once: true });
 						onConfirm({ type: "confirm", confirmId, calls });
 					}));
+					const answered = quiet.hold();
+					void asked.then(answered, answered);
 					return request.subagent ? asked.finally(() => onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: false })) : asked;
 				}
 			: undefined;
@@ -770,7 +790,7 @@ export function startHarnessTurn(
 			onSettled: () => listAgain(),
 		});
 		discovery = tools;
-		const systemParts: HarnessSystemPart[] = [...(request.appendSystemPrompt ?? []), ...(userGlobal.ok ? [{ part: "user-global" as const, text: renderUserGlobalInstructions(userGlobal) }] : [])];
+		const systemParts: HarnessSystemPart[] = [...(cadence ? [{ part: "progress" as const, text: HARNESS_PROGRESS_RULES }] : []), ...(request.appendSystemPrompt ?? []), ...(userGlobal.ok ? [{ part: "user-global" as const, text: renderUserGlobalInstructions(userGlobal) }] : [])];
 		const system = systemSections(systemParts);
 		const ledger: RequestLedger = { last: null };
 		// Read on use: the loader resolves the catalog only in `reload` below.
@@ -800,7 +820,10 @@ export function startHarnessTurn(
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
 				{ name: "dev3-system-sections", factory: systemSectionsExtension(system.sections) },
 				// A subagent cannot ask the user: a question is its answer to the parent.
-				...(request.subagent ? [] : [{ name: ASK_USER_EXTENSION, factory: askUserExtension((call) => askUser?.(call) ?? Promise.resolve({ ok: false, error: "Nobody can be asked in this turn" })) }]),
+				...(request.subagent ? [] : [{ name: ASK_USER_EXTENSION, factory: askUserExtension((call) => {
+					if (!askUser) return Promise.resolve({ ok: false, error: "Nobody can be asked in this turn" });
+					return askUser(call).finally(quiet.hold());
+				}) }]),
 				...(children
 					? [
 							{
@@ -878,9 +901,10 @@ export function startHarnessTurn(
 				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined, runsOwnWindow) },
 				...(holdsProfileRecords(system.sections[PROFILE_SECTION] ?? "") ? [{ name: "dev3-withdrawn-profile", factory: withdrawnProfileExtension(async () => !holdsProfileRecords(await loadProfileSection(false))) }] : []),
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
-				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, ledger, stamp: async (branch, call) => {
+				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, ledger, stamp: async (branch, call, cleaning = false) => {
 					const idle = request.taskWatch && callTaskWatch && !request.subagent ? await askUserIdle(callTaskWatch) : undefined;
-					sessionManager.appendCustomEntry(STAMP_ENTRY_TYPE, meterStamp(branch, Date.now(), turnAt, idle, call));
+					const progress = remind(branch, cleaning);
+					sessionManager.appendCustomEntry(STAMP_ENTRY_TYPE, { ...meterStamp(branch, Date.now(), turnAt, idle, call), ...(progress ? { progress } : {}) });
 					stamped();
 					if (call?.cut || call?.system) onEvent({ type: METER_CUT });
 				} }) },
@@ -1108,6 +1132,7 @@ export function startHarnessTurn(
 			retries.event(projected);
 			if (event.type === "message_start" && event.message.role === "custom" && event.message.customType === IMAGES_LEFT_OUT_TYPE) retries.forgive();
 			if (event.type === "turn_start" && retryPending) {
+				endBackoff?.();
 				mark("attempt");
 				retryPending = false;
 				onEvent({ type: "retry_dispatched" });
@@ -1115,6 +1140,7 @@ export function startHarnessTurn(
 			if (event.type === "auto_retry_start") {
 				mark("waiting", Number(projected.attempt), Date.now() + event.delayMs);
 				retryPending = true;
+				endBackoff = quiet.hold();
 			}
 			const streamed = event.type === "message_update" && "delta" in event.assistantMessageEvent && !!event.assistantMessageEvent.delta;
 			if (!partial && (streamed || event.type === "tool_execution_start")) {
@@ -1125,6 +1151,7 @@ export function startHarnessTurn(
 			if (event.type === "tool_execution_start" || (streamed && steerPendingPoint)) checkpointBoundary();
 			if (event.type === "message_end" && event.message.role === "assistant") {
 				const reply = event.message;
+				if (visibleUpdate(reply)) quiet.updated();
 				// "image size exceeds the limit of N" is no word about the context window.
 				if (session && !imageRefusal(reply.errorMessage)) learnCap(session, reply);
 				providerError = reply.stopReason === "error" ? reply.errorMessage || "The model returned an error" : undefined;
