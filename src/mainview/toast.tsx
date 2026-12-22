@@ -674,7 +674,7 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 						onMouseLeave={() => setStackInteraction("hovered", false)}
 						onFocus={() => setStackInteraction("focused", true)}
 						onBlur={() => setStackInteraction("focused", false)}
-						className="animate-slide-in-right pointer-events-auto group flex items-center gap-2 rounded-lg border border-edge bg-overlay/95 px-3 py-1.5 text-xs font-medium text-fg-3 shadow-xl backdrop-blur-sm outline-none transition-[color,background-color,border-color,transform] duration-150 ease-out hover:border-edge-active hover:bg-elevated hover:text-fg focus-visible:ring-2 focus-visible:ring-accent/50 active:scale-[0.96]"
+						className="animate-slide-in-right pointer-events-auto group flex items-center gap-2 rounded-lg border border-edge glass-float px-3 py-1.5 text-xs font-medium text-fg-3 shadow-xl outline-none transition-[color,background-color,border-color,transform] duration-150 ease-out hover:border-edge-active hover:bg-elevated hover:text-fg focus-visible:ring-2 focus-visible:ring-accent/50 active:scale-[0.96]"
 					>
 						<svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
 							<path
@@ -866,7 +866,7 @@ function ToastCard({ entry, context, onClick, earlier, dismissLabel, paused, onD
 			<div
 				data-toast-card
 				data-dragging={dragging ? "true" : "false"}
-				className={`toast-swipe group relative overflow-hidden bg-overlay border ${v.border} rounded-xl shadow-2xl w-[26rem] max-w-[calc(100vw-2rem)] flex items-start gap-3 p-4`}
+				className={`toast-swipe group relative overflow-hidden glass-float border ${v.border} rounded-xl shadow-2xl w-[26rem] max-w-[calc(100vw-2rem)] flex items-start gap-3 p-4`}
 				style={{ transform: `translateX(${dragX}px)`, opacity }}
 				onPointerDown={beginSwipe}
 				onPointerMove={updateSwipe}

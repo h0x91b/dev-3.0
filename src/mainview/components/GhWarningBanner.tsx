@@ -23,7 +23,7 @@ export default function GhWarningBanner({ notInstalled, onDismiss }: GhWarningBa
 	const message = notInstalled ? t("ghWarning.messageNotInstalled") : t("ghWarning.messageNotAuthenticated");
 
 	return (
-		<div className="flex items-start gap-3 px-4 py-3 bg-elevated border-b border-edge text-sm">
+		<div className="flex items-start gap-3 px-4 py-3 bg-glass-panel border-b border-edge text-sm">
 			<span className="text-warning-strong mt-0.5 shrink-0" aria-hidden="true">⚠</span>
 			<div className="flex-1 min-w-0">
 				<span className="font-medium text-fg">{title}</span>

@@ -32,7 +32,7 @@ export default function HeaderFlyoutPanel({
 			// Portaled outside the kebab, so the menu's outside-click handler needs
 			// this marker to keep itself open while the flyout is being used.
 			data-header-flyout="true"
-			className="fixed z-[1200] overflow-y-auto overflow-x-hidden rounded-xl border border-edge-active bg-overlay shadow-2xl shadow-black/40"
+			className="fixed z-[1200] overflow-y-auto overflow-x-hidden rounded-xl border border-edge-active glass-float shadow-2xl shadow-black/40"
 			style={{
 				top: flyout.pos?.top ?? 0,
 				left: flyout.pos?.left ?? 0,

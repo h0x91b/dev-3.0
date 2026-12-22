@@ -155,7 +155,7 @@ function TerminalPreviewPopover({
 	return createPortal(
 		<div
 			ref={wrapperRef}
-			className="fixed z-50 rounded-xl shadow-2xl shadow-black/50 border border-edge-active overflow-hidden transition-opacity duration-150 bg-overlay flex flex-col"
+			className="fixed z-50 rounded-xl shadow-2xl shadow-black/50 border border-edge-active overflow-hidden transition-opacity duration-150 glass-float flex flex-col"
 			style={{
 				top: pos.top,
 				left: pos.left,

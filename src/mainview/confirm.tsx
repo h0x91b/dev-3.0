@@ -489,7 +489,7 @@ function ConfirmDialog({ pending, close, pager, width, onSubjectOpened }: Confir
 		// Above the artifact popup (z-70) and the help overlay (z-80): a confirmation
 		// raised from either must not open hidden behind the surface that asked for it.
 		<div
-			className={`fixed inset-0 z-[90] ${anchored ? "" : "flex items-center justify-center bg-black/50"}`}
+			className={`fixed inset-0 z-[90] ${anchored ? "" : "flex items-center justify-center bg-black/50 glass-scrim"}`}
 			onMouseDown={(e) => {
 				if (e.target !== e.currentTarget) return;
 				if (dismissOnBackdrop) close(false);
@@ -508,10 +508,10 @@ function ConfirmDialog({ pending, close, pager, width, onSubjectOpened }: Confir
 				data-confirm-panel
 				data-anchored={anchored || undefined}
 				style={anchored ? { top: popoverPos?.top ?? 0, left: popoverPos?.left ?? 0, visibility: popoverPos ? undefined : "hidden" } : undefined}
-				className={`bg-overlay border shadow-2xl max-w-[calc(100vw-2rem)] max-h-[calc(100vh-2rem)] overflow-y-auto outline-none ${
+				className={`border shadow-2xl max-w-[calc(100vw-2rem)] max-h-[calc(100vh-2rem)] overflow-y-auto outline-none ${
 					anchored
-						? "fixed w-[24rem] rounded-xl p-4 space-y-3"
-						: `rounded-2xl p-6 space-y-4 ${width ?? PANEL_WIDTHS[panelWidthRank(pending)]}`
+						? "glass-float fixed w-[24rem] rounded-xl p-4 space-y-3"
+						: `glass-dialog rounded-2xl p-6 space-y-4 ${width ?? PANEL_WIDTHS[panelWidthRank(pending)]}`
 				} ${
 					dangerTone
 						? "border-danger ring-2 ring-danger/30"

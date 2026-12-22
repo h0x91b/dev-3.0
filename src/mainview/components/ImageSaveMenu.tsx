@@ -71,7 +71,7 @@ export default function ImageSaveMenu({ at, onDownload, onCopyPath, onCopyImage,
 			ref={ref}
 			role="menu"
 			data-testid="image-save-menu"
-			className="fixed z-[10000] min-w-[11.25rem] rounded-xl border border-edge-active bg-overlay py-1.5 shadow-2xl shadow-black/40"
+			className="fixed z-[10000] min-w-[11.25rem] rounded-xl border border-edge-active glass-float py-1.5 shadow-2xl shadow-black/40"
 			style={{ left: at.x, top: at.y }}
 		>
 			<button type="button" role="menuitem" data-testid="image-save-menu-download" onClick={onDownload} className={item}>

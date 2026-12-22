@@ -110,7 +110,7 @@ function HeldMessagesChip({ taskId, placement = "up" }: HeldMessagesChipProps) {
 					ref={popoverRef}
 					role="dialog"
 					aria-label={label}
-					className="fixed z-50 w-[16rem] rounded-lg border border-edge-active bg-overlay shadow-2xl shadow-black/40 px-3 py-2"
+					className="fixed z-50 w-[16rem] rounded-lg border border-edge-active glass-float shadow-2xl shadow-black/40 px-3 py-2"
 					style={{ top: pos.top, left: pos.left, visibility: visible ? "visible" : "hidden" }}
 					onClick={(e) => e.stopPropagation()}
 				>

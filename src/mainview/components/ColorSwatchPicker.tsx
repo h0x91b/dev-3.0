@@ -95,7 +95,7 @@ export default function ColorSwatchPicker({ value, onChange, disabled = false, l
 					ref={popoverRef}
 					role="dialog"
 					aria-label={label}
-					className="fixed z-50 p-2 bg-overlay border border-edge-active rounded-2xl shadow-2xl shadow-black/40 max-w-[calc(100vw-2rem)]"
+					className="fixed z-50 p-2 glass-float border border-edge-active rounded-2xl shadow-2xl shadow-black/40 max-w-[calc(100vw-2rem)]"
 					style={{ top: pos?.top ?? 0, left: pos?.left ?? 0, visibility: pos ? "visible" : "hidden" }}
 				>
 					<div className="grid grid-cols-6 gap-1">

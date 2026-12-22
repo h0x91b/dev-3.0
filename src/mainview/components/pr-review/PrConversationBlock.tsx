@@ -65,7 +65,7 @@ export function PrConversationBlock({
 	const toggleExpanded = () => setExpanded((current) => !current);
 
 	return (
-		<div className="mb-4 rounded-xl border border-edge bg-raised" data-testid="pr-conversation-block">
+		<div className="mb-4 rounded-xl border border-edge bg-glass-card" data-testid="pr-conversation-block">
 			<div className="flex flex-wrap items-center gap-2 px-4 py-2.5">
 				<button
 					type="button"

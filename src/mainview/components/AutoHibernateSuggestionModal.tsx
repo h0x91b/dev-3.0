@@ -79,7 +79,7 @@ function SuggestionDialog({ suggestion, onPresent, onHold, onRespond }: AutoHibe
 
 	return (
 		<div
-			className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 px-4"
+			className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 glass-scrim px-4"
 			onMouseDown={(event) => { if (event.target === event.currentTarget) event.preventDefault(); }}
 			onPointerDownCapture={takeOver}
 			onKeyDownCapture={takeOver}
@@ -92,7 +92,7 @@ function SuggestionDialog({ suggestion, onPresent, onHold, onRespond }: AutoHibe
 				aria-labelledby="auto-hibernate-suggestion-title"
 				aria-describedby="auto-hibernate-suggestion-consequences"
 				tabIndex={-1}
-				className="bg-overlay rounded-2xl shadow-2xl shadow-black/50 w-full max-w-xl max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden outline-none"
+				className="glass-dialog rounded-2xl shadow-2xl shadow-black/50 w-full max-w-xl max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden outline-none"
 			>
 				<div className="flex-1 min-h-0 overflow-y-auto">
 					<div className="px-6 pt-5 pb-4 space-y-3 shrink-0">

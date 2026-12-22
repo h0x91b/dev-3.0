@@ -577,7 +577,7 @@ export default function FileExplorer({
 		: null;
 
 	return (
-		<div className="h-full w-full flex flex-col bg-raised text-fg-2 min-w-0" data-testid="file-explorer">
+		<div className="h-full w-full flex flex-col bg-glass-panel text-fg-2 min-w-0" data-testid="file-explorer">
 			<div className="flex items-center gap-1 pl-3 pr-1.5 h-9 flex-shrink-0 border-b border-edge">
 				{!foldersLoaded ? (
 					<div className="min-w-0 flex-1" />
@@ -805,7 +805,7 @@ function MenuShell({ top, left, alignEnd = false, label, testId, className, onCl
 				aria-label={label}
 				onKeyDown={onMenuKeyDown}
 				data-testid={testId}
-				className={`fixed z-[10001] rounded-xl bg-overlay p-1 ring-1 ring-edge-active shadow-2xl shadow-black/40 ${className} ${position ? "" : "invisible"}`}
+				className={`fixed z-[10001] rounded-xl glass-float p-1 ring-1 ring-edge-active shadow-2xl shadow-black/40 ${className} ${position ? "" : "invisible"}`}
 				style={{ top: position?.top ?? top, left: position?.left ?? left }}
 			>
 				{children}

@@ -507,7 +507,7 @@ function AddProjectModal({ dispatch, onClose, initialSpaceIds, onGitProjectsAdde
 
 	return (
 		<div
-			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 glass-scrim"
 			onMouseDown={(e) => {
 				if (e.target === e.currentTarget) onClose();
 			}}
@@ -519,7 +519,7 @@ function AddProjectModal({ dispatch, onClose, initialSpaceIds, onGitProjectsAdde
 				aria-labelledby="add-project-dialog-title"
 				tabIndex={-1}
 				// The Clone tab is ~690px tall now; a short window has no scroll of its own here.
-				className="bg-overlay border border-edge rounded-2xl shadow-2xl w-[32.5rem] max-h-[90vh] overflow-y-auto p-6 space-y-5 outline-none"
+				className="glass-dialog border border-edge rounded-2xl shadow-2xl w-[32.5rem] max-h-[90vh] overflow-y-auto p-6 space-y-5 outline-none"
 			>
 				<div className="flex items-center gap-1.5">
 					<h2 id="add-project-dialog-title" className="text-fg text-lg font-semibold">

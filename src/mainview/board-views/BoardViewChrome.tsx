@@ -203,7 +203,7 @@ function OptionsPopover({ anchor, triggerRef, onDismiss, children }: {
 			ref={panelRef}
 			role="dialog"
 			style={{ position: "fixed", top: pos.top, right: pos.right, zIndex: 9999 }}
-			className="bg-overlay border border-edge rounded-xl shadow-xl p-3 min-w-56 max-w-[min(24rem,92vw)]"
+			className="glass-float border border-edge rounded-xl shadow-xl p-3 min-w-56 max-w-[min(24rem,92vw)]"
 		>
 			{children}
 		</div>,

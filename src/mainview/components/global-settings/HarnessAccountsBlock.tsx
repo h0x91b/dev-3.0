@@ -94,7 +94,7 @@ function AccountRow({
 				radios[(idx + (event.key === "ArrowDown" ? 1 : -1) + radios.length) % radios.length]?.focus();
 			}}
 			data-testid={`harness-account-${account.id}`}
-			className={`flex flex-wrap items-center gap-2.5 px-3 py-2 bg-elevated border rounded-lg transition-colors ${isDefault ? "border-accent/50" : "border-edge cursor-pointer hover:bg-elevated-hover"}`}
+			className={`flex flex-wrap items-center gap-2.5 px-3 py-2 bg-glass-card border rounded-lg transition-colors ${isDefault ? "border-accent/50" : "border-edge cursor-pointer hover:bg-elevated-hover"}`}
 		>
 			<span aria-hidden className={`w-3.5 h-3.5 rounded-full border-2 shrink-0 ${isDefault ? "border-accent bg-accent" : "border-fg-muted/50"}`} />
 			<div className="basis-40 min-w-0 flex-1 flex flex-wrap items-center gap-2">
@@ -246,7 +246,7 @@ export default function HarnessAccountsBlock({ t }: { t: TFunction }) {
 
 	const title = t("harnessAccounts.title");
 	return (
-		<div className="bg-raised border border-edge rounded-xl p-4 space-y-2.5" data-testid="harness-accounts-block">
+		<div className="bg-glass-card border border-edge rounded-xl p-4 space-y-2.5" data-testid="harness-accounts-block">
 			<div className="flex items-center gap-2">
 				<span className="text-fg text-sm font-semibold flex-1">{title}</span>
 				<button type="button" onClick={() => openSignIn(null)} disabled={busy || session !== null} className={TEXT_BUTTON} data-testid="harness-accounts-add">

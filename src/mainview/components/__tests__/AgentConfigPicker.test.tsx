@@ -81,7 +81,7 @@ const text = (b: HTMLButtonElement) => b?.textContent?.trim() ?? "";
 
 async function pick(user: ReturnType<typeof userEvent.setup>, button: HTMLButtonElement, label: string) {
 	await user.click(button);
-	const overlays = document.querySelectorAll(".bg-overlay.border");
+	const overlays = document.querySelectorAll(".glass-float.border");
 	const dropdown = overlays[overlays.length - 1];
 	const option = Array.from(dropdown?.querySelectorAll("button") ?? []).find((b) => b.textContent?.trim() === label);
 	if (!option) throw new Error(`option "${label}" not found`);
@@ -273,7 +273,7 @@ describe("AgentConfigPicker", () => {
 			await waitFor(() => expect(text(model())).toContain("OpenRouter"));
 
 			await user.click(model());
-			const overlays = document.querySelectorAll(".bg-overlay.border");
+			const overlays = document.querySelectorAll(".glass-float.border");
 			const rows = Array.from(overlays[overlays.length - 1]?.querySelectorAll("button") ?? []);
 			const builtin = rows.find((b) => b.textContent?.includes("GPT-5.5"));
 			expect(builtin?.textContent).not.toContain("OpenRouter");

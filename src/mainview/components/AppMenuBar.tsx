@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ApplicationMenuItemConfig } from "electrobun/bun";
 import { buildApplicationMenu, isComingSoonAction, type MenuContext } from "../../shared/application-menu";
+import { useMobileBrowser } from "../hooks/useMobileBrowser";
 import { useNarrowViewport } from "../hooks/useNarrowViewport";
 import { BROWSER_HANDLED_ACTIONS, BROWSER_TOGGLE_FULLSCREEN_ACTION } from "../menuRouter";
 import { isFullscreenSupported } from "../fullscreen";
@@ -122,7 +123,7 @@ function Dropdown({ nodes, onRun, side = "down" }: DropdownProps) {
 	return (
 		<div
 			role="menu"
-			className={`absolute z-50 min-w-[13rem] py-1 bg-overlay border border-edge rounded-md shadow-lg ${
+			className={`absolute z-50 min-w-[13rem] py-1 glass-float glass-host border border-edge rounded-md shadow-lg ${
 				side === "right" ? "left-full top-0 -mt-1 ml-0.5" : "left-0 top-full mt-1"
 			}`}
 		>
@@ -178,6 +179,7 @@ interface AppMenuBarProps {
 export default function AppMenuBar({ context, onAction }: AppMenuBarProps) {
 	const t = useT();
 	const narrow = useNarrowViewport(CAROUSEL_MAX_WIDTH);
+	const mobileBrowser = useMobileBrowser();
 	const menus = useMemo(() => buildBrowserMenu(context), [context]);
 	// The wide browser menu is an app-level overflow surface. On narrow screens
 	// GlobalHeader owns the single More action sheet and its touch command-palette
@@ -218,7 +220,7 @@ export default function AppMenuBar({ context, onAction }: AppMenuBarProps) {
 	const topLevel = menus.filter((m): m is Extract<MenuNode, { kind: "submenu" }> => m.kind === "submenu");
 
 	return (
-		<div ref={rootRef} role="menubar" aria-label={t("menubar.label")} data-collapse-on-compose className="relative flex items-center h-8 px-1 gap-0.5 bg-base border-b border-edge shrink-0">
+		<div ref={rootRef} role="menubar" aria-label={t("menubar.label")} data-collapse-on-compose className={`relative flex items-center h-8 px-1 gap-0.5 ${mobileBrowser ? "bg-base" : "glass-header"} border-b border-edge shrink-0`}>
 			{topLevel.map((menu, i) => {
 				const open = openIndex === i;
 				return (

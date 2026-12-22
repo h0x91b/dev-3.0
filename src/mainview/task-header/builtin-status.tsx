@@ -349,7 +349,7 @@ function StatusItem() {
 			) : menuOpen && createPortal(
 				<div
 					ref={menuRef}
-					className="fixed z-50 bg-overlay rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-1.5 min-w-[11.25rem]"
+					className="fixed z-50 glass-float rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-1.5 min-w-[11.25rem]"
 					style={{ top: menuPos.top, left: menuPos.left, visibility: menuVisible ? "visible" : "hidden" }}
 					onClick={(event) => event.stopPropagation()}
 				>
@@ -637,7 +637,7 @@ function DiffBadge() {
 				the "popover" layer, or they open underneath this very list. */}
 			{hover && diff.visibleStats.length > 0 && createPortal(
 				<div
-					className="fixed bg-overlay border border-edge-active rounded-lg shadow-2xl shadow-black/40 py-2 pl-3 pr-1.5 max-w-[25rem] max-h-[20rem] overflow-auto"
+					className="fixed glass-float border border-edge-active rounded-lg shadow-2xl shadow-black/40 py-2 pl-3 pr-1.5 max-w-[25rem] max-h-[20rem] overflow-auto"
 					style={{ top: popoverPos.top, left: popoverPos.left, zIndex: 9999 }}
 					onMouseEnter={cancelHide}
 					onMouseLeave={hidePopover}

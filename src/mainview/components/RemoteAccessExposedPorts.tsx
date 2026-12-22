@@ -101,7 +101,7 @@ export default function RemoteAccessExposedPorts() {
 				))}
 			</div>
 			{toast && (
-				<div className="absolute -bottom-7 left-1/2 -translate-x-1/2 px-3 py-1 bg-elevated border border-edge text-fg text-xs rounded shadow-lg whitespace-nowrap">
+				<div className="absolute -bottom-7 left-1/2 -translate-x-1/2 px-3 py-1 glass-float border border-edge text-fg text-xs rounded shadow-lg whitespace-nowrap">
 					{toast}
 				</div>
 			)}

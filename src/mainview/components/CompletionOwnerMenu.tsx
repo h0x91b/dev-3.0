@@ -68,7 +68,7 @@ function CompletionOwnerMenu({ selected, onSelect, onClose, anchorEl }: Completi
 			ref={menuRef}
 			role="menu"
 			aria-label={t("task.completionOwnerMenu")}
-			className="fixed z-[9999] bg-overlay rounded-xl shadow-2xl shadow-black/40 border border-edge-active overflow-hidden py-1 max-w-[calc(100vw-1rem)]"
+			className="fixed z-[9999] glass-float rounded-xl shadow-2xl shadow-black/40 border border-edge-active overflow-hidden py-1 max-w-[calc(100vw-1rem)]"
 			style={{ top: pos.top, left: pos.left, width: 280, visibility: visible ? "visible" : "hidden" }}
 			onClick={(e) => e.stopPropagation()}
 		>

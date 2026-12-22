@@ -190,7 +190,7 @@ function DigitKeypad({ keys, id, name, masked, current, pinned, anchor, onClose 
 			data-testid="digit-keypad"
 			onKeyDown={onKeyDown}
 			onBlur={onBlur}
-			className="fixed z-50 w-80 bg-overlay rounded-2xl shadow-2xl shadow-black/40 border border-edge-active p-3 space-y-3"
+			className="fixed z-50 w-80 glass-float rounded-2xl shadow-2xl shadow-black/40 border border-edge-active p-3 space-y-3"
 			style={pos ? { top: pos.top, left: pos.left } : { top: -9999, left: -9999 }}
 		>
 			<p className="text-xs text-fg-3 text-pretty">

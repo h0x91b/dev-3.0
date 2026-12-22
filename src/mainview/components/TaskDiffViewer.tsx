@@ -945,7 +945,7 @@ function MarkdownPreviewReview({
 				{active && (
 					<div
 						style={{ top: `${active.top + 6}px` }}
-						className="absolute left-0 z-10 w-[min(34rem,100%)] overflow-hidden rounded-lg border border-edge bg-overlay shadow-2xl"
+						className="absolute left-0 z-10 w-[min(34rem,100%)] overflow-hidden rounded-lg border border-edge glass-float shadow-2xl"
 					>
 						<ReviewComposer
 							anchorLabel={`${file.displayPath} · ${formatInlineCommentLineLabel(t, active.side, active.startLine, active.endLine)}`}
@@ -3469,7 +3469,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 						ref={recentMenuRef}
 						role="menu"
 						aria-label={t("infoPanel.diffRecentPresetsAria")}
-						className="absolute right-0 top-full z-20 mt-1 min-w-[9rem] rounded-md border border-edge bg-elevated py-1 shadow-lg"
+						className="absolute right-0 top-full z-20 mt-1 min-w-[9rem] rounded-md border border-edge glass-float py-1 shadow-lg"
 						data-testid="diff-mode-recent-menu"
 					>
 						{RECENT_COUNT_PRESETS.map((preset) => {
@@ -3852,7 +3852,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 	function renderState(message: string, extra?: string) {
 		return (
 			<div className="flex-1 min-h-0 flex items-center justify-center p-6">
-				<div className="max-w-xl w-full bg-raised border border-edge rounded-xl p-6 space-y-2 text-center">
+				<div className="max-w-xl w-full bg-glass-card border border-edge rounded-xl p-6 space-y-2 text-center">
 					<div className="text-lg font-semibold text-fg">{message}</div>
 					{extra && <p className="text-sm text-fg-3">{extra}</p>}
 				</div>
@@ -3862,10 +3862,10 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 
 	return (
 		<div
-			className="h-full flex flex-col bg-base"
+			className="h-full flex flex-col"
 			data-inline-diff="true"
 		>
-			<div ref={toolbarRef} className="sticky top-0 z-20 border-b border-edge bg-base/95 backdrop-blur px-4 py-2" data-testid="inline-diff-toolbar">
+			<div ref={toolbarRef} className="sticky top-0 z-20 border-b border-edge bg-glass-panel px-4 py-2" data-testid="inline-diff-toolbar">
 				{narrow ? (
 					<div className="flex flex-col gap-2">
 						{/* Row 1: nav + identity + entry points. The full "Back to Terminal"
@@ -3988,7 +3988,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 					</button>
 				)}
 				{!narrow && !error && !isBusy && payload && totalFileCount > 0 && !filesCollapsed && (
-					<aside className="w-[22rem] shrink-0 border-r border-edge bg-raised/35 flex flex-col min-h-0">
+					<aside className="w-[22rem] shrink-0 border-r border-edge bg-glass-panel flex flex-col min-h-0">
 							<div className="shrink-0 px-3 pt-2 pb-2">
 								<button
 									type="button"
@@ -4008,7 +4008,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 									<span>{t("infoPanel.diffFilesCollapse")}</span>
 								</button>
 								<div className="space-y-2">
-									<div className="rounded-lg border border-edge bg-base px-3 py-2 space-y-2">
+									<div className="rounded-lg border border-edge bg-glass-card px-3 py-2 space-y-2">
 										{/* One title line carries the count and every action: the
 										    export card is a rare-use cluster and used to eat a
 										    third of the aside with two full-width buttons. */}
@@ -4170,7 +4170,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 										)}
 									</div>
 
-									<div className="rounded-lg border border-edge bg-base px-3 py-2 space-y-1.5">
+									<div className="rounded-lg border border-edge bg-glass-card px-3 py-2 space-y-1.5">
 									<div className="flex items-center justify-between gap-2 px-1">
 										<span className="flex items-center gap-1.5">
 											<span className="text-micro uppercase tracking-wider text-fg-muted font-semibold">
@@ -4260,7 +4260,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 				{!error && isBusy && showLoadingState && (
 					<div className="space-y-4">
 						{Array.from({ length: 3 }).map((_, index) => (
-							<div key={index} className="border border-edge rounded-xl bg-raised p-4 space-y-3 animate-pulse">
+							<div key={index} className="border border-edge rounded-xl bg-glass-card p-4 space-y-3 animate-pulse">
 								<div className="h-4 w-40 rounded bg-elevated" />
 								<div className="h-28 rounded bg-base" />
 							</div>
@@ -4273,7 +4273,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 						className="flex-1 min-h-0 flex items-center justify-center p-6"
 						data-testid="diff-only-tests-empty-state"
 					>
-						<div className="max-w-xl w-full bg-raised border border-edge rounded-xl p-6 space-y-3 text-center">
+						<div className="max-w-xl w-full bg-glass-card border border-edge rounded-xl p-6 space-y-3 text-center">
 							<div className="text-lg font-semibold text-fg">
 								{t("infoPanel.diffOnlyTestsTitle")}
 							</div>
@@ -4390,7 +4390,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 
 				{!error && !isBusy && payload && visibleSkippedFiles.length > 0 && (
 					<div className={visibleFiles.length > 0 ? "mt-5" : ""} data-testid="diff-skipped-files">
-						<div className="rounded-xl border border-edge bg-raised">
+						<div className="rounded-xl border border-edge bg-glass-card">
 							<div className="px-3 py-2 border-b border-edge flex items-center gap-2">
 								<span
 									aria-hidden="true"

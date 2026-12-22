@@ -98,7 +98,7 @@ export default function PanelRestoreControl({ actions }: { actions: Partial<Reco
 					<div
 						ref={menuRef}
 						role="menu"
-						className="fixed z-[10001] w-56 max-h-[70vh] overflow-y-auto rounded-xl border border-edge bg-overlay py-1 shadow-2xl"
+						className="fixed z-[10001] w-56 max-h-[70vh] overflow-y-auto rounded-xl border border-edge glass-float py-1 shadow-2xl"
 						style={{ top: menuPos.top, left: menuPos.left, visibility: visible ? "visible" : "hidden" }}
 					>
 						{groups.map(([bar, rows]) => (

@@ -341,7 +341,7 @@ function MenuPanel({
 			role="menu"
 			aria-label={label}
 			data-testid={testId}
-			className="fixed z-[10000] min-w-[13rem] max-w-[18rem] rounded-xl border border-edge-active bg-overlay py-1.5 shadow-2xl shadow-black/40"
+			className="fixed z-[10000] min-w-[13rem] max-w-[18rem] rounded-xl border border-edge-active glass-float glass-host py-1.5 shadow-2xl shadow-black/40"
 			style={measured ? { top: menuPos.top, left: menuPos.left } : { top: pos.y, left: pos.x, visibility: "hidden" }}
 			onClick={(e) => e.stopPropagation()}
 			onContextMenu={(e) => e.preventDefault()}
@@ -436,7 +436,7 @@ function Flyout({
 			role="menu"
 			aria-label={label}
 			data-testid={testId}
-			className="fixed z-10 overflow-hidden rounded-xl border border-edge-active bg-overlay shadow-2xl shadow-black/40"
+			className="fixed z-10 overflow-hidden rounded-xl border border-edge-active glass-float shadow-2xl shadow-black/40"
 			style={pos ? { top: pos.top, left: pos.left, width } : { top: 0, left: 0, width, visibility: "hidden" }}
 			onKeyDown={(e) => {
 				if (e.key !== "ArrowLeft" || (e.target as HTMLElement).tagName === "INPUT") return;

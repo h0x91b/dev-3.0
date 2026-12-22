@@ -618,7 +618,7 @@ export default function TaskPrStatusPopover({ prInfo, projectId, taskId, onRefre
 			role="dialog"
 			aria-label={t("task.prStatusPopover", { number: String(prInfo.number) })}
 			data-testid="pr-status-popover"
-			className="fixed z-[1200] w-[min(22rem,calc(100vw-1rem))] overflow-y-auto overscroll-contain rounded-lg border border-edge-active bg-overlay p-3 text-xs shadow-2xl"
+			className="fixed z-[1200] w-[min(22rem,calc(100vw-1rem))] overflow-y-auto overscroll-contain rounded-lg border border-edge-active glass-float p-3 text-xs shadow-2xl"
 			style={{ top: position?.top ?? 0, left: position?.left ?? 0, maxHeight: position?.maxHeight, visibility: position ? "visible" : "hidden" }}
 			onMouseEnter={handlePointerEnter}
 			onMouseLeave={handlePointerLeave}

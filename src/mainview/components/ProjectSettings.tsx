@@ -56,7 +56,7 @@ function ProjectSettings({ navigate: _navigate, navigationGuardRef, ...props }: 
 		<ProjectSettingsControllerContext.Provider value={controller}>
 		<div className="h-full w-full flex flex-col">
 			<div className="flex-1 overflow-y-auto p-7">
-				<div className="max-w-3xl mx-auto bg-raised/80 backdrop-blur-sm border border-edge/50 rounded-2xl p-6 space-y-7">
+				<div className="max-w-3xl mx-auto bg-glass-panel border border-edge/50 rounded-2xl p-6 space-y-7">
 
 					{/* Back button when navigated from a task */}
 					{initialWorktreeTaskId && (() => {
@@ -119,7 +119,7 @@ function ProjectSettings({ navigate: _navigate, navigationGuardRef, ...props }: 
 				</div>
 			</div>
 			{dirty && (
-				<div role="status" className="border-t border-edge/60 bg-overlay/95 backdrop-blur px-7 py-4 motion-safe:animate-slide-up">
+				<div role="status" className="border-t border-edge/60 bg-glass-panel px-7 py-4 motion-safe:animate-slide-up">
 					<div className="max-w-3xl mx-auto flex items-center justify-between gap-4">
 						<p className="text-sm text-fg-2">{t("unsavedChanges.banner")}</p>
 						<div className="flex items-center gap-3">

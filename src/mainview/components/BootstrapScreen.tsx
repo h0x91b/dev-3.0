@@ -48,7 +48,7 @@ export default function BootstrapScreen({
 
 	if (!stuck) {
 		return (
-			<div className="h-full w-full flex items-center justify-center bg-base p-6">
+			<div className="h-full w-full flex items-center justify-center p-6">
 				<div className="flex items-center gap-3">
 					<div className="w-2 h-2 rounded-full bg-accent animate-pulse" />
 					<span className="text-fg-3 text-sm">{t(PHASE_LABEL[phase])}</span>
@@ -64,8 +64,8 @@ export default function BootstrapScreen({
 		.find((e) => e.level === "error");
 
 	return (
-		<div className="h-full w-full flex items-center justify-center bg-base overflow-auto p-4">
-			<div className="w-full max-w-md bg-raised border border-edge rounded-2xl shadow-2xl p-6 space-y-4">
+		<div className="h-full w-full flex items-center justify-center overflow-auto p-4">
+			<div className="w-full max-w-md bg-glass-card border border-edge rounded-2xl shadow-2xl p-6 space-y-4">
 				<div className="flex items-center gap-3">
 					<span
 						className="text-warning-strong text-2xl leading-none flex-shrink-0"

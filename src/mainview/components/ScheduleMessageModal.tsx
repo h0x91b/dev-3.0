@@ -242,7 +242,7 @@ function ScheduleMessageModal({ task, project, dispatch, onClose, initialText }:
 
 	return (
 		<div
-			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 glass-scrim"
 			onClick={(e) => e.stopPropagation()}
 			// mousedown, not click: a text selection released over the backdrop
 			// dispatches its click here too and would read as "close".
@@ -258,7 +258,7 @@ function ScheduleMessageModal({ task, project, dispatch, onClose, initialText }:
 				aria-modal="true"
 				aria-labelledby="schedule-message-title"
 				tabIndex={-1}
-				className="bg-overlay rounded-2xl shadow-2xl shadow-black/50 border border-edge-active w-full max-w-2xl mx-4 overflow-hidden outline-none max-sm:h-full max-sm:max-w-none max-sm:mx-0 max-sm:rounded-none max-sm:flex max-sm:flex-col"
+				className="glass-dialog rounded-2xl shadow-2xl shadow-black/50 border border-edge-active w-full max-w-2xl mx-4 overflow-hidden outline-none max-sm:h-full max-sm:max-w-none max-sm:mx-0 max-sm:rounded-none max-sm:flex max-sm:flex-col"
 				onClick={(e) => e.stopPropagation()}
 			>
 				{/* Header */}

@@ -271,7 +271,7 @@ function SelectListbox({
 		</>
 	);
 
-	const panelClass = `bg-overlay border border-edge-active rounded-lg shadow-xl shadow-black/50 origin-top ${
+	const panelClass = `glass-float border border-edge-active rounded-lg shadow-xl shadow-black/50 origin-top ${
 		reducedMotion ? "" : "transition-[opacity,transform] duration-150"
 	} ${entered ? "opacity-100 scale-100" : "opacity-0 scale-[0.98]"}`;
 	// `grow`: the trigger's width is a floor, not the width. A dropdown narrower

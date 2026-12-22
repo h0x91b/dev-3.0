@@ -256,7 +256,7 @@ function GlobalSettings({
 		<SettingsControllerContext.Provider value={controller}>
 			<div className="h-full w-full flex flex-col">
 				<div className="min-h-0 flex-1 p-2 sm:p-4 md:p-6">
-					<div className="h-full min-h-0 max-w-6xl mx-auto overflow-hidden flex flex-col md:flex-row bg-raised/80 backdrop-blur-sm border border-edge/50 rounded-2xl">
+					<div className="h-full min-h-0 max-w-6xl mx-auto overflow-hidden flex flex-col md:flex-row bg-glass-panel border border-edge/50 rounded-2xl">
 						{narrow ? (
 							mobileCategory ? settingsDetail : settingsNavigation
 						) : (
@@ -381,7 +381,7 @@ function SettingsSearchResults({
 }) {
 	if (groups.length === 0) {
 		return (
-			<div className="rounded-xl border border-edge bg-base/50 p-4 text-sm text-fg-3">
+			<div className="rounded-xl border border-edge bg-glass-card p-4 text-sm text-fg-3">
 				{t("settings.searchNoResults")}
 			</div>
 		);
@@ -404,7 +404,7 @@ function SettingsSearchResults({
 									key={entry.id}
 									type="button"
 									onClick={() => onSelect(entry)}
-									className="block min-h-11 w-full rounded-xl border border-edge bg-raised p-3 text-left transition-colors hover:border-accent/50 hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+									className="block min-h-11 w-full rounded-xl border border-edge bg-glass-card p-3 text-left transition-colors hover:border-accent/50 hover:bg-glass-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
 								>
 									<span className="block text-sm font-semibold text-fg">
 										{t(entry.titleKey)}

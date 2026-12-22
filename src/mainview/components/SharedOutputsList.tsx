@@ -38,7 +38,7 @@ function artifactMeta(artifact: SharedArtifact, t: TFunction): string {
 }
 
 const SECTION_HEADING = "flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-fg-2";
-const CARD = "rounded-xl border border-edge bg-elevated text-left transition-colors hover:bg-elevated-hover hover:border-accent/50 group";
+const CARD = "rounded-xl border border-edge bg-glass-card text-left transition-colors hover:bg-glass-card-hover hover:border-accent/50 group";
 
 const CLIP_TILE = "flex h-full w-full items-center justify-center bg-black/80 text-lg text-white";
 const CLIP_ICON_FONT = "'JetBrainsMono Nerd Font Mono'";

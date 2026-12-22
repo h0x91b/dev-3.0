@@ -300,7 +300,7 @@ function BranchSelector({ projectId, selectedBranch, onSelectBranch, isPrReview,
 				</div>
 
 				{branchDropdownOpen && !selectedBranch && (
-					<div className="absolute z-10 mt-1 w-full max-h-48 overflow-y-auto bg-overlay border border-edge rounded-xl shadow-lg">
+					<div className="absolute z-10 mt-1 w-full max-h-48 overflow-y-auto glass-float border border-edge rounded-xl shadow-lg">
 						{(preferRemoteBranches ? remoteBranches.length > 0 : localBranches.length > 0) && (
 							<>
 								<div className="px-3 py-1 text-dense font-semibold text-fg-3 uppercase tracking-wider">

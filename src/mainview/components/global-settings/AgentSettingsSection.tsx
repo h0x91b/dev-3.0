@@ -454,7 +454,7 @@ export default function AgentSettingsSection({
 				</div>
 
 				{activeAgent ? (
-					<div className="bg-raised border border-edge rounded-xl overflow-hidden md:grid md:grid-cols-[minmax(0,17rem)_minmax(0,1fr)]">
+					<div className="bg-glass-card border border-edge rounded-xl overflow-hidden md:grid md:grid-cols-[minmax(0,17rem)_minmax(0,1fr)]">
 						{/* Left pane — the preset list. */}
 						<div className={`md:border-r border-edge ${narrowShowsEditor ? "hidden md:block" : "block"}`}>
 							<div className="p-2 border-b border-edge">

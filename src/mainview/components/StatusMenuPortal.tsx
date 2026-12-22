@@ -33,7 +33,7 @@ export default function StatusMenuPortal({ menu, narrow, title, sheetTestId, chi
 	return createPortal(
 		<div
 			ref={menu.menuRef}
-			className="fixed z-50 bg-overlay rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-1.5 min-w-[11.25rem]"
+			className="fixed z-50 glass-float rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-1.5 min-w-[11.25rem]"
 			style={{ top: menu.pos.top, left: menu.pos.left, visibility: menu.visible ? "visible" : "hidden" }}
 			onClick={(e) => e.stopPropagation()}
 		>

@@ -40,7 +40,7 @@ export function Dev3TaskTabs({ task, terminalSelected }: Dev3TaskTabsProps) {
 	}
 
 	return (
-		<div className="flex min-w-0 shrink-0 items-center gap-1 border-b border-edge bg-base px-2">
+		<div className="flex min-w-0 shrink-0 items-center gap-1 border-b border-edge bg-glass-panel px-2">
 			<div className="flex min-w-28 flex-1 gap-1 overflow-x-auto px-1" role="tablist" aria-label={t("harness.agentTabs")}>
 				{tabs.map(({ id, name, terminal }, index) => {
 					const active = terminal === terminalSelected;

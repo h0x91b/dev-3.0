@@ -133,7 +133,7 @@ function ChatSearchPanel({ projectId, taskId, scrollRef, revision, nav, initialQ
 		<search
 			ref={panelRef}
 			data-side={atBottom ? "bottom" : "top"}
-			className="absolute end-2 z-30 data-[side=bottom]:bottom-12 data-[side=top]:top-2 flex max-h-[45%] w-[26rem] max-w-[calc(100%-1rem)] flex-col overflow-hidden rounded-lg bg-elevated/95 shadow-[0_0_0_1px_rgb(var(--border-default)/0.7),0_8px_24px_-6px_rgb(0_0_0/0.35)] backdrop-blur-sm has-[input:focus-visible]:shadow-[0_0_0_1.5px_rgb(var(--accent)),0_8px_24px_-6px_rgb(0_0_0/0.35)]"
+			className="absolute end-2 z-30 data-[side=bottom]:bottom-12 data-[side=top]:top-2 flex max-h-[45%] w-[26rem] max-w-[calc(100%-1rem)] flex-col overflow-hidden rounded-lg glass-float shadow-[0_0_0_1px_rgb(var(--border-default)/0.7),0_8px_24px_-6px_rgb(0_0_0/0.35)] has-[input:focus-visible]:shadow-[0_0_0_1.5px_rgb(var(--accent)),0_8px_24px_-6px_rgb(0_0_0/0.35)]"
 			aria-label={t("chatSearch.label")}
 			data-testid="chat-search"
 		>

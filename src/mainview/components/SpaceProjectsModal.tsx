@@ -86,7 +86,7 @@ function SpaceProjectsModal({ space, projects, onClose, onCreateProject }: Space
 
 	return (
 		<div
-			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 glass-scrim"
 			onMouseDown={(e) => {
 				if (e.target === e.currentTarget) onClose();
 			}}
@@ -97,7 +97,7 @@ function SpaceProjectsModal({ space, projects, onClose, onCreateProject }: Space
 				aria-modal="true"
 				aria-labelledby="space-projects-title"
 				tabIndex={-1}
-				className="bg-overlay border border-edge rounded-2xl shadow-2xl w-[26rem] p-6 space-y-4 outline-none"
+				className="glass-dialog border border-edge rounded-2xl shadow-2xl w-[26rem] p-6 space-y-4 outline-none"
 			>
 				<div className="space-y-1">
 					<h2 id="space-projects-title" className="text-fg text-lg font-semibold">

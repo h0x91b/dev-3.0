@@ -103,7 +103,7 @@ function BucketSection({ bucket, tasks, board, showProject, scrollList }: {
 			aria-labelledby={headingId}
 			data-testid="attention-bucket"
 			data-bucket-id={bucket.id}
-			className={`flex flex-col min-w-0 rounded-xl p-2 shadow-[0_0_0_1px_rgb(var(--border-default)/0.6)] ${empty ? "bg-raised/50" : "bg-raised"}`}
+			className={`flex flex-col min-w-0 rounded-xl p-2 shadow-[0_0_0_1px_rgb(var(--border-default)/0.6)] bg-glass-card`}
 		>
 			{/* The query is editable in View options; on the board it is a tooltip, not a debug label. */}
 			<header className="flex items-center gap-2 px-2.5 pt-1 pb-2" title={bucket.query}>

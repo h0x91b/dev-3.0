@@ -56,7 +56,7 @@ export default function RequirementsCheck({ results, checking, onRefresh, onRefr
 	}, [customPaths, onRefreshResults]);
 
 	return (
-		<div className="h-full w-full flex items-center justify-center bg-base">
+		<div className="h-full w-full flex items-center justify-center">
 			<div className="max-w-md w-full px-6">
 				<h1 className="text-2xl font-semibold text-fg mb-2">
 					{t("requirements.title")}

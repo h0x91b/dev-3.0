@@ -318,7 +318,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 	// it on `body`.
 	return (
 		<div
-			className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50"
+			className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 glass-scrim"
 			onMouseDown={(e) => {
 				if (e.target === e.currentTarget) e.preventDefault();
 			}}
@@ -334,7 +334,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 				aria-modal="true"
 				aria-labelledby="agent-launch-title"
 				tabIndex={-1}
-				className="bg-overlay rounded-2xl shadow-2xl shadow-black/50 border border-accent/40 w-full max-w-2xl mx-4 max-h-[calc(100vh-2rem)] flex flex-col overflow-hidden outline-none"
+				className="glass-dialog rounded-2xl shadow-2xl shadow-black/50 border border-accent/40 w-full max-w-2xl mx-4 max-h-[calc(100vh-2rem)] flex flex-col overflow-hidden outline-none"
 			>
 				{/* Only the content scrolls — a blocked CLI waits on the footer answer,
 				    so Decline/Launch must stay visible on a short viewport. */}
