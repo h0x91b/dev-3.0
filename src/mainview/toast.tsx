@@ -10,9 +10,10 @@ import { Z_LAYER } from "./z-layers";
  * `agent` is not a severity — it marks traffic between two agents with no human
  * in the loop (`dev3 message` from another task). It owns the only hue no state
  * token uses, so the user can tell "a colleague agent wrote to my task" from a
- * status, a warning, or a failure at a glance.
+ * status, a warning, or a failure at a glance. `profile` says an agent changed what
+ * dev3 knows about the user; its text is personal, so streamer mode blurs it.
  */
-export type ToastVariant = "error" | "success" | "info" | "warning" | "agent";
+export type ToastVariant = "error" | "success" | "info" | "warning" | "agent" | "profile";
 
 /**
  * Where a toast that belongs to no task came from. Resolved to a localized label
@@ -284,6 +285,7 @@ export const toast = {
 	info: (message: string, opts?: ToastOpts) => emit(message, "info", opts),
 	warning: (message: string, opts?: ToastOpts) => emit(message, "warning", opts),
 	agent: (message: string, opts?: ToastOpts) => emit(message, "agent", opts),
+	profile: (message: string, opts?: ToastOpts) => emit(message, "profile", opts),
 };
 
 /** Suppress transient toasts while terminal immersive fullscreen is active. */
@@ -309,6 +311,7 @@ const VARIANT: Record<ToastVariant, { icon: string; border: string; text: string
 	warning: { icon: "\uf071", border: "border-warning/40", text: "text-warning-strong", bar: "bg-warning" },
 	// Envelope, not a severity glyph: this toast reports mail between agents.
 	agent: { icon: "\uf0e0", border: "border-agent/40", text: "text-agent", bar: "bg-agent" },
+	profile: { icon: "\uf007", border: "border-accent/40", text: "text-accent", bar: "bg-accent" },
 };
 
 // THE TOP-RIGHT CORNER HAS EXACTLY ONE OWNER, and it is the host below. A second
@@ -893,7 +896,7 @@ function ToastCard({ entry, context, onClick, earlier, dismissLabel, paused, onD
 						</div>
 					)}
 					<div
-						className={`text-fg text-sm leading-relaxed break-words ${onClick && !entry.actions?.length ? "group-hover:underline" : ""}`}
+						className={`text-fg text-sm leading-relaxed break-words ${entry.variant === "profile" ? "streamer-private whitespace-pre-line " : ""}${onClick && !entry.actions?.length ? "group-hover:underline" : ""}`}
 					>
 						{entry.message}
 					</div>

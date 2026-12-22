@@ -1,3 +1,4 @@
+import type { UserProfile, UserProfileEdit, UserProfileNotice } from "../user-profile";
 import type { AgentClosedTaskPayload } from "../agent-closed-task";
 import type { AutoHibernateSuggestion } from "../auto-hibernate";
 import type { InterfaceOnboardingRequest, InterfaceOnboardingResponse } from "../interface-onboarding";
@@ -318,6 +319,15 @@ export type AppRPCSchema = {
 			reportExtensionRendered: {
 				params: { id: string; codeHash?: string; itemId: string };
 				response: void;
+			};
+			getUserProfile: {
+				params: Record<string, never>;
+				response: UserProfile;
+			};
+			/** The person's own change on the profile page. Never reachable from the CLI. */
+			editUserProfile: {
+				params: { edit: UserProfileEdit };
+				response: UserProfile;
 			};
 			getEpics: {
 				params: Record<string, never>;
@@ -2812,6 +2822,9 @@ export type AppRPCSchema = {
 			/** `dev3 extension dev` only: the page loads again, with the extension's new version. */
 			reloadWindow: Record<string, never>;
 			epicsUpdated: { file: EpicsFile };
+			userProfileUpdated: { profile: UserProfile };
+			/** An agent changed a knowledge level: one notification per change. */
+			userProfileNotice: UserProfileNotice;
 			taskSound: { status: TaskSoundStatus; taskId: string };
 			ptyDied: { taskId: string };
 			/** A saved session was resumed — possibly from the CLI, so a recovery screen still on display must re-read. */

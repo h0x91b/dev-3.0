@@ -33,6 +33,8 @@ export interface ConfirmOptions {
 	message: string;
 	confirmLabel: string;
 	cancelLabel?: string;
+	/** The title and message name something personal: streamer mode blurs both. */
+	personal?: boolean;
 	/** Style the confirm button as destructive (red). */
 	danger?: boolean;
 	/** Focus Cancel on open, so Enter or Space picks the safe answer. */
@@ -586,6 +588,7 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 }) {
 	const t = useT();
 	const mask = useProjectPrivacy().maskClass(pending.info?.projectId);
+	const textMask = pending.personal ? "streamer-private " : "";
 	const subjectTask = pending.info?.taskId && pending.info.projectId ? { taskId: pending.info.taskId, projectId: pending.info.projectId } : undefined;
 	// Re-prioritising the subject is a side edit, never an answer: the dialog stays open.
 	const [subjectPriority, changeSubjectPriority] = useTaskPriorityEditor(subjectTask, pending.info?.priority);
@@ -663,11 +666,11 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 					{pending.outcomeCards.kicker}
 				</div>
 			)}
-			<h2 id="confirm-dialog-title" className={`font-semibold ${dangerTone ? "text-danger" : "text-fg"} ${pending.outcomeCards ? "text-xl tracking-[-0.015em]" : anchored ? "text-sm" : "text-lg"}`}>
+			<h2 id="confirm-dialog-title" className={`${textMask}font-semibold ${dangerTone ? "text-danger" : "text-fg"} ${pending.outcomeCards ? "text-xl tracking-[-0.015em]" : anchored ? "text-sm" : "text-lg"}`}>
 				{renderTaskLinks(pending.title, taskLinks)}
 			</h2>
 			{pending.outcomeCards && (
-				<p className="text-fg-2 text-sm leading-relaxed whitespace-pre-line">{renderTaskLinks(pending.message, taskLinks)}</p>
+				<p className={`${textMask}text-fg-2 text-sm leading-relaxed whitespace-pre-line`}>{renderTaskLinks(pending.message, taskLinks)}</p>
 			)}
 			{pending.info && (
 				<TaskDialogSubjectCard
@@ -703,7 +706,7 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 					<span className={`min-w-0 truncate font-mono text-fg-3 ${mask}`}>{pending.outcomeCards.statusValue}</span>
 				</div>
 			)}
-			{!pending.outcomeCards && <p className={`text-fg-2 leading-relaxed whitespace-pre-line ${anchored ? "text-xs" : "text-sm"}`}>{renderTaskLinks(pending.message, taskLinks)}</p>}
+			{!pending.outcomeCards && <p className={`${textMask}text-fg-2 leading-relaxed whitespace-pre-line ${anchored ? "text-xs" : "text-sm"}`}>{renderTaskLinks(pending.message, taskLinks)}</p>}
 			{deferredState.text !== null && (
 				<p
 					data-testid="confirm-deferred"

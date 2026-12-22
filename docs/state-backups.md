@@ -41,6 +41,7 @@ tell them apart later.
 | `install-date.json` | Derived. A fresh one just restarts the "installed on" clock. |
 | `terminal-backend.json` | A single terminal-backend choice, re-made in one click. |
 | `web-push-subscriptions.json` | Push endpoints registered by devices. A restored copy resurrects endpoints the push service has already dropped; devices re-subscribe on their next visit. |
+| `user-profile.json` | What dev3 knows about you (Settings → Profile). A copy would outlive deleting a record or erasing the profile. |
 | `logs/`, `sockets/`, `bin/`, `worktrees/`, `vents/` | Runtime scratch, disposable by design. |
 
 ### Credentials are excluded on purpose

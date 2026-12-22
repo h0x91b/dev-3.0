@@ -4,6 +4,7 @@ import { exitAppNotRunning, exitUsage } from "./output";
 import { handleProjects } from "./commands/projects";
 import { handleSpaces } from "./commands/spaces";
 import { handleEpic } from "./commands/epic";
+import { handleUserProfile } from "./commands/user-profile";
 import { handleTasks } from "./commands/tasks";
 import { handleTask } from "./commands/task";
 import { handleCurrent } from "./commands/current";
@@ -131,6 +132,8 @@ Commands:
   dev3 epic create --name "..." [--color #hex]  Create an epic (the user, or a coordinator task; exit 45 otherwise)
   dev3 epic update <name|id> [--name "..."] [--color #hex]  Rename or recolour an epic
   dev3 epic archive|unarchive <name|id>  Close or reopen an epic (there is no delete)
+  dev3 user-profile [--json]            How well the user knows each topic, and how they like answers
+  dev3 user-profile set "<topic>" newcomer|working|expert --reason "..." [--new]  Record a level (exit 60 read-only, 61 refused)
   dev3 automations list                 List project automations (scheduled agent runs)
   dev3 automations show <id>            Automation details + run history
   dev3 automations create --name "..." [--prompt "..." | --prompt -] --rrule "FREQ=DAILY;BYHOUR=9" [--template shipped-report]
@@ -582,6 +585,8 @@ async function main(): Promise<void> {
 			case "epic":
 			case "epics":
 				return await handleEpic(subcommand, args, socketPath, context);
+			case "user-profile":
+				return await handleUserProfile(subcommand, args, socketPath, context);
 			case "tasks":
 				return await handleTasks(subcommand, args, socketPath, context);
 			case "task":

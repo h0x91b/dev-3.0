@@ -1,1 +1,0 @@
-Added an isolated prototype of a local user profile that two synthetic agents share: agents can only suggest records, the person confirms, edits or erases them, and foreign code can neither read nor write. Nothing in the app uses it yet.

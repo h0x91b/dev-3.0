@@ -24,6 +24,7 @@ import tour from "./ru/tour";
 import fileExplorer from "./ru/fileExplorer";
 import harness from "./ru/harness";
 import messageOffer from "./ru/messageOffer";
+import userProfile from "./ru/userProfile";
 
 const ru: TranslationRecord & Record<string, string> = {
 	...common,
@@ -51,6 +52,7 @@ const ru: TranslationRecord & Record<string, string> = {
 	...fileExplorer,
 	...harness,
 	...messageOffer,
+	...userProfile,
 };
 
 export default ru;

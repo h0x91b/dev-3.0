@@ -17,6 +17,7 @@ const t = (key: string) => (en as Record<string, string>)[key] ?? key;
 // The page order the hard-coded category switch rendered before the slot existed.
 const PAGE_ORDER_BEFORE_THE_SLOT: Record<string, string[]> = {
 	appearance: ["appearance"],
+	profile: ["profile"],
 	tasks: ["behavior", "epics"],
 	notifications: ["notifications"],
 	keyboard: ["keyboard"],

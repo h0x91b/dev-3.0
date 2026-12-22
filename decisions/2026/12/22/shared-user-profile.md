@@ -1,11 +1,11 @@
 # Shared user profile
 
-Status: agreed with the user on 2026-12-22, being implemented.
+Status: agreed with the user and implemented on 2026-12-22.
 
 ## Context
 
-Every agent starts without knowing the person, so it explains what they already know or assumes terms they do not. The
-prototype in `src/bun/prototypes/user-profile/` shows two synthetic agents sharing one local profile.
+Every agent starts without knowing the person, so it explains what they already know or assumes terms they do not. A
+throwaway prototype with two synthetic agents came first; it was removed when this version landed.
 
 ## Decision
 
@@ -39,27 +39,60 @@ prototype in `src/bun/prototypes/user-profile/` shows two synthetic agents shari
 - When the profile outgrows the prompt limit, the preferences and the most recently changed topics go in first.
 - Tasks on someone else's code get the levels and switches but not the free-text note, which may hold something private.
 - The file is excluded from dev3's hourly state backups, so a deleted record is really gone.
-- Streamer mode blurs the profile page and the notification text.
+- Streamer mode blurs the profile page, its dialogs, the open merge menu and the notification text.
+
+### Where it lives
+
+- Rules: `src/shared/user-profile.ts`. An agent has one write, `applyAgentLevel`; the person's edits go through
+  `applyProfileEdit`, which only the page's RPC (`src/bun/rpc-handlers/user-profile.ts`) calls.
+- Storage: `~/.dev3.0/user-profile.json` through `src/bun/user-profile-store.ts`.
+- Reaching agents: `resolveAgentCommandDetails` (`src/bun/agents.ts`), the agy and Copilot session hooks, and
+  `src/bun/harness-turn-context.ts` for dev3 Agent. The per-agent table is in `agent-support-matrix.md`.
+- CLI: `dev3 user-profile`, `dev3 user-profile set`; exit codes 60 (someone else's code) and 61 (refused by a rule).
+- Interface: `UserProfileSettingsSection.tsx`, `src/mainview/user-profile-toast.ts`.
+
+### Settled while building
+
+- A new topic needs `--new`. Without it the command answers with the known topics, so agents reuse them.
+- The block in the prompt is capped at 1600 characters. On Windows it is dropped when the command line would not fit,
+  because an agent that starts without the profile beats one that does not start.
+- Reasons written by agents never enter another agent's prompt. The CLI shows them, labelled as notes, and not to a task
+  on someone else's code: they describe chats about other work.
+- The launch log leaves the profile out of the command it records (`commandWithoutProfile`), so the note cannot outlive
+  erasing there. Agents' own conversation histories do keep what they were given.
+- Double quotes in the note become single ones in the prompt. Windows PowerShell 5.1 splits an argument with an odd number
+  of double quotes, so a note like `24" screen` would have broken every launch that takes the block on the command line.
+- Answering a suggestion names the level on screen. If an agent replaced it meanwhile, the answer is refused.
+- The interface calls `working` "Intermediate": the user did not understand the literal "working".
+- Claude, omp and pi read the profile from a separate prompt file. Erasing, deleting a topic, changing preferences or
+  turning the profile off also removes the block from those files.
+- A deleted topic is not blocked: an agent may add it again. The dialog says so.
+- A suggestion against a level the person set makes no notification; it waits on the page.
+- A silenced project drops the notification, and Focus Mode queues it. The page marks such changes as new either way.
+- Notifications about the profile are not written to the notification log, so erasing leaves no copy there.
 
 ## Risks
 
 - A wrong or injected record can shape other chats before the person notices it. Accepted by the user on 2026-12-22 over
   the recommended confirmation step, so the notification and the profile page are the safety controls.
-- A notification can be missed, and Focus Mode suppresses it. The profile page therefore marks changes not seen yet.
-- The prototype still implements the confirmation step for every record and differs from this decision.
-- A wrong level hides something the person needed. Warnings and the recommendation therefore never depend on the profile
-  (`composeAnswer` in the prototype).
-- The benefit is unproven: the prototype adapts a fixed answer by hand-written rules, with no model.
+- A notification can be missed, Focus Mode holds it back and a silenced project drops it. The profile page therefore marks changes not seen yet.
+- A wrong level hides something the person needed. Warnings and the recommendation therefore never depend on the profile;
+  the block in the prompt says so, but only the model can keep to it.
+- The benefit is unproven: no real model has been tested with the profile yet.
 - The starting prompt travels on the command line for most agents (`src/shared/agent-command-line-budget.ts`), so the
-  profile part needs a hard size limit.
-- Anything an agent runs through the CLI is an agent's write. The command must not be able to mark a record as the
-  person's own, or the protection of manual records is lost.
+  profile part has a hard size limit.
+- Anything an agent runs through the CLI is an agent's write. The command cannot mark a record as the
+  person's own. An agent that edits the file directly still could: it runs as the same OS user.
+- Which task calls the CLI is taken from its folder or environment, as for every dev3 command. An agent on someone else's
+  code that pretends to be another task gets that task's rights.
+- An agent can sidestep a level the person set by adding a similar topic under another name. It is announced like any
+  other new topic, and the person can merge the two.
 - Judging by behaviour is less certain than by explicit statements, and records apply at once, so wrong levels will happen.
   The notification has to say what the level was based on.
 - On by default means agents assess people who were not asked, and levels travel to the model provider inside the prompt.
   The first notification must say so. Nothing about the profile goes to telemetry.
-- Without ageing the list only grows. When it no longer fits the prompt limit, the starting prompt needs a rule for which
-  topics to leave out; `dev3 user-profile` still returns all of them.
+- Without ageing the list only grows. Past the prompt limit the oldest changes are left out; `dev3 user-profile`
+  still returns all of them.
 - Notifications may come in bursts during the first days.
 - Canary feedback shows complaints, not a quiet lack of benefit.
 

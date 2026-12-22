@@ -10,6 +10,12 @@ export const SETTINGS_CATEGORIES = [
 		descriptionKey: "settings.categoryAppearanceDesc",
 	},
 	{
+		id: "profile",
+		labelKey: "settings.categoryProfile",
+		descriptionKey: "settings.categoryProfileDesc",
+		icon: "\uf007",
+	},
+	{
 		id: "tasks",
 		labelKey: "settings.categoryTasks",
 		descriptionKey: "settings.categoryTasksDesc",
@@ -65,6 +71,8 @@ type SettingsCategoryDefinition = {
 	readonly id: string;
 	readonly labelKey: TranslationKey;
 	readonly descriptionKey: TranslationKey;
+	/** Nerd Font glyph after the name, tying the row to the notification that leads here. */
+	readonly icon?: string;
 };
 
 export type SettingsCategoryId = (typeof SETTINGS_CATEGORIES)[number]["id"];
@@ -101,6 +109,7 @@ export const LEGACY_SETTINGS_CATEGORY_MAP: Record<
  */
 export const BUILTIN_SETTINGS_SECTIONS = [
 	{ id: "appearance", category: "appearance" },
+	{ id: "profile", category: "profile" },
 	{ id: "behavior", category: "tasks" },
 	{ id: "epics", category: "tasks" },
 	{ id: "notifications", category: "notifications" },
@@ -180,6 +189,33 @@ export const SETTINGS_ENTRIES = [
 		descriptionKey: "settings.streamerModeDesc",
 		anchor: "streamer-mode",
 		storage: "local",
+	},
+	{
+		id: "user-profile",
+		category: "profile",
+		section: "profile",
+		titleKey: "userProfile.use",
+		descriptionKey: "userProfile.useDesc",
+		anchor: "user-profile",
+		storage: "sidecar",
+	},
+	{
+		id: "user-profile-topics",
+		category: "profile",
+		section: "profile",
+		titleKey: "userProfile.topics",
+		descriptionKey: "userProfile.topicsDesc",
+		anchor: "user-profile-topics",
+		storage: "sidecar",
+	},
+	{
+		id: "user-profile-answers",
+		category: "profile",
+		section: "profile",
+		titleKey: "userProfile.answers",
+		descriptionKey: "userProfile.answersDesc",
+		anchor: "user-profile-answers",
+		storage: "sidecar",
 	},
 	{
 		id: "task-sort-order",

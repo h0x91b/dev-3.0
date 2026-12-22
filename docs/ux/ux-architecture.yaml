@@ -767,7 +767,7 @@ ux_architecture:
       actions: "object + git + dev-server actions, scoped to the task"
     settings_screen:
       example: "GlobalSettings, ProjectSettings"
-      grouping: "Ten categories: Appearance, Tasks & Board, Notifications, Keyboard, Terminal, Agents, Accounts, API models, Workspace, System. Project Settings keeps tabs; Keyboard owns bindings and Notifications owns alert delivery"
+      grouping: "Twelve categories, listed in bible glossary > Settings category. Project Settings keeps tabs; Keyboard owns bindings and Notifications owns alert delivery"
       registry: "src/mainview/settings-registry.ts is the declarative metadata source for Settings entries, localized search copy, category membership, anchors, and GlobalSettings field integrity"
       search: "localized title + description search groups matches by Settings category and jumps to the registered anchor"
       deep_links: "Route.section accepts current category ids plus legacy appearance/behavior/workspace/agents/proxy/developer ids, normalized by LEGACY_SETTINGS_CATEGORY_MAP"

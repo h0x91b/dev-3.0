@@ -19,6 +19,7 @@ describe("settings registry", () => {
 	it("keeps category order and entry ids unique", () => {
 		expect(SETTINGS_CATEGORIES.map((category) => category.id)).toEqual([
 			"appearance",
+			"profile",
 			"tasks",
 			"notifications",
 			"keyboard",

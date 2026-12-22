@@ -58,6 +58,8 @@ export const CLI_EXIT_CODE_BULK_PARTIAL_FAILURE = 56;
 export const CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED = 57;
 export const CLI_EXIT_CODE_EXTENSION_PROBLEM = 58;
 export const CLI_EXIT_CODE_EXTENSION_WAIT_TIMEOUT = 59;
+export const CLI_EXIT_CODE_USER_PROFILE_READ_ONLY = 60;
+export const CLI_EXIT_CODE_USER_PROFILE_REFUSED = 61;
 
 export const CLI_EXIT_CODE_DEFINITIONS = [
 	{
@@ -414,5 +416,17 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		code: CLI_EXIT_CODE_EXTENSION_WAIT_TIMEOUT,
 		description:
 			"`dev3 extension status --wait` reached its `--timeout` while an extension was still undecided: no window has loaded this version of it, its plugin waits for a board, or its view was not drawn. Nothing is known to be broken. Open a window on the board and run it again. Distinct from exit 58 so a script does not read \"nobody looked\" as \"it failed\".",
+	},
+	{
+		constant: "CLI_EXIT_CODE_USER_PROFILE_READ_ONLY",
+		code: CLI_EXIT_CODE_USER_PROFILE_READ_ONLY,
+		description:
+			"`dev3 user-profile set` ran where the user profile is read-only: a task on someone else's code, or a shell outside any task. **Nothing** was recorded. The person changes their own profile in Settings → Profile. Distinct from exit 1 so an agent stops instead of retrying.",
+	},
+	{
+		constant: "CLI_EXIT_CODE_USER_PROFILE_REFUSED",
+		code: CLI_EXIT_CODE_USER_PROFILE_REFUSED,
+		description:
+			"`dev3 user-profile set` was understood but refused, so **nothing** was recorded: the profile is off, the topic is new and `--new` was not given (the message lists the known ones), the level or topic is not valid, or an agent-set level would move more than one step or twice within a day. The message says which. Distinct from exit 60 because another topic or a later try can succeed.",
 	},
 ] as const;
