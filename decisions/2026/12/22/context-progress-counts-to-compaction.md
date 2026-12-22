@@ -1,5 +1,7 @@
 # GPT-6.3 Astra's context progress counts to compaction, not to the window
 
+> Superseded in part on 2026-12-22 by `decisions/2026/12/22/context-limits-in-tokens-for-every-chat.md`: the gauge measures against what the next turn runs with, never the last turn's record, and any model has a compaction point once the user sets token limits.
+
 ## Context
 
 On a ChatGPT sign-in GPT-6.3 Astra has a 600k window but compacts at 400k (`chatgpt-astra-token-window`). The gauge measured against 600k: at 189k it said "69% left, 411k free", though 211k remained before the context is summarized.

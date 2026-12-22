@@ -1,5 +1,7 @@
 # GPT-6.3 Astra on a ChatGPT sign-in runs a 600k window with fixed token limits
 
+> Superseded in part on 2026-12-22 by `decisions/2026/12/22/context-limits-in-tokens-for-every-chat.md`: these numbers are now defaults the user can change in the chat, and pi's `reserveTokens` can then only compact earlier.
+
 ## Context
 
 The user set absolute numbers for GPT-6.3 Astra in dev3 Agent through ChatGPT OAuth: cleanup from 350,000 tokens down to 160,000, automatic compaction at 400,000, and a separate local ceiling of 600,000. Before, the route ran the 272k the backend's list suggests, and a larger window alone would have fallen into the 220k / 300k limits of the GPT Astra family.

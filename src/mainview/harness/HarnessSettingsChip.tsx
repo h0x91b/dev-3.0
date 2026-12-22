@@ -1,4 +1,5 @@
 import type { Dev3Mode } from "../../shared/dev3-agent";
+import type { HarnessContextBudgets } from "../../shared/harness-context-budget";
 import { HarnessPermissions } from "./HarnessPermissions";
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { defaultEffortOf, type HarnessAccountStatus, type HarnessComposerAccount, type HarnessComposerChoice, type HarnessModelOption, type HarnessModelRef, type HarnessThinkingLevel, sameModelOn } from "../../shared/harness-conversation";
@@ -11,6 +12,7 @@ import { EffortSlider } from "./EffortSlider";
 import { mustPickModel, nextModelOf } from "./effort-step";
 import type { AccountSwitchPlan } from "./account-switch";
 import HarnessAccountName from "./HarnessAccountName";
+import { contextLimitsSummary, HarnessContextLimits, type SaveContextLimits } from "./HarnessContextLimits";
 import HarnessModelList from "./HarnessModelList";
 import { POPOVER_TOUCH_TARGET } from "./touch-target";
 import { ChatTextSizeControl } from "./ChatTextSizeControl";
@@ -77,6 +79,11 @@ interface HarnessSettingsChipProps {
 	onOpen: () => void;
 	onModel: (model: HarnessModelRef | null) => void;
 	onThinkingLevel: (level: HarnessThinkingLevel | null) => void;
+	/** The token limits in force; without them, or without `onContextBudget`, the row that edits them is absent. */
+	contextBudgets?: HarnessContextBudgets;
+	/** What the context holds now; null when not known. */
+	contextTokens?: number | null;
+	onContextBudget?: SaveContextLimits;
 	open: SettingsChipOpen | null;
 	triggerClassName?: string;
 }
@@ -86,9 +93,9 @@ interface HarnessSettingsChipProps {
  * the effort slider, the conversation's account (switchable, `chat-account-switch` decision), the permissions and the chat's
  * text size. The usage has its own meter.
  */
-function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, accounts, onAccount, models, modelsFailed, running, disabled, onOpen, onModel, onThinkingLevel, open, triggerClassName = "" }: HarnessSettingsChipProps) {
+function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, accounts, onAccount, models, modelsFailed, running, disabled, onOpen, onModel, onThinkingLevel, contextBudgets, contextTokens = null, onContextBudget, open, triggerClassName = "" }: HarnessSettingsChipProps) {
 	const t = useT();
-	const [view, setView] = useState<"main" | "model">("main");
+	const [view, setView] = useState<"main" | "model" | "context">("main");
 	/** What the next open shows, set by a command; a plain click opens the main view. */
 	const pendingRef = useRef<Omit<SettingsChipOpen, "n"> | null>(null);
 	const effortRef = useRef<HTMLDivElement>(null);
@@ -204,9 +211,35 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, accoun
 	};
 
 	// Focus returns to the control that opened the list: the picked row may not exist yet, or may be gone (review 2719 B1).
-	const backToMain = () => {
+	const backToMain = (row: "model" | "context") => {
 		setView("main");
-		requestAnimationFrame(() => panelRef.current?.querySelector<HTMLElement>("[data-settings-model]")?.focus());
+		requestAnimationFrame(() => panelRef.current?.querySelector<HTMLElement>(`[data-settings-row="${row}"]`)?.focus());
+	};
+	/**
+	 * A view behind a row: Escape goes back to the settings, as Back does; capture runs before the kit's close. Focusable,
+	 * because WebKit focuses no clicked button: focus would leave the view, and Escape with it.
+	 */
+	const drillIn = (row: "model" | "context", content: ReactNode) => (
+		<div
+			tabIndex={-1}
+			className="outline-none"
+			onKeyDownCapture={(e) => {
+				if (e.key !== "Escape") return;
+				e.preventDefault();
+				e.stopPropagation();
+				backToMain(row);
+			}}
+		>
+			<button type="button" data-popover-keep-open onClick={() => backToMain(row)} className={POPOVER_TOUCH_TARGET} data-testid="harness-settings-back">
+				<span aria-hidden>‹</span> {t("harness.settingsBack")}
+			</button>
+			{content}
+		</div>
+	);
+	const limitsModel = next?.context && contextBudgets && onContextBudget ? { ...next, context: next.context } : null;
+	const openLimits = () => {
+		setView("context");
+		requestAnimationFrame(() => panelRef.current?.querySelector<HTMLElement>('[data-testid="harness-settings-back"]')?.focus());
 	};
 
 	return (
@@ -229,30 +262,22 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, accoun
 				</svg>
 			</button>
 			<div ref={panelRef} id={panelId} role="dialog" aria-label={t("harness.settings")} className="popover w-[22.5rem]" data-testid="harness-settings">
-				{view === "model" ? (
-					// Escape in the list goes back to the settings, as Back does; capture runs before the kit's close.
-					<div
-						onKeyDownCapture={(e) => {
-							if (e.key !== "Escape") return;
-							e.preventDefault();
-							e.stopPropagation();
-							backToMain();
-						}}
-					>
-						<button type="button" data-popover-keep-open onClick={backToMain} data-testid="harness-settings-back">
-							<span aria-hidden>‹</span> {t("harness.settingsBack")}
-						</button>
+				{view === "context" && limitsModel && contextBudgets && onContextBudget ? (
+					drillIn("context", <HarnessContextLimits budgets={contextBudgets} model={limitsModel} contextTokens={contextTokens} running={running} onSave={onContextBudget} />)
+				) : view === "model" ? (
+					drillIn(
+						"model",
 						<HarnessModelList
 							model={picked ? { provider: picked.provider, id: picked.id } : (choice?.model ?? null)}
 							models={models}
 							failed={modelsFailed}
 							onChange={(model) => {
 								onModel(model);
-								backToMain();
+								backToMain("model");
 							}}
-							onCancel={backToMain}
-						/>
-					</div>
+							onCancel={() => backToMain("model")}
+						/>,
+					)
 				) : (
 					<div className="flex flex-col">
 						{choice && (
@@ -283,7 +308,7 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, accoun
 								{t(modelsFailed ? "harness.modelsFailed" : "harness.modelsLoading")}
 							</p>
 						)}
-						<button type="button" data-popover-keep-open data-settings-model onClick={() => setView("model")} className={`!min-h-[34px] !py-1.5 ${POPOVER_TOUCH_TARGET}`} data-testid="harness-settings-model">
+						<button type="button" data-popover-keep-open data-settings-row="model" onClick={() => setView("model")} className={`!min-h-[34px] !py-1.5 ${POPOVER_TOUCH_TARGET}`} data-testid="harness-settings-model">
 							<span className="text-fg-2">{t("harness.moreModels")}</span>
 							<span className="ms-auto flex shrink-0 items-center gap-2 text-xs tabular-nums text-fg-2">
 								{models && hiddenModels > 0 ? models.length : null}
@@ -300,6 +325,20 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, accoun
 							<div ref={effortRef} tabIndex={-1} className="px-2.5 pb-1 pt-2 text-xs text-fg-2 outline-none" data-testid="harness-effort-none">
 								{t("harness.effortNone")}
 							</div>
+						)}
+						{limitsModel && contextBudgets && (
+							<>
+								<hr />
+								<button type="button" data-popover-keep-open data-settings-row="context" onClick={openLimits} className={`!min-h-[34px] !py-1.5 ${POPOVER_TOUCH_TARGET}`} data-testid="harness-settings-context">
+									<span className="shrink-0 text-fg">{t("harness.limits")}</span>
+									<span className="ms-auto flex min-w-0 items-center gap-2 text-xs tabular-nums text-fg-2">
+										<span className="min-w-0 truncate">
+											{contextBudgets.chat ? t("harness.limitsRowOwn", { limits: contextLimitsSummary(t, contextBudgets, limitsModel.context) }) : contextLimitsSummary(t, contextBudgets, limitsModel.context)}
+										</span>
+										<span aria-hidden className="w-3 shrink-0 text-center">›</span>
+									</span>
+								</button>
+							</>
 						)}
 							</>
 						)}

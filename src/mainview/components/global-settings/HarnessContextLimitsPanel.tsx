@@ -229,7 +229,7 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 			<p className="text-xs text-fg-3 text-pretty">{t("harnessAccounts.limitsIntro")}</p>
 			<LimitInputs limits={account} onSave={saveAccount} compactLocked={piReserve.global !== null} describedBy={`${hintId} ${noteId}`} t={t} />
 			<p id={hintId} className="text-xs text-fg-muted">
-				{t("harnessAccounts.limitsHint")}
+				{t("harnessAccounts.limitsHint")} {t("harnessAccounts.limitsTokensWin")}
 			</p>
 			<p id={noteId} aria-live="polite" className="text-xs text-fg-2 empty:hidden" data-testid="context-limits-note">
 				{notes.account ?? ""}

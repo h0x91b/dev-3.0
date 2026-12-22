@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -91,6 +91,34 @@ describe("a tmux task's native conversations", () => {
 		await expect(harnessConversationHandlers.setHarnessMode({ ...ids, mode: DEV3_MODE_ASK_CHANGES })).resolves.toMatchObject({
 			mode: DEV3_MODE_ASK_CHANGES, choice: { model, thinkingLevel: "high" },
 		});
+	});
+
+	it("keeps token limits for every chat in one file and a chat's exception on its own record, over a reload", async () => {
+		const shared = { target: 100_000, cleanup: 200_000, compact: 300_000, ceiling: 600_000 };
+		const own = { ...shared, compact: 250_000 };
+		const [first, second] = [await add(), await add()];
+		const budgets = async (id: string) => (await harnessConversationHandlers.getHarnessConversation(request(id))).composer.contextBudgets;
+		const save = (id: string, expected: object, next: object) => harnessConversationHandlers.setHarnessContextBudget({ ...request(id), expected: expected as never, next: next as never });
+		const file = join(DEV3_HOME, "harness-context-budget.json");
+		try {
+			await save(first.chatId, { shared: null, chat: null }, { shared, chat: null });
+			await save(second.chatId, { shared, chat: null }, { shared, chat: own });
+			expect(await budgets(first.chatId)).toEqual({ shared, chat: null });
+			expect(await budgets(second.chatId)).toEqual({ shared, chat: own });
+			expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ budget: shared });
+			const record = await stored();
+			expect(record.harnessContextBudget).toBeUndefined();
+			expect(record.harnessChats?.map((chat) => chat.harnessContextBudget)).toEqual([undefined, own]);
+			// A window that still shows the old exception saves nothing.
+			expect((await save(second.chatId, { shared, chat: null }, { shared: null, chat: null })).changed).toBe(true);
+			expect(await budgets(second.chatId)).toEqual({ shared, chat: own });
+			await save(second.chatId, { shared, chat: own }, { shared, chat: null });
+			expect(await budgets(second.chatId)).toEqual({ shared, chat: null });
+			writeFileSync(file, "{ damaged");
+			expect(await budgets(first.chatId)).toEqual({ shared: null, chat: null });
+		} finally {
+			rmSync(file, { force: true });
+		}
 	});
 
 	it("refuses terminal, invalid and foreign-code bypass writes and reports effective restrictions", async () => {

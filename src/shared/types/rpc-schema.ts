@@ -40,7 +40,8 @@ import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } fr
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
 import type { HarnessContextManifest } from "../harness-context";
 import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../harness-history-search";
-import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
+import type { HarnessContextBudgets } from "../harness-context-budget";
+import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
 import type { HarnessDiscussionAnchor } from "../harness-discussions";
 import type { HarnessHistoryPage, HistoryAnchor } from "../harness-history";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
@@ -1051,6 +1052,14 @@ export type AppRPCSchema = {
 			setHarnessThinkingLevel: {
 				params: { taskId: string; projectId: string; level: HarnessThinkingLevel | null };
 				response: HarnessComposerState;
+			};
+			/**
+			 * Saves the user's own token limits, for every dev3 chat and for this one, over the ones the window showed
+			 * (`expected`). The next turn runs on them.
+			 */
+			setHarnessContextBudget: {
+				params: { taskId: string; projectId: string; expected: HarnessContextBudgets; next: HarnessContextBudgets };
+				response: HarnessContextBudgetSaved;
 			};
 			/**
 			 * The account, model and effort for the conversation's next turns, stored together: a running turn and its retries
@@ -2812,6 +2821,8 @@ export type AppRPCSchema = {
 			messageOfferChanged: { taskId: string; projectId: string; offerId: string };
 			harnessSignInChanged: HarnessSignInState;
 			harnessAccountsChanged: Record<string, never>;
+			/** Token limits of dev3 chats were saved: open chats follow at once. */
+			harnessContextBudgetChanged: HarnessContextBudgetChange;
 			taskUpdated: { projectId: string; task: Task };
 			/** A task left `projectId`: deleted, or moved to another project (which also sends `taskUpdated`). */
 			taskRemoved: { projectId: string; taskId: string };

@@ -6,6 +6,8 @@ import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../..
 import { afterChoices, inChoiceOrder } from "../harness/choice-order";
 import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
 import type { HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessThinkingLevel } from "../../shared/harness-conversation";
+import { type HarnessContextBudget, type HarnessContextBudgets, parseContextBudget, sameBudget } from "../../shared/harness-context-budget";
+import { changeSharedBudget, readSharedBudget } from "../harness/context-budget-store";
 import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
 import { HISTORY_PAGE_MESSAGES, type HarnessHistoryPage, type HistoryAnchor, MAX_WINDOW_MESSAGES } from "../../shared/harness-history";
 import { type HarnessHistorySearchParams, MAX_HISTORY_QUERY_CHARS } from "../../shared/harness-history-search";
@@ -18,7 +20,7 @@ import { type ChatOfferTarget, type ConversationDeps, HarnessConversations, type
 import type { ChatOfferContext } from "../harness/offer-context";
 import { primaryChat } from "../harness-sender";
 import { chunkPiVersion } from "../harness/account-worker";
-import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns, withAstraLimits } from "../harness/accounts";
+import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns, withContextLimits } from "../harness/accounts";
 import { harnessSkillCatalog, harnessSkillRows, harnessSkillsDir, skillScope } from "../harness/skill-catalog";
 import { type AgentLiveModels, type LiveModel } from "../../shared/agent-live-models";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
@@ -72,6 +74,28 @@ async function saveChoice(ids: { projectId: string; taskId: string }, patch: Par
 	}));
 }
 
+/** Stores a chat's own token limits when they are still `expected`; null when another window changed them first. */
+async function saveChatBudget(ids: { projectId: string; taskId: string }, expected: HarnessContextBudget | null, next: HarnessContextBudget | null): Promise<Task | null> {
+	const { project } = await loadHarnessTask(ids);
+	const current = (holder: { harnessContextBudget?: HarnessContextBudget | null }) => parseContextBudget(holder.harnessContextBudget);
+	const chatId = harnessChatId(ids.taskId);
+	let saved = true;
+	if (chatId) {
+		const owner = await updateChat(project, ids.taskId, (chat) => {
+			saved = sameBudget(current(chat), expected);
+			return saved ? { ...chat, harnessContextBudget: next } : chat;
+		});
+		return saved ? conversationTask(owner, chatId) : null;
+	}
+	const { task } = await data.updateTaskWith(project, ids.taskId, (task) => {
+		saved = sameBudget(current(task), expected);
+		return { updates: saved ? { harnessContextBudget: next } : {}, result: null };
+	});
+	if (!saved) return null;
+	getPushMessage()?.("taskUpdated", { projectId: project.id, task });
+	return task;
+}
+
 /** The chunk ships with the app, so its version is read once per path (review 2572 n8). */
 const chunkVersions = new Map<string, string | null>();
 export function bundledVersionOf(chunkPath: string): string | null {
@@ -86,6 +110,13 @@ const defaultDeps: ConversationDeps = {
 		return harnessComposerAccounts();
 	},
 	contextLimits: (accountId) => readHarnessContextLimits(accountId),
+	contextBudget: {
+		shared: () => readSharedBudget(),
+		change: (change) => changeSharedBudget(change),
+		saveChat: saveChatBudget,
+		model: (accountId, model) => withContextLimits([model], accountId)[0].context,
+		changed: (change) => getPushMessage()?.("harnessContextBudgetChanged", change),
+	},
 	defaultModel: (accountId) => harnessAccountDefaultModel(harnessAccountDir(defaultHarnessAccountsRoot(), accountId)),
 	effortDefaults: (accountId) => harnessAccountEffortDefaults(harnessAccountDir(defaultHarnessAccountsRoot(), accountId)),
 	account: (accountId) => harnessAccount(accountId),
@@ -372,7 +403,7 @@ export const harnessConversationHandlers = {
 		return conversations.replyMarkdown(project, task, params.sessionId, params.entryId);
 	},
 	async listHarnessModels(params: { accountId: string }) {
-		return withAstraLimits(await conversations.models(params.accountId), params.accountId);
+		return withContextLimits(await conversations.models(params.accountId), params.accountId);
 	},
 	async setHarnessModel(params: { projectId: string; taskId: string; model: HarnessModelRef | null }) {
 		return inChoiceOrder(params, async () => {
@@ -388,6 +419,13 @@ export const harnessConversationHandlers = {
 		return inChoiceOrder(params, async () => {
 			const { project, task } = await harnessTask(params);
 			return conversations.setThinkingLevel(project, task, params.level ?? null);
+		});
+	},
+	async setHarnessContextBudget(params: { projectId: string; taskId: string; expected: HarnessContextBudgets; next: HarnessContextBudgets }) {
+		const sets = (value: HarnessContextBudgets | undefined): HarnessContextBudgets => ({ shared: value?.shared ?? null, chat: value?.chat ?? null });
+		return inChoiceOrder(params, async () => {
+			const { project, task } = await harnessTask(params);
+			return conversations.setContextBudget(project, task, sets(params.expected), sets(params.next));
 		});
 	},
 	async setHarnessAccount(params: { projectId: string; taskId: string; accountId: string; model: HarnessModelRef | null; level: HarnessThinkingLevel | null }) {

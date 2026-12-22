@@ -8,6 +8,7 @@
  * turns, through the real worker and the built chunk, against `fake-openai.ts`: no credentials,
  * no network, an isolated agent dir, and nothing under `~/.pi`.
  */
+import type { HarnessContextBudget } from "../../../../shared/harness-context-budget";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -208,6 +209,8 @@ async function observe(
 	const pending = worker.runTurn(req, onEvent, deadlines, onConfirm, onTaskWatch, undefined, onAskUser);
 	if (during) await during(req.runId, events);
 	const result = await pending;
+	// Shown only when the scenario fails: what comes after it often trips over a missing session file instead.
+	if (result.error) console.error(`turn ${req.runId} ${result.outcome}: ${result.error}`);
 	const settledAt = performance.now();
 	const hostElapsedMs = Math.round(settledAt - startedAt);
 	const requests = fake.requests.slice(before).map((r) => ({
@@ -2254,7 +2257,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				settledEarly = !existsSync(marker);
 			});
 			await waitFor(() => existsSync(marker) || settledEarly, `the hung ${stage} stage`);
-			if (settledEarly) throw new Error(`${name}: the turn ended before reaching ${stage}`);
+			if (settledEarly) throw new Error(`${name}: the turn ended before reaching ${stage}: ${JSON.stringify(await pending)}`);
 			if (cancel) worker.abort(req.runId, 1_000);
 			const result = await Promise.race([
 				pending,
@@ -3565,6 +3568,88 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		chatgpt.stop();
 		writeFileSync(join(agentDir, "auth.json"), "{}");
 		return { listed, thresholds, pinned, override, usageLimits: usage.limits ?? null, spills, compactionOff, named, restarted, accounts, unnamed, lower, tools, giant, switched, lowerMax, offline };
+	},
+
+	/**
+	 * The user's own token limits (`harness-context-budget.ts`) over the same route: where they act, what pi's own
+	 * reserve and a smaller model do to them, and that no change of them rewrites what the provider already cached.
+	 */
+	async "context-budget"() {
+		const chatgpt = startFakeChatgpt();
+		const [ASTRA, SOL] = ["gpt-6.3-astra", "gpt-6.2-sol"];
+		chatgpt.models = [ASTRA, SOL].map((slug) => ({ slug, context_window: 272_000, max_context_window: 872_000 }));
+		chatgpt.limits = { [ASTRA]: 872_000, [SOL]: 272_000 };
+		writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ openai: { type: "oauth", access: "chatgpt-token", refresh: "r", expires: Date.now() + 86_400_000 } }));
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { openai: { baseUrl: chatgpt.baseUrl } } }));
+		const pi = (compaction: object) => writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction }));
+		let worker = spawnWorker();
+		const most = Object.fromEntries((await worker.models()).map((model) => [model.id, model.most ?? null]));
+		const entries = (sessionId: string) => readFileSync(findHarnessSessionFile(sessionDir, sessionId) as string, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { type: string; customType?: string; tokensBefore?: number; data?: unknown });
+		const compactions = (sessionId: string) => entries(sessionId).filter((entry) => entry.type === "compaction").map((entry) => entry.tokensBefore ?? 0);
+		const limits = (sessionId: string) => entries(sessionId).filter((entry) => entry.customType === "dev3-context-limits").map((entry) => entry.data);
+		const send = async (sessionId: string, prompt: string, contextBudget?: HarnessContextBudget, id = ASTRA) => {
+			const from = chatgpt.requests.length;
+			const turn = await observe(worker, request({ sessionId, prompt, model: { provider: "openai", id }, ...(contextBudget ? { contextBudget } : {}) }));
+			return { outcome: turn.result.outcome, error: turn.result.error ?? null, requests: chatgpt.requests.slice(from) };
+		};
+		const set = (target: number, cleanup: number, compact: number, ceiling: number): HarnessContextBudget => ({ target, cleanup, compact, ceiling });
+		const OWN = set(100_000, 200_000, 300_000, 700_000);
+
+		// Where they act: a first message counted as exactly `at` tokens with its answer.
+		pi({ keepRecentTokens: 1 });
+		const base = (await send("calibrate", "overcount:100000")).requests[0].input - 100_000;
+		const at = async (tokens: number, budget: HarnessContextBudget, own: object = {}) => {
+			pi({ keepRecentTokens: 1, ...own });
+			const sessionId = `own-${tokens}-${++runSeq}`;
+			await send(sessionId, `overcount:${tokens - 5 - base}`, budget);
+			const alone = compactions(sessionId);
+			const next = await send(sessionId, "next", budget);
+			return { alone, outcome: next.outcome, meter: next.requests.filter((each) => !each.summary)[0]?.meter ?? null, limits: limits(sessionId) };
+		};
+		const points = { below: await at(199_000, OWN), cleanup: await at(200_000, OWN), last: await at(299_999, OWN), compact: await at(300_000, OWN) };
+		const reserve = {
+			earlierBelow: await at(249_999, OWN, { reserveTokens: 450_000 }),
+			earlier: await at(250_000, OWN, { reserveTokens: 450_000 }),
+			laterBelow: await at(299_999, OWN, { reserveTokens: 20_000 }),
+			later: await at(300_000, OWN, { reserveTokens: 20_000 }),
+			model: await at(250_000, OWN, { modelOverrides: { [`openai/${ASTRA}`]: { reserveTokens: 450_000 } } }),
+			off: await at(300_000, OWN, { enabled: false }),
+			unset: await at(300_000, undefined as never, { reserveTokens: 50_000 }),
+		};
+		pi({ keepRecentTokens: 1 });
+		const wide = await at(640_000, set(200_000, 500_000, 650_000, 700_000));
+		const small = await (async () => {
+			const first = await send("small", "hello", OWN, SOL);
+			return { outcome: first.outcome, limits: limits("small") };
+		})();
+
+		// One chat through every kind of change; the last request of each turn is what the provider holds cached.
+		const steps: { name: string; cache: string[]; records: number; meter: string | null }[] = [];
+		const step = async (name: string, budget?: HarnessContextBudget) => {
+			const turn = await send("history", `${name} ${"y".repeat(3_000)}`, budget);
+			const last = turn.requests[turn.requests.length - 1];
+			steps.push({ name, cache: last.cache, records: limits("history").length, meter: last.meter });
+		};
+		await step("standard");
+		await step("standard again");
+		await step("own", OWN);
+		await step("own again", OWN);
+		await step("lower ceiling", set(100_000, 200_000, 300_000, 500_000));
+		await worker.terminate();
+		worker = spawnWorker();
+		await step("after a restart", set(100_000, 200_000, 300_000, 500_000));
+		await step("reset");
+		await step("reset again");
+
+		// A chat far past limits set later: summarized in parts that fit them, never sent whole.
+		pi({});
+		for (let turn = 1; turn <= 6; turn++) await send("late", `turn${turn} ${"x".repeat(175_000)}`);
+		const late = await send("late", "after the change", set(40_000, 80_000, 120_000, 160_000));
+		await worker.terminate();
+		chatgpt.stop();
+		writeFileSync(join(agentDir, "auth.json"), "{}");
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		return { most, points, reserve, wide, small, steps, late: { ...late, compactions: compactions("late") } };
 	},
 
 	/**

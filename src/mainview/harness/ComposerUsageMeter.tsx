@@ -12,18 +12,14 @@ const CONTEXT_DANGER_PERCENT = 90;
 export type MeterModel = Pick<HarnessModelOption, "contextWindow" | "limits">;
 
 /**
- * The token points of a model on dev3's own window (GPT-6.3 Astra on ChatGPT), null for any other: what the last turn
- * recorded on this window, else what its next turn resolves to. A record names no point where pi's own settings do.
+ * The token points the next turn runs with: the user's own, or dev3's for GPT-6.3 Astra on ChatGPT; null for any other.
+ * Never the last turn's record: limits changed since would then show only after another turn.
  */
-function limitsOn(usage: HarnessUsage | null, model: MeterModel | undefined): HarnessUsageLimits | null {
-	if (!model?.limits) return null;
-	const ran = usage?.limits;
-	return ran && ran.window === model.contextWindow && ran.compactAt !== null ? ran : model.limits;
-}
+const limitsOf = (model: MeterModel | undefined): HarnessUsageLimits | null => model?.limits ?? null;
 
 /** What the progress is measured against: the compaction point where one is known, else the window. */
-function fullAt(usage: HarnessUsage | null, model: MeterModel | undefined): { tokens: number; compaction: boolean } | null {
-	const compactAt = limitsOn(usage, model)?.compactAt;
+function fullAt(model: MeterModel | undefined): { tokens: number; compaction: boolean } | null {
+	const compactAt = limitsOf(model)?.compactAt;
 	if (compactAt) return { tokens: compactAt, compaction: true };
 	return model?.contextWindow ? { tokens: model.contextWindow, compaction: false } : null;
 }
@@ -40,7 +36,7 @@ export function liveContext(usage: HarnessUsage | null): { tokens: number; estim
 /** The share used, of the way to compaction where that point is known, else of the window. */
 export function contextPercent(usage: HarnessUsage | null, model: MeterModel | undefined): number | null {
 	const context = liveContext(usage);
-	const full = fullAt(usage, model);
+	const full = fullAt(model);
 	if (!context || !full) return null;
 	return Math.min(100, Math.round((context.tokens / full.tokens) * 100));
 }
@@ -53,7 +49,7 @@ export function contextSummary(t: TFunction, usage: HarnessUsage, model: MeterMo
 	const context = liveContext(usage);
 	if (!context) return t("harness.sessionContextUnknown");
 	const percent = contextPercent(usage, model);
-	const full = fullAt(usage, model);
+	const full = fullAt(model);
 	const used = approx(context.estimated, formatTokens(context.tokens));
 	if (!full || percent === null) return used;
 	const values = { used, window: formatTokens(full.tokens), percent: approx(context.estimated, String(100 - percent)) };
@@ -238,7 +234,7 @@ export function ComposerUsageMeter({ usage, usageError, model, onOpen, openSigna
 	useEffect(() => overlayKit().scheduleReposition(), [usage, usageError, model]);
 
 	const percent = contextPercent(usage, model);
-	const full = fullAt(usage, model);
+	const full = fullAt(model);
 	const left = percent === null ? null : 100 - percent;
 	const context = liveContext(usage);
 	const estimated = context?.estimated === true;
@@ -246,7 +242,7 @@ export function ComposerUsageMeter({ usage, usageError, model, onOpen, openSigna
 	// total, cache reads and all, lives in the panel and never stands in for it (review 2720 W1).
 	const tokens = context ? approx(estimated, formatTokens(context.tokens)) : null;
 	const cost = usage?.costUsd != null ? `$${formatUsd(usage.costUsd)}` : null;
-	const limits = limitsOn(usage, model);
+	const limits = limitsOf(model);
 	const danger = percent !== null && percent >= CONTEXT_DANGER_PERCENT;
 	const failed = usage === null && usageError !== null;
 	const spent = usage !== null && usage.replies > 0;

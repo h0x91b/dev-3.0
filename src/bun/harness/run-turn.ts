@@ -89,6 +89,8 @@ export interface HarnessTaskTurn {
 	modelPicked?: true;
 	/** The account's context limits, read as the turn starts (H10c). */
 	contextLimits?: HarnessTurnRequest["contextLimits"];
+	/** The user's own token limits this turn runs on, read as it starts. */
+	contextBudget?: HarnessTurnRequest["contextBudget"];
 	projectTrusted?: boolean;
 	taskEnv?: Record<string, string>;
 	extensionPaths?: string[];
@@ -303,6 +305,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				...(turn.thinkingLevel ? { thinkingLevel: turn.thinkingLevel } : {}),
 				...(replayBefore !== null ? { dropReplayBefore: replayBefore } : {}),
 				...(turn.contextLimits ? { contextLimits: turn.contextLimits } : {}),
+				...(turn.contextBudget ? { contextBudget: turn.contextBudget } : {}),
 				foreignCode: turn.task.foreignCode === true,
 				projectTrusted: turn.projectTrusted,
 				taskEnv: { DEV3_TASK_ID: turn.task.id, ...turn.taskEnv },

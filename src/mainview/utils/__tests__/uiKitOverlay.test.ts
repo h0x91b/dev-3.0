@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { OVERLAY_REGION_END, OVERLAY_REGION_START, withInlinedOverlay } from "../../../shared/ui-kit/artifact-shell";
 import { createOverlayKit } from "../../../shared/ui-kit/overlay.js";
 
@@ -60,6 +60,31 @@ describe("bindPopover, as the app's React wrapper uses it", () => {
 		expect(panel.dataset.placement).toBe("top");
 		// Right edges line up with the trigger's.
 		expect(panel.style.left).toBe(`${900 + 150 - 320}px`);
+		controller.abort();
+	});
+
+	it("keeps a tall panel where the user scrolled it, and moves with its trigger only", async () => {
+		document.body.innerHTML = '<div id="page"><button id="t">Model</button></div><div id="p"><button>A</button></div>';
+		const trigger = document.getElementById("t") as HTMLButtonElement;
+		const panel = document.getElementById("p") as HTMLDivElement;
+		// As browsers do: with no height cap there is nothing to scroll, and the position is lost.
+		let scrolled = 0;
+		Object.defineProperty(panel, "scrollTop", { get: () => (panel.style.maxHeight ? scrolled : (scrolled = 0)), set: (value: number) => { scrolled = value; } });
+		const placed = vi.spyOn(trigger, "getBoundingClientRect");
+		const frame = () => new Promise((done) => requestAnimationFrame(() => done(null)));
+		const kit = createOverlayKit(window);
+		const controller = new AbortController();
+		kit.bindPopover(trigger, panel, controller.signal);
+		trigger.click();
+		panel.scrollTop = 60;
+		placed.mockClear();
+		panel.dispatchEvent(new Event("scroll"));
+		await frame();
+		expect(placed).not.toHaveBeenCalled();
+		document.getElementById("page")?.dispatchEvent(new Event("scroll"));
+		await frame();
+		expect(placed).toHaveBeenCalled();
+		expect(panel.scrollTop).toBe(60);
 		controller.abort();
 	});
 

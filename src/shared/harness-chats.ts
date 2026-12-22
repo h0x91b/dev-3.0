@@ -13,6 +13,8 @@ export interface HarnessChat {
 	accountId: string;
 	accountLabel: string;
 	harnessThinkingLevel?: string | null;
+	/** This chat's own token limits, over the ones every chat shares. */
+	harnessContextBudget?: import("./harness-context-budget").HarnessContextBudget | null;
 	handoff?: ChatHandoff;
 	continuationError?: string;
 	/**

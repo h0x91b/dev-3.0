@@ -1,10 +1,11 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import type { HarnessContextBudgets } from "../../../shared/harness-context-budget";
 import type { HarnessConversation, HarnessConversationEvent } from "../../../shared/harness-conversation";
 import { RPC_STATUS_EVENT } from "../../diagnostics";
-import { HARNESS_EVENT, REBASE_AFTER_MESSAGES, addSteer, useHarnessConversation } from "../useHarnessConversation";
+import { CONTEXT_BUDGET_EVENT, HARNESS_EVENT, REBASE_AFTER_MESSAGES, addSteer, useHarnessConversation } from "../useHarnessConversation";
 
-const request = vi.hoisted(() => ({ getHarnessConversation: vi.fn() }));
+const request = vi.hoisted(() => ({ getHarnessConversation: vi.fn(), setHarnessContextBudget: vi.fn(), setHarnessModel: vi.fn() }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 
 const ids = { projectId: "p1", taskId: "t1" };
@@ -227,4 +228,73 @@ describe("useHarnessConversation: a run dev3 resumes after an app restart", () =
 		status("connected");
 		await waitFor(() => expect(result.current.live).toBeNull());
 	});
+});
+
+describe("useHarnessConversation: token limits", () => {
+	const SHARED = { target: 100_000, cleanup: 200_000, compact: 300_000, ceiling: 500_000 };
+	const OWN = { target: 50_000, cleanup: 90_000, compact: 120_000, ceiling: 200_000 };
+	const none = { shared: null, chat: null };
+	const pushLimits = (taskId: string, budgets: HarnessContextBudgets) => act(() => void window.dispatchEvent(new CustomEvent(CONTEXT_BUDGET_EVENT, { detail: { taskId, budgets } })));
+	const withLimits = (contextBudgets: HarnessContextBudgets): HarnessConversation => ({ ...running, composer: { ...running.composer, contextBudgets } });
+	const open = async (budgets: HarnessContextBudgets) => {
+		request.getHarnessConversation.mockResolvedValue(withLimits(budgets));
+		const { result } = renderHook(() => useHarnessConversation(ids.projectId, ids.taskId));
+		await waitFor(() => expect(result.current.state.status).toBe("ready"));
+		return result;
+	};
+	const limitsOf = (result: Awaited<ReturnType<typeof open>>) => (result.current.state.status === "ready" ? result.current.state.conversation.composer.contextBudgets : null);
+
+	it("takes another chat's change to the shared limits, never that chat's own", async () => {
+		const result = await open(none);
+		pushLimits("t2", { shared: SHARED, chat: OWN });
+		expect(limitsOf(result)).toEqual({ shared: SHARED, chat: null });
+	});
+
+	it("keeps this chat's own limits when the shared ones change", async () => {
+		const result = await open({ shared: null, chat: OWN });
+		pushLimits("t2", { shared: SHARED, chat: null });
+		expect(limitsOf(result)).toEqual({ shared: SHARED, chat: OWN });
+	});
+
+	it("keeps a change pushed while the transcript was being read", async () => {
+		let resolve!: (value: HarnessConversation) => void;
+		request.getHarnessConversation.mockReturnValueOnce(new Promise<HarnessConversation>((done) => { resolve = done; }));
+		const { result } = renderHook(() => useHarnessConversation(ids.projectId, ids.taskId));
+		pushLimits(ids.taskId, { shared: SHARED, chat: OWN });
+		await act(async () => resolve(withLimits(none)));
+		expect(limitsOf(result)).toEqual({ shared: SHARED, chat: OWN });
+	});
+
+	it("shows what it saved at once", async () => {
+		const result = await open(none);
+		request.setHarnessContextBudget.mockResolvedValue({ composer: withLimits({ shared: SHARED, chat: null }).composer, changed: false });
+		await act(async () => void (await result.current.setContextBudget(none, { shared: SHARED, chat: null })));
+		expect(request.setHarnessContextBudget).toHaveBeenCalledWith({ ...ids, expected: none, next: { shared: SHARED, chat: null } });
+		expect(limitsOf(result)).toEqual({ shared: SHARED, chat: null });
+	});
+
+	it("does not go back to older limits when a model change answers late", async () => {
+		const result = await open(none);
+		let answer!: (value: HarnessConversation["composer"]) => void;
+		request.setHarnessModel.mockReturnValue(new Promise((done) => { answer = done; }));
+		let saving!: Promise<void>;
+		act(() => void (saving = result.current.setModel(null)));
+		pushLimits(ids.taskId, { shared: SHARED, chat: null });
+		await act(async () => { answer(withLimits(none).composer); await saving; });
+		expect(limitsOf(result)).toEqual({ shared: SHARED, chat: null });
+	});
+});
+
+it("moves every view of the chat to a newly picked model, and no other chat", async () => {
+	request.getHarnessConversation.mockResolvedValue(running);
+	const composer = renderHook(() => useHarnessConversation(ids.projectId, ids.taskId)).result;
+	const panel = renderHook(() => useHarnessConversation(ids.projectId, ids.taskId)).result;
+	const other = renderHook(() => useHarnessConversation(ids.projectId, "t2")).result;
+	await waitFor(() => expect([composer, panel, other].map((view) => view.current.state.status)).toEqual(["ready", "ready", "ready"]));
+	const choice = { accountId: "a", model: { provider: "openai", id: "sol" }, thinkingLevel: null };
+	request.setHarnessModel.mockResolvedValue({ account: null, choice });
+	await act(async () => composer.current.setModel(choice.model));
+	expect(composer.current.state).toMatchObject({ conversation: { composer: { choice } } });
+	expect(panel.current.state).toMatchObject({ conversation: { composer: { choice } } });
+	expect(other.current.state).toMatchObject({ conversation: { composer: { choice: null } } });
 });

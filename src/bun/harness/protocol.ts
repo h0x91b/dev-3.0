@@ -11,6 +11,7 @@ import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion
 import type { HarnessTaskWatchHostCall, HarnessTaskWatchReply, HarnessTaskWatchTurn } from "./task-watch-tool";
 import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessToolAbortOutcome, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
+import type { HarnessContextBudget, WindowSource } from "../../shared/harness-context-budget";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 import type { HarnessContextPart } from "../../shared/harness-context";
@@ -62,6 +63,8 @@ export interface HarnessTurnRequest {
 	edit?: { entryId: string };
 	/** The account's soft and hard context limits, per model too (`limitsForModel`); omitted: the defaults (80 % and 95 %, family token limits first). */
 	contextLimits?: HarnessContextLimitsSetting;
+	/** The user's own token limits for this chat or for all (`harness-context-budget.ts`); they win over `contextLimits`. */
+	contextBudget?: HarnessContextBudget;
 	/** Omitted: pi's own default from the account's settings. */
 	model?: { provider: string; id: string };
 	/** Reasoning effort for this turn; absent = the account's default, else pi's (never the session's last one). */
@@ -317,6 +320,8 @@ export interface HarnessModelInfo {
 	chatgptAstra?: true;
 	/** The Claude account's own model list was read and lacks it: never what a chat with no model runs. */
 	unlisted?: true;
+	/** The most the model may be given, where it is not its `contextWindow`, and who says so. */
+	most?: { tokens: number; from: WindowSource };
 }
 
 /** Taken after a full GC. `heapUsedMb` is informational: JIT code makes it swing by tens of MB. */

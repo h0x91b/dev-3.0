@@ -835,7 +835,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	// The first message on screen's page, set by the window below: what is read again starts there.
 	const readFrom = useRef<() => string | undefined>(() => undefined);
 	const tailRead = useMemo(() => ({ from: () => readFrom.current() }), []);
-	const { state, live, tools, ended, liveStats, reload, setMode, setModel, setThinkingLevel, setAccount } = useHarnessConversation(projectId, taskId, tailRead);
+	const { state, live, tools, ended, liveStats, reload, setMode, setModel, setThinkingLevel, setAccount, setContextBudget } = useHarnessConversation(projectId, taskId, tailRead);
 	// The newest stored messages. What is on screen is `messages`, a window that may lie anywhere in the history.
 	const stored = state.status === "ready" ? state.conversation.messages : null;
 	useLastSeenMarker(taskId, stored ? (stored[stored.length - 1]?.id ?? null) : undefined);
@@ -1511,6 +1511,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 				onModel={setModel}
 				onThinkingLevel={setThinkingLevel}
 				onAccount={setAccount}
+				onContextBudget={setContextBudget}
 				navigate={navigate}
 				editing={activeEdit}
 				onEditLast={startEdit}
