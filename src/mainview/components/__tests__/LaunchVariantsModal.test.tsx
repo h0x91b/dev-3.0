@@ -924,7 +924,7 @@ describe("LaunchVariantsModal — dev3", () => {
 
 	it("starts a retry on the task's effort and launches the effort picked in the row", async () => {
 		const user = userEvent.setup();
-		mockedApi.request.getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [{ selector: "anthropic/fable-5", provider: "anthropic", id: "fable-5", name: "Fable 5", thinkingLevels: ["off", "low", "high"] }] });
+		mockedApi.request.getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [{ selector: "anthropic/fable-5", provider: "anthropic", id: "fable-5", name: "Fable 5", isDefault: true, thinkingLevels: ["off", "low", "high"] }] });
 		mockedApi.request.spawnVariants.mockResolvedValue([]);
 		renderModal(makeProject(), { globalSettings: dev3Default(true), agents: [claudeAgent, DEV3_AGENT, codexAgent], task: { ...baseTask, harnessThinkingLevel: "high" } });
 		const effort = await screen.findByLabelText("Effort");
@@ -937,7 +937,7 @@ describe("LaunchVariantsModal — dev3", () => {
 	});
 	it("brings the task's effort back when a row returns to dev3 from another agent (review 2680 delta N-a)", async () => {
 		const user = userEvent.setup();
-		mockedApi.request.getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [{ selector: "anthropic/fable-5", provider: "anthropic", id: "fable-5", name: "Fable 5", thinkingLevels: ["off", "low", "high"] }] });
+		mockedApi.request.getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [{ selector: "anthropic/fable-5", provider: "anthropic", id: "fable-5", name: "Fable 5", isDefault: true, thinkingLevels: ["off", "low", "high"] }] });
 		mockedApi.request.spawnVariants.mockResolvedValue([]);
 		renderModal(makeProject(), { globalSettings: dev3Default(true), agents: [claudeAgent, DEV3_AGENT, codexAgent], task: { ...baseTask, harnessThinkingLevel: "high" } });
 		await screen.findByLabelText("Effort");
@@ -975,7 +975,7 @@ describe("LaunchVariantsModal — coordinator on dev3", () => {
 	it("launches a native coordinator in the mode explicitly picked by the user", async () => {
 		const user = userEvent.setup();
 		mockedApi.request.getAgentLiveModels.mockResolvedValue({
-			status: "resolved", models: [{ selector: "fake/demo", provider: "fake", id: "demo", name: "Demo model", thinkingLevels: [] }],
+			status: "resolved", models: [{ selector: "fake/demo", provider: "fake", id: "demo", name: "Demo model", isDefault: true, thinkingLevels: [] }],
 		});
 		mockedApi.request.spawnVariants.mockResolvedValue([]);
 		renderModal(makeProject(), { globalSettings: makeGlobalSettings({ experimentalOwnHarness: true }), agents: [claudeAgent, DEV3_AGENT], task: coordinator });
@@ -1023,7 +1023,7 @@ describe("LaunchVariantsModal — coordinator on dev3", () => {
 		const user = userEvent.setup();
 		const shell: CodingAgent = { id: "qa-shell", name: "QA shell", baseCommand: "qa", configurations: [{ id: "qa-default", name: "Default" }], defaultConfigId: "qa-default" };
 		mockedApi.request.getAgentLiveModels.mockImplementation(async ({ agentId }) => agentId === DEV3_AGENT.id
-			? { status: "resolved", models: [{ selector: "fake/fake-text", provider: "fake", id: "fake-text", name: "fake-text", thinkingLevels: [] }] }
+			? { status: "resolved", models: [{ selector: "fake/fake-text", provider: "fake", id: "fake-text", name: "fake-text", isDefault: true, thinkingLevels: [] }] }
 			: { status: "unknown" });
 		mockedApi.request.spawnVariants.mockResolvedValue([]);
 		const gs = makeGlobalSettings({ coordinatorAgentId: "qa-shell", coordinatorConfigId: "qa-default", experimentalOwnHarness: true });

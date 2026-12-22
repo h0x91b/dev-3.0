@@ -1,5 +1,7 @@
 # The dev3 Agent runs Opus 5.6 by default on a Claude sign-in that offers it
 
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/dev3-agent-opus-only-claude-default.md`: an account without Opus 5.6 defaults to Opus 5.5 instead of Fable 5.2, and to no model where it lists neither.
+
 ## Context
 
 Claude Code launches have defaulted to `claude-opus-5-6[1m]` since `claude-default-opus-5-6-explicit-id`. The dev3 Agent

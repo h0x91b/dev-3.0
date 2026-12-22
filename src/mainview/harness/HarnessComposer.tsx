@@ -7,7 +7,7 @@ import { api, getRpcConnectionState } from "../rpc";
 import { RPC_STATUS_EVENT } from "../diagnostics";
 import { _resetHarnessModels, cachedHarnessModels, loadHarnessModels } from "./model-lists";
 import { effortLabelKey } from "./effort-labels";
-import { nextModelOf, stepEffort } from "./effort-step";
+import { mustPickModel, nextModelOf, stepEffort } from "./effort-step";
 import { usePendingEffort } from "./usePendingEffort";
 import type { Route } from "../state";
 import { isMac, isRemote, isTouchPrimary } from "../utils/platform";
@@ -794,6 +794,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	}, [choice?.accountId]);
 
 	const writable = !!choice && !newerVersion && !hibernated;
+	const pickModel = writable && mustPickModel(choice, models);
 
 	// The file explorer's Insert path, addressed to the task: a chat on screen takes it at the caret.
 	// A chat tab mounts only while selected, and then the task's terminal (background) does not listen.
@@ -1407,6 +1408,14 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 								{t("harness.openAccounts")}
 							</button>
 						)}
+					</div>
+				)}
+				{pickModel && !running && (
+					<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-2" data-testid="harness-pick-model">
+						<span className="text-pretty">{t("harness.modelMustPick")}</span>
+						<button type="button" className="px-2.5 py-1 text-xs" onClick={() => openChip("model")}>
+							{t("harness.modelChoose")}
+						</button>
 					</div>
 				)}
 				{editing && (

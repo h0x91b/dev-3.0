@@ -430,6 +430,9 @@ function AgentConfigPicker({
 		if (thinkingLevel !== replaced.thinkingLevel) onThinkingLevelChange?.(replaced.thinkingLevel);
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- fire once per list and pick, not per render
 	}, [liveModels, agentId, configId]);
+	// dev3 marks its account's default; without one the user must pick, so nothing is picked for them.
+	const leadingModel = isDev3 ? liveModels?.find((m) => m.isDefault) : liveModels?.[0];
+	const mustPickModel = isDev3 && !!onAccountChange && !!liveModels?.length && !leadingModel && !livePick;
 	// On a launch surface the newest model leads unless the user has picked a
 	// model by hand or applied a favorite; Settings keeps whatever preset it stores.
 	const autoPickPreset =
@@ -437,8 +440,8 @@ function AgentConfigPicker({
 			? findAgentConfig(storedAgent, configId)
 			: undefined;
 	const autoPickTarget =
-		autoPickPreset && !autoPickPreset.model && !autoPickPreset.modelRoles && liveModels?.[0]
-			? liveModelConfigId(autoPickPreset.id, liveModels[0].selector)
+		autoPickPreset && !autoPickPreset.model && !autoPickPreset.modelRoles && leadingModel
+			? liveModelConfigId(autoPickPreset.id, leadingModel.selector)
 			: null;
 	useEffect(() => {
 		if (autoPickTarget) onChange({ agentId, configId: autoPickTarget });
@@ -665,7 +668,7 @@ function AgentConfigPicker({
 						options={[
 							...groups.map((g) => ({
 								value: g.label,
-								label: g.label,
+								label: mustPickModel && g.label === currentGroupLabel ? t("harness.modelChoose") : g.label,
 								disabled: (groupRequiresPxpipeProxy(g) && !pxpipeProxyEnabled) || !!g.unavailable,
 								section: builtinSection,
 								searchText: searchableProvider(g.label),
@@ -794,6 +797,12 @@ function AgentConfigPicker({
 							/>
 						</div>
 					</div>
+				)}
+
+				{mustPickModel && (
+					<p className="col-span-full min-w-0 text-xs text-warning-strong text-pretty" data-testid={`${idPrefix}-pick-model`}>
+						{t("harness.modelMustPick")}
+					</p>
 				)}
 
 				{/* The account belongs to the whole selection, not to Provider: its own

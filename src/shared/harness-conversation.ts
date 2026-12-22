@@ -469,6 +469,8 @@ export interface HarnessModelOption extends HarnessModelRef {
 	chatgptAstra?: true;
 	/** Where the next turn on it cleans up and compacts; only beside `chatgptAstra`. */
 	limits?: HarnessUsageLimits;
+	/** What a chat with no model picked runs on this account. No model has it when the user must pick one. */
+	isDefault?: true;
 }
 
 /**

@@ -34,9 +34,9 @@ describe("harness model lists", () => {
 });
 
 describe("planAccountSwitch", () => {
-	const gpt = { provider: "openai", id: "gpt-a", name: "GPT A", thinkingLevels: ["off", "low", "high"] as HarnessThinkingLevel[] };
-	const claude = { provider: "anthropic", id: "claude-b", name: "Claude B", thinkingLevels: ["low", "medium", "max"] as HarnessThinkingLevel[] };
-	const plain = { provider: "other", id: "plain", name: "Plain" };
+	const gpt = { provider: "openai", id: "gpt-a", name: "GPT A", isDefault: true as const, thinkingLevels: ["off", "low", "high"] as HarnessThinkingLevel[] };
+	const claude = { provider: "anthropic", id: "claude-b", name: "Claude B", isDefault: true as const, thinkingLevels: ["low", "medium", "max"] as HarnessThinkingLevel[] };
+	const plain = { provider: "other", id: "plain", name: "Plain", isDefault: true as const };
 
 	it("keeps a model and effort the new account offers, changing nothing", () => {
 		expect(planAccountSwitch({ model: { provider: "openai", id: "gpt-a" }, thinkingLevel: "high" }, [claude, gpt])).toEqual({
@@ -50,10 +50,15 @@ describe("planAccountSwitch", () => {
 		});
 	});
 
+	it("names no model on an account without a default", () => {
+		const fable = { provider: "anthropic", id: "claude-fable-5-2", name: "Claude Fable 5.2" };
+		expect(planAccountSwitch({ model: { provider: "openai", id: "gpt-a" }, thinkingLevel: null }, [fable])).toMatchObject({ model: null, runs: null, droppedModel: { provider: "openai", id: "gpt-a" } });
+	});
+
 	describe("the same model id under another provider key", () => {
 		const levels = ["minimal", "low", "medium", "high", "xhigh", "max"] as HarnessThinkingLevel[];
 		const astra = (provider: string) => ({ provider, id: "gpt-6.3-astra", name: "GPT-6.3 Astra", thinkingLevels: levels });
-		const other = { provider: "openai-codex", id: "gpt-6.2", name: "GPT-6.2", thinkingLevels: levels };
+		const other = { provider: "openai-codex", id: "gpt-6.2", name: "GPT-6.2", isDefault: true as const, thinkingLevels: levels };
 
 		for (const [from, to] of [["openai", "openai-codex"], ["openai-codex", "openai"]]) {
 			it(`keeps ${from}'s model on an account that keys it as ${to}, with its effort`, () => {

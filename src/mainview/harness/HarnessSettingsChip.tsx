@@ -8,7 +8,7 @@ import { overlayKit, usePopover } from "../ui-kit/usePopover";
 import { formatTokens } from "./composer-commands";
 import { effortLabelKey } from "./effort-labels";
 import { EffortSlider } from "./EffortSlider";
-import { nextModelOf } from "./effort-step";
+import { mustPickModel, nextModelOf } from "./effort-step";
 import type { AccountSwitchPlan } from "./account-switch";
 import HarnessAccountName from "./HarnessAccountName";
 import HarnessModelList from "./HarnessModelList";
@@ -128,13 +128,14 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, accoun
 
 	const picked = modelInfo(models, choice?.model);
 	const next = nextModelOf(choice, models);
+	const mustPick = mustPickModel(choice, models);
 	const modelName = !choice
 		? t("harness.accountChoose")
 		: choice.model
 			? (picked?.name ?? `${choice.model.provider}/${choice.model.id}`)
 			: next
 				? t("harness.modelDefaultNamed", { model: next.name || `${next.provider}/${next.id}` })
-				: t("harness.modelDefault");
+				: t(mustPick ? "harness.modelChoose" : "harness.modelDefault");
 	const levels = next?.thinkingLevels ?? [];
 	// Only a level the model has: a saved one it lacks runs as its default.
 	const effortLevel = choice?.thinkingLevel && levels.includes(choice.thinkingLevel) ? choice.thinkingLevel : null;
@@ -184,7 +185,7 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, accoun
 		const listed = models ?? [];
 		const classes = newestPerGptClass(listed);
 		const quick = (classes.length ? classes : listed.slice(0, SHORTLIST_SIZE)).map(row);
-		if (quick.some((r) => r.checked)) return quick;
+		if (mustPick || quick.some((r) => r.checked)) return quick;
 		const current = listed.find((option) => sameModel(option, next));
 		const currentRow: ShortlistRow = current ? row(current) : { key: "current", label: modelName, contextWindow: undefined, checked: true, pick: null };
 		return classes.length ? [...quick, currentRow] : [...quick.slice(0, SHORTLIST_SIZE - 1), currentRow];
@@ -258,13 +259,13 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, accoun
 							<>
 						<div className="popover-title" id={`${panelId}-model`}>{t("harness.model")}</div>
 						<div role="radiogroup" aria-labelledby={`${panelId}-model`} onKeyDownCapture={moveRadio} data-testid="harness-model-shortlist">
-							{shortlist.map((row) => (
+							{shortlist.map((row, index) => (
 								<button
 									key={row.key}
 									type="button"
 									role="radio"
 									aria-checked={row.checked}
-									tabIndex={row.checked ? 0 : -1}
+									tabIndex={row.checked || (mustPick && index === 0) ? 0 : -1}
 									data-popover-keep-open
 									onClick={() => !row.checked && row.pick && onModel(row.pick)}
 									className={`!min-h-[34px] !py-1.5 ${POPOVER_TOUCH_TARGET}`}

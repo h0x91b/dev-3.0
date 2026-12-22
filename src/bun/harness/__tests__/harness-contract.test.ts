@@ -39,6 +39,7 @@ interface Turn {
 const SCENARIOS = [
 	"one-turn",
 	"handoff-summary",
+	"handoff-model",
 	"resume",
 	"handled-prompt",
 	"extension-tool",
@@ -73,6 +74,7 @@ const SCENARIOS = [
 	"refusal",
 	"task-turn",
 	"conversation",
+	"claude-default",
 	"host-in-worker",
 	"conversation-tools",
 	"conversation-newer",
@@ -212,6 +214,19 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			toolAttempt: { state: "failed", error: "summary" },
 			cancelled: { state: "failed", error: "cancelled" },
 			removed: { state: "failed", error: "account" },
+		});
+	});
+
+	it("retells a handoff on the default Opus or the picked model, and on none where the account lists neither Opus", () => {
+		const ready = (model: string) => ({ result: { state: "ready", summary: "answered" }, sent: [model] });
+		expect(output("handoff-model")).toEqual({
+			with56: ready("claude-opus-5-6"),
+			without56: ready("claude-opus-5-5"),
+			denied: ready("claude-opus-5-5"),
+			neither: { result: { state: "failed", error: "model" }, sent: [] },
+			picked: ready("claude-fable-5-2"),
+			pickedOlder: ready("claude-opus-5-5"),
+			pickedOnly: ready("claude-fable-5-2"),
 		});
 	});
 
@@ -2380,6 +2395,70 @@ describe("account models (H8)", () => {
 
 	it("gives a turn the same list, so a model the backend hides is not configured", () => {
 		expect(output<AccountModels>("account-models").hiddenError).toMatch(/model openai-codex\/gpt-6-luna is not configured/);
+	});
+});
+
+describe("a direct Claude account with no model picked", () => {
+	type Sent = { shown: string[]; outcome: string; sent: string[]; bearer: boolean[] };
+	type Out = {
+		cases: Record<string, Sent>;
+		begun: Sent[];
+		fresh: Sent;
+		keptNew: Sent;
+		heldFable: Sent;
+		unnamedSent: string[];
+		noMetadata: Sent & { asked: number };
+		mixed: Record<string, string[]>;
+		refused404: Sent;
+		refused403: Sent;
+	};
+	const out = () => output<Out>("claude-default");
+	const FABLE = "claude-fable-5-2";
+	const OPUS56 = "claude-opus-5-6";
+	const OPUS55 = "claude-opus-5-5";
+	const ran = (model: string, bearer = false): Sent => ({ shown: [`anthropic/${model}`], outcome: "settled", sent: [model], bearer: [bearer] });
+
+	it("sends Opus 5.6 where the account's list has it, on a key and on a subscription, and shows that model", () => {
+		expect(out().cases).toMatchObject({ key: ran(OPUS56), oauth: ran(OPUS56, true) });
+	});
+
+	it("sends Opus 5.5 where the list lacks 5.6 or says nothing: denied, late, empty, malformed", () => {
+		const { cases } = out();
+		for (const name of ["without56", "denied", "timeout", "empty", "malformed"]) expect({ [name]: cases[name] }).toEqual({ [name]: ran(OPUS55) });
+		for (const name of ["oauthWithout56", "unauthorized"]) expect({ [name]: cases[name] }).toEqual({ [name]: ran(OPUS55, true) });
+		expect(out().noMetadata).toEqual({ ...ran(OPUS55), asked: 0 });
+		expect(out().unnamedSent).toEqual([OPUS55]);
+	});
+
+	it("sends nothing where the account lists neither Opus, until a model is picked", () => {
+		const { neither, neitherPicked } = out().cases;
+		expect(neither).toEqual({ shown: [], outcome: "HarnessModelChoiceError", sent: [], bearer: [] });
+		expect(neitherPicked).toEqual({ ...ran(FABLE), shown: [] });
+	});
+
+	it("sends Fable only when it was picked, is the account's startup model, or already ran the chat", () => {
+		const { cases, heldFable } = out();
+		expect(cases.picked.sent).toEqual([FABLE]);
+		expect(cases.startup).toEqual(ran(FABLE));
+		expect(heldFable.sent).toEqual([FABLE]);
+	});
+
+	it("keeps a chat's model across restarts and list changes, and gives a new chat the new default", () => {
+		const { begun, fresh, keptNew } = out();
+		expect(begun.map((turn) => turn.sent)).toEqual([[OPUS55], [OPUS55]]);
+		expect(fresh).toEqual(ran(OPUS56));
+		expect(keptNew.sent).toEqual([OPUS56]);
+	});
+
+	it("sends a refused generation once and to no other model", () => {
+		for (const refused of [out().refused404, out().refused403]) expect(refused).toMatchObject({ outcome: "error", sent: [OPUS56] });
+	});
+
+	it("keeps the default of an account that also holds another sign-in", () => {
+		const { openai, bedrock, bedrockBeside } = out().mixed;
+		expect(openai[0]).toMatch(/^openai\//);
+		expect(bedrock[0]).toMatch(/^amazon-bedrock\//);
+		expect(bedrockBeside).toEqual(bedrock);
 	});
 });
 

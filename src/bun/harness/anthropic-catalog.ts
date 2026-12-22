@@ -1,7 +1,8 @@
 /**
  * Claude models dev3 knows pi's built-in `anthropic` catalog lacks, offered only where the account may use them.
  * The API the account already talks to is asked (`GET /v1/models`), since an organisation can have a new model off and
- * the head of the list is what a chat with no model runs. Decision: `decisions/2026/12/22/dev3-agent-opus-5-6-default.md`.
+ * a chat with no model runs only an Opus the account may use. Decisions: `decisions/2026/12/22/dev3-agent-opus-5-6-default.md`,
+ * `decisions/2026/12/22/dev3-agent-opus-only-claude-default.md`.
  */
 import { CHATGPT_CATALOG_RETRY_MS, CHATGPT_CATALOG_TTL_MS, type CatalogModel, type CatalogRuntime } from "./chatgpt-catalog";
 
@@ -53,17 +54,28 @@ export async function fetchAnthropicModelIds(options: { baseUrl: string; token: 
 	if (!response.ok) throw new Error(`Anthropic model list: HTTP ${response.status}`);
 	const data = ((await response.json()) as { data?: unknown })?.data;
 	if (!Array.isArray(data)) throw new Error("Anthropic model list: no data array");
-	return new Set(data.flatMap((entry) => (typeof entry?.id === "string" ? [entry.id] : [])));
+	const ids = data.flatMap((entry) => (typeof entry?.id === "string" ? [entry.id] : []));
+	if (ids.length === 0) throw new Error("Anthropic model list: it names no model");
+	return new Set(ids);
 }
 
-/** For a listing: adds the floor models the account's own API lists. A list that cannot be read adds none. */
+/** The API may name a model by its dated id (`claude-opus-5-5-20260922`) where pi has the plain one. */
+function offers(ids: ReadonlySet<string>, id: string): boolean {
+	return ids.has(id) || [...ids].some((listed) => listed.startsWith(`${id}-`) && /^\d{8}$/.test(listed.slice(id.length + 1)));
+}
+
+/** The account's own list was read and lacks this Claude model; false while nothing is known. */
+export function anthropicUnlisted(state: AnthropicCatalogState, model: { provider: string; id: string }): boolean {
+	return model.provider === ANTHROPIC_PROVIDER && state.cache !== undefined && !offers(state.cache.ids, model.id);
+}
+
+/** For a listing: reads what the account may use and adds the floor models it lists. A list that cannot be read adds none. */
 export async function applyAnthropicCatalog(
 	runtime: CatalogRuntime,
 	state: AnthropicCatalogState,
 	options: { fetch?: typeof fetch; now?: () => number; onError?: (error: unknown) => void } = {},
 ): Promise<void> {
 	const now = options.now ?? Date.now;
-	if (missingFloors(runtime.getModels(ANTHROPIC_PROVIDER) as CatalogModel[]).length === 0) return;
 	if (!(await runtime.listCredentials()).some((entry) => entry.providerId === ANTHROPIC_PROVIDER)) return;
 	const stale = !state.cache || now() - state.cache.fetchedAt > CHATGPT_CATALOG_TTL_MS;
 	const backingOff = state.failedAt !== undefined && now() - state.failedAt < CHATGPT_CATALOG_RETRY_MS;
@@ -79,5 +91,5 @@ export async function applyAnthropicCatalog(
 			options.onError?.(error);
 		}
 	}
-	applyAnthropicFloor(runtime, (id) => state.cache?.ids.has(id) === true);
+	applyAnthropicFloor(runtime, (id) => state.cache !== undefined && offers(state.cache.ids, id));
 }

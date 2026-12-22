@@ -14,14 +14,14 @@ export interface AccountSwitchPlan {
 
 /**
  * Keeps the model when the new account lists it, under its own provider key if that differs (`sameModelOn`), else takes
- * that account's default (the head of its list, as a turn would); keeps the effort when that model offers it, else the
+ * that account's default (the one a turn would run, null when it has none); keeps the effort when that model offers it, else the
  * level pi would clamp it to.
  */
 export function planAccountSwitch(current: Pick<HarnessComposerChoice, "model" | "thinkingLevel"> | null, models: readonly HarnessModelOption[]): AccountSwitchPlan {
 	const wanted = current?.model ?? null;
 	const listed = wanted ? sameModelOn(models, wanted) : undefined;
 	const kept = listed ? { provider: listed.provider, id: listed.id } : null;
-	const runs = listed ?? models[0] ?? null;
+	const runs = listed ?? models.find((model) => model.isDefault) ?? null;
 	const from = current?.thinkingLevel ?? null;
 	const levels = runs?.thinkingLevels ?? [];
 	const level = from && levels.length > 1 ? clampEffort(from, levels) : from && !runs ? from : null;

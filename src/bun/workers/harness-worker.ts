@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
 import { AccountFilesRefused, configCommandRefusal, createAccountRuntime, signedInModels, signOutWithoutRuntime } from "../harness/account-dir";
-import { type AnthropicCatalogState, applyAnthropicCatalog, applyAnthropicFloor } from "../harness/anthropic-catalog";
+import { type AnthropicCatalogState, anthropicUnlisted, applyAnthropicCatalog, applyAnthropicFloor } from "../harness/anthropic-catalog";
 import { applyBedrockFloor } from "../harness/bedrock-catalog";
 import { applyChatgptCatalogs, catalogFailureReason, type ChatgptCatalogState } from "../harness/chatgpt-catalog";
 import {
@@ -126,7 +126,7 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 		const subscriptions = await subscriptionProviders(() => runtime.listCredentials());
 		const caps = readContextCaps(config.agentDir);
 		const listed = signedInModels(available, (provider) => runtime.getProviderAuthStatus(provider)).map((model) => (isChatgptAstra(model, subscriptions) ? { ...cappedModel(model, caps), chatgptAstra: true as const } : { ...model, chatgptAstra: undefined }));
-		return { models: listed.map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id, ...(model.contextWindow > 0 ? { contextWindow: model.contextWindow } : {}), ...(model.reasoning ? { thinkingLevels: pi.getSupportedThinkingLevels(model) } : {}), ...(model.input?.includes("image") ? { images: true as const } : {}), ...(model.chatgptAstra ? { chatgptAstra: true as const } : {}) })) };
+		return { models: listed.map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id, ...(model.contextWindow > 0 ? { contextWindow: model.contextWindow } : {}), ...(model.reasoning ? { thinkingLevels: pi.getSupportedThinkingLevels(model) } : {}), ...(model.input?.includes("image") ? { images: true as const } : {}), ...(model.chatgptAstra ? { chatgptAstra: true as const } : {}), ...(anthropicUnlisted(anthropicCatalog, model) ? { unlisted: true as const } : {}) })) };
 	} catch (error) {
 		return { error: String((error as Error)?.message ?? error) };
 	}
