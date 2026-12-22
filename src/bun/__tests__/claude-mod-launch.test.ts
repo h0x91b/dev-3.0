@@ -1,5 +1,5 @@
 /** When a Claude launch gets dev3's mod, and that every doubt leaves the command as it was. */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,15 +9,19 @@ vi.mock("electrobun/bun", () => ({ Utils: {}, PATHS: {}, Updater: {}, BrowserWin
 vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../hook-cli-capability", () => ({ hookCliSupports: vi.fn() }));
 vi.mock("../claude-version", () => ({ detectClaudeVersion: vi.fn() }));
+vi.mock("../settings", async (original) => ({ ...(await original<typeof import("../settings")>()), loadSettings: vi.fn() }));
 vi.mock("../spawn", () => ({ spawn: vi.fn(), spawnSync: vi.fn(() => ({ exitCode: 1, stdout: "", stderr: "" })) }));
 
 import { readClaudeInboxLink, writeClaudeInboxLink } from "../../shared/claude-inbox";
+import { CLAUDE_LIFECYCLE_REPORT } from "../../shared/claude-lifecycle";
+import { buildClaudeMod } from "../../shared/claude-mod";
 import { setupAgentHooks } from "../agent-hooks";
 import { claudePolicyFiles, policyForbidsSideloading, resetClaudeModValidationForTests } from "../claude-mod-preflight";
 import { detectClaudeVersion } from "../claude-version";
 import { hookCliSupports } from "../hook-cli-capability";
 import { applyAgentHooksToCommand } from "../rpc-handlers/tmux-pty/task-launch";
 import { spawn, spawnSync } from "../spawn";
+import { loadSettings } from "../settings";
 
 let home = "";
 let folder = "";
@@ -42,7 +46,8 @@ beforeEach(() => {
 	list = loaded;
 	validateExit = 0;
 	resetClaudeModValidationForTests();
-	vi.mocked(hookCliSupports).mockResolvedValue(true);
+	vi.mocked(hookCliSupports).mockReset().mockResolvedValue(true);
+	vi.mocked(loadSettings).mockResolvedValue({} as never);
 	vi.mocked(detectClaudeVersion).mockResolvedValue({ major: 2, minor: 1, patch: 352 });
 	vi.mocked(spawn).mockReset().mockImplementation(((argv: string[]) => {
 		const { exitCode, stdout, stderr = "" } = argv[2] === "validate" ? { exitCode: validateExit, stdout: "" } : list(argv[2]!);
@@ -99,6 +104,17 @@ describe("a Claude launch", () => {
 		expect(validations()).toBe(1);
 		list = () => ({ exitCode: 1, stdout: "", stderr: "disableSideloadFlags" });
 		expect(await launch()).toEqual({ modRefused: "policy" });
+	});
+
+	it("watches the session only when the comparison is on and the hook CLI can carry it", async () => {
+		const watching = async () => readFileSync(join((await flag())!.split(" ")[1]!, "hooks/register.js"), "utf8").includes("session.state");
+		expect(await watching()).toBe(false);
+		expect(buildClaudeMod({ lifecycleShadow: false })).toEqual(buildClaudeMod());
+		expect(JSON.stringify(buildClaudeMod())).not.toMatch(/lifecycle|session\.(state|stop|end|load)|turn\./);
+		vi.mocked(loadSettings).mockResolvedValue({ claudeLifecycleShadow: true } as never);
+		expect(await watching()).toBe(true);
+		vi.mocked(hookCliSupports).mockImplementation(async (method) => method !== CLAUDE_LIFECYCLE_REPORT);
+		expect(await watching()).toBe(false);
 	});
 
 	it.each(["my-claude-wrapper", "npx", "'/opt/my", "claude-next"])("never adds a flag to %s", async (program) => {

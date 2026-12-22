@@ -55,4 +55,12 @@ describe.skipIf(!isCliVersionAtLeast(version, parseCliVersion(CLAUDE_MOD_MIN_VER
 		copyFileSync(join(__dirname, "fixtures/claude-mod-engine.txt"), join(mod, "hooks/register.test.ts"));
 		expect(claude("plugin", "test", mod)).toMatch(/2 pass\s+0 fail/);
 	}, 60_000);
+
+	it("reports session events without their text and leaves every event as it was", () => {
+		const watching = writeClaudeMod({ dev3Home: home, cli: "/x/dev3", lifecycleShadow: true });
+		expect(watching).not.toBe(mod);
+		expect(claude("plugin", "validate", watching)).toContain("Validation passed");
+		copyFileSync(join(__dirname, "fixtures/claude-lifecycle-engine.txt"), join(watching, "hooks/register.test.ts"));
+		expect(claude("plugin", "test", watching)).toMatch(/1 pass\s+0 fail/);
+	}, 60_000);
 });

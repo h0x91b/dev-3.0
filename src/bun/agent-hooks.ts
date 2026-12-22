@@ -30,11 +30,14 @@ import { buildAgySkillContent } from "./agent-skills";
 import { quoteIfUnsafe } from "../shared/agent-adapters/shell";
 import { writeOmpStatusExtension } from "../shared/omp-status-extension";
 import { CLAUDE_INBOX_TAKE } from "../shared/claude-inbox";
+import { CLAUDE_LIFECYCLE_REPORT } from "../shared/claude-lifecycle";
 import { CLAUDE_MOD_MIN_VERSION, writeClaudeMod } from "../shared/claude-mod";
 import { isCliVersionAtLeast, parseCliVersion } from "../shared/agent-model-cli-requirements";
 import { type ClaudeModRefusal, claudeModRefusal } from "./claude-mod-preflight";
+import { setClaudeLifecycleShadow } from "./claude-lifecycle-shadow";
 import { detectClaudeVersion } from "./claude-version";
 import { hookCliSupports } from "./hook-cli-capability";
+import { loadSettings } from "./settings";
 import { writePiStatusExtension } from "../shared/pi-status-extension";
 import { resolveCopilotHome } from "./copilot-config";
 import { writeCursorHooks } from "./cursor-hooks";
@@ -231,7 +234,10 @@ async function claudeModFlag(command: string, env?: Record<string, string>): Pro
 	try {
 		if (!(await hookCliSupports(CLAUDE_INBOX_TAKE))) return { modRefused: "unsupported" };
 		if (!isCliVersionAtLeast(await detectClaudeVersion(binary), parseCliVersion(CLAUDE_MOD_MIN_VERSION)!)) return { modRefused: "unsupported" };
-		const dir = writeClaudeMod();
+		const lifecycleShadow = (await loadSettings()).claudeLifecycleShadow === true && (await hookCliSupports(CLAUDE_LIFECYCLE_REPORT));
+		// The launch prompt's own hook comes before the session's first report.
+		if (lifecycleShadow) setClaudeLifecycleShadow(true);
+		const dir = writeClaudeMod({ lifecycleShadow });
 		const modRefused = await claudeModRefusal(binary, dir, env);
 		return modRefused ? { modRefused } : { flag: `--plugin-dir ${quoteIfUnsafe(dir)}` };
 	} catch (err) {

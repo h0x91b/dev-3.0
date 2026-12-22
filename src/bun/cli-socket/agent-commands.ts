@@ -29,6 +29,7 @@ import { normalizeWindowName } from "../../shared/window-name";
 import { applyClaudeHookStatus, scheduleClaudeBackgroundExpiry } from "./claude-hook-status";
 import { heldForOtherPane } from "./held-for-other-pane";
 import { claudeApprovals } from "../claude-approval-state";
+import { noteClaudeHook } from "../claude-lifecycle-shadow";
 import { recordTaskActivity } from "../task-activity";
 import { parkFailedTurn, raiseTurnAttention } from "../turn-attention";
 import { claudeUsageLimit, codexUsageLimit } from "../usage-limit";
@@ -53,6 +54,7 @@ async function claudeReturnedToInput(event: ClaudeIdleEvent): Promise<void> {
 		if (task.hibernated || task.worktreePath !== event.cwd) return;
 		const panes = task.sessionState?.panes ?? [];
 		if (!claudeSessionWatches.allIdle(task.id, panes)) return;
+		noteClaudeHook({ taskId: task.id, sessionId: event.sessionId, event: "Interrupt" });
 		// Stop runs while Claude is still busy and already chose the review lane.
 		// An idle edge left in a working lane instead needs the user's next input.
 		// The user just pressed Escape, so there is nothing new to call them about.
@@ -92,6 +94,7 @@ export const agentHandlers: Record<string, Handler> = {
 		const { task } = await resolveTaskFromParams(params);
 		if (typeof params.sessionId === "string") {
 			const sessionId = params.sessionId;
+			if (params.sessionEnded === true || params.paneId || params.paneless === true) noteClaudeHook({ taskId: task.id, sessionId, event: params.sessionEnded === true ? "SessionEnd" : "Stop" });
 			await claudeApprovals.run(task.id, async () => {
 				const { task: current } = await resolveTaskFromParams(params);
 				let target: Task["status"] | null = null;
@@ -171,6 +174,7 @@ export const agentHandlers: Record<string, Handler> = {
 		await claudeApprovals.run(task.id, async () => {
 			claudeApprovals.endSession(task.id, sessionId);
 			if (paneConversation && paneConversation !== sessionId) claudeApprovals.endSession(task.id, paneConversation);
+			noteClaudeHook({ taskId: task.id, sessionId: paneConversation ?? sessionId, event: "Exit" });
 		}).finally(() => scheduleClaudeBackgroundExpiry(task.id, task.projectId));
 		const verdict = noteAgentExited(task.id, sessionId, exitCode);
 		if (terminalIsSecondary(task)) {
@@ -563,6 +567,7 @@ export const agentHandlers: Record<string, Handler> = {
 	// the user too — the board would otherwise keep claiming the agent is working.
 	"task.claudeStopFailure": (params) => agentPromptLedger.run(String(params.taskId), async () => {
 		const { project, task } = await resolveTaskFromParams(params);
+		noteClaudeHook({ taskId: task.id, sessionId: params.sessionId, event: "StopFailure" });
 		const rawError = params.error;
 		const error: ClaudeStopFailureError = CLAUDE_STOP_FAILURE_ERRORS.includes(rawError as ClaudeStopFailureError)
 			? rawError as ClaudeStopFailureError

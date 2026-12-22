@@ -1057,6 +1057,8 @@ export const SETTINGS_GLOBAL_FIELD_EXCLUSIONS = [
 	"newProjectsStoreInProject",
 	// Edited inside the artifact-template entry, which is registered by `artifactTemplate`.
 	"artifactTemplatePath",
+	// A comparison for dev3's own development, not offered until its results are accepted.
+	"claudeLifecycleShadow",
 ] as const satisfies readonly (keyof GlobalSettings)[];
 
 /** Runtime list used by the registry integrity test; the type check catches schema drift. */
@@ -1116,6 +1118,7 @@ export const GLOBAL_SETTINGS_FIELDS = [
 	"autoCleanupTaskHistory",
 	"logRetentionDays",
 	"leanAgentProtocol",
+	"claudeLifecycleShadow",
 	"importShellEnv",
 	"agentEnvDefaults",
 	"terminalShell",

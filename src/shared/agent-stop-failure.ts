@@ -22,6 +22,7 @@ export type ClaudeStopFailureError = typeof CLAUDE_STOP_FAILURE_ERRORS[number];
 
 export interface ClaudeStopFailurePayload {
 	error: ClaudeStopFailureError;
+	sessionId?: string;
 	errorDetails?: string;
 	lastAssistantMessage?: string;
 }
@@ -99,8 +100,10 @@ export function parseClaudeStopFailurePayload(rawInput: string): ClaudeStopFailu
 		if (parsed.hook_event_name !== "StopFailure") return null;
 		const errorDetails = asText(parsed.error_details ?? parsed.error_message);
 		const lastAssistantMessage = asText(parsed.last_assistant_message);
+		const sessionId = asText(parsed.session_id);
 		return {
 			error: asError(parsed.error ?? parsed.stop_reason),
+			...(sessionId ? { sessionId } : {}),
 			...(errorDetails ? { errorDetails } : {}),
 			...(lastAssistantMessage ? { lastAssistantMessage } : {}),
 		};
