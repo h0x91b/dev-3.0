@@ -82,7 +82,9 @@ interface Image {
 function imageOf(message: Message, block: Block): Image {
 	const hash = createHash("sha256").update(String(block.data ?? "")).digest("hex").slice(0, 24);
 	// The user attaching the same picture again is a new try. pi may restamp an extension's message, so its bytes must do.
-	const id = message.role === "user" ? `${message.timestamp ?? ""}:${hash}` : message.role === "toolResult" ? `${message.toolCallId ?? message.timestamp ?? ""}:${hash}` : hash;
+	// The same picture twice in one message is two images: a count limit takes out one.
+	const twin = (message.content as Block[]).filter((each) => each.type === "image" && each.data === block.data).indexOf(block);
+	const id = message.role === "user" ? `${message.timestamp ?? ""}:${hash}${twin > 0 ? `:${twin}` : ""}` : message.role === "toolResult" ? `${message.toolCallId ?? message.timestamp ?? ""}:${hash}` : hash;
 	return { key: message.role === "user" ? id : hash, id, role: message.role as string };
 }
 
@@ -114,6 +116,8 @@ function replay(messages: readonly Message[], model: ModelRef): { isOut: (image:
 	for (const message of messages) {
 		const refused = refusalOf(message);
 		const notice = noticeOf(message, model);
+		// A refusal no notice followed: an older build sent the same images again, so it says nothing new.
+		if (refused && untold.length > 0) continue;
 		if (refused === "many") {
 			// Half of them, so a long chat at its limit is not refused again for each new image.
 			const held = [...accepted, ...fresh].filter((image) => !isOut(image));

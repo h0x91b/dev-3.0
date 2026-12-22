@@ -10,7 +10,7 @@ Three requests to Bedrock `converse` (us-west-2) on 2026-12-22, each with a synt
 
 ## 3. Decision
 
-`src/bun/harness/image-refusal.ts` replays the chat's history per provider and model. `imageRefusal` tells a refusal of images as such (`every`) from one about a single image's format, size or bytes (`one`) and one about their number (`many`); a wording it cannot place counts as `one`. What a refusal takes out:
+`src/bun/harness/image-refusal.ts` replays the chat's history per provider and model. `imageRefusal` tells a refusal of images as such (`every`) from one about a single image's format, size or bytes (`one`) and one about their number (`many`); a wording it cannot place counts as `one`. Refusals with no notice between them count once: an older build sent the same images every time. What a refusal takes out:
 
 - Only images the model had not answered before, a tool's first. If the request without them is refused too, the user's go next. Images it answered before go only when nothing newer explains the refusal.
 - After an `every` refusal of a tool's image, later tool images stay out too, unless the model took one before.

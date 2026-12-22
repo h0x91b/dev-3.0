@@ -158,6 +158,15 @@ describe("what a refusal leaves out", () => {
 		expect(sent([user("a", "b"), refusal(LIMIT)])).toEqual(["b"]);
 	});
 
+	it("counts the repeated refusals of a chat an older build left stuck once: it sent the same image every time", () => {
+		const stuck = [user("design"), reply(), tool("shot"), refusal(), user(), refusal(), user("mine"), refusal()];
+		expect(sent(stuck)).toEqual(["design", "mine"]);
+		expect(untoldImages(stuck, model)).toMatchObject({ attached: 0, returned: 1 });
+		const LIMIT = "400 At most 1 image(s) may be provided in one request.";
+		expect(sent([user("a"), reply(), user("b"), refusal(LIMIT), user(), refusal(LIMIT)])).toEqual(["b"]);
+		expect(sent([user("a", "a"), refusal(LIMIT)])).toEqual(["a"]);
+	});
+
 	it("falls back to the images accepted before when no new one explains the refusal", () => {
 		expect(sent([user("a"), reply(), user(), refusal(WEBP)])).toEqual([]);
 	});
