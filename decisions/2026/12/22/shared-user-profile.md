@@ -15,13 +15,15 @@ prototype in `src/bun/prototypes/user-profile/` shows two synthetic agents shari
 | When other agents start using a record | At once, without confirmation | Almost no effort for the person, so the profile fills itself |
 | How the person learns about a change | A dedicated dev3 notification with a user icon: "Profile updated: databases, expert". A click opens the profile page. No line, button or undo under answers | One signal that works for every agent, terminal ones included; controls under answers are clutter |
 | Where the person controls it | A profile page in Settings, mandatory: see every record, change, add and delete them, or turn the profile off | One place to repair a wrong record |
+| An agent disagrees with a record the person set | The person's record stays in use; the agent's version waits as a suggestion on the profile page. Records made by agents change at once | Otherwise agents would undo the person's own corrections |
+| Which agents use it | All of them, terminal agents and dev3 Agent alike. Follows from the notification, not asked separately | Nothing in the design depends on drawing inside a chat |
 
 ## Risks
 
 - A wrong or injected record can shape other chats before the person notices it. Accepted by the user on 2026-12-22 over
   the recommended confirmation step, so the notification and the profile page are the safety controls.
-- A notification can be missed.
-- The prototype still implements the confirmation step and differs from this decision.
+- A notification can be missed, and Focus Mode suppresses it. The profile page therefore marks changes not seen yet.
+- The prototype still implements the confirmation step for every record and differs from this decision.
 - A wrong level hides something the person needed. Warnings and the recommendation therefore never depend on the profile
   (`composeAnswer` in the prototype).
 - The benefit is unproven: the prototype adapts a fixed answer by hand-written rules, with no model.
