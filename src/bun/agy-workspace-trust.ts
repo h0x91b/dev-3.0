@@ -15,7 +15,7 @@ const instructions = [":(icase,literal)AGENTS.md", ":(icase,literal)GEMINI.md"];
 const configPaths = [...executablePaths, ...instructions];
 const rootPaths = [...directories, ...files, "AGENTS.md", "GEMINI.md"].map(path => `:(icase,literal)${path}`);
 
-async function probe(command: string[], cwd?: string): Promise<string> {
+async function probe(command: string[], cwd: string): Promise<string> {
 	const process = spawn(command, { cwd, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 5000 });
 	const reader = (process.stdout as ReadableStream<Uint8Array>).getReader();
 	const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -35,7 +35,7 @@ async function probe(command: string[], cwd?: string): Promise<string> {
 	}
 }
 
-// Return the exact executable to launch so the pane's PATH cannot select a different version.
+// Return the exact executable to launch so the pane's PATH cannot select a different executable.
 export async function trustedAgyBinary(worktreePath: string, command: string): Promise<string | undefined> {
 	if (!worktreePath) return;
 	const git = (...args: string[]) => probe(["git", ...args], worktreePath);

@@ -8,7 +8,7 @@ import { buildAgySkillContent } from "../agent-skills";
 import type { CodingAgent } from "../../shared/types";
 import { resolveAgentCommand, type TemplateContext } from "../agents";
 import { resolveAccountHome } from "../../shared/user-home";
-import { setSpawnOverride } from "./git-test-helpers";
+import { setSpawnOverride, spawnedCommands } from "./git-test-helpers";
 
 vi.mock("../spawn", async () => (await import("./git-test-helpers")).createSpawnMock());
 vi.mock("../which", () => ({ whichSync: () => "/bin/agy" }));
@@ -89,10 +89,12 @@ describe("resolveAgentCommand for agy", () => {
 			if (cmd[0] === agent.baseCommand) probed(cmd);
 			return undefined;
 		});
+		const start = spawnedCommands.length;
 		const verified = await resolveAgentCommand(agent, undefined, ctx(real), { foreignCode: true });
 		expect(verified).toContain(agent.baseCommand);
 		expect(trusted(verified)).toEqual([realpathSync(real)]);
 		expect(probed).not.toHaveBeenCalled();
+		expect(spawnedCommands.slice(start).flat()).not.toContain("--version");
 
 		const relative = { ...agent, baseCommand: "dev3-missing-agy-binary" };
 		expect(trusted(await resolveAgentCommand(relative, undefined, ctx(real), { foreignCode: true }))).toBeUndefined();

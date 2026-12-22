@@ -10,8 +10,8 @@
 
 ## Risks
 
-A future CLI can discover customizations in a location the check does not list, and dev3 would grant trust without noticing. The maintainer accepted this: a version list needs a manual update on every release and failed for every release after the first one.
+A future CLI can discover customizations in a location the check does not list, and dev3 would grant trust without noticing. The maintainer accepted this: a list of exact releases needs a manual update on every release and failed for every release after the first one, and a minimum version would accept those future releases just the same.
 
 ## Alternatives considered
 
-A list of approved releases, or a minimum version. Both prompt again on each release until someone extends them.
+A list of approved releases prompts again on each release until someone extends it. A minimum version (for example >= 1.6.0) would accept later releases automatically, but it keeps a version probe of the executable on every foreign launch, and the version says nothing about what the workspace contains, which the workspace checks already judge. The maintainer chose no version gate at all.
