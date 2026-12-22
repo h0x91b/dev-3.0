@@ -131,7 +131,7 @@ const PR_SENTENCES: Array<[RegExp, (m: RegExpExecArray) => PrNoticeView]> = [
 
 const WATCH_COMMAND = "`dev3 pr watch [^`]*`";
 const NEXT_STEP_LINE = new RegExp(
-	String.raw`^(?:The PR is finished: do not watch it again\.|After you push a fix or rerun CI, run ${WATCH_COMMAND}; .+|Still waiting for the merge\? Run ${WATCH_COMMAND}\. .+|Run ${WATCH_COMMAND} again if you still need it\.)$`,
+	String.raw`^(?:The PR is finished: do not watch it again\.|After you push a fix or rerun CI, run ${WATCH_COMMAND}; .+|The merge watch also covers your next push\. .+ run ${WATCH_COMMAND}\.|Still waiting for the merge\? Run ${WATCH_COMMAND}\. .+|Run ${WATCH_COMMAND} again if you still need it\.)$`,
 );
 const WATCH_LINE = /^(?:Watch until (.+) stays active\.|No watch is left\.) Act per your task rules\.$/;
 const PULL_URL = /^https:\/\/[\w.-]+\/[\w.-]+\/[\w.-]+\/pull\/\d{1,9}$/;

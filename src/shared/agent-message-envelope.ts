@@ -241,7 +241,9 @@ function prNextStepSentence(notices: readonly PrStatusNotice[], remaining: reado
 	if (has("ci-failed")) {
 		// A CI watch added after this run finished can still be waiting for its own confirmation.
 		if (remaining.includes("ci") || remaining.includes("ci,merged")) return null;
-		return `After you push a fix or rerun CI, run \`dev3 pr watch --until ${coversMerge ? "ci" : "ci,merged"}${flag}\`; not before, this run's result will not change.`;
+		// A merge watch reports each new head's red run by itself, but the same head only once.
+		if (coversMerge) return `The merge watch also covers your next push. Only after rerunning CI on this same commit, run \`dev3 pr watch --until ci${flag}\`.`;
+		return `After you push a fix or rerun CI, run \`dev3 pr watch --until ci,merged${flag}\`; not before, this run's result will not change.`;
 	}
 	if (has("ci-passed") && !coversMerge) {
 		return `Still waiting for the merge? Run \`dev3 pr watch --until merged${flag}\`. Do not watch CI again until a new push.`;

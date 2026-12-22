@@ -858,7 +858,8 @@ describe("PR instruction — dev3 pr create, and the footer it owns", () => {
 	it("routes every platform through the command, with the footer only where dev3:// resolves, and never gh pr create or git push", () => {
 		const mac = skillPrLinkInstruction("darwin");
 		expect(mac).toContain("dev3 pr create");
-		expect(mac).toContain("dev3 pr auto-merge");
+		expect(mac).toContain("dev3 pr watch --until merged");
+		expect(mac).not.toContain("ci,merged");
 		expect(mac).toContain("links the PR back to this task itself");
 		// The old instruction pasted the footer template for the agent to copy.
 		// `dev3 pr create` builds it, so the template must not reappear here.

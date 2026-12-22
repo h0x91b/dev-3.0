@@ -257,7 +257,7 @@ describe("wrapPrStatusMessage", () => {
 				"<dev3-pr-status>",
 				"<pr:2041>: CI finished on 1a2b3c4: 2 of 14 checks GitHub listed failed; see `gh pr checks 2041`.",
 				URL,
-				"After you push a fix or rerun CI, run `dev3 pr watch --until ci`; not before, this run's result will not change.",
+				"The merge watch also covers your next push. Only after rerunning CI on this same commit, run `dev3 pr watch --until ci`.",
 				"Watch until merged stays active. Act per your task rules.",
 				"</dev3-pr-status>",
 			].join("\n"),
@@ -360,8 +360,10 @@ describe("wrapPrStatusMessage", () => {
 			expect(messageFor([replaced, failed], [])).toContain(AFTER_FIX("ci,merged"));
 		});
 
-		it("after a red CI asks for the watch that is missing", () => {
-			expect(messageFor([failed], ["merged"])).toContain(AFTER_FIX("ci"));
+		it("after a red CI asks for a new watch only where the merge watch does not already cover it", () => {
+			expect(messageFor([failed], ["merged"])).toContain("The merge watch also covers your next push.");
+			expect(messageFor([failed], ["merged"], 2111)).toContain("run `dev3 pr watch --until ci --pr 2111`.");
+			expect(messageFor([failed], ["merged"])).not.toContain("After you push");
 			expect(messageFor([failed], [])).toContain(AFTER_FIX("ci,merged"));
 		});
 

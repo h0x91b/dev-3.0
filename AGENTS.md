@@ -185,7 +185,21 @@ gh auth switch --user h0x91b 2>/dev/null || true
 
 **`dev3 pr create --title "..." --description "..."`** is the way in. It pushes the branch, opens the pull request through `gh`, targets the task's own base branch, and ends the description with the deep link back to the originating task — so nobody hand-writes that footer or pastes the wrong task id. A missing or logged-out `gh` exits `23` before anything is pushed. Long body: `--description @<file>`.
 
-**PRs are squash-merged**, and auto-merge is `dev3 pr auto-merge` (squash by default; `--strategy merge|rebase`, `--off` to clear) or `--auto-merge` on `pr create`. Raw `gh pr merge --auto --squash <branch>` still works, but a bare `gh pr merge --auto` fails non-interactively — which is the trap `dev3 pr auto-merge` exists to remove. Reach for `gh` directly only for a flag `dev3 pr` does not pass through (`gh pr view`/`diff`/`checks` are reads and unaffected).
+**PRs are squash-merged**, and auto-merge is `dev3 pr auto-merge` (squash by default; `--strategy merge|rebase`, `--off` to clear) or `--auto-merge` on `pr create`. Raw `gh pr merge --auto --squash <branch>` still works, but a bare `gh pr merge --auto` fails non-interactively — which is the trap `dev3 pr auto-merge` exists to remove. When to arm it: [Shipping authorized work](#shipping-authorized-work--auto-merge-from-the-start). Reach for `gh` directly only for a flag `dev3 pr` does not pass through (`gh pr view`/`diff`/`checks` are reads and unaffected).
+
+### Shipping authorized work — auto-merge from the start
+
+**Once the user, or a coordinator speaking for them, has explicitly said to ship or merge this work, and its base has required checks (`main` does), arm auto-merge immediately, with CI still pending:** `dev3 pr create --auto-merge` when opening the PR, `dev3 pr auto-merge` when it is already open. Do not ask a second time and do not spend a turn enabling it after green; GitHub does the waiting.
+
+- **Being asked to open or push a PR is not permission to merge it.** Leave auto-merge off and say the PR is open.
+- **A hold wins:** leave open, draft, manual merge, wait for review, or any other. A hold that arrives later: `dev3 pr auto-merge --off`.
+- **The word covers this work's PR only**, never another PR. Auto-merge stays armed across pushes, so clear it before pushing anything the word did not cover.
+- **GitHub waits for required checks, nothing else.** `main` requires `lint`, `test` (which waits for every shard and the terminal e2e), `build-check` and `trivy-scan`, plus resolved review conversations. A red optional check does not stop the merge, and `trivy-scan` is advisory: it passes whatever it finds.
+- **Never arm it on a base without required checks** (a stacked PR, another repository): `gh pr merge --auto` merges at once there. Look first: `gh api repos/{owner}/{repo}/branches/<base> --jq .protection.required_status_checks.contexts`, and `gh api repos/{owner}/{repo}/rules/branches/<base>` for rulesets.
+- **No required checks, or auto-merge refused?** Do not work around the gate. Under the same permission, wait for the full suite green on the exact head, then `gh pr merge <N> --squash --match-head-commit <sha>`. Never `--admin`. No CI run on that head means no merge: tell the user.
+- **Wait with the merge watch.** `dev3 pr create` arms `dev3 pr watch --until merged`, which wakes you for a red run, a merge or a close, not for green. Use `--until ci` only when green itself has a next step, such as the guarded merge above.
+
+Reasoning and known gaps: `decisions/2026/12/22/authorized-work-ships-with-auto-merge.md`.
 
 ### Rebase before push / PR
 
@@ -454,9 +468,9 @@ Local work proves your change; GitHub Actions proves the whole repo. Committing 
    - contract tests, when you touch a shared contract: RPC schema, CLI exit codes, on-disk format, agent prompts, a workflow or doc some test reads as data;
    - an isolated headless pass, when a visible surface changed ([Manual UI QA in a browser](#manual-ui-qa-in-a-browser)).
 2. **After every rebase** — repeat step 1 before pushing: a rebase pulls in code no earlier run ever saw.
-3. **Before merging or enabling auto-merge** — the full suite green **on GitHub Actions for the PR's current head SHA** (`gh pr checks`; the required contexts are `lint`, `test`, `build-check`, `trivy-scan`). A local run never substitutes for it, and a green run of an older head does not count. CI starts only once the PR exists, so it is never a condition for opening one. A PR whose base is not `main` gets no `build.yml` run at all: an empty checks list is not a pass.
+3. **Before the PR merges** — the full suite green **on GitHub Actions for the PR's current head SHA**. Auto-merge is armed while it still runs and GitHub holds the merge for the required contexts; a merge by hand waits for it first (`gh pr checks`; the required contexts are `lint`, `test`, `build-check`, `trivy-scan`). A local run never substitutes for it, and a green run of an older head does not count. CI starts only once the PR exists, so it is never a condition for opening one. A PR whose base is not `main` gets no `build.yml` run at all: an empty checks list is not a pass.
 
-**No blanket local run is part of any gate** — not the fast tier, not a whole config, not `test:full`. Those commands stay for when you or the user deliberately want one; `test:full` belongs to CI. Green CI is not permission to merge: auto-merge still needs the user's own word. Reasoning: `decisions/2026/12/22/local-related-tests-full-suite-on-ci.md`.
+**No blanket local run is part of any gate** — not the fast tier, not a whole config, not `test:full`. Those commands stay for when you or the user deliberately want one; `test:full` belongs to CI. Green CI is not permission to merge: that takes the explicit word described in [Shipping authorized work](#shipping-authorized-work--auto-merge-from-the-start). Reasoning: `decisions/2026/12/22/local-related-tests-full-suite-on-ci.md`.
 
 ### Manual UI QA in a browser
 

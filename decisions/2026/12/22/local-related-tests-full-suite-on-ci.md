@@ -1,5 +1,7 @@
 # Lint and related tests locally, the full suite only on GitHub Actions
 
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/authorized-work-ships-with-auto-merge.md`: auto-merge on authorized work is armed while CI runs, not after it is green. The full suite must still be green on the head before the merge.
+
 ## Context
 
 `AGENTS.md` required the whole fast tier (`bun run test`: ~1480 files, ~400 s of CPU) before

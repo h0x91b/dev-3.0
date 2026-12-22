@@ -48,7 +48,7 @@ describe("local verification asks for affected suites, never a blanket run", () 
 		expect(numberedGates).toContain("bun run lint");
 		expect(numberedGates).toMatch(/suites affected by your change/);
 		expect(numberedGates).toMatch(/After every rebase/);
-		expect(numberedGates).toMatch(/Before merging or enabling auto-merge.*GitHub Actions.*current head SHA/);
+		expect(numberedGates).toMatch(/Before the PR merges.*GitHub Actions.*current head SHA.*a merge by hand waits for it first/);
 	});
 
 	it("reaches Claude Code and every other agent through one file", () => {
