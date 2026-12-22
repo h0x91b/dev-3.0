@@ -202,6 +202,31 @@ describe("HarnessSignInModal", () => {
 		expect(mockedApi.request.answerHarnessSignIn).toHaveBeenCalledWith({ sessionId: "s1", promptId: "p2", value: "code" });
 	});
 
+	it("draws every way to sign in as an action with an icon and an arrow, and never cuts its description", async () => {
+		await openNew();
+		const choices = ["anthropic", "openai-codex", "openai"].map((id) => screen.getByTestId(`harness-sign-in-oauth-${id}`));
+		for (const choice of choices) {
+			expect(choice).toHaveClass("sign-in-action", "sign-in-choice");
+			expect(choice.querySelector("[data-provider-mark]")).not.toBeNull();
+			expect(choice.querySelector('[data-harness-icon="arrow-right"]')).not.toBeNull();
+			expect(choice.querySelector(".truncate")).toBeNull();
+		}
+		// The API key provider stays a form control.
+		expect(screen.getByTestId("harness-sign-in-key-provider")).not.toHaveClass("sign-in-action");
+		push({
+			...SESSION,
+			phase: "running",
+			providerId: "anthropic",
+			method: "oauth",
+			prompt: { id: "p4", type: "select", message: "Method?", options: [{ id: "browser", label: "Browser login" }, { id: "copy_code", label: "Copy code login" }, { id: "unknown", label: "Another way", description: "Its own line" }] },
+		});
+		const icon = (name: RegExp) => screen.getByRole("button", { name }).querySelector(".sign-in-choice-mark [data-harness-icon]")?.getAttribute("data-harness-icon");
+		expect(icon(/^Browser login$/)).toBe("globe");
+		expect(icon(/^Copy code login$/)).toBe("clipboard");
+		expect(icon(/^Another way/)).toBe("key-round");
+		expect(screen.getByRole("button", { name: /^Browser login$/ })).toHaveFocus();
+	});
+
 	it("closes the session on the host when dismissed, and shows success with Done", async () => {
 		const user = await openNew();
 		push({ ...SESSION, phase: "succeeded", providerId: "anthropic", method: "oauth", isNew: false });
