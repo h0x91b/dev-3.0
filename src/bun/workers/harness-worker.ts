@@ -73,6 +73,7 @@ function loadPi(): Promise<PiModule> {
 		// Without node_modules, `quickjs-wasi/quickjs.wasm` cannot be resolved; the chunk ships a copy.
 		if (config.quickjsWasmPath) pi.setEmbeddedQuickJSWasmPath(config.quickjsWasmPath);
 		pi.registerBunOAuthFlows();
+		pi.registerLazyBedrockProvider();
 		return pi;
 	});
 	return piModule;
@@ -123,7 +124,7 @@ const cancelledEarly = new Set<string>();
 
 async function handleSignIn(request: Extract<HostToWorker, { op: `sign-${string}` }>): Promise<void> {
 	if (request.op === "sign-in-answer") {
-		signIns.get(request.loginId)?.answer(request.promptId, request.value, request.cancel === true);
+		signIns.get(request.loginId)?.answer(request.promptId, request.value, request.cancel === true, request.env);
 		return;
 	}
 	if (request.op === "sign-in-cancel") {
@@ -289,11 +290,12 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		post({ type: "result", runId, result: unstartedResult(runId, "aborted", pi.VERSION) });
 		return;
 	}
+	// The task's own env still wins over the shell credentials handed back to its commands.
+	const taskEnv = { ...config.toolEnv, ...request.request.taskEnv };
 	const handle = startHarnessTurn(
 		pi,
 		config.agentDir,
-		// The task's own env still wins over the shell credentials handed back to its commands.
-		{ ...request.request, taskEnv: { ...config.toolEnv, ...request.request.taskEnv } },
+		{ ...request.request, taskEnv, taskEnvUnset: config.piOnlyEnvKeys ?? [] },
 		(event) => post({ type: "event", runId, event }),
 		{
 			onBatch: (leaf, compactInstructions) => post({ type: "batch-complete", runId, leaf, compactInstructions }),

@@ -82,6 +82,7 @@ const SCENARIOS = [
 	"memory",
 	"memory-leak",
 	"sign-in",
+	"bedrock-profile-sign-in",
 	"account-models",
 	"shell-credentials",
 	"meter-edges",
@@ -160,6 +161,10 @@ describe("the built chunk", () => {
 		expect(pkg.version).toBe(pinned);
 		expect(readFileSync(join(chunkDir, "pi-sdk.js"), "utf8").startsWith("// @bun\n")).toBe(true);
 		expect(output<Turn>("one-turn").result.piVersion).toBe(pinned);
+	});
+
+	it("carries pi's Bedrock request code, which a bundle cannot load from pi-ai's own files", () => {
+		expect(readFileSync(join(chunkDir, "pi-sdk.js"), "utf8")).toContain("ConverseStreamCommand");
 	});
 
 	it("carries no install telemetry reporter", () => {
@@ -1326,6 +1331,8 @@ describe("§5: containment", () => {
 		const line = out.turn.toolResults[0] ?? "";
 		expect(line).toMatch(/PI_CODING_AGENT_DIR=\S+\/agent /);
 		expect(line).toContain("ACCOUNT_ONLY=account-value");
+		// The Bedrock AWS file is the SDK's alone: the agent's own `aws` keeps the user's ~/.aws.
+		expect(line).toMatch(/AWS_CONFIG_FILE=(\s|$)/);
 		expect(line).toContain("TASK_ONLY=task-value");
 		expect(line).toContain("PI_OFFLINE=1");
 		expect(line).toContain("PI_SKIP_VERSION_CHECK=1");
@@ -2681,6 +2688,39 @@ describe("dev3 harness sign-in (H4d)", () => {
 		expect(result.homeEntries).toEqual([]);
 		expect(result.agentDirEntries).toEqual(["auth.json", "models.json"]);
 		expect(result.rootEntries).not.toContain("pi-accounts.json");
+	});
+});
+
+describe("dev3 harness Bedrock AWS profile sign-in", () => {
+	interface BedrockOut {
+		offered: boolean;
+		bearerPromptKind: string | null;
+		methodPromptKind: string | null;
+		methodOptions: string[];
+		profilePromptKind: string | null;
+		phase: string;
+		error: string | null;
+		stored: unknown;
+		workerEnv: Record<string, string> | null;
+		label: string | null;
+	}
+
+	it("shows dev3's profile form only for the runtime's AWS profile step", () => {
+		const out = output<BedrockOut>("bedrock-profile-sign-in");
+		expect(out.offered).toBe(true);
+		expect(out.methodOptions).toContain("aws-profile");
+		expect(out.methodPromptKind).toBeNull();
+		expect(out.bearerPromptKind).toBeNull();
+		expect(out.profilePromptKind).toBe("aws-profile");
+	});
+
+	it("stores the profile with its region and file, drops anything else, and hands the file to the worker", () => {
+		const out = output<BedrockOut>("bedrock-profile-sign-in");
+		expect(out.error).toBeNull();
+		expect(out.phase).toBe("succeeded");
+		expect(out.stored).toEqual({ type: "api_key", env: { AWS_PROFILE: "contract-profile", AWS_REGION: "us-west-2", AWS_CONFIG_FILE: "/fake/contract/aws-config" } });
+		expect(out.workerEnv).toEqual({ AWS_CONFIG_FILE: "/fake/contract/aws-config" });
+		expect(out.label).toBe("Amazon Bedrock · contract-profile");
 	});
 });
 

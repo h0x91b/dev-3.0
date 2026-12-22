@@ -14,6 +14,7 @@ import { useEscapeKey } from "../hooks/useEscapeKey";
 import { useNarrowViewport } from "../hooks/useNarrowViewport";
 import { CAROUSEL_MAX_WIDTH } from "./MobileBoardCarousel";
 import { useFocusTrap } from "../utils/useFocusTrap";
+import { registerOverlayLayer } from "../utils/overlay-layers";
 import {
 	relativeToRoot,
 	subscribeFolderPicker,
@@ -296,14 +297,22 @@ function FolderPickerModal({ options, onClose }: ModalProps) {
 	}, [options.initialPath, confineTo, loadForPath, listDir]);
 
 	// Escape cancels the inline "new folder" input first, otherwise closes the modal.
-	useEscapeKey(() => {
+	const dismiss = () => {
 		if (newFolderInput !== null) {
 			setNewFolderInput(null);
 			setNewFolderError(null);
 		} else {
 			onClose(null);
 		}
-	});
+	};
+	useEscapeKey(dismiss);
+	// A layer, so Escape and Tab reach the picker before a dialog it was opened from (the harness sign-in is one).
+	const dismissRef = useRef(dismiss);
+	dismissRef.current = dismiss;
+	useEffect(() => {
+		const el = trapRef.current;
+		return el ? registerOverlayLayer(el, () => dismissRef.current()) : undefined;
+	}, [trapRef]);
 
 	const navigateTo = useCallback(async (path: string, selectOnArrival = false) => {
 		setListingError(null);
@@ -410,7 +419,7 @@ function FolderPickerModal({ options, onClose }: ModalProps) {
 
 	return (
 		<div
-			className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50"
+			className="fixed inset-0 z-[85] flex items-center justify-center bg-black/50"
 			onMouseDown={(e) => {
 				if (e.target === e.currentTarget) onClose(null);
 			}}

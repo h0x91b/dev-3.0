@@ -161,6 +161,7 @@ describe("subagentRequest", () => {
 		foreignCode: "copied",
 		projectTrusted: "copied",
 		taskEnv: "own",
+		taskEnvUnset: "copied",
 		extensionPaths: "copied",
 		// A child's answer goes to its parent, never on screen: it has no use for the inline UI block catalog.
 		skillPaths: "excluded",

@@ -128,6 +128,13 @@ export function pinSettingsOverrides(settings: SettingsManager, overrides: Recor
 	};
 }
 
+/** The env the agent's bash runs with: pi's shell env plus the task's, minus what was the account's alone. */
+export function bashEnv(env: NodeJS.ProcessEnv, request: Pick<HarnessTurnRequest, "taskEnv" | "taskEnvUnset">): NodeJS.ProcessEnv {
+	const next = { ...env, ...request.taskEnv };
+	for (const key of request.taskEnvUnset ?? []) if (!(key in request.taskEnv)) delete next[key];
+	return next;
+}
+
 /** Whether the project's own `.pi/` (settings, extensions, MCP) may load for this turn. */
 export function projectTrustFor(request: Pick<HarnessTurnRequest, "foreignCode" | "projectTrusted">): boolean {
 	return !request.foreignCode && request.projectTrusted === true;
@@ -888,7 +895,7 @@ export function startHarnessTurn(
 			return;
 		}
 		const bash = pi.createBashTool(request.cwd, {
-			spawnHook: (context) => ({ ...context, env: { ...context.env, ...request.taskEnv } }),
+			spawnHook: (context) => ({ ...context, env: bashEnv(context.env, request) }),
 		});
 		const created = await pi.createAgentSession({
 			cwd: request.cwd,

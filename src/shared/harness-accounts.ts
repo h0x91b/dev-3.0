@@ -52,6 +52,8 @@ export interface HarnessSignInPrompt {
 	message: string;
 	placeholder?: string;
 	options?: { id: string; label: string; description?: string }[];
+	/** Set where dev3 shows its own form instead of a plain field: Bedrock's AWS profile name. */
+	kind?: "aws-profile";
 }
 
 export type HarnessSignInPhase = "loading" | "choose" | "running" | "succeeded" | "failed" | "cancelled";
