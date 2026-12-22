@@ -135,7 +135,8 @@ in both desktop and browser builds.
 
 
 ================================================================================
-LobeHub Icons (agent brand marks in src/mainview/components/agent-launcher-icons.tsx)
+LobeHub Icons (brand marks in src/mainview/components/agent-launcher-icons.tsx and
+src/mainview/components/global-settings/SignInProviderMark.tsx)
 https://github.com/lobehub/lobe-icons
 Copyright (c) 2023 LobeHub
 License: MIT
