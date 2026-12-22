@@ -4,7 +4,7 @@ import { useLocale, useT } from "../i18n";
 import { toast } from "../toast";
 import { copyTextKeepingSelection } from "../utils/clipboard";
 import { blockMarkdown, rangeMarkdown } from "./chat-text-markdown";
-import { type ChatSelection, chatTextBlockAt, rangeQuoteText, readChatSelection } from "./reply-selection";
+import { type ChatSelection, chatTextBlockAt, rangeQuoteText, readChatSelection, REPLY_ENTRY_ATTR } from "./reply-selection";
 import { HarnessIcon } from "./HarnessIcon";
 import { chatAutoCopyEnabled } from "./selection-autocopy";
 
@@ -30,7 +30,10 @@ interface MenuState {
 	quotable: boolean;
 	/** The selection itself, still on screen, or the block a right-click with nothing selected acts on. */
 	origin: "selection" | "block";
-	range: Range | null;
+	/** The text acted on: the selection, or everything in the block. */
+	range: Range;
+	/** The text is of a stored reply, where a discussion can hang on it. */
+	discussable: boolean;
 	block: Element | null;
 	/** Content coordinates of the scroller: below = where the menu starts, above = where a flipped menu ends. */
 	below: number;
@@ -67,15 +70,19 @@ interface UseChatTextMenuOptions {
 	taskId: string;
 	scrollRef: RefObject<HTMLDivElement | null>;
 	onComment: (excerpt: string) => void;
+	/** Starts a discussion on the text; absent where none can be started. */
+	onDiscuss?: (range: Range, excerpt: string) => void;
 }
 
+const inStoredReply = (range: Range): boolean => !!(range.startContainer instanceof Element ? range.startContainer : range.startContainer.parentElement)?.closest(`[${REPLY_ENTRY_ATTR}]`);
+
 /**
- * One menu for the conversation's text — Copy, Copy as Markdown, Comment on this text — shown
+ * One menu for the conversation's text — Copy, Copy as Markdown, Comment in chat, Discuss inline — shown
  * when a selection in one message is finished and on a right-click. A right-click inside the
  * selection keeps it; anywhere else it acts on the clicked block and leaves nothing selected.
  * A finished selection made by the user is copied as plain text by itself unless that is off.
  */
-export function useChatTextMenu({ taskId, scrollRef, onComment }: UseChatTextMenuOptions): { menu: ReactNode; isOpen: boolean; close: () => void } {
+export function useChatTextMenu({ taskId, scrollRef, onComment, onDiscuss }: UseChatTextMenuOptions): { menu: ReactNode; isOpen: boolean; close: () => void } {
 	const t = useT();
 	const [locale] = useLocale();
 	const [state, setState] = useState<MenuState | null>(null);
@@ -134,6 +141,7 @@ export function useChatTextMenu({ taskId, scrollRef, onComment }: UseChatTextMen
 			excerpt: selected.excerpt,
 			markdown: rangeMarkdown(range),
 			quotable: selected.quotable,
+			discussable: selected.quotable && inStoredReply(range),
 			origin: "selection",
 			range,
 			block: null,
@@ -254,7 +262,7 @@ export function useChatTextMenu({ taskId, scrollRef, onComment }: UseChatTextMen
 			const placement = place(null, { x: event.clientX, y: event.clientY }, hit.block);
 			if (!excerpt || !placement) return;
 			focusFirst.current = false;
-			setState({ key: `block:${excerpt}`, excerpt, markdown: blockMarkdown(hit.block), quotable: hit.quotable, origin: "block", range: null, block: hit.block, ...placement, autoCopied: false, done: null });
+			setState({ key: `block:${excerpt}`, excerpt, markdown: blockMarkdown(hit.block), quotable: hit.quotable, discussable: hit.quotable && inStoredReply(range), origin: "block", range, block: hit.block, ...placement, autoCopied: false, done: null });
 		};
 		document.addEventListener("contextmenu", onContextMenu);
 		return () => document.removeEventListener("contextmenu", onContextMenu);
@@ -275,7 +283,7 @@ export function useChatTextMenu({ taskId, scrollRef, onComment }: UseChatTextMen
 			const current = stateRef.current;
 			if (!current) return;
 			if (current.block && !current.block.isConnected) return setState(null);
-			if (current.origin === "selection" && current.range && current.centred) {
+			if (current.origin === "selection" && current.centred) {
 				const placement = place(rangeRects(current.range), null, null);
 				if (placement) setState((latest) => (latest === current ? { ...latest, ...placement } : latest));
 			} else if (current.block) {
@@ -336,14 +344,14 @@ export function useChatTextMenu({ taskId, scrollRef, onComment }: UseChatTextMen
 	};
 
 	const tooLong = !!state && state.excerpt.length > REVIEW_CHAT_EXCERPT_LIMIT;
-	const comment = () => {
+	const quote = (act: (range: Range, excerpt: string) => void) => {
 		const current = stateRef.current;
 		if (!current?.quotable || current.excerpt.length > REVIEW_CHAT_EXCERPT_LIMIT) return;
 		handledKey.current = current.key;
 		setState(null);
 		focusBefore.current = null;
 		window.getSelection()?.removeAllRanges();
-		onComment(current.excerpt);
+		act(current.range, current.excerpt);
 	};
 
 	const onMenuKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -363,7 +371,8 @@ export function useChatTextMenu({ taskId, scrollRef, onComment }: UseChatTextMen
 
 	const number = new Intl.NumberFormat(locale);
 	const item = "flex h-8 max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px] w-full items-center gap-2.5 rounded-md px-2.5 text-start text-xs text-fg outline-none transition-colors hover:bg-overlay-hover focus-visible:bg-overlay-hover focus-visible:ring-2 focus-visible:ring-accent/60 motion-safe:active:scale-[0.98]";
-	const glyph = (name: "clipboard" | "markdown" | "message-square-text", done: boolean) => (
+	const quoteItem = `${item} ${tooLong ? "h-auto cursor-default items-start py-1.5 text-fg-muted hover:bg-transparent" : ""}`;
+	const glyph = (name: "clipboard" | "markdown" | "message-square-text" | "text-discuss", done: boolean) => (
 		<HarnessIcon name={done ? "check-check" : name} className={`size-4 shrink-0 ${done ? "text-success" : "text-fg-3"}`} />
 	);
 
@@ -402,16 +411,9 @@ export function useChatTextMenu({ taskId, scrollRef, onComment }: UseChatTextMen
 						{glyph("markdown", state.done === "markdown")}
 						<span>{state.done === "markdown" ? t("harness.chatTextCopiedMarkdown") : t("harness.chatTextCopyMarkdown")}</span>
 					</button>
+					{state.quotable && <div role="separator" className="mx-1 my-0.5 h-px bg-edge" />}
 					{state.quotable && (
-						<button
-							type="button"
-							role="menuitem"
-							tabIndex={-1}
-							data-testid="chat-text-comment"
-							aria-disabled={tooLong || undefined}
-							onClick={comment}
-							className={`${item} ${tooLong ? "h-auto cursor-default items-start py-1.5 text-fg-muted hover:bg-transparent" : ""}`}
-						>
+						<button type="button" role="menuitem" tabIndex={-1} data-testid="chat-text-comment" aria-disabled={tooLong || undefined} onClick={() => quote((_range, excerpt) => onComment(excerpt))} className={quoteItem}>
 							{glyph("message-square-text", false)}
 							<span className="flex flex-col gap-0.5">
 								<span>{t("harness.chatTextComment")}</span>
@@ -421,6 +423,12 @@ export function useChatTextMenu({ taskId, scrollRef, onComment }: UseChatTextMen
 									</span>
 								)}
 							</span>
+						</button>
+					)}
+					{state.discussable && onDiscuss && (
+						<button type="button" role="menuitem" tabIndex={-1} data-testid="chat-text-discuss" aria-disabled={tooLong || undefined} onClick={() => quote(onDiscuss)} className={quoteItem}>
+							{glyph("text-discuss", false)}
+							<span>{t("harness.chatTextDiscuss")}</span>
 						</button>
 					)}
 				</div>

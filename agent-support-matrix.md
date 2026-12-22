@@ -42,6 +42,8 @@ With the dev3 Agent beta enabled, **+ Agent → dev3 Agent** opens a separate co
 
 **Inline task buttons** (`offer_task_message`, dev3 Agent only) send a message as the user to any dev3 Agent chat in one click. For a task whose agent runs in a terminal, whichever agent and on every platform, the button copies the text and opens the task instead: dev3 types nothing there, as it cannot prove that no menu or draft would take the keys, and never calls the message sent.
 
+**Margin discussions** (**Discuss inline** on a reply's text, `reply_in_discussion`) are dev3 Agent only: a terminal agent's replies are screen text without stable message ids, and it has no tool to answer into a thread.
+
 The **"No agent" mark** for an agent that exited to a shell is tmux-only: the native terminal backend (and so every Windows task) never gets it, because its main agent is recorded without a pane id and the exit probe reads that as `unknown`. A task whose terminal is gone is marked on every backend. See [`no-agent-mark-agent-exited-probe`](decisions/2026/11/13/no-agent-mark-agent-exited-probe.md).
 
 ## Feature Matrix

@@ -1,4 +1,5 @@
 import type { ChatHandoff } from "./harness-chats";
+import type { HarnessDiscussion, HarnessDiscussionPart } from "./harness-discussions";
 import type { HarnessMcpProblem } from "./harness-mcp";
 import type { HarnessContextManifest } from "./harness-context";
 import type { HarnessSignInKind } from "./harness-accounts";
@@ -130,7 +131,7 @@ export type HarnessInboxOrigin = "user" | HarnessAgentMessagePart;
  * One piece of a user-role turn. Only the host makes an `agent-message` part, from what it recorded when it
  * delivered that message; text that merely looks like an envelope stays `text`.
  */
-export type HarnessUserPart = { kind: "text"; text: string } | HarnessAgentMessagePart | HarnessPastedPart | HarnessQuestionPart;
+export type HarnessUserPart = { kind: "text"; text: string } | HarnessAgentMessagePart | HarnessPastedPart | HarnessQuestionPart | HarnessDiscussionPart;
 
 /**
  * Text the user pasted as a chip (A2): it went to the model inside the prompt, and the host matched it against its own
@@ -692,6 +693,8 @@ export interface HarnessConversation {
 	/** Those messages as the tray shows them, with the running turn's steers pi has not taken yet. */
 	queue: HarnessQueue;
 	questions: HarnessQuestions;
+	/** The discussions beside its replies; absent from an older host. */
+	discussions?: HarnessDiscussion[];
 	/** The batch the last turn parked for the user's approval, while no turn has decided it. */
 	approval: HarnessApproval | null;
 	/** The newest turn failed to load this agent extension and never ran, until a later turn starts. */
@@ -772,6 +775,8 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "mode-changed"; mode: import("./dev3-agent").Dev3Mode }
 		/** The questions changed: this replaces what the view has. */
 		| { kind: "questions"; questions: HarnessQuestions }
+		/** The discussions changed: this replaces what the view has. */
+		| { kind: "discussions"; discussions: HarnessDiscussion[] }
 		/** The running turn asks before a call that can change things (`approval.live`), or stopped asking (null). */
 		| { kind: "approval"; approval: HarnessApproval | null }
 		/**
@@ -795,7 +800,7 @@ export function editableMessageId(messages: readonly HarnessTranscriptMessage[])
 		const message = messages[index];
 		if (message.role === "compaction") return null;
 		if (message.role !== "user") continue;
-		return message.parts?.some((part) => part.kind === "agent-message" || part.kind === "question") ? null : message.id;
+		return message.parts?.some((part) => part.kind === "agent-message" || part.kind === "question" || part.kind === "discussion") ? null : message.id;
 	}
 	return null;
 }

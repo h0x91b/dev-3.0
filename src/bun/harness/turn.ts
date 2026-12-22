@@ -44,6 +44,7 @@ import { contextManifest } from "./context-manifest";
 import { responseStyleInstruction, responseStyleReminder } from "../../shared/harness-response-style";
 import { branchForEdit, undoUnsentEdit } from "./edit";
 import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-tool";
+import { DISCUSSION_EXTENSION, discussionExtension, type HarnessDiscussionHost } from "./discussion-tool";
 import { askUserIdle, TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
 import { type HarnessContextLimits, isChatgptAstra, limitsForModel, limitsOnWindow, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
 import type { SoftLimit } from "./meter";
@@ -331,6 +332,8 @@ export interface HarnessTurnHooks {
 	askUser?: (call: HarnessAskCall) => Promise<HarnessAskReply>;
 	/** Stores an `offer_task_message` call on the host; without it, or without `request.messageOffers`, the tool does not exist. */
 	callOffer?: HarnessOfferHost["call"];
+	/** Stores a `reply_in_discussion` answer on the host. */
+	replyInDiscussion?: HarnessDiscussionHost;
 }
 
 /**
@@ -353,7 +356,7 @@ export function startHarnessTurn(
 	onEvent: (event: HarnessEvent) => void,
 	hooks: HarnessTurnHooks = {},
 ): HarnessTurnHandle {
-	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, callTaskWatch, askUser, callOffer } = hooks;
+	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, callTaskWatch, askUser, callOffer, replyInDiscussion } = hooks;
 	const confirmQueue = hooks.confirmQueue ?? new ConfirmQueue();
 	const startedAt = performance.now();
 	/** When the turn began, for the meter: this run, unless it goes on with an earlier one's turn. */
@@ -770,6 +773,8 @@ export function startHarnessTurn(
 											askUser: undefined,
 											// Never: a button that speaks for the user is the user's own chat's to offer.
 											callOffer: undefined,
+											// Never: the threads belong to the conversation, and a child sees none.
+											replyInDiscussion: undefined,
 										};
 										return startHarnessTurn(pi, agentDir, child, onChildEvent, childHooks);
 									},
@@ -792,6 +797,7 @@ export function startHarnessTurn(
 				...(request.taskWatch && callTaskWatch && !request.subagent
 					? [{ name: TASK_WATCH_EXTENSION, factory: taskWatchExtension({ call: callTaskWatch, turn: request.compact ? {} : request.taskWatch }) }]
 					: []),
+				...(replyInDiscussion && !request.subagent ? [{ name: DISCUSSION_EXTENSION, factory: discussionExtension(replyInDiscussion) }] : []),
 				...(request.messageOffers && callOffer && !request.subagent && !request.foreignCode ? [{ name: OFFER_EXTENSION, factory: offerExtension(callOffer) }] : []),
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
 				{ name: TOOL_SEARCH_EXTENSION, factory: pi.createToolSearchExtension(), replaceable: true },

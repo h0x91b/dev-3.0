@@ -1247,7 +1247,7 @@ describe("ask-dev3 skill routing", () => {
 		for (const key of [
 			"settings.ownHarness", "settings.categoryAdvancedExperience", "harnessAccounts.add", "harness.migrate", "spawnAgent.handoff", "harness.makePrimary",
 			"harness.permissionsAsk", "harness.permissionsBypass", "harness.abortTool", "harness.upNext", "harness.dockTitle", "harness.chatTextCopyMarkdown",
-			"harness.chatTextComment", "harness.retryTurn", "harnessAccounts.contextLimits", "harness.mcp.title", "settings.harnessResponseStyle", "settings.simplifyMode",
+			"harness.chatTextComment", "harness.chatTextDiscuss", "harness.retryTurn", "harnessAccounts.contextLimits", "harness.mcp.title", "settings.harnessResponseStyle", "settings.simplifyMode",
 			"infoPanel.restoreHidden", "sidebar.hide", "task.hideFromSidebar",
 			"boardView.saved.save", "extensions.install", "extensions.consent.confirm", "extensions.status.active", "extensions.status.untrusted", "extensions.killSwitch",
 		] as const) expect(text, key).toContain(en[key]);

@@ -28,6 +28,7 @@ import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
 import type { HarnessQuestionNote } from "./question-note";
 import { adoptLegacyQuestion } from "./questions";
 import type { HarnessOfferHost } from "./offer-tool";
+import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
 import type { HarnessTaskWatchHost } from "./task-watch-tool";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 
@@ -107,9 +108,11 @@ export interface HarnessTaskTurn {
 	 * What the turn's opening note says about the agent's questions, decided under the lock from the ledger as it is
 	 * then: the notices it tells, and the questions an edit leaves behind. A throw starts nothing.
 	 */
-	question?: (records: LedgerRecord[]) => { note?: HarnessQuestionNote; told?: string[]; dropped?: string[] };
+	question?: (records: LedgerRecord[]) => { note?: HarnessQuestionNote; told?: string[]; dropped?: string[]; droppedDiscussions?: string[] };
 	/** The host's answer to the turn's `ask_user` and `withdraw_question` calls. */
 	onAskUser?: (runId: string, call: HarnessAskCall) => Promise<HarnessAskReply>;
+	/** Stores what the turn's `reply_in_discussion` says. */
+	onDiscussion?: (runId: string, call: HarnessDiscussionCall) => Promise<HarnessDiscussionReply>;
 	/** The turn's numbers as it ends: recorded in its `run-end` for the view's turn footer. */
 	/** Awaited before the run-end is written: the caller may read the session once more for the final numbers. */
 	stats?: () => HarnessTurnStats | undefined | Promise<HarnessTurnStats | undefined>;
@@ -267,6 +270,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(turn.promptPieces?.length ? { prompt: [...turn.promptPieces] } : {}),
 			...(question.told?.length ? { told: question.told } : {}),
 			...(question.dropped?.length ? { droppedQuestions: question.dropped } : {}),
+			...(question.droppedDiscussions?.length ? { droppedDiscussions: question.droppedDiscussions } : {}),
 			...(turn.route ? { route: turn.route } : {}),
 			...(turn.modelPicked ? { modelPicked: true as const } : {}),
 		});
@@ -352,6 +356,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			},
 			turn.onAskUser ? (call) => turn.onAskUser!(runId, call) : undefined,
 			turn.messageOffers?.call,
+			turn.onDiscussion ? (call) => turn.onDiscussion!(runId, call) : undefined,
 		);
 		const delay = retry?.automatic && retry.due ? Math.max(0, retry.due - Date.now()) : 0;
 		const delayed = delay && retry && turn.cancel ? { attempt: retry.attempt, due: retry.due, signal: turn.cancel } : null;

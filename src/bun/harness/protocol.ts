@@ -7,6 +7,7 @@ import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessQuestionNote } from "./question-note";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
 import type { HarnessOfferCall, HarnessOfferReply } from "./offer-tool";
+import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
 import type { HarnessTaskWatchHostCall, HarnessTaskWatchReply, HarnessTaskWatchTurn } from "./task-watch-tool";
 import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessToolAbortOutcome, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
@@ -290,7 +291,9 @@ export type HostToWorker =
 	/** The host's answer to the turn's `ask-user` call `callId`; for a blocking question, once its wait is over. */
 	| { op: "ask-user-reply"; callId: string; reply: HarnessAskReply }
 	/** The host's answer to the turn's `message-offer` call `callId`. */
-	| { op: "message-offer-reply"; callId: string; reply: HarnessOfferReply };
+	| { op: "message-offer-reply"; callId: string; reply: HarnessOfferReply }
+	/** The host's answer to the turn's `discussion` call `callId`. */
+	| { op: "discussion-reply"; callId: string; reply: HarnessDiscussionReply };
 
 /** What a running sign-in shows the user; the provider's own words, relayed as they come. */
 export type HarnessSignInEvent =
@@ -352,7 +355,9 @@ export type WorkerToHost =
 	/** The running turn's model asks the user, or withdraws a question; answered with `ask-user-reply`. */
 	| { type: "ask-user"; runId: string; callId: string; call: HarnessAskCall }
 	/** An `offer_task_message` call; the host answers with `message-offer-reply`. */
-	| { type: "message-offer"; runId: string; callId: string; call: HarnessOfferCall };
+	| { type: "message-offer"; runId: string; callId: string; call: HarnessOfferCall }
+	/** A `reply_in_discussion` call; the host answers with `discussion-reply`. */
+	| { type: "discussion"; runId: string; callId: string; call: HarnessDiscussionCall };
 
 export const HEARTBEAT_INTERVAL_MS = 1_000;
 

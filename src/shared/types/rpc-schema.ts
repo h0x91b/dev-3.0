@@ -40,6 +40,7 @@ import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../
 import type { HarnessContextManifest } from "../harness-context";
 import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../harness-history-search";
 import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
+import type { HarnessDiscussionAnchor } from "../harness-discussions";
 import type { HarnessHistoryPage, HistoryAnchor } from "../harness-history";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
@@ -1130,6 +1131,29 @@ export type AppRPCSchema = {
 			dismissHarnessQuestion: {
 				params: { taskId: string; projectId: string; questionId: string };
 				response: { dismissed: boolean };
+			};
+			/**
+			 * Opens a discussion on text the user selected in a stored reply. `messageId` is the view's id for the message:
+			 * the same one twice opens it once. The agent answers in the thread, never in the main conversation.
+			 */
+			discussHarnessReply: {
+				params: { taskId: string; projectId: string; anchor: HarnessDiscussionAnchor; text: string; messageId: string };
+				response: { discussionId: string };
+			};
+			/** The user's follow-up in a discussion; it opens a resolved one again. */
+			replyHarnessDiscussion: {
+				params: { taskId: string; projectId: string; discussionId: string; text: string; messageId: string };
+				response: { ok: true };
+			};
+			/** Resolves a discussion, or opens it again. It stops no turn: a late answer still arrives in it. */
+			resolveHarnessDiscussion: {
+				params: { taskId: string; projectId: string; discussionId: string; resolved: boolean };
+				response: { ok: true };
+			};
+			/** Asks again with the discussion message `messageId`, whose turn ended without an answer. */
+			retryHarnessDiscussion: {
+				params: { taskId: string; projectId: string; discussionId: string; messageId: string };
+				response: { ok: true };
 			};
 			/** Runs or declines the batch the agent parked (H4b-2a), named by when it parked and its hashes; false when it no longer waits. */
 			decideHarnessApproval: {

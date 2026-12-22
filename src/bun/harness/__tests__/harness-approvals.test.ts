@@ -18,6 +18,7 @@ import {
 	matchParkedCalls,
 	NEVER_ASKED_REASON,
 	piRunsCalls,
+	runsOnlyInItsTurn,
 	PARKED_BATCH_REASON,
 	PARKED_REASON,
 	TOOL_REPLACED_REASON,
@@ -39,6 +40,12 @@ describe("which calls wait for an approval (H4b-2a)", () => {
 		for (const stopReason of ["length", "error", "aborted"]) expect(piRunsCalls({ stopReason })).toBe(false);
 		// pi runs the calls of a message that stopped plainly too: those wait like any other.
 		for (const stopReason of ["toolUse", "stop", undefined]) expect(piRunsCalls({ stopReason })).toBe(true);
+	});
+
+	it("lets only dev3's own discussion tool answer without an approval", () => {
+		expect(isGatedTool("reply_in_discussion", "<inline:dev3-discussions>")).toBe(false);
+		expect(isGatedTool("reply_in_discussion", "/some/extension.ts")).toBe(true);
+		expect(runsOnlyInItsTurn("reply_in_discussion", "<inline:dev3-discussions>")).toBe(true);
 	});
 
 	it("hashes arguments independent of key order, and apart from any change", () => {
