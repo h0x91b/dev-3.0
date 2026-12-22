@@ -33,6 +33,7 @@ import HarnessQueueTray, { type SteerRecallOutcome } from "./HarnessQueueTray";
 import HarnessStashStrip from "./HarnessStashStrip";
 import { HarnessIcon } from "./HarnessIcon";
 import { caretOnFirstLine, caretOnLastLine, type HistoryPrompt } from "./composer-keys";
+import { useKeypadLineBreak } from "./keypad-line-break";
 import { _resetComposerStash, MAX_STASHED_DRAFTS, popStashedDraft, stashDraft, stashedDrafts } from "./composer-stash";
 import { _resetSkillList, reloadHarnessSkills, type SkillReload, useHarnessSkills } from "./skill-list";
 import { CHAT_DRAFT_STORAGE_PREFIX, noteDraftProject, registerUnsentDraftSource, unsentDraftsChanged } from "./unsent-drafts";
@@ -384,6 +385,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const listId = useId();
 	const ownInputRef = useRef<HTMLTextAreaElement>(null);
 	const inputRef = givenInputRef ?? ownInputRef;
+	useKeypadLineBreak(inputRef);
 	const { choice, account } = composer;
 	const accounts = composer.accounts ?? NO_ACCOUNTS;
 	// The settings chip also stands in for an account that can no longer run, when another one can.
