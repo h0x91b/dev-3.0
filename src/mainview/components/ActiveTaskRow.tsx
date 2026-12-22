@@ -272,6 +272,7 @@ function ActiveTaskRow({
 			}}
 			{...contextMenu.handlers}
 			onContextMenu={(e) => {
+				if (!e.currentTarget.contains(e.target as Node)) return;
 				closePreview();
 				contextMenu.handlers.onContextMenu(e);
 			}}

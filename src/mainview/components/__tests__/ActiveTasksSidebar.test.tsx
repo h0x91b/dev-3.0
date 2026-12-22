@@ -738,6 +738,8 @@ function makeTask(overrides?: Partial<Task>): Task {
 		expect(item).toHaveFocus();
 		await user.keyboard("{Shift>}{F10}{/Shift}");
 		expect(screen.queryByTestId("sidebar-task-menu-t1")).not.toBeInTheDocument();
+		await user.pointer({ target: item, keys: "[MouseRight]" });
+		expect(screen.queryByTestId("sidebar-task-menu-t1")).not.toBeInTheDocument();
 	});
 
 	it("lets nested buttons take focus even when returning to the board is disabled", async () => {
