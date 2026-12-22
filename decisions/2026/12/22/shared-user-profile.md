@@ -19,6 +19,8 @@ prototype in `src/bun/prototypes/user-profile/` shows two synthetic agents shari
 | Which agents use it | All of them, terminal agents and dev3 Agent alike. Follows from the notification, not asked separately | Nothing in the design depends on drawing inside a chat |
 | Tasks on someone else's code | May read, never write or suggest | Reviews are heavy reading and benefit most; a leaked level is minor, a planted one is not |
 | How an agent gets it | The values at launch are always written into the agent's starting prompt. A separate CLI command, `dev3 user-profile`, reads fresh values and records new ones | Agents forget to ask, so the values must already be there; the command covers changes made later |
+| What a level is judged by | Questions about the topic first of all: a basic question or "what does this term mean?" points to a low level. Then command of the terminology and behaviour | Questions show gaps most directly |
+| What is not evidence | "Explain it more simply" never lowers a level | The person may be tired or short of time and still know the topic well |
 
 ## Risks
 
@@ -33,6 +35,8 @@ prototype in `src/bun/prototypes/user-profile/` shows two synthetic agents shari
   profile part needs a hard size limit.
 - Anything an agent runs through the CLI is an agent's write. The command must not be able to mark a record as the
   person's own, or the protection of manual records is lost.
+- Judging by behaviour is less certain than by explicit statements, and records apply at once, so wrong levels will happen.
+  The notification has to say what the level was based on.
 
 ## Alternatives considered
 
@@ -47,3 +51,4 @@ prototype in `src/bun/prototypes/user-profile/` shows two synthetic agents shari
 - **Hide the profile from foreign code too (the prototype's rule):** nothing to leak, but every review ignores the person.
 - **Reading on demand only:** always fresh, but agents often forget to look.
 - **Telling running agents about every change:** always current, but interrupts them for small things.
+- **Explicit statements only (recommended, not chosen):** fewer mistakes, but the profile fills slowly.
