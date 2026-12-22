@@ -22,7 +22,7 @@ import { agentPromptLedger } from "./agent-prompt-ledger";
 import { boardRecipientKey, forgetBoardBaseline, forgetObligationsShown } from "./coordinator-board-baselines";
 import { coordinatorTrailer } from "./coordinator-obligations";
 import { harnessConversationKey } from "../shared/harness-chats";
-import { agentMessageView, type ExternalSenderStamp, wrapAgentMessage, wrapExternalSenderMessage } from "../shared/agent-message-envelope";
+import { agentMessageView, type ExternalSenderStamp, wrapAgentMessage, wrapExternalSenderMessage, wrapReminderMessage } from "../shared/agent-message-envelope";
 import type { HarnessInboxOrigin } from "../shared/harness-conversation";
 import { primaryChat, routesToHarness, speaksForTask, targetChatId } from "./harness-sender";
 import type { ExternalSender } from "../shared/external-senders";
@@ -133,10 +133,16 @@ async function currentSender(source: AgentMessageSource): Promise<{ source: Agen
 	}
 }
 
+/** The task's own agent set it: a proven self-reminder, or dev3's one nudge about a missing reply. */
+const isOwnReminder = (message: ScheduledMessage): boolean => !message.source && (!!message.selfReminder || !!message.replyReminder);
+
 /** Only an explicit user origin identifies a human. A missing sender also occurs on automated deliveries. */
 function harnessMessageOrigin(task: Task, message: ScheduledMessage, sender: ExternalSenderStamp | undefined): HarnessInboxOrigin | undefined {
 	if (sender) {
 		return { kind: "agent-message", from: { kind: "external", id: sender.id, label: sender.label }, ...(message.subject ? { subject: message.subject } : {}), body: message.text };
+	}
+	if (isOwnReminder(message)) {
+		return { kind: "agent-message", from: { kind: "reminder", label: "Own reminder" }, ...(message.subject ? { subject: message.subject } : {}), body: message.text };
 	}
 	if (!message.source) return message.origin === "user" && !message.author ? "user" : undefined;
 	const { ref, body, subject } = agentMessageView(message.text, message.source, task.projectId, message.subject);
@@ -264,7 +270,9 @@ async function deliverInTurn(
 		? wrapExternalSenderMessage(message.text, sender, message.subject)
 		: message.source
 			? wrapAgentMessage(message.text, message.source, task.projectId, message.subject, alone, isCoordinatorTask(task))
-			: message.text;
+			: harness && isOwnReminder(message)
+				? wrapReminderMessage(message.text, message.subject)
+				: message.text;
 	// Held message: nothing is typed until the pane goes quiet. Bursts (one agent
 	// writing three in a row, or several peers reporting at once) then become one
 	// agent turn, and no text lands in the middle of the user's own line. See
@@ -280,7 +288,7 @@ async function deliverInTurn(
 	const bodyPath = mod ? sized.stored ?? await saveMessageBody(task, message.text) : sized.stored;
 	const answer = mod
 		? await deliverClaudePeerMessage(task, mod, { id: message.id, text: await withEpilogue(text, epilogue), bodyPath }, releaseCheck, turn?.release)
-		: await deliverAgentPrompt(task, text, target, { hold, epilogue, author: message.author ?? null, hook, harnessOrigin, harness, releaseCheck });
+		: await deliverAgentPrompt(task, text, target, { hold, epilogue, author: message.author ?? null, hook, harnessOrigin, harness, releaseCheck, ...(harness ? { messageId: message.id } : {}) });
 	// Until Claude confirms it, the saved text is the only whole copy, so the log row has to name it.
 	const kept = mod && bodyPath && answer.status !== "delivered";
 	const delivery = kept ? { ...answer, detail: `${answer.detail ?? "not confirmed"}. Its full text is in ${bodyPath}` } : answer;
@@ -666,6 +674,8 @@ export async function scheduleMessage(
 		author?: ScheduledMessageAuthor | null;
 		/** The sending agent when {@link source} cannot name it: it sits in this same task. */
 		from?: ReplySender | null;
+		/** The caller proved it is the dev3 conversation this comes back to. */
+		selfReminder?: boolean;
 		/** Set the sender's reminder too; its timer starts when this message is delivered. */
 		reminder?: ReplyReminderRequest | null;
 	},
@@ -729,6 +739,7 @@ async function queueMessage(
 		...(input.author ? { author: input.author } : {}),
 		...(input.from && !input.source ? { from: input.from } : {}),
 		...(startsReminder ? { startsReminder } : {}),
+		...(input.selfReminder && !input.source ? { selfReminder: true as const } : {}),
 	};
 	const { task: updated } = await data.updateTaskWith<void>(project, task.id, (current) => {
 		const queue = current.scheduledMessages ?? [];
@@ -878,6 +889,8 @@ export async function sendMessageImmediately(
 		releaseCheck?: AgentPromptReleaseCheck;
 		/** The sending agent, matched against the reminders the recipient has set for it. */
 		from?: ReplySender | null;
+		/** The caller proved it is the dev3 conversation this goes to. */
+		selfReminder?: boolean;
 		/** Remind the sender once if no message comes back in time. */
 		reminder?: ReplyReminderRequest | null;
 		/** Sent with `dev3 message`: agent traffic even when no sender could be identified. */
@@ -937,6 +950,7 @@ async function sendNow(
 		at: "",
 		target: normalizeTarget(target),
 		...(source && !external ? { source } : {}),
+		...(opts.selfReminder && !source && !external ? { selfReminder: true as const } : {}),
 		...(origin ? { origin } : {}),
 		...(opts.author ? { author: opts.author } : {}),
 	};

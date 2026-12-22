@@ -1,5 +1,7 @@
 # Other agents' messages steer a running harness turn
 
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/own-reminders-steer-a-running-turn.md`: the agent's own reminders now have a recorded sender and steer too.
+
 Superseded in part on 2026-12-22 by `decisions/2026/12/22/ask-user-async-by-default.md`: a run that asked goes on, so it takes agent steers like any other run.
 
 Superseded in part on 2026-12-21 by `decisions/2026/12/21/harness-agent-messages-beside-waiting-question.md`: a run beside a waiting question now takes agent steers (`TaskTurn.beside` is gone), and an idle task sends them beside the question instead of holding them for its answer.

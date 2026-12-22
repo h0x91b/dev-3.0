@@ -64,6 +64,11 @@ export interface ScheduledMessage {
 	startsReminder?: { taskId: string; projectId: string; messageId: string };
 	/** The sending agent when it sits in this same task, where {@link source} is absent. */
 	from?: ReplySender;
+	/**
+	 * Stamped by the app when a dev3 conversation proved it wrote this to itself. A caller that proves
+	 * nothing is never stamped, so its text keeps waiting for the run to end. Additive.
+	 */
+	selfReminder?: true;
 }
 
 /** Whose message a reminder waits for. */

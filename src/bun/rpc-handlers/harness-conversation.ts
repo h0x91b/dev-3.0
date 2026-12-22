@@ -232,7 +232,7 @@ async function harnessTask(params: { projectId: string; taskId: string }): Promi
 export async function enqueueHarnessPrompt(
 	task: Task,
 	text: string,
-	options: { first?: boolean; origin?: HarnessInboxOrigin; chatId?: string } = {},
+	options: { first?: boolean; origin?: HarnessInboxOrigin; chatId?: string; id?: string } = {},
 ): Promise<{ id: string }> {
 	const { chatId, ...delivery } = options;
 	const { project, task: fresh } = await harnessTask({ projectId: task.projectId, taskId: harnessConversationKey(task.id, chatId) });

@@ -109,6 +109,12 @@ async function boundReminder(
 	return { ...wanted, author, ...(ownChat ? { target: { kind: "pane", paneId: chatAgentHandle(ownChat) } } : {}) };
 }
 
+/** Did a dev3 conversation of this task prove it writes to itself? Without the proof nothing vouches that no one else did. */
+function writesToItself(params: Record<string, unknown>, task: Task, source: AgentMessageSource | null): boolean {
+	if (source || params.sourceTaskId !== task.id || params.agentHandle != null) return false;
+	return provenDev3Agent(task, params) || !!sendingChatId(task, params);
+}
+
 function refuseSenderReminder(params: Record<string, unknown>): void {
 	if (params.remindInMs !== undefined || params.remindNever !== undefined || params.remindText !== undefined) {
 		throw new Error("--as-sender cannot be combined with --remind-me-in: a reminder goes to an agent inside dev3. Nothing was sent.");
@@ -145,6 +151,7 @@ export const messageHandlers: Record<string, Handler> = {
 			fromCli: true,
 			...(from ? { from } : {}),
 			...(reminder ? { reminder } : {}),
+			...(!externalSender && writesToItself(params, task, source) ? { selfReminder: true } : {}),
 		});
 		return {
 			delivered: true,
@@ -197,7 +204,7 @@ export const messageHandlers: Record<string, Handler> = {
 				senderEvidenceOf(params),
 			)
 			: null);
-		const updated = await scheduleMessageCore(project, task, { text: await absolutizeSenderPaths(text, source, project.id), at, source, subject, author, ...(pinned ? { target: pinned } : {}), ...(from ? { from } : {}), ...(reminder ? { reminder } : {}) });
+		const updated = await scheduleMessageCore(project, task, { text: await absolutizeSenderPaths(text, source, project.id), at, source, subject, author, ...(pinned ? { target: pinned } : {}), ...(from ? { from } : {}), ...(reminder ? { reminder } : {}), ...(writesToItself(params, task, source) ? { selfReminder: true } : {}) });
 		const queue = updated.scheduledMessages ?? [];
 		// Appended under the tasks-file lock, so the returned queue ends with ours.
 		const queued = queue[queue.length - 1];

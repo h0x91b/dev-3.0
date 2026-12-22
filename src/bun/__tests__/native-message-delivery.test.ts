@@ -152,7 +152,7 @@ describe("a long message to a dev3 conversation arrives whole, as text", () => {
 		expect(text).toContain('id="rv-0003-c0ffee"');
 		expect(text).toContain("/Users/x/.dev3.0/data/proj/images/экран-3-markers.png");
 		expect(text).toContain("Маркер 2: заголовок обрезан");
-		expect(options).toEqual({ origin: "user" });
+		expect(options).toEqual({ origin: "user", id: expect.any(String) });
 		expect(result).toMatchObject({ status: "held", reason: AGENT_PROMPT_QUEUED_FOR_HARNESS, spilledPath: null });
 		expect(spilledFiles(task)).toEqual([]);
 		const [row] = readAgentMessageLog(project).rows;

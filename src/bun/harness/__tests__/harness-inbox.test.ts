@@ -39,6 +39,15 @@ const end = (runId = "r", promptSent?: boolean): LedgerRecord => ({
 const files = (dir: string) => readdirSync(join(dir, INBOX_DIR));
 
 describe("harness inbox", () => {
+	it("reads a message two processes filed at the same moment as one, and removes both files with it", () => {
+		const dir = fresh();
+		for (const second of [1, 2]) enqueueInbox(dir, "reminder", { id: "scheduled-1", now: new Date(`2026-12-22T00:00:0${second}Z`) });
+		expect(files(dir)).toHaveLength(2);
+		expect(readInbox(dir, []).map((message) => message.id)).toEqual(["scheduled-1"]);
+		removeInboxMessages(dir, ["scheduled-1"]);
+		expect(files(dir)).toEqual([]);
+	});
+
 	it("reads messages back in arrival order, even within one millisecond", () => {
 		const dir = fresh();
 		const at = new Date("2026-12-12T00:00:00Z");

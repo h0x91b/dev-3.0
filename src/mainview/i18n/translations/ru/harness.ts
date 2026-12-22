@@ -68,6 +68,7 @@ const harness = {
 	"harness.timelineAnswer": "Ответ",
 	"harness.you": "Вы",
 	"harness.peerAgent": "Другой агент",
+	"harness.ownReminder": "Напоминание агента",
 	"harness.trafficFrom": "От",
 	"harness.questionHeading": "Агент спрашивает",
 	"harness.decisionMarker_one": "Ждёт вас · {count} решение, над полем сообщения",
