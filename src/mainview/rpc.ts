@@ -722,6 +722,14 @@ function initBrowserApi(): ApiShape {
 			return { url: `${wsProtocol}//${window.location.host}/pty?session=project-${params.projectId}`, created };
 		},
 
+		async getPanePtyUrl(params: { taskId: string; paneId: string }): Promise<{ url: string } | { gone: true }> {
+			const result = await rpcRequest("getPanePtyUrl", params);
+			if ("gone" in result) return result;
+			// Same reason as above. Only the host knows the pane's session key, so keep that.
+			const session = new URL(result.url).searchParams.get("session")!;
+			return { url: `${wsProtocol}//${window.location.host}/pty?session=${encodeURIComponent(session)}` };
+		},
+
 		async getAccountLoginPtyUrl(params: { sessionKey: string }): Promise<string> {
 			// Same reason as above: the host's loopback URL means nothing on this device.
 			await rpcRequest("getAccountLoginPtyUrl", params);
