@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { CANCELLED_TOOL_REASON, cancelGuard, projectSessionEvent, projectTrustFor, thinkingLevelFor } from "../turn";
-import { withoutTerminalSkills } from "../skills";
 
 describe("projectTrustFor", () => {
 	it("is false by default: nobody is there to answer a trust prompt", () => {
@@ -64,13 +63,6 @@ describe("cancelGuard", () => {
 		expect(handlers.get("tool_call")?.({}, { abort })).toEqual({ block: true, reason: CANCELLED_TOOL_REASON, terminate: true });
 		handlers.get("agent_start")?.({}, { abort });
 		expect(abort).toHaveBeenCalledOnce();
-	});
-});
-
-describe("withoutTerminalSkills (H4c)", () => {
-	it("drops the terminal agent's dev3 skills and keeps every other skill and diagnostic", () => {
-		const base = { skills: [{ name: "dev3" }, { name: "dev3-tmux" }, { name: "dev3-artifact" }, { name: "review" }], diagnostics: [{ message: "x" }] };
-		expect(withoutTerminalSkills(base)).toEqual({ skills: [{ name: "dev3-artifact" }, { name: "review" }], diagnostics: [{ message: "x" }] });
 	});
 });
 

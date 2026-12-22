@@ -6,7 +6,7 @@ The composer read its skill list once per app launch, so a skill installed later
 
 ## Investigation
 
-A report that `/ide` offered only `video-*` while `ideation` sat in the worktree's `.agents/skills` was a different fault: `harnessLoaderSources` sets `noSkills` and passes `~/.agents/skills` and dev3's own folder only, so project skills reached neither the composer nor the model, with `projectTrusted` on or off. A refresh cannot fix that; loading them is separate work. The `composer-commands` contract scenario shows the turn side: an unchanged folder resends the previous request byte for byte as a prefix, and a real change replaces the system message alone.
+A report that `/ide` offered only `video-*` while `ideation` sat in the worktree's `.agents/skills` was a different fault: `harnessLoaderSources` sets `noSkills` and passes `~/.agents/skills` and dev3's own folder only, so project skills reached neither the composer nor the model, with `projectTrusted` on or off. A refresh cannot fix that; `harness-project-skills` loads them. The `composer-commands` contract scenario shows the turn side: an unchanged folder resends the previous request byte for byte as a prefix, and a real change replaces the system message alone.
 
 ## Decision
 
@@ -17,7 +17,7 @@ A report that `/ide` offered only `video-*` while `ideation` sat in the worktree
 
 ## Risks
 
-A dropped connection hides a trust change until the next answer, so an old name may be offered meanwhile; suggestions grant nothing, and what a turn loads is decided on the host. The composer lists one folder level, while pi also reads nested skills and loose `.md` files in the root, as before. A changed skill costs one prompt-cache miss, which happened before this change too.
+A dropped connection hides a trust change until the next answer, so an old name may be offered meanwhile; suggestions grant nothing, and what a turn loads is decided on the host. A changed skill costs one prompt-cache miss, which happened before this change too.
 
 ## Alternatives considered
 

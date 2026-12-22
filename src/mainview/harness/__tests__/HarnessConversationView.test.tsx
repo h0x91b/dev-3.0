@@ -136,7 +136,7 @@ beforeEach(() => {
 	request.dismissHarnessQuestion.mockResolvedValue({ dismissed: true });
 	request.decideHarnessApproval.mockResolvedValue({ decided: true });
 	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [{ id: "probe", status: "active" }] });
-	request.listHarnessSkills.mockResolvedValue({ scope: "shared", skills: [{ name: "tdd", description: "Test first", source: "agents" }] });
+	request.listHarnessSkills.mockResolvedValue({ scope: "own:/w", skills: [{ name: "tdd", description: "Test first", source: "global" }] });
 	request.compactHarnessConversation.mockResolvedValue({ runId: "run-c" });
 	request.listHarnessModels.mockResolvedValue([]);
 	request.getHarnessUsage.mockResolvedValue(NO_USAGE);
@@ -2871,12 +2871,29 @@ describe("composer commands and skills (H8 item 6)", () => {
 		fireEvent.change(input(), { target: { value, selectionStart: caret, selectionEnd: caret } });
 	};
 	const SKILLS = [
-		{ name: "better-ui", description: "Polish the interface", source: "agents" },
-		{ name: "tdd", description: "Test first", source: "agents" },
+		{ name: "better-ui", description: "Polish the interface", source: "global" },
+		{ name: "tdd", description: "Test first", source: "global" },
 	];
 
+	it("asks for this task's skills, says where each comes from, and offers a replaced global one only by its source", async () => {
+		request.listHarnessSkills.mockResolvedValue({ scope: "own:/w", skills: [
+			{ name: "research", description: "Project research", source: "project" },
+			{ name: "research", description: "My research", source: "global", shadowed: true as const },
+		] });
+		renderView();
+		await screen.findByTestId("harness-composer");
+		await waitFor(() => expect(request.listHarnessSkills).toHaveBeenCalledWith(ids));
+		type("/rese");
+		await waitFor(() => expect(listbox()).not.toBeNull());
+		expect(options()).toEqual(["/skill:researchProject researchProject"]);
+		type("/skill:global:rese");
+		await waitFor(() => expect(options()).toEqual(["/skill:global:researchMy researchGlobal"]));
+		fireEvent.keyDown(input(), { key: "Enter" });
+		expect(input().value).toBe("/skill:global:research ");
+	});
+
 	it("completes a skill at the caret inside a message with the keyboard, keeping the rest of the draft and sending nothing", async () => {
-		request.listHarnessSkills.mockResolvedValue({ scope: "shared", skills: SKILLS });
+		request.listHarnessSkills.mockResolvedValue({ scope: "own:/w", skills: SKILLS });
 		renderView();
 		await screen.findByTestId("harness-composer");
 		await waitFor(() => expect(request.listHarnessSkills).toHaveBeenCalled());
@@ -2897,7 +2914,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 	});
 
 	it("completes the mention under the caret with the pointer or Tab in a multiline draft with several mentions", async () => {
-		request.listHarnessSkills.mockResolvedValue({ scope: "shared", skills: SKILLS });
+		request.listHarnessSkills.mockResolvedValue({ scope: "own:/w", skills: SKILLS });
 		renderView();
 		await screen.findByTestId("harness-composer");
 		await waitFor(() => expect(request.listHarnessSkills).toHaveBeenCalled());
@@ -2920,7 +2937,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 	});
 
 	it("opens nothing on a slash inside a URL or a path, and Escape still dismisses a mention", async () => {
-		request.listHarnessSkills.mockResolvedValue({ scope: "shared", skills: SKILLS });
+		request.listHarnessSkills.mockResolvedValue({ scope: "own:/w", skills: SKILLS });
 		renderView();
 		await screen.findByTestId("harness-composer");
 		await waitFor(() => expect(request.listHarnessSkills).toHaveBeenCalled());
@@ -2953,7 +2970,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 	const neverSent = () => {
 		for (const call of ["sendHarnessMessage", "steerHarnessMessage", "queueHarnessMessage", "abortHarnessTurn", "compactHarnessConversation"] as const) expect(request[call]).not.toHaveBeenCalled();
 	};
-	const skillList = (...names: string[]) => ({ scope: "shared", skills: names.map((name) => ({ name, description: name, source: "agents" })) });
+	const skillList = (...names: string[]) => ({ scope: "own:/w", skills: names.map((name) => ({ name, description: name, source: "global" })) });
 
 	it("runs /reload-skills while the agent works: a warm list is read again and nothing is sent, steered, queued or stopped", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-9" }));
@@ -2980,7 +2997,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 		type("/reload-skills");
 		fireEvent.keyDown(input(), { key: "Enter" });
 		await waitFor(() => expect(screen.getByTestId("harness-skills-note")).toHaveTextContent("The list hasn't changed. 1 skill available."));
-		request.listHarnessSkills.mockResolvedValue({ scope: "shared", skills: null, error: "EMFILE" });
+		request.listHarnessSkills.mockResolvedValue({ scope: "own:/w", skills: null, error: "EMFILE" });
 		type("/reload-skills");
 		fireEvent.keyDown(input(), { key: "Enter" });
 		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Couldn't check the skills, so the list may be out of date: EMFILE");
@@ -4535,7 +4552,7 @@ describe("steering a running turn and queueing for after it", () => {
 	});
 
 	it("lets Tab complete an open mention while the agent works, and queues the draft once the picker is closed", async () => {
-		request.listHarnessSkills.mockResolvedValue({ scope: "shared", skills: [{ name: "better-ui", description: "Polish the interface", source: "agents" }] });
+		request.listHarnessSkills.mockResolvedValue({ scope: "own:/w", skills: [{ name: "better-ui", description: "Polish the interface", source: "global" }] });
 		request.getHarnessConversation.mockResolvedValue(running());
 		renderView();
 		await screen.findByTestId("harness-stop");

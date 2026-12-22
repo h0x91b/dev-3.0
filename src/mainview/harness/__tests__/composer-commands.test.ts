@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { completeSuggestion, composerSuggestions, formatTokens, formatTokensDown, matchModel, parseComposerCommand, suggestionToken } from "../composer-commands";
 
 const skills = [
-	{ name: "tdd", description: "Test first", source: "agents" as const },
-	{ name: "compact-notes", description: "", source: "agents" as const },
+	{ name: "tdd", description: "Test first", source: "global" as const },
+	{ name: "compact-notes", description: "", source: "global" as const },
 ];
 
 describe("composer commands", () => {
@@ -63,6 +63,23 @@ describe("composer commands", () => {
 		expect(composerSuggestions("comp", skills, { commands: false }).map((item) => item.label)).toEqual(["/skill:compact-notes"]);
 		expect(composerSuggestions("", skills, { commands: false }).map((item) => item.label)).toEqual(["/skill:tdd", "/skill:compact-notes"]);
 		expect(composerSuggestions("usage", skills, { commands: false })).toEqual([]);
+	});
+
+	it("offers one row per name, the project's over a global one, and the replaced one only once global: is typed", () => {
+		const both = [
+			{ name: "video-x", description: "", source: "global" as const },
+			{ name: "ideation", description: "", source: "project" as const },
+			{ name: "research", description: "p", source: "project" as const },
+			{ name: "research", description: "g", source: "global" as const, shadowed: true as const },
+		];
+		const labels = (query: string) => composerSuggestions(query, both).map((item) => item.label);
+		expect(labels("ide")).toEqual(["/skill:ideation", "/skill:video-x"]);
+		expect(labels("rese")).toEqual(["/skill:research"]);
+		expect(labels("project:")).toEqual(["/skill:project:ideation", "/skill:project:research"]);
+		expect(labels("skill:global:re")).toEqual(["/skill:global:research"]);
+		expect(composerSuggestions("rese", both)[0]).toMatchObject({ source: "project", description: "p" });
+		expect(labels("skill:")).toEqual(["/skill:video-x", "/skill:ideation", "/skill:research"]);
+		expect(labels("global:")).toEqual(["/skill:global:video-x", "/skill:global:research"]);
 	});
 
 	it("parses a whole message that is a command, and nothing else", () => {

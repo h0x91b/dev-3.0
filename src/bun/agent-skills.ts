@@ -3,7 +3,8 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
-import { harnessSkillsDir } from "./harness/skills";
+import { harnessSkillsDir } from "./harness/skill-catalog";
+import { CLAUDE_SKILL_NAMES } from "../shared/dev3-skill-names";
 import { HARNESS_UI_BLOCKS_SKILL_CONTENT, HARNESS_UI_BLOCKS_SKILL_NAME } from "../shared/harness-ui-blocks-skill";
 import { HARNESS_CHARTS_SKILL_CONTENT, HARNESS_CHARTS_SKILL_NAME } from "../shared/harness-charts-skill";
 import { renderConfigFieldTable } from "../shared/config-schema";
@@ -1381,7 +1382,7 @@ Under the hood the agent uses \`dev3 pane run\` / \`dev3 pane logs\` (either bac
 - **Subagents → just ask for them.** "Send scouts to read these three modules": up to four run at once inside the same turn, as workers or read-only scouts, and only their final answer returns to the agent. They share the worktree and the chat's permissions and cannot ask you questions. Work that needs its own branch or outlives the turn is a separate task instead.
 - **"Is it running out of context?" → the meter beside Send.** The agent trims its own context when warned (at 80% by default) and is compacted near the limit; the conversation you see stays complete. \`/compact\` does it now, with instructions if you add them. Thresholds: **Context limits** on its account in Settings → Accounts.
 - **Interrupted, crashed, updated → usually nothing to do.** Temporary provider errors retry up to three times, then offer **Retry**. An app update waits for working chats and unsent drafts. After a crash dev3 asks the agent, once, to check what finished and continue. When it cannot tell safely, it asks you for a follow-up instead of rerunning tools. A hibernated chat keeps messages until you wake it.
-- **What it reads.** Your \`~/.agents/AGENTS.md\`, the project's own instructions, and skills from \`~/.agents/skills\` (type \`/\`). The list refreshes hourly while the chat is open; \`/reload-skills\` checks for new, edited and deleted ones now, even while it works. A skill that lives only in \`~/.claude/skills\` is not offered. For tools from an MCP server: Settings → Extensions → **MCP servers**, each off until you approve it, never loaded on someone else's code. A repo's \`.mcp.json\` is not read.
+- **What it reads.** Your \`~/.agents/AGENTS.md\`, the project's own instructions, and skills (type \`/\`) from \`~/.agents/skills\` and from the task's own \`.agents/skills\` and \`.claude/skills\`. A project skill replaces a global one of the same name; \`/skill:global:<name>\` still reaches it. Someone else's code brings no skills. The list refreshes hourly while the chat is open; \`/reload-skills\` checks for new, edited and deleted ones now, even while it works. A skill only in \`~/.claude/skills\` is not offered. For tools from an MCP server: Settings → Extensions → **MCP servers**, each off until you approve it, never loaded on someone else's code. A repo's \`.mcp.json\` is not read.
 
 ## More than one agent
 
@@ -1902,19 +1903,6 @@ const SHARE_ARTIFACT_SKILL_DIRS = [
 	".config/opencode/skills/dev3-share-artifact",
 	".omp/agent/skills/dev3-share-artifact",
 ];
-
-/** Claude Code skills by name, installed under `<claude config dir>/skills/`. */
-export const CLAUDE_SKILL_NAMES = [
-	"dev3",
-	"dev3-project-config",
-	"dev3-tmux",
-	"dev3-extensions",
-	"dev3-bug-hunter",
-	"ask-dev3",
-	"dev3-artifact",
-	"dev3-share-artifact",
-	"dev3-coordinator",
-] as const;
 
 /**
  * Files per Claude skill. dev3's own SKILL.md is short (the protocol lives in the

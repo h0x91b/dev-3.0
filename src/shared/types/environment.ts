@@ -121,12 +121,23 @@ export interface AgentSkillInfo {
 	source: "agents" | "claude" | "codex";
 }
 
-/** The skills a dev3 Agent turn of one task loads, for its composer. */
+/** Where a skill of a dev3 Agent comes from: dev3 itself, the task's worktree, or the user's `~/.agents/skills`. */
+export type HarnessSkillSource = "dev3" | "project" | "global";
+
+/** One row of the composer's skill list. `name` and `source` together are unique. */
+export interface HarnessSkillInfo {
+	name: string;
+	description: string;
+	source: HarnessSkillSource;
+	/** A global skill the project's own replaces: offered only once `global:` is typed. */
+	shadowed?: true;
+}
+
 export interface HarnessSkillList {
-	/** Opaque: whose skills these are and under what trust. A list from another scope is never kept in its place. */
+	/** Whose skills these are and under what trust; opaque. A list kept from another scope must not be shown. */
 	scope: string;
-	/** Null when the read failed in passing: the last good list of the same scope still stands. */
-	skills: AgentSkillInfo[] | null;
+	/** Null when a read failed for now: the last good list of the same scope still stands. */
+	skills: HarnessSkillInfo[] | null;
 	/** Why it failed: an errno code, never a path. */
 	error?: string;
 }

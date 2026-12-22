@@ -5,7 +5,7 @@
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import type { HarnessMcpLaunch } from "./mcp-servers";
 import { failedAgentExtension } from "./trusted-tier";
-import { harnessSkillsDir } from "./skills";
+import { harnessSkillsDir } from "./skill-catalog";
 import { clearInput, recoveryFor, type RetryInput, type RetryPlan, saveInput } from "./recovery";
 import { MAX_RETRIES, waitToRetry } from "./retry";
 import { findHarnessSessionFile, readHarnessTranscript } from "./transcript";

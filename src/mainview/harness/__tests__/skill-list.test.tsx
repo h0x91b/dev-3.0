@@ -9,7 +9,7 @@ const request = vi.hoisted(() => ({ listHarnessSkills: vi.fn() }));
 vi.mock("../../rpc", () => ({ api: { request } }));
 
 const MINUTE = 60_000;
-const skill = (name: string, description = name) => ({ name, description, source: "agents" as const });
+const skill = (name: string, description = name) => ({ name, description, source: "global" as const });
 const list = (...names: string[]): HarnessSkillList => ({ scope: "trusted", skills: names.map((name) => skill(name)) });
 const reads = () => request.listHarnessSkills.mock.calls.length;
 const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
@@ -169,6 +169,19 @@ describe("failures, trust and crossing reads", () => {
 		await expect(first).resolves.toEqual({ outcome: "superseded" });
 		await advance(0);
 		expect(result.current).toEqual(["new"]);
+	});
+
+	it("reports a project skill that replaces a global one, or goes away again, as one changed name", async () => {
+		const project = { ...skill("tdd", "ours"), source: "project" as const };
+		const both = { scope: "trusted", skills: [project, { ...skill("tdd"), shadowed: true as const }] };
+		const { result } = renderHook(() => useHarnessSkills("p1", "t1"));
+		await advance(0);
+		request.listHarnessSkills.mockResolvedValue(both);
+		await expect(act(() => reloadHarnessSkills("p1", "t1"))).resolves.toEqual({ outcome: "done", count: 1, added: [], removed: [], changed: ["tdd"] });
+		expect(result.current).toEqual(both.skills);
+		request.listHarnessSkills.mockResolvedValue(list("tdd"));
+		await expect(act(() => reloadHarnessSkills("p1", "t1"))).resolves.toEqual({ outcome: "done", count: 1, added: [], removed: [], changed: ["tdd"] });
+		expect(result.current).toEqual([skill("tdd")]);
 	});
 
 	it("shares one read between a due list and every wake-up that lands meanwhile", async () => {

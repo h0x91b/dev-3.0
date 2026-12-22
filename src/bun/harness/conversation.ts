@@ -963,6 +963,8 @@ export class HarnessConversations {
 	private handSteer(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, message: InboxMessage, steer: TurnSteer): boolean {
 		const runId = entry.runId;
 		if (!runId || !entry.worker || !this.takesSteers(entry)) return false;
+		// Marked as someone else's code since the turn began: the turn still holds the project's skills, so `/skill:` waits for the next one.
+		if (task.foreignCode && !entry.foreignCode) return false;
 		appendLedger(this.dir(project, task.id), { type: "steer", runId, at: new Date().toISOString(), inbox: message.id, ...(message.pieces?.length ? { prompt: message.pieces } : {}) });
 		entry.steers.set(message.id, steer);
 		// A worker that no longer runs it never takes it: its run-end names it undelivered and it waits again.

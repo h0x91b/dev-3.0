@@ -62,6 +62,8 @@ const SCENARIOS = [
 	"foreign-trust",
 	"global-agents",
 	"trusted-tier",
+	"project-skills",
+	"project-skill-pins",
 	"account-dir-resources",
 	"deadlines",
 	"heartbeat",
@@ -1674,6 +1676,116 @@ describe("the user's ~/.agents/AGENTS.md in every turn's first model request", (
 			expect(turn.systems[0]).not.toContain(GLOBAL);
 			expect(turn.systems[0]).toContain("CONTRACT-PROJECT-AGENTS-MD");
 		}
+	});
+});
+
+describe("project skills on the real worker", () => {
+	type SkillTurn = { outcome: string; text: string; systems: string[]; listed: string[][] };
+	type Out = Record<"plain" | "again" | "bare" | "project" | "global" | "otherTask" | "backHere" | "child" | "reloaded" | "foreign" | "foreignSneaky" | "foreignResearch" | "changed", SkillTurn> & { reload: string; typed: string[]; rows: string[]; locked: string[][]; parity: { pi: unknown[]; dev3: unknown[] } };
+	const at = (name: string) => `${name} /worktree/.agents/skills/${name}/SKILL.md`;
+	const OWN = [at("ideation"), at("ideation-2"), at("research")];
+	const GLOBAL = ["video-x /home/.agents/skills/video-x/SKILL.md"];
+	const out = () => output<Out>("project-skills");
+
+	it("lists the worktree's skills once each beside the user's, in one order, with a byte-identical prompt while nothing changes", () => {
+		const { plain, again, rows } = out();
+		expect(plain.listed).toEqual([[...OWN, ...GLOBAL]]);
+		expect(again.systems).toEqual(plain.systems);
+		expect(rows).toEqual(["project:ideation", "project:ideation-2", "project:research", "global:research shadowed", "global:video-x"]);
+	});
+
+	it("expands a shared name to the project's body, and either source's when it is named; the chat shows what was typed", () => {
+		const { bare, project, global, typed } = out();
+		expect(bare.text).toContain("PROJECT-BODY-research");
+		expect(project.text).toContain("PROJECT-BODY-research");
+		expect(global.text).toContain("GLOBAL-BODY-research");
+		for (const turn of [bare, project]) expect(turn.text).not.toContain("GLOBAL-BODY");
+		expect(global.text).not.toContain("PROJECT-BODY");
+		expect(typed.slice(2)).toEqual(["/skill:research one", "/skill:project:research two", "/skill:global:research three"]);
+		expect(JSON.stringify(out())).not.toContain("STALE-CHECKOUT");
+	});
+
+	it("keeps another task on the same worker to its own worktree", () => {
+		const { otherTask, backHere } = out();
+		expect(otherTask.listed).toEqual([["other-only /other-worktree/.agents/skills/other-only/SKILL.md", "research /home/.agents/skills/research/SKILL.md", ...GLOBAL]]);
+		expect(otherTask.text).toBe("/skill:ideation x");
+		expect(backHere.text).toContain("PROJECT-BODY-ideation-2");
+	});
+
+	it("gives a subagent the same skills, and keeps them after an extension reloads the loader", () => {
+		const { child, reload, reloaded } = out();
+		expect(child.listed.length).toBeGreaterThan(1);
+		for (const listed of child.listed) expect(listed).toEqual([...OWN, ...GLOBAL]);
+		expect(reload).toBe("settled");
+		expect(reloaded.listed).toEqual([[...OWN, ...GLOBAL]]);
+	});
+
+	it("loads none of them on someone else's code, by name, by source or through a link, in the same chat", () => {
+		const { foreign, foreignSneaky, foreignResearch } = out();
+		for (const turn of [foreign, foreignSneaky, foreignResearch]) expect(turn.listed).toEqual([["research /home/.agents/skills/research/SKILL.md", ...GLOBAL]]);
+		expect(foreign.text).toBe("/skill:project:ideation x");
+		expect(foreignSneaky.text).toBe("/skill:sneaky x");
+		expect(foreignResearch.text).toContain("GLOBAL-BODY-research");
+	});
+
+	it("sees an added and a deleted skill on the next turn", () => {
+		expect(out().changed.listed).toEqual([[at("added"), at("ideation"), at("research"), ...GLOBAL]]);
+	});
+
+	it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("calls a folder it cannot read failed, never empty", () => {
+		// The project's is seen twice: `.claude/skills` links to it.
+		expect(out().locked).toEqual([["EACCES"], ["EACCES", "EACCES"]]);
+	});
+
+	it("scans a folder exactly as pi does", () => {
+		const { parity } = out();
+		expect(parity.pi).toHaveLength(7);
+		expect(parity.dev3).toEqual(parity.pi);
+	});
+});
+
+describe("pins when a project skill replaces a global one", () => {
+	type PinTurn = { outcome: string; tools: string[]; said: string; bodies: { project: number; global: number; ideation: number }; listed: string[] };
+	const out = () => output<Record<"both" | "kept" | "revoked" | "removed" | "bare" | "invoked" | "replaced", PinTurn>>("project-skill-pins");
+	const CHANGED = "research was pinned but is not restored: its file changed since you loaded it";
+
+	it("lists one research, loads it once under either of its names, and the global one only by its source", () => {
+		const { both, kept } = out();
+		expect(both.listed).toEqual(["ideation", "research"]);
+		expect(both.tools[0]).toContain("PROJECT-BODY-research");
+		expect(both.tools[1]).toContain("research is already loaded");
+		expect(both.tools[2]).toContain("Loaded global:research");
+		expect(both.tools[3]).toContain("global:research: loaded, pinned");
+		expect(both.bodies).toEqual({ project: 1, global: 1, ideation: 0 });
+		expect(kept.bodies).toEqual({ project: 1, global: 1, ideation: 0 });
+	});
+
+	it("puts no project body back once the task is someone else's code, and loads none by name", () => {
+		const { revoked } = out();
+		expect(revoked.listed).toEqual(["research"]);
+		expect(revoked.bodies).toEqual({ project: 0, global: 1, ideation: 0 });
+		expect(revoked.said).toContain(CHANGED);
+		expect(revoked.said).toContain("ideation was pinned but is not restored: it is no longer in your catalog");
+		expect(revoked.tools[1]).toContain("is not a skill in your catalog");
+		expect(revoked.tools[2]).toContain("GLOBAL-BODY-research");
+	});
+
+	it("means the global one once the project's is deleted, never by a pin on the old file, and keeps a pin on global:", () => {
+		const { removed, bare, invoked } = out();
+		expect(removed.listed).toEqual(["ideation", "research"]);
+		expect(removed.said).toContain(CHANGED);
+		expect(removed.bodies).toEqual({ project: 0, global: 1, ideation: 0 });
+		expect(removed.tools[0]).toContain("global:research: loaded, pinned");
+		expect(removed.tools[1]).toContain("global:research is unloaded and unpinned");
+		expect(bare.said).toContain(CHANGED);
+		expect(bare.tools[0]).toContain("GLOBAL-BODY-research");
+		expect(invoked.bodies).toEqual({ project: 0, global: 1, ideation: 0 });
+	});
+
+	it("does not restore a pinned global one under a name a new project skill took", () => {
+		const { replaced } = out();
+		expect(replaced.said).toContain(CHANGED);
+		expect(replaced.bodies).toEqual({ project: 1, global: 0, ideation: 0 });
 	});
 });
 
