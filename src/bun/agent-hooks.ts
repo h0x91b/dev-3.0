@@ -29,6 +29,12 @@ import { symlinkOnWritePath } from "../shared/symlink-write-guard";
 import { buildAgySkillContent } from "./agent-skills";
 import { quoteIfUnsafe } from "../shared/agent-adapters/shell";
 import { writeOmpStatusExtension } from "../shared/omp-status-extension";
+import { CLAUDE_INBOX_TAKE } from "../shared/claude-inbox";
+import { CLAUDE_MOD_MIN_VERSION, writeClaudeMod } from "../shared/claude-mod";
+import { isCliVersionAtLeast, parseCliVersion } from "../shared/agent-model-cli-requirements";
+import { claudeAcceptsMod } from "./claude-mod-preflight";
+import { detectClaudeVersion } from "./claude-version";
+import { hookCliSupports } from "./hook-cli-capability";
 import { writePiStatusExtension } from "../shared/pi-status-extension";
 import { resolveCopilotHome } from "./copilot-config";
 import { writeCursorHooks } from "./cursor-hooks";
@@ -94,6 +100,10 @@ export async function setupAgentHooks(
 		permissionMode?: PermissionMode;
 		family?: AgentFamily;
 		claudeSettingsFile?: string;
+		/** The program the launch line really starts, when it may differ from `baseCommand`. */
+		program?: string;
+		/** The environment of the launch: the account decides which policy Claude follows. */
+		env?: Record<string, string>;
 	},
 ): Promise<AgentHookLaunch | null> {
 	const spec = getAgentAdapter(baseCommand, options?.family).hooksSpec(options);
@@ -109,13 +119,14 @@ export async function setupAgentHooks(
 	}
 
 	if (spec.kind === "claude") {
+		const mod = await claudeModFlag(options?.program ?? baseCommand, options?.env);
 		if (options?.claudeSettingsFile && !isDev3OwnedFolder(worktreePath)) {
 			const claudeSettingsFile = writeClaudeFlagSettings(options.claudeSettingsFile, {
 				stopTarget: spec.stopTarget,
 				permissionMode: spec.permissionMode,
 			});
 			log.info("Claude hooks passed with --settings; nothing written to the folder", { worktreePath, claudeSettingsFile });
-			return { claudeSettingsFile };
+			return { claudeSettingsFile, ...mod };
 		}
 		const { skippedSymlink } = writeClaudeHooks(worktreePath, {
 			stopTarget: spec.stopTarget,
@@ -125,13 +136,13 @@ export async function setupAgentHooks(
 		if (skippedSymlink) {
 			// The board stops following this task, so say why.
 			log.warn("Claude hooks not written: settings path is a symlink", { worktreePath, symlink: skippedSymlink });
-			return null;
+			return mod;
 		}
 		log.info("Claude hooks installed", {
 			worktreePath,
 			permissionMode: spec.permissionMode,
 		});
-		return null;
+		return mod;
 	}
 
 	if (spec.kind === "cursor") {
@@ -206,6 +217,24 @@ export async function setupAgentHooks(
 	}
 	log.info("Codex hook files prepared; a fresh Codex process is required to load changes", { worktreePath });
 	return { flag: CODEX_HOOK_TRUST_BYPASS_FLAG };
+}
+
+/**
+ * Lets the user send messages from dev3 into this Claude session. Null when they cannot get there: an older or unknown
+ * Claude, a wrapper script, an organization that forbids it, or a hook CLI of another dev3 version. The session then runs as it always did.
+ */
+async function claudeModFlag(command: string, env?: Record<string, string>): Promise<{ flag: string } | null> {
+	const binary = command.trim().split(/\s+/)[0] ?? "";
+	if (!/(^|[\\/])claude(\.exe)?$/.test(binary)) return null;
+	try {
+		if (!(await hookCliSupports(CLAUDE_INBOX_TAKE))) return null;
+		if (!isCliVersionAtLeast(await detectClaudeVersion(binary), parseCliVersion(CLAUDE_MOD_MIN_VERSION)!)) return null;
+		const dir = writeClaudeMod();
+		return (await claudeAcceptsMod(binary, dir, env)) ? { flag: `--plugin-dir ${quoteIfUnsafe(dir)}` } : null;
+	} catch (err) {
+		log.warn("Claude mod not written; messages from dev3 cannot reach this session", { error: String(err) });
+		return null;
+	}
 }
 
 /** Write the dev3 skill into the worktree's `.agents/skills/dev3/`. Returns the symlink that blocked it, or null. */

@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
 import { isInProjectTaskPath } from "../shared/project-storage";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
@@ -6,6 +6,7 @@ import { load } from "js-toml";
 import { buildCodexHooks, AGENT_STATUS_HOOK_EVENTS, mentionsDev3Cli } from "../shared/agent-hooks";
 import { type CliVersion, isCliVersionAtLeast, parseCliVersion } from "../shared/agent-model-cli-requirements";
 import type { HookCliDialect } from "../shared/dev3-cli-path";
+import { binaryFingerprint } from "./binary-fingerprint";
 import { syncCodexDev3Rules } from "./codex-rules";
 import { createLogger } from "./logger";
 import { spawn } from "./spawn";
@@ -792,21 +793,6 @@ const codexVersionProbes = new Map<string, { fingerprint: string; probe: Promise
 
 export function resetCodexVersionProbe(): void {
 	codexVersionProbes.clear();
-}
-
-/** What the name resolves to on disk right now. An upgrade keeps the path but
- *  changes this: Homebrew re-points its symlink into a new versioned dir, npm
- *  rewrites the file in place (new inode, size or mtime). */
-function binaryFingerprint(binary: string): string {
-	try {
-		const resolved = /[\\/]/.test(binary) ? binary : Bun.which(binary);
-		if (!resolved) return "missing";
-		const real = realpathSync(resolved);
-		const st = statSync(real);
-		return `${real}|${st.ino}|${st.size}|${st.mtimeMs}`;
-	} catch {
-		return "unreadable";
-	}
 }
 
 /** `<binary> --version`, probed once per binary on disk: the launch gate and the

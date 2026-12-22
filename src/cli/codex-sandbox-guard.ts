@@ -8,7 +8,7 @@ const PASS_THROUGH_COMMANDS = new Set(["statusline"]);
 export const PASS_THROUGH_HOOKS = new Set([
 	"cursor-usage", "codex", "agy", "copilot", "cursor", "omp", "pi", "agent-exited",
 	"claude-session-start", "claude-prompt", "claude-pre-tool", "claude-permission", "claude-post-tool",
-	"claude-post-tool-failed", "claude-turn-ended", "claude-claim", "claude-stop-failure",
+	"claude-post-tool-failed", "claude-turn-ended", "claude-claim", "claude-stop-failure", "claude-inbox",
 ]);
 
 export interface CodexSandboxCall {

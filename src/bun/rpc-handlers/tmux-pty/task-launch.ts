@@ -311,6 +311,7 @@ export async function applyAgentHooksToCommand(
 		stopTarget?: Task["status"];
 		permissionMode?: PermissionMode;
 		family?: AgentFamily;
+		env?: Record<string, string>;
 	},
 ): Promise<string> {
 	try {
@@ -318,6 +319,7 @@ export async function applyAgentHooksToCommand(
 		const passesManaged = command.includes(managedArg);
 		const launch = await setupAgentHooks(worktreePath, baseCommand, {
 			...options,
+			program: command.split(/\s/, 1)[0],
 			...(passesManaged ? { claudeSettingsFile: CLAUDE_STATUSLINE_SETTINGS_PATH } : {}),
 		});
 		let next = command;
@@ -896,6 +898,7 @@ async function launchTaskPtyOnce(
 	// went to the wrapper's shell (`zsh --hook …`: "no such option").
 	const stopTarget = getPrimaryStopTarget(project.autoReviewEnabled, task.taskType);
 	tmuxCmd = await applyAgentHooksToCommand(worktreePath, resolvedBaseCmd, tmuxCmd, {
+		env,
 		stopTarget,
 		permissionMode: resolvedPermissionMode,
 		family: resolvedAgentFamily,
@@ -1311,6 +1314,7 @@ export async function launchColumnAgent(
 	};
 	await ensureAgentTrust(worktreePath, rootProject.path, resolvedBaseCmd, launchAccountId, task.foreignCode, resolvedAgentFamily, env, { project: rootProject, task });
 	tmuxCmd = await applyAgentHooksToCommand(worktreePath, resolvedBaseCmd, tmuxCmd, {
+		env,
 		stopTarget: getPrimaryStopTarget(project.autoReviewEnabled, task.taskType),
 		permissionMode: resolvedPermissionMode,
 		family: resolvedAgentFamily,
