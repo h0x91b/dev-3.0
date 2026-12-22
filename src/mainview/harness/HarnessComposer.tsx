@@ -23,6 +23,7 @@ import { type AccountSwitchPlan, planAccountSwitch } from "./account-switch";
 import type { HarnessTurnEnd } from "./useHarnessConversation";
 import { admitImages, base64Bytes, hasFiles, filesOf, missedReads, readImageFiles, rememberSentImages, type TrayImage, type TrayRefusal, trayFromMessage } from "./composer-images";
 import type { StrayDropPlace } from "./stray-drop";
+import type { OpenChatSearch } from "./ChatSearch";
 import { subscribeTerminalPaste } from "../terminal-paste-request";
 import { toast } from "../toast";
 import { chipText, overMessageLimit, pasteRefusal, type TrayPaste, trayPaste, trayPastesFromMessage, windowRefusal } from "./composer-pastes";
@@ -332,9 +333,11 @@ interface HarnessComposerProps {
 	/** Edit the newest message (↑ in an empty box); absent while it cannot be edited. */
 	onEditLast?: () => void;
 	onEditEnd?: () => void;
-	/** Set by the composer: images dropped anywhere on the conversation land in its tray. */
 	/** A message went into the conversation: the view shows where it lands. A queued one is not in it yet. */
 	onSent?: () => void;
+	/** Opens the search over this chat. */
+	findRef?: RefObject<OpenChatSearch | null>;
+	/** Set by the composer: images dropped anywhere on the conversation land in its tray. */
 	dropRef?: MutableRefObject<((files: File[], place?: StrayDropPlace) => void) | null>;
 	/** Set by the composer while a turn runs: the view's Escape stops it exactly as Stop does. */
 	stopRef?: MutableRefObject<(() => void) | null>;
@@ -343,7 +346,7 @@ interface HarnessComposerProps {
 }
 const NO_HISTORY: readonly HistoryPrompt[] = [];
 
-function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onMode, onModel, onAccount, onThinkingLevel, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, onSent, dropRef, stopRef, history = NO_HISTORY }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onMode, onModel, onAccount, onThinkingLevel, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, onSent, dropRef, stopRef, findRef, history = NO_HISTORY }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => textDraft(taskId));
 	const [images, setImages] = useState<TrayImage[]>(() => attachmentDrafts.get(taskId)?.images ?? []);
@@ -901,6 +904,9 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 				} catch (err) {
 					setError(t("harness.compactFailed", { error: String((err as Error)?.message ?? err) }));
 				}
+			} else if (name === "find") {
+				updateText("");
+				findRef?.current?.(args || undefined);
 			} else if (name === "usage") {
 				updateText("");
 				setUsageOpen((n) => n + 1);

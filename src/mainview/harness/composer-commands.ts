@@ -10,6 +10,7 @@ export const COMPOSER_COMMANDS = [
 	{ name: "model", takesArgs: true, description: "harness.cmdModel" },
 	{ name: "thinking", takesArgs: true, description: "harness.cmdThinking" },
 	{ name: "reload-skills", takesArgs: false, description: "harness.cmdReloadSkills" },
+	{ name: "find", takesArgs: true, description: "chatSearch.command" },
 ] as const satisfies readonly { name: string; takesArgs: boolean; description: TranslationKey }[];
 
 export type ComposerCommandName = (typeof COMPOSER_COMMANDS)[number]["name"];

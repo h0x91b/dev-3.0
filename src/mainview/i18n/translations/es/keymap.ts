@@ -51,6 +51,7 @@ const keymap = {
 	"keymap.shortcut.terminalFullscreen": "Alternar pantalla inmersiva del terminal (solo en terminal de tarea)",
 	"keymap.shortcut.artifactSearch": "Buscar en el artefacto HTML abierto",
 	"keymap.shortcut.filePreviewSearch": "Buscar en la vista previa del archivo",
+	"keymap.shortcut.harnessChatSearch": "Buscar en todo el chat de dev3 Agent abierto",
 	"keymap.shortcut.harnessEditLast": "Editar tu último mensaje, o recuperar el último que pusiste en cola (chat de dev3 Agent, cuadro de mensaje vacío)",
 	"keymap.shortcut.harnessHistoryPrev": "Recuperar un mensaje tuyo anterior como copia editable (chat de dev3 Agent, cursor en la primera línea)",
 	"keymap.shortcut.harnessHistoryNext": "Volver hacia tu borrador por los mensajes recuperados (chat de dev3 Agent, cursor en la última línea)",

@@ -46,6 +46,8 @@ import { ContextMarker } from "../harness/ContextMarker";
 import { TopicFoldGroup } from "../harness/TopicFold";
 import { useReplyComments } from "../harness/ReplyComments";
 import { CHAT_TEXT_ATTR } from "../harness/reply-selection";
+import { CHAT_SEARCH_ATTR } from "../harness/chat-search-highlight";
+import { ChatSearch, type OpenChatSearch } from "../harness/ChatSearch";
 import type { ReviewComment } from "../../shared/review";
 import { type Dev3Event, Dev3EventRow, eventGlyph } from "../harness/Dev3EventRows";
 import { splitDev3Envelopes } from "../../shared/dev3-chat-envelopes";
@@ -103,7 +105,7 @@ function TrafficCard({ part, projectId, taskId }: { part: HarnessAgentMessagePar
 	const roleKey = role ? ROLE_LABEL_KEYS[role] : undefined;
 	const tone = TRAFFIC_TONE[trafficSpeaker(part)];
 	return (
-		<article className={`${MESSAGE_CARD} ${tone.card}`} data-testid="harness-traffic-message" data-speaker={trafficSpeaker(part)}>
+		<article className={`${MESSAGE_CARD} ${tone.card}`} {...{ [CHAT_SEARCH_ATTR]: "" }} data-testid="harness-traffic-message" data-speaker={trafficSpeaker(part)}>
 			<h3 className={`flex min-w-0 items-center gap-1.5 text-xs ${tone.ink}`}>
 				<HarnessIcon name="messages-square" className="h-3.5 w-3.5 shrink-0" />
 				<span className="shrink-0 font-semibold">
@@ -407,7 +409,7 @@ export function QuestionCard({ question, onAnswer, onDismiss, running = false, p
 		</p>
 	);
 	return (
-		<section className={`dev3-ui card ${docked ? DOCKED_CARD : ""}`} aria-labelledby={headingId} data-testid="harness-question" data-question-id={question.id}>
+		<section className={`dev3-ui card ${docked ? DOCKED_CARD : ""}`} aria-labelledby={headingId} {...{ [CHAT_SEARCH_ATTR]: "" }} data-testid="harness-question" data-question-id={question.id}>
 			<h4 id={headingId} className={docked ? `flex items-center gap-1.5 ${DOCKED_EYEBROW}` : "text-xs font-semibold text-fg-3"}>
 				{docked && <DecisionIcon decisionKey={questionDecision(question.id)} />}
 				{t("harness.questionHeading")}
@@ -499,6 +501,7 @@ export function QuestionRecord({ question, settled, projectId, taskId }: { quest
 		<section
 			className="flex min-w-0 flex-col gap-2 rounded-xl border border-edge/55 bg-raised px-3 py-2.5"
 			aria-labelledby={headingId}
+			{...{ [CHAT_SEARCH_ATTR]: "" }}
 			data-testid="harness-question"
 			data-question-id={question.id}
 			data-outcome={settled?.outcome}
@@ -965,6 +968,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	}), [taskId]);
 	const stopTurn = useRef<(() => void) | null>(null);
 	const viewRef = useRef<HTMLElement>(null);
+	const openSearch = useRef<OpenChatSearch | null>(null);
 	// The clock's start when no turn-stats arrived for the running turn (never, in practice): when the view mounted.
 	const clockFallback = useRef(performance.now()).current;
 	const [announcement, setAnnouncement] = useState("");
@@ -1526,6 +1530,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					<div ref={floorRef} aria-hidden className="pointer-events-none invisible absolute start-0 top-0 w-px" data-testid="harness-scroll-floor" />
 					{replyComments.menu}
 				</div>
+				<ChatSearch projectId={projectId} taskId={taskId} viewRef={viewRef} clickedInside={clickedInside} scrollRef={scrollRef} revision={stored?.[stored.length - 1]?.id ?? ""} nav={paging.nav} openRef={openSearch} />
 				{(!stuck || hasNewer) && !empty && !handoffAlone && (
 					<div className="dev3-ui absolute bottom-3 left-1/2 -translate-x-1/2">
 						<button type="button" onClick={showLatest} className="rounded-full px-3 py-1 text-xs shadow-lg" data-testid="harness-jump-latest">
@@ -1565,6 +1570,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 				onSent={onSent}
 				dropRef={dropImages}
 				stopRef={stopTurn}
+				findRef={openSearch}
 				history={history}
 			/>
 		</section>

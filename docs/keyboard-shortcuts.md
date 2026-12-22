@@ -31,6 +31,7 @@ this page and the website all read from it.
 | Find in the focused terminal | ⌘F | Ctrl+Shift+F |
 | Find in an HTML artifact | ⌘F | Ctrl+F |
 | Find in an open file preview | ⌘F | Ctrl+F |
+| Search the whole dev3 Agent chat you are in (also `/find` in its message box) | ⌘F | Ctrl+F |
 | Send a review comment to the agent (in the comment box) | ⌘Enter | Ctrl+Enter |
 | Recall an older message of yours as an editable copy (dev3 Agent message box, caret on the first line) | ↑ | ↑ |
 | Step back toward your draft through recalled messages (dev3 Agent message box, caret on the last line) | ↓ | ↓ |

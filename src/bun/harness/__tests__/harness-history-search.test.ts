@@ -131,7 +131,7 @@ describe("chat history search", () => {
 	it("pages every hit by rank from the oldest, the newest page first", async () => {
 		for (let index = 0; index < 120; index++) user(`m${index}`, `needle ${index}`);
 		const newest = await search("needle");
-		expect([newest.total, newest.start, newest.hits.at(-1)?.entryId]).toEqual([120, 70, "m119"]);
+		expect([newest.total, newest.start, newest.hits.slice(-1)[0]?.entryId]).toEqual([120, 70, "m119"]);
 		const oldest = await search("needle", { start: 0, limit: 30 });
 		expect(oldest.hits.map((hit) => hit.rank)).toEqual(Array.from({ length: 30 }, (_, index) => index));
 		expect((await search("needle", { start: 500 })).hits).toEqual([]);
