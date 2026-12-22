@@ -575,7 +575,7 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 	let contextFound = false;
 	let calledCost = 0;
 	let limitsFound = false;
-	let metersCut = 0;
+	let cutTokens = 0;
 	// Context edits by target, newest first, as the transcript reads them: the target comes later in this walk.
 	const contextEdits = new ContextEdits<unknown>();
 	const sinceContext = new FreedSinceContext();
@@ -594,7 +594,8 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 			}
 		}
 		if (!contextFound && !compactedSince && head.type === "custom" && line.whole().includes(`"${STAMP_ENTRY_TYPE}"`)) {
-			metersCut += count((parseLine(line) as { data?: { cut?: { tokens?: unknown } } } | null)?.data?.cut?.tokens);
+			const stamp = (parseLine(line) as { data?: { cut?: { tokens?: unknown }; system?: { tokens?: unknown } } } | null)?.data;
+			cutTokens += count(stamp?.cut?.tokens) + count(stamp?.system?.tokens);
 		}
 		let entryTokens: number | null = null;
 		if (head.type === "context_edit") {
@@ -655,7 +656,7 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 		if (entryTokens !== null) sinceContext.reach(head.id, entryTokens, contextFound);
 		if (wanted === null) break;
 	}
-	usage.contextFreed = usage.contextTokens === null ? 0 : sinceContext.freed + metersCut;
+	usage.contextFreed = usage.contextTokens === null ? 0 : sinceContext.freed + cutTokens;
 	return usage;
 }
 

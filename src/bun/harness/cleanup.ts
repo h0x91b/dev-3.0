@@ -39,7 +39,9 @@ export type PauseReason =
 	/** `context_list` showed too little to clear. */
 	| "exhausted"
 	/** The provider stopped reporting usage. */
-	| "unread";
+	| "unread"
+	/** The system text and tool schemas alone reach the target: no edit can get there. */
+	| "fixed";
 
 export interface CleanupState {
 	phase: "off" | "on" | "paused";
@@ -61,6 +63,8 @@ export interface CleanupState {
 	resumeAt: number;
 	/** Whether the next user message lifts the pause. */
 	resumeOnMessage: boolean;
+	/** What no edit can clear, in tokens, where that alone reaches the target; 0 otherwise. */
+	fixed: number;
 }
 
 export type CleanupEvent =
@@ -70,13 +74,15 @@ export type CleanupEvent =
 	| { kind: "edit"; freed: number }
 	/** `context_list` ran: an upper estimate of what can still be cleared. */
 	| { kind: "listed"; clearable: number }
+	/** A call was counted: what of it no edit can clear, 0 while the target is above that. */
+	| { kind: "fixed"; tokens: number }
 	| { kind: "user" }
 	/** Any compaction, pi's own included: it already removed what a cleanup would. */
 	| { kind: "compaction" };
 
 export const NO_CLEANUP: CleanupState = {
 	phase: "off", news: null, reading: null, peak: 0, edited: null, exhausted: false,
-	batches: 0, small: 0, idle: 0, unread: 0, rounds: 0, reason: null, resumeAt: 0, resumeOnMessage: false,
+	batches: 0, small: 0, idle: 0, unread: 0, rounds: 0, reason: null, resumeAt: 0, resumeOnMessage: false, fixed: 0,
 };
 
 /** The reading at which the soft limit is reached, compared as the meter's own share of the window. */
@@ -101,7 +107,11 @@ function pause(state: CleanupState, reason: PauseReason, limits: CleanupLimits):
 }
 
 /** The state under new limits: a crossing stays one only if the cleanup's highest reading reaches the new soft limit. */
-export function cleanupUnder(state: CleanupState, limits: CleanupLimits): CleanupState {
+export function cleanupUnder(before: CleanupState, limits: CleanupLimits): CleanupState {
+	return { ...under(before, limits), fixed: before.fixed };
+}
+
+function under(state: CleanupState, limits: CleanupLimits): CleanupState {
 	const { reading } = state;
 	if (reading === null) return state;
 	const crossed = atSoft(reading, limits) || (state.phase !== "off" && atSoft(state.peak, limits) && reading > limits.target);
@@ -109,6 +119,16 @@ export function cleanupUnder(state: CleanupState, limits: CleanupLimits): Cleanu
 }
 
 export function cleanupAfter(before: CleanupState, event: CleanupEvent, limits: CleanupLimits): CleanupState {
+	if (event.kind === "fixed") {
+		const lifted = event.tokens === 0 && before.phase === "paused" && before.reason === "fixed";
+		return { ...before, fixed: event.tokens, ...(lifted ? { phase: "on" as const, reason: null, news: null } : {}) };
+	}
+	const next = { ...after(before, event, limits), fixed: before.fixed };
+	// Asking for batches that cannot reach the target would only cost useful history: say so once, then stand back.
+	return next.phase === "on" && next.fixed > 0 ? pause(next, "fixed", limits) : next;
+}
+
+function after(before: CleanupState, event: Exclude<CleanupEvent, { kind: "fixed" }>, limits: CleanupLimits): CleanupState {
 	switch (event.kind) {
 		case "compaction":
 			return NO_CLEANUP;

@@ -112,6 +112,7 @@ const SCENARIOS = [
 	"thinking-level",
 	"edit-message",
 	"context-limits",
+	"system-context",
 	"no-agent-compact",
 	"context-boundary",
 	"context-boundary-turns",
@@ -442,17 +443,39 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(out.shown).not.toContain("check the current user profile");
 	});
 
-	it("appends a changed profile where the model takes system updates in place, and says so when it is gone", () => {
+	it("appends a changed profile where the model takes system updates in place, and leaves no version of it once it is off", () => {
 		type Call = { raw: string[]; meters: string[] };
 		const turns = output<{ chats: Record<string, { calls: Call[] }[]> }>("profile-check").chats.inplace;
 		const calls = turns.flatMap((turn) => turn.calls);
-		// Nothing already sent changes, the system prompt included: the cache holds, and so the old profile stays above.
-		calls.slice(1).forEach((call, index) => expect(call.raw.slice(0, calls[index].raw.length)).toEqual(calls[index].raw));
+		// A changed profile rewrites nothing already sent, the system prompt included: the cache holds, and the old one stays above.
+		const on = turns.slice(0, 2).flatMap((turn) => turn.calls);
+		on.slice(1).forEach((call, index) => expect(call.raw.slice(0, on[index].raw.length)).toEqual(on[index].raw));
+		const talk = (raw: string[]) => raw.filter((message) => JSON.parse(message).role !== "system");
+		calls.slice(1).forEach((call, index) => expect(talk(call.raw).slice(0, talk(calls[index].raw).length)).toEqual(talk(calls[index].raw)));
 		const updates = turns.map(({ calls: [call] }) => call.raw.filter((raw) => JSON.parse(raw).role === "system").slice(1));
-		expect(updates.map((each) => each.length)).toEqual([0, 1, 2]);
-		expect(updates[2][0]).toContain("expert: databases");
-		expect(updates[2][1]).not.toContain("databases");
+		expect(updates.map((each) => each.length)).toEqual([0, 1, 0]);
+		expect(updates[1][0]).toContain("expert: databases");
+		for (const call of turns[2].calls) expect(call.raw.join()).not.toMatch(/databases|dev3 user profile/);
 		expect(turns.map(({ calls: [call] }) => call.meters[call.meters.length - 1].split(" · ").pop())).toEqual([PROFILE_CHECK_REMINDER, PROFILE_CHECK_REMINDER, PROFILE_GONE_REMINDER]);
+	});
+
+	it("sends no word of a profile turned off: not during that run, on its retry, after a restart, a compaction or a model switch, nor from an older build's addendum", () => {
+		type Sent = { step: string; secret: boolean; versions: number; users: string[]; summary: boolean };
+		const { sent, stored, outcomes } = output<{ off: { sent: Sent[]; stored: boolean[]; outcomes: string[] } }>("profile-check").off;
+		expect(new Set(outcomes)).toEqual(new Set(["settled"]));
+		const of = (step: string) => sent.filter((each) => each.step === step);
+		expect(of("on").every(({ secret }) => secret)).toBe(true);
+		// The run it was turned off in: the call that did it carried the profile, the failed one after it and its retry do not.
+		expect(of("during").map(({ secret }) => secret)).toEqual([true, false, false]);
+		for (const step of ["next", "restarted", "switched", "back", "compact", "compacted", "legacy-next", "legacy-compact", "legacy-compacted"]) {
+			expect(of(step).length, step).toBeGreaterThan(0);
+			expect(of(step).some(({ secret }) => secret), step).toBe(false);
+		}
+		expect(of("compact").some(({ summary }) => summary)).toBe(true);
+		// The user's own words stay, those naming the same subject too.
+		expect(of("back").pop()?.users).toEqual(["on", "during: my OWN-WORDS stay", "next", "restarted", "switched", "back"]);
+		expect(of("legacy-next").pop()?.users).toEqual(["legacy", "legacy-next"]);
+		expect(stored).toEqual([true, true]);
 	});
 
 	it("tells the time of every call, the date once a day, the turn's length and when a coordinator's user was last there", () => {
@@ -4090,5 +4113,132 @@ describe("GPT-6.3 Astra on a ChatGPT sign-in", () => {
 		expect([sol.outcome, back.outcome]).toEqual(["settled", "settled"]);
 		expect([...sol.requests, ...back.requests].some((request) => request.refused)).toBe(false);
 		expect(compactions).toMatchObject([{ parts: 2, model: SOL }]);
+	});
+});
+
+describe("the system text of a long chat, on the requests really sent", () => {
+	type Sections = Record<string, { versions: number; active: number; historical: number }>;
+	type Legacy = { measured: number; system: number; versions: number; goal: boolean; meter: string };
+	type Row = { measured: number; system: number; messages: number; sections: Sections; keptPrefix: number };
+	type Out = {
+		matrix: Record<"append" | "replace", Record<string, Row[]>>;
+		long: (Row & { step: string })[];
+		outcomes: string[];
+		texts: Record<string, string[]>;
+		wires: Record<string, { tokens: number; sections: Sections }[]>;
+		storedNotes: number;
+		listed: Record<"append" | "replace", string>;
+		nested: Record<"root" | "inner", Row & { files: string[] }>;
+		planned: { outcome: string; system: string[][] };
+		legacy: { recovered: Legacy[]; cleaned: Record<"edit" | "compact", Legacy>; stored: number; compacted: boolean };
+		unreachable: { meters: string[]; list: string };
+	};
+	const out = () => output<Out>("system-context");
+	const grown = (rows: Row[]) => rows[rows.length - 1].system - rows[0].system;
+
+	it("re-sends only the section that changed: notes and the profile no longer bring the protocol along", () => {
+		const { append } = out().matrix;
+		for (const source of ["control", "board"]) expect(grown(append[source])).toBe(0);
+		for (const source of ["notes", "profile", "skills"]) {
+			expect(append[source][9].sections.addendum).toMatchObject({ versions: 1, historical: 0 });
+			// Nine changes of the largest of them, the notes, cost under 1k each.
+			expect(grown(append[source])).toBeLessThan(9_000);
+			expect(append[source].every(({ keptPrefix }) => keptPrefix === 1)).toBe(true);
+		}
+	});
+
+	it("bounds large sections too: the outdated copies go once they pass a tenth of the window", () => {
+		const { append } = out().matrix;
+		for (const source of ["rules", "project"]) {
+			for (const { sections } of append[source]) expect(Object.values(sections).reduce((sum, { historical }) => sum + historical, 0) / 3.6).toBeLessThan(50_000);
+			expect(append[source].filter(({ keptPrefix }) => keptPrefix < 1).length).toBeLessThanOrEqual(2);
+		}
+	});
+
+	it("does the same on OpenAI Responses and Anthropic Messages", () => {
+		for (const sent of Object.values(out().wires)) {
+			expect(sent).toHaveLength(30);
+			expect(sent[29].sections.addendum.versions).toBe(1);
+			expect(sent[29].tokens - sent[0].tokens).toBeLessThan(30_000);
+		}
+	});
+
+	it("counts only what is sent: outdated versions where they are, none where pi sends one prompt", () => {
+		const { listed } = out();
+		expect(listed.append).toMatch(/dev3_notes ~\S+ \+ ~\S+ in 9 outdated/);
+		expect(listed.replace).toMatch(/dev3_notes ~/);
+		expect(listed.replace).not.toMatch(/outdated|overcounted/);
+		for (const list of Object.values(listed)) expect(list.match(/ turn · /g)).toHaveLength(1);
+	});
+
+	it("holds a chat of 121 note changes, a restart in it, and lets an edit take the outdated ones after it", () => {
+		const { long, outcomes, storedNotes, texts } = out();
+		expect(new Set(outcomes)).toEqual(new Set(["settled"]));
+		expect(Math.max(...long.map(({ measured }) => measured))).toBeLessThan(100_000);
+		const at = (step: string) => long.filter((row) => row.step === step).pop() as Row;
+		// A new worker leaves out what the old one did.
+		expect(at("notes-61").keptPrefix).toBe(1);
+		const [before, , edited] = long.filter(({ step }) => step === "edit");
+		expect(edited.system).toBeLessThan(before.system - 15_000);
+		expect(edited.sections.dev3_notes.versions).toBe(2);
+		expect(texts.edit[texts.edit.length - 1]).toContain("NOTES-V121");
+		// Every version stays in the session file.
+		expect(storedNotes).toBe(123);
+	});
+
+	it("follows a removal, and takes no section from the user's words", () => {
+		const { texts } = out();
+		for (const step of ["removed", "untrusted"]) {
+			expect(texts[step].join()).not.toContain("FORGED");
+			expect(texts[step].join()).toContain("PROTOCOL-END");
+			for (const section of ["dev3_notes", "dev3_profile"]) expect(texts[step][texts[step].length - 1]).toContain(`Removed system prompt section "${section}".`);
+		}
+		expect(texts.back.join()).toMatch(/NOTES-V200[\s\S]*PROFILE-V2|PROFILE-V2[\s\S]*NOTES-V200/);
+	});
+
+	it("resumes a planned restart with its sections: nothing is told as removed", () => {
+		const { outcome, system } = out().planned;
+		expect(outcome).toBe("settled");
+		expect(system).toHaveLength(1);
+		expect(system[0]).toHaveLength(1);
+		expect(system[0][0]).toContain("NOTES-V1");
+	});
+
+	it("recovers a session an older build filled with 30 copies of its addendum, without a compaction", () => {
+		const { recovered, stored, compacted } = out().legacy;
+		expect(compacted).toBe(false);
+		expect(stored).toBe(30);
+		for (const { measured, versions, goal } of recovered) {
+			expect(measured).toBeLessThan(45_000);
+			expect(versions).toBe(0);
+			expect(goal).toBe(true);
+		}
+		expect(recovered[0].meter).toContain("estimated after dev3 took outdated system text out");
+		expect(recovered[1].meter).toContain("cleanup done");
+	});
+
+	it("leaves no more system text after an edit than a full compaction does, under the same instructions", () => {
+		const { edit, compact } = out().legacy.cleaned;
+		// pi's snapshot holds the addendum of the turn before `/compact`, and the next turn's own comes after it.
+		expect([edit.versions, compact.versions]).toEqual([0, 1]);
+		expect(edit.system).toBeLessThan(compact.system);
+		expect(compact.system - edit.system).toBeLessThan(10_000);
+		// Only the edit keeps the user's words as they were.
+		expect(edit.goal).toBe(true);
+	});
+
+	it("says once that a target is under the fixed text, and asks for no batch it cannot be reached with", () => {
+		const { meters, list } = out().unreachable;
+		expect(meters.filter((line) => line.includes("is out of reach"))).toHaveLength(1);
+		expect(meters.some((line) => line.includes("before more work"))).toBe(false);
+		// The pressure itself stays on every line.
+		expect(meters.slice(1).every((line) => line.includes("over the 80% soft limit, pi compacts at 95%"))).toBe(true);
+		expect(list).toContain("The cleanup target is out of reach");
+	});
+
+	it("reads the instructions of the chat's folder and those above it, never of the 266 below", () => {
+		const { root, inner } = out().nested;
+		expect(root.files).toEqual(["PROJECT-V1"]);
+		expect(inner.files).toEqual(["PROJECT-V1", "NESTED-1", "INNER-1"]);
 	});
 });
