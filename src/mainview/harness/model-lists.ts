@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import type { HarnessModelOption } from "../../shared/harness-conversation";
+import type { HarnessComposerChoice, HarnessModelOption } from "../../shared/harness-conversation";
 import { api } from "../rpc";
+import { nextModelOf } from "./effort-step";
 
 /**
  * Each account's model list as last read, shared by the composer and the Session panel so their context window
@@ -51,6 +52,11 @@ export function useHarnessModels(accountId: string | null): HarnessModelOption[]
 		};
 	}, [accountId]);
 	return models;
+}
+
+/** The model the choice's next turn runs, as the composer resolves it. */
+export function useNextHarnessModel(choice: HarnessComposerChoice | null): HarnessModelOption | undefined {
+	return nextModelOf(choice, useHarnessModels(choice?.accountId ?? null));
 }
 
 /** Tests only: the lists live for the app, so each test starts without them. */

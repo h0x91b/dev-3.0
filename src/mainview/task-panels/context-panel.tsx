@@ -15,7 +15,7 @@ import type { TranslationKey } from "../i18n";
 import { useLocale, useT } from "../i18n";
 import { contextSummary } from "../harness/ComposerUsageMeter";
 import { formatTokens } from "../harness/composer-commands";
-import { useHarnessModels } from "../harness/model-lists";
+import { useNextHarnessModel } from "../harness/model-lists";
 import { useHarnessUsage } from "../harness/usage-live";
 import { HARNESS_EVENT, useHarnessConversation } from "../harness/useHarnessConversation";
 import { api } from "../rpc";
@@ -162,17 +162,11 @@ function ContextBody({ projectId, taskId, worktreePath }: { projectId: string; t
 
 const sum = (items: readonly HarnessContextItem[]) => approxTokens(items.reduce((total, item) => total + item.chars, 0));
 
-function useContextWindow(choice: HarnessComposerChoice | null): number | undefined {
-	const models = useHarnessModels(choice?.accountId ?? null);
-	const model = choice?.model ? models?.find((option) => option.provider === choice.model?.provider && option.id === choice.model?.id) : models?.[0];
-	return model?.contextWindow;
-}
-
 function SummaryRow({ label, value, testId }: { label: string; value: string; testId?: string }) {
 	return (
 		<div className="flex items-baseline justify-between gap-3 py-[3px]" data-testid={testId}>
 			<dt className="flex-shrink-0 text-fg-2">{label}</dt>
-			<dd className="min-w-0 truncate text-end tabular-nums text-fg" title={value}>{value}</dd>
+			<dd className="min-w-0 break-words text-end tabular-nums text-fg text-pretty">{value}</dd>
 		</div>
 	);
 }
@@ -182,7 +176,7 @@ function SummarySection({ projectId, taskId, manifest, choice }: { projectId: st
 	const t = useT();
 	const [locale] = useLocale();
 	const { usage } = useHarnessUsage(projectId, taskId, choice?.accountId ?? null);
-	const contextWindow = useContextWindow(choice);
+	const model = useNextHarnessModel(choice);
 	const loadedTokens = sum(manifest.items);
 	const at = new Date(manifest.at);
 	const time = Number.isNaN(at.getTime()) ? "" : new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(at);
@@ -190,7 +184,7 @@ function SummarySection({ projectId, taskId, manifest, choice }: { projectId: st
 		<Section title={t("contextPanel.summary")} meta={time ? t("contextPanel.asOf", { time }) : undefined} testId="context-summary">
 			<dl className="flex flex-col">
 				<SummaryRow label={t("contextPanel.loaded")} value={`≈${formatTokens(loadedTokens)}`} testId="context-loaded" />
-				{usage && usage.replies > 0 && <SummaryRow label={t("harness.sessionContext")} value={contextSummary(t, usage, contextWindow)} />}
+				{usage && usage.replies > 0 && <SummaryRow label={t("harness.sessionContext")} value={contextSummary(t, usage, model)} />}
 				{manifest.model && <SummaryRow label={t("contextPanel.model")} value={manifest.model} />}
 			</dl>
 			{manifest.foreignCode && <p className="pt-1.5 text-xs text-fg-3" data-testid="context-foreign">{t("contextPanel.foreign")}</p>}

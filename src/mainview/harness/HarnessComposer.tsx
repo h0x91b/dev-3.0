@@ -1537,7 +1537,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 									open={chipOpen}
 									triggerClassName={PILL_HIT_TARGET}
 								/>
-								<ComposerUsageMeter usage={usage} usageError={usageError} contextWindow={chosenModel?.contextWindow} onOpen={() => void refreshHarnessUsage(projectId, taskId)} openSignal={usageOpen} />
+								<ComposerUsageMeter usage={usage} usageError={usageError} model={chosenModel} onOpen={() => void refreshHarnessUsage(projectId, taskId)} openSignal={usageOpen} />
 							</>
 						)}
 						{switchable && (
