@@ -40,7 +40,7 @@ Codex and Claude Code support task hibernation and resume through their saved co
 
 With the dev3 Agent beta enabled, **+ Agent → dev3 Agent** opens a separate conversation tab on a tmux task. **Continue this task’s conversation** uses the existing handoff sources and displays one summary. **Make primary** moves default message delivery, coordinator authority and turn status to that agent while keeping the terminal session and any previous work running. Explicit chat and terminal addresses remain available through `dev3 pane list`.
 
-**Inline task buttons** (`offer_task_message`, dev3 Agent only) send a message as the user to any dev3 Agent chat in one click. For a task whose agent runs in a terminal, whichever agent and on every platform, the button copies the text and opens the task instead: dev3 types nothing there, as it cannot prove that no menu or draft would take the keys, and never calls the message sent.
+**Inline task buttons** (`offer_task_message`, dev3 Agent only) send a message as the user to any dev3 Agent chat in one click. A Claude Code terminal (2.1.352 or newer, started or resumed with dev3's mod, sideloaded plugins not forbidden by policy) gets it in one click too, through the mod and never by typing. For every other terminal the card only copies the text: dev3 cannot prove that no menu or draft would take typed keys. See `decisions/2026/12/22/send-to-claude-terminal-through-a-mod.md`.
 
 **Margin discussions** (**Discuss inline** on a reply's text, `reply_in_discussion`) are dev3 Agent only: a terminal agent's replies are screen text without stable message ids, and it has no tool to answer into a thread.
 

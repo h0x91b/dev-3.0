@@ -3,9 +3,7 @@ import type { MessageOfferView, OfferBlockReason } from "../../shared/message-of
 import type { TranslationKey } from "../i18n";
 import { useT } from "../i18n";
 import { TaskSeqLink } from "../components/TaskSeqLink";
-import { openTaskBySeq } from "../task-ref-open";
-import { toast } from "../toast";
-import { copyTextToClipboard } from "../utils/clipboard";
+import { copyTextInClick } from "../utils/clipboard";
 import { HARNESS_MEASURE } from "./column";
 import { TOUCH_TARGET } from "./touch-target";
 import { useMessageOffer } from "./useMessageOffer";
@@ -30,9 +28,18 @@ export function offerTaskLabel({ seq, variantIndex }: MessageOfferView["recipien
 	return `#${seq}${variantIndex == null ? "" : `-${variantIndex}`}`;
 }
 
+function SendIcon() {
+	return (
+		<svg viewBox="0 0 16 16" aria-hidden="true" className="size-4 shrink-0" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+			<path d="M14 2 7.25 8.75M14 2 9.75 14l-2.5-5.25L2 6.25 14 2Z" />
+		</svg>
+	);
+}
+
 /**
  * An inline task button (`offer_task_message`): the recipient, the whole text, and one button that sends it as the
- * user. For a terminal agent it copies the text and opens the task: dev3 types nothing there. Everything shown comes from the host's stored offer, nothing from the call's arguments.
+ * user, without leaving the chat. A terminal dev3 cannot reach gets a quiet copy button instead, which never navigates.
+ * Everything shown comes from the host's stored offer, nothing from the call's arguments.
  */
 export function OfferCard({ offerId, reserve, projectId, taskId }: { offerId: string; reserve: string; projectId: string; taskId: string }) {
 	const t = useT();
@@ -41,8 +48,8 @@ export function OfferCard({ offerId, reserve, projectId, taskId }: { offerId: st
 	const status = useRef<HTMLParagraphElement>(null);
 	const hadFocus = useRef(false);
 	const readyAt = useRef(0);
-	const copying = useRef(false);
-	const [copyFailed, setCopyFailed] = useState(false);
+	const quote = useRef<HTMLQuoteElement>(null);
+	const [copy, setCopy] = useState<"copied" | "failed" | null>(null);
 	const ready = offer?.state.kind === "ready";
 	useEffect(() => {
 		if (ready) readyAt.current = performance.now();
@@ -79,37 +86,44 @@ export function OfferCard({ offerId, reserve, projectId, taskId }: { offerId: st
 	const stuck = state.kind === "changed" || state.kind === "blocked" || state.kind === "unknown";
 	const outcome =
 		state.kind === "sent" ? t(SENT[state.mode])
+		: state.kind === "queued" ? t("messageOffer.queued")
 		: state.kind === "sending" ? t("messageOffer.sending")
 		: state.kind === "changed" ? t(`messageOffer.changed.${state.reason}`)
 		: state.kind === "blocked" ? t(BLOCKED[state.reason])
 		: state.kind === "unknown" ? t("messageOffer.unknown")
 		: null;
-	const failure = error ?? (copyFailed ? t("messageOffer.copyFailed", { task }) : null) ?? (offer.notSent && ready ? (offer.notSent.reason === "refused" ? t("messageOffer.notSent.refused", { detail: offer.notSent.detail ?? "" }) : t(`messageOffer.notSent.${offer.notSent.reason}`)) : null);
-	const { terminal } = recipient;
-	// Leaves the chat only with the text in the clipboard: without it the user would arrive empty-handed.
-	const copyAndOpen = async () => {
-		if (copying.current) return;
-		copying.current = true;
-		const copied = await copyTextToClipboard(offer.text);
-		copying.current = false;
-		setCopyFailed(!copied);
-		if (!copied) return;
-		toast.success(t("messageOffer.copied", { task }));
-		await openTaskBySeq({ seq: recipient.seq, projectId: recipient.projectId, taskId: recipient.taskId }, { t });
+	const { notSent } = offer;
+	// Also once the task moved on: the last click's fate must not vanish behind "can no longer be sent".
+	const lastTry = notSent && (ready || stuck) ? (notSent.reason === "refused" ? t("messageOffer.notSent.refused", { detail: notSent.detail ?? "" }) : t(`messageOffer.notSent.${notSent.reason}`)) : null;
+	const failure = error ?? lastTry;
+	const manual = recipient.terminal === "manual";
+	const canCopy = ready && (manual || notSent?.reason === "unreached");
+	const copyText = async () => {
+		const copied = await copyTextInClick(offer.text);
+		setCopy(copied ? "copied" : "failed");
+		if (!copied && quote.current) window.getSelection()?.selectAllChildren(quote.current);
 	};
+	const note =
+		manual ? t("messageOffer.manual", { task })
+		: recipient.terminal ? t(offer.working ? "messageOffer.asYouTerminalWorking" : "messageOffer.asYouTerminal")
+		: t(offer.working ? "messageOffer.asYouWorking" : "messageOffer.asYou");
 	const where = [recipient.projectName, recipient.agent].filter(Boolean).join(" · ");
 	return (
 		<section className={`dev3-ui card ${HARNESS_MEASURE}`} aria-labelledby={`${id}-heading`} data-testid="offer-card" data-state={state.kind}>
 			<h4 id={`${id}-heading`} className="text-xs font-semibold text-fg-3">{t("messageOffer.heading")}</h4>
-			<p id={`${id}-to`} className="mt-1 break-words text-sm text-fg" data-testid="offer-recipient">
-				{recipient.seq > 0 && <>{link} </>}
-				<span className="font-medium">{recipient.title}</span>
-				{where && <span className="text-fg-3"> · {where}</span>}
-			</p>
+			<div id={`${id}-to`} className="mt-1.5 flex min-w-0 items-baseline gap-2" data-testid="offer-recipient">
+				{recipient.seq > 0 && <span className="shrink-0 text-sm font-semibold">{link}</span>}
+				<div className="min-w-0">
+					<p className="m-0 truncate text-sm font-medium text-fg" title={recipient.title}>{recipient.title}</p>
+					{where && <p className="m-0 truncate text-xs text-fg-3">{where}</p>}
+				</div>
+			</div>
+			{/* A quotation, not a field: a rule beside plain text, no fill and no frame. */}
 			<blockquote
+				ref={quote}
 				id={`${id}-text`}
-				aria-label={t(state.kind === "sent" || terminal ? "messageOffer.sentTextLabel" : "messageOffer.textLabel")}
-				className="m-0 mt-2.5 whitespace-pre-wrap rounded-lg bg-elevated px-3 py-2 text-sm text-fg [overflow-wrap:anywhere]"
+				aria-label={t(ready && !manual ? "messageOffer.textLabel" : "messageOffer.sentTextLabel")}
+				className="m-0 mt-3 cursor-text select-text whitespace-pre-wrap border-0 border-l-2 border-solid border-edge-active py-0.5 pl-3 text-sm text-fg [overflow-wrap:anywhere]"
 				data-testid="offer-text"
 			>
 				{offer.text}
@@ -119,35 +133,45 @@ export function OfferCard({ offerId, reserve, projectId, taskId }: { offerId: st
 					{t(offer.question.answers ? "messageOffer.answersQuestion" : "messageOffer.leavesQuestion", { question: offer.question.text })}
 				</p>
 			)}
-			{failure && ready && <p role="alert" className="mt-2 break-words text-xs text-danger" data-testid="offer-failure">{failure}</p>}
+			{failure && (ready || stuck) && <p role="alert" className="mt-2 break-words text-xs text-danger" data-testid="offer-failure">{failure}</p>}
 			{ready && (
-				<div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-					<button
-						type="button"
-						onFocus={() => {
-							hadFocus.current = true;
-						}}
-						onBlur={() => {
-							hadFocus.current = false;
-						}}
-						aria-disabled={sending || undefined}
-						aria-busy={sending || undefined}
-						aria-describedby={`${id}-to ${id}-text ${id}-note`}
-						// The composer keeps its focus, and with it the draft's caret and the phone's keyboard.
-						onMouseDown={(event) => event.preventDefault()}
-						onClick={() => {
-							if (sending || performance.now() - readyAt.current < CLICK_GUARD_MS) return;
-							void (terminal ? copyAndOpen() : send());
-						}}
-						className={`max-w-full text-sm ${TOUCH_TARGET} aria-disabled:cursor-default aria-disabled:opacity-60`}
-						data-testid={terminal ? "offer-copy" : "offer-send"}
-					>
-						{sending ? t("messageOffer.sending") : terminal ? t("messageOffer.copyAndOpen", { task }) : t(offer.question?.answers ? "messageOffer.sendAnswer" : "messageOffer.send", { task })}
-					</button>
-					<p id={`${id}-note`} className="min-w-0 flex-1 basis-48 text-xs text-fg-3 text-pretty">
-						{t(terminal ? "messageOffer.pasteYourself" : offer.working ? "messageOffer.asYouWorking" : "messageOffer.asYou")}
-					</p>
-				</div>
+				<>
+					<div className="mt-3 flex flex-wrap items-center gap-2">
+						{!manual && (
+							<button
+								type="button"
+								onFocus={() => {
+									hadFocus.current = true;
+								}}
+								onBlur={() => {
+									hadFocus.current = false;
+								}}
+								aria-disabled={sending || undefined}
+								aria-busy={sending || undefined}
+								aria-describedby={`${id}-to ${id}-text ${id}-note`}
+								// The composer keeps its focus, and with it the draft's caret and the phone's keyboard.
+								onMouseDown={(event) => event.preventDefault()}
+								onClick={() => {
+									if (sending || performance.now() - readyAt.current < CLICK_GUARD_MS) return;
+									setCopy(null);
+									void send();
+								}}
+								className={`primary inline-flex max-w-full items-center justify-center gap-2 text-sm active:!scale-[0.96] motion-reduce:active:!scale-100 max-sm:w-full ${TOUCH_TARGET} aria-disabled:cursor-default aria-disabled:opacity-60`}
+								data-testid="offer-send"
+							>
+								<SendIcon />
+								{sending ? t("messageOffer.sending") : t(offer.question?.answers ? "messageOffer.sendAnswer" : "messageOffer.send", { task })}
+							</button>
+						)}
+						{canCopy && (
+							<button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyText()} className={`max-w-full text-sm ${TOUCH_TARGET}`} data-testid="offer-copy">
+								{t(copy === "copied" ? "messageOffer.copied" : "messageOffer.copy")}
+							</button>
+						)}
+					</div>
+					{canCopy && copy === "failed" && <p role="alert" className="mb-0 mt-2 text-xs text-danger" data-testid="offer-copy-failed">{t("messageOffer.copyFailed")}</p>}
+					<p id={`${id}-note`} className="mb-0 mt-2 text-xs text-fg-3 text-pretty">{note}</p>
+				</>
 			)}
 			{/* Always there, so a screen reader hears the outcome as it is written. */}
 			<p ref={status} tabIndex={-1} role="status" className={ready ? "sr-only" : `mt-2.5 break-words text-xs outline-none ${state.kind === "sent" ? "text-success-strong" : stuck ? "text-warning-strong" : "text-fg-3"}`} data-testid="offer-status">

@@ -75,6 +75,7 @@ export const CI_ONLY_TESTS: Record<TestSuite, Record<string, CiOnlyEntry>> = {
 		"src/bun/__tests__/cancelled-worktree-add.test.ts": { basis: "ci", why: "1.8 s, 7 tests at 264 ms (CI)" },
 		"src/bun/__tests__/ci-bun-install-retry.test.ts": { basis: "macos-spawn", why: "2.2 s, 7 tests at 319 ms (macOS)" },
 		"src/bun/__tests__/claude-config-git.test.ts": { basis: "ci", why: "2.0 s, 10 tests at 196 ms (CI)" },
+		"src/bun/__tests__/claude-mod-engine.test.ts": { basis: "macos-spawn", why: "runs the installed Claude's own mod engine, about 1 s in 4 spawns" },
 		"src/bun/__tests__/cli-instance-routing.test.ts": { basis: "ci", why: "2.4 s, 10 tests at 235 ms (CI)" },
 		"src/bun/__tests__/cli-socket-codex-capture.test.ts": { basis: "ci", why: "2.6 s, 24 tests at 109 ms (CI)" },
 		"src/bun/__tests__/clipboard-image-reader.test.ts": { basis: "ci", why: "2.6 s, 9 tests at 292 ms (CI)" },

@@ -23,6 +23,7 @@ import { getUserShell } from "../../shell-env";
 import { agentInstallCommand } from "../../../shared/agent-install";
 import { AgentNotInstalledError, launchBinaryFor, resolveAgentLaunchBinary } from "../../agent-launch-availability";
 import { setupAgentHooks } from "../../agent-hooks";
+import { dropClaudeInboxLinkOf } from "../../../shared/claude-inbox";
 import { CLAUDE_STATUSLINE_SETTINGS_PATH } from "../../rate-limit-monitor";
 import { quoteIfUnsafe } from "../../../shared/agent-adapters/shell";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
@@ -311,13 +312,16 @@ export async function applyAgentHooksToCommand(
 		stopTarget?: Task["status"];
 		permissionMode?: PermissionMode;
 		family?: AgentFamily;
+		env?: Record<string, string>;
 	},
 ): Promise<string> {
 	try {
+		dropClaudeInboxLinkOf(command);
 		const managedArg = `--settings ${quoteIfUnsafe(CLAUDE_STATUSLINE_SETTINGS_PATH)}`;
 		const passesManaged = command.includes(managedArg);
 		const launch = await setupAgentHooks(worktreePath, baseCommand, {
 			...options,
+			program: command.split(/\s/, 1)[0],
 			...(passesManaged ? { claudeSettingsFile: CLAUDE_STATUSLINE_SETTINGS_PATH } : {}),
 		});
 		let next = command;
@@ -896,6 +900,7 @@ async function launchTaskPtyOnce(
 	// went to the wrapper's shell (`zsh --hook …`: "no such option").
 	const stopTarget = getPrimaryStopTarget(project.autoReviewEnabled, task.taskType);
 	tmuxCmd = await applyAgentHooksToCommand(worktreePath, resolvedBaseCmd, tmuxCmd, {
+		env,
 		stopTarget,
 		permissionMode: resolvedPermissionMode,
 		family: resolvedAgentFamily,
@@ -1311,6 +1316,7 @@ export async function launchColumnAgent(
 	};
 	await ensureAgentTrust(worktreePath, rootProject.path, resolvedBaseCmd, launchAccountId, task.foreignCode, resolvedAgentFamily, env, { project: rootProject, task });
 	tmuxCmd = await applyAgentHooksToCommand(worktreePath, resolvedBaseCmd, tmuxCmd, {
+		env,
 		stopTarget: getPrimaryStopTarget(project.autoReviewEnabled, task.taskType),
 		permissionMode: resolvedPermissionMode,
 		family: resolvedAgentFamily,

@@ -57,6 +57,7 @@ import { handleExtensionHook } from "./commands/extension-hook";
 import { handleClaudePrompt } from "./commands/claude-prompt";
 import { handleClaudePreTool } from "./commands/claude-pre-tool";
 import { handleClaudePostTool } from "./commands/claude-post-tool";
+import { handleClaudeInbox } from "./commands/claude-inbox";
 import { handleClaudePermission } from "./commands/claude-permission";
 import { handleClaudePostToolFailed } from "./commands/claude-post-tool-failed";
 import { handleClaudeTurnEnded } from "./commands/claude-turn-ended";
@@ -424,6 +425,10 @@ async function main(): Promise<void> {
 	if (command === "hook" && subcommand === "claude-permission") {
 		// A prompt is on screen: Has Questions, and nothing typed into that pane.
 		return await handleClaudePermission(await Bun.stdin.text(), socketPath || context?.socketPath || null, context);
+	}
+	if (command === "hook" && subcommand === "claude-inbox") {
+		// dev3's mod inside a Claude session fetching what the user sent it.
+		return await handleClaudeInbox(await Bun.stdin.text(), socketPath || context?.socketPath || null, context);
 	}
 	if (command === "hook" && subcommand === "claude-post-tool") {
 		// Status move plus the hook mailbox, in one request per tool call.

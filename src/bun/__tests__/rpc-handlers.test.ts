@@ -3786,7 +3786,7 @@ describe("handlers.moveTask", () => {
 
 		await handlers.moveTask({ explicitLaunch: true, taskId: "task-1", projectId: "proj-1", newStatus: "in-progress" });
 
-		expect(setupAgentHooks).toHaveBeenCalledWith("/tmp/wt", expect.any(String), { stopTarget: "review-by-user" });
+		expect(setupAgentHooks).toHaveBeenCalledWith("/tmp/wt", expect.any(String), expect.objectContaining({ stopTarget: "review-by-user" }));
 	});
 
 	it("todo → in-progress uses review-by-ai stop target when automatic review is on", async () => {
@@ -3801,7 +3801,7 @@ describe("handlers.moveTask", () => {
 
 		await handlers.moveTask({ explicitLaunch: true, taskId: "task-1", projectId: "proj-1", newStatus: "in-progress" });
 
-		expect(setupAgentHooks).toHaveBeenCalledWith("/tmp/wt", expect.any(String), { stopTarget: "review-by-ai" });
+		expect(setupAgentHooks).toHaveBeenCalledWith("/tmp/wt", expect.any(String), expect.objectContaining({ stopTarget: "review-by-ai" }));
 	});
 
 	it("todo → in-progress with existingBranch: passes it to createWorktree", async () => {
@@ -6165,7 +6165,7 @@ describe("handlers.spawnVariants", () => {
 		});
 
 		await vi.waitFor(() => {
-			expect(setupAgentHooks).toHaveBeenCalledWith("/tmp/vwt", expect.any(String), { stopTarget: "review-by-ai" });
+			expect(setupAgentHooks).toHaveBeenCalledWith("/tmp/vwt", expect.any(String), expect.objectContaining({ stopTarget: "review-by-ai" }));
 		});
 	});
 

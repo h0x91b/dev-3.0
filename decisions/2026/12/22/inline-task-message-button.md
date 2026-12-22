@@ -1,5 +1,7 @@
 # An inline task button sends the user's word; the agent only proposes it
 
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/send-to-claude-terminal-through-a-mod.md`: a connected Claude Code terminal now gets the message in one click, and the copy fallback for other terminals never opens the task.
+
 ## Context
 
 A dev3 Agent coordinator that needed the user's permission in another task could only say "go to that task and type yes". `dev3 message` cannot carry it: it arrives as another agent's message, and must.

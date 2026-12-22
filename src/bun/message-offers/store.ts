@@ -19,12 +19,14 @@ export interface TerminalOfferContext {
 	status: TaskStatus;
 	since: string | null;
 	agentId: string | null;
+	/** The main agent's own session: a message for one conversation never reaches the next one. */
+	sessionId?: string | null;
 }
 
 /** What the offer is bound to. `pinned`: the agent was named, so the task's main one may change. */
 export type OfferTarget = { projectId: string; taskId: string; pinned: boolean } & (
 	| { kind: "chat"; conversationId: string; context: ChatOfferContext }
-	/** The user pastes it there: dev3 never sends to a terminal. */
+	/** Sent through dev3's mod when the session has it; otherwise the user pastes it there. */
 	| { kind: "terminal"; agent: string | null; context: TerminalOfferContext }
 );
 
@@ -42,6 +44,7 @@ export interface StoredOffer {
 
 export type AttemptResult =
 	| { kind: "sent"; mode: OfferSentMode; at: string }
+	| { kind: "queued"; at: string }
 	| { kind: "not-sent"; reason: OfferNotSentReason; detail?: string }
 	| { kind: "unknown" };
 

@@ -533,6 +533,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 					const paneEnv = { ...projectEnv, ...extraEnv };
 					await ensureAgentTrust(worktreePath, rootProjectFor(project, task).path, resumeBaseCmd, accountId, task.foreignCode, resumeAgentFamily, paneEnv, { project: resolvedProject, task });
 					resumeCmd = await applyAgentHooksToCommand(worktreePath, resumeBaseCmd, resumeCmd, {
+						env: paneEnv,
 						stopTarget: getPrimaryStopTarget(project.autoReviewEnabled, task.taskType),
 						family: resumeAgentFamily,
 					});
