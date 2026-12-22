@@ -23,6 +23,7 @@ import { getUserShell } from "../../shell-env";
 import { agentInstallCommand } from "../../../shared/agent-install";
 import { AgentNotInstalledError, launchBinaryFor, resolveAgentLaunchBinary } from "../../agent-launch-availability";
 import { setupAgentHooks } from "../../agent-hooks";
+import { dropClaudeInboxLinkOf } from "../../../shared/claude-inbox";
 import { CLAUDE_STATUSLINE_SETTINGS_PATH } from "../../rate-limit-monitor";
 import { quoteIfUnsafe } from "../../../shared/agent-adapters/shell";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
@@ -315,6 +316,7 @@ export async function applyAgentHooksToCommand(
 	},
 ): Promise<string> {
 	try {
+		dropClaudeInboxLinkOf(command);
 		const managedArg = `--settings ${quoteIfUnsafe(CLAUDE_STATUSLINE_SETTINGS_PATH)}`;
 		const passesManaged = command.includes(managedArg);
 		const launch = await setupAgentHooks(worktreePath, baseCommand, {

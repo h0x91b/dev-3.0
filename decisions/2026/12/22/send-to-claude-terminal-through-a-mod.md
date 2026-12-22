@@ -12,7 +12,7 @@ Rejected: typed keys, channels, Claude's cross-session messages, hook context, a
 
 ## Decision
 
-- `src/shared/claude-mod.ts` generates one mod. `claudeModFlag` (`src/bun/agent-hooks.ts`) adds `--plugin-dir` to a Claude launch only when every check passes: program `claude`, version at least `CLAUDE_MOD_MIN_VERSION`, a hook CLI that knows the socket methods, no policy file naming `disableSideloadFlags`, and `claude --plugin-dir <mod> plugin list --json` listing it (`claude-mod-preflight.ts`). Under that policy the flag would stop Claude from starting, so any doubt means no flag.
+- `src/shared/claude-mod.ts` generates one mod. `claudeModFlag` (`src/bun/agent-hooks.ts`) adds `--plugin-dir` to a Claude launch only when every check passes: program `claude`, version at least `CLAUDE_MOD_MIN_VERSION`, a hook CLI that knows the socket methods, no policy file naming `disableSideloadFlags`, `claude --plugin-dir <mod> plugin list --json` listing it, and `claude plugin validate <mod>` accepting its code (`claude-mod-preflight.ts`). The list also names a module the engine refuses as enabled, so validation decides about the code, once per Claude binary and mod hash. `AgentHookLaunch.modRefused` says why a launch goes without it: `policy`, `unsupported`, `broken` or `unknown`. Under that policy the flag would stop Claude from starting, so any doubt means no flag.
 - `src/bun/claude-inbox.ts` is the transport. The app writes a bell file with no content; the mod, which looks once a second, runs `dev3 hook claude-inbox` to take the text over the CLI socket, and reports `queued`, `started` or `dropped`. Text stays in the app's memory. A receipt on disk lets any dev3 record a late outcome.
 - Origin is explicit. `user` comes only from the click in the app (`sendMessageOffer`); there is no socket or CLI method that puts a message in. `peer` is for other agents and is submitted without `asUser`. dev3 never passes `consent`, so a sent message is not the user's approval of a tool.
 - Bound to session id, task and pane, and checked again when the session takes the text. Not taken in 10 s means not sent. Taken without a report means unknown, and it is never sent again. `queued` is never shown as read.
@@ -23,7 +23,6 @@ Rejected: typed keys, channels, Claude's cross-session messages, hook context, a
 - Only sessions started or resumed after the update can receive. Others keep the copy button.
 - After Esc, Claude drops queued prompts and refuses new ones until the user types. The card says it was not sent.
 - Whether `plugin list` itself is refused under `disableSideloadFlags` was not tested: it needs a system policy file. The policy files are read first for that reason.
-- The launch check asks about policy only. `plugin list` still says `enabled: true` for a module the engine refuses, for example one that hooks an event twice without a matcher. Only `claude-mod-engine.test.ts` catches that. In a session, a refused mod never says hello, so the card falls back to copying.
 - The engine follows `$` only into functions declared at the top of the module, and refuses the whole module otherwise. Plain stubs do not catch this; `claude-mod-engine.test.ts` does, where Claude is installed.
 
 ## Alternatives considered

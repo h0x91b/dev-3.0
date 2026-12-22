@@ -16,8 +16,9 @@ export const CLAUDE_INBOX_ACK = "claude.inboxAck";
 
 /**
  * What the mod saw happen to a message it took.
- * `queued`: Claude is busy, it waits in Claude's own queue. `started`: a turn began with it. `dropped`: it left the
- * queue unread. `refused`: the mod never submitted it. `altered`: another mod changed the text on its way.
+ * `queued`: Claude is busy, it waits in Claude's own queue. `started`: a turn began with it, which is no proof that Claude
+ * read it or allowed anything. `dropped`: it left the queue unread. `refused`: the mod never submitted it. `altered`:
+ * another mod changed the text on its way.
  */
 export const CLAUDE_INBOX_STATES = ["queued", "started", "dropped", "refused", "altered", "failed"] as const;
 export type ClaudeInboxState = (typeof CLAUDE_INBOX_STATES)[number];
@@ -80,6 +81,14 @@ export function readClaudeInboxLink(sessionId: string, home?: string): ClaudeInb
 	if (!isClaudeInboxId(sessionId)) return null;
 	const link = readJson<ClaudeInboxLink>(linkPath(sessionId, home));
 	return link?.version === 1 && typeof link.taskId === "string" && link.protocol >= CLAUDE_INBOX_PROTOCOL ? link : null;
+}
+
+const SESSION_FLAG = /\s--(?:session-id|resume)[\s=]["']?([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/i;
+
+/** Before a launch: what an earlier process of the session could do says nothing about the next one, which reports itself. */
+export function dropClaudeInboxLinkOf(command: string, home?: string): void {
+	const sessionId = SESSION_FLAG.exec(command)?.[1];
+	if (sessionId) rmSync(linkPath(sessionId, home), { force: true });
 }
 
 export interface ClaudeInboxReceipt<Owner = unknown> {

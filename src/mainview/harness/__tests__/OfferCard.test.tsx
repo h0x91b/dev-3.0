@@ -153,7 +153,7 @@ describe("OfferCard", () => {
 			expect(button).toHaveAccessibleDescription(/straight into its Claude session. It does not answer permission prompts/);
 			expect(screen.queryByTestId("offer-copy")).toBeNull();
 			fireEvent.click(button);
-			await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Not read yet."));
+			await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Not taken up yet."));
 			expect(screen.getByTestId("offer-status")).not.toHaveClass("text-success-strong");
 			expect(screen.queryByTestId("offer-send")).toBeNull();
 			expect(copyText).not.toHaveBeenCalled();

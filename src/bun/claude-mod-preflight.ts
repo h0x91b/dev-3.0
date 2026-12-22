@@ -1,11 +1,14 @@
 /**
- * Whether Claude starts with dev3's mod. An organization can forbid `--plugin-dir` (`disableSideloadFlags`), and Claude
- * then exits at startup, so the flag is passed only after both looks: the policy files, and a `plugin list` run with
- * the very flag, which starts no session and takes about 0.1 s. Not cached: a policy arrives while dev3 runs.
+ * Whether Claude starts with dev3's mod and runs it. An organization can forbid `--plugin-dir` (`disableSideloadFlags`),
+ * and Claude then exits at startup, so the flag is passed only after both looks: the policy files, and a `plugin list`
+ * run with the very flag. Not cached: a policy arrives while dev3 runs. That list also calls a module enabled which the
+ * engine refuses to run, so `plugin validate` answers for the code, once per Claude binary and mod. Neither starts a
+ * session; each takes about 0.1 s.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
+import { binaryFingerprint } from "./binary-fingerprint";
 import { createLogger } from "./logger";
 import { spawn } from "./spawn";
 
@@ -45,34 +48,77 @@ export function policyMentionsSideloading(files: readonly string[]): boolean {
 	});
 }
 
-export async function claudeAcceptsMod(binary: string, modDir: string, env: Record<string, string | undefined> = {}): Promise<boolean> {
+/**
+ * Why a Claude launch goes without the mod. `policy`: the organization forbids it, and nothing may work around that.
+ * `unsupported`: not a plain `claude`, a version too old, or a hook CLI of another dev3. `broken`: this Claude refuses the
+ * mod's code. `unknown`: it could not be checked.
+ */
+export type ClaudeModRefusal = "policy" | "unsupported" | "broken" | "unknown";
+
+type Env = Record<string, string | undefined>;
+
+/** Null: the launch may carry the mod. */
+export async function claudeModRefusal(binary: string, modDir: string, env: Env = {}): Promise<ClaudeModRefusal | null> {
 	const configDir = env.CLAUDE_CONFIG_DIR || process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
-	if (policyMentionsSideloading(claudePolicyFiles(configDir))) {
-		log.info("The organization's Claude policy names sideloaded plugins; dev3's mod is not used");
-		return false;
+	const refusal = policyMentionsSideloading(claudePolicyFiles(configDir)) ? "policy" : (await refusedFlag(binary, modDir, env)) ?? (await refusedCode(binary, modDir, env));
+	if (refusal) log.info("Claude starts without dev3's mod", { refusal });
+	return refusal;
+}
+
+async function refusedFlag(binary: string, modDir: string, env: Env): Promise<ClaudeModRefusal | null> {
+	const answer = await ask([binary, "--plugin-dir", modDir, "plugin", "list", "--json"], env);
+	// Claude names the setting when it exits over it, wherever the policy came from.
+	if (answer && answer.exitCode !== 0 && answer.output.includes(POLICY_KEY)) return "policy";
+	if (answer?.exitCode !== 0) return "unknown";
+	try {
+		const plugins = JSON.parse(answer.stdout) as { installPath?: string; enabled?: boolean }[];
+		return plugins.some((plugin) => plugin.installPath === modDir && plugin.enabled === true) ? null : "unknown";
+	} catch {
+		return "unknown";
 	}
+}
+
+/** The mod's folder is named by its content, so it stands for the code. */
+const validated = new Map<string, "valid" | "broken">();
+
+async function refusedCode(binary: string, modDir: string, env: Env): Promise<ClaudeModRefusal | null> {
+	const key = `${binaryFingerprint(binary)}\n${modDir}`;
+	let verdict = validated.get(key);
+	if (!verdict) {
+		const answer = await ask([binary, "plugin", "validate", modDir], env);
+		if (!answer) return "unknown";
+		verdict = answer.exitCode === 0 ? "valid" : "broken";
+		validated.set(key, verdict);
+		if (verdict === "broken") log.warn("Claude refuses the code of dev3's mod", { modDir, output: answer.output.slice(0, 2_000) });
+	}
+	return verdict === "broken" ? "broken" : null;
+}
+
+export function resetClaudeModValidationForTests(): void {
+	validated.clear();
+}
+
+/** Null when it did not answer in time or could not start. */
+async function ask(argv: string[], env: Env): Promise<{ exitCode: number; stdout: string; output: string } | null> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let proc: ReturnType<typeof spawn> | undefined;
 	try {
-		proc = spawn([binary, "--plugin-dir", modDir, "plugin", "list", "--json"], { env, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
-		const [output, exitCode] = await Promise.race([
-			Promise.all([new Response(proc.stdout as ReadableStream).text(), proc.exited]),
+		proc = spawn(argv, { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+		const [stdout, stderr, exitCode] = await Promise.race([
+			Promise.all([new Response(proc.stdout as ReadableStream).text(), new Response(proc.stderr as unknown as ReadableStream).text(), proc.exited]),
 			new Promise<never>((_, reject) => {
 				timer = setTimeout(() => reject(new Error(`no answer in ${PREFLIGHT_TIMEOUT_MS} ms`)), PREFLIGHT_TIMEOUT_MS);
 			}),
 		]);
-		const plugins = exitCode === 0 ? (JSON.parse(output) as { installPath?: string; enabled?: boolean }[]) : [];
-		const accepted = plugins.some((plugin) => plugin.installPath === modDir && plugin.enabled === true);
-		if (!accepted) log.info("Claude does not load dev3's mod", { exitCode });
-		return accepted;
+		return { exitCode, stdout, output: `${stdout}\n${stderr}` };
 	} catch (error) {
 		try {
 			proc?.kill(9);
 		} catch {
 			// Already gone.
 		}
-		log.warn("Could not check whether Claude loads dev3's mod; it is not used", { error: String(error) });
-		return false;
+		log.warn("Could not ask Claude about dev3's mod", { error: String(error) });
+		return null;
 	} finally {
 		clearTimeout(timer);
 	}

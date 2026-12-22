@@ -32,7 +32,7 @@ import { writeOmpStatusExtension } from "../shared/omp-status-extension";
 import { CLAUDE_INBOX_TAKE } from "../shared/claude-inbox";
 import { CLAUDE_MOD_MIN_VERSION, writeClaudeMod } from "../shared/claude-mod";
 import { isCliVersionAtLeast, parseCliVersion } from "../shared/agent-model-cli-requirements";
-import { claudeAcceptsMod } from "./claude-mod-preflight";
+import { type ClaudeModRefusal, claudeModRefusal } from "./claude-mod-preflight";
 import { detectClaudeVersion } from "./claude-version";
 import { hookCliSupports } from "./hook-cli-capability";
 import { writePiStatusExtension } from "../shared/pi-status-extension";
@@ -77,6 +77,8 @@ export function __resetCodexHookTrustBypassCache(): void {
 export interface AgentHookLaunch {
 	flag?: string;
 	claudeSettingsFile?: string;
+	/** Claude only: why the launch goes without dev3's mod. Absent when it has it. */
+	modRefused?: ClaudeModRefusal;
 }
 
 /**
@@ -220,20 +222,21 @@ export async function setupAgentHooks(
 }
 
 /**
- * Lets the user send messages from dev3 into this Claude session. Null when they cannot get there: an older or unknown
- * Claude, a wrapper script, an organization that forbids it, or a hook CLI of another dev3 version. The session then runs as it always did.
+ * Lets dev3 hand messages to this Claude session. With any doubt the session runs as it always did, and `modRefused` says
+ * why messages cannot get there.
  */
-async function claudeModFlag(command: string, env?: Record<string, string>): Promise<{ flag: string } | null> {
+async function claudeModFlag(command: string, env?: Record<string, string>): Promise<{ flag: string } | { modRefused: ClaudeModRefusal }> {
 	const binary = command.trim().split(/\s+/)[0] ?? "";
-	if (!/(^|[\\/])claude(\.exe)?$/.test(binary)) return null;
+	if (!/(^|[\\/])claude(\.exe)?$/.test(binary)) return { modRefused: "unsupported" };
 	try {
-		if (!(await hookCliSupports(CLAUDE_INBOX_TAKE))) return null;
-		if (!isCliVersionAtLeast(await detectClaudeVersion(binary), parseCliVersion(CLAUDE_MOD_MIN_VERSION)!)) return null;
+		if (!(await hookCliSupports(CLAUDE_INBOX_TAKE))) return { modRefused: "unsupported" };
+		if (!isCliVersionAtLeast(await detectClaudeVersion(binary), parseCliVersion(CLAUDE_MOD_MIN_VERSION)!)) return { modRefused: "unsupported" };
 		const dir = writeClaudeMod();
-		return (await claudeAcceptsMod(binary, dir, env)) ? { flag: `--plugin-dir ${quoteIfUnsafe(dir)}` } : null;
+		const modRefused = await claudeModRefusal(binary, dir, env);
+		return modRefused ? { modRefused } : { flag: `--plugin-dir ${quoteIfUnsafe(dir)}` };
 	} catch (err) {
 		log.warn("Claude mod not written; messages from dev3 cannot reach this session", { error: String(err) });
-		return null;
+		return { modRefused: "unknown" };
 	}
 }
 

@@ -7,7 +7,7 @@ const home = vi.hoisted(() => ({ dir: "" }));
 vi.mock("../paths", () => ({ get DEV3_HOME() { return home.dir; } }));
 vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 
-import { claudeInboxBellPath, claudeInboxDir, claudeInboxEndpoint, readClaudeInboxReceipt, ringClaudeInboxBell, writeClaudeInboxLink } from "../../shared/claude-inbox";
+import { claudeInboxBellPath, claudeInboxDir, claudeInboxEndpoint, dropClaudeInboxLinkOf, readClaudeInboxReceipt, ringClaudeInboxBell, writeClaudeInboxLink } from "../../shared/claude-inbox";
 import type { Task } from "../../shared/types";
 import { ACK_TIMEOUT_MS, ackFromClaude, claudeInboxTarget, deliverToClaude, recordClaudeInboxAcks, resetClaudeInboxForTests, setClaudeInboxEndpoint, TAKE_TIMEOUT_MS, takeForClaude } from "../claude-inbox";
 import { claudeInboxHandlers } from "../cli-socket/claude-inbox-commands";
@@ -49,6 +49,14 @@ describe("which session can take a message", () => {
 		["a path in place of an id", task({}, { sessionId: "../../projects" })],
 	])("is not %s", (_what, other) => {
 		expect(claudeInboxTarget(other)).toBeNull();
+	});
+
+	it.each([`claude --session-id ${SESSION} 'go'`, `claude --resume ${SESSION}`, `claude --resume "${SESSION}" --model x`])("is none once the session is started again (%s) until its new process reports itself", (command) => {
+		dropClaudeInboxLinkOf(`claude --resume ${OTHER}`, home.dir);
+		dropClaudeInboxLinkOf("claude --continue", home.dir);
+		expect(claudeInboxTarget(task())).toEqual(target);
+		dropClaudeInboxLinkOf(command, home.dir);
+		expect(claudeInboxTarget(task())).toBeNull();
 	});
 
 	it("is none while this dev3 listens nowhere, or for a mod that cannot do this", () => {

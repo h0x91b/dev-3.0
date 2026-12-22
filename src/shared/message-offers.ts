@@ -42,7 +42,7 @@ export type MessageOfferState =
 	| { kind: "changed"; reason: OfferChangeReason }
 	| { kind: "blocked"; reason: OfferBlockReason }
 	| { kind: "sending" }
-	/** Claude has it and reads it once its current turn ends. Not read yet, and it may still be dropped. */
+	/** It waits in Claude's own queue for the current turn to end, and may still be dropped. */
 	| { kind: "queued"; at: string }
 	| { kind: "sent"; mode: OfferSentMode; at: string }
 	/** dev3 cannot tell whether it arrived: never sent again. */
