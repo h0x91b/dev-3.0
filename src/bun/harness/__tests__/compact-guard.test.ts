@@ -95,7 +95,7 @@ describe("the compact guard's verdict", () => {
 	it("tells the agent the room, to go on, when to ask again, and the user's /compact", () => {
 		const room = compactDeclined({ kind: "room", used: 6_000, compactsAt: 108_800, free: 102_800 });
 		expect(room).toBe(
-			"compact declined, nothing is queued: the context holds 6.0k tokens and pi compacts past 109k, so 103k are free, more than the 16.4k a next step needs. Keep working on the task, do not stop, and do no further cleanup for this. Call compact again only when a meter line leaves less than 16.4k below 109k; pi compacts by itself past 109k. If the user asked for a compaction, tell them to send /compact, which always runs.",
+			"compact declined, nothing is queued: the context holds 6.0k tokens and pi compacts past 109k, so 103k are free, more than the 16.4k a next step needs. Keep working on the task, do not stop, and do no cleanup just to make compact run; one the meter says is on still goes on. Call compact again only when a meter line leaves less than 16.4k below 109k; pi compacts by itself past 109k. If the user asked for a compaction, tell them to send /compact, which always runs.",
 		);
 		const unmeasured = compactDeclined({ kind: "unmeasured", compactsAt: 231_200 });
 		expect(unmeasured).toContain("your context edits since the last reply are not measured yet");

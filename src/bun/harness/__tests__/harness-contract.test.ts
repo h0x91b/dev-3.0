@@ -91,6 +91,7 @@ const SCENARIOS = [
 	"response-style",
 	"meter-subscription",
 	"context-edit",
+	"context-cleanup",
 	"context-fold-block",
 	"context-fold-topic",
 	"abort-compact-fold",
@@ -346,7 +347,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		it("changes nothing before the edit's commit, then exactly the replaced tool result, in place", () => {
 			const { replaced } = output<Out>("context-edit");
 			expect(replaced.outcome).toBe("settled");
-			expect(replaced.toolResults[1]).toBe("context_edit: Queued 1 edit (~3 tokens freed). They take effect from your next call, whose meter shows your usage.");
+			expect(replaced.toolResults[1]).toBe("context_edit: Queued 1 edit (~3 tokens freed). They take effect from your next call; the meter counts them once that call has replied.");
 			const [, listed, edited] = replaced.raw;
 			expect(extend(replaced.raw.slice(0, 2))).toEqual([true]);
 			const before = listed.slice(0, -1);
@@ -625,13 +626,53 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		});
 	});
 
+	describe("a cleanup from the soft limit down to its target, in a real worker", () => {
+		// The agent is scripted and compliant: it cleans only while the newest meter line asks. What this proves is the host's.
+		type Out = { lines: { coordinator: string[][]; ordinary: string[][] }; sent: string[][]; toolResults: string[][]; outcomes: string[]; compactions: number; keptChars: number; shownTopics: number[]; home: string; dev3Home: string };
+		const out = () => output<Out>("context-cleanup");
+		const percentOf = (line: string) => Number(line.match(/\((\d+)%\)/)?.[1] ?? Number.NaN);
+
+		it("keeps asking after the context fell under 80 %, over user messages and a new worker, until it reads under 40 %", () => {
+			const cleanup = out().lines.coordinator.slice(5);
+			expect(percentOf(cleanup[0][0])).toBeGreaterThanOrEqual(80);
+			const all = cleanup.flat();
+			const done = all.findIndex((line) => line.endsWith("cleanup done, target 40% (48.0k) reached"));
+			expect(done).toBeGreaterThan(0);
+			expect(percentOf(all[done])).toBeLessThanOrEqual(40);
+			expect(all.slice(0, done).every((line) => line.includes("cleanup on until the context reads 40% (48.0k) or less"))).toBe(true);
+			expect(all.slice(0, done).filter((line) => percentOf(line) < 80).length).toBeGreaterThan(5);
+			expect(all.slice(done + 1).some((line) => line.includes("cleanup"))).toBe(false);
+			// One batch per user message: 82 % took four of them, and the third ran in a new worker.
+			expect(out().toolResults.map((results) => results.filter((result) => result.startsWith("context_edit: Queued")).length)).toEqual([1, 1, 1, 1, 0]);
+		});
+
+		it("does it with edits alone: no compaction, every turn settled, the user's history whole", () => {
+			expect(out().compactions).toBe(0);
+			expect(out().outcomes).toEqual(Array.from({ length: 5 }, () => "settled"));
+			expect(out().keptChars).toBeGreaterThan(350_000);
+			expect(out().shownTopics).toEqual([1, 2, 3, 4]);
+			expect(out().dev3Home.startsWith(out().home)).toBe(true);
+		});
+
+		it("says nothing to the conversation beside it at about 55 %", () => {
+			const lines = out().lines.ordinary.flat();
+			expect(Math.max(...lines.map(percentOf).filter(Number.isFinite))).toBeGreaterThan(54);
+			expect(lines.some((line) => line.includes("cleanup") || line.includes("soft limit"))).toBe(false);
+		});
+
+		it("resends every line without an edit in between byte for byte", () => {
+			const calls = out().sent;
+			calls.slice(1, 11).forEach((meters, index) => expect(meters.slice(0, calls[index].length)).toEqual(calls[index]));
+		});
+	});
+
 	describe("the 80 / 95 defaults at the boundary, on a strict provider", () => {
 		type Count = { window: number; input: number; maxTokens: number | null; summary: boolean; refused: boolean; completion: number; finish: string | null };
 		type Session = { outcomes: string[]; error: string | null; lastText: string; measured: number; counts: Count[]; compactions: (number | null)[]; meter: string | null; toolResults: number };
 		type Out = Record<string, Session> & { points: Record<string, number> };
 		const out = () => output<Out>("context-boundary");
 		const words = (soft: number, at: number, target: string) =>
-			`over the ${soft}% soft limit, pi compacts at ${at}%: before more work, one batched context_edit/context_fold of stale bulky output and finished topics toward ${target}; compact only as last resort`;
+			new RegExp(`over the ${soft}% soft limit, pi compacts at ${at}%: cleanup on until the context reads ${target.replace(/[().]/g, "\\$&")} or less, \\S+ to go: before more work, one large batch of context_edit/context_fold on stale bulky output and finished topics; compact only as last resort$`);
 
 		it("compacts where pi's 16,384-token reserve floor allows, up to 95 %: 48k of 64k, 111.6k of 128k, 255.6k of 272k, 997.5k of 1.05M", () => {
 			expect(out().points).toEqual({ 64: 48_000, 128: 111_616, 272: 255_616, 1050: 997_500 });
@@ -649,7 +690,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 				expect(run.compactions, name).toEqual([]);
 				expect(run.measured, name).toBeLessThan(out().points[String(window / 1_000)]);
 				expect(run.counts.some((count) => count.refused), name).toBe(false);
-				expect(run.meter?.endsWith(meter), name).toBe(true);
+				expect(run.meter, name).toMatch(meter);
 			}
 			// The answer just under 255.6k of 272k may run to about 12.8k tokens: pi-ai keeps 4,096 of the 16,384 for its estimate.
 			const room = out().under272.counts[1].maxTokens ?? 0;
@@ -821,28 +862,35 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			compactPark: { parked: string[] | null; compactions: number; resumes: number; stopped: boolean };
 			midRun: { outcome: string; lastText: string; order: string[] };
 		};
-		const WORDS = " · over the 20% soft limit, pi compacts at 75%: before more work, one batched context_edit/context_fold of stale bulky output and finished topics toward 10% (10); compact only as last resort";
+		const WORDS = / · over the 20% soft limit, pi compacts at 75%: cleanup on until the context reads 10% \(10\) or less, \d+ to go: before more work, one large batch of context_edit\/context_fold on stale bulky output and finished topics; compact only as last resort$/;
+		const BELOW = / · cleanup on until the context reads 10% \(10\) or less, 5 to go: before more work, [^·]*$/;
 		const percentOf = (line: string) => Number(line.match(/\((\d+)%\)/)?.[1] ?? Number.NaN);
 
-		it("names the soft limit on every line at or above it, the first call after each user message included, and on no other", () => {
+		it("names the soft limit on every line at or above it, and keeps the cleanup on below it once it was crossed", () => {
 			const { softMeters } = output<Out>("context-limits");
 			const calls = softMeters.flat();
-			for (const meters of calls) meters.forEach((line) => expect(line.endsWith(WORDS)).toBe(percentOf(line) >= 20));
+			for (const meters of calls) {
+				const crossed = meters.findIndex((line) => percentOf(line) >= 20);
+				meters.forEach((line, at) => {
+					expect(WORDS.test(line)).toBe(percentOf(line) >= 20);
+					expect(BELOW.test(line)).toBe(crossed >= 0 && at > crossed && percentOf(line) < 20);
+				});
+			}
 			// Each later message's first call reads the 25 % its previous turn ended on.
 			const firstCalls = (calls[calls.length - 1] as string[]).filter((line) => line.includes(" · call 1 · ") && !line.startsWith("[dev3 meter] message 1 "));
 			expect(firstCalls).toHaveLength(2);
-			for (const line of firstCalls) expect(line.endsWith(WORDS)).toBe(true);
+			for (const line of firstCalls) expect(line).toMatch(WORDS);
 		});
 
 		it("repeats the words on every call of a turn that stays above the limit, and keeps each earlier line as sent", () => {
 			const { repeatMeters } = output<Out>("context-limits");
-			const words = WORDS.replace("over the 20%", "over the 10%").replace("toward 10% (10)", "toward 5% (5)");
+			const words = / · over the 10% soft limit, pi compacts at 75%: cleanup on until the context reads 5% \(5\) or less, \d+ to go: /;
 			const calls = repeatMeters.flat();
 			calls.slice(1).forEach((meters, index) => expect(meters.slice(0, calls[index].length)).toEqual(calls[index]));
 			const last = calls[calls.length - 1] as string[];
 			// Only the session's first line, with no reply yet, carries none.
-			expect(last.map((line) => line.endsWith(words))).toEqual(last.map((_, at) => at > 0));
-			expect(last.filter((line) => line.includes(" · call 2 · ") && line.endsWith(words)).length).toBeGreaterThan(1);
+			expect(last.map((line) => words.test(line))).toEqual(last.map((_, at) => at > 0));
+			expect(last.filter((line) => line.includes(" · call 2 · ") && words.test(line)).length).toBeGreaterThan(1);
 		});
 
 		it("keeps every earlier meter line byte-identical: the words are a function of the lines before them", () => {
@@ -855,7 +903,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			const { softMeters, plainMeters } = output<Out>("context-limits");
 			const plain = plainMeters.flat().pop() as string[];
 			expect(plain.some((line) => line.includes("soft limit"))).toBe(false);
-			expect((softMeters.flat().pop() as string[]).slice(0, plain.length).map((line) => line.replace(WORDS, ""))).toEqual(plain);
+			expect((softMeters.flat().pop() as string[]).slice(0, plain.length).map((line) => line.replace(WORDS, "").replace(BELOW, ""))).toEqual(plain);
 		});
 
 		it("rewrites no line already sent when the limits change mid-session: only the next turn's lines use them", () => {
@@ -863,15 +911,15 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			const calls = changed.meters.flat();
 			calls.slice(1).forEach((meters, index) => expect(meters.slice(0, calls[index].length)).toEqual(calls[index]));
 			// The 20 % words from the first turns stay in the third turn's request, under the default limits.
-			expect((calls[calls.length - 1] as string[]).filter((line) => line.endsWith(WORDS)).length).toBeGreaterThan(0);
+			expect((calls[calls.length - 1] as string[]).filter((line) => WORDS.test(line)).length).toBeGreaterThan(0);
 			// One entry per change, the first with what came before it; unchanged limits add none.
 			expect(changed.records).toEqual([
-				{ soft: 0.2, compactsAt: 0.75, repeat: true, words: 4, before: { soft: 0.2, compactsAt: 0.75 } },
-				{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 4 },
+				{ soft: 0.2, compactsAt: 0.75, repeat: true, words: 5, before: { soft: 0.2, compactsAt: 0.75 } },
+				{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 5 },
 			]);
 			expect(changed.softRecords).toBe(1);
 			// Under the defaults the lines before the first entry keep the old 60 % default they were written with.
-			expect(changed.plainRecords).toEqual([{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 4, before: { soft: 0.6, compactsAt: 0.75 } }]);
+			expect(changed.plainRecords).toEqual([{ soft: 0.7, compactsAt: 0.75, repeat: true, words: 5, before: { soft: 0.6, compactsAt: 0.75 } }]);
 			expect(changed.users).toEqual(["one", "two", "three"]);
 		});
 
@@ -887,7 +935,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(wide.compactsAt * 1_050_000).toBeCloseTo(300_000, -1);
 			expect(wide.before).toEqual({ soft: 0.6, compactsAt: 0.85 });
 			// 272k: no family default (review 2697 N2), so 80/95 with pi's reserve floor (94 %), or the account's values.
-			expect(only(astra.mini)).toEqual({ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 4, before: { soft: 0.6, compactsAt: 0.85 } });
+			expect(only(astra.mini)).toEqual({ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 5, before: { soft: 0.6, compactsAt: 0.85 } });
 			expect(only(astra.miniAccount)).toMatchObject({ soft: 0.5, compactsAt: 0.6 });
 			expect(only(astra.account).soft * 1_050_000).toBeCloseTo(220_000, -1);
 			expect(only(astra.override)).toMatchObject({ soft: 0.3, compactsAt: 0.4 });
@@ -896,10 +944,10 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		it("records each window's limits as one conversation moves between 272k and 1.05M, and resends each model the lines it saw unchanged", () => {
 			const { astra, astraSwitchMeters } = output<Out>("context-limits");
 			const [mini, wide, ...back] = astra.switch as { soft: number; compactsAt: number; before?: unknown }[];
-			expect(mini).toEqual({ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 4, before: { soft: 0.6, compactsAt: 0.85 } });
+			expect(mini).toEqual({ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 5, before: { soft: 0.6, compactsAt: 0.85 } });
 			expect(wide.soft * 1_050_000).toBeCloseTo(220_000, -1);
 			expect(wide.compactsAt * 1_050_000).toBeCloseTo(300_000, -1);
-			expect(back).toEqual([{ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 4 }, wide]);
+			expect(back).toEqual([{ soft: 0.8, compactsAt: 1 - 16_384 / 272_000, repeat: true, words: 5 }, wide]);
 			// Lines render against the window in use, so each model's own requests extend each other; its cache is its own.
 			for (const turns of [[0, 2], [1, 3]]) {
 				const calls = turns.flatMap((index) => astraSwitchMeters[index]);

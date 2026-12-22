@@ -2,14 +2,15 @@ import { describe, expect, it } from "vitest";
 import { contextLimits, DEFAULT_CONTEXT_LIMITS, effectiveHard, limitsForModel, limitsOnWindow, MIN_RESERVE_TOKENS, modelFamily, parseContextLimitsSetting, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../../shared/harness-context-limits";
 import { COMPACT_DESCRIPTION, COMPACT_REFUSED, COMPACT_REFUSED_RAN, COMPACT_REQUESTED, COMPACT_RESUME, compactExtension } from "../compact-tool";
 import { isGatedTool } from "../approvals";
-import { cleanupTargetPercent, formatMeter, LIMITS_ENTRY_TYPE, type LineLimits, limitsAtLines, METER_WORDS, type MeterMessage, type MeterPricing, recordMeterLimits, type SoftLimit, softLimitWords, withMeters } from "../meter";
+import { NO_CLEANUP } from "../cleanup";
+import { cleanupTargetPercent, cleanupWords, formatMeter, LIMITS_ENTRY_TYPE, type LineLimits, limitsAtLines, METER_WORDS, type MeterMessage, type MeterPricing, recordMeterLimits, type SoftLimit, softLimitWords, withMeters } from "../meter";
 import { compactsAt, hardLimitOverrides, meterLimits } from "../turn";
 
 describe("contextLimits (H10b)", () => {
 	it("defaults to 80 % soft and 95 % hard", () => {
 		expect(contextLimits()).toEqual({ soft: 0.8, hard: 0.95 });
 		expect(DEFAULT_CONTEXT_LIMITS).toEqual({ soft: 0.8, hard: 0.95 });
-		expect(METER_WORDS).toBe(4);
+		expect(METER_WORDS).toBe(5);
 	});
 
 	it("keeps pi's 16,384-token reserve floor under the 95 % default: each window compacts at the highest point that leaves it", () => {
@@ -165,34 +166,34 @@ describe("limits pinned in the session, so a changed setting or default rewrites
 		return { branch, manager: { getBranch: () => branch, appendCustomEntry: (customType: string, data?: unknown) => (branch.push({ type: "custom", customType, data }), String(branch.length)) } };
 	};
 	const lines = (context: MeterMessage[], branch: unknown[], fallback: SoftLimit) =>
-		withMeters(context, [], 1_000, PRICING, limitsAtLines(branch as never, context, fallback))
+		withMeters(context, [], 1_000, PRICING, limitsAtLines(branch as never, context, fallback, 1_000))
 			.filter((m) => m.role === "custom")
 			.map((m) => (m as { content: string }).content);
 
 	it("records the limits only when they change, the first time with what the lines before it used", () => {
 		const { branch, manager } = store();
 		expect(recordMeterLimits(manager, NEW, OLD)).toBe(true);
-		expect(branch).toEqual([{ type: "custom", customType: LIMITS_ENTRY_TYPE, data: { ...NEW, repeat: true, words: 4, before: OLD } }]);
+		expect(branch).toEqual([{ type: "custom", customType: LIMITS_ENTRY_TYPE, data: { ...NEW, repeat: true, words: 5, before: OLD } }]);
 		expect(recordMeterLimits(manager, NEW, OLD)).toBe(false);
 		expect(recordMeterLimits(manager, OLD, OLD)).toBe(true);
-		expect(branch[1].data).toEqual({ ...OLD, repeat: true, words: 4 });
+		expect(branch[1].data).toEqual({ ...OLD, repeat: true, words: 5 });
 		// A switch from a 200k model at 85 % to a 64k one that compacts at 75 %: same soft limit, new words (review 2697 N1).
 		expect(recordMeterLimits(manager, { soft: 0.6, compactsAt: 0.75 }, OLD)).toBe(true);
-		expect(branch[2].data).toEqual({ soft: 0.6, compactsAt: 0.75, repeat: true, words: 4 });
+		expect(branch[2].data).toEqual({ soft: 0.6, compactsAt: 0.75, repeat: true, words: 5 });
 	});
 
 	it("records the same limits again, with repeat, after an entry an older build wrote without it", () => {
 		const { branch, manager } = store();
 		branch.push({ type: "custom", customType: LIMITS_ENTRY_TYPE, data: { ...NEW, before: OLD } });
 		expect(recordMeterLimits(manager, NEW, OLD)).toBe(true);
-		expect(branch[1].data).toEqual({ ...NEW, repeat: true, words: 4 });
+		expect(branch[1].data).toEqual({ ...NEW, repeat: true, words: 5 });
 		expect(recordMeterLimits(manager, NEW, OLD)).toBe(false);
 	});
 
 	it("keeps a line written under words version 1 byte-identical after the upgrade, and uses the current words from the next turn on", () => {
 		const tool = (timestamp: number): MeterMessage => ({ role: "toolResult", timestamp });
 		const v1 = "over the 70% soft limit, pi compacts at 85%: before a step that could reach 85%, free space with context_edit or compact (keep goal, constraints, progress, next step)";
-		const v4 = "over the 70% soft limit, pi compacts at 85%: before more work, one batched context_edit/context_fold of stale bulky output and finished topics toward 35% (350); compact only as last resort";
+		const v5 = (left: number) => `over the 70% soft limit, pi compacts at 85%: cleanup on until the context reads 35% (350) or less, ${left} to go: before more work, one large batch of context_edit/context_fold on stale bulky output and finished topics; compact only as last resort`;
 		const { branch, manager } = store();
 		// A build before words were versioned pinned the same limits, repeat on, with no words version.
 		branch.push({ type: "custom", customType: LIMITS_ENTRY_TYPE, data: { ...NEW, repeat: true, before: OLD } });
@@ -202,13 +203,13 @@ describe("limits pinned in the session, so a changed setting or default rewrites
 		expect(sent.slice(1).map((line) => line.slice(line.indexOf("over the")))).toEqual([v1, v1]);
 		// The upgraded build appends an entry even though the limits did not change, because its words did.
 		expect(recordMeterLimits(manager, NEW, OLD)).toBe(true);
-		expect(branch[branch.length - 1].data).toEqual({ ...NEW, repeat: true, words: 4 });
+		expect(branch[branch.length - 1].data).toEqual({ ...NEW, repeat: true, words: 5 });
 		expect(recordMeterLimits(manager, NEW, OLD)).toBe(false);
 		const after = [...before, user(6), reply(7, 740), tool(8)];
 		branch.push(...after.slice(before.length).map(message));
 		const now = lines(after, branch, OLD);
 		expect(now.slice(0, sent.length - 1)).toEqual(sent.slice(0, -1));
-		expect(now.slice(sent.length - 1).map((line) => line.slice(line.indexOf("over the")))).toEqual([v4, v4]);
+		expect(now.slice(sent.length - 1).map((line) => line.slice(line.indexOf("over the")))).toEqual([v5(380), v5(390)]);
 	});
 
 	/** One turn per limit: each records its limits before its prompt, and every earlier line stays as it was sent. */
@@ -237,8 +238,8 @@ describe("limits pinned in the session, so a changed setting or default rewrites
 
 	it("announces a soft limit lowered below the context's fill from the next line on (review 2697 W1)", () => {
 		// 65 % under 70 %: no words. Warn lowered to 50 %: every line of the next turn, from its first call, says so.
-		const words = "over the 50% soft limit, pi compacts at 85%: before more work, one batched context_edit/context_fold of stale bulky output and finished topics toward 25% (250); compact only as last resort";
-		expect(turns([[600, 650], [680, 690]], [NEW, { soft: 0.5, compactsAt: 0.85 }])).toEqual([[], [words, words, words]]);
+		const words = (left: number) => `over the 50% soft limit, pi compacts at 85%: cleanup on until the context reads 25% (250) or less, ${left} to go: before more work, one large batch of context_edit/context_fold on stale bulky output and finished topics; compact only as last resort`;
+		expect(turns([[600, 650], [680, 690]], [NEW, { soft: 0.5, compactsAt: 0.85 }])).toEqual([[], [words(400), words(430), words(440)]]);
 	});
 
 	it("announces a new compaction point under the same soft limit, as on a switch from 200k at 85 % to 64k at 75 % (review 2697 N1)", () => {
@@ -306,7 +307,7 @@ describe("lines an older build wrote, which named the soft limit only where the 
 	const tool = (timestamp: number): MeterMessage => ({ role: "toolResult", timestamp });
 	const message = (m: MeterMessage) => ({ type: "message", message: m });
 	const lines = (context: MeterMessage[], branch: unknown[]) =>
-		withMeters(context, [], 1_000, PRICING, limitsAtLines(branch as never, context, LIMITS))
+		withMeters(context, [], 1_000, PRICING, limitsAtLines(branch as never, context, LIMITS, 1_000))
 			.filter((m) => m.role === "custom")
 			.map((m) => (m as { content: string }).content);
 	const over = (line: string) => line.includes("soft limit");
@@ -348,7 +349,7 @@ describe("lines from before a session's first limits entry (review 2706 W1)", ()
 		recordMeterLimits(manager, NEW, OLD);
 		const second = [...first, reply(8, 720), user(9), reply(10, 730), tool(11)];
 		branch.push(...second.slice(first.length + 1).map(message));
-		const all = withMeters(second, [], 1_000, PRICING, limitsAtLines(branch as never, second, NEW))
+		const all = withMeters(second, [], 1_000, PRICING, limitsAtLines(branch as never, second, NEW, 1_000))
 			.filter((m) => m.role === "custom")
 			.map((m) => (m as { content: string }).content);
 		expect(all.slice(0, 5)).toEqual([
@@ -356,7 +357,7 @@ describe("lines from before a session's first limits entry (review 2706 W1)", ()
 			"[dev3 meter] message 1 · call 2 · context 500 of 1.0k tokens (50%)",
 			`[dev3 meter] message 1 · call 3 · context 650 of 1.0k tokens (65%) · ${OLD_WORDS}`,
 			"[dev3 meter] message 1 · call 4 · context 700 of 1.0k tokens (70%)",
-			"[dev3 meter] message 2 · call 1 · context 720 of 1.0k tokens (72%) · over the 70% soft limit, pi compacts at 85%: before more work, one batched context_edit/context_fold of stale bulky output and finished topics toward 35% (350); compact only as last resort",
+			"[dev3 meter] message 2 · call 1 · context 720 of 1.0k tokens (72%) · over the 70% soft limit, pi compacts at 85%: cleanup on until the context reads 35% (350) or less, 370 to go: before more work, one large batch of context_edit/context_fold on stale bulky output and finished topics; compact only as last resort",
 		]);
 	});
 });
@@ -608,7 +609,7 @@ describe("where pi really compacts once the reserve floor applies (review 2690 N
 	});
 });
 
-describe("one decisive cleanup instead of small edits every few messages (words 4: toward half the soft limit)", () => {
+describe("lines sent with words 4, one pass toward half the soft limit, which an open conversation keeps", () => {
 	const PRICING: MeterPricing = { subscriptions: new Set(), subagentTool: null };
 	const WINDOW = 272_000;
 	const user = (timestamp: number): MeterMessage => ({ role: "user", timestamp });
@@ -624,7 +625,7 @@ describe("one decisive cleanup instead of small edits every few messages (words 
 	/** What the turn hands the meter for one model on one window: the account's limits as they act there. */
 	const acting = (setting: Parameters<typeof limitsForModel>[0], key: string, window: number): LineLimits => {
 		const limit = meterLimits({}, (modelKey, contextWindow) => limitsForModel(setting, modelKey, { contextWindow }))!(key, window);
-		return { ...limit, repeat: true, words: METER_WORDS };
+		return { ...limit, repeat: true, words: 4 };
 	};
 
 	it("says the same words on every consecutive call at or above the default soft limit, aiming at 40 % used (108.8k of 272k)", () => {
@@ -693,20 +694,20 @@ describe("one decisive cleanup instead of small edits every few messages (words 
 		const manager = { getBranch: () => branch, appendCustomEntry: (customType: string, data?: unknown) => (branch.push({ type: "custom", customType, data }), String(branch.length)) };
 		const first = [user(1), reply(2, 195_000), tool(3), reply(4, 200_000), tool(5)];
 		branch.push(...first.map(message));
-		const sent = lines(first, limitsAtLines(branch as never, first, LIMITS));
+		const sent = lines(first, limitsAtLines(branch as never, first, LIMITS, WINDOW));
 		expect(sent.slice(1).map(wordsOf)).toEqual([v2, v2]);
 		expect(recordMeterLimits(manager, LIMITS, LIMITS)).toBe(true);
-		expect(branch[branch.length - 1].data).toEqual({ ...LIMITS, repeat: true, words: 4 });
+		expect(branch[branch.length - 1].data).toEqual({ ...LIMITS, repeat: true, words: 5 });
 		expect(recordMeterLimits(manager, LIMITS, LIMITS)).toBe(false);
 		const second = [...first, user(6), reply(7, 205_000), tool(8)];
 		branch.push(...second.slice(first.length).map(message));
-		const now = lines(second, limitsAtLines(branch as never, second, LIMITS));
+		const now = lines(second, limitsAtLines(branch as never, second, LIMITS, WINDOW));
 		expect(now.slice(0, sent.length - 1)).toEqual(sent.slice(0, -1));
-		const v4 = "over the 70% soft limit, pi compacts at 85%: before more work, one batched context_edit/context_fold of stale bulky output and finished topics toward 35% (95.2k); compact only as last resort";
-		expect(now.slice(sent.length - 1).map(wordsOf)).toEqual([v4, v4]);
+		const v5 = (left: string) => `over the 70% soft limit, pi compacts at 85%: cleanup on until the context reads 35% (95.2k) or less, ${left} to go: before more work, one large batch of context_edit/context_fold on stale bulky output and finished topics; compact only as last resort`;
+		expect(now.slice(sent.length - 1).map(wordsOf)).toEqual([v5("105k"), v5("110k")]);
 	});
 
-	it("keeps words-3 lines, aiming at 3/7, byte-identical after the upgrade, and aims at half from the next turn on", () => {
+	it("keeps words-3 lines, aiming at 3/7, byte-identical after the upgrade, and cleans up to half from the next turn on", () => {
 		const OLD = { soft: 0.7, compactsAt: 0.85 };
 		const NEW = { soft: 0.8, compactsAt: 1 - 16_384 / WINDOW };
 		const v3 = "over the 70% soft limit, pi compacts at 85%: before more work, one batched context_edit/context_fold of stale bulky output and finished topics toward 30% (81.6k); compact only as last resort";
@@ -714,32 +715,36 @@ describe("one decisive cleanup instead of small edits every few messages (words 
 		const manager = { getBranch: () => branch, appendCustomEntry: (customType: string, data?: unknown) => (branch.push({ type: "custom", customType, data }), String(branch.length)) };
 		const first = [user(1), reply(2, 220_000), tool(3), reply(4, 225_000), tool(5)];
 		branch.push(...first.map(message));
-		const sent = lines(first, limitsAtLines(branch as never, first, OLD));
+		const sent = lines(first, limitsAtLines(branch as never, first, OLD, WINDOW));
 		expect(sent.slice(1).map(wordsOf)).toEqual([v3, v3]);
 		// The new default and the new words both start at the next turn.
 		expect(recordMeterLimits(manager, NEW, OLD)).toBe(true);
-		expect(branch[branch.length - 1].data).toEqual({ ...NEW, repeat: true, words: 4 });
+		expect(branch[branch.length - 1].data).toEqual({ ...NEW, repeat: true, words: 5 });
 		const second = [...first, user(6), reply(7, 230_000), tool(8)];
 		branch.push(...second.slice(first.length).map(message));
-		const now = lines(second, limitsAtLines(branch as never, second, OLD));
+		const now = lines(second, limitsAtLines(branch as never, second, OLD, WINDOW));
 		expect(now.slice(0, sent.length - 1)).toEqual(sent.slice(0, -1));
-		expect(now.slice(sent.length - 1).map(wordsOf)).toEqual([DEFAULT_WORDS, DEFAULT_WORDS]);
+		const v5 = (left: string) => `over the 80% soft limit, pi compacts at 94%: cleanup on until the context reads 40% (109k) or less, ${left} to go: before more work, one large batch of context_edit/context_fold on stale bulky output and finished topics; compact only as last resort`;
+		expect(now.slice(sent.length - 1).map(wordsOf)).toEqual([v5("116k"), v5("121k")]);
 	});
 
 	it("costs about what the words it replaces did on every repeated line, and keeps the standing policy in the compact tool", () => {
 		const v2 = softLimitWords({ soft: 0.9, compactsAt: 0.95, repeat: true, words: 2 });
 		const v4 = softLimitWords({ soft: 0.9, compactsAt: 0.95, repeat: true, words: 4 }, 1_050_000);
 		expect(v4.length).toBeLessThanOrEqual(v2.length + 10);
+		// Words 5 add the reading that ends the cleanup and what is left to it: about 15 tokens a line.
+		const v5 = cleanupWords({ soft: 0.9, compactsAt: 0.95, repeat: true, words: 5, cleanup: { ...NO_CLEANUP, phase: "on", reading: 990_000 } }, 1_050_000);
+		expect(v5?.length).toBeLessThanOrEqual(v4.length + 60);
 		expect(COMPACT_DESCRIPTION.length).toBeLessThanOrEqual(1_600);
 		for (const policy of [
-			"act before more substantial work",
-			"unless the user has said they are testing how the context fills",
-			"one large manual cleanup aiming at the target the meter names, not small edits every few messages",
-			"keeping every active user instruction word for word, exact facts, ids and paths, the work still open and the next step",
-			"missing it is no reason to compact",
+			"Clean before more substantial work",
+			"skip it if they are testing how the context fills",
+			"in few large batches, stale bulky tool output first",
+			"keeping every active user instruction word for word",
+			"Missing the target is no reason to compact",
 			"as a last resort when selective cleanup cannot keep the next steps clear of pi's compaction point",
-			"an estimate of what it removed, not your usage",
-			"no further cleanup until new work has filled the context again",
+			"tokens a tool says it freed are an estimate",
+			"if nothing more is safe to clear, carry on; the meter pauses by itself",
 			"unless your reply ends waiting for the user (an ask_user question, a call they must approve",
 		])
 			expect(COMPACT_DESCRIPTION).toContain(policy);

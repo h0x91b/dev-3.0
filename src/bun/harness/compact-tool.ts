@@ -14,14 +14,14 @@ export const COMPACT_REQUESTED =
 	"Compaction requested: finish this reply now. dev3 then compacts the conversation, unless pi has compacted by then, and resumes you from the summary, unless your reply ends waiting for the user (an ask_user question, a call they must approve; a plain-text question is repeated after the resume). To free space now, use context_edit.";
 export const COMPACT_REFUSED = "compact was already called in this turn; it runs once, when you finish.";
 /**
- * The compact tool's description, and the standing context policy every meter line over the soft limit points back to:
- * one cleanup pass aiming at the target the meter names, not a few percent every few calls.
+ * The compact tool's description, and the standing context policy the meter's cleanup lines point back to: a cleanup
+ * that starts at the soft limit goes on until a meter reading at its target.
  */
 export const COMPACT_DESCRIPTION =
 	"Summarise the conversation so far to free most of your context. It runs when you finish your reply, at most once per turn, and dev3 then resumes you from the summary, unless your reply ends waiting for the user (an ask_user question, a call they must approve; a plain-text question is repeated after the resume). " +
-	"Once the meter says you are over the soft limit, act before more substantial work, unless the user has said they are testing how the context fills: plan one large manual cleanup aiming at the target the meter names, not small edits every few messages. Start from context_list, then batch targeted context_edit calls and context_fold finished topics in as few calls as possible, stale bulky tool output first, keeping every active user instruction word for word, exact facts, ids and paths, the work still open and the next step. " +
-	"The target is an aim: missing it is no reason to compact. Compact only when the user asks, or as a last resort when selective cleanup cannot keep the next steps clear of pi's compaction point; then go on with the task from the summary. dev3 declines a call while the context still has that room, and says how much is left. " +
-	"Judge by the next meter line: the tokens a tool says it freed are an estimate of what it removed, not your usage. If the meter still reads high because what is left is needed, or is the fixed prompt, carry on: no further cleanup until new work has filled the context again. " +
+	"Once the meter says you are over the soft limit, a cleanup is on, across calls and turns, until the meter reads its target: falling back under the soft limit does not end it. Clean before more substantial work, but answer a waiting user first, and skip it if they are testing how the context fills. Start from context_list, then context_edit and context_fold finished topics in few large batches, stale bulky tool output first, keeping every active user instruction word for word, unanswered requests, exact facts, ids and paths, evidence you still need, the work still open and the next step. " +
+	"Only the meter's reading ends it: tokens a tool says it freed are an estimate, and the first line after a batch still predates it. Never clear what you need just to reach it: if nothing more is safe to clear, carry on; the meter pauses by itself and says why. " +
+	"Missing the target is no reason to compact. Compact only when the user asks, or as a last resort when selective cleanup cannot keep the next steps clear of pi's compaction point; then go on with the task from the summary. dev3 declines a call while that room is left. " +
 	"Never lose the task: compact's instructions must keep the user's goal, their constraints, what is done, and the concrete next step (file paths, line numbers).";
 
 /** The refusal once this turn's compaction already ran: nothing more is queued, so the agent must not stop for it. */
@@ -102,7 +102,7 @@ export function compactDeclined(verdict: Exclude<CompactVerdict, { kind: "run" }
 	const again = `Call compact again only when a meter line leaves less than ${step} below ${point}; pi compacts by itself past ${point}.`;
 	if (verdict.kind === "unmeasured")
 		return `compact declined, nothing is queued: your context edits since the last reply are not measured yet, so the current figure predates them. Keep working on the task, do not stop; the next meter line shows the result. ${again} ${USER_COMPACT}`;
-	return `compact declined, nothing is queued: the context holds ${tokens(verdict.used)} tokens and pi compacts past ${point}, so ${tokens(verdict.free)} are free, more than the ${step} a next step needs. Keep working on the task, do not stop, and do no further cleanup for this. ${again} ${USER_COMPACT}`;
+	return `compact declined, nothing is queued: the context holds ${tokens(verdict.used)} tokens and pi compacts past ${point}, so ${tokens(verdict.free)} are free, more than the ${step} a next step needs. Keep working on the task, do not stop, and do no cleanup just to make compact run; one the meter says is on still goes on. ${again} ${USER_COMPACT}`;
 }
 
 /** What the guard reads from the turn: pi's compaction settings for a model, and whether cleanup is queued. */
