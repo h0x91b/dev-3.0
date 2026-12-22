@@ -1,5 +1,6 @@
 import type { ChatHandoff } from "./harness-chats";
 import type { HarnessMcpProblem } from "./harness-mcp";
+import type { HarnessContextManifest } from "./harness-context";
 import type { HarnessSignInKind } from "./harness-accounts";
 
 /**
@@ -696,6 +697,8 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		 * model call (its context included), null until the turn's first call ended.
 		 */
 		| { kind: "turn-stats"; stats: HarnessTurnStats; usage: HarnessUsage | null }
+		/** What the running turn put in the model's context, sent once its session is built. */
+		| { kind: "context"; context: HarnessContextManifest }
 		/** The inbox changed; `runId` is the running turn's, or empty. */
 		| { kind: "queued"; count: number; queue: HarnessQueue }
 		/** pi took the user's steer `steerId` into the running turn: its row goes here, after what streamed so far. */

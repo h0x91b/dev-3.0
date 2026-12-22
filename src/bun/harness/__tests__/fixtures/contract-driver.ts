@@ -20,7 +20,7 @@ import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPoli
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { appendLedger, readLedger } from "../../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../../lock";
-import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, type HarnessWorkerStats, SUBAGENT_CONFIRM_WAIT } from "../../protocol";
+import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, type HarnessWorkerStats, CONTEXT_MANIFEST_EVENT, SUBAGENT_CONFIRM_WAIT } from "../../protocol";
 import { runHarnessTaskTurn } from "../../run-turn";
 import { harnessSessionId } from "../../ledger";
 import { argsHash } from "../../approvals";
@@ -125,6 +125,8 @@ interface TurnObservation {
 	toolResults: string[];
 	/** The subagent events of the parent's run, whole (H9 slice 3). */
 	subagentEvents: HarnessEvent[];
+	/** Every context list the turn sent, as it crossed the wire. */
+	manifests: unknown[];
 	/** `settledAfterMs`: from the request landing at the fake to the turn's result, both on this thread's clock. */
 	requests: { model: string; messages: number; authorization: string; worktreeContext: boolean; meters: string[]; raw: string[]; settledAfterMs: number }[];
 }
@@ -151,11 +153,13 @@ async function observe(
 	const firstEventAtMs: Record<string, number> = {};
 	const toolResults: string[] = [];
 	const subagentEvents: HarnessEvent[] = [];
+	const manifests: unknown[] = [];
 	const startedAt = performance.now();
 	const onEvent = (event: HarnessEvent) => {
 		events[event.type] = (events[event.type] ?? 0) + 1;
 		firstEventAtMs[event.type] ??= Math.round(performance.now() - startedAt);
 		if (event.type.startsWith("subagent_")) subagentEvents.push(event);
+		if (event.type === CONTEXT_MANIFEST_EVENT) manifests.push(event.manifest);
 		if (event.type === "tool_execution_end") {
 			const content = ((event.result as { content?: { type: string; text?: string }[] })?.content ?? [])
 				.map((c) => (c.type === "text" ? c.text : `[${c.type}]`))
@@ -177,7 +181,7 @@ async function observe(
 		raw: r.raw,
 		settledAfterMs: Math.round(settledAt - r.receivedAt),
 	}));
-	return { result, hostElapsedMs, events, firstEventAtMs, toolResults, subagentEvents, requests };
+	return { result, hostElapsedMs, events, firstEventAtMs, toolResults, subagentEvents, manifests, requests };
 }
 
 function writePng(path: string, size: number): void {
@@ -401,6 +405,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const fileMode = (await import("node:fs")).statSync(join(dev3Home, "harness-mcp-servers.json")).mode & 0o777;
 		return {
 			own: { outcome: own.result.outcome, toolResults: own.toolResults, mcp: own.result.mcp ?? [], activeTools: own.result.activeTools.filter((tool) => tool.startsWith("mcp__")), resultJson: JSON.stringify(own.result) },
+			manifestJson: JSON.stringify(own.manifests),
 			startsAfterOwn,
 			probes,
 			unapprovedProbe,
@@ -1224,7 +1229,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const turns: TurnObservation[] = [];
 			// A note added between turns changes dev3's system text, as a task note does on a real board.
 			let notes = 0;
-			const request = (overrides: Partial<HarnessTurnRequest>) => baseRequest({ ...overrides, ...(notesChange ? { appendSystemPrompt: [`[notes] ${++notes}`] } : {}) });
+			const request = (overrides: Partial<HarnessTurnRequest>) => baseRequest({ ...overrides, ...(notesChange ? { appendSystemPrompt: [{ part: "notes" as const, text: `[notes] ${++notes}` }] } : {}) });
 			for (const prompt of history) await observe(worker, request({ sessionId, prompt, model }));
 			const at = (name: string) => ({ name, t: Math.round(performance.now()) });
 			const timeline: { name: string; t: number }[] = [];
@@ -1812,8 +1817,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const systems = (from: number) => fake.requests.slice(from).map((r) => r.system);
 		const turn = async (overrides: Partial<HarnessTurnRequest>) => {
 			const before = fake.requests.length;
-			const observed = await observe(worker, request({ model: { provider: "fake", id: "fake-text" }, appendSystemPrompt: [PROTOCOL_SENTINEL], ...overrides }));
-			return { outcome: observed.result.outcome, error: observed.result.error, systems: systems(before), raw: observed.requests.map((r) => r.raw.join("\n")) };
+			const observed = await observe(worker, request({ model: { provider: "fake", id: "fake-text" }, appendSystemPrompt: [{ part: "protocol", text: PROTOCOL_SENTINEL }], ...overrides }));
+			return { outcome: observed.result.outcome, error: observed.result.error, systems: systems(before), raw: observed.requests.map((r) => r.raw.join("\n")), manifests: observed.manifests };
 		};
 		const fresh = await turn({ sessionId: "global-session" });
 		const resumed = await turn({ sessionId: "global-session", prompt: "again" });

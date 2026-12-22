@@ -10,6 +10,17 @@ import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, Ha
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
+import type { HarnessContextPart } from "../../shared/harness-context";
+
+export interface HarnessSystemPart {
+	part: HarnessContextPart;
+	text: string;
+}
+
+/** The worker's event naming what a turn loaded (`HarnessContextManifest`), sent once its session is built. */
+export const CONTEXT_MANIFEST_EVENT = "dev3_context_manifest";
+/** The list could not be built; the turn runs on, and the host logs `error`. */
+export const CONTEXT_MANIFEST_FAILED_EVENT = "dev3_context_manifest_failed";
 import type { HarnessMcpProblem, HarnessMcpTestResult } from "../../shared/harness-mcp";
 import type { HarnessMcpLaunch } from "./mcp-servers";
 
@@ -75,7 +86,8 @@ export interface HarnessTurnRequest {
 	mcpServers?: HarnessMcpLaunch[];
 	/** Every secret `mcpServers` carries: redacted from the errors the turn reports. */
 	mcpSecrets?: string[];
-	appendSystemPrompt?: string[];
+	/** dev3's system prompt sections, each named so the Context tab can say whose it is. */
+	appendSystemPrompt?: HarnessSystemPart[];
 	handoffSummary?: string;
 	/** The user's response style: sent as a conversation message when the context lacks it (`responseStyleExtension`). Omitted: none is sent. */
 	responseStyle?: HarnessResponseStyle;

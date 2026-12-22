@@ -12,6 +12,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { HarnessContextManifest } from "../../../shared/harness-context";
 import { type LedgerRecord, unfinishedRuns } from "../ledger";
 import type { HarnessConversation, HarnessConversationEvent, HarnessParkedCall, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
@@ -1421,7 +1422,7 @@ describe("D1 trust: a foreignCode worktree's .pi never loads", () => {
 });
 
 describe("the user's ~/.agents/AGENTS.md in every turn's first model request", () => {
-	type GlobalTurn = { outcome: string; systems: string[]; raw: string[] };
+	type GlobalTurn = { outcome: string; systems: string[]; raw: string[]; manifests: HarnessContextManifest[] };
 	type GlobalOut = Record<"fresh" | "resumed" | "edited" | "subagent" | "foreign" | "escaped" | "escapedTwice" | "inRepoLink" | "aliased" | "broken" | "cyclic" | "fifo" | "directory" | "unreadable", GlobalTurn> & {
 		runningAsRoot: boolean;
 	};
@@ -1471,6 +1472,36 @@ describe("the user's ~/.agents/AGENTS.md in every turn's first model request", (
 		expect(out().escapedTwice.outcome).toBe("settled");
 		expect(out().escapedTwice.systems[0]).not.toContain("CONTRACT-HOST-SECRET");
 		expect(inRepoLink.systems[0]).toContain("CONTRACT-IN-REPO-LINK");
+	});
+
+	it("names what the turn loaded in one context list: dev3's parts, the global and project files, pi's remainder", () => {
+		const { fresh } = out();
+		expect(fresh.manifests).toHaveLength(1);
+		const items = fresh.manifests[0].items;
+		const system = items.filter((item) => item.section === "system");
+		expect(system.map((item) => item.part)).toEqual(expect.arrayContaining(["pi-base", "protocol", "user-global"]));
+		expect(system.find((item) => item.part === "protocol")?.chars).toBe("CONTRACT-DEV3-PROTOCOL".length);
+		expect(system.find((item) => item.part === "pi-base")?.chars).toBeGreaterThan(0);
+		expect(items.filter((item) => item.section === "instructions").map((item) => item.name)).toEqual(["AGENTS.md"]);
+		expect(items.some((item) => item.section === "tools" && item.name === "read")).toBe(true);
+	});
+
+	it("sends no context list for a subagent's turn, and lists the subagent roles on the parent's", () => {
+		const { subagent } = out();
+		expect(subagent.manifests).toHaveLength(1);
+		expect(subagent.manifests[0].items.filter((item) => item.section === "agents").map((item) => item.name)).toEqual(["worker", "scout"]);
+	});
+
+	it("marks a foreign-code turn's list, without the branch's own files", () => {
+		const [manifest] = out().foreign.manifests;
+		expect(manifest.foreignCode).toBe(true);
+		expect(manifest.items.some((item) => item.section === "instructions" && !item.skipped)).toBe(false);
+	});
+
+	it("lists a global file that could not be read with its reason, and a missing one not at all", () => {
+		const o = out();
+		expect(o.broken.manifests[0].items.some((item) => item.skipped)).toBe(false);
+		expect(o.fifo.manifests[0].items.find((item) => item.skipped)).toMatchObject({ name: "AGENTS.md", skipped: "not a regular file" });
 	});
 
 	it("runs the turn without it when the file is broken, cyclic, a FIFO, a directory or unreadable", () => {
@@ -1882,7 +1913,7 @@ describe("tools and thinking (H3a)", () => {
 		const { pushes } = output<Tools>("conversation-tools");
 		// Progress only arrives when bash streamed a non-empty chunk in time; the order around it is fixed.
 		const kinds = pushes.map((p) => p.kind).filter((kind) => kind !== "turn-stats").filter((kind, i, all) => kind !== "tool-progress" && kind !== all[i - 1]);
-		expect(kinds).toEqual(["turn-started", "thinking-delta", "thinking-done", "assistant-done", "tool-started", "tool-ended", "assistant-delta", "assistant-done", "turn-ended"]);
+		expect(kinds).toEqual(["turn-started", "context", "thinking-delta", "thinking-done", "assistant-done", "tool-started", "tool-ended", "assistant-delta", "assistant-done", "turn-ended"]);
 		expect(pushes.filter((p) => p.kind === "tool-progress").every((p) => p.kind === "tool-progress" && p.tail !== "")).toBe(true);
 		expect(pushes.flatMap((p) => (p.kind === "thinking-delta" ? [p.delta] : [])).join("")).toBe(FAKE_THINKING.join(""));
 		const started = pushes.find((p) => p.kind === "tool-started");
@@ -2778,6 +2809,7 @@ describe("taking a pending steer back against a real pi", () => {
 describe("MCP servers the user approved (decisions/2026/12/21/harness-mcp-servers.md)", () => {
 	interface McpOut {
 		own: { outcome: string; toolResults: string[]; mcp: { name: string; state: string; error?: string }[]; activeTools: string[]; resultJson: string };
+		manifestJson: string;
 		startsAfterOwn: number;
 		probes: Record<string, { ok: boolean; tools?: { name: string }[]; error?: string }>;
 		unapprovedProbe: string;
@@ -2832,6 +2864,17 @@ describe("MCP servers the user approved (decisions/2026/12/21/harness-mcp-server
 		expect(byName.crashy.error).toContain("fatal: bad token ••••");
 		expect(byName.crashy.error).toContain("--api-key=••••");
 		expect(byName.keyed.error).toMatch(/HTTP 404/);
+	});
+
+	it("shows each broken server in the turn's context list as failed, not as offering no tools (review 2844 #3)", () => {
+		const { manifestJson } = output<McpOut>("mcp");
+		const [manifest] = JSON.parse(manifestJson) as HarnessContextManifest[];
+		const rows = Object.fromEntries(manifest.items.filter((item) => item.section === "mcp" && item.name === item.group).map((item) => [item.name, item]));
+		expect(Object.keys(rows).sort()).toEqual(["crashy", "keyed", "locked", "missing"]);
+		for (const row of Object.values(rows)) expect(row.mcpState).toBe("failed");
+		expect(rows.missing.detail).toMatch(/^Command not found: \/nonexistent\/dev3-mcp-fixture\./);
+		expect(rows.crashy.detail).toContain("--api-key=••••");
+		for (const secret of SECRETS) expect(manifestJson).not.toContain(secret);
 	});
 
 	it("names a variable that is not set without reading anything else of the environment", () => {

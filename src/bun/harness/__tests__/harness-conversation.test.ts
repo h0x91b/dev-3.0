@@ -31,6 +31,7 @@ import { BUNDLED_PI_SESSION_VERSION } from "../versions";
 import { enqueueInbox, INBOX_DIR, MAX_INBOX_MESSAGE_CHARS, MAX_INBOX_MESSAGES, readInbox } from "../inbox";
 import { appendLedger, readLedger } from "../ledger";
 import { readQueuedAnswer, writeQueuedAnswer } from "../queued-answer";
+import { writeContextManifest } from "../context-store";
 import { RestartGate } from "../../restart-gate";
 import { LOCK_FILE, markDev3HostThread } from "../lock";
 import { HarnessInboxTakenError } from "../run-turn";
@@ -329,15 +330,15 @@ describe("harness conversations", () => {
 
 	it("gives every turn the task's env and the harness protocol, read again for each turn (H4c)", async () => {
 		let reads = 0;
-		const turnContext = vi.fn(async () => ({ taskEnv: { DEV3_PORT0: "4100" }, appendSystemPrompt: ["protocol", `notes ${++reads}`] }));
+		const turnContext = vi.fn(async () => ({ taskEnv: { DEV3_PORT0: "4100" }, appendSystemPrompt: [{ part: "protocol" as const, text: "protocol" }, { part: "notes" as const, text: `notes ${++reads}` }] }));
 		const { conversations } = service({ turnContext });
 		await conversations.send(project, task, "one");
 		expect(turnContext).toHaveBeenCalledWith({ projectId: project.id, taskId: task.id });
-		expect(requests[0]).toMatchObject({ taskEnv: { DEV3_TASK_ID: task.id, DEV3_PORT0: "4100" }, appendSystemPrompt: ["protocol", "notes 1"] });
+		expect(requests[0]).toMatchObject({ taskEnv: { DEV3_TASK_ID: task.id, DEV3_PORT0: "4100" }, appendSystemPrompt: [{ part: "protocol", text: "protocol" }, { part: "notes", text: "notes 1" }] });
 		release();
 		await settledPushes();
 		await conversations.send(project, task, "two");
-		expect(requests[1].appendSystemPrompt).toEqual(["protocol", "notes 2"]);
+		expect(requests[1].appendSystemPrompt?.map((part) => part.text)).toEqual(["protocol", "notes 2"]);
 		release();
 		await settledPushes();
 	});
@@ -1585,6 +1586,15 @@ describe("harness conversations", () => {
 			expect(pushes.map((push) => push.kind)).toContain("restarted");
 			release();
 			await settledPushes();
+		});
+
+		it("forgets the old conversation's context list, so the new one reads none until its first turn (review 2844 #1)", async () => {
+			mkdirSync(taskDir(), { recursive: true });
+			await writeContextManifest(taskDir(), { runId: "old", at: "2026-12-21T10:00:00.000Z", items: [{ section: "tools", name: "read", chars: 40 }] });
+			const { conversations } = service();
+			expect(await conversations.context(project, task)).toMatchObject({ runId: "old" });
+			await conversations.restart(project, task, "");
+			expect(await conversations.context(project, task)).toBeNull();
 		});
 
 		it("does not leave the old conversation's question in the way of the brief", async () => {
