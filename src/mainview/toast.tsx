@@ -94,7 +94,7 @@ export interface ToastEntry extends ToastOrigin, ToastDestinations {
 	/** Agent messages this one covered while still queued (see {@link queuePending}). */
 	earlier?: ToastBurstPair[];
 	quietWhileTaskInView?: boolean;
-	bellRaised?: boolean;
+	skipOverflowBell?: boolean;
 }
 
 export interface ToastOpts extends ToastOrigin, ToastDestinations {
@@ -106,8 +106,8 @@ export interface ToastOpts extends ToastOrigin, ToastDestinations {
 	context?: string;
 	/** Drop it when `taskId` is already on screen in the foreground — the user is watching what it reports. */
 	quietWhileTaskInView?: boolean;
-	/** Its bell is already raised, so eviction adds none. */
-	bellRaised?: boolean;
+	/** No bell when evicted: the caller raises its own. */
+	skipOverflowBell?: boolean;
 }
 
 /** Compact source line for a task-scoped toast, e.g. "#804 · dev-3.0 · Task title". */
@@ -185,9 +185,9 @@ const MAX_PENDING_ENTRIES = 5;
 const NARROW_MAX_VISIBLE_TOASTS = 1;
 const NARROW_VIEWPORT_PX = 768;
 
-/** Agent messages stay in the agent-traffic log and a `bellRaised` toast has its bell, so neither earns one here. */
+/** Agent messages stay in the agent-traffic log and a `skipOverflowBell` toast has its own, so neither earns one here. */
 function bellsOnOverflow(entry: ToastEntry): boolean {
-	return !!entry.taskId && entry.variant !== "agent" && !entry.bellRaised;
+	return !!entry.taskId && entry.variant !== "agent" && !entry.skipOverflowBell;
 }
 
 /** Oldest agent toasts that must go so the incoming one fits its per-variant cap. */
@@ -258,7 +258,7 @@ function emit(message: string, variant: ToastVariant, opts?: ToastOpts): void {
 		content: opts?.content,
 		burstKey: opts?.burstKey,
 		quietWhileTaskInView: opts?.quietWhileTaskInView,
-		bellRaised: opts?.bellRaised,
+		skipOverflowBell: opts?.skipOverflowBell,
 	};
 	// Queue while immersive fullscreen suppresses toasts, and also while no host is
 	// subscribed yet: `ToastHost` subscribes from a passive effect, so a toast raised

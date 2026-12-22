@@ -1,9 +1,9 @@
 import { act, renderHook } from "@testing-library/react";
-import { StrictMode } from "react";
+import { type Dispatch, StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task, TaskStatus } from "../../shared/types";
 import { ATTENTION_BADGES_KEY, readAttentionBadges, writeAttentionBadges } from "../attention-badge-storage";
-import { type AppState, MAX_ATTENTION_REASONS, useAppState } from "../state";
+import { type AppAction, type AppState, MAX_ATTENTION_REASONS, useAppState } from "../state";
 
 const WAITING = "Waiting for your answer";
 
@@ -19,8 +19,10 @@ function store(value: unknown) {
 	localStorage.setItem(ATTENTION_BADGES_KEY, typeof value === "string" ? value : JSON.stringify(value));
 }
 
+type BadgeWindow = { result: { current: ReturnType<typeof useAppState> } };
+
 /** One app run: mount, act, unmount. The next call is a restart. */
-function run(body: (app: { result: { current: ReturnType<typeof useAppState> } }) => void = () => {}) {
+function run(body: (app: BadgeWindow) => void = () => {}) {
 	const app = renderHook(() => useAppState());
 	body(app);
 	const [state] = app.result.current;
@@ -119,7 +121,7 @@ describe("attention badges across restarts", () => {
 	});
 
 	/** A run whose startup answer arrives after `before` happened. */
-	const reconcile = (activeTasks: Task[], before: (dispatch: ReturnType<typeof useAppState>[1]) => void = () => {}) =>
+	const reconcile = (activeTasks: Task[], before: (dispatch: Dispatch<AppAction>) => void = () => {}) =>
 		run(({ result }) => {
 			const restored = result.current[0];
 			act(() => before(result.current[1]));
@@ -247,14 +249,17 @@ describe("completion offer bells", () => {
 		expect(run().bellReasons.get("t1")).toEqual(reasons);
 	});
 
-	it("settles both of two offers that share one text", () => {
+	it("keeps the reason until both of two offers that share it settle", () => {
 		const state = run(({ result }) => {
 			act(() => result.current[1](raiseOffer));
 			act(() => result.current[1](raiseOffer));
 			act(() => result.current[1](settleOffer));
+			expect(result.current[0].bellCounts.get("t1")).toBe(1);
+			expect(result.current[0].bellReasons.get("t1")).toEqual([OFFER]);
 			act(() => result.current[1](settleOffer));
 		});
 		expect(state.bellCounts.size).toBe(0);
+		expect(state.bellReasons.size).toBe(0);
 		expect(state.offerBells.size).toBe(0);
 	});
 
@@ -286,14 +291,12 @@ describe("completion offer bells", () => {
 });
 
 describe("attention badges across windows", () => {
-	type BadgeWindow = ReturnType<typeof openWindow>;
-	const openWindow = () => renderHook(() => useAppState());
-	const send = (app: BadgeWindow, action: Parameters<ReturnType<typeof useAppState>[1]>[0]) => act(() => app.result.current[1](action));
+	const send = (app: BadgeWindow, action: AppAction) => act(() => app.result.current[1](action));
 
 	/** Two windows that both restored a badge on t1. */
 	function twoWindows(): [BadgeWindow, BadgeWindow] {
 		run(({ result }) => act(() => result.current[1]({ type: "addBell", taskId: "t1" })));
-		return [openWindow(), openWindow()];
+		return [renderHook(useAppState), renderHook(useAppState)];
 	}
 
 	it("does not bring back a badge read in the other window", () => {
@@ -318,8 +321,8 @@ describe("attention badges across windows", () => {
 		run(({ result }) => act(() => {
 			for (let index = 0; index < MAX_ATTENTION_REASONS; index++) result.current[1]({ type: "addBell", taskId: "t1", reason: `reason ${index}` });
 		}));
-		const firstWindow = openWindow();
-		const secondWindow = openWindow();
+		const firstWindow = renderHook(useAppState);
+		const secondWindow = renderHook(useAppState);
 		send(firstWindow, { type: "clearBell", taskId: "t1" });
 		send(secondWindow, { type: "addBell", taskId: "u" });
 		send(secondWindow, offer);
@@ -336,7 +339,7 @@ describe("attention badges across windows", () => {
 			result.current[1]({ type: "addBell", taskId: "t1", reason: "Need DB credentials" });
 			result.current[1]({ type: "addBell", taskId: "t1", reason: WAITING, source: "question" });
 		}));
-		return [openWindow(), openWindow()];
+		return [renderHook(useAppState), renderHook(useAppState)];
 	}
 
 	it.each([
@@ -360,9 +363,9 @@ describe("attention badges across windows", () => {
 	});
 
 	it("compares with its latest save, not with what it started from", () => {
-		const secondWindow = openWindow();
+		const secondWindow = renderHook(useAppState);
 		send(secondWindow, { type: "addBell", taskId: "x" });
-		const firstWindow = openWindow();
+		const firstWindow = renderHook(useAppState);
 		send(firstWindow, { type: "clearBell", taskId: "x" });
 		send(secondWindow, { type: "addBell", taskId: "y" });
 
@@ -389,7 +392,7 @@ describe("attention badges across windows", () => {
 	});
 
 	it("keeps entries only storage has", () => {
-		const app = openWindow();
+		const app = renderHook(useAppState);
 		writeAttentionBadges({ ...none(), bellCounts: new Map([["z", 3]]) }, none());
 		send(app, { type: "addBell", taskId: "t1" });
 
@@ -410,7 +413,7 @@ describe("attention badges across windows", () => {
 				real.setItem(key, value);
 			},
 		});
-		const app = openWindow();
+		const app = renderHook(useAppState);
 		send(app, { type: "addBell", taskId: "t1" });
 		expect(read().bellCounts.size).toBe(0);
 

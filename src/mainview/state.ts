@@ -792,10 +792,9 @@ function reduceBoard(state: AppState, action: AppAction): AppState {
 				return { ...state, bellCounts };
 			}
 			const bellReasons = new Map(state.bellReasons);
-			// Keep reasons unique while moving repeated text to the newest position,
-			// then retain only the most recent MAX_ATTENTION_REASONS entries.
+			// Unique, a repeat moves to newest. The cap covers non-offer reasons only:
+			// offer ones are never stored, so they must not evict a stored one.
 			const reasons = [...(bellReasons.get(action.taskId) ?? []).filter((reason) => reason !== trimmed), trimmed];
-			// Offer reasons take no slot: they are never stored, so they must not evict a stored one.
 			const offered = offerBells.get(action.taskId) ?? [];
 			const evicted = new Set(reasons.filter((reason) => !offered.includes(reason)).slice(0, -MAX_ATTENTION_REASONS));
 			bellReasons.set(action.taskId, reasons.filter((reason) => !evicted.has(reason)));
@@ -808,12 +807,13 @@ function reduceBoard(state: AppState, action: AppAction): AppState {
 			// client), leaving every other bell on the task ringing.
 			const trimmed = action.reason.trim();
 			const reasons = state.bellReasons.get(action.taskId) ?? [];
-			// Two offers can share one text: the first withdrawal removes it, the second bell still counts.
 			const offered = state.offerBells.get(action.taskId) ?? [];
 			const at = offered.indexOf(trimmed);
 			if (!reasons.includes(trimmed) && at < 0) return state;
+			const left = offered.filter((_, index) => index !== at);
 			const bellReasons = new Map(state.bellReasons);
-			const rest = reasons.filter((reason) => reason !== trimmed);
+			// Another offer with the same text may still be up: its reason stays.
+			const rest = left.includes(trimmed) ? reasons : reasons.filter((reason) => reason !== trimmed);
 			if (rest.length > 0) bellReasons.set(action.taskId, rest);
 			else bellReasons.delete(action.taskId);
 			const bellCounts = new Map(state.bellCounts);
@@ -821,7 +821,6 @@ function reduceBoard(state: AppState, action: AppAction): AppState {
 			if (count > 0) bellCounts.set(action.taskId, count);
 			else bellCounts.delete(action.taskId);
 			if (at < 0) return { ...state, bellCounts, bellReasons };
-			const left = offered.filter((_, index) => index !== at);
 			const offerBells = left.length > 0
 				? new Map(state.offerBells).set(action.taskId, left)
 				: withoutKey(state.offerBells, action.taskId);

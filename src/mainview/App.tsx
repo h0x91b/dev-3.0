@@ -868,7 +868,7 @@ function App() {
 		if (isCompletionStripMounted(taskId)) return withdrawBell;
 		const context = subject ? [`#${subject.seqLabel}`, subject.projectName, taskTitle].filter(Boolean).join(" · ") : taskTitle;
 		// The toast asks the bar's own question, so the two never read as different asks.
-		toast.info(reason, { taskId, bellRaised: true, context, onClick: () => openTaskFromNotification(taskId, projectId) });
+		toast.info(reason, { taskId, skipOverflowBell: true, context, onClick: () => openTaskFromNotification(taskId, projectId) });
 		return withdrawBell;
 	};
 

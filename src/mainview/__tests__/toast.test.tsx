@@ -119,12 +119,12 @@ describe("toast service", () => {
 		restoreViewport();
 	});
 
-	it("reports no overflow for an evicted toast whose bell is already raised", () => {
+	it("reports no overflow for an evicted toast that skips the overflow bell", () => {
 		const restoreViewport = setViewport(390);
 		const onTaskOverflow = vi.fn();
 		const { unmount } = render(<ToastHost onTaskOverflow={onTaskOverflow} />);
 		act(() => {
-			toast.info("First", { durationMs: 60_000, taskId: "task-1", bellRaised: true });
+			toast.info("First", { durationMs: 60_000, taskId: "task-1", skipOverflowBell: true });
 			toast.success("Newest", { durationMs: 60_000 });
 		});
 
