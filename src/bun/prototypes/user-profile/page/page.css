@@ -1,0 +1,46 @@
+[data-streamer="on"] .streamer-private { filter: blur(.45em); opacity: .8; }
+.app { width: min(100%, 1360px); }
+.h-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; }
+.row-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.stack { display: grid; gap: 12px; }
+.record { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 8px 20px; padding: 14px 0; border-top: 1px solid rgb(var(--dev3-border)); }
+.record:first-child { border-top: 0; padding-top: 0; }
+.record:last-child { padding-bottom: 0; }
+.record-title { font-weight: 600; }
+.record-value { color: rgb(var(--dev3-text-primary)); }
+.meta { color: rgb(var(--dev3-text-secondary)); font-size: .8125rem; }
+.record summary { width: fit-content; min-height: 24px; cursor: pointer; }
+.record ul { margin: 6px 0 0; padding-inline-start: 18px; }
+.conflict { color: rgb(var(--dev3-warning)); font-size: .875rem; }
+.record select { width: auto; min-width: 11rem; }
+.cols { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); align-items: start; gap: 14px; }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 14px; }
+.answer > * { margin: 0 0 14px; }
+.answer > :last-child { margin-bottom: 0; }
+.answer .lead { font-size: 1.125rem; font-weight: 650; }
+.answer ul { padding-inline-start: 20px; }
+.answer li { margin-bottom: 4px; }
+/* The kit stacks narrow tables and hides the header, which loses the two columns being compared. */
+.answer table { display: table; width: 100%; border-collapse: collapse; }
+.answer table thead { display: table-header-group; }
+.answer table tbody { display: table-row-group; }
+.answer table :is(thead, tbody) tr { display: table-row; }
+.answer table :is(thead, tbody) :is(th, td):nth-child(n) { display: table-cell; padding: 8px 12px 8px 0; border-bottom: 1px solid rgb(var(--dev3-border)); color: rgb(var(--dev3-text-primary)); font-size: .875rem; letter-spacing: normal; text-align: start; text-transform: none; vertical-align: top; }
+.answer .warning { padding-inline-start: 12px; border-inline-start: 3px solid rgb(var(--dev3-warning)); }
+.why { margin-top: 16px; padding-top: 14px; border-top: 1px solid rgb(var(--dev3-border)); }
+.why ul { margin: 6px 0 0; padding-inline-start: 18px; }
+.add-form { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end; gap: 10px; }
+.add-form label { display: grid; gap: 4px; font-size: .8125rem; }
+.consent ul { margin: 0; padding-inline-start: 20px; }
+.consent li { margin-bottom: 6px; }
+dialog { width: min(30rem, calc(100vw - 32px)); padding: 24px; border: 0; border-radius: 16px; background: rgb(var(--dev3-surface-raised)); color: rgb(var(--dev3-text-primary)); box-shadow: 0 0 0 1px rgb(var(--dev3-border)), 0 24px 60px rgb(0 0 0 / .35); }
+dialog::backdrop { background: rgb(0 0 0 / .5); }
+dialog h2 { margin: 0 0 8px; font-size: 1.125rem; }
+dialog .row-actions { justify-content: flex-end; margin-top: 20px; }
+button.danger { background: rgb(var(--dev3-danger) / .14); color: rgb(var(--dev3-danger)); }
+@media (max-width: 860px) {
+  body { padding: 14px; }
+  .cols, .pair, .add-form { grid-template-columns: minmax(0, 1fr); }
+  .record { grid-template-columns: minmax(0, 1fr); }
+  .row-actions button, .row-actions select { min-height: 44px; }
+}
