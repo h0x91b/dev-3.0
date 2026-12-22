@@ -12,6 +12,8 @@ const messageOffer = {
 	"messageOffer.asYouWorking": "Goes as your own message. The agent is working and reads it at its next step.",
 	"messageOffer.asYouTerminal": "Goes as your own message, straight into its Claude session. It does not answer permission prompts there.",
 	"messageOffer.asYouTerminalWorking": "Goes as your own message, straight into its Claude session. Claude is working and takes it up when this turn ends.",
+	"messageOffer.asYouTyped": "Goes as your own message: dev3 types it into the terminal and presses Enter.",
+	"messageOffer.asYouTypedWorking": "Goes as your own message: dev3 types it into the terminal and presses Enter. The agent is working and takes it up when it can.",
 	"messageOffer.manual": "dev3 cannot send to this terminal session. Copy the text, open {task} and send it there. Claude Code sessions started or resumed from now on can usually receive it directly.",
 	"messageOffer.copy": "Copy text",
 	"messageOffer.copied": "Copied",
@@ -22,7 +24,9 @@ const messageOffer = {
 	"messageOffer.sentSteered": "Sent. The agent reads it at its next step.",
 	"messageOffer.sentAnswered": "Sent as the answer to its question.",
 	"messageOffer.queued": "In Claude's queue until its current turn ends. Not taken up yet.",
+	"messageOffer.typed": "Typed into its terminal and Enter pressed. The agent has not confirmed it yet.",
 	"messageOffer.unknown": "dev3 cannot tell whether this was sent, so it will not send it again. Check the task.",
+	"messageOffer.unsubmitted": "Typed into its terminal but not submitted: something changed there first. Check the text in the task before you press Enter.",
 	"messageOffer.changed.input": "Can no longer be sent: the task got a new message.",
 	"messageOffer.changed.question": "Can no longer be sent: the agent's question changed.",
 	"messageOffer.changed.approval": "Can no longer be sent: the agent's request for approval changed.",
@@ -45,6 +49,11 @@ const messageOffer = {
 	"messageOffer.notSent.blocked": "Not sent: the task could not take a message at that moment.",
 	"messageOffer.notSent.unreached": "Not sent: the terminal session did not pick it up. Try again, or copy the text.",
 	"messageOffer.notSent.dropped": "Not sent: Claude was stopped or its queue was cleared before it got to this.",
+	"messageOffer.notSent.noAgent": "Not sent: the agent this was written for is not running in that terminal.",
+	"messageOffer.notSent.prompt": "Not sent: the terminal is asking something only you can answer there.",
+	"messageOffer.notSent.draft": "Not sent: there may be unsent text in that terminal. Send or clear it there, then try again.",
+	"messageOffer.notSent.scrolled": "Not sent: the terminal is scrolled back. Return to its end, then try again.",
+	"messageOffer.notSent.terminal": "Not sent: dev3 could not type into that terminal. Try again, or copy the text.",
 } as const;
 
 export default messageOffer;

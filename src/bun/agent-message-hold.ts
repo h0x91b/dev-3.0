@@ -254,6 +254,24 @@ interface Hold {
 
 const holds = new Map<string, Hold>();
 
+/** Panes a hold is typing into, and panes the user's own click is typing into: neither may cut into the other. */
+const releasing = new Map<string, Hold>();
+const userTyping = new Set<string>();
+
+/**
+ * Runs `type` with this pane kept from held messages, which wait another quiet window. Null, and nothing runs, while
+ * dev3 is already typing there or a stranded turn sits in the box: an Enter would submit both as one.
+ */
+export async function withPaneToType<T>(key: string, type: () => Promise<T>): Promise<T | null> {
+	if (userTyping.has(key) || releasing.has(key) || hasStrandedAgentMessage(key)) return null;
+	userTyping.add(key);
+	try {
+		return await type();
+	} finally {
+		userTyping.delete(key);
+	}
+}
+
 /** When the user last typed into each task's terminals — see the module rules. */
 const lastHumanInputAt = new Map<string, number>();
 
@@ -755,7 +773,23 @@ async function release(key: string, hold: Hold): Promise<void> {
 		return;
 	}
 	if (holds.get(key) !== hold || hold.stranded) return;
+	if (userTyping.has(key)) {
+		// Not `rearm`: a spent ceiling would retry with no delay.
+		if (hold.timer) clearTimeout(hold.timer);
+		hold.timer = setTimeout(() => void release(key, hold), AGENT_MESSAGE_HOLD_IDLE_MS);
+		return;
+	}
 	holds.delete(key);
+	releasing.set(key, hold);
+	try {
+		await typeTurn(key, hold);
+	} finally {
+		if (releasing.get(key) === hold) releasing.delete(key);
+	}
+}
+
+/** The typing half of {@link release}, once the hold is out of the map. */
+async function typeTurn(key: string, hold: Hold): Promise<void> {
 	if (hold.promptHeld) {
 		hold.promptHeld = false;
 		publishPromptHeldCount(taskOfKey(key));
@@ -1015,4 +1049,6 @@ export function resetAgentMessageHolds(): void {
 	for (const pending of pendingHookClaims.values()) clearTimeout(pending.timer);
 	pendingHookClaims.clear();
 	lastHumanInputAt.clear();
+	releasing.clear();
+	userTyping.clear();
 }

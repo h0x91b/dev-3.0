@@ -12,6 +12,8 @@ const messageOffer = {
 	"messageOffer.asYouWorking": "Se envía como mensaje tuyo. El agente está trabajando y lo leerá en su próximo paso.",
 	"messageOffer.asYouTerminal": "Se envía como mensaje tuyo, directo a su sesión de Claude. No responde a las solicitudes de permiso de allí.",
 	"messageOffer.asYouTerminalWorking": "Se envía como mensaje tuyo, directo a su sesión de Claude. Claude está trabajando y lo tomará cuando termine este turno.",
+	"messageOffer.asYouTyped": "Se envía como mensaje tuyo: dev3 lo escribe en la terminal y pulsa Enter.",
+	"messageOffer.asYouTypedWorking": "Se envía como mensaje tuyo: dev3 lo escribe en la terminal y pulsa Enter. El agente está trabajando y lo tomará cuando pueda.",
 	"messageOffer.manual": "dev3 no puede enviar a esta sesión de terminal. Copia el texto, abre {task} y envíalo allí. Las sesiones de Claude Code iniciadas o reanudadas a partir de ahora normalmente pueden recibirlo directamente.",
 	"messageOffer.copy": "Copiar texto",
 	"messageOffer.copied": "Copiado",
@@ -22,7 +24,9 @@ const messageOffer = {
 	"messageOffer.sentSteered": "Enviado. El agente lo leerá en su próximo paso.",
 	"messageOffer.sentAnswered": "Enviado como respuesta a su pregunta.",
 	"messageOffer.queued": "En la cola de Claude hasta que termine su turno actual. Aún no lo ha empezado.",
+	"messageOffer.typed": "Escrito en su terminal y Enter pulsado. El agente aún no lo ha confirmado.",
 	"messageOffer.unknown": "dev3 no sabe si se envió, así que no lo enviará de nuevo. Revisa la tarea.",
+	"messageOffer.unsubmitted": "Escrito en su terminal, pero no enviado: algo cambió allí antes. Revisa el texto en la tarea antes de pulsar Enter.",
 	"messageOffer.changed.input": "Ya no se puede enviar: la tarea recibió un mensaje nuevo.",
 	"messageOffer.changed.question": "Ya no se puede enviar: la pregunta del agente cambió.",
 	"messageOffer.changed.approval": "Ya no se puede enviar: la solicitud de aprobación del agente cambió.",
@@ -45,6 +49,11 @@ const messageOffer = {
 	"messageOffer.notSent.blocked": "No enviado: la tarea no podía recibir mensajes en ese momento.",
 	"messageOffer.notSent.unreached": "No enviado: la sesión de terminal no lo recogió. Inténtalo de nuevo o copia el texto.",
 	"messageOffer.notSent.dropped": "No enviado: Claude se detuvo o su cola se vació antes de llegar a este mensaje.",
+	"messageOffer.notSent.noAgent": "No enviado: el agente para el que se escribió no está en marcha en esa terminal.",
+	"messageOffer.notSent.prompt": "No enviado: la terminal pregunta algo que solo tú puedes responder allí.",
+	"messageOffer.notSent.draft": "No enviado: puede haber texto sin enviar en esa terminal. Envíalo o bórralo allí e inténtalo de nuevo.",
+	"messageOffer.notSent.scrolled": "No enviado: la terminal está desplazada hacia atrás. Vuelve al final e inténtalo de nuevo.",
+	"messageOffer.notSent.terminal": "No enviado: dev3 no pudo escribir en esa terminal. Inténtalo de nuevo o copia el texto.",
 };
 
 export default messageOffer;

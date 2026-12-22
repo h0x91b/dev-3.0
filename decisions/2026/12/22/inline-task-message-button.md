@@ -2,6 +2,8 @@
 
 Superseded in part on 2026-12-22 by `decisions/2026/12/22/send-to-claude-terminal-through-a-mod.md`: a connected Claude Code terminal now gets the message in one click, and the copy fallback for other terminals never opens the task.
 
+Superseded in part again on 2026-12-22 by `decisions/2026/12/22/type-offers-into-unconnected-terminals.md`: "A terminal gets no key from dev3" and the rejection of typing no longer hold for the user's own click.
+
 ## Context
 
 A dev3 Agent coordinator that needed the user's permission in another task could only say "go to that task and type yes". `dev3 message` cannot carry it: it arrives as another agent's message, and must.

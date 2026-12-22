@@ -26,6 +26,7 @@ import { releaseStrandedAgentMessagesOnSubmission } from "./agent-message-hold";
 import { appendAgentMessageLog } from "./agent-message-log";
 import { claimDev3TypedPrompt } from "./agent-typed-prompt-claims";
 import { createLogger } from "./logger";
+import { noteSubmittedPrompt } from "./message-offers/submissions";
 import { releaseMergeOfferHoldOnSubmission } from "./pr-watch-runner";
 
 const log = createLogger("agent-terminal-prompt");
@@ -100,6 +101,7 @@ export function recordTerminalPromptSubmission(
 	// reporting it submitted is the only proof that box is free again.
 	releaseStrandedAgentMessagesOnSubmission(task.id, prompt);
 	releaseMergeOfferHoldOnSubmission(project, task.id, prompt);
+	noteSubmittedPrompt(task.id, prompt, submission.sessionId);
 	const text = normalizeSubmittedPrompt(prompt);
 	if (!text) return "empty";
 	if (isDev3EnvelopeText(text)) return "envelope";

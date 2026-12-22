@@ -1,8 +1,7 @@
 /**
  * Inline task buttons (`decisions/2026/12/22/inline-task-message-button.md`): the agent's tool call stores an exact
  * message bound to one recipient as it is now. The user's click sends it, once, as the user's own message: to a dev3
- * conversation, or to a Claude Code terminal through dev3's mod. For any other terminal dev3 sends nothing, and the card
- * lets the user copy the text.
+ * conversation, to a Claude Code terminal through dev3's mod, or, where neither reaches, by typing it into the terminal.
  */
 import { randomUUID } from "node:crypto";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
@@ -22,8 +21,10 @@ import { DEV3_HOME } from "../paths";
 import { liveStorage } from "../project-storage-live";
 import { deliverHarnessOffer } from "../rpc-handlers/harness-conversation";
 import { getPushMessage } from "../rpc-handlers/shared-pure";
-import { agentName, bindTarget, checkTarget, type OfferCheck, taskBlock } from "./recipient";
+import { agentName, bindTarget, checkTarget, type OfferCheck, taskBlock, terminalRoute } from "./recipient";
 import { type AttemptResult, claimAttempt, isOfferId, lastAttempt, type OfferTarget, readOffer, type StoredOffer, writeOffer, writeResult } from "./store";
+import { awaitSubmission } from "./submissions";
+import { canTypeIntoTerminals, typeIntoTerminal } from "./terminal";
 
 const log = createLogger("message-offers");
 
@@ -105,8 +106,12 @@ async function createOffer(source: OfferSource, call: HarnessOfferCall): Promise
 		text, ...(answers ? { answers } : {}), target,
 	};
 	writeOffer(await offersDir(source), offer);
-	if (target.kind === "terminal" && !claudeInboxTarget(task)) {
-		return { ok: true, offerId: offer.id, text: `${name} runs ${target.agent ?? "its agent"} in a terminal that takes no messages from dev3. The user now sees this text with a button that only copies it: they open that task, paste and send it themselves. You will not hear whether they do.` };
+	const route = target.kind === "terminal" ? terminalRoute(task) : null;
+	if (route === "manual") {
+		return { ok: true, offerId: offer.id, text: `${name} runs its agent in a terminal dev3 cannot send to on this system. The user now sees this text with a button that only copies it: they open that task, paste and send it themselves. You will not hear whether they do.` };
+	}
+	if (route === "typed") {
+		return { ok: true, offerId: offer.id, text: `The user now sees a button that sends this text to ${name}, whose agent runs in a terminal: on their click dev3 types it there and presses Enter. Nothing is sent yet, and you will not hear whether they click it or whether the agent took it.` };
 	}
 	const open = waiting && !answers ? ` It waits on question ${waiting}: this message leaves that open. To answer it, make a new offer with \`answers\`.` : "";
 	return { ok: true, offerId: offer.id, text: `The user now sees a button that sends this text to ${name}. Nothing is sent yet, and you will not hear whether they click it.${open}` };
@@ -164,7 +169,7 @@ export async function viewOffer(source: OfferSource, offerId: string): Promise<M
 			variantIndex: task?.variantIndex ?? null,
 			title: visibleApprovalText(task?.title ?? "").replace(/\s+/g, " "),
 			agent: agent && visibleApprovalText(agent),
-			...(offer.target.kind === "terminal" ? { terminal: task && claudeInboxTarget(task) ? ("direct" as const) : ("manual" as const) } : {}),
+			...(offer.target.kind === "terminal" ? { terminal: task ? terminalRoute(task) : ("manual" as const) } : {}),
 		},
 		state: settled ?? now!.verdict,
 		...(question ? { question: { text: clip(visibleApprovalText(question.text)), answers: question.id === offer.answers } } : {}),
@@ -176,14 +181,13 @@ export async function viewOffer(source: OfferSource, offerId: string): Promise<M
 /**
  * The user's click. The exclusive claim is what makes it go once: a double click, a second window or a reload finds
  * the claim and only reads the outcome. A new attempt exists only after one that provably sent nothing. An offer for a
- * terminal dev3 cannot reach is never claimed or sent, whoever asks.
+ * terminal dev3 may not type into is never claimed or sent, whoever asks.
  */
 export async function sendOffer(source: OfferSource, offerId: string): Promise<MessageOfferView> {
 	const loaded = await load(source, offerId);
 	const { dir, offer } = loaded;
 	const { target } = offer;
-	const terminal = target.kind === "terminal" ? loaded.task && claudeInboxTarget(loaded.task) : null;
-	if (target.kind === "terminal" && !terminal) return viewOffer(source, offerId);
+	if (target.kind === "terminal" && loaded.task && terminalRoute(loaded.task) === "manual") return viewOffer(source, offerId);
 	const last = lastAttempt(dir, offer.id);
 	if (last && last.result.kind !== "not-sent") return viewOffer(source, offerId);
 	if ((await check(source, loaded)).verdict.kind !== "ready") return viewOffer(source, offerId);
@@ -192,7 +196,7 @@ export async function sendOffer(source: OfferSource, offerId: string): Promise<M
 	announce(source, offer.id);
 	let result: AttemptResult | null;
 	try {
-		result = target.kind === "chat" ? await toChat(offer, target) : await toClaude(source, offer, terminal!, n);
+		result = target.kind === "chat" ? await toChat(offer, target) : await toTerminal(source, offer, target, loaded.task!, n);
 	} catch (error) {
 		log.warn("Could not tell whether an inline task button's message went", { offerId: offer.id, error: String(error) });
 		result = { kind: "unknown" };
@@ -211,11 +215,38 @@ interface OfferReceipt {
 	n: number;
 }
 
+/**
+ * The mod first; keys only when it is absent or provably never took the text. An unclear direct outcome is final:
+ * typing after it could say the same thing twice.
+ */
+async function toTerminal(source: OfferSource, offer: StoredOffer, target: Extract<OfferTarget, { kind: "terminal" }>, task: Task, n: number): Promise<AttemptResult | null> {
+	const direct = claudeInboxTarget(task);
+	if (direct) {
+		const result = await toClaude(source, offer, direct, n);
+		if (result?.kind !== "not-sent" || result.reason !== "unreached" || !canTypeIntoTerminals()) return result;
+	}
+	const stopWaiting = awaitSubmission({
+		taskId: task.id, sessionId: target.context.sessionId ?? null, text: offer.text,
+		submitted: () => void recordOfferAck({ kind: "offer", source, offerId: offer.id, n }, "started").catch((error) => log.warn("Could not record a confirmed message", { offerId: offer.id, error: String(error) })),
+	});
+	const typed = await typeIntoTerminal({ task, text: offer.text, bound: target.context.agent ?? null, stillWanted: stillWanted(source, offer) });
+	switch (typed.kind) {
+		case "typed": return { kind: "typed", at: new Date().toISOString() };
+		case "unsubmitted": return { kind: "unknown", unsubmitted: true };
+		case "unknown": return { kind: "unknown" };
+		case "not-sent":
+			stopWaiting();
+			return typed;
+	}
+}
+
+/** The last look at the recipient, asked as the text is about to leave. */
+const stillWanted = (source: OfferSource, offer: StoredOffer) => async () => (await check(source, await load(source, offer.id))).verdict.kind === "ready";
+
 /** Null when the session itself reported the outcome (`recordOfferAck`). */
 async function toClaude(source: OfferSource, offer: StoredOffer, target: NonNullable<ReturnType<typeof claudeInboxTarget>>, n: number): Promise<AttemptResult | null> {
 	const owner: OfferReceipt = { kind: "offer", source, offerId: offer.id, n };
-	const stillWanted = async () => (await check(source, await load(source, offer.id))).verdict.kind === "ready";
-	switch (await deliverToClaude({ target, origin: "user", text: offer.text, owner, stillWanted })) {
+	switch (await deliverToClaude({ target, origin: "user", text: offer.text, owner, stillWanted: stillWanted(source, offer) })) {
 		case "acked": return null;
 		case "missed": return { kind: "not-sent", reason: "unreached" };
 		case "withdrawn": return { kind: "not-sent", reason: "changed" };
@@ -225,7 +256,7 @@ async function toClaude(source: OfferSource, offer: StoredOffer, target: NonNull
 
 recordClaudeInboxAcks("offer", (owner, state, detail) => recordOfferAck(owner as OfferReceipt, state, detail));
 
-/** What a Claude session says became of an offer's text. A settled outcome never changes. */
+/** What the terminal's agent says became of an offer's text. A settled outcome never changes. */
 async function recordOfferAck(receipt: OfferReceipt, state: ClaudeInboxState, detail?: string): Promise<void> {
 	if (receipt.kind !== "offer" || !isOfferId(receipt.offerId)) return;
 	const { source, offerId, n } = receipt;
