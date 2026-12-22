@@ -171,7 +171,8 @@ export interface GlobalSettings {
 	 */
 	freezeDiagnosticsEnabled?: boolean;
 	/**
-	 * Beta: dev3's own agent harness. Off unless the key is an explicit `true`.
+	 * Beta: dev3's own agent harness. The key holds only the user's choice; absent = on
+	 * in Canary builds, off in every other. Read it through `ownHarnessOn` (shared/own-harness.ts).
 	 * While off, harness tasks are hidden everywhere — board, search, CLI,
 	 * notifications — and nothing runs for them; their data stays on disk.
 	 */

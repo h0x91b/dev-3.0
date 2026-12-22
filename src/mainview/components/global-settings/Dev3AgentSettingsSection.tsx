@@ -1,4 +1,5 @@
 import type { GlobalSettings } from "../../../shared/types";
+import { ownHarnessOn } from "../../../shared/own-harness";
 import type { HarnessResponseStyle } from "../../../shared/harness-response-style";
 import type { TFunction } from "../../i18n";
 import HarnessResponseStyleSetting from "./HarnessResponseStyleSetting";
@@ -21,7 +22,7 @@ export default function Dev3AgentSettingsSection({
 	onResponseStyleChange: (level: HarnessResponseStyle) => void;
 	onAutoCopyToggle: (enabled: boolean) => void;
 }) {
-	if (globalSettings.experimentalOwnHarness !== true) return null;
+	if (!ownHarnessOn(globalSettings)) return null;
 	const autoCopy = globalSettings.harnessAutoCopySelection !== false;
 	return (
 		<SettingsSection title={t("settings.dev3AgentSection")} description={t("settings.dev3AgentSectionDesc")}>

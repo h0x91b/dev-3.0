@@ -14,6 +14,7 @@ import type {
 	ProviderSettings,
 } from "../../../shared/types";
 import { LLM_PROVIDER } from "../../../shared/types";
+import { ownHarnessOn } from "../../../shared/own-harness";
 import { coordinatorLaunchDefault } from "../../../shared/coordinator-launch";
 import { agentKey, autoAgentFamily, isKnownAgentCommand, SELECTABLE_AGENT_FAMILIES } from "../../../shared/agent-adapters/families";
 import { randomUUID } from "../../uuid";
@@ -126,7 +127,7 @@ export default function AgentSettingsSection({
 	const [agentSavingId, setAgentSavingId] = useState<string | null>(null);
 	const [agentCopied, setAgentCopied] = useState<{ agentId: string; command: string } | null>(null);
 
-	const shownDefault = launchDefault(globalSettings, globalSettings.experimentalOwnHarness === true);
+	const shownDefault = launchDefault(globalSettings, ownHarnessOn(globalSettings));
 	const selectedDefaultAgent = launchAgents.find((agent) => agent.id === shownDefault.agentId);
 	// dev3 has no command line to preview.
 	const defaultAgentConfigs = selectedDefaultAgent?.id === DEV3_AGENT_ID ? [] : selectedDefaultAgent?.configurations || [];

@@ -268,7 +268,7 @@ What it changes:
 - Order: Cordis first (phases 1–4). Harness work starts once the opening track's preconditions are met, unless the
   user decides otherwise.
 - Release isolation: the harness ships behind a default-off setting in Settings → Advanced Experience (a setting,
-  not a feature flag) until it is complete. Phases 1–4 keep shipping normally.
+  not a feature flag) until it is complete; Canary builds have it on unless the user chose otherwise. Phases 1–4 keep shipping normally.
 - The harness UI slots open under honest full trust (H0 § Plugin tiers): data-shaped, and never the composer,
   approvals, `ask_user` answers, secret prompts or the account and model pickers. Full trust still means an extension
   could reach past that contract, so the consent dialog names conversation access. The opaque-origin realm with
