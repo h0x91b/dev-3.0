@@ -1,11 +1,11 @@
 import "../harness/conversation.css";
 import "../harness/timeline.css";
-import { type KeyboardEvent, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, type KeyboardEvent, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessQuestion, type HarnessQuestionPart, type HarnessSettledQuestion, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { CopyButton, type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
-import { replyTurns, turnMarkdown } from "../harness/message-markdown";
+import { replyTurns, turnMarkdown } from "../../shared/harness-reply-markdown";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
 import { ToolAbortRunContext } from "../harness/AbortToolButton";
 import { useLastSeenMarker } from "../harness/last-seen";
@@ -51,6 +51,10 @@ import { type Dev3Event, Dev3EventRow, eventGlyph } from "../harness/Dev3EventRo
 import { splitDev3Envelopes } from "../../shared/dev3-chat-envelopes";
 import { chatTextScaleStyle, useChatTextScale } from "../harness/chat-text-size";
 import { useTranscriptScroll } from "../harness/transcript-scroll";
+import { type ChatView, type EdgeStatus, useChatWindow } from "../harness/useChatWindow";
+import type { HistorySide } from "../harness/chat-window";
+import { PAGE_EDGE_ATTR } from "../harness/reading-anchor";
+import { ASK_USER_TOOL, askedQuestion, mergedToolSteps, NO_OPEN, NO_SETTLED, questionAnswers } from "../harness/transcript-rows";
 
 interface HarnessConversationViewProps {
 	chat?: HarnessChat;
@@ -211,7 +215,7 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 	return (
 		<>
 			{shown.map((part, index) => (
-				<StreamRow key={index} at={index === 0 ? at : null} day={index === 0 && day} glyph={rowGlyph(part)}>
+				<StreamRow key={index} entries={entryId} at={index === 0 ? at : null} day={index === 0 && day} glyph={rowGlyph(part)}>
 					{part.kind === "agent-message" ? (
 						<TrafficCard part={part} projectId={projectId} taskId={taskId} />
 					) : part.kind === "question" ? (
@@ -289,149 +293,6 @@ interface TextBlockProps {
 const TextBlock = memo(function TextBlock({ text, projectId, taskId, streaming }: TextBlockProps) {
 	return <HarnessReplyMarkdown body={text} projectId={projectId} taskId={taskId} streaming={streaming} quotable />;
 });
-
-const ASK_USER_TOOL = "ask_user";
-
-/** What an `ask_user` call asked, read from its arguments; null when they are not a question. An older dev3's has its call's id. */
-export function askedQuestion(block: { id: string; name: string; args: Record<string, unknown>; result?: HarnessToolResult }): HarnessQuestion | null {
-	if (block.name !== ASK_USER_TOOL || typeof block.args.question !== "string" || !block.args.question.trim()) return null;
-	const options = Array.isArray(block.args.options) ? block.args.options.filter((option): option is string => typeof option === "string" && option.trim() !== "") : [];
-	return { id: block.result?.questionId ?? block.id, toolCallId: block.id, question: block.args.question.trim(), options: options.map((option) => option.trim()) };
-}
-
-type AssistantMessage = Extract<HarnessTranscriptMessage, { role: "assistant" }>;
-
-const stepTool = (block: HarnessBlock) => block.kind === "tool" && block.name !== SUBAGENT_TOOL && block.name !== ASK_USER_TOOL;
-const plainReply = (message: HarnessTranscriptMessage | undefined): message is AssistantMessage => message?.role === "assistant" && !message.error && !message.stopped;
-// A thinking block ends a step, as everywhere: a reasoning model that thinks every round keeps one step per round.
-const toolOnly = (message: AssistantMessage) => message.blocks.some(stepTool) && message.blocks.every((block) => stepTool(block) || (block.kind === "text" && !block.text));
-const endsInStep = (message: AssistantMessage) => {
-	const last = [...message.blocks].reverse().find((block) => block.kind !== "text" || block.text);
-	return last !== undefined && stepTool(last);
-};
-
-/** One tool step spread over several messages: each block keeps its message's item scope, and each message is one parallel batch. */
-export interface MergedStep {
-	blocks: HarnessBlock[];
-	scopes: string[];
-	batches: number[];
-	last: number;
-}
-
-/**
- * Messages of tool calls alone that follow a message ending in tool calls join its step (review 2723 W3): pi
- * stores each round of calls as its own message, and mockup C shows the run as one "N tool calls" group. Keyed
- * by the leading message; a fold, a model change, a dropped reply or anything said in between starts a new row.
- */
-export function mergedToolSteps(messages: readonly HarnessTranscriptMessage[], folded: ReadonlySet<number>, dividers: ReadonlyMap<number, string>): ReadonlyMap<number, MergedStep> {
-	const runs = new Map<number, MergedStep>();
-	let lead = -1;
-	messages.forEach((message, index) => {
-		const prev = messages[index - 1];
-		const joins =
-			lead >= 0 && plainReply(message) && plainReply(prev) && toolOnly(message) && endsInStep(prev)
-			&& !folded.has(index) && !folded.has(index - 1) && !dividers.has(index) && !!prev.dropped === !!message.dropped;
-		if (!joins) {
-			lead = index;
-			return;
-		}
-		let run = runs.get(lead);
-		if (!run) {
-			const head = messages[lead] as AssistantMessage;
-			run = { blocks: [...head.blocks], scopes: head.blocks.map(() => storedItemScope(head.id)), batches: head.blocks.map(() => 0), last: lead };
-			runs.set(lead, run);
-		}
-		const batch = (run.batches[run.batches.length - 1] ?? 0) + 1;
-		for (const block of message.blocks) {
-			run.blocks.push(block);
-			run.scopes.push(storedItemScope(message.id));
-			run.batches.push(batch);
-		}
-		run.last = index;
-	});
-	return runs;
-}
-
-/** The user's message that answered a question: the next message after it, when it is the user's own text alone. */
-function answerText(message: HarnessTranscriptMessage | undefined): string | null {
-	if (message?.role !== "user") return null;
-	// A message with images keeps its own row: the question's card has no room for them.
-	if (message.images?.length || message.parts?.some((part) => part.kind !== "text")) return null;
-	return message.text;
-}
-
-/** The questions a message asked, by id; one that failed or never ran asked nothing. */
-function askedIds(message: HarnessTranscriptMessage | undefined, kind: "old" | "all"): string[] {
-	if (message?.role !== "assistant") return [];
-	return message.blocks.flatMap((block) => {
-		if (block.kind !== "tool" || block.result?.isError || (kind === "old" && block.result?.questionId)) return [];
-		const question = askedQuestion(block);
-		return question ? [question.id] : [];
-	});
-}
-
-/** The question an older dev3's turn ended on: its call named no id, and the next message answered it. */
-const oldQuestionId = (message: HarnessTranscriptMessage | undefined): string | null => askedIds(message, "old").pop() ?? null;
-
-/** The message that answered the older question asked at `asked`: the one dev3 marked so, else the next, unless sent beside it. */
-function answerIndex(messages: readonly HarnessTranscriptMessage[], asked: number): number {
-	const id = oldQuestionId(messages[asked]);
-	for (let index = asked + 1; index < messages.length; index++) {
-		const message = messages[index];
-		if (message.role === "user" && message.question?.kind === "answer" && message.question.toolCallId === id) return index;
-	}
-	const next = messages[asked + 1];
-	return next?.role === "user" && next.question?.kind !== "aside" ? asked + 1 : -1;
-}
-
-/** Whether a message only brings answers to questions `asking` asked: right under them, their records already say it. */
-function onlyAnswers(parts: readonly HarnessUserPart[] | undefined, asking: HarnessTranscriptMessage | undefined, settled: ReadonlyMap<string, HarnessSettledQuestion>): boolean {
-	if (!parts?.length) return false;
-	const asked = askedIds(asking, "all");
-	return parts.every((part) => part.kind === "question" && part.event === "answered" && asked.includes(part.id) && settled.get(part.id)?.outcome === "answered");
-}
-
-/**
- * Which messages show inside a question's record instead of a row of their own: an answer right under its question,
- * and, for a question an older dev3 asked (its turn ended on it), the user's next text, unless dev3 sent that beside
- * it. A question the host has on record as open or settled never takes a message that is not its answer.
- */
-export function questionAnswers(
-	messages: readonly HarnessTranscriptMessage[],
-	livePrompt: { text: string; parts?: HarnessUserPart[]; images?: number; at?: string } | null,
-	settled: ReadonlyMap<string, HarnessSettledQuestion> = NO_SETTLED,
-	open: ReadonlySet<string> = NO_OPEN,
-): {
-	/** An older question's answer, by the index of the message that asked it. */
-	answers: Map<number, { text: string; at: string | null }>;
-	folded: Set<number>;
-	liveFolded: boolean;
-} {
-	const answers = new Map<number, { text: string; at: string | null }>();
-	const folded = new Set<number>();
-	const unrecorded = (message: HarnessTranscriptMessage | undefined) => {
-		const id = oldQuestionId(message);
-		return id !== null && !settled.has(id) && !open.has(id);
-	};
-	const last = messages.length - 1;
-	for (let index = 0; index < last; index++) {
-		const next = messages[index + 1];
-		if (next.role === "user" && !next.images && onlyAnswers(next.parts, messages[index], settled)) {
-			folded.add(index + 1);
-			continue;
-		}
-		if (!unrecorded(messages[index])) continue;
-		const at = answerIndex(messages, index);
-		const answer = at < 0 ? null : answerText(messages[at]);
-		if (answer === null) continue;
-		answers.set(index, { text: answer, at: messages[at].at || null });
-		folded.add(at);
-	}
-	return { answers, folded, liveFolded: livePrompt !== null && !livePrompt.images && onlyAnswers(livePrompt.parts, messages[last], settled) };
-}
-
-const NO_SETTLED: ReadonlyMap<string, HarnessSettledQuestion> = new Map();
-const NO_OPEN: ReadonlySet<string> = new Set();
 
 /** How the user answers a question from its card: one of its options, or their own words. */
 export type HarnessAnswerChoice = { option: number } | { text: string };
@@ -724,6 +585,8 @@ export function questionLookup(open: readonly HarnessQuestion[], settled: readon
 }
 
 export interface AgentMessageProps {
+	/** The stored messages the row shows (`StreamRow`). */
+	entries?: string;
 	blocks: readonly (HarnessBlock | HarnessLiveBlock)[];
 	tools: Record<string, HarnessToolLive>;
 	projectId: string;
@@ -758,7 +621,7 @@ export interface AgentMessageProps {
 	/** Approved MCP servers its turn could not use, when this is the last message it wrote. */
 	mcpProblems?: HarnessMcpProblem[];
 	/** The Markdown its turn wrote, when this is the turn's last message: "Copy as Markdown" goes under it. */
-	copyText?: string;
+	copyText?: string | (() => Promise<string>);
 	/** Copy shows at rest, not only on hover: the newest reply. */
 	copyResting?: boolean;
 }
@@ -796,7 +659,7 @@ export function McpTurnNote({ problems }: { problems: HarnessMcpProblem[] }) {
 	);
 }
 
-const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, scopes, batches, streaming = false, error, stopped = false, dropped = false, questions = NO_QUESTIONS, questionAnswer, at = null, day = false, glyph = null, turnStats, newestTurn = false, mcpProblems, copyText, copyResting = false }: AgentMessageProps) {
+const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, scopes, batches, streaming = false, error, stopped = false, dropped = false, questions = NO_QUESTIONS, questionAnswer, at = null, day = false, glyph = null, turnStats, newestTurn = false, mcpProblems, copyText, copyResting = false }: AgentMessageProps) {
 	const t = useT();
 	const ownScope = useContext(ItemScopeContext);
 	const shown: ReactNode[] = [];
@@ -860,7 +723,7 @@ const AgentMessage = memo(function AgentMessage({ blocks, tools, projectId, task
 	const first = blocks.find((block) => block.kind !== "text" || block.text);
 	const phase = first?.kind === "text" ? "answer" : first && shown.length ? "actions" : undefined;
 	return (
-		<StreamRow at={at} day={day} glyph={glyph} phase={phase}>
+		<StreamRow at={at} day={day} glyph={glyph} phase={phase} entries={entries}>
 			<article className="group/turn flex min-w-0 flex-col gap-2" data-testid="harness-agent-message">
 				<h3 className="sr-only">{t("harness.agent")}</h3>
 				{shown}
@@ -969,12 +832,51 @@ function DisableExtension({ extension }: { extension: { id: string; name: string
 }
 
 /** Where pi summarized the conversation for the model: what is above stays here, the model reads the summary. */
-function CompactionDivider({ tokensBefore }: { tokensBefore: number | null }) {
+function CompactionDivider({ tokensBefore, entryId }: { tokensBefore: number | null; entryId: string }) {
 	const t = useT();
 	return (
-		<div className="flex items-center gap-3 text-xs text-fg-muted" data-testid="harness-compaction">
+		<div className="flex items-center gap-3 text-xs text-fg-muted" data-entry-id={entryId} data-testid="harness-compaction">
 			<span aria-hidden className="h-px flex-1 bg-edge" />
 			<span className="tabular-nums">{tokensBefore !== null ? t("harness.compactedFrom", { tokens: formatTokens(tokensBefore) }) : t("harness.compacted")}</span>
+			<span aria-hidden className="h-px flex-1 bg-edge" />
+		</div>
+	);
+}
+
+/** Whether the turn ending at `end` may go on past a window that newer messages follow: only a new prompt says it does not. */
+const cutAtEnd = (messages: readonly HarnessTranscriptMessage[], end: number) => !messages.slice(end + 1).some((message) => message.role === "user" && !message.steered);
+
+/** Whether the turn holding message `first` may have begun before the window's first message. */
+function beganBefore(messages: readonly HarnessTranscriptMessage[], first: number, starts: ReadonlyMap<string, string>): boolean {
+	if (messages.slice(0, first).some((message) => message.role === "user" && !message.steered)) return false;
+	let started = "";
+	for (const at of starts.values()) if (at <= messages[first].at && at > started) started = at;
+	return started === "" || messages[0].at >= started;
+}
+
+/** An end of the window with more messages past it. They load as the reader comes near; the button is for one who cannot scroll there. */
+function PageEdge({ side, status, onLoad }: { side: HistorySide; status: EdgeStatus; onLoad: (side: HistorySide) => void }) {
+	const t = useT();
+	const loading = status === "loading";
+	const older = side === "older";
+	// The margin keeps the newer edge clear of the Jump to latest pill.
+	return (
+		<div {...{ [PAGE_EDGE_ATTR]: side }} className={`dev3-ui flex min-h-9 items-center justify-center gap-3 text-xs text-fg-muted ${older ? "" : "mb-10"}`} data-testid={`harness-${side}-edge`} data-status={status}>
+			{status === "failed" && <span role="alert" className="text-danger-strong">{t(older ? "harness.olderFailed" : "harness.newerFailed")}</span>}
+			<button type="button" aria-disabled={loading} aria-busy={loading} onClick={() => !loading && onLoad(side)} className={`ghost px-2 py-1 text-xs ${TOUCH_TARGET}`}>
+				{t(status === "failed" ? "harness.retry" : loading ? (older ? "harness.olderLoading" : "harness.newerLoading") : older ? "harness.loadOlder" : "harness.loadNewer")}
+			</button>
+		</div>
+	);
+}
+
+/** The session file lost what was stored between two messages: the chat goes on, and says so. */
+function HistoryGap() {
+	const t = useT();
+	return (
+		<div className="flex items-center gap-3 text-xs text-fg-muted" role="note" data-testid="harness-history-gap">
+			<span aria-hidden className="h-px flex-1 bg-edge" />
+			<span>{t("harness.historyGap")}</span>
 			<span aria-hidden className="h-px flex-1 bg-edge" />
 		</div>
 	);
@@ -1018,7 +920,11 @@ export default function HarnessConversationView(props: HarnessConversationViewPr
 
 function TaskConversation({ projectId, taskId, chat, navigate, hibernated = false, onWake, review, handoffSource = null }: HarnessConversationViewProps) {
 	const t = useT();
-	const { state, live, tools, ended, liveStats, reload, setMode, setModel, setThinkingLevel, setAccount } = useHarnessConversation(projectId, taskId);
+	// The first message on screen's page, set by the window below: what is read again starts there.
+	const readFrom = useRef<() => string | undefined>(() => undefined);
+	const tailRead = useMemo(() => ({ from: () => readFrom.current() }), []);
+	const { state, live, tools, ended, liveStats, reload, setMode, setModel, setThinkingLevel, setAccount } = useHarnessConversation(projectId, taskId, tailRead);
+	// The newest stored messages. What is on screen is `messages`, a window that may lie anywhere in the history.
 	const stored = state.status === "ready" ? state.conversation.messages : null;
 	useLastSeenMarker(taskId, stored ? (stored[stored.length - 1]?.id ?? null) : undefined);
 	const decideApproval = useCallback(
@@ -1063,21 +969,53 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const clockFallback = useRef(performance.now()).current;
 	const [announcement, setAnnouncement] = useState("");
 
+	const [openTools, setOpenTools] = useState<ReadonlySet<string>>(() => new Set());
+	const [stepChoices, setStepChoices] = useState<ReadonlyMap<string, ToolStepChoice>>(() => new Map());
+	const stepChoiceOrder = useRef(0);
+	const chooseSteps = useCallback((itemIds: readonly string[], open: boolean) => {
+		const order = ++stepChoiceOrder.current;
+		setStepChoices((current) => new Map([...current, ...itemIds.map((id) => [id, { open, order }] as const)]));
+	}, []);
+
+	// The running turn's own rows: its prompt, what the user steered into it, and each message not stored yet.
+	const liveRowCount = live ? (live.prompt || live.images || live.parts?.length ? 1 : 0) + (live.steers?.length ?? 0) + (live.ends?.length ?? 0) + 1 : 0;
+	const view = useRef<ChatView | null>(null);
+	const openStep = useCallback((messageId: string) => {
+		const message = shownMessages.current.find((candidate) => candidate.id === messageId);
+		if (message?.role === "assistant") chooseSteps(message.blocks.flatMap((block) => (block.kind === "tool" ? [scopedItemId(storedItemScope(message.id), block.id)] : [])), true);
+	}, [chooseSteps]);
+	const paging = useChatWindow({ projectId, taskId, conversation: state.status === "ready" ? state.conversation : null, liveRows: liveRowCount, refreshTail: reload, view, openStep });
+	readFrom.current = paging.readFrom;
+	const hasOlder = paging.window?.hasOlder ?? false;
+	const hasNewer = paging.window?.hasNewer ?? false;
 	// An edit's turn hides the message it replaces and everything after it, until the new branch is read back.
 	const replaces = live?.replaces;
-	const messages = useMemo(() => {
-		const transcript = stored ?? [];
+	const cutReplaced = useCallback((transcript: HarnessTranscriptMessage[]) => {
 		const cut = replaces ? transcript.findIndex((message) => message.id === replaces) : -1;
 		return cut >= 0 ? transcript.slice(0, cut) : transcript;
-	}, [stored, replaces]);
+	}, [replaces]);
+	const tailMessages = useMemo(() => cutReplaced(stored ?? []), [stored, cutReplaced]);
+	const windowMessages = paging.window?.messages;
+	const messages = useMemo(() => cutReplaced(windowMessages ?? []), [windowMessages, cutReplaced]);
+	const shownMessages = useRef(messages);
+	shownMessages.current = messages;
+	// Away from the newest messages the running turn is out of sight, with everything that sits at the chat's end.
+	const shownLive = hasNewer ? null : live;
 	const textScale = useChatTextScale();
-	const { scrollRef, contentRef, floorRef, stuck, onScroll, onWheel, onTouchMove, jumpToLatest, rest } = useTranscriptScroll({ messages, live, tools, ended, textScale });
+	const { scrollRef, contentRef, floorRef, stuck, onScroll, onWheel, onTouchStart, onTouchMove, onKeyDown, jumpToLatest, rest, isFollowing, centre } = useTranscriptScroll({ messages, live: shownLive, tools, ended, textScale, atEnd: !hasNewer, onMove: paging.onMove });
+	view.current ??= { isFollowing, centre, jumpToLatest, scroller: () => scrollRef.current, stream: () => scrollRef.current?.querySelector<HTMLElement>('[data-testid="harness-stream"]') ?? null };
+	const showLatest = useCallback(() => paging.toLatest(), [paging.toLatest]);
+	// The user's own message lands at the end: a view far up in the history goes there with it.
+	const onSent = useCallback(() => {
+		if (hasNewer) paging.toLatest();
+	}, [hasNewer, paging.toLatest]);
 	const replyComments = useReplyComments({ projectId, taskId, review, scrollRef, composerInput });
 	const [editing, setEditing] = useState<HarnessEdit | null>(null);
+	const earlierPrompts = state.status === "ready" ? state.conversation.earlierPrompts : undefined;
 	// The user's own prompts for ↑/↓ in the composer, the running turn's first: other chats and agents never join.
 	const history = useMemo(
-		() => promptHistory(messages, live && { runId: live.runId, prompt: live.prompt, parts: live.parts, compact: live.compact, steers: live.steers }),
-		[messages, live?.runId, live?.prompt, live?.parts, live?.compact, live?.steers],
+		() => promptHistory([...(earlierPrompts ?? []), ...tailMessages], live && { runId: live.runId, prompt: live.prompt, parts: live.parts, compact: live.compact, steers: live.steers }),
+		[earlierPrompts, tailMessages, live?.runId, live?.prompt, live?.parts, live?.compact, live?.steers],
 	);
 	// Escape stops this chat's turn when focus is in it, or rests on the page after a click in it.
 	const escapeStops = useRef(false);
@@ -1110,46 +1048,49 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		if (pushedStarts.size > MAX_RUN_STARTS) pushedStarts.delete(pushedStarts.keys().next().value as string);
 	}
 	const ledgerStarts = state.status === "ready" ? state.conversation.runStarts : undefined;
-	const runStarts = useMemo(() => new Map([...pushedStarts, ...Object.entries(ledgerStarts ?? {})]), [pushedStarts, ledgerStarts, live?.runId]);
+	// The conversation names its newest runs; the window, those that wrote the older pages in it.
+	const windowRuns = paging.window?.runs;
+	const runStarts = useMemo(() => new Map([...pushedStarts, ...Object.entries(windowRuns?.starts ?? {}), ...Object.entries(ledgerStarts ?? {})]), [pushedStarts, windowRuns, ledgerStarts, live?.runId]);
 	// pi stores a message with its tool calls at its end, before the first starts: a view that opened in between
 	// already shows those calls from the transcript, so their live starts add nothing (review 2571 W1). Only this
 	// run's messages count: a provider may repeat a call id from an earlier turn (review 2687 W2).
 	const liveRunId = live?.runId ?? null;
-	const storedToolIds = useMemo(() => (liveRunId ? new Set(runCallMessages(messages, liveRunId, runStarts).keys()) : new Set<string>()), [messages, liveRunId, runStarts]);
+	const storedToolIds = useMemo(() => (liveRunId ? new Set(runCallMessages(tailMessages, liveRunId, runStarts).keys()) : new Set<string>()), [tailMessages, liveRunId, runStarts]);
 	// A prompt of images or pastes only has no text, and is still a prompt this window knows.
-	const livePrompt = live?.prompt || live?.images || live?.parts?.length ? live : null;
+	const livePrompt = shownLive?.prompt || shownLive?.images || shownLive?.parts?.length ? shownLive : null;
 	const listed = state.status === "ready" ? state.conversation.questions : null;
 	const readOnly = state.status === "ready" && state.conversation.newerVersion;
 	// A conversation of a newer dev3 is only read here: nothing docks, so its open questions show where they were asked.
 	const openQuestions = useMemo(() => (readOnly ? [] : (listed?.open ?? [])), [listed, readOnly]);
 	const questions = useMemo(() => questionLookup(openQuestions, listed?.settled ?? []), [openQuestions, listed]);
-	const { answers, folded, liveFolded } = useMemo(
+	const { answers, answeredBy, folded, liveFolded } = useMemo(
 		() => questionAnswers(messages, livePrompt && { text: livePrompt.prompt, parts: livePrompt.parts, images: livePrompt.images, at: livePrompt.startedAt }, questions.settled, questions.open),
 		[messages, livePrompt?.prompt, livePrompt?.parts, livePrompt?.images, livePrompt?.startedAt, questions],
 	);
 	const dividers = useMemo(() => modelDividers(messages), [messages]);
-	const runAccounts = state.status === "ready" ? state.conversation.runAccounts : undefined;
+	const newestAccounts = state.status === "ready" ? state.conversation.runAccounts : undefined;
+	const runAccounts = useMemo(() => ({ ...windowRuns?.accounts, ...newestAccounts }), [windowRuns, newestAccounts]);
 	const accountSwitches = useMemo(() => accountDividers(messages, runStarts, runAccounts), [messages, runStarts, runAccounts]);
 	// A reply on another account or model starts its own step group, under its divider.
 	const switches = useMemo(() => new Map([...dividers, ...accountSwitches]), [dividers, accountSwitches]);
 	const merged = useMemo(() => mergedToolSteps(messages, folded, switches), [messages, folded, switches]);
 	const liveTurn = useMemo(
-		() => live && { ...live, blocks: live.blocks.filter((block) => block.kind !== "tool" || !storedToolIds.has(block.id)) },
-		[live, storedToolIds],
+		() => shownLive && { ...shownLive, blocks: shownLive.blocks.filter((block) => block.kind !== "tool" || !storedToolIds.has(block.id)) },
+		[shownLive, storedToolIds],
 	);
 	// A steer the turn took in splits its blocks: what streamed before it, the user's row, then what came after.
 	const liveSegments = useMemo(() => {
-		if (!live) return [];
+		if (!shownLive) return [];
 		const unstored = (blocks: HarnessLiveBlock[]) => blocks.filter((block) => block.kind !== "tool" || !storedToolIds.has(block.id));
 		const segments: { blocks: HarnessLiveBlock[]; steer?: HarnessLiveSteer }[] = [];
 		let from = 0;
-		for (const steer of live.steers ?? []) {
-			segments.push({ blocks: unstored(live.blocks.slice(from, steer.after)), steer });
+		for (const steer of shownLive.steers ?? []) {
+			segments.push({ blocks: unstored(shownLive.blocks.slice(from, steer.after)), steer });
 			from = steer.after;
 		}
-		segments.push({ blocks: unstored(live.blocks.slice(from)) });
+		segments.push({ blocks: unstored(shownLive.blocks.slice(from)) });
 		return segments;
-	}, [live, storedToolIds]);
+	}, [shownLive, storedToolIds]);
 
 	// The window's own copy of a sent run's images is only for the prompt row before the session stores it.
 	useEffect(() => {
@@ -1158,9 +1099,6 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 
 	const latestRunId = useRef(liveRunId);
 	latestRunId.current = liveRunId;
-	const [openTools, setOpenTools] = useState<ReadonlySet<string>>(() => new Set());
-	const [stepChoices, setStepChoices] = useState<ReadonlyMap<string, ToolStepChoice>>(() => new Map());
-	const stepChoiceOrder = useRef(0);
 	// On each transcript read, a row opened (in place or as a tab) while its run streamed moves to where that run
 	// stored its call, and a tab of a run that ended unstored stops spinning. Before paint: no frame shows it closed.
 	// Only a read counts: the loading render after a task switch has no transcript, and a run's push is no read.
@@ -1169,7 +1107,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		const byRun = new Map<string, Map<string, string>>();
 		const storedMessageOf = (runId: string, callId: string) => {
 			let calls = byRun.get(runId);
-			if (!calls) byRun.set(runId, (calls = runCallMessages(messages, runId, runStarts)));
+			if (!calls) byRun.set(runId, (calls = runCallMessages(tailMessages, runId, runStarts)));
 			return calls.get(callId);
 		};
 		carryLiveItemTabs(taskId, storedMessageOf);
@@ -1198,12 +1136,9 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const stepChoicesValue = useMemo<ToolStepChoices>(
 		() => ({
 			choices: stepChoices,
-			choose: (itemIds, open) => {
-				const order = ++stepChoiceOrder.current;
-				setStepChoices((current) => new Map([...current, ...itemIds.map((id) => [id, { open, order }] as const)]));
-			},
+			choose: chooseSteps,
 		}),
-		[stepChoices],
+		[stepChoices, chooseSteps],
 	);
 	useEffect(() => {
 		if (!ended) return;
@@ -1288,14 +1223,23 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	}, [ended, unsent, failed]);
 
 	// Each ended turn's reply as Markdown, keyed by its last message: joined once per transcript, not per streamed delta.
+	// A turn that began before the window is joined by the host from all of its messages, once copied.
+	const sessionId = readyConversation?.sessionId;
 	const replyCopies = useMemo(() => {
-		const copies = new Map<number, string>();
+		const copies = new Map<number, string | (() => Promise<string>)>();
 		for (const [end, indices] of replyTurns(messages, runStarts, runningNow)) {
 			const text = turnMarkdown(messages, indices);
-			if (text) copies.set(end, text);
+			if (!text || (hasNewer && cutAtEnd(messages, end))) continue;
+			const { id } = messages[end];
+			const whole = async () => {
+				const reply = sessionId === undefined ? null : await api.request.getHarnessReplyMarkdown({ projectId, taskId, sessionId, entryId: id });
+				if (reply === null) throw new Error("The reply is no longer in the conversation");
+				return reply;
+			};
+			copies.set(end, hasOlder && beganBefore(messages, indices[0], runStarts) ? whole : text);
 		}
 		return copies;
-	}, [messages, runStarts, runningNow]);
+	}, [messages, runStarts, runningNow, hasOlder, hasNewer, sessionId, projectId, taskId]);
 
 	if (state.status === "loading") {
 		return (
@@ -1325,7 +1269,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const liveApproval = running !== null && state.conversation.approval?.live ? state.conversation.approval : null;
 	// Opened onto a running turn: its earlier messages are stored, and a tool after its prompt may still run.
 	const lastPrompt = messages.map((message) => message.role).lastIndexOf("user");
-	const storedToolsRun = running !== null && live !== null && !livePrompt;
+	const storedToolsRun = running !== null && shownLive !== null && !livePrompt;
 	const openStoredTools = storedToolsRun
 		? messages
 				.slice(lastPrompt + 1)
@@ -1356,10 +1300,12 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 										: t("harness.activityTool", { tool: activity.tool });
 	// The run's ended turns, each footed under its last message; the newest shows its footer at rest.
 	const turnEnds = runLastMessages(messages, runStarts, running);
-	const runStats = state.conversation.runStats;
-	const newestEnded = [...turnEnds.values()].filter((runId) => runStats[runId]).sort((a, b) => ((runStarts.get(a) ?? "") < (runStarts.get(b) ?? "") ? 1 : -1))[0] ?? null;
+	const runStats = { ...windowRuns?.stats, ...state.conversation.runStats };
+	const runMcp = { ...windowRuns?.mcp, ...state.conversation.runMcp };
+	if (hasNewer) for (const end of turnEnds.keys()) if (cutAtEnd(messages, end)) turnEnds.delete(end);
+	const newestEnded = hasNewer ? null : [...turnEnds.values()].filter((runId) => runStats[runId]).sort((a, b) => ((runStarts.get(a) ?? "") < (runStarts.get(b) ?? "") ? 1 : -1))[0] ?? null;
 	const lastMessage = messages[messages.length - 1];
-	const recovery = idle && !newerVersion ? state.conversation.recovery : undefined;
+	const recovery = idle && !newerVersion && !hasNewer ? state.conversation.recovery : undefined;
 	const preview = recovery?.preview;
 	const empty = messages.length === 0 && !live && !recovery && !handoff && !chat?.continuationError;
 	// A chat with nothing in it yet shows its summary's wait or failure where the conversation will be, not in a corner.
@@ -1368,9 +1314,8 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const migrating = migratedChats.has(taskId);
 	const model = composer.choice?.model ? `${composer.choice.model.provider}/${composer.choice.model.id}` : t("harness.modelDefault");
 	// Only while idle, nothing waits for a decision, and the message is shown as its own bubble.
-	const editableId = running === null && !newerVersion && !hibernated && composer.choice && !state.conversation.approval ? editableMessageId(messages) : null;
-	const editableIndex = editableId ? messages.findIndex((message) => message.id === editableId) : -1;
-	const editable = editableIndex >= 0 && !folded.has(editableIndex) ? (messages[editableIndex] as Extract<HarnessTranscriptMessage, { role: "user" }>) : null;
+	const editableId = running === null && !newerVersion && !hibernated && composer.choice && !state.conversation.approval ? editableMessageId([...(earlierPrompts ?? []), ...tailMessages]) : null;
+	const editable = editableId && !(shownMessages.current.some((message, index) => message.id === editableId && folded.has(index))) ? ([...(earlierPrompts ?? []), ...tailMessages].find((message) => message.id === editableId) as Extract<HarnessTranscriptMessage, { role: "user" }>) : null;
 	const editablePastes = editable?.parts?.filter(isPastedPart);
 	const startEdit = editable ? () => setEditing({ entryId: editable.id, text: editable.text, ...(editable.images ? { images: editable.images } : {}), ...(editablePastes?.length ? { pastes: editablePastes } : {}) }) : undefined;
 	// Only while its message can still be edited: a turn that started meanwhile ends the edit (W3).
@@ -1390,7 +1335,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const timeOf = gutterTimes();
 	const speaker = gutterSpeakers();
 	let joinedUntil = -1;
-	const newestCopy = Math.max(-1, ...replyCopies.keys());
+	const newestCopy = hasNewer ? -1 : Math.max(-1, ...replyCopies.keys());
 	// A row standing for several merged messages carries the copy of a turn that ends inside it.
 	const replyCopy = (first: number, last: number) => {
 		for (let index = last; index >= first; index--) {
@@ -1413,7 +1358,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		if (message.role === "approval") {
 			return (
 				<ItemScopeContext.Provider key={key} value={storedItemScope(message.id)}>
-					<StreamRow {...timeOf(message.at)}>
+					<StreamRow {...timeOf(message.at)} entries={message.id}>
 						<ApprovalRecord decision={message.decision} blocks={message.blocks} projectId={projectId} taskId={taskId} />
 					</StreamRow>
 				</ItemScopeContext.Provider>
@@ -1421,14 +1366,14 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		}
 		if (message.role === "crash-continuation") {
 			return (
-				<StreamRow key={key} {...timeOf(message.at)} glyph={speaker("dev3")}>
+				<StreamRow key={key} {...timeOf(message.at)} glyph={speaker("dev3")} entries={message.id}>
 					<h3 className="text-sm text-fg-2">{t("harness.crashContinuation")}</h3>
 				</StreamRow>
 			);
 		}
 		if (message.role === "compaction") {
 			speaker(null);
-			return <CompactionDivider key={key} tokensBefore={message.tokensBefore} />;
+			return <CompactionDivider key={key} entryId={message.id} tokensBefore={message.tokensBefore} />;
 		}
 		const run = merged.get(index);
 		if (run) joinedUntil = run.last;
@@ -1451,6 +1396,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 				)}
 				<ToolAbortRunContext.Provider value={storedToolsRun && index > lastPrompt ? running : null}>
 				<AgentMessage
+					entries={[...messages.slice(index, (run?.last ?? index) + 1).map((shown) => shown.id), ...(answeredBy.has(index) ? [answeredBy.get(index)] : [])].join(" ")}
 					blocks={blocks}
 					scopes={run?.scopes}
 					batches={run?.batches}
@@ -1469,7 +1415,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					taskId={taskId}
 					turnStats={turnEnds.has(index) ? runStats[turnEnds.get(index) as string] : undefined}
 					newestTurn={turnEnds.get(index) === newestEnded}
-					mcpProblems={turnEnds.has(index) ? state.conversation.runMcp?.[turnEnds.get(index) as string] : undefined}
+					mcpProblems={turnEnds.has(index) ? runMcp[turnEnds.get(index) as string] : undefined}
 					{...replyCopy(index, run?.last ?? index)}
 				/>
 				</ToolAbortRunContext.Provider>
@@ -1477,7 +1423,8 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 			</ItemScopeContext.Provider>
 		);
 	});
-	const streamRows = groupTopics(messages, messageRows);
+	// Before the row, wherever its message shows; a folded row's loss is said by the row it is in.
+	const streamRows = groupTopics(messages, messageRows.map((row, index) => (row && messages[index].gap ? <Fragment key={`gap:${messages[index].id}`}><HistoryGap />{row}</Fragment> : row)));
 	const showLivePrompt = livePrompt !== null && !liveFolded;
 	const livePromptTime = showLivePrompt ? timeOf(live?.startedAt) : null;
 	if (showLivePrompt) speaker("you");
@@ -1517,7 +1464,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 			}}
 		>
 			<div className="relative min-h-0 flex-1">
-				<div ref={scrollRef} onScroll={onScroll} onWheel={onWheel} onTouchMove={onTouchMove} className="absolute inset-0 overflow-y-auto [overflow-anchor:none]" data-testid="harness-transcript">
+				<div ref={scrollRef} onScroll={onScroll} onWheel={onWheel} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onKeyDown={onKeyDown} className="absolute inset-0 overflow-y-auto [overflow-anchor:none]" data-testid="harness-transcript">
 					<OpenToolsContext.Provider value={openToolsValue}>
 					<FixedToolsContext.Provider value={fixedIds}>
 					<ToolStepChoicesContext.Provider value={stepChoicesValue}>
@@ -1535,20 +1482,17 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					) : (
 						// The stream rows' container (StreamRow). Its size containment also makes it the containing block of fixed descendants: portal a popover.
 						<div ref={contentRef} className={`${HARNESS_COLUMN} harness-stream flex flex-col gap-5 py-5 [container-type:inline-size]`} style={chatTextScaleStyle(textScale)} data-testid="harness-stream">
-							{handoff && (
+							{hasOlder && <PageEdge side="older" status={paging.edges.older} onLoad={paging.load} />}
+							{handoff && !hasOlder && (
 								<ConversationHandoff handoff={handoff} onToggle={rest} />
 							)}
 							{chat?.continuationError && <p role="alert" className="text-sm text-danger">{t("harness.continuationFailed")}</p>}
-							{state.conversation.truncated && (
-								<p className="text-center text-xs text-fg-muted" data-testid="harness-older-hidden">
-									{t("harness.olderHidden")}
-								</p>
-							)}
 							{streamRows}
+							{hasNewer && <PageEdge side="newer" status={paging.edges.newer} onLoad={paging.load} />}
 							{preview && <UserMessage {...timeOf(preview.at)} text={preview.text} parts={preview.parts} imageCount={preview.images} projectId={projectId} taskId={taskId} />}
-							{live && showLivePrompt && <UserMessage {...livePromptTime} text={live.prompt} parts={live.parts} sentImages={sentImagesOf(taskId, live.runId)} imageCount={live.images} pendingRun={live.runId} projectId={projectId} taskId={taskId} />}
+							{livePrompt && showLivePrompt && <UserMessage {...livePromptTime} text={livePrompt.prompt} parts={livePrompt.parts} sentImages={sentImagesOf(taskId, livePrompt.runId)} imageCount={livePrompt.images} pendingRun={livePrompt.runId} projectId={projectId} taskId={taskId} />}
 							{liveRows}
-							{liveApproval?.expired && <StreamRow><ApprovalCard approval={liveApproval} onDecide={decideApproval} /></StreamRow>}
+							{!hasNewer && liveApproval?.expired && <StreamRow><ApprovalCard approval={liveApproval} onDecide={decideApproval} /></StreamRow>}
 							{activity && !liveApproval && (
 								<StreamRow>
 									<TurnStatus label={activityLabel} stats={turnClock?.stats ?? null} receivedAt={turnClock?.receivedAt ?? clockFallback} />
@@ -1568,12 +1512,12 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 									/>
 								</StreamRow>
 							)}
-							{!recovery && !live && shownEnd && !(shownEnd.outcome === "aborted" && lastMessage?.role === "assistant" && lastMessage.stopped) && (
+							{!hasNewer && !recovery && !live && shownEnd && !(shownEnd.outcome === "aborted" && lastMessage?.role === "assistant" && lastMessage.stopped) && (
 								<StreamRow>
 									<TurnEndLine end={shownEnd} />
 								</StreamRow>
 							)}
-							{decisions.length > 0 && <StreamRow><DecisionMarker taskId={taskId} count={decisions.length} /></StreamRow>}
+							{!hasNewer && decisions.length > 0 && <StreamRow><DecisionMarker taskId={taskId} count={decisions.length} /></StreamRow>}
 						</div>
 					)}
 					</ToolStepChoicesContext.Provider>
@@ -1582,9 +1526,9 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					<div ref={floorRef} aria-hidden className="pointer-events-none invisible absolute start-0 top-0 w-px" data-testid="harness-scroll-floor" />
 					{replyComments.menu}
 				</div>
-				{!stuck && !empty && !handoffAlone && (
+				{(!stuck || hasNewer) && !empty && !handoffAlone && (
 					<div className="dev3-ui absolute bottom-3 left-1/2 -translate-x-1/2">
-						<button type="button" onClick={jumpToLatest} className="rounded-full px-3 py-1 text-xs shadow-lg" data-testid="harness-jump-latest">
+						<button type="button" onClick={showLatest} className="rounded-full px-3 py-1 text-xs shadow-lg" data-testid="harness-jump-latest">
 							{t("harness.jumpToLatest")}
 						</button>
 					</div>
@@ -1618,6 +1562,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 				editing={activeEdit}
 				onEditLast={startEdit}
 				onEditEnd={() => setEditing(null)}
+				onSent={onSent}
 				dropRef={dropImages}
 				stopRef={stopTurn}
 				history={history}

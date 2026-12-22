@@ -1,13 +1,13 @@
-import type { HarnessBlock, HarnessTranscriptMessage } from "../../shared/harness-conversation";
-import type { HarnessLiveBlock } from "./useHarnessConversation";
-import type { RunStarts } from "./run-scope";
+import type { HarnessBlock, HarnessTranscriptMessage } from "./harness-conversation";
+
+type ReplyBlock = HarnessBlock | { kind: "text"; text: string } | { kind: "thinking" | "tool" };
 
 /**
  * What "Copy as Markdown" puts on the clipboard for the agent's reply: the Markdown it wrote, never the rendered DOM.
  * Text blocks keep every character; thoughts and tool calls are left out, and the pieces they split are joined in
  * order by one blank line, so a list or a fence on either side stays a block of its own.
  */
-export function replyMarkdown(blocks: readonly (HarnessBlock | HarnessLiveBlock)[]): string {
+export function replyMarkdown(blocks: readonly ReplyBlock[]): string {
 	const texts = blocks.flatMap((block) => (block.kind === "text" && block.text.trim() ? [block.text] : []));
 	if (texts.length === 1) return texts[0];
 	return texts.map((text, index) => (index === 0 ? text.replace(/\n+$/, "") : index === texts.length - 1 ? text.replace(/^\n+/, "") : text.replace(/^\n+|\n+$/g, ""))).join("\n\n");
@@ -22,7 +22,7 @@ type Assistant = Extract<HarnessTranscriptMessage, { role: "assistant" }>;
  * start a turn. The running turn has none: its answer is not written yet. A failed attempt that a later message of
  * the same turn retried is left out, as the conversation supersedes it.
  */
-export function replyTurns(messages: readonly HarnessTranscriptMessage[], starts: RunStarts, running: string | null): Map<number, number[]> {
+export function replyTurns(messages: readonly HarnessTranscriptMessage[], starts: ReadonlyMap<string, string>, running: string | null): Map<number, number[]> {
 	const ordered = [...starts.entries()].sort((a, b) => (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0));
 	const runOf = (at: string): string | null => {
 		let owner: string | null = null;

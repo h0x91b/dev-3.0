@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MAX_RUN_STARTS } from "../../../shared/harness-conversation";
-import { appendLedger, harnessSessionId, isHarnessSessionFile, LEDGER_FILE, lastRunHeld, newestLedgerPiVersion, legacyQuestion, legacySettledQuestions, pendingApproval, readLedger, runStarts, unfinishedRuns, accountReplayBoundary, type LedgerRecord } from "../ledger";
+import { appendLedger, harnessSessionId, isHarnessSessionFile, LEDGER_FILE, lastRunHeld, newestLedgerPiVersion, legacyQuestion, legacySettledQuestions, pendingApproval, readLedger, runStarts, runStartsBetween, unfinishedRuns, accountReplayBoundary, type LedgerRecord } from "../ledger";
 import { enqueueInbox } from "../inbox";
 import { stripForeignReplay } from "../account-replay";
 import { compareVersions, readSessionHeaderVersion, versionRefusal } from "../versions";
@@ -43,6 +43,14 @@ describe("runs.jsonl ledger", () => {
 	it("sends only the newest run starts: an older run settled long ago", () => {
 		const runs = Array.from({ length: MAX_RUN_STARTS + 2 }, (_, index) => start(`r${index}`));
 		expect(Object.keys(runStarts(runs))).toEqual(runs.slice(2).map((record) => record.runId));
+	});
+
+	it("names the runs that wrote one page of history, and the one after it: that start says where the last ends", () => {
+		const time = (minute: number) => `2026-12-12T00:${String(minute).padStart(2, "0")}:00.000Z`;
+		const runs = Array.from({ length: 100 }, (_, index) => ({ ...start(`r${index}`), at: `2026-12-12T${String(Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}:00.000Z` }));
+		expect(Object.keys(runStartsBetween(runs, time(10), `2026-12-12T00:12:30.000Z`))).toEqual(["r10", "r11", "r12", "r13"]);
+		expect(Object.keys(runStartsBetween(runs, `2026-12-12T01:39:30.000Z`, `2026-12-12T03:00:00.000Z`))).toEqual(["r99"]);
+		expect(runStartsBetween([], time(1), time(2))).toEqual({});
 	});
 
 	it("finds turns that started and never ended", () => {

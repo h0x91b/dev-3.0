@@ -7,6 +7,8 @@ interface HeldLine {
 	/** The element's top from the start of the scrolled content, so the reader's own scrolling never counts as a shift. */
 	top: number;
 	height: number;
+	/** The stored messages of its row: a page can bring the same text again. */
+	ids: string[];
 }
 
 export interface ReadingPlace {
@@ -14,6 +16,12 @@ export interface ReadingPlace {
 	lines: HeldLine[];
 	scrollTop: number;
 }
+
+/** Marks a row that says more messages can load: never the line a reader holds. */
+export const PAGE_EDGE_ATTR = "data-page-edge";
+
+const ENTRY_ROW = "[data-entry-id]";
+const idsOf = (row: Element | null): string[] => (row?.getAttribute("data-entry-id") ?? "").split(" ").filter(Boolean);
 
 const TEXT_BLOCKS = "p, li, pre, tr, h1, h2, h3, h4, h5, h6, blockquote, figure, img, summary";
 const BLOCKS = `${TEXT_BLOCKS}, [data-testid]`;
@@ -23,11 +31,13 @@ export function captureReadingPlace(scroller: HTMLElement, content: HTMLElement)
 	const view = scroller.getBoundingClientRect();
 	const { scrollTop } = scroller;
 	const topLine = view.top + 1;
-	const held = (element: Element, rect: DOMRect): HeldLine => ({ element, top: rect.top - view.top + scrollTop, height: rect.height });
+	const held = (element: Element, rect: DOMRect): HeldLine => ({ element, top: rect.top - view.top + scrollTop, height: rect.height, ids: idsOf(element.closest(ENTRY_ROW)) });
 	const inView: HeldLine[] = [];
 	let cut: HeldLine | null = null;
 	let around: HeldLine | null = null;
 	for (const row of content.children) {
+		// The page edges stay where they are while messages come in beside them.
+		if (row.hasAttribute(PAGE_EDGE_ATTR)) continue;
 		const rowRect = row.getBoundingClientRect();
 		if (rowRect.bottom <= topLine) continue;
 		if (rowRect.top >= view.bottom) break;
@@ -44,11 +54,17 @@ export function captureReadingPlace(scroller: HTMLElement, content: HTMLElement)
 	return { lines: [...(cut ? [cut] : []), ...inView, ...(around ? [around] : [])], scrollTop };
 }
 
+/** The rows of its messages now: a step's row is mounted again as the page's edge moves along its calls. */
+function rowsOf(line: HeldLine, content: HTMLElement): Element[] {
+	return line.ids.length === 0 ? [] : [...content.querySelectorAll(ENTRY_ROW)].filter((row) => idsOf(row).some((id) => line.ids.includes(id)) && row.getBoundingClientRect().height > 0);
+}
+
 /** A line whose element was replaced (a streamed reply stored, a row mounted again), found by its text. */
 function replacementsOf(line: HeldLine, content: HTMLElement): Element[] {
 	const text = line.element.textContent;
 	if (!text?.trim()) return [];
-	return [...content.querySelectorAll(line.element.tagName)].filter((element) => element.textContent === text && element.getBoundingClientRect().height > 0);
+	const within = line.ids.length === 0 ? [content] : rowsOf(line, content);
+	return within.flatMap((part) => [...part.querySelectorAll(line.element.tagName)]).filter((element) => element.textContent === text && element.getBoundingClientRect().height > 0);
 }
 
 /**
@@ -63,6 +79,7 @@ export function restoreReadingPlace(scroller: HTMLElement, content: HTMLElement,
 		const shift = topOf(element) - line.top + stretch;
 		if (Math.abs(shift) >= 1) scroller.scrollTop += shift;
 	};
+	let row: { line: HeldLine; element: Element } | null = null;
 	let repeated: { line: HeldLine; elements: Element[] } | null = null;
 	for (const line of place.lines) {
 		if (line.element.isConnected) {
@@ -72,8 +89,15 @@ export function restoreReadingPlace(scroller: HTMLElement, content: HTMLElement,
 		const elements = replacementsOf(line, content);
 		if (elements.length === 1) return hold(line, elements[0]);
 		if (elements.length > 1) repeated ??= { line, elements };
+		if (line.element.matches(ENTRY_ROW) && row === null) {
+			const [element] = rowsOf(line, content);
+			if (element) row = { line, element };
+		}
 	}
-	if (!repeated) return;
+	if (!repeated) {
+		if (row) hold(row.line, row.element);
+		return;
+	}
 	const { line, elements } = repeated;
 	hold(line, elements.reduce((best, element) => (Math.abs(topOf(element) - line.top) < Math.abs(topOf(best) - line.top) ? element : best)));
 }

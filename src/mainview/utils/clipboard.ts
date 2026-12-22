@@ -6,7 +6,9 @@
  * missing or rejects, fall back to a hidden `<textarea>` + `execCommand("copy")`
  * so copying still works on those devices. Returns whether the copy succeeded.
  */
-export async function copyTextToClipboard(text: string): Promise<boolean> {
+export async function copyTextToClipboard(source: string | Promise<string>): Promise<boolean> {
+	if (typeof source !== "string") return copyLoadingText(source);
+	const text = source;
 	try {
 		if (navigator.clipboard?.writeText) {
 			await navigator.clipboard.writeText(text);
@@ -34,6 +36,29 @@ export async function copyTextToClipboard(text: string): Promise<boolean> {
 	} finally {
 		ta.remove();
 		focused?.focus({ preventScroll: true });
+	}
+}
+
+/**
+ * Text still being read. WebKit lets the clipboard be written only within the click, so it is handed the promise at
+ * once; elsewhere, and where that is refused, the text is copied when it arrives.
+ */
+async function copyLoadingText(loading: Promise<string>): Promise<boolean> {
+	try {
+		if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+			const blob = loading.then((text) => new Blob([text], { type: "text/plain" }));
+			// A refused write never looks at it: a failed read is answered below.
+			blob.catch(() => {});
+			await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
+			return true;
+		}
+	} catch {
+		/* fall through: a browser without promised items may still copy the text once it is here */
+	}
+	try {
+		return await copyTextToClipboard(await loading);
+	} catch {
+		return false;
 	}
 }
 

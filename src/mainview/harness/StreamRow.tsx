@@ -143,14 +143,15 @@ function RowTimeLabel({ at, day }: { at: Date; day: boolean }) {
  * One row of the conversation stream: the time, one mark on the rail for who spoke or what the agent did, then the
  * content. The row reads its width from the nearest `[container-type:inline-size]` ancestor, the transcript column.
  * `at` is a string, not a formatted time, so the memoized messages that pass it on keep their props equal.
+ * `entries`: the ids of the stored messages it shows, space-separated: several when a step's messages share a row.
  * The gutter follows the content in the DOM, so a screen reader meets a message's heading before its time.
  */
-export function StreamRow({ at, day = false, glyph, phase, children }: { phase?: "actions" | "answer"; at?: string | null; day?: boolean; glyph?: RowGlyph | null; children: ReactNode }) {
+export function StreamRow({ at, day = false, glyph, phase, entries, children }: { entries?: string; phase?: "actions" | "answer"; at?: string | null; day?: boolean; glyph?: RowGlyph | null; children: ReactNode }) {
 	const [locale] = useLocale();
 	const date = dateOf(at);
 	const mark = rowMark(glyph, phase);
 	return (
-		<div className={ROW} data-phase={glyph === "you" ? "you" : phase} data-mark={mark ?? undefined} data-testid="harness-stream-row">
+		<div className={ROW} data-phase={glyph === "you" ? "you" : phase} data-mark={mark ?? undefined} data-entry-id={entries} data-testid="harness-stream-row">
 			<div className={CONTENT}>{children}</div>
 			{date && <RowTimeLabel at={date} day={day} />}
 			{mark && (

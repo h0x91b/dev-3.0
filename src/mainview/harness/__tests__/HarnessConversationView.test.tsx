@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type HarnessBlock, type HarnessComposerState, type HarnessConversation, type HarnessConversationEvent, type HarnessQuestion, type HarnessSettledQuestion, type HarnessThinkingLevel, type HarnessTurnStats, type HarnessUsage, SUBAGENT_TOOL } from "../../../shared/harness-conversation";
 import { harnessConversationKey } from "../../../shared/harness-chats";
-import HarnessConversationView, { type AgentMessageProps, _resetAnswerDrafts, mergedToolSteps, sameOwnTools } from "../../components/HarnessConversationView";
+import HarnessConversationView, { type AgentMessageProps, _resetAnswerDrafts, sameOwnTools } from "../../components/HarnessConversationView";
+import { mergedToolSteps } from "../transcript-rows";
 import { HarnessReplyMarkdown, remoteImageUrl } from "../../components/pr-review/markdown";
 import { ToolCard } from "../HarnessBlocks";
 import { I18nProvider } from "../../i18n";
@@ -80,7 +81,7 @@ const choice = { accountId: "acc-1", model: { provider: "fake", id: "fake-markdo
 function conversation(over: Partial<HarnessConversation> = {}): HarnessConversation {
 	return {
 		messages: [],
-		truncated: false,
+		truncated: false, sessionId: "session-1",
 		runningRunId: null,
 		runningMessage: null,
 		runStarts: {},
@@ -333,7 +334,7 @@ describe("HarnessConversationView", () => {
 		expect(screen.getByTestId("harness-account-list").querySelector(".streamer-private")).toHaveTextContent("Work");
 	});
 
-	it("renders the stored transcript, and says when older messages are left out", async () => {
+	it("renders the stored transcript, and offers the older messages it leaves out", async () => {
 		request.getHarnessConversation.mockResolvedValue(
 			conversation({
 				truncated: true,
@@ -348,7 +349,7 @@ describe("HarnessConversationView", () => {
 		expect(await screen.findByText("Explain *this*")).toBeInTheDocument();
 		expect(screen.getAllByTestId("harness-agent-message")[0].querySelector("strong")?.textContent).toBe("fine");
 		expect(screen.getByText("This reply failed: 401 from the provider")).toBeInTheDocument();
-		expect(screen.getByText("Older messages are not shown")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Load earlier messages" })).toBeInTheDocument();
 	});
 
 	it("drops the old conversation, and a turn still streaming in it, when the task is restarted (review 2585 W3)", async () => {
@@ -2520,16 +2521,16 @@ describe("HarnessConversationView following the latest message", () => {
 		}
 	});
 
-	it("mounts no row again when the page of messages slides", async () => {
-		const page = (from: number) => conversation({ truncated: true, messages: Array.from({ length: 4 }, (_, i) => ({ id: `m${from + i}`, role: "user" as const, text: `message ${from + i}`, at: "" })) });
+	it("mounts no row again when the window of messages slides", async () => {
+		const page = (from: number) => conversation({ truncated: true, messages: Array.from({ length: 50 }, (_, i) => ({ id: `m${from + i}`, role: "user" as const, text: `message ${from + i}`, at: "" })) });
 		request.getHarnessConversation.mockResolvedValueOnce(page(1)).mockResolvedValue(page(3));
 		renderView();
-		const kept = await screen.findByText("message 4");
-		push({ kind: "turn-started", runId: "run-1", prompt: "message 5", at: "2026-01-01T00:00:00Z" });
+		const kept = await screen.findByText("message 40");
+		push({ kind: "turn-started", runId: "run-1", prompt: "message 51", at: "2026-01-01T00:00:00Z" });
 		push({ kind: "turn-ended", runId: "run-1", outcome: "settled" });
-		await screen.findByText("message 6");
-		expect(screen.queryByText("message 1")).toBeNull();
-		expect(screen.getByText("message 4")).toBe(kept);
+		await screen.findByText("message 52");
+		expect(screen.queryByText("message 2")).toBeNull();
+		expect(screen.getByText("message 40")).toBe(kept);
 	});
 
 	it("keeps following when the browser reports a scroll position the view itself set", async () => {

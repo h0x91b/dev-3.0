@@ -333,6 +333,8 @@ interface HarnessComposerProps {
 	onEditLast?: () => void;
 	onEditEnd?: () => void;
 	/** Set by the composer: images dropped anywhere on the conversation land in its tray. */
+	/** A message went into the conversation: the view shows where it lands. A queued one is not in it yet. */
+	onSent?: () => void;
 	dropRef?: MutableRefObject<((files: File[], place?: StrayDropPlace) => void) | null>;
 	/** Set by the composer while a turn runs: the view's Escape stops it exactly as Stop does. */
 	stopRef?: MutableRefObject<(() => void) | null>;
@@ -341,7 +343,7 @@ interface HarnessComposerProps {
 }
 const NO_HISTORY: readonly HistoryPrompt[] = [];
 
-function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onMode, onModel, onAccount, onThinkingLevel, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, dropRef, stopRef, history = NO_HISTORY }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onMode, onModel, onAccount, onThinkingLevel, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, onSent, dropRef, stopRef, history = NO_HISTORY }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => textDraft(taskId));
 	const [images, setImages] = useState<TrayImage[]>(() => attachmentDrafts.get(taskId)?.images ?? []);
@@ -942,6 +944,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			const mine = sent.get(taskId);
 			if (mine?.text === text) mine.runId = runId;
 			setSentRunId(runId);
+			onSent?.();
 			endEdit();
 		} catch (err) {
 			sent.delete(taskId);
@@ -1014,6 +1017,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		try {
 			const result = await api.request.steerHarnessMessage({ projectId, taskId, text, ...payload() });
 			clearDraft();
+			onSent?.();
 			if (result.mode === "sent") {
 				rememberSentImages(taskId, result.runId, images);
 				const mine = sent.get(taskId);
@@ -1180,6 +1184,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 				return;
 			}
 			const { runId } = result;
+			onSent?.();
 			rememberSentImages(taskId, runId, images);
 			const mine = sent.get(taskId);
 			if (mine?.text === text) mine.runId = runId;

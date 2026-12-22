@@ -386,9 +386,22 @@ export function runStarts(records: LedgerRecord[]): Record<string, string> {
 	return Object.fromEntries(starts.slice(-MAX_RUN_STARTS));
 }
 
+const newestRuns = (records: LedgerRecord[]): ReadonlySet<string> => new Set(Object.keys(runStarts(records)));
+
+/**
+ * When the runs that wrote messages stored from `from` to `to` started, by run id, with the one that started next: a
+ * message belongs to the last run started at or before it, so the next start says where the last one's messages end.
+ */
+export function runStartsBetween(records: LedgerRecord[], from: string, to: string): Record<string, string> {
+	const starts = currentConversation(records).flatMap((record) => (record.type === "run-start" ? [[record.runId, record.at] as const] : []));
+	let first = 0;
+	while (first + 1 < starts.length && starts[first + 1][1] <= from) first++;
+	const next = starts.findIndex(([, at]) => at > to);
+	return Object.fromEntries(starts.slice(first, next < 0 ? undefined : next + 1));
+}
+
 /** The account each run `runStarts` names was sent on, by run id; a run from before routes has none. */
-export function runAccounts(records: LedgerRecord[]): Record<string, string> {
-	const shown = new Set(Object.keys(runStarts(records)));
+export function runAccounts(records: LedgerRecord[], shown = newestRuns(records)): Record<string, string> {
 	const accounts: Record<string, string> = {};
 	for (const record of currentConversation(records)) {
 		if (record.type === "run-start" && record.route && shown.has(record.runId)) accounts[record.runId] = record.route.accountId;
@@ -397,8 +410,7 @@ export function runAccounts(records: LedgerRecord[]): Record<string, string> {
 }
 
 /** The numbers the runs `runStarts` names ended with, by run id: a footer for each, never one for a run long gone. */
-export function runStats(records: LedgerRecord[]): Record<string, HarnessTurnStats> {
-	const shown = new Set(Object.keys(runStarts(records)));
+export function runStats(records: LedgerRecord[], shown = newestRuns(records)): Record<string, HarnessTurnStats> {
 	const stats: Record<string, HarnessTurnStats> = {};
 	for (const record of currentConversation(records)) {
 		if (record.type === "run-end" && record.stats && shown.has(record.runId)) stats[record.runId] = record.stats;
@@ -441,8 +453,7 @@ export function lastRunInterrupted(records: LedgerRecord[]): boolean {
 }
 
 /** The MCP servers each shown run could not use (ledger `run-end.mcp`), by run id: a note under that run. */
-export function runMcpProblems(records: LedgerRecord[]): Record<string, HarnessMcpProblem[]> {
-	const shown = new Set(Object.keys(runStarts(records)));
+export function runMcpProblems(records: LedgerRecord[], shown = newestRuns(records)): Record<string, HarnessMcpProblem[]> {
 	const problems: Record<string, HarnessMcpProblem[]> = {};
 	for (const record of currentConversation(records)) {
 		if (record.type === "run-end" && record.mcp?.length && shown.has(record.runId)) problems[record.runId] = record.mcp;

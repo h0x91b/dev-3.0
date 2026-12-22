@@ -50,4 +50,22 @@ describe("copyTextToClipboard", () => {
 		expect(writeText).toHaveBeenCalledWith("x");
 		expect(execCommand).not.toHaveBeenCalled();
 	});
+
+	it("hands the browser text still being read within the click, and copies it later where that is refused", async () => {
+		const write = vi.fn(async (_items: unknown[]) => {});
+		const writeText = vi.fn(async (_text: string) => {});
+		vi.stubGlobal("ClipboardItem", class { constructor(readonly data: Record<string, Promise<Blob>>) {} });
+		vi.stubGlobal("navigator", { ...navigator, clipboard: { write, writeText } });
+		let arrive!: (text: string) => void;
+		const copied = copyTextToClipboard(new Promise<string>((resolve) => { arrive = resolve; }));
+		expect(write).toHaveBeenCalledTimes(1);
+		arrive("whole reply");
+		await expect(copied).resolves.toBe(true);
+
+		write.mockRejectedValueOnce(new Error("NotAllowedError"));
+		await expect(copyTextToClipboard(Promise.resolve("again"))).resolves.toBe(true);
+		expect(writeText).toHaveBeenCalledWith("again");
+		write.mockRejectedValueOnce(new Error("NotAllowedError"));
+		await expect(copyTextToClipboard(Promise.reject(new Error("offline")))).resolves.toBe(false);
+	});
 });

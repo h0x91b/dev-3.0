@@ -65,6 +65,21 @@ describe("decideHarnessApproval", () => {
 	});
 });
 
+describe("getHarnessHistoryPage", () => {
+	const ask = (params: Record<string, unknown>) => harnessConversationHandlers.getHarnessHistoryPage({ projectId: "p1", taskId: "t1", sessionId: "s", limit: 20, ...params } as never);
+
+	it("reads only from a named place, and never more than a window holds", async () => {
+		const page = { status: "ok" as const, messages: [], hasOlder: false, hasNewer: false, runs: { starts: {}, stats: {} } };
+		const read = vi.spyOn(HarnessConversations.prototype, "history").mockResolvedValue(page);
+		for (const bad of [{ anchor: null }, { anchor: { before: 7 } }, { anchor: {} }, { anchor: { before: "m" }, sessionId: 1 }]) expect(await ask(bad)).toEqual({ status: "gone" });
+		expect(read).not.toHaveBeenCalled();
+		await ask({ anchor: { before: "m1", extra: true }, limit: 1e9 });
+		await ask({ anchor: { around: "m1" }, limit: -5 });
+		expect(read.mock.calls.map((call) => call.slice(2))).toEqual([["s", { before: "m1" }, 200], ["s", { around: "m1" }, 20]]);
+		read.mockRestore();
+	});
+});
+
 describe("getHarnessSubagentTranscript (review 2676 W3)", () => {
 	const ask = (subagentId: unknown) => harnessConversationHandlers.getHarnessSubagentTranscript({ projectId: "p1", taskId: "t1", subagentId } as never);
 
