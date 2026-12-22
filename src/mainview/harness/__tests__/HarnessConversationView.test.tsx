@@ -4395,6 +4395,37 @@ describe("steering a running turn and queueing for after it", () => {
 		await waitFor(() => expect(input().value).toBe(""));
 	});
 
+	// No layout engine here: these guard the structure that keeps the height (composer-height-ignores-the-draft).
+	it("lays the shortcut hints outside the flow, so the first letter does not push the chat", async () => {
+		request.getHarnessConversation.mockResolvedValue(running());
+		renderView();
+		await screen.findByTestId("harness-stop");
+		expect(screen.queryByTestId("harness-steer-hints")).toBeNull();
+		type("s");
+		expect(screen.getByTestId("harness-steer-hints")).toHaveClass("absolute", "overflow-hidden");
+	});
+
+	it("keeps Queue, Steer and Stop named and on a row that never wraps", async () => {
+		request.getHarnessConversation.mockResolvedValue(running());
+		renderView();
+		await screen.findByTestId("harness-stop");
+		type("s");
+		expect(screen.getByTestId("harness-control-row")).not.toHaveClass("flex-wrap");
+		for (const name of ["Queue", "Steer", "Stop"]) expect(screen.getByRole("button", { name })).toBeInTheDocument();
+	});
+
+	it("gives the hints' place to an error", async () => {
+		request.steerHarnessMessage.mockRejectedValue(new Error("offline"));
+		request.getHarnessConversation.mockResolvedValue(running());
+		renderView();
+		await screen.findByTestId("harness-stop");
+		type("s");
+		fireEvent.keyDown(input(), { key: "Enter", code: "Enter" });
+		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("offline");
+		expect(screen.getByTestId("harness-steer")).toBeInTheDocument();
+		expect(screen.queryByTestId("harness-steer-hints")).toBeNull();
+	});
+
 	it("lets Tab complete an open mention while the agent works, and queues the draft once the picker is closed", async () => {
 		request.listHarnessSkills.mockResolvedValue([{ name: "better-ui", description: "Polish the interface", source: "agents" }]);
 		request.getHarnessConversation.mockResolvedValue(running());
