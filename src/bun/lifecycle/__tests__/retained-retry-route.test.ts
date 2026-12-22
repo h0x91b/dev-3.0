@@ -104,7 +104,7 @@ import { launchTaskPty, launchColumnAgent } from "../../rpc-handlers/tmux-pty";
 import { pushCliAttention } from "../../rpc-handlers/shared";
 import { _resetFetchState } from "../../git";
 import { isRecoveredLaunch, markRecoveredLaunch, RECOVERED_LAUNCH_NOTE } from "../../recovered-launch";
-import { DEV3_AGENT_ID } from "../../../shared/dev3-agent";
+import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK } from "../../../shared/dev3-agent";
 import { executeLifecycleEffect, setPreparedPersistTimingForTests } from "../executor";
 import { cancelPreparationEvent, forgetLaunchedRun, launchedRun } from "../launched-runs";
 import { transition } from "../machine";
@@ -125,14 +125,14 @@ function boardTask(): Task {
 }
 
 /** The input `spawnVariants` sends for one variant of a To Do card with no source branch. */
-function singleVariantStart(runId: string): LifecycleEvent {
+function singleVariantStart(runId: string, agent: { agentId: string; configId: string } = { agentId: "builtin-claude", configId: "claude-default" }): LifecycleEvent {
 	return {
 		type: "moveRequested",
 		target: { status: "in-progress", customColumnId: null },
 		runId,
-		taskPatch: { agentId: "builtin-claude", configId: "claude-default", existingBranch: undefined, worktreePath: null, branchName: null, scheduledLaunch: null, preparationError: null },
+		taskPatch: { ...agent, existingBranch: undefined, worktreePath: null, branchName: null, scheduledLaunch: null, preparationError: null },
 		preparation: {
-			launch: { label: "variant", agentId: "builtin-claude", configId: "claude-default", existingBranch: undefined, variantBranchName: undefined },
+			launch: { label: "variant", ...agent, existingBranch: undefined, variantBranchName: undefined },
 			awaitCompletion: false,
 			publishColumn: true,
 		},
@@ -392,12 +392,7 @@ describe("saving a task whose agent already started", () => {
 
 describe("a dev3 Agent start over a taken-back folder", () => {
 	it("runs the project setup on the first start and not when the Cancel's folder is taken back", async () => {
-		const dev3Start = (runId: string) => {
-			const event = singleVariantStart(runId) as unknown as { taskPatch: Record<string, unknown>; preparation: { launch: Record<string, unknown> } };
-			event.taskPatch.agentId = DEV3_AGENT_ID;
-			event.preparation.launch.agentId = DEV3_AGENT_ID;
-			return event as unknown as LifecycleEvent;
-		};
+		const dev3Start = (runId: string) => singleVariantStart(runId, { agentId: DEV3_AGENT_ID, configId: DEV3_MODE_NEVER_ASK });
 		const first = await run(state(), dev3Start("run-1"));
 		const wt = (first.outcome as { worktreePath: string }).worktreePath;
 		expect(runDev3Setup).toHaveBeenCalledTimes(1);

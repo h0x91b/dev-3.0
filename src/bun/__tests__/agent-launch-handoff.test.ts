@@ -47,7 +47,7 @@ vi.mock("../git", () => ({
 import { wrapAgentMessage } from "../../shared/agent-message-envelope";
 import { AGENT_MESSAGE_SPILL_THRESHOLD_BYTES, type Task } from "../../shared/types";
 import { buildHandoffMessage, deliverLaunchHandoff, HANDOFF_SUBJECT } from "../agent-launch-handoff";
-import { queueHarnessLaunchPrompt } from "../harness-launch-prompt";
+import { queueHarnessLaunchPrompt, takeLaunchPrompt } from "../harness-launch-prompt";
 import { noteAgentExited, noteAgentLaunched, noteAgentSessionStarted, resetAgentSessionRecordsForTests } from "../agent-session-receipts";
 import { markRecoveredLaunch, RECOVERED_LAUNCH_NOTE } from "../recovered-launch";
 
@@ -725,6 +725,7 @@ describe("deliverLaunchHandoff — a dev3 variant", () => {
 
 	beforeEach(() => {
 		resolveTaskAcrossProjects.mockResolvedValue({ project, task: launcher });
+		takeLaunchPrompt(RUN);
 	});
 
 	function run(extra: { launchRunId?: string | null } = {}) {
@@ -785,21 +786,6 @@ describe("deliverLaunchHandoff — a dev3 variant", () => {
 		expect(seen.polls()).toBe(6);
 		expect(seen.handoffsSeenAtPoll.every((n) => n === 0)).toBe(true);
 		expect(handoffCalls()).toHaveLength(1);
-	});
-
-	it("on a taken-back folder the agent gets only the recovery note: no assignment again, no handoff", async () => {
-		markRecoveredLaunch("child-1234", true);
-		try {
-			const recover = () => queueHarnessLaunchPrompt(dev3Task({ description: RECOVERED_LAUNCH_NOTE }) as unknown as Task, { runId: RUN, withDescription: true });
-			script((poll) => (poll <= 2 ? preparingRun(RUN) : prepared()), { 3: recover });
-			await expect(run()).resolves.toBe(false);
-		} finally {
-			markRecoveredLaunch("child-1234", false);
-		}
-		expect(enqueueHarnessPrompt).toHaveBeenCalledTimes(1);
-		expect(enqueueHarnessPrompt).toHaveBeenCalledWith(expect.objectContaining({ description: RECOVERED_LAUNCH_NOTE }), RECOVERED_LAUNCH_NOTE, { first: true });
-		expect(handoffCalls()).toHaveLength(0);
-		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("interrupted run") }));
 	});
 
 	it("sends when the start has no description to queue, as on a reopen from Completed", async () => {
@@ -916,5 +902,35 @@ describe("deliverLaunchHandoff — a dev3 variant", () => {
 		script(() => prepared());
 		await expect(run({ launchRunId: "run-2" })).resolves.toBe(true);
 		expect(handoffCalls()).toHaveLength(1);
+	});
+
+	it("abandons as recovered on a taken-back folder: only the recovery note, no assignment again, no handoff", async () => {
+		markRecoveredLaunch("child-1234", true);
+		try {
+			const recover = () => queueHarnessLaunchPrompt(dev3Task({ description: RECOVERED_LAUNCH_NOTE }) as unknown as Task, { runId: RUN, withDescription: true });
+			script((poll) => (poll <= 2 ? preparingRun(RUN) : prepared()), { 3: recover });
+			await expect(run()).resolves.toBe(false);
+		} finally {
+			markRecoveredLaunch("child-1234", false);
+		}
+		expect(enqueueHarnessPrompt).toHaveBeenCalledTimes(1);
+		expect(enqueueHarnessPrompt).toHaveBeenCalledWith(expect.objectContaining({ description: RECOVERED_LAUNCH_NOTE }), RECOVERED_LAUNCH_NOTE, { first: true });
+		expect(takeLaunchPrompt(RUN)).toBe("queued");
+		expect(handoffCalls()).toHaveLength(0);
+		expect(launcherCalls()).toHaveLength(1);
+		expect(launcherCalls()[0]?.[1]).toContain("so the handoff note was not delivered and its assignment was not sent again");
+		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("interrupted run") }));
+	});
+
+	it("reports no agent, not a recovery, when a recovered start went back to To Do", async () => {
+		markRecoveredLaunch("child-1234", true);
+		try {
+			script((poll) => (poll <= 2 ? preparingRun(RUN) : dev3Task({ status: "todo" })));
+			await expect(run()).resolves.toBe(false);
+		} finally {
+			markRecoveredLaunch("child-1234", false);
+		}
+		expect(handoffCalls()).toHaveLength(0);
+		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("no agent is running") }));
 	});
 });
