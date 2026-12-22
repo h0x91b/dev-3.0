@@ -7,6 +7,7 @@ import type { AgentCheckResult, AgentLaunchChoice, AgentLaunchRequest, CodingAge
 import { api } from "../rpc";
 import { RPC_STATUS_EVENT } from "../diagnostics";
 import { useEscapeKey } from "../hooks/useEscapeKey";
+import { focusNeighbourRemove, useRowKeys } from "../hooks/useRowKeys";
 import { useToggleFavorite } from "../hooks/useToggleFavorite";
 import { useT } from "../i18n";
 import { useProjectPrivacy } from "../sensitive-projects";
@@ -109,6 +110,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 	// (e.g. clearing `accountId` before updating `agentId`) compose instead of overwriting.
 	const variantsRef = useRef<LaunchVariant[]>(variants);
 	variantsRef.current = variants;
+	const { keys: rowKeys, dropKey } = useRowKeys(variants.length);
 	// Seeded from the request: the target's own priority, or the requesting task's
 	// when it never had one (issue #1496). Editable — this launch is the moment to
 	// decide how urgent the new task is.
@@ -263,6 +265,12 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 		variantsRef.current = next;
 		setVariants(next);
 		reportChoice({ variants: next, ...(request.spawn ? {} : { priority }) });
+	}
+
+	function removeVariant(index: number, button: HTMLElement) {
+		focusNeighbourRemove(button);
+		dropKey(index);
+		updateVariants((prev) => prev.filter((_, i) => i !== index));
 	}
 
 	const handleToggleFavorite = useToggleFavorite(setGlobalSettings);
@@ -481,7 +489,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 						<div className="space-y-2">
 							{variants.map((variant, index) => (
 								<div
-									key={index}
+									key={rowKeys[index]}
 									// A single launch is not a group and gets no rails: the row
 									// chrome (#N, remove) appears only once there is a second
 									// variant to tell apart.
@@ -539,7 +547,8 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 									{variants.length > 1 && (
 										<button
 											type="button"
-											onClick={() => updateVariants(variants.filter((_, i) => i !== index))}
+											data-row-remove
+											onClick={(e) => removeVariant(index, e.currentTarget)}
 											disabled={launching}
 											className={`flex h-[34px] w-6 items-center justify-center text-fg-muted hover:text-danger disabled:opacity-50 ${pressFeedback}`}
 											title={t("launch.removeVariant")}
