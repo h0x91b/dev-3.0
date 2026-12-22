@@ -39,7 +39,7 @@ const PARENT: HarnessTurnRequest = {
 	extensionPaths: ["/dev3/ext.ts"],
 	skillPaths: ["/dev3/harness-skills"],
 	trustedExtensions: [{ id: "ext", name: "Ext", entry: "/x/agent.ts", hash: "h" } as never],
-	appendSystemPrompt: ["the dev3 task protocol"],
+	appendSystemPrompt: [{ part: "protocol", text: "the dev3 task protocol" }],
 	responseStyle: "rich",
 	questionNote: { kind: "aside", toolCallId: "call-ask", question: "Which?" },
 	defaultTools: ["+codemode"],
@@ -120,7 +120,7 @@ describe("subagentRequest", () => {
 
 	it("starts clean: only the task, the helper preamble instead of the task protocol, no parked decision", () => {
 		expect(request.prompt).toBe("find the bug");
-		expect(request.appendSystemPrompt).toEqual([SUBAGENT_PREAMBLE]);
+		expect(request.appendSystemPrompt).toEqual([{ part: "subagent-preamble", text: SUBAGENT_PREAMBLE }]);
 		expect(request.decision).toBeUndefined();
 		expect(request.newestLedgerPiVersion).toBeUndefined();
 	});
@@ -161,6 +161,7 @@ describe("subagentRequest", () => {
 		foreignCode: "copied",
 		projectTrusted: "copied",
 		taskEnv: "own",
+		taskEnvUnset: "copied",
 		extensionPaths: "copied",
 		// A child's answer goes to its parent, never on screen: it has no use for the inline UI block catalog.
 		skillPaths: "excluded",

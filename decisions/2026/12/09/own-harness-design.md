@@ -1,5 +1,7 @@
 # dev3's own agent harness: Pi backend, Cordis frontend (H0 design)
 
+> D5 partly superseded on 2026-12-22 by `decisions/2026/12/22/canary-dev3-agent-default.md`: the setting stays off by default except in Canary builds, and an explicit opt-out has its own file.
+
 > Partly superseded on 2026-12-21 by `decisions/2026/12/21/chat-permissions.md`. Changing mode leaves pending approvals intact.
 
 > Partly superseded on 2026-12-21 by `decisions/2026/12/21/harness-turn-recovery.md`. A missed heartbeat alone no longer evicts a live lock owner. Recovery now checks the newest turn and its progress.
@@ -492,14 +494,14 @@ archive (H4c). *Built: see `decisions/2026/12/12/dev3-conversation-retention.md`
     deadline pauses while a confirm is open (`armDeadlines`); the wall deadline does not. The card moves to Has
     Questions (`{ kind: "confirm" }`, the PermissionRequest mapping) and back once answered. Writing while it waits
     queues the message; it does not decline. Contract scenario `live-approvals`. No "always allow".
-    *Review 2590 W1, a Run runs what the card showed:* pi orders extensions loaded from a path before dev3's inline
-    ones and lets a `tool_call` handler rewrite `event.input` in place, which is what executes. On Run the gate
-    records each call's hash in the form pi hands `tool_call` (prepared and validated, `validateArgs` in
-    `turn.ts`), and its own `tool_call` blocks a call whose input no longer hashes to it (`CHANGED_AFTER_APPROVAL_REASON`,
-    not terminating; a call dev3 cannot validate is blocked too). An approved parked batch now goes through the
-    session's own `tool_call`/`tool_result` hooks as well (`runToolCall` with the agent's `beforeToolCall`,
-    wrapped by `unchangedArgsHook`, which compares the hash before and after), so both paths mean the same Run:
-    every extension sees the call, none may change it. Contract cases with `rewrite-bash.ts`, live and parked.
+    *A Run runs what the card showed (review 2590 W1; checked at execution since 2026-12-22):* the gate takes one
+    snapshot of the calls, shows it, and binds each call to its tool name, source (`sourceInfo.path`) and arguments
+    hash in the form pi executes (`validateArgs` in `turn.ts`). `guardTools` wraps the tools each request hands
+    pi's loop (`agent.prepareRequest`), and `ApprovedCalls.guard` compares at `execute`, then gives the tool its own
+    copy of the arguments. Each approval runs once and is void at the next assistant message; a gated call without
+    one is refused. A parked batch dev3 runs itself gets the same check (`approvedTool`), plus the parked record's
+    `source` (absent on older records, then not compared). A refusal is not terminating. Bypass passes every call
+    untouched; nested calls (`ctx.executeTool`) are not bound. Contract cases with `rewrite-bash.ts`, live and parked.
     Blocked, declined and held calls render as "Not run", never as a failure (W2, N5); a call summary is escaped
     (`visibleSummary`) before it reaches the board, a toast or an aria-live announcement (W3).
 - **Questions:** dev3's built-in extension registers `ask_user` (`model-only`, `terminate`), with the same

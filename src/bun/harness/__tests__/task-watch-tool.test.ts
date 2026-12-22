@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { TaskWatchItem } from "../../../shared/task-watch-attention";
 import type { Task } from "../../../shared/types";
 import { answerTaskWatchCall, harnessTaskWatchHost, resolveWatchTime, type TaskWatchBackend, taskWatchAllowed, watchOpFor } from "../../harness-task-watch";
-import { checkTaskWatchCall, mergeSightings, renderTaskWatchReply, TaskWatchCalls, WATCH_DIGEST_TYPE, watchDigestMessage, watchSightings } from "../task-watch-tool";
+import { askUserIdle, checkTaskWatchCall, mergeSightings, renderTaskWatchReply, TaskWatchCalls, WATCH_DIGEST_TYPE, watchDigestMessage, watchSightings } from "../task-watch-tool";
 
 const NOW = Date.parse("2026-12-21T10:00:00.000Z");
 const cond = (id: string, version: string) => ({ id, version, kind: id, actionable: true, reason: `${id} happened`, since: null });
@@ -34,20 +34,39 @@ describe("who gets task_watch", () => {
 
 	it("offers nothing outside a coordinator's primary conversation", async () => {
 		const live = async () => coordinator();
-		expect(await harnessTaskWatchHost({ task: { id: "s" } as Task, speaksForTask: true, backend: backendOf([]), liveTask: live, liveSpeaksForTask: () => true })).toBeUndefined();
-		expect(await harnessTaskWatchHost({ task: coordinator(), speaksForTask: false, backend: backendOf([]), liveTask: live, liveSpeaksForTask: () => true })).toBeUndefined();
+		expect(await harnessTaskWatchHost({ task: { id: "s" } as Task, speaksForTask: true, backend: backendOf([]), liveTask: live, liveSpeaksForTask: () => true, userIdleSeconds: async () => 42 })).toBeUndefined();
+		expect(await harnessTaskWatchHost({ task: coordinator(), speaksForTask: false, backend: backendOf([]), liveTask: live, liveSpeaksForTask: () => true, userIdleSeconds: async () => 42 })).toBeUndefined();
 	});
 
 	it("refuses every call once the task stops being a coordinator mid-turn, and never touches the backend then", async () => {
 		const backend = backendOf([item("seq:1", [cond("needs-input", "a")])]);
 		let live = coordinator();
-		const host = await harnessTaskWatchHost({ task: coordinator(), speaksForTask: true, backend, liveTask: async () => live, liveSpeaksForTask: () => true, now: () => NOW });
+		const host = await harnessTaskWatchHost({ task: coordinator(), speaksForTask: true, backend, liveTask: async () => live, liveSpeaksForTask: () => true, userIdleSeconds: async () => 42, now: () => NOW });
 		expect(await host!.call({ action: "digest", seen: [] })).toMatchObject({ ok: true, entries: [{ key: "seq:1#needs-input@a" }] });
 		live = { id: "parent-1", taskType: "standard" } as unknown as Task;
 		const reply = await host!.call({ action: "ack", task: "seq:1", all: true });
 		expect(reply).toEqual({ ok: false, error: expect.stringContaining("no longer available") });
 		expect(await host!.call({ action: "digest", seen: [] })).toMatchObject({ ok: false });
 		expect(backend.ops).toEqual([]);
+	});
+
+	it("tells a coordinator's meter how long the user is idle, unknown when the probe fails, and nothing once demoted", async () => {
+		let live = coordinator();
+		let probe = async (): Promise<number | null> => 42;
+		const host = await harnessTaskWatchHost({ task: coordinator(), speaksForTask: true, backend: backendOf([]), liveTask: async () => live, liveSpeaksForTask: () => true, userIdleSeconds: () => probe() });
+		expect(await askUserIdle(host!.call)).toBe(42);
+		probe = async () => null;
+		expect(await askUserIdle(host!.call)).toBeNull();
+		probe = async () => {
+			throw new Error("no ioreg");
+		};
+		expect(await askUserIdle(host!.call)).toBeNull();
+		probe = async () => 42;
+		live = { id: "parent-1", taskType: "standard" } as unknown as Task;
+		expect(await askUserIdle(host!.call)).toBeNull();
+		expect(await askUserIdle(() => new Promise(() => {}), 5)).toBeNull();
+		// The model cannot ask for it itself.
+		expect(() => checkTaskWatchCall({ action: "user-idle" } as never)).toThrow();
 	});
 
 	it("a backend that fails costs the digest, never the turn: building the host reads nothing", async () => {
@@ -59,14 +78,14 @@ describe("who gets task_watch", () => {
 			},
 			apply: async () => ({ changed: false, targetTaskId: "" }),
 		};
-		const host = await harnessTaskWatchHost({ task: coordinator(), speaksForTask: true, backend, liveTask: async () => coordinator(), liveSpeaksForTask: () => true });
+		const host = await harnessTaskWatchHost({ task: coordinator(), speaksForTask: true, backend, liveTask: async () => coordinator(), liveSpeaksForTask: () => true, userIdleSeconds: async () => 42 });
 		expect(views).toBe(0);
 		expect(await host!.call({ action: "digest", seen: [] })).toEqual({ ok: false, error: "the watch list could not be read" });
 	});
 
 	it("filters the whole unhandled list against what the context shows before capping, so the 41st is never lost", async () => {
 		const many = Array.from({ length: 90 }, (_, i) => item(`seq:${i + 1}`, [cond("needs-input", "a")]));
-		const host = await harnessTaskWatchHost({ task: coordinator(), speaksForTask: true, backend: backendOf(many), liveTask: async () => coordinator(), liveSpeaksForTask: () => true });
+		const host = await harnessTaskWatchHost({ task: coordinator(), speaksForTask: true, backend: backendOf(many), liveTask: async () => coordinator(), liveSpeaksForTask: () => true, userIdleSeconds: async () => 42 });
 		const first = await host!.call({ action: "digest", seen: [] });
 		expect(first).toMatchObject({ ok: true, total: 90 });
 		expect(first.ok && first.entries?.length).toBe(40);

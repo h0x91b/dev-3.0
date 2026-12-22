@@ -957,7 +957,7 @@ const settings = {
 		"While this is off the feature leaves no trace — no header control, no shortcut, no menu item, no palette command. Messages are still recorded on disk either way, so turning it on later shows the history you already have. Unread state is per browser, so reading on the desktop leaves a phone badge lit.",
 	"settings.ownHarness": "dev3 Agent (beta)",
 	"settings.ownHarnessDesc":
-		"dev3 Agent is the agent built into dev3: a task runs it as a chat instead of a terminal. Turning it on adds dev3 Agent to the agent choices, a dev3 Agent section to Settings → Agents and dev3 Agent accounts to Settings → Accounts, where you sign in. Beta: text replies only for now.",
+		"dev3 Agent is the agent built into dev3: a task runs it as a chat instead of a terminal. Turning it on adds dev3 Agent to the agent choices, a dev3 Agent section to Settings → Agents and dev3 Agent accounts to Settings → Accounts, where you sign in. Canary builds start with it on. Beta: text replies only for now.",
 	"settings.ownHarnessCaveat":
 		"While this is off, dev3 Agent tasks stay on disk but are hidden everywhere: the board, search, the dev3 CLI and notifications. Turn it back on to see them again.",
 	"settings.ownHarnessHiddenCount_one": "{count} dev3 Agent task is kept on disk and hidden.",

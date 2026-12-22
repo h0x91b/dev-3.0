@@ -15,6 +15,7 @@ import type {
 	TerminalPathOpenMode,
 	CompletionOfferStyle,
 } from "../../shared/types";
+import { ownHarnessOn } from "../../shared/own-harness";
 import type { ShellFlavor } from "../../shared/posix-shell";
 import type { TerminalBackendIdentity } from "../../shared/terminal-backend-identity";
 import { invalidateAvailableApps } from "../hooks/useAvailableApps";
@@ -299,12 +300,12 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 	}, [refreshFreezeDiagnostics]);
 
 	// Re-read on every toggle: tasks created while the harness was on must be counted once it is off.
-	const ownHarnessOn = globalSettings.experimentalOwnHarness === true;
+	const harnessOn = ownHarnessOn(globalSettings);
 	useEffect(() => {
 		api.request.getHarnessTaskCount()
 			.then((result) => setHarnessTaskCount(result.count))
 			.catch(() => {});
-	}, [ownHarnessOn]);
+	}, [harnessOn]);
 
 	useEffect(() => {
 		return () => clearTimeout(resetTimerRef.current);
@@ -1032,7 +1033,7 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 	const handleDefaultConfigChange = useCallback(
 		(configId: string) => {
 			const current = globalSettingsRef.current;
-			const dev3Shown = launchDefault(current, current.experimentalOwnHarness === true).agentId === DEV3_AGENT_ID;
+			const dev3Shown = launchDefault(current, ownHarnessOn(current)).agentId === DEV3_AGENT_ID;
 			persistSettingChange(dev3Shown ? { defaultLaunchConfigId: configId } : { defaultConfigId: configId });
 		},
 		[persistSettingChange],

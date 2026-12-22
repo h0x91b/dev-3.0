@@ -1,5 +1,7 @@
 # dev3 Agent context defaults: warn at 80 %, clean up toward 40 %, compact at 95 % within pi's reserve
 
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/harness-cleanup-until-target.md`: a cleanup is no longer one pass; words version 5 keep it on below the soft limit until a reading at the target.
+
 ## Context
 
 The user moved the native dev3 Agent's context policy: the soft-limit warning from 70 % to 80 % of the window, one selective cleanup aimed at 40 % (an aim, not a requirement) instead of 30 %, and pi's auto-compaction from 85 % to as close to 95 % as is safe ("the higher the better, maybe 92 %"). The coordinator added that pi's and the provider's safety reserves must not be weakened to reach 95 %, and asked for per-window caps over a blanket reduction.

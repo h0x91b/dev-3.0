@@ -12,7 +12,7 @@ import { parseDelay } from "../shared/duration";
 import { parseScheduleAt } from "../shared/schedule-at";
 import { DIGEST_MAX_ENTRIES, type TaskWatchItem, unhandledWatchChanges, unseenEntries, type WatchSighting } from "../shared/task-watch-attention";
 import { isCoordinatorTask, type Task } from "../shared/types";
-import type { HarnessTaskWatchCall, HarnessTaskWatchHost, HarnessTaskWatchHostCall, HarnessTaskWatchReply } from "./harness/task-watch-tool";
+import type { HarnessTaskWatchCall, HarnessTaskWatchDigestCall, HarnessTaskWatchHost, HarnessTaskWatchReply } from "./harness/task-watch-tool";
 import { createLogger } from "./logger";
 
 const log = createLogger("harness-task-watch");
@@ -127,7 +127,7 @@ export async function answerTaskWatchDigest(backend: TaskWatchBackend, parentRef
 export async function answerTaskWatchCall(
 	backend: TaskWatchBackend,
 	parentRef: string,
-	call: HarnessTaskWatchHostCall,
+	call: HarnessTaskWatchCall | HarnessTaskWatchDigestCall,
 	now: number,
 ): Promise<HarnessTaskWatchReply> {
 	if (call.action === "digest") return answerTaskWatchDigest(backend, parentRef, call.seen, now);
@@ -162,6 +162,8 @@ export async function harnessTaskWatchHost(options: {
 	backend: TaskWatchBackend;
 	liveTask: LiveTaskLookup;
 	liveSpeaksForTask: (task: Task) => boolean;
+	/** Seconds since the user's last input on this machine, as `dev3 ui state` reads it; null when unknown. */
+	userIdleSeconds: () => Promise<number | null>;
 	now?: () => number;
 }): Promise<HarnessTaskWatchHost | undefined> {
 	const { task, backend } = options;
@@ -174,6 +176,7 @@ export async function harnessTaskWatchHost(options: {
 			if (!live || live.id !== task.id || !taskWatchAllowed(live, options.liveSpeaksForTask(live))) {
 				return { ok: false, error: "task_watch is no longer available here: only a coordinator's primary conversation has it" };
 			}
+			if (call.action === "user-idle") return { ok: true, userIdleSeconds: await options.userIdleSeconds().catch(() => null) };
 			return answerTaskWatchCall(backend, parentRef, call, now());
 		},
 	};

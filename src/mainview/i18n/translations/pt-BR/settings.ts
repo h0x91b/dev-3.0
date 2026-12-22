@@ -957,7 +957,7 @@ const settings = {
 	"settings.agentTrafficCaveat":
 		"Enquanto estiver desativado, o recurso não deixa rastro — sem controle no cabeçalho, sem atalho, sem item de menu, sem comando na paleta. As mensagens continuam sendo gravadas em disco de qualquer forma, então ativá-lo depois mostra o histórico que você já tem. O estado de não lido é por navegador, então ler no desktop deixa um selo aceso no celular.",
 	"settings.ownHarness": "dev3 Agent (beta)",
-	"settings.ownHarnessDesc": "O dev3 Agent é o agente embutido no dev3: uma tarefa o roda como um chat em vez de num terminal. Ligar acrescenta o dev3 Agent à escolha de agente, uma seção dev3 Agent em Configurações → Agentes e as contas do dev3 Agent em Configurações → Contas, onde você entra na conta. Beta: por enquanto, só respostas em texto.",
+	"settings.ownHarnessDesc": "O dev3 Agent é o agente embutido no dev3: uma tarefa o roda como um chat em vez de num terminal. Ligar acrescenta o dev3 Agent à escolha de agente, uma seção dev3 Agent em Configurações → Agentes e as contas do dev3 Agent em Configurações → Contas, onde você entra na conta. Nas versões Canary, já vem ligado. Beta: por enquanto, só respostas em texto.",
 	"settings.ownHarnessCaveat": "Enquanto isto estiver desligado, as tarefas do dev3 Agent continuam no disco, mas ficam ocultas em todo lugar: no quadro, na busca, na CLI do dev3 e nas notificações. Ligue de novo para vê-las.",
 	"settings.ownHarnessHiddenCount_one": "{count} tarefa do dev3 Agent está guardada no disco e oculta.",
 	"settings.ownHarnessHiddenCount_other": "{count} tarefas do dev3 Agent estão guardadas no disco e ocultas.",

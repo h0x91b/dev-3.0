@@ -656,7 +656,7 @@ describe("task.move — agent-initiated launch approval", () => {
 		expect(launchTaskWithAgentChoice).not.toHaveBeenCalled();
 	});
 
-	it("a coordinator's dialog proposes dev3 while Own harness is on, but an unwatched or explicit start keeps its preset", async () => {
+	it("a coordinator's dialog proposes dev3 once the user turned Own harness on, but an unwatched or explicit start keeps its preset", async () => {
 		const { setOwnHarnessEnabled } = await import("../harness-visibility");
 		const { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK } = await import("../../shared/dev3-agent");
 		const { DEFAULT_COORDINATOR_CONFIG_ID } = await import("../../shared/coordinator-launch");
@@ -668,6 +668,8 @@ describe("task.move — agent-initiated launch approval", () => {
 		vi.mocked(data.getTask).mockResolvedValue(target);
 		const req = { project: makeProject(), task: target, targetStatus: "in-progress" as const, requester: { taskId: REQUESTER_ID, seq: 3, title: "Asking task", projectId: "proj-1" } };
 		setOwnHarnessEnabled(true);
+		const base = { updateChannel: "stable", taskSortOrder: "oldest-first", agentLaunchAutoApproveMinutes: 0 };
+		vi.mocked(loadSettings).mockReturnValue({ ...base, experimentalOwnHarness: true } as never);
 		try {
 			const asked = requestAgentLaunchApproval(req);
 			await vi.waitFor(() => expect(pushFn).toHaveBeenCalledWith("agentLaunchRequested", expect.anything()));
@@ -691,7 +693,18 @@ describe("task.move — agent-initiated launch approval", () => {
 			const explicit = { agentId: "builtin-codex", configId: "codex-default" };
 			await requestAgentLaunchApproval({ ...req, suggested: explicit, preApproved: true });
 			expect(launchTaskWithAgentChoice).toHaveBeenLastCalledWith(expect.objectContaining({ choice: expect.objectContaining({ variants: [explicit] }) }));
+
+			// On only by the Canary default: offered, never proposed.
+			vi.mocked(loadSettings).mockReturnValue(base as never);
+			pushFn.mockClear();
+			const unchosen = requestAgentLaunchApproval(req);
+			await vi.waitFor(() => expect(pushFn).toHaveBeenCalledWith("agentLaunchRequested", expect.objectContaining({
+				suggested: { agentId: "builtin-claude", configId: DEFAULT_COORDINATOR_CONFIG_ID },
+			})));
+			resolveAgentRequest(pushFn.mock.calls.find(([name]) => name === "agentLaunchRequested")![1].requestId, { approved: false });
+			await unchosen;
 		} finally {
+			vi.mocked(loadSettings).mockReturnValue(base as never);
 			setOwnHarnessEnabled(false);
 		}
 	});

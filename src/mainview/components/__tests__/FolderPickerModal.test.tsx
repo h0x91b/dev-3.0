@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import FolderPickerHost from "../FolderPickerModal";
 import { openFilePicker, openFolderPicker } from "../../folder-picker";
 import { I18nProvider } from "../../i18n";
+import { registerOverlayLayer } from "../../utils/overlay-layers";
 
 vi.mock("../../rpc", () => ({
 	api: {
@@ -495,5 +496,25 @@ describe("FolderPickerHost narrow viewport", () => {
 		expect(screen.queryByTestId("folder-picker-sidebar")).not.toBeInTheDocument();
 		// The Home shortcut is reachable from the strip.
 		expect(within(strip).getByText("Home")).toBeInTheDocument();
+	});
+});
+
+describe("FolderPickerHost over another dialog", () => {
+	it("is the innermost layer: Escape closes the picker, not the dialog it was opened from", async () => {
+		mockedApi.request.listDirectory.mockResolvedValue(mockListing("/Users/test", [{ name: "config", isDir: false }]));
+		const outer = document.createElement("div");
+		document.body.appendChild(outer);
+		const outerDismissed = vi.fn();
+		const release = registerOverlayLayer(outer, outerDismissed);
+		const user = userEvent.setup();
+		renderHost();
+		const picked = openFilePicker();
+		await screen.findByTestId("folder-picker-backdrop");
+		expect(screen.getByTestId("folder-picker-backdrop")).toHaveClass("z-[85]");
+		await user.keyboard("{Escape}");
+		await expect(picked).resolves.toBeNull();
+		expect(outerDismissed).not.toHaveBeenCalled();
+		release();
+		outer.remove();
 	});
 });

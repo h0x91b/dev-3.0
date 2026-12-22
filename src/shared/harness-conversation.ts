@@ -1,5 +1,6 @@
 import type { ChatHandoff } from "./harness-chats";
 import type { HarnessMcpProblem } from "./harness-mcp";
+import type { HarnessContextManifest } from "./harness-context";
 import type { HarnessSignInKind } from "./harness-accounts";
 
 /**
@@ -325,6 +326,8 @@ export interface HarnessParkedCall {
 	summary: string;
 	/** An MCP tool's server approval when it parked: replayed only while that same approval is loaded. */
 	mcpApproval?: string;
+	/** Who registered the tool when it parked (pi's `sourceInfo.path`): another one under the same name never runs. */
+	source?: string;
 }
 
 /** A parked call as the card shows it: in full, so the user sees exactly what Run would run (review 2577 W5). */
@@ -696,6 +699,8 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		 * model call (its context included), null until the turn's first call ended.
 		 */
 		| { kind: "turn-stats"; stats: HarnessTurnStats; usage: HarnessUsage | null }
+		/** What the running turn put in the model's context, sent once its session is built. */
+		| { kind: "context"; context: HarnessContextManifest }
 		/** The inbox changed; `runId` is the running turn's, or empty. */
 		| { kind: "queued"; count: number; queue: HarnessQueue }
 		/** pi took the user's steer `steerId` into the running turn: its row goes here, after what streamed so far. */

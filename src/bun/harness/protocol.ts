@@ -10,6 +10,17 @@ import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, Ha
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
+import type { HarnessContextPart } from "../../shared/harness-context";
+
+export interface HarnessSystemPart {
+	part: HarnessContextPart;
+	text: string;
+}
+
+/** The worker's event naming what a turn loaded (`HarnessContextManifest`), sent once its session is built. */
+export const CONTEXT_MANIFEST_EVENT = "dev3_context_manifest";
+/** The list could not be built; the turn runs on, and the host logs `error`. */
+export const CONTEXT_MANIFEST_FAILED_EVENT = "dev3_context_manifest_failed";
 import type { HarnessMcpProblem, HarnessMcpTestResult } from "../../shared/harness-mcp";
 import type { HarnessMcpLaunch } from "./mcp-servers";
 
@@ -63,6 +74,8 @@ export interface HarnessTurnRequest {
 	projectTrusted?: boolean;
 	/** Extra env for the agent's bash only (DEV3_TASK_ID and the like). */
 	taskEnv: Record<string, string>;
+	/** Worker env the agent's bash must not inherit (the account's Bedrock AWS file), unless `taskEnv` sets it. */
+	taskEnvUnset?: string[];
 	/** pi extensions dev3 itself passes, loaded by pi's jiti. Never an installed extension's code. */
 	extensionPaths?: string[];
 	/** dev3's own harness-only skill dirs (`harnessSkillsDir`), loaded beside `~/.agents/skills`. */
@@ -73,7 +86,8 @@ export interface HarnessTurnRequest {
 	mcpServers?: HarnessMcpLaunch[];
 	/** Every secret `mcpServers` carries: redacted from the errors the turn reports. */
 	mcpSecrets?: string[];
-	appendSystemPrompt?: string[];
+	/** dev3's system prompt sections, each named so the Context tab can say whose it is. */
+	appendSystemPrompt?: HarnessSystemPart[];
 	handoffSummary?: string;
 	/** The user's response style: sent as a conversation message when the context lacks it (`responseStyleExtension`). Omitted: none is sent. */
 	responseStyle?: HarnessResponseStyle;
@@ -264,8 +278,8 @@ export type HostToWorker =
 	| { op: "sign-in-providers"; requestId: string }
 	/** Runs one provider sign-in into the account's auth.json; its prompts and events come back with `loginId`. */
 	| { op: "sign-in"; loginId: string; providerId: string; method: HarnessSignInMethod; deviceId: string }
-	/** The user's answer to a prompt; `cancel` rejects it, which ends the sign-in. */
-	| { op: "sign-in-answer"; loginId: string; promptId: string; value?: string; cancel?: boolean }
+	/** The user's answer to a prompt; `cancel` rejects it, which ends the sign-in. `env`: an AWS profile prompt's extras. */
+	| { op: "sign-in-answer"; loginId: string; promptId: string; value?: string; cancel?: boolean; env?: Record<string, string> }
 	| { op: "sign-in-cancel"; loginId: string }
 	/** Removes one provider's credential from the account. */
 	| { op: "sign-out"; requestId: string; providerId: string }
@@ -303,7 +317,7 @@ export interface HarnessWorkerStats {
 }
 
 export type WorkerToHost =
-	| { type: "batch-complete"; runId: string; leaf: string; compactInstructions?: string }
+	| { type: "batch-complete"; runId: string; leaf: string }
 	| { type: "event"; runId: string; event: HarnessEvent }
 	| { type: "result"; runId: string; result: HarnessTurnResult }
 	| (HarnessConfirmMessage & { runId: string })
@@ -342,4 +356,6 @@ export interface HarnessWorkerData {
 	quickjsWasmPath?: string;
 	/** The shell credentials pi must not see, for the commands a turn runs (`harnessToolEnv`). */
 	toolEnv?: Record<string, string>;
+	/** Account env pi alone needs (the AWS SDK reads its files from process.env): kept from the commands a turn runs. */
+	piOnlyEnvKeys?: string[];
 }

@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { readTaskIndex, taskFileIdentity, type TaskIdentity } from "./task-context-index";
 import type { Task } from "./types";
 import { isDev3Variant } from "./dev3-agent";
+import { ownHarnessOn } from "./own-harness";
+import { ownHarnessOptedOut } from "./own-harness-opt-out";
 import { projectTasksFile, type StorageProject } from "./project-storage";
 
 /**
@@ -12,14 +14,16 @@ import { projectTasksFile, type StorageProject } from "./project-storage";
 
 export type TaskRecordVisibility = "visible" | "all";
 
-/** Whether `settings.json` under `dev3Home` turns the own-harness beta on. Read straight from disk, as the CLI has no host cache. */
+/** Whether dev3 Agent is on for this build and `dev3Home`. Read straight from disk, as the CLI has no host cache. */
 export function ownHarnessEnabledSync(dev3Home: string): boolean {
+	let choice: unknown;
 	try {
-		const parsed = JSON.parse(readFileSync(`${dev3Home}/settings.json`, "utf-8")) as { experimentalOwnHarness?: unknown };
-		return parsed.experimentalOwnHarness === true;
+		choice = (JSON.parse(readFileSync(`${dev3Home}/settings.json`, "utf-8")) as { experimentalOwnHarness?: unknown } | null)?.experimentalOwnHarness;
 	} catch {
-		return false;
+		// Missing or broken settings hold no choice, exactly as in the host's loader.
 	}
+	if (typeof choice !== "boolean" && ownHarnessOptedOut(dev3Home)) return false;
+	return ownHarnessOn({ experimentalOwnHarness: choice });
 }
 
 /**

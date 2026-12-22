@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,8 +17,8 @@ vi.mock("../harness/runner", async (importOriginal) => ({
 }));
 
 import { setOwnHarnessEnabled } from "../harness-visibility";
-import { createHarnessAccountDir, registerHarnessAccount } from "../harness/accounts";
-import { _setHarnessAccountsDeps, harnessAccountsHandlers } from "../rpc-handlers/harness-accounts";
+import { createHarnessAccountDir, harnessAccountDir, registerHarnessAccount } from "../harness/accounts";
+import { _setHarnessAccountsDeps, harnessAccountsHandlers, lookUpMissingHarnessEmails } from "../rpc-handlers/harness-accounts";
 
 let root = "";
 
@@ -56,6 +56,20 @@ describe("dev3 harness accounts RPC", () => {
 		expect((await harnessAccountsHandlers.renameHarnessAccount({ accountId: id, label: "Work" })).accounts[0].label).toBe("Work");
 		expect((await harnessAccountsHandlers.removeHarnessAccount({ accountId: id })).accounts).toEqual([]);
 		await expect(harnessAccountsHandlers.signOutHarnessProvider({ accountId: id, providerId: "anthropic" })).rejects.toThrow("Unknown dev3 harness account");
+	});
+
+	it("listing looks up a Claude sign-in's missing email once, and pushes a refresh when it lands", async () => {
+		setOwnHarnessEnabled(true);
+		const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ account: { email: "me@example.com" } })));
+		_setHarnessAccountsDeps({ root, worker: () => { throw new Error("no worker in this test"); } }, fetchImpl as unknown as typeof fetch);
+		const id = createHarnessAccountDir(root);
+		writeFileSync(join(harnessAccountDir(root, id), "auth.json"), JSON.stringify({ anthropic: { type: "oauth", access: "sk-ant-oat-fake" } }));
+		registerHarnessAccount(id, "Claude", root);
+		expect((await harnessAccountsHandlers.listHarnessAccounts()).accounts[0].signIns).toEqual([{ provider: "anthropic", type: "oauth" }]);
+		await lookUpMissingHarnessEmails();
+		expect(pushed).toEqual(["harnessAccountsChanged"]);
+		expect((await harnessAccountsHandlers.listHarnessAccounts()).accounts[0].signIns).toEqual([{ provider: "anthropic", type: "oauth", email: "me@example.com" }]);
+		expect(fetchImpl).toHaveBeenCalledTimes(1);
 	});
 
 	it("refreshes the list and retires the turn worker even when the sign-out rejects (review 2599 DW1)", async () => {

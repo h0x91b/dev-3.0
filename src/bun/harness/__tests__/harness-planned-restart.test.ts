@@ -6,7 +6,7 @@ import { RestartGate } from "../../restart-gate";
 import { worktreeIdentity } from "../continuation";
 import { harnessIdleState } from "../board";
 import { lastRunHeld, lastRunInterrupted, latestRun, type LedgerRecord, type PlannedRestart } from "../ledger";
-import { completeBatch, sessionDigest, steerDigest, validSession } from "../planned-restart";
+import { completeBatch, dropOldCompactRequest, OLD_COMPACT_REQUEST, OLD_COMPACT_REQUEST_TYPE, sessionDigest, steerDigest, validSession } from "../planned-restart";
 import { recoveryFor } from "../recovery";
 
 const runId = "a";
@@ -64,6 +64,22 @@ describe("planned chat restart", () => {
 			expect(validSession({ ...snapshot, format: 2 } as unknown as PlannedRestart, path, dir, "1.7.0")).toBe(false);
 			writeFileSync(path, "modified");
 			expect(validSession(snapshot, path, dir, "1.7.0")).toBe(false);
+		} finally { rmSync(dir, { recursive: true, force: true }); }
+	});
+
+	it("still accepts a point an older build wrote with a compact request, and tells the agent once that it will not run", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "planned-"));
+		try {
+			const path = join(dir, "session");
+			writeFileSync(path, "original");
+			const old = { ...point, worktree: worktreeIdentity(dir)!, file: sessionDigest(path), compactInstructions: "keep the plan" };
+			expect(validSession(old, path, dir, "1.7.0")).toBe(true);
+			const sendCustomMessage = vi.fn(async () => {});
+			await dropOldCompactRequest({ sendCustomMessage }, point);
+			expect(sendCustomMessage).not.toHaveBeenCalled();
+			// Asked for without instructions: older builds stored that as an empty string.
+			await dropOldCompactRequest({ sendCustomMessage }, { ...old, compactInstructions: "" });
+			expect(sendCustomMessage.mock.calls).toEqual([[{ customType: OLD_COMPACT_REQUEST_TYPE, content: OLD_COMPACT_REQUEST, display: false }]]);
 		} finally { rmSync(dir, { recursive: true, force: true }); }
 	});
 

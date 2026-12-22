@@ -121,6 +121,8 @@ export type LifecycleEvent =
 		};
 	}
 	| { type: "deleteRequested" }
+	/** A delete step aborted: clears the pushed "Shutting down" view so the task can be deleted again. */
+	| { type: "deleteFailed"; error: string }
 	/**
 	 * Confirmed reset to To Do. Only the UI's post-confirm RPC and an approved
 	 * `reset` agent request dispatch it; nothing infers consent from a move.

@@ -7,6 +7,8 @@ export type GptClass = (typeof GPT_CLASSES)[number];
 // "gpt-6.3-astra", "GPT-6.2 Astra", "GPT 6 Luna": a version, then the class as the last word. A suffixed variant
 // ("gpt-5.6-sol-xhigh") is not the class's model and stays in the full list only.
 const GPT_CLASS_MODEL = /^gpt[-\s]?(\d+(?:\.\d+)*)[-\s]+(astra|sol|terra|luna)$/i;
+// Bedrock's `global.openai.gpt-6.2-astra`: only its bare `openai.` twin carries the plain display name.
+const BEDROCK_OPENAI_PREFIX = /^(?:[a-z]+\.)?openai\./;
 
 export interface GptClassModel {
 	gptClass: GptClass;
@@ -15,7 +17,7 @@ export interface GptClassModel {
 
 /** The class and version a listed model names, from its id, else its display name; null for any other model. */
 export function gptClassOf(option: Pick<HarnessModelOption, "id" | "name">): GptClassModel | null {
-	for (const text of [option.id, option.name]) {
+	for (const text of [option.id.replace(BEDROCK_OPENAI_PREFIX, ""), option.name]) {
 		const match = text?.trim().match(GPT_CLASS_MODEL);
 		if (match) return { gptClass: match[2].toLowerCase() as GptClass, version: match[1].split(".").map(Number) };
 	}
