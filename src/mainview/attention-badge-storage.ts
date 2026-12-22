@@ -16,7 +16,7 @@ function isReason(value: unknown): value is string {
 
 /** Badges left by the previous run. Anything malformed is dropped. */
 export function readAttentionBadges(maxReasons: number): BellMaps {
-	const badges: BellMaps = { bellCounts: new Map(), bellReasons: new Map(), questionBells: new Map() };
+	const badges: BellMaps = { bellCounts: new Map(), bellReasons: new Map(), questionBells: new Map(), offerBells: new Map() };
 	try {
 		const stored: unknown = JSON.parse(localStorage.getItem(ATTENTION_BADGES_KEY) ?? "null");
 		if (!isRecord(stored) || stored.v !== 1) return badges;
@@ -39,17 +39,33 @@ export function readAttentionBadges(maxReasons: number): BellMaps {
 	return badges;
 }
 
-export function writeAttentionBadges({ bellCounts, bellReasons, questionBells }: BellMaps): void {
+/** The badges without what pending offers raised. */
+function durableBadges({ bellCounts, bellReasons, offerBells }: BellMaps) {
+	const counts = new Map(bellCounts);
+	const reasons = new Map(bellReasons);
+	for (const [taskId, offered] of offerBells) {
+		const count = (counts.get(taskId) ?? 0) - offered.length;
+		const rest = (reasons.get(taskId) ?? []).filter((reason) => !offered.includes(reason));
+		if (count > 0) counts.set(taskId, count);
+		else counts.delete(taskId);
+		if (count > 0 && rest.length > 0) reasons.set(taskId, rest);
+		else reasons.delete(taskId);
+	}
+	return { counts, reasons };
+}
+
+export function writeAttentionBadges(badges: BellMaps): void {
+	const { counts, reasons } = durableBadges(badges);
 	try {
-		if (bellCounts.size === 0) {
+		if (counts.size === 0) {
 			localStorage.removeItem(ATTENTION_BADGES_KEY);
 			return;
 		}
 		localStorage.setItem(ATTENTION_BADGES_KEY, JSON.stringify({
 			v: 1,
-			counts: Object.fromEntries(bellCounts),
-			reasons: Object.fromEntries(bellReasons),
-			questions: Object.fromEntries(questionBells),
+			counts: Object.fromEntries(counts),
+			reasons: Object.fromEntries(reasons),
+			questions: Object.fromEntries(badges.questionBells),
 		}));
 	} catch {
 		// Private mode or full quota: badges just do not survive a restart.

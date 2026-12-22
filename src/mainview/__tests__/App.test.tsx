@@ -4802,13 +4802,15 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			});
 		});
 
-		it("rings a restored offer bell once when the offer is announced again", async () => {
+		it("adds a replayed offer bell to the restored badge without storing it", async () => {
 			const reason = "Branch merged. Is this task done?";
 			writeAttentionBadges({
 				bellCounts: new Map([["t-overflow", 1]]),
-				bellReasons: new Map([["t-overflow", [reason]]]),
+				bellReasons: new Map([["t-overflow", ["blocked"]]]),
 				questionBells: new Map(),
+				offerBells: new Map(),
 			});
+			const stored = localStorage.getItem(ATTENTION_BADGES_KEY);
 			await withCompletionOfferStyle("inline", async () => {
 				vi.mocked(api.request.getProjects).mockResolvedValue([
 					{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
@@ -4823,10 +4825,12 @@ it("digits follow the order just chosen, before the host has stored it", async (
 				await fireBranchMerged("t-overflow", "p1", "fp-restored-1");
 
 				expect(await screen.findByText(reason)).toBeInTheDocument();
-				expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-count", "1");
+				expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-count", "2");
+				expect(localStorage.getItem(ATTENTION_BADGES_KEY)).toBe(stored);
 
 				await act(async () => answer(false));
-				await waitFor(() => expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-count", "0"));
+				await waitFor(() => expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-count", "1"));
+				expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-reasons", JSON.stringify(["blocked"]));
 			});
 		});
 

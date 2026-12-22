@@ -6,7 +6,7 @@ The red task-card badge lived only in renderer memory (`bellCounts` / `bellReaso
 
 ## Decision
 
-`useAppState` restores the three maps from the `dev3-attention-badges` key in a lazy `useReducer` initializer and writes them back when they change (`src/mainview/attention-badge-storage.ts`). Clearing and focus rules are unchanged. Because a task can move while the app is closed, `setTasks` now takes the User questions share off a task that left that column, as `updateTask` already did. `removeTask` keeps the badge, because it also fires for a cross-project move and for tasks hidden by a board switch. The backend replays pending completion offers on connect, so `announceCompletionOffer` (`src/mainview/App.tsx`) removes the offer's reason before adding it: a restored offer bell is not counted twice.
+`useAppState` restores the three maps from the `dev3-attention-badges` key in a lazy `useReducer` initializer and writes them back when they change (`src/mainview/attention-badge-storage.ts`). Clearing and focus rules are unchanged. Because a task can move while the app is closed, `setTasks` now takes the User questions share off a task that left that column, as `updateTask` already did. `removeTask` keeps the badge, because it also fires for a cross-project move and for tasks hidden by a board switch. Completion offer bells are tracked apart (`offerBells`) and never stored; the backend replays pending offers on connect and raises them again.
 
 ## Risks
 

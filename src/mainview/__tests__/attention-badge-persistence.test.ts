@@ -34,11 +34,12 @@ describe("attention badge storage", () => {
 			bellCounts: new Map([["t1", 2]]),
 			bellReasons: new Map([["t1", ["Need DB credentials", WAITING]]]),
 			questionBells: new Map([["t1", { count: 1, reason: WAITING }]]),
+			offerBells: new Map(),
 		};
 		writeAttentionBadges(badges);
 		expect(read()).toEqual(badges);
 
-		writeAttentionBadges({ bellCounts: new Map(), bellReasons: new Map(), questionBells: new Map() });
+		writeAttentionBadges({ bellCounts: new Map(), bellReasons: new Map(), questionBells: new Map(), offerBells: new Map() });
 		expect(localStorage.getItem(ATTENTION_BADGES_KEY)).toBeNull();
 	});
 
@@ -141,5 +142,48 @@ describe("attention badges across restarts", () => {
 	it("opening a restored task clears its badge for good", () => {
 		run(({ result }) => act(() => result.current[1]({ type: "navigate", route: { screen: "task", projectId: "p1", taskId: "t1" } })));
 		expect(run().bellCounts.size).toBe(0);
+	});
+});
+
+describe("completion offer bells", () => {
+	const OFFER = "Branch merged. Is this task done?";
+	const raiseOffer = { type: "addBell", taskId: "t1", reason: OFFER, offer: true } as const;
+	const settleOffer = { type: "removeBellReason", taskId: "t1", reason: OFFER } as const;
+	const reasons = Array.from({ length: MAX_ATTENTION_REASONS }, (_, index) => `reason ${index}`);
+
+	it("counts a replayed offer once after newer reasons pushed its text out", () => {
+		run(({ result }) => act(() => {
+			result.current[1](raiseOffer);
+			for (const reason of reasons) result.current[1]({ type: "addBell", taskId: "t1", reason });
+		}));
+		const restored = run();
+		expect(restored.bellCounts.get("t1")).toBe(5);
+		expect(restored.bellReasons.get("t1")).toEqual(reasons);
+
+		const state = run(({ result }) => {
+			act(() => result.current[1](raiseOffer));
+			act(() => result.current[1](settleOffer));
+		});
+		expect(state.bellCounts.get("t1")).toBe(5);
+		// The replayed offer takes a slot under the reason cap, as any new reason does.
+		expect(state.bellReasons.get("t1")).toEqual(reasons.slice(1));
+		expect(state.offerBells.size).toBe(0);
+	});
+
+	it("is not restored on its own, only raised again by the replay", () => {
+		run(({ result }) => act(() => result.current[1](raiseOffer)));
+		expect(localStorage.getItem(ATTENTION_BADGES_KEY)).toBeNull();
+		expect(run().bellCounts.size).toBe(0);
+		expect(run(({ result }) => act(() => result.current[1](raiseOffer))).bellCounts.get("t1")).toBe(1);
+	});
+
+	it("stays out of storage while the task's other bells are kept", () => {
+		const state = run(({ result }) => act(() => {
+			result.current[1]({ type: "addBell", taskId: "t1", reason: "Need DB credentials" });
+			result.current[1](raiseOffer);
+		}));
+		expect(state.bellCounts.get("t1")).toBe(2);
+		expect(read().bellCounts.get("t1")).toBe(1);
+		expect(read().bellReasons.get("t1")).toEqual(["Need DB credentials"]);
 	});
 });

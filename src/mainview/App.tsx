@@ -846,9 +846,7 @@ function App() {
 		const { taskId, projectId, taskTitle, subject, reason } = offer;
 		// A sensitive project on camera gets neither, like every other toast and bell here.
 		if (getCompletionOfferStyle() !== "inline" || isProjectSilencedForDisplay(projectId)) return () => {};
-		// A replay on connect may announce an offer whose bell was restored: ring it once.
-		dispatch({ type: "removeBellReason", taskId, reason });
-		dispatch({ type: "addBell", taskId, reason });
+		dispatch({ type: "addBell", taskId, reason, offer: true });
 		const withdrawBell = () => dispatch({ type: "removeBellReason", taskId, reason });
 		if (isCompletionStripMounted(taskId)) return withdrawBell;
 		const context = subject ? [`#${subject.seqLabel}`, subject.projectName, taskTitle].filter(Boolean).join(" · ") : taskTitle;

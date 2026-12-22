@@ -52,6 +52,7 @@ describe("initialState", () => {
 			bellCounts: new Map(),
 			bellReasons: new Map(),
 			questionBells: new Map(),
+			offerBells: new Map(),
 			taskPorts: new Map(),
 			taskDevServers: new Map(),
 			taskResourceUsage: new Map(),

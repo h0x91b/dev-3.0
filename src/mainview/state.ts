@@ -114,6 +114,11 @@ export interface AppState {
 	 * column, so a resumed task does not keep saying it waits for an answer.
 	 */
 	questionBells: Map<string, { count: number; reason: string }>;
+	/**
+	 * The part of a badge raised by a pending completion offer, one reason per bell.
+	 * Kept out of storage: the backend replays pending offers on connect.
+	 */
+	offerBells: Map<string, string[]>;
 	taskPorts: Map<string, PortInfo[]>;
 	/** Live dev-server state per task, feeding the dev control on the Kanban card. */
 	taskDevServers: Map<string, DevServerSummary>;
@@ -138,6 +143,7 @@ export const initialState: AppState = {
 	bellCounts: new Map(),
 	bellReasons: new Map(),
 	questionBells: new Map(),
+	offerBells: new Map(),
 	taskPorts: new Map(),
 	taskDevServers: new Map(),
 	taskResourceUsage: new Map(),
@@ -390,7 +396,7 @@ export type AppAction =
 	| { type: "removeProject"; projectId: string }
 	| { type: "updateProject"; project: Project }
 	| { type: "setLoading"; loading: boolean }
-	| { type: "addBell"; taskId: string; reason?: string; force?: boolean; questions?: boolean }
+	| { type: "addBell"; taskId: string; reason?: string; force?: boolean; questions?: boolean; offer?: boolean }
 	| { type: "clearBell"; taskId: string }
 	| { type: "removeBellReason"; taskId: string; reason: string }
 	| { type: "setPorts"; taskId: string; ports: PortInfo[] }
@@ -404,7 +410,7 @@ export type AppAction =
  * is now focused on. Returns the same map references untouched when there is
  * nothing to clear, so callers can spread them without forcing a re-render.
  */
-export type BellMaps = Pick<AppState, "bellCounts" | "bellReasons" | "questionBells">;
+export type BellMaps = Pick<AppState, "bellCounts" | "bellReasons" | "questionBells" | "offerBells">;
 
 function withoutKey<V>(map: Map<string, V>, key: string): Map<string, V> {
 	if (!map.has(key)) return map;
@@ -414,12 +420,13 @@ function withoutKey<V>(map: Map<string, V>, key: string): Map<string, V> {
 }
 
 function dropBell<T extends BellMaps>(state: T, taskId: string): T {
-	if (!state.bellCounts.has(taskId) && !state.bellReasons.has(taskId) && !state.questionBells.has(taskId)) return state;
+	if (!state.bellCounts.has(taskId) && !state.bellReasons.has(taskId) && !state.questionBells.has(taskId) && !state.offerBells.has(taskId)) return state;
 	return {
 		...state,
 		bellCounts: withoutKey(state.bellCounts, taskId),
 		bellReasons: withoutKey(state.bellReasons, taskId),
 		questionBells: withoutKey(state.questionBells, taskId),
+		offerBells: withoutKey(state.offerBells, taskId),
 	};
 }
 
@@ -471,7 +478,7 @@ function pushRoute(state: AppState, requested: Route, inherit = true, replace = 
 	const previous = state.routeHistory[state.historyIndex - 1];
 	// Replacing with the entry right before it collapses onto that entry instead of doubling it.
 	if (replace && previous && sameRoute(previous, route)) return stepHistory({ ...state, routeHistory: state.routeHistory.slice(0, state.historyIndex) }, state.historyIndex - 1);
-	const { bellCounts, bellReasons, questionBells } = clearBellForRoute(state, route);
+	const { bellCounts, bellReasons, questionBells, offerBells } = clearBellForRoute(state, route);
 	// Truncate any forward history beyond the current index, then push
 	const base = state.routeHistory.slice(0, replace ? state.historyIndex : state.historyIndex + 1);
 	base.push(route);
@@ -485,6 +492,7 @@ function pushRoute(state: AppState, requested: Route, inherit = true, replace = 
 		bellCounts,
 		bellReasons,
 		questionBells,
+		offerBells,
 		taskMru: bumpMru(state.taskMru, route),
 		currentProjectTasks: boardScopeKey(state.route) === boardScopeKey(route) ? state.currentProjectTasks : [],
 	};
@@ -501,7 +509,7 @@ function replaceRoute(state: AppState, route: Route): AppState {
 function stepHistory(state: AppState, newIndex: number): AppState {
 	if (newIndex < 0 || newIndex >= state.routeHistory.length) return state;
 	const route = state.routeHistory[newIndex];
-	const { bellCounts, bellReasons, questionBells } = clearBellForRoute(state, route);
+	const { bellCounts, bellReasons, questionBells, offerBells } = clearBellForRoute(state, route);
 	return {
 		...state,
 		route,
@@ -509,6 +517,7 @@ function stepHistory(state: AppState, newIndex: number): AppState {
 		bellCounts,
 		bellReasons,
 		questionBells,
+		offerBells,
 		taskMru: bumpMru(state.taskMru, route),
 		currentProjectTasks:
 			boardScopeKey(state.route) === boardScopeKey(route) ? state.currentProjectTasks : [],
@@ -778,6 +787,9 @@ function reduceBoard(state: AppState, action: AppAction): AppState {
 					reason: trimmed,
 				})
 				: state.questionBells;
+			const offerBells = action.offer && trimmed
+				? new Map(state.offerBells).set(action.taskId, [...(state.offerBells.get(action.taskId) ?? []), trimmed])
+				: state.offerBells;
 			if (!trimmed) {
 				return { ...state, bellCounts };
 			}
@@ -789,7 +801,7 @@ function reduceBoard(state: AppState, action: AppAction): AppState {
 				trimmed,
 			].slice(-MAX_ATTENTION_REASONS);
 			bellReasons.set(action.taskId, nextList);
-			return { ...state, bellCounts, bellReasons, questionBells };
+			return { ...state, bellCounts, bellReasons, questionBells, offerBells };
 		}
 		case "clearBell":
 			return dropBell(state, action.taskId);
@@ -807,7 +819,14 @@ function reduceBoard(state: AppState, action: AppAction): AppState {
 			const count = (bellCounts.get(action.taskId) ?? 1) - 1;
 			if (count > 0) bellCounts.set(action.taskId, count);
 			else bellCounts.delete(action.taskId);
-			return { ...state, bellCounts, bellReasons };
+			const offered = state.offerBells.get(action.taskId) ?? [];
+			const at = offered.indexOf(trimmed);
+			if (at < 0) return { ...state, bellCounts, bellReasons };
+			const left = offered.filter((_, index) => index !== at);
+			const offerBells = left.length > 0
+				? new Map(state.offerBells).set(action.taskId, left)
+				: withoutKey(state.offerBells, action.taskId);
+			return { ...state, bellCounts, bellReasons, offerBells };
 		}
 		case "setPorts": {
 			const taskPorts = new Map(state.taskPorts);
@@ -863,9 +882,9 @@ function withStoredBadges(state: AppState): AppState {
 
 export function useAppState() {
 	const store = useReducer(reducer, initialState, withStoredBadges);
-	const { bellCounts, bellReasons, questionBells } = store[0];
+	const { bellCounts, bellReasons, questionBells, offerBells } = store[0];
 	useEffect(() => {
-		writeAttentionBadges({ bellCounts, bellReasons, questionBells });
-	}, [bellCounts, bellReasons, questionBells]);
+		writeAttentionBadges({ bellCounts, bellReasons, questionBells, offerBells });
+	}, [bellCounts, bellReasons, questionBells, offerBells]);
 	return store;
 }
