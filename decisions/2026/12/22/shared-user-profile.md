@@ -17,6 +17,7 @@ prototype in `src/bun/prototypes/user-profile/` shows two synthetic agents shari
 | Where the person controls it | A profile page in Settings, mandatory: see every record, change, add and delete them, or turn the profile off | One place to repair a wrong record |
 | An agent disagrees with a record the person set | The person's record stays in use; the agent's version waits as a suggestion on the profile page. Records made by agents change at once | Otherwise agents would undo the person's own corrections |
 | Which agents use it | All of them, terminal agents and dev3 Agent alike. Follows from the notification, not asked separately | Nothing in the design depends on drawing inside a chat |
+| Tasks on someone else's code | May read, never write or suggest | Reviews are heavy reading and benefit most; a leaked level is minor, a planted one is not |
 
 ## Risks
 
@@ -38,3 +39,4 @@ prototype in `src/bun/prototypes/user-profile/` shows two synthetic agents shari
 - **Activate after several agreeing tasks:** filters random mistakes, not one hostile text read by several tasks.
 - **Only the person writes records:** safest, but the profile never learns.
 - **A line with undo under each adapted answer:** visible in place, but clutter, and impossible in terminal agents.
+- **Hide the profile from foreign code too (the prototype's rule):** nothing to leak, but every review ignores the person.
