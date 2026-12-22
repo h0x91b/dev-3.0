@@ -634,8 +634,8 @@ function makeTask(overrides?: Partial<Task>): Task {
 			<I18nProvider>
 				<InlineRename taskId="t1" projectId={project.id} currentTitle="Editing title" />
 				<ActiveTasksSidebar
-					project={project}
-					tasks={[makeTask(), makeTask({ id: "t2", title: "Other task", groupId: null })]}
+					project={{ ...project, labels: [{ id: "l1", name: "Bug", color: "#f00" }] }}
+					tasks={[makeTask({ labelIds: ["l1"] }), makeTask({ id: "t2", title: "Other task", groupId: null })]}
 					activeTaskId="t1"
 					returnToBoardOnActiveTaskClick={returnToBoardOnActiveTaskClick}
 					dispatch={vi.fn()}
@@ -658,6 +658,25 @@ function makeTask(overrides?: Partial<Task>): Task {
 		expect(navigate).not.toHaveBeenCalled();
 		expect(editor).toHaveFocus();
 		expect(terminalPreview.close).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps rename focus on a read-only label click when returning to the board is disabled", async () => {
+		const { user, navigate } = renderFocusedTask(false);
+		await user.click(screen.getByTitle("Edit title"));
+		const editor = screen.getByDisplayValue("Editing title");
+		const row = screen.getByRole("group", { name: /Привет! как сам/ });
+		await user.click(within(row).getByText("Bug"));
+		expect(editor).toHaveFocus();
+		expect(navigate).not.toHaveBeenCalled();
+	});
+
+	it.each(["{Enter}", "[Space]"])("returns to the board with %s on the enabled current row", async (key) => {
+		const { user, navigate } = renderFocusedTask(true);
+		const row = screen.getByRole("button", { name: /Привет! как сам/ });
+		expect(row.tabIndex).toBe(0);
+		row.focus();
+		await user.keyboard(key);
+		expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1" });
 	});
 
 	it("saves the edited title on an unrelated prevented outside press", async () => {

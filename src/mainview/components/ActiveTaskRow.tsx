@@ -303,7 +303,7 @@ function ActiveTaskRow({
 						// context; one that did would cap it and leave the row dimmed. Child styles keep the ring live.
 						? `${lifted ? "z-[91] !cursor-default [&_*]:pointer-events-none " : ""}${task.hibernated || agentless ? "[&>*]:grayscale " : ""}bg-accent/30 ring-[3px] ring-inset ring-accent-emphasis`
 						: task.hibernated || agentless
-							? "grayscale opacity-60 hover:bg-elevated-hover"
+							? `grayscale opacity-60${canNavigate ? " hover:bg-elevated-hover" : ""}`
 							: isActive
 								? "bg-accent/20 ring-1 ring-inset ring-accent/50"
 								: "hover:bg-elevated-hover"
