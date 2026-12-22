@@ -1,0 +1,1 @@
+Added an off-by-default pilot that lets a Claude Code session read its dev3 task through a native tool instead of a Bash command. Tools for adding a note and sending a message are built and tested, but no launch offers them.

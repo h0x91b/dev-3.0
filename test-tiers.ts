@@ -127,6 +127,7 @@ export const CI_ONLY_TESTS: Record<TestSuite, Record<string, CiOnlyEntry>> = {
 		"src/bun/tmux/__tests__/tmux-client-live-terminal-reset.test.ts": { basis: "structural", why: "live tmux server" },
 	},
 	cli: {
+		"src/cli/__tests__/claude-mod-tools-cli-e2e.test.ts": { basis: "macos-spawn", why: "12 s, 30 tests at 400 ms (macOS), runs the CLI twice per case" },
 		"src/cli/__tests__/epipe.test.ts": { basis: "ci", why: "2.6 s, 5 tests at 515 ms (CI)" },
 		"src/cli/__tests__/message-unreachable.test.ts": { basis: "ci", why: "1.3 s, 2 tests at 634 ms (CI)" },
 		"src/cli/__tests__/project-scope.test.ts": { basis: "ci", why: "1.6 s, 6 tests at 274 ms (CI)" },
