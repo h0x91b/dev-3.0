@@ -2282,6 +2282,22 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const afterWebp = await later("after-webp", "fake-refuse-webp", { prompt: "what is this", ...attach("unsuitable.png") });
 		const afterSize = await later("after-size", "fake-refuse-size", { prompt: "what is this", ...attach("unsuitable.png") });
 		const afterWrapped = await later("after-wrapped", "fake-refuse-wrapped", { prompt: "what is this", ...attach("unsuitable.png") });
+		// A compaction summarized the notice away, but kept a turn whose tool image was left out because of it.
+		const cReply = { ...reply, model: "fake-refuse-tool-image" };
+		const readCall = (id: string) => ({ role: "assistant", content: [{ type: "toolCall", id, name: "read", arguments: { path: "big.png" } }], ...cReply, stopReason: "toolUse" });
+		const readResult = (id: string, bytes: string) => ({ role: "toolResult", toolCallId: id, toolName: "read", content: [{ type: "text", text: "Read image file [image/png]" }, { type: "image", data: bytes, mimeType: "image/png" }], isError: false });
+		const said = (text: string) => ({ role: "assistant", content: [{ type: "text", text }], ...cReply, stopReason: "stop" });
+		const asked = (text: string) => ({ role: "user", content: [{ type: "text", text }] });
+		const left = { provider: "fake", model: "fake-refuse-tool-image", images: [createHash("sha256").update(data).digest("hex").slice(0, 24)], attached: 0, returned: 1, toolImages: true, tooMany: false };
+		const compactedRows: Record<string, unknown>[] = [
+			...[asked("read it"), readCall("c1"), readResult("c1", data), { role: "assistant", content: [], ...cReply, stopReason: "error", errorMessage: `400 ${FAKE_IMAGE_REFUSAL}` }].map((message) => ({ type: "message", message })),
+			{ type: "custom_message", customType: "dev3-images-left-out", content: "dev3: left out", display: true, details: left },
+			...[said("ok"), asked("another"), readCall("c2"), readResult("c2", png("unsuitable.png")), said("not seen")].map((message) => ({ type: "message", message })),
+			{ type: "compaction", summary: "They read screenshots.", firstKeptEntryId: "k6", tokensBefore: 1_000 },
+		].map((row, index) => ({ ...row, ...("message" in row ? { message: { ...row.message, timestamp: at + index } } : {}), id: `k${index}`, parentId: index ? `k${index - 1}` : null, timestamp: iso(index) }));
+		writeFileSync(join(sessionDir, "fixture_compacted.jsonl"), [{ type: "session", version: 3, cwd: worktree, id: "compacted", timestamp: iso(0) }, ...compactedRows].map((row) => JSON.stringify(row)).join("\n") + "\n");
+		const afterCompaction = await observe(worker, request({ sessionId: "compacted", model: { provider: "fake", id: "fake-refuse-tool-image" }, prompt: "look at my mockup", ...attach("valid.png") }));
+		const compacted = { outcome: afterCompaction.result.outcome, sent: afterCompaction.requests.map((req) => ["valid.png", "unsuitable.png"].map((name) => req.raw.join("").includes(png(name)))) };
 		// One image a request: the first is answered, then each newer one takes its place.
 		writePng(join(workDir, "third.png"), 11);
 		const counted: { outcome: string; last: boolean[] }[] = [];
@@ -2312,6 +2328,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			stuckTold,
 			steered,
 			counted,
+			compacted,
 			later: { afterTool, afterWebp, afterSize, afterWrapped },
 		};
 	},

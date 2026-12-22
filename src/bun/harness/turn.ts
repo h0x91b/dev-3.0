@@ -943,7 +943,7 @@ export function startHarnessTurn(
 		const answerRefusal = (live: AgentSession, reply: AgentSession["messages"][number]): boolean => {
 			if (request.compact || aborted || imageRetries >= MAX_IMAGE_RETRIES || !imageRefusal(providerError)) return false;
 			const history = live.messages;
-			const leftOut = untoldImages(history.includes(reply) ? history : [...history, reply], live.model);
+			const leftOut = untoldImages(history.includes(reply) ? history : [...history, reply], live.model, sessionManager.getBranch());
 			if (!leftOut) return false;
 			imageRetries++;
 			retries.hold();
@@ -1083,11 +1083,11 @@ export function startHarnessTurn(
 				finish("error", "The conversation changed before the reply could be retried");
 				return;
 			}
-			const leftOut = untoldImages(session.messages, session.model);
+			const leftOut = untoldImages(session.messages, session.model, sessionManager.getBranch());
 			await session.sendCustomMessage(leftOut ? imagesLeftOutMessage(leftOut) : { customType: "dev3-retry", content: "Continue answering the last user message.", display: false }, { triggerTurn: true });
 		} else {
 			// A refusal an earlier turn ended on: this message goes without those images, and the user is told.
-			const leftOut = untoldImages(session.messages, session.model);
+			const leftOut = untoldImages(session.messages, session.model, sessionManager.getBranch());
 			if (leftOut) await session.sendCustomMessage(imagesLeftOutMessage(leftOut), { deliverAs: "nextTurn" });
 			await session.prompt(request.prompt, request.images?.length ? { images: request.images.map((image) => ({ type: "image" as const, ...image })) } : undefined);
 		}

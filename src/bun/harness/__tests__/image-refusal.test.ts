@@ -165,6 +165,7 @@ describe("what a refusal leaves out", () => {
 		const LIMIT = "400 At most 1 image(s) may be provided in one request.";
 		expect(sent([user("a"), reply(), user("b"), refusal(LIMIT), user(), refusal(LIMIT)])).toEqual(["b"]);
 		expect(sent([user("a", "a"), refusal(LIMIT)])).toEqual(["a"]);
+		expect(sent([tool("a", "a"), refusal(LIMIT)])).toEqual(["a"]);
 	});
 
 	it("falls back to the images accepted before when no new one explains the refusal", () => {

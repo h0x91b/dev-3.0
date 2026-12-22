@@ -84,7 +84,8 @@ function imageOf(message: Message, block: Block): Image {
 	// The user attaching the same picture again is a new try. pi may restamp an extension's message, so its bytes must do.
 	// The same picture twice in one message is two images: a count limit takes out one.
 	const twin = (message.content as Block[]).filter((each) => each.type === "image" && each.data === block.data).indexOf(block);
-	const id = message.role === "user" ? `${message.timestamp ?? ""}:${hash}${twin > 0 ? `:${twin}` : ""}` : message.role === "toolResult" ? `${message.toolCallId ?? message.timestamp ?? ""}:${hash}` : hash;
+	const suffix = twin > 0 ? `:${twin}` : "";
+	const id = message.role === "user" ? `${message.timestamp ?? ""}:${hash}${suffix}` : message.role === "toolResult" ? `${message.toolCallId ?? message.timestamp ?? ""}:${hash}${suffix}` : hash;
 	return { key: message.role === "user" ? id : hash, id, role: message.role as string };
 }
 
@@ -99,20 +100,23 @@ function noticeOf(message: Message, model: ModelRef): ImagesLeftOut | null {
 /**
  * What `model`'s refusals in this history leave out, replayed in order. A refusal is about the images the model had not
  * answered before, a tool's ahead of the user's; one of their number, about the oldest. A notice then settles what it took out. `untold`: no notice says it yet.
+ * `branch`: the session's entries, whose notices stand even when a compaction took them out of the context.
  */
-function replay(messages: readonly Message[], model: ModelRef): { isOut: (image: Image) => boolean; untold: ImagesLeftOut | null } | null {
+function replay(messages: readonly Message[], model: ModelRef, branch: readonly unknown[]): { isOut: (image: Image) => boolean; untold: ImagesLeftOut | null } | null {
 	const ours = (message: Message) => message.role === "assistant" && message.provider === model.provider && message.model === model.id;
 	const refusalOf = (message: Message) => (ours(message) && message.stopReason === "error" ? imageRefusal(message.errorMessage) : null);
-	if (!messages.some((message) => refusalOf(message) || noticeOf(message, model))) return null;
+	const stored = (branch as readonly (Message & { type?: string })[]).flatMap((entry) => (entry.type === "custom_message" ? (noticeOf({ ...entry, role: "custom" }, model) ?? []) : []));
+	if (stored.length === 0 && !messages.some((message) => refusalOf(message) || noticeOf(message, model))) return null;
 
-	const out = new Set<string>();
-	let toolImages = false;
+	// A compaction can drop a notice and keep images it left out: without it they would look accepted.
+	const out = new Set<string>(stored.flatMap((notice) => notice.images));
+	let toolImages = stored.some((notice) => notice.toolImages === true);
 	const isOut = (image: Image) => out.has(image.key) || out.has(image.id) || (toolImages && image.role === "toolResult");
 	const accepted: Image[] = [];
 	let fresh: Image[] = [];
 	let untold: { mark: string; role: string }[] = [];
 	let tooMany = false;
-	let toolImagesTold = false;
+	let toolImagesTold = toolImages;
 	for (const message of messages) {
 		const refused = refusalOf(message);
 		const notice = noticeOf(message, model);
@@ -161,8 +165,8 @@ function replay(messages: readonly Message[], model: ModelRef): { isOut: (image:
 }
 
 /** The images refusals took out that no notice names yet; null when there is nothing more to leave out. */
-export function untoldImages(messages: readonly unknown[], model: ModelRef | undefined): ImagesLeftOut | null {
-	return model ? (replay(messages as readonly Message[], model)?.untold ?? null) : null;
+export function untoldImages(messages: readonly unknown[], model: ModelRef | undefined, branch: readonly unknown[] = []): ImagesLeftOut | null {
+	return model ? (replay(messages as readonly Message[], model, branch)?.untold ?? null) : null;
 }
 
 /** The notice: the chat shows it to the user, the model reads its text. */
@@ -179,9 +183,9 @@ export function imagesLeftOutMessage(details: ImagesLeftOut): { customType: stri
 }
 
 /** The messages `model` can be sent: {@link IMAGE_LEFT_OUT} in place of each image its provider refused; nothing else changes. */
-export function withoutRefusedImages<T>(messages: readonly T[], model: ModelRef | undefined): T[] {
+export function withoutRefusedImages<T>(messages: readonly T[], model: ModelRef | undefined, branch: readonly unknown[] = []): T[] {
 	if (!model) return [...messages];
-	const plan = replay(messages as readonly Message[], model);
+	const plan = replay(messages as readonly Message[], model, branch);
 	// Another model's notice says the images are missing, and this one gets them.
 	const own = messages.filter((item) => (item as Message).customType !== IMAGES_LEFT_OUT_TYPE || noticeOf(item as Message, model));
 	if (!plan) return own;
@@ -205,6 +209,6 @@ export function withoutRefusedImages<T>(messages: readonly T[], model: ModelRef 
 /** Leaves the refused images out of every model call. The session keeps them, and another model still gets them. */
 export function imageRefusalContext(): ExtensionFactory {
 	return (pi) => {
-		pi.on("context", (event, ctx) => ({ messages: withoutRefusedImages(event.messages, ctx.model) }));
+		pi.on("context", (event, ctx) => ({ messages: withoutRefusedImages(event.messages, ctx.model, ctx.sessionManager.getBranch()) }));
 	};
 }
