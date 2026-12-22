@@ -70,6 +70,10 @@ let syncChain: Promise<void> = Promise.resolve();
 const sentFailures = new Map<string, Set<string>>();
 /** Extensions whose plugin was reported running to bun since they last (re)loaded. */
 const startedReported = new Set<string>();
+/** Item ids reported as drawn since their extension last (re)loaded. */
+const renderedReported = new Set<string>();
+/** The code each extension was loaded from here, so bun can tell this window's reports from a newer version's. */
+const loadedCodeHashes = new Map<string, string>();
 let failuresListenerInstalled = false;
 
 function publish(next: Partial<RuntimeSnapshot>): void {
@@ -215,12 +219,28 @@ function reportExtensionFailure(report: ExtensionFailureReport, unloads = false)
 		return;
 	}
 	sent.add(key);
+	// An item can crash inside the very registration that starts its plugin. "It runs" must reach bun first: it ends
+	// the previous failure there, and arriving second it would erase this one.
+	if (!unloads && extensionFibers.has(report.extensionId)) reportStarted(report.extensionId);
 	send(report, unloads);
 }
 
 const OVERFLOW_KEY = "\u0000overflow";
 
-function send(report: ExtensionFailureReport, unloads: boolean): void {
+/** A bundle runs from a one-off blob: URL, which means nothing to its author: name the file instead. */
+function nameBundle(text: string): string {
+	return text.replace(/blob:[^\s()]*?[0-9a-f]{8}-[0-9a-f-]{27}/gi, "index.js");
+}
+
+function send(raw: ExtensionFailureReport, unloads: boolean): void {
+	const codeHash = loadedCodeHashes.get(raw.extensionId);
+	const report: ExtensionFailureReport = {
+		...raw,
+		message: nameBundle(raw.message),
+		...(raw.stack ? { stack: nameBundle(raw.stack) } : {}),
+		...(codeHash ? { codeHash } : {}),
+		...(unloads ? { unloaded: true as const } : {}),
+	};
 	console.error(`[extensions] ${report.extensionId} ${failureHeadline(report, unloads)}: ${report.message}`, report.stack ?? "");
 	try {
 		void Promise.resolve(api.request.reportExtensionFailure(report)).catch((err) => console.warn("[extensions] could not report a failure:", err));
@@ -261,10 +281,27 @@ export function reportSlotItemFailure(slot: string, itemId: string, kind: Extrac
 function reportStarted(id: string): void {
 	if (startedReported.has(id)) return;
 	startedReported.add(id);
+	reportLoaded(id, false);
+}
+
+function reportLoaded(id: string, waiting: boolean): void {
 	try {
-		void Promise.resolve(api.request.reportExtensionLoaded({ id })).catch(() => {});
+		void Promise.resolve(api.request.reportExtensionLoaded({ id, codeHash: loadedCodeHashes.get(id), ...(waiting ? { waiting } : {}) })).catch(() => {});
 	} catch {
 		/* the host is unreachable: its stale failure clears on the next clean start */
+	}
+}
+
+/** A slot host drew the item without a crash; sent once per load. A no-op for built-ins. */
+export function reportSlotItemRendered(itemId: string): void {
+	if (renderedReported.has(itemId)) return;
+	const id = extensionOfItem(itemId);
+	if (!id || !extensionFibers.has(id)) return;
+	renderedReported.add(itemId);
+	try {
+		void Promise.resolve(api.request.reportExtensionRendered({ id, codeHash: loadedCodeHashes.get(id), itemId })).catch(() => {});
+	} catch {
+		/* only `dev3 extension status` reads it */
 	}
 }
 
@@ -380,6 +417,8 @@ async function loadExtension(ext: InstalledExtension): Promise<void> {
 	installRegistryGuard();
 	sentFailures.delete(ext.id);
 	startedReported.delete(ext.id);
+	for (const itemId of renderedReported) if (itemId.startsWith(`${ext.id}:`)) renderedReported.delete(itemId);
+	if (ext.codeHash) loadedCodeHashes.set(ext.id, ext.codeHash);
 	try {
 		const source = await api.request.getExtensionSource({ id: ext.id });
 		url = URL.createObjectURL(new Blob([source], { type: "text/javascript" }));
@@ -401,6 +440,7 @@ async function loadExtension(ext: InstalledExtension): Promise<void> {
 		publish({ loads: { ...snapshot.loads, [ext.id]: { state: "loaded" } } });
 		// Not before its plugin runs: one injecting `board` may still fail once a board opens.
 		if (started.state === FIBER_ACTIVE) reportStarted(ext.id);
+		else if (!startedReported.has(ext.id)) reportLoaded(ext.id, true);
 	} catch (err) {
 		const refusal = refusals.get(ext.id);
 		const { message, stack } = errorParts(err);
@@ -550,6 +590,8 @@ export function resetPluginsForTests(): void {
 	snapshot = { overview: null, loads: {}, failures: {} };
 	sentFailures.clear();
 	startedReported.clear();
+	renderedReported.clear();
+	loadedCodeHashes.clear();
 	listeners.clear();
 	guardInstalled = false;
 	loadingExtension = null;

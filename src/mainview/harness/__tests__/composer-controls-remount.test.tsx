@@ -8,7 +8,7 @@ afterEach(cleanup);
 
 const meter = (openSignal: number) => (
 	<I18nProvider>
-		<ComposerUsageMeter usage={null} usageError={null} contextWindow={undefined} onOpen={vi.fn()} openSignal={openSignal} />
+		<ComposerUsageMeter usage={null} usageError={null} model={undefined} onOpen={vi.fn()} openSignal={openSignal} />
 	</I18nProvider>
 );
 

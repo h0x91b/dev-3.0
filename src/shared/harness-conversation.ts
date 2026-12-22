@@ -467,6 +467,8 @@ export interface HarnessModelOption extends HarnessModelRef {
 	images?: true;
 	/** GPT-6.3 Astra on a ChatGPT sign-in: it runs dev3's own window and token limits (`CHATGPT_ASTRA_LIMITS`). */
 	chatgptAstra?: true;
+	/** Where the next turn on it cleans up and compacts; only beside `chatgptAstra`. */
+	limits?: HarnessUsageLimits;
 }
 
 /**

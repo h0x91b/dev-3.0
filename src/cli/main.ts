@@ -28,6 +28,8 @@ import { handleConversations, handleImportCurrentSession, resolveImportTarget } 
 import { handleNotify, handleAttention, handleUi } from "./commands/ui-control";
 import { handleMessage, unreachableAppVerdict } from "./commands/message";
 import { handlePeek } from "./commands/peek";
+import { OFFLINE_EXTENSION_SUBCOMMANDS, handleExtension, handleExtensionOffline, runExtensionDevHostVerb } from "./commands/extension";
+import { EXTENSION_DEV_VERB } from "../shared/extension-dev";
 import { handlePr } from "./commands/pr";
 import { handlePrWatch } from "./commands/pr-watch";
 import { handleSecret } from "./commands/secret";
@@ -179,6 +181,9 @@ Commands:
   dev3 config validate [--file <path>] [--json]  Check the .dev3 config files against the schema (exit 47 on errors; no app needed)
   dev3 config schema [<key>] [--json]    Every configurable field: type, default, example (--json: JSON Schema; no app needed)
   dev3 config export                     Export settings to .dev3/config.json
+  dev3 extension status [<id>] [--json] [--wait [--timeout <s>]]  Whether each installed extension runs, and why not (exit 58 broken, 59 still undecided)
+  dev3 extension types                   Print the extension API's TypeScript types (no app needed)
+  dev3 extension dev <path>              Run an extension you are writing on a throwaway board, reloading on every save (no app needed)
   dev3 doctor [--json]                   Check install health (app bundle, tmux shim, brew state); works without the app running
   dev3 doctor --processes [--json]       Which task owns each native terminal host/shell (seq, pane, role, pid, liveness)
   dev3 install-hooks [--remove-cursor]   Install agent hooks, or remove global Cursor hooks
@@ -465,6 +470,13 @@ async function main(): Promise<void> {
 		// — a run must keep printing even if the app goes away mid-build.
 		return await handlePaneExec(rawArgs.slice(1));
 	}
+	if (command === EXTENSION_DEV_VERB) {
+		// Internal: the process behind `dev3 extension dev`, already inside its throwaway home.
+		return await runExtensionDevHostVerb(rawArgs.slice(1));
+	}
+	if (command === "extension" && OFFLINE_EXTENSION_SUBCOMMANDS.has(subcommand)) {
+		return await handleExtensionOffline(subcommand, args);
+	}
 	if (command === "config" && subcommand !== undefined && OFFLINE_CONFIG_SUBCOMMANDS.has(subcommand)) {
 		// Reads the schema and local files only, so CI can validate a repo's
 		// committed config with no dev3 app on the machine.
@@ -631,6 +643,8 @@ async function main(): Promise<void> {
 				return await handleArtifactTemplate(args, socketPath, context);
 			case "live":
 				return await handleLive(subcommand, args, socketPath, context);
+			case "extension":
+				return await handleExtension(subcommand, args, socketPath);
 			case "peek":
 				return await handlePeek(args, socketPath, context);
 			case "pane":

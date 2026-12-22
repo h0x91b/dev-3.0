@@ -17,7 +17,7 @@ import { dev3FallbackAccount } from "../../shared/harness-accounts";
 import { type ChatOfferTarget, type ConversationDeps, HarnessConversations, type OfferDelivery } from "../harness/conversation";
 import type { ChatOfferContext } from "../harness/offer-context";
 import { chunkPiVersion } from "../harness/account-worker";
-import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns } from "../harness/accounts";
+import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns, withAstraLimits } from "../harness/accounts";
 import { harnessSkillCatalog, harnessSkillRows, harnessSkillsDir, skillScope } from "../harness/skill-catalog";
 import { dev3ModelOrder, type AgentLiveModels, type LiveModel } from "../../shared/agent-live-models";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
@@ -298,7 +298,7 @@ export const harnessConversationHandlers = {
 		return conversations.replyMarkdown(project, task, params.sessionId, params.entryId);
 	},
 	async listHarnessModels(params: { accountId: string }) {
-		return conversations.models(params.accountId);
+		return withAstraLimits(await conversations.models(params.accountId), params.accountId);
 	},
 	async setHarnessModel(params: { projectId: string; taskId: string; model: HarnessModelRef | null }) {
 		return inChoiceOrder(params, async () => {

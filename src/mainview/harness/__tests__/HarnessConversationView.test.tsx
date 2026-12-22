@@ -3208,17 +3208,41 @@ describe("composer commands and skills (H8 item 6)", () => {
 	it("reads the model list again when a turn ran GPT-6.3 Astra on another window than listed", async () => {
 		const astra = { provider: "openai", id: "gpt-6.3-astra" };
 		request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: { id: "acc-1", label: "Work", email: null, signedIn: true, status: "ready" }, choice: { ...choice, model: astra } } }));
-		request.listHarnessModels.mockResolvedValue([{ ...astra, name: "GPT-6.3 Astra", contextWindow: 600_000, chatgptAstra: true }]);
+		request.listHarnessModels.mockResolvedValue([{ ...astra, name: "GPT-6.3 Astra", contextWindow: 600_000, chatgptAstra: true, limits: { window: 600_000, cleanupAt: 350_000, compactAt: 400_000 } }]);
 		request.getHarnessUsage.mockResolvedValue({ ...NO_USAGE, model: astra, contextTokens: 240_000, replies: 1, limits: { window: 600_000, cleanupAt: 350_000, compactAt: 400_000 } });
 		renderView();
 		const meter = await screen.findByTestId("harness-usage-meter");
-		await waitFor(() => expect(meter).toHaveTextContent("60% context left"));
+		await waitFor(() => expect(meter).toHaveTextContent("40% left until compaction"));
 		const reads = request.listHarnessModels.mock.calls.length;
-		request.listHarnessModels.mockResolvedValue([{ ...astra, name: "GPT-6.3 Astra", contextWindow: 272_000, chatgptAstra: true }]);
+		request.listHarnessModels.mockResolvedValue([{ ...astra, name: "GPT-6.3 Astra", contextWindow: 272_000, chatgptAstra: true, limits: { window: 272_000, cleanupAt: 217_600, compactAt: 255_616 } }]);
 		const stats = { elapsedMs: 0, waitedMs: 0, modelCalls: 1, toolCalls: 0, failedToolCalls: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, subagentTokens: 0, costUsd: null };
 		push({ kind: "turn-stats", runId: "run-9", stats, usage: { ...NO_USAGE, model: astra, contextTokens: 136_000, replies: 2, limits: { window: 272_000, cleanupAt: 217_600, compactAt: 255_616 } } });
-		await waitFor(() => expect(meter).toHaveTextContent("50% context left"));
+		await waitFor(() => expect(meter).toHaveTextContent("47% left until compaction"));
 		expect(request.listHarnessModels.mock.calls.length).toBe(reads + 1);
+	});
+
+	it("moves the meter to compaction on a switch to GPT-6.3 Astra, before its first turn, and back to the window on a switch away", async () => {
+		const astra = { provider: "openai", id: "gpt-6.3-astra" };
+		const other = { provider: "openai", id: "gpt-6.2-sol" };
+		const on = (model: typeof astra) => conversation({ composer: { account: { id: "acc-1", label: "Work", email: null, signedIn: true, status: "ready" }, choice: { ...choice, model } } });
+		request.listHarnessModels.mockResolvedValue([
+			{ ...other, name: "GPT-6.2 Sol", contextWindow: 600_000 },
+			{ ...astra, name: "GPT-6.3 Astra", contextWindow: 600_000, chatgptAstra: true, limits: { window: 600_000, cleanupAt: 350_000, compactAt: 400_000 } },
+		]);
+		request.getHarnessUsage.mockResolvedValue({ ...NO_USAGE, model: other, contextTokens: 189_000, replies: 1 });
+		request.getHarnessConversation.mockResolvedValue(on(other));
+		renderView();
+		const meter = await screen.findByTestId("harness-usage-meter");
+		await waitFor(() => expect(meter).toHaveTextContent("68% context left"));
+		fireEvent.click(screen.getByTestId("harness-settings-chip"));
+		const pick = async (name: RegExp, model: typeof astra) => {
+			request.setHarnessModel.mockResolvedValue(on(model).composer);
+			fireEvent.click(await within(screen.getByTestId("harness-model-shortlist")).findByRole("radio", { name }));
+		};
+		await pick(/Astra/, astra);
+		await waitFor(() => expect(meter).toHaveTextContent("53% left until compaction"));
+		await pick(/Sol/, other);
+		await waitFor(() => expect(meter).toHaveTextContent("68% context left"));
 	});
 
 	it("drops a read that a push overtook: the push is the newer of the two", async () => {

@@ -11,6 +11,7 @@ import {
 	modelFamily,
 } from "../../../shared/harness-context-limits";
 import type { HarnessModelOption } from "../../../shared/harness-conversation";
+import { cachedHarnessModels, loadHarnessModels } from "../../harness/model-lists";
 import type { TFunction } from "../../i18n";
 import { formatTokens } from "../../harness/composer-commands";
 import { api } from "../../rpc";
@@ -172,6 +173,8 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 			(saved) => {
 				setState(saved);
 				onChange(hasCustomLimits(saved.setting));
+				// The composer's list carries GPT-6.3 Astra's token points, which its meter measures against.
+				if (cachedHarnessModels(accountId)) loadHarnessModels(accountId).catch(() => {});
 			},
 			(err) => toast.error(t("harnessAccounts.limitsSaveFailed", { error: errorText(err) }), { source: "settings" }),
 		);

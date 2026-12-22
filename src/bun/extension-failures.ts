@@ -7,10 +7,11 @@ import {
 	type ExtensionFailuresSnapshot,
 } from "../shared/extension-failures";
 import { isValidExtensionId } from "../shared/extensions";
+import { recordExtensionRunFailure } from "./extension-runs";
 
 /**
  * Per-extension failure state, in memory only: a failure exists only while a renderer runs the
- * extension, and every reader (Settings, a future `dev3 extension status`) asks the running app.
+ * extension, and every reader (Settings, `dev3 extension status`) asks the running app.
  * Why no file: `decisions/2026/12/09/extension-failure-channel.md`.
  */
 const records = new Map<string, ExtensionFailureRecord>();
@@ -27,6 +28,7 @@ export function recordExtensionFailureReport(raw: unknown, now = new Date()): st
 	// Re-inserted, so the Map's order is least recently failed first.
 	records.delete(report.extensionId);
 	records.set(report.extensionId, next);
+	recordExtensionRunFailure(report, now);
 	while (records.size > EXTENSION_FAILURE_RECORD_LIMIT) records.delete(records.keys().next().value!);
 	return report.extensionId;
 }

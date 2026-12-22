@@ -309,9 +309,14 @@ export type AppRPCSchema = {
 				params: ExtensionFailureReport;
 				response: void;
 			};
-			/** A renderer has the extension's plugin running, which ends its current failure. */
+			/** A renderer has the extension's plugin running, which ends its current failure; `waiting` when it has not started yet. */
 			reportExtensionLoaded: {
-				params: { id: string };
+				params: { id: string; codeHash?: string; waiting?: boolean };
+				response: void;
+			};
+			/** A renderer drew one of the extension's items without a crash; sent once per item and load. */
+			reportExtensionRendered: {
+				params: { id: string; codeHash?: string; itemId: string };
 				response: void;
 			};
 			getEpics: {
@@ -2804,6 +2809,8 @@ export type AppRPCSchema = {
 			spacesUpdated: { file: SpacesFile };
 			/** An extension failed, started cleanly after a failure, or was removed: its record, null once gone. */
 			extensionFailuresChanged: { extensionId: string; record: ExtensionFailureRecord | null };
+			/** `dev3 extension dev` only: the page loads again, with the extension's new version. */
+			reloadWindow: Record<string, never>;
 			epicsUpdated: { file: EpicsFile };
 			taskSound: { status: TaskSoundStatus; taskId: string };
 			ptyDied: { taskId: string };

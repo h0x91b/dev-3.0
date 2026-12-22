@@ -1,4 +1,4 @@
-import { type HarnessEffortDefaults, type HarnessModelRef, isHarnessThinkingLevel } from "../../shared/harness-conversation";
+import { type HarnessEffortDefaults, type HarnessModelOption, type HarnessModelRef, isHarnessThinkingLevel } from "../../shared/harness-conversation";
 /**
  * dev3 harness accounts on disk: `<root>/accounts.json` and one agent dir per account,
  * `<root>/<id>/` (the harness worker's `PI_CODING_AGENT_DIR`: auth.json, models.json, settings.json).
@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AWS_FILE_ENV_KEYS, bedrockProfileEnv } from "../../shared/aws-profiles";
-import { type HarnessContextLimitsSetting, type HarnessContextLimitsState, parseContextLimitsSetting } from "../../shared/harness-context-limits";
+import { chatgptAstraPoints, type HarnessContextLimitsSetting, type HarnessContextLimitsState, parseContextLimitsSetting } from "../../shared/harness-context-limits";
 import { harnessAccountEmail, type HarnessAccountInfo, type HarnessAccountsState, parseHarnessSignIns, type HarnessSignIn } from "../../shared/harness-accounts";
 import { createLogger } from "../logger";
 import { DEV3_HOME } from "../paths";
@@ -122,6 +122,25 @@ export function readPiCompactionReserve(id: string, root: string = defaultHarnes
 		if (reserve !== null) models[key] = reserve;
 	}
 	return { global: tokenCount(compaction?.reserveTokens), models };
+}
+
+/** The account's own pi settings switched automatic compaction off. */
+export function piCompactionOff(id: string, root: string = defaultHarnessAccountsRoot()): boolean {
+	const settings = readJson(join(harnessAccountDir(root, id), "settings.json")) as { compaction?: { enabled?: unknown } } | null;
+	return settings?.compaction?.enabled === false;
+}
+
+/** The account's models with the token points GPT-6.3 Astra on ChatGPT runs on, so a view knows them before its first turn. */
+export function withAstraLimits(models: readonly HarnessModelOption[], id: string, root: string = defaultHarnessAccountsRoot()): HarnessModelOption[] {
+	if (!models.some((model) => model.chatgptAstra)) return [...models];
+	const setting = readHarnessContextLimits(id, root);
+	const reserve = readPiCompactionReserve(id, root);
+	const off = piCompactionOff(id, root);
+	return models.map((model) => {
+		if (!model.chatgptAstra || !model.contextWindow) return model;
+		const key = `${model.provider}/${model.id}`;
+		return { ...model, limits: chatgptAstraPoints(setting, key, model.contextWindow, { off, reserve: reserve.models[key] ?? reserve.global }) };
+	});
 }
 
 /** The account's sign-ins, from its own auth.json; an email the token lacks comes from dev3's profile lookup. */

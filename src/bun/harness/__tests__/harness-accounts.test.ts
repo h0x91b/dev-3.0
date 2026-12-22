@@ -20,6 +20,7 @@ import {
 	listHarnessAccounts,
 	readHarnessContextLimits,
 	readPiCompactionReserve,
+	withAstraLimits,
 	registerHarnessAccount,
 	removeHarnessAccount,
 	renameHarnessAccount,
@@ -561,6 +562,21 @@ describe("context limits (H10c)", () => {
 			JSON.stringify({ compaction: { reserveTokens: 4096, modelOverrides: { "anthropic/a": { reserveTokens: 1000 }, "anthropic/b": { keepRecentTokens: 5 } } } }),
 		);
 		expect(readPiCompactionReserve(id, root)).toEqual({ global: 4096, models: { "anthropic/a": 1000 } });
+	});
+
+	it("adds GPT-6.3 Astra's token points to the ChatGPT listing alone, from the account's limits and its own pi settings", () => {
+		const id = signedInAccount();
+		const astra = { provider: "openai", id: "gpt-6.3-astra", name: "Astra", contextWindow: 600_000, chatgptAstra: true as const };
+		const others = [{ provider: "openai", id: "sol", name: "Sol", contextWindow: 600_000 }, { ...astra, provider: "vercel", chatgptAstra: undefined }];
+		const points = () => withAstraLimits([...others, astra], id, root)[2].limits;
+		expect(withAstraLimits([...others, astra], id, root)).toEqual([...others, { ...astra, limits: { window: 600_000, cleanupAt: 350_000, compactAt: 400_000 } }]);
+		writeHarnessContextLimits(id, { models: { "openai/gpt-6.3-astra": { soft: 0.3, hard: 0.5 } } }, root);
+		expect(points()).toEqual({ window: 600_000, cleanupAt: 180_000, compactAt: 300_000 });
+		const pi = (compaction: object) => writeFileSync(join(harnessAccountDir(root, id), "settings.json"), JSON.stringify({ compaction }));
+		pi({ reserveTokens: 100_000 });
+		expect(points()?.compactAt).toBe(500_000);
+		pi({ reserveTokens: 100_000, enabled: false });
+		expect(points()?.compactAt).toBeNull();
 	});
 });
 
