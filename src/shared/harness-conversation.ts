@@ -56,7 +56,7 @@ export const ABORTABLE_TOOLS: ReadonlySet<string> = new Set(["bash", SUBAGENT_TO
 
 /** One subagent as its parent's stored result describes it: what its card shows once the turn is over. */
 export interface HarnessSubagentSummary {
-	/** `<parent run>:sub:<spawn>`: the transcript RPC's key and the inspector's tab id. Results stored before v1.67 may repeat theirs. */
+	/** `<parent run>:sub:<spawn>` (`<entry>.<spawn>` after a planned restart): the transcript RPC's key and the inspector's tab id. Results stored before v1.67 may repeat theirs. */
 	subagentId: string;
 	/** The stored result's pi entry id; absent on a result pushed before it was stored. Names that one result even when an old id repeats. */
 	entryId?: string;

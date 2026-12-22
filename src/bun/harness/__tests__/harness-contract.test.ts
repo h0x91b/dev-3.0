@@ -87,6 +87,7 @@ const SCENARIOS = [
 	"live-approvals",
 	"subagents",
 	"subagent-confirms",
+	"subagent-restart",
 	"memory",
 	"memory-leak",
 	"sign-in",
@@ -2792,6 +2793,65 @@ describe("one-shot subagents (H9)", () => {
 		// The fake serves no Codex turns: a request reaching it proves the child resolved the model and called it.
 		expect(catalog.strays).toContain("/backend-api/codex/responses");
 		expect(catalog.stored[0].details.usage).toMatchObject({ billing: "subscription" });
+	});
+});
+
+describe("subagents across an app update (issue 2918)", () => {
+	interface Phase {
+		outcome: string;
+		next: string | null;
+		results: { id: string; outcome: string; error: string | null; file: string | null }[];
+		started: string[];
+		runs: number;
+		digests: Record<string, string>;
+		childRequests: number;
+		liveSessions: number;
+	}
+	interface Out {
+		"same-build": Phase;
+		work: Phase;
+		"first-update": Phase;
+		"second-update": Phase;
+		taken: { first: string; duplicate: { outcome: string; error: string; requests: number }; untouched: boolean; files: number };
+		storage: { outcome: string; error: string; requests: number };
+	}
+	const out = () => output<Out>("subagent-restart");
+
+	it("starts every child of a reply that two updates interrupt, in batches and alone, as an unbroken reply does", () => {
+		// 14 children, an update, 4 + 4 + 1 + 1, another update, 4 + 4, then 4 for the next message.
+		expect([out().work, out()["first-update"], out()["second-update"], out()["same-build"]].map((phase) => [phase.results.length, phase.childRequests])).toEqual([[14, 14], [24, 10], [36, 12], [36, 36]]);
+		for (const phase of [out()["second-update"], out()["same-build"]]) {
+			expect(phase).toMatchObject({ outcome: "settled", next: "settled", runs: 2 });
+			expect(phase.results.filter((result) => result.outcome !== "settled")).toEqual([]);
+		}
+	});
+
+	it("gives each child an id and a session file of its own, and leaves the earlier ones as they were", () => {
+		const last = out()["second-update"];
+		expect(new Set(last.results.map((result) => result.id)).size).toBe(36);
+		expect(new Set(last.results.map((result) => result.file)).size).toBe(36);
+		expect(Object.keys(last.digests)).toHaveLength(36);
+		expect(last.digests).toMatchObject(out().work.digests);
+		expect(last.digests).toMatchObject(out()["first-update"].digests);
+	});
+
+	it("keeps no child session alive in the worker", () => {
+		// The conservative GC may still hold one, as in the memory scenario.
+		expect(out()["second-update"].liveSessions).toBeLessThanOrEqual(2);
+		expect(out()["same-build"].liveSessions).toBeLessThanOrEqual(2);
+	});
+
+	it("still refuses a session id that is taken, before any model request and without touching the stored session", () => {
+		expect(out().taken).toEqual({
+			first: "settled",
+			duplicate: { outcome: "error", error: "subagent session taken-sub-1 already exists; it was left as it is and nothing ran", requests: 0 },
+			untouched: true,
+			files: 1,
+		});
+	});
+
+	it("names a storage failure as one, without the user's paths", () => {
+		expect(out().storage).toEqual({ outcome: "error", error: "could not create the subagent's session file: ENOTDIR (mkdir)", requests: 0 });
 	});
 });
 

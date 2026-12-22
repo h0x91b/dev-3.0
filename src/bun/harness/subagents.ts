@@ -76,7 +76,7 @@ export interface SubagentNotRun {
 /** The tool result's details: what the parent transcript records of a child, and what the meter adds. */
 export interface SubagentDetails {
 	/**
-	 * The child's run id, `<parent run>:sub:<spawn>`: unique in the task and stored, so stable across reloads (the
+	 * The child's run id, `<parent run>:sub:<spawn>` (`SubagentPool.nextSpawn`): unique in the task and stored, so stable across reloads (the
 	 * inspector's tab id). Never the tool call id, which providers may repeat or leave empty (review 2676 W1).
 	 */
 	subagentId: string;
@@ -117,7 +117,7 @@ export type StartChildTurn = (request: HarnessTurnRequest, onEvent: (event: Harn
  * pi's session id for one spawn: unique per parent run and spawn, never derived from the tool call id alone, which
  * some providers send empty or repeat (review 2665 W1). The child's file is found through `details.sessionFile`.
  */
-export function subagentSessionId(parentSessionId: string, parentRunId: string, spawn: number): string {
+export function subagentSessionId(parentSessionId: string, parentRunId: string, spawn: string): string {
 	return `${parentSessionId}-sub-${createHash("sha256").update(`${parentRunId}:${spawn}`).digest("hex").slice(0, 16)}`;
 }
 
@@ -155,7 +155,7 @@ export function subagentThinkingLevelError(
 /** The child's turn: the parent's account, worktree, trust and approvals, with a clean context and its own session. */
 export function subagentRequest(
 	parent: HarnessTurnRequest,
-	spawn: number,
+	spawn: string,
 	params: SubagentParams,
 	model: { provider: string; id: string } | undefined,
 	parentSessionFile: string | undefined,
@@ -203,12 +203,13 @@ export class SubagentPool {
 	/** A child did not stop within its grace, or still held its session when the turn closed (review 2665 W3). */
 	hung = false;
 
-	constructor(private readonly size: number = MAX_LIVE_SUBAGENTS) {}
+	/** `resumedAt`: the session entry a planned restart resumed from. The run id stays, while this count starts over. */
+	constructor(private readonly size: number = MAX_LIVE_SUBAGENTS, private readonly resumedAt?: string) {}
 
-	/** Numbers each spawn of the turn, in call order. */
-	nextSpawn(): number {
+	/** Names each spawn of the run, in call order: `3`, or `<entry>.3` after a planned restart, whose first pool already used `3`. */
+	nextSpawn(): string {
 		this.spawned += 1;
-		return this.spawned;
+		return this.resumedAt ? `${this.resumedAt}.${this.spawned}` : String(this.spawned);
 	}
 
 	/** Resolves true once a slot is free, false when the turn stopped first. */
