@@ -139,12 +139,12 @@ let lastStamp = 0;
 /**
  * Queues `text`; the name sorts by arrival, and an exclusive create never overwrites another message.
  * `first` puts it ahead of everything already waiting (a task's description, decision B). `user` files the user's own
- * message, under the composer's limits instead of the traffic bound.
+ * message, under the composer's limits instead of the traffic bound. `id` is the sender's own, for a repeatable delivery.
  */
 export function enqueueInbox(
 	dir: string,
 	text: string,
-	options: { now?: Date; first?: boolean; origin?: HarnessInboxOrigin; user?: { images?: HarnessPromptImage[]; pieces?: PromptPiece[] } } = {},
+	options: { id?: string; now?: Date; first?: boolean; origin?: HarnessInboxOrigin; user?: { images?: HarnessPromptImage[]; pieces?: PromptPiece[] } } = {},
 ): InboxMessage {
 	const now = options.now ?? new Date();
 	const files = inboxFiles(dir);
@@ -165,7 +165,7 @@ export function enqueueInbox(
 	const full = own ? count >= MAX_USER_INBOX_MESSAGES || bytes > MAX_USER_INBOX_BYTES : count >= MAX_INBOX_MESSAGES || bytes > MAX_INBOX_BYTES;
 	if (full) throw new HarnessInboxFullError(count);
 	const message: InboxMessage = {
-		id: randomUUID(),
+		id: options.id ?? randomUUID(),
 		at: now.toISOString(),
 		text,
 		...(own ? { from: "user" as const, ...(options.user?.images?.length ? { images: options.user.images } : {}), ...(options.user?.pieces?.length ? { pieces: options.user.pieces } : {}) } : {}),
@@ -193,6 +193,11 @@ export function fileNotice(dir: string, id: string, text: string, part: HarnessN
 	const stamp = (lastStamp = Math.max(now.getTime(), lastStamp + 1));
 	writeFileSync(join(inboxPath(dir), inboxFileName(stamp, id)), JSON.stringify(message), { flag: "wx" });
 	return message;
+}
+
+/** The ids of the messages filed now: one directory read, cheap enough to repeat while a turn runs. */
+export function inboxFileIds(dir: string): string[] {
+	return inboxFiles(dir).map((name) => inboxFileId(name) as string);
 }
 
 function inboxFileOf(dir: string, id: string): string | null {
@@ -254,18 +259,19 @@ export function inQueueOrder<T extends { id: string }>(messages: readonly T[], o
 /**
  * What the ledger says about queued messages: `taken` ones are not sent again; `settled` ones belong
  * to a turn that has ended, so their files can go. A run with no `run-end` may still be running, or
- * died with dev3 not knowing whether pi had them: taken, at most once.
+ * died with dev3 not knowing whether pi had them: taken, at most once, until `returnLostSteers` finds pi never did.
  */
 export function inboxLedgerState(records: LedgerRecord[]): { taken: Set<string>; settled: Set<string> } {
 	const ends = new Map<string, Extract<LedgerRecord, { type: "run-end" }>>();
 	for (const record of records) if (record.type === "run-end") ends.set(record.runId, record);
+	const returned = new Set(records.flatMap((record) => (record.type === "steers-returned" ? record.inbox.map((id) => `${record.runId} ${id}`) : [])));
 	const taken = new Set<string>();
 	const settled = new Set<string>();
 	for (const record of records) {
 		if (record.type === "steer") {
 			// pi never took it: it waits in the queue again, like a message whose turn never reached the prompt.
 			const end = ends.get(record.runId);
-			if (end?.steersUndelivered?.includes(record.inbox)) continue;
+			if (end?.steersUndelivered?.includes(record.inbox) || returned.has(`${record.runId} ${record.inbox}`)) continue;
 			taken.add(record.inbox);
 			if (end) settled.add(record.inbox);
 			continue;
@@ -296,9 +302,12 @@ export function readInbox(
 	const { taken, settled } = inboxLedgerState(records);
 	const now = options.now ?? Date.now();
 	const waiting: InboxMessage[] = [];
+	const seen = new Set<string>();
 	for (const name of inboxFiles(dir)) {
 		const path = join(inboxPath(dir), name);
 		const id = inboxFileId(name);
+		// Two dev3 processes may file one scheduled message at the same moment: it is still one message.
+		if (id && seen.has(id)) continue;
 		if (id && taken.has(id)) {
 			if (settled.has(id)) rmSync(path, { force: true });
 			continue;
@@ -332,6 +341,7 @@ export function readInbox(
 			options.onDrop?.({ id: message.id, reason: "oversized", bytes });
 			continue;
 		}
+		seen.add(message.id);
 		waiting.push(message);
 	}
 	return waiting;

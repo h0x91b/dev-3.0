@@ -49,7 +49,7 @@ export function useMessageOffer(projectId: string, taskId: string, offerId: stri
 	}, [load]);
 
 	const recipient = offer?.recipient;
-	const settled = offer?.state.kind === "sent" || offer?.state.kind === "unknown";
+	const settled = offer?.state.kind === "sent" || offer?.state.kind === "typed" || offer?.state.kind === "unknown";
 	useEffect(() => {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const refresh = () => {

@@ -19,7 +19,7 @@ const tasksFile = join(dataDir, "tasks.json");
 
 type Agent = { task: string; pane: string; proc: string; session: string; role: "main" | "agent" };
 type Held = { task: string; pane: string; text: string; verify?: () => Promise<string | null> };
-const world = vi.hoisted(() => ({ agents: [] as Agent[], held: [] as Held[], inbox: [] as Array<{ task: string; text: string }>, native: false, toasts: [] as string[] }));
+const world = vi.hoisted(() => ({ agents: [] as Agent[], held: [] as Held[], inbox: [] as Array<{ task: string; text: string; origin?: unknown }>, native: false, toasts: [] as string[] }));
 
 const authorOf = (a: Agent): ScheduledMessageAuthor => ({ paneId: a.pane, sessionId: a.session, paneToken: "srv", agentProcess: a.proc });
 
@@ -64,7 +64,7 @@ vi.mock("../rpc-handlers", () => ({
 }));
 vi.mock("../rpc-handlers/shared", () => ({ pushCliToast: vi.fn() }));
 vi.mock("../rpc-handlers/harness-conversation", () => ({
-	enqueueHarnessPrompt: vi.fn(async (task: Task, text: string) => { world.inbox.push({ task: task.id, text }); return { id: "i" }; }),
+	enqueueHarnessPrompt: vi.fn(async (task: Task, text: string, options?: { origin?: unknown }) => { world.inbox.push({ task: task.id, text, origin: options?.origin }); return { id: "i" }; }),
 }));
 vi.mock("../coordinator-obligations", () => ({ coordinatorTrailer: vi.fn(async () => "") }));
 vi.mock("../path-refs-agent", () => ({ absolutizeSenderPaths: vi.fn(async (text: string) => text) }));
@@ -346,7 +346,12 @@ describe("exact agents", () => {
 		await tickAt(HOUR);
 		await tickAt(HOUR + 60_000);
 		expect(world.inbox).toHaveLength(1);
-		expect(world.inbox[0]).toMatchObject({ task: COORD, text: expect.stringContaining(NOTE) });
+		expect(world.inbox[0]).toMatchObject({
+			task: COORD,
+			text: expect.stringContaining(NOTE),
+			// Recorded as the agent's own reminder: a busy conversation takes it at its next step.
+			origin: { kind: "agent-message", from: { kind: "reminder" }, subject: expect.stringContaining("No reply from"), body: expect.stringContaining("[dev3 reply reminder]") },
+		});
 		setOwnHarnessEnabled(false);
 	});
 });

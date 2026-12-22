@@ -69,7 +69,8 @@ import { noticeRefused, noticeText, type QuestionNotice, questionsAskedAfter, qu
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
 import { checkedAnchor, checkedDiscussionText, checkedMessageId, discussionNotices, discussionsAfter, discussionsView, discussionThreads, leftToAnswer, newDiscussionId, unansweredRead } from "./discussions";
 import { createLogger } from "../logger";
-import { enqueueInbox, fileNotice, type HarnessNoticePart, type InboxDrop, type InboxLogRecord, type InboxMessage, inboxBatch, inboxLedgerState, inboxPrompt, inQueueOrder, MAX_INBOX_MESSAGE_CHARS, noticePartOf, readInbox, readInboxLog, readInboxMessage, readQueueSettings, removeInboxMessages, rewriteInboxMessage, writeQueueSettings } from "./inbox";
+import { enqueueInbox, fileNotice, type HarnessNoticePart, type InboxDrop, type InboxLogRecord, type InboxMessage, inboxBatch, inboxFileIds, inboxLedgerState, inboxPrompt, inQueueOrder, MAX_INBOX_MESSAGE_CHARS, noticePartOf, readInbox, readInboxLog, readInboxMessage, readQueueSettings, removeInboxMessages, rewriteInboxMessage, writeQueueSettings } from "./inbox";
+import { returnLostSteers } from "./lost-steers";
 import { batchParts, pastedTextOf, splitComposedPrompt, withUserParts } from "./user-parts";
 import { checkPromptPastes, composePrompt } from "./prompt-pastes";
 import { HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn, type HarnessTaskTurn } from "./run-turn";
@@ -623,6 +624,8 @@ const log = createLogger("harness");
 
 /** Batches one drain may try: each window refusal re-batches, and each message too big alone is dropped. */
 const DRAIN_ROUNDS = 32;
+/** How often a running turn looks for messages another dev3 process filed. */
+const INBOX_WATCH_MS = 1_000;
 
 const thousands = (n: number) => n.toLocaleString("en-US");
 
@@ -1270,7 +1273,7 @@ export class HarnessConversations {
 	}
 
 	/**
-	 * Other agents' waiting messages go into the running turn at its next step, as the user's Enter does, in queue order
+	 * Waiting messages of other agents, and reminders this one set, go into the running turn at its next step, in queue order
 	 * and as one turn's traffic at a time: what does not fit waits for pi to take the ones before it. Only a message dev3
 	 * recorded a sender for; the user's own queue and other traffic still go after the run. Returns whether any went.
 	 */
@@ -1453,12 +1456,13 @@ export class HarnessConversations {
 	 * and drains the inbox now if no turn runs here; a running turn drains it as it ends (H4a-2).
 	 * `first` puts it ahead of what already waits: a task's description is its first message.
 	 * `hold` only files it: a hibernated task answers it when it wakes.
+	 * `id` is the sender's own: a delivery repeated after a crash, or by another dev3, files nothing twice.
 	 */
 	enqueue(
 		project: StorageProject & { id: string },
 		task: ConversationTask,
 		text: string,
-		options: { first?: boolean; origin?: HarnessInboxOrigin; hold?: boolean } = {},
+		options: { first?: boolean; origin?: HarnessInboxOrigin; hold?: boolean; id?: string } = {},
 	): { id: string } {
 		this.assertEnabled();
 		if (!options.hold && this.closing.has(task.id)) throw new Error("This harness task is being stopped: it takes no messages");
@@ -1467,7 +1471,9 @@ export class HarnessConversations {
 		if (message.length > MAX_INBOX_MESSAGE_CHARS) throw new Error(`A message is limited to ${MAX_INBOX_MESSAGE_CHARS} characters`);
 		// Sweeps the files of answered messages first, so they do not count against the inbox's bound.
 		this.waiting(project, task);
-		const { id } = enqueueInbox(this.dir(project, task.id), message, { first: options.first, origin: options.origin });
+		const dir = this.dir(project, task.id);
+		const known = options.id !== undefined && (inboxFileIds(dir).includes(options.id) || inboxLedgerState(readLedger(dir)).taken.has(options.id));
+		const id = known ? (options.id as string) : enqueueInbox(dir, message, { id: options.id, first: options.first, origin: options.origin }).id;
 		// Another agent's message steers a running turn; idle, it goes as the next one.
 		const steered = !options.hold && this.steerAgentMessages(project, task);
 		this.pushQueued(project, task);
@@ -2245,6 +2251,13 @@ export class HarnessConversations {
 				return false;
 			}
 		}
+		if (latest && !latest.end && latest.steers.length && !this.turns.has(task.id)) {
+			const acquired = acquireRunLock(dir, randomUUID());
+			if (!acquired.ok) return false;
+			let returned: string[];
+			try { returned = returnLostSteers(dir, task.id); } finally { acquired.lock.release(); }
+			if (returned.length) this.pushQueued(project, task);
+		}
 		if (!latest?.start.checkpoint || latest.end || latest.marked("cancelled") || latest.marked("shutdown")) return false;
 		return this.retry(project, task, latest.start.runId, true);
 	}
@@ -2530,6 +2543,21 @@ export class HarnessConversations {
 			const open = this.openQuestions(this.dir(project, task.id));
 			return open.length ? { open } : {};
 		};
+		// Another dev3 can file a message while this one runs the turn: only its file says so.
+		let inboxWatch: ReturnType<typeof setInterval> | undefined;
+		const watchInbox = () => {
+			const dir = this.dir(project, task.id);
+			let seen = new Set(inboxFileIds(dir));
+			inboxWatch = setInterval(() => {
+				const now = inboxFileIds(dir);
+				const arrived = now.some((id) => !seen.has(id) && !entry.steers.has(id));
+				seen = new Set(now);
+				if (!arrived || this.turns.get(task.id) !== entry) return;
+				this.steerAgentMessages(project, task);
+				this.pushQueued(project, task);
+			}, INBOX_WATCH_MS);
+			inboxWatch.unref?.();
+		};
 		const turn = context.then((extra) => runHarnessTaskTurn({
 			...extra,
 			dev3Home: this.deps.dev3Home,
@@ -2643,6 +2671,7 @@ export class HarnessConversations {
 				// A queue a Stop held is held no longer: an open tray hears it now goes after this run.
 				if (this.steerAgentMessages(project, task) || this.waiting(project, task).length > 0) this.pushQueued(project, task);
 				void this.deliverNotices(project, task);
+				watchInbox();
 				started(runId);
 			},
 			onEvent: (event) => {
@@ -2652,6 +2681,7 @@ export class HarnessConversations {
 		}));
 		// What arrived during a turn pi answered goes out as the next one. A stopped turn, or one that never
 		// reached pi (refused, failed), drains nothing: the next would end the same way, again and again.
+		void turn.catch(() => {}).finally(() => clearInterval(inboxWatch));
 		const after = (answered: boolean): boolean => answered && entry.runId !== null && !entry.stoppedBy;
 		void turn
 			.then(

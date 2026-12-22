@@ -92,8 +92,9 @@ const ROLE_LABEL_KEYS: Record<string, TranslationKey> = {
 	"board-cleanup": "createTask.taskTypeCleanup",
 };
 
-/** Who sent another agent's message: the coordinator speaks for the user, so it gets its own hue. */
-function trafficSpeaker(part: HarnessAgentMessagePart): "coordinator" | "peer" {
+/** Who sent an agent's message: the coordinator speaks for the user, so it gets its own hue; a reminder is this agent's own. */
+function trafficSpeaker(part: HarnessAgentMessagePart): "coordinator" | "peer" | "agent" {
+	if (part.from.kind === "reminder") return "agent";
 	return part.from.kind === "task" && part.from.role === "coordinator" ? "coordinator" : "peer";
 }
 
@@ -102,6 +103,7 @@ const MESSAGE_CARD = `min-w-0 ${HARNESS_MEASURE} rounded-[0.625rem] border-s-[3p
 
 const TRAFFIC_TONE = {
 	coordinator: { card: "border-role-coordinator bg-role-coordinator/[0.06]", ink: "text-role-coordinator", pill: "bg-role-coordinator/15" },
+	agent: { card: "border-role-agent bg-role-agent/[0.06]", ink: "text-role-agent", pill: "bg-role-agent/15" },
 	peer: { card: "border-agent bg-agent/[0.06]", ink: "text-agent", pill: "bg-agent/15" },
 } as const;
 
@@ -118,10 +120,14 @@ function TrafficCard({ part, projectId, taskId }: { part: HarnessAgentMessagePar
 	return (
 		<article className={`${MESSAGE_CARD} ${tone.card}`} {...{ [CHAT_SEARCH_ATTR]: "" }} data-testid="harness-traffic-message" data-speaker={trafficSpeaker(part)}>
 			<h3 className={`flex min-w-0 items-center gap-1.5 text-xs ${tone.ink}`}>
-				<HarnessIcon name="messages-square" className="h-3.5 w-3.5 shrink-0" />
+				<HarnessIcon name={from.kind === "reminder" ? "bell" : "messages-square"} className="h-3.5 w-3.5 shrink-0" />
 				<span className="shrink-0 font-semibold">
-					{t("harness.trafficFrom")}{" "}
-					{from.kind === "task" ? <TaskRefText text={from.ref} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} /> : from.label}
+					{from.kind === "reminder" ? t("harness.ownReminder") : (
+						<>
+							{t("harness.trafficFrom")}{" "}
+							{from.kind === "task" ? <TaskRefText text={from.ref} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} /> : from.label}
+						</>
+					)}
 				</span>
 				{from.kind === "task" && from.title && <span className="min-w-0 truncate font-medium">{from.title}</span>}
 				{role && <span className={`shrink-0 rounded-full px-1.5 py-px text-dense font-semibold uppercase tracking-wide ${tone.pill}`}>{roleKey ? t(roleKey) : role}</span>}

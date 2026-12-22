@@ -20,18 +20,28 @@
  * sidesteps that without ever moving the process.
  * See decisions/2026/07/06/no-chdir-pin-child-cwd.md.
  *
+ * An `env` value of ENV_UNSET takes the variable away from the child, the inherited one included. Bun has no such value
+ * and refuses to start a process with it.
+ *
  * RULE: Never use Bun.spawn / Bun.spawnSync directly — always use these.
  */
 
+import { ENV_UNSET } from "../shared/agent-accounts";
 import { registerCurrentPreparationSpawn } from "./preparation-runtime";
 import { DEV3_HOME } from "./paths";
+
+function childEnv(overrides: Record<string, string | undefined> = {}): Record<string, string | undefined> {
+	const env = { ...process.env, ...overrides };
+	for (const [key, value] of Object.entries(overrides)) if (value === ENV_UNSET) delete env[key];
+	return env;
+}
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function withDefaults(opts?: any) {
 	return {
 		...opts,
 		cwd: opts?.cwd ?? DEV3_HOME,
-		env: { ...process.env, ...(opts?.env ?? {}) },
+		env: childEnv(opts?.env ?? undefined),
 	};
 }
 

@@ -488,10 +488,11 @@ describe("message.send / message.schedule — the subject gate", () => {
 			sourceChatProof: harnessSenderEnv(task.id, first).DEV3_CHAT_PROOF,
 		};
 		expect((await handleRequest(makeRequest("message.schedule", params))).ok).toBe(true);
-		expect(vi.mocked(scheduleMessage).mock.lastCall?.[2]).toMatchObject({ target: { kind: "pane", paneId: `dev3-${first}` }, source: null });
+		expect(vi.mocked(scheduleMessage).mock.lastCall?.[2]).toMatchObject({ target: { kind: "pane", paneId: `dev3-${first}` }, source: null, selfReminder: true });
 		const agentHandle = `dev3-${second}`;
 		expect((await handleRequest(makeRequest("message.schedule", { ...params, agentHandle }))).ok).toBe(true);
 		expect(vi.mocked(scheduleMessage).mock.lastCall?.[2]).toMatchObject({ target: { kind: "pane", paneId: agentHandle }, source: { chatId: first } });
+		expect(vi.mocked(scheduleMessage).mock.lastCall?.[2]).not.toHaveProperty("selfReminder");
 	});
 
 	it("applies the same gate to a scheduled message", async () => {
@@ -4947,6 +4948,29 @@ describe("message.send — the sender's role travels to the envelope", () => {
 		const queued = await queue({ sourceDev3Proof: proof });
 		expect(queued?.source).toMatchObject({ taskId: SENDER, dev3Agent: true, role: "coordinator" });
 		expect(JSON.stringify(vi.mocked(scheduleMessage).mock.calls)).not.toContain(proof);
+	});
+
+	it("stamps a dev3 agent's own reminder only on proof: a forged or missing one, or another task's, stays unsigned", async ({ onTestFinished }) => {
+		setOwnHarnessEnabled(true);
+		onTestFinished(() => setOwnHarnessEnabled(false));
+		const own = makeTask({ id: SENDER, seq: 1, agentId: "builtin-dev3" });
+		vi.mocked(data.loadProjects).mockResolvedValue([makeProject()]);
+		vi.mocked(data.loadVirtualProjects).mockResolvedValue([]);
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		vi.mocked(data.loadTasks).mockResolvedValue([own]);
+		vi.mocked(data.getTask).mockResolvedValue(own);
+		vi.mocked(scheduleMessage).mockImplementation(async (_project, task) => task as never);
+		const at = new Date(Date.now() + 3_600_000).toISOString();
+		const stamped = async (extra: Record<string, unknown>) => {
+			const params = { subject: "later", taskId: SENDER, projectId: "proj-1", sourceTaskId: SENDER, text: "check CI", ...extra };
+			expect((await handleRequest(makeRequest("message.schedule", { ...params, at }))).ok).toBe(true);
+			expect((await handleRequest(makeRequest("message.send", params))).ok).toBe(true);
+			return [vi.mocked(scheduleMessage).mock.lastCall?.[2]?.selfReminder, vi.mocked(sendMessageImmediately).mock.lastCall?.[4]?.selfReminder];
+		};
+		expect(await stamped({ sourceDev3Proof: dev3AgentProofEnv(SENDER).DEV3_AGENT_PROOF })).toEqual([true, true]);
+		for (const unproven of [{}, { sourceDev3Proof: "f".repeat(64) }, { sourceDev3Proof: dev3AgentProofEnv(TARGET).DEV3_AGENT_PROOF }, { sourceTaskId: undefined, sourceDev3Proof: dev3AgentProofEnv(SENDER).DEV3_AGENT_PROOF }]) {
+			expect(await stamped(unproven), JSON.stringify(unproven)).toEqual([undefined, undefined]);
+		}
 	});
 
 	it("makes only a verified coordinator writing to another task choose --remind-me-in, and touches nothing when it did not", async () => {

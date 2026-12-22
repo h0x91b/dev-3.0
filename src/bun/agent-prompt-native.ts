@@ -214,6 +214,18 @@ async function bindPane(task: Task, paneId: string): Promise<NativeTaskTerminal 
 }
 
 /**
+ * Make a native pane writable for `deliverPaneInput`, which neither binds nor claims: a user's click may do both.
+ * A lease another dev3 process holds stays there; the program is forwarded to it.
+ */
+export async function openNativePaneForInput(task: Task, paneId: string): Promise<boolean> {
+	const terminal = await bindPane(task, paneId);
+	if (!terminal) return false;
+	const owner = await resolvePaneOwner(terminal);
+	if (owner.kind === "vacant") return (await terminal.claimHostWriter()) === "writer";
+	return owner.kind === "local" || owner.kind === "peer";
+}
+
+/**
  * Perform a delivery in THIS process, which must hold the writer lease.
  *
  * The owner-side half of the forwarding hop, and deliberately a dead end: it

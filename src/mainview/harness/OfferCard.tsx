@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { MessageOfferView, OfferBlockReason } from "../../shared/message-offers";
+import type { MessageOfferView, OfferBlockReason, OfferNotSentReason } from "../../shared/message-offers";
 import type { TranslationKey } from "../i18n";
 import { useT } from "../i18n";
 import { TaskSeqLink } from "../components/TaskSeqLink";
@@ -22,6 +22,18 @@ const BLOCKED: Record<OfferBlockReason, TranslationKey> = {
 	"approval-open": "messageOffer.blocked.approvalOpen",
 	"source-closed": "messageOffer.blocked.sourceClosed",
 };
+const NOT_SENT: Record<Exclude<OfferNotSentReason, "refused">, TranslationKey> = {
+	busy: "messageOffer.notSent.busy",
+	changed: "messageOffer.notSent.changed",
+	blocked: "messageOffer.notSent.blocked",
+	unreached: "messageOffer.notSent.unreached",
+	dropped: "messageOffer.notSent.dropped",
+	"no-agent": "messageOffer.notSent.noAgent",
+	prompt: "messageOffer.notSent.prompt",
+	draft: "messageOffer.notSent.draft",
+	scrolled: "messageOffer.notSent.scrolled",
+	terminal: "messageOffer.notSent.terminal",
+};
 const SENT = { started: "messageOffer.sentStarted", steered: "messageOffer.sentSteered", answered: "messageOffer.sentAnswered" } as const;
 
 export function offerTaskLabel({ seq, variantIndex }: MessageOfferView["recipient"]): string {
@@ -38,7 +50,8 @@ function SendIcon() {
 
 /**
  * An inline task button (`offer_task_message`): the recipient, the whole text, and one button that sends it as the
- * user, without leaving the chat. A terminal dev3 cannot reach gets a quiet copy button instead, which never navigates.
+ * user, without leaving the chat. Copying is a quiet way out beside it: for a terminal that did not get the message, and
+ * alone for one dev3 cannot send to at all.
  * Everything shown comes from the host's stored offer, nothing from the call's arguments.
  */
 export function OfferCard({ offerId, reserve, projectId, taskId }: { offerId: string; reserve: string; projectId: string; taskId: string }) {
@@ -90,14 +103,16 @@ export function OfferCard({ offerId, reserve, projectId, taskId }: { offerId: st
 		: state.kind === "sending" ? t("messageOffer.sending")
 		: state.kind === "changed" ? t(`messageOffer.changed.${state.reason}`)
 		: state.kind === "blocked" ? t(BLOCKED[state.reason])
-		: state.kind === "unknown" ? t("messageOffer.unknown")
+		: state.kind === "typed" ? t("messageOffer.typed")
+		: state.kind === "unknown" ? t(state.unsubmitted ? "messageOffer.unsubmitted" : "messageOffer.unknown")
 		: null;
 	const { notSent } = offer;
 	// Also once the task moved on: the last click's fate must not vanish behind "can no longer be sent".
-	const lastTry = notSent && (ready || stuck) ? (notSent.reason === "refused" ? t("messageOffer.notSent.refused", { detail: notSent.detail ?? "" }) : t(`messageOffer.notSent.${notSent.reason}`)) : null;
+	const lastTry = notSent && (ready || stuck) ? (notSent.reason === "refused" ? t("messageOffer.notSent.refused", { detail: notSent.detail ?? "" }) : t(NOT_SENT[notSent.reason])) : null;
 	const failure = error ?? lastTry;
 	const manual = recipient.terminal === "manual";
-	const canCopy = ready && (manual || notSent?.reason === "unreached");
+	// Never for an outdated offer that was not tried: its words may no longer fit.
+	const canCopy = recipient.terminal && (ready ? manual || !!notSent : state.kind === "blocked" || (state.kind === "unknown" && !state.unsubmitted) || (stuck && !!notSent));
 	const copyText = async () => {
 		const copied = await copyTextInClick(offer.text);
 		setCopy(copied ? "copied" : "failed");
@@ -105,8 +120,15 @@ export function OfferCard({ offerId, reserve, projectId, taskId }: { offerId: st
 	};
 	const note =
 		manual ? t("messageOffer.manual", { task })
+		: recipient.terminal === "typed" ? t(offer.working ? "messageOffer.asYouTypedWorking" : "messageOffer.asYouTyped")
 		: recipient.terminal ? t(offer.working ? "messageOffer.asYouTerminalWorking" : "messageOffer.asYouTerminal")
 		: t(offer.working ? "messageOffer.asYouWorking" : "messageOffer.asYou");
+	const copyButton = canCopy && (
+		<button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyText()} className={`max-w-full text-sm ${TOUCH_TARGET}`} data-testid="offer-copy">
+			{t(copy === "copied" ? "messageOffer.copied" : "messageOffer.copy")}
+		</button>
+	);
+	const copyFailed = canCopy && copy === "failed" && <p role="alert" className="mb-0 mt-2 text-xs text-danger" data-testid="offer-copy-failed">{t("messageOffer.copyFailed")}</p>;
 	const where = [recipient.projectName, recipient.agent].filter(Boolean).join(" · ");
 	return (
 		<section className={`dev3-ui card ${HARNESS_MEASURE}`} aria-labelledby={`${id}-heading`} data-testid="offer-card" data-state={state.kind}>
@@ -163,21 +185,18 @@ export function OfferCard({ offerId, reserve, projectId, taskId }: { offerId: st
 								{sending ? t("messageOffer.sending") : t(offer.question?.answers ? "messageOffer.sendAnswer" : "messageOffer.send", { task })}
 							</button>
 						)}
-						{canCopy && (
-							<button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => void copyText()} className={`max-w-full text-sm ${TOUCH_TARGET}`} data-testid="offer-copy">
-								{t(copy === "copied" ? "messageOffer.copied" : "messageOffer.copy")}
-							</button>
-						)}
+						{copyButton}
 					</div>
-					{canCopy && copy === "failed" && <p role="alert" className="mb-0 mt-2 text-xs text-danger" data-testid="offer-copy-failed">{t("messageOffer.copyFailed")}</p>}
+					{copyFailed}
 					<p id={`${id}-note`} className="mb-0 mt-2 text-xs text-fg-3 text-pretty">{note}</p>
 				</>
 			)}
 			{/* Always there, so a screen reader hears the outcome as it is written. */}
 			<p ref={status} tabIndex={-1} role="status" className={ready ? "sr-only" : `mt-2.5 break-words text-xs outline-none ${state.kind === "sent" ? "text-success-strong" : stuck ? "text-warning-strong" : "text-fg-3"}`} data-testid="offer-status">
 				{outcome}
-				{stuck && recipient.seq > 0 && <> {link}</>}
+				{(stuck || state.kind === "typed") && recipient.seq > 0 && <> {link}</>}
 			</p>
+			{!ready && copyButton && <div className="mt-3">{copyButton}{copyFailed}</div>}
 		</section>
 	);
 }

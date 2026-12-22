@@ -1,5 +1,8 @@
 # Split `ux-principal` from the `better-*` skills, and rule on their three conflicts
 
+> **Moved on 2026-12-22** by `decisions/2026/12/22/root-agents-md-is-a-router.md`: the skill table and the
+> rulings that this record places in `AGENTS.md` now live in `docs/agents/ui.md`. The rulings are unchanged.
+
 ## Context
 
 `AGENTS.md` required `/ux-principal` before **anything** visible. The `better-*` skill family

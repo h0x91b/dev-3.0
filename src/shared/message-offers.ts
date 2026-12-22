@@ -1,7 +1,7 @@
 /**
  * An inline task button: a message the agent proposes for another task and only the user passes on, as the user. A click
- * sends it to a dev3 conversation or to a Claude Code terminal launched with dev3's mod; for any other terminal the
- * card only lets the user copy the text, and nothing is sent.
+ * sends it to a dev3 conversation, to a Claude Code terminal through dev3's mod, or types it into any other terminal
+ * agent. Only where dev3 cannot prove which program reads the terminal (Windows) does the card just copy the text.
  * The host stores the offer; the card renders this view and nothing the model wrote beside `text`.
  * See decisions/2026/12/22/inline-task-message-button.md.
  */
@@ -31,9 +31,10 @@ export type OfferBlockReason =
 	| "source-closed";
 /**
  * The recipient did not get it, proven: another click is safe. `unreached`: the terminal's Claude never asked for it.
- * `dropped`: it left Claude's queue unread.
+ * `dropped`: it left Claude's queue unread. The rest are about typing: `no-agent`: the agent it was written for does not
+ * run in that terminal; `prompt`, `draft`, `scrolled`: what the terminal showed; `terminal`: it could not be written to.
  */
-export type OfferNotSentReason = "busy" | "refused" | "changed" | "blocked" | "unreached" | "dropped";
+export type OfferNotSentReason = "busy" | "refused" | "changed" | "blocked" | "unreached" | "dropped" | "no-agent" | "prompt" | "draft" | "scrolled" | "terminal";
 
 export type OfferSentMode = "started" | "steered" | "answered";
 
@@ -45,8 +46,10 @@ export type MessageOfferState =
 	/** It waits in Claude's own queue for the current turn to end, and may still be dropped. */
 	| { kind: "queued"; at: string }
 	| { kind: "sent"; mode: OfferSentMode; at: string }
-	/** dev3 cannot tell whether it arrived: never sent again. */
-	| { kind: "unknown" };
+	/** Typed into its terminal with an Enter; the agent has not reported it yet, and some never do. Never sent again. */
+	| { kind: "typed"; at: string }
+	/** dev3 cannot tell whether it arrived: never sent again. `unsubmitted`: the text was typed, the Enter was not. */
+	| { kind: "unknown"; unsubmitted?: true };
 
 export interface MessageOfferRecipient {
 	projectId: string;
@@ -59,8 +62,8 @@ export interface MessageOfferRecipient {
 	title: string;
 	/** Which agent of the task: a terminal agent when dev3 knows it, a dev3 conversation only when the task has several. */
 	agent: string | null;
-	/** Its agent runs in a terminal. `direct`: the button reaches it. `manual`: only the user can pass the text on. */
-	terminal?: "direct" | "manual";
+	/** Its agent runs in a terminal. `direct`: dev3's mod takes it. `typed`: dev3 types it. `manual`: only the user can. */
+	terminal?: "direct" | "typed" | "manual";
 }
 
 export interface MessageOfferView {

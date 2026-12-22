@@ -61,7 +61,7 @@ export function findHarnessSessionFile(dir: string, sessionId: string): string |
 	return matches.length > 0 ? join(dir, matches[matches.length - 1]) : null;
 }
 
-function textOf(content: unknown): string {
+export function textOf(content: unknown): string {
 	if (typeof content === "string") return content;
 	if (!Array.isArray(content)) return "";
 	return content

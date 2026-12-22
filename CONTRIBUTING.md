@@ -1,6 +1,6 @@
 # Contributing to dev-3.0
 
-Thanks for contributing! The deep reference is [`AGENTS.md`](AGENTS.md) — it is written for AI coding agents working inside dev3 worktrees, but every rule in it applies to human contributors too. This file is the short path in: setup, the rules PRs most often bounce on, and what to expect from review. Where this file adds something AGENTS.md does not say, it is about the contribution process, not about the code.
+Thanks for contributing! The deep reference is [`AGENTS.md`](AGENTS.md) — it is written for AI coding agents working inside dev3 worktrees, but every rule in it, and in the area guides it links under `docs/agents/`, applies to human contributors too. This file is the short path in: setup, the rules PRs most often bounce on, and what to expect from review. Where this file adds something AGENTS.md does not say, it is about the contribution process, not about the code.
 
 ## Setup
 
@@ -31,7 +31,7 @@ The [pull request template](.github/pull_request_template.md) is the checklist; 
 - **English only in the repo.** Commit messages, comments, changelog entries, decision records, PR text.
 - **i18n and design tokens.** User-facing strings go through `t()` with keys in every locale (`en`/`ru`/`es`/`pt-BR`); colors come from the semantic token classes, never hardcoded hex/rgb.
 - **No native dialogs.** The app also runs headless in a browser (`dev3 remote`) — use the in-app `confirm()` service, toasts, or a React modal.
-- **Registries stay in lockstep with features.** New surface or action → `docs/ux/`; new shortcut → `src/mainview/keymap.ts`; new search token → the search help strings in `i18n/translations/*/help.ts`; non-obvious capability → consider `ask-dev3` / tips (sparingly — see AGENTS.md).
+- **Registries stay in lockstep with features.** New surface or action → `docs/ux/`; new shortcut → `src/mainview/keymap.ts`; new search token → the search help strings in `i18n/translations/*/help.ts`; non-obvious capability → consider `ask-dev3` / tips (sparingly — see [`docs/agents/feature-discovery.md`](docs/agents/feature-discovery.md)).
 - **Pin new dependencies to an exact version.** Maintainer builds resolve packages through a mirror that can lag the npm registry, so a freshly published patch version may not install. An exact pin makes the failure visible and fixable instead of environment-dependent.
 - **UI changes get manual browser QA.** A green suite does not verify a visual surface. Take screenshots in streamer mode (`&streamer=on`).
 

@@ -46,8 +46,8 @@ export function offerExtension(call: HarnessOfferHost["call"]): ExtensionFactory
 			exposure: "model-only",
 			description:
 				"Show the user a button that sends an exact message, as the user, to another dev3 task. Use it when that task needs the user's own word (a permission, a decision, an answer) " +
-				"instead of telling them to open the task and type it. The card shows the recipient and the whole text. A Claude Code terminal gets it directly too when that session is connected to dev3; for any other terminal the card only lets the user copy the text " +
-				"and send it there. Nothing is sent until the user acts, you are not told when they do, " +
+				"instead of telling them to open the task and type it. The card shows the recipient and the whole text. It reaches dev3 Agent and terminal agents alike: a terminal without a direct connection gets it typed in, with Enter. " +
+				"Nothing is sent until the user clicks, you are not told when they do, " +
 				`and the offer stops working once the recipient moves on. At most ${MAX_OFFERS_PER_TURN} a turn.`,
 			promptSnippet: "Offer the user a one-click message to another task, sent as them",
 			promptGuidelines: [
