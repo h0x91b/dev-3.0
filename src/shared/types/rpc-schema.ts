@@ -2285,6 +2285,14 @@ export type AppRPCSchema = {
 				response: InterfaceOnboardingResponse;
 			};
 			/**
+			 * Whether the Option key is physically down on the host (macOS only; false
+			 * elsewhere). Agent dialogs wait while it is, since the page can miss a hold.
+			 */
+			isOptionKeyDown: {
+				params: Record<string, never>;
+				response: boolean;
+			};
+			/**
 			 * Liveness beat from a renderer, every ~2s. A wedged renderer cannot report
 			 * on itself — every timer and error handler in it is dead too — so the
 			 * backend judges the silence instead. See bun/renderer-watchdog.ts.

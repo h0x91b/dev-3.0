@@ -11,7 +11,9 @@ import { artifactActivity } from "./artifact-activity";
  * sends one `keydown` and no repeat), and release restarts the quiet window. Holds
  * are dropped when the page loses focus, a modifier flag says the key is up, or after
  * {@link HELD_KEY_MAX_MS}, so a lost `keyup` cannot hold dialogs back for good.
- * See `decisions/2026/12/18/held-key-counts-as-activity.md`.
+ * The host's own view of Option ({@link noteHostOptionDown}) joins the same holds, for when
+ * the page misses the key. See `decisions/2026/12/18/held-key-counts-as-activity.md` and
+ * `decisions/2026/12/22/host-option-probe-holds-agent-dialogs.md`.
  *
  * Installed when this module is imported. `dialog-keyboard-guard.ts` imports it first
  * so these listeners run before the guard can swallow a key.
@@ -40,6 +42,38 @@ const MODIFIER_FLAG_OF_CODE: Record<string, "shiftKey" | "ctrlKey" | "altKey" | 
 	AltLeft: "altKey", AltRight: "altKey",
 	MetaLeft: "metaKey", MetaRight: "metaKey",
 };
+
+/** The OS's word that Option is down, kept among the holds under a name no `KeyboardEvent.code` has. */
+const HOST_OPTION = "HostOption";
+
+type HoldEndReason = "keyup" | "cmd-up" | "flag-off" | "blur" | "hidden" | "cap" | "host-release" | "agent-dialog-reclaim";
+type HeldKeyLog = (message: string, extra: Record<string, string | number>) => void;
+let heldKeyLog: HeldKeyLog | null = null;
+
+/** Where the modifier hold lines go (the app log). Holds of ordinary keys are never reported. */
+export function setHeldKeyLog(sink: HeldKeyLog | null): void {
+	heldKeyLog = sink;
+}
+
+function isLoggedHold(code: string): boolean {
+	return code === HOST_OPTION || code in MODIFIER_FLAG_OF_CODE;
+}
+
+function logHoldStart(code: string): void {
+	if (isLoggedHold(code)) heldKeyLog?.("hold started", { code });
+}
+
+/** Past the cap the hold was already given up on, whatever ends it now. */
+function logHoldEnd(code: string, since: number, now: number, reason: HoldEndReason): void {
+	if (!isLoggedHold(code)) return;
+	heldKeyLog?.("hold ended", { code, reason: now - since >= HELD_KEY_MAX_MS ? "cap" : reason, heldMs: now - since });
+}
+
+function clearHolds(reason: HoldEndReason): void {
+	const now = Date.now();
+	for (const [code, since] of heldKeys) logHoldEnd(code, since, now, reason);
+	heldKeys.clear();
+}
 
 export const userInput = {
 	/** Any input, pointer movement included, epoch ms. 0 = untouched since load, so a reload is not attention. */
@@ -73,17 +107,24 @@ function stampRelease(now: number): void {
 
 function releaseKey(e: KeyboardEvent): void {
 	const now = Date.now();
-	// An expired hold was already given up on: its late release is not activity.
 	if (e.code === "MetaLeft" || e.code === "MetaRight") {
-		// macOS delivers no keyup for other keys while Cmd is down.
-		const live = isWorkKeyHeld(now);
-		heldKeys.clear();
-		if (live) stampRelease(now);
+		// macOS delivers no keyup for other keys while Cmd is down; a modifier the event still shows down stays held.
+		let droppedLive = false;
+		for (const [code, since] of heldKeys) {
+			const flag = MODIFIER_FLAG_OF_CODE[code];
+			if (code === HOST_OPTION || (flag && flag !== "metaKey" && e.isTrusted && e[flag] === true)) continue;
+			heldKeys.delete(code);
+			logHoldEnd(code, since, now, "cmd-up");
+			if (now - since < HELD_KEY_MAX_MS) droppedLive = true;
+		}
+		if (droppedLive) stampRelease(now);
 		return;
 	}
 	const since = heldKeys.get(e.code);
 	if (since === undefined) return;
 	heldKeys.delete(e.code);
+	logHoldEnd(e.code, since, now, "keyup");
+	// An expired hold was already given up on: its late release is not activity.
 	if (now - since < HELD_KEY_MAX_MS) stampRelease(now);
 }
 
@@ -98,6 +139,7 @@ function dropReleasedModifiers(e: Event): void {
 		const flag = MODIFIER_FLAG_OF_CODE[code];
 		if (flag && flags[flag] === false) {
 			heldKeys.delete(code);
+			logHoldEnd(code, since, now, "flag-off");
 			if (now - since < HELD_KEY_MAX_MS) droppedLive = true;
 		}
 	}
@@ -137,6 +179,26 @@ function holdKey(e: KeyboardEvent, now: number): void {
 	// A fresh press restarts the age: an entry left by a lost keyup must not make it start old.
 	heldKeys.set(e.code, now);
 	heldByLastWorkEvent = e.code;
+	logHoldStart(e.code);
+}
+
+/**
+ * The OS says whether Option is physically down, which the page may not know. Down adds a
+ * hold that keeps its first press time, so the cap counts from there; up drops it and, like a
+ * real `keyup`, restarts the quiet window.
+ */
+export function noteHostOptionDown(down: boolean, now: number = Date.now()): void {
+	const since = heldKeys.get(HOST_OPTION);
+	if (down) {
+		if (since !== undefined) return;
+		heldKeys.set(HOST_OPTION, now);
+		logHoldStart(HOST_OPTION);
+		return;
+	}
+	if (since === undefined) return;
+	heldKeys.delete(HOST_OPTION);
+	logHoldEnd(HOST_OPTION, since, now, "host-release");
+	if (now - since < HELD_KEY_MAX_MS) stampRelease(now);
 }
 
 /** Whether a key pressed as work is still down, so the user is typing, dictating or shortcutting right now. */
@@ -171,7 +233,11 @@ export function msSinceTyping(now: number): number | null {
 export function noteAgentRequestInput(e: Event): void {
 	if (e !== lastWorkEvent) return;
 	userInput.lastWorkInputAt = workInputBefore;
-	if (heldByLastWorkEvent !== null) heldKeys.delete(heldByLastWorkEvent);
+	if (heldByLastWorkEvent !== null) {
+		const since = heldKeys.get(heldByLastWorkEvent);
+		if (since !== undefined) logHoldEnd(heldByLastWorkEvent, since, Date.now(), "agent-dialog-reclaim");
+		heldKeys.delete(heldByLastWorkEvent);
+	}
 	lastWorkEvent = null;
 	heldByLastWorkEvent = null;
 }
@@ -192,9 +258,9 @@ export function noteWorkInput(): void {
 if (typeof window !== "undefined") {
 	for (const type of INPUT_EVENTS) window.addEventListener(type, onInput, { capture: true, passive: true });
 	// Leaving the window clears holds without a release stamp on purpose: whoever walked away may get the dialog at once.
-	window.addEventListener("blur", () => heldKeys.clear());
+	window.addEventListener("blur", () => clearHolds("blur"));
 	document.addEventListener("visibilitychange", () => {
-		if (document.visibilityState === "hidden") heldKeys.clear();
+		if (document.visibilityState === "hidden") clearHolds("hidden");
 	});
 }
 
@@ -206,6 +272,7 @@ export function resetUserInputActivity(): void {
 	lastWorkEvent = null;
 	workInputBefore = 0;
 	heldKeys.clear();
+	heldKeyLog = null;
 	heldByLastWorkEvent = null;
 	pointerX = Number.NaN;
 	pointerY = Number.NaN;

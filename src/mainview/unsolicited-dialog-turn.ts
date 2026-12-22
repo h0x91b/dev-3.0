@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { msUntilQuiet } from "./user-input-activity";
+import { hostOptionAnswerPending, setHostOptionPolling } from "./host-option-poll";
 import { LAUNCH_DIALOG_MAX_WAIT_MS, LAUNCH_DIALOG_SHORT_PAUSE_MS, UNSOLICITED_DIALOG_IDLE_MS } from "../shared/agent-approval";
 
 export { LAUNCH_DIALOG_MAX_WAIT_MS, LAUNCH_DIALOG_SHORT_PAUSE_MS, UNSOLICITED_DIALOG_IDLE_MS };
@@ -31,6 +32,11 @@ const releaseListeners = new Set<() => void>();
 const viewerHoldListeners = new Set<() => void>();
 /** Dialogs asking for a turn now, with when they started asking; `bounded` ones need less quiet the longer they wait. */
 const waiters = new Map<string, { since: number; bounded: boolean }>();
+/** While any dialog waits, the host is asked whether Option is down: see `host-option-poll.ts`. */
+function syncHostOptionPoll(): void {
+	setHostOptionPolling(waiters.size > 0);
+}
+
 let clock: () => number = () => Date.now();
 
 /** Test seam: drive the idle window with a fake clock. */
@@ -44,6 +50,7 @@ export function resetUnsolicitedDialogTurn(ms: number = UNSOLICITED_DIALOG_IDLE_
 	ownerHoldsQueue = false;
 	viewerHolds = 0;
 	waiters.clear();
+	syncHostOptionPoll();
 	queuedAgentRequests.ids = [];
 	queuedAgentRequests.batchIds = [];
 	idleMs = ms;
@@ -103,10 +110,11 @@ export function agentRequestsHeldForInput(now: number = clock()): string[] {
 
 function tryTakeTurn(id: string, holdsQueue: boolean, waitForQuiet = true): boolean {
 	if (owner === id) return true;
-	if (owner !== null || viewerHolds > 0 || (waitForQuiet && msUntilTurnFor(id) > 0)) return false;
+	if (owner !== null || viewerHolds > 0 || (waitForQuiet && (hostOptionAnswerPending() || msUntilTurnFor(id) > 0))) return false;
 	owner = id;
 	ownerHoldsQueue = holdsQueue;
 	waiters.delete(id);
+	syncHostOptionPoll();
 	return true;
 }
 
@@ -199,7 +207,10 @@ export function useUnsolicitedDialogTurn(
 	useEffect(() => {
 		if (id === null) return;
 		// The wait belongs to this showing of `id`: kept across re-renders, restarted if `id` comes back later.
-		if (owner !== id && !waiters.has(id)) waiters.set(id, { since: clock(), bounded: boundedWait });
+		if (owner !== id && !waiters.has(id)) {
+			waiters.set(id, { since: clock(), bounded: boundedWait });
+			syncHostOptionPoll();
+		}
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const attempt = () => {
 			clearTimeout(timer);
@@ -226,6 +237,7 @@ export function useUnsolicitedDialogTurn(
 		if (id === null) return;
 		return () => {
 			waiters.delete(id);
+			syncHostOptionPoll();
 			releaseTurn(id);
 			setGranted(null);
 		};

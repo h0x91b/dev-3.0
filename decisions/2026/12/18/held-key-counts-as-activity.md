@@ -1,3 +1,5 @@
+> Extended on 2026-12-22 by `decisions/2026/12/22/host-option-probe-holds-agent-dialogs.md`: the host probe of the Option state was added after a dictation hold the page did not see.
+
 # A key held down counts as user activity
 
 ## Context

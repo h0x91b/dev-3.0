@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AgentRequestDialogScope from "../components/AgentRequestDialogScope";
-import { HELD_KEY_MAX_MS, isWorkKeyHeld, msUntilQuiet, noteAgentRequestInput, resetUserInputActivity, userInput } from "../user-input-activity";
+import { HELD_KEY_MAX_MS, isWorkKeyHeld, msUntilQuiet, noteAgentRequestInput, noteHostOptionDown, resetUserInputActivity, setHeldKeyLog, userInput } from "../user-input-activity";
 import { artifactActivity, resetArtifactActivity } from "../artifact-activity";
 import { UNSOLICITED_DIALOG_IDLE_MS, agentRequestsHeldForInput, queuedAgentRequests, resetUnsolicitedDialogTurn, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
 
@@ -341,5 +341,126 @@ describe("late and spurious releases", () => {
 		act(() => { window.dispatchEvent(trusted(new MouseEvent("pointermove", { screenX: 3, screenY: 3, altKey: true }))); });
 		act(() => { window.dispatchEvent(trusted(new MouseEvent("pointermove", { screenX: 3, screenY: 3, altKey: false }))); });
 		expect(isWorkKeyHeld(Date.now())).toBe(true);
+	});
+});
+
+describe("Cmd keyup and the modifiers still down", () => {
+	it("keeps an Option hold when the Cmd keyup shows Alt still down", () => {
+		down("AltLeft", { altKey: true });
+		down("MetaLeft", { altKey: true, metaKey: true });
+		up("MetaLeft", { altKey: true });
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
+		expect(msUntilQuiet(15_000, Date.now(), { includeAnswers: false })).toBe(15_000);
+	});
+
+	it("drops the Option hold, and counts a release, when the Cmd keyup shows Alt up", () => {
+		down("AltLeft", { altKey: true });
+		down("MetaLeft", { altKey: true, metaKey: true });
+		advance(1_000);
+		up("MetaLeft", { altKey: false });
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
+		expect(userInput.lastWorkInputAt).toBe(Date.now());
+	});
+
+	it("drops ordinary keys on Cmd keyup even when a modifier stays", () => {
+		down("AltLeft", { altKey: true });
+		down("KeyA", { altKey: true });
+		up("MetaLeft", { altKey: true });
+		up("AltLeft", { altKey: false });
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
+	});
+
+	it("never drops the host's Option hold on a Cmd keyup or a flag-off event", () => {
+		noteHostOptionDown(true);
+		down("KeyA", { metaKey: true });
+		up("MetaLeft", { altKey: false });
+		act(() => { window.dispatchEvent(trusted(new MouseEvent("pointerdown", { altKey: false }))); });
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
+	});
+});
+
+describe("the host's word that Option is down", () => {
+	it("holds like a key, keeps the first press time for the cap, and restarts the quiet window on release", () => {
+		noteHostOptionDown(true);
+		advance(HELD_KEY_MAX_MS - 1_000);
+		noteHostOptionDown(true);
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
+		advance(1_000);
+		noteHostOptionDown(true);
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
+
+		noteHostOptionDown(false);
+		expect(userInput.lastWorkInputAt).toBe(0);
+	});
+
+	it("counts a release of a live hold as input", () => {
+		noteHostOptionDown(true);
+		advance(5_000);
+		noteHostOptionDown(false);
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
+		expect(userInput.lastWorkInputAt).toBe(Date.now());
+		expect(msUntilQuiet(15_000, Date.now(), { includeAnswers: false })).toBe(15_000);
+	});
+
+	it("is cleared by a blur and by a hidden page, until the host says down again", () => {
+		noteHostOptionDown(true);
+		act(() => { window.dispatchEvent(new Event("blur")); });
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
+		noteHostOptionDown(true);
+		setVisibility("hidden");
+		act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
+	});
+});
+
+describe("held-key diagnostics", () => {
+	function collect() {
+		const lines: Array<{ message: string; extra: Record<string, string | number> }> = [];
+		setHeldKeyLog((message, extra) => lines.push({ message, extra }));
+		return lines;
+	}
+
+	it("logs a modifier's start and its keyup with the held time, and never an ordinary key", () => {
+		const lines = collect();
+		down("KeyA");
+		up("KeyA");
+		down("AltLeft", { altKey: true });
+		advance(2_500);
+		up("AltLeft");
+		expect(lines).toEqual([
+			{ message: "hold started", extra: { code: "AltLeft" } },
+			{ message: "hold ended", extra: { code: "AltLeft", reason: "keyup", heldMs: 2_500 } },
+		]);
+	});
+
+	it("names why a hold ended: cmd-up, flag-off, blur, cap, host-release", () => {
+		const lines = collect();
+		const endReasons = () => lines.filter((l) => l.message === "hold ended").map((l) => l.extra.reason);
+
+		down("AltLeft", { altKey: true });
+		up("MetaLeft", { altKey: false });
+		down("ShiftLeft", { shiftKey: true });
+		act(() => { window.dispatchEvent(trusted(new MouseEvent("pointerdown", { shiftKey: false }))); });
+		down("ControlLeft", { ctrlKey: true });
+		act(() => { window.dispatchEvent(new Event("blur")); });
+		down("AltRight", { altKey: true });
+		advance(HELD_KEY_MAX_MS + 1_000);
+		up("AltRight");
+		noteHostOptionDown(true);
+		noteHostOptionDown(false);
+		expect(endReasons()).toEqual(["cmd-up", "flag-off", "blur", "cap", "host-release"]);
+		expect(lines.some((l) => l.extra.code === "HostOption")).toBe(true);
+	});
+
+	it("logs the hold an agent-dialog input is taken back from", () => {
+		const lines = collect();
+		render(<AgentRequestDialogScope><button type="button">Approve</button></AgentRequestDialogScope>);
+		const outside = document.createElement("button");
+		document.body.appendChild(outside);
+		const event = trusted(new KeyboardEvent("keydown", { code: "AltLeft", key: "Alt", altKey: true, bubbles: true }));
+		act(() => { outside.dispatchEvent(event); });
+		act(() => { noteAgentRequestInput(event); });
+		expect(lines.map((l) => l.extra.reason).filter(Boolean)).toEqual(["agent-dialog-reclaim"]);
+		outside.remove();
 	});
 });
