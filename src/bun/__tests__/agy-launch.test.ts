@@ -85,6 +85,7 @@ describe("resolveAgentCommand for agy", () => {
 		const start = spawnedCommands.length;
 		const command = await resolveAgentCommand(AGY, undefined, ctx(real), { foreignCode: true });
 		expect(trusted(command)).toEqual([realpathSync(real)]);
+		expect(command).toMatch(/^agy /);
 		const spawned = spawnedCommands.slice(start);
 		expect(new Set(spawned.map(cmd => cmd[0]))).toEqual(new Set(["git"]));
 		expect(spawned.flat()).not.toContain("--version");
