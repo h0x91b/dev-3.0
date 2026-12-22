@@ -12,7 +12,11 @@ vi.mock("../spawn", () => ({
 vi.mock("../agent-accounts", () => ({
 	getActiveCodexSessionEnv: vi.fn(async () => ({})),
 	getActiveAgySessionEnv: vi.fn(async () => ({})),
+	claudeLoginStateFile: vi.fn(() => null),
+	isClaudeBackendKey: vi.fn((key: string) => ["ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK"].includes(key)),
 }));
+// Auto as the default account routes a launch with no pick; the test flips it.
+vi.mock("../account-router", () => ({ isAutoAccountDefault: vi.fn(async () => false) }));
 
 // The probe resolves the launch binary via these; stub them so no settings file
 // or the heavy agents module is loaded, and the binary passes through unchanged.
@@ -22,6 +26,7 @@ vi.mock("../settings", () => ({
 vi.mock("../agents", () => ({
 	applyBinaryPathOverride: vi.fn((agent: CodingAgent) => agent),
 	getCodexVersionCached: vi.fn(async () => null),
+	isClaudeCommand: vi.fn((cmd: string, family?: string) => (family ? family === "claude" : cmd === "claude")),
 }));
 // Which binary a launch execs is resolved against the real PATH; pin it.
 vi.mock("../agent-launch-availability", () => ({
@@ -34,11 +39,15 @@ import { resolveModelAvailability, clearAvailableModelsCache } from "../agent-av
 import { codexAdapter } from "../../shared/agent-adapters/codex";
 import { cursorAdapter } from "../../shared/agent-adapters/cursor";
 import { spawn } from "../spawn";
-import { getActiveAgySessionEnv, getActiveCodexSessionEnv } from "../agent-accounts";
+import { claudeLoginStateFile, getActiveAgySessionEnv, getActiveCodexSessionEnv } from "../agent-accounts";
+import { isAutoAccountDefault } from "../account-router";
+import { mkdtempSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
 import { ENV_UNSET } from "../../shared/agent-accounts";
 import { applyBinaryPathOverride, getCodexVersionCached } from "../agents";
 import { codexHomeSignedIn } from "../harness-readiness";
-import type { CodingAgent } from "../../shared/types";
+import { DEFAULT_AGENTS, type CodingAgent } from "../../shared/types";
 
 const mockSpawn = spawn as unknown as ReturnType<typeof vi.fn>;
 const mockCodexSessionEnv = getActiveCodexSessionEnv as unknown as ReturnType<typeof vi.fn>;
@@ -46,6 +55,22 @@ const mockAgySessionEnv = getActiveAgySessionEnv as unknown as ReturnType<typeof
 const mockApplyBinaryPathOverride = applyBinaryPathOverride as unknown as ReturnType<typeof vi.fn>;
 const mockCodexHomeSignedIn = codexHomeSignedIn as unknown as ReturnType<typeof vi.fn>;
 const mockCodexVersion = getCodexVersionCached as unknown as ReturnType<typeof vi.fn>;
+const mockClaudeLoginStateFile = claudeLoginStateFile as unknown as ReturnType<typeof vi.fn>;
+const mockAutoDefault = isAutoAccountDefault as unknown as ReturnType<typeof vi.fn>;
+
+/** A `.claude.json` on disk with Claude Code's model access cache, as 2.1.355 writes it. */
+function claudeJsonWith(access: Record<string, boolean>): string {
+	const file = join(mkdtempSync(join(tmpdir(), "claude-access-")), ".claude.json");
+	const modelAccessCache = Object.entries(access).map(([apiName, entitled]) => ({ apiName, entitled }));
+	writeFileSync(file, JSON.stringify({ oauthAccount: { emailAddress: "x@example.com" }, modelAccessCache }));
+	return file;
+}
+
+const ENTERPRISE = { "claude-opus-5-6": false, "claude-sonnet-5-6": false, "claude-opus-5-5": true, "claude-sonnet-5-5": true };
+
+function claudeAgent(configurations: CodingAgent["configurations"], extra: Partial<CodingAgent> = {}): CodingAgent {
+	return { id: "builtin-claude", name: "Claude", baseCommand: "claude", configurations, ...extra };
+}
 
 /** A fake Bun subprocess whose stdout is a fixed string. */
 function fakeProc(stdout: string, exitCode = 0) {
@@ -77,6 +102,8 @@ beforeEach(() => {
 	mockAgySessionEnv.mockResolvedValue({});
 	mockApplyBinaryPathOverride.mockImplementation((agent: CodingAgent) => agent);
 	mockCodexHomeSignedIn.mockReturnValue(true); // codex home is logged in by default
+	mockClaudeLoginStateFile.mockReset().mockReturnValue(null);
+	mockAutoDefault.mockResolvedValue(false);
 	delete process.env.OPENAI_API_KEY;
 });
 
@@ -183,21 +210,55 @@ describe("resolveModelAvailability", () => {
 		expect(mockSpawn, "returns unknown for an agent whose CLI has no model-list command").not.toHaveBeenCalled();
 	});
 
-	it("never filters Claude Opus 5.6 / Sonnet 5.6: Claude Code has no catalog, so nothing is probed or flagged", async () => {
-		// Pre-2.1.354 metadata: even a version probe answering an old Claude Code is never asked.
-		mockCodexVersion.mockResolvedValue("2.1.352 (Claude Code)");
-		const claude: CodingAgent = {
-			id: "builtin-claude",
-			name: "Claude",
-			baseCommand: "claude",
-			configurations: [
-				{ id: "o56", name: "Opus 5.6", model: "claude-opus-5-6[1m]" },
-				{ id: "s56", name: "Sonnet 5.6", model: "claude-sonnet-5-6" },
-			],
-		};
+	it("returns unknown for Claude when no login file answers, without spawning anything", async () => {
+		const claude = claudeAgent([{ id: "o56", name: "Opus 5.6", model: "claude-opus-5-6[1m]" }]);
 		expect(await resolveModelAvailability(claude)).toEqual({ status: "unknown" });
 		expect(mockSpawn).not.toHaveBeenCalled();
 		expect(mockCodexVersion).not.toHaveBeenCalled();
+	});
+
+	it("flags exactly the real Claude presets the account's org does not allow, on the base id", async () => {
+		mockClaudeLoginStateFile.mockReturnValue(claudeJsonWith(ENTERPRISE));
+		const real = DEFAULT_AGENTS.find((a) => a.id === "builtin-claude")!;
+		const result = await resolveModelAvailability(real, { accountId: "enterprise" });
+		expect(mockClaudeLoginStateFile).toHaveBeenCalledWith("enterprise");
+		expect(result).toEqual({
+			status: "resolved",
+			unavailable: ["claude-opus-5-6[1m]", "claude-sonnet-5-6"],
+			notEntitled: ["claude-opus-5-6[1m]", "claude-sonnet-5-6"],
+		});
+		expect(mockSpawn).not.toHaveBeenCalled();
+	});
+
+	it("never flags a model string another preset launches on its own login or backend", async () => {
+		mockClaudeLoginStateFile.mockReturnValue(claudeJsonWith(ENTERPRISE));
+		const claude = claudeAgent([
+			{ id: "acct", name: "account", model: "claude-opus-5-6[1m]" },
+			{ id: "key", name: "api key", model: "claude-opus-5-6[1m]", envVars: { ANTHROPIC_API_KEY: "sk-x" } },
+			{ id: "s", name: "sonnet", model: "claude-sonnet-5-6" },
+			{ id: "dir", name: "own dir", model: "claude-sonnet-5-6", envVars: { CLAUDE_CONFIG_DIR: "/elsewhere" } },
+		]);
+		expect(await resolveModelAvailability(claude)).toEqual({ status: "resolved", unavailable: [], notEntitled: [] });
+	});
+
+	it("judges nothing for Claude under Auto, a third-party backend, or a missing, garbled or unlaunchable login", async () => {
+		const presets = [{ id: "o56", name: "Opus 5.6", model: "claude-opus-5-6[1m]" }];
+		mockClaudeLoginStateFile.mockReturnValue(claudeJsonWith(ENTERPRISE));
+		expect(await resolveModelAvailability(claudeAgent(presets), { accountId: "auto" }), "Auto picked").toEqual({ status: "unknown" });
+		mockAutoDefault.mockResolvedValueOnce(true);
+		expect(await resolveModelAvailability(claudeAgent(presets)), "Auto is the default account").toEqual({ status: "unknown" });
+		expect(await resolveModelAvailability(claudeAgent(presets, { llmProvider: "bedrock" })), "Bedrock").toEqual({ status: "unknown" });
+
+		const garbled = join(mkdtempSync(join(tmpdir(), "claude-access-")), ".claude.json");
+		writeFileSync(garbled, "{ not json");
+		mockClaudeLoginStateFile.mockReturnValue(garbled);
+		expect(await resolveModelAvailability(claudeAgent(presets)), "garbled file").toEqual({ status: "unknown" });
+		mockClaudeLoginStateFile.mockReturnValue(join(tmpdir(), "no-such-dir-claude", ".claude.json"));
+		expect(await resolveModelAvailability(claudeAgent(presets)), "missing file").toEqual({ status: "unknown" });
+		mockClaudeLoginStateFile.mockImplementation(() => {
+			throw new Error('Claude account "me@example.com" is not signed in');
+		});
+		expect(await resolveModelAvailability(claudeAgent(presets)), "account cannot launch").toEqual({ status: "unknown" });
 	});
 
 	it("exempts routed presets (model roles) from the filter", async () => {

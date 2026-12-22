@@ -432,6 +432,8 @@ const kanban = {
 	"launch.connectProvider": "+ Conectar un proveedor…",
 	"launch.modelUnavailable": "No disponible",
 	"launch.modelUnavailableToast": "El CLI instalado no incluye este modelo para la cuenta actual. Puede necesitar una versión más reciente del CLI u otra cuenta, o el modelo puede haberse retirado.",
+	"launch.modelNotEntitled": "No en esta cuenta",
+	"launch.modelNotEntitledToast": "La organización de esta cuenta no permite este modelo, así que Claude Code usaría otro. Elige otro modelo u otra cuenta.",
 	"launch.modelNeedsCliUpdate": "Actualiza Codex",
 	"launch.modelNeedsCliUpdateToast": "Este modelo requiere Codex {required} o posterior, y está instalado {installed}. Actualiza Codex y vuelve a intentarlo.",
 	"launch.mode": "Modo",

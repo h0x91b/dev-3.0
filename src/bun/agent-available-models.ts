@@ -4,6 +4,7 @@
  * enterprise ChatGPT plan that dev3 still offers `gpt-6-sol` for). The list is
  * per-account and drifts over time, so a static list in DEFAULT_AGENTS cannot
  * track it — only the CLI's own catalog can.
+ * Claude Code has no such command; its login's cached model access stands in.
  *
  * How to list the models is a pure per-adapter descriptor (`modelListProbe`);
  * this module is the impure half that spawns the command and applies it, mirroring
@@ -23,9 +24,13 @@
  */
 
 import { join } from "path";
-import { getActiveAgySessionEnv, getActiveCodexSessionEnv } from "./agent-accounts";
-import { ENV_UNSET } from "../shared/agent-accounts";
-import { applyBinaryPathOverride, getCodexVersionCached } from "./agents";
+import { claudeLoginStateFile, getActiveAgySessionEnv, getActiveCodexSessionEnv, isClaudeBackendKey } from "./agent-accounts";
+import { isAutoAccountDefault } from "./account-router";
+import { ENV_UNSET, isAutoAccountId } from "../shared/agent-accounts";
+import { applyBinaryPathOverride, getCodexVersionCached, isClaudeCommand } from "./agents";
+import { claudeModelBaseId, readClaudeModelEntitlements } from "./claude-model-entitlements";
+import { getProviderDefinition } from "../shared/llm-provider";
+import { createLogger } from "./logger";
 import { launchBinaryFor } from "./agent-launch-availability";
 import { codexHomeSignedIn } from "./harness-readiness";
 import { loadSettings } from "./settings";
@@ -47,6 +52,8 @@ interface CacheEntry {
 }
 
 const cache = new Map<string, CacheEntry>();
+
+const log = createLogger("agent-available-models");
 
 /** The Codex account env the probe must read, resolved exactly as a launch
  *  resolves it: an explicit `CODEX_HOME` on the default preset wins (mirrors
@@ -170,6 +177,38 @@ export function clearAvailableModelsCache(): void {
 }
 
 /**
+ * Claude has no model-list command: the login's cached model access stands in. A model is flagged only
+ * when every preset carrying it is judged and denied, since the picker greys by model string. Unknown
+ * when the login is not settled before launch (Auto) or the launch leaves it (a third-party backend).
+ */
+async function resolveClaudeModelAvailability(agent: CodingAgent, accountId: string | null | undefined): Promise<AgentModelAvailability> {
+	if (isAutoAccountId(accountId) || getProviderDefinition(agent.llmProvider)) return { status: "unknown" };
+	if (accountId === undefined && (await isAutoAccountDefault("claude"))) return { status: "unknown" };
+	let file: string | null = null;
+	try {
+		file = claudeLoginStateFile(accountId);
+	} catch {
+		// The message names the account's label, which may be an email: log the id only.
+		log.warn("Claude model access: account cannot launch, availability unknown", { accountId: accountId ?? null });
+	}
+	const denied = file ? await readClaudeModelEntitlements(file) : null;
+	if (!denied) return { status: "unknown" };
+
+	const flagged = new Set<string>();
+	const usable = new Set<string>(); // allowed, or launched on a login or backend of its own
+	for (const config of agent.configurations) {
+		if (!config.model) continue;
+		if (config.requiresPxpipeProxy || (config.modelRoles && Object.keys(config.modelRoles).length > 0)) continue;
+		const env = config.envVars ?? {};
+		const ownLogin = "CLAUDE_CONFIG_DIR" in env || Object.keys(env).some(isClaudeBackendKey);
+		if (!ownLogin && denied.has(claudeModelBaseId(config.model))) flagged.add(config.model);
+		else usable.add(config.model);
+	}
+	const unavailable = [...flagged].filter((model) => !usable.has(model));
+	return { status: "resolved", unavailable, notEntitled: unavailable };
+}
+
+/**
  * Which of `agent`'s preset models the account cannot select. Returns `unknown`
  * (→ picker filters nothing) when the agent has no model-list command, the Codex
  * home is logged out, the probe fails, or it reports an empty catalog (an empty
@@ -178,7 +217,8 @@ export function clearAvailableModelsCache(): void {
  * appear in the account's native catalog. So are presets whose
  * `baseCommandOverride` launches a different binary than the probed one.
  * `accountId` selects the account to probe, matching the picker's per-launch
- * account selector; omitted means the registry's active account.
+ * account selector; omitted (or Auto, for the probed CLIs) means the registry's
+ * active account. Claude is answered from its access cache instead of a probe.
  */
 export async function resolveModelAvailability(
 	agent: CodingAgent,
@@ -198,13 +238,17 @@ export async function resolveModelAvailability(
 	const baseCommand = defaultConfig?.baseCommandOverride || agentWithPath.baseCommand;
 	const family = agentWithPath.agentFamily;
 
+	if (isClaudeCommand(baseCommand, family)) return resolveClaudeModelAvailability(agentWithPath, opts.accountId);
+	// Auto is resolved at launch; the other harnesses' catalogs are read for the default account until then.
+	const accountId = isAutoAccountId(opts.accountId) ? undefined : opts.accountId;
+
 	const spec = getAgentAdapter(baseCommand, family).modelListProbe;
 	if (!spec) return { status: "unknown" };
 
 	const isCodex = agentKey(baseCommand, family) === "codex";
 	const env = isCodex
-		? await resolveCodexEnv(defaultConfig, opts.accountId)
-		: agentKey(baseCommand, family) === "agy" ? await resolveAgyEnv(defaultConfig, opts.accountId) : undefined;
+		? await resolveCodexEnv(defaultConfig, accountId)
+		: agentKey(baseCommand, family) === "agy" ? await resolveAgyEnv(defaultConfig, accountId) : undefined;
 	if (isCodex && !codexHomeIsAuthenticated(defaultConfig, env)) return { status: "unknown" };
 
 	const slugs = await availableSlugs(baseCommand, family, spec, env, opts.refresh ?? false);

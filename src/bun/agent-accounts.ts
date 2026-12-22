@@ -1008,6 +1008,16 @@ export function claudeAccountConfigDir(accountIdOverride?: string | null, paths:
 	return selectedClaudeAccount(loadRegistry(paths), accountIdOverride, paths)?.dir ?? null;
 }
 
+/** The `.claude.json` holding the login's server caches for a launch on this account, resolved without
+ *  writing. Null when it may not be the launch's login: an API profile, or a backend key or moved folder
+ *  in the app env. Throws as selectedClaudeAccount does. */
+export function claudeLoginStateFile(accountIdOverride?: string | null, paths: AccountPaths = defaultAccountPaths()): string | null {
+	if (CLAUDE_ENV_AUTH_KEYS.some((key) => process.env[key])) return null;
+	const selected = selectedClaudeAccount(loadRegistry(paths), accountIdOverride, paths);
+	if (!selected) return process.env.CLAUDE_CONFIG_DIR ? null : paths.claudeJson;
+	return selected.entry.auth === "api" ? null : join(selected.dir, ".claude.json");
+}
+
 /** The folder whose `projects` holds the transcripts a launch on this account (null: the system login) reads,
  *  resolved without writing. A managed dir with no `projects` entry yet reads the store the launch's
  *  scaffolding would link into it: the system one. */

@@ -116,10 +116,12 @@ export type AgentFamily = "claude" | "codex" | "gemini" | "agent" | "opencode" |
  * catalog omits models a newer one lists for the same account (#2515). So the
  * picker words absence neutrally, and `cliTooOld` names the models whose known
  * minimum CLI version (`CODEX_MODEL_MIN_CLI_VERSION`) the probed binary misses.
+ * Claude has no such command: its login's cached model access answers instead, and
+ * `notEntitled` names the models the org switched off, a cause the picker can name.
  */
 export type AgentModelAvailability =
 	| { status: "unknown" }
-	| { status: "resolved"; unavailable: string[]; cliTooOld?: Record<string, CliVersionGap> };
+	| { status: "resolved"; unavailable: string[]; cliTooOld?: Record<string, CliVersionGap>; notEntitled?: string[] };
 
 /** The installed agent CLI version against the one a model needs. */
 export interface CliVersionGap {

@@ -464,6 +464,8 @@ const kanban = {
 	"launch.connectProvider": "+ Подключить провайдера…",
 	"launch.modelUnavailable": "Недоступно",
 	"launch.modelUnavailableToast": "Установленный CLI не показывает эту модель для текущего аккаунта. Возможно, нужна более новая версия CLI или другой аккаунт, или модель снята с поддержки.",
+	"launch.modelNotEntitled": "Недоступно аккаунту",
+	"launch.modelNotEntitledToast": "Организация этого аккаунта не разрешает эту модель, и Claude Code запустит другую. Выберите другую модель или другой аккаунт.",
 	"launch.modelNeedsCliUpdate": "Обновите Codex",
 	"launch.modelNeedsCliUpdateToast": "Этой модели нужен Codex {required} или новее, а установлен {installed}. Обновите Codex и попробуйте снова.",
 	"launch.mode": "Режим",

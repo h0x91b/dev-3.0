@@ -27,11 +27,28 @@ import { I18nProvider } from "../../i18n";
 import { DEFAULT_AGENTS } from "../../../shared/types";
 
 const codex = DEFAULT_AGENTS.find((a) => a.id === "builtin-codex")!;
+const claude = DEFAULT_AGENTS.find((a) => a.id === "builtin-claude")!;
 
 function renderPicker() {
 	render(
 		<I18nProvider>
 			<AgentConfigPicker idPrefix="test" agents={[codex]} agentId="builtin-codex" configId="codex-default" onChange={vi.fn()} />
+		</I18nProvider>,
+	);
+}
+
+function renderClaudePicker(accountId?: string) {
+	render(
+		<I18nProvider>
+			<AgentConfigPicker
+				idPrefix="test"
+				agents={[claude]}
+				agentId="builtin-claude"
+				configId="claude-auto-opus55-medium"
+				accountId={accountId}
+				onAccountChange={vi.fn()}
+				onChange={vi.fn()}
+			/>
 		</I18nProvider>,
 	);
 }
@@ -88,5 +105,33 @@ describe("AgentConfigPicker — models missing from the CLI catalog (#2515)", ()
 			"This model needs Codex 0.153.1 or newer, and 0.152.0 is installed. Update Codex, then try again.",
 			expect.anything(),
 		);
+	});
+
+	it("greys out a Claude preset the account's organization does not allow, and says so", async () => {
+		getAgentAvailableModels.mockResolvedValue({
+			status: "resolved",
+			unavailable: ["claude-opus-5-6[1m]"],
+			notEntitled: ["claude-opus-5-6[1m]"],
+		});
+		const user = userEvent.setup();
+		renderClaudePicker("enterprise");
+		await waitFor(() => expect(getAgentAvailableModels).toHaveBeenCalledWith({ agentId: "builtin-claude", accountId: "enterprise" }));
+
+		await user.click(screen.getByLabelText("Model"));
+		await waitFor(() => expect(optionRow("Opus 5.6")).toHaveAttribute("aria-disabled", "true"));
+		expect(optionRow("Opus 5.6").textContent).toContain("Not on this account");
+		expect(optionRow("Opus 5.5")).not.toHaveAttribute("aria-disabled", "true");
+
+		await user.click(optionRow("Opus 5.6"));
+		expect(toastInfo).toHaveBeenCalledWith(
+			"This account's organization doesn't allow this model, so Claude Code would run a different one. Pick another model or another account.",
+			expect.anything(),
+		);
+	});
+
+	it("asks with Auto as the account, so Claude judges nothing until the launch picks a login", async () => {
+		getAgentAvailableModels.mockResolvedValue({ status: "unknown" });
+		renderClaudePicker("auto");
+		await waitFor(() => expect(getAgentAvailableModels).toHaveBeenCalledWith({ agentId: "builtin-claude", accountId: "auto" }));
 	});
 });

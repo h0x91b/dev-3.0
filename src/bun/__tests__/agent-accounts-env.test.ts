@@ -8,6 +8,7 @@ import { join } from "node:path";
 import {
 	addClaudeApiProfile,
 	agentDirAccountDir,
+	claudeLoginStateFile,
 	completeAgentDirLogin,
 	getActiveAgentDirSessionEnv,
 	getActiveClaudeSessionEnv,
@@ -74,6 +75,27 @@ async function addAgentDir(kind: "omp" | "pi") {
 }
 
 const envFile = (kind: AgentAccountKind, id: string) => join(paths.accountsDir, "env", kind, `${id}.json`);
+
+describe("claudeLoginStateFile", () => {
+	it("names the .claude.json a launch on the account reads, and none for an API profile", async () => {
+		const oauth = await addClaudeOauth("claude-1");
+		expect(claudeLoginStateFile(oauth.id, paths)).toBe(join(paths.accountsDir, "claude", oauth.id, ".claude.json"));
+		const api = await addClaudeApiProfile({ apiKey: "sk-test" }, paths);
+		expect(claudeLoginStateFile(api.id, paths), "API profile: no login, no org policy").toBeNull();
+		expect(() => claudeLoginStateFile("missing", paths), "unknown account throws, as a launch does").toThrow(/Unknown Claude account/);
+	});
+
+	it("names ~/.claude.json for the system login unless the app env moves its folder or backend", () => {
+		vi.stubEnv("CLAUDE_CONFIG_DIR", "");
+		vi.stubEnv("CLAUDE_CODE_USE_BEDROCK", "");
+		expect(claudeLoginStateFile(null, paths)).toBe(paths.claudeJson);
+		vi.stubEnv("CLAUDE_CONFIG_DIR", join(root, "elsewhere"));
+		expect(claudeLoginStateFile(null, paths), "CLAUDE_CONFIG_DIR in the app env").toBeNull();
+		vi.stubEnv("CLAUDE_CONFIG_DIR", "");
+		vi.stubEnv("CLAUDE_CODE_USE_BEDROCK", "1");
+		expect(claudeLoginStateFile(null, paths), "Bedrock in the app env").toBeNull();
+	});
+});
 
 describe("account env at launch", () => {
 	it("adds a Codex account's env next to its CODEX_HOME", async () => {

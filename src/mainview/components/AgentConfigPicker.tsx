@@ -121,15 +121,15 @@ function unavailableReasonForGroup(
 
 /** Catalog absence is never captioned with a cause dev3 cannot know: an older
  *  CLI omits newer models, a current one omits retired ones (#2515). Only a
- *  known version floor names one. */
+ *  known version floor or the org's own access list names one. */
 function unavailableModelCaption(reason: UnavailableModelReason, t: ReturnType<typeof useT>): string {
-	return reason.kind === "cli-too-old" ? t("launch.modelNeedsCliUpdate") : t("launch.modelUnavailable");
+	if (reason.kind === "cli-too-old") return t("launch.modelNeedsCliUpdate");
+	return reason.kind === "not-entitled" ? t("launch.modelNotEntitled") : t("launch.modelUnavailable");
 }
 
 function unavailableModelToast(reason: UnavailableModelReason, t: ReturnType<typeof useT>): string {
-	return reason.kind === "cli-too-old"
-		? t("launch.modelNeedsCliUpdateToast", { required: reason.required, installed: reason.installed })
-		: t("launch.modelUnavailableToast");
+	if (reason.kind === "cli-too-old") return t("launch.modelNeedsCliUpdateToast", { required: reason.required, installed: reason.installed });
+	return reason.kind === "not-entitled" ? t("launch.modelNotEntitledToast") : t("launch.modelUnavailableToast");
 }
 
 /** The favorite the current pick came from, followed until the user picks something else. */
@@ -444,11 +444,11 @@ function AgentConfigPicker({
 		if (autoPickTarget) onChange({ agentId, configId: autoPickTarget });
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- fire once per target
 	}, [autoPickTarget]);
-	// Preset models the signed-in account cannot select (Codex/Cursor probe their
-	// CLI's catalog; every other agent — and any failed probe — resolves to null,
-	// which flags nothing). Passed the picker's account so the probe reads the same
-	// account a launch would. See useUnavailableModels.
-	const unavailableModels = useUnavailableModels(storedAgent, catalogAccountId);
+	// Preset models the signed-in account cannot select (Codex/Cursor/agy probe their
+	// CLI's catalog, Claude reads its login's model access; any other agent or failed
+	// read resolves to null, which flags nothing). Passed the picker's own account,
+	// Auto included: Claude judges nothing until a launch picks the login.
+	const unavailableModels = useUnavailableModels(storedAgent, accountId);
 	// Provider → Model → Mode cascade: group the flat presets by model (UI-only;
 	// the leaf is still a plain configId).
 	const groups = buildPickerGroups(selectedAgent, unavailableModels);

@@ -4,13 +4,14 @@ import { api } from "../rpc";
 
 /** Why a preset model is flagged. `not-listed` is the CLI catalog leaving it
  *  out, which says nothing about the plan (an older CLI omits newer models);
- *  `cli-too-old` is a known minimum CLI version the installed binary misses. */
-export type UnavailableModelReason = { kind: "not-listed" } | ({ kind: "cli-too-old" } & CliVersionGap);
+ *  `cli-too-old` is a known minimum CLI version the installed binary misses;
+ *  `not-entitled` is the account's organization switching the model off. */
+export type UnavailableModelReason = { kind: "not-listed" } | { kind: "not-entitled" } | ({ kind: "cli-too-old" } & CliVersionGap);
 
 /**
  * The preset model slugs the signed-in account cannot select for `agent`, probed
- * from the agent CLI's own model-list command (Codex/Cursor today), each with the
- * reason the picker shows for it.
+ * from the agent CLI's own model-list command (Codex/Cursor/agy) or Claude's
+ * cached model access, each with the reason the picker shows for it.
  *
  * Returns null while loading, and whenever availability is `unknown` — no
  * model-list command, a logged-out CLI, or a failed probe. Null MUST mean "filter
@@ -39,7 +40,8 @@ export function useUnavailableModels(
 				const reasons = new Map<string, UnavailableModelReason>();
 				for (const model of result.unavailable) {
 					const gap = result.cliTooOld?.[model];
-					reasons.set(model, gap ? { kind: "cli-too-old", ...gap } : { kind: "not-listed" });
+					if (gap) reasons.set(model, { kind: "cli-too-old", ...gap });
+					else reasons.set(model, result.notEntitled?.includes(model) ? { kind: "not-entitled" } : { kind: "not-listed" });
 				}
 				setUnavailable(reasons);
 			})
