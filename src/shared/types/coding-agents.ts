@@ -1,5 +1,6 @@
 import { DEFAULT_REVIEW_AGENT_ID, DEFAULT_REVIEW_CONFIG_ID, type ColumnAgentConfig } from "./column-agents";
 import type { LlmProvider, ProviderConfig } from "./model-routing";
+import type { HarnessThinkingLevel } from "../harness-conversation";
 
 // ---- Coding Agents ----
 
@@ -776,4 +777,6 @@ export interface FavoriteAgentConfig {
 	uses: number;
 	/** epoch ms; set on add and updated on every use. */
 	lastUsedAt: number;
+	/** dev3's own harness only: the effort saved with the combo. Absent = Default. Part of the identity. */
+	harnessThinkingLevel?: HarnessThinkingLevel;
 }

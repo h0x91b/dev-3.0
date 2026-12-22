@@ -5,7 +5,7 @@ import { normalizeAutoHibernateMinutes, normalizeAutoHibernateConfirmMinutes } f
 import type { GlobalSettings, ShortcutOverride } from "../shared/types";
 import { DEFAULT_AGENTS, DEFAULT_CLAUDE_CONFIG_ID, DEFAULT_RESOURCE_LEVELS, DEPRECATED_DEFAULT_CONFIG_REMAP } from "../shared/types";
 import { hasEnvLineBreak, sanitizeEnvMap } from "../shared/env-text";
-import { recordFavoriteUsage, sanitizeFavorites } from "../shared/favorites";
+import { recordFavoriteUsage, sanitizeFavorites, type FavoriteEffort } from "../shared/favorites";
 import { coerceUpdateChannel, DEFAULT_UPDATE_CHANNEL } from "../shared/update-channel";
 import { canaryPublishesFor, hostOsName } from "../shared/canary-publish";
 import {
@@ -511,11 +511,11 @@ export async function saveSettings(
  * which is acceptable for a best-effort usage counter.
  */
 export async function recordFavoriteUsages(
-	pairs: Array<{ agentId: string | null | undefined; configId: string | null | undefined }>,
+	pairs: Array<{ agentId: string | null | undefined; configId: string | null | undefined; harnessThinkingLevel?: FavoriteEffort }>,
 ): Promise<void> {
 	try {
 		const clean = pairs.filter(
-			(p): p is { agentId: string; configId: string } => !!p.agentId && !!p.configId,
+			(p): p is { agentId: string; configId: string; harnessThinkingLevel?: FavoriteEffort } => !!p.agentId && !!p.configId,
 		);
 		if (clean.length === 0) return;
 		const settings = await loadSettings();
@@ -523,8 +523,8 @@ export async function recordFavoriteUsages(
 		if (favorites.length === 0) return;
 		const now = Date.now();
 		let changed = false;
-		for (const { agentId, configId } of clean) {
-			const next = recordFavoriteUsage(favorites, agentId, configId, now);
+		for (const { agentId, configId, harnessThinkingLevel } of clean) {
+			const next = recordFavoriteUsage(favorites, agentId, configId, now, harnessThinkingLevel);
 			if (next !== favorites) {
 				favorites = next;
 				changed = true;

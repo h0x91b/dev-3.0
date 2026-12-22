@@ -76,7 +76,10 @@ export function bundledVersionOf(chunkPath: string): string | null {
 
 const defaultDeps: ConversationDeps = {
 	dev3Home: DEV3_HOME,
-	harnessAccounts: async () => harnessComposerAccounts(),
+	harnessAccounts: async () => {
+		void import("./harness-accounts").then((m) => m.lookUpMissingHarnessEmails());
+		return harnessComposerAccounts();
+	},
 	contextLimits: (accountId) => readHarnessContextLimits(accountId),
 	defaultModel: (accountId) => harnessAccountDefaultModel(harnessAccountDir(defaultHarnessAccountsRoot(), accountId)),
 	effortDefaults: (accountId) => harnessAccountEffortDefaults(harnessAccountDir(defaultHarnessAccountsRoot(), accountId)),

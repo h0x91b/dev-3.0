@@ -7,6 +7,7 @@
  * (`fixtures/contract-driver.ts`) against a fake OpenAI endpoint on 127.0.0.1. A pi upgrade
  * that changes any of these behaviours fails here, not in a user's task.
  */
+import { HARNESS_RESPONSE_STYLES, type HarnessResponseStyle, responseStyleReminder } from "../../../shared/harness-response-style";
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -89,6 +90,8 @@ const SCENARIOS = [
 	"meter-edges",
 	"retry-policy",
 	"response-style",
+	"style-meter",
+	"meter-clock",
 	"meter-subscription",
 	"context-edit",
 	"context-cleanup",
@@ -267,18 +270,18 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		const extend = (calls: { raw: string[] }[]) => calls.slice(1).map((call, index) => calls[index].raw.slice(0, -1).every((message, at) => call.raw[at] === message));
 		expect(out.retried).toMatchObject({ outcome: "settled", providerCalls: 3, toolStarts: 1, toolEnds: 1, retries: 1 });
 		expect(extend(out.retried.requests)).toEqual([true, true]);
-		// The failed attempt cost $0.015 at the fake's price: the retry counts it, the call that made it does not yet.
+		// A retry is the same call again: its line reads the same but for the time.
 		expect(out.retried.requests.map((r) => r.meter)).toEqual([
 			"[dev3 meter] message 1 · call 1 · context unknown of 128k tokens",
-			"[dev3 meter] message 1 · call 2 · context 15 of 128k tokens (0%) · cost so far $0.015",
-			"[dev3 meter] message 1 · call 2 · context 15 of 128k tokens (0%) · cost so far $0.030",
+			"[dev3 meter] message 1 · call 2 · context 15 of 128k tokens (0%)",
+			"[dev3 meter] message 1 · call 2 · context 15 of 128k tokens (0%)",
 		]);
 		// pi compacts before turn three and again after it: the replies it keeps measured the old context.
-		expect(out.compacted.requests.map((r) => r.meter)).toEqual(["[dev3 meter] message 3 · call 1 · context unknown of 128k tokens · cost so far $0.055"]);
+		expect(out.compacted.requests.map((r) => r.meter)).toEqual(["[dev3 meter] message 3 · call 1 · context unknown of 128k tokens"]);
 		expect(extend(out.after.requests)).toEqual([true]);
 		expect(out.after.requests.map((r) => r.meter)).toEqual([
-			"[dev3 meter] message 4 · call 1 · context unknown of 128k tokens · cost so far $0.055",
-			"[dev3 meter] message 4 · call 2 · context 15 of 128k tokens (0%) · cost so far $0.055",
+			"[dev3 meter] message 4 · call 1 · context unknown of 128k tokens",
+			"[dev3 meter] message 4 · call 2 · context 15 of 128k tokens (0%)",
 		]);
 	});
 
@@ -311,6 +314,73 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(out.users).toEqual(["one", "two", "three", "four"]);
 		// It says it is a preference, not a request to answer.
 		expect(styleMessages(callOf(out.first))[0]).toContain("not a request");
+	});
+
+	it("ends the meter of every call with the picked style, and re-sends every line already sent byte for byte", () => {
+		type Call = { raw: string[]; meters: string[] };
+		const out = output<{
+			chats: Record<string, Call[][]>;
+			parallel: Record<"rich" | "minimal", string[][]>;
+			parallelOutcomes: string[];
+			spawned: { model: string; meters: string[] }[];
+			compactions: number;
+			pinned: string[];
+			fullStyles: string[];
+			shown: string;
+		}>("style-meter");
+		const { minimal, balanced, rich } = Object.fromEntries(HARNESS_RESPONSE_STYLES.map((level) => [level, responseStyleReminder(level)])) as Record<HarnessResponseStyle, string>;
+		const styleOf = (line: string) => [minimal, balanced, rich].find((words) => line.endsWith(` · ${words}`)) ?? null;
+		const fresh = (turns: Call[][]) => turns.map((calls) => calls.map((call) => styleOf(call.meters[call.meters.length - 1])));
+		// The first call and the one after the tool result alike; the setting of each turn, a new worker included.
+		expect(fresh(out.chats.main).slice(0, 5)).toEqual([[balanced, balanced], [balanced, balanced], [rich, rich], [minimal, minimal], [minimal, minimal]]);
+		expect(out.chats.main[4][1].meters.map(styleOf)).toEqual([balanced, balanced, balanced, balanced, rich, rich, minimal, minimal, minimal, minimal]);
+		// Until the compaction each call is the whole one before it plus more, its fresh meter included, so the cache holds.
+		const extended = (calls: Call[]) => calls.slice(1).map((call, index) => calls[index].raw.every((message, at) => call.raw[at] === message));
+		expect(extended(out.chats.main.slice(0, 5).flat())).toEqual(Array(9).fill(true));
+		// Pinned once per change, beside the full message, which is not repeated.
+		expect(out.compactions).toBe(1);
+		expect(out.pinned).toEqual([balanced, rich, minimal, rich]);
+		expect(out.fullStyles).toEqual(["balanced", "rich", "minimal", "rich"]);
+		expect(fresh(out.chats.main).slice(-1)).toEqual([[rich, rich]]);
+		// A chat from before the reminder: its lines stay as they were sent, only new ones carry it.
+		expect(out.chats.old[1][1].meters.map(styleOf)).toEqual([null, null, balanced, balanced]);
+		expect(extended(out.chats.old.flat())).toEqual([true, true, true]);
+		expect(out.parallelOutcomes).toEqual(["settled", "settled"]);
+		expect(out.parallel.rich.map((meters) => meters.map(styleOf))).toEqual([[rich], [rich, rich]]);
+		expect(out.parallel.minimal.map((meters) => meters.map(styleOf))).toEqual([[minimal], [minimal, minimal]]);
+		// A fold cuts the prefix once, where it takes messages out; every other call extends the one before it.
+		const fold = out.chats.fold.flat();
+		expect(extended(fold).filter((held) => !held)).toHaveLength(1);
+		expect(new Set(fold.flatMap((call) => call.meters.map(styleOf)))).toEqual(new Set([rich]));
+		// The parent has it, its subagent does not.
+		expect(new Set(out.spawned.filter((call) => call.model === "fake-subagent").flatMap((call) => call.meters.map(styleOf)))).toEqual(new Set([rich]));
+		expect(out.spawned.filter((call) => call.model === "fake-text").flatMap((call) => call.meters.map(styleOf))).toEqual([null]);
+		expect(out.shown).not.toContain("reply style");
+	});
+
+	it("tells the time of every call, the date once a day, the turn's length and when a coordinator's user was last there", () => {
+		const out = output<{ turns: Record<"coordinator" | "ordinary", { fresh: string[]; raw: string[][] }[]>; days: [string, string]; stamps: number; shown: string }>("meter-clock");
+		const said = (chat: "coordinator" | "ordinary") => out.turns[chat].flatMap((turn) => turn.fresh.map((line) => / · (time .*) · reply style Balanced: /.exec(line)?.[1]));
+		expect(said("coordinator")).toEqual([
+			`time ${out.days[0]} 23:59:20 · turn 0s · user last active now`,
+			// Midnight passed inside the turn: the new day's date, once.
+			`time ${out.days[1]} 00:01:34 · turn 2m14s · user last active 37m ago`,
+			"time 00:03:21 · turn 1s · user last active unknown",
+			// The host never answered: the call goes on without it.
+			"time 00:03:25 · turn 5s · user last active unknown",
+			// A new worker: the date was told, and the turn is a new one.
+			"time 00:16:41 · turn 1s · user last active 2h ago",
+			"time 01:21:43 · turn 1h05m · user last active 2d ago",
+		]);
+		// Nobody but a coordinator hears of the user.
+		expect(said("ordinary")).toEqual([`time ${out.days[1]} 01:23:20 · turn 0s`, "time 01:23:20 · turn 0s", "time 01:25:00 · turn 0s", "time 01:25:00 · turn 0s"]);
+		// Each call is the whole one before it plus more, over midnight and a new worker: no line was told a new time.
+		for (const turns of Object.values(out.turns)) {
+			const calls = turns.flatMap((turn) => turn.raw);
+			calls.slice(1).forEach((raw, index) => expect(raw.slice(0, calls[index].length)).toEqual(calls[index]));
+		}
+		expect(out.stamps).toBe(6);
+		expect(out.shown).not.toContain("user last active");
 	});
 
 	it("steers the response style back after pi's own compaction inside a run, before the next reply and with no extra call", () => {
@@ -377,9 +447,14 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			const { dropped } = output<Out>("context-edit");
 			const [, listed, edited] = dropped.raw;
 			const before = listed.slice(0, -1);
-			const first = before.findIndex((message, at) => edited[at] !== message);
-			expect(JSON.parse(before[first]).tool_calls.map((c: { function: { name: string } }) => c.function.name)).toEqual(["read", "bash"]);
-			expect(edited.slice(0, first)).toEqual(before.slice(0, first));
+			const called = (message: string) => ((JSON.parse(message).tool_calls ?? []) as { function: { name: string } }[]).map((c) => c.function.name).join();
+			const first = before.findIndex((message) => called(message) === "read,bash");
+			expect(first).toBeGreaterThan(1);
+			// The dropped call's own line went with it: the next call's stands there, with the time that call was made.
+			expect(edited.slice(0, first - 1)).toEqual(before.slice(0, first - 1));
+			expect(content(edited[first - 1])).toContain("[dev3 meter]");
+			expect(before).toContain(edited[first + 1]);
+			expect(called(edited[first])).not.toBe("read,bash");
 			// The batch's own results; a later context_list only quotes them.
 			const isBatchResult = (message: string) => JSON.parse(message).role === "tool" && (content(message).startsWith("# contract worktree") || content(message) === "batch\n");
 			expect(before.filter(isBatchResult)).toHaveLength(2);
@@ -633,7 +708,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			const cleanup = out().lines.coordinator.slice(5);
 			expect(percentOf(cleanup[0][0])).toBeGreaterThanOrEqual(80);
 			const all = cleanup.flat();
-			const done = all.findIndex((line) => line.endsWith("cleanup done, target 40% (48.0k) reached"));
+			const done = all.findIndex((line) => line.includes("cleanup done, target 40% (48.0k) reached"));
 			expect(done).toBeGreaterThan(0);
 			expect(percentOf(all[done])).toBeLessThanOrEqual(40);
 			expect(all.slice(0, done).every((line) => line.includes("cleanup on until the context reads 40% (48.0k) or less"))).toBe(true);
@@ -1009,7 +1084,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(removed).toEqual(["compact"]);
 			expect(shownCompactCall).toBe(true);
 			// Its cleanup words go on, without the compact they used to name.
-			expect(resumed.requests[0].meters[3]).toMatch(/ · over the 20% soft limit, pi compacts at 75%: cleanup on until .* finished topics$/);
+			expect(resumed.requests[0].meters[3]).toMatch(/ · over the 20% soft limit, pi compacts at 75%: cleanup on until .* finished topics · reply style Rich: /);
 		});
 
 		it("keeps the sent prefix byte for byte where a model takes the new prompt in place, and tells it the new tool list after it", () => {
@@ -1052,10 +1127,14 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		});
 	});
 
-	it("shows a priced model's cost on an API key and none on a subscription sign-in (review 2662 N-d)", () => {
-		const out = output<{ subscription: { outcome: string; meters: string[] }; apiKey: { outcome: string; meters: string[] } }>("meter-subscription");
-		expect(out.subscription).toEqual({ outcome: "settled", meters: ["[dev3 meter] message 1 · call 1 · context unknown of 128k tokens", "[dev3 meter] message 1 · call 2 · context 15 of 128k tokens (0%)"] });
-		expect(out.apiKey.meters[1]).toBe("[dev3 meter] message 1 · call 2 · context 15 of 128k tokens (0%) · cost so far $0.015");
+	it("shows no cost on a new line, and keeps an old chat's on an API key, none on a subscription sign-in (review 2662 N-d)", () => {
+		const out = output<Record<"subscription" | "apiKey", { outcome: string; meters: string[]; old: string[] }>>("meter-subscription");
+		const lines = ["[dev3 meter] message 1 · call 1 · context unknown of 128k tokens", "[dev3 meter] message 1 · call 2 · context 15 of 128k tokens (0%)"];
+		expect(out.subscription).toMatchObject({ outcome: "settled", meters: lines });
+		expect(out.apiKey.meters).toEqual(lines);
+		expect(out.subscription.old.slice(0, 2)).toEqual(lines);
+		expect(out.apiKey.old.slice(0, 2)).toEqual([lines[0], `${lines[1]} · cost so far $0.015`]);
+		expect(out.apiKey.old.slice(2).some((line) => line.includes("cost"))).toBe(false);
 	});
 
 	it("expands /skill:name from ~/.agents/skills and shows it as typed; /compact summarizes with the instructions and shrinks the next request (H8 item 6)", () => {
@@ -1134,7 +1213,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		// The replaced reply's spend is carried onto the new branch: /usage and the meter still count it.
 		expect(out.carried[0]).toEqual({ kind: "dev3-edit", provider: "fake", cost: out.spentBefore / 2 });
 		expect(out.spentAfterEdit).toBeCloseTo(out.spentBefore + out.newReplyCost, 10);
-		expect(out.editedMeter).toBe("[dev3 meter] message 2 · call 1 · context 25 of 128k tokens (0%) · cost so far $0.050");
+		expect(out.editedMeter).toBe("[dev3 meter] message 2 · call 1 · context 25 of 128k tokens (0%)");
 		const kept = [{ text: "one", edited: false }, { text: "two, edited", edited: true }];
 		// A command an extension handled did run, like a plain send of it, and the conversation it edited stays (review 2683 W1, N2).
 		expect(out.handled).toEqual({ outcome: "settled", promptSent: true, requests: 0 });

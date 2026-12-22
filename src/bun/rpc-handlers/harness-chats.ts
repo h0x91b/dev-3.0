@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { agentPromptMayHaveLanded } from "../../shared/agent-prompt-delivery";
 import { coordinatorDev3Config } from "../../shared/coordinator-launch";
-import { isDev3Variant, parseDev3ConfigId } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, isDev3Variant, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { harnessConversationKey, type ChatHandoff, type HarnessChat } from "../../shared/harness-chats";
 import { isHarnessThinkingLevel, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { mainPaneEntry } from "../../shared/main-pane-entry";
@@ -12,6 +12,7 @@ import { chatHandoff, chatOf, saveHandoffSummary, updateChat } from "../harness-
 import { prepareHarnessHandoff } from "../harness-handoff";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { isPidAlive } from "../process-reaper";
+import { recordFavoriteUsages } from "../settings";
 import { taskTerminalBackendIdentity } from "../task-terminal-backend";
 import { assertTaskWorkspacePresent } from "../task-workspace-guard";
 import { drainHarnessInbox, enqueueHarnessPrompt, requireChatAccount } from "./harness-conversation";
@@ -157,6 +158,7 @@ async function addHarnessChat(params: AddChat) {
 	});
 	if (existing) return { chatId: existing, existing: true };
 	const chat = chatOf(task, id);
+	void recordFavoriteUsages([{ agentId: DEV3_AGENT_ID, configId: chat.configId, harnessThinkingLevel: params.thinkingLevel }]);
 	getPushMessage()?.("taskUpdated", { projectId: project.id, task });
 	if (params.handoff) {
 		const key = harnessConversationKey(task.id, chat.id);

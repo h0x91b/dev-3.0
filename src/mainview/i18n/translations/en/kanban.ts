@@ -443,6 +443,7 @@ const kanban = {
 	"launch.favorites": "Favorites",
 	"launch.addFavorite": "Save as favorite",
 	"launch.removeFavorite": "Remove favorite",
+	"launch.favoriteModelUnavailable": "{model} is not available on this account, so the favorite was not applied.",
 	"launch.accountActiveTitle": "Default account",
 	"launch.accountGlobalSubtitle": "Preselected for new launches — each launch can override it per session.",
 	"launch.accountSwitcherTooltip": "Default account for new launches (each launch can override it). Click to change.",

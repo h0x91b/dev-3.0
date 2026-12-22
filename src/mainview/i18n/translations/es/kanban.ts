@@ -442,6 +442,7 @@ const kanban = {
 	"launch.favorites": "Favoritos",
 	"launch.addFavorite": "Guardar como favorito",
 	"launch.removeFavorite": "Quitar de favoritos",
+	"launch.favoriteModelUnavailable": "{model} no está disponible en esta cuenta, así que el favorito no se aplicó.",
 	"launch.accountActiveTitle": "Cuenta predeterminada",
 	"launch.accountGlobalSubtitle": "Preseleccionada para los nuevos lanzamientos — cada lanzamiento puede anularla por sesión.",
 	"launch.accountSwitcherTooltip": "Cuenta predeterminada para los nuevos lanzamientos (cada lanzamiento puede anularla). Haz clic para cambiar.",

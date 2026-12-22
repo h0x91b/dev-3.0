@@ -35,6 +35,13 @@ export function parseLiveModelConfigId(configId: string): { presetId: string; se
 	return selector ? { presetId: configId.slice(0, at), selector } : null;
 }
 
+/** A live selector's provider and id: the provider ends at the first "/" (a model id may contain more). */
+export function liveSelectorRef(selector: string | undefined): { provider: string; id: string } | null {
+	if (!selector) return null;
+	const slash = selector.indexOf("/");
+	return slash > 0 && slash < selector.length - 1 ? { provider: selector.slice(0, slash), id: selector.slice(slash + 1) } : null;
+}
+
 /** Presets that leave the model to the CLI — the modes a live model is offered in. */
 function modelFreePresets(agent: CodingAgent): AgentConfiguration[] {
 	return agent.configurations.filter((config) => !config.model && !config.modelRoles);

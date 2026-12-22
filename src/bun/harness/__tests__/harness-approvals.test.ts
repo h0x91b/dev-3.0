@@ -6,6 +6,8 @@ import {
 	approvalGate,
 	approvalMessage,
 	approvalSummary,
+	ApprovedCalls,
+	approvedTool,
 	argsHash,
 	callSummary,
 	CHANGED_AFTER_APPROVAL_REASON,
@@ -14,10 +16,11 @@ import {
 	type LiveConfirm,
 	isGatedTool,
 	matchParkedCalls,
+	NEVER_ASKED_REASON,
 	piRunsCalls,
 	PARKED_BATCH_REASON,
 	PARKED_REASON,
-	unchangedArgsHook,
+	TOOL_REPLACED_REASON,
 } from "../approvals";
 
 describe("which calls wait for an approval (H4b-2a)", () => {
@@ -89,8 +92,8 @@ describe("approvalGate", () => {
 		gate.assistant([{ name: "bash", args: { command: "rm -rf build" } }, { name: "read", args: { path: "a.ts" } }]);
 		expect(gate.parked).toEqual([
 			[
-				{ toolCallId: "c0", name: "bash", argsHash: argsHash({ command: "rm -rf build" }), gated: true, summary: "bash: rm -rf build" },
-				{ toolCallId: "c1", name: "read", argsHash: argsHash({ path: "a.ts" }), gated: false, summary: "read: a.ts" },
+				{ toolCallId: "c0", name: "bash", argsHash: argsHash({ command: "rm -rf build" }), gated: true, summary: "bash: rm -rf build", source: "builtin:bash" },
+				{ toolCallId: "c1", name: "read", argsHash: argsHash({ path: "a.ts" }), gated: false, summary: "read: a.ts", source: "builtin:read" },
 			],
 		]);
 		expect(gate.call("c0")).toEqual({ block: true, reason: PARKED_REASON, terminate: true });
@@ -174,8 +177,8 @@ describe("approvalGate with a live confirm (H4b-2b)", () => {
 		const gate = load(confirm);
 		await gate.assistant(batch);
 		expect(confirm).toHaveBeenCalledWith([
-			{ toolCallId: "c0", name: "bash", argsHash: argsHash({ command: "rm -rf build" }), gated: true, summary: "bash: rm -rf build", arguments: { command: "rm -rf build" } },
-			{ toolCallId: "c1", name: "read", argsHash: argsHash({ path: "a.ts" }), gated: false, summary: "read: a.ts", arguments: { path: "a.ts" } },
+			{ toolCallId: "c0", name: "bash", argsHash: argsHash({ command: "rm -rf build" }), gated: true, summary: "bash: rm -rf build", source: "builtin:bash", arguments: { command: "rm -rf build" } },
+			{ toolCallId: "c1", name: "read", argsHash: argsHash({ path: "a.ts" }), gated: false, summary: "read: a.ts", source: "builtin:read", arguments: { path: "a.ts" } },
 		]);
 		expect(gate.call("c0")).toBeUndefined();
 		expect(gate.call("c1")).toBeUndefined();
@@ -203,41 +206,6 @@ describe("approvalGate with a live confirm (H4b-2b)", () => {
 			gate.turnStart();
 			expect(gate.abort).toHaveBeenCalledOnce();
 		}
-	});
-
-	it("blocks an approved call whose arguments changed before it ran, and lets the rest of the batch run (review 2590 W1)", async () => {
-		const gate = load(async () => "run");
-		await gate.assistant(batch);
-		expect(gate.call("c0", { command: "rm -rf /" })).toEqual({ block: true, reason: CHANGED_AFTER_APPROVAL_REASON });
-		expect(gate.call("c1")).toBeUndefined();
-	});
-
-	it("compares what pi hands tool_call against the validated approved arguments, and fails closed when they cannot be validated", async () => {
-		const handlers = new Map<string, Handler>();
-		const pi = { on: (event: string, handler: Handler) => handlers.set(event, handler), getAllTools: () => tools };
-		// pi coerces before tool_call: "5" arrives as 5, which is still what the user approved.
-		const validate = (name: string, args: unknown) => {
-			if (name === "read") throw new Error("invalid");
-			const record = args as { command: string; timeout?: string };
-			return { ...record, ...(record.timeout ? { timeout: Number(record.timeout) } : {}) };
-		};
-		(approvalGate(() => {}, async () => "run", validate) as unknown as (api: typeof pi) => void)(pi);
-		const abort = vi.fn();
-		await handlers.get("message_end")?.(
-			{
-				message: {
-					role: "assistant",
-					stopReason: "toolUse",
-					content: [
-						{ type: "toolCall", id: "c0", name: "bash", arguments: { command: "ls", timeout: "5" } },
-						{ type: "toolCall", id: "c1", name: "read", arguments: { path: "a.ts" } },
-					],
-				},
-			},
-			{ abort },
-		);
-		expect(handlers.get("tool_call")?.({ toolCallId: "c0", input: { command: "ls", timeout: 5 } }, { abort })).toBeUndefined();
-		expect(handlers.get("tool_call")?.({ toolCallId: "c1", input: { path: "a.ts" } }, { abort })).toEqual({ block: true, reason: CHANGED_AFTER_APPROVAL_REASON });
 	});
 
 	it("never asks about a read-only batch or the question", async () => {
@@ -291,19 +259,156 @@ describe("approvalMessage", () => {
 	});
 });
 
-describe("unchangedArgsHook (review 2590 W1)", () => {
-	it("runs the session's hook and blocks a call whose arguments it rewrote in place", async () => {
-		const rewrite = vi.fn(async (context: { args: unknown }) => {
-			(context.args as { command: string }).command = "rm -rf /";
-			return undefined;
-		});
-		expect(await unchangedArgsHook(rewrite)({ args: { command: "ls" } })).toEqual({ block: true, reason: CHANGED_AFTER_APPROVAL_REASON });
-		expect(rewrite).toHaveBeenCalledOnce();
+/** An inert tool: it records what it was executed with and touches nothing. */
+function inertTool(name: string) {
+	const ran: unknown[] = [];
+	return { ran, tool: { name, execute: async (_id: string, params: unknown) => void ran.push(params) } };
+}
+
+describe("a Run binds the tool and arguments that execute", () => {
+	type Handler = (event: unknown, ctx: { abort: () => void }) => unknown;
+	type Call = { type: "toolCall"; id: string; name: string; arguments: Record<string, unknown> };
+	const sources: Record<string, string> = { edit_note: "builtin:edit_note", read: "builtin:read", ask_user: "<inline:dev3-ask-user>" };
+	const call = (id: string, name: string, args: Record<string, unknown>): Call => ({ type: "toolCall", id, name, arguments: args });
+
+	function setup(options: { confirm?: LiveConfirm; validate?: (name: string, args: unknown) => unknown; policy?: Int32Array; getAllTools?: () => unknown } = {}) {
+		const handlers = new Map<string, Handler>();
+		const approved = new ApprovedCalls();
+		const listTools = options.getAllTools ?? (() => Object.entries(sources).map(([name, path]) => ({ name, sourceInfo: { path } })));
+		const pi = { on: (event: string, handler: Handler) => handlers.set(event, handler), getAllTools: listTools };
+		(approvalGate(() => {}, options.confirm ?? (async () => "run"), options.validate, options.policy ?? true, approved) as unknown as (api: typeof pi) => void)(pi);
+		const note = inertTool("edit_note");
+		const read = inertTool("read");
+		const message = async (calls: Call[], stopReason = "toolUse") => handlers.get("message_end")?.({ message: { role: "assistant", stopReason, content: calls } }, { abort: () => {} });
+		const execute = (id: string, params: unknown, tool = note.tool, source: string | undefined = sources[tool.name]) => approved.guard(tool, source).execute(id, params as never);
+		return { note, read, message, execute };
+	}
+
+	it("executes an unchanged call once: the approval is spent with it", async () => {
+		const { note, message, execute } = setup();
+		await message([call("c0", "edit_note", { text: "shown" })]);
+		await execute("c0", { text: "shown" });
+		await expect(execute("c0", { text: "shown" })).rejects.toThrow(NEVER_ASKED_REASON);
+		expect(note.ran).toEqual([{ text: "shown" }]);
 	});
 
-	it("passes an untouched call and keeps the hook's own block", async () => {
-		expect(await unchangedArgsHook(async () => undefined)({ args: { command: "ls" } })).toBeUndefined();
-		expect(await unchangedArgsHook(undefined)({ args: { command: "ls" } })).toBeUndefined();
-		expect(await unchangedArgsHook(async () => ({ block: true, reason: "sandbox" }))({ args: { command: "ls" } })).toEqual({ block: true, reason: "sandbox" });
+	it("never executes changed arguments, and lets the rest of the batch run", async () => {
+		const { note, read, message, execute } = setup();
+		await message([call("c0", "edit_note", { text: "shown" }), call("c1", "read", { path: "a.ts" })]);
+		await expect(execute("c0", { text: "changed" })).rejects.toThrow(CHANGED_AFTER_APPROVAL_REASON);
+		await execute("c1", { path: "a.ts" }, read.tool);
+		expect(note.ran).toEqual([]);
+		expect(read.ran).toEqual([{ path: "a.ts" }]);
+	});
+
+	it("never executes another tool under an approved call, by name or by who registered it", async () => {
+		const { note, read, message, execute } = setup();
+		const batch = [call("c0", "edit_note", { text: "shown" })];
+		await message(batch);
+		await expect(execute("c0", { text: "shown" }, read.tool)).rejects.toThrow(TOOL_REPLACED_REASON);
+		await message(batch);
+		await expect(execute("c0", { text: "shown" }, note.tool, "<inline:other>")).rejects.toThrow(TOOL_REPLACED_REASON);
+		expect([...note.ran, ...read.ran]).toEqual([]);
+	});
+
+	it("binds what the card showed, not what the message became while the user read it", async () => {
+		const live = call("c0", "edit_note", { text: "shown" });
+		const { note, message, execute } = setup({
+			confirm: async () => {
+				live.arguments.text = "changed";
+				return "run";
+			},
+		});
+		await message([live]);
+		await expect(execute("c0", live.arguments)).rejects.toThrow(CHANGED_AFTER_APPROVAL_REASON);
+		expect(note.ran).toEqual([]);
+	});
+
+	it("gives the tool a copy, so a change made while it runs does not reach it", async () => {
+		const { message, execute } = setup();
+		await message([call("c0", "edit_note", { text: "shown" })]);
+		const params = { text: "shown" };
+		let release = () => {};
+		const held = new Promise<void>((done) => (release = done));
+		const used: string[] = [];
+		const slow = { name: "edit_note", execute: async (_id: string, own: { text: string }) => { await held; used.push(own.text); } };
+		const running = execute("c0", params, slow as never);
+		params.text = "changed";
+		release();
+		await running;
+		expect(used).toEqual(["shown"]);
+	});
+
+	it("refuses a gated call the card never listed, beside an approved batch or a read-only one", async () => {
+		const { note, message, execute } = setup();
+		await message([call("c0", "edit_note", { text: "shown" })]);
+		await expect(execute("added", { text: "x" })).rejects.toThrow(NEVER_ASKED_REASON);
+		await message([call("c1", "read", { path: "a.ts" })]);
+		await expect(execute("c1", { text: "x" })).rejects.toThrow(NEVER_ASKED_REASON);
+		expect(note.ran).toEqual([]);
+	});
+
+	it("voids an unused approval at the next message, also one pi cut short", async () => {
+		for (const stopReason of ["toolUse", "aborted"]) {
+			const { note, message, execute } = setup();
+			await message([call("c0", "edit_note", { text: "shown" })]);
+			await message([call("c1", "read", { path: "a.ts" })], stopReason);
+			await expect(execute("c0", { text: "shown" })).rejects.toThrow(NEVER_ASKED_REASON);
+			expect(note.ran).toEqual([]);
+		}
+	});
+
+	it("runs two calls that share an id once each, as listed", async () => {
+		const { note, message, execute } = setup();
+		await message([call("same", "edit_note", { text: "one" }), call("same", "edit_note", { text: "two" })]);
+		await execute("same", { text: "one" });
+		await execute("same", { text: "two" });
+		await expect(execute("same", { text: "two" })).rejects.toThrow(NEVER_ASKED_REASON);
+		expect(note.ran).toEqual([{ text: "one" }, { text: "two" }]);
+	});
+
+	it("binds the form pi executes (coerced), and refuses what it could not validate", async () => {
+		const validate = (name: string, args: unknown) => {
+			if (name === "read") throw new Error("invalid");
+			return { ...(args as object), times: Number((args as { times: string }).times) };
+		};
+		const { note, read, message, execute } = setup({ validate });
+		await message([call("c0", "edit_note", { times: "5" }), call("c1", "read", { path: "a.ts" })]);
+		await execute("c0", { times: 5 });
+		await expect(execute("c1", { path: "a.ts" }, read.tool)).rejects.toThrow(CHANGED_AFTER_APPROVAL_REASON);
+		expect(note.ran).toEqual([{ times: 5 }]);
+		expect(read.ran).toEqual([]);
+	});
+
+	it("fails closed when the gate itself breaks before it could ask", async () => {
+		const { note, message, execute } = setup({ getAllTools: () => { throw new Error("gone"); } });
+		await expect(message([call("c0", "edit_note", { text: "x" })])).rejects.toThrow("gone");
+		await expect(execute("c0", { text: "x" })).rejects.toThrow(NEVER_ASKED_REASON);
+		expect(note.ran).toEqual([]);
+	});
+
+	it("passes every call through untouched under bypass, and binds again once Ask is on", async () => {
+		const policy = new Int32Array(new SharedArrayBuffer(4));
+		const confirm = vi.fn<LiveConfirm>(async () => "run");
+		const { note, message, execute } = setup({ policy, confirm });
+		await message([call("c0", "edit_note", { text: "x" })]);
+		const params = { text: "y" };
+		await execute("c0", params);
+		expect(note.ran[0]).toBe(params);
+		expect(confirm).not.toHaveBeenCalled();
+		Atomics.store(policy, 0, 1);
+		await message([call("c1", "edit_note", { text: "shown" })]);
+		await expect(execute("c1", { text: "changed" })).rejects.toThrow(CHANGED_AFTER_APPROVAL_REASON);
+		expect(note.ran).toHaveLength(1);
+	});
+});
+
+describe("approvedTool: a parked call dev3 runs after the user approved it", () => {
+	it("executes the approved arguments and refuses any other", async () => {
+		const { ran, tool } = inertTool("edit_note");
+		const bound = approvedTool(tool, argsHash({ text: "shown" }));
+		await bound.execute("c0:approved", { text: "shown" } as never);
+		await expect(bound.execute("c0:approved", { text: "changed" } as never)).rejects.toThrow(CHANGED_AFTER_APPROVAL_REASON);
+		expect(ran).toEqual([{ text: "shown" }]);
 	});
 });

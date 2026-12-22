@@ -50,10 +50,7 @@ import type { ReviewComment } from "../../shared/review";
 import { type Dev3Event, Dev3EventRow, eventGlyph } from "../harness/Dev3EventRows";
 import { splitDev3Envelopes } from "../../shared/dev3-chat-envelopes";
 import { chatTextScaleStyle, useChatTextScale } from "../harness/chat-text-size";
-import { captureReadingAnchor, type ReadingAnchor, restoreReadingAnchor } from "../harness/reading-anchor";
-
-/** Within this distance of the bottom the view follows new text; further up it leaves the reader alone. */
-const STICK_PX = 48;
+import { useTranscriptScroll } from "../harness/transcript-scroll";
 
 interface HarnessConversationViewProps {
 	chat?: HarnessChat;
@@ -931,10 +928,6 @@ function CompactionDivider({ tokensBefore }: { tokensBefore: number | null }) {
 	);
 }
 
-function messageKey(message: HarnessTranscriptMessage, index: number): string {
-	return `${message.id}:${index}`;
-}
-
 /** The rows in order, each run of messages one folded topic holds wrapped in that topic's group. */
 function groupTopics(messages: HarnessTranscriptMessage[], rows: ReactNode[]): ReactNode[] {
 	const out: ReactNode[] = [];
@@ -1026,14 +1019,8 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	}), [taskId]);
 	const stopTurn = useRef<(() => void) | null>(null);
 	const viewRef = useRef<HTMLElement>(null);
-	const scrollRef = useRef<HTMLDivElement>(null);
-	const replyComments = useReplyComments({ projectId, taskId, review, scrollRef, composerInput });
 	// The clock's start when no turn-stats arrived for the running turn (never, in practice): when the view mounted.
 	const clockFallback = useRef(performance.now()).current;
-	const [stuck, setStuck] = useState(true);
-	const stuckRef = useRef(true);
-	stuckRef.current = stuck;
-	const lastScrollTop = useRef(0);
 	const [announcement, setAnnouncement] = useState("");
 
 	// An edit's turn hides the message it replaces and everything after it, until the new branch is read back.
@@ -1043,6 +1030,9 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		const cut = replaces ? transcript.findIndex((message) => message.id === replaces) : -1;
 		return cut >= 0 ? transcript.slice(0, cut) : transcript;
 	}, [stored, replaces]);
+	const textScale = useChatTextScale();
+	const { scrollRef, contentRef, floorRef, stuck, onScroll, onWheel, onTouchMove, jumpToLatest, rest } = useTranscriptScroll({ messages, live, tools, ended, textScale });
+	const replyComments = useReplyComments({ projectId, taskId, review, scrollRef, composerInput });
 	const [editing, setEditing] = useState<HarnessEdit | null>(null);
 	// The user's own prompts for ↑/↓ in the composer, the running turn's first: other chats and agents never join.
 	const history = useMemo(
@@ -1172,11 +1162,6 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		}),
 		[stepChoices],
 	);
-	useLayoutEffect(() => {
-		const el = scrollRef.current;
-		if (el && stuck) el.scrollTop = el.scrollHeight;
-	}, [messages.length, live, tools, ended, stuck]);
-
 	useEffect(() => {
 		if (!ended) return;
 		setAnnouncement(ended.outcome === "settled" ? t("harness.replyFinished") : ended.outcome === "aborted" ? t("harness.turnStopped") : t("harness.turnFailed", { error: ended.error ?? ended.outcome }));
@@ -1236,56 +1221,6 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	useEffect(() => {
 		if (waitingApprovalId) setAnnouncement(t("harness.approvalAnnounce", { call: waitingApprovalCall }));
 	}, [waitingApprovalId, waitingApprovalCall, t]);
-
-	// Content that grows after a render (Markdown finishing a block, an image loading) never scrolls up: only
-	// the reader moving up lets go of the bottom, and reaching it again holds on.
-	const onScroll = () => {
-		const el = scrollRef.current;
-		if (!el) return;
-		if (el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_PX) setStuck(true);
-		else if (el.scrollTop < lastScrollTop.current) setStuck(false);
-		lastScrollTop.current = el.scrollTop;
-	};
-
-	const observer = useRef<ResizeObserver | null>(null);
-	const contentRef = useRef<HTMLDivElement | null>(null);
-	const followContent = useCallback((content: HTMLDivElement | null) => {
-		observer.current?.disconnect();
-		observer.current = null;
-		contentRef.current = content;
-		if (!content) return;
-		observer.current = new ResizeObserver(() => {
-			const el = scrollRef.current;
-			if (!el || !el.clientHeight) return;
-			if (stuckRef.current) el.scrollTop = el.scrollHeight;
-			// A wider layout can fit the whole reply without firing a scroll event.
-			else if (el.scrollHeight <= el.clientHeight) setStuck(true);
-		});
-		observer.current.observe(content);
-		if (content.parentElement) observer.current.observe(content.parentElement);
-	}, []);
-
-	// A new text size reflows every row: a reader up in the history keeps their line (the bottom follows itself).
-	// Measured while rendering, the one moment the DOM still shows the old size.
-	const textScale = useChatTextScale();
-	const shownScale = useRef(textScale);
-	const readingAnchor = useRef<ReadingAnchor | null>(null);
-	if (textScale !== shownScale.current && !readingAnchor.current && !stuckRef.current && scrollRef.current && contentRef.current) {
-		readingAnchor.current = captureReadingAnchor(scrollRef.current, contentRef.current);
-	}
-	useLayoutEffect(() => {
-		if (textScale === shownScale.current) return;
-		shownScale.current = textScale;
-		const anchor = readingAnchor.current;
-		readingAnchor.current = null;
-		if (anchor && scrollRef.current) restoreReadingAnchor(scrollRef.current, anchor);
-	}, [textScale]);
-
-	const jumpToLatest = () => {
-		const el = scrollRef.current;
-		if (el) el.scrollTop = el.scrollHeight;
-		setStuck(true);
-	};
 
 	// The newest turn's end, still said after a reopen: one that never sent its prompt gives its window the text back
 	// (review 2595 W1), and one an agent extension failed keeps its Disable (review 2594 W4). Memoized: the composer's
@@ -1431,7 +1366,8 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		// pi keeps failed attempts for accounting. A later reply or the current recovery notice supersedes them.
 		const superseded = message.role === "assistant" && message.error && (messages[index + 1]?.role === "assistant" || (index > lastPrompt && (recovery || (running && !livePrompt))));
 		if (superseded && message.role === "assistant" && message.blocks.length === 0) return null;
-		const key = messageKey(message, index);
+		// Never the index: the page slides as messages arrive, and an index in the key would mount every row again.
+		const key = message.id;
 		if (message.role === "user") {
 			speaker("you");
 			return <UserMessage key={key} {...timeOf(message.at)} text={message.text} parts={message.parts} entryId={message.id} images={message.images} folds={message.folds} steered={message.steered} projectId={projectId} taskId={taskId} edited={message.edited} onEdit={message.id === editable?.id ? startEdit : undefined} editing={activeEdit?.entryId === message.id} />;
@@ -1545,7 +1481,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 			}}
 		>
 			<div className="relative min-h-0 flex-1">
-				<div ref={scrollRef} onScroll={onScroll} className="absolute inset-0 overflow-y-auto" data-testid="harness-transcript">
+				<div ref={scrollRef} onScroll={onScroll} onWheel={onWheel} onTouchMove={onTouchMove} className="absolute inset-0 overflow-y-auto [overflow-anchor:none]" data-testid="harness-transcript">
 					<OpenToolsContext.Provider value={openToolsValue}>
 					<FixedToolsContext.Provider value={fixedIds}>
 					<ToolStepChoicesContext.Provider value={stepChoicesValue}>
@@ -1562,14 +1498,9 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 							: <HandoffFailed handoff={handoff} migrating={migrating} />
 					) : (
 						// The stream rows' container (StreamRow). Its size containment also makes it the containing block of fixed descendants: portal a popover.
-						<div ref={followContent} className={`${HARNESS_COLUMN} harness-stream flex flex-col gap-5 py-5 [container-type:inline-size]`} style={chatTextScaleStyle(textScale)} data-testid="harness-stream">
+						<div ref={contentRef} className={`${HARNESS_COLUMN} harness-stream flex flex-col gap-5 py-5 [container-type:inline-size]`} style={chatTextScaleStyle(textScale)} data-testid="harness-stream">
 							{handoff && (
-								<ConversationHandoff handoff={handoff} onToggle={(open) => {
-									const el = scrollRef.current;
-									if (!el) return;
-									if (open) el.scrollTop = 0;
-									setStuck(el.scrollHeight - el.scrollTop - el.clientHeight <= STICK_PX);
-								}} />
+								<ConversationHandoff handoff={handoff} onToggle={rest} />
 							)}
 							{chat?.continuationError && <p role="alert" className="text-sm text-danger">{t("harness.continuationFailed")}</p>}
 							{state.conversation.truncated && (
@@ -1612,6 +1543,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					</ToolStepChoicesContext.Provider>
 					</FixedToolsContext.Provider>
 					</OpenToolsContext.Provider>
+					<div ref={floorRef} aria-hidden className="pointer-events-none invisible absolute start-0 top-0 w-px" data-testid="harness-scroll-floor" />
 					{replyComments.menu}
 				</div>
 				{!stuck && !empty && !handoffAlone && (

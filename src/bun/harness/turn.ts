@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { lunaCompaction } from "./luna-compaction";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
-import { METER_CUSTOM_TYPE, meterExtension, recordMeterLimits, subscriptionProviders } from "./meter";
+import { METER_CUSTOM_TYPE, meterExtension, meterStamp, recordMeterLimits, recordMeterStyle, resumedTurnStart, STAMP_ENTRY_TYPE, subscriptionProviders } from "./meter";
 import { QUESTION_NOTE_EXTENSION, questionNoteExtension, WITHDRAW_QUESTION_TOOL } from "./question-note";
 import { handoffContext } from "./handoff-context";
 import { accountReplayContext } from "./account-replay";
@@ -25,7 +25,7 @@ import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-sty
 import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
-import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_SEARCH_EXTENSION, unchangedArgsHook, type ValidateArgs } from "./approvals";
+import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
 import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { withoutTerminalSkills } from "./skills";
@@ -35,9 +35,9 @@ import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SUBAGENT_ROLES, SubagentPool, subagent
 import { ToolCallAborts } from "./tool-abort";
 import type { HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 import { contextManifest } from "./context-manifest";
-import { responseStyleInstruction } from "../../shared/harness-response-style";
+import { responseStyleInstruction, responseStyleReminder } from "../../shared/harness-response-style";
 import { branchForEdit, undoUnsentEdit } from "./edit";
-import { TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
+import { askUserIdle, TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
 import { type HarnessContextLimits, limitsForModel, limitsOnWindow, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
 import type { SoftLimit } from "./meter";
 
@@ -450,6 +450,10 @@ export function startHarnessTurn(
 	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, callTaskWatch } = hooks;
 	const confirmQueue = hooks.confirmQueue ?? new ConfirmQueue();
 	const startedAt = performance.now();
+	/** When the turn began, for the meter: this run, unless it goes on with an earlier one's turn. */
+	let turnAt = Date.now();
+	/** Set once the turn can note where a crash may continue from. */
+	let stamped: () => void = () => {};
 	let session: AgentSession | null = null;
 	let sessionFile: string | undefined;
 	let sessionHeaderVersion: number | undefined;
@@ -595,6 +599,18 @@ export function startHarnessTurn(
 		return pi.validateToolArguments(tool, { type: "toolCall", id: "", name, arguments: prepared } as never);
 	};
 
+	const approvedCalls = new ApprovedCalls();
+	// Every request hands the loop the tools it may execute: under approvals, each one checks its own approval.
+	const guardTools = (live: AgentSession) => {
+		const prepareRequest = live.agent.prepareRequest;
+		live.agent.prepareRequest = async (next, signal) => {
+			const update = await prepareRequest?.(next, signal);
+			const context = update?.context ?? next.context;
+			const sources = new Map(live.getAllTools().map((tool) => [tool.name, tool.sourceInfo?.path]));
+			return { ...update, context: { ...context, tools: context.tools?.map((tool) => approvedCalls.guard(tool, sources.get(tool.name))) } };
+		};
+	};
+
 	const emit = (event: { type: string } & Record<string, unknown>) => {
 		const projected = projectSessionEvent(event);
 		if (projected) onEvent(projected);
@@ -614,7 +630,10 @@ export function startHarnessTurn(
 		const mcpNames = matched.calls.filter((call) => call.name.startsWith("mcp__") && !stale.has(call.id)).map((call) => call.name);
 		if (mcp && mcpNames.length) await waitForTools(() => live.agent.state.tools.map((tool) => tool.name), mcpNames, MCP_STARTUP_WAIT_MS, cancel.signal);
 		const sources = new Map(live.getAllTools().map((tool) => [tool.name, tool.sourceInfo?.path]));
-		for (const call of matched.calls) {
+		const records = new Map(decision.calls.map((record) => [record.toolCallId, record]));
+		// Each call is bound before the first one runs.
+		const approved = structuredClone(matched.calls).map((call) => ({ call, hash: validatedHash(validateArgs, call) }));
+		for (const { call, hash } of approved) {
 			if (cancel.signal.aborted) break;
 			const id = `${call.id}:approved`;
 			if (stale.has(call.id)) {
@@ -625,14 +644,21 @@ export function startHarnessTurn(
 				ran.push({ id, name: call.name, args: call.arguments, result: { content: [{ type: "text", text: CALL_AGAIN_TEXT }] }, isError: true });
 				continue;
 			}
-			const tools = live.agent.state.tools;
+			const parkedSource = records.get(call.id)?.source;
+			const source = sources.get(call.name);
+			// A record from before dev3 stored the source has none to compare.
+			if (parkedSource !== undefined && source !== undefined && source !== parkedSource) {
+				ran.push({ id, name: call.name, args: call.arguments, result: { content: [{ type: "text", text: TOOL_REPLACED_REASON }] }, isError: true });
+				continue;
+			}
+			const tools = live.agent.state.tools.map((tool) => (tool.name === call.name ? approvedTool(tool, hash) : tool));
 			emit({ type: "tool_execution_start", toolCallId: id, toolName: call.name, args: call.arguments });
 			const outcome = await pi.runToolCall({ ...call, id } as never, {
 				tools,
 				assistantMessage: matched.message as never,
 				context: { systemPrompt: "", messages: live.agent.state.messages, tools },
-				// The session's own hooks, as for a call the model makes: extensions see it, and none may change it.
-				beforeToolCall: unchangedArgsHook(live.agent.beforeToolCall as never),
+				// The session's own hooks, as for a call the model makes: `approvedTool` holds it to what was approved.
+				beforeToolCall: live.agent.beforeToolCall,
 				afterToolCall: live.agent.afterToolCall,
 				signal: cancel.signal,
 				onUpdate: (partialResult: unknown) => emit({ type: "tool_execution_update", toolCallId: id, toolName: call.name, partialResult }),
@@ -848,7 +874,7 @@ export function startHarnessTurn(
 				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => {
 							parked = bindParkedMcp(calls, mcp?.launches ?? []);
 							holdAgentSteers();
-						}, confirm, validateArgs, request.approvals) }] : []),
+						}, confirm, validateArgs, request.approvals, approvedCalls) }] : []),
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),
 				// A subagent answers its parent, never the user: it gets no style.
 				...(request.dropReplayBefore !== undefined && !request.subagent ? [{ name: "dev3-account-replay", factory: accountReplayContext(request.dropReplayBefore) }] : []),
@@ -867,7 +893,11 @@ export function startHarnessTurn(
 				...(request.subagent ? [] : [{ name: CONTEXT_EXTENSION, factory: contextExtension() }]),
 				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined) },
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
-				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore }) },
+				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, stamp: async (branch) => {
+					const idle = request.taskWatch && callTaskWatch && !request.subagent ? await askUserIdle(callTaskWatch) : undefined;
+					sessionManager.appendCustomEntry(STAMP_ENTRY_TYPE, meterStamp(branch, Date.now(), turnAt, idle));
+					stamped();
+				} }) },
 			],
 		});
 		const trusted = projectTrustFor(request);
@@ -909,6 +939,7 @@ export function startHarnessTurn(
 		}
 		session = created.session;
 		tagSteers(session);
+		if (request.approvals) guardTools(session);
 		// Only the conversation's own turn: a subagent's or a compaction's context is not the one the user reads about.
 		// Sent at the run's start, so a prompt an extension command answers (no run, no model request) sends none.
 		let manifestSent = request.subagent !== undefined || request.compact !== undefined;
@@ -987,6 +1018,11 @@ export function startHarnessTurn(
 				point: { entryId: pointUser, ...(delivered.length ? { steers: [...delivered] } : {}), leaf, file, worktree: request.worktreeIdentity },
 			});
 		};
+		// The stamp moves the leaf and the file past the point the last batch noted, so that point is noted again. Never the
+		// first one of a run, nor one for a steer the model has not answered: those wait for the reply, as before.
+		stamped = () => {
+			if ((lastLeaf || request.planned?.crashBoundary) && !steerPendingPoint) checkpointBoundary();
+		};
 		unsubscribe = session.subscribe((event) => {
 			if (event.type === "agent_start" && session) sendManifest(session);
 			// pi announces a call before it runs its execute: an Abort in between must still reach it.
@@ -1050,6 +1086,10 @@ export function startHarnessTurn(
 			const window = turnModel.contextWindow > 0 ? turnModel.contextWindow : null;
 			recordMeterLimits(session.sessionManager, meterNow(modelKey, window), meterBefore(modelKey, window));
 		}
+		// A subagent answers its parent, never the user: its meter names no style.
+		if (request.responseStyle && !request.subagent) recordMeterStyle(session.sessionManager, responseStyleReminder(request.responseStyle));
+		const goesOn = request.planned ? undefined : (request.continuation?.entryId ?? request.resumeEntryId);
+		if (request.planned || goesOn) turnAt = resumedTurnStart(session.sessionManager.getBranch(), goesOn, turnAt);
 		promptSent = true;
 		if (!request.compact && early.length) {
 			for (const steer of early.splice(0)) queueSteer(session, steer);

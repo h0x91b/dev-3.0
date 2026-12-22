@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "re
 import { createPortal } from "react-dom";
 import { useT } from "../i18n";
 import type { FavoriteChip } from "../utils/agentPicker";
+import type { HarnessThinkingLevel } from "../../shared/harness-conversation";
+import { effortLabelKey } from "../harness/effort-labels";
 import { useOverlayLayer } from "../utils/useOverlayLayer";
 import { useReducedMotion } from "../utils/useReducedMotion";
 
@@ -11,16 +13,18 @@ interface FavoritesMenuProps {
 	/** Current picker selection, so the matching row reads as active. */
 	activeAgentId: string | null;
 	activeConfigId: string | null;
+	/** dev3's Effort row value; a row is active only when its saved effort matches too. */
+	activeEffort?: HarnessThinkingLevel | null;
 	/** Whether the current combo is itself a favorite (drives the top toggle row). */
 	currentIsFavorite: boolean;
 	/** Whether the current selection can be saved (a provider + mode are chosen). */
 	canSaveCurrent: boolean;
 	/** Add/remove the CURRENT combo (the top toggle row). Keeps the menu open. */
 	onToggleCurrent: () => void;
-	/** Apply a favorite to THIS picker (resolved configId). */
-	onApply: (agentId: string, configId: string) => void;
-	/** Remove a favorite from storage (original stored configId). */
-	onRemove: (agentId: string, storedConfigId: string) => void;
+	/** Apply a favorite to THIS picker (its resolved configId and saved effort). */
+	onApply: (chip: FavoriteChip) => void;
+	/** Remove a favorite from storage (its original stored configId). */
+	onRemove: (chip: FavoriteChip) => void;
 	onClose: () => void;
 	anchorEl: HTMLElement;
 	/** The control that opened the menu; focus landing there counts as "inside"
@@ -56,6 +60,7 @@ function FavoritesMenu({
 	chips,
 	activeAgentId,
 	activeConfigId,
+	activeEffort = null,
 	currentIsFavorite,
 	canSaveCurrent,
 	onToggleCurrent,
@@ -157,22 +162,32 @@ function FavoritesMenu({
 			{chips.length > 0 && <div className="my-1 border-t border-edge" />}
 
 			{chips.map((chip) => {
-				const isOn = chip.agentId === activeAgentId && chip.configId === activeConfigId;
+				const isOn = chip.agentId === activeAgentId && chip.configId === activeConfigId && (chip.harnessThinkingLevel ?? null) === activeEffort;
+				const effort = chip.harnessThinkingLevel ? t(effortLabelKey(chip.harnessThinkingLevel)) : null;
+				const label = effort ? `${chip.label} · ${effort}` : chip.label;
 				return (
 					<div
-						key={`${chip.agentId} ${chip.storedConfigId}`}
+						key={`${chip.agentId} ${chip.storedConfigId} ${chip.harnessThinkingLevel ?? ""}`}
 						className={`group flex items-center transition-colors ${isOn ? "bg-accent/15" : "hover:bg-overlay-hover"}`}
 					>
 						<button
 							type="button"
 							role="menuitemradio"
 							aria-checked={isOn}
-							onClick={() => onApply(chip.agentId, chip.configId)}
+							onClick={() => onApply(chip)}
 							className="flex-1 min-w-0 text-left pl-3 pr-2 py-1.5 flex items-center gap-2 outline-none focus:bg-overlay-hover"
-							title={chip.label}
+							title={label}
+							aria-label={label}
 						>
-							<span className={`flex-1 truncate text-xs ${isOn ? "text-accent" : "text-fg-2 group-hover:text-fg"}`}>
-								{chip.label}
+							{/* The effort sits outside the truncated part, so a long label never hides High vs Low. */}
+							<span className={`flex-1 min-w-0 flex items-center gap-1 text-xs ${isOn ? "text-accent" : "text-fg-2 group-hover:text-fg"}`}>
+								<span className="truncate">{chip.label}</span>
+								{effort && (
+									<>
+										<span aria-hidden="true" className="flex-shrink-0">·</span>
+										<span className="flex-shrink-0">{effort}</span>
+									</>
+								)}
 							</span>
 							{isOn && (
 								<svg className="w-3.5 h-3.5 flex-shrink-0 text-accent" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
@@ -184,7 +199,7 @@ function FavoritesMenu({
 							type="button"
 							aria-label={t("launch.removeFavorite")}
 							title={t("launch.removeFavorite")}
-							onClick={() => onRemove(chip.agentId, chip.storedConfigId)}
+							onClick={() => onRemove(chip)}
 							className="flex-shrink-0 px-2 py-1.5 text-fg-muted hover:text-danger outline-none"
 						>
 							<svg

@@ -14,6 +14,7 @@ import { type HarnessContextLimitsSetting, type HarnessContextLimitsState, parse
 import { harnessAccountEmail, type HarnessAccountInfo, type HarnessAccountsState, parseHarnessSignIns, type HarnessSignIn } from "../../shared/harness-accounts";
 import { createLogger } from "../logger";
 import { DEV3_HOME } from "../paths";
+import { readProfileEmails } from "./account-profile";
 import type { HarnessAccount } from "./runner";
 
 const log = createLogger("harness-accounts");
@@ -123,13 +124,17 @@ export function readPiCompactionReserve(id: string, root: string = defaultHarnes
 	return { global: tokenCount(compaction?.reserveTokens), models };
 }
 
-/** The account's sign-ins, from its own auth.json. */
+/** The account's sign-ins, from its own auth.json; an email the token lacks comes from dev3's profile lookup. */
 export function readHarnessSignIns(root: string, id: string): HarnessSignIn[] {
+	const dir = harnessAccountDir(root, id);
+	let signIns: HarnessSignIn[];
 	try {
-		return parseHarnessSignIns(JSON.parse(readFileSync(join(harnessAccountDir(root, id), "auth.json"), "utf8")));
+		signIns = parseHarnessSignIns(JSON.parse(readFileSync(join(dir, "auth.json"), "utf8")));
 	} catch {
 		return [];
 	}
+	const looked = readProfileEmails(dir);
+	return signIns.map((signIn) => (!signIn.email && signIn.type === "oauth" && looked[signIn.provider] ? { ...signIn, email: looked[signIn.provider] } : signIn));
 }
 
 export function listHarnessAccounts(root: string = defaultHarnessAccountsRoot()): HarnessAccountsState {

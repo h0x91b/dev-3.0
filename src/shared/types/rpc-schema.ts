@@ -519,7 +519,7 @@ export type AppRPCSchema = {
 			 *  remove it if already present. Returns the updated settings so the
 			 *  renderer can sync its in-memory copy. */
 			toggleFavoriteAgent: {
-				params: { agentId: string; configId: string };
+				params: { agentId: string; configId: string; harnessThinkingLevel?: HarnessThinkingLevel | null };
 				response: GlobalSettings;
 			};
 			/** Report live state of the local pxpipe token-saving proxy (npx
