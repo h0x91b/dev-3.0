@@ -269,7 +269,8 @@ describe("labels on filled shapes", () => {
 describe("the fitted grid", () => {
 	it("fits a chart on axes to what it shows under the author's own sides, and leaves multi-grid and axis-free charts alone", () => {
 		expect(fittedGrid({ xAxis: {}, yAxis: {}, series: [] })).toEqual({ left: 8, right: 16, top: 12, bottom: 8, outerBoundsMode: "same", outerBoundsContain: "all" });
-		expect(fittedGrid({ title: { text: "T" }, legend: {}, yAxis: { name: "runs" }, xAxis: {}, dataZoom: [{ type: "slider" }], visualMap: { orient: "horizontal" }, series: [] })).toMatchObject({ top: 72, bottom: 108 });
+		expect(fittedGrid({ title: { text: "T" }, legend: {}, yAxis: { name: "runs" }, xAxis: {}, dataZoom: [{ type: "slider" }], visualMap: { orient: "horizontal" }, series: [] })).toMatchObject({ top: 44, bottom: 136 });
+		expect(fittedGrid({ legend: { top: 0 }, xAxis: {}, series: [] })).toMatchObject({ top: 40, bottom: 8 });
 		expect(fittedGrid({ legend: { bottom: 0 }, xAxis: { name: "files" }, yAxis: {}, series: [] })).toMatchObject({ top: 12, bottom: 36, right: 16 });
 		expect(fittedGrid({ title: { text: "T", subtext: "why" }, xAxis: {}, series: [] })).toMatchObject({ top: 64 });
 		expect(fittedGrid({ grid: { top: 56 }, xAxis: {}, series: [] })).toEqual({ left: 8, right: 16, top: 56, bottom: 8, outerBoundsMode: "same", outerBoundsContain: "all" });

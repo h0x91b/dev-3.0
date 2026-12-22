@@ -354,7 +354,8 @@ export function fittedGrid(option: Record<string, unknown>): Record<string, unkn
 	// The author's single grid wins side by side; the sides it leaves out stay fitted instead of ECharts' page margins.
 	const own = option.grid && typeof option.grid === "object" ? (option.grid as Record<string, unknown>) : {};
 	const legend = asList(option.legend)[0];
-	const legendAtBottom = !!legend && legend.show !== false && (legend.bottom !== undefined || legend.top === "bottom");
+	// ECharts 6 puts a legend with no place of its own at the bottom, over the axis labels unless room is kept.
+	const legendAtBottom = !!legend && legend.show !== false && (legend.bottom !== undefined || legend.top === "bottom" || (legend.top === undefined && legend.orient !== "vertical"));
 	const legendAtTop = !!legend && legend.show !== false && !legendAtBottom && legend.orient !== "vertical";
 	const slider = asList(option.dataZoom).some((zoom) => zoom.type === "slider");
 	const titles = asList(option.title).filter((item) => item.show !== false);
