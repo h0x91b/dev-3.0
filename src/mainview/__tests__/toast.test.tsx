@@ -119,6 +119,22 @@ describe("toast service", () => {
 		restoreViewport();
 	});
 
+	it("reports no overflow for an evicted toast that skips the overflow bell", () => {
+		const restoreViewport = setViewport(390);
+		const onTaskOverflow = vi.fn();
+		const { unmount } = render(<ToastHost onTaskOverflow={onTaskOverflow} />);
+		act(() => {
+			toast.info("First", { durationMs: 60_000, taskId: "task-1", skipOverflowBell: true });
+			toast.success("Newest", { durationMs: 60_000 });
+		});
+
+		expect(screen.queryByText("First")).not.toBeInTheDocument();
+		expect(onTaskOverflow).not.toHaveBeenCalled();
+
+		unmount();
+		restoreViewport();
+	});
+
 	it("dismisses a toast when the close button is clicked", async () => {
 		const user = userEvent.setup();
 		render(<ToastHost />);

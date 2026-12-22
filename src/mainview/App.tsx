@@ -245,6 +245,23 @@ function launchBatchRow(request: AgentLaunchRequest, batch: ApprovalBatch): Omit
 
 function App() {
 	const [state, dispatch] = useAppState();
+	// Tasks can change while the app is closed: a restored badge of a task that is no longer
+	// active (finished, deleted, back in To Do) is dropped once at startup.
+	const restoredBells = useRef(state);
+	useEffect(() => {
+		const restored = restoredBells.current;
+		if (restored.bellCounts.size === 0) return;
+		let cancelled = false;
+		startupRead("tasks behind attention badges", () => api.request.getAllProjectTasks(), { isCancelled: () => cancelled })
+			.then((results) => {
+				if (cancelled) return;
+				dispatch({ type: "reconcileRestoredBells", restored, activeTasks: results.flatMap((result) => result.tasks) });
+			})
+			.catch(ignoreStartupReadFailure);
+		return () => {
+			cancelled = true;
+		};
+	}, [dispatch]);
 	const handleToastOverflow = useCallback((entry: ToastEntry) => {
 		if (!entry.taskId) return;
 		dispatch({ type: "addBell", taskId: entry.taskId, reason: entry.message, force: true });
@@ -846,12 +863,12 @@ function App() {
 		const { taskId, projectId, taskTitle, subject, reason } = offer;
 		// A sensitive project on camera gets neither, like every other toast and bell here.
 		if (getCompletionOfferStyle() !== "inline" || isProjectSilencedForDisplay(projectId)) return () => {};
-		dispatch({ type: "addBell", taskId, reason });
+		dispatch({ type: "addBell", taskId, reason, source: "offer" });
 		const withdrawBell = () => dispatch({ type: "removeBellReason", taskId, reason });
 		if (isCompletionStripMounted(taskId)) return withdrawBell;
 		const context = subject ? [`#${subject.seqLabel}`, subject.projectName, taskTitle].filter(Boolean).join(" · ") : taskTitle;
 		// The toast asks the bar's own question, so the two never read as different asks.
-		toast.info(reason, { taskId, context, onClick: () => openTaskFromNotification(taskId, projectId) });
+		toast.info(reason, { taskId, skipOverflowBell: true, context, onClick: () => openTaskFromNotification(taskId, projectId) });
 		return withdrawBell;
 	};
 
@@ -2076,7 +2093,7 @@ function App() {
 			}
 			if (isProjectSilencedForDisplay(projectId)) return;
 			dispatch(kind === "questions"
-				? { type: "addBell", taskId, reason: t("kanban.badge.waitingForAnswer"), questions: true }
+				? { type: "addBell", taskId, reason: t("kanban.badge.waitingForAnswer"), source: "question" }
 				: { type: "addBell", taskId, reason: reason ?? "" });
 		}
 		window.addEventListener("rpc:cliAttention", onCliAttention);

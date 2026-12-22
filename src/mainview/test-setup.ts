@@ -2,6 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { guardSharedRealm } from "../../test-realm-guard";
 import { _resetPendingToastsForTests, _setToastArmDelayForTests } from "./toast";
 import { storageIsWritable } from "./utils/storage";
+import { ATTENTION_BADGES_KEY } from "./attention-badge-storage";
 import { resetRememberedFiltersForTests } from "./hooks/useRememberedFilter";
 import { resetUnsolicitedDialogTurn } from "./unsolicited-dialog-turn";
 import { resetUserInputActivity } from "./user-input-activity";
@@ -23,10 +24,11 @@ vi.mock("./i18n/dictionaries", async (importOriginal) => {
 afterAll(guardSharedRealm());
 
 // Toasts raised without a mounted host are queued for the next host (see toast.tsx),
-// so drop the queue between tests (and the in-memory board filters) instead of leaking them into the next render.
+// so drop the queue between tests (and the in-memory board filters and stored badges) instead of leaking them into the next render.
 afterEach(() => {
 	_resetPendingToastsForTests();
 	resetRememberedFiltersForTests();
+	localStorage.removeItem(ATTENTION_BADGES_KEY);
 });
 
 // Tests click a toast the instant it mounts; the arming guard is covered in toast.test.tsx.
