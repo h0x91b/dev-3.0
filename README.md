@@ -127,7 +127,7 @@ what they can prove.
 
 ### 6. Ship
 
-The agent opens the PR and enables auto-merge. The card then shows the PR number and live CI
+The agent opens the PR and, once you tell it to ship, enables auto-merge. The card then shows the PR number and live CI
 state, so a red build finds you instead of you going looking for it.
 
 <p align="center">

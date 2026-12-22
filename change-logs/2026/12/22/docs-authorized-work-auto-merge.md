@@ -1,0 +1,1 @@
+Agents told to ship or merge their work now turn on GitHub auto-merge as soon as the pull request is open, while CI is still running, instead of asking again or spending a turn after green. Opening a pull request alone still never merges it, a hold always wins, and where the target branch has no required checks the agent waits for green itself.
