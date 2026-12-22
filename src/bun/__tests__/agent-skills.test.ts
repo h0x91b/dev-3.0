@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { BoardService } from "../../mainview/board-views/board-service";
-import { EXTENSION_API_VERSION, satisfiesRange, validateExtensionManifest } from "../../shared/extensions";
+import en from "../../mainview/i18n/translations/en";
+import { EXTENSION_API_VERSION, MANIFEST_KIND_SINCE, satisfiesRange, validateExtensionManifest } from "../../shared/extensions";
 import {
 	applyClaudeSettings,
 	buildClaudeSkillContent,
@@ -1185,7 +1186,57 @@ describe("ask-dev3 skill routing", () => {
 
 		// routes writing a custom board view to the extensions skill
 		expect(skill).toContain("**None of the views fits → write your own board view as an extension.**");
-		expect(skill).toContain("`/dev3-extensions`** — write, install, screenshot and debug a board-view extension.");
+		expect(skill).toContain("`/dev3-extensions`** — write, install, screenshot and debug an extension:");
+	});
+
+	const section = (heading: string): string => {
+		const skill = getAskDev3SkillContent();
+		const start = skill.indexOf(`\n## ${heading}`);
+		expect(start, heading).toBeGreaterThan(-1);
+		const end = skill.indexOf("\n## ", start + 1);
+		return skill.slice(start, end === -1 ? undefined : end);
+	};
+
+	it("is discoverable by everyday customization and dev3 Agent questions", () => {
+		const { description } = parseSkillFrontmatter(getAskDev3SkillContent());
+		for (const word of ["customize", "theme", "plugin", "extension", "panel", "dev3 Agent", "permissions", "coordinators"]) expect(description).toContain(word);
+		// Agent Skills hosts cut or refuse a longer description.
+		expect(description!.length).toBeLessThanOrEqual(1024);
+	});
+
+	it("covers every extension kind the manifest accepts, and says what is closed and who trusts", () => {
+		const custom = section("Make dev3 look and work your way");
+		const taught: Record<string, string> = {
+			boardViews: "| A board view |",
+			commands: "palette command |",
+			harnessMarkdownBlocks: "A renderer for a code block",
+			harnessToolRenderers: "or a tool call in dev3 Agent chats",
+			harnessPanels: "| A side panel in dev3 Agent chats |",
+		};
+		// A new public kind must be taught here before it ships.
+		expect(Object.keys(taught).sort()).toEqual(["boardViews", ...Object.keys(MANIFEST_KIND_SINCE)].sort());
+		for (const text of Object.values(taught)) expect(custom).toContain(text);
+		expect(custom).toContain("| An agent part:");
+
+		for (const closed of ["the sidebar", "task header", "no general backend plugin", "the message box, approvals", "secret prompts"]) expect(custom).toContain(closed);
+		for (const trust of ["**not sandboxed**", "the user installs it", "desktop app only"]) expect(custom).toContain(trust);
+	});
+
+	it("names the app's current labels", () => {
+		const text = section("dev3 Agent: a chat instead of a terminal (beta)") + section("Make dev3 look and work your way");
+		for (const key of [
+			"settings.ownHarness", "settings.categoryAdvancedExperience", "harnessAccounts.add", "harness.migrate", "spawnAgent.handoff", "harness.makePrimary",
+			"harness.permissionsAsk", "harness.permissionsBypass", "harness.abortTool", "harness.upNext", "harness.dockTitle", "harness.chatTextCopyMarkdown",
+			"harness.chatTextComment", "harness.retryTurn", "harnessAccounts.contextLimits", "harness.mcp.title", "settings.harnessResponseStyle", "settings.simplifyMode",
+			"infoPanel.restoreHidden", "sidebar.hide", "task.hideFromSidebar",
+			"boardView.saved.save", "extensions.install", "extensions.consent.confirm", "extensions.status.active", "extensions.status.untrusted", "extensions.killSwitch",
+		] as const) expect(text, key).toContain(en[key]);
+	});
+
+	it("does not advertise extension CLI commands or claim a fixed state for the beta switch", () => {
+		const skill = getAskDev3SkillContent();
+		expect(skill).not.toMatch(/`dev3 extension\b/);
+		expect(section("dev3 Agent: a chat instead of a terminal (beta)")).not.toMatch(/(off|on) by default\b(?!\))/);
 	});
 
 });
