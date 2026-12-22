@@ -6,8 +6,8 @@
  * Delivery is `dev3 message`'s own path with `origin: "dev3"` and `hold: true`:
  *  - a terminal coordinator gets it through the pane hold, which types nothing into a
  *    permission menu, question picker or the user's half-written line (#1495, #2342);
- *  - a dev3 conversation gets it in its on-disk inbox, which never drains past a waiting
- *    `ask_user` question or a parked approval batch (`HarnessConversations.drain`).
+ *  - a dev3 conversation gets it in its on-disk inbox, which never drains past a parked
+ *    approval batch (`HarnessConversations.drain`). An open `ask_user` question holds nothing.
  */
 
 import { randomUUID } from "node:crypto";
@@ -17,7 +17,7 @@ import { harnessTaskDataDir } from "../shared/project-storage";
 import { mainPaneEntry } from "../shared/main-pane-entry";
 import { DEV3_HOME } from "./paths";
 import { runLockLive } from "./harness/lock";
-import { lastRunHeld, pendingApproval, pendingQuestion, readLedger } from "./harness/ledger";
+import { lastRunHeld, pendingApproval, readLedger } from "./harness/ledger";
 import { paneTurnReport } from "./extra-agent-exit-state";
 import { isCoordinatorTask } from "../shared/types";
 import { isDev3Variant } from "../shared/dev3-agent";
@@ -40,8 +40,9 @@ export function wakeParentStateOf(task: Task): WakeParentState {
 	if (!isCoordinatorTask(task)) return "not-coordinator";
 	if (task.hibernated) return "hibernated";
 	if (task.draft || task.preparing || task.shuttingDown || task.status === "todo") return "no-live-agent";
-	if (task.status === "user-questions") return "waiting-on-user";
+	// Has Questions on a dev3 conversation may only be an open question: `harnessWakeState` tells what really holds it.
 	if (isDev3Variant(task) || primaryChat(task)) return "receivable";
+	if (task.status === "user-questions") return "waiting-on-user";
 	if (task.agentExitedAt || task.launchFailure) return "no-live-agent";
 	if (task.runtimeState?.runtime === "idle") return "no-live-agent";
 	return (task.sessionState?.panes?.length ?? 0) > 0 ? "receivable" : "no-live-agent";
@@ -63,8 +64,8 @@ async function loadParent(ref: WakeParentRef): Promise<{ project: Project; task:
 
 /**
  * A dev3 conversation takes a wake only while it is idle and nothing waits: no run (a
- * live run lock in any dev3 process), no `ask_user` question, no parked approval batch,
- * no queue the user stopped. Everything here is on disk, so it holds across processes.
+ * live run lock in any dev3 process), no parked approval batch, no queue the user
+ * stopped. The agent's open questions do not count: it goes on beside them. Everything here is on disk, so it holds across processes.
  * Enqueued into an idle conversation, the wake starts its turn at once and never sits
  * in the inbox where a later opt-out could not reach it.
  */
@@ -73,7 +74,7 @@ export function harnessWakeState(project: Project, task: Task): "idle" | "busy" 
 		const dir = harnessTaskDataDir(DEV3_HOME, project, harnessConversationKey(task.id, primaryChat(task) ?? null));
 		if (runLockLive(dir)) return "busy";
 		const ledger = readLedger(dir);
-		if (pendingQuestion(ledger) || pendingApproval(ledger) || lastRunHeld(ledger, dir)) return "waiting-on-user";
+		if (pendingApproval(ledger) || lastRunHeld(ledger, dir)) return "waiting-on-user";
 		return "idle";
 	} catch {
 		return "unknown";

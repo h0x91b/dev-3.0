@@ -18,13 +18,14 @@ import { join } from "node:path";
 import { lunaCompaction } from "./luna-compaction";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
 import { METER_CUSTOM_TYPE, meterExtension, meterStamp, recordMeterLimits, recordMeterStyle, resumedTurnStart, STAMP_ENTRY_TYPE, subscriptionProviders } from "./meter";
-import { QUESTION_NOTE_EXTENSION, questionNoteExtension, WITHDRAW_QUESTION_TOOL } from "./question-note";
+import { askUserExtension, type HarnessAskCall, type HarnessAskReply } from "./ask-user";
+import { QUESTION_NOTE_EXTENSION, questionNoteExtension } from "./question-note";
 import { handoffContext } from "./handoff-context";
 import { accountReplayContext } from "./account-replay";
 import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-style";
 import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
-import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
+import type { HarnessParkedCall } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
 import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
@@ -218,112 +219,6 @@ export function turnMcp(request: Pick<HarnessTurnRequest, "mcpServers" | "mcpSec
 	return { launches: request.mcpServers, recorder: new McpStatusRecorder(request.mcpServers, request.mcpSecrets ?? []) };
 }
 
-export const ASK_USER_TOOL = "ask_user";
-export const MAX_ASK_USER_OPTIONS = 6;
-const MAX_QUESTION_CHARS = 2_000;
-const MAX_OPTION_CHARS = 200;
-export const ASK_USER_SHOWN = "The question is shown to the user. Their answer arrives as their next message: end your turn now.";
-/** What the model hears when it asks while its earlier question still waits: nothing is asked, the run goes on. */
-export function askUserWaitingReason(waiting: string): string {
-	const quoted = waiting.length > 300 ? `${waiting.slice(0, 299)}…` : waiting;
-	return `Not asked: your earlier question "${quoted}" still waits for the user's answer on its card, and only one question can wait at a time. Go on without asking; ask again after they answer if you still need to.`;
-}
-const MAX_WITHDRAW_REASON_CHARS = 200;
-export const WITHDRAW_QUESTION_DONE = "Withdrawn: the question is closed and the user sees your reason. No answer is coming; go on without one.";
-const WITHDRAW_QUESTION_AGAIN = "Already withdrawn in this turn.";
-export const ASK_USER_BATCH_REASON =
-	"Not run: this message asks the user a question, and nothing else runs until they answer. Call it again after the answer if it is still needed.";
-
-/**
- * dev3's `ask_user` (design D3, H4b-1): the turn ends on the question, the host shows it, and the user's
- * answer is the next message. Every other call in the asking message is blocked and terminating (the batch
- * rule). pi fails some siblings before any hook (an unknown tool, arguments that do not validate), and then
- * the batch does not end the run, so once a question was asked the next model turn is cut at its start: the
- * question stays, and nothing acts before the answer (review 2576 B1).
- */
-export function askUserExtension(onAsk: (question: HarnessQuestion) => void, waitingQuestion?: Pick<HarnessQuestion, "toolCallId" | "question">, onWithdraw?: (withdrawn: { toolCallId: string; reason: string }) => void): ExtensionFactory {
-	return (pi) => {
-		let asking: string | null = null;
-		let asked = false;
-		// The question this run was sent beside; once withdrawn, the agent may ask anew.
-		let waiting = waitingQuestion?.question;
-		pi.on("turn_start", (_event, ctx) => {
-			if (asked) ctx.abort();
-		});
-		pi.on("message_end", (event) => {
-			const message = event.message as { role?: string; content?: unknown };
-			if (message.role !== "assistant") return;
-			const content = Array.isArray(message.content) ? (message.content as { type?: string; id?: string; name?: string }[]) : [];
-			// A question asked while another waits is refused below, so it does not hold its siblings back either.
-			asking = waiting === undefined ? (content.find((block) => block?.type === "toolCall" && block.name === ASK_USER_TOOL)?.id ?? null) : null;
-		});
-		pi.on("tool_call", (event) => (asking && event.toolCallId !== asking ? { block: true, reason: ASK_USER_BATCH_REASON, terminate: true } : undefined));
-		pi.registerTool({
-			name: ASK_USER_TOOL,
-			label: "Ask the user",
-			exposure: "model-only",
-			description:
-				"Ask the user a question only they can answer, optionally with up to 6 short answers to pick from. It ends your turn; the user's answer arrives as their next message.",
-			promptSnippet: "Ask the user a question and wait for their answer",
-			promptGuidelines: [
-				"Use ask_user only when you cannot go on without the user's decision, call nothing else in the same message, and end your turn after it.",
-			],
-			parameters: {
-				type: "object",
-				properties: {
-					question: { type: "string", minLength: 1, description: "The question, complete on its own" },
-					options: { type: "array", items: { type: "string" }, maxItems: MAX_ASK_USER_OPTIONS, description: "Short answers the user can pick; omit for a free answer" },
-				},
-				required: ["question"],
-				additionalProperties: false,
-			} as never,
-			async execute(toolCallId: string, params: { question: string; options?: string[] }) {
-				const text = params.question.trim();
-				// A blank question would leave the task waiting on nothing it can show (review 2576 W3): the model retries.
-				if (!text) throw new Error("ask_user needs a question: it was empty");
-				// The question the user already has stays theirs to answer: a second one would replace it (seq 2916).
-				if (waiting !== undefined) throw new Error(askUserWaitingReason(waiting));
-				const question = {
-					toolCallId,
-					question: text.slice(0, MAX_QUESTION_CHARS),
-					options: (params.options ?? [])
-						.map((option) => option.trim().slice(0, MAX_OPTION_CHARS))
-						.filter(Boolean)
-						.slice(0, MAX_ASK_USER_OPTIONS),
-				};
-				asked = true;
-				onAsk(question);
-				return { content: [{ type: "text" as const, text: ASK_USER_SHOWN }], details: question, terminate: true };
-			},
-		});
-		// Only a run beside a waiting question can withdraw it, and only that one question of this chat.
-		if (!waitingQuestion) return;
-		pi.registerTool({
-			name: WITHDRAW_QUESTION_TOOL,
-			label: "Withdraw your question",
-			exposure: "model-only",
-			description:
-				"Withdraw your own question that still waits for the user, when it no longer needs an answer: resolved by this conversation, or obsolete. The user sees it closed with your reason. It is not an answer and grants nothing.",
-			promptSnippet: "Withdraw your waiting question when it is no longer needed",
-			promptGuidelines: ["Use withdraw_question only when your waiting question became unnecessary; never to answer it yourself or to assume the user's consent."],
-			parameters: {
-				type: "object",
-				properties: { reason: { type: "string", minLength: 1, maxLength: MAX_WITHDRAW_REASON_CHARS, description: "Why the question is no longer needed, in one short sentence the user reads" } },
-				required: ["reason"],
-				additionalProperties: false,
-			} as never,
-			async execute(_toolCallId: string, params: { reason: string }) {
-				const reason = (params.reason ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_WITHDRAW_REASON_CHARS);
-				if (!reason) throw new Error("withdraw_question needs a short reason the user can read: it was empty");
-				if (waiting === undefined) return { content: [{ type: "text" as const, text: WITHDRAW_QUESTION_AGAIN }], details: undefined };
-				waiting = undefined;
-				onWithdraw?.({ toolCallId: waitingQuestion.toolCallId, reason });
-				return { content: [{ type: "text" as const, text: WITHDRAW_QUESTION_DONE }], details: { toolCallId: waitingQuestion.toolCallId, reason } };
-			},
-		});
-	};
-}
-
 /** Tells the agent, ahead of the user's text, what became of the batch its last turn parked (H4b-2a). */
 export function approvalDecision(decision: HarnessTurnDecision, decide: (decision: HarnessTurnDecision) => Promise<ApprovalDetails>): ExtensionFactory {
 	return (pi) => {
@@ -426,6 +321,8 @@ export interface HarnessTurnHooks {
 	confirmQueue?: ConfirmQueue;
 	/** Answers a `task_watch` call on the host; without it, or without `request.taskWatch`, the tool does not exist. */
 	callTaskWatch?: (call: HarnessTaskWatchHostCall) => Promise<HarnessTaskWatchReply>;
+	/** Stores, shows and times the agent's questions on the host. */
+	askUser?: (call: HarnessAskCall) => Promise<HarnessAskReply>;
 }
 
 /**
@@ -448,7 +345,7 @@ export function startHarnessTurn(
 	onEvent: (event: HarnessEvent) => void,
 	hooks: HarnessTurnHooks = {},
 ): HarnessTurnHandle {
-	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, callTaskWatch } = hooks;
+	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, callTaskWatch, askUser } = hooks;
 	const confirmQueue = hooks.confirmQueue ?? new ConfirmQueue();
 	const startedAt = performance.now();
 	/** When the turn began, for the meter: this run, unless it goes on with an earlier one's turn. */
@@ -466,8 +363,6 @@ export function startHarnessTurn(
 	let promptSent = false;
 	/** An edit's marker: while it is still the session's leaf, the edited message never reached pi. */
 	let edit: { markerId: string; previousLeaf: string } | null = null;
-	let question: HarnessQuestion | null = null;
-	let withdrawn: { toolCallId: string; reason: string } | null = null;
 	let parked: HarnessParkedCall[] | null = null;
 	// Each steer's pi message, by identity: pi emits that same object as it takes it into the conversation.
 	const steerIds = new WeakMap<object, string>();
@@ -482,7 +377,7 @@ export function startHarnessTurn(
 	let steering: Promise<void> = Promise.resolve();
 	/** Steers sent while the session loads: pi takes them with the prompt, at the loop's first poll. */
 	const early: HarnessSteer[] = [];
-	/** Other agents' steers, and whether the turn now waits for the user: from then on none of them reaches pi. */
+	/** Steers the user did not type, and whether a batch parked for the user: from then on none of them reaches pi. */
 	const agentSteers = new Set<string>();
 	let waitsForUser = false;
 	const cancel = new AbortController();
@@ -537,8 +432,6 @@ export function startHarnessTurn(
 			activeTools: session?.getActiveToolNames() ?? [],
 			durationMs: Math.round(performance.now() - startedAt),
 			promptSent: promptSent && !(undone && outcome !== "settled"),
-			...(question ? { question } : {}),
-			...(withdrawn ? { withdrawn } : {}),
 			...(parked ? { parked } : {}),
 			...(usage ? { usage } : {}),
 		};
@@ -821,21 +714,7 @@ export function startHarnessTurn(
 			extensionFactories: [
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
 				// A subagent cannot ask the user: a question is its answer to the parent.
-				...(request.subagent
-					? []
-					: [
-							{
-								name: ASK_USER_EXTENSION,
-								factory: askUserExtension(
-									(asked) => {
-										question = asked;
-										holdAgentSteers();
-									},
-									request.questionNote?.kind === "aside" ? request.questionNote : undefined,
-									(closed) => (withdrawn = closed),
-								),
-							},
-						]),
+				...(request.subagent ? [] : [{ name: ASK_USER_EXTENSION, factory: askUserExtension((call) => askUser?.(call) ?? Promise.resolve({ ok: false, error: "Nobody can be asked in this turn" })) }]),
 				...(children
 					? [
 							{
@@ -867,6 +746,8 @@ export function startHarnessTurn(
 											} : undefined,
 											// Never: watching delegated tasks is the coordinator's own job, not a one-shot child's.
 											callTaskWatch: undefined,
+											// Never: a child's question is its answer to the parent.
+											askUser: undefined,
 										};
 										return startHarnessTurn(pi, agentDir, child, onChildEvent, childHooks);
 									},
@@ -1011,7 +892,7 @@ export function startHarnessTurn(
 		let steerPendingPoint = false;
 		let lastLeaf: string | undefined;
 		const checkpointBoundary = () => {
-			if (!request.worktreeIdentity || request.continuation || question || parked || cancel.signal.aborted) return;
+			if (!request.worktreeIdentity || request.continuation || parked || cancel.signal.aborted) return;
 			// pi can take early steers before the very first stream delta.
 			if (!pointUser) {
 				const users = sessionManager.getBranch().filter(e => e.type === "message" && e.message.role === "user");
@@ -1111,7 +992,7 @@ export function startHarnessTurn(
 			// pi only reaches this hook for a continuing turn, after every sibling's message_end and turn_end.
 			session.agent.prepareNextTurnWithContext = async (turn, signal) => {
 				const leaf = sessionManager.getLeafId();
-				if (leaf && turn.toolResults.length && !question && !parked && !aborted && completeBatch(sessionManager)) {
+				if (leaf && turn.toolResults.length && !parked && !aborted && completeBatch(sessionManager)) {
 					await new Promise<void>(resolve => {
 						nextStep = resolve;
 						notify(leaf);
@@ -1138,7 +1019,7 @@ export function startHarnessTurn(
 			}
 			await session.sendCustomMessage({ customType: "dev3-retry", content: "Continue answering the last user message.", display: false }, { triggerTurn: true });
 		} else await session.prompt(request.prompt, request.images?.length ? { images: request.images.map((image) => ({ type: "image" as const, ...image })) } : undefined);
-		if (!aborted && !question && !parked && providerError) finish("error", providerError);
+		if (!aborted && !parked && providerError) finish("error", providerError);
 		else finish(aborted ? "aborted" : "settled");
 	};
 
@@ -1181,8 +1062,8 @@ export function startHarnessTurn(
 	}
 
 	/**
-	 * The turn asked the user, or parked a batch for their decision: another agent's message pi has not taken yet would
-	 * reach the model before the user's reply. It stays out; the run's end hands it back to the queue, which waits.
+	 * The turn parked a batch for the user's decision: another agent's message or a question notice pi has not taken yet
+	 * would reach the model before it. It stays out; the run's end hands it back to the queue, which waits.
 	 */
 	function holdAgentSteers(): void {
 		waitsForUser = true;

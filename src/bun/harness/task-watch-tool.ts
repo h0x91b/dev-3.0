@@ -23,6 +23,7 @@ import {
 } from "../../shared/task-watch-attention";
 import { plainText } from "../../shared/plain-text";
 import type { ExtensionFactory } from "./turn";
+import { HostCalls } from "./host-calls";
 import { TASK_WATCH_EXTENSION } from "./approvals";
 
 export { TASK_WATCH_EXTENSION };
@@ -273,41 +274,8 @@ export const TASK_WATCH_CALL_TIMEOUT_MS = 30_000;
  * The worker's side of the host round trip: each call gets an id, its reply resolves it, and a turn that ends takes
  * its open calls with it. Never rejects: a lost answer is a refusal the model reads.
  */
-export class TaskWatchCalls {
-	private next = 0;
-	private readonly pending = new Map<string, { runId: string; resolve: (reply: HarnessTaskWatchReply) => void; timer: ReturnType<typeof setTimeout> }>();
-
-	constructor(
-		private readonly post: (message: { type: "task-watch"; runId: string; callId: string; call: HarnessTaskWatchHostCall }) => void,
-		private readonly timeoutMs = TASK_WATCH_CALL_TIMEOUT_MS,
-	) {}
-
-	call(runId: string, call: HarnessTaskWatchHostCall): Promise<HarnessTaskWatchReply> {
-		const callId = `${runId}:tw:${++this.next}`;
-		return new Promise((resolve) => {
-			const timer = setTimeout(() => this.settle(callId, { ok: false, error: "dev3 did not answer in time" }), this.timeoutMs);
-			this.pending.set(callId, { runId, resolve, timer });
-			this.post({ type: "task-watch", runId, callId, call });
-		});
-	}
-
-	reply(callId: string, reply: HarnessTaskWatchReply): void {
-		this.settle(callId, reply);
-	}
-
-	endRun(runId: string): void {
-		for (const [callId, entry] of this.pending) if (entry.runId === runId) this.settle(callId, { ok: false, error: "the turn ended" });
-	}
-
-	get open(): number {
-		return this.pending.size;
-	}
-
-	private settle(callId: string, reply: HarnessTaskWatchReply): void {
-		const entry = this.pending.get(callId);
-		if (!entry) return;
-		this.pending.delete(callId);
-		clearTimeout(entry.timer);
-		entry.resolve(reply);
+export class TaskWatchCalls extends HostCalls<HarnessTaskWatchHostCall, HarnessTaskWatchReply> {
+	constructor(post: (message: { type: "task-watch"; runId: string; callId: string; call: HarnessTaskWatchHostCall }) => void, timeoutMs = TASK_WATCH_CALL_TIMEOUT_MS) {
+		super("tw", (message) => post({ type: "task-watch", ...message }), (error) => ({ ok: false, error }), timeoutMs);
 	}
 }

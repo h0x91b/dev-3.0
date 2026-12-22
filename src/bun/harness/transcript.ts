@@ -7,6 +7,7 @@ import { open } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessToolResult, type HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { APPROVAL_MESSAGE_TYPE, type ApprovalDetails, PARKED_BATCH_REASON, PARKED_REASON } from "./approvals";
+import { ASK_USER_TOOL, LEGACY_ASK_USER_SHOWN } from "./ask-user";
 import { tokensOf } from "./context-edit";
 import { base64ImageFacts } from "./image-size";
 import { type BlockFoldRecord, FOLD_ENTRY_TYPE, isBlockFoldRecord, isTopicFoldRecord, type TopicFoldRecord } from "./context-fold";
@@ -319,7 +320,7 @@ function toCustomMessage(entry: SessionEntry): HarnessTranscriptMessage | null {
 const HELD_FOR_THE_USER: ReadonlySet<string> = new Set([PARKED_REASON, PARKED_BATCH_REASON]);
 
 /**
- * Drops the empty, aborted message pi stores when dev3 cuts a run after an `ask_user` question or a parked batch
+ * Drops the empty, aborted message pi stores when dev3 cuts a run after a parked batch, or an older dev3 did after a question
  * (review 2576 B1): the turn ended waiting for the user, nobody stopped it.
  */
 export function withoutQuestionCuts(messages: HarnessTranscriptMessage[]): HarnessTranscriptMessage[] {
@@ -332,7 +333,7 @@ export function withoutQuestionCuts(messages: HarnessTranscriptMessage[]): Harne
 				(block) =>
 					block.kind === "tool" &&
 					block.result &&
-					((block.name === "ask_user" && !block.result.isError) || (block.result.isError && HELD_FOR_THE_USER.has(block.result.text))),
+					((block.name === ASK_USER_TOOL && !block.result.isError && block.result.text === LEGACY_ASK_USER_SHOWN) || (block.result.isError && HELD_FOR_THE_USER.has(block.result.text))),
 			);
 		return !waited;
 	});

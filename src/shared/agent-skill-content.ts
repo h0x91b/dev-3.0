@@ -521,7 +521,7 @@ function skillStatusHarness(mode: ProtocolMode): string {
 	return `
 ## Task status management
 
-You run in dev3's own harness, not a terminal. dev3 moves this task's card from your turns: a turn that starts → \`in-progress\`, one that ends → review, one that ends on an \`ask_user\` question or a failure → \`user-questions\`. **Never call \`dev3 task move\` for these.** To ask the user something, use \`ask_user\`. Custom-column moves and the \`completed\` request below stay yours.
+You run in dev3's own harness, not a terminal. dev3 moves this task's card from your turns: a turn that starts → \`in-progress\`, one that ends → review, a failure or an open \`ask_user\` question → \`user-questions\`, even while you work. **Never call \`dev3 task move\` for these.** To ask the user something, use \`ask_user\`: by default it returns at once and you go on with what does not depend on the answer; \`async: false\` waits up to 5 minutes. No answer is never permission. Custom-column moves and the \`completed\` request below stay yours.
 ${SKILL_CUSTOM_COLUMNS}${skillCompletionRequest(mode, true)}`;
 }
 

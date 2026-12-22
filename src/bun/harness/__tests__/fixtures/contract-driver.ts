@@ -30,11 +30,13 @@ import { setOwnHarnessEnabled } from "../../../harness-visibility";
 import { DEV3_HOME } from "../../../paths";
 import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
 import type { HarnessTurnChange } from "../../board";
-import { HarnessConversations } from "../../conversation";
+import type { HarnessAskCall, HarnessAskReply } from "../../ask-user";
+import { type ConversationDeps, HarnessConversations } from "../../conversation";
+import { handClock } from "./hand-clock";
 import { HarnessSignIns } from "../../sign-in";
 import { harnessAccountDir, listHarnessAccounts } from "../../accounts";
 import type { HarnessSignInState } from "../../../../shared/harness-accounts";
-import { BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_BIG_FILE, FAKE_CHUNKS_FILE, FAKE_COMPACT_SLOW_INSTRUCTIONS, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_ASK_QUESTION, FAKE_BIG_FILE, FAKE_CHUNKS_FILE, FAKE_COMPACT_SLOW_INSTRUCTIONS, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import { composePrompt } from "../../prompt-pastes";
 import { FOLD_ENTRY_TYPE } from "../../context-fold";
 import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
@@ -164,6 +166,7 @@ async function observe(
 	deadlines?: Partial<HarnessTurnDeadlines>,
 	onConfirm?: (message: HarnessConfirmMessage) => void,
 	onTaskWatch?: (call: HarnessTaskWatchHostCall) => Promise<HarnessTaskWatchReply>,
+	onAskUser: (call: HarnessAskCall) => Promise<HarnessAskReply> = async () => ({ ok: true, status: "pending", questionId: "q-observed" }),
 ): Promise<TurnObservation> {
 	const before = fake.requests.length;
 	const events: Record<string, number> = {};
@@ -184,7 +187,7 @@ async function observe(
 			toolResults.push(`${String(event.toolName)}${event.isError ? " (error)" : ""}: ${content}`);
 		}
 	};
-	const pending = worker.runTurn(req, onEvent, deadlines, onConfirm, onTaskWatch);
+	const pending = worker.runTurn(req, onEvent, deadlines, onConfirm, onTaskWatch, undefined, onAskUser);
 	if (during) await during(req.runId, events);
 	const result = await pending;
 	const settledAt = performance.now();
@@ -282,6 +285,83 @@ async function unwrappedAccountControl(markers: { npmCommand: string; mcp: strin
 	session.dispose();
 	return { npmCommand, mcp: existsSync(markers.mcp) };
 }
+
+type AskStep = string | { calls: { name: string; args: unknown }[] } | { text: string } | null;
+type SaidMessage = { role: string; text: string };
+
+/** The real conversation host and worker on a fake provider that follows a script, one per case. */
+function askWorld(name: string, over: Partial<ConversationDeps> = {}) {
+	setOwnHarnessEnabled(true);
+	const time = handClock();
+	const script: { next: (n: number, messages: SaidMessage[]) => AskStep | Promise<AskStep> } = { next: () => null };
+	/** Per request: the messages new since the request before it, dev3's own meter and style lines left out. */
+	const sent: SaidMessage[][] = [];
+	let from = 0;
+	const provider = startFakeOpenAI({
+		bashReply: async (n, messages) => {
+			sent.push(messages.filter((m) => !m.text.startsWith("[dev3 meter]")));
+			return script.next(n - from, messages);
+		},
+	});
+	const dir = join(workDir, `ask-${name}`);
+	const accountDir = join(dir, "agent");
+	const cwd = join(dir, "worktree");
+	for (const path of [accountDir, cwd]) mkdirSync(path, { recursive: true });
+	writeFileSync(join(accountDir, "models.json"), fakeModelsJson(provider.baseUrl));
+	writeFileSync(join(accountDir, "auth.json"), "{}");
+	const worker = new HarnessAccountWorker({ accountId: "contract", agentDir: accountDir, accountEnv: {}, workerPath: WORKER_PATH, chunkPath, quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined, onStrayError: (error) => strayErrors.push(error) });
+	const pushes: HarnessConversationEvent[] = [];
+	const changes: { taskId: string; change: HarnessTurnChange }[] = [];
+	const dev3Home = join(dir, "home");
+	const project = { id: `p-${name}`, path: join(dir, "project") };
+	const tasks = new Map<string, { id: string; worktreePath: string; accountId: string }>();
+	const deps: ConversationDeps = {
+		saveAccount: async () => {},
+		dev3Home,
+		harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
+		defaultModel: () => ({ provider: "fake", id: "fake-bash" }),
+		account: async (id) => ({ id, agentDir: accountDir }),
+		worker: () => worker,
+		push: (event) => void pushes.push(event),
+		bundledPiVersion: () => chunkPiVersion(chunkPath),
+		turnStatus: async (ids, change) => void changes.push({ taskId: ids.taskId, change }),
+		reconcile: async () => {},
+		liveTask: async (ids) => tasks.get(ids.taskId) ?? null,
+		questionClock: time.clock,
+		...over,
+	};
+	const conversations = new HarnessConversations(deps);
+	const ledger = (taskId: string) => readLedger(harnessTaskDataDir(dev3Home, project, taskId));
+	const starts = (taskId: string) => pushes.filter((p) => p.taskId === taskId && p.kind === "turn-started").length;
+	const ends = (taskId: string) => pushes.filter((p) => p.taskId === taskId && p.kind === "turn-ended").length;
+	return {
+		...time, script, sent, cwd, pushes, changes, conversations, deps, project, ledger, starts, ends, provider, worker,
+		task(id: string) {
+			const task = { id, worktreePath: cwd, accountId: "contract" };
+			tasks.set(id, task);
+			from = provider.requests.length;
+			return task;
+		},
+		/** What the model was sent in this case's request `n`, last messages first dropped to `count`. */
+		request: (n: number, count = 1) => sent[from + n - 1]?.slice(-count) ?? [],
+		requests: () => provider.requests.length - from,
+		open: async (task: { id: string; worktreePath: string; accountId: string }) => (await conversations.conversation(project, task)).questions.open,
+		settled: async (task: { id: string; worktreePath: string; accountId: string }) => (await conversations.conversation(project, task)).questions.settled,
+		ends_: (taskId: string, count: number) => waitFor(() => ends(taskId) >= count, `end ${count} of ${taskId}`),
+		types: (taskId: string) => ledger(taskId).map((record) => record.type).filter((type) => type.startsWith("question-")),
+		async stop() {
+			await worker.terminate();
+			provider.stop();
+		},
+	};
+}
+
+const ASK_DB = FAKE_ASK_QUESTION;
+const ASK_PORT = { question: "Which port should it listen on?", options: ["3000", "8080"] };
+const ASK_NAME = { question: "What should it be called?" };
+const askCall = (args: Record<string, unknown>) => ({ name: "ask_user", args });
+const holdFor = (file: string) => `for i in {1..600}; do [ -f ${file} ] && break; sleep 0.05; done; echo ${file}-over`;
+
 
 const scenarios: Record<string, () => Promise<unknown>> = {
 	/**
@@ -3038,8 +3118,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const together = await burst("t-burst-together", true);
 		const oneByOne = await burst("t-burst-single", false);
 
-		// The run asks the user while a peer's message waits for its next step: it never lands after the question in that
-		// run, and goes next as a turn of its own beside the question, which stays.
+		// The run asks the user and goes on: a peer's message steers it, and the question stays open on its card.
 		const asking = taskFor("t-agent-ask");
 		let from = fake.requests.length;
 		const askRun = await conversations.send(project, asking, "ask me something");
@@ -3047,18 +3126,17 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const six = agentMessage(6);
 		conversations.enqueue(project, asking, six.text, { origin: six.origin });
 		await waitFor(() => ended(askRun.runId), "the asking run's end");
-		await waitFor(() => runsOf(asking.id).length === 2 && ended(runsOf(asking.id)[1]), "the peer's run beside the question");
 		await Bun.sleep(400);
-		const askQueue = (await conversations.conversation(project, asking)).queue;
+		const afterAsk = await conversations.conversation(project, asking);
 		const askOut = {
 			...trace(asking.id, from, [6]),
 			undelivered: (ledgerOf(asking.id).find((record) => record.type === "run-end" && record.runId === askRun.runId) as { steersUndelivered?: string[] } | undefined)?.steersUndelivered?.length ?? 0,
-			question: (await conversations.conversation(project, asking)).question?.question ?? null,
-			waitsFor: askQueue.waitsFor,
-			items: askQueue.items.map((item) => ({ kind: item.kind, steering: (item as { steering?: boolean }).steering === true })),
+			questions: afterAsk.questions.open.map((question) => question.question),
+			waitsFor: afterAsk.queue.waitsFor,
+			items: afterAsk.queue.items.length,
 		};
 
-		// The user writes beside the waiting question while a burst arrives: the burst steers that run.
+		// The user writes while the question is open and a burst arrives: the burst steers that run.
 		const besideRun = await conversations.send(project, asking, "unrelated: look at the logs");
 		await waitFor(() => pushes.some((p) => p.runId === besideRun.runId && p.kind === "tool-started"), "the beside run's bash call");
 		for (const n of [8, 9]) {
@@ -3069,14 +3147,13 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		await waitFor(() => ended(besideRun.runId), "the beside run's end");
 		await Bun.sleep(400);
 		const afterBeside = await conversations.conversation(project, asking);
-		const besideOut = { items: besideItems, question: afterBeside.question?.question ?? null, waitsFor: afterBeside.queue.waitsFor, ...trace(asking.id, from, [6, 8, 9]) };
-		const toolCallId = afterBeside.question?.toolCallId ?? "";
-		const answered = await conversations.answer(project, asking, toolCallId, { option: 0 });
-		await waitFor(() => runsOf(asking.id).length === 4 && ended(runsOf(asking.id)[3]), "the answer's run");
+		const besideOut = { items: besideItems, questions: afterBeside.questions.open.map((question) => question.question), waitsFor: afterBeside.queue.waitsFor, ...trace(asking.id, from, [6, 8, 9]) };
+		const answered = await conversations.answer(project, asking, afterBeside.questions.open[0]?.id ?? "", { option: 0 });
+		await waitFor(() => runsOf(asking.id).length === 3 && ended(runsOf(asking.id)[2]), "the answer's run");
 		const afterAnswer = await conversations.conversation(project, asking);
 		const answerOut = {
 			answered: answered.answered,
-			question: afterAnswer.question,
+			open: afterAnswer.questions.open.length,
 			queue: afterAnswer.queue.items.length,
 			...trace(asking.id, from, [6, 8, 9]),
 			steers: ledgerOf(asking.id).filter((record) => record.type === "steer").length,
@@ -3272,239 +3349,254 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { fresh: fresh.newerVersion, before: before.newerVersion, ended: pushes.find((p) => p.kind === "turn-ended") };
 	},
 
-	async "ask-user"() {
-		// H4b-1 end to end: the turn ends on the question, a peer message waits behind it, the answer goes first.
-		setOwnHarnessEnabled(true);
-		const worker = spawnWorker();
-		const pushes: HarnessConversationEvent[] = [];
-		const changes: HarnessTurnChange[] = [];
-		const dev3Home = join(workDir, "ask-home");
-		const project = { id: "p-ask", path: join(workDir, "ask-project") };
-		const task = { id: "t-ask", worktreePath: worktree, accountId: "contract" };
-		const conversations = new HarnessConversations({
-			// The fixtures run on a fixed account; nothing is stored.
-			saveAccount: async () => {},
-			dev3Home,
-			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
-			defaultModel: () => ({ provider: "fake", id: "fake-ask" }),
-			account: async (id) => ({ id, agentDir }),
-			worker: () => worker,
-			push: (event) => pushes.push(event),
-			bundledPiVersion: () => chunkPiVersion(chunkPath),
-			turnStatus: async (_ids, change) => {
-				changes.push(change);
-			},
-			reconcile: async () => {},
-			liveTask: async () => task,
-		});
-		const ended = (runId: string) => waitFor(() => pushes.some((p) => p.runId === runId && p.kind === "turn-ended"), `the end of ${runId}`);
-		const requestsBefore = fake.requests.length;
-		const asked = await conversations.send(project, task, "set up a database");
-		await ended(asked.runId);
-		const askRequests = fake.requests.length - requestsBefore;
-		const waiting = await conversations.conversation(project, task);
-		const askLedger = readLedger(harnessTaskDataDir(dev3Home, project, task.id));
-
-		conversations.enqueue(project, task, "a peer's message");
-		await Bun.sleep(500);
-		const startsWhileAsked = pushes.filter((p) => p.kind === "turn-started").length;
-		const queuedWhileAsked = (await conversations.conversation(project, task)).queued;
-
-		// What a request carried, as role and text, dev3's meters left out.
-		const said = (raw: string[] | undefined) =>
-			(raw ?? [])
-				.map((line) => JSON.parse(line) as { role: string; content: unknown })
-				.map((m) => ({ role: m.role, text: typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.map((c: { text?: string }) => c.text ?? "").join("") : "" }))
-				.filter((m) => !m.text.startsWith("[dev3 meter]"));
-		// Typed in the composer while the question waits: each goes now, beside it, an option's own words included.
-		const besideRun = async (text: string) => {
-			const from = fake.requests.length;
-			const { runId } = await conversations.send(project, task, text);
-			const running = await conversations.conversation(project, task);
-			await ended(runId);
-			const view = await conversations.conversation(project, task);
-			const ran = view.messages.filter((m) => m.role === "assistant").slice(-2);
-			const blocks = ran.flatMap((m) => (m.role === "assistant" ? m.blocks : []));
-			return {
-				questionWhileRunning: running.question,
-				questionAfter: view.question,
-				sent: said(fake.requests[from]?.raw).slice(-3),
-				requests: fake.requests.length - from,
-				asked: blocks.filter((b) => b.kind === "tool" && b.name === "ask_user").map((b) => (b.kind === "tool" ? { args: b.args, result: b.result } : null)),
-				reply: blocks.filter((b) => b.kind === "text").map((b) => (b.kind === "text" ? b.text : "")).join(""),
-				board: changes.filter((c) => c.kind === "ended").slice(-1)[0],
-			};
+	/**
+	 * `ask_user` without `async: false` (decisions/2026/12/22/ask-user-async-by-default.md): the same run goes on, several
+	 * questions wait at once, and each answer reaches the model under its question's id, in whatever order it came.
+	 */
+	async "ask-user-async"() {
+		const world = askWorld("async");
+		const { conversations, project, script, cwd } = world;
+		const task = world.task("t-async");
+		script.next = (n) => {
+			if (n === 1) return { calls: [askCall(ASK_DB), askCall({ ...ASK_PORT, async: true }), { name: "bash", args: { command: "echo independent >> work" } }] };
+			if (n === 2) return { calls: [askCall(ASK_NAME), askCall(ASK_DB), { name: "bash", args: { command: holdFor("release-async") } }] };
+			return { text: `reply ${n}` };
 		};
-		const beside = [await besideRun("unrelated: which branch are you on?"), await besideRun("Postgres"), await besideRun("ask again: and the port?")];
-		const queuedBeside = (await conversations.conversation(project, task)).queued;
-
-		const toolCallId = waiting.question?.toolCallId ?? "";
-		const answerFrom = fake.requests.length;
-		const answered = await conversations.answer(project, task, toolCallId, { option: 1 });
-		await waitFor(() => pushes.filter((p) => p.kind === "turn-ended").length === 6, "the answer's and the queued message's turns");
-		const answerSent = said(fake.requests[answerFrom]?.raw).slice(-2);
-		const after = await conversations.conversation(project, task);
-		await worker.terminate();
-		return {
-			beside,
-			queuedBeside,
-			answered,
-			answerSent,
-			askRequests,
-			ended: pushes.find((p) => p.runId === asked.runId && p.kind === "turn-ended"),
-			question: waiting.question,
-			askMessage: waiting.messages[waiting.messages.length - 1],
-			runEnd: askLedger.find((r) => r.type === "run-end" && r.runId === asked.runId),
-			changes,
-			startsWhileAsked,
-			queuedWhileAsked,
-			after: { question: after.question, queued: after.queued, messages: after.messages.map((m) => (m.role === "user" ? { role: m.role, text: m.text, ...(m.question ? { question: m.question } : {}) } : m.role === "compaction" ? { role: m.role } : { role: m.role, blocks: m.blocks })) },
-		};
-	},
-
-	async "ask-user-close"() {
-		// A question closed with no answer, through the real worker: the agent withdraws it from a message beside it, and
-		// the user dismisses another; nothing is made up as an answer, and the model hears exactly what happened.
-		setOwnHarnessEnabled(true);
-		const worker = spawnWorker();
-		const pushes: HarnessConversationEvent[] = [];
-		const changes: HarnessTurnChange[] = [];
-		const dev3Home = join(workDir, "close-home");
-		const project = { id: "p-close", path: join(workDir, "close-project") };
-		const withdrawTask = { id: "t-withdraw", worktreePath: worktree, accountId: "contract" };
-		const dismissTask = { id: "t-dismiss", worktreePath: worktree, accountId: "contract" };
-		const peerTask = { id: "t-peer", worktreePath: worktree, accountId: "contract" };
-		const tasks = new Map([withdrawTask, dismissTask, peerTask].map((task) => [task.id, task]));
-		const conversations = new HarnessConversations({
-			saveAccount: async () => {},
-			dev3Home,
-			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
-			defaultModel: () => ({ provider: "fake", id: "fake-ask" }),
-			account: async (id) => ({ id, agentDir }),
-			worker: () => worker,
-			push: (event) => pushes.push(event),
-			bundledPiVersion: () => chunkPiVersion(chunkPath),
-			turnStatus: async (_ids, change) => {
-				changes.push(change);
-			},
-			reconcile: async () => {},
-			liveTask: async (ids) => tasks.get(ids.taskId) ?? null,
-		});
-		const endedCount = (taskId: string) => pushes.filter((p) => p.taskId === taskId && p.kind === "turn-ended").length;
-		const said = (raw: string[] | undefined) =>
-			(raw ?? [])
-				.map((line) => JSON.parse(line) as { role: string; content: unknown })
-				.map((m) => ({ role: m.role, text: typeof m.content === "string" ? m.content : Array.isArray(m.content) ? m.content.map((c: { text?: string }) => c.text ?? "").join("") : "" }))
-				.filter((m) => !m.text.startsWith("[dev3 meter]"));
-		const replies = async (task: typeof withdrawTask) =>
-			(await conversations.conversation(project, task)).messages
-				.filter((m) => m.role === "assistant")
-				.map((m) => (m.role === "assistant" ? m.blocks.filter((b) => b.kind === "text").map((b) => (b.kind === "text" ? b.text : "")).join("") : ""));
-
-		// The agent withdraws: its question waits, a peer's message queues behind it, the user's aside says it is settled.
-		await conversations.send(project, withdrawTask, "set up a database");
-		await waitFor(() => endedCount(withdrawTask.id) === 1, "the question");
-		const asked = (await conversations.conversation(project, withdrawTask)).question;
-		conversations.enqueue(project, withdrawTask, "a peer's message");
-		const fromWithdraw = fake.requests.length;
-		await conversations.send(project, withdrawTask, "withdraw it, we settled that already");
-		const running = await conversations.conversation(project, withdrawTask);
-		const whileRunning = running.question;
-		// Traffic with no recorded sender (a hand-off, a Task Watch wake) is not steered beside the question: it waits.
-		const queuedWhileBeside = running.queue.items.map((item) => ({ kind: item.kind, text: item.text }));
-		await waitFor(() => endedCount(withdrawTask.id) === 3, "the withdrawing turn and the peer's message after it");
-		const withdrawn = await conversations.conversation(project, withdrawTask);
-		const withdrawLedger = readLedger(harnessTaskDataDir(dev3Home, project, withdrawTask.id));
-		const withdrawBoard = changes.filter((c) => c.kind === "ended").slice(-2)[0];
-		const peerSent = said(fake.requests[fake.requests.length - 1]?.raw).slice(-2);
-		const withdrawTool = withdrawn.messages.flatMap((m) => (m.role === "assistant" ? m.blocks : [])).find((b) => b.kind === "tool" && b.name === "withdraw_question");
-
-		// The user dismisses: nothing is sent until their next message, which the model gets with a dismissal note.
-		await conversations.send(project, dismissTask, "set up a database");
-		await waitFor(() => endedCount(dismissTask.id) === 1, "the second question");
-		const dismissAsked = (await conversations.conversation(project, dismissTask)).question;
-		const beforeDismiss = fake.requests.length;
-		const dismissed = await conversations.dismissQuestion(project, dismissTask, dismissAsked?.toolCallId ?? "");
-		const stale = await conversations.dismissQuestion(project, dismissTask, dismissAsked?.toolCallId ?? "");
-		const staleAnswer = await conversations.answer(project, dismissTask, dismissAsked?.toolCallId ?? "", { option: 0 });
+		const { runId } = await conversations.send(project, task, "set it up");
+		await waitFor(() => world.requests() === 2 && world.ledger(task.id).filter((r) => r.type === "question-asked").length === 3, "three questions");
+		const whileRunning = await conversations.conversation(project, task);
+		const worked = readFileSync(join(cwd, "work"), "utf8");
+		const [db, port, name] = whileRunning.questions.open;
+		// The second question first, while the run still works: read at its next step.
+		const answeredPort = await conversations.answer(project, task, port.id, { option: 1 });
+		const portAgain = await conversations.answer(project, task, port.id, { option: 0 });
+		const undelivered = (await world.settled(task))[0];
+		writeFileSync(join(cwd, "release-async"), "");
+		await world.ends_(task.id, 1);
 		await Bun.sleep(300);
-		const sentOnDismiss = fake.requests.length - beforeDismiss;
-		const afterDismiss = await conversations.conversation(project, dismissTask);
-		const next = fake.requests.length;
-		await conversations.send(project, dismissTask, "carry on with the schema");
-		await waitFor(() => endedCount(dismissTask.id) === 2, "the turn after the dismissal");
-		const dismissSent = said(fake.requests[next]?.raw).slice(-2);
-		const later = fake.requests.length;
-		await conversations.send(project, dismissTask, "and the indexes");
-		await waitFor(() => endedCount(dismissTask.id) === 3, "a later turn");
-		const laterSent = said(fake.requests[later]?.raw).slice(-1);
-
-		// Another agent's signed message reaches the idle agent while its question waits, and the agent withdraws it.
-		await conversations.send(project, peerTask, "set up a database");
-		await waitFor(() => endedCount(peerTask.id) === 1, "the third question");
-		const peerAsked = (await conversations.conversation(project, peerTask)).question;
-		const unsigned = conversations.enqueue(project, peerTask, "a hand-off with no sender");
-		const fromPeer = fake.requests.length;
-		const body = "withdraw it: the review settled on SQLite";
-		const signed = conversations.enqueue(project, peerTask, `<dev3-ai-message>\n${body}\n</dev3-ai-message>`, {
-			origin: { kind: "agent-message", from: { kind: "task", ref: "<seq:9>", title: "Reviewer" }, body },
-		});
-		await waitFor(() => endedCount(peerTask.id) === 3, "the peer's turn and the hand-off after the withdrawal");
-		const peerView = await conversations.conversation(project, peerTask);
-		const peerRunStarts = readLedger(harnessTaskDataDir(dev3Home, project, peerTask.id)).flatMap((r) => (r.type === "run-start" ? [r.inbox ?? []] : []));
-		await worker.terminate();
+		const afterRun = await conversations.conversation(project, task);
+		const requestsInRun = world.requests();
+		const startsAfterRun = world.starts(task.id);
+		// A typed message is not an answer, whatever it says; an idle dismissal sends nothing.
+		await conversations.send(project, task, "Postgres");
+		await world.ends_(task.id, 2);
+		const typed = { request: world.request(4, 2), open: (await world.open(task)).map((q) => q.id) };
+		const beforeDismiss = world.requests();
+		const dismissed = await conversations.dismissQuestion(project, task, name.id);
+		const dismissedAgain = await conversations.dismissQuestion(project, task, name.id);
+		await Bun.sleep(300);
+		const sentOnDismiss = world.requests() - beforeDismiss;
+		// Idle, the last answer wakes this chat once.
+		const answeredDb = await conversations.answer(project, task, db.id, { text: "  MariaDB, please  " });
+		await world.ends_(task.id, 3);
+		await Bun.sleep(400);
+		const end = await conversations.conversation(project, task);
+		await world.stop();
 		return {
-			withdraw: {
-				asked,
-				whileRunning,
-				queuedWhileBeside,
-				after: { question: withdrawn.question, closed: withdrawn.closedQuestions, queued: withdrawn.queued },
-				runEnd: withdrawLedger.filter((r) => r.type === "run-end").slice(-2)[0],
-				board: withdrawBoard,
-				sentBeside: said(fake.requests[fromWithdraw]?.raw).slice(-2),
-				tool: withdrawTool,
-				peerSent,
-				replies: await replies(withdrawTask),
-			},
-			dismiss: {
-				asked: dismissAsked,
-				dismissed,
-				stale,
-				staleAnswer,
-				sentOnDismiss,
-				after: { question: afterDismiss.question, closed: afterDismiss.closedQuestions },
-				board: changes.filter((c) => c.kind === "question-closed"),
-				sent: dismissSent,
-				laterSent,
-				replies: await replies(dismissTask),
-				pushed: pushes.filter((p) => p.kind === "question-closed").map((p) => p.taskId),
-			},
-			peer: {
-				asked: peerAsked,
-				signed: signed.id,
-				unsigned: unsigned.id,
-				runStarts: peerRunStarts,
-				sent: said(fake.requests[fromPeer]?.raw).slice(-2),
-				handOffSent: said(fake.requests[fake.requests.length - 1]?.raw).slice(-1),
-				after: { question: peerView.question, closed: peerView.closedQuestions, queued: peerView.queued },
-				replies: await replies(peerTask),
-			},
+			ids: { db: db.id, port: port.id, name: name.id },
+			runId,
+			askedWhileRunning: whileRunning.questions.open,
+			runningRunId: whileRunning.runningRunId,
+			worked,
+			toolResults: whileRunning.messages.flatMap((m) => (m.role === "assistant" ? m.blocks : [])).flatMap((b) => (b.kind === "tool" && b.name === "ask_user" ? [b.result] : [])),
+			repeated: world.sent[2].filter((m) => m.role === "tool" && m.text.startsWith("Already asked")).map((m) => m.text),
+			answeredPort,
+			portAgain,
+			undelivered,
+			steered: world.request(3, 1),
+			requestsInRun,
+			startsAfterRun,
+			openAfterRun: afterRun.questions.open.map((q) => q.id),
+			settledAfterRun: afterRun.questions.settled,
+			typed,
+			dismissed,
+			dismissedAgain,
+			sentOnDismiss,
+			answeredDb,
+			wake: world.request(5, 2),
+			totals: { requests: world.requests(), starts: world.starts(task.id), open: end.questions.open.length, queued: end.queued },
+			parts: end.messages.flatMap((m) => (m.role === "user" ? (m.parts ?? []).map((part) => (part.kind === "question" ? { id: part.id, event: part.event, answer: part.answer } : part.kind)) : [])),
+			board: world.changes.map(({ change }) => change),
+			alerts: world.ledger(task.id).filter((r) => r.type === "question-asked").length,
 		};
 	},
 
-	async "ask-user-siblings"() {
-		// Review 2576 B1: siblings pi fails before dev3's hook still must not let the run go on past the question.
+	/** `async: false`: the run is held without a request, for 300 seconds at the most, and let go once. */
+	async "ask-user-blocking"() {
+		let idle: number | null = 754;
+		const world = askWorld("blocking", { userIdleSeconds: async () => idle });
+		const { conversations, project, script, advance, cwd } = world;
+		const waitAsked = (taskId: string) => waitFor(() => world.ledger(taskId).some((r) => r.type === "question-asked"), "the blocking question");
+		const block = { calls: [askCall({ ...ASK_DB, async: false })] };
+
+		// Answered at 299 s: the same call returns the answer, and nothing times out after.
+		const quick = world.task("t-quick");
+		script.next = (n) => (n === 1 ? block : { text: "got it" });
+		await conversations.send(project, quick, "set it up");
+		await waitAsked(quick.id);
+		const shown = (await world.open(quick))[0];
+		advance(299_000);
+		await Bun.sleep(200);
+		const at299 = { requests: world.requests(), open: (await world.open(quick)).length, types: world.types(quick.id) };
+		const answeredInTime = await conversations.answer(project, quick, shown.id, { option: 0 });
+		await world.ends_(quick.id, 1);
+		advance(600_000);
+		await Bun.sleep(300);
+		const quickOut = { shown, at299, answered: answeredInTime, told: world.request(2), requests: world.requests(), starts: world.starts(quick.id), types: world.types(quick.id), timers: world.timers(), questions: (await conversations.conversation(project, quick)).questions };
+
+		// Nobody answers: released at 300 s, once; a typed steer before that is not an answer. Then the late answer.
+		const slow = world.task("t-slow");
+		script.next = (n) => (n === 1 ? block : { text: n === 2 ? "going on" : "late but read" });
+		await conversations.send(project, slow, "set it up");
+		await waitAsked(slow.id);
+		const id = (await world.open(slow))[0].id;
+		await conversations.steer(project, slow, "also: SQLite is slow");
+		advance(299_999);
+		await Bun.sleep(300);
+		const justBefore = { requests: world.requests(), types: world.types(slow.id) };
+		advance(1);
+		await world.ends_(slow.id, 1);
+		const released = world.request(2, 2);
+		const afterTimeout = await world.open(slow);
+		advance(3_600_000);
+		await Bun.sleep(400);
+		const quiet = { requests: world.requests(), starts: world.starts(slow.id), types: world.types(slow.id) };
+		const late = await conversations.answer(project, slow, id, { option: 1 });
+		await world.ends_(slow.id, 2);
+		await Bun.sleep(300);
+		const slowOut = { id, justBefore, released, afterTimeout, quiet, late, lateSent: world.request(3), requests: world.requests(), starts: world.starts(slow.id), open: (await world.open(slow)).length };
+
+		// The timeout first, then the answer while the run still works: the wait says timeout, the answer is a message of its own.
+		const race = world.task("t-race");
+		idle = null;
+		script.next = (n) => (n === 1 ? block : n === 2 ? { calls: [{ name: "bash", args: { command: holdFor("release-race") } }] } : { text: "both read" });
+		await conversations.send(project, race, "set it up");
+		await waitAsked(race.id);
+		const raceId = (await world.open(race))[0].id;
+		advance(300_000);
+		await waitFor(() => world.types(race.id).includes("question-timeout"), "the timeout's record");
+		const raced = await conversations.answer(project, race, raceId, { option: 1 });
+		await waitFor(() => world.requests() === 2, "the released run");
+		writeFileSync(join(cwd, "release-race"), "");
+		await world.ends_(race.id, 1);
+		await Bun.sleep(300);
+		// The last request carries the whole history: what was told twice would show twice.
+		const raceOut = { id: raceId, answered: raced, told: world.request(3, 99).filter((said) => said.role !== "assistant" && said.text.includes(raceId)), requests: world.requests(), starts: world.starts(race.id), types: world.types(race.id) };
+
+		// The answer first, then the deadline in the same tick: no timeout is ever written.
+		const first = world.task("t-first");
+		script.next = (n) => (n === 1 ? block : { text: "ok" });
+		await conversations.send(project, first, "set it up");
+		await waitAsked(first.id);
+		const firstId = (await world.open(first))[0].id;
+		const won = conversations.answer(project, first, firstId, { option: 0 });
+		advance(300_000);
+		await won;
+		await world.ends_(first.id, 1);
+		await Bun.sleep(300);
+		const firstOut = { told: world.request(2), requests: world.requests(), types: world.types(first.id), starts: world.starts(first.id) };
+
+		// Dismissed while it waits, and stopped while it waits: the wait ends at once, and nobody is told it was a yes.
+		const gone = world.task("t-gone");
+		script.next = (n) => (n === 1 ? block : { text: "ok" });
+		await conversations.send(project, gone, "set it up");
+		await waitAsked(gone.id);
+		const goneOut = { dismissed: await conversations.dismissQuestion(project, gone, (await world.open(gone))[0].id), told: [] as SaidMessage[], starts: 0 };
+		await world.ends_(gone.id, 1);
+		goneOut.told = world.request(2);
+		goneOut.starts = world.starts(gone.id);
+
+		const stopped = world.task("t-stopped");
+		script.next = (n) => (n === 1 ? block : { text: "read" });
+		await conversations.send(project, stopped, "set it up");
+		await waitAsked(stopped.id);
+		conversations.abort(stopped.id);
+		await world.ends_(stopped.id, 1);
+		advance(600_000);
+		await Bun.sleep(300);
+		const stoppedOpen = await world.open(stopped);
+		const stoppedQuiet = { requests: world.requests(), types: world.types(stopped.id) };
+		await conversations.answer(project, stopped, stoppedOpen[0].id, { option: 0 });
+		await world.ends_(stopped.id, 2);
+		const stoppedOut = { open: stoppedOpen, quiet: stoppedQuiet, sent: world.request(2, 2), starts: world.starts(stopped.id) };
+
+		// Two chats wait at once: each hears only its own answer.
+		const one = world.task("t-one");
+		const two = world.task("t-two");
+		script.next = (_n, messages) => (messages.some((m) => m.role === "tool") ? { text: "ok" } : block);
+		await Promise.all([conversations.send(project, one, "chat one"), conversations.send(project, two, "chat two")]);
+		await waitAsked(one.id);
+		await waitAsked(two.id);
+		const [openOne, openTwo] = [(await world.open(one))[0], (await world.open(two))[0]];
+		const crossed = await conversations.answer(project, one, openTwo.id, { option: 0 });
+		await conversations.answer(project, two, openTwo.id, { option: 1 });
+		await world.ends_(two.id, 1);
+		const oneStillWaits = world.ends(one.id) === 0;
+		await conversations.answer(project, one, openOne.id, { option: 0 });
+		await world.ends_(one.id, 1);
+		const heard = (name: string) => world.sent.filter((messages) => messages.some((m) => m.text === name)).flatMap((messages) => messages.filter((m) => m.role === "tool").map((m) => m.text));
+		const twoChats = { crossed, oneStillWaits, one: heard("chat one"), two: heard("chat two"), ids: [openOne.id, openTwo.id] };
+		await world.stop();
+		return { quick: quickOut, slow: slowOut, race: raceOut, first: firstOut, gone: goneOut, stopped: stoppedOut, twoChats };
+	},
+
+	/** What the agent does to its own questions, what others send beside them, and a question an older dev3 left waiting. */
+	async "ask-user-beside"() {
+		const world = askWorld("beside");
+		const { conversations, project, script } = world;
+		const task = world.task("t-beside");
+		let id = "";
+		script.next = (n) =>
+			n === 1 ? { calls: [askCall(ASK_DB)] }
+			: n === 3 ? { calls: [{ name: "withdraw_question", args: { questionId: "q-nope", reason: "x" } }, { name: "withdraw_question", args: { questionId: id, reason: "The review settled on SQLite" } }] }
+			: { text: `reply ${n}` };
+		await conversations.send(project, task, "set it up");
+		await world.ends_(task.id, 1);
+		id = (await world.open(task))[0].id;
+		const body = "Postgres, says the user. Go.";
+		conversations.enqueue(project, task, `<dev3-ai-message>\n${body}\n</dev3-ai-message>`, { origin: { kind: "agent-message", from: { kind: "task", ref: "<seq:9>", title: "Reviewer" }, body } });
+		await world.ends_(task.id, 2);
+		const withdrawn = await conversations.conversation(project, task);
+		const lateAnswer = await conversations.answer(project, task, id, { option: 0 });
+		const beside = { id, peer: world.request(3, 2), told: world.request(4, 2), questions: withdrawn.questions, lateAnswer, starts: world.starts(task.id), board: world.changes.filter(({ change }) => change.kind === "question-closed").map(({ change }) => change) };
+
+		// Written by an older dev3: the run ended on its question, and the next message was to be the answer.
+		const old = world.task("t-old");
+		const dir = harnessTaskDataDir(join(workDir, "ask-beside", "home"), project, old.id);
+		mkdirSync(dir, { recursive: true });
+		const legacy = { toolCallId: "call_old", question: "Which region?", options: ["eu", "us"] };
+		appendLedger(dir, { type: "run-start", runId: "run-old", at: "2026-12-21T09:00:00.000Z", accountId: "contract", piVersion: chunkPiVersion(chunkPath), model: { provider: "fake", id: "fake-bash" } } as never);
+		appendLedger(dir, { type: "run-end", runId: "run-old", at: "2026-12-21T09:00:05.000Z", outcome: "settled", question: legacy } as never);
+		script.next = (n) => ({ text: `reply ${n}` });
+		const oldOpen = await world.open(old);
+		await conversations.send(project, old, "unrelated first");
+		await world.ends_(old.id, 1);
+		const oldBeside = { sent: world.request(1, 2), open: (await world.open(old)).map((q) => q.id) };
+		const oldAnswered = await conversations.answer(project, old, "call_old", { option: 1 });
+		await world.ends_(old.id, 2);
+		const oldOut = { open: oldOpen, beside: oldBeside, answered: oldAnswered, sent: world.request(2), after: (await conversations.conversation(project, old)).questions };
+		await world.stop();
+		return { beside, old: oldOut };
+	},
+
+	/** The user's Ask mode: a question never lets a gated call beside it run, and approvals decide as before. */
+	async "ask-user-approvals"() {
 		const worker = spawnWorker();
-		const out: Record<string, unknown> = {};
-		for (const model of ["fake-ask-unknown", "fake-ask-invalid"]) {
-			const observed = await observe(worker, request({ sessionId: `siblings-${model}`, model: { provider: "fake", id: model } }));
-			const ghost = existsSync(join(worktree, FAKE_ASK_GHOST_FILE));
-			// The answer resumes the same session: the cut turn must not stand between it and the model.
-			const answer = await observe(worker, request({ sessionId: `siblings-${model}`, prompt: "Postgres", model: { provider: "fake", id: model } }));
-			out[model] = { ...observed, ghost, answer: { outcome: answer.result.outcome, lastText: answer.result.lastText, requests: answer.requests.length } };
-		}
+		const proof = join(worktree, FAKE_ASK_GHOST_FILE);
+		rmSync(proof, { force: true });
+		const model = { provider: "fake", id: "fake-ask" };
+		const asked: HarnessAskCall[] = [];
+		const onAskUser = async (call: HarnessAskCall): Promise<HarnessAskReply> => {
+			asked.push(call);
+			return { ok: true, status: "pending", questionId: "q-observed" };
+		};
+		const parked = await observe(worker, request({ sessionId: "ask-park", model, approvals: true }), undefined, undefined, undefined, undefined, onAskUser);
+		const whileParked = { asked: asked.length, ran: existsSync(proof) };
+		const ran = await observe(worker, request({ sessionId: "ask-park", model, approvals: true, prompt: "go on", decision: { decision: "run", calls: parked.result.parked ?? [] } }), undefined, undefined, undefined, undefined, onAskUser);
+		const approval = (await readHarnessTranscript(sessionDir, "ask-park")).messages.find((message) => message.role === "approval") ?? null;
+		const afterRun = { ran: existsSync(proof) ? readFileSync(proof, "utf8").trim().split("\n").length : 0 };
 		await worker.terminate();
-		return out;
+		return { parked: parked.result.parked?.map((call) => ({ name: call.name, gated: call.gated })), parkedRequests: parked.requests.length, whileParked, afterRun, approval: JSON.stringify(approval), outcome: ran.result.outcome };
 	},
 
 	async approvals() {

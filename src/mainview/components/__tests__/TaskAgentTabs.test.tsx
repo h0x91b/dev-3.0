@@ -71,7 +71,7 @@ const second = harnessConversationKey(task.id, "second");
 function conversation(overrides: Partial<HarnessConversation> = {}): HarnessConversation {
 	return {
 		messages: [], truncated: false, runningRunId: null, runningMessage: null, runStarts: {}, runStats: {},
-		interrupted: false, newerVersion: false, queued: 0, question: null, approval: null, extensionFailure: null,
+		interrupted: false, newerVersion: false, queued: 0, questions: { open: [], settled: [] }, approval: null, extensionFailure: null,
 		unsentTurn: null, queue: { items: [], together: true, held: false, waitsFor: null },
 		composer: {
 			account: { id: "fake", label: "Fake", email: null, signedIn: true, status: "ready" },

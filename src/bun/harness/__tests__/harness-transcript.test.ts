@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import { clipToolArgs, fitTranscriptBudget, SHORTENED_LIMIT, TRANSCRIPT_BODY_BUDGET, THINKING_LIMIT, TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "../tool-view";
-import { ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON } from "../turn";
+import { LEGACY_ASK_USER_BATCH_REASON, LEGACY_ASK_USER_SHOWN } from "../ask-user";
+import { CANCELLED_TOOL_REASON } from "../turn";
 import { QUESTION_NOTE_TYPE } from "../question-note";
 import { APPROVAL_MESSAGE_TYPE, CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, NEVER_ASKED_REASON, PARKED_BATCH_REASON, PARKED_REASON, TOOL_REPLACED_REASON } from "../approvals";
 import { collapseSkillCommand, findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript as readPage, readHarnessTranscriptFile, readHarnessUsage, readUserMessageImage, readUserMessageText, subagentFileIn, withoutQuestionCuts } from "../transcript";
@@ -401,7 +402,7 @@ describe("toolResultView: the whole text's line count (parity slice 7)", () => {
 describe("toolResultView: calls dev3 held back (review 2576 N1)", () => {
 	const result = (text: string) => ({ content: [{ type: "text", text }] });
 	it("marks a call the batch rule or a cancel kept from running as not run, and nothing else", () => {
-		expect(toolResultView(result(ASK_USER_BATCH_REASON), true).notRun).toBe(true);
+		expect(toolResultView(result(LEGACY_ASK_USER_BATCH_REASON), true).notRun).toBe(true);
 		expect(toolResultView(result(CANCELLED_TOOL_REASON), true).notRun).toBe(true);
 		expect(toolResultView(result(PARKED_REASON), true).notRun).toBe(true);
 		expect(toolResultView(result(PARKED_BATCH_REASON), true).notRun).toBe(true);
@@ -453,7 +454,7 @@ describe("withoutQuestionCuts (review 2576 B1)", () => {
 		id: "a1",
 		at: "",
 		role: "assistant",
-		blocks: [{ kind: "tool", id: "q", name: "ask_user", args: { question: "Which?" }, result: { text: "shown", isError } }],
+		blocks: [{ kind: "tool", id: "q", name: "ask_user", args: { question: "Which?" }, result: { text: LEGACY_ASK_USER_SHOWN, isError } }],
 	});
 	const cut: HarnessTranscriptMessage = { id: "a2", at: "", role: "assistant", blocks: [], stopped: true };
 
@@ -461,6 +462,10 @@ describe("withoutQuestionCuts (review 2576 B1)", () => {
 		expect(withoutQuestionCuts([asked(), cut])).toEqual([asked()]);
 		// A question that failed asked nothing: a stop after it is the user's.
 		expect(withoutQuestionCuts([asked(true), cut])).toEqual([asked(true), cut]);
+		// Today a turn goes on after its question, so an aborted message after one is a real stop.
+		const pending = asked();
+		if (pending.role === "assistant" && pending.blocks[0].kind === "tool") pending.blocks[0].result = { text: "Asked: question q-1 is pending", isError: false };
+		expect(withoutQuestionCuts([pending, cut])).toHaveLength(2);
 		expect(withoutQuestionCuts([{ id: "u", at: "", role: "user", text: "hi" }, cut])).toHaveLength(2);
 		expect(withoutQuestionCuts([asked(), { ...cut, blocks: [{ kind: "text", text: "partial" }] }])).toHaveLength(2);
 		expect(withoutQuestionCuts([asked(), { ...cut, error: "boom" }])).toHaveLength(2);
@@ -471,7 +476,7 @@ describe("withoutQuestionCuts (review 2576 B1)", () => {
 			header,
 			user("u1", null, "set it up"),
 			assistant("a1", "u1", [{ type: "toolCall", id: "q", name: "ask_user", arguments: { question: "Which?", options: ["a", "b"] } }], { stopReason: "toolUse" }),
-			JSON.stringify({ type: "message", id: "r", parentId: "a1", timestamp: at(3), message: { role: "toolResult", toolCallId: "q", content: [{ type: "text", text: "shown" }] } }),
+			JSON.stringify({ type: "message", id: "r", parentId: "a1", timestamp: at(3), message: { role: "toolResult", toolCallId: "q", content: [{ type: "text", text: LEGACY_ASK_USER_SHOWN }] } }),
 			assistant("a2", "r", [], { stopReason: "aborted" }, 4),
 		]);
 		expect((await readHarnessTranscript(dir, SESSION)).map((message) => message.id)).toEqual(["u1", "a1"]);

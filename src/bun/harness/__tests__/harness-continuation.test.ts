@@ -26,14 +26,15 @@ describe("conversation identity before a crash continuation", () => {
 		expect(saved()()).toBe(true);
 		expect(saved(reply)()).toBe(true);
 		expect(saved(reply, result)()).toBe(true);
+		// A question no longer ends its turn, so a run that died after asking goes on like any other.
+		expect(saved({ ...reply, content: [{ ...call, name: "ask_user" }] }, result)()).toBe(true);
 		expect(saved(reply, { ...result, isError: true })()).toBe(true);
 		expect(saved({ ...reply, content: [call, { ...call, id: "b" }] }, result)()).toBe(true);
 	});
 
-	it("rejects a later request, a final answer, a question or an abort", () => {
+	it("rejects a later request, a final answer or an abort", () => {
 		expect(saved(reply, result, { role: "user" })()).toBe(false);
 		expect(saved(reply, result, { ...reply, stopReason: "stop", content: [] })()).toBe(false);
-		expect(saved({ ...reply, content: [{ ...call, name: "ask_user" }] })()).toBe(false);
 		expect(saved({ ...reply, stopReason: "aborted" })()).toBe(false);
 	});
 

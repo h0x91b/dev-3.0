@@ -1094,20 +1094,17 @@ export type AppRPCSchema = {
 				response: { ok: true };
 			};
 			/**
-			 * Answers the `ask_user` question `toolCallId` from its card: its option `option`, taken from the host's record,
-			 * or the user's own `text`. `queued` while a turn of this dev3 runs beside it: the answer goes first when that turn
-			 * ends, to that question only. False when it no longer waits, or another dev3 runs a turn: never a second answer.
+			 * Answers the open `ask_user` question `questionId`: its option `option`, taken from the host's record, or the
+			 * user's own `text`. The agent reads it at once, at its next step, or in a turn it starts. False when that
+			 * question no longer waits: never a second answer.
 			 */
 			answerHarnessQuestion: {
-				params: { taskId: string; projectId: string; toolCallId: string; option?: number; text?: string };
-				response: { answered: boolean; queued?: true };
+				params: { taskId: string; projectId: string; questionId: string; option?: number; text?: string };
+				response: { answered: boolean };
 			};
-			/**
-			 * Closes the waiting `ask_user` question `toolCallId` without answering it. False when that question no longer
-			 * waits or a turn runs: nothing else is ever closed.
-			 */
+			/** Closes the open `ask_user` question `questionId` without answering it. False when it no longer waits. */
 			dismissHarnessQuestion: {
-				params: { taskId: string; projectId: string; toolCallId: string };
+				params: { taskId: string; projectId: string; questionId: string };
 				response: { dismissed: boolean };
 			};
 			/** Runs or declines the batch the agent parked (H4b-2a), named by when it parked and its hashes; false when it no longer waits. */

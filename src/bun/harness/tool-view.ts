@@ -6,12 +6,13 @@ import { CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, NEVE
 import { visibleApprovalText } from "../../shared/visible-text";
 import { SUBAGENT_TOOL } from "./protocol";
 import type { HarnessBlock, HarnessSubagentSummary, HarnessSubagentUsage, HarnessToolResult, HarnessTranscriptMessage, HarnessTurnOutcome } from "../../shared/harness-conversation";
-import { ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON } from "./turn";
+import { ASK_USER_TOOL, LEGACY_ASK_USER_BATCH_REASON } from "./ask-user";
+import { CANCELLED_TOOL_REASON } from "./turn";
 import { USER_ABORTED_DETAIL } from "./tool-abort";
 
 /** Results dev3's own extensions give a call they held back. */
 const NOT_RUN_REASONS: ReadonlySet<string> = new Set([
-	ASK_USER_BATCH_REASON,
+	LEGACY_ASK_USER_BATCH_REASON,
 	CANCELLED_TOOL_REASON,
 	PARKED_REASON,
 	PARKED_BATCH_REASON,
@@ -158,7 +159,7 @@ function timing(value: unknown): number | undefined {
 
 export function toolResultView(result: unknown, isError: boolean, source: ToolResultSource = {}): HarnessToolResult {
 	const { toolName, entryId } = source;
-	const { content, details } = (result ?? {}) as { content?: unknown; details?: { patch?: unknown; [USER_ABORTED_DETAIL]?: unknown } };
+	const { content, details } = (result ?? {}) as { content?: unknown; details?: { patch?: unknown; questionId?: unknown; [USER_ABORTED_DETAIL]?: unknown } };
 	const userAborted = isError && details?.[USER_ABORTED_DETAIL] === true;
 	const patch = typeof details?.patch === "string" && details.patch ? clipMiddle(details.patch, TOOL_PATCH_LIMIT) : undefined;
 	const text = contentText(content);
@@ -173,6 +174,7 @@ export function toolResultView(result: unknown, isError: boolean, source: ToolRe
 		...(patch ? { patch } : {}),
 		...(notRun ? { notRun: true as const } : {}),
 		...(subagent ? { subagent } : {}),
+		...(toolName === ASK_USER_TOOL && typeof details?.questionId === "string" ? { questionId: details.questionId } : {}),
 		...(durationMs !== undefined ? { durationMs } : {}),
 		...(exitCode !== undefined ? { exitCode } : {}),
 		...(userAborted ? { userAborted: true as const } : {}),

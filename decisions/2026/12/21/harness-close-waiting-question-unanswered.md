@@ -1,5 +1,7 @@
 # A waiting ask_user question can be closed without an answer
 
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/ask-user-async-by-default.md`: answers and dismissals are ledger records taken at any time (no `queued-answer.json`, no refusal while a turn runs), and `withdraw_question` is always there and names the question by id.
+
 ## Context
 A dev3 Agent question waited until the user answered it from its card. A question that went stale (resolved in the conversation, obsolete after a change of plan) kept the task in Has Questions and held every queued agent message behind it, with no way out except answering something no longer true or restarting the chat. The brief: the user may dismiss it, the asking agent may withdraw its own with a short visible reason, history stays, nothing fabricates a reply or grants consent, and nothing closes it automatically.
 

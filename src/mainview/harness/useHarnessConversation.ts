@@ -9,7 +9,6 @@ import type {
 	HarnessToolResult,
 	HarnessTurnStats,
 	HarnessUserPart,
-	HarnessQuestion,
 } from "../../shared/harness-conversation";
 import { MAX_RUN_STARTS } from "../../shared/harness-conversation";
 import { api } from "../rpc";
@@ -38,8 +37,6 @@ export interface HarnessLiveTurn {
 	replaces?: string;
 	/** Messages the user steered into it that pi took in, each after the blocks streamed before it. */
 	steers?: HarnessLiveSteer[];
-	/** The `ask_user` question it was sent beside: it keeps waiting while the turn runs. */
-	question?: HarnessQuestion;
 }
 
 /** A steer the running turn took in: it shows between the blocks, where the agent read it. */
@@ -174,10 +171,9 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			}
 			setState({ status: "ready", conversation });
 			setLive((current) => {
-				const { runningRunId, runningMessage, runningCompact, question } = conversation;
-				// Opened mid-message: start from what was streamed so far; the pushes that follow continue it. A turn sent
-				// beside the question keeps its card.
-				if (runningRunId) return current?.runId === runningRunId ? current : { runId: runningRunId, prompt: "", blocks: runningMessage ?? [], open: true, ...(runningCompact ? { compact: true } : {}), ...(question ? { question } : {}) };
+				const { runningRunId, runningMessage, runningCompact } = conversation;
+				// Opened mid-message: start from what was streamed so far; the pushes that follow continue it.
+				if (runningRunId) return current?.runId === runningRunId ? current : { runId: runningRunId, prompt: "", blocks: runningMessage ?? [], open: true, ...(runningCompact ? { compact: true } : {}) };
 				return null;
 			});
 			// Results are in the transcript now; only a running turn's tools still need the overlay, seeded with the
@@ -226,21 +222,10 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 				void reload(true);
 				return;
 			}
-			// Closed while no turn ran, here or in another window: what waits and the transcript's record change.
-			if (event.kind === "question-closed") {
-				void reload();
-				return;
-			}
-			// Answered while a turn ran beside the question: the card shows the answer waiting for that turn's end.
-			if (event.kind === "answer-queued") {
-				setState((current) => current.status === "ready" && current.conversation.question?.toolCallId === event.toolCallId
-					? { ...current, conversation: { ...current.conversation, queuedAnswer: { toolCallId: event.toolCallId, text: event.answer } } }
-					: current);
-				return;
-			}
-			// The question closed before the answer could go: the view says so; the card and the record change.
-			if (event.kind === "answer-dropped") {
-				void reload();
+			// Questions outlive the turn that asked them: whichever run this names, the list replaces what is shown.
+			if (event.kind === "questions") {
+				const { questions } = event;
+				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, questions } } : current));
 				return;
 			}
 			if (event.kind !== "queued" && event.kind !== "restarted" && retired.current.has(event.runId)) return;
@@ -252,7 +237,7 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 				if (at) newest.current = at;
 				setEnded(null);
 				setLiveStats({ runId: event.runId, stats: null, receivedAt: performance.now() });
-				setLive({ runId: event.runId, prompt: event.prompt, startedAt: event.at, ...(event.parts ? { parts: event.parts } : {}), ...(event.images ? { images: event.images } : {}), blocks: [], open: false, ...(event.compact ? { compact: true } : {}), ...(event.replaces ? { replaces: event.replaces } : {}), ...(event.question ? { question: event.question } : {}) });
+				setLive({ runId: event.runId, prompt: event.prompt, startedAt: event.at, ...(event.parts ? { parts: event.parts } : {}), ...(event.images ? { images: event.images } : {}), blocks: [], open: false, ...(event.compact ? { compact: true } : {}), ...(event.replaces ? { replaces: event.replaces } : {}) });
 				return;
 			}
 			if (event.kind !== "queued" && event.kind !== "restarted" && active.current && event.runId !== active.current) return;

@@ -41,7 +41,7 @@ const MANIFEST: HarnessContextManifest = {
 };
 
 function conversation(): HarnessConversation {
-	return { messages: [], runStarts: {}, runStats: {}, queue: { items: [] }, composer: { choice: null } } as unknown as HarnessConversation;
+	return { messages: [], runStarts: {}, runStats: {}, queue: { items: [] }, questions: { open: [], settled: [] }, composer: { choice: null } } as unknown as HarnessConversation;
 }
 
 function renderPanel(presentation: TaskPanelPresentation = "docked") {

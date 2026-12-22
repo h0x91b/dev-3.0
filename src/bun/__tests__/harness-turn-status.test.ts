@@ -72,17 +72,16 @@ describe("applyHarnessTurnChange", () => {
 		await applyHarnessTurnChange(ids, { kind: "question-closed", question: "Which port?", approval: "bash: ls" });
 		expect(withdrawTurnAttention).toHaveBeenCalledWith(expect.anything(), "The agent asks: Which port?");
 		expect(task.status).toBe("user-questions");
-		// Withdrawn by the agent in the turn sent beside it.
-		withStatus("in-progress");
+		// Answered while the agent works: the card goes back to it.
+		withStatus("user-questions");
 		vi.mocked(withdrawTurnAttention).mockClear();
-		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "settled", withdrawn: "Which database?" });
+		await applyHarnessTurnChange(ids, { kind: "question-closed", question: "Which database?", running: true });
 		expect(withdrawTurnAttention).toHaveBeenCalledWith(expect.anything(), "The agent asks: Which database?");
+		expect(task.status).toBe("in-progress");
 		expect(raiseTurnAttention).not.toHaveBeenCalled();
 		// Nothing closed: nothing is taken back.
 		vi.mocked(withdrawTurnAttention).mockClear();
-		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "settled", question: "New?" });
-		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "settled", question: "Which database?", carried: true });
-		await applyHarnessTurnChange(ids, { kind: "question-closed" });
+		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "settled", open: ["Which database?"] });
 		expect(withdrawTurnAttention).not.toHaveBeenCalled();
 	});
 

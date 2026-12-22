@@ -5,8 +5,9 @@
  */
 import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessQuestionNote } from "./question-note";
+import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
 import type { HarnessTaskWatchHostCall, HarnessTaskWatchReply, HarnessTaskWatchTurn } from "./task-watch-tool";
-import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessQuestion, HarnessToolAbortOutcome, HarnessTurnOutcome } from "../../shared/harness-conversation";
+import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessToolAbortOutcome, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
@@ -91,7 +92,7 @@ export interface HarnessTurnRequest {
 	handoffSummary?: string;
 	/** The user's response style: sent as a conversation message when the context lacks it (`responseStyleExtension`). Omitted: none is sent. */
 	responseStyle?: HarnessResponseStyle;
-	/** Whether `prompt` answers the waiting `ask_user` question or goes beside it (`questionNoteExtension`). Omitted: no note. */
+	/** The agent's open and newly dismissed questions (`questionNoteExtension`). Omitted: no note. */
 	questionNote?: HarnessQuestionNote;
 	/** pi's `defaultTools` setting, e.g. `["+codemode"]`. */
 	defaultTools?: string[];
@@ -220,10 +221,6 @@ export interface HarnessTurnResult {
 	stopCause?: HarnessStopCause;
 	/** False when the turn ended before pi had the prompt; absent when nobody knows (the worker died). */
 	promptSent?: boolean;
-	/** The `ask_user` question the turn ended on, if it settled on one. */
-	question?: HarnessQuestion;
-	/** The waiting question the agent withdrew with `withdraw_question`, and the reason it gave. */
-	withdrawn?: { toolCallId: string; reason: string };
 	/** The batch the turn parked for the user's approval. */
 	parked?: HarnessParkedCall[];
 	/** The session's token use and cost after the turn. */
@@ -242,7 +239,7 @@ export interface HarnessSteer {
 	id: string;
 	text: string;
 	images?: HarnessPromptImage[];
-	/** Another agent's message: never let in once the turn waits for the user's answer or decision. */
+	/** Not typed by the user (another agent's message, a question notice): never let in once the turn waits for their decision. */
 	from?: "agent";
 }
 
@@ -286,7 +283,9 @@ export type HostToWorker =
 	/** The user's Test connection of one approved MCP server: connect, list tools, close. */
 	| { op: "mcp-probe"; requestId: string; server: HarnessMcpLaunch; secrets: string[] }
 	/** The host's answer to the turn's `task-watch` call `callId`. */
-	| { op: "task-watch-reply"; callId: string; reply: HarnessTaskWatchReply };
+	| { op: "task-watch-reply"; callId: string; reply: HarnessTaskWatchReply }
+	/** The host's answer to the turn's `ask-user` call `callId`; for a blocking question, once its wait is over. */
+	| { op: "ask-user-reply"; callId: string; reply: HarnessAskReply };
 
 /** What a running sign-in shows the user; the provider's own words, relayed as they come. */
 export type HarnessSignInEvent =
@@ -342,7 +341,9 @@ export type WorkerToHost =
 	| { type: "tool-aborted"; requestId: string; outcome: HarnessToolAbortOutcome }
 	| { type: "mcp-probe"; requestId: string; result: HarnessMcpTestResult }
 	/** A `task_watch` call the running turn's model made; the host answers with `task-watch-reply`. */
-	| { type: "task-watch"; runId: string; callId: string; call: HarnessTaskWatchHostCall };
+	| { type: "task-watch"; runId: string; callId: string; call: HarnessTaskWatchHostCall }
+	/** The running turn's model asks the user, or withdraws a question; answered with `ask-user-reply`. */
+	| { type: "ask-user"; runId: string; callId: string; call: HarnessAskCall };
 
 export const HEARTBEAT_INTERVAL_MS = 1_000;
 

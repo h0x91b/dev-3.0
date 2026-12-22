@@ -289,7 +289,7 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError, onRestor
 		if (item.kind !== "you") return;
 		if (matchesShortcut(e.nativeEvent, "harness-queue-flush-row", { typing: false })) {
 			e.preventDefault();
-			// A running turn still takes the user's own steer, even beside a waiting question.
+			// A running turn still takes the user's own steer, even beside a parked approval.
 			if (running || !queue.waitsFor) void flush(item.id);
 			return;
 		}
@@ -327,9 +327,7 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError, onRestor
 
 	const hint = queue.held
 		? t("harness.queueHeldHint")
-		: queue.waitsFor === "question"
-			? t("harness.queueWaitsQuestion")
-			: queue.waitsFor === "approval"
+		: queue.waitsFor === "approval"
 				? t("harness.queueWaitsApproval")
 				: running && moving.length > 1
 					? t(queue.together ? "harness.queueTogetherHint" : "harness.queueOneByOneHint")
