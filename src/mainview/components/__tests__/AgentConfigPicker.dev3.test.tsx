@@ -585,7 +585,7 @@ describe("AgentConfigPicker — dev3", () => {
 	});
 });
 
-describe("AgentConfigPicker — a favorite the current dev3 account does not serve switches accounts", () => {
+describe("AgentConfigPicker - a favorite the current dev3 account does not serve switches accounts", () => {
 	const levels = ["off", "low", "medium", "high"];
 	const model = (provider: string, id: string, name: string) => ({ selector: `${provider}/${id}`, provider, id, name, thinkingLevels: levels });
 	const bedrockAstra = model("amazon-bedrock", "global.openai.gpt-6.3-astra", "GPT-6.3 Astra (Global)");
