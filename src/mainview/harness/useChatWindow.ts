@@ -89,6 +89,8 @@ export function useChatWindow({ projectId, taskId, conversation, liveRows, refre
 
 	/** The way the reader last went; null until they move, and after a jump. */
 	const heading = useRef<HistorySide | null>(null);
+	/** Counts the reader's own moves: a sent message brings the view to it only if there was none since. */
+	const moves = useRef(0);
 	/** Raised by whatever replaces the window: a page asked for before it is dropped. */
 	const epoch = useRef(0);
 	const loading = useRef(false);
@@ -220,6 +222,7 @@ export function useChatWindow({ projectId, taskId, conversation, liveRows, refre
 	}, [window, check]);
 
 	const onMove = useCallback((direction: "up" | "down") => {
+		moves.current++;
 		heading.current = direction === "up" ? "older" : "newer";
 		check();
 	}, [check]);
@@ -229,6 +232,7 @@ export function useChatWindow({ projectId, taskId, conversation, liveRows, refre
 			if (superseded.current === resolve) superseded.current = null;
 			settle(result);
 		};
+		moves.current++;
 		startReveal(resolve);
 		const isMine = () => superseded.current === resolve;
 		const show = () => setPending({ locator, options, resolve });
@@ -287,13 +291,21 @@ export function useChatWindow({ projectId, taskId, conversation, liveRows, refre
 
 	const nav = useMemo<ChatHistoryNav>(() => ({ reveal }), [reveal]);
 	const retry = useCallback((side: HistorySide) => {
+		moves.current++;
 		heading.current = side;
 		void load(side);
 	}, [load]);
+	/** The user sends a message: once it is in the conversation the view goes to it, unless they moved on meanwhile. */
+	const onSending = useCallback(() => {
+		const from = moves.current;
+		return () => {
+			if (moves.current === from) toLatest();
+		};
+	}, [toLatest]);
 	/** The first message to read the tail from, while the window holds the newest ones. */
 	const readFrom = useCallback(() => (current.current && !current.current.window.hasNewer ? current.current.window.messages[0]?.id : undefined), []);
 
-	return { window, edges, nav, onMove, load: retry, toLatest, readFrom };
+	return { window, edges, nav, onMove, load: retry, toLatest, onSending, readFrom };
 }
 
 /** Resolves once a touch scroll has come to rest; at once with a mouse. */
