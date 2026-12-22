@@ -15,7 +15,10 @@ export default function SecretRequestModal({ request, onDone }: { request: Secre
 	const busyRef = useRef(false);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState(false);
-	const transportAllowed = secretTransportAllowed(window.location);
+	const encrypted = secretTransportAllowed(window.location);
+	// Asked again for every request: accepting plain HTTP once must not cover the next secret.
+	const [plainHttpAccepted, setPlainHttpAccepted] = useState(false);
+	const transportAllowed = encrypted || plainHttpAccepted;
 
 	useEffect(() => {
 		const input = inputRef.current;
@@ -42,6 +45,10 @@ export default function SecretRequestModal({ request, onDone }: { request: Secre
 			delete params.secret;
 		}
 	}
+
+	useEffect(() => {
+		if (plainHttpAccepted) inputRef.current?.focus();
+	}, [plainHttpAccepted]);
 
 	useDialogKeyboardGuard(trapRef, { quietMs: UNSOLICITED_DIALOG_QUIET_MS, onEscape: () => { void respond(false); } });
 
@@ -70,12 +77,25 @@ export default function SecretRequestModal({ request, onDone }: { request: Secre
 						</div>
 						<p id="secret-privacy" className="text-sm text-fg-2">{t("secret.privacy")}</p>
 						<p className="text-sm text-fg-2">{t("secret.trust")}</p>
+						{!encrypted && (
+							<div className="rounded-lg border border-danger/40 bg-danger/10 px-3 py-2.5 space-y-2 text-sm">
+								<p role="alert" className="text-danger">{t("secret.insecure")}</p>
+								<label className="flex items-start gap-2.5 text-fg cursor-pointer">
+									<input id="secret-accept-http" type="checkbox" checked={plainHttpAccepted} disabled={busy}
+										onChange={(event) => {
+											if (!event.target.checked && inputRef.current) inputRef.current.value = "";
+											setPlainHttpAccepted(event.target.checked);
+										}}
+										className="w-4 h-4 mt-0.5 rounded accent-accent shrink-0" />
+									<span>{t("secret.acceptInsecure")}</span>
+								</label>
+							</div>
+						)}
 						<label className={`block text-sm text-fg ${mask}`} htmlFor="secret-value">{t("secret.value", { name: request.env })}</label>
 						<input ref={inputRef} id="secret-value" type="password" required maxLength={SECRET_MAX_LENGTH}
 							disabled={busy || !transportAllowed} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false}
 							data-ph-mask data-private data-lpignore="true" data-1p-ignore="true"
-							className="w-full rounded-lg border border-edge bg-base px-3 py-2 text-fg outline-none focus:border-accent" />
-						{!transportAllowed && <p role="alert" className="text-sm text-danger">{t("secret.insecure")}</p>}
+							className="w-full rounded-lg border border-edge bg-base px-3 py-2 text-fg outline-none focus:border-accent disabled:opacity-50 disabled:cursor-not-allowed" />
 						{error && <p role="alert" className="text-sm text-danger">{t("secret.error")}</p>}
 					</div>
 					<div className="flex justify-end gap-3 px-6 py-4 border-t border-edge shrink-0">

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import SecretRequestModal from "../SecretRequestModal";
 import { I18nProvider } from "../../i18n";
@@ -70,5 +70,26 @@ describe("secret dialog", () => {
 		await user.type(input, "test-value");
 		unmount();
 		expect(input).toHaveValue("");
+	});
+	it("sends nothing over plain HTTP until the user accepts it, then takes typing and paste", async () => {
+		vi.stubGlobal("location", { protocol: "http:", hostname: "10.0.0.5" });
+		try {
+			let submitted: unknown;
+			respond.mockImplementation(async (params) => { submitted = { ...params }; return true; });
+			mount();
+			const user = userEvent.setup();
+			const input = screen.getByLabelText("Secret for TOKEN");
+			expect(input).toBeDisabled();
+			fireEvent.submit(input.closest("form")!);
+			expect(respond).not.toHaveBeenCalled();
+			await user.click(screen.getByRole("checkbox"));
+			expect(input).toHaveFocus();
+			await user.keyboard("typed-");
+			await user.paste("pasted");
+			await user.click(screen.getByRole("button", { name: "Use secret and run" }));
+			expect(submitted).toEqual({ requestId: "r", secret: "typed-pasted" });
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 });

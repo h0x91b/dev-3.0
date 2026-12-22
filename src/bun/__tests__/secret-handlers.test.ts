@@ -7,7 +7,7 @@ import type { Task } from "../../shared/types";
 
 vi.mock("../data", () => ({ getProject: vi.fn(), loadTasks: vi.fn() }));
 vi.mock("../spawn", () => ({ spawn: vi.fn() }));
-const task = { id: "task-0001", title: "Upload", status: "in-progress", worktreePath: "/worktree", lifecycleStartedAt: "2026-11-01T00:00:00Z" } as Task;
+const task = { id: "task-0001", seq: 7, title: "Upload", status: "in-progress", worktreePath: "/worktree", lifecycleStartedAt: "2026-11-01T00:00:00Z" } as Task;
 const params = { projectId: "p", taskId: task.id, env: "TOKEN", command: ["upload"] };
 
 beforeEach(() => {
@@ -35,9 +35,13 @@ describe("secret handlers", () => {
 		expect(answer).toEqual({ requestId: request.requestId });
 		expect(await result).toEqual({ status: "finished", exitCode: 0 });
 	});
-	it.each(["hibernated", "missing", "completed"])("refuses a %s task before asking for a value", async (state) => {
-		vi.mocked(data.loadTasks).mockResolvedValue([{ ...task, ...(state === "hibernated" ? { hibernated: true } : state === "missing" ? { worktreePath: undefined } : { status: "completed" }) } as Task]);
-		await expect(secretCliHandlers["secret.run"]!(params)).rejects.toThrow("active task worktree");
+	it.each<[string, Partial<Task>, RegExp]>([
+		["hibernated", { hibernated: true }, /dev3 task wake --task task-0001 --shell/],
+		["missing", { worktreePath: undefined }, /no worktree/],
+		["completed", { status: "completed" }, /is completed/],
+	])("refuses a %s task before asking for a value", async (_state, patch, message) => {
+		vi.mocked(data.loadTasks).mockResolvedValue([{ ...task, ...patch } as Task]);
+		await expect(secretCliHandlers["secret.run"]!(params)).rejects.toThrow(message);
 		expect(await secretHandlers.listSecretRequests()).toEqual([]);
 	});
 	it("rechecks the task run after approval", async () => {
