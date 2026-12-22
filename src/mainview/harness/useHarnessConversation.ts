@@ -1,7 +1,10 @@
 import type { Dev3Mode } from "../../shared/dev3-agent";
+import type { HarnessContextBudgets } from "../../shared/harness-context-budget";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
 	HarnessBlock,
+	HarnessComposerState,
+	HarnessContextBudgetChange,
 	HarnessModelRef,
 	HarnessThinkingLevel,
 	HarnessConversation,
@@ -13,6 +16,7 @@ import type {
 } from "../../shared/harness-conversation";
 import { MAX_RUN_STARTS } from "../../shared/harness-conversation";
 import { TAIL_MESSAGES } from "../../shared/harness-history";
+import { RPC_STATUS_EVENT } from "../diagnostics";
 import { api } from "../rpc";
 import { pendingDecisions, publishDecisionCount } from "./decision-count";
 
@@ -108,6 +112,7 @@ export type HarnessConversationState =
 	| { status: "ready"; conversation: HarnessConversation };
 
 export const HARNESS_EVENT = "rpc:harnessConversationEvent";
+export const CONTEXT_BUDGET_EVENT = "rpc:harnessContextBudgetChanged";
 
 /** The turn running now: the host's record, or one pushed since the conversation was read. */
 export function runningRunIdOf(conversation: Pick<HarnessConversation, "runningRunId">, live: HarnessLiveTurn | null): string | null {
@@ -145,6 +150,22 @@ function unstoredTools(tools: Record<string, HarnessToolLive>, messages: readonl
 	return Object.fromEntries(Object.entries(tools).filter(([id]) => !stored.has(id)));
 }
 
+const CHOICE_EVENT = "dev3:harnessChoiceSaved";
+
+interface SavedChoice {
+	projectId: string;
+	taskId: string;
+	composer: HarnessComposerState;
+	/** Another account: its permissions come with it. */
+	account?: true;
+}
+
+/** A saved model, effort or account reaches every view of the chat in this window: the panels measure on it too. */
+const shareChoice = (detail: SavedChoice) => void window.dispatchEvent(new CustomEvent(CHOICE_EVENT, { detail }));
+
+const withBudgets = (composer: HarnessComposerState, change: Partial<HarnessContextBudgets>): HarnessComposerState =>
+	composer.contextBudgets ? { ...composer, contextBudgets: { ...composer.contextBudgets, ...change } } : composer;
+
 export function useHarnessConversation(projectId: string, taskId: string, tail?: TailRead) {
 	const [state, setState] = useState<HarnessConversationState>({ status: "loading" });
 	const [live, setLive] = useState<HarnessLiveTurn | null>(null);
@@ -162,6 +183,12 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 			return { ...current, conversation: { ...conversation, composer: { ...conversation.composer, mode } } };
 		});
 	}, []);
+	// So can a change of token limits: the shared set from any chat, this chat's own only from here.
+	const latestBudgets = useRef<Partial<HarnessContextBudgets> | null>(null);
+	const applyBudgets = useCallback((change: Partial<HarnessContextBudgets>) => {
+		latestBudgets.current = { ...latestBudgets.current, ...change };
+		setState((current) => (current.status === "ready" ? { ...current, conversation: { ...current.conversation, composer: withBudgets(current.conversation.composer, change) } } : current));
+	}, []);
 	const historyGeneration = useRef(0);
 	const active = useRef<string | null>(null);
 	const retired = useRef(new Set<string>());
@@ -176,11 +203,16 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 	tailRead.current = tail;
 	/** Messages the running turn finished since the last read. */
 	const finished = useRef(0);
-	const reload = useCallback(async (historyOnly = false) => {
+	/** Full reads under way. */
+	const reading = useRef(0);
+	/** `missed`: pushes may have been lost, so what streamed here is replaced by the host's account of it. */
+	const reload = useCallback(async (historyOnly = false, missed = false) => {
 		const mine = historyOnly ? generation.current : ++generation.current;
 		const history = ++historyGeneration.current;
 		const previousRun = active.current;
 		const revision = latestMode.current;
+		if (!historyOnly) reading.current++;
+		const budgetRevision = latestBudgets.current;
 		try {
 			let conversation = await api.request.getHarnessConversation({ projectId, taskId, ...(tailRead.current ? { limit: TAIL_MESSAGES, from: tailRead.current.from() } : {}) });
 			if (mine !== generation.current) return;
@@ -195,16 +227,21 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 			if (latestMode.current && latestMode.current !== revision) {
 				conversation = { ...conversation, composer: { ...conversation.composer, mode: latestMode.current.mode } };
 			}
+			if (latestBudgets.current && latestBudgets.current !== budgetRevision) {
+				conversation = { ...conversation, composer: withBudgets(conversation.composer, latestBudgets.current) };
+			}
 			// A retry can start while the initial read is pending. Keep the transcript
 			// from that read without replacing the new run, its stats or its deltas.
 			const superseded = active.current && active.current !== previousRun && active.current !== conversation.runningRunId;
 			if (!superseded) active.current = conversation.runningRunId;
 			else if (conversation.runningRunId) retire(conversation.runningRunId);
+			// The host's word wins, and a run it is about to resume keeps its id: neither has ended.
+			if (active.current) retired.current.delete(active.current);
 			for (const [id, at] of Object.entries(conversation.runStarts ?? {})) {
-				if (id !== active.current) retire(id);
+				if (id !== active.current && id !== conversation.resumingRunId) retire(id);
 				newest.current = Math.max(newest.current, Date.parse(at) || 0);
 			}
-			if (conversation.recovery) retire(conversation.recovery.runId);
+			if (conversation.recovery && conversation.recovery.runId !== active.current) retire(conversation.recovery.runId);
 			if (superseded) {
 				setState({ status: "ready", conversation: { ...conversation, runningRunId: null, runningMessage: null, recovery: undefined, interrupted: false } });
 				return;
@@ -213,12 +250,12 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 			setLive((current) => {
 				const { runningRunId, runningMessage, runningCompact } = conversation;
 				// Opened mid-message: start from what was streamed so far; the pushes that follow continue it.
-				if (runningRunId) return current?.runId === runningRunId ? (tailRead.current ? rebaseLive(current, conversation) : current) : { runId: runningRunId, prompt: "", blocks: runningMessage ?? [], open: true, base: conversation.runningEnded ?? 0, ...(runningCompact ? { compact: true } : {}) };
+				if (runningRunId) return !missed && current?.runId === runningRunId ? (tailRead.current ? rebaseLive(current, conversation) : current) : { runId: runningRunId, prompt: "", blocks: runningMessage ?? [], open: true, base: conversation.runningEnded ?? 0, ...(runningCompact ? { compact: true } : {}) };
 				return null;
 			});
 			// Results are in the transcript now; only a running turn's tools still need the overlay, seeded with the
 			// calls of its batch that ended before this read. A push already here is newer and wins.
-			if (!conversation.runningRunId) setTools({});
+			if (!conversation.runningRunId || missed) setTools(Object.fromEntries(Object.entries(conversation.runningToolResults ?? {}).map(([id, result]) => [id, { result }])));
 			else if (conversation.runningToolResults || tailRead.current) {
 				const ended = conversation.runningToolResults ?? {};
 				setTools((current) => {
@@ -229,15 +266,18 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 			}
 			const { runningRunId, runningStats } = conversation;
 			setLiveStats((current) =>
-				!runningRunId ? null : current?.runId === runningRunId && current.stats ? current : { runId: runningRunId, stats: runningStats ?? null, receivedAt: performance.now() },
+				!runningRunId ? null : !missed && current?.runId === runningRunId && current.stats ? current : { runId: runningRunId, stats: runningStats ?? null, receivedAt: performance.now() },
 			);
 		} catch (error) {
 			if (!historyOnly && mine === generation.current) setState({ status: "failed", error: String((error as Error)?.message ?? error) });
+		} finally {
+			if (!historyOnly) reading.current--;
 		}
 	}, [projectId, taskId]);
 
 	useEffect(() => {
 		latestMode.current = null;
+		latestBudgets.current = null;
 		active.current = null;
 		retired.current.clear();
 		newest.current = 0;
@@ -268,6 +308,12 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, questions } } : current));
 				return;
 			}
+			// So do discussions: an answer may come after its turn ended here.
+			if (event.kind === "discussions") {
+				const { discussions } = event;
+				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, discussions } } : current));
+				return;
+			}
 			if (event.kind !== "queued" && event.kind !== "restarted" && retired.current.has(event.runId)) return;
 			if (event.kind === "turn-started") {
 				const at = Date.parse(event.at);
@@ -281,6 +327,11 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 				return;
 			}
 			if (event.kind !== "queued" && event.kind !== "restarted" && active.current && event.runId !== active.current) return;
+			// A run at work that this view never saw start: its start was missed, so the host is asked once.
+			if (!active.current && event.runId && event.kind !== "turn-ended" && event.kind !== "queued" && event.kind !== "restarted") {
+				if (!reading.current) void reload();
+				return;
+			}
 			if (event.kind === "turn-ended") {
 				retire(event.runId);
 				active.current = null;
@@ -344,6 +395,38 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 		return () => window.removeEventListener(HARNESS_EVENT, onEvent);
 	}, [projectId, taskId, reload, applyMode]);
 
+	// Pushes sent while the connection was down never arrive: a turn may have started, gone on or ended meanwhile.
+	useEffect(() => {
+		const onStatus = (e: Event) => {
+			if ((e as CustomEvent<{ state: string }>).detail?.state === "connected") void reload(false, true);
+		};
+		window.addEventListener(RPC_STATUS_EVENT, onStatus);
+		return () => window.removeEventListener(RPC_STATUS_EVENT, onStatus);
+	}, [reload]);
+
+	useEffect(() => {
+		const onChange = (e: Event) => {
+			const { taskId: changed, budgets } = (e as CustomEvent<HarnessContextBudgetChange>).detail;
+			applyBudgets(changed === taskId ? budgets : { shared: budgets.shared });
+		};
+		window.addEventListener(CONTEXT_BUDGET_EVENT, onChange);
+		return () => window.removeEventListener(CONTEXT_BUDGET_EVENT, onChange);
+	}, [taskId, applyBudgets]);
+
+	useEffect(() => {
+		const onChoice = (e: Event) => {
+			const { projectId: project, taskId: changed, composer, account } = (e as CustomEvent<SavedChoice>).detail;
+			if (project !== projectId || changed !== taskId) return;
+			setState((current) => {
+				if (current.status !== "ready") return current;
+				const { mode, contextBudgets } = current.conversation.composer;
+				return { status: "ready", conversation: { ...current.conversation, composer: { ...composer, contextBudgets, ...(account ? {} : { mode }) } } };
+			});
+		};
+		window.addEventListener(CHOICE_EVENT, onChoice);
+		return () => window.removeEventListener(CHOICE_EVENT, onChoice);
+	}, [projectId, taskId]);
+
 	// The dock tab and the Show rail count what waits on the user while no Session panel is on screen.
 	useEffect(() => {
 		if (state.status === "ready") publishDecisionCount(taskId, pendingDecisions(state.conversation));
@@ -356,28 +439,31 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 	}, [projectId, taskId, applyMode]);
 
 	const setModel = useCallback(
-		async (model: HarnessModelRef | null) => {
-			const composer = await api.request.setHarnessModel({ projectId, taskId, model });
-			setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, composer: { ...composer, mode: current.conversation.composer.mode } } } : current));
-		},
+		async (model: HarnessModelRef | null) => shareChoice({ projectId, taskId, composer: await api.request.setHarnessModel({ projectId, taskId, model }) }),
 		[projectId, taskId],
 	);
 
 	const setThinkingLevel = useCallback(
-		async (level: HarnessThinkingLevel | null) => {
-			const composer = await api.request.setHarnessThinkingLevel({ projectId, taskId, level });
-			setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, composer: { ...composer, mode: current.conversation.composer.mode } } } : current));
-		},
+		async (level: HarnessThinkingLevel | null) => shareChoice({ projectId, taskId, composer: await api.request.setHarnessThinkingLevel({ projectId, taskId, level }) }),
 		[projectId, taskId],
 	);
 
 	const setAccount = useCallback(
-		async (accountId: string, model: HarnessModelRef | null, level: HarnessThinkingLevel | null) => {
-			const composer = await api.request.setHarnessAccount({ projectId, taskId, accountId, model, level });
-			setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, composer } } : current));
-		},
+		async (accountId: string, model: HarnessModelRef | null, level: HarnessThinkingLevel | null) =>
+			shareChoice({ projectId, taskId, composer: await api.request.setHarnessAccount({ projectId, taskId, accountId, model, level }), account: true }),
 		[projectId, taskId],
 	);
 
-	return { state, live, tools, ended, liveStats, reload, setMode, setModel, setThinkingLevel, setAccount };
+	const setContextBudget = useCallback(
+		async (expected: HarnessContextBudgets, next: HarnessContextBudgets) => {
+			const revision = latestBudgets.current;
+			const { composer, changed } = await api.request.setHarnessContextBudget({ projectId, taskId, expected, next });
+			// The host pushes every saved change: one that came meanwhile is at least as new as this answer.
+			if (composer.contextBudgets && revision === latestBudgets.current) applyBudgets(composer.contextBudgets);
+			return { changed };
+		},
+		[projectId, taskId, applyBudgets],
+	);
+
+	return { state, live, tools, ended, liveStats, reload, setMode, setModel, setThinkingLevel, setAccount, setContextBudget };
 }

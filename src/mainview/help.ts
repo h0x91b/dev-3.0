@@ -116,6 +116,7 @@ export const HELP_TOPICS: HelpTopic[] = [
 	// ── Settings sections ──
 	{ id: "settings.agents", titleKey: "help.settings.agents.title", bodyKey: "help.settings.agents.body" },
 	{ id: "settings.appearance", titleKey: "help.settings.appearance.title", bodyKey: "help.settings.appearance.body" },
+	{ id: "settings.profile", titleKey: "help.settings.profile.title", bodyKey: "help.settings.profile.body" },
 	{ id: "settings.tasks", titleKey: "help.settings.tasks.title", bodyKey: "help.settings.tasks.body" },
 	{ id: "settings.notifications", titleKey: "help.settings.notifications.title", bodyKey: "help.settings.notifications.body" },
 	{ id: "settings.keyboard", titleKey: "help.settings.keyboard.title", bodyKey: "help.settings.keyboard.body", shortcutIds: ["keyboard-shortcuts"] },
@@ -265,6 +266,7 @@ export const REQUIRED_HELP_SURFACES: string[] = [
 	// Global settings sections
 	"settings.agents",
 	"settings.appearance",
+	"settings.profile",
 	"settings.tasks",
 	"settings.notifications",
 	"settings.keyboard",

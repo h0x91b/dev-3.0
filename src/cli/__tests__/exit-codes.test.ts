@@ -57,6 +57,13 @@ describe("CLI exit code registry", () => {
 
 	it("gives a refused main-agent promotion its own code", () => {
 		expect(exitCodes.CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED).toBe(57);
+		expect(exitCodes.CLI_EXIT_CODE_USER_PROFILE_READ_ONLY).toBe(60);
+		expect(exitCodes.CLI_EXIT_CODE_USER_PROFILE_REFUSED).toBe(61);
+	});
+
+	it("tells a broken extension from one nobody has looked at", () => {
+		expect(exitCodes.CLI_EXIT_CODE_EXTENSION_PROBLEM).toBe(58);
+		expect(exitCodes.CLI_EXIT_CODE_EXTENSION_WAIT_TIMEOUT).toBe(59);
 	});
 
 	it("documents every registered exit code in docs/cli-exit-codes.md", () => {

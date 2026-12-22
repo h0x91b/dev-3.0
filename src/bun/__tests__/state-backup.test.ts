@@ -279,6 +279,14 @@ describe("the collapse rule, per file, in both directions", () => {
 		expect((readGood("spaces") as { spaces: unknown[] }).spaces).toHaveLength(3);
 	});
 
+	it("never copies the user profile, so a deleted record is gone", async () => {
+		write("user-profile.json", { version: 1, topics: [{ name: "secret topic" }] });
+		write("projects.json", projects(1));
+		await snapshotProtectedState(HOUR_A);
+		expect(existsSync(`${TEST_HOME}/projects-backups`)).toBe(true);
+		expect(readdirSync(TEST_HOME).filter((name) => name.startsWith("user-profile"))).toEqual(["user-profile.json"]);
+	});
+
 	it("model-catalog.json: refuses a wiped catalog, accepts a removed model", async () => {
 		await twoHours("model-catalog.json", catalog(3, 9), catalog(1, 1));
 		expect(readGood("model-catalog")).toEqual(catalog(3, 9));

@@ -20,6 +20,7 @@ import type { HarnessOfferHost } from "./harness/offer-tool";
 import { createLogger } from "./logger";
 import { loadSettings } from "./settings";
 import { getUserIdleSeconds } from "./user-activity";
+import { loadProfileSection } from "./user-profile-store";
 
 const log = createLogger("harness-turn-context");
 
@@ -39,6 +40,7 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 	}
 	const handoff = chatId ? chatHandoff(project, task, ids.taskId) : undefined;
 	const notes = renderRecentNotesContext(task.notes ?? []);
+	const profile = await loadProfileSection(task.foreignCode === true);
 	// This turn IS the dev3 task's own agent: it gets the proof that lets its commands speak for the task.
 	const dev3Own = isDev3Variant(task) && !chatId;
 	const ownAgent = { chatId, ...(dev3Own ? { dev3Agent: true as const } : {}) };
@@ -57,6 +59,6 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 		responseStyle: harnessResponseStyle(settings.harnessResponseStyle),
 		taskEnv: { ...await dev3TaskEnv(project, task, task.worktreePath, task.branchName), ...harnessSenderEnv(task.id, chatId), ...(dev3Own ? dev3AgentProofEnv(task.id) : {}) },
 		...(handoff?.summary ? { handoffSummary: handoff.summary } : {}),
-		appendSystemPrompt: [{ part: "protocol", text: harnessSkillBodyFor(taskProtocolMode(project, task)) }, ...(notes ? [{ part: "notes" as const, text: notes }] : [])],
+		appendSystemPrompt: [{ part: "protocol", text: harnessSkillBodyFor(taskProtocolMode(project, task)) }, ...(profile ? [{ part: "profile" as const, text: profile }] : []), ...(notes ? [{ part: "notes" as const, text: notes }] : [])],
 	};
 }

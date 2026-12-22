@@ -103,16 +103,16 @@ describe("the file explorer's Insert path on a dev3 chat", () => {
 		expect(pasteTargetKind("t1")).toBeNull();
 	});
 
-	it("ignores a path meant for another task, and says why one sent while the task is hibernated does not land", async () => {
+	it("ignores a path meant for another task, and takes one while the task is hibernated without waking it", async () => {
 		const input = await renderView({ hibernated: true });
 		insert("src/other.ts ", "t2");
-		expect(toast.info).not.toHaveBeenCalled();
-		insert("src/app.ts ");
 		expect(input.value).toBe("");
-		expect(toast.info).toHaveBeenCalledWith("Wake the task to add a path to the message");
+		insert("src/app.ts ");
+		expect(input.value).toBe("src/app.ts ");
+		expect(toast.info).not.toHaveBeenCalled();
 	});
 
-	it("does not ask to wake an awake task whose box takes no text for another reason", async () => {
+	it("says so when the box takes no text", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ newerVersion: true }));
 		const input = await renderView();
 		insert("src/app.ts ");

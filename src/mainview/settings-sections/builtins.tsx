@@ -13,6 +13,7 @@ import BehaviorSettingsSection from "../components/global-settings/BehaviorSetti
 import ClaudeModsSection from "../components/global-settings/ClaudeModsSection";
 import DeveloperToolsSection from "../components/global-settings/DeveloperToolsSection";
 import EpicsSettingsSection from "../components/global-settings/EpicsSettingsSection";
+import UserProfileSettingsSection from "../components/global-settings/UserProfileSettingsSection";
 import ExtensionsSettingsSection from "../components/global-settings/ExtensionsSettingsSection";
 import HarnessMcpSection from "../components/global-settings/HarnessMcpSection";
 import KeyboardSettingsSection from "../components/global-settings/KeyboardSettingsSection";
@@ -69,12 +70,18 @@ function BuiltinBehaviorSection() {
 			prOriginTaskLinkSupported={s.prOriginTaskLinkSupported}
 			onTaskSortOrderChange={s.handleTaskSortOrderChange}
 			onTaskOpenModeChange={s.handleTaskOpenModeChange}
+			onReturnToBoardOnActiveTaskClickToggle={s.handleReturnToBoardOnActiveTaskClickToggle}
 			onTipsDisabledToggle={s.handleTipsDisabledToggle}
 			onTipsReset={s.handleTipsReset}
 			onReviewModePromptChange={s.handleReviewModePromptChange}
 			onCoordinatorPromptChange={s.handleCoordinatorPromptChange}
 		/>
 	);
+}
+
+function BuiltinProfileSection() {
+	const s = useSettingsController();
+	return <UserProfileSettingsSection t={s.t} />;
 }
 
 function BuiltinEpicsSection() {
@@ -318,6 +325,7 @@ function BuiltinDeveloperToolsSection() {
 const SECTION_COMPONENTS: Record<BuiltinSettingsSectionId, ComponentType<{ ctx: Context }>> = {
 	appearance: BuiltinAppearanceSection,
 	behavior: BuiltinBehaviorSection,
+	profile: BuiltinProfileSection,
 	epics: BuiltinEpicsSection,
 	notifications: BuiltinNotificationsSection,
 	keyboard: BuiltinKeyboardSection,

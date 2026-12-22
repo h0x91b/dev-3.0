@@ -28,6 +28,7 @@ import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
 import type { HarnessQuestionNote } from "./question-note";
 import { adoptLegacyQuestion } from "./questions";
 import type { HarnessOfferHost } from "./offer-tool";
+import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
 import type { HarnessTaskWatchHost } from "./task-watch-tool";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 
@@ -85,8 +86,11 @@ export interface HarnessTaskTurn {
 	thinkingLevel?: HarnessTurnRequest["thinkingLevel"];
 	/** The account, model and effort recorded in `run-start`; replies from another account lose their replay-only data. */
 	route?: HarnessRunRoute;
+	modelPicked?: true;
 	/** The account's context limits, read as the turn starts (H10c). */
 	contextLimits?: HarnessTurnRequest["contextLimits"];
+	/** The user's own token limits this turn runs on, read as it starts. */
+	contextBudget?: HarnessTurnRequest["contextBudget"];
 	projectTrusted?: boolean;
 	taskEnv?: Record<string, string>;
 	extensionPaths?: string[];
@@ -106,9 +110,11 @@ export interface HarnessTaskTurn {
 	 * What the turn's opening note says about the agent's questions, decided under the lock from the ledger as it is
 	 * then: the notices it tells, and the questions an edit leaves behind. A throw starts nothing.
 	 */
-	question?: (records: LedgerRecord[]) => { note?: HarnessQuestionNote; told?: string[]; dropped?: string[] };
+	question?: (records: LedgerRecord[]) => { note?: HarnessQuestionNote; told?: string[]; dropped?: string[]; droppedDiscussions?: string[] };
 	/** The host's answer to the turn's `ask_user` and `withdraw_question` calls. */
 	onAskUser?: (runId: string, call: HarnessAskCall) => Promise<HarnessAskReply>;
+	/** Stores what the turn's `reply_in_discussion` says. */
+	onDiscussion?: (runId: string, call: HarnessDiscussionCall) => Promise<HarnessDiscussionReply>;
 	/** The turn's numbers as it ends: recorded in its `run-end` for the view's turn footer. */
 	/** Awaited before the run-end is written: the caller may read the session once more for the final numbers. */
 	stats?: () => HarnessTurnStats | undefined | Promise<HarnessTurnStats | undefined>;
@@ -244,6 +250,8 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				stopCause: "worker-stopped",
 				error: "dev3 exited during this turn",
 				piVersion: "",
+				// It never went on after its planned restart: what it had not taken yet waits in the queue again.
+				...(previous?.start.runId === deadRun && previous.planned?.point.steers?.length ? { steersUndelivered: previous.planned.point.steers } : {}),
 			});
 		}
 		const consume = () => {
@@ -266,7 +274,9 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(turn.promptPieces?.length ? { prompt: [...turn.promptPieces] } : {}),
 			...(question.told?.length ? { told: question.told } : {}),
 			...(question.dropped?.length ? { droppedQuestions: question.dropped } : {}),
+			...(question.droppedDiscussions?.length ? { droppedDiscussions: question.droppedDiscussions } : {}),
 			...(turn.route ? { route: turn.route } : {}),
+			...(turn.modelPicked ? { modelPicked: true as const } : {}),
 		});
 		const replayBefore = turn.route ? accountReplayBoundary(records, turn.route.accountId, Date.parse(at)) : null;
 		activeRuns.set(runId, dir);
@@ -295,6 +305,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				...(turn.thinkingLevel ? { thinkingLevel: turn.thinkingLevel } : {}),
 				...(replayBefore !== null ? { dropReplayBefore: replayBefore } : {}),
 				...(turn.contextLimits ? { contextLimits: turn.contextLimits } : {}),
+				...(turn.contextBudget ? { contextBudget: turn.contextBudget } : {}),
 				foreignCode: turn.task.foreignCode === true,
 				projectTrusted: turn.projectTrusted,
 				taskEnv: { DEV3_TASK_ID: turn.task.id, ...turn.taskEnv },
@@ -350,6 +361,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			},
 			turn.onAskUser ? (call) => turn.onAskUser!(runId, call) : undefined,
 			turn.messageOffers?.call,
+			turn.onDiscussion ? (call) => turn.onDiscussion!(runId, call) : undefined,
 		);
 		const delay = retry?.automatic && retry.due ? Math.max(0, retry.due - Date.now()) : 0;
 		const delayed = delay && retry && turn.cancel ? { attempt: retry.attempt, due: retry.due, signal: turn.cancel } : null;

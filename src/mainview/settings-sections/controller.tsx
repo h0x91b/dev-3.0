@@ -547,6 +547,13 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		[persistSettingChange],
 	);
 
+	const handleReturnToBoardOnActiveTaskClickToggle = useCallback(
+		(enabled: boolean) => {
+			persistSettingChange({ returnToBoardOnActiveTaskClick: enabled });
+		},
+		[persistSettingChange],
+	);
+
 	const handleOpenArtifactsInPopupToggle = useCallback(
 		(enabled: boolean) => {
 			persistSettingChange(
@@ -1161,6 +1168,7 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		handleStaticAccessCodeChange,
 		handleSuggestCompletingTasksAfterMergeToggle,
 		handleTaskOpenModeChange,
+		handleReturnToBoardOnActiveTaskClickToggle,
 		handleTaskSortOrderChange,
 		handleTelemetryToggle,
 		handleTerminalBidiToggle,

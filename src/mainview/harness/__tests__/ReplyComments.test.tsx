@@ -95,7 +95,7 @@ describe("comments on selected reply text", () => {
 		expect(screen.queryByTestId("reply-comments-dock")).not.toBeInTheDocument();
 		selectBold();
 		const menu = await screen.findByRole("menu", { name: "Text actions" });
-		expect(Array.from(menu.querySelectorAll("[role=menuitem]"), (item) => item.textContent)).toEqual(["CopyAlready copied", "Copy as Markdown", "Comment on this text"]);
+		expect(Array.from(menu.querySelectorAll("[role=menuitem]"), (item) => item.textContent)).toEqual(["CopyAlready copied", "Copy as Markdown", "Comment in chat"]);
 		expect(menu).not.toContainElement(document.activeElement as HTMLElement);
 	});
 

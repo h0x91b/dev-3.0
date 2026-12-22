@@ -193,6 +193,22 @@ describe("warning-fill — white text contrast (|Lc| ≥ 75)", () => {
 	});
 });
 
+// ─── The profile notification: small accent text and its tinted panel ────────
+
+describe.each([["dark", darkRgb], ["light", lightRgb]] as const)("profile notification — %s", (_theme, rgb) => {
+	const overlay = () => rgb("surface-overlay");
+	const panel = () => compositeOver(rgb("profile"), 0.1, overlay());
+
+	it("text clears 4.5:1 on the card and on the panel", () => {
+		for (const token of ["profile", "text-secondary", "text-tertiary"]) expect(wcagRatio(rgb(token), overlay()), token).toBeGreaterThanOrEqual(4.5);
+		expect(wcagRatio(rgb("text-secondary"), panel())).toBeGreaterThanOrEqual(4.5);
+	});
+
+	it("the current step clears 3:1 against an empty one", () => {
+		expect(wcagRatio(rgb("profile"), compositeOver(rgb("profile"), 0.2, overlay()))).toBeGreaterThanOrEqual(3);
+	});
+});
+
 // ─── 3. Border tokens on solid surfaces ──────────────────────────────────────
 
 describe("border-default — discernibility on primary surfaces (|Lc| ≥ 15)", () => {

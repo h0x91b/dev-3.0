@@ -72,6 +72,7 @@ describe("dev3 PR status blocks, as pr-watch writes them", () => {
 		const cases: Array<[PrStatusNotice[], PrWatchRequest[], PrMergedCompletion, string]> = [
 			[[{ kind: "merged" }], [], "agent-decides", "The PR is finished: do not watch it again."],
 			[[{ kind: "ci-failed", sha: "1a2b3c4d", failedCount: 1, totalChecks: 3 }], [], "agent-decides", "After you push a fix or rerun CI, run `dev3 pr watch --until ci,merged`;"],
+			[[{ kind: "ci-failed", sha: "1a2b3c4d", failedCount: 1, totalChecks: 3 }], ["merged"], "agent-decides", "The merge watch also covers your next push."],
 			[[{ kind: "ci-passed", sha: "abcdef1234", totalChecks: 3 }], [], "pinned", "Still waiting for the merge? Run `dev3 pr watch --until merged --pr 2764`."],
 			[[{ kind: "replaced", oldNumber: 2700, until: "ci,merged" }], [], "agent-decides", "Run `dev3 pr watch --until ci,merged` again if you still need it."],
 		];

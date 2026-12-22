@@ -47,6 +47,7 @@ interface ProjectViewProps {
 	taskDevServers: Map<string, DevServerSummary>;
 	taskResourceUsage?: Map<string, ResourceUsage>;
 	activeTaskId?: string;
+	returnToBoardOnActiveTaskClick?: boolean;
 	taskView?: boolean;
 	navigationGuardRef?: MutableRefObject<NavigationGuard | null>;
 	isTerminalFullscreen?: boolean;
@@ -75,6 +76,7 @@ function ProjectView({
 	taskDevServers,
 	taskResourceUsage,
 	activeTaskId,
+	returnToBoardOnActiveTaskClick,
 	taskView,
 	navigationGuardRef,
 	isTerminalFullscreen,
@@ -395,6 +397,7 @@ function ProjectView({
 							tasks={currentTasks}
 							allProjects={projects}
 							activeTaskId={activeTaskId}
+							returnToBoardOnActiveTaskClick={returnToBoardOnActiveTaskClick}
 							dispatch={dispatch}
 							navigate={navigate}
 							agents={agents}

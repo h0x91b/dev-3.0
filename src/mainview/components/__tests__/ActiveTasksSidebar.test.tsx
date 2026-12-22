@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { I18nProvider } from "../../i18n";
 import ActiveTasksSidebar from "../ActiveTasksSidebar";
+import InlineRename from "../InlineRename";
 import { _resetCompletionOffersForTests, showCompletionAskOnScreen } from "../../completion-offers";
 import { COORDINATOR_TITLE } from "../TaskRoleBand";
 import type { CodingAgent, Project, Task } from "../../../shared/types";
@@ -62,6 +63,7 @@ vi.mock("../../rpc", () => ({
 	api: {
 		request: {
 			moveTask: vi.fn(),
+			renameTask: vi.fn(),
 			getTerminalPreview: vi.fn(),
 			getAllProjectTasks: vi.fn(() => Promise.resolve([])),
 			getSpaces: vi.fn(() => Promise.resolve({ version: 1, spaces: [], order: [] })),
@@ -625,15 +627,17 @@ function makeTask(overrides?: Partial<Task>): Task {
 		expect(live.compareDocumentPosition(dead) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 	});
 
-	it("returns to the Kanban board when the focused task is clicked again", async () => {
+	function renderFocusedTask(returnToBoardOnActiveTaskClick?: boolean) {
 		const user = userEvent.setup();
 		const navigate = vi.fn();
 		render(
 			<I18nProvider>
+				<InlineRename taskId="t1" projectId={project.id} currentTitle="Editing title" />
 				<ActiveTasksSidebar
-					project={project}
-					tasks={[makeTask()]}
+					project={{ ...project, labels: [{ id: "l1", name: "Bug", color: "#f00" }] }}
+					tasks={[makeTask({ labelIds: ["l1"] }), makeTask({ id: "t2", title: "Other task", groupId: null })]}
 					activeTaskId="t1"
+					returnToBoardOnActiveTaskClick={returnToBoardOnActiveTaskClick}
 					dispatch={vi.fn()}
 					navigate={navigate}
 					agents={[claudeAgent]}
@@ -642,6 +646,137 @@ function makeTask(overrides?: Partial<Task>): Task {
 				/>
 			</I18nProvider>,
 		);
+
+		return { user, navigate };
+	}
+
+	it("keeps input focus and stays on the task when returning to the board is disabled", async () => {
+		const { user, navigate } = renderFocusedTask(false);
+		await user.click(screen.getByTitle("Edit title"));
+		const editor = screen.getByDisplayValue("Editing title");
+		await user.click(screen.getByText("Привет! как сам?"));
+		expect(navigate).not.toHaveBeenCalled();
+		expect(editor).toHaveFocus();
+		expect(terminalPreview.close).toHaveBeenCalledTimes(1);
+	});
+
+	it("keeps rename focus on a read-only label click when returning to the board is disabled", async () => {
+		const { user, navigate } = renderFocusedTask(false);
+		await user.click(screen.getByTitle("Edit title"));
+		const editor = screen.getByDisplayValue("Editing title");
+		const row = screen.getByRole("group", { name: /Привет! как сам/ });
+		await user.click(within(row).getByText("Bug"));
+		expect(editor).toHaveFocus();
+		expect(navigate).not.toHaveBeenCalled();
+	});
+
+	it.each(["{Enter}", "[Space]"])("returns to the board with %s on the enabled current row", async (key) => {
+		const { user, navigate } = renderFocusedTask(true);
+		const row = screen.getByRole("button", { name: /Привет! как сам/ });
+		expect(row.tabIndex).toBe(0);
+		row.focus();
+		await user.keyboard(key);
+		expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1" });
+	});
+
+	it("saves the edited title on an unrelated prevented outside press", async () => {
+		const { api } = await import("../../rpc");
+		vi.mocked(api.request.renameTask).mockResolvedValueOnce(makeTask({ customTitle: "New title" }));
+		const { user } = renderFocusedTask(false);
+		render(<button onMouseDown={(e) => e.preventDefault()}>Outside</button>);
+		await user.click(screen.getByTitle("Edit title"));
+		const editor = screen.getByDisplayValue("Editing title");
+		await user.clear(editor);
+		await user.type(editor, "New title");
+		await user.click(screen.getByRole("button", { name: "Outside" }));
+		expect(api.request.renameTask).toHaveBeenCalledWith({ taskId: "t1", projectId: project.id, customTitle: "New title" });
+		expect(editor).not.toBeInTheDocument();
+	});
+
+	it("returns to the board via Open task even when the current row does not navigate", async () => {
+		const { user, navigate } = renderFocusedTask(false);
+		const row = screen.getByRole("group", { name: /Привет! как сам/ });
+		await user.pointer({ target: row, keys: "[MouseRight]" });
+		await user.click(await screen.findByText("Open task"));
+		expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1" });
+	});
+
+	it("closes an open status menu on a non-navigating current row press", async () => {
+		const { user } = renderFocusedTask(false);
+		const rail = screen.getByTestId("sidebar-status-rail-t1");
+		await user.click(within(rail).getByRole("button", { name: /Stage 2 of 7\. Move to/i }));
+		expect(screen.getByText("Your Review")).toBeInTheDocument();
+		await user.click(screen.getByText("Привет! как сам?"));
+		expect(screen.queryByText("Your Review")).not.toBeInTheDocument();
+	});
+
+	it("skips the non-navigating current row in tab order but keeps its controls and context menu", async () => {
+		const { user } = renderFocusedTask(false);
+		const row = screen.getByRole("group", { name: /Привет! как сам/ });
+		expect(row.tabIndex).toBe(-1);
+		expect(within(row).getByRole("button", { name: /Stage 2 of 7\. Move to/i })).toBeEnabled();
+		await user.pointer({ target: row, keys: "[MouseRight]" });
+		expect(await screen.findByTestId("sidebar-task-menu-t1")).toBeInTheDocument();
+	});
+
+	it.each(["{Shift>}{F10}{/Shift}", "{ContextMenu}"])("opens the non-navigating row menu from a focused button with %s", async (shortcut) => {
+		const { user } = renderFocusedTask(false);
+		const toggle = screen.getByTestId("sidebar-task-hidden-toggle-t1");
+		expect(toggle.tabIndex).toBe(0);
+		toggle.focus();
+		expect(toggle).toHaveFocus();
+		await user.keyboard(shortcut);
+		expect(screen.queryByTestId("sidebar-task-menu-t1")).toBeInTheDocument();
+	});
+
+	it("ignores Shift+F10 from a focused status menu item in the portal", async () => {
+		const { user } = renderFocusedTask(false);
+		const rail = screen.getByTestId("sidebar-status-rail-t1");
+		await user.click(within(rail).getByRole("button", { name: /Stage 2 of 7\. Move to/i }));
+		const item = screen.getByRole("button", { name: /Your Review/ });
+		item.focus();
+		expect(item).toHaveFocus();
+		await user.keyboard("{Shift>}{F10}{/Shift}");
+		expect(screen.queryByTestId("sidebar-task-menu-t1")).not.toBeInTheDocument();
+		await user.pointer({ target: item, keys: "[MouseRight]" });
+		expect(screen.queryByTestId("sidebar-task-menu-t1")).not.toBeInTheDocument();
+	});
+
+	it("lets nested buttons take focus even when returning to the board is disabled", async () => {
+		const { user } = renderFocusedTask(false);
+		const toggle = screen.getByTestId("sidebar-task-hidden-toggle-t1");
+		await user.pointer({ target: toggle, keys: "[MouseLeft>]" });
+		expect(toggle).toHaveFocus();
+	});
+
+	it("opens another task when returning to the board is disabled", async () => {
+		const { user, navigate } = renderFocusedTask(false);
+		await user.click(screen.getByText("Other task"));
+		expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1", activeTaskId: "t2" });
+	});
+
+	it("opens a task with the same id in another project when returning to the board is disabled", async () => {
+		const user = userEvent.setup();
+		const navigate = vi.fn();
+		const { api } = await import("../../rpc");
+		const otherProject = { ...project, id: "p2", name: "Other project" };
+		const otherTask = makeTask({ projectId: "p2", title: "Other project task" });
+		localStorage.setItem("dev3-sidebar-scope", "global");
+		vi.mocked(api.request.getAllProjectTasks).mockResolvedValueOnce([{ projectId: "p2", tasks: [otherTask], todoCount: 0 }]);
+		render(
+			<I18nProvider>
+				<ActiveTasksSidebar project={project} allProjects={[project, otherProject]} tasks={[]}
+					activeTaskId="t1" returnToBoardOnActiveTaskClick={false} dispatch={vi.fn()}
+					navigate={navigate} agents={[claudeAgent]} bellCounts={new Map()} taskPorts={new Map()} />
+			</I18nProvider>,
+		);
+
+		await user.click(await screen.findByText("Other project task"));
+		expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p2", activeTaskId: "t1" });
+	});
+
+	it.each([undefined, true])("returns to the Kanban board on a repeat click (setting: %s)", async (setting) => {
+		const { user, navigate } = renderFocusedTask(setting);
 
 		await user.click(screen.getByText("Привет! как сам?"));
 		expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1" });

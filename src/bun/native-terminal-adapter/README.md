@@ -93,7 +93,8 @@ step only proves the merged primitives compose into one working lifecycle.
 ## Run
 
 ```bash
-bun run test                 # unit tests (mapping, resync rule, rendering, isolation, partition)
+# unit tests (mapping, resync rule, rendering, isolation, partition)
+bunx vitest run --config vitest.config.bun.ts src/bun/native-terminal-adapter/__tests__
 bun run test:native-parity-e2e   # real-runtime single-view parity vs native (POSIX / Bun >= 1.3.14)
 ```
 

@@ -43,6 +43,7 @@ interface ActiveTaskRowProps {
 	/** The task's OWN project — custom columns and labels resolve against it. */
 	taskProject: Project;
 	isActive: boolean;
+	canNavigate: boolean;
 	/** This task's completion ask is the dialog on screen, so the row lights up. "lifted" also
 	 *  draws it above the backdrop, which it does only when it clears the dialog panel sideways. */
 	completionAskOnScreen?: "lit" | "lifted";
@@ -87,6 +88,7 @@ function ActiveTaskRow({
 	task,
 	taskProject,
 	isActive,
+	canNavigate,
 	completionAskOnScreen,
 	bellCount,
 	agent,
@@ -127,6 +129,7 @@ function ActiveTaskRow({
 		[task.labelIds, labelsPool],
 	);
 	const openTask = () => onOpen(task);
+	const activateRow = canNavigate ? openTask : closePreview;
 
 	const displayTitle = getTaskTitle(task);
 	const limitId = useId();
@@ -243,8 +246,9 @@ function ActiveTaskRow({
 			onPointerDownCapture={swallowQuietly}
 			onTouchStartCapture={swallowQuietly}
 			onKeyDownCapture={swallowQuietly}
-			role="button"
-			tabIndex={task.shuttingDown || lifted ? -1 : 0}
+			data-preserve-rename-focus={canNavigate ? undefined : ""}
+			role={canNavigate ? "button" : "group"}
+			tabIndex={!canNavigate || task.shuttingDown || lifted ? -1 : 0}
 			aria-disabled={task.shuttingDown || undefined}
 			aria-describedby={usageLimit ? limitId : undefined}
 			// The row's explicit name overrides its descendants, so the role and
@@ -254,29 +258,37 @@ function ActiveTaskRow({
 					.filter(Boolean)
 					.join(" — ")
 			}
+			onMouseDown={(e) => {
+				if (canNavigate || e.button !== 0) return;
+				// Keep the editor focused unless the press belongs to a nested control.
+				if ((e.target as Element).closest('button, a, input, select, textarea, [tabindex], [role="button"]') === e.currentTarget) {
+					e.preventDefault();
+				}
+			}}
 			onClick={(e) => {
 				// A long press or a macOS Ctrl+click opened the menu; the click that follows it is not a tap.
 				if (contextMenu.swallowClick(e)) return;
-				openTask();
+				activateRow();
 			}}
 			{...contextMenu.handlers}
 			onContextMenu={(e) => {
+				if (!e.currentTarget.contains(e.target as Node)) return;
 				closePreview();
 				contextMenu.handlers.onContextMenu(e);
 			}}
 			onKeyDown={(e) => {
-				// Row is a div (so the nested buttons are valid HTML); restore
-				// native button keyboard activation.
-				if (e.target !== e.currentTarget) return;
 				if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+					// A row outside the tab order relies on its controls for keyboard access.
+					// React also bubbles keys from portals outside the row's DOM subtree.
+					if (canNavigate ? e.target !== e.currentTarget : !e.currentTarget.contains(e.target as Node)) return;
 					e.preventDefault();
 					const rect = e.currentTarget.getBoundingClientRect();
 					contextMenu.open({ x: rect.left + 24, y: rect.top + 24 });
 					return;
 				}
-				if (e.key === "Enter" || e.key === " ") {
+				if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
 					e.preventDefault();
-					openTask();
+					activateRow();
 				}
 			}}
 			onMouseEnter={(e) => {
@@ -284,7 +296,7 @@ function ActiveTaskRow({
 			}}
 			onMouseLeave={onMouseLeave}
 			data-completion-ask-on-screen={completionAskOnScreen}
-			className={`group relative flex w-full items-stretch text-left transition-[color,background-color,opacity,transform] duration-200 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none cursor-pointer focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60 ${
+			className={`group relative flex w-full items-stretch text-left transition-[color,background-color,opacity,transform] duration-200 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none ${canNavigate ? "cursor-pointer" : "cursor-default"} focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60 ${
 				task.shuttingDown
 					? "grayscale opacity-40 pointer-events-none"
 					: completionAskOnScreen
@@ -292,7 +304,7 @@ function ActiveTaskRow({
 						// context; one that did would cap it and leave the row dimmed. Child styles keep the ring live.
 						? `${lifted ? "z-[91] !cursor-default [&_*]:pointer-events-none " : ""}${task.hibernated || agentless ? "[&>*]:grayscale " : ""}bg-accent/30 ring-[3px] ring-inset ring-accent-emphasis`
 						: task.hibernated || agentless
-							? "grayscale opacity-60 hover:bg-elevated-hover"
+							? `grayscale opacity-60${canNavigate ? " hover:bg-elevated-hover" : ""}`
 							: isActive
 								? "bg-accent/20 ring-1 ring-inset ring-accent/50"
 								: "hover:bg-elevated-hover"

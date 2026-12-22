@@ -222,6 +222,8 @@ html {
 	/* Agent-to-agent traffic: violet, the only hue no state token owns, so
 	   "one agent wrote to another" never reads as status/error/success. */
 	--agent: 178 152 253;
+	/* The user-profile notification: cyan-teal, between the success green and the accent blue. */
+	--profile: 62 218 218;
 	/* Who speaks in a harness conversation: the user (the accent), the coordinator
 	   (teal) and this task's own agent (orange). Badge ink on its own /15 tint. */
 	--role-user: 69 150 254;
@@ -398,6 +400,7 @@ html {
 	--warning-fill-hover: 82 67 7;
 	/* Agent-to-agent traffic — deepened so violet ink carries on tinted paper. */
 	--agent: 109 40 217;
+	--profile: 0 104 108;
 	/* Speaker roles, deepened past their light-theme hues: ≥ 4.5:1 as 10px badge
 	   ink on their own /15 tint over base (--accent there is only 3.2:1). */
 	--role-user: 7 88 190;
@@ -638,6 +641,11 @@ body, #root {
 [data-streamer="on"] .streamer-private {
 	filter: blur(0.45em);
 	opacity: 0.8;
+}
+
+/* The lit step of a level scale shows through any blur, so the scale goes entirely. */
+[data-streamer="on"] [data-profile-scale] {
+	visibility: hidden;
 }
 
 /* Media variant: QR codes / images need a strong fixed radius — an em-based
@@ -1082,11 +1090,12 @@ button:focus-visible .dev3-overflow-scroll[data-overflowing] > .dev3-overflow-sc
    On a phone-width viewport, centered modal/palette panels keep their fixed
    `w-[..rem]` width and overflow off-screen. Clamp every modal (role="dialog"
    + aria-modal) to the viewport minus a gutter and let it scroll. Bottom sheets
-   opt out via [data-bottom-sheet] (they own their full-width/85dvh layout).
+   opt out via [data-bottom-sheet] (they own their full-width/85dvh layout), and
+   a view that fills the window via [data-full-window].
    Authored after `@tailwind utilities`, so this wins over the fixed-width
    utilities at equal-or-lower specificity (later source order). */
 @media (max-width: 767px) {
-	[role="dialog"][aria-modal="true"]:not([data-bottom-sheet]) {
+	[role="dialog"][aria-modal="true"]:not([data-bottom-sheet], [data-full-window]) {
 		max-width: calc(100vw - 1.5rem);
 		max-height: calc(100dvh - 1.5rem);
 		overflow-y: auto;
@@ -1116,7 +1125,9 @@ html[data-image-viewer="open"] [data-terminal="true"] {
 
 /* The HTML artifact lightbox is the same modal card over the same scrim, so it
    needs the identical workaround — whether or not it is expanded fullscreen. */
-html[data-artifact-viewer="open"] [data-terminal="true"] {
+html[data-artifact-viewer="open"] [data-terminal="true"],
+/* An expanded chat chart covers the whole window, a terminal beside the chat included. */
+html[data-chart-expanded="open"] [data-terminal="true"] {
 	visibility: hidden;
 }
 

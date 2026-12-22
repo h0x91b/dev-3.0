@@ -8,6 +8,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type HarnessAgentMessagePart, type HarnessQuestionPart, type HarnessInboxOrigin, type HarnessPromptImage, MAX_MESSAGE_CHARS, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES } from "../../shared/harness-conversation";
+import type { HarnessDiscussionPart } from "../../shared/harness-discussions";
 import type { LedgerRecord, PromptPiece } from "./ledger";
 
 export const INBOX_DIR = "inbox";
@@ -57,10 +58,17 @@ export interface InboxLogRecord {
 	user?: true;
 	/** dev3's notice about one of the agent's own questions (`questions.ts`): never a row of the queue. */
 	question?: HarnessQuestionPart;
+	/** The user's message in a discussion beside a reply (`discussions.ts`): never a row of the queue either. */
+	discussion?: HarnessDiscussionPart;
 	/** Explicit human delivery (e.g. a review), separate from the editable composer queue. */
 	human?: true;
 	pieces?: PromptPiece[];
 }
+
+/** What dev3 tells the agent for the user, outside the queue. */
+export type HarnessNoticePart = HarnessQuestionPart | HarnessDiscussionPart;
+
+export const noticePartOf = (record: InboxLogRecord | undefined): HarnessNoticePart | undefined => record?.question ?? record?.discussion;
 
 export function inboxTextHash(text: string): string {
 	return createHash("sha256").update(text).digest("hex");
@@ -172,15 +180,15 @@ export function enqueueInbox(
 }
 
 /**
- * Files a question notice under its own id, whatever the queue holds: the user's answer never bounces off a full inbox.
+ * Files a notice under its own id, whatever the queue holds: the user's answer never bounces off a full inbox.
  * Filing it again changes nothing.
  */
-export function fileNotice(dir: string, id: string, text: string, question: HarnessQuestionPart, now = new Date()): InboxMessage {
+export function fileNotice(dir: string, id: string, text: string, part: HarnessNoticePart, now = new Date()): InboxMessage {
 	const filed = readInboxMessage(dir, id);
 	if (filed) return filed;
 	const message: InboxMessage = { id, at: now.toISOString(), text };
 	mkdirSync(inboxPath(dir), { recursive: true });
-	const record: InboxLogRecord = { ...logRecord(message), question, ...(question.event === "answered" ? { human: true as const } : {}) };
+	const record: InboxLogRecord = { ...logRecord(message), ...(part.kind === "question" ? { question: part } : { discussion: part }), ...(part.kind === "discussion" || part.event === "answered" ? { human: true as const } : {}) };
 	appendFileSync(join(dir, INBOX_LOG_FILE), `${JSON.stringify(record)}\n`);
 	const stamp = (lastStamp = Math.max(now.getTime(), lastStamp + 1));
 	writeFileSync(join(inboxPath(dir), inboxFileName(stamp, id)), JSON.stringify(message), { flag: "wx" });

@@ -10,6 +10,7 @@ interface LabelChipProps {
 
 function LabelChip({ label, size = "xs", active = false, onClick, onRemove }: LabelChipProps) {
 	const isSmall = size !== "sm";
+	const ChipBody = onClick ? "button" : "span";
 
 	return (
 		<span
@@ -26,9 +27,8 @@ function LabelChip({ label, size = "xs", active = false, onClick, onRemove }: La
 					}
 			}
 		>
-			{/* Main chip area (clickable) */}
-			<button
-				type="button"
+			<ChipBody
+				type={onClick ? "button" : undefined}
 				onClick={onClick}
 				className={`touch-inline inline-flex items-center justify-center gap-[3px] rounded-full transition-colors ${
 					size === "compact" ? "pl-1" : isSmall ? "pl-1 py-px" : "pl-2 py-0.5"
@@ -46,7 +46,7 @@ function LabelChip({ label, size = "xs", active = false, onClick, onRemove }: La
 					}}
 				/>
 				<span className={`font-medium ${size === "compact" ? "leading-[12px] relative bottom-[0.5px]" : "leading-none"} truncate max-w-[5rem]`}>{label.name}</span>
-			</button>
+			</ChipBody>
 
 			{/* Remove button — only rendered when onRemove is provided. Dropped
 			    entirely where there is no hover: it could never appear, yet it

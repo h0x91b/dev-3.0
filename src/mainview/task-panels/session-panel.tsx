@@ -18,7 +18,8 @@ import { pendingDecisions, waitingApproval } from "../harness/decision-count";
 import { refreshHarnessUsage, useHarnessUsage } from "../harness/usage-live";
 import { contextPercent, contextSummary, liveContext } from "../harness/ComposerUsageMeter";
 import { formatTokens, formatUsd } from "../harness/composer-commands";
-import { useHarnessModels } from "../harness/model-lists";
+import type { HarnessContextBudgets } from "../../shared/harness-context-budget";
+import { useNextHarnessModel } from "../harness/model-lists";
 
 export const SESSION_PANEL_ID = "builtin:session-panel";
 
@@ -80,7 +81,7 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 				)}
 				{waitsOnUser && since}
 				{hasGit && <FilesSection files={files} onOpen={openFile} />}
-				{conversation && <UsageSection projectId={task.projectId} taskId={taskId} choice={conversation.composer.choice} />}
+				{conversation && <UsageSection projectId={task.projectId} taskId={taskId} choice={conversation.composer.choice} budgets={conversation.composer.contextBudgets} />}
 			</div>
 		</div>
 	);
@@ -327,15 +328,8 @@ function FilesSection({ files, onOpen }: { files: BranchFiles; onOpen?: (path: s
 	);
 }
 
-/** At this share of the window used the bar turns red, as the composer's meter does. */
+/** At this share used, of the window or up to compaction, the bar turns red, as the composer's meter does. */
 const CONTEXT_DANGER_PERCENT = 90;
-
-function useContextWindow(choice: HarnessComposerChoice | null): number | undefined {
-	const models = useHarnessModels(choice?.accountId ?? null);
-	// The model the next turn runs: the pick, else the launch default, which the list puts first (as the composer does).
-	const model = choice?.model ? models?.find((option) => option.provider === choice.model?.provider && option.id === choice.model?.id) : models?.[0];
-	return model?.contextWindow;
-}
 
 const totalTokens = (usage: HarnessUsage) => usage.tokens.input + usage.tokens.output + usage.tokens.cacheRead + usage.tokens.cacheWrite;
 
@@ -344,7 +338,7 @@ function UsageRow({ label, value, hint }: { label: string; value: string; hint?:
 		<div className="flex items-baseline justify-between gap-3 py-[3px]">
 			<dt className="flex-shrink-0 text-fg-2">{label}</dt>
 			<dd className="min-w-0 text-end tabular-nums text-fg">
-				<span className="block truncate" title={value}>{value}</span>
+				<span className="block break-words text-pretty">{value}</span>
 				{hint && <span className="mt-0.5 block text-xs text-fg-muted text-pretty">{hint}</span>}
 			</dd>
 		</div>
@@ -355,10 +349,10 @@ function UsageRow({ label, value, hint }: { label: string; value: string; hint?:
  * What the session used, from the same live store as the composer's meter, so the two never disagree.
  * Absent until a reply has spent anything; a failed read with nothing to show says so, with Retry.
  */
-function UsageSection({ projectId, taskId, choice }: { projectId: string; taskId: string; choice: HarnessComposerChoice | null }) {
+function UsageSection({ projectId, taskId, choice, budgets }: { projectId: string; taskId: string; choice: HarnessComposerChoice | null; budgets: HarnessContextBudgets | undefined }) {
 	const t = useT();
 	const { usage, error } = useHarnessUsage(projectId, taskId, choice?.accountId ?? null);
-	const contextWindow = useContextWindow(choice);
+	const model = useNextHarnessModel(choice, budgets);
 	if (!usage) {
 		if (!error) return null;
 		return (
@@ -368,9 +362,9 @@ function UsageSection({ projectId, taskId, choice }: { projectId: string; taskId
 		);
 	}
 	if (usage.replies === 0) return null;
-	const percent = contextPercent(usage, contextWindow);
+	const percent = contextPercent(usage, model);
 	const cost = usage.costUsd != null ? `$${formatUsd(usage.costUsd)}` : null;
-	const context = contextSummary(t, usage, contextWindow);
+	const context = contextSummary(t, usage, model);
 	return (
 		<Section title={t("sessionPanel.usage")} testId="session-usage">
 			{percent !== null && (

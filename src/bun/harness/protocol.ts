@@ -7,9 +7,11 @@ import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessQuestionNote } from "./question-note";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
 import type { HarnessOfferCall, HarnessOfferReply } from "./offer-tool";
+import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
 import type { HarnessTaskWatchHostCall, HarnessTaskWatchReply, HarnessTaskWatchTurn } from "./task-watch-tool";
 import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessToolAbortOutcome, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
+import type { HarnessContextBudget, WindowSource } from "../../shared/harness-context-budget";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 import type { HarnessContextPart } from "../../shared/harness-context";
@@ -61,6 +63,8 @@ export interface HarnessTurnRequest {
 	edit?: { entryId: string };
 	/** The account's soft and hard context limits, per model too (`limitsForModel`); omitted: the defaults (80 % and 95 %, family token limits first). */
 	contextLimits?: HarnessContextLimitsSetting;
+	/** The user's own token limits for this chat or for all (`harness-context-budget.ts`); they win over `contextLimits`. */
+	contextBudget?: HarnessContextBudget;
 	/** Omitted: pi's own default from the account's settings. */
 	model?: { provider: string; id: string };
 	/** Reasoning effort for this turn; absent = the account's default, else pi's (never the session's last one). */
@@ -248,6 +252,8 @@ export interface HarnessSteer {
 
 /** The event a turn emits when pi took steer `steerId` into its conversation, just before that user message's own events. */
 export const STEER_DELIVERED = "steer_delivered";
+/** A call left old meter lines out of its request, and its stamp, in the file by now, says how much they held. */
+export const METER_CUT = "dev3_meter_cut";
 
 /**
  * A recall's answer: `cancelled` once pi can no longer take that steer (it left pi's queue, or never reached it), `taken`
@@ -290,7 +296,9 @@ export type HostToWorker =
 	/** The host's answer to the turn's `ask-user` call `callId`; for a blocking question, once its wait is over. */
 	| { op: "ask-user-reply"; callId: string; reply: HarnessAskReply }
 	/** The host's answer to the turn's `message-offer` call `callId`. */
-	| { op: "message-offer-reply"; callId: string; reply: HarnessOfferReply };
+	| { op: "message-offer-reply"; callId: string; reply: HarnessOfferReply }
+	/** The host's answer to the turn's `discussion` call `callId`. */
+	| { op: "discussion-reply"; callId: string; reply: HarnessDiscussionReply };
 
 /** What a running sign-in shows the user; the provider's own words, relayed as they come. */
 export type HarnessSignInEvent =
@@ -310,6 +318,10 @@ export interface HarnessModelInfo {
 	images?: true;
 	/** GPT-6.3 Astra on a ChatGPT sign-in: it runs dev3's own window and token limits (`CHATGPT_ASTRA_LIMITS`). */
 	chatgptAstra?: true;
+	/** The Claude account's own model list was read and lacks it: never what a chat with no model runs. */
+	unlisted?: true;
+	/** The most the model may be given, where it is not its `contextWindow`, and who says so. */
+	most?: { tokens: number; from: WindowSource };
 }
 
 /** Taken after a full GC. `heapUsedMb` is informational: JIT code makes it swing by tens of MB. */
@@ -352,7 +364,9 @@ export type WorkerToHost =
 	/** The running turn's model asks the user, or withdraws a question; answered with `ask-user-reply`. */
 	| { type: "ask-user"; runId: string; callId: string; call: HarnessAskCall }
 	/** An `offer_task_message` call; the host answers with `message-offer-reply`. */
-	| { type: "message-offer"; runId: string; callId: string; call: HarnessOfferCall };
+	| { type: "message-offer"; runId: string; callId: string; call: HarnessOfferCall }
+	/** A `reply_in_discussion` call; the host answers with `discussion-reply`. */
+	| { type: "discussion"; runId: string; callId: string; call: HarnessDiscussionCall };
 
 export const HEARTBEAT_INTERVAL_MS = 1_000;
 

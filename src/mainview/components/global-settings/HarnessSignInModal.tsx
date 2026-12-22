@@ -11,8 +11,10 @@ import {
 } from "../../../shared/harness-accounts";
 import type { AwsProfileList } from "../../../shared/aws-profiles";
 import { openFilePicker } from "../../folder-picker";
-import { HarnessIcon } from "../../harness/HarnessIcon";
+import { HarnessIcon, type HarnessIconName } from "../../harness/HarnessIcon";
 import Select from "../Select";
+import SignInChoiceButton from "./SignInChoiceButton";
+import { SignInProviderMark } from "./SignInProviderMark";
 import type { TFunction, TranslationKey } from "../../i18n";
 import { api } from "../../rpc";
 import { toast } from "../../toast";
@@ -24,6 +26,19 @@ const PRIMARY = "primary px-3.5 text-sm";
 const SECONDARY = "ghost px-3.5 text-sm";
 /** A link that reads as the primary button: the kit's anchor button. */
 const PRIMARY_LINK = "button primary px-3.5 text-sm";
+
+/** A small action next to a field or a code: raised like the choices, so it does not read as another field. */
+const SMALL_ACTION = "sign-in-action inline-flex items-center gap-1.5 px-2.5 py-1 text-xs";
+
+/** Icons for the method ids the bundled runtime asks with; any other method shows a key. */
+const METHOD_ICONS: Record<string, HarnessIconName> = {
+	browser: "globe",
+	copy_code: "clipboard",
+	device_code: "clipboard",
+	"aws-profile": "user",
+	"credential-chain": "badge-check",
+	adc: "badge-check",
+};
 
 function errorText(err: unknown): string {
 	return err instanceof Error ? err.message : String(err);
@@ -45,8 +60,9 @@ function CopyButton({ value, label, t }: { value: string; label: string; t: TFun
 					() => toast.error(t("harnessSignIn.copyFailed"), { source: "settings" }),
 				)
 			}
-			className="ghost px-2.5 py-1 text-xs"
+			className={SMALL_ACTION}
 		>
+			<HarnessIcon name="copy" className="size-3.5" />
 			{copied ? t("harnessSignIn.copied") : label}
 		</button>
 	);
@@ -61,16 +77,14 @@ function PromptForm({ prompt, onAnswer, t }: { prompt: HarnessSignInPrompt; onAn
 			<fieldset className="option-group space-y-2" data-testid="harness-sign-in-prompt">
 				<legend className="p-0 text-fg text-sm font-normal normal-case tracking-normal mb-2 text-pretty">{prompt.message}</legend>
 				{(prompt.options ?? []).map((option, i) => (
-					<button
+					<SignInChoiceButton
 						key={option.id}
-						type="button"
 						autoFocus={i === 0}
 						onClick={() => onAnswer(option.id)}
-						className="w-full text-left px-3.5 py-2.5"
-					>
-						<span className="block text-fg text-sm">{option.label}</span>
-						{option.description ? <span className="block text-fg-3 text-xs mt-0.5">{option.description}</span> : null}
-					</button>
+						icon={<HarnessIcon name={METHOD_ICONS[option.id] ?? "key-round"} className="size-4" />}
+						label={option.label}
+						detail={option.description}
+					/>
 				))}
 			</fieldset>
 		);
@@ -168,6 +182,7 @@ function AwsProfileForm({ onAnswer, t }: { onAnswer: (value: string, env: Record
 					value={profile}
 					options={profiles.map((p) => ({ value: p.name, label: p.name }))}
 					onChange={pick}
+					triggerClassName="!bg-base"
 					allowCustom
 					preferPrefixMatch
 					privateValues
@@ -198,11 +213,11 @@ function AwsProfileForm({ onAnswer, t }: { onAnswer: (value: string, env: Record
 							t("harnessSignIn.awsSourceDefault")
 						)}
 					</span>
-					<button type="button" onClick={chooseFile} className="ghost px-1.5 py-0.5 text-xs" data-testid="harness-aws-choose-file">
+					<button type="button" onClick={chooseFile} className={SMALL_ACTION} data-testid="harness-aws-choose-file">
 						{t("harnessSignIn.awsChooseFile")}
 					</button>
 					{configFile ? (
-						<button type="button" onClick={() => setConfigFile(null)} className="ghost px-1.5 py-0.5 text-xs" data-testid="harness-aws-use-default">
+						<button type="button" onClick={() => setConfigFile(null)} className={SMALL_ACTION} data-testid="harness-aws-use-default">
 							{t("harnessSignIn.awsUseDefault")}
 						</button>
 					) : null}
@@ -253,18 +268,16 @@ function ChooseStep({ state, onStart, busy, t }: { state: HarnessSignInState; on
 					</h3>
 					<div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
 						{subscriptions.map((provider, i) => (
-							<button
+							<SignInChoiceButton
 								key={provider.id}
-								type="button"
 								disabled={busy}
 								autoFocus={i === 0}
 								onClick={() => onStart(provider.id, "oauth")}
-								data-testid={`harness-sign-in-oauth-${provider.id}`}
-								className="text-left px-3.5 py-2.5"
-							>
-								<span className="block text-fg text-sm font-medium">{t("harnessSignIn.signInWith", { name: harnessSignInLabel(provider) })}</span>
-								{signInDetail(t, provider) ? <span className="block text-fg-3 text-xs mt-0.5 truncate">{signInDetail(t, provider)}</span> : null}
-							</button>
+								testId={`harness-sign-in-oauth-${provider.id}`}
+								icon={<SignInProviderMark providerId={provider.id} />}
+								label={t("harnessSignIn.signInWith", { name: harnessSignInLabel(provider) })}
+								detail={signInDetail(t, provider)}
+							/>
 						))}
 					</div>
 				</section>
@@ -420,7 +433,7 @@ export default function HarnessSignInModal({
 					</button>
 				</div>
 
-				<div className="px-6 space-y-4 overflow-y-auto min-h-0" data-phase={state.phase} data-testid="harness-sign-in-body">
+				<div className="px-6 pb-2 space-y-4 overflow-y-auto min-h-0" data-phase={state.phase} data-testid="harness-sign-in-body">
 					{state.phase === "loading" ? <p role="status" className="text-fg-3 text-sm">{t("harnessSignIn.loading")}</p> : null}
 
 					{state.phase === "choose" ? (
@@ -504,7 +517,7 @@ export default function HarnessSignInModal({
 					) : null}
 				</div>
 
-				<div className="flex flex-wrap items-center justify-end gap-2 px-6 pt-4 pb-5">
+				<div className="flex flex-wrap items-center justify-end gap-2 px-6 pt-2 pb-5">
 					{state.phase === "running" ? (
 						<button type="button" onClick={() => void act(() => api.request.cancelHarnessSignIn({ sessionId }))} className={SECONDARY} data-testid="harness-sign-in-back">
 							{t("harnessSignIn.back")}

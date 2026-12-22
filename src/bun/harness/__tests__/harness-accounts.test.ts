@@ -20,6 +20,7 @@ import {
 	listHarnessAccounts,
 	readHarnessContextLimits,
 	readPiCompactionReserve,
+	withContextLimits,
 	registerHarnessAccount,
 	removeHarnessAccount,
 	renameHarnessAccount,
@@ -561,6 +562,32 @@ describe("context limits (H10c)", () => {
 			JSON.stringify({ compaction: { reserveTokens: 4096, modelOverrides: { "anthropic/a": { reserveTokens: 1000 }, "anthropic/b": { keepRecentTokens: 5 } } } }),
 		);
 		expect(readPiCompactionReserve(id, root)).toEqual({ global: 4096, models: { "anthropic/a": 1000 } });
+	});
+
+	it("adds GPT-6.3 Astra's token points to the ChatGPT listing alone, from the account's limits and its own pi settings", () => {
+		const id = signedInAccount();
+		const astra = { provider: "openai", id: "gpt-6.3-astra", name: "Astra", contextWindow: 600_000, chatgptAstra: true as const };
+		const others = [{ provider: "openai", id: "sol", name: "Sol", contextWindow: 600_000 }, { ...astra, provider: "vercel", chatgptAstra: undefined }];
+		const points = () => withContextLimits([...others, astra], id, root)[2].limits;
+		expect(withContextLimits([...others, astra], id, root).map((model) => model.limits)).toEqual([undefined, undefined, { window: 600_000, cleanupAt: 350_000, compactAt: 400_000 }]);
+		writeHarnessContextLimits(id, { models: { "openai/gpt-6.3-astra": { soft: 0.3, hard: 0.5 } } }, root);
+		expect(points()).toEqual({ window: 600_000, cleanupAt: 180_000, compactAt: 300_000 });
+		const pi = (compaction: object) => writeFileSync(join(harnessAccountDir(root, id), "settings.json"), JSON.stringify({ compaction }));
+		pi({ reserveTokens: 100_000 });
+		expect(points()?.compactAt).toBe(500_000);
+		pi({ reserveTokens: 100_000, enabled: false });
+		expect(points()?.compactAt).toBeNull();
+	});
+
+	it("tells each model what the user's own token limits may reach, and the pi settings they meet", () => {
+		const id = signedInAccount();
+		writeFileSync(join(harnessAccountDir(root, id), "settings.json"), JSON.stringify({ compaction: { modelOverrides: { "openai/sol": { reserveTokens: 50_000 } } } }));
+		const astra = { provider: "openai", id: "gpt-6.3-astra", contextWindow: 600_000, chatgptAstra: true as const, most: { tokens: 872_000, from: "listed" as const } };
+		const [capped, sol, unknown] = withContextLimits([astra, { provider: "openai", id: "sol", contextWindow: 400_000 }, { provider: "x", id: "y" }], id, root);
+		expect(capped.context).toEqual({ standard: { target: 160_000, cleanup: 350_000, compact: 400_000, ceiling: 600_000 }, most: 872_000, mostFrom: "listed", pi: { off: false, reserve: null } });
+		expect(capped).not.toHaveProperty("most");
+		expect(sol.context).toMatchObject({ most: 400_000, mostFrom: "window", pi: { off: false, reserve: 50_000 } });
+		expect(unknown.context).toBeUndefined();
 	});
 });
 

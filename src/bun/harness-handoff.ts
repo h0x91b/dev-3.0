@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { dev3ModelOrder } from "../shared/agent-live-models";
+import { dev3DefaultModel } from "../shared/agent-live-models";
 import { parseDev3ConfigId } from "../shared/dev3-agent";
 import { harnessConversationKey, type HarnessChat } from "../shared/harness-chats";
 import { harnessTaskDataDir } from "../shared/project-storage";
@@ -59,10 +59,10 @@ async function prepareHeld(project: Project, task: Task, chat: HarnessChat, sour
 		stage = "model";
 		const config = parseDev3ConfigId(chat.configId);
 		if (!config) return { state: "failed", error: stage };
-		const model = config.model ?? dev3ModelOrder(
+		const model = config.model ?? dev3DefaultModel(
 			(await worker.models()).map((item) => ({ ...item, selector: `${item.provider}/${item.id}` })),
 			harnessAccountDefaultModel(account.agentDir),
-		)[0];
+		);
 		if (cancelled()) return { state: "failed", error: "cancelled" };
 		if (!model) return { state: "failed", error: stage };
 

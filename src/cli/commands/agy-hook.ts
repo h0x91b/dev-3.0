@@ -2,6 +2,7 @@ import { AGY_HOOK_EVENTS, type AgyHookEvent } from "../../shared/agent-hooks";
 import { skillBodyFor } from "../../shared/agent-skill-content";
 import type { CliContext } from "../context";
 import { sendRequest } from "../socket-client";
+import { withUserProfile } from "../user-profile-section";
 import { resetAgyStatuslineState, validConversationId } from "./agy-statusline";
 import { reportStatusHookEvent } from "./status-hook-request";
 
@@ -51,8 +52,8 @@ async function reportStoppedOnError(socketPath: string, context: CliContext): Pr
  * The protocol as a persistent system message. Hooks are only written into a
  * worktree dev3 owns, where a task always runs in the worktree protocol mode.
  */
-function sessionStartOutput(): string {
-	return JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: skillBodyFor("agy", "worktree") } }] });
+function sessionStartOutput(context: CliContext, dev3Home?: string): string {
+	return JSON.stringify({ injectSteps: [{ systemMessage: { systemMessage: withUserProfile(skillBodyFor("agy", "worktree"), context, dev3Home) } }] });
 }
 
 /**
@@ -75,7 +76,7 @@ export async function handleAgyHook(
 
 	try {
 		if (event === "SessionStart" && context?.taskId) {
-			output = sessionStartOutput();
+			output = sessionStartOutput(context, dev3Home);
 			// A restarted agy has no tool waiting, whatever the last run left behind.
 			resetAgyStatuslineState(context.taskId, process.env, payload.conversationId ?? null, dev3Home);
 		}

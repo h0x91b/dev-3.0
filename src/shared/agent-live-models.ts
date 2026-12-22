@@ -18,6 +18,8 @@ export interface LiveModel {
 	name: string;
 	/** dev3's own harness only: the efforts a reasoning model takes, listed when there is a choice. */
 	thinkingLevels?: string[];
+	/** dev3's own harness only: what a launch or a chat with no model picked runs. No model has it when the user must pick. */
+	isDefault?: true;
 }
 
 export type AgentLiveModels = { status: "unknown" } | { status: "resolved"; models: LiveModel[] };
@@ -109,12 +111,32 @@ function compareVersionsDesc(a: number[], b: number[]): number {
 	return 0;
 }
 
+const DIRECT_CLAUDE_PROVIDER = "anthropic";
+/** The only models a direct Claude sign-in may default to, best first. Any other, Fable included, is the user's pick. */
+export const DIRECT_CLAUDE_DEFAULTS: readonly string[] = ["claude-opus-5-6", "claude-opus-5-5"];
+
+/** `unlisted`: the account's own API answered with a model list that lacks it (`anthropic-catalog.ts`). */
+type Dev3Model = LiveModel & { unlisted?: true };
+
 /**
- * The order a dev3 account's models are offered in: its own startup model first, then newest first. The Launch
- * dialog preselects the head and a turn with no model runs it, so the two never disagree (review 2661 S3).
+ * What a dev3 account runs when nobody picked a model: its own startup model, else the newest one. Where that newest is a
+ * direct Claude model it is Opus 5.6, else Opus 5.5, else null: the user picks, and dev3 never moves to another model or
+ * provider (`decisions/2026/12/22/dev3-agent-opus-only-claude-default.md`). Opus 5.6 is left out of "newest", so an
+ * account that also holds a ChatGPT or Bedrock sign-in keeps the default it had.
  */
-export function dev3ModelOrder<T extends LiveModel>(models: readonly T[], startup: { provider: string; id: string } | null): T[] {
-	const lead = startup ? models.find((model) => model.provider === startup.provider && model.id === startup.id) : undefined;
+export function dev3DefaultModel<T extends Dev3Model>(models: readonly T[], startup: { provider: string; id: string } | null): T | null {
+	const own = startup ? models.find((model) => model.provider === startup.provider && model.id === startup.id) : undefined;
+	if (own) return own;
+	const direct = (id: string) => models.find((model) => model.provider === DIRECT_CLAUDE_PROVIDER && model.id === id);
+	const opus56 = direct("claude-opus-5-6");
+	const newest = (sortLiveModelsNewestFirst(models.filter((model) => model !== opus56)) as T[])[0] ?? opus56;
+	if (!newest || newest.provider !== DIRECT_CLAUDE_PROVIDER) return newest ?? null;
+	return DIRECT_CLAUDE_DEFAULTS.map(direct).find((model) => model && !model.unlisted) ?? null;
+}
+
+/** The order a dev3 account's models are offered in: its default (`dev3DefaultModel`) first, then newest first. */
+export function dev3ModelOrder<T extends Dev3Model>(models: readonly T[], startup: { provider: string; id: string } | null): T[] {
+	const lead = dev3DefaultModel(models, startup);
 	const rest = sortLiveModelsNewestFirst(models.filter((model) => model !== lead)) as T[];
 	return lead ? [lead, ...rest] : rest;
 }

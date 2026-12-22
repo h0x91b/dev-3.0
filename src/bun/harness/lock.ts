@@ -164,6 +164,14 @@ export function runLockLive(dir: string, overrides: Partial<LockEnv> = {}): bool
 	return judgeLock(lockPath, readOwner(lockPath), { ...defaultEnv(), ...overrides }) === "live";
 }
 
+/** Another dev3 holds the task's turn: this one can start none until that ends. */
+export function runLockElsewhere(dir: string, overrides: Partial<LockEnv> = {}): boolean {
+	const env = { ...defaultEnv(), ...overrides };
+	const lockPath = join(dir, LOCK_FILE);
+	const owner = readOwner(lockPath);
+	return owner?.instance !== env.instance && judgeLock(lockPath, owner, env) === "live";
+}
+
 export function acquireRunLock(dir: string, runId: string, overrides: Partial<LockEnv> = {}): AcquireResult {
 	// The instance id is per module instance: a harness worker importing this would look like
 	// another dev3 with our pid, and take the host's live lock over at once.

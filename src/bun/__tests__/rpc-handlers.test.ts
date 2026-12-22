@@ -20645,7 +20645,12 @@ describe("handlers.createPullRequest", () => {
 		const prompt = typedText(guardedSends()[0]);
 		expect(prompt).toContain("dev3 pr create");
 		expect(prompt).toContain("--auto-merge");
-		expect(prompt).not.toContain("gh pr merge");
+		// On an unprotected base --auto merges ahead of CI, so the click alone must not arm it there.
+		expect(prompt).toContain("check that the base branch has required status checks");
+		expect(prompt).toContain("leave out --auto-merge");
+		expect(prompt).toContain("gh pr merge --squash --match-head-commit <SHA>");
+		expect(prompt).not.toContain("gh pr merge --auto");
+		expect(prompt).not.toContain("\n");
 	});
 
 	it("does not enable auto-merge in the default prompt", async () => {

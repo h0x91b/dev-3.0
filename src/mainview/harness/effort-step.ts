@@ -5,11 +5,16 @@ export function sortedLevels(levels: readonly HarnessThinkingLevel[]): HarnessTh
 	return [...levels].sort((a, b) => HARNESS_THINKING_LEVELS.indexOf(a) - HARNESS_THINKING_LEVELS.indexOf(b));
 }
 
-/** The model the next turn runs: the pick as the account keys it (`sameModelOn`, as the turn does), else the launch default. */
+/** The model the next turn runs: the pick as the account keys it (`sameModelOn`, as the turn does), else the account's default; undefined when it has none. */
 export function nextModelOf(choice: HarnessComposerChoice | null | undefined, models: HarnessModelOption[] | null | undefined): HarnessModelOption | undefined {
 	if (!choice) return undefined;
-	if (!choice.model) return models?.[0];
+	if (!choice.model) return models?.find((model) => model.isDefault);
 	return models ? sameModelOn(models, choice.model) : undefined;
+}
+
+/** The account has models but none it may default to: nothing goes until the user picks one. */
+export function mustPickModel(choice: HarnessComposerChoice | null | undefined, models: HarnessModelOption[] | null | undefined): boolean {
+	return !!choice && !choice.model && !!models?.length && !nextModelOf(choice, models);
 }
 
 /**

@@ -1,8 +1,8 @@
 /**
  * Checks a whole request, the history plus what was just added to it, before it leaves (GPT-6.3 Astra on a ChatGPT
- * sign-in). pi checks the history alone before a new message joins it, so the two together could pass every limit.
+ * sign-in, and any model under the user's own token limits). pi checks the history alone before a new message joins it, so the two together could pass every limit.
  */
-import { MIN_RESERVE_TOKENS } from "../../shared/harness-context-limits";
+import { answerReserve } from "../../shared/harness-context-budget";
 import type { PiModule } from "./turn";
 
 type Session = Awaited<ReturnType<PiModule["createAgentSession"]>>["session"];
@@ -21,7 +21,7 @@ const thousands = (tokens: number) => `${Math.round(tokens / 1_000)}k`;
  */
 export function oversizedError(size: number, model: Pick<Model, "contextWindow" | "name">, compacts: boolean): string {
 	const why = compacts ? "compacting the conversation did not make enough room" : "automatic compaction is off in this account's settings";
-	return `This request is about ${thousands(size)} tokens. dev3 sends ${model.name} at most ${thousands(model.contextWindow - MIN_RESERVE_TOKENS)}, to leave room for the answer, and ${why}. Nothing was sent. Send a shorter message, or run /compact first.`;
+	return `This request is about ${thousands(size)} tokens. dev3 sends ${model.name} at most ${thousands(model.contextWindow - answerReserve(model.contextWindow))}, to leave room for the answer, and ${why}. Nothing was sent. Send a shorter message, or run /compact first.`;
 }
 
 /** What the session's next request holds, as pi counts it: the last reply's own usage plus an estimate of what came since. */
@@ -45,7 +45,7 @@ export function guardRequestSize(pi: PiModule, session: Session, applies: (model
 		const model = session.model;
 		if (!model || !applies(model)) return update;
 		const settings = session.settingsManager.getCompactionSettings(model);
-		const most = model.contextWindow - MIN_RESERVE_TOKENS;
+		const most = model.contextWindow - answerReserve(model.contextWindow);
 		let size = requestTokens(pi, session);
 		let ready = update;
 		const compact = async () => {

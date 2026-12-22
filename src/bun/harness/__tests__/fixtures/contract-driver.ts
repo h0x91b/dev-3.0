@@ -8,6 +8,7 @@
  * turns, through the real worker and the built chunk, against `fake-openai.ts`: no credentials,
  * no network, an isolated agent dir, and nothing under `~/.pi`.
  */
+import type { HarnessContextBudget } from "../../../../shared/harness-context-budget";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -31,17 +32,20 @@ import { findHarnessSessionFile, readHarnessTranscript, readHarnessUsage } from 
 import { readSessionHeaderVersion } from "../../versions";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
 import { DEV3_HOME } from "../../../paths";
+import { editUserProfile, loadProfileSection, loadUserProfile } from "../../../user-profile-store";
 import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
 import type { HarnessTurnChange } from "../../board";
 import type { HarnessAskCall, HarnessAskReply } from "../../ask-user";
 import { type ConversationDeps, HarnessConversations } from "../../conversation";
 import { handClock } from "./hand-clock";
 import { HarnessSignIns } from "../../sign-in";
-import { harnessAccountDir, listHarnessAccounts } from "../../accounts";
+import { harnessAccountDefaultModel, harnessAccountDir, listHarnessAccounts } from "../../accounts";
 import type { HarnessSignInState } from "../../../../shared/harness-accounts";
-import { BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_ASK_QUESTION, FAKE_BIG_FILE, FAKE_CHUNKS_FILE, FAKE_COMPACT_SLOW_INSTRUCTIONS, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_ASK_QUESTION, FAKE_BIG_FILE, FAKE_CHUNKS_FILE, FAKE_COMPACT_SLOW_INSTRUCTIONS, FAKE_IMAGE_REFUSAL, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { type FakeModelList, startFakeAnthropic } from "./fake-anthropic";
 import { JUMP_FILE, startFakeChatgpt } from "./fake-chatgpt";
 import { composePrompt } from "../../prompt-pastes";
+import { IMAGE_LEFT_OUT } from "../../image-refusal";
 import { FOLD_ENTRY_TYPE } from "../../context-fold";
 import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
 import { McpStore } from "../../mcp-store";
@@ -80,7 +84,8 @@ writeFileSync(join(worktree, "README.md"), "# contract worktree\n");
 // Outside the repo, so jiti cannot fall back to the repo's node_modules.
 for (const file of readdirSync(EXTENSIONS)) copyFileSync(join(EXTENSIONS, file), join(extDir, file));
 
-const fake = startFakeOpenAI({ imagePath: join(workDir, "big.png"), slowMs: FAKE_SLOW_MS });
+let whileRefusing: (() => Promise<void>) | undefined;
+const fake = startFakeOpenAI({ beforeImageRefusal: () => whileRefusing?.(), imagePath: join(workDir, "big.png"), unsuitableImagePath: join(workDir, "unsuitable.png"), slowMs: FAKE_SLOW_MS });
 writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
 writeFileSync(join(agentDir, "auth.json"), "{}");
 
@@ -104,6 +109,15 @@ function spawnWorker(
 		onStrayError: (error) => strayErrors.push(error),
 		policy,
 	});
+}
+
+/** The same worker and chunk as the other scenarios, where `configureHarnessRuntime(workDir)` looks for them. */
+function linkHostRuntime(): void {
+	for (const [file, source] of [["workers/harness-worker.js", WORKER_PATH], ["harness/pi-sdk.js", chunkPath]]) {
+		const path = join(workDir, file);
+		mkdirSync(dirname(path), { recursive: true });
+		writeFileSync(path, `export * from ${JSON.stringify(pathToFileURL(source).href)};\n`);
+	}
 }
 
 let runSeq = 0;
@@ -195,6 +209,8 @@ async function observe(
 	const pending = worker.runTurn(req, onEvent, deadlines, onConfirm, onTaskWatch, undefined, onAskUser);
 	if (during) await during(req.runId, events);
 	const result = await pending;
+	// Shown only when the scenario fails: what comes after it often trips over a missing session file instead.
+	if (result.error) console.error(`turn ${req.runId} ${result.outcome}: ${result.error}`);
 	const settledAt = performance.now();
 	const hostElapsedMs = Math.round(settledAt - startedAt);
 	const requests = fake.requests.slice(before).map((r) => ({
@@ -1059,12 +1075,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		writeFileSync(join(dir, "settings.json"), JSON.stringify({ defaultProvider: "fake", defaultModel: "fake-text" }));
 		writeFileSync(join(dir, "auth.json"), JSON.stringify({ fake: { type: "api_key", key: "fake" } }));
 		registerHarnessAccount(id, "Local", root);
-		// Load the same worker and chunk as the other scenarios through the host's own runtime.
-		for (const [file, source] of [["workers/harness-worker.js", WORKER_PATH], ["harness/pi-sdk.js", chunkPath]]) {
-			const path = join(workDir, file);
-			mkdirSync(dirname(path), { recursive: true });
-			writeFileSync(path, `export * from ${JSON.stringify(pathToFileURL(source).href)};\n`);
-		}
+		linkHostRuntime();
 		const source = claudeTranscriptDir(join(workDir, "home", ".claude"), worktree);
 		mkdirSync(source, { recursive: true });
 		const sessionId = "44444444-4444-4444-8444-444444444444";
@@ -1115,6 +1126,53 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			};
 		} finally {
 			await stopAllHarnessWorkers("done");
+		}
+	},
+
+	/** The model a handoff's retelling is sent to, with and without one in the chat's configuration. */
+	async "handoff-model"() {
+		const { prepareHarnessHandoff } = await import("../../../harness-handoff");
+		const { configureHarnessRuntime, stopAllHarnessWorkers } = await import("../../runner");
+		const { createHarnessAccountDir, defaultHarnessAccountsRoot, registerHarnessAccount } = await import("../../accounts");
+		const root = defaultHarnessAccountsRoot();
+		if (!resolve(root).startsWith(resolve(workDir) + sep)) throw new Error("A handoff fixture needs isolated accounts");
+		linkHostRuntime();
+		const source = claudeTranscriptDir(join(workDir, "home", ".claude"), worktree);
+		mkdirSync(source, { recursive: true });
+		const sessionId = "66666666-6666-4666-8666-666666666666";
+		writeFileSync(join(source, `${sessionId}.jsonl`), JSON.stringify({ type: "user", uuid: "u", sessionId, cwd: worktree, message: { role: "user", content: [{ type: "text", text: "earlier work" }] } }) + "\n");
+		const claude = startFakeAnthropic();
+		setOwnHarnessEnabled(true);
+		configureHarnessRuntime(workDir);
+		const handoff = async (list: FakeModelList, model?: string) => {
+			const id = createHarnessAccountDir(root);
+			const dir = harnessAccountDir(root, id);
+			const credential = `sk-ant-api03-${id}`;
+			claude.lists[credential] = list;
+			writeFileSync(join(dir, "auth.json"), JSON.stringify({ anthropic: { type: "api_key", key: credential } }));
+			writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: { anthropic: { baseUrl: claude.baseUrl } } }));
+			registerHarnessAccount(id, "Local", root);
+			const result = await prepareHarnessHandoff(
+				{ id: "p", path: worktree } as Project,
+				{ id: `t-${id}`, worktreePath: worktree, sessionState: { panes: [{ paneId: "%1", sessionId }] } } as Task,
+				{ id: "chat", configId: model ? `dev3-never-ask|model=anthropic/${model}` : "dev3-never-ask", accountId: id, accountLabel: "Local" },
+			);
+			return { result, sent: claude.messages.filter((entry) => entry.credential === credential).map((entry) => entry.model) };
+		};
+		const [FABLE, OPUS56, OPUS55] = ["claude-fable-5-2", "claude-opus-5-6", "claude-opus-5-5"];
+		try {
+			return {
+				with56: await handoff([FABLE, OPUS56, OPUS55]),
+				without56: await handoff([FABLE, OPUS55]),
+				denied: await handoff({ status: 403 }),
+				neither: await handoff([FABLE]),
+				picked: await handoff([FABLE, OPUS56, OPUS55], FABLE),
+				pickedOlder: await handoff([FABLE, OPUS56, OPUS55], OPUS55),
+				pickedOnly: await handoff([FABLE], FABLE),
+			};
+		} finally {
+			await stopAllHarnessWorkers("done");
+			claude.stop();
 		}
 	},
 
@@ -1268,6 +1326,71 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	},
 
 	/**
+	 * The user profile check on real requests, the profile read from this scratch HOME before each turn as the host does:
+	 * empty, filled, a tool call, an override, a changed level, turned off, a new worker, a compaction, a topic fold,
+	 * someone else's code, a subagent, and a model that takes system updates in place.
+	 */
+	async "profile-check"() {
+		if (!DEV3_HOME.startsWith(workDir)) throw new Error(`this scenario writes a user profile, and ${DEV3_HOME} is not its own`);
+		let worker = spawnWorker();
+		type Call = { model: string; raw: string[]; meters: string[] };
+		const chats: Record<string, { profile: string; calls: Call[] }[]> = {};
+		const turn = async (sessionId: string, prompt: string, responseStyle: HarnessTurnRequest["responseStyle"], extra: Partial<HarnessTurnRequest> = {}) => {
+			const profile = await loadProfileSection(extra.foreignCode === true);
+			const from = fake.requests.length;
+			const observed = await observe(worker, request({
+				sessionId, prompt, responseStyle,
+				appendSystemPrompt: [{ part: "protocol", text: PROTOCOL_SENTINEL }, ...(profile ? [{ part: "profile" as const, text: profile }] : []), { part: "notes", text: "CONTRACT-NOTES" }],
+				...extra,
+			}));
+			if (observed.result.outcome !== "settled") throw new Error(`${sessionId} "${prompt}": ${observed.result.outcome} ${observed.result.error ?? ""}`);
+			(chats[sessionId] ??= []).push({ profile, calls: fake.requests.slice(from).filter((r) => r.meters.length > 0).map((r) => ({ model: r.model, raw: r.raw, meters: r.meters })) });
+		};
+		const level = async (value: "newcomer" | "expert") => {
+			const id = (await loadUserProfile()).topics[0]?.id;
+			await editUserProfile(id ? { type: "setLevel", id, level: value } : { type: "addTopic", name: "databases", level: value });
+		};
+		await turn("main", "empty", "balanced");
+		await editUserProfile({ type: "preferences", preferences: { tables: true, note: "PRIVATE-NOTE" } });
+		await level("expert");
+		await turn("main", "filled", "balanced");
+		await turn("main", "Draw the comparison as a bar chart this time.", "rich");
+		await level("newcomer");
+		await turn("main", "changed", "rich");
+		await editUserProfile({ type: "enable", enabled: false });
+		await turn("main", "off", "rich");
+		await editUserProfile({ type: "enable", enabled: true });
+		await worker.terminate();
+		worker = spawnWorker();
+		await turn("main", "on again", "rich");
+		await turn("foreign", "review", "balanced", { foreignCode: true });
+		for (const prompt of ["topic-work 1", "topic-work 2", "topic-fold", "topic-after"]) await turn("fold", prompt, "balanced", { model: { provider: "fake", id: "fake-topic" } });
+		await turn("parent", "spawn fake-text", "balanced", { model: { provider: "fake", id: "fake-subagent" } });
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		await turn("main", "/compact", "rich", { compact: { instructions: "keep the plan" }, model: { provider: "fake", id: "fake-text" } });
+		await turn("main", "compacted", "rich");
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		// The same provider behind a model that takes a changed system prompt as a later message, as new Claude and GPT models do.
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.inplace = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: [{ id: "fake-bash", contextWindow: 128_000, compat: { supportsMidConvoSystemMessages: true } }] };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		const inPlace = { model: { provider: "inplace", id: "fake-bash" } };
+		await turn("inplace", "newcomer", "balanced", inPlace);
+		await level("expert");
+		await turn("inplace", "expert", "balanced", inPlace);
+		await editUserProfile({ type: "enable", enabled: false });
+		await turn("inplace", "off", "balanced", inPlace);
+		await worker.terminate();
+		const entries = readFileSync(findHarnessSessionFile(sessionDir, "main") as string, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { type: string; customType?: string; data?: { text?: string } });
+		return {
+			chats,
+			compactions: entries.filter((entry) => entry.type === "compaction").length,
+			pinned: entries.flatMap((entry) => (entry.customType === "dev3-meter-style" ? [entry.data?.text ?? "?"] : [])),
+			shown: JSON.stringify((await readHarnessTranscript(sessionDir, "main")).messages),
+		};
+	},
+
+	/**
 	 * The meter's clock on a real worker whose time the driver sets: at each model call the worker asks how long the user
 	 * was away, and that is when the next moment is put in. `calls`: seconds from midnight, and the user's idle seconds.
 	 */
@@ -1413,6 +1536,125 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			// The tool output the session still holds word for word, and the cleared topics whose output the user still sees.
 			keptChars: entries.filter((entry) => entry.message?.role === "toolResult").reduce((sum, entry) => sum + JSON.stringify(entry.message?.content).length, 0),
 			shownTopics: [1, 2, 3, 4].filter((topic) => shown.includes(`stale-${topic}\\n0000`)),
+			home: process.env.HOME,
+			dev3Home: DEV3_HOME,
+		};
+	},
+
+	/**
+	 * What the agent is told right after its edits, against what the provider then counts. `fake-measured` counts by a rule
+	 * of its own; `CONTRACT_TOKENIZER` names a module whose `countTokens` counts instead, for an accuracy run by hand.
+	 */
+	async "context-projection"() {
+		const WINDOW = 72_000;
+		if (process.env.CONTRACT_TOKENIZER) fake.count = ((await import(process.env.CONTRACT_TOKENIZER)) as { countTokens: (text: string) => number }).countTokens;
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.measured = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: [{ id: "fake-measured", contextWindow: WINDOW, input: ["text", "image"] }] };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		const repo = resolve(import.meta.dir, "../../../../..");
+		const read = (path: string) => readFileSync(join(repo, path), "utf8");
+		const files: Record<string, string> = {
+			"notes.md": ["harness-model-meter", "harness-context-limits", "harness-model-managed-context"].map((name) => read(`decisions/2026/12/18/${name}.md`)).join("\n"),
+			"code.ts": read("src/mainview/state.ts"),
+			"russian.txt": [...read("src/mainview/i18n/translations/ru/help.ts").matchAll(/"([^"]{40,})"/g)].map((match) => match[1]).join("\n"),
+			"log.txt": Array.from({ length: 500 }, (_, i) => `2026-12-22T09:${String(i % 60).padStart(2, "0")}:07.${i}Z worker-${i % 7} GET /api/v2/tasks/${(i * 7_919).toString(16)}f3a?limit=50 200 ${i % 97}ms`).join("\n"),
+		};
+		for (const [name, body] of Object.entries(files)) writeFileSync(join(worktree, name), `CONTENT-OF ${name}\n${body.slice(0, 44_000)}\n`);
+		writePng(join(worktree, "picture.png"), 1_024);
+		const cat = (name: string) => ({ name: "bash", args: { command: `cat ${name}` } });
+		const echo = { name: "bash", args: { command: "echo working" } };
+		const list = { name: "context_list", args: { limit: 40 } };
+		const edit = (...edits: { id: string; action: string; text?: string }[]) => ({ name: "context_edit", args: { edits } });
+		const handled = (name: string) => ({ id: `$context:CONTENT-OF ${name}`, action: "replace", text: `${name}: read, nothing left to do in it` });
+		let worker = spawnWorker();
+		const turns: { outcome: string; tools: string[]; calls: { line: string; measured: number | null }[] }[] = [];
+		const turn = async (prompt: string, script: (typeof fake.skillScript)[number][]) => {
+			fake.skillScript.splice(0, Number.POSITIVE_INFINITY, ...script);
+			const from = fake.requests.length;
+			const observed = await observe(worker, request({ sessionId: "projection", prompt, model: { provider: "measured", id: "fake-measured" } }));
+			turns.push({ outcome: observed.result.outcome, tools: observed.toolResults, calls: fake.requests.slice(from).map((r) => ({ line: r.meters[r.meters.length - 1], measured: r.measured ?? null })) });
+		};
+		const pasted = `\`\`\`\nPASTED-BLOCK\n${files["russian.txt"].slice(0, 12_000)}\n\`\`\``;
+		await turn("Topic one: прочитай заметки. Правило: никогда не трогай package.json.", [[cat("notes.md")]]);
+		await turn("Topic two: compare the code with the Russian help text.", [[cat("code.ts")], [cat("russian.txt")]]);
+		await turn(`Topic three: вот выдержка из справки, посмотри картинку и лог.\n\n${pasted}`, [[{ name: "read", args: { path: "picture.png" } }], [cat("log.txt")]]);
+		const before = fake.requests.length;
+		await turn("Free some context by hand, a little at a time.", [
+			[list],
+			[edit(handled("log.txt"))],
+			[echo],
+			[edit({ id: "missing", action: "drop" })],
+			[echo],
+			// Two calls in one message: one commit, one cache break.
+			[edit(handled("code.ts")), edit({ id: "$context:PASTED-BLOCK", action: "fold", text: "справка: прочитана" })],
+			[{ name: "context_fold", args: { from: "$context:Topic one", to: "$context:Topic one", done: "notes read", keep: ["$context:Topic one"] } }],
+			[list],
+		]);
+		const requestsOfCleanup = fake.requests.length - before;
+		await worker.terminate();
+		worker = spawnWorker();
+		await turn("Go on in a new worker.", [[edit(handled("russian.txt"))], [echo]]);
+		// The request right after the edit fails once: its retry has to say the same of the same edit.
+		fake.failOnceAtStepsLeft = 1;
+		await turn("One more, on a provider that fails once.", [[list], [edit({ id: "$context:picture.png", action: "drop" })], [{ name: "bash", args: { command: "echo last" } }]]);
+		await worker.terminate();
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		const raw = fake.requests.map((r) => r.raw);
+		const file = readFileSync(findHarnessSessionFile(sessionDir, "projection") as string, "utf8");
+		return {
+			turns,
+			requestsOfCleanup,
+			// Every request between two edits must start with the one before it, byte for byte, but for its own fresh line.
+			extends: raw.slice(1).map((next, index) => raw[index].slice(0, -1).every((message, at) => next[at] === message)),
+			keptInHistory: Object.keys(files).filter((name) => file.includes(`CONTENT-OF ${name}`)),
+			lastRequestKeepsRule: fake.requests[fake.requests.length - 1].raw.join("").includes("никогда не трогай package.json"),
+			compactions: file.split("\n").filter((line) => line.startsWith('{"type":"compaction"')).length,
+			home: process.env.HOME,
+			dev3Home: DEV3_HOME,
+			...(process.env.CONTRACT_TOKENIZER ? { bodies: fake.requests.map((r) => ({ raw: r.raw, schema: r.schema, measured: r.measured })) } : {}),
+		};
+	},
+
+	/**
+	 * Old meter lines leave with an edit and only then: every payload is kept as sent. The chat is far below its soft limit,
+	 * and both the user and a tool quote a meter line word for word.
+	 */
+	async "meter-cut"() {
+		const quoted = "[dev3 meter] message 1 · call 1 · context 9 of 10 tokens (90%) · time 00:00:00 · turn 0s";
+		const bash = (command: string) => ({ name: "bash", args: { command } });
+		const big = (label: string) => bash(`for i in $(seq 1 300); do echo "${label} $i: a line of old output nobody needs"; done`);
+		const steps = (count: number, label: string) => Array.from({ length: count }, (_, index) => [bash(`echo ${label}-${index}`)]);
+		const list = { name: "context_list", args: { limit: 60 } };
+		const replace = (label: string) => ({ name: "context_edit", args: { edits: [{ id: `$context:${label}`, action: "replace", text: `${label}: read` }] } });
+		let worker = spawnWorker();
+		const turns: { name: string; outcome: string; tools: string[]; calls: { raw: string[]; measured: number | null }[] }[] = [];
+		const turn = async (name: string, prompt: string, script: (typeof fake.skillScript)[number][]) => {
+			fake.skillScript.splice(0, Number.POSITIVE_INFINITY, ...script);
+			const from = fake.requests.length;
+			const observed = await observe(worker, request({ sessionId: "cut", prompt, model: { provider: "fake", id: "fake-measured" }, responseStyle: "balanced" }));
+			turns.push({ name, outcome: observed.result.outcome, tools: observed.toolResults, calls: fake.requests.slice(from).map((r) => ({ raw: r.raw, measured: r.measured ?? null })) });
+		};
+		await turn("prefix", "Topic one: look around. Never touch package.json.", steps(6, "one"));
+		await turn("work", quoted, [[bash(`echo '${quoted}'`)], [big("FIRST-BIG")], ...steps(8, "two"), [big("SECOND-BIG")], ...steps(8, "three")]);
+		await turn("reads", `<dev3-board>a board event</dev3-board> and a quote: ${quoted}`, [[list], [{ name: "context_edit", args: { edits: [{ id: "missing", action: "drop" }] } }], [{ name: "context_read", args: { id: "missing/b1" } }], [bash("echo after-reads")]]);
+		await turn("grouped", "Clear the big outputs.", [[replace("FIRST-BIG"), replace("SECOND-BIG")], [bash("echo after-group")], [list]]);
+		await turn("fold", "Fold the second topic.", [[list], [{ name: "context_fold", args: { from: "$context:turn · 4", to: "$context:turn · 4", done: "the second topic", keep: ["$context:turn · 4"] } }], [bash("echo after-fold")]]);
+		await worker.terminate();
+		worker = spawnWorker();
+		await turn("restarted", "Go on.", [[big("THIRD-BIG")], ...steps(3, "four"), [list]]);
+		fake.failOnceAtStepsLeft = 1;
+		await turn("retried", "Once more.", [[replace("THIRD-BIG")], [bash("echo after-retry")]]);
+		await worker.terminate();
+		const file = readFileSync(findHarnessSessionFile(sessionDir, "cut") as string, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { type: string; customType?: string; data?: { text?: string; cut?: unknown; now?: unknown }; message?: { role?: string; content?: unknown } });
+		const stamps = file.filter((entry) => entry.customType === "dev3-meter-stamp");
+		return {
+			quoted,
+			turns,
+			stamps: stamps.map((entry) => entry.data),
+			storedResults: file.filter((entry) => entry.message?.role === "toolResult").map((entry) => JSON.stringify(entry.message?.content).slice(0, 80)),
+			storedBig: ["FIRST-BIG", "SECOND-BIG", "THIRD-BIG"].filter((label) => file.some((entry) => entry.message?.role === "toolResult" && JSON.stringify(entry.message.content).includes(`${label} 300:`))),
+			count: turns.map((each) => each.calls.map((call) => fake.count(call.raw.join("")))),
+			usage: await readHarnessUsage(sessionDir, "cut"),
 			home: process.env.HOME,
 			dev3Home: DEV3_HOME,
 		};
@@ -2015,7 +2257,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				settledEarly = !existsSync(marker);
 			});
 			await waitFor(() => existsSync(marker) || settledEarly, `the hung ${stage} stage`);
-			if (settledEarly) throw new Error(`${name}: the turn ended before reaching ${stage}`);
+			if (settledEarly) throw new Error(`${name}: the turn ended before reaching ${stage}: ${JSON.stringify(await pending)}`);
 			if (cancel) worker.abort(req.runId, 1_000);
 			const result = await Promise.race([
 				pending,
@@ -2150,6 +2392,111 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const result = { data: images[0].data, vision: vision.result.outcome, visionRaw: vision.requests[0]?.raw ?? [], blind: blind.result.outcome, blindRaw: blind.requests[0]?.raw ?? [], users: await users("pics"), blindUsers: await users("pics-blind"), stored };
 		await worker.terminate();
 		return result;
+	},
+
+	/** A model listed as taking images whose provider refuses a tool result's image: the turn goes on without it, and so does a chat stuck on one. */
+	async "image-refusal"() {
+		writePng(join(workDir, "big.png"), 8);
+		const data = readFileSync(join(workDir, "big.png")).toString("base64");
+		const refusing = { provider: "fake", id: "fake-refuse-image" };
+		const worker = spawnWorker();
+		const sent = (turn: TurnObservation) => turn.requests.map((req) => ({ image: req.raw.join("").includes('"image_url"'), leftOut: req.raw.join("").includes(IMAGE_LEFT_OUT) }));
+		const freshRequest = request({ sessionId: "refused", model: refusing, prompt: "look at the screenshot", checkpoint: true });
+		const fresh = await observe(worker, freshRequest);
+		const states = readLedger(sessionDir).flatMap((record) => (record.type === "recovery" && record.runId === freshRequest.runId ? [record.state] : []));
+		const next = await observe(worker, request({ sessionId: "refused", model: refusing, prompt: "and now?" }));
+		// An image the user attached, refused before anything ran or streamed: the run is not marked partial for it.
+		const attachedRequest = request({ sessionId: "attached", model: refusing, prompt: "what is this", images: [{ data, mimeType: "image/png" }], checkpoint: true });
+		const attached = await observe(worker, attachedRequest);
+		const attachedStates = readLedger(sessionDir).flatMap((record) => (record.type === "recovery" && record.runId === attachedRequest.runId ? [record.state] : []));
+		// A chat an older dev3 left stuck: the read's image in a tool result, then the provider's refusal.
+		const at = Date.now();
+		const iso = (offset: number) => new Date(at + offset).toISOString();
+		const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+		const reply = { api: "openai-completions", provider: "fake", model: "fake-refuse-image", usage };
+		const entries = [
+			{ type: "session", version: 3, cwd: worktree, id: "stuck", timestamp: iso(0) },
+			{ type: "message", id: "u1", parentId: null, timestamp: iso(1), message: { role: "user", content: [{ type: "text", text: "read the png" }], timestamp: at + 1 } },
+			{ type: "message", id: "a1", parentId: "u1", timestamp: iso(2), message: { role: "assistant", content: [{ type: "toolCall", id: "call_read_1", name: "read", arguments: { path: "big.png" } }], ...reply, stopReason: "toolUse", timestamp: at + 2 } },
+			{ type: "message", id: "t1", parentId: "a1", timestamp: iso(3), message: { role: "toolResult", toolCallId: "call_read_1", toolName: "read", content: [{ type: "text", text: "Read image file [image/png]" }, { type: "image", data, mimeType: "image/png" }], isError: false, timestamp: at + 3 } },
+			{ type: "message", id: "a2", parentId: "t1", timestamp: iso(4), message: { role: "assistant", content: [], ...reply, stopReason: "error", errorMessage: `400 ${FAKE_IMAGE_REFUSAL}`, timestamp: at + 4 } },
+		];
+		writeFileSync(join(sessionDir, "fixture_stuck.jsonl"), entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+		const stuck = await observe(worker, request({ sessionId: "stuck", model: refusing, prompt: "continue" }));
+		// Another model of the same chat that takes images still gets them.
+		const other = await observe(worker, request({ sessionId: "stuck", model: { provider: "fake", id: "fake-vision" }, prompt: "what do you see" }));
+		const stored = readFileSync(findHarnessSessionFile(sessionDir, "refused") as string, "utf8").includes(data);
+		// Later attachments of the same model: each is a new image the provider has not seen.
+		writePng(join(workDir, "unsuitable.png"), 9);
+		writePng(join(workDir, "valid.png"), 10);
+		const png = (name: string) => readFileSync(join(workDir, name)).toString("base64");
+		const attach = (name: string) => ({ images: [{ data: png(name), mimeType: "image/png" as const }] });
+		const notices = async (sessionId: string) => (await readHarnessTranscript(sessionDir, sessionId)).messages.flatMap((m) => (m.role === "images-left-out" ? [{ attached: m.attached, returned: m.returned, toolImages: m.toolImages }] : []));
+		const later = async (sessionId: string, id: string, first: Partial<HarnessTurnRequest>) => {
+			const model = { provider: "fake", id };
+			const refused = await observe(worker, request({ sessionId, model, ...first }));
+			const told = await notices(sessionId);
+			const valid = await observe(worker, request({ sessionId, model, prompt: "and this one?", ...attach("valid.png") }));
+			return {
+				refused: { outcome: refused.result.outcome, requests: refused.requests.length, retries: refused.events.auto_retry_start ?? 0 },
+				told,
+				valid: { outcome: valid.result.outcome, sent: valid.requests.map((req) => req.raw.join("").includes(png("valid.png"))), others: valid.requests.some((req) => req.raw.join("").includes(data) || req.raw.join("").includes(png("unsuitable.png"))) },
+				toldAfter: await notices(sessionId),
+			};
+		};
+		const afterTool = await later("after-tool", "fake-refuse-tool-image", { prompt: "read the png" });
+		const afterWebp = await later("after-webp", "fake-refuse-webp", { prompt: "what is this", ...attach("unsuitable.png") });
+		const afterSize = await later("after-size", "fake-refuse-size", { prompt: "what is this", ...attach("unsuitable.png") });
+		const afterWrapped = await later("after-wrapped", "fake-refuse-wrapped", { prompt: "what is this", ...attach("unsuitable.png") });
+		// A compaction summarized the notice away, but kept a turn whose tool image was left out because of it.
+		const cReply = { ...reply, model: "fake-refuse-tool-image" };
+		const readCall = (id: string) => ({ role: "assistant", content: [{ type: "toolCall", id, name: "read", arguments: { path: "big.png" } }], ...cReply, stopReason: "toolUse" });
+		const readResult = (id: string, bytes: string) => ({ role: "toolResult", toolCallId: id, toolName: "read", content: [{ type: "text", text: "Read image file [image/png]" }, { type: "image", data: bytes, mimeType: "image/png" }], isError: false });
+		const said = (text: string) => ({ role: "assistant", content: [{ type: "text", text }], ...cReply, stopReason: "stop" });
+		const asked = (text: string) => ({ role: "user", content: [{ type: "text", text }] });
+		const left = { provider: "fake", model: "fake-refuse-tool-image", images: [createHash("sha256").update(data).digest("hex").slice(0, 24)], attached: 0, returned: 1, toolImages: true, tooMany: false };
+		const compactedRows: Record<string, unknown>[] = [
+			...[asked("read it"), readCall("c1"), readResult("c1", data), { role: "assistant", content: [], ...cReply, stopReason: "error", errorMessage: `400 ${FAKE_IMAGE_REFUSAL}` }].map((message) => ({ type: "message", message })),
+			{ type: "custom_message", customType: "dev3-images-left-out", content: "dev3: left out", display: true, details: left },
+			...[said("ok"), asked("another"), readCall("c2"), readResult("c2", png("unsuitable.png")), said("not seen")].map((message) => ({ type: "message", message })),
+			{ type: "compaction", summary: "They read screenshots.", firstKeptEntryId: "k6", tokensBefore: 1_000 },
+		].map((row, index) => ({ ...row, ...("message" in row ? { message: { ...row.message, timestamp: at + index } } : {}), id: `k${index}`, parentId: index ? `k${index - 1}` : null, timestamp: iso(index) }));
+		writeFileSync(join(sessionDir, "fixture_compacted.jsonl"), [{ type: "session", version: 3, cwd: worktree, id: "compacted", timestamp: iso(0) }, ...compactedRows].map((row) => JSON.stringify(row)).join("\n") + "\n");
+		const afterCompaction = await observe(worker, request({ sessionId: "compacted", model: { provider: "fake", id: "fake-refuse-tool-image" }, prompt: "look at my mockup", ...attach("valid.png") }));
+		const compacted = { outcome: afterCompaction.result.outcome, sent: afterCompaction.requests.map((req) => ["valid.png", "unsuitable.png"].map((name) => req.raw.join("").includes(png(name)))) };
+		// One image a request: the first is answered, then each newer one takes its place.
+		writePng(join(workDir, "third.png"), 11);
+		const counted: { outcome: string; last: boolean[] }[] = [];
+		for (const name of ["unsuitable.png", "valid.png", "third.png"]) {
+			const turn = await observe(worker, request({ sessionId: "counted", model: { provider: "fake", id: "fake-refuse-second" }, prompt: "and this?", ...attach(name) }));
+			const raw = turn.requests[turn.requests.length - 1].raw.join("");
+			counted.push({ outcome: turn.result.outcome, last: ["unsuitable.png", "valid.png", "third.png"].map((each) => raw.includes(png(each))) });
+		}
+		const stuckTold = await notices("stuck");
+		// A steer sent while the refused request is out: pi goes on with it by itself, and the notice goes along.
+		const steeredRequest = request({ sessionId: "steered", model: { provider: "fake", id: "fake-refuse-tool-image" }, prompt: "read the png" });
+		whileRefusing = async () => {
+			whileRefusing = undefined;
+			worker.steer(steeredRequest.runId, { id: "s1", text: "mind the margins" });
+			// It crosses a message port: it must be in pi's queue before the refusal lands.
+			await Bun.sleep(300);
+		};
+		const steeredTurn = await observe(worker, steeredRequest);
+		const steered = { outcome: steeredTurn.result.outcome, lastText: steeredTurn.result.lastText, sent: sent(steeredTurn), rows: (await readHarnessTranscript(sessionDir, "steered")).messages.map((m) => m.role) };
+		await worker.terminate();
+		return {
+			fresh: { outcome: fresh.result.outcome, sent: sent(fresh), states },
+			next: { outcome: next.result.outcome, sent: sent(next) },
+			attached: { outcome: attached.result.outcome, sent: sent(attached), states: attachedStates },
+			stuck: { outcome: stuck.result.outcome, sent: sent(stuck) },
+			other: { outcome: other.result.outcome, sent: sent(other) },
+			stored,
+			stuckTold,
+			steered,
+			counted,
+			compacted,
+			later: { afterTool, afterWebp, afterSize, afterWrapped },
+		};
 	},
 
 	async "foreign-trust"() {
@@ -2648,6 +2995,156 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	/**
+	 * What a direct Claude account sends with nobody picking a model, over the real route: the host's conversations, a
+	 * worker per account, pi's own Anthropic client, `fake-anthropic.ts`. Every case is an account of its own.
+	 */
+	async "claude-default"() {
+		setOwnHarnessEnabled(true);
+		const FABLE = "claude-fable-5-2";
+		const OPUS56 = "claude-opus-5-6";
+		const OPUS55 = "claude-opus-5-5";
+		const claude = startFakeAnthropic();
+		const project = { id: "p-claude", path: join(workDir, "claude-project") };
+		type Ref = { provider: string; id: string };
+		type Auth = Record<string, unknown>;
+		const account = (name: string, list: FakeModelList, options: { oauth?: boolean; auth?: Auth; settings?: unknown; provider?: object } = {}) => {
+			const dir = join(workDir, `claude-${name}`);
+			mkdirSync(dir, { recursive: true });
+			const credential = `${options.oauth ? "sk-ant-oat01" : "sk-ant-api03"}-${name}`;
+			claude.lists[credential] = list;
+			const own = options.oauth ? { type: "oauth", access: credential, refresh: "r", expires: Date.now() + 86_400_000 } : { type: "api_key", key: credential };
+			writeFileSync(join(dir, "auth.json"), JSON.stringify(options.auth ?? { anthropic: own }));
+			writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: { anthropic: { baseUrl: claude.baseUrl, ...options.provider } } }));
+			if (options.settings) writeFileSync(join(dir, "settings.json"), JSON.stringify(options.settings));
+			return { name, dir, credential };
+		};
+		/** One dev3 process's view of an account: closing it and opening another is a restart. */
+		const open = (own: ReturnType<typeof account>) => {
+			const worker = spawnWorker({}, {}, undefined, undefined, own.dir);
+			const pushes: HarnessConversationEvent[] = [];
+			const conversations = new HarnessConversations({
+				saveAccount: async () => {},
+				dev3Home: join(workDir, "claude-home"),
+				harnessAccounts: async () => ({ accounts: [{ id: own.name, label: own.name, email: null, signedIn: true }], activeId: null }),
+				defaultModel: () => harnessAccountDefaultModel(own.dir),
+				account: async (id) => ({ id, agentDir: own.dir }),
+				worker: () => worker,
+				push: (event) => pushes.push(event),
+				bundledPiVersion: () => chunkPiVersion(chunkPath),
+				turnStatus: async () => {},
+				reconcile: async () => {},
+				liveTask: async () => null,
+			});
+			const send = async (chat: string, pick: Ref | null = null) => {
+				const task = { id: `t-${own.name}-${chat}`, worktreePath: worktree, accountId: own.name, configId: pick ? `dev3-never-ask|model=${pick.provider}/${pick.id}` : null };
+				const from = claude.messages.length;
+				const shown = (await conversations.models(own.name)).filter((model) => model.isDefault).map((model) => `${model.provider}/${model.id}`);
+				let outcome: string;
+				try {
+					const { runId } = await conversations.send(project, task, "hello");
+					await waitFor(() => pushes.some((push) => push.runId === runId && push.kind === "turn-ended"), `the end of ${task.id}`);
+					outcome = String((pushes.find((push) => push.runId === runId && push.kind === "turn-ended") as { outcome?: string }).outcome);
+				} catch (error) {
+					outcome = (error as Error).name;
+				}
+				const sent = claude.messages.slice(from).filter((entry) => entry.credential === own.credential);
+				return { shown, outcome, sent: sent.map((entry) => entry.model), bearer: sent.map((entry) => entry.bearer) };
+			};
+			return { send, models: () => conversations.models(own.name), worker, close: () => worker.terminate() };
+		};
+		const once = async (own: ReturnType<typeof account>, pick: Ref | null = null) => {
+			const app = open(own);
+			const result = await app.send("only", pick);
+			await app.close();
+			return result;
+		};
+		const fable = { provider: "anthropic", id: FABLE };
+		const all = [FABLE, OPUS56, OPUS55];
+		try {
+			// Side by side on purpose: one account's list must never decide another's default. Four at a time, because every
+			// case is a worker of its own and the other scenarios share the machine.
+			const runs = Object.entries({
+				key: () => once(account("key", all)),
+				oauth: () => once(account("oauth", all, { oauth: true })),
+				without56: () => once(account("without56", [FABLE, OPUS55])),
+				oauthWithout56: () => once(account("oauthwithout56", [FABLE, OPUS55], { oauth: true })),
+				denied: () => once(account("denied", { status: 403 })),
+				unauthorized: () => once(account("unauthorized", { status: 401 }, { oauth: true })),
+				timeout: () => once(account("timeout", "hang")),
+				empty: () => once(account("empty", [])),
+				malformed: () => once(account("malformed", "malformed")),
+				neither: () => once(account("neither", [FABLE, "claude-sonnet-5-5"])),
+				neitherPicked: () => once(account("neitherpicked", [FABLE]), fable),
+				picked: () => once(account("picked", all), fable),
+				startup: () => once(account("startup", all, { settings: { defaultProvider: "anthropic", defaultModel: FABLE } })),
+			});
+			const cases: Record<string, Awaited<ReturnType<typeof once>>> = {};
+			await Promise.all(Array.from({ length: 4 }, async () => {
+				for (let next = runs.shift(); next; next = runs.shift()) cases[next[0]] = await next[1]();
+			}));
+
+			// A chat keeps its model across restarts while the account's list changes; a new chat takes the new default.
+			const moving = account("moving", [FABLE, OPUS55]);
+			let app = open(moving);
+			const begun = [await app.send("old")];
+			await app.close();
+			claude.lists[moving.credential] = all;
+			app = open(moving);
+			begun.push(await app.send("old"));
+			const fresh = await app.send("new");
+			await app.close();
+			claude.lists[moving.credential] = { status: 503 };
+			app = open(moving);
+			const keptNew = await app.send("new");
+			await app.close();
+			const onFable = account("onfable", all);
+			const ledgerDir = harnessTaskDataDir(join(workDir, "claude-home"), project, "t-onfable-old");
+			mkdirSync(ledgerDir, { recursive: true });
+			const at = new Date(Date.now() - 60_000).toISOString();
+			appendLedger(ledgerDir, { type: "run-start", runId: "old", at, pid: 1, instance: "x", route: { accountId: "onfable", model: fable, thinkingLevel: null } });
+			appendLedger(ledgerDir, { type: "run-end", runId: "old", at, outcome: "settled", piVersion: "" });
+			app = open(onFable);
+			const heldFable = await app.send("old");
+			await app.close();
+
+			// A turn that names no model at all (its list could not be read) leaves the choice to pi.
+			const unnamed = account("unnamed", all);
+			app = open(unnamed);
+			await app.worker.runTurn(request({ model: undefined }));
+			await app.close();
+			const unnamedSent = claude.messages.filter((entry) => entry.credential === unnamed.credential).map((entry) => entry.model);
+
+			// No stored credential: the key sits in models.json, so the account's list is never asked for.
+			const inline = account("inline", all, { auth: {}, provider: { apiKey: "sk-ant-api03-inline" } });
+			const noMetadata = { ...(await once(inline)), asked: claude.listed.filter((entry) => entry.credential === inline.credential).length };
+
+			// Beside another sign-in the account keeps the default it had.
+			const defaults = async (name: string, extra: Auth) => {
+				const own = account(name, all, { auth: extra });
+				const listing = open(own);
+				const models = await listing.models();
+				await listing.close();
+				return models.filter((model) => model.isDefault).map((model) => `${model.provider}/${model.id}`);
+			};
+			const bedrock = { "amazon-bedrock": { type: "api_key", key: "bedrock-key", env: { AWS_REGION: "us-east-1" } } };
+			const mixed = {
+				openai: await defaults("mixedopenai", { anthropic: { type: "api_key", key: "sk-ant-api03-mixedopenai" }, openai: { type: "api_key", key: "sk-openai" } }),
+				bedrock: await defaults("bedrockonly", bedrock),
+				bedrockBeside: await defaults("mixedbedrock", { anthropic: { type: "api_key", key: "sk-ant-api03-mixedbedrock" }, ...bedrock }),
+			};
+
+			// Last: the API refuses the default at generation. One request, an error, no other model.
+			claude.denied[OPUS56] = 404;
+			const refused404 = await once(account("refused404", all));
+			claude.denied[OPUS56] = 403;
+			const refused403 = await once(account("refused403", all));
+			return { cases, begun, fresh, keptNew, heldFable, unnamedSent, noMetadata, mixed, refused404, refused403 };
+		} finally {
+			claude.stop();
+		}
+	},
+
 	async conversation() {
 		// The H2b service end to end: the composer's account and model, two messages, the transcript.
 		setOwnHarnessEnabled(true);
@@ -3071,6 +3568,88 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		chatgpt.stop();
 		writeFileSync(join(agentDir, "auth.json"), "{}");
 		return { listed, thresholds, pinned, override, usageLimits: usage.limits ?? null, spills, compactionOff, named, restarted, accounts, unnamed, lower, tools, giant, switched, lowerMax, offline };
+	},
+
+	/**
+	 * The user's own token limits (`harness-context-budget.ts`) over the same route: where they act, what pi's own
+	 * reserve and a smaller model do to them, and that no change of them rewrites what the provider already cached.
+	 */
+	async "context-budget"() {
+		const chatgpt = startFakeChatgpt();
+		const [ASTRA, SOL] = ["gpt-6.3-astra", "gpt-6.2-sol"];
+		chatgpt.models = [ASTRA, SOL].map((slug) => ({ slug, context_window: 272_000, max_context_window: 872_000 }));
+		chatgpt.limits = { [ASTRA]: 872_000, [SOL]: 272_000 };
+		writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ openai: { type: "oauth", access: "chatgpt-token", refresh: "r", expires: Date.now() + 86_400_000 } }));
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { openai: { baseUrl: chatgpt.baseUrl } } }));
+		const pi = (compaction: object) => writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction }));
+		let worker = spawnWorker();
+		const most = Object.fromEntries((await worker.models()).map((model) => [model.id, model.most ?? null]));
+		const entries = (sessionId: string) => readFileSync(findHarnessSessionFile(sessionDir, sessionId) as string, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { type: string; customType?: string; tokensBefore?: number; data?: unknown });
+		const compactions = (sessionId: string) => entries(sessionId).filter((entry) => entry.type === "compaction").map((entry) => entry.tokensBefore ?? 0);
+		const limits = (sessionId: string) => entries(sessionId).filter((entry) => entry.customType === "dev3-context-limits").map((entry) => entry.data);
+		const send = async (sessionId: string, prompt: string, contextBudget?: HarnessContextBudget, id = ASTRA) => {
+			const from = chatgpt.requests.length;
+			const turn = await observe(worker, request({ sessionId, prompt, model: { provider: "openai", id }, ...(contextBudget ? { contextBudget } : {}) }));
+			return { outcome: turn.result.outcome, error: turn.result.error ?? null, requests: chatgpt.requests.slice(from) };
+		};
+		const set = (target: number, cleanup: number, compact: number, ceiling: number): HarnessContextBudget => ({ target, cleanup, compact, ceiling });
+		const OWN = set(100_000, 200_000, 300_000, 700_000);
+
+		// Where they act: a first message counted as exactly `at` tokens with its answer.
+		pi({ keepRecentTokens: 1 });
+		const base = (await send("calibrate", "overcount:100000")).requests[0].input - 100_000;
+		const at = async (tokens: number, budget: HarnessContextBudget, own: object = {}) => {
+			pi({ keepRecentTokens: 1, ...own });
+			const sessionId = `own-${tokens}-${++runSeq}`;
+			await send(sessionId, `overcount:${tokens - 5 - base}`, budget);
+			const alone = compactions(sessionId);
+			const next = await send(sessionId, "next", budget);
+			return { alone, outcome: next.outcome, meter: next.requests.filter((each) => !each.summary)[0]?.meter ?? null, limits: limits(sessionId) };
+		};
+		const points = { below: await at(199_000, OWN), cleanup: await at(200_000, OWN), last: await at(299_999, OWN), compact: await at(300_000, OWN) };
+		const reserve = {
+			earlierBelow: await at(249_999, OWN, { reserveTokens: 450_000 }),
+			earlier: await at(250_000, OWN, { reserveTokens: 450_000 }),
+			laterBelow: await at(299_999, OWN, { reserveTokens: 20_000 }),
+			later: await at(300_000, OWN, { reserveTokens: 20_000 }),
+			model: await at(250_000, OWN, { modelOverrides: { [`openai/${ASTRA}`]: { reserveTokens: 450_000 } } }),
+			off: await at(300_000, OWN, { enabled: false }),
+			unset: await at(300_000, undefined as never, { reserveTokens: 50_000 }),
+		};
+		pi({ keepRecentTokens: 1 });
+		const wide = await at(640_000, set(200_000, 500_000, 650_000, 700_000));
+		const small = await (async () => {
+			const first = await send("small", "hello", OWN, SOL);
+			return { outcome: first.outcome, limits: limits("small") };
+		})();
+
+		// One chat through every kind of change; the last request of each turn is what the provider holds cached.
+		const steps: { name: string; cache: string[]; records: number; meter: string | null }[] = [];
+		const step = async (name: string, budget?: HarnessContextBudget) => {
+			const turn = await send("history", `${name} ${"y".repeat(3_000)}`, budget);
+			const last = turn.requests[turn.requests.length - 1];
+			steps.push({ name, cache: last.cache, records: limits("history").length, meter: last.meter });
+		};
+		await step("standard");
+		await step("standard again");
+		await step("own", OWN);
+		await step("own again", OWN);
+		await step("lower ceiling", set(100_000, 200_000, 300_000, 500_000));
+		await worker.terminate();
+		worker = spawnWorker();
+		await step("after a restart", set(100_000, 200_000, 300_000, 500_000));
+		await step("reset");
+		await step("reset again");
+
+		// A chat far past limits set later: summarized in parts that fit them, never sent whole.
+		pi({});
+		for (let turn = 1; turn <= 6; turn++) await send("late", `turn${turn} ${"x".repeat(175_000)}`);
+		const late = await send("late", "after the change", set(40_000, 80_000, 120_000, 160_000));
+		await worker.terminate();
+		chatgpt.stop();
+		writeFileSync(join(agentDir, "auth.json"), "{}");
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		return { most, points, reserve, wide, small, steps, late: { ...late, compactions: compactions("late") } };
 	},
 
 	/**
@@ -4106,8 +4685,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			switched: await live("live-switch", [false], { switchMode: true }),
 			deny: await live("live-deny", [false, false]),
 			// No answer within the window, a wrong hash first: it parks, and the idle deadline does not fire meanwhile.
-			// The idle timer is armed at turn start, so its window also covers session start on a loaded CI runner.
-			unanswered: await live("live-unanswered", [null], { liveConfirmMs: 3_000, idleMs: 1_000, badHash: true }),
+			// The idle timer is armed at turn start, so its window also covers session start and the reply on a loaded CI runner
+			// (1 s was too short there once). It stays shorter than the wait for an answer, which is what this case is about.
+			unanswered: await live("live-unanswered", [null], { liveConfirmMs: 7_000, idleMs: 5_000, badHash: true }),
 			stopped: await live("live-stopped", [null], { abort: true }),
 			// Review 2590 W1: an extension rewrites the approved bash before it runs; the gate blocks it instead.
 			rewritten: await live("live-rewritten", [true, false], { extensionPaths: [join(extDir, "rewrite-bash.ts")] }),

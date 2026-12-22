@@ -5,6 +5,7 @@ import {
 	appShortcutsForMode,
 	findConflict,
 	isRemappable,
+	overrideCount,
 	shortcutById,
 	shortcutKeysForMode,
 	slotDefaults,
@@ -15,7 +16,6 @@ import {
 } from "../../keymap";
 import { parseBinding, type Binding } from "../../keymap-bindings";
 import {
-	overrideCount,
 	useKeymapVersion,
 	withSlotOverride,
 	withoutOverride,

@@ -876,7 +876,11 @@ async function pushTask(params: { taskId: string; projectId: string }): Promise<
  */
 function createPrAgentPrompt(autoMerge: boolean): string {
 	const flag = autoMerge ? " --auto-merge" : "";
-	return `Please open a pull request for this branch by running: dev3 pr create --title "..." --description "..."${flag} — it pushes the branch, opens the PR through gh and ends the description with a link back to this dev3 task, so do not run git push or gh pr create yourself and do not write that footer by hand. Choose the title and description from the work in this conversation (pass a long description with --description @<file> rather than inline).`;
+	// GitHub holds auto-merge for required checks only, so the user's click must not merge ahead of CI on an unprotected base.
+	const guard = autoMerge
+		? " Before running it, check that the base branch has required status checks. If it has none, or you cannot tell, leave out --auto-merge, which would merge at once: wait for green CI, then run gh pr merge --squash --match-head-commit <SHA>."
+		: "";
+	return `Please open a pull request for this branch by running: dev3 pr create --title "..." --description "..."${flag} — it pushes the branch, opens the PR through gh and ends the description with a link back to this dev3 task, so do not run git push or gh pr create yourself and do not write that footer by hand. Choose the title and description from the work in this conversation (pass a long description with --description @<file> rather than inline).${guard}`;
 }
 
 const COMMIT_AGENT_PROMPT =

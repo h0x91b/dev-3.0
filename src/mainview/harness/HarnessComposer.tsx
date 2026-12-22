@@ -1,21 +1,21 @@
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { takeHandoffInstruction } from "./chat-selection";
-import { type ClipboardEvent, type DragEvent, type MutableRefObject, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { defaultEffortOf, HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerAccount, type HarnessComposerState, type HarnessMessageImage, type HarnessModelOption, type HarnessPastedPart, type HarnessModelRef, type HarnessQueue, type HarnessQueuedMessage, type HarnessQueueItem, type HarnessThinkingLevel, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES, MAX_PROMPT_PASTES } from "../../shared/harness-conversation";
+import { type ClipboardEvent, type DragEvent, type MutableRefObject, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerAccount, type HarnessComposerState, type HarnessMessageImage, type HarnessModelOption, type HarnessPastedPart, type HarnessModelRef, type HarnessQueue, type HarnessQueuedMessage, type HarnessQueueItem, type HarnessThinkingLevel, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES, MAX_PROMPT_PASTES } from "../../shared/harness-conversation";
 import { useT, type TranslationKey } from "../i18n";
 import { api, getRpcConnectionState } from "../rpc";
 import { RPC_STATUS_EVENT } from "../diagnostics";
 import { _resetHarnessModels, cachedHarnessModels, loadHarnessModels } from "./model-lists";
-import { effortLabelKey } from "./effort-labels";
-import { nextModelOf, stepEffort } from "./effort-step";
-import { usePendingEffort } from "./usePendingEffort";
+import { mustPickModel, nextModelOf } from "./effort-step";
 import type { Route } from "../state";
 import { isMac, isRemote, isTouchPrimary } from "../utils/platform";
 import { matchesShortcut, paletteShortcutKeys } from "../keymap";
 import { type ComposerCommandName, completeSuggestion, composerSuggestions, matchModel, matchThinkingLevel, parseComposerCommand, suggestionToken, type ComposerSuggestion } from "./composer-commands";
 import { HARNESS_COLUMN } from "./column";
 import { COMPOSER_ROW_GAP, HIT_ICON, PILL_HIT_TARGET, ROUND_HIT_TARGET, TOUCH_TARGET } from "./touch-target";
-import ComposerUsageMeter from "./ComposerUsageMeter";
+import ComposerUsageMeter, { liveContext } from "./ComposerUsageMeter";
+import { withBudget } from "./context-limits";
+import type { SaveContextLimits } from "./HarnessContextLimits";
 import { _resetUsageLive, refreshHarnessUsage, useHarnessUsage } from "./usage-live";
 import HarnessAccountName from "./HarnessAccountName";
 import HarnessSettingsChip, { type SettingsChipOpen } from "./HarnessSettingsChip";
@@ -29,10 +29,12 @@ import { toast } from "../toast";
 import { chipText, editedPaste, overMessageLimit, pasteRefusal, type TrayPaste, trayPaste, trayPastesFromMessage, windowRefusal } from "./composer-pastes";
 import { AttachmentTray } from "./AttachmentTray";
 import { chatTextScaleStyle, useChatTextScale } from "./chat-text-size";
+import { HarnessSleepCard } from "./HarnessSleepCard";
 import HarnessQueueTray, { type SteerRecallOutcome } from "./HarnessQueueTray";
 import HarnessStashStrip from "./HarnessStashStrip";
 import { HarnessIcon } from "./HarnessIcon";
 import { caretOnFirstLine, caretOnLastLine, type HistoryPrompt } from "./composer-keys";
+import { useKeypadLineBreak } from "./keypad-line-break";
 import { _resetComposerStash, MAX_STASHED_DRAFTS, popStashedDraft, stashDraft, stashedDrafts } from "./composer-stash";
 import { _resetSkillList, reloadHarnessSkills, type SkillReload, useHarnessSkills } from "./skill-list";
 import { CHAT_DRAFT_STORAGE_PREFIX, noteDraftProject, registerUnsentDraftSource, unsentDraftsChanged } from "./unsent-drafts";
@@ -318,9 +320,12 @@ interface HarnessComposerProps {
 	approvalPending?: boolean;
 	/** How the last turn ended: one that never sent its prompt gives this window's message back. */
 	lastEnd?: HarnessTurnEnd | null;
-	/** The task is hibernated: the composer offers Wake instead of sending. */
+	/** The task is hibernated: the user's Send wakes it and delivers the message; nothing else here does. */
 	hibernated?: boolean;
+	/** Wakes the task without a message. */
 	onWake?: () => Promise<void>;
+	/** Terminal agents share this task: the sleep card says they stay stopped. */
+	terminalAgents?: boolean;
 	onMode: (mode: import("../../shared/dev3-agent").Dev3Mode) => Promise<void>;
 	/** A model for the next turns (null: the account's default). */
 	onModel: (model: HarnessModelRef | null) => Promise<void>;
@@ -328,6 +333,8 @@ interface HarnessComposerProps {
 	onAccount: (accountId: string, model: HarnessModelRef | null, level: HarnessThinkingLevel | null) => Promise<void>;
 	/** An effort for the next turns (null: the account's default). */
 	onThinkingLevel: (level: HarnessThinkingLevel | null) => Promise<void>;
+	/** Saves the token limits of every chat or of this one. */
+	onContextBudget?: SaveContextLimits;
 	navigate: (route: Route) => void;
 	/** The message box, for the view to focus once the decision dock empties. */
 	inputRef?: RefObject<HTMLTextAreaElement | null>;
@@ -336,8 +343,10 @@ interface HarnessComposerProps {
 	/** Edit the newest message (↑ in an empty box); absent while it cannot be edited. */
 	onEditLast?: () => void;
 	onEditEnd?: () => void;
-	/** A message went into the conversation: the view shows where it lands. A queued one is not in it yet. */
-	onSent?: () => void;
+	/** The user sends a message; the returned call says it went into the conversation, not for one kept in the queue. */
+	onSending?: () => () => void;
+	/** The host refused a Send because a turn this view does not know runs: the view reads the conversation again. */
+	onBehind?: () => void;
 	/** Opens the search over this chat. */
 	findRef?: RefObject<OpenChatSearch | null>;
 	/** Set by the composer: images dropped anywhere on the conversation land in its tray. */
@@ -349,7 +358,7 @@ interface HarnessComposerProps {
 }
 const NO_HISTORY: readonly HistoryPrompt[] = [];
 
-function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onMode, onModel, onAccount, onThinkingLevel, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, onSent, dropRef, stopRef, findRef, history = NO_HISTORY }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, terminalAgents = false, onMode, onModel, onAccount, onThinkingLevel, onContextBudget, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, onSending, onBehind, dropRef, stopRef, findRef, history = NO_HISTORY }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => textDraft(taskId));
 	const [images, setImages] = useState<TrayImage[]>(() => attachmentDrafts.get(taskId)?.images ?? []);
@@ -382,8 +391,10 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const [usageOpen, setUsageOpen] = useState(0);
 	const openChip = (view: SettingsChipOpen["view"], focus?: SettingsChipOpen["focus"]) => setChipOpen((current) => ({ view, focus, n: (current?.n ?? 0) + 1 }));
 	const listId = useId();
+	const sleepNoteId = useId();
 	const ownInputRef = useRef<HTMLTextAreaElement>(null);
 	const inputRef = givenInputRef ?? ownInputRef;
+	useKeypadLineBreak(inputRef);
 	const { choice, account } = composer;
 	const accounts = composer.accounts ?? NO_ACCOUNTS;
 	// The settings chip also stands in for an account that can no longer run, when another one can.
@@ -565,7 +576,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		setRefused([]);
 		return true;
 	};
-	const attachable = !!choice && !newerVersion && !hibernated;
+	const attachable = !!choice && !newerVersion;
 	// The note above the box says why; the tray points at it rather than the drop doing nothing.
 	const refuseFiles = (files: File[]) => files.length > 0 && setRefused(["unavailable"]);
 	useEffect(() => {
@@ -770,28 +781,13 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const chooseThinkingLevel = (level: HarnessThinkingLevel | null) => {
 		onThinkingLevel(level).catch((err) => setError(t("harness.effortChangeFailed", { error: String((err as Error)?.message ?? err) })));
 	};
-	// Shift+↑/↓ steps lead the saved level, so the chip and the next press never read a stale one.
-	const effortSteps = usePendingEffort(choice?.thinkingLevel ?? null);
-	const [effortSaid, setEffortSaid] = useState("");
-	const shownChoice = choice && effortSteps.current !== choice.thinkingLevel ? { ...choice, thinkingLevel: effortSteps.current } : choice;
-	/** One effort step for the next message; false when the model has no effort, so the key keeps selecting text. */
-	const stepEffortBy = (direction: 1 | -1): boolean => {
-		const model = nextModelOf(choice, models);
-		const levels = model?.thinkingLevels ?? [];
-		if (!choice || levels.length <= 1) return false;
-		const level = stepEffort(levels, effortSteps.latest.current, defaultEffortOf(model, choice.effortDefaults), direction);
-		if (level !== undefined && effortSteps.pick(level)) {
-			chooseThinkingLevel(level);
-			setEffortSaid(t("harness.effortNow", { level: t(effortLabelKey(level)) }));
-		}
-		return true;
-	};
 	// The chip needs the model's name, window and effort levels: listed once per account, then on each open.
 	useEffect(() => {
 		if (choice && !cachedHarnessModels(choice.accountId)) void loadModels();
 	}, [choice?.accountId]);
 
-	const writable = !!choice && !newerVersion && !hibernated;
+	const writable = !!choice && !newerVersion;
+	const pickModel = writable && mustPickModel(choice, models);
 
 	// The file explorer's Insert path, addressed to the task: a chat on screen takes it at the caret.
 	// A chat tab mounts only while selected, and then the task's terminal (background) does not listen.
@@ -799,7 +795,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	insertPath.current = (inserted) => {
 		const input = inputRef.current;
 		if (!input) return;
-		if (!writable) return void toast.info(t(hibernated ? "harness.insertPathUnavailable" : "harness.insertPathBlocked"));
+		if (!writable) return void toast.info(t("harness.insertPathBlocked"));
 		const current = textRef.current;
 		const start = Math.min(input.selectionStart ?? current.length, current.length);
 		const end = Math.min(input.selectionEnd ?? start, current.length);
@@ -831,7 +827,8 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	};
 	// Text typed after a paste can still pass the limit: Send waits, and the tray says why (review 2701 W1).
 	const overLimit = pastes.length > 0 && overMessageLimit(text, pastes);
-	const chosenModel = nextModelOf(choice, models);
+	const nextModel = nextModelOf(choice, models);
+	const chosenModel = useMemo(() => withBudget(nextModel, composer.contextBudgets), [nextModel, composer.contextBudgets]);
 	// A turn that found its provider takes less than the listed window: the list says so from then on, so it is read again.
 	const ranWindow = chosenModel?.chatgptAstra && usage?.model?.id === chosenModel.id ? usage.limits?.window : undefined;
 	useEffect(() => {
@@ -840,7 +837,8 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	// Checked again on every model switch: the same draft goes to a model whose context holds it.
 	const tooBig = overLimit ? null : windowRefusal(text, pastes, chosenModel);
 	const overAttachments = overAttachmentLimits({ images, pastes });
-	const canSend = !handoffPending && writable && !running && !sending && !loadingAttachments && !overLimit && !tooBig && overAttachments.length === 0 && (text.trim().length > 0 || images.length > 0 || pastes.length > 0);
+	// An edit rewrites the conversation, which a sleeping task does not do: it waits in the box for the wake.
+	const canSend = !handoffPending && writable && !(editing && hibernated) && !running && !sending && !loadingAttachments && !overLimit && !tooBig && overAttachments.length === 0 && (text.trim().length > 0 || images.length > 0 || pastes.length > 0);
 	// An edit is a message, and so is anything with attachments: `/compact` and the other commands are not offered in its place.
 	const typedCommand = editing ? null : parseComposerCommand(text);
 	// `/reload-skills` never becomes a message: what is attached stays in the tray for the next one.
@@ -964,6 +962,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	};
 
 	const sendEdit = async (edit: HarnessEdit) => {
+		const landed = onSending?.();
 		setSending(true);
 		setError(null);
 		sent.set(taskId, { text, images, pastes, runId: null });
@@ -975,7 +974,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			const mine = sent.get(taskId);
 			if (mine?.text === text) mine.runId = runId;
 			setSentRunId(runId);
-			onSent?.();
+			landed?.();
 			endEdit();
 		} catch (err) {
 			sent.delete(taskId);
@@ -1042,13 +1041,14 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	// The host steers it into the running turn, queues it when the turn cannot take it, or sends it when the turn ended.
 	const steer = async () => {
 		if (!canSteer) return;
+		const landed = onSending?.();
 		setSending(true);
 		setError(null);
 		sent.set(taskId, { text, images, pastes, runId: null });
 		try {
 			const result = await api.request.steerHarnessMessage({ projectId, taskId, text, ...payload() });
 			clearDraft();
-			onSent?.();
+			if (result.mode !== "queued") landed?.();
 			if (result.mode === "sent") {
 				rememberSentImages(taskId, result.runId, images);
 				const mine = sent.get(taskId);
@@ -1193,10 +1193,13 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			return;
 		}
 		if (command) {
+			// Compacting is a turn of its own, not a message: it never wakes the task.
+			if (hibernated && command.name === "compact") return setError(t("harness.compactAsleep"));
 			if (canRun) await runCommand(command.name, command.args);
 			return;
 		}
 		if (!canSend) return;
+		const landed = onSending?.();
 		setSending(true);
 		setError(null);
 		// Enter right after an account pick sends on that account: never ahead of its save, never after it failed.
@@ -1207,7 +1210,14 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		}
 		sent.set(taskId, { text, images, pastes, runId: null });
 		try {
-			const result = await api.request.sendHarnessMessage({ projectId, taskId, text, ...payload() });
+			const result = await api.request.sendHarnessMessage({ projectId, taskId, text, ...payload(), ...(hibernated ? { wake: true as const } : {}) });
+			// A turn this view missed: nothing left the box, and the fresh read brings Steer and Queue.
+			if ("busy" in result) {
+				sent.delete(taskId);
+				setError(t("harness.sendBusy"));
+				onBehind?.();
+				return;
+			}
 			clearDraft();
 			// dev3 restarts for an update: the message waits in the queue and goes once it is back.
 			if ("queued" in result) {
@@ -1215,7 +1225,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 				return;
 			}
 			const { runId } = result;
-			onSent?.();
+			landed?.();
 			rememberSentImages(taskId, runId, images);
 			const mine = sent.get(taskId);
 			if (mine?.text === text) mine.runId = runId;
@@ -1251,7 +1261,8 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 
 	const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
 		if (suggesting && !e.nativeEvent.isComposing) {
-			if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+			// Shift+arrows select text here as in any field, the open menu included.
+			if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !e.shiftKey) {
 				e.preventDefault();
 				const step = e.key === "ArrowDown" ? 1 : -1;
 				setActiveIndex((active + step + suggestions.length) % suggestions.length);
@@ -1282,13 +1293,6 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			e.preventDefault();
 			stashOrRestore();
 			return;
-		}
-		if (writable && !e.nativeEvent.isComposing) {
-			const direction = matchesShortcut(e.nativeEvent, "harness-effort-up", { typing: false }) ? 1 : matchesShortcut(e.nativeEvent, "harness-effort-down", { typing: false }) ? -1 : 0;
-			if (direction && stepEffortBy(direction)) {
-				e.preventDefault();
-				return;
-			}
 		}
 		// Tab with a draft while the agent works: the message waits for after this run. An empty box keeps Tab for focus.
 		if (steering && !e.nativeEvent.isComposing && matchesShortcut(e.nativeEvent, "harness-queue", { typing: false })) {
@@ -1374,22 +1378,8 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 						{t("harness.newerVersion")}
 					</p>
 				)}
-				{hibernated && (
-					<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-2" data-testid="harness-hibernated">
-						<span className="text-pretty">{t("harness.hibernated")}</span>
-						{onWake && (
-							<button
-								type="button"
-								disabled={waking}
-								className="px-2.5 py-1 text-xs"
-								onClick={() => void wake()}
-							>
-								{t("harness.wake")}
-							</button>
-						)}
-					</div>
-				)}
-				{!choice && !hibernated && (
+				{hibernated && <HarnessSleepCard id={sleepNoteId} terminalAgents={terminalAgents} waking={waking || sending} onWake={onWake && (() => void wake())} />}
+				{!choice && (
 					<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-2" data-testid="harness-no-account">
 						<span>{t(NO_ACCOUNT_MESSAGE[account?.status ?? "none"])}</span>
 						{/* Settings can sign an account in; another signed-in account is one pick away in the settings chip. */}
@@ -1404,6 +1394,14 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 						)}
 					</div>
 				)}
+				{pickModel && !running && (
+					<div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-2" data-testid="harness-pick-model">
+						<span className="text-pretty">{t("harness.modelMustPick")}</span>
+						<button type="button" className="px-2.5 py-1 text-xs" onClick={() => openChip("model")}>
+							{t("harness.modelChoose")}
+						</button>
+					</div>
+				)}
 				{editing && (
 					<div className="flex items-center gap-2 text-xs text-fg-2" data-testid="harness-editing">
 						<span id="harness-editing-note" className="min-w-0 flex-1 text-pretty">{t("harness.editing")}</span>
@@ -1413,7 +1411,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 					</div>
 				)}
 				<div className="relative flex flex-col">
-				<HarnessQueueTray projectId={projectId} taskId={taskId} queue={queue} running={running} onError={setError} onRestore={restoreEdit} onRecall={recall} recalling={recallingOf(taskId)} />
+				<HarnessQueueTray projectId={projectId} taskId={taskId} queue={queue} running={running} asleep={hibernated} onError={setError} onRestore={restoreEdit} onRecall={recall} recalling={recallingOf(taskId)} />
 				<div
 					className={`relative flex flex-col gap-1 rounded-[22px] border border-edge bg-raised p-1.5 shadow-[0_10px_30px_rgb(var(--dev3-shadow)/0.14)] transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-[3px] focus-within:ring-accent/15 ${dragging ? "ring-2 ring-accent/60" : ""}`}
 					data-testid="harness-composer-box"
@@ -1459,9 +1457,6 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 					<div className="px-1 pt-1 empty:hidden">
 						<AttachmentTray conversation={`${projectId}/${taskId}`} images={images} pastes={pastes} refused={[...new Set([...refused, ...overAttachments, ...(overLimit ? ["messageTotal" as const] : [])])]} tooBig={tooBig} blindModel={blindModel} onRemoveImage={removeImage} onRemovePaste={removePaste} onEditPaste={editPaste} />
 					</div>
-					<span className="sr-only" aria-live="polite" data-testid="harness-effort-announce">
-						{effortSaid}
-					</span>
 					<textarea
 						ref={inputRef}
 						rows={1}
@@ -1475,11 +1470,11 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 						onKeyDown={onKeyDown}
 						onPaste={onPaste}
 						aria-label={t("harness.composerLabel")}
-						aria-describedby={[editing ? "harness-editing-note" : "", error ? "harness-send-error" : ""].filter(Boolean).join(" ") || undefined}
+						aria-describedby={[hibernated ? sleepNoteId : "", editing ? "harness-editing-note" : "", error ? "harness-send-error" : ""].filter(Boolean).join(" ") || undefined}
 						aria-autocomplete="list"
 						aria-controls={suggesting ? listId : undefined}
 						aria-activedescendant={suggesting ? `${listId}-${active}` : undefined}
-						placeholder={t(questionPending ? "harness.besideQuestionPlaceholder" : approvalPending ? "harness.approvalPlaceholder" : running && !editing ? "harness.steerPlaceholder" : "harness.composerPlaceholder")}
+						placeholder={t(questionPending ? "harness.besideQuestionPlaceholder" : approvalPending ? "harness.approvalPlaceholder" : running && !editing ? "harness.steerPlaceholder" : hibernated ? "harness.asleepPlaceholder" : "harness.composerPlaceholder")}
 						className="max-h-[11rem] min-h-[2.75rem] w-full resize-none !border-0 !bg-transparent px-2 pb-1 pt-2 font-mono text-base placeholder:truncate focus:shadow-none focus-visible:outline-none sm:text-chat"
 						style={chatTextScaleStyle(textScale)}
 						data-testid="harness-composer-input"
@@ -1516,7 +1511,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 								/>
 								<HarnessSettingsChip
 									account={account}
-									choice={shownChoice}
+									choice={choice}
 									accounts={accounts}
 									onAccount={chooseAccount}
 									models={models}
@@ -1529,10 +1524,13 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 									onMode={onMode}
 									onModel={chooseModel}
 									onThinkingLevel={chooseThinkingLevel}
+									contextBudgets={composer.contextBudgets}
+									contextTokens={liveContext(usage)?.tokens ?? null}
+									onContextBudget={onContextBudget}
 									open={chipOpen}
 									triggerClassName={PILL_HIT_TARGET}
 								/>
-								<ComposerUsageMeter usage={usage} usageError={usageError} contextWindow={chosenModel?.contextWindow} onOpen={() => void refreshHarnessUsage(projectId, taskId)} openSignal={usageOpen} />
+								<ComposerUsageMeter usage={usage} usageError={usageError} model={chosenModel} onOpen={() => void refreshHarnessUsage(projectId, taskId)} openSignal={usageOpen} />
 							</>
 						)}
 						{switchable && (
@@ -1544,7 +1542,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 								models={null}
 								modelsFailed={false}
 								running={running}
-								disabled={newerVersion || hibernated}
+								disabled={newerVersion}
 								onOpen={() => {}}
 								mode={composer.mode}
 								modeLocked={composer.modeLocked}
@@ -1604,6 +1602,17 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 							>
 								<HarnessIcon name="stopDisc" className="size-2.5 text-fg-2" />
 								{t("harness.stop")}
+							</button>
+						) : hibernated && !editing ? (
+							<button
+								type="button"
+								onClick={() => void send()}
+								disabled={!canSend && !canRun}
+								className={`primary flex h-8 shrink-0 items-center gap-1.5 !rounded-full !px-3 !py-0 text-sm ${PILL_HIT_TARGET}`}
+								data-testid="harness-send"
+							>
+								<HarnessIcon name="send-horizontal" className="size-3.5" />
+								{t(sending ? "harness.waking" : command ? "harness.send" : "harness.wakeAndSend")}
 							</button>
 						) : (
 							<button

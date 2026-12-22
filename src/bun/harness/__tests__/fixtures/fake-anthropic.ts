@@ -1,0 +1,60 @@
+/**
+ * The Anthropic API on 127.0.0.1: `GET /v1/models` answers what the test set for the caller's credential, and
+ * `POST /v1/messages` streams one short reply, or refuses a model the test denied. Every request is recorded with the
+ * credential it came with, so a test can tell which account sent which model.
+ */
+
+/** What `GET /v1/models` answers for one credential. */
+export type FakeModelList = string[] | { status: number } | "hang" | "malformed";
+
+export interface FakeAnthropic {
+	baseUrl: string;
+	/** By credential (an API key or a bearer token). */
+	lists: Record<string, FakeModelList>;
+	/** Models a generation is refused for, with the HTTP status. */
+	denied: Record<string, number>;
+	messages: { credential: string; bearer: boolean; model: string }[];
+	listed: { credential: string; bearer: boolean }[];
+	stop(): void;
+}
+
+const SSE = (model: string) =>
+	[
+		{ type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 5, output_tokens: 1 } } },
+		{ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+		{ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "answered" } },
+		{ type: "content_block_stop", index: 0 },
+		{ type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 2 } },
+		{ type: "message_stop" },
+	]
+		.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+		.join("");
+
+export function startFakeAnthropic(): FakeAnthropic {
+	const fake: Omit<FakeAnthropic, "baseUrl" | "stop"> = { lists: {}, denied: {}, messages: [], listed: [] };
+	const server = Bun.serve({
+		port: 0,
+		hostname: "127.0.0.1",
+		idleTimeout: 60,
+		async fetch(req) {
+			const path = new URL(req.url).pathname;
+			const bearer = req.headers.get("authorization")?.replace(/^Bearer /, "");
+			const from = { credential: bearer ?? req.headers.get("x-api-key") ?? "", bearer: bearer !== undefined };
+			if (req.method === "GET" && path === "/v1/models") {
+				fake.listed.push(from);
+				const list = fake.lists[from.credential] ?? { status: 401 };
+				if (list === "hang") await new Promise((resolve) => setTimeout(resolve, 20_000));
+				if (list === "malformed") return Response.json({ models: "none" });
+				if (!Array.isArray(list)) return Response.json({ type: "error" }, { status: typeof list === "object" ? list.status : 504 });
+				return Response.json({ data: list.map((id) => ({ type: "model", id })), has_more: false });
+			}
+			if (req.method !== "POST" || path !== "/v1/messages") return new Response("not found", { status: 404 });
+			const { model } = (await req.json()) as { model: string };
+			fake.messages.push({ ...from, model });
+			const status = fake.denied[model];
+			if (status) return Response.json({ type: "error", error: { type: status === 404 ? "not_found_error" : "permission_error", message: `model: ${model}` } }, { status });
+			return new Response(SSE(model), { headers: { "content-type": "text/event-stream" } });
+		},
+	});
+	return Object.assign(fake, { baseUrl: `http://127.0.0.1:${server.port}`, stop: () => void server.stop(true) });
+}

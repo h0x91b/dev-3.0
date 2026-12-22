@@ -1,6 +1,8 @@
 import type { ChatHandoff } from "./harness-chats";
+import type { HarnessDiscussion, HarnessDiscussionPart } from "./harness-discussions";
 import type { HarnessMcpProblem } from "./harness-mcp";
 import type { HarnessContextManifest } from "./harness-context";
+import type { HarnessContextBudgets, ModelContext } from "./harness-context-budget";
 import type { HarnessSignInKind } from "./harness-accounts";
 
 /**
@@ -130,7 +132,7 @@ export type HarnessInboxOrigin = "user" | HarnessAgentMessagePart;
  * One piece of a user-role turn. Only the host makes an `agent-message` part, from what it recorded when it
  * delivered that message; text that merely looks like an envelope stays `text`.
  */
-export type HarnessUserPart = { kind: "text"; text: string } | HarnessAgentMessagePart | HarnessPastedPart | HarnessQuestionPart;
+export type HarnessUserPart = { kind: "text"; text: string } | HarnessAgentMessagePart | HarnessPastedPart | HarnessQuestionPart | HarnessDiscussionPart;
 
 /**
  * Text the user pasted as a chip (A2): it went to the model inside the prompt, and the host matched it against its own
@@ -310,6 +312,20 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				stopped?: never;
 		  }
 		| {
+				/** The provider refused images for this model, so dev3 left them out. Plain-text readers keep the original. */
+				role: "images-left-out";
+				/** Whether any was the user's own attachment, and any a tool's. */
+				attached: boolean;
+				returned: boolean;
+				/** The model takes no image from a tool in this chat: later ones are left out too. */
+				toolImages: boolean;
+				/** The request held more images than the provider takes: the oldest are left out. */
+				tooMany: boolean;
+				blocks: [{ kind: "text"; text: string }];
+				error?: never;
+				stopped?: never;
+		  }
+		| {
 				/** pi summarized what came before for the model (`/compact`, or its own limit); the messages stay here. */
 				role: "compaction";
 				/** The context's size before, when pi recorded it. */
@@ -363,6 +379,28 @@ export interface HarnessApprovalBinding {
 	argsHashes: string[];
 }
 
+/** One decision of a decision sheet: options to pick from, or none for the user's own words. */
+export interface HarnessQuestionItem {
+	question: string;
+	options: string[];
+	/** Any number of options may be picked, not one. */
+	multiple?: true;
+	/** The option the agent advises: marked, never picked for the user. */
+	recommended?: string;
+}
+
+/** The answer to one item: option indexes, the user's own words, or both. */
+export interface HarnessQuestionPick {
+	options: number[];
+	text?: string;
+}
+
+/** What dev3 adds for the agent under the answer to a picture question whose file is no longer what the user saw. */
+export const changedPictureNote = (path: string, copy: string): string => `[dev3] ${path} changed after the user was asked. The picture they chose: ${copy}`;
+
+/** An answer as the user gave it, without that note: the chat shows it as their own words. */
+export const answerWithoutNote = (answer: string): string => answer.replace(/\n\n\[dev3\] [^\n]+ changed after the user was asked\. The picture they chose: [^\n]+$/, "");
+
 /** A question that no longer waits. `undelivered`: the user answered, and the agent has not read it yet. */
 export interface HarnessSettledQuestion {
 	id: string;
@@ -373,6 +411,12 @@ export interface HarnessSettledQuestion {
 	/** Why the agent withdrew it. */
 	reason?: string;
 	undelivered?: true;
+	/** From the host's record, for a decision sheet and a picture question: the transcript may clip the call. */
+	options?: string[];
+	items?: HarnessQuestionItem[];
+	pictures?: number;
+	/** What was picked: one entry per item, or one for a picture question. */
+	picks?: HarnessQuestionPick[];
 }
 
 /** An open question the agent asked with `ask_user`: only its own card, or a call naming its id, answers it. */
@@ -383,6 +427,10 @@ export interface HarnessQuestion {
 	question: string;
 	/** Short answers to pick from; empty when the answer is free text. */
 	options: string[];
+	/** A decision sheet: every item is answered, all in one go. `options` is empty then. */
+	items?: HarnessQuestionItem[];
+	/** How many pictures it shows, one per option, read by index (`readHarnessQuestionPicture`). */
+	pictures?: number;
 	at?: string;
 	/** The agent's turn is held for the answer until then. */
 	waitUntil?: string;
@@ -420,6 +468,24 @@ export interface HarnessModelOption extends HarnessModelRef {
 	images?: true;
 	/** GPT-6.3 Astra on a ChatGPT sign-in: it runs dev3's own window and token limits (`CHATGPT_ASTRA_LIMITS`). */
 	chatgptAstra?: true;
+	/** Where the next turn on it cleans up and compacts; only beside `chatgptAstra`. */
+	limits?: HarnessUsageLimits;
+	/** What a chat with no model picked runs on this account. No model has it when the user must pick one. */
+	isDefault?: true;
+	/** Its standard token limits and what the user's own may reach; absent with an unknown window. */
+	context?: ModelContext;
+}
+
+/** What saving token limits did; `changed`: another window saved first, so nothing was written and `composer` is the current state. */
+export interface HarnessContextBudgetSaved {
+	composer: HarnessComposerState;
+	changed: boolean;
+}
+
+/** Token limits were saved: the set every chat shares, and the exception of the one chat it was saved from. */
+export interface HarnessContextBudgetChange {
+	taskId: string;
+	budgets: HarnessContextBudgets;
 }
 
 /**
@@ -519,6 +585,8 @@ export interface HarnessComposerChoice {
 	accountId: string;
 	/** Null: pi starts on the account's own default. */
 	model: HarnessModelRef | null;
+	/** `model` is the one the chat already runs on Default, not a pick. */
+	heldModel?: true;
 	/** Null: the account's default effort (its settings), else pi's. */
 	thinkingLevel: HarnessThinkingLevel | null;
 	/** What Default runs as on this account, from its settings.json; absent when dev3 cannot read them. */
@@ -559,6 +627,8 @@ export interface HarnessComposerState {
 	account: { id: string; label: string | null; email: string | null; signedIn: boolean; status: HarnessAccountStatus; signIns?: HarnessSignInKind[] } | null;
 	/** Null when that account cannot run a turn: the composer is disabled and names it. */
 	choice: HarnessComposerChoice | null;
+	/** The user's own token limits: every chat's, and this chat's exception. */
+	contextBudgets?: HarnessContextBudgets;
 	/** Every dev3 harness account, to switch to from the composer; only a signed-in one can be picked. */
 	accounts?: HarnessComposerAccount[];
 }
@@ -646,6 +716,8 @@ export interface HarnessConversation {
 	earlierPrompts?: HarnessTranscriptMessage[];
 	/** The turn running in this dev3, if any. */
 	runningRunId: string | null;
+	/** The newest run waits to go on after an app restart, under this same id: it did not end, and its events are still to come. */
+	resumingRunId?: string;
 	/** How many assistant messages the running turn had finished, all of them in `messages`' session, at this read. */
 	runningEnded?: number;
 	/** The running turn's unstored assistant message as streamed so far; later pushes continue it. Null with no turn. */
@@ -676,6 +748,8 @@ export interface HarnessConversation {
 	/** Those messages as the tray shows them, with the running turn's steers pi has not taken yet. */
 	queue: HarnessQueue;
 	questions: HarnessQuestions;
+	/** The discussions beside its replies; absent from an older host. */
+	discussions?: HarnessDiscussion[];
 	/** The batch the last turn parked for the user's approval, while no turn has decided it. */
 	approval: HarnessApproval | null;
 	/** The newest turn failed to load this agent extension and never ran, until a later turn starts. */
@@ -756,6 +830,8 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "mode-changed"; mode: import("./dev3-agent").Dev3Mode }
 		/** The questions changed: this replaces what the view has. */
 		| { kind: "questions"; questions: HarnessQuestions }
+		/** The discussions changed: this replaces what the view has. */
+		| { kind: "discussions"; discussions: HarnessDiscussion[] }
 		/** The running turn asks before a call that can change things (`approval.live`), or stopped asking (null). */
 		| { kind: "approval"; approval: HarnessApproval | null }
 		/**
@@ -779,7 +855,7 @@ export function editableMessageId(messages: readonly HarnessTranscriptMessage[])
 		const message = messages[index];
 		if (message.role === "compaction") return null;
 		if (message.role !== "user") continue;
-		return message.parts?.some((part) => part.kind === "agent-message" || part.kind === "question") ? null : message.id;
+		return message.parts?.some((part) => part.kind === "agent-message" || part.kind === "question" || part.kind === "discussion") ? null : message.id;
 	}
 	return null;
 }

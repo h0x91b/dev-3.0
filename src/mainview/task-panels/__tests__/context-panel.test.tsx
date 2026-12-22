@@ -4,7 +4,7 @@ import type { Task } from "../../../shared/types";
 import type { HarnessConversation } from "../../../shared/harness-conversation";
 import type { HarnessContextManifest } from "../../../shared/harness-context";
 import { I18nProvider } from "../../i18n";
-import { HARNESS_EVENT } from "../../harness/useHarnessConversation";
+import { CONTEXT_BUDGET_EVENT, HARNESS_EVENT } from "../../harness/useHarnessConversation";
 import { _resetUsageLive } from "../../harness/usage-live";
 import { _resetHarnessModels } from "../../harness/model-lists";
 import { OPEN_FILE_PREVIEW_EVENT, type OpenFilePreviewDetail } from "../../terminal-path-open";
@@ -62,6 +62,20 @@ beforeEach(() => {
 });
 
 describe("ContextPanel", () => {
+	it("moves to the user's own token limits at once, as the composer's meter does", async () => {
+		const limits = { window: 600_000, cleanupAt: 350_000, compactAt: 400_000 };
+		const context = { standard: { target: 160_000, cleanup: 350_000, compact: 400_000, ceiling: 600_000 }, most: 600_000, mostFrom: "dev3", pi: { off: false, reserve: null } };
+		request.getHarnessContext.mockResolvedValue(MANIFEST);
+		request.getHarnessConversation.mockResolvedValue({ ...conversation(), composer: { account: null, choice: { accountId: "acc", model: { provider: "p", id: "m" }, thinkingLevel: null }, contextBudgets: { shared: null, chat: null } } });
+		request.listHarnessModels.mockResolvedValue([{ provider: "p", id: "m", contextWindow: 600_000, context, limits }]);
+		request.getHarnessUsage.mockResolvedValue({ tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }, contextTokens: 150_000, contextFreed: 0, costUsd: null, subscription: true, replies: 1, freedTokens: 0, model: null, limits });
+		renderPanel();
+		await waitFor(() => expect(screen.getByTestId("context-summary")).toHaveTextContent("150k of 400k"));
+		const chat = { target: 100_000, cleanup: 200_000, compact: 300_000, ceiling: 600_000 };
+		act(() => void window.dispatchEvent(new CustomEvent(CONTEXT_BUDGET_EVENT, { detail: { taskId: "t1", budgets: { shared: null, chat } } })));
+		expect(screen.getByTestId("context-summary")).toHaveTextContent("150k of 300k");
+	});
+
 	it("says the list comes with the first reply before any turn ran", async () => {
 		request.getHarnessContext.mockResolvedValue(null);
 		renderPanel();

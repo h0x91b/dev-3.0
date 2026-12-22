@@ -552,42 +552,65 @@ const TMUX_OPENAI_YAML = `interface:
 // ---- dev3-extensions skill (write a board-view extension) ----
 
 const EXTENSIONS_SKILL_DESCRIPTION =
-	"Write, install, screenshot and debug a dev3 extension (a Cordis plugin that adds a view to the project board via ctx.board, commands to the ⇧⌘P palette via ctx.commands, or renderers and side panels for a dev3 task's conversation via ctx.harness*). Use when the user wants a custom board view, palette command or conversation renderer, a dev3 extension or plugin, asks how to extend dev3, or an extension shows Failed to load, Not trusted, Incompatible or falls back to Kanban.";
+	"Write, run, check and debug a dev3 extension (plugin): a custom board view, a ⇧⌘P palette command, a card or side panel in a dev3 Agent conversation, or an agent part that gives dev3 Agent a new tool or changes how its turns run. Use when the user wants to extend or customize dev3 with code, asks what a dev3 plugin can and cannot change, wants a custom tool for dev3 Agent, or an extension shows Failed to load, Not trusted, Incompatible or falls back to Kanban.";
 
-const EXTENSIONS_SKILL_BODY = `# dev3-extensions — write, install, see and debug a dev3 extension
+const EXTENSIONS_SKILL_BODY = `# dev3-extensions — write, run, check and debug a dev3 extension
 
-A dev3 **extension** adds **board views** (new ways to show a project or space board next to Kanban, Table,
-Tree and Attention) and **⇧⌘P palette commands**. It is a folder with two files and no build step. This skill carries the whole contract,
-so it works whether or not dev3's source is on this machine.
+A dev3 **extension** is a folder with a manifest and one or two prebuilt files. It can add:
 
-> **Extensions are not sandboxed.** They run inside the dev3 window with the same rights as dev3 itself. Never
-> install or trust code on the user's behalf without telling them what it does; installing is the user's call.
+| What the user sees | You register | File |
+|---|---|---|
+| A way to show a board, next to Kanban, Table, Tree and Attention | \`ctx.boardViews\` | \`index.js\` |
+| A ⇧⌘P command | \`ctx.commands\` | \`index.js\` |
+| Its own drawing of a fenced block in a dev3 Agent reply | \`ctx.harnessMarkdownBlocks\` | \`index.js\` |
+| Its own card for a tool call of dev3 Agent | \`ctx.harnessToolRenderers\` | \`index.js\` |
+| A side panel in a dev3 Agent task | \`ctx.harnessPanels\` | \`index.js\` |
+| A new tool for dev3 Agent, or code that steers its turns | \`pi.registerTool\`, \`pi.on\` | \`agent.js\` |
+
+This skill carries the whole contract, so it works whether or not dev3's source is on this machine.
+
+> **Extensions are not sandboxed.** They run with the same rights as dev3 itself. Tell the user what the code does
+> before they install it; installing is always their own act.
+
+**Is code needed at all?** Charts and Mermaid diagrams in dev3 Agent replies are built in. Tools that already exist as an MCP server
+need no extension: Settings → Extensions → **MCP servers**. Shortcuts, themes, hidden buttons and saved board views are settings;
+\`/ask-dev3\`, "Make dev3 look and work your way", has the list.
+
+## What an extension cannot do
+
+Say so before writing code, and offer the nearest thing. An extension only **adds**: it never hides, moves or
+replaces a control of dev3.
+
+| The user asks for | Answer | Nearest option |
+|---|---|---|
+| A badge on a task card, a row in the task's menu, a button in the task header, the top bar or the sidebar | No | A palette command; a board view that draws its own cards |
+| A page or section in Settings | No | A palette command, or a board view's "View options" (\`Options\`); keep the values with \`setLayout\` |
+| Anything in the message box, on Send, or text put into the draft | No | A palette command, or an agent tool |
+| Its own approval, question, secret or sign-in dialog, or changing dev3's | No | None: these stay dev3's |
+| A panel, card or block on a Claude Code, Codex or other terminal task | No: dev3 Agent tasks only | A board view, or a palette command with \`scope: "task"\` |
+| A theme, or new colours for dev3 | No | dev3's own themes in Settings → Appearance |
+| Something that runs in the background or on a schedule, or reacts when a task moves | No | dev3 Automations (ask \`/ask-dev3\`); \`board/changed\` works only while a board is open |
+| A model or provider in dev3's model picker | No | An agent part can switch the running turn with \`pi.setModel\` |
 
 ## The loop
 
-1. **Scaffold** the folder (below).
-2. **Code** against \`ctx.board\` only.
-3. **Install and trust** it: on the user's real dev3 this is a desktop click the user makes; on a throwaway
-   QA instance you can do it yourself (see "See it render").
-4. **See it render** and screenshot it in streamer mode.
-5. **Debug** with the symptom table when it does not show up.
+1. **Types**: \`dev3 extension types > dev3-extension.d.ts\` prints the whole UI contract, for reading and for JSDoc.
+2. **Scaffold** the folder and **code** it (sections 1 and 2; an agent part is section 3).
+3. **Run** \`dev3 extension dev <path>\` and open the URL it prints in a browser. Each save gives one outcome (section 4).
+4. **Look** at it: a screenshot, in streamer mode.
+5. **Hand over**: the user installs it with a click, then \`dev3 extension status <id> --wait\` says whether it runs (section 5).
 
-First decide which situation you are in, because steps 3–4 differ:
-
-- **In a dev3 clone**: the repo has \`src/mainview/board-views/board-service.ts\`. You can read the real types and
-  run a scoped QA instance. The source of truth there: \`board-service.ts\` and \`registry.ts\` in that folder,
-  \`src/shared/extensions.ts\` (manifest validation, \`EXTENSION_API_VERSION\`), \`docs/extensions.md\`, and the
-  reference extension \`examples/board-view-extension/\`.
-- **Only the installed app**: everything you need is in this file; the public author guide is
-  https://github.com/h0x91b/dev-3.0/blob/main/docs/extensions.md (Settings → Extensions links to it). Ask the user to install and trust the folder
-  from their desktop app, and verify by asking them to look or by screenshotting a scoped instance if you can run one.
+In a dev3 clone the source of truth is \`src/mainview/board-views/board-service.ts\` and \`registry.ts\`, \`src/shared/extensions.ts\`
+(manifest) and \`src/shared/extension-types/contract.ts\`, with examples in \`examples/\`. Everyone else: the public guide is
+https://github.com/h0x91b/dev-3.0/blob/main/docs/extensions.md.
 
 ## 1. Scaffold
 
 \`\`\`
 <extension-id>/
 ├── dev3-extension.json   manifest, read without running any code
-└── index.js              one prebuilt ES module, the default export is a Cordis plugin
+├── index.js              the UI part: one prebuilt ES module, the default export is a Cordis plugin
+└── agent.js              the agent part, optional; it can also stand alone (section 3)
 \`\`\`
 
 Name the folder exactly like the \`id\`: once installed it lives in \`~/.dev3.0/extensions/<id>/\`, and a folder
@@ -617,7 +640,7 @@ name that differs from the id is rejected.
 | \`contributes.commands\` | 0–32 palette commands, each \`{ id }\` (API 1.2.0); the id you register is \`<extension id>:<command id>\` |
 | \`contributes.harnessMarkdownBlocks\` / \`harnessToolRenderers\` / \`harnessPanels\` | 0–16 items each, each \`{ id }\` (API 1.3.0); the id you register is \`<extension id>:<item id>\`. At least one contribution of any kind in total, or an \`agent\` part |
 | \`main\` | Must be \`"index.js"\`; defaults to it with any \`contributes\` item, left out by an agent-only extension |
-| \`agent\` | Optional, must be \`"agent.js"\` (API 1.4.0): a pi extension (default-exported factory) every dev3 task turn loads, except turns on someone else's code. One file: bundle its dependencies, since a static import of anything but node builtins and the pi packages dev3 bundles fails the load. Pinned with the rest; a part that fails to load fails the turn, which offers Disable. Example: \`examples/agent-extension\` |
+| \`agent\` | Optional, must be \`"agent.js"\` (API 1.4.0): a pi extension (default-exported factory) every dev3 task turn loads, except turns on someone else's code. One file: bundle its dependencies, since a static import of anything but node builtins and the pi packages dev3 bundles fails the load. A part that fails to load fails the turn, which offers Disable. See section 3 |
 
 \`index.js\` — a complete, working starting point:
 
@@ -695,7 +718,6 @@ Everything you register is undone automatically when the plugin stops, so there 
 | \`component\` | React component, receives \`{ ctx }\` |
 | \`supportsNarrow\` | \`true\` if it works on a phone-width board; otherwise the narrow board falls back to Kanban |
 | \`Options\` | Optional React component \`{ ctx }\` for the board's "View options" popover; no icon without it |
-| \`defaultLayout\` | Optional initial value for \`ctx.board.layout(viewId)\` |
 | \`icon\` | Optional |
 
 Registering an id the manifest does not declare, or one that another live view already owns (a \`builtin:\` id,
@@ -707,7 +729,7 @@ another extension's id), makes dev3 unload the whole extension and mark it **Fai
 | Field | Meaning |
 |---|---|
 | \`id\` | \`<extension id>:<command id>\`, exactly as declared |
-| \`title\` | A string, or \`{ en, ru?, es? }\` with \`en\` as the fallback; 1–80 chars each. Copied at \`register\` (own properties only): mutating it later does nothing. dev3 translates nothing for you |
+| \`title\` | A string, or \`{ en, ru?, es?, "pt-BR"? }\` with \`en\` as the fallback; 1–80 chars each. Copied at \`register\` (own properties only): mutating it later does nothing. dev3 translates nothing for you |
 | \`scope\` | \`"always"\` (default), \`"project"\` (the screen belongs to a project) or \`"task"\` (a task is open) |
 | \`order\` | Sorts among all extension commands (not only yours); extension commands always list after every built-in |
 | \`when(cmd)\` | Optional; the command shows only when it returns exactly \`true\`. Runs only where \`scope\` allows it |
@@ -733,13 +755,42 @@ ctx.commands.register({
 
 **Conversation slots (API 1.3.0)** — for a dev3 task (it shows a conversation, not a terminal). Inject the slot and
 declare the item under its kind. \`render\` is a plain function: no hooks in it, return elements (your own components
-may use hooks). Full example: \`examples/harness-extension\`; full contract: \`docs/extensions.md\`.
+may use hooks). \`render\` runs again on every update of a streaming reply.
 
 | Slot | Def | Notes |
 |---|---|---|
 | \`ctx.harnessMarkdownBlocks\` | \`{ id, languages, order?, render(block) }\` | A reply's fenced block of a listed lower-case language. \`block\`: \`{ code, language, meta, complete, scope, Markdown }\`. Return \`null\` to pass it on; the end of the chain is the plain code block |
-| \`ctx.harnessToolRenderers\` | \`{ id, tools, order?, render(call, next) }\` | A tool call by name, in replies and approval records. \`call\`: \`{ id, name, args, state, output, isError, patch, tail, scope }\`. \`next()\` is the rest of the chain ending at dev3's card; null/throw/crash fall back to it. \`ask_user\` is refused |
+| \`ctx.harnessToolRenderers\` | \`{ id, tools, order?, render(call, next) }\` | A tool call by name, in replies and approval records. \`call\`: \`{ id, name, args, state, output, isError, patch, tail, scope }\`. \`next()\` is the rest of the chain ending at dev3's card; \`null\`, a throw or a crash fall back to it. An element that draws nothing hides the call, so never return one. \`ask_user\` and \`offer_task_message\` are refused |
 | \`ctx.harnessPanels\` | \`{ id, title, order?, when?, component }\` | A dock tab opened by the ⇧⌘P command "Open ‹title›" (dev3 tasks with room for the dock). \`component\` gets \`{ projectId, taskId, locale, messages, running, close }\` |
+
+\`\`\`js
+apply(ctx) {
+  ctx.harnessToolRenderers.register({
+    id: "my-ext:tests",
+    tools: ["bash"],
+    render(call, next) {
+      const failed = call.state === "done" || call.state === "failed" ? /(\\d+) failed/.exec(call.output ?? "") : null;
+      return failed ? h("div", null, h("b", null, failed[0]), next()) : next();
+    },
+  });
+}
+\`\`\`
+
+- **\`call.state\`**: \`running\` (only then \`tail\` holds the end of its live output), \`done\`, \`failed\` (it ended with an
+  error, \`isError\` is true), \`unfinished\` (the turn stopped first), \`not-run\` (the user declined it, or dev3 held it back).
+  \`output\` is \`null\` until the call has ended.
+- **Tool names and \`args\`**: \`bash\` \`{ command, timeout }\`, \`read\` \`{ path, offset, limit }\`, \`edit\` \`{ path }\` (the change is in
+  \`call.patch\`), \`write\` \`{ path, content }\`; any other tool, yours
+  included, passes its arguments as the agent wrote them. A tool's \`details\` never reach the card: put what it needs into the text.
+- **Text is shortened**: \`output\` and each string in \`args\` keep 8,000 characters, half from each end, with a line
+  "… N characters not shown …" between them; old messages of a long conversation keep far less. Never parse it as complete.
+- **A panel's \`messages\`**: \`{ id, at, role, … }\`, oldest first, only the newest ones of a long conversation. \`role: "user"\` has \`text\`;
+  \`role: "assistant"\` has \`blocks\`, each \`{ kind: "text" | "thinking", text }\` or
+  \`{ kind: "tool", id, name, args, result?: { text, isError } }\`. Skip a role you do not know. A panel only reads.
+- **Where cards are drawn**: in the replies of the main conversation. A subagent's steps, the inspector and a pending
+  approval keep dev3's own card.
+- **The agent does not know your fence exists.** Tell it when to write one: from an agent part (section 3,
+  \`before_agent_start\`), or ask the user to add a line to their project's instructions file.
 
 Everything handed over is frozen. Never slots: the composer, approvals, \`ask_user\` answers, secret prompts, account
 and model pickers. Markup you build yourself from the agent's text skips dev3's link and image checks: render
@@ -773,16 +824,134 @@ which is why \`useEffect(() => ctx.on(...), [ctx])\` in \`useBoard\` is all the 
 **Cordis traps:**
 - \`ctx.plugin(...)\` returns a thenable wrapper, not the fiber; \`await\` it if you need the fiber.
 - \`register()\` is a \`ctx.effect\`: it belongs to whichever context called it. Call it from your plugin's \`ctx\`,
-  not from a stored global context.
+  not from a stored global context, and never through \`ctx.root\`: an item registered there is not yours to unload and stays
+  on screen after the user switches extensions off.
 - The duplicate-id refusal fires only while the other owner is live, so it may not reproduce on a fresh load
   and then hit the user later. Use your own prefix and you never meet it.
 
-## 3. Install and trust
+## 3. The agent part
 
-**On the user's real dev3 (today: a desktop click, not something you can do).**
-Tell the user: Settings → Extensions → **Install from folder…** → pick the folder → read the consent dialog →
-**Trust and install**. dev3 validates the manifest, copies \`dev3-extension.json\` and \`index.js\` into
-\`~/.dev3.0/extensions/<id>/\`, and records trust in \`~/.dev3.0/extensions-state.json\` plus the SHA-256 of both files in
+\`"agent": "agent.js"\` in the manifest names a [pi](https://github.com/earendil-works/pi) extension that dev3 loads into every dev3 Agent turn,
+a subagent's included, on every project; turns on someone else's code (a PR review) load none. It runs with full
+rights and without asking the user first. Agent-only: leave out \`main\` and \`contributes\`, and use \`"engines": { "dev3": "^1.4.0" }\`.
+
+\`\`\`js
+// agent.js — a complete part with one tool and one line of instructions
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+export default function (pi) {
+  pi.registerTool({
+    name: "find_ticket",
+    label: "Find ticket",
+    description: "Looks up a ticket by its key in tickets.json. Use it when the user names a ticket.",
+    parameters: {
+      type: "object",
+      properties: { key: { type: "string", description: "The ticket key, e.g. ABC-12" } },
+      required: ["key"],
+    },
+    async execute(toolCallId, params, signal, onUpdate, ctx) {
+      const tickets = JSON.parse(readFileSync(join(ctx.cwd, "tickets.json"), "utf8"));
+      const ticket = tickets[params.key];
+      if (!ticket) throw new Error(\`No ticket \${params.key}\`); // a throw is how a tool reports an error
+      return { content: [{ type: "text", text: JSON.stringify(ticket) }], details: {} };
+    },
+  });
+
+  pi.on("before_agent_start", (event) => ({
+    systemPrompt: \`\${event.systemPrompt}\\n\\nShow ticket lists in a \\\`\\\`\\\`tickets fence, one "KEY: title" per line.\`,
+  }));
+}
+\`\`\`
+
+\`parameters\` is a JSON Schema object. \`ctx.cwd\` is the task's worktree; pass \`signal\` on to anything that can be cancelled.
+Only the text in \`content\` reaches the model.
+
+| Works in dev3 | How |
+|---|---|
+| A tool | \`pi.registerTool(…)\`; the user's "Ask before changing tools" mode asks before it runs |
+| More instructions for the agent | \`pi.on("before_agent_start", …)\` returning \`{ systemPrompt }\` |
+| Refusing a tool call | \`pi.on("tool_call", (event) => …)\` returning \`{ block: true, reason }\`; \`event.toolName\`, \`event.input\` |
+| Changing what the model reads from a tool | \`pi.on("tool_result", …)\` returning \`{ content }\` |
+| A \`/command\` the user types in full | \`pi.registerCommand(name, { description, handler })\`; no model is asked. dev3's own list does not show it |
+| Remembering something in this conversation | \`pi.appendEntry(type, data)\`, read back through \`ctx.sessionManager\` |
+
+| Does not work | Instead |
+|---|---|
+| \`ctx.ui\`: \`ctx.hasUI\` is false, \`confirm\` answers no, \`select\` answers nothing, \`notify\` shows nothing | Say it in the tool's result, or let the agent ask |
+| Anything that draws: \`registerShortcut\`, \`registerMessageRenderer\`, \`registerToolRenderer\` | The conversation slots in \`index.js\` |
+| A module variable that lives on: every turn starts the file again | \`pi.appendEntry\`, or a file of your own |
+
+**Names collide silently.** A tool called \`bash\` is ignored and one called \`read\` replaces dev3's, both without a word; two
+extensions with the same tool name fail the turn. Use a name of your own.
+
+**Errors.** A throw in the default export fails the turn and names the extension. A throw in a \`tool_call\` handler fails
+that one call. A throw in other handlers, \`turn_start\` for example, is swallowed: nobody is told, so catch and return it yourself.
+
+**Imports**: node builtins, \`@earendil-works/pi-*\`, \`typebox\` and \`@sinclair/typebox\`. Bundle anything else into the file.
+
+**Checking it.** \`dev3 extension dev\` does not run \`agent.js\`. Call the default export from a small script with a fake \`pi\` that
+records what it registers, and run \`execute\` there. Then the user installs it and asks a dev3 Agent task to use the tool.
+
+## 4. Run it: \`dev3 extension dev\`
+
+\`\`\`bash
+dev3 extension dev path/to/my-view > "$TMPDIR/ext.log" 2>&1 &     # stays up; or use your harness's background run
+echo $! > "$TMPDIR/ext.pid"
+sleep 3; cat "$TMPDIR/ext.log"    # "Open" is the URL, "Status" the command below, with this run's socket
+\`\`\`
+
+It serves dev3's own UI on this machine only, with your extension trusted, on a made-up board with a task in every status, and one
+task that shows a sample dev3 Agent conversation. Everything lives in a temporary folder that goes away with the
+command: the user's dev3, tasks, accounts and trust records are not read or changed. Nothing runs until a browser has the URL open:
+
+\`\`\`bash
+export AGENT_BROWSER_SESSION="dev3-\${DEV3_TASK_ID%%-*}"            # one session per task
+URL=$(grep '^Open' "$TMPDIR/ext.log" | awk '{print $2}')
+agent-browser open "$(echo "$URL" | sed -e 's/?/?streamer=on\\&/' -e 's|/#|/?streamer=on#|')"
+agent-browser wait 2000
+agent-browser screenshot "$TMPDIR/my-view.png"   # read it back and look; streamer mode is mandatory
+cat "$TMPDIR/ext.log"                            # "#1 ok my-view (…)"
+\`\`\`
+
+The page opens on your first board view, or on the sample conversation when the extension only draws there; otherwise open the task
+"Sample dev3 conversation". Leave the page open and edit: **every save reloads it and gives one outcome**.
+
+| Outcome | Meaning |
+|---|---|
+| \`ok\` | It runs, and its board view was drawn. "not drawn, so not checked" names what nothing has shown yet: open that panel or view |
+| \`failed\` | It threw or was refused. The message and the lines of your \`index.js\` follow |
+| \`invalid\`, \`incompatible\` | The manifest was refused; the reason follows |
+| \`timeout\` | A page was open and the view was not drawn in 15 s, usually because the page is on another screen |
+| \`superseded\` | You saved again first; the next one counts |
+| \`later failure\` | It broke after its outcome, for example in a click |
+
+To wait for the outcome of the save you just made, run the printed Status command. It exits **0** fine, **58** broken, **59** undecided:
+
+\`\`\`bash
+DEV3_CLI_SOCKET='…' dev3 extension status --wait
+\`\`\`
+
+- **Your own conversation.** \`--conversation messages.json\` replaces the sample: a JSON list of \`{ "role": "user", "text": … }\` and
+  \`{ "role": "assistant", "blocks": […] }\`, in the shape of a panel's \`messages\`. You need it for your own fence or tool. Reload the page after editing it.
+- **Break it once on purpose**: throw inside the component. You should see \`failed\`, and Kanban under a red notice.
+- **What does not work there**: everything that would start an agent, a terminal, git or an account. Moving a card, priorities and
+  labels work; other board actions answer "… is not available in dev3 extension dev".
+- **An error in your own event handler, timer or promise** is not caught by dev3 and gives no outcome: look at \`agent-browser console\`.
+- **Stop both when done**: \`agent-browser close\`, and \`kill "$(cat "$TMPDIR/ext.pid")"\`.
+- \`--json\` prints one JSON object per line instead of text.
+
+**Code you did not write.** Read \`index.js\` before you open the URL. The command keeps it away from the user's dev3, files, terminals,
+agents and accounts, and from other sites' cookies, but in the browser it is an ordinary web page: it can send what it sees to the internet
+and make requests to other programs on this machine. Use a fresh browser session, which \`agent-browser\` gives you, never the user's own
+profile. \`ok\` means it ran, not that it is safe. \`agent.js\` is not started here, so read it too: once installed, both parts have
+every right dev3 has.
+
+## 5. Install and trust
+
+**This is a click of the user, not something you can do.** Tell the user: Settings → Extensions → **Install from folder…** → pick the folder → read the consent dialog →
+**Trust and install**. dev3 validates the manifest, copies it and every file it names (\`index.js\`, \`agent.js\`) into
+\`~/.dev3.0/extensions/<id>/\`, and records trust in \`~/.dev3.0/extensions-state.json\` plus the SHA-256 of each of those files in
 \`~/.dev3.0/extensions-trust-hashes.json\`. Then switch the board to
 the view: the view switcher in the board's filter row, \`V\` then \`1\`–\`9\`, or View → Board View.
 
@@ -792,98 +961,17 @@ the view: the view switcher in the board's filter row, \`V\` then \`1\`–\`9\`,
 - **Never write trust into the user's real \`~/.dev3.0/extensions-state.json\` yourself**, and never copy a folder
   into their \`~/.dev3.0/extensions/\` to get around consent: a hand-copied folder shows as **Not trusted**
   anyway, and forging the consent record defeats the one safety gate extensions have.
-- **Updating.** Trust is bound to the code: any change to \`index.js\` or \`dev3-extension.json\` turns the
+- **Updating.** Trust is bound to the code: any change to \`index.js\`, \`agent.js\` or \`dev3-extension.json\` turns the
   extension **Not trusted** ("Code changed since you trusted it") until the user installs it again or clicks
   **Review and trust…**, and the consent dialog shows every time, same publisher or not. After that, reload the
   window.
+- **Check it runs**: \`dev3 extension status my-view --wait\` (needs the app). It says \`running\`, or why not. A view counts as
+  shown only once the user has opened it. \`agent part only\` means no window loads it: the next dev3 Agent turn does.
 
-## 4. See it render
+## 6. Debug
 
-### In a dev3 clone — a scoped QA instance (you do everything)
-
-A scoped instance has its own throwaway \`DEV3_HOME\`; the user's real \`~/.dev3.0\` is untouched. Here, and only
-here, you install and trust by hand, because the browser UI is a remote session and refuses to.
-
-\`\`\`bash
-bun install                                              # after a pull: new deps (e.g. cordis) otherwise break the build
-dev3 dev-server start --wait --env DEV3_QA_SCOPE=seeded  # prints the scoped DEV3_HOME in its log
-# 5000 lines (the cap): the DEV3_HOME line scrolls out of a shorter tail once the server has been busy.
-SCOPED=$(dev3 dev-server logs --lines 5000 | grep -oE 'DEV3_HOME=[^ ]+' | tail -1 | cut -d= -f2)
-[ -n "$SCOPED" ] || echo "no scoped DEV3_HOME found: is the dev server running with DEV3_QA_SCOPE?" 
-PORT=$(dev3 dev-server status | grep -oE 'DEV3_PORT0=[0-9]+' | cut -d= -f2)
-CODE=$(cat ~/.dev3.0/dev-web-access-code)
-\`\`\`
-
-Install and trust into the scoped home. None of \`extensions/\`, \`extensions-state.json\` or
-\`extensions-trust-hashes.json\` exists there yet; this creates all three. Trust is bound to the files' SHA-256, so
-\`trust_ext\` must run again after every copy:
-
-\`\`\`bash
-EXT=my-view                                   # = manifest id = folder name
-mkdir -p "$SCOPED/extensions/$EXT"
-cp path/to/$EXT/dev3-extension.json path/to/$EXT/index.js "$SCOPED/extensions/$EXT/"
-# Trust record plus code hashes, scoped home ONLY. publisher must equal the manifest's publisher.
-trust_ext() {
-  local dir="$SCOPED/extensions/$EXT"
-  local m=$(shasum -a 256 "$dir/dev3-extension.json" | cut -d' ' -f1)
-  local j=$(shasum -a 256 "$dir/index.js" | cut -d' ' -f1)
-  cat > "$SCOPED/extensions-state.json" <<JSON
-{ "version": 1, "disabledBuiltins": [], "disabledExtensions": [],
-  "trust": { "$EXT": { "publisher": "Your name", "consentedAt": "2026-01-01T00:00:00.000Z" } } }
-JSON
-  cat > "$SCOPED/extensions-trust-hashes.json" <<JSON
-{ "version": 1, "extensions": { "$EXT": { "manifestSha256": "$m", "mainSha256": "$j", "recordedAt": "2026-01-01T00:00:00.000Z" } } }
-JSON
-}
-trust_ext
-\`\`\`
-
-Seed a few tasks so the view has something to draw. Run the CLI from **outside** any worktree, because the
-current directory decides which dev3 the CLI talks to before \`DEV3_HOME\` does, and unset \`DEV3_TASK_ID\`, or the
-new task records yours as its parent:
-
-\`\`\`bash
-q() { (cd "$TMPDIR" && unset DEV3_TASK_ID && DEV3_HOME="$SCOPED" dev3 "$@"); }
-q projects list                                             # the seeded fixture project ("QA Fixture")
-q task create --project <project-id> --title "Sample task one"   # prints the new task id
-q task update --task <task-id> --priority P0                # create has no --priority flag
-\`\`\`
-
-Screenshot it. **Streamer mode (\`&streamer=on\`) is mandatory** for every screenshot; it blurs accounts and paths.
-One \`agent-browser\` session per task, closed when done:
-
-\`\`\`bash
-export AGENT_BROWSER_SESSION="dev3-\${DEV3_TASK_ID%%-*}"
-agent-browser set viewport 1440 900
-agent-browser open "http://localhost:$PORT/?token=$CODE&streamer=on"
-agent-browser wait --load networkidle
-agent-browser snapshot -i -d 6          # the app opens on the dashboard: click "Open board" on the project,
-                                        # then pick your view in the combobox "Board view"
-agent-browser screenshot "$TMPDIR/my-view.png"   # Read it back and look
-agent-browser console | grep -E '\\[extensions\\]|\\[board-views\\]'   # NOT \`errors\`: these are console lines
-agent-browser close
-dev3 dev-server stop                    # only if you started it; leave someone else's running
-\`\`\`
-
-**Edit → see loop:** edit, copy \`index.js\` into \`$SCOPED/extensions/$EXT/\` again, \`trust_ext\`,
-\`agent-browser reload\`. Skip \`trust_ext\` and the row reads "Code changed since you trusted it". No reinstall, no
-restart: dev3 reads the bundle from disk on every load. A failed extension stays failed until the
-page reloads. The reload lands on the dashboard again (the URL carries no board), so reopen the board; the board
-remembers your view choice.
-
-Desktop (\`views://\` in WKWebView), Chromium and Playwright WebKit all load extensions the same way, so a
-Chromium screenshot is representative.
-
-### Only the installed app
-
-You cannot install for the user. Hand them the folder path and the three clicks from section 3, ask them to pick
-the view and tell you what they see (or share a screenshot with \`dev3 show-image\`), and debug from what they
-report with the table below. Before handing over, check the manifest against the field table yourself — a bad
-manifest is the most common reason "Install from folder…" refuses.
-
-## 5. Debug
-
-Where errors surface today — check all three, they do not overlap:
+Start with \`dev3 extension status\` (\`--json\` for the full record): one line per extension with its state and the last failure,
+about the code that is on disk now. The same failures also show up here:
 
 - **Settings → Extensions** — the status chip, and in red under the row the latest failure: its kind (load,
   start, render crash, callback, refused), the slot and item, and the message. It covers every window, a remote
@@ -895,27 +983,27 @@ Where errors surface today — check all three, they do not overlap:
   load…" for a render crash, "The <name> extension failed to load…" (with a **Manage views…** button) for a load
   failure.
 
-The app keeps each extension's latest failure and last 20 events in memory (\`getExtensionFailures\` RPC); there
-is no log file and no CLI for it yet.
+The app keeps failures in memory only: after a restart they are gone until the extension fails again. An agent part's failure is in
+the conversation of the turn it broke, never here.
 
 | Symptom | Cause | Fix |
 |---|---|---|
 | "This folder is not a dev3 extension: …" on install | Manifest invalid; the message names the field | Fix it against the field table |
 | **Invalid**, "folder name … does not match id" | Folder under \`extensions/\` is named differently from \`id\` | Rename the folder to the id |
 | **Incompatible** | \`engines.dev3\` does not admit API \`1.4.0\` | Use \`^1.0.0\` (\`^1.2.0\` with commands, \`^1.3.0\` with a \`harness*\` kind, \`^1.4.0\` with an \`agent\` part) |
-| **Not trusted**, "Added outside dev3" | Copied in by hand, never trusted | User: "Review and trust…" in Settings → Extensions (scoped QA: \`trust_ext\`) |
-| **Not trusted**, "Code changed since you trusted it" | A file or the publisher differs from the recorded hash | User: "Review and trust…" or install again (scoped QA: \`trust_ext\` after the copy; check the publisher) |
-| **Not trusted**, "dev3 now checks extension code — review once" | A trust record with no hash entry: trusted before hashes, or the entry is gone | User: "Review and trust…" once (scoped QA: \`trust_ext\`) |
+| **Not trusted**, "Added outside dev3" | Copied in by hand, never trusted | User: "Review and trust…" in Settings → Extensions |
+| **Not trusted**, "Code changed since you trusted it" | A file or the publisher differs from the recorded hash | User: "Review and trust…" or install again |
+| **Not trusted**, "dev3 now checks extension code — review once" | A trust record with no hash entry: trusted before hashes, or the entry is gone | User: "Review and trust…" once |
 | **Failed to load**, "index.js must default-export a Cordis plugin" | No \`export default\`, or it is not an object with \`apply\` / a function | Default-export the plugin |
 | **Failed to load**, a syntax or \`Failed to resolve module specifier\` error | Not a valid ES module, or an import other than \`react\` / \`react-dom\` / \`react/jsx-runtime\` / \`cordis\` | Bundle into one ESM file with those four external |
 | **Failed to load**, "registered an undeclared board view …"; the view vanished from the switcher, Kanban with "The <name> extension failed to load…" | Registered id ≠ \`<id>:<view id>\` from the manifest | Make them match; the saved view choice comes back once it loads |
 | **Failed to load**, "tried to register board view …, which another view already owns" | Id collides with a built-in or another extension | Use your own prefix |
 | **Failed to load** with your own error message, Kanban with "The <name> extension failed to load…" | \`apply\` threw, while loading or (with \`inject: ["board", ...]\`) once a board opened; the console says \`failed to start\` for the latter | Fix \`apply\`; the stack is in the console line |
 | **Failed to load**, "registered an undeclared command …" | Command id ≠ \`<id>:<command id>\` from the manifest | Make them match |
-| **Failed to load**, "… builtin: ids are reserved for dev3's own plugins" | A \`builtin:\` id, through your \`ctx\` or \`ctx.root\` | Use your own prefix |
+| **Failed to load**, "… builtin: ids are reserved for dev3's own plugins" | A \`builtin:\` id, or an item registered through another context | Use your own prefix |
 | "This folder is not a dev3 extension: contributes.commands needs engines.dev3 to start at 1.2.0 …" on install | Commands declared with an older \`engines.dev3\` floor | Use \`^1.2.0\` |
 | **Failed to load**, "Command … needs a title" / "needs a run(cmd) function" | The \`register\` def is missing a valid \`title\` or \`run\` | Fix the def |
-| **Failed to load**, "… needs languages" / "needs tools" / "needs a render(…) function" / "may not render the ask_user tool" | A conversation-slot def is invalid | Fix the def |
+| **Failed to load**, "… needs languages" / "needs tools" / "needs a render(…) function" / "may not render the ask_user tool" (or \`offer_task_message\`) | A conversation-slot def is invalid | Fix the def |
 | A fence or tool card looks like dev3's default, status **Active** | The language is not lower-case in the fence, the tool name differs, \`render\` returned \`null\`, or it threw (Settings: "Item callback failed (harness… · <id>)") | Match the names; check the console |
 | "Open ‹title›" missing from ⇧⌘P | The open task is not a dev3 task, or the panel's \`when\` did not return \`true\` | Open a dev3 task; check \`when\` |
 | Your command is missing from ⇧⌘P, status **Active** | Its \`scope\` does not fit the current screen, \`when\` did not return \`true\` (or threw: see Settings), or its plugin injects \`board\` and no board is open | Check scope and \`when\`; open a board |
@@ -926,19 +1014,16 @@ is no log file and no CLI for it yet.
 | Rendered once, never updates | Not subscribed to \`board/changed\`, or cached \`tasks()\` | Use \`useBoard(ctx)\` and read in render |
 | Colours wrong in one theme | Hard-coded colours, or \`var(--token)\` without \`rgb(...)\` | \`rgb(var(--token))\` |
 
-To break it on purpose and confirm your reading of the table, throw inside the component: the board should drop
-to Kanban with the red notice and the console should name your view.
-
 **Safety switches.** If an extension breaks dev3: Settings → Extensions → "Third-party extensions" off; the crash
 screen's "Restart with extensions off"; or launch with \`DEV3_EXTENSIONS=off\`. Kanban is always on and is the
 fallback for any failing view.
 
 ## What is not there yet (be honest with the user)
 
-Today there is no agent-driven install on a real dev3, no edit → reload loop outside a scoped instance, no
-failure log outside the running app, no published types package, and no \`dev3\` command for any of this. A
-\`dev3 extension\` CLI (\`new\`, \`validate\`, \`dev <path>\`, \`status\`, \`logs\`, \`types\`) is planned; when it exists it
-replaces the workarounds in sections 3 and 4. Until then, say plainly which step needs the user.
+- **Installing for the user.** No command installs, trusts or updates an extension; every update is a click of theirs.
+- **Running \`agent.js\` in \`dev3 extension dev\`.** Its first real run is a turn in the user's dev3.
+- **Storage and settings of its own.** A board view has \`setLayout\`; anything else writes its own file from the agent part.
+- **A browser.** \`dev3 extension dev\` serves the page and you open it.
 
 Privacy: dev3's anonymous telemetry records an extension view only as \`third_party\` — never its id or name.
 `;
@@ -953,8 +1038,8 @@ ${EXTENSIONS_SKILL_BODY}`;
 
 const EXTENSIONS_OPENAI_YAML = `interface:
   display_name: "dev3 Extensions"
-  short_description: "Write, install, screenshot and debug a dev3 extension"
-  default_prompt: "Use \$dev3-extensions to write a dev3 extension (board view or palette command) and verify it."
+  short_description: "Write, run, check and debug a dev3 extension"
+  default_prompt: "Use \$dev3-extensions to write a dev3 extension (board view, palette command, conversation card or panel, or agent tool) and check that it runs."
 `;
 
 // ---- dev3 Bug Hunter skill ----
@@ -1310,7 +1395,7 @@ A **flow** is a path through dev3's features. Most work travels one **main flow*
 6. **See what the agent is doing → don't babysit, glance.** Hover a card for a live terminal preview; flip the toggle next to **Active Tasks** in the sidebar to see every active task across all projects at once.
 7. **How the agent reaches you → it pings, you don't poll.** It raises an attention badge when blocked, fires toasts / desktop notifications on milestones, and moves the task into the **Has Questions** column when it needs an answer. Subscribe to any task for watch notifications.
 8. **Review the changes → Show Diff, and comment on artifacts too.** On the card, *Show Diff* lets you hide test noise and leave inline comments — each one has its own **Send to agent** so a fix can start the moment you spot it, or ship the whole batch at the end. An HTML artifact has the same thing: the speech-bubble toggle in its header turns on comment mode, click any element, comment beside it, send. Comments live on the task (the same list on desktop, phone and for the agent); sent ones stay greyed until the agent closes them with \`dev3 review resolve <id> --reply "…"\` — the reply shows under your comment and the pin turns green. \`dev3 review list\` is the agent's to-do list. Turn on **AI Review** so a machine pass (the AI review column) pre-chews the diff before your human pass.
-9. **Get it shipped → PR from the task.** Push & create the PR straight from the task, enable auto-merge, and dev3 offers to complete the task when the PR merges; if the agent watches the PR (\`dev3 pr watch\`), it requests completion itself once any post-merge rollout or checks are done. Every PR dev3 opens ends with a deep link back to its task, so anyone reading it can jump straight in — switch that off under **Settings → Tasks & Board → Link pull requests back to the task** if a public PR shouldn't reveal it was made with dev3. An agent does the same in one command, and should reach for it before raw \`gh\`: \`dev3 pr create --title "..." --description "..." [--auto-merge]\` pushes the branch, opens the PR with that footer already appended and targets the base branch the task was created from — and refuses with exit 23 before pushing anything if \`gh\` is missing or logged out. Auto-merge on a PR that is already open is \`dev3 pr auto-merge [--strategy squash|merge|rebase]\`, and \`--off\` clears it. To wait on a PR's CI or merge, the agent runs \`dev3 pr watch --until ci,merged\` (or \`--until ci\` / \`--until merged\`): dev3 messages it once and it never polls \`gh\`. \`--pr <N>\` follows any open PR of the repo instead — a review target, or a fix a coordinator handed to another task — and the message still goes to the agent that asked. It takes a number in the task's own repo only: a PR in another repo cannot be watched. **The PR merged but the task is not done?** Keep going in the same task and open the next PR the same way — Create PR comes back once the previous PR is merged or closed, commits made after a merge do not ask to complete the task, and the finished PRs stay listed under **Earlier pull requests** in the PR badge's popover and in the archived task. A task follows one PR at a time: two PRs open at once belong in two tasks. A plan that ships as several PRs in a row wants \`dev3 task update --manual-completion on\` up front.
+9. **Get it shipped → PR from the task.** Push & create the PR straight from the task, and dev3 offers to complete the task when the PR merges; if the agent watches the PR (\`dev3 pr watch\`), it requests completion itself once any post-merge rollout or checks are done. Every PR dev3 opens ends with a deep link back to its task, so anyone reading it can jump straight in — switch that off under **Settings → Tasks & Board → Link pull requests back to the task** if a public PR shouldn't reveal it was made with dev3. An agent does the same in one command, and should reach for it before raw \`gh\`: \`dev3 pr create --title "..." --description "..." [--auto-merge]\` pushes the branch, opens the PR with that footer already appended and targets the base branch the task was created from — and refuses with exit 23 before pushing anything if \`gh\` is missing or logged out. Auto-merge on a PR that is already open is \`dev3 pr auto-merge [--strategy squash|merge|rebase]\`, and \`--off\` clears it. **Tell the agent to ship or merge the work and, where the base branch requires checks, it arms auto-merge right away, while CI still runs**, so GitHub merges on green with no second question; asking only for a PR leaves it open, and "leave it open", a draft or a review hold wins. With no required checks GitHub would merge at once, so there the agent waits for green and merges that exact commit itself. \`dev3 pr create\` also subscribes the agent to the merge: dev3 messages it on a red CI run or once the PR merges, and it never polls \`gh\`. For another PR it runs \`dev3 pr watch --until merged\`, or \`--until ci\` when a green run itself needs a next step. \`--pr <N>\` follows any open PR of the repo instead — a review target, or a fix a coordinator handed to another task — and the message still goes to the agent that asked. It takes a number in the task's own repo only: a PR in another repo cannot be watched. **The PR merged but the task is not done?** Keep going in the same task and open the next PR the same way — Create PR comes back once the previous PR is merged or closed, commits made after a merge do not ask to complete the task, and the finished PRs stay listed under **Earlier pull requests** in the PR badge's popover and in the archived task. A task follows one PR at a time: two PRs open at once belong in two tasks. A plan that ships as several PRs in a row wants \`dev3 task update --manual-completion on\` up front.
 10. **What completing does → the worktree is destroyed, notes survive.** Finishing a task removes its worktree and branch checkout, but its **notes** persist as project memory that future agents find via search. So durable findings belong in notes, not just the chat. Completion is guarded: dev3 warns about uncommitted changes, unpushed commits, and unmerged branches before destroying anything — and it auto-saves a diff snapshot on every branch refresh, so work is recoverable even if a worktree gets wiped.
 11. **Changed your mind → reopen or restart.** Reopening a completed or cancelled task resumes the previous agent conversation instead of starting fresh. Want a truly clean slate? Move the task to Cancelled and back to Todo — fresh worktree, clean agent session.
 
@@ -1327,6 +1412,7 @@ A starting situation that generates work, then merges onto the main flow.
 - **"What did every task record since I last looked?"** → \`dev3 events\`. One feed of the notes written by EVERY task on the board AND of every board movement — created, a status change (completed and cancelled included), a custom-column move — finished tasks included — a live task can still message you, a completed one cannot, and its notes are all that outlived its worktree. It is addressed by a **position, not a time window**: each run ends with a \`Cursor:\` line — one compact instant such as \`2026-08-28T20:22:22.303\` — plus the exact next command, and passing it back returns only what happened since. \`--from\` also takes an event id straight from the ID column (\`8eb2da3d\`) — the shortest form to carry, though a deleted or evicted note makes it exit 19 rather than pretend the board was quiet — or a plain date (\`2026-08-01\`) or a duration (\`2h\`, \`3d\`) when you deliberately want a window. Keep the cursor yourself; the app remembers nothing per caller, so the same cursor always gives the same answer. A bare \`dev3 events\` shows the last 24 hours and tells you, as a number, how many events are older than that window — so a lost cursor is visible instead of silent. \`--kind note\` or \`--kind move\` narrows it, and a cursor from a filtered run covers that kind only — the run says so. Movements are recorded from the version that shipped them onward; nothing older exists and none is invented. One line per event; \`dev3 note show <id> --task <seq>\` prints a note's full body.
 - **A new codebase** → add the project from a folder or clone it from a URL, then run \`/dev3-project-config\` to auto-detect its setup / dev / cleanup scripts, ports, and clone paths. An agent does the same from a shell, no app UI needed: \`dev3 projects add <path> --space "<name>"\` registers a local repo (\`--init\` for a folder with no git history yet, \`--no-git-workflow\` to add a plain folder as is), \`dev3 projects clone <url>\` clones into the app's clone folder first (\`--dir\` overrides), and \`--new-space "<name>"\` creates the space with it. A folder that already is a project changes nothing and exits 33; a space that does not exist adds nothing and exits 34.
 - **"This project is architecture, discovery or docs, not code"** → Project Settings → Board → **Git workflow** off, or switch **Git workflow** off in the Add Project dialog before picking the folder (git repo or not). Every task then runs directly in the project folder: no worktree, branch, PR or review columns, no setup or cleanup script, and finishing a task keeps every file. The switch waits until no task is running. Work tied to no project at all belongs on an Operations board instead.
+- **"Agents explain too much, or too little"** → **Settings → Profile**. dev3 keeps how well you know each topic (newcomer, intermediate, expert) and gives it to every agent at launch. Agents update it themselves from your questions, and a notification with a user icon tells you each time; click it to fix the level. A level you set yourself stays. The same page holds answer length, comparisons as tables, a note for agents, and the switch that turns it all off. "Explain it more simply" changes only the current chat.
 - **"Every project has its own Claude setup"** → Settings → Agents → **Each project uses its own Claude folder**. Task agents then run with \`CLAUDE_CONFIG_DIR=<project>/.claude\`, so the project's own rules, agents, skills and memory load instead of \`~/.claude\`, the same as launching Claude there by hand with that variable. dev3 keeps Claude's runtime files out of \`git status\` and never edits a committed \`settings.json\`. On Linux and Windows the login is a \`.credentials.json\` in that folder, so a project uses it only when that file stays out of git; otherwise, and on Operations boards, agents stay on \`~/.claude\`. A project that needs other env (a Bedrock profile, say) sets it in its \`.dev3/config.local.json\` \`env\`; a managed Claude account wins over the folder only when it is picked for that task; the default account does not.
 - **"I don't want to try this on my own repo yet"** → **Try a sandbox repo** on the dashboard's first-run strip. dev3 creates a tiny throwaway repository of its own under \`~/.dev3.0/sandbox\` and opens its board, so the branch / worktree / diff loop is visible on something nobody cares about. Its README suggests three first prompts. Remove it like any project when done — nothing on disk is deleted.
 
@@ -1374,14 +1460,14 @@ Under the hood the agent uses \`dev3 pane run\` / \`dev3 pane logs\` (either bac
 - **First run → give it an account.** Settings → Accounts → **dev3 Agent** → **Add account**: a subscription sign-in or an API key, also from a remote browser. These sign-ins are its own: it never borrows a Claude Code or Codex login, and no terminal agent sees them. Then pick dev3 Agent in the Launch dialog like any other agent.
 - **Move work you already started → it depends on the task.** A running terminal **coordinator** has **Migrate to dev3 Agent** in its session bar: a new chat gets a summary of the conversation and becomes primary once the summary is ready. Any other terminal task: **+ Agent** → dev3 Agent, tick **Continue this task's conversation**, then **Make primary** on the chat tab when you want it to take over the task's messages and card. Both hand over a summary, not the original session, keep the same card and worktree, and leave the terminal agent running until you stop it. Both need a tmux task, so not the native backend or Windows.
 - **The other way round → a terminal agent beside a chat.** **+ Agent** in a dev3 Agent task opens Claude, Codex and the like in a **Terminal** tab. dev3 Agent stays primary; the task is never handed over to the terminal agent. tmux only.
-- **Account, model, effort → the chip at the bottom of the message box.** It names the current model; open it to switch any of the three mid-conversation, history and draft kept. Changes apply from the next message. \`/model\` and \`/thinking\` do the same from the keyboard, and Shift+↑/↓ steps the effort.
+- **Account, model, effort → the chip at the bottom of the message box.** It names the current model; open it to switch any of the three mid-conversation, history and draft kept. Changes apply from the next message. \`/model\` and \`/thinking\` do the same from the keyboard.
 - **"It asks too much" / "it should ask first" → Permissions, in the same chip.** **Ask before changes** or **Bypass permissions**, per chat, from its next batch of tool calls; a request already waiting still needs your answer. New coordinators start on Bypass. Someone else's code (a PR review) always asks and cannot be switched. Bypass covers tool calls only: dev3's own confirmations (launch, completion, secrets) still ask.
-- **Talking while it works.** Enter steers: the agent reads it after its current step. Tab queues it for after the run (**Up next**, editable). Esc or **Stop** ends the turn; **Abort** on one running command or subagent stops only that call. Questions and approvals wait in **Needs you** above the message box, a tab each: answer there in any order, or **Dismiss** a question. The agent usually keeps working while its questions wait. A normal message beside a question does not answer it, while writing beside an approval that has stopped the turn counts as Don't run.
-- **Reusing or fixing a message.** The pencil on your last message edits it and gets a new answer (files already changed stay changed). Select text in a reply for Copy, **Copy as Markdown** or **Comment on this text**. Paste or drop images; PDFs are not accepted.
+- **Talking while it works.** Enter steers: the agent reads it after its current step. Tab queues it for after the run (**Up next**, editable). Esc or **Stop** ends the turn; **Abort** on one running command or subagent stops only that call. Questions and approvals wait in **Needs you** above the message box, a tab each: answer there in any order, or **Dismiss** a question. The agent usually keeps working while its questions wait. It can put up to eight related decisions on one sheet with one send, or show variants as pictures to pick from; ask it for either. A normal message beside a question does not answer it, while writing beside an approval that has stopped the turn counts as Don't run.
+- **Reusing or fixing a message.** The pencil on your last message edits it and gets a new answer (files already changed stay changed). Select text in a reply for Copy, **Copy as Markdown**, **Comment in chat** or **Discuss inline**. A comment goes to the conversation; a discussion opens a thread beside the text, the agent answers in that thread, and **Resolve** folds it to a marker you can open again. Paste or drop images; PDFs are not accepted.
 - **"Where did we talk about X?" → \`⌘F\` (Ctrl+F) in the chat, or \`/find text\`.** It searches every saved message of this chat, far past what is on screen, and lists them; Enter goes back through them, Shift+Enter forward, a click jumps there. Thinking and tool output are not searched, nor what was said before a **Restart**.
 - **Seeing what it did → side panels.** Click a tool step (a command, a file read, a change) or a subagent card to open it in a tab beside the chat; the **Session** tab sums up what waits on you, what changed and what happened since you left. ⌘\\ (Ctrl+Shift+\\ elsewhere) hides them.
 - **Subagents → just ask for them.** "Send scouts to read these three modules": up to four run at once inside the same turn, as workers or read-only scouts, and only their final answer returns to the agent. They share the worktree and the chat's permissions and cannot ask you questions. Work that needs its own branch or outlives the turn is a separate task instead.
-- **"Is it running out of context?" → the meter beside Send.** The agent trims its own context when warned (at 80% by default) and is compacted near the limit; the conversation you see stays complete. \`/compact\` does it now, with instructions if you add them. Thresholds: **Context limits** on its account in Settings → Accounts.
+- **"Is it running out of context?" → the meter beside Send.** The agent trims its own context when warned (at 80% by default) and is compacted near the limit; the conversation you see stays complete. \`/compact\` does it now, with instructions if you add them. Thresholds in tokens: **Context limits** in the chat's model menu, for every dev3 chat or only this one; in percent per account: Settings → Accounts.
 - **Interrupted, crashed, updated → usually nothing to do.** Temporary provider errors retry up to three times, then offer **Retry**. An app update waits for working chats and unsent drafts. After a crash dev3 asks the agent, once, to check what finished and continue. When it cannot tell safely, it asks you for a follow-up instead of rerunning tools. A hibernated chat keeps messages until you wake it.
 - **What it reads.** Your \`~/.agents/AGENTS.md\`, the project's own instructions, and skills (type \`/\`) from \`~/.agents/skills\` and from the task's own \`.agents/skills\` and \`.claude/skills\`. A project skill replaces a global one of the same name; \`/skill:global:<name>\` still reaches it. Someone else's code brings no skills. The list refreshes hourly while the chat is open; \`/reload-skills\` checks for new, edited and deleted ones now, even while it works. A skill only in \`~/.claude/skills\` is not offered. For tools from an MCP server: Settings → Extensions → **MCP servers**, each off until you approve it, never loaded on someone else's code. A repo's \`.mcp.json\` is not read.
 
@@ -1394,7 +1480,7 @@ Several agents at once is the normal case here. Variants (step 4) fan one brief 
 - **Terminal gone after a machine restart → resume it.** The task's worktree, branch and conversations survive a reboot; only the terminal does not. Open the task and click **Resume Session**, or from a terminal or another task run \`dev3 agent resume --task seq:N --json\` — the same path, every saved pane under its own agent, preset and account. It never starts a fresh agent: a task with nothing saved, or already running, exits with its own code and touches nothing. From another task it asks the user first. **Start Fresh** stays a separate, explicit choice in the app.
 - **The same work, a different agent → hand the conversation over.** In the same **+ Agent** dialog, tick **Continue this task's conversation**: dev3 writes a retelling of the session so far — your prompts and the agent's replies verbatim, its tool calls reduced to what they did — next to the task's other files, and points the new agent at it. Start in Claude Code and finish in Codex, or the reverse, in the same worktree. It is a retelling, never a resume: agents cannot read each other's sessions, and the file says so on its first line. Offered only when the task has a parseable transcript; from a terminal the same text comes out of \`dev3 conversations handoff\`. With several agents in the task, **Hand off from** picks whose conversation is retold, **Make the new agent the main agent** moves the task's messages and card to it, and **Close … after the handoff** lets the old agent finish its turn and quit (closing the main agent always hands the role over). CLI: \`dev3 agent spawn --handoff --from <handle> --as-main --close-source\`.
 - **Several agents, one task → choose which is the main agent.** The main agent is the one a task message without \`--agent\` reaches and whose turn end moves the card. It starts as the agent the task launched with; open the **Layout ▾** menu in the task header and pick another agent under **Main agent**, or run \`dev3 agent promote --agent <handle>\` (handles come from \`dev3 pane list\`). The old main keeps running as an extra agent. tmux task terminals only.
-- **Agents in different tasks can talk to each other.** \`dev3 message --task seq:N --subject "<about 6 words>" "text"\` types a message straight into another task's live agent. \`--subject\` is required (one line, 80 characters at most, rejected rather than shortened if longer): it is stored with the message and it is the line the agent-traffic view (\`⇧⌘M\`) shows for it, so say what happened (\`"<pr:1577> merged, main green"\`) and never who is speaking (\`"<seq:1722> -> Coordinator: ..."\` — the row already shows the pair). \`seq:N\` is the small number on its card. In prose, name a task \`<seq:N>\` (\`<seq:proj/N>\` on another project) and a PR \`<pr:N>\` — dev3 renders both as links. A bare \`<pr:N>\` means the task's own repo, so a PR in any other repo is written GitHub's way, \`owner/repo#N\`, which dev3 links too. Sent from inside a worktree it arrives wrapped in a \`<dev3-ai-message>\` envelope carrying the sender's task, title, and the exact command that answers that one sending agent — so the receiving agent knows a colleague wrote it, not you, and can reply. When dev3 cannot prove which agent sent it (Windows, or \`dev3 message\` typed in a plain shell) the envelope says replies are unavailable instead, and the sender is told. Use it instead of relaying by hand: *"ask the agent on the API task to confirm the payload shape."* Without \`--agent\` it lands in the task's main agent, never a shell split and never whichever pane happens to be focused. To reach one agent of a task with several (an extra agent, the AI Review agent), \`dev3 pane list --task seq:N\` marks each agent pane with a handle and \`dev3 message --agent <handle>\` addresses that agent only — refused, never redirected, if it has exited or been replaced. A task on a different project needs \`--project <id>\` too: the command defaults to the sender's own board. A live variant group shares one seq, so \`seq:N\` alone is rejected as ambiguous there — add \`--variant <i>\` (the card's \`N-i\` suffix) instead of hunting for the UUID. Length is not your problem: a body too large to type into a terminal is written to a file automatically, and the envelope carries that path instead of the text — so send the whole thing rather than chopping it into parts. Every such message also raises a violet toast for the user naming both tasks and previewing the text, so cross-task traffic is visible work, not backchannel. Nothing is typed on arrival: the whole message waits for ~${AGENT_MESSAGE_HOLD_IDLE_SECONDS}s of quiet on that pane, waits ~${AGENT_MESSAGE_HOLD_HUMAN_IDLE_SECONDS}s if the user has been typing into that pane, and lands instantly when they press Enter — so a burst of messages from several peers lands as ONE turn instead of interrupting the receiver three times, nothing is ever mixed into a half-written human line, and a reply takes about ${AGENT_MESSAGE_HOLD_IDLE_SECONDS} seconds to start. A dev3 Agent chat has no input line to protect: a message steers its running turn at the next step, or starts one if it is idle.
+- **Agents in different tasks can talk to each other.** \`dev3 message --task seq:N --subject "<about 6 words>" "text"\` types a message straight into another task's live agent. \`--subject\` is required (one line, 80 characters at most, rejected rather than shortened if longer): it is stored with the message and it is the line the agent-traffic view (\`⇧⌘M\`) shows for it, so say what happened (\`"<pr:1577> merged, main green"\`) and never who is speaking (\`"<seq:1722> -> Coordinator: ..."\` — the row already shows the pair). \`seq:N\` is the small number on its card. In prose, name a task \`<seq:N>\` (\`<seq:proj/N>\` on another project) and a PR \`<pr:N>\` — dev3 renders both as links. A bare \`<pr:N>\` means the task's own repo, so a PR in any other repo is written GitHub's way, \`owner/repo#N\`, which dev3 links too. Sent from inside a worktree it arrives wrapped in a \`<dev3-ai-message>\` envelope carrying the sender's task, title, and the exact command that answers that one sending agent — so the receiving agent knows a colleague wrote it, not you, and can reply. When dev3 cannot prove which agent sent it (Windows, or \`dev3 message\` typed in a plain shell) the envelope says replies are unavailable instead, and the sender is told. Use it instead of relaying by hand: *"ask the agent on the API task to confirm the payload shape."* Without \`--agent\` it lands in the task's main agent, never a shell split and never whichever pane happens to be focused. To reach one agent of a task with several (an extra agent, the AI Review agent), \`dev3 pane list --task seq:N\` marks each agent pane with a handle and \`dev3 message --agent <handle>\` addresses that agent only — refused, never redirected, if it has exited or been replaced. A task on a different project needs \`--project <id>\` too: the command defaults to the sender's own board. A live variant group shares one seq, so \`seq:N\` alone is rejected as ambiguous there — add \`--variant <i>\` (the card's \`N-i\` suffix) instead of hunting for the UUID. Length is not your problem: a body too large to type into a terminal is written to a file automatically, and the envelope carries that path instead of the text — so send the whole thing rather than chopping it into parts. Every such message also raises a violet toast for the user naming both tasks and previewing the text, so cross-task traffic is visible work, not backchannel. Nothing is typed on arrival: the whole message waits for ~${AGENT_MESSAGE_HOLD_IDLE_SECONDS}s of quiet on that pane, waits ~${AGENT_MESSAGE_HOLD_HUMAN_IDLE_SECONDS}s if the user has been typing into that pane, and lands instantly when they press Enter — so a burst of messages from several peers lands as ONE turn instead of interrupting the receiver three times, nothing is ever mixed into a half-written human line, and a reply takes about ${AGENT_MESSAGE_HOLD_IDLE_SECONDS} seconds to start. A dev3 Agent chat has no input line to protect: a message steers its running turn at the next step, or starts one if it is idle. When an answer matters, \`--remind-me-in 1h\` reminds the sending agent once if no message comes back from that agent in time; any message back, or \`dev3 message --cancel <id>\`, ends it, and \`dev3 message --list\` shows what is pending. A coordinator must choose \`--remind-me-in <duration|never>\` on every message to another task.
 - **A task an agent started already knows how to report back.** When a peer launches a task (\`dev3 task move --task seq:N --status in-progress\`, or \`dev3 task create --scratch --run\`), the child's first message tells it who started it, that its description is the brief, and — with no flag and no setup — to write progress and results as a file under its own task directory and message back only that path. Long bodies typed into a pane can lose their head; a path cannot. The same message says the child requests its own completion once its result is reported and preserved; you approve it. So a coordinator does **not** repeat either instruction by hand after every launch, and never tells a child to stay open or not to close: it asks only for finished children that never asked. Standing rules of its own go in a file it passes as \`--handoff-file <path>\`, appended under the default rather than replacing it.
 - **Another task needs YOUR word → a button in the dev3 Agent chat.** When a dev3 Agent finds a task waiting for your permission or answer, it can put a card in its reply that names the task and shows the whole message. If that task runs dev3 Agent, **Send to #N** sends exactly that as your own message, once, without leaving the chat. If its agent runs in a terminal, **Copy and open #N** copies the text and takes you there to paste and send it. Nothing goes until you act, and the button stops working if that task moved on meanwhile (ask for a new one). Ask for it: *"give me a button to approve that."*
 - **A message can also wait.** The same command with \`--in 30m\` / \`--at 14:00\` queues the text (the **Message agent** button on the task's composer does it from the UI), and an agent can aim it at itself as a wake-up — *"check the deploy in an hour."*
@@ -1421,7 +1507,7 @@ Several agents at once is the normal case here. Variants (step 4) fan one brief 
 | Its own scripts, env, ports | \`/dev3-project-config\` |
 | Extra tools for dev3 Agent | An MCP server (section above), usually simpler than writing code |
 
-**2. An extension**: a folder of prebuilt JavaScript you own, no dev3 source or pull request needed. (Under the hood it is a Cordis plugin; the user does not need that word.) Say what they want and let \`/dev3-extensions\` walk an agent through writing and debugging it. What it can add today:
+**2. An extension**: a folder of prebuilt JavaScript you own, no dev3 source or pull request needed. (Under the hood it is a Cordis plugin; the user does not need that word.) Say what they want and let \`/dev3-extensions\` walk an agent through writing and debugging it. The agent runs it with \`dev3 extension dev <folder>\` on a made-up board, away from the user's tasks and accounts, so nothing is installed until it works. What it can add today:
 
 | The user says | Extension kind |
 |---|---|
@@ -1431,7 +1517,7 @@ Several agents at once is the normal case here. Variants (step 4) fan one brief 
 | "A panel next to the chat that shows …" | A side panel in dev3 Agent chats |
 | "Give the agent a tool that …", "react when the agent …" | An agent part: it registers tools and reacts to events inside dev3 Agent turns, never on someone else's code. Terminal agents do not get it |
 
-Charts and Mermaid diagrams in dev3 Agent replies are already built in. The agent draws one when a pattern in the numbers is the point (Response style Balanced or Rich), and on request at any level.
+Charts and Mermaid diagrams in dev3 Agent replies are already built in. The agent draws one when a pattern in the numbers is the point (Response style Balanced or Rich), and on request at any level. **Expand** in a chart's header opens it live across the whole window; Escape or Close goes back to the chat.
 
 **3. Not open to extensions: say so, do not improvise.**
 
@@ -1441,7 +1527,7 @@ Charts and Mermaid diagrams in dev3 Agent replies are already built in. The agen
 
 **Trust comes first.** An extension is **not sandboxed**: it can do anything dev3 can, and an agent part can also read dev3 Agent's credentials and run commands without asking, whatever the chat's Permissions say. So an agent may write one, but the user installs it: Settings → Extensions → **Install from folder…** → read the dialog → **Trust and install**, in the desktop app only. Never edit dev3's trust files for them. Any code change turns it **Not trusted** until reviewed again. A remote browser runs what is already trusted and can only switch things off.
 
-**Check that it works.** Its row in Settings → Extensions should say **Active**, with no red error under it. Then look where it lives: the board's view switcher, ⇧⌘P, ⇧⌘P → "Open …" on a dev3 Agent task for a panel, a new message for an agent part. If it broke dev3: turn off **Third-party extensions** there, or start dev3 with \`DEV3_EXTENSIONS=off\`.
+**Check that it works.** Its row in Settings → Extensions should say **Active**, with no red error under it; an agent can ask the same with \`dev3 extension status\`. Then look where it lives: the board's view switcher, ⇧⌘P, ⇧⌘P → "Open …" on a dev3 Agent task for a panel, a new message for an agent part. If it broke dev3: turn off **Third-party extensions** there, or start dev3 with \`DEV3_EXTENSIONS=off\`.
 
 ## Vocabulary underneath
 
@@ -1478,7 +1564,7 @@ Off the main flow entirely.
 - **Run project scripts and Makefile targets** — the ƒ Scripts button lists them; pick one and it runs in a live pane.
 - **Don't want a repo's dev3 config running on your machine → switch it off.** Project Settings → Project Config has **Use repository dev3 configuration**, on by default. Off, dev3 stops reading \`.dev3/config.json\` and \`.dev3/config.local.json\` for that project — in the checkout and in every task worktree — so its setup, dev, cleanup, env and agent settings never run; settings come from dev3 and saves land in dev3. The choice is stored only in dev3: no file appears in the repo and \`.gitignore\` is untouched. Nothing already running is restarted, and switching back on restores every value at once.
 - **Huge monorepo → check out less.** Toggle off "Include All Files" in Project Settings so every worktree checks out only the directories you actually need.
-- **Machine running out of RAM → hibernate a task.** The header shows how many gigabytes are still free; hover it for the breakdown of who ate the rest, dev3's own tasks included. **Hibernate**, on the open task's session bar, stops that task's agent, terminal, and dev server and frees its ports, while the worktree, your uncommitted changes, notes, and PR state stay untouched. It asks for confirmation first, and spells out the one thing that does not survive: the terminal scrollback. The card greys out and sinks below the live tasks; waking is explicit — open its terminal and pick a plain shell or a resume of the agent's conversation, optionally on another Claude account (the **Resume on** line above the buttons). Agents do the same with \`dev3 task hibernate\` and \`dev3 task wake --resume|--shell\`; when an agent asks, you approve it in the same countdown dialog as an agent-started launch.
+- **Machine running out of RAM → hibernate a task.** The header shows how many gigabytes are still free; hover it for the breakdown of who ate the rest, dev3's own tasks included. **Hibernate**, on the open task's session bar, stops that task's agent, terminal, and dev server and frees its ports, while the worktree, your uncommitted changes, notes, and PR state stay untouched. It asks for confirmation first, and spells out the one thing that does not survive: the terminal scrollback. The card greys out and sinks below the live tasks; waking is explicit — open its terminal and pick a plain shell or a resume of the agent's conversation, optionally on another Claude account (the **Resume on** line above the buttons). In a dev3 Agent chat, just write: **Wake and send** wakes the task and delivers the message. Agents do the same with \`dev3 task hibernate\` and \`dev3 task wake --resume|--shell\`; when an agent asks, you approve it in the same countdown dialog as an agent-started launch.
 - **Suggest hibernating inactive tasks → Settings → Tasks & Board → Suggest hibernating inactive tasks.** On by default: after 24 hours without a task move, terminal input, agent hook or terminal output, dev3 offers one dialog listing eligible tasks with checkboxes. Merely viewing a task does not reset the clock. The dialog auto-confirms after 30 minutes; touching it stops the countdown permanently. Choose **Not now** to ask again after another full inactivity period. Both delays are configurable. Only a bare single-pane agent session qualifies: working tasks, extra panes/windows, live dev servers, custom columns, Keep alive tasks, peer instances and unknown activity prevent suggestions. Worktree, files, conversations and unrelated processes survive; terminal scrollback does not. Wake explicitly.
 - **Rate limit closing in → hot-swap the account.** The header carries live Claude/Codex rate-limit usage and yellows near the cap; click it to land in **Settings → Accounts**, where several logins per agent CLI sit side by side and the active one switches without a re-login (add one with **Add account**: the provider's own sign-in runs in a terminal inside dev3, on the host, and the account appears once its login is verified — the provider's browser step still applies; or import the login you already have). The switch applies to every *new* agent session dev3 launches — new tasks, spawned agents, bug hunters, auto-review — while running sessions keep theirs, and each launch can pick a non-default account. An **API profile** replaces the subscription login entirely: the Anthropic API, an Anthropic-compatible gateway (OpenRouter, a LiteLLM proxy), or Bedrock, with per-model overrides. With two or more Claude Code or Codex subscription logins, pick **Auto (balanced)** instead of one account — per launch in the account pill, or as the default from the usage flyout / Settings → Accounts: each fresh launch takes the login with the least-used 5h window (then the weekly quota that would expire unused), a batch spreads across logins, API profiles are never used, and a project can exclude logins in **Project Settings → Board → Accounts for Auto**.
 - **Too many projects to scan → group them into Spaces.** Once the project list stops being scannable, a **Space** groups projects: a rail on the dashboard lists every space with its project count, and picking one filters the overview to it — it never navigates away, so nothing gains a second board. Membership is **many-to-many** (a shared service can sit in both \`infra\` and \`client-x\`), and a project that belongs to several renders under each of them, carrying a chip for its other spaces. Create one from **+ New space**, the last entry of the rail's space list — the overview header offers the same button only while the rail is off screen (a narrow window, or your very first space, when there is no rail yet); edit which projects belong from **Edit projects…** in a space's **…** menu — every project is listed with the members ticked, so one dialog both adds and removes (it searches, and can start a brand-new project already linked); change one project's memberships from the row's **Spaces…** action or Project Settings → Spaces. From a shell: \`dev3 spaces list\` shows every space with its members' ids, \`dev3 spaces create "<name>" --project <id>\` makes one, and \`dev3 spaces set|add|remove <space> --project <id>\` changes one project's memberships (\`set\` replaces them all, \`set --no-space\` leaves every space). Rename, delete and reorder live in the same **…** menu, which every space carries twice over: on its rail row and on its dashboard group header — deleting only removes the grouping, never a project. Projects in no space collect under a computed **Home** group; **Home is not a real space** — it is not stored, cannot be renamed, and never appears in a membership picker. The rail appears when the dashboard's own column is at least 1024px wide — not the window, so app chrome and a browser tab count against it; below that width the same filter opens as a sheet from the control beside the dashboard's search field, and whatever you had filtered stays filtered. The overview row above the spaces is **Everything** — it covers the whole list, spaces included. A space can also be marked **Hide on camera** from its **…** menu: in streamer mode its name blurs everywhere it appears (rail, filter sheet, group header, row chips, pickers) — independent of whether any member project is marked sensitive. **Space order:** drag a row in the rail, or use **Move up** / **Move down** in the space header's **…** menu (the path that works by touch and keyboard, where drag does not). Projects reorder by drag within their space — while you drag, every row in that space collapses to its name so the whole list fits on one screen. Neither ever changes membership. With zero spaces the dashboard is exactly the screen it always was.
@@ -1496,7 +1582,7 @@ Off the main flow entirely.
 - **\`/dev3\`** — the task lifecycle protocol every managed agent follows (loaded automatically in worktrees).
 - **\`/dev3-project-config\`** — analyze a repo and write its \`.dev3/config.json\`.
 - **\`/dev3-tmux\`** — full tmux reference: panes, windows, capturing output.
-- **\`/dev3-extensions\`** — write, install, screenshot and debug an extension: a board view, a palette command, a dev3 Agent chat renderer or panel, or an agent tool.
+- **\`/dev3-extensions\`** — write, run, check and debug an extension: a board view, a palette command, a dev3 Agent chat renderer or panel, or an agent tool.
 - **\`/dev3-bug-hunter\`** — seeded, review-only bug hunting; shines in multi-variant swarms.
 - **\`/dev3-artifact\`** — make, publish and revise an HTML report inside dev3 (the task's artifact starter + \`dev3 show-artifact\`).
 - **\`/dev3-share-artifact\`** — publish an HTML report as a gist and hand back a verified preview URL.

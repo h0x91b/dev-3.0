@@ -24,6 +24,7 @@ import tour from "./es/tour";
 import fileExplorer from "./es/fileExplorer";
 import harness from "./es/harness";
 import messageOffer from "./es/messageOffer";
+import userProfile from "./es/userProfile";
 
 const es: TranslationRecord & Record<string, string> = {
 	...common,
@@ -51,6 +52,7 @@ const es: TranslationRecord & Record<string, string> = {
 	...fileExplorer,
 	...harness,
 	...messageOffer,
+	...userProfile,
 };
 
 export default es;

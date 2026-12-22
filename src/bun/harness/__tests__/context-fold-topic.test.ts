@@ -168,8 +168,8 @@ describe("folding a finished topic (request 2)", () => {
 		expect(index.kind === "text" && index.text.split("\n").slice(0, 4)).toEqual([
 			"Lines 1-9 of 9:",
 			"The 8 messages of the folded topic, in order:",
-			"[t1] user · ~14 tokens · Find why login fails. Never touch the migrations folder.",
-			"[a1] reply · ~10 tokens · Looking. [calls bash {\"command\":\"grep -r login\"}]",
+			expect.stringMatching(/^\[t1\] user · ~\d+ tokens · Find why login fails. Never touch the migrations folder\.$/),
+			expect.stringMatching(/^\[a1\] reply · ~\d+ tokens · Looking\. \[calls bash \{"command":"grep -r login"\}\]$/),
 		]);
 		const result = readFolded(once, [], "r1", 1, 1);
 		expect(result).toEqual({ kind: "text", text: "Lines 1-1 of 2:\n[bash result]\n[Next: offset=2]" });

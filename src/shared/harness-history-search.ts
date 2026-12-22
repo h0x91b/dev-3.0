@@ -84,6 +84,8 @@ function userSegments(part: HarnessUserPart, pastes: readonly string[]): SearchS
 	if (part.kind === "pasted") return textSegments(pastes[part.index] ?? "", "you").map((segment) => ({ ...segment, pasted: true }));
 	// The user's answer; a timeout or a dismissal is dev3's own notice.
 	if (part.kind === "question") return part.event === "answered" ? textSegments(part.answer ?? "", "you") : [];
+	// It shows beside the reply it is about, not where it was stored.
+	if (part.kind === "discussion") return [];
 	if (part.kind === "agent-message") {
 		const from = part.from.kind === "task" ? part.from.ref : part.from.label;
 		return [part.from.kind === "task" ? (part.from.title ?? "") : "", part.subject ?? "", part.body].flatMap((text) => textSegments(text, "traffic", from));
@@ -117,8 +119,10 @@ export function searchSegments(message: HarnessTranscriptMessage, pastes: readon
 		if (block.kind === "text") return textSegments(block.text, "agent");
 		// The agent's question and its options are shown as a card of their own, not as tool output.
 		if (block.kind !== "tool" || block.name !== ASK_USER) return [];
-		const { question, options } = block.args;
-		return [question, ...(Array.isArray(options) ? options : [])].flatMap((text) => (typeof text === "string" ? textSegments(text, "agent") : []));
+		const { question, options, items } = block.args;
+		const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+		const sheet = list(items).flatMap((item) => (item && typeof item === "object" ? [(item as { question?: unknown }).question, ...list((item as { options?: unknown }).options)] : []));
+		return [question, ...list(options), ...sheet].flatMap((text) => (typeof text === "string" ? textSegments(text, "agent") : []));
 	});
 }
 

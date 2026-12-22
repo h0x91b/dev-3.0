@@ -1,0 +1,122 @@
+/* Discussions beside a reply's text (Discussions.tsx). The marks lie over the words and never take the pointer. */
+.harness-discussion {
+	box-shadow:
+		0 0 0 1px rgb(var(--border-default)),
+		0 1px 2px rgb(var(--dev3-shadow) / 0.1),
+		0 8px 24px -6px rgb(var(--dev3-shadow) / 0.22);
+}
+
+.harness-discussion[data-active] {
+	box-shadow:
+		0 0 0 1px rgb(var(--accent) / 0.65),
+		0 1px 2px rgb(var(--dev3-shadow) / 0.12),
+		0 12px 32px -8px rgb(var(--dev3-shadow) / 0.3);
+}
+
+.harness-discussion-head {
+	border-start-start-radius: 0.75rem;
+	border-start-end-radius: 0.75rem;
+	background-color: rgb(var(--accent) / 0.07);
+	box-shadow: inset 3px 0 0 rgb(var(--accent));
+}
+
+.harness-discussion[data-resolved] .harness-discussion-head {
+	background-color: rgb(var(--success) / 0.06);
+	box-shadow: inset 3px 0 0 rgb(var(--success) / 0.7);
+}
+
+.harness-discussions > [data-front] {
+	z-index: 1;
+}
+
+.harness-discussion-messages {
+	max-height: min(42dvh, 26rem);
+	scrollbar-width: thin;
+}
+
+.harness-discussion .dev3-reply-compact {
+	font-family: theme("fontFamily.mono");
+	font-size: calc(0.8125rem * var(--dev3-text-scale, 1));
+	color: rgb(var(--text-primary));
+}
+
+/* The line that joins one message's speaker to the next. */
+.harness-discussion-message:not([data-last])::after {
+	content: "";
+	position: absolute;
+	inset-inline-start: 0.72rem;
+	inset-block: 1.6rem -0.55rem;
+	width: 1px;
+	background-color: rgb(var(--border-default));
+}
+
+.harness-discussion-mark {
+	border-radius: 2px;
+	background-color: rgb(var(--accent) / 0.2);
+	border-block-end: 2px solid rgb(var(--accent) / 0.75);
+}
+
+.harness-discussion-mark[data-active] {
+	background-color: rgb(var(--accent) / 0.32);
+	border-block-end-color: rgb(var(--accent));
+}
+
+.harness-discussion-mark[data-resolved] {
+	background-color: rgb(var(--success) / 0.07);
+	border-block-end: 1px dashed rgb(var(--success) / 0.75);
+}
+
+.harness-discussion-leader {
+	stroke: rgb(var(--accent) / 0.5);
+	stroke-width: 1.4;
+}
+
+.harness-discussion-leader circle {
+	fill: rgb(var(--accent) / 0.8);
+	stroke: none;
+}
+
+.harness-discussion-leader[data-active] {
+	stroke: rgb(var(--accent));
+}
+
+.harness-discussion-leader[data-active] circle {
+	fill: rgb(var(--accent));
+}
+
+.harness-discussion-marker {
+	background-color: rgb(var(--accent) / 0.16);
+	color: rgb(var(--accent-emphasis));
+}
+
+.harness-discussion-marker:hover {
+	background-color: rgb(var(--accent) / 0.3);
+}
+
+.harness-discussion-marker[data-resolved] {
+	background-color: transparent;
+	color: rgb(var(--success-strong));
+}
+
+.harness-discussion-marker[data-resolved]:hover {
+	background-color: rgb(var(--success) / 0.14);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	.harness-discussion-pulse {
+		animation: harness-discussion-pulse 1.4s ease-in-out infinite;
+	}
+}
+
+@keyframes harness-discussion-pulse {
+	50% {
+		opacity: 0.3;
+	}
+}
+
+@media (forced-colors: active) {
+	.harness-discussion-mark {
+		background-color: transparent;
+		border-block-end-color: Highlight;
+	}
+}

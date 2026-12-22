@@ -27,6 +27,7 @@ function renderSection(
 	const onReviewModePromptChange = vi.fn();
 	const onPrOriginTaskLinkToggle = vi.fn();
 	const onConfirmExtraAgentCloseToggle = vi.fn();
+	const onReturnToBoardOnActiveTaskClickToggle = vi.fn();
 	const onOpenArtifactsInPopupToggle = vi.fn();
 	const onArtifactTemplateChange = vi.fn();
 	const onAutoHibernateChange = vi.fn();
@@ -51,6 +52,7 @@ function renderSection(
 				prOriginTaskLinkSupported={prOriginTaskLinkSupported}
 				onTaskSortOrderChange={vi.fn()}
 				onTaskOpenModeChange={vi.fn()}
+				onReturnToBoardOnActiveTaskClickToggle={onReturnToBoardOnActiveTaskClickToggle}
 				onTipsDisabledToggle={vi.fn()}
 				onTipsReset={vi.fn()}
 				onReviewModePromptChange={onReviewModePromptChange}
@@ -60,7 +62,7 @@ function renderSection(
 	);
 	const textarea = screen.getByLabelText("settings.reviewModePrompt") as HTMLTextAreaElement;
 	const reset = screen.getByRole("button", { name: "settings.reviewModePromptReset" });
-	return { textarea, reset, onReviewModePromptChange, onPrOriginTaskLinkToggle, onConfirmExtraAgentCloseToggle, onOpenArtifactsInPopupToggle, onArtifactTemplateChange, onAutoHibernateChange, onAutoHibernateConfirmChange };
+	return { textarea, reset, onReviewModePromptChange, onPrOriginTaskLinkToggle, onConfirmExtraAgentCloseToggle, onReturnToBoardOnActiveTaskClickToggle, onOpenArtifactsInPopupToggle, onArtifactTemplateChange, onAutoHibernateChange, onAutoHibernateConfirmChange };
 }
 
 describe("automatic hibernation policy", () => {
@@ -206,6 +208,16 @@ describe("BehaviorSettingsSection — confirm closing extra agents toggle", () =
 		expect(closeSwitch()).toHaveAttribute("aria-checked", "false");
 		await userEvent.click(closeSwitch());
 		expect(onConfirmExtraAgentCloseToggle).toHaveBeenCalledWith(true);
+	});
+});
+
+describe("BehaviorSettingsSection — return to board", () => {
+	it.each([undefined, true, false])("reflects and toggles the stored value %s", async (stored) => {
+		const { onReturnToBoardOnActiveTaskClickToggle } = renderSection({ returnToBoardOnActiveTaskClick: stored });
+		const toggle = screen.getByRole("switch", { name: "settings.returnToBoardOnActiveTaskClick" });
+		expect(toggle).toHaveAttribute("aria-checked", String(stored ?? true));
+		await userEvent.click(toggle);
+		expect(onReturnToBoardOnActiveTaskClickToggle).toHaveBeenCalledWith(!(stored ?? true));
 	});
 });
 

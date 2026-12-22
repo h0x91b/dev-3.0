@@ -32,6 +32,7 @@ import { enqueueInbox, INBOX_DIR, MAX_INBOX_MESSAGE_CHARS, MAX_INBOX_MESSAGES, r
 import { appendLedger, readLedger } from "../ledger";
 import type { HarnessAskCall, HarnessAskReply } from "../ask-user";
 import { handClock } from "./fixtures/hand-clock";
+import { tokensOf } from "../context-tokens";
 import { writeContextManifest } from "../context-store";
 import { RestartGate } from "../../restart-gate";
 import { LOCK_FILE, markDev3HostThread } from "../lock";
@@ -240,6 +241,151 @@ describe("harness conversations", () => {
 		expect(requests[0].model).toEqual({ provider: "openai-codex", id: "gpt-6.3-astra" });
 	});
 
+	describe("Opus 5.6 as the Claude default", () => {
+		const fable = { provider: "anthropic", id: "claude-fable-5-2" };
+		const opus56 = { provider: "anthropic", id: "claude-opus-5-6" };
+		const opus55 = { provider: "anthropic", id: "claude-opus-5-5" };
+		const without56 = [{ ...fable, name: "Claude Fable 5.2" }, { ...opus55, name: "Claude Opus 5.5" }];
+		const listed = [...without56, { ...opus56, name: "Claude Opus 5.6" }];
+		const runs = () => readLedger(taskDir()).filter((record) => record.type === "run-start");
+		const oldRun = (model: { provider: string; id: string }) => {
+			mkdirSync(taskDir(), { recursive: true });
+			const at = new Date(Date.now() - 60_000).toISOString();
+			appendLedger(taskDir(), { type: "run-start", runId: "old", at, pid: 1, instance: "x", route: { accountId: "acc-1", model, thinkingLevel: null } });
+			appendLedger(taskDir(), { type: "run-end", runId: "old", at, outcome: "settled", piVersion: "1.7.0" });
+		};
+		const turn = async (over: Partial<ConversationDeps> = {}, on: Parameters<HarnessConversations["send"]>[1] = task) => {
+			const built = service({ defaultModel: () => null, ...over }, undefined, null, { models: () => listed });
+			await built.conversations.send(project, on, "hi");
+			release();
+			await settledPushes();
+			return built.conversations;
+		};
+
+		it("starts a new chat with no model on Opus 5.6 and keeps it there", async () => {
+			const conversations = await turn();
+			expect(requests[0].model).toEqual(opus56);
+			expect(runs()[0]).not.toHaveProperty("modelPicked");
+			expect((await conversations.composer(project, task)).choice).toMatchObject({ model: opus56, heldModel: true });
+		});
+
+		it("keeps a chat begun on the old default on its model, turn after turn, and shows that model", async () => {
+			oldRun(fable);
+			const conversations = await turn();
+			expect(requests[0].model).toEqual(fable);
+			expect((await conversations.composer(project, task)).choice).toMatchObject({ model: fable, heldModel: true });
+		});
+
+		it("keeps a chat on its model when Opus 5.6 enters or leaves the account's list", async () => {
+			for (const [offered, ran] of [[without56, opus55], [listed, opus56]] as const) {
+				rmSync(taskDir(), { recursive: true, force: true });
+				let now: readonly { provider: string; id: string; name: string }[] = offered;
+				const { conversations } = service({ defaultModel: () => null }, undefined, null, { models: () => [...now] });
+				requests = [];
+				for (const next of [offered, offered === listed ? without56 : listed]) {
+					now = next;
+					pushes = [];
+					await conversations.send(project, task, "hi");
+					release();
+					await settledPushes();
+				}
+				expect(requests.map((request) => request.model)).toEqual([ran, ran]);
+			}
+		});
+
+		it("takes today's default after a picked run goes back to Default", async () => {
+			await turn({}, { ...task, configId: dev3ConfigId(DEV3_MODE_NEVER_ASK, fable) });
+			expect(runs()[0]).toMatchObject({ modelPicked: true });
+			pushes = [];
+			await turn();
+			expect(requests.map((request) => request.model)).toEqual([fable, opus56]);
+		});
+
+		it("starts on Opus 5.5 where Opus 5.6 is not offered, never on the newer Fable, and marks the model it ran", async () => {
+			const built = service({ defaultModel: () => null }, undefined, null, { models: () => without56 });
+			expect((await built.conversations.models("acc-1")).filter((model) => model.isDefault).map((model) => model.id)).toEqual(["claude-opus-5-5"]);
+			await built.conversations.send(project, task, "hi");
+			release();
+			await settledPushes();
+			expect(requests.map((request) => request.model)).toEqual([opus55]);
+		});
+
+		describe("on an account that lists neither Opus", () => {
+			const neither = [without56[0], { ...without56[1], unlisted: true as const }];
+			const refusal = { name: "HarnessModelChoiceError", message: expect.stringContaining("pick a model") };
+
+			it("starts nothing and says to pick a model, marking none", async () => {
+				const { conversations } = service({ defaultModel: () => null }, undefined, null, { models: () => neither });
+				expect((await conversations.models("acc-1")).some((model) => model.isDefault || "unlisted" in model)).toBe(false);
+				await expect(conversations.send(project, task, "hi")).rejects.toMatchObject(refusal);
+				expect(requests).toEqual([]);
+				expect(readLedger(taskDir())).toEqual([]);
+			});
+
+			it("runs a picked Fable, and a chat already on Fable, as before", async () => {
+				const { conversations } = service({ defaultModel: () => null }, undefined, null, { models: () => neither });
+				await conversations.send(project, { ...task, configId: dev3ConfigId(DEV3_MODE_NEVER_ASK, fable) }, "hi");
+				release();
+				await settledPushes();
+				rmSync(taskDir(), { recursive: true, force: true });
+				oldRun(fable);
+				pushes = [];
+				await conversations.send(project, task, "hi");
+				release();
+				await settledPushes();
+				expect(requests.map((request) => request.model)).toEqual([fable, fable]);
+			});
+
+			it("refuses Default on a chat that holds its model, storing nothing", async () => {
+				oldRun(fable);
+				const saveConfigId = vi.fn();
+				const { conversations } = service({ defaultModel: () => null, saveConfigId }, undefined, null, { models: () => neither });
+				await expect(conversations.setModel(project, task, null)).rejects.toMatchObject(refusal);
+				expect(saveConfigId).not.toHaveBeenCalled();
+			});
+
+			it("sends the message that waited once a model is picked", async () => {
+				const saveConfigId: ConversationDeps["saveConfigId"] = async (_ids, next) => (liveTask = { ...task, configId: next(task) });
+				const { conversations } = service({ defaultModel: () => null, saveConfigId }, undefined, null, { models: () => neither });
+				await conversations.enqueue(project, task, "the first message");
+				await vi.waitFor(() => expect(boardChanges).toContainEqual(expect.objectContaining({ change: expect.objectContaining({ kind: "ended", outcome: "error", error: expect.stringContaining("pick a model") }) })));
+				expect(requests).toEqual([]);
+				await conversations.setModel(project, task, opus55);
+				await vi.waitFor(() => expect(requests.map((request) => request.model)).toEqual([opus55]));
+				expect(requests[0].prompt).toContain("the first message");
+				release();
+				await settledPushes();
+			});
+		});
+
+		it("takes the default from the list the composer shows, not from a worker of another extension set", async () => {
+			const { worker } = fakeWorker({ models: () => without56 });
+			const plain = fakeWorker({ models: () => listed }).worker;
+			const { conversations } = service({ defaultModel: () => null, agentExtensions: async () => [{ id: "probe", name: "Agent probe", path: "/store/probe/aa.js", agentSha256: "aa" }], worker: (account) => (account.extensionSet ? worker : plain) });
+			await conversations.send(project, task, "hi");
+			expect(requests[0].model).toEqual(opus56);
+			release();
+			await settledPushes();
+		});
+
+		it("ends the hold when the user picks Default", async () => {
+			oldRun(fable);
+			const saved: (string | null | undefined)[] = [];
+			const { conversations } = service({ defaultModel: () => null, saveConfigId: async (_ids, next) => { const configId = next(task); saved.push(configId); return { ...task, configId }; } }, undefined, null, { models: () => listed });
+			expect((await conversations.setModel(project, task, null)).choice).toEqual({ accountId: "acc-1", model: opus56, thinkingLevel: null });
+			expect(saved).toEqual([expect.stringContaining("anthropic/claude-opus-5-6")]);
+		});
+
+		it("never overrides a picked model or the account's own startup model, and holds no other provider's", async () => {
+			const picked = service({ defaultModel: () => null }).conversations;
+			expect((await picked.composer(project, { ...task, configId: dev3ConfigId(DEV3_MODE_NEVER_ASK, fable) })).choice).toEqual({ accountId: "acc-1", model: fable, thinkingLevel: null });
+			await turn({ defaultModel: () => fable });
+			expect(requests[0].model).toEqual(fable);
+			oldRun({ provider: "openai-codex", id: "gpt-6.3-astra" });
+			expect((await picked.composer(project, task)).choice?.model).toBeNull();
+		});
+	});
+
 	it("sends the turn's account's context limits, read as the turn starts (H10c)", async () => {
 		const setting = { soft: 0.5, models: { "default/model-of-acc-1": { hard: 0.7 } } };
 		const asked: string[] = [];
@@ -249,6 +395,89 @@ describe("harness conversations", () => {
 		await settledPushes();
 		expect(asked).toEqual(["acc-1"]);
 		expect(requests[0].contextLimits).toEqual(setting);
+	});
+
+	describe("the user's own token limits", () => {
+		const SHARED = { target: 100_000, cleanup: 200_000, compact: 300_000, ceiling: 700_000 };
+		const OWN = { ...SHARED, compact: 250_000 };
+		/** The shared file and one chat's record, as two windows of dev3 share them. */
+		const store = () => {
+			const state: { shared: typeof SHARED | null; chat: typeof SHARED | null; changes: unknown[] } = { shared: null, chat: null, changes: [] };
+			const contextBudget: ConversationDeps["contextBudget"] = {
+				shared: () => state.shared,
+				change: (change) => change(state.shared, (next) => void (state.shared = next)),
+				saveChat: async (_ids, expected, next) => {
+					if (JSON.stringify(state.chat) !== JSON.stringify(expected)) return null;
+					state.chat = next;
+					return current();
+				},
+				model: (_account, model) => ({ standard: SHARED, most: model.contextWindow ?? 0, mostFrom: "window", pi: { off: false, reserve: null } }),
+				changed: (change) => void state.changes.push(change),
+			};
+			const current = () => ({ ...task, harnessContextBudget: state.chat });
+			return { state, current, over: { contextBudget, reloadTask: async () => current() } };
+		};
+		const none = { shared: null, chat: null };
+
+		it("runs a turn on the chat's own set, else the shared one, and says which the composer shows", async () => {
+			const { state, current, over } = store();
+			const { conversations } = service(over);
+			for (const [shared, chat, expected] of [[null, null, undefined], [SHARED, null, SHARED], [SHARED, OWN, OWN]] as const) {
+				Object.assign(state, { shared, chat });
+				expect((await conversations.composer(project, current())).contextBudgets).toEqual({ shared, chat });
+				await conversations.send(project, current(), "hi");
+				release();
+				await settledPushes();
+				expect(requests[requests.length - 1].contextBudget).toEqual(expected);
+			}
+		});
+
+		it("saves over what the window showed, tells the other chats, and leaves a running turn on its own", async () => {
+			const { state, current, over } = store();
+			const { conversations } = service(over);
+			await conversations.send(project, current(), "hi");
+			const saved = await conversations.setContextBudget(project, current(), none, { shared: SHARED, chat: null });
+			expect(saved).toMatchObject({ changed: false, composer: { contextBudgets: { shared: SHARED, chat: null } } });
+			expect(state.changes).toEqual([{ taskId: "t1", budgets: { shared: SHARED, chat: null } }]);
+			expect(requests).toHaveLength(1);
+			expect(requests[0].contextBudget).toBeUndefined();
+			release();
+			await settledPushes();
+		});
+
+		it("writes nothing when another window saved first, in either place", async () => {
+			const { state, current, over } = store();
+			const { conversations } = service(over);
+			Object.assign(state, { shared: SHARED });
+			expect(await conversations.setContextBudget(project, current(), none, { shared: null, chat: OWN })).toMatchObject({ changed: true, composer: { contextBudgets: { shared: SHARED, chat: null } } });
+			const stale = current();
+			state.chat = OWN;
+			expect(await conversations.setContextBudget(project, stale, { shared: SHARED, chat: null }, { shared: OWN, chat: SHARED })).toMatchObject({ changed: true, composer: { contextBudgets: { shared: SHARED, chat: OWN } } });
+			expect([state.shared, state.chat, state.changes]).toEqual([SHARED, OWN, []]);
+		});
+
+		it("drops a chat's exception without touching the shared set, and says nothing when nothing changed", async () => {
+			const { state, current, over } = store();
+			const { conversations } = service(over);
+			Object.assign(state, { shared: SHARED, chat: OWN });
+			await conversations.setContextBudget(project, current(), { shared: SHARED, chat: OWN }, { shared: SHARED, chat: OWN });
+			expect(state.changes).toEqual([]);
+			await conversations.setContextBudget(project, current(), { shared: SHARED, chat: OWN }, { shared: SHARED, chat: null });
+			expect([state.shared, state.chat]).toEqual([SHARED, null]);
+		});
+
+		it("refuses a set out of order before it writes anything", async () => {
+			const { state, current, over } = store();
+			await expect(service(over).conversations.setContextBudget(project, current(), none, { shared: { ...SHARED, cleanup: 300_000 }, chat: null })).rejects.toThrow("out of order");
+			expect(state.shared).toBeNull();
+		});
+
+		it("holds a message to the acting ceiling, not the model's larger window", async () => {
+			const { state, current, over } = store();
+			state.shared = { target: 10_000, cleanup: 20_000, compact: 40_000, ceiling: 60_000 };
+			const { conversations } = service({ ...over, defaultModel: () => null }, undefined, null, { models: () => [{ provider: "fake", id: "big", name: "Big", contextWindow: 400_000 }] as never });
+			await expect(conversations.send(project, current(), "x".repeat(300_000))).rejects.toThrow("60,000 window");
+		});
 	});
 
 	it("keeps every effort level a model lists, up to xhigh and max, and drops only names pi does not have", async () => {
@@ -271,7 +500,8 @@ describe("harness conversations", () => {
 		const { conversations } = service({ defaultModel: () => null }, undefined, null, { models: () => listed });
 		const models = await conversations.models("acc-1");
 		expect(models.map((model) => model.id)).toEqual(["gpt-6.3-astra", "gpt-6.2-sol"]);
-		expect(models[0]).toEqual({ provider: "openai-codex", id: "gpt-6.3-astra", name: "GPT-6.3 Astra", thinkingLevels: ["off", "low", "high"] });
+		expect(models[0]).toEqual({ provider: "openai-codex", id: "gpt-6.3-astra", name: "GPT-6.3 Astra", thinkingLevels: ["off", "low", "high"], isDefault: true });
+		expect(models[1]).not.toHaveProperty("isDefault");
 		await conversations.send(project, task, "hi");
 		release();
 		await settledPushes();
@@ -420,7 +650,7 @@ describe("harness conversations", () => {
 			return { ...variant, configId };
 		} }, accounts, "acc-1");
 		const variant = { ...task, accountId: "acc-2", configId: "dev3-ask-changes" };
-		expect(await conversations.composer(variant)).toMatchObject({
+		expect(await conversations.composer(project, variant)).toMatchObject({
 			mode: "dev3-ask-changes",
 			account: { id: "acc-2", label: "Two", email: null, signedIn: true, status: "ready" },
 			choice: { accountId: "acc-2", model: { provider: "default", id: "model-of-acc-2" }, thinkingLevel: null },
@@ -443,7 +673,7 @@ describe("harness conversations", () => {
 			{ id: "acc-1", label: "ChatGPT", email: "me@example.com", signedIn: true, signIns: [{ provider: "openai", type: "oauth" }] },
 		];
 		const { conversations } = service({}, accounts, "acc-1");
-		const { account } = await conversations.composer({ ...task, accountId: "acc-1" });
+		const { account } = await conversations.composer(project, { ...task, accountId: "acc-1" });
 		expect(account?.signIns).toEqual([{ provider: "openai", type: "oauth" }]);
 		expect(JSON.stringify(account?.signIns)).not.toContain("me@example.com");
 	});
@@ -454,8 +684,8 @@ describe("harness conversations", () => {
 		const { conversations } = service({ saveThinkingLevel: async (_ids, level) => void saved.push(level) }, accounts, "acc-2");
 		// A task written before the field existed, or by an older dev3, has no effort: the account's default.
 		const old = { ...task, accountId: "acc-2", configId: "dev3-ask-changes" };
-		expect((await conversations.composer(old)).choice?.thinkingLevel).toBeNull();
-		expect((await conversations.composer({ ...old, harnessThinkingLevel: "bogus" })).choice?.thinkingLevel).toBeNull();
+		expect((await conversations.composer(project, old)).choice?.thinkingLevel).toBeNull();
+		expect((await conversations.composer(project, { ...old, harnessThinkingLevel: "bogus" })).choice?.thinkingLevel).toBeNull();
 		expect((await conversations.setThinkingLevel(project, old, "high")).choice?.thinkingLevel).toBe("high");
 		await conversations.setThinkingLevel(project, old, null);
 		expect(saved).toEqual(["high", null]);
@@ -478,30 +708,30 @@ describe("harness conversations", () => {
 			{ id: "acc-2", label: "Two", email: null, signedIn: true },
 		];
 		const launchedOnDefault = { ...task, accountId: null };
-		expect((await service({}, accounts, "acc-2").conversations.composer(launchedOnDefault)).choice).toEqual({
+		expect((await service({}, accounts, "acc-2").conversations.composer(project, launchedOnDefault)).choice).toEqual({
 			accountId: "acc-2",
 			model: { provider: "default", id: "model-of-acc-2" },
 			thinkingLevel: null,
 		});
 		const signedOut = service({}, accounts, "acc-1").conversations;
-		expect(await signedOut.composer({ ...task, accountId: "signed-out" })).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: { id: "signed-out", label: "Out", email: null, signedIn: false, status: "signed-out" }, choice: null });
+		expect(await signedOut.composer(project, { ...task, accountId: "signed-out" })).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: { id: "signed-out", label: "Out", email: null, signedIn: false, status: "signed-out" }, choice: null });
 		await expect(signedOut.send(project, { ...task, accountId: "signed-out" }, "hi")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
 		// No default: the first signed-in account, as `dev3FallbackAccount` picks at launch (review 2582 N5).
-		expect((await service({}, accounts, null).conversations.composer(launchedOnDefault)).account).toMatchObject({ id: "acc-1", status: "ready" });
-		expect(await service({}, [accounts[0]], null).conversations.composer(launchedOnDefault)).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: null, choice: null });
-		expect(await service({}, [], null).conversations.composer(launchedOnDefault)).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: null, choice: null });
+		expect((await service({}, accounts, null).conversations.composer(project, launchedOnDefault)).account).toMatchObject({ id: "acc-1", status: "ready" });
+		expect(await service({}, [accounts[0]], null).conversations.composer(project, launchedOnDefault)).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: null, choice: null });
+		expect(await service({}, [], null).conversations.composer(project, launchedOnDefault)).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: null, choice: null });
 		expect(requests).toEqual([]);
 		expect(savedAccounts).toEqual([]);
 	});
 
 	it("names a removed account by the label stored with it, and calls an id dev3 never fixed a terminal agent's", async () => {
 		const { conversations } = service({}, [{ id: "acc-1", label: "One", email: null, signedIn: true }], "acc-1");
-		expect(await conversations.composer({ ...task, accountId: "gone", accountLabel: "Old work" })).toMatchObject({
+		expect(await conversations.composer(project, { ...task, accountId: "gone", accountLabel: "Old work" })).toMatchObject({
 			mode: DEV3_MODE_NEVER_ASK,
 			account: { id: "gone", label: "Old work", email: null, signedIn: false, status: "removed" },
 			choice: null,
 		});
-		expect(await conversations.composer({ ...task, accountId: "pi-account" })).toMatchObject({
+		expect(await conversations.composer(project, { ...task, accountId: "pi-account" })).toMatchObject({
 			mode: DEV3_MODE_NEVER_ASK,
 			account: { id: "pi-account", label: null, email: null, signedIn: false, status: "not-harness" },
 			choice: null,
@@ -530,14 +760,14 @@ describe("harness conversations", () => {
 		// What the board now holds for it: the default moves, the variant does not.
 		const fixed = { ...task, accountId: "acc-1", accountLabel: "One" };
 		activeId = "acc-2";
-		expect((await conversations.composer(fixed)).account).toMatchObject({ id: "acc-1", status: "ready" });
+		expect((await conversations.composer(project, fixed)).account).toMatchObject({ id: "acc-1", status: "ready" });
 		await conversations.send(project, fixed, "second");
 		expect(ranOn).toEqual(["acc-1", "acc-1"]);
 		release();
 		await settledPushes();
 		expect(savedAccounts).toHaveLength(1);
 		accounts.splice(0, 1);
-		expect(await conversations.composer(fixed)).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: { id: "acc-1", label: "One", email: null, signedIn: false, status: "removed" }, choice: null });
+		expect(await conversations.composer(project, fixed)).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: { id: "acc-1", label: "One", email: null, signedIn: false, status: "removed" }, choice: null });
 		await expect(conversations.send(project, fixed, "third")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
 		expect(requests).toHaveLength(2);
 	});
@@ -594,7 +824,7 @@ describe("harness conversations", () => {
 	});
 
 	it("lists the account's models from its worker", async () => {
-		expect(await service().conversations.models("acc-1")).toEqual([{ provider: "fake", id: "fake-text", name: "Fake text" }]);
+		expect(await service().conversations.models("acc-1")).toEqual([{ provider: "fake", id: "fake-text", name: "Fake text", isDefault: true }]);
 	});
 
 	it("refuses the loser of two concurrent sends without touching the winner's turn", async () => {
@@ -2049,6 +2279,42 @@ describe("harness conversations", () => {
 				expect((await conversations.conversation(project, task)).questions).toMatchObject({ open: [], settled: [{ id, outcome: "answered", answer: "SQLite" }] });
 			});
 
+			it("sends a whole decision sheet's answers as one message", async () => {
+				const { conversations } = service();
+				await conversations.send(project, task, "review it");
+				const items = [{ question: "Fix the race?", options: ["Fix", "Skip"] }, { question: "Name it", options: [] }];
+				const reply = await askTo({ action: "ask", toolCallId: "c1", question: "Findings", options: [], items, wait: false });
+				const id = reply.ok ? reply.questionId : "";
+				release();
+				await turnsEnded(1);
+				await expect(conversations.answer(project, task, id, { picks: [{ options: [0] }] })).rejects.toThrow(/does not fit/);
+				await expect(conversations.answer(project, task, id, { picks: [{ options: [0] }, { options: [], text: "atlas" }] })).resolves.toEqual({ answered: true });
+				await vi.waitFor(() => expect(requests).toHaveLength(2));
+				expect(requests[1].prompt).toBe(answerText(id, "1. Fix the race?\n   → Fix\n2. Name it\n   → “atlas”", "Findings"));
+				release();
+				await turnsEnded(2);
+			});
+
+			it("asks about pictures only when each one can be shown, and serves its own copies", async () => {
+				const { conversations } = service();
+				await conversations.send(project, task, "draw two");
+				const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+				const files = ["a.png", "b.png"].map((name) => join(dev3Home, name));
+				for (const file of files) writeFileSync(file, png);
+				const call = { action: "ask" as const, toolCallId: "c1", question: "Which look?", options: ["Calm", "Bold"], wait: false };
+				await expect(askTo({ ...call, pictures: [files[0], join(dev3Home, "none.png")] })).resolves.toMatchObject({ ok: false, error: expect.stringContaining("none.png") });
+				expect(await openIds(conversations)).toEqual([]);
+				const reply = await askTo({ ...call, pictures: files });
+				const id = reply.ok ? reply.questionId : "";
+				await expect(conversations.questionPicture(project, task, id, 1)).resolves.toBe(`data:image/png;base64,${png.toString("base64")}`);
+				await expect(conversations.questionPicture(project, task, "q-other", 0)).resolves.toBeNull();
+				// A turn that is stopped while the files are read asks nothing.
+				const late = askTo({ ...call, question: "Again?", pictures: files });
+				release();
+				await turnsEnded(1);
+				await expect(late).resolves.toMatchObject({ ok: false });
+			});
+
 			it("answers several open questions by id, in any order", async () => {
 				const { conversations } = service();
 				await conversations.send(project, task, "set it up");
@@ -3315,10 +3581,22 @@ describe("turn stats (parity W1)", () => {
 		});
 		const reads = vi.spyOn(conversations, "usage");
 		await conversations.send(project, task, "go");
-		await vi.waitFor(() => expect(lastStats()?.usage).toMatchObject({ contextTokens: 5_040, contextFreed: 1_000 }));
+		await vi.waitFor(() => expect(lastStats()?.usage).toMatchObject({ contextTokens: 5_040, contextFreed: tokensOf("x".repeat(4_000)) }));
 		// The turn's baseline and the edit: the custom entry beside it reads nothing of its own.
 		expect(reads).toHaveBeenCalledTimes(2);
 		expect(lastStats().stats.modelCalls).toBe(0);
+		release();
+		await settledPushes();
+	});
+
+	it("reads the context again when a request left old meter lines out", async () => {
+		const stamp = { type: "custom", customType: "dev3-meter-stamp", id: "s1", parentId: "a1", timestamp: "t", data: { text: "time 09:00:00 · turn 1s", day: "2026-12-22", turnAt: 1, cut: { from: "u1", tokens: 700 } } };
+		writeSession([reply("a1", "u1", usageOf(5_000, 40, 0, 0)), stamp]);
+		const { conversations } = service({}, undefined, null, { events: [{ type: "dev3_meter_cut" }] });
+		const reads = vi.spyOn(conversations, "usage");
+		await conversations.send(project, task, "go");
+		await vi.waitFor(() => expect(lastStats()?.usage).toMatchObject({ contextTokens: 5_040, contextFreed: 700 }));
+		expect(reads).toHaveBeenCalledTimes(2);
 		release();
 		await settledPushes();
 	});
@@ -3805,7 +4083,7 @@ describe("switching a conversation's account", () => {
 	];
 	const models = () => [
 		{ provider: "openai", id: "gpt-a", name: "GPT A", thinkingLevels: ["off", "low", "high"] },
-		{ provider: "anthropic", id: "claude-b", name: "Claude B" },
+		{ provider: "anthropic", id: "claude-opus-5-5", name: "Claude Opus 5.5" },
 	];
 	let workerAccounts: string[];
 	let saved: Array<Record<string, unknown>>;
@@ -3840,12 +4118,12 @@ describe("switching a conversation's account", () => {
 
 	it("carries what Default runs as on the chat's account, so the composer steps from the real level", async () => {
 		const built = service({ effortDefaults: (accountId) => ({ global: accountId === "acc-1" ? "low" : "high", models: { "openai/gpt-a": "off" } }) }, accounts, "acc-1", { models });
-		expect((await built.conversations.composer(task)).choice?.effortDefaults).toEqual({ global: "low", models: { "openai/gpt-a": "off" } });
+		expect((await built.conversations.composer(project, task)).choice?.effortDefaults).toEqual({ global: "low", models: { "openai/gpt-a": "off" } });
 	});
 
 	it("lists every account and stores the account, model and effort in one write, recording the switch", async () => {
 		const conversations = switching();
-		expect((await conversations.composer(task)).accounts?.map((account) => account.id)).toEqual(["acc-1", "acc-2", "acc-3"]);
+		expect((await conversations.composer(project, task)).accounts?.map((account) => account.id)).toEqual(["acc-1", "acc-2", "acc-3"]);
 		const next = await conversations.setAccount(project, { ...task, configId: "dev3-ask-changes" }, "acc-2", { provider: "openai", id: "gpt-a" }, "high");
 		expect(saved).toEqual([{ accountId: "acc-2", accountLabel: "Personal", configId: dev3ConfigId("dev3-ask-changes", { provider: "openai", id: "gpt-a" }), harnessThinkingLevel: "high" }]);
 		expect(next.choice).toEqual({ accountId: "acc-2", model: { provider: "openai", id: "gpt-a" }, thinkingLevel: "high" });
@@ -3972,6 +4250,96 @@ describe("switching a conversation's account", () => {
 		await settledPushes();
 		expect(workerAccounts[workerAccounts.length - 1]).toBe("acc-2");
 		expect(readLedger(dir).filter((record) => record.type === "run-start").pop()).toMatchObject({ route: { accountId: "acc-2" } });
+	});
+});
+
+describe("a run waiting to resume after an app restart", () => {
+	/** What a host that quit for an update leaves: the run unended, a steer pi never took, its restart point, a dead owner's lock. */
+	async function quitMidTurn() {
+		const { conversations } = service();
+		const { runId } = await conversations.send(project, task, "first");
+		const dir = taskDir();
+		const records = readFileSync(join(dir, "runs.jsonl"), "utf8").replace(`"pid":${process.pid}`, '"pid":2147483640');
+		release();
+		await settledPushes();
+		writeFileSync(join(dir, "runs.jsonl"), records);
+		const at = new Date().toISOString();
+		const steer = enqueueInbox(dir, "also this", { user: { images: [] } }).id;
+		appendLedger(dir, { type: "steer", runId, at, inbox: steer });
+		appendLedger(dir, { type: "planned-restart", at, runId, point: { format: 1, runId, piVersion: "1.7.0", leaf: "l", binding: "b", worktree: "w", file: "f", steers: [steer], steerDigest: "" } });
+		writeFileSync(join(dir, LOCK_FILE), JSON.stringify({ runId, pid: 2147483640, instance: "old", startedAt: at }));
+		pushes = [];
+		return { runId, dir, steer };
+	}
+
+	it("names the run to a view opened before the resume, and only until it ends", async () => {
+		const { runId } = await quitMidTurn();
+		const { conversations } = service();
+		expect(await conversations.conversation(project, task, { limit: 50 })).toMatchObject({ runningRunId: null, resumingRunId: runId, interrupted: false });
+		// This point does not verify: the run ends for review, and an open view hears it.
+		expect(await conversations.recoverAtBoot(project, task)).toBe(false);
+		expect(pushes).toContainEqual(expect.objectContaining({ kind: "turn-ended", runId, outcome: "error", error: expect.stringContaining("could not be verified") }));
+		expect(await conversations.conversation(project, task)).not.toHaveProperty("resumingRunId");
+	});
+
+	it("does not call the queue stopped while the run waits to resume", async () => {
+		const { dir } = await quitMidTurn();
+		enqueueInbox(dir, "review comment", { user: { images: [] } });
+		const { conversations } = service();
+		const { queue } = await conversations.conversation(project, task);
+		expect(queue.held).toBe(false);
+		expect(queue.items.map((item) => item.text)).toContain("review comment");
+	});
+
+	it("tells an open tray that a stopped queue now goes after the new run", async () => {
+		mkdirSync(taskDir(), { recursive: true });
+		appendLedger(taskDir(), { type: "run-start", runId: "old", at: "x", pid: 1, instance: "gone" });
+		appendLedger(taskDir(), { type: "run-end", runId: "old", at: "x", outcome: "aborted", piVersion: "1.7.0", stoppedBy: "user" });
+		enqueueInbox(taskDir(), "for later", { user: { images: [] } });
+		const { conversations } = service();
+		expect((await conversations.conversation(project, task)).queue.held).toBe(true);
+		pushes = [];
+		await conversations.send(project, task, "second");
+		expect(pushes).toContainEqual(expect.objectContaining({ kind: "queued", queue: expect.objectContaining({ held: false, items: [expect.objectContaining({ text: "for later" })] }) }));
+		release();
+	});
+
+	it("says a Send met this dev3's own running turn, and files or sends nothing", async () => {
+		const { conversations } = service();
+		await conversations.send(project, task, "first");
+		expect(await conversations.sendOrQueue(project, task, "second")).toEqual({ busy: true });
+		expect(requests).toHaveLength(1);
+		expect(steered).toEqual([]);
+		expect(readInbox(taskDir(), readLedger(taskDir()))).toEqual([]);
+		release();
+	});
+
+	it("queues a Send once while another dev3 runs the turn", async () => {
+		const { conversations } = service();
+		mkdirSync(taskDir(), { recursive: true });
+		writeFileSync(join(taskDir(), LOCK_FILE), JSON.stringify({ pid: process.ppid, instance: "another-dev3", runId: "theirs", startedAt: "x" }));
+		expect(await conversations.sendOrQueue(project, task, "after theirs")).toEqual({ queued: expect.any(String) });
+		expect(requests).toEqual([]);
+		expect(readInbox(taskDir(), readLedger(taskDir())).map((message) => message.text)).toEqual(["after theirs"]);
+		expect((await conversations.conversation(project, task)).queue).toMatchObject({ held: false, items: [{ text: "after theirs" }] });
+	});
+
+	it("does not call the queue stopped while another dev3 runs a turn the user typed", async () => {
+		mkdirSync(taskDir(), { recursive: true });
+		appendLedger(taskDir(), { type: "run-start", runId: "theirs", at: "x", pid: process.ppid, instance: "another-dev3", checkpoint: { entryId: "e", input: { text: "typed there" } } as never });
+		writeFileSync(join(taskDir(), LOCK_FILE), JSON.stringify({ pid: process.ppid, instance: "another-dev3", runId: "theirs", startedAt: "x" }));
+		enqueueInbox(taskDir(), "after theirs", { user: { images: [] } });
+		const { conversations } = service();
+		expect((await conversations.conversation(project, task)).queue).toMatchObject({ held: false, items: [{ text: "after theirs" }] });
+	});
+
+	it("keeps the steer pi never took when the user's own message goes before the resume", async () => {
+		const { runId, dir, steer } = await quitMidTurn();
+		const { conversations } = service();
+		await conversations.sendOrQueue(project, task, "my message");
+		expect(readLedger(dir).find((record) => record.type === "run-end" && record.runId === runId)).toMatchObject({ outcome: "interrupted", steersUndelivered: [steer] });
+		expect(readInbox(dir, readLedger(dir)).map((message) => message.text)).toEqual(["also this"]);
+		release();
 	});
 });
 

@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
-import type { HarnessModelOption } from "../../shared/harness-conversation";
+import type { HarnessContextBudgets } from "../../shared/harness-context-budget";
+import type { HarnessComposerChoice, HarnessModelOption } from "../../shared/harness-conversation";
 import { api } from "../rpc";
+import { withBudget } from "./context-limits";
+import { nextModelOf } from "./effort-step";
 
 /**
  * Each account's model list as last read, shared by the composer and the Session panel so their context window
@@ -51,6 +54,11 @@ export function useHarnessModels(accountId: string | null): HarnessModelOption[]
 		};
 	}, [accountId]);
 	return models;
+}
+
+/** The model the choice's next turn runs, under the token limits that act in the chat, as the composer resolves it. */
+export function useNextHarnessModel(choice: HarnessComposerChoice | null, budgets: HarnessContextBudgets | null | undefined): HarnessModelOption | undefined {
+	return withBudget(nextModelOf(choice, useHarnessModels(choice?.accountId ?? null)), budgets);
 }
 
 /** Tests only: the lists live for the app, so each test starts without them. */

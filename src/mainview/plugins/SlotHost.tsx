@@ -1,7 +1,7 @@
 import { Component, useSyncExternalStore, type ComponentType, type ErrorInfo, type ReactNode } from "react";
 import type { Context } from "cordis";
 import { CordisContext } from "./react";
-import { failedExtensionForItem, getPluginsSnapshot, reportSlotItemFailure, subscribePlugins } from "./runtime";
+import { failedExtensionForItem, getPluginsSnapshot, reportSlotItemFailure, reportSlotItemRendered, subscribePlugins } from "./runtime";
 import type { SlotEntry, SlotItem } from "./slot-registry";
 import { reportRenderCrash } from "../report-render-crash";
 
@@ -42,6 +42,19 @@ export class SlotErrorBoundary extends Component<BoundaryProps, { error: Error |
 
 	static getDerivedStateFromProps(props: BoundaryProps, state: { error: Error | null; resetKey: string }) {
 		return props.resetKey === state.resetKey ? null : { error: null, resetKey: props.resetKey };
+	}
+
+	componentDidMount() {
+		this.reportRendered();
+	}
+
+	componentDidUpdate() {
+		this.reportRendered();
+	}
+
+	/** Runs after the children committed, so an item that threw on its way in never counts as drawn. */
+	private reportRendered() {
+		if (!this.state.error) reportSlotItemRendered(this.props.itemId ?? this.props.resetKey);
 	}
 
 	componentDidCatch(error: Error, info: ErrorInfo) {

@@ -341,6 +341,8 @@ const settings = {
 	"settings.taskOpenModeDesc": "Como as tarefas ativas abrem quando você clica nelas. Também afeta Cmd+1..9: Dividida mantém a visão da tarefa, Tela cheia muda para o quadro.",
 	"settings.taskOpenModeSplit": "Visão dividida (barra lateral + terminal)",
 	"settings.taskOpenModeFullscreen": "Tela cheia (só o terminal)",
+	"settings.returnToBoardOnActiveTaskClick": "Voltar ao quadro ao clicar na tarefa aberta",
+	"settings.returnToBoardOnActiveTaskClickDesc": "Desative esta opção para continuar digitando na tarefa ao clicar nela novamente em “Tarefas ativas”.",
 	"settings.artifactPopup": "Abrir artefatos em um popup",
 	"settings.artifactPopupDesc": "Desativado: um artefato HTML abre em um painel acoplado à direita do terminal da tarefa. Ativado: abre como um popup centralizado sobre a tarefa. Experimente o popup se o painel travar o app — é uma apresentação alternativa, não uma correção para esse travamento.",
 	"settings.artifactPopupAutoEnabled": "Os artefatos agora abrem em um popup. A última sessão parou de responder enquanto um artefato estava aberto, então o dev3 trocou de modo — abra as configurações de artefatos para voltar.",

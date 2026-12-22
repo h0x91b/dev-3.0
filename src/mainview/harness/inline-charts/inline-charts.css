@@ -74,6 +74,36 @@
 	inset: 0;
 }
 
+/* ---- Expanded: the whole window, over the app. The header clears a notch, the drawing clears the home indicator ---- */
+.dev3-chart-expanded {
+	padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+	overscroll-behavior: contain;
+}
+.dev3-chart-expanded-canvas {
+	position: absolute;
+	inset: 0.75rem;
+}
+/* In a narrow frame the icon carries it: the name, Source and Copy need the room. */
+@container (max-width: 30rem) {
+	.dev3-reply-md .dev3-chart-expand-label {
+		display: none;
+	}
+}
+/* A discussion card on a phone is narrower still: with this label too, Copy ran off the header. */
+@container (max-width: 24rem) {
+	.dev3-reply-md .dev3-chart-source-label {
+		display: none;
+	}
+}
+/* A bare svg: without its own strokes the angle brackets fill in black and vanish on the dark header. */
+.dev3-reply-md .dev3-chart-source-toggle svg {
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.45;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+
 /* ---- Mermaid: natural size at the chat text scale, fitted to the column down to 80%, then it scrolls ---- */
 .dev3-reply-md .dev3-diagram-body {
 	padding: 1rem 0.875rem;

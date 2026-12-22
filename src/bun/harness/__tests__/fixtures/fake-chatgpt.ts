@@ -16,6 +16,8 @@ export interface ChatgptRequest {
 	/** The newest `[dev3 meter]` line. */
 	meter: string | null;
 	previousSummary: boolean;
+	/** One hash per part the provider caches by, in order: the instructions with the tools, then each input item. */
+	cache: string[];
 }
 
 export interface FakeChatgpt {
@@ -54,7 +56,7 @@ export function startFakeChatgpt(): FakeChatgpt {
 				return Response.json({ models: fake.models.map((model) => ({ ...model, display_name: model.slug, visibility: "list", input_modalities: ["text", "image"] })) });
 			}
 			if (!path.endsWith("/responses")) return new Response("not found", { status: 404 });
-			const body = (await req.json()) as { model: string; input: Item[]; instructions?: string };
+			const body = (await req.json()) as { model: string; input: Item[]; instructions?: string; tools?: unknown };
 			const texts = [body.instructions ?? "", ...body.input.map(itemText)];
 			const overcount = texts.reduce((sum, text) => sum + [...text.matchAll(/\bovercount:(\d+)/g)].reduce((each, match) => each + Number(match[1]), 0), 0);
 			const summary = texts.some((text) => text.startsWith("You are a context summarization assistant"));
@@ -69,6 +71,7 @@ export function startFakeChatgpt(): FakeChatgpt {
 				users: own.map((text) => text.slice(0, 40)),
 				meter: users.filter((text) => text.startsWith("[dev3 meter]")).pop() ?? null,
 				previousSummary: users.some((text) => text.includes("<previous-summary>")),
+				cache: [{ instructions: body.instructions, tools: body.tools }, ...body.input].map((part) => Bun.hash(JSON.stringify(part)).toString(36)),
 			};
 			requests.push(entry);
 			const limit = fake.limits[body.model] ?? Number.POSITIVE_INFINITY;

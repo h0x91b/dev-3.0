@@ -19,17 +19,19 @@ import { cappedModel, readContextCaps, refusedWindow, writeContextCap } from "./
 import { guardRequestSize, requestTokens } from "./context-guard";
 import { lunaCompaction } from "./luna-compaction";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
-import { contextOf, METER_CUSTOM_TYPE, meterExtension, meterStamp, recordMeterLimits, recordMeterStyle, resumedTurnStart, STAMP_ENTRY_TYPE, subscriptionProviders } from "./meter";
+import { confirmedTokens, type RequestLedger } from "./context-projection";
+import { METER_CUSTOM_TYPE, meterExtension, meterStamp, recordMeterLimits, pinnedMeterStyles, recordMeterStyle, resumedTurnStart, STAMP_ENTRY_TYPE, subscriptionProviders } from "./meter";
 import { askUserExtension, type HarnessAskCall, type HarnessAskReply } from "./ask-user";
 import { QUESTION_NOTE_EXTENSION, questionNoteExtension } from "./question-note";
 import { handoffContext } from "./handoff-context";
 import { accountReplayContext } from "./account-replay";
+import { imageRefusal, imageRefusalContext, IMAGES_LEFT_OUT_TYPE, imagesLeftOutMessage, MAX_IMAGE_RETRIES, untoldImages } from "./image-refusal";
 import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-style";
 import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
-import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
+import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { skillLifecycle, SKILLS_EXTENSION } from "./skill-lifecycle";
 import { turnSkills } from "./skill-catalog";
@@ -40,9 +42,12 @@ import { ToolCallAborts } from "./tool-abort";
 import type { HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 import { contextManifest } from "./context-manifest";
 import { responseStyleInstruction, responseStyleReminder } from "../../shared/harness-response-style";
+import { profileReminder } from "../../shared/user-profile";
 import { branchForEdit, undoUnsentEdit } from "./edit";
 import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-tool";
+import { DISCUSSION_EXTENSION, discussionExtension, type HarnessDiscussionHost } from "./discussion-tool";
 import { askUserIdle, TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
+import { type ActingBudget, astraMost, budgetOnModel, limitsOfBudget, modelContext } from "../../shared/harness-context-budget";
 import { type HarnessContextLimits, isChatgptAstra, limitsForModel, limitsOnWindow, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
 import type { SoftLimit } from "./meter";
 
@@ -83,29 +88,35 @@ export interface OwnCompactionSettings {
 
 /**
  * pi's per-model `reserveTokens` for the hard limit, for every model the account has. A threshold the account's own pi
- * settings set explicitly wins: for every model when set globally, for one model when set for it.
+ * settings set explicitly wins: for every model when set globally, for one model when set for it. The user's own token
+ * limits (`hardTokens`) already took it into account.
  */
 export function hardLimitOverrides(
 	models: readonly { provider: string; id: string; contextWindow: number }[],
 	limitsFor: (modelKey: string, contextWindow: number) => HarnessContextLimits,
 	own: OwnCompactionSettings = {},
 ): Record<string, { reserveTokens: number }> {
-	if (typeof own.reserveTokens === "number") return {};
 	return Object.fromEntries(
-		models
-			.map((model) => ({ key: `${model.provider}/${model.id}`, window: model.contextWindow }))
-			.filter(({ key, window }) => window > 0 && typeof own.modelOverrides?.[key]?.reserveTokens !== "number")
-			.map(({ key, window }) => {
-				const { hard, atHard } = limitsFor(key, window);
-				return [key, { reserveTokens: reserveTokensFor(window, hard, atHard) }];
-			}),
+		models.flatMap((model) => {
+			const [key, window] = [`${model.provider}/${model.id}`, model.contextWindow];
+			if (!(window > 0)) return [];
+			const { hard, atHard, hardTokens } = limitsFor(key, window);
+			// pi compacts only past its point: one token more acts on reaching it.
+			if (hardTokens !== undefined) return [[key, { reserveTokens: window - hardTokens + 1 }]];
+			return ownReserve(key, own) !== null ? [] : [[key, { reserveTokens: reserveTokensFor(window, hard, atHard) }]];
+		}),
 	);
+}
+
+/** The `reserveTokens` the account's own pi settings name for a model, as pi resolves them. */
+function ownReserve(modelKey: string | null, own: OwnCompactionSettings): number | null {
+	const reserve = (modelKey ? own.modelOverrides?.[modelKey]?.reserveTokens : undefined) ?? own.reserveTokens;
+	return typeof reserve === "number" ? reserve : null;
 }
 
 /** Where pi compacts for one model: the hard limit, or null when the account's own pi settings decide (off, or their own threshold). */
 export function compactsAt(modelKey: string | null, hard: number, own: OwnCompactionSettings = {}): number | null {
-	if (own.enabled === false || typeof own.reserveTokens === "number") return null;
-	return modelKey && typeof own.modelOverrides?.[modelKey]?.reserveTokens === "number" ? null : hard;
+	return own.enabled === false || ownReserve(modelKey, own) !== null ? null : hard;
 }
 
 /** The meter's soft limit; none for a subagent, which has no context tools to act on it. */
@@ -117,6 +128,7 @@ export function meterLimits(
 	if (request.subagent) return null;
 	return (modelKey, contextWindow) => {
 		const set = limitsFor(modelKey, contextWindow);
+		if (set.hardTokens !== undefined) return { soft: set.soft, compactsAt: own.enabled === false ? null : set.hard, ...(set.target !== undefined ? { target: set.target } : {}) };
 		if (compactsAt(modelKey, set.hard, own) === null) return { soft: set.soft, compactsAt: null, ...(set.target !== undefined ? { target: set.target } : {}) };
 		// The words name where pi really compacts on this window, and warn before it (review 2690 N-b).
 		const acting = limitsOnWindow(set, contextWindow ?? 0);
@@ -321,6 +333,8 @@ export interface HarnessTurnHooks {
 	onConfirm?: (message: HarnessConfirmMessage) => void;
 	/** Runs on the account's runtime before the model is resolved: the worker puts the live model list in. */
 	prepareRuntime?: (runtime: Awaited<ReturnType<PiModule["ModelRuntime"]["create"]>>) => Promise<void>;
+	/** The largest window the account's own list names for a model (GPT-6.3 Astra on ChatGPT). */
+	listedMaxWindow?: (provider: string, id: string) => number | undefined;
 	/** Shared with the turn's subagents: one live confirm open at a time. Absent: the turn makes its own. */
 	confirmQueue?: ConfirmQueue;
 	/** Answers a `task_watch` call on the host; without it, or without `request.taskWatch`, the tool does not exist. */
@@ -329,6 +343,8 @@ export interface HarnessTurnHooks {
 	askUser?: (call: HarnessAskCall) => Promise<HarnessAskReply>;
 	/** Stores an `offer_task_message` call on the host; without it, or without `request.messageOffers`, the tool does not exist. */
 	callOffer?: HarnessOfferHost["call"];
+	/** Stores a `reply_in_discussion` answer on the host. */
+	replyInDiscussion?: HarnessDiscussionHost;
 }
 
 /**
@@ -351,7 +367,7 @@ export function startHarnessTurn(
 	onEvent: (event: HarnessEvent) => void,
 	hooks: HarnessTurnHooks = {},
 ): HarnessTurnHandle {
-	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, callTaskWatch, askUser, callOffer } = hooks;
+	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, callTaskWatch, askUser, callOffer, replyInDiscussion } = hooks;
 	const confirmQueue = hooks.confirmQueue ?? new ConfirmQueue();
 	const startedAt = performance.now();
 	/** When the turn began, for the meter: this run, unless it goes on with an earlier one's turn. */
@@ -390,6 +406,7 @@ export function startHarnessTurn(
 	const retries = new TurnRetries(request.retries);
 	let partial = false;
 	let providerError: string | undefined;
+	let imageRetries = 0;
 	const mark = (state: "partial" | "completed" | "failed" | "blocked" | "waiting" | "attempt", attempt?: number, due?: number) => {
 		if (request.checkpoint) appendLedger(request.sessionDir, { type: "recovery", runId: request.runId, at: new Date().toISOString(), state, attempt, due });
 	};
@@ -672,13 +689,35 @@ export function startHarnessTurn(
 			const slash = modelKey?.indexOf("/") ?? -1;
 			return !!modelKey && slash > 0 && onAstra({ provider: modelKey.slice(0, slash), id: modelKey.slice(slash + 1) });
 		};
-		const limitsFor = (modelKey: string | null, contextWindow: number | null) => limitsForModel(request.contextLimits, modelKey, { contextWindow, chatgptAstra: astraKey(modelKey) });
 		const caps = readContextCaps(agentDir);
 		const withCap = <M extends { provider: string; id: string; contextWindow: number }>(model: M): M => (onAstra(model) ? cappedModel(model, caps) : model);
 		const ownCompaction = (settingsManager.getGlobalSettings().compaction ?? {}) as OwnCompactionSettings;
+		/** The window a model runs on without the user's own token limits, from the account's list: a session's copy may already be lowered. */
+		const standardWindow = (model: { provider: string; id: string; contextWindow: number }) => withCap(modelRuntime.getModel(model.provider, model.id) ?? model).contextWindow;
+		/** The user's own token limits as they act on a model; null without any. */
+		const budgetFor = (model: { provider: string; id: string; contextWindow: number }): ActingBudget | null => {
+			if (!request.contextBudget) return null;
+			const window = standardWindow(model);
+			if (!(window > 0)) return null;
+			const key = `${model.provider}/${model.id}`;
+			const astra = onAstra(model);
+			const facts = { window, chatgptAstra: astra, ...(astra ? astraMost(hooks.listedMaxWindow?.(model.provider, model.id), caps.get(key)) : {}), pi: { off: ownCompaction.enabled === false, reserve: ownReserve(key, ownCompaction) } };
+			return budgetOnModel(request.contextBudget, modelContext(request.contextLimits, key, facts));
+		};
+		const onWindow = <M extends { provider: string; id: string; contextWindow: number }>(model: M): M => {
+			const budget = budgetFor(model);
+			return budget ? { ...model, contextWindow: budget.ceiling } : withCap(model);
+		};
+		const limitsFor = (modelKey: string | null, contextWindow: number | null): HarnessContextLimits => {
+			const slash = modelKey?.indexOf("/") ?? -1;
+			const model = request.contextBudget && modelKey && slash > 0 ? modelRuntime.getModel(modelKey.slice(0, slash), modelKey.slice(slash + 1)) : undefined;
+			const budget = model && budgetFor(model);
+			return budget ? limitsOfBudget(budget) : limitsForModel(request.contextLimits, modelKey, { contextWindow, chatgptAstra: astraKey(modelKey) });
+		};
+		const runsOwnWindow = (model: { provider: string; id: string }) => request.contextBudget !== undefined || onAstra(model);
 		const limitsNow = meterLimits(request, limitsFor, ownCompaction);
 		// This route's window is dev3's own and may drop during a turn: the entry keeps which one its limits belong to.
-		const meterNow = limitsNow && ((modelKey: string | null, contextWindow: number | null): SoftLimit => ({ ...limitsNow(modelKey, contextWindow), ...(contextWindow !== null && astraKey(modelKey) ? { window: contextWindow } : {}) }));
+		const meterNow = limitsNow && ((modelKey: string | null, contextWindow: number | null): SoftLimit => ({ ...limitsNow(modelKey, contextWindow), ...(contextWindow !== null && (request.contextBudget || astraKey(modelKey)) ? { window: contextWindow } : {}) }));
 		const meterBefore = meterLimits(request, (modelKey, contextWindow) => limitsForModel(request.contextLimits, modelKey, { contextWindow, defaults: PRE_RECORD_CONTEXT_LIMITS, families: false }), ownCompaction);
 		const settingsOverrides = {
 			...PI_PRIVACY_SETTINGS,
@@ -686,7 +725,7 @@ export function startHarnessTurn(
 			retry: { provider: { maxRetries: 0 } },
 			...(request.defaultTools ? { defaultTools: request.defaultTools } : {}),
 			// The hard limit: pi's auto-compaction fires past `hard` of each model's window, whichever model the turn uses.
-			compaction: { modelOverrides: hardLimitOverrides(modelRuntime.getModels().map(withCap), limitsFor, ownCompaction) },
+			compaction: { modelOverrides: hardLimitOverrides(modelRuntime.getModels().map(onWindow), limitsFor, ownCompaction) },
 		};
 		pinSettingsOverrides(settingsManager, settingsOverrides);
 		settingsManager.getRetrySettings = retries.settings;
@@ -704,6 +743,7 @@ export function startHarnessTurn(
 		let droppedFiles: { path: string; reason: InstructionSkip; linkTarget?: string }[] = [];
 		mcp = turnMcp(request);
 		const systemParts: HarnessSystemPart[] = [...(request.appendSystemPrompt ?? []), ...(userGlobal.ok ? [{ part: "user-global" as const, text: renderUserGlobalInstructions(userGlobal) }] : [])];
+		const ledger: RequestLedger = { last: null };
 		// Read on use: the loader resolves the catalog only in `reload` below.
 		const skills = skillLifecycle({ catalog: () => resourceLoader.getSkills().skills, parse: pi.parseFrontmatter, cwd: request.cwd });
 		const resourceLoader: InstanceType<PiModule["DefaultResourceLoader"]> = new pi.DefaultResourceLoader({
@@ -753,6 +793,7 @@ export function startHarnessTurn(
 											onBatch: undefined,
 											whileLoadingCode,
 											prepareRuntime,
+											listedMaxWindow: hooks.listedMaxWindow,
 											// Shared: one card open at a time across the turn and its children.
 											confirmQueue,
 											// Wrapped: the child asks through the parent's card, labelled with who is asking.
@@ -766,6 +807,8 @@ export function startHarnessTurn(
 											askUser: undefined,
 											// Never: a button that speaks for the user is the user's own chat's to offer.
 											callOffer: undefined,
+											// Never: the threads belong to the conversation, and a child sees none.
+											replyInDiscussion: undefined,
 										};
 										return startHarnessTurn(pi, agentDir, child, onChildEvent, childHooks);
 									},
@@ -780,6 +823,7 @@ export function startHarnessTurn(
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),
 				// A subagent answers its parent, never the user: it gets no style.
 				...(request.dropReplayBefore !== undefined && !request.subagent ? [{ name: "dev3-account-replay", factory: accountReplayContext(request.dropReplayBefore) }] : []),
+				{ name: "dev3-image-refusal", factory: imageRefusalContext() },
 				...(request.handoffSummary && !request.subagent ? [{ name: "dev3-handoff", factory: handoffContext(request.handoffSummary) }] : []),
 				...(request.responseStyle && !request.subagent ? [{ name: RESPONSE_STYLE_EXTENSION, factory: responseStyleExtension(request.responseStyle) }] : []),
 				...(request.questionNote && !request.subagent && !request.compact ? [{ name: QUESTION_NOTE_EXTENSION, factory: questionNoteExtension(request.questionNote) }] : []),
@@ -787,6 +831,7 @@ export function startHarnessTurn(
 				...(request.taskWatch && callTaskWatch && !request.subagent
 					? [{ name: TASK_WATCH_EXTENSION, factory: taskWatchExtension({ call: callTaskWatch, turn: request.compact ? {} : request.taskWatch }) }]
 					: []),
+				...(replyInDiscussion && !request.subagent ? [{ name: DISCUSSION_EXTENSION, factory: discussionExtension(replyInDiscussion) }] : []),
 				...(request.messageOffers && callOffer && !request.subagent && !request.foreignCode ? [{ name: OFFER_EXTENSION, factory: offerExtension(callOffer) }] : []),
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
 				{ name: TOOL_SEARCH_EXTENSION, factory: pi.createToolSearchExtension(), replaceable: true },
@@ -796,15 +841,16 @@ export function startHarnessTurn(
 				...(request.subagent
 					? []
 					: [
-							{ name: CONTEXT_EXTENSION, factory: contextExtension(skills.held) },
+							{ name: CONTEXT_EXTENSION, factory: contextExtension(skills.held, ledger) },
 							{ name: SKILLS_EXTENSION, factory: skills.factory },
 						]),
-				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined, onAstra) },
+				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined, runsOwnWindow) },
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
-				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, stamp: async (branch) => {
+				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, ledger, stamp: async (branch, call) => {
 					const idle = request.taskWatch && callTaskWatch && !request.subagent ? await askUserIdle(callTaskWatch) : undefined;
-					sessionManager.appendCustomEntry(STAMP_ENTRY_TYPE, meterStamp(branch, Date.now(), turnAt, idle));
+					sessionManager.appendCustomEntry(STAMP_ENTRY_TYPE, meterStamp(branch, Date.now(), turnAt, idle, call));
 					stamped();
+					if (call?.cut) onEvent({ type: METER_CUT });
 				} }) },
 			],
 		});
@@ -850,25 +896,25 @@ export function startHarnessTurn(
 		// What dev3 steers back after a compaction (the style, the skills) goes with one reply, not one reply each.
 		session.agent.steeringMode = "all";
 		if (request.approvals) guardTools(session);
-		if (session.model) session.agent.state.model = withCap(session.model);
-		guardRequestSize(pi, session, onAstra);
+		if (session.model) session.agent.state.model = onWindow(session.model);
+		guardRequestSize(pi, session, runsOwnWindow);
 		/** Pins the limits the meter's next lines are written with: the turn's model on its window. */
 		const pinMeterLimits = (live: AgentSession) => {
 			if (!meterNow || !meterBefore || !live.model) return;
 			const modelKey = `${live.model.provider}/${live.model.id}`;
 			const window = live.model.contextWindow > 0 ? live.model.contextWindow : null;
-			recordMeterLimits(live.sessionManager, meterNow(modelKey, window), meterBefore(modelKey, window));
+			recordMeterLimits(live.sessionManager, meterNow(modelKey, window), meterBefore(modelKey, window), window === null ? undefined : { now: window, standard: standardWindow(live.model) });
 		};
 		/** The provider refused a request for its size: from here on this account's window is what it takes. pi's own recovery follows. */
 		const learnCap = (live: AgentSession, reply: { stopReason?: string; errorMessage?: string; provider: string; model: string }) => {
 			const model = live.model;
 			if (!model || !onAstra(model) || reply.provider !== model.provider || reply.model !== model.id || !pi.isContextOverflow(reply as never)) return;
-			const accepted = Math.max(0, ...live.sessionManager.getBranch().map((entry) => (entry.type === "message" && entry.message.role === "assistant" && entry.message.provider === model.provider && entry.message.model === model.id ? contextOf(entry.message as never) : 0)));
+			const accepted = Math.max(0, ...live.sessionManager.getBranch().map((entry) => (entry.type === "message" && entry.message.role === "assistant" && entry.message.provider === model.provider && entry.message.model === model.id ? confirmedTokens(entry.message as never) : 0)));
 			const cap = refusedWindow(reply.errorMessage ?? "", { window: model.contextWindow, refused: requestTokens(pi, live), accepted });
 			if (cap === null) return;
 			const key = `${model.provider}/${model.id}`;
 			caps.set(key, cap);
-			const lowered = withCap(model);
+			const lowered = onWindow(model);
 			live.agent.state.model = lowered;
 			Object.assign(settingsOverrides.compaction.modelOverrides, hardLimitOverrides([lowered], limitsFor, ownCompaction));
 			settingsManager.applyOverrides(settingsOverrides);
@@ -934,6 +980,19 @@ export function startHarnessTurn(
 			retries.response(info);
 			return response?.(info, model);
 		};
+		/** The provider refused an image: go on without it (`image-refusal.ts`). False when there is nothing more to leave out. */
+		const answerRefusal = (live: AgentSession, reply: AgentSession["messages"][number]): boolean => {
+			if (request.compact || aborted || imageRetries >= MAX_IMAGE_RETRIES || !imageRefusal(providerError)) return false;
+			const history = live.messages;
+			const leftOut = untoldImages(history.includes(reply) ? history : [...history, reply], live.model, sessionManager.getBranch());
+			if (!leftOut) return false;
+			imageRetries++;
+			retries.hold();
+			mark("attempt");
+			// Queued, not sent after the run: pi goes on by itself when a steer already waits, and the notice must go with it.
+			void live.sendCustomMessage(imagesLeftOutMessage(leftOut), { deliverAs: "steer" });
+			return true;
+		};
 		let retryPending = false;
 		const delivered = [...(request.planned?.crashBoundary?.steers ?? [])];
 		let pointUser = request.planned?.crashBoundary?.entryId;
@@ -979,6 +1038,7 @@ export function startHarnessTurn(
 			const projected = projectSessionEvent(event as unknown as { type: string } & Record<string, unknown>);
 			if (!projected) return;
 			retries.event(projected);
+			if (event.type === "message_start" && event.message.role === "custom" && event.message.customType === IMAGES_LEFT_OUT_TYPE) retries.forgive();
 			if (event.type === "turn_start" && retryPending) {
 				mark("attempt");
 				retryPending = false;
@@ -997,9 +1057,12 @@ export function startHarnessTurn(
 			if (event.type === "tool_execution_start" || (streamed && steerPendingPoint)) checkpointBoundary();
 			if (event.type === "message_end" && event.message.role === "assistant") {
 				const reply = event.message;
-				if (session) learnCap(session, reply);
+				// "image size exceeds the limit of N" is no word about the context window.
+				if (session && !imageRefusal(reply.errorMessage)) learnCap(session, reply);
 				providerError = reply.stopReason === "error" ? reply.errorMessage || "The model returned an error" : undefined;
-				if (providerError) mark(retries.blocked ? "blocked" : "failed", undefined, retries.retryAt);
+				if (session && answerRefusal(session, reply)) {
+					// The run goes on without the image: this error blocks nothing.
+				} else if (providerError) mark(retries.blocked ? "blocked" : "failed", undefined, retries.retryAt);
 				else if ((reply.stopReason === "stop" || reply.stopReason === "length") && !reply.content.some((block) => block.type === "toolCall")) mark("completed");
 				else if (!partial) mark("partial");
 			}
@@ -1022,7 +1085,11 @@ export function startHarnessTurn(
 		}
 		pinMeterLimits(session);
 		// A subagent answers its parent, never the user: its meter names no style.
-		if (request.responseStyle && !request.subagent) recordMeterStyle(session.sessionManager, responseStyleReminder(request.responseStyle));
+		if (request.responseStyle && !request.subagent) {
+			const section = request.appendSystemPrompt?.find((each) => each.part === "profile")?.text;
+			const profile = profileReminder(section, pinnedMeterStyles(session.sessionManager));
+			recordMeterStyle(session.sessionManager, [responseStyleReminder(request.responseStyle), ...(profile ? [profile] : [])].join(" · "));
+		}
 		const goesOn = request.planned ? undefined : (request.continuation?.entryId ?? request.resumeEntryId);
 		if (request.planned || goesOn) turnAt = resumedTurnStart(session.sessionManager.getBranch(), goesOn, turnAt);
 		promptSent = true;
@@ -1061,8 +1128,14 @@ export function startHarnessTurn(
 				finish("error", "The conversation changed before the reply could be retried");
 				return;
 			}
-			await session.sendCustomMessage({ customType: "dev3-retry", content: "Continue answering the last user message.", display: false }, { triggerTurn: true });
-		} else await session.prompt(request.prompt, request.images?.length ? { images: request.images.map((image) => ({ type: "image" as const, ...image })) } : undefined);
+			const leftOut = untoldImages(session.messages, session.model, sessionManager.getBranch());
+			await session.sendCustomMessage(leftOut ? imagesLeftOutMessage(leftOut) : { customType: "dev3-retry", content: "Continue answering the last user message.", display: false }, { triggerTurn: true });
+		} else {
+			// A refusal an earlier turn ended on: this message goes without those images, and the user is told.
+			const leftOut = untoldImages(session.messages, session.model, sessionManager.getBranch());
+			if (leftOut) await session.sendCustomMessage(imagesLeftOutMessage(leftOut), { deliverAs: "nextTurn" });
+			await session.prompt(request.prompt, request.images?.length ? { images: request.images.map((image) => ({ type: "image" as const, ...image })) } : undefined);
+		}
 		if (!aborted && !parked && providerError) finish("error", providerError);
 		else finish(aborted ? "aborted" : "settled");
 	};

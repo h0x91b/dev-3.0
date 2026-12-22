@@ -32,6 +32,7 @@ const request = vi.hoisted(() => ({
 	retryHarnessTurn: vi.fn(),
 	abortHarnessTurn: vi.fn().mockResolvedValue({ aborted: true }),
 	setPrimaryChat: vi.fn(),
+	wakeDev3Task: vi.fn(),
 	stopFormerPrimary: vi.fn(),
 }));
 const confirm = vi.hoisted(() => vi.fn());
@@ -394,6 +395,67 @@ describe("a chat that took over from the terminal", () => {
 		act(() => terminal.props?.onEnded?.());
 		expect(screen.getByRole("tab", { name: "dev3 Agent 1", selected: true })).toBeInTheDocument();
 		expect(await composer()).toHaveValue("unsent");
+	});
+});
+
+describe("a hibernated task", () => {
+	const asleep = { ...task, primaryChatId: "second", hibernated: true };
+	const follow = () => { _resetHarnessChatSelectionForTests(); sessionStorage.clear(); };
+
+	it("opens its main dev3 chat asleep, mounts no terminal behind it, and sends to that chat with the wake", async () => {
+		const user = userEvent.setup();
+		follow();
+		mount(asleep);
+		await screen.findByRole("tab", { name: "dev3 Agent 2 Primary", selected: true });
+		expect(await screen.findByTestId("harness-hibernated")).toHaveTextContent("terminal agents stay stopped");
+		expect(screen.queryByTestId("tmux")).toBeNull();
+		expect(request.wakeDev3Task).not.toHaveBeenCalled();
+		await user.type(await composer(), "carry on");
+		await user.click(screen.getByRole("button", { name: "Wake and send" }));
+		expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, taskId: second, text: "carry on", wake: true });
+		expect(screen.queryByTestId("tmux")).toBeNull();
+	});
+
+	it("wakes the owning task from the chat's own button", async () => {
+		const user = userEvent.setup();
+		follow();
+		request.wakeDev3Task.mockResolvedValue({ ...asleep, hibernated: false });
+		const { dispatch } = mount(asleep);
+		await user.click(await screen.findByRole("button", { name: "Wake task" }));
+		expect(request.wakeDev3Task).toHaveBeenCalledWith(ids);
+		expect(dispatch).toHaveBeenCalledWith({ type: "updateTask", task: expect.objectContaining({ hibernated: false }) });
+	});
+
+	it("keeps the terminal's own wake screen one tab away, even after that terminal ended or was hidden", async () => {
+		const user = userEvent.setup();
+		follow();
+		const view = mount({ ...asleep, hibernated: false });
+		await screen.findByRole("tab", { name: "Terminal" });
+		act(() => terminal.props?.onEnded?.());
+		view.unmount();
+		mount(asleep);
+		await user.click(await screen.findByRole("button", { name: "Show terminal" }));
+		expect(await screen.findByTestId("tmux")).toBeInTheDocument();
+		expect(terminal.props).toMatchObject({ background: false });
+		await user.click(screen.getByRole("tab", { name: "dev3 Agent 2 Primary" }));
+		expect(screen.queryByTestId("tmux")).toBeNull();
+	});
+
+	it("offers neither to change the main agent nor to stop the old one", async () => {
+		focusHarnessChat(task.id, "first");
+		mount(asleep);
+		await screen.findByRole("tab", { name: "dev3 Agent 1", selected: true });
+		expect(screen.queryByRole("button", { name: "Make primary" })).toBeNull();
+		expect(screen.queryByRole("button", { name: /Stop/ })).toBeNull();
+	});
+
+	it("shows only the terminal's wake screen while a terminal agent leads", async () => {
+		follow();
+		mount({ ...task, hibernated: true });
+		expect(await screen.findByTestId("tmux")).toBeInTheDocument();
+		await waitFor(() => expect(request.getAgents).toHaveBeenCalled());
+		expect(screen.queryByRole("tab", { name: /dev3 Agent/ })).toBeNull();
+		expect(screen.queryByTestId("harness-composer")).toBeNull();
 	});
 });
 

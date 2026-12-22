@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+	dev3DefaultModel,
+	dev3ModelOrder,
 	findAgentConfig,
 	liveModelConfigId,
 	parseLiveModelConfigId,
@@ -121,5 +123,45 @@ describe("sortLiveModelsNewestFirst", () => {
 		expect(sorted[0].id).toBe("global.anthropic.claude-fable-5-2");
 		const opus = sortLiveModelsNewestFirst([model("amazon-bedrock", "global.anthropic.claude-sonnet-5"), model("amazon-bedrock", "global.anthropic.claude-opus-5-5")]);
 		expect(opus[0].id).toBe("global.anthropic.claude-opus-5-5");
+	});
+});
+
+describe("dev3ModelOrder and the Opus 5.6 default", () => {
+	const m = (provider: string, id: string) => ({ selector: `${provider}/${id}`, provider, id, name: id });
+	const claude = [m("anthropic", "claude-fable-5-2"), m("anthropic", "claude-opus-5-5"), m("anthropic", "claude-sonnet-5-5"), m("anthropic", "claude-opus-5-6")];
+	const head = (models: ReturnType<typeof m>[], startup: { provider: string; id: string } | null = null) => dev3ModelOrder(models, startup)[0].selector;
+
+	const unlisted = <T extends object>(model: T) => ({ ...model, unlisted: true as const });
+
+	it("leads a Claude account with Opus 5.6, and with Opus 5.5 where 5.6 is not offered", () => {
+		expect(head(claude)).toBe("anthropic/claude-opus-5-6");
+		expect(head(claude.slice(0, 3))).toBe("anthropic/claude-opus-5-5");
+		expect(head([...claude.slice(0, 3), unlisted(claude[3])])).toBe("anthropic/claude-opus-5-5");
+	});
+
+	it("has no default where the account offers neither Opus, and moves to no other model or provider", () => {
+		const neither = [claude[0], unlisted(claude[1]), claude[2]];
+		expect(dev3DefaultModel(neither, null)).toBeNull();
+		expect(dev3DefaultModel([claude[0], claude[2]], null)).toBeNull();
+		expect(dev3DefaultModel([...neither, m("openai", "gpt-5")], null)).toBeNull();
+		expect(dev3ModelOrder(neither, null)).toHaveLength(3);
+	});
+
+	it("takes Fable only as the account's own startup model, and leaves Bedrock's order alone", () => {
+		expect(head(claude, { provider: "anthropic", id: "claude-fable-5-2" })).toBe("anthropic/claude-fable-5-2");
+		const bedrock = [m("amazon-bedrock", "global.anthropic.claude-opus-5-5"), m("amazon-bedrock", "global.anthropic.claude-fable-5-2")];
+		expect(head(bedrock)).toBe("amazon-bedrock/global.anthropic.claude-fable-5-2");
+	});
+
+	it("keeps the account's own startup model first", () => {
+		expect(head(claude, { provider: "anthropic", id: "claude-sonnet-5-5" })).toBe("anthropic/claude-sonnet-5-5");
+	});
+
+	it("keeps the default of an account that also holds another provider, and loses no model", () => {
+		for (const other of [m("openai-codex", "gpt-6.3-astra"), m("amazon-bedrock", "global.openai.gpt-6.3-astra")]) {
+			const ordered = dev3ModelOrder([...claude, other], null);
+			expect(ordered.slice(0, 2).map((model) => model.selector)).toEqual([other.selector, "anthropic/claude-opus-5-6"]);
+			expect(ordered).toHaveLength(5);
+		}
 	});
 });

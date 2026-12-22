@@ -10,8 +10,9 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
 import { AccountFilesRefused, configCommandRefusal, createAccountRuntime, signedInModels, signOutWithoutRuntime } from "../harness/account-dir";
+import { type AnthropicCatalogState, anthropicUnlisted, applyAnthropicCatalog, applyAnthropicFloor } from "../harness/anthropic-catalog";
 import { applyBedrockFloor } from "../harness/bedrock-catalog";
-import { applyChatgptCatalogs, catalogFailureReason, type ChatgptCatalogState } from "../harness/chatgpt-catalog";
+import { applyChatgptCatalogs, catalogFailureReason, type ChatgptCatalogState, listedMaxWindow } from "../harness/chatgpt-catalog";
 import {
 	HEARTBEAT_INTERVAL_MS,
 	type HarnessModelInfo,
@@ -24,6 +25,7 @@ import {
 } from "../harness/protocol";
 import { cappedModel, forgetContextCaps, readContextCaps } from "../harness/context-cap";
 import { subscriptionProviders } from "../harness/meter";
+import { astraMost } from "../../shared/harness-context-budget";
 import { isChatgptAstra } from "../../shared/harness-context-limits";
 import { probeMcpServer } from "../harness/mcp-turn";
 import { runSignIn, type SignInHandle, type SignInRuntime, signInProviders } from "../harness/sign-in-runner";
@@ -31,6 +33,7 @@ import { type HarnessTurnHandle, type PiModule, startHarnessTurn } from "../harn
 import type { HarnessAskCall, HarnessAskReply } from "../harness/ask-user";
 import { HostCalls } from "../harness/host-calls";
 import { type HarnessOfferCall, type HarnessOfferReply, OFFER_CALL_TIMEOUT_MS } from "../harness/offer-tool";
+import { DISCUSSION_CALL_TIMEOUT_MS, type HarnessDiscussionCall, type HarnessDiscussionReply } from "../harness/discussion-tool";
 import { TaskWatchCalls } from "../harness/task-watch-tool";
 import { inheritWorkerEnvInSpawns } from "../harness/worker-spawn-env";
 
@@ -39,6 +42,7 @@ const live = new Map<string, HarnessTurnHandle>();
 const taskWatchCalls = new TaskWatchCalls((message) => post(message));
 const askCalls = new HostCalls<HarnessAskCall, HarnessAskReply>("ask", (message) => post({ type: "ask-user", ...message }), (error) => ({ ok: false, error }));
 const offerCalls = new HostCalls<HarnessOfferCall, HarnessOfferReply>("offer", (message) => post({ type: "message-offer", ...message }), (error) => ({ ok: false, error }), OFFER_CALL_TIMEOUT_MS);
+const discussionCalls = new HostCalls<HarnessDiscussionCall, HarnessDiscussionReply>("discussion", (message) => post({ type: "discussion", ...message }), (error) => ({ ok: false, error }), DISCUSSION_CALL_TIMEOUT_MS);
 /** Turns waiting for pi to load. An abort that arrives meanwhile is kept, not dropped. */
 const loading = new Map<string, HarnessSteer[]>();
 const abortedWhileLoading = new Set<string>();
@@ -46,6 +50,7 @@ let piModule: Promise<PiModule> | null = null;
 let turnsServed = 0;
 /** This account's ChatGPT model lists, shared by its listings and turns (`chatgpt-catalog.ts`). */
 const chatgptCatalog: ChatgptCatalogState = {};
+const anthropicCatalog: AnthropicCatalogState = {};
 const onCatalogError = (error: unknown) => post({ type: "catalog-error", reason: catalogFailureReason(error) });
 let sessionsCreated = 0;
 let sessionsCollected = 0;
@@ -113,13 +118,20 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 	}
 	try {
 		const runtime = await createAccountRuntime(pi.ModelRuntime, config.agentDir);
-		await applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: true, onError: onCatalogError });
+		await Promise.all([
+			applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: true, onError: onCatalogError }),
+			applyAnthropicCatalog(runtime, anthropicCatalog, { onError: onCatalogError }),
+		]);
 		applyBedrockFloor(runtime);
 		const available = await runtime.getAvailable();
 		const subscriptions = await subscriptionProviders(() => runtime.listCredentials());
 		const caps = readContextCaps(config.agentDir);
-		const listed = signedInModels(available, (provider) => runtime.getProviderAuthStatus(provider)).map((model) => (isChatgptAstra(model, subscriptions) ? { ...cappedModel(model, caps), chatgptAstra: true as const } : { ...model, chatgptAstra: undefined }));
-		return { models: listed.map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id, ...(model.contextWindow > 0 ? { contextWindow: model.contextWindow } : {}), ...(model.reasoning ? { thinkingLevels: pi.getSupportedThinkingLevels(model) } : {}), ...(model.input?.includes("image") ? { images: true as const } : {}), ...(model.chatgptAstra ? { chatgptAstra: true as const } : {}) })) };
+		const listed = signedInModels(available, (provider) => runtime.getProviderAuthStatus(provider)).map((model) => {
+			if (!isChatgptAstra(model, subscriptions)) return { ...model, chatgptAstra: undefined, most: undefined };
+			const { most, mostFrom } = astraMost(listedMaxWindow(chatgptCatalog, model.provider, model.id), caps.get(`${model.provider}/${model.id}`));
+			return { ...cappedModel(model, caps), chatgptAstra: true as const, most: { tokens: most, from: mostFrom } };
+		});
+		return { models: listed.map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id, ...(model.contextWindow > 0 ? { contextWindow: model.contextWindow } : {}), ...(model.reasoning ? { thinkingLevels: pi.getSupportedThinkingLevels(model) } : {}), ...(model.input?.includes("image") ? { images: true as const } : {}), ...(model.chatgptAstra ? { chatgptAstra: true as const } : {}), ...(model.most ? { most: model.most } : {}), ...(anthropicUnlisted(anthropicCatalog, model) ? { unlisted: true as const } : {}) })) };
 	} catch (error) {
 		return { error: String((error as Error)?.message ?? error) };
 	}
@@ -277,6 +289,10 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		offerCalls.reply(request.callId, request.reply);
 		return;
 	}
+	if (request.op === "discussion-reply") {
+		discussionCalls.reply(request.callId, request.reply);
+		return;
+	}
 	if (request.op === "stats") {
 		post({ type: "stats", stats: await collectStats() });
 		return;
@@ -336,12 +352,15 @@ parentPort?.on("message", async (request: HostToWorker) => {
 				sessionGone.register(session, undefined);
 			},
 			whileLoadingCode,
+			listedMaxWindow: (provider, id) => listedMaxWindow(chatgptCatalog, provider, id),
 			onConfirm: (message) => post({ ...message, runId }),
 			askUser: (call) => askCalls.call(runId, call),
+			replyInDiscussion: (call) => discussionCalls.call(runId, call),
 			...(request.request.taskWatch ? { callTaskWatch: (call: Parameters<TaskWatchCalls["call"]>[1]) => taskWatchCalls.call(runId, call) } : {}),
 			...(request.request.messageOffers ? { callOffer: (call: HarnessOfferCall) => offerCalls.call(runId, call) } : {}),
 			prepareRuntime: async (runtime) => {
 				await applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: false, onError: onCatalogError });
+				applyAnthropicFloor(runtime);
 				applyBedrockFloor(runtime);
 			},
 		},
@@ -353,6 +372,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	taskWatchCalls.endRun(runId);
 	askCalls.endRun(runId);
 	offerCalls.endRun(runId);
+	discussionCalls.endRun(runId);
 	turnsServed += 1;
 	post({ type: "result", runId, result });
 });

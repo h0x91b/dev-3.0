@@ -8,6 +8,8 @@ import { agentHandlers } from "./cli-socket/agent-commands";
 import { automationHandlers } from "./cli-socket/automation-commands";
 import { boardMetadataHandlers } from "./cli-socket/board-metadata-commands";
 import { epicHandlers } from "./cli-socket/epic-commands";
+import { extensionHandlers } from "./cli-socket/extension-commands";
+import { userProfileCommandHandlers } from "./cli-socket/user-profile-commands";
 import { externalSenderHandlers } from "./cli-socket/external-sender-commands";
 import { hookMailboxHandlers } from "./cli-socket/hook-mailbox-commands";
 import { claudePromptHookHandlers } from "./cli-socket/claude-prompt-hook-commands";
@@ -80,6 +82,8 @@ const handlers: Record<string, Handler> = {
 	...systemHandlers,
 	...taskHandlers,
 	...epicHandlers,
+	...extensionHandlers,
+	...userProfileCommandHandlers,
 	...projectSettingsHandlers,
 	...liveHandlers,
 	...taskWatchMemoryHandlers,

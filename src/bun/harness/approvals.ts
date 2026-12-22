@@ -17,6 +17,7 @@ export const CONTEXT_EXTENSION = "dev3-context";
 export const TASK_WATCH_EXTENSION = "dev3-task-watch";
 export const SKILLS_EXTENSION = "dev3-skills";
 export const OFFER_EXTENSION = "dev3-message-offer";
+export const DISCUSSION_EXTENSION = "dev3-discussions";
 
 /**
  * The tools that never wait for an approval, by identity: pi's own read-only built-ins, dev3's question and pi's
@@ -47,6 +48,8 @@ const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 	["task_watch", `<inline:${TASK_WATCH_EXTENSION}>`],
 	// Shows the user a card; only their click on it sends anything.
 	["offer_task_message", `<inline:${OFFER_EXTENSION}>`],
+	// Words for the user in a thread they opened, and nothing else.
+	["reply_in_discussion", `<inline:${DISCUSSION_EXTENSION}>`],
 ]);
 
 export const PARKED_REASON =
@@ -79,7 +82,7 @@ export function isGatedTool(name: string, sourcePath: string | undefined): boole
 	return sourcePath === undefined || UNGATED_TOOLS.get(name) !== sourcePath;
 }
 
-const OWN_TURN_TOOLS: ReadonlySet<string> = new Set(["context_list", "context_edit", "context_fold", "skill_load", "skill_unload", "skill_status", "ask_user", "withdraw_question"]);
+const OWN_TURN_TOOLS: ReadonlySet<string> = new Set(["context_list", "context_edit", "context_fold", "skill_load", "skill_unload", "skill_status", "ask_user", "withdraw_question", "reply_in_discussion"]);
 
 /**
  * dev3's context tools queue edits for the run they are called in; an approved batch runs before the next run starts,

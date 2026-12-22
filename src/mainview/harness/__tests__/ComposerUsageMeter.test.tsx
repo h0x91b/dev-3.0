@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { HarnessUsage } from "../../../shared/harness-conversation";
 import { I18nProvider } from "../../i18n";
-import ComposerUsageMeter from "../ComposerUsageMeter";
+import ComposerUsageMeter, { type MeterModel } from "../ComposerUsageMeter";
 
 const WINDOW = 200_000;
 const usage = (contextTokens: number | null, extra: Partial<HarnessUsage> = {}): HarnessUsage => ({
@@ -16,11 +16,12 @@ const usage = (contextTokens: number | null, extra: Partial<HarnessUsage> = {}):
 	...extra,
 });
 
-function renderMeter(value: HarnessUsage | null, contextWindow: number | undefined) {
+function renderMeter(value: HarnessUsage | null, on: number | MeterModel | undefined) {
+	const model = typeof on === "number" ? { contextWindow: on } : on;
 	render(
 		<I18nProvider>
 			<div className="dev3-ui" data-composer-card>
-				<ComposerUsageMeter usage={value} usageError={null} contextWindow={contextWindow} onOpen={() => {}} openSignal={0} />
+				<ComposerUsageMeter usage={value} usageError={null} model={model} onOpen={() => {}} openSignal={0} />
 			</div>
 		</I18nProvider>,
 	);
@@ -61,21 +62,70 @@ describe("ComposerUsageMeter context fill", () => {
 		expect(meter.querySelector("circle.stroke-danger")).toBeNull();
 	});
 
-	it("names the token limits of a model on dev3's own window and turns red near its compaction point", async () => {
+	describe("GPT-6.3 Astra on ChatGPT: progress toward compaction", () => {
 		const limits = { window: 600_000, cleanupAt: 350_000, compactAt: 400_000 };
-		const meter = renderMeter(usage(360_000, { limits }), 600_000);
-		expect(meter).toHaveTextContent("40% context left");
-		expect(pie(meter)).toHaveClass("stroke-danger");
-		await openPanel(meter);
-		expect(screen.getByTestId("harness-usage-limits")).toHaveTextContent(/350k.*400k/);
-	});
+		const astra = { contextWindow: 600_000, limits };
+		const context = () => screen.getByTestId("harness-usage-context");
 
-	it("is not red below 90% of the compaction point, and shows no limits of another window", async () => {
-		const limits = { window: 600_000, cleanupAt: 350_000, compactAt: 400_000 };
-		const meter = renderMeter(usage(200_000, { limits }), 272_000);
-		expect(pie(meter)).not.toHaveClass("stroke-danger");
-		await openPanel(meter);
-		expect(screen.queryByTestId("harness-usage-limits")).toBeNull();
+		it("matches the user's case: 189k is 47% of the way to 400k, with 211k to go, and the 600k window named apart", async () => {
+			const meter = renderMeter(usage(189_000, { limits }), astra);
+			expect(meter).toHaveAccessibleName(/^Usage: 189k tok\s*,\s*53% left until compaction$/);
+			expect(pie(meter)).toHaveAttribute("stroke-dasharray", "47 100");
+			await openPanel(meter);
+			expect(gaugeArc()).toHaveAttribute("stroke-dasharray", "47 100");
+			expect(context()).toHaveTextContent("53%left");
+			expect(context()).toHaveTextContent(/189k\s*of 400k/);
+			expect(context()).toHaveTextContent("211k until compaction");
+			expect(screen.getByTestId("harness-usage-limits")).toHaveTextContent("Cleanup from 350k, compacts at 400k");
+			expect(screen.getByTestId("harness-usage-window")).toHaveTextContent("Full window 600k");
+			expect(context()).not.toHaveTextContent(/of 600k|free/);
+		});
+
+		it.each([
+			{ tokens: 350_000, used: 88, left: 12, toGo: "50k", danger: false },
+			{ tokens: 360_000, used: 90, left: 10, toGo: "40k", danger: true },
+			{ tokens: 400_000, used: 100, left: 0, toGo: "0", danger: true },
+			{ tokens: 450_000, used: 100, left: 0, toGo: "0", danger: true },
+		])("at $tokens tokens the arc is $used%, $toGo is left and the count stays true", async ({ tokens, used, left, toGo, danger }) => {
+			const meter = renderMeter(usage(tokens, { limits }), astra);
+			expect(meter).toHaveTextContent(`${left}% left until compaction`);
+			expect(pie(meter)).toHaveAttribute("stroke-dasharray", `${used} 100`);
+			expect(pie(meter)?.classList.contains("stroke-danger")).toBe(danger);
+			await openPanel(meter);
+			expect(context()).toHaveTextContent(new RegExp(`${tokens / 1000}k\\s*of 400k\\s*${toGo} until compaction`));
+		});
+
+		it("measures against the model's own point before its first turn, and never by a point recorded on another window", () => {
+			expect(renderMeter(usage(189_000), astra)).toHaveTextContent("53% left until compaction");
+			cleanup();
+			const capped = { contextWindow: 272_000, limits: { window: 272_000, cleanupAt: 217_600, compactAt: 255_616 } };
+			expect(renderMeter(usage(189_000, { limits }), capped)).toHaveTextContent("26% left until compaction");
+		});
+
+		it("takes the next turn's point over the one the last turn ran with on the same window", async () => {
+			const meter = renderMeter(usage(150_000, { limits }), { ...astra, limits: { ...limits, cleanupAt: 200_000, compactAt: 300_000 } });
+			expect(meter).toHaveTextContent("50% left until compaction");
+			await openPanel(meter);
+			expect(screen.getByTestId("harness-usage-limits")).toHaveTextContent("Cleanup from 200k, compacts at 300k");
+		});
+
+		it("measures against the window when compaction is off", async () => {
+			const off = { ...limits, compactAt: null };
+			const meter = renderMeter(usage(300_000, { limits: off }), { ...astra, limits: off });
+			expect(meter).toHaveTextContent("50% context left");
+			await openPanel(meter);
+			expect(context()).toHaveTextContent(/300k\s*of 600k/);
+			expect(screen.getByTestId("harness-usage-limits")).toHaveTextContent("Cleanup from 350k");
+			expect(screen.queryByTestId("harness-usage-window")).toBeNull();
+		});
+
+		it("leaves another model on its window, even one as large as the last Astra turn's", async () => {
+			const meter = renderMeter(usage(189_000, { limits }), 600_000);
+			expect(meter).toHaveTextContent("68% context left");
+			await openPanel(meter);
+			expect(context()).toHaveTextContent("411k free");
+			expect(screen.queryByTestId("harness-usage-limits")).toBeNull();
+		});
 	});
 
 	it("keeps the red warning on what is used, now with an almost full sector", async () => {

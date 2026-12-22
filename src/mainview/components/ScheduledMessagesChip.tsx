@@ -40,7 +40,8 @@ interface ScheduledMessagesChipProps {
  */
 function ScheduledMessagesChip({ task, project, dispatch, placement = "up", onOpen }: ScheduledMessagesChipProps) {
 	const t = useT();
-	const messages = task.scheduledMessages ?? [];
+	// Agents' reply reminders share the queue on disk; the user queued none of them.
+	const messages = (task.scheduledMessages ?? []).filter((m) => !m.replyReminder);
 	const sorted = [...messages].sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
 	const draft = ACTIVE_STATUSES.includes(task.status) ? task.messageDraft : null;
 	const hasDraft = !!draft;

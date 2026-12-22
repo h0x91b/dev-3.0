@@ -1,4 +1,5 @@
 import { type HarnessBlock, type HarnessQuestion, type HarnessSettledQuestion, type HarnessToolResult, SUBAGENT_TOOL, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
+import { DISCUSSION_TOOL } from "../../shared/harness-discussions";
 import { storedItemScope } from "./item-tabs";
 
 export const ASK_USER_TOOL = "ask_user";
@@ -12,7 +13,7 @@ export function askedQuestion(block: { id: string; name: string; args: Record<st
 
 type AssistantMessage = Extract<HarnessTranscriptMessage, { role: "assistant" }>;
 
-const stepTool = (block: HarnessBlock) => block.kind === "tool" && block.name !== SUBAGENT_TOOL && block.name !== ASK_USER_TOOL && !block.result?.offerId;
+const stepTool = (block: HarnessBlock) => block.kind === "tool" && block.name !== SUBAGENT_TOOL && block.name !== ASK_USER_TOOL && block.name !== DISCUSSION_TOOL && !block.result?.offerId;
 const plainReply = (message: HarnessTranscriptMessage | undefined): message is AssistantMessage => message?.role === "assistant" && !message.error && !message.stopped;
 // A thinking block ends a step, as everywhere: a reasoning model that thinks every round keeps one step per round.
 const toolOnly = (message: AssistantMessage) => message.blocks.some(stepTool) && message.blocks.every((block) => stepTool(block) || (block.kind === "text" && !block.text));

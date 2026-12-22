@@ -3,6 +3,8 @@
 export const REPLY_QUOTE_ATTR = "data-reply-quote";
 /** Set on a reply still streaming: its DOM is replaced under any selection, so it offers nothing. */
 export const REPLY_STREAMING_ATTR = "data-reply-streaming";
+/** The stored message a reply's text is from; absent while it is not stored yet, so nothing can be anchored to it. */
+export const REPLY_ENTRY_ATTR = "data-reply-entry";
 /** Marks the root of chat text the selection menu serves: an agent reply, or the text of the user's own message. */
 export const CHAT_TEXT_ATTR = "data-chat-text";
 

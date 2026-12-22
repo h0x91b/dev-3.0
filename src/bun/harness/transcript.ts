@@ -8,10 +8,11 @@ import { basename, dirname, join, resolve } from "node:path";
 import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessToolResult, type HarnessTranscriptMessage, type HarnessUsageLimits } from "../../shared/harness-conversation";
 import { APPROVAL_MESSAGE_TYPE, type ApprovalDetails, PARKED_BATCH_REASON, PARKED_REASON } from "./approvals";
 import { ASK_USER_TOOL, LEGACY_ASK_USER_SHOWN } from "./ask-user";
-import { tokensOf } from "./context-edit";
+import { tokensOf } from "./context-tokens";
 import { base64ImageFacts } from "./image-size";
 import { type BlockFoldRecord, FOLD_ENTRY_TYPE, isBlockFoldRecord, isTopicFoldRecord, type TopicFoldRecord } from "./context-fold";
 import { EDIT_ENTRY_TYPE } from "./edit";
+import { IMAGES_LEFT_OUT_TYPE, type ImagesLeftOut } from "./image-refusal";
 import { LIMITS_ENTRY_TYPE, STAMP_ENTRY_TYPE, STYLE_ENTRY_TYPE } from "./meter";
 import { QUESTION_NOTE_TYPE, storedQuestionNote } from "./question-note";
 import { SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
@@ -304,6 +305,10 @@ export function toCustomMessage(entry: SessionEntry): HarnessTranscriptMessage |
 	if (entry.customType === "dev3-crash-continuation" && typeof entry.content === "string" && entry.content.trim()) {
 		return { id: entry.id, at: entry.timestamp ?? "", role: "crash-continuation", blocks: [{ kind: "text", text: entry.content }] };
 	}
+	if (entry.customType === IMAGES_LEFT_OUT_TYPE && typeof entry.content === "string") {
+		const details = entry.details as Partial<ImagesLeftOut> | undefined;
+		return { id: entry.id, at: entry.timestamp ?? "", role: "images-left-out", attached: Number(details?.attached) > 0, returned: Number(details?.returned) > 0, toolImages: details?.toolImages === true, tooMany: details?.tooMany === true, blocks: [{ kind: "text", text: entry.content }] };
+	}
 	if (entry.customType !== APPROVAL_MESSAGE_TYPE) return null;
 	const details = entry.details as Partial<ApprovalDetails> | undefined;
 	if (typeof details?.decision !== "string") return null;
@@ -523,7 +528,7 @@ export interface SessionUsage {
 	replies: number;
 	/** What the agent's context edits took out, by the same rough count its tools report. */
 	freedTokens: number;
-	/** The part of `contextTokens` the agent's edits committed after that reply took out, by the same rough count; 0 without a context. */
+	/** The part of `contextTokens` the agent's edits committed after that reply took out, old meter lines included, by the same rough count; 0 without a context. */
 	contextFreed: number;
 	/** The newest limits recorded with the window they belong to (`recordMeterLimits`). */
 	limits?: HarnessUsageLimits;
@@ -570,6 +575,7 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 	let contextFound = false;
 	let calledCost = 0;
 	let limitsFound = false;
+	let metersCut = 0;
 	// Context edits by target, newest first, as the transcript reads them: the target comes later in this walk.
 	const contextEdits = new ContextEdits<unknown>();
 	const sinceContext = new FreedSinceContext();
@@ -586,6 +592,9 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 				const limits = usageLimits(entry.data);
 				if (limits) usage.limits = limits;
 			}
+		}
+		if (!contextFound && !compactedSince && head.type === "custom" && line.whole().includes(`"${STAMP_ENTRY_TYPE}"`)) {
+			metersCut += count((parseLine(line) as { data?: { cut?: { tokens?: unknown } } } | null)?.data?.cut?.tokens);
 		}
 		let entryTokens: number | null = null;
 		if (head.type === "context_edit") {
@@ -646,7 +655,7 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 		if (entryTokens !== null) sinceContext.reach(head.id, entryTokens, contextFound);
 		if (wanted === null) break;
 	}
-	usage.contextFreed = usage.contextTokens === null ? 0 : sinceContext.freed;
+	usage.contextFreed = usage.contextTokens === null ? 0 : sinceContext.freed + metersCut;
 	return usage;
 }
 

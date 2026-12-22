@@ -115,6 +115,11 @@ export function messageImageUrl(projectId: string, taskId: string, entryId: stri
 	return imageReads.read(`${taskId}/${entryId}/${index}`, () => api.request.readHarnessMessageImage({ projectId, taskId, entryId, index }).then((answer) => answer.dataUrl));
 }
 
+/** What a question showed as its option `index`. */
+export function questionPictureUrl(projectId: string, taskId: string, questionId: string, index: number): Promise<AttachmentRead> {
+	return imageReads.read(`${taskId}/question/${questionId}/${index}`, () => api.request.readHarnessQuestionPicture({ projectId, taskId, questionId, index }).then((answer) => answer.dataUrl));
+}
+
 /** An image on a message the session has not stored yet (a steer, a queued message, the running prompt). */
 export function pendingImageUrl(projectId: string, taskId: string, source: HarnessPendingSource, index: number): Promise<AttachmentRead> {
 	return readPending(imageReads, `${taskId}/${pendingSourceKey(source)}/${index}`, () =>

@@ -12,9 +12,10 @@ import { MAX_MESSAGE_SUBJECT_LENGTH, MESSAGE_SUBJECT_WORD_GUIDANCE } from "../sh
 import type { CliCommandSpec } from "../shared/codex-exec-policy";
 import { PANE_RUN_VERB } from "../bun/pane-run-store";
 import { DEV_SERVER_LOG_SINK_VERB } from "../shared/dev-server-log";
+import { EXTENSION_DEV_VERB } from "../shared/extension-dev";
 import { WATCH_MEMORY_HELP_LINES, WATCH_MEMORY_HELP_USAGE } from "./commands/task-watch-memory";
 import { WATCH_NOTIFY_HELP_LINES } from "./commands/task-watch-notify";
-import { CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT, CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA, CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED, CLI_EXIT_CODE_BULK_PARTIAL_FAILURE, CLI_EXIT_CODE_HIBERNATE_DECLINED, CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE, CLI_EXIT_CODE_LAUNCH_DECLINED, CLI_EXIT_CODE_PANE_NO_ROOM, CLI_EXIT_CODE_RESUME_ALREADY_RUNNING, CLI_EXIT_CODE_RESUME_UNAVAILABLE, CLI_EXIT_CODE_TASK_NOT_HIBERNATED } from "../shared/cli-exit-codes";
+import { CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT, CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA, CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED, CLI_EXIT_CODE_BULK_PARTIAL_FAILURE, CLI_EXIT_CODE_EXTENSION_PROBLEM, CLI_EXIT_CODE_EXTENSION_WAIT_TIMEOUT, CLI_EXIT_CODE_HIBERNATE_DECLINED, CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE, CLI_EXIT_CODE_LAUNCH_DECLINED, CLI_EXIT_CODE_PANE_NO_ROOM, CLI_EXIT_CODE_RESUME_ALREADY_RUNNING, CLI_EXIT_CODE_RESUME_UNAVAILABLE, CLI_EXIT_CODE_TASK_NOT_HIBERNATED } from "../shared/cli-exit-codes";
 
 /** The bulk selectors every multi-task command shares (`src/cli/bulk.ts`). */
 const BULK_HELP = [
@@ -1157,6 +1158,35 @@ const COMMANDS: CommandHelp[] = [
 		],
 	},
 	{
+		name: "user-profile",
+		summary: "The user's knowledge levels and answer preferences, shared by every agent.",
+		subcommands: [
+			{
+				name: "show",
+				usage: "dev3 user-profile [show] [--json]",
+				summary: "Every topic with its level and what the level is based on (default subcommand).",
+				details: [
+					"newcomer  give background and explain the terms.",
+					"working   answer normally.",
+					"expert    only the point.",
+					"In a task on someone else's code the user's free-text note and the reasons are left out.",
+				],
+			},
+			{
+				name: "set",
+				usage: 'dev3 user-profile set "<topic>" newcomer|working|expert --reason "..." [--new] [--json]',
+				summary: "Record how well the user knows a topic. It applies at once and the user is notified.",
+				details: [
+					"--reason  What the user asked or did. Shown to the user.",
+					"--new     Create the topic after checking that no known one fits.",
+					"A level moves one step at a time and at most once a day (exit 61).",
+					"A level the user set themselves stays; yours becomes a suggestion in Settings → Profile.",
+					"Someone else's code and shells outside a task can only read (exit 60).",
+				],
+			},
+		],
+	},
+	{
 		name: "spaces",
 		summary: "List and create spaces, and change which spaces a project belongs to.",
 		subcommands: [
@@ -1242,7 +1272,7 @@ const COMMANDS: CommandHelp[] = [
 		name: "message",
 		summary: "Send text to the task's live agent now, or schedule it for later.",
 		subcommands: [],
-		usage: 'dev3 message --subject "<what it is about>" "text" [--in <dur> | --at <time>] [--task <id>] [--variant <i>] [--agent <handle>] [--json] | dev3 message --as-sender <id> --subject "…" "text" | dev3 message --to-sender <id> [--in-reply-to <mid>] --subject "…" "text" | dev3 message --list [--json] | dev3 message --cancel <id>',
+		usage: 'dev3 message --subject "<what it is about>" "text" [--in <dur> | --at <time>] [--task <id>] [--variant <i>] [--agent <handle>] [--remind-me-in <dur|never> [--remind-me-text "<private note>"]] [--json] | dev3 message --as-sender <id> --subject "…" "text" | dev3 message --to-sender <id> [--in-reply-to <mid>] --subject "…" "text" | dev3 message --list [--json] | dev3 message --cancel <id>',
 		details: [
 			`--subject <text>  REQUIRED. One line saying what the message is about: about`,
 			`                  ${MESSAGE_SUBJECT_WORD_GUIDANCE} words, ${MAX_MESSAGE_SUBJECT_LENGTH} characters at most (hard limit — an over-limit`,
@@ -1257,8 +1287,22 @@ const COMMANDS: CommandHelp[] = [
 			"--at <time>   Schedule at an absolute time. 14:00 = next 14:00 on THIS machine's clock;",
 			"              06:00Z = next 06:00 UTC; 06:00+03:00 = that offset; 2026-09-25T06:00Z = exact.",
 			"              The confirmation prints the time in local AND UTC, plus the message id.",
+			"--remind-me-in <dur|never>  Remind YOU once if the agent you write to has not messaged you back",
+			"              in that time, counted from the actual send (with --in/--at: from the delivery).",
+			"              Two things end it early: ANY message from that agent to you, even \"working on it\",",
+			"              or your own --cancel. Its task's state, silence or your further messages change nothing,",
+			"              and that agent is never pinged. never = no reminder for this message; earlier ones stay.",
+			"              REQUIRED on every message a coordinator sends to another task; optional for the rest.",
+			'                    dev3 message --task seq:12 --remind-me-in 1h --subject "fix the flake" "…"',
+			'                    dev3 message --task seq:12 --remind-me-in never --subject "scope is final" "…"',
+			"--remind-me-text <note>  With a duration: a private note put into that reminder. The recipient",
+			"              never sees it, other agents of your task do not either, and it is not logged.",
+			"              Refused if dev3 cannot tell which agent you are.",
 			"--list        Pending scheduled messages on the target task (id, due time, sender); --json.",
-			"--cancel <id> Drop one pending message (8-char prefix works). One already firing cannot be recalled.",
+			"              On your own task it also lists every reply reminder you have running, for all",
+			"              recipients: count, id, due time, whom it waits for, subject, private note.",
+			'              --json keeps them apart: "messages" (kind scheduled-message), "reminders" (kind reply-reminder).',
+			"--cancel <id> Drop one pending message or reminder (8-char prefix works). One already firing cannot be recalled.",
 			"--variant <i> Pick one member of a variant group; needs --task seq:<N>, since a group",
 			"              shares its seq. The index is the card's N-i suffix.",
 			"--agent <h>   One agent of the target task, by the handle `dev3 pane list --task <id>` prints.",
@@ -1380,6 +1424,54 @@ const COMMANDS: CommandHelp[] = [
 		],
 	},
 	{
+		name: "extension",
+		summary: "Write and check dev3 extensions: board views, palette commands, conversation renderers.",
+		subcommands: [
+			{
+				name: "status",
+				usage: "dev3 extension status [<id>] [--json] [--wait [--timeout <seconds>]]",
+				summary: "Whether each installed extension runs in the app, and why not.",
+				details: [
+					"States: running, waiting (its plugin starts once a board opens), failed, not-loaded (no window",
+					"has loaded this version), agent-only, untrusted, incompatible, invalid, disabled, off.",
+					"A failure names its kind, item, message and the lines of index.js in its stack.",
+					"--wait           Return once nothing is undecided, or at the timeout.",
+					"--timeout <s>    With --wait: 1..300 seconds, default 20.",
+					"--json           The report as one object; the exit code is the same.",
+					`Exit 0 = fine, ${CLI_EXIT_CODE_EXTENSION_PROBLEM} = one is broken (or the named one is not installed or off), ${CLI_EXIT_CODE_EXTENSION_WAIT_TIMEOUT} = still undecided.`,
+					"Read-only. Installing and trusting stay the user's own act in Settings → Extensions.",
+				],
+			},
+			{
+				name: "types",
+				usage: "dev3 extension types > dev3-extension.d.ts",
+				summary: "Print the TypeScript types of the extension API.",
+				details: ["One self-contained file: it imports nothing, React included. Needs no running app."],
+			},
+			{
+				name: "dev",
+				usage: "dev3 extension dev <path> [--conversation <file.json>] [--json]",
+				summary: "Run the extension in <path> on a throwaway board and reload it on every save.",
+				details: [
+					"Starts dev3's own UI on this machine only, with a synthetic board, and prints a URL that opens the",
+					"extension's first board view, or a sample dev3 conversation when it only draws there.",
+					"Open it in a browser: nothing runs until a window is open.",
+					"Every version of the files gets exactly one outcome: ok, failed, invalid, incompatible,",
+					"unsupported (agent part only), timeout or superseded.",
+					"--conversation <file.json>  Your own messages for the sample conversation, a list of",
+					"                 { role: \"user\", text } and { role: \"assistant\", blocks } as `dev3 extension types` names them.",
+					"--json           One JSON object per line instead of text.",
+					"The printed Status command asks the same question from another shell.",
+					"Your own dev3, its data and its trust records are not read or changed: the home folder, board and",
+					"trust record are temporary and go away on Ctrl-C. No agent, terminal, account or git command runs.",
+					"This is not a sandbox for code you do not trust: it runs as an ordinary web page, which can send what",
+					"it sees to the network. Read someone else's index.js before you open the URL.",
+					"Not covered: agent.js. Items nothing has drawn, such as a panel nobody opened, are named in the outcome.",
+				],
+			},
+		],
+	},
+	{
 		name: "peek",
 		summary: "Read-only glance at a task's terminal — what it was doing and how fresh that is.",
 		subcommands: [],
@@ -1498,7 +1590,8 @@ const COMMANDS: CommandHelp[] = [
 					"                      logins, as with gh). Without it nobody is ever assigned.",
 					"--auto-merge[=<m>]    Enable auto-merge after creating it: squash (default), merge, rebase.",
 					"                      A repo with that strategy disabled exits 1 — the pull request is",
-					"                      still open, only auto-merge was not enabled.",
+					"                      still open, only auto-merge was not enabled. GitHub waits for REQUIRED",
+					"                      checks only: a base branch with none merges at once, CI unfinished.",
 					"Inside a task worktree the body ends with a link back to the originating task",
 					"(Settings → Tasks turns it off; it is also dropped where no dev3:// handler exists).",
 					"`gh` missing or logged out exits 23 BEFORE anything is pushed; a `gh` that cannot",
@@ -1508,7 +1601,8 @@ const COMMANDS: CommandHelp[] = [
 					"Pushes to git's push remote (branch.<b>.pushRemote, remote.pushDefault), else origin;",
 					"when origin refuses and the only other remote is a GitHub fork of origin, the fork gets",
 					"the branch and the pull request opens on origin's repository with --head <owner>:<branch>.",
-					"Inside a task it also runs `dev3 pr watch --until merged`, so the merge wakes the agent.",
+					"Inside a task it also runs `dev3 pr watch --until merged`, so a red CI run or the merge",
+					"wakes the agent; a green run alone does not.",
 					"Needs no running app — it is git and gh against the current branch (the watch is skipped).",
 				],
 			},
@@ -1519,6 +1613,7 @@ const COMMANDS: CommandHelp[] = [
 				details: [
 					"Without an argument gh resolves the pull request of the branch checked out here —",
 					"the case that matters: permission to merge arrived after the PR was already open.",
+					"GitHub waits for REQUIRED checks only: a base branch with none merges at once.",
 					"--strategy <m>   squash (default), merge or rebase.",
 					"--off            Clear auto-merge instead of setting it; takes no --strategy.",
 					"The pull request goes BEFORE the switch (`dev3 pr auto-merge 1722 --off`):",
@@ -1595,7 +1690,7 @@ COMMAND_INDEX.set("space", COMMAND_INDEX.get("spaces") as CommandHelp);
  */
 const UNLISTED_COMMANDS = [
 	"live", "show-image", "epics", "hook", "statusline", "local", "remote", "gui", "update",
-	PANE_RUN_VERB, DEV_SERVER_LOG_SINK_VERB,
+	PANE_RUN_VERB, DEV_SERVER_LOG_SINK_VERB, EXTENSION_DEV_VERB,
 ];
 
 /** Every top-level command with its subcommands, aliases included. */

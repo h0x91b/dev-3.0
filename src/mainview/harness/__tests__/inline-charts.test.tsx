@@ -1,10 +1,12 @@
 import { readFileSync } from "node:fs";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { HarnessReplyMarkdown } from "../../components/pr-review/markdown";
 import { I18nProvider } from "../../i18n";
 import { resetPluginsForTests } from "../../plugins/runtime";
 import { ChartBoundary } from "../inline-charts/ChartFrame";
 import { CHART_FONT } from "../inline-charts/chart-theme";
+import { closeExpandedChart, closeExpandedChartOf, ExpandedChartHost } from "../inline-charts/ExpandedChart";
 
 const request = vi.hoisted(() => ({
 	readHarnessImage: vi.fn(async () => ({ dataUrl: null })),
@@ -30,6 +32,8 @@ const charts = vi.hoisted(() => ({
 	init: vi.fn(),
 	instances: [] as { element: HTMLElement; theme: Record<string, unknown>; setOption: ReturnType<typeof vi.fn>; dispose: ReturnType<typeof vi.fn>; resize: ReturnType<typeof vi.fn> }[],
 	failNext: false,
+	/** What `getOption` reports: the reader's hidden slices and zoom. */
+	option: {} as Record<string, unknown>,
 }));
 vi.mock("echarts", () => ({
 	init: (element: HTMLElement, theme: Record<string, unknown>) => {
@@ -42,6 +46,7 @@ vi.mock("echarts", () => ({
 					throw new Error('xAxis "0" not found');
 				}
 			}),
+			getOption: () => charts.option,
 			dispose: vi.fn(),
 			resize: vi.fn(),
 		};
@@ -66,6 +71,8 @@ beforeEach(() => {
 	host.renderMermaid.mockClear();
 	charts.instances.length = 0;
 	charts.failNext = false;
+	charts.option = {};
+	closeExpandedChart();
 	clipboard.copyTextToClipboard.mockClear();
 });
 
@@ -231,6 +238,87 @@ describe("```echarts in a harness reply", () => {
 		expect(figure).toHaveTextContent("2 unsafe settings removed");
 		await waitFor(() => expect(charts.instances).toHaveLength(1));
 		expect(JSON.stringify(charts.instances[0].setOption.mock.calls[0][0])).not.toContain("evil.example");
+	});
+});
+
+describe("an expanded chart", () => {
+	const chat = (body: string | null) => (
+		<I18nProvider>
+			<section data-conversation="p1/t1">
+				{body !== null && <HarnessReplyMarkdown {...ids} body={body} streaming={false} />}
+				<textarea aria-label="Message" />
+			</section>
+			<ExpandedChartHost />
+		</I18nProvider>
+	);
+	const expand = async () => {
+		await userEvent.click(await screen.findByRole("button", { name: "Expand chart" }));
+		return screen.findByRole("dialog", { name: "Chart: line" });
+	};
+
+	it("opens a second live chart over the window with what the reader hid, and leaves the inline one alone", async () => {
+		charts.option = { legend: [{ selected: { a: false } }], dataZoom: [{ start: 10, end: 60, type: "inside" }] };
+		render(chat(echarts(LINE)));
+		const dialog = await expand();
+		await waitFor(() => expect(charts.instances).toHaveLength(2));
+		const [inline, expanded] = charts.instances;
+		expect(dialog).toContainElement(expanded.element);
+		expect(expanded.setOption).toHaveBeenLastCalledWith({ legend: [{ selected: { a: false } }], dataZoom: [{ start: 10, end: 60 }] });
+		expect(inline.dispose).not.toHaveBeenCalled();
+		expect(inline.setOption).toHaveBeenCalledTimes(1);
+	});
+
+	it("closes on Escape before anything behind it hears the key, and hands focus back to its button", async () => {
+		const behind = vi.fn();
+		document.addEventListener("keydown", behind);
+		render(chat(echarts(LINE)));
+		await userEvent.type(screen.getByLabelText("Message"), "draft");
+		behind.mockClear();
+		await expand();
+		await waitFor(() => expect(charts.instances).toHaveLength(2));
+		await userEvent.keyboard("{Escape}");
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(behind).not.toHaveBeenCalled();
+		expect(charts.instances[1].dispose).toHaveBeenCalled();
+		await waitFor(() => expect(screen.getByRole("button", { name: "Expand chart" })).toHaveFocus());
+		expect(screen.getByLabelText("Message")).toHaveValue("draft");
+		document.removeEventListener("keydown", behind);
+	});
+
+	it("stays open while its row is replaced, then focuses the same chart's new button", async () => {
+		const { rerender } = render(chat(echarts(LINE)));
+		await expand();
+		rerender(chat(null));
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+		rerender(chat(`${echarts(LINE.replace("[1,2]", "[3,4]"))}\n\n${echarts(LINE)}`));
+		await waitFor(() => expect(screen.getAllByTestId("harness-chart-expand")).toHaveLength(2));
+		await userEvent.click(screen.getByRole("button", { name: "Close expanded chart" }));
+		await waitFor(() => expect(screen.getAllByTestId("harness-chart-expand")[1]).toHaveFocus());
+	});
+
+	it("closes with its own conversation only", async () => {
+		render(chat(echarts(LINE)));
+		await expand();
+		act(() => closeExpandedChartOf("p1/other"));
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+		act(() => closeExpandedChartOf("p1/t1"));
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("says so when the bigger drawing fails, and can still be closed", async () => {
+		render(chat(echarts(LINE)));
+		await screen.findByRole("button", { name: "Expand chart" });
+		charts.failNext = true;
+		const dialog = await expand();
+		await waitFor(() => expect(dialog).toHaveTextContent("The chart couldn't be drawn at this size."));
+		await userEvent.click(within(dialog).getByRole("button", { name: "Close expanded chart" }));
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
+
+	it("is not offered for a chart that shows only its source", async () => {
+		render(chat(echarts(`{"series": [`)));
+		await screen.findByTestId("harness-chart-source");
+		expect(screen.queryByTestId("harness-chart-expand")).toBeNull();
 	});
 });
 

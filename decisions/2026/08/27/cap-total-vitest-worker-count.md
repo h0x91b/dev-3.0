@@ -1,5 +1,7 @@
 # Cap the total vitest worker count across the three concurrent configs
 
+Narrowed on 2026-12-22 by `decisions/2026/12/22/local-related-tests-full-suite-on-ci.md`: no gate asks for either concurrent command any more; the worker cap below still applies whenever someone runs one.
+
 ## Context
 
 `bun run test` and `bun run test:full` start three vitest processes at once through

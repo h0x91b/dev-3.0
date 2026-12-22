@@ -1,7 +1,7 @@
 import "../harness/conversation.css";
 import "../harness/timeline.css";
 import { Fragment, type KeyboardEvent, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessQuestion, type HarnessQuestionPart, type HarnessSettledQuestion, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
+import { answerWithoutNote, editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessQuestion, type HarnessQuestionPart, type HarnessSettledQuestion, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { CopyButton, type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
@@ -13,8 +13,8 @@ import { runCallMessages, runLastMessages } from "../harness/run-scope";
 import { isStopEscape, promptHistory } from "../harness/composer-keys";
 import { TurnFooter, TurnStatus } from "../harness/TurnStatus";
 import { visibleApprovalText } from "../../shared/visible-text";
-import { APPROVAL_DECISION, DecisionDock, DecisionIcon, DecisionMarker, DOCKED_ACTIONS, DOCKED_CARD, DOCKED_EYEBROW, type DockedDecision, questionDecision } from "../harness/DecisionDock";
-import { carryLiveItemTabs, ItemScopeContext, liveItemScope, scopedItemId, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
+import { APPROVAL_DECISION, DecisionDock, DecisionIcon, DecisionMarker, type DockedDecision, questionDecision } from "../harness/DecisionDock";
+import { carryLiveItemTabs, ItemScopeContext, liveItemScope, messageIdOf, scopedItemId, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
 import { useComposerEntryFocus } from "../harness/composer-entry-focus";
 import { harnessOwnerTaskId, type HarnessChat } from "../../shared/harness-chats";
 import { ConversationHandoff, HandoffFailed, HandoffProgress } from "../harness/ConversationHandoff";
@@ -40,11 +40,16 @@ import { registerStrayDrop, type StrayDropPlace } from "../harness/stray-drop";
 import { setTaskDockDrawerOpen } from "../task-panels/dock-store";
 import { MessageAttachments } from "../harness/MessageAttachments";
 import { closeAttachmentPreviewOf } from "../harness/AttachmentPreview";
+import { closeExpandedChartOf } from "../harness/inline-charts/ExpandedChart";
 import { HARNESS_COLUMN, HARNESS_MEASURE } from "../harness/column";
 import { MessageFolds } from "../harness/MessageFolds";
 import { ContextMarker } from "../harness/ContextMarker";
 import { TopicFoldGroup } from "../harness/TopicFold";
 import { useReplyComments } from "../harness/ReplyComments";
+import { DiscussionTrace, useDiscussions } from "../harness/Discussions";
+import { anchorRanges } from "../harness/discussion-anchor";
+import { discussionTranscript, onlyDiscussions, onShownReply, saysMore, withoutDiscussionCalls } from "../harness/discussion-turns";
+import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
 import { CHAT_TEXT_ATTR } from "../harness/reply-selection";
 import { CHAT_SEARCH_ATTR } from "../harness/chat-search-highlight";
 import { ChatSearch, type OpenChatSearch } from "../harness/ChatSearch";
@@ -56,6 +61,10 @@ import { useTranscriptScroll } from "../harness/transcript-scroll";
 import { type ChatView, type EdgeStatus, useChatWindow } from "../harness/useChatWindow";
 import type { HistorySide } from "../harness/chat-window";
 import { PAGE_EDGE_ATTR } from "../harness/reading-anchor";
+import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
+import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
+import { type HarnessAnswerChoice, useQuestionActions } from "../harness/question-answer";
+import { ANSWER_CONTROL, AnswerField, type QuestionCardProps, QuestionFrame, questionHintId, useQuestionHint } from "../harness/QuestionFrame";
 import { ASK_USER_TOOL, askedQuestion, mergedToolSteps, NO_OPEN, NO_SETTLED, questionAnswers } from "../harness/transcript-rows";
 
 interface HarnessConversationViewProps {
@@ -63,9 +72,11 @@ interface HarnessConversationViewProps {
 	projectId: string;
 	taskId: string;
 	navigate: (route: Route) => void;
-	/** The task is hibernated: nothing is sent until it is woken, which `onWake` does. */
+	/** The task is hibernated: the user's Send wakes it, and `onWake` wakes it without a message. */
 	hibernated?: boolean;
 	onWake?: () => Promise<void>;
+	/** Terminal agents share the task; they stay stopped when this chat wakes it. */
+	terminalAgents?: boolean;
 	/** The task's review comments: those on reply text are written and sent from this view. */
 	review?: ReviewComment[];
 	/** The agent a chat's handoff summarizes, when the task has exactly one kind of agent. */
@@ -135,7 +146,7 @@ function QuestionNoticeCard({ part, projectId, taskId }: { part: HarnessQuestion
 				{t(answered ? "harness.questionYourAnswer" : part.event === "timeout" ? "harness.questionNoticeTimeout" : "harness.questionNoticeDismissed")}
 			</h3>
 			<p className="mt-1 line-clamp-3 whitespace-pre-wrap break-words text-xs text-fg-2 text-pretty">{ref(part.question)}</p>
-			{answered && <p className="mt-1.5 whitespace-pre-wrap break-words font-mono text-chat text-fg" {...{ [CHAT_SEARCH_ATTR]: "" }}>{ref(part.answer ?? "")}</p>}
+			{answered && <p className="mt-1.5 whitespace-pre-wrap break-words font-mono text-chat text-fg" {...{ [CHAT_SEARCH_ATTR]: "" }}>{ref(answerWithoutNote(part.answer ?? ""))}</p>}
 		</article>
 	);
 }
@@ -159,7 +170,8 @@ const TURN_ACTION_REVEAL = "opacity-0 transition-opacity duration-150 focus-visi
  */
 function messageRows(parts: readonly HarnessUserPart[]): MessageRow[] {
 	return parts.flatMap((part): MessageRow[] => {
-		if (part.kind === "pasted") return [];
+		// A discussion shows beside the text it is about (Discussions.tsx).
+		if (part.kind === "pasted" || part.kind === "discussion") return [];
 		if (part.kind !== "text") return [part];
 		const segments = splitDev3Envelopes(part.text);
 		if (segments.every((segment) => segment.kind === "text")) return [part];
@@ -290,14 +302,13 @@ interface TextBlockProps {
 	projectId: string;
 	taskId: string;
 	streaming: boolean;
+	/** The stored message the text is from. */
+	entryId?: string;
 }
 
-const TextBlock = memo(function TextBlock({ text, projectId, taskId, streaming }: TextBlockProps) {
-	return <HarnessReplyMarkdown body={text} projectId={projectId} taskId={taskId} streaming={streaming} quotable />;
+const TextBlock = memo(function TextBlock({ text, projectId, taskId, streaming, entryId }: TextBlockProps) {
+	return <HarnessReplyMarkdown body={text} projectId={projectId} taskId={taskId} streaming={streaming} entryId={entryId} quotable />;
 });
-
-/** How the user answers a question from its card: one of its options, or their own words. */
-export type HarnessAnswerChoice = { option: number } | { text: string };
 
 /** What the user typed as a question's answer: it waits with the question, through task switches and turns. */
 const answerDrafts = new Map<string, string>();
@@ -305,88 +316,34 @@ const answerDraftKey = (taskId: string, questionId: string) => `${taskId}\u0000$
 /** Test-only: forget every answer draft between tests. */
 export const _resetAnswerDrafts = () => answerDrafts.clear();
 
-interface QuestionCardProps {
-	question: HarnessQuestion;
-	/** True once it went: false when the question no longer waits, and the draft stays. */
-	onAnswer: (questionId: string, choice: HarnessAnswerChoice) => Promise<boolean>;
-	/** Closes the question unanswered; true once it went, false when it no longer waits. */
-	onDismiss?: (questionId: string) => Promise<boolean>;
-	/** A turn runs: the agent works on, or waits for this answer (`question.waitUntil`). */
-	running?: boolean;
-	projectId: string;
-	taskId: string;
-	/** Shown in the decision dock: amber frame, its kind named, its answers pinned. */
-	docked?: boolean;
+/** An open `ask_user` question (H4b-1), by its kind. Only its card answers it, while the agent works too; the composer's messages never do. */
+export function QuestionCard(props: QuestionCardProps) {
+	if (props.question.items) return <DecisionSheetCard {...props} />;
+	if (props.question.pictures) return <PictureQuestionCard {...props} />;
+	return <PlainQuestionCard {...props} />;
 }
 
-const ANSWER_FIELD_MAX_PX = 128;
-const ANSWER_CONTROL = "min-h-9 text-sm max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]";
-
-/**
- * An open `ask_user` question (H4b-1): an option, its text taken from the host's record, or the
- * user's own words typed here. Only this card answers it, while the agent works too; the composer's messages never do.
- */
-export function QuestionCard({ question, onAnswer, onDismiss, running = false, projectId, taskId, docked = false }: QuestionCardProps) {
+/** One question: an option, its text taken from the host's record, or the user's own words typed here. */
+function PlainQuestionCard({ question, onAnswer, onDismiss, running = false, projectId, taskId, docked = false }: QuestionCardProps) {
 	const t = useT();
-	const [locale] = useLocale();
-	const [sending, setSending] = useState(false);
-	// A ref, not state: two clicks in one render both read the same state (review 2576 W1).
-	const inFlight = useRef(false);
-	const [error, setError] = useState<string | null>(null);
 	const draftKey = answerDraftKey(taskId, question.id);
 	const [draft, setDraft] = useState(() => answerDrafts.get(draftKey) ?? "");
 	const free = question.options.length === 0;
 	const [writing, setWriting] = useState(() => free || draft !== "");
-	const field = useRef<HTMLTextAreaElement>(null);
+	const field = useRef<HTMLTextAreaElement | null>(null);
 	const other = useRef<HTMLButtonElement>(null);
-	const headingId = `harness-question-${question.toolCallId}`;
-	const hintId = `${headingId}-wait`;
-	const until = running && question.waitUntil ? clockMinute(question.waitUntil, locale) : null;
-	const hint = until ? t("harness.questionWaitsUntil", { time: until.minute }) : question.timedOut ? t("harness.questionTimedOut") : running ? t("harness.questionAgentWorks") : null;
-	// One line that grows with the text: the kit's tall textarea would push the question out of the docked card.
-	useLayoutEffect(() => {
-		const node = field.current;
-		if (!node) return;
-		node.style.height = "auto";
-		// Behind another tab nothing has a size yet; a height read there would leave the field squashed once in front.
-		if (node.scrollHeight) node.style.height = `${Math.min(node.scrollHeight + node.offsetHeight - node.clientHeight, ANSWER_FIELD_MAX_PX)}px`;
-	}, [draft, writing]);
+	const hint = useQuestionHint(question, running);
+	const describedBy = hint ? questionHintId(question) : undefined;
 	const updateDraft = (value: string) => {
 		setDraft(value);
 		if (value) answerDrafts.set(draftKey, value);
 		else answerDrafts.delete(draftKey);
 	};
-	const send = async (choice: HarnessAnswerChoice) => {
-		if (inFlight.current) return;
-		inFlight.current = true;
-		setSending(true);
-		setError(null);
-		try {
-			if ((await onAnswer(question.id, choice)) && "text" in choice) answerDrafts.delete(draftKey);
-		} catch (err) {
-			setError(t("harness.sendFailed", { error: String((err as Error)?.message ?? err) }));
-		} finally {
-			inFlight.current = false;
-			setSending(false);
-		}
-	};
+	const state = useQuestionActions(question.id, onAnswer, onDismiss, () => answerDrafts.delete(draftKey));
+	const { sending, send } = state;
 	const sendText = () => {
 		const text = draft.trim();
 		if (text) void send({ text });
-	};
-	const dismiss = async () => {
-		if (!onDismiss || inFlight.current) return;
-		inFlight.current = true;
-		setSending(true);
-		setError(null);
-		try {
-			if (await onDismiss(question.id)) answerDrafts.delete(draftKey);
-		} catch (err) {
-			setError(t("harness.questionDismissFailed", { error: String((err as Error)?.message ?? err) }));
-		} finally {
-			inFlight.current = false;
-			setSending(false);
-		}
 	};
 	const startWriting = () => {
 		setWriting(true);
@@ -403,81 +360,29 @@ export function QuestionCard({ question, onAnswer, onDismiss, running = false, p
 			requestAnimationFrame(() => other.current?.focus());
 		}
 	};
-	const failure = error && (
-		<p role="alert" className="mt-2 text-xs text-danger">
-			{error}
-		</p>
+	const actions = (
+		<>
+			{question.options.map((option, index) => (
+				<button key={index} type="button" disabled={sending} aria-describedby={describedBy} onClick={() => void send({ option: index })} className={`max-w-full text-left break-words ${ANSWER_CONTROL}`} data-testid="harness-question-option">
+					{option}
+				</button>
+			))}
+			{!writing && (
+				<button ref={other} type="button" onClick={startWriting} className={`ghost ${ANSWER_CONTROL}`} data-testid="harness-question-other">
+					{t("harness.questionOther")}
+				</button>
+			)}
+			{writing && (
+				<div className="flex basis-full items-end gap-2">
+					<AnswerField inputRef={field} value={draft} onChange={updateDraft} onKeyDown={onKeyDown} label={t("harness.questionAnswerLabel")} describedBy={describedBy} placeholder={t("harness.questionAnswerPlaceholder")} testId="harness-question-answer-field" />
+					<button type="button" disabled={sending || !draft.trim()} aria-describedby={describedBy} onClick={sendText} className={`shrink-0 ${ANSWER_CONTROL}`} data-testid="harness-question-send">
+						{t("harness.questionSendAnswer")}
+					</button>
+				</div>
+			)}
+		</>
 	);
-	return (
-		<section className={`dev3-ui card ${docked ? DOCKED_CARD : ""}`} aria-labelledby={headingId} {...{ [CHAT_SEARCH_ATTR]: "" }} data-testid="harness-question" data-question-id={question.id}>
-			<h4 id={headingId} className={docked ? `flex items-center gap-1.5 ${DOCKED_EYEBROW}` : "text-xs font-semibold text-fg-3"}>
-				{docked && <DecisionIcon decisionKey={questionDecision(question.id)} />}
-				{t("harness.questionHeading")}
-			</h4>
-			<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg text-pretty">
-				<TaskRefText text={question.question} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} />
-			</p>
-			{/* Docked, a failure shows above the pinned answers, so nothing sits under them. */}
-			{docked && failure}
-			<div role="group" aria-labelledby={headingId} className={`flex flex-wrap gap-2 ${docked ? DOCKED_ACTIONS : "mt-2.5"}`}>
-				{question.options.map((option, index) => (
-					<button
-						key={index}
-						type="button"
-						disabled={sending}
-						aria-describedby={hint ? hintId : undefined}
-						onClick={() => void send({ option: index })}
-						className={`max-w-full text-left break-words ${ANSWER_CONTROL}`}
-						data-testid="harness-question-option"
-					>
-						{option}
-					</button>
-				))}
-				{!writing && (
-					<button ref={other} type="button" onClick={startWriting} className={`ghost ${ANSWER_CONTROL}`} data-testid="harness-question-other">
-						{t("harness.questionOther")}
-					</button>
-				)}
-				{writing && (
-					<div className="flex basis-full items-end gap-2">
-						<textarea
-							ref={field}
-							rows={1}
-							value={draft}
-							onChange={(e) => updateDraft(e.target.value)}
-							onKeyDown={onKeyDown}
-							aria-label={t("harness.questionAnswerLabel")}
-							aria-describedby={hint ? hintId : undefined}
-							placeholder={t("harness.questionAnswerPlaceholder")}
-							className="!max-h-32 !min-h-0 min-w-0 flex-1 !resize-none"
-							data-testid="harness-question-answer-field"
-						/>
-						<button type="button" disabled={sending || !draft.trim()} aria-describedby={hint ? hintId : undefined} onClick={sendText} className={`shrink-0 ${ANSWER_CONTROL}`} data-testid="harness-question-send">
-							{t("harness.questionSendAnswer")}
-						</button>
-					</div>
-				)}
-				{onDismiss && (
-					<button
-						type="button"
-						disabled={sending}
-						title={t("harness.questionDismissHint")}
-						onClick={() => void dismiss()}
-						className={`ghost ms-auto ${ANSWER_CONTROL}`}
-						data-testid="harness-question-dismiss"
-					>
-						{t("harness.questionDismiss")}
-					</button>
-				)}
-				{hint && (
-					<p id={hintId} className="basis-full text-xs text-fg-3 text-pretty" data-testid="harness-question-wait">
-						{hint}
-					</p>
-				)}
-			</div>
-			{!docked && failure}
-		</section>
-	);
+	return <QuestionFrame question={question} projectId={projectId} taskId={taskId} docked={docked} hint={hint} state={state} actions={actions} />;
 }
 
 const QUESTION_WHEN = { answered: "harness.questionAnsweredAt", dismissed: "harness.questionDismissedAt", withdrawn: "harness.questionWithdrawnAt" } as const satisfies Record<HarnessSettledQuestion["outcome"], TranslationKey>;
@@ -489,11 +394,13 @@ const OPTION_CHIP = "inline-flex max-w-full items-center gap-1.5 rounded-full px
  * the question and when it was answered, its options as chips (the chosen one marked, the rest struck through) or the
  * user's own words under them. A question nobody answered keeps its options plain.
  */
-export function QuestionRecord({ question, settled, projectId, taskId }: { question: HarnessQuestion; settled?: Pick<HarnessSettledQuestion, "outcome" | "answer" | "reason" | "undelivered"> & { at: string | null }; projectId: string; taskId: string }) {
+export function QuestionRecord({ question, settled, projectId, taskId }: { question: HarnessQuestion; settled?: Pick<HarnessSettledQuestion, "outcome" | "answer" | "reason" | "undelivered" | "items" | "options" | "pictures" | "picks"> & { at: string | null }; projectId: string; taskId: string }) {
 	const t = useT();
 	const [locale] = useLocale();
 	const headingId = `harness-question-${question.toolCallId}`;
-	const answer = settled?.outcome === "answered" ? (settled.answer ?? "") : null;
+	const pictures = settled?.pictures ?? 0;
+	// The picks say it all, in their place; the composed text is the agent's.
+	const answer = settled?.outcome === "answered" && !settled.picks ? (settled.answer ?? "") : null;
 	const chosen = answer === null ? -1 : question.options.findIndex((option) => option === answer.trim());
 	const when = settled ? clockMinute(settled.at, locale) : null;
 	const whenKey = settled ? QUESTION_WHEN[settled.outcome] : null;
@@ -519,7 +426,9 @@ export function QuestionRecord({ question, settled, projectId, taskId }: { quest
 					</time>
 				)}
 			</div>
-			{question.options.length > 0 && (
+			{settled?.items && <SheetRecord items={settled.items} picks={settled.picks} />}
+			{pictures > 0 && <PictureRecord projectId={projectId} taskId={taskId} questionId={question.id} options={settled?.options ?? question.options} pick={settled?.picks?.[0]} />}
+			{!pictures && question.options.length > 0 && (
 				<ul className="flex flex-wrap gap-1.5" data-testid="harness-question-options">
 					{question.options.map((option, index) => (
 						<li
@@ -677,7 +586,7 @@ const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projec
 		if (block.kind === "text") {
 			if (!block.text) return;
 			endStep();
-			shown.push(<TextBlock key={index} text={block.text} projectId={projectId} taskId={taskId} streaming={open} />);
+			shown.push(<TextBlock key={index} text={block.text} projectId={projectId} taskId={taskId} streaming={open} entryId={messageIdOf(scopes?.[index] ?? ownScope) || undefined} />);
 			return;
 		}
 		if (block.kind === "thinking") {
@@ -921,12 +830,12 @@ export default function HarnessConversationView(props: HarnessConversationViewPr
 	return <TaskConversation key={props.taskId} {...props} />;
 }
 
-function TaskConversation({ projectId, taskId, chat, navigate, hibernated = false, onWake, review, handoffSource = null }: HarnessConversationViewProps) {
+function TaskConversation({ projectId, taskId, chat, navigate, hibernated = false, onWake, terminalAgents = false, review, handoffSource = null }: HarnessConversationViewProps) {
 	const t = useT();
 	// The first message on screen's page, set by the window below: what is read again starts there.
 	const readFrom = useRef<() => string | undefined>(() => undefined);
 	const tailRead = useMemo(() => ({ from: () => readFrom.current() }), []);
-	const { state, live, tools, ended, liveStats, reload, setMode, setModel, setThinkingLevel, setAccount } = useHarnessConversation(projectId, taskId, tailRead);
+	const { state, live, tools, ended, liveStats, reload, setMode, setModel, setThinkingLevel, setAccount, setContextBudget } = useHarnessConversation(projectId, taskId, tailRead);
 	// The newest stored messages. What is on screen is `messages`, a window that may lie anywhere in the history.
 	const stored = state.status === "ready" ? state.conversation.messages : null;
 	useLastSeenMarker(taskId, stored ? (stored[stored.length - 1]?.id ?? null) : undefined);
@@ -947,7 +856,10 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		},
 		[projectId, taskId, reload],
 	);
-	useEffect(() => () => closeAttachmentPreviewOf(`${projectId}/${taskId}`), [projectId, taskId]);
+	useEffect(() => () => {
+		closeAttachmentPreviewOf(`${projectId}/${taskId}`);
+		closeExpandedChartOf(`${projectId}/${taskId}`);
+	}, [projectId, taskId]);
 	const dismissQuestion = useCallback(
 		async (questionId: string) => {
 			const { dismissed } = await api.request.dismissHarnessQuestion({ projectId, taskId, questionId });
@@ -1000,20 +912,35 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	}, [replaces]);
 	const tailMessages = useMemo(() => cutReplaced(stored ?? []), [stored, cutReplaced]);
 	const windowMessages = paging.window?.messages;
-	const messages = useMemo(() => cutReplaced(windowMessages ?? []), [windowMessages, cutReplaced]);
-	const shownMessages = useRef(messages);
-	shownMessages.current = messages;
 	// Away from the newest messages the running turn is out of sight, with everything that sits at the chat's end.
 	const shownLive = hasNewer ? null : live;
+	// A prompt of images or pastes only has no text, and is still a prompt this window knows.
+	const livePrompt = shownLive?.prompt || shownLive?.images || shownLive?.parts?.length ? shownLive : null;
+	const liveSaysMore = !!shownLive && saysMore(shownLive.blocks);
+	const discussed = useMemo(() => discussionTranscript(cutReplaced(windowMessages ?? []), liveSaysMore && !livePrompt), [windowMessages, cutReplaced, liveSaysMore, !livePrompt]);
+	const messages = discussed.messages;
+	// The running turn only answers in discussions so far: the main conversation shows nothing of it.
+	const quietLive = !!shownLive && !liveSaysMore && (livePrompt ? onlyDiscussions(livePrompt.parts) : discussed.quietEnd);
+	const shownMessages = useRef(messages);
+	shownMessages.current = messages;
 	const textScale = useChatTextScale();
-	const { scrollRef, contentRef, floorRef, stuck, onScroll, onWheel, onTouchStart, onTouchMove, onKeyDown, jumpToLatest, rest, isFollowing, centre } = useTranscriptScroll({ messages, live: shownLive, tools, ended, textScale, atEnd: !hasNewer, onMove: paging.onMove });
+	const { scrollRef, contentRef, floorRef, stuck, onScroll, onWheel, onTouchStart, onTouchMove, onKeyDown, jumpToLatest, rest, hold, isFollowing, centre } = useTranscriptScroll({ messages, live: shownLive, tools, ended, textScale, atEnd: !hasNewer, onMove: paging.onMove });
 	view.current ??= { isFollowing, centre, jumpToLatest, scroller: () => scrollRef.current, stream: () => scrollRef.current?.querySelector<HTMLElement>('[data-testid="harness-stream"]') ?? null };
 	const showLatest = useCallback(() => paging.toLatest(), [paging.toLatest]);
-	// The user's own message lands at the end: a view far up in the history goes there with it.
-	const onSent = useCallback(() => {
-		if (hasNewer) paging.toLatest();
-	}, [hasNewer, paging.toLatest]);
-	const replyComments = useReplyComments({ projectId, taskId, review, scrollRef, composerInput });
+	const chatSession = state.status === "ready" ? state.conversation.sessionId : undefined;
+	const revealAnchor = useCallback(async (anchor: HarnessDiscussionAnchor) => {
+		if (!chatSession) return;
+		await paging.nav.reveal({ sessionId: chatSession, entryId: anchor.entryId }, { target: () => { const stream = view.current?.stream(); return (stream && anchorRanges(anchor, stream)[0]) ?? null; } });
+	}, [chatSession, paging.nav]);
+	const settleView = useCallback(() => rest(false), [rest]);
+	const discussions = useDiscussions({
+		projectId, taskId, messages, scrollRef, textScale, hold, reload, composerInput,
+		discussions: state.status === "ready" ? state.conversation.discussions : undefined,
+		writable: state.status === "ready" && !state.conversation.newerVersion && !hibernated,
+		loaded: state.status === "ready",
+		settle: settleView, reveal: revealAnchor, announce: setAnnouncement,
+	});
+	const replyComments = useReplyComments({ projectId, taskId, review, scrollRef, composerInput, onDiscuss: discussions.start });
 	const [editing, setEditing] = useState<HarnessEdit | null>(null);
 	const earlierPrompts = state.status === "ready" ? state.conversation.earlierPrompts : undefined;
 	// The user's own prompts for ↑/↓ in the composer, the running turn's first: other chats and agents never join.
@@ -1060,17 +987,16 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	// run's messages count: a provider may repeat a call id from an earlier turn (review 2687 W2).
 	const liveRunId = live?.runId ?? null;
 	const storedToolIds = useMemo(() => (liveRunId ? new Set(runCallMessages(tailMessages, liveRunId, runStarts).keys()) : new Set<string>()), [tailMessages, liveRunId, runStarts]);
-	// A prompt of images or pastes only has no text, and is still a prompt this window knows.
-	const livePrompt = shownLive?.prompt || shownLive?.images || shownLive?.parts?.length ? shownLive : null;
 	const listed = state.status === "ready" ? state.conversation.questions : null;
 	const readOnly = state.status === "ready" && state.conversation.newerVersion;
 	// A conversation of a newer dev3 is only read here: nothing docks, so its open questions show where they were asked.
 	const openQuestions = useMemo(() => (readOnly ? [] : (listed?.open ?? [])), [listed, readOnly]);
 	const questions = useMemo(() => questionLookup(openQuestions, listed?.settled ?? []), [openQuestions, listed]);
-	const { answers, answeredBy, folded, liveFolded } = useMemo(
+	const { answers, answeredBy, folded: answersFolded, liveFolded } = useMemo(
 		() => questionAnswers(messages, livePrompt && { text: livePrompt.prompt, parts: livePrompt.parts, images: livePrompt.images, at: livePrompt.startedAt }, questions.settled, questions.open),
 		[messages, livePrompt?.prompt, livePrompt?.parts, livePrompt?.images, livePrompt?.startedAt, questions],
 	);
+	const folded = useMemo(() => (discussed.hidden.size === 0 ? answersFolded : new Set([...answersFolded, ...discussed.hidden])), [answersFolded, discussed]);
 	const dividers = useMemo(() => modelDividers(messages), [messages]);
 	const newestAccounts = state.status === "ready" ? state.conversation.runAccounts : undefined;
 	const runAccounts = useMemo(() => ({ ...windowRuns?.accounts, ...newestAccounts }), [windowRuns, newestAccounts]);
@@ -1079,13 +1005,13 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const switches = useMemo(() => new Map([...dividers, ...accountSwitches]), [dividers, accountSwitches]);
 	const merged = useMemo(() => mergedToolSteps(messages, folded, switches), [messages, folded, switches]);
 	const liveTurn = useMemo(
-		() => shownLive && { ...shownLive, blocks: shownLive.blocks.filter((block) => block.kind !== "tool" || !storedToolIds.has(block.id)) },
+		() => shownLive && { ...shownLive, blocks: withoutDiscussionCalls(shownLive.blocks).filter((block) => block.kind !== "tool" || !storedToolIds.has(block.id)) },
 		[shownLive, storedToolIds],
 	);
 	// A steer the turn took in splits its blocks: what streamed before it, the user's row, then what came after.
 	const liveSegments = useMemo(() => {
 		if (!shownLive) return [];
-		const unstored = (blocks: HarnessLiveBlock[]) => blocks.filter((block) => block.kind !== "tool" || !storedToolIds.has(block.id));
+		const unstored = (blocks: HarnessLiveBlock[]) => withoutDiscussionCalls(blocks).filter((block) => block.kind !== "tool" || !storedToolIds.has(block.id));
 		const segments: { blocks: HarnessLiveBlock[]; steer?: HarnessLiveSteer }[] = [];
 		let from = 0;
 		for (const steer of shownLive.steers ?? []) {
@@ -1144,8 +1070,11 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		}),
 		[stepChoices, chooseSteps],
 	);
+	const quietTurn = useRef(quietLive);
+	quietTurn.current = quietLive;
 	useEffect(() => {
-		if (!ended) return;
+		// What a discussion's turn did is said by its thread.
+		if (!ended || quietTurn.current) return;
 		setAnnouncement(ended.outcome === "settled" ? t("harness.replyFinished") : ended.outcome === "aborted" ? t("harness.turnStopped") : t("harness.turnFailed", { error: ended.error ?? ended.outcome }));
 	}, [ended, t]);
 
@@ -1242,8 +1171,8 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 			};
 			copies.set(end, hasOlder && beganBefore(messages, indices[0], runStarts) ? whole : text);
 		}
-		return copies;
-	}, [messages, runStarts, runningNow, hasOlder, hasNewer, sessionId, projectId, taskId]);
+		return onShownReply(copies, messages, discussed.hidden);
+	}, [messages, discussed, runStarts, runningNow, hasOlder, hasNewer, sessionId, projectId, taskId]);
 
 	if (state.status === "loading") {
 		return (
@@ -1282,7 +1211,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		: [];
 	const lastOpen = openStoredTools[openStoredTools.length - 1];
 	const runningStoredTool = lastOpen?.kind === "tool" ? lastOpen.name : null;
-	const activity = liveTurn ? activityOf(liveTurn, tools, runningStoredTool, storedToolsRun) : null;
+	const activity = liveTurn && !quietLive ? activityOf(liveTurn, tools, runningStoredTool, storedToolsRun) : null;
 	const turnClock = liveTurn && liveStats?.runId === liveTurn.runId ? liveStats : null;
 	const phase = turnClock?.stats?.phase;
 	const activityLabel = liveTurn?.compact
@@ -1303,13 +1232,14 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 										? t.plural("harness.activityTools", activity.tools)
 										: t("harness.activityTool", { tool: activity.tool });
 	// The run's ended turns, each footed under its last message; the newest shows its footer at rest.
-	const turnEnds = runLastMessages(messages, runStarts, running);
+	const turnEnds = onShownReply(runLastMessages(messages, runStarts, running), messages, discussed.hidden);
 	const runStats = { ...windowRuns?.stats, ...state.conversation.runStats };
 	const runMcp = { ...windowRuns?.mcp, ...state.conversation.runMcp };
 	if (hasNewer) for (const end of turnEnds.keys()) if (cutAtEnd(messages, end)) turnEnds.delete(end);
 	const newestEnded = hasNewer ? null : [...turnEnds.values()].filter((runId) => runStats[runId]).sort((a, b) => ((runStarts.get(a) ?? "") < (runStarts.get(b) ?? "") ? 1 : -1))[0] ?? null;
 	const lastMessage = messages[messages.length - 1];
-	const recovery = idle && !newerVersion && !hasNewer ? state.conversation.recovery : undefined;
+	// A discussion that stopped is asked again from its own card.
+	const recovery = idle && !newerVersion && !hasNewer && !discussed.quietEnd ? state.conversation.recovery : undefined;
 	const preview = recovery?.preview;
 	const empty = messages.length === 0 && !live && !recovery && !handoff && !chat?.continuationError;
 	// A chat with nothing in it yet shows its summary's wait or failure where the conversation will be, not in a corner.
@@ -1331,7 +1261,10 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		...openQuestions.map((question) => ({
 			key: questionDecision(question.id),
 			label: visibleApprovalText(question.question),
-			card: <QuestionCard key={question.id} question={question} onAnswer={answerQuestion} onDismiss={dismissQuestion} running={running !== null} projectId={projectId} taskId={taskId} docked />,
+			tall: !!question.items || !!question.pictures,
+			card: (
+				<QuestionCard key={question.id} question={question} onAnswer={answerQuestion} onDismiss={dismissQuestion} running={running !== null} projectId={projectId} taskId={taskId} docked />
+			),
 		})),
 	];
 
@@ -1351,12 +1284,13 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const messageRows = messages.map((message, index) => {
 		if (folded.has(index) || index <= joinedUntil) return null;
 		// pi keeps failed attempts for accounting. A later reply or the current recovery notice supersedes them.
-		const superseded = message.role === "assistant" && message.error && (messages[index + 1]?.role === "assistant" || (index > lastPrompt && (recovery || (running && !livePrompt))));
+		const superseded = message.role === "assistant" && message.error && (messages[index + 1]?.role === "assistant" || messages.slice(index + 1).find((next) => next.role !== "user" || !next.steered)?.role === "images-left-out" || (index > lastPrompt && (recovery || (running && !livePrompt))));
 		if (superseded && message.role === "assistant" && message.blocks.length === 0) return null;
 		// Never the index: the page slides as messages arrive, and an index in the key would mount every row again.
 		const key = message.id;
 		if (message.role === "user") {
 			speaker("you");
+			if (onlyDiscussions(message.parts)) return <DiscussionTrace key={key} {...timeOf(message.at)} parts={message.parts} entries={message.id} onShow={discussions.show} />;
 			return <UserMessage key={key} {...timeOf(message.at)} text={message.text} parts={message.parts} entryId={message.id} images={message.images} folds={message.folds} steered={message.steered} projectId={projectId} taskId={taskId} edited={message.edited} onEdit={message.id === editable?.id ? startEdit : undefined} editing={activeEdit?.entryId === message.id} />;
 		}
 		if (message.role === "approval") {
@@ -1372,6 +1306,17 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 			return (
 				<StreamRow key={key} {...timeOf(message.at)} glyph={speaker("dev3")} entries={message.id}>
 					<h3 className="text-sm text-fg-2">{t("harness.crashContinuation")}</h3>
+				</StreamRow>
+			);
+		}
+		if (message.role === "images-left-out") {
+			return (
+				<StreamRow key={key} {...timeOf(message.at)} glyph={speaker("dev3")} entries={message.id}>
+					<div className="flex flex-col gap-1 text-sm text-fg-2" data-testid="harness-images-left-out">
+						{message.tooMany && <p>{t("harness.oldestImagesLeftOut")}</p>}
+						{message.attached && !message.tooMany && <p>{t("harness.attachedImageLeftOut")}</p>}
+						{message.returned && !message.tooMany && <p>{t(message.toolImages ? "harness.toolImagesLeftOut" : "harness.toolImageLeftOut")}</p>}
+					</div>
 				</StreamRow>
 			);
 		}
@@ -1429,10 +1374,10 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	});
 	// Before the row, wherever its message shows; a folded row's loss is said by the row it is in.
 	const streamRows = groupTopics(messages, messageRows.map((row, index) => (row && messages[index].gap ? <Fragment key={`gap:${messages[index].id}`}><HistoryGap />{row}</Fragment> : row)));
-	const showLivePrompt = livePrompt !== null && !liveFolded;
+	const showLivePrompt = livePrompt !== null && !liveFolded && !quietLive;
 	const livePromptTime = showLivePrompt ? timeOf(live?.startedAt) : null;
 	if (showLivePrompt) speaker("you");
-	const liveRows = liveTurn
+	const liveRows = liveTurn && !quietLive
 		? liveSegments.flatMap((segment, index) => {
 				const last = index === liveSegments.length - 1;
 				const rows: ReactNode[] = [];
@@ -1444,7 +1389,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 							</ToolAbortRunContext.Provider>
 						</ItemScopeContext.Provider>,
 					);
-				if (segment.steer) {
+				if (segment.steer && !onlyDiscussions(segment.steer.parts)) {
 					speaker("you");
 					rows.push(<UserMessage key={`steer:${segment.steer.id}`} {...timeOf(segment.steer.at)} text={segment.steer.prompt} parts={segment.steer.parts} imageCount={segment.steer.images} pendingInbox={segment.steer.id} steered projectId={projectId} taskId={taskId} />);
 				}
@@ -1494,7 +1439,8 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 							{streamRows}
 							{hasNewer && <PageEdge side="newer" status={paging.edges.newer} onLoad={paging.load} />}
 							{preview && <UserMessage {...timeOf(preview.at)} text={preview.text} parts={preview.parts} imageCount={preview.images} projectId={projectId} taskId={taskId} />}
-							{livePrompt && showLivePrompt && <UserMessage {...livePromptTime} text={livePrompt.prompt} parts={livePrompt.parts} sentImages={sentImagesOf(taskId, livePrompt.runId)} imageCount={livePrompt.images} pendingRun={livePrompt.runId} projectId={projectId} taskId={taskId} />}
+							{livePrompt && showLivePrompt && onlyDiscussions(livePrompt.parts) && <DiscussionTrace {...livePromptTime} parts={livePrompt.parts} onShow={discussions.show} />}
+							{livePrompt && showLivePrompt && !onlyDiscussions(livePrompt.parts) && <UserMessage {...livePromptTime} text={livePrompt.prompt} parts={livePrompt.parts} sentImages={sentImagesOf(taskId, livePrompt.runId)} imageCount={livePrompt.images} pendingRun={livePrompt.runId} projectId={projectId} taskId={taskId} />}
 							{liveRows}
 							{!hasNewer && liveApproval?.expired && <StreamRow><ApprovalCard approval={liveApproval} onDecide={decideApproval} /></StreamRow>}
 							{activity && !liveApproval && (
@@ -1516,7 +1462,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 									/>
 								</StreamRow>
 							)}
-							{!hasNewer && !recovery && !live && shownEnd && !(shownEnd.outcome === "aborted" && lastMessage?.role === "assistant" && lastMessage.stopped) && (
+							{!hasNewer && !recovery && !live && !discussed.quietEnd && shownEnd && !(shownEnd.outcome === "aborted" && lastMessage?.role === "assistant" && lastMessage.stopped) && (
 								<StreamRow>
 									<TurnEndLine end={shownEnd} />
 								</StreamRow>
@@ -1528,11 +1474,12 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					</FixedToolsContext.Provider>
 					</OpenToolsContext.Provider>
 					<div ref={floorRef} aria-hidden className="pointer-events-none invisible absolute start-0 top-0 w-px" data-testid="harness-scroll-floor" />
+					{discussions.layer}
 					{replyComments.menu}
 				</div>
 				<ChatSearch projectId={projectId} taskId={taskId} viewRef={viewRef} clickedInside={clickedInside} scrollRef={scrollRef} revision={stored?.[stored.length - 1]?.id ?? ""} nav={paging.nav} openRef={openSearch} />
 				{(!stuck || hasNewer) && !empty && !handoffAlone && (
-					<div className="dev3-ui absolute bottom-3 left-1/2 -translate-x-1/2">
+					<div className="dev3-ui absolute bottom-3 left-1/2 z-[6] -translate-x-1/2">
 						<button type="button" onClick={showLatest} className="rounded-full px-3 py-1 text-xs shadow-lg" data-testid="harness-jump-latest">
 							{t("harness.jumpToLatest")}
 						</button>
@@ -1558,16 +1505,19 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 				approvalPending={pendingApproval !== null && !pendingApproval.expired}
 				lastEnd={shownEnd?.notRun && (running || recovery) ? null : shownEnd}
 				hibernated={hibernated}
+				terminalAgents={terminalAgents}
 				onWake={onWake}
 				onMode={setMode}
 				onModel={setModel}
 				onThinkingLevel={setThinkingLevel}
 				onAccount={setAccount}
+				onContextBudget={setContextBudget}
 				navigate={navigate}
 				editing={activeEdit}
 				onEditLast={startEdit}
 				onEditEnd={() => setEditing(null)}
-				onSent={onSent}
+				onSending={paging.onSending}
+				onBehind={reload}
 				dropRef={dropImages}
 				stopRef={stopTurn}
 				findRef={openSearch}

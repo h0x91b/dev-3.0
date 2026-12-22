@@ -6,7 +6,7 @@
  * decisions/2026/12/22/ask-user-async-by-default.md
  */
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
-import type { HarnessQuestion, HarnessSettledQuestion } from "../../shared/harness-conversation";
+import type { HarnessQuestion, HarnessQuestionPick, HarnessSettledQuestion } from "../../shared/harness-conversation";
 import { timeoutText } from "./ask-user";
 import { inboxLedgerState } from "./inbox";
 import { appendLedger, currentConversation, latestRun, type LedgerRecord, legacyQuestion, legacySettledQuestions, readLedger } from "./ledger";
@@ -49,7 +49,7 @@ interface Entry extends OpenQuestion {
 	recorded?: true;
 	waited: boolean;
 	timeout?: { notice: string };
-	settled?: { outcome: HarnessSettledQuestion["outcome"]; at: string; answer?: string; reason?: string; notice?: string };
+	settled?: { outcome: HarnessSettledQuestion["outcome"]; at: string; answer?: string; reason?: string; notice?: string; picks?: HarnessQuestionPick[] };
 }
 
 export function questionState(records: LedgerRecord[]): QuestionState {
@@ -73,7 +73,7 @@ export function questionState(records: LedgerRecord[]): QuestionState {
 			for (const id of record.droppedQuestions ?? []) dropped.add(id);
 		} else if (record.type === "question-asked") {
 			if (entries.get(record.id)?.recorded) continue;
-			entries.set(record.id, { recorded: true, id: record.id, toolCallId: record.toolCallId, question: record.question, options: record.options, at: record.at, waited: !!record.deadline, ...(record.deadline ? { deadline: record.deadline } : {}) });
+			entries.set(record.id, { recorded: true, id: record.id, toolCallId: record.toolCallId, question: record.question, options: record.options, at: record.at, waited: !!record.deadline, ...(record.deadline ? { deadline: record.deadline } : {}), ...(record.items ? { items: record.items } : {}), ...(record.pictures ? { pictures: record.pictures.length } : {}) });
 		} else if (record.type === "question-notice") {
 			const entry = entries.get(record.id);
 			if (entry?.settled?.notice) entry.settled.notice = record.notice;
@@ -84,7 +84,7 @@ export function questionState(records: LedgerRecord[]): QuestionState {
 				if (!entry.deadline) continue;
 				entry.timeout = { notice: record.notice };
 				entry.timedOut = true;
-			} else if (record.type === "question-answered") entry.settled = { outcome: "answered", at: record.at, answer: record.text, notice: record.notice };
+			} else if (record.type === "question-answered") entry.settled = { outcome: "answered", at: record.at, answer: record.text, notice: record.notice, ...(record.picks ? { picks: record.picks } : {}) };
 			else if (record.type === "question-closed") entry.settled = { outcome: record.by === "user" ? "dismissed" : "withdrawn", at: record.at, reason: record.reason, notice: record.notice };
 			delete entry.deadline;
 		}
@@ -104,6 +104,9 @@ export function questionState(records: LedgerRecord[]): QuestionState {
 			id: entry.id, toolCallId: entry.toolCallId, outcome: settled.outcome, at: settled.at,
 			...(settled.answer !== undefined ? { answer: settled.answer } : {}),
 			...(settled.reason ? { reason: settled.reason } : {}),
+			...(entry.items ? { items: entry.items } : {}),
+			...(entry.pictures ? { pictures: entry.pictures, options: entry.options } : {}),
+			...(settled.picks ? { picks: settled.picks } : {}),
 			...(untold && settled.outcome === "answered" ? { undelivered: true as const } : {}),
 		});
 		if (untold && settled.notice) state.notices.push({ ...about, notice: settled.notice, kind: settled.outcome === "answered" ? "answered" : "dismissed", ...(settled.answer !== undefined ? { answer: settled.answer } : {}) });

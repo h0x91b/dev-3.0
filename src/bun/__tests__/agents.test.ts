@@ -70,6 +70,34 @@ describe("supportsResume", () => {
 	});
 });
 
+describe("the user profile in a launch", () => {
+	const profile = "PROFILE BLOCK";
+	const launch = (baseCommand: string, options: Parameters<typeof resolveAgentCommand>[3], taskDescription = "Fix it") =>
+		resolveAgentCommand(makeAgent({ baseCommand }), undefined, makeCtx({ taskDescription }), options);
+
+	it("reaches Claude in a prompt file of its own, so a launch without it stays untouched", async () => {
+		const cmd = await launch("claude", { userProfile: profile });
+		expect(cmd).toContain("claude-profile.md");
+		expect(cmd).not.toContain(profile);
+		expect(readFileSync(join(AGENT_PROMPTS_DIR, "claude-profile.md"), "utf-8")).toBe(`${CLAUDE_SKILL_BODY}\n\n${profile}`);
+		expect(await launch("claude", { userProfile: profile, foreignCode: true })).toContain("claude-profile-foreign.md");
+		expect(await launch("claude", { userProfile: "" })).toContain("claude.md");
+	});
+
+	it.each(["codex", "agent", "opencode", "gemini", "some-custom-agent"])("reaches %s with its task", async (command) => {
+		expect(await launch(command, { userProfile: profile })).toContain(profile);
+	});
+
+	it.each(["agy", "copilot"])("is left to the SessionStart hook for %s", async (command) => {
+		expect(await launch(command, { userProfile: profile })).not.toContain(profile);
+	});
+
+	it("never turns an empty launch into a prompt, and skips agents that get no protocol", async () => {
+		expect(await launch("gemini", { userProfile: profile }, "")).not.toContain(profile);
+		expect(await launch("codex", { userProfile: profile, skipSystemPrompt: true })).not.toContain(profile);
+	});
+});
+
 describe("resolveAgentCommand — resume", () => {
 	it("Claude: the protocol body travels as a file on POSIX too, not in argv (#1734)", async () => {
 		const cmd = await resolveAgentCommand(makeAgent({ baseCommand: "claude" }), makeConfig(), makeCtx());

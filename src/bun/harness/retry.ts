@@ -34,6 +34,17 @@ export class TurnRetries {
 		this.after = retryAfterMs(Object.entries(headers).find(([key]) => key.toLowerCase() === "retry-after")?.[1]);
 	}
 
+	/** dev3 answers this failure itself (an image left out): pi must not retry it, nor spend the turn's budget on it. */
+	hold(): void {
+		this.denied = true;
+	}
+
+	/** That answer is on its way: the call it starts has its retries again. */
+	forgive(): void {
+		this.denied = false;
+		this.after = 0;
+	}
+
 	get blocked(): boolean {
 		return this.denied || this.after > 2_147_483_647;
 	}
