@@ -1009,10 +1009,6 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const { scrollRef, contentRef, floorRef, stuck, onScroll, onWheel, onTouchStart, onTouchMove, onKeyDown, jumpToLatest, rest, isFollowing, centre } = useTranscriptScroll({ messages, live: shownLive, tools, ended, textScale, atEnd: !hasNewer, onMove: paging.onMove });
 	view.current ??= { isFollowing, centre, jumpToLatest, scroller: () => scrollRef.current, stream: () => scrollRef.current?.querySelector<HTMLElement>('[data-testid="harness-stream"]') ?? null };
 	const showLatest = useCallback(() => paging.toLatest(), [paging.toLatest]);
-	// The user's own message lands at the end: a view far up in the history goes there with it.
-	const onSent = useCallback(() => {
-		if (hasNewer) paging.toLatest();
-	}, [hasNewer, paging.toLatest]);
 	const replyComments = useReplyComments({ projectId, taskId, review, scrollRef, composerInput });
 	const [editing, setEditing] = useState<HarnessEdit | null>(null);
 	const earlierPrompts = state.status === "ready" ? state.conversation.earlierPrompts : undefined;
@@ -1567,7 +1563,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 				editing={activeEdit}
 				onEditLast={startEdit}
 				onEditEnd={() => setEditing(null)}
-				onSent={onSent}
+				onSending={paging.onSending}
 				dropRef={dropImages}
 				stopRef={stopTurn}
 				findRef={openSearch}

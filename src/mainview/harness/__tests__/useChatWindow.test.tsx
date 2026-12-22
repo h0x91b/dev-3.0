@@ -129,6 +129,42 @@ describe("useChatWindow", () => {
 		expect(chat.centre).not.toHaveBeenCalled();
 	});
 
+	it.each([["in the newest rows", 3000, "m399"], ["with a slow older page on its way", 300, "m399"]])("goes to the newest once a sent message is in: read %s", async (_where, top, newest) => {
+		const chat = open();
+		let answer: ((page: HarnessHistoryPage) => void) | undefined;
+		request.getHarnessHistoryPage.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+		await chat.scroll(top);
+		const landed = chat.result.current.onSending();
+		act(() => landed());
+		expect(chat.topId()).toBe("m396");
+		await act(async () => answer?.(pageOf({ sessionId: "s", anchor: { before: "m350" }, limit: 20 })));
+		expect(chat.lastId()).toBe(newest);
+		expect(chat.topId()).toBe("m396");
+		expect(chat.ids().length).toBeLessThanOrEqual(MAX_WINDOW_ROWS);
+	});
+
+	it("goes to the newest from an older page once a sent message is in", async () => {
+		const chat = open();
+		await chat.reveal("m100");
+		const landed = chat.result.current.onSending();
+		act(() => landed());
+		expect(chat.ids()).toEqual(all.slice(-50).map((message) => message.id));
+		expect(chat.topId()).toBe("m396");
+	});
+
+	it("leaves the reader where they went while the send was on its way", async () => {
+		const chat = open();
+		await chat.scroll(3000);
+		const scrolled = chat.result.current.onSending();
+		await chat.scroll(2500);
+		act(() => scrolled());
+		expect(chat.topId()).toBe("m375");
+		const searched = chat.result.current.onSending();
+		await chat.reveal("m100");
+		act(() => searched());
+		expect(chat.ids()).toContain("m100");
+	});
+
 	it("reveals a message anywhere in the chat, and a jump returns to the newest", async () => {
 		const chat = open();
 		expect(await chat.reveal("m100")).toBe("shown");

@@ -2566,6 +2566,69 @@ describe("HarnessConversationView following the latest message", () => {
 		expect(screen.getByTestId("harness-jump-latest")).toBeInTheDocument();
 	});
 
+	/** A chat its reader scrolled up in, with a draft in the box. */
+	async function reading(over: Partial<HarnessConversation> = {}) {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, ...over }));
+		renderView();
+		await screen.findByText("q");
+		const el = screen.getByTestId("harness-transcript");
+		geometry(el, { scrollHeight: 1000, clientHeight: 400 });
+		el.scrollTop = 1000;
+		fireEvent.scroll(el);
+		el.scrollTop = 200;
+		fireEvent.scroll(el);
+		await userEvent.type(input(), "one{Shift>}{Enter}{/Shift}two");
+		expect(el.scrollTop).toBe(200);
+		return el;
+	}
+	const running = { runningRunId: "run-9" };
+
+	it.each([
+		["Enter", {}, () => userEvent.type(input(), "{Enter}")],
+		["the Send button", {}, () => userEvent.click(screen.getByTestId("harness-send"))],
+		["a steer", running, () => userEvent.type(input(), "{Enter}")],
+	])("goes to the message sent with %s and follows from there until the reader scrolls up", async (_how, over, send) => {
+		request.steerHarnessMessage.mockResolvedValue({ mode: "steered", id: "s1" });
+		const el = await reading(over);
+		await send();
+		await waitFor(() => expect(el.scrollTop).toBe(1000));
+		expect(screen.queryByTestId("harness-jump-latest")).toBeNull();
+		el.scrollTop = 300;
+		fireEvent.scroll(el);
+		push({ kind: "turn-started", runId: "run-1", prompt: "one", at: "2026-01-01T00:00:00Z" });
+		push({ kind: "assistant-delta", runId: "run-1", delta: "more" });
+		expect(el.scrollTop).toBe(300);
+	});
+
+	it.each([
+		["a refused send", {}, () => request.sendHarnessMessage.mockRejectedValue(new Error("no")), "{Enter}", "sendHarnessMessage"],
+		["a refused steer", running, () => request.steerHarnessMessage.mockRejectedValue(new Error("no")), "{Enter}", "steerHarnessMessage"],
+		["a send kept in the queue", {}, () => request.sendHarnessMessage.mockResolvedValue({ queued: true, id: "q1" }), "{Enter}", "sendHarnessMessage"],
+		["a steer kept in the queue", running, () => request.steerHarnessMessage.mockResolvedValue({ mode: "queued", id: "q1" }), "{Enter}", "steerHarnessMessage"],
+		["a message queued with Tab", running, () => request.queueHarnessMessage.mockResolvedValue({ id: "q1" }), "{Tab}", "queueHarnessMessage"],
+	] as const)("leaves the reader where they are on %s", async (_what, over, answer, key, method) => {
+		answer();
+		const el = await reading(over);
+		await userEvent.type(input(), key);
+		await waitFor(() => expect(request[method]).toHaveBeenCalled());
+		await waitFor(() => expect(input()).toBeEnabled());
+		expect(el.scrollTop).toBe(200);
+		expect(screen.getByTestId("harness-jump-latest")).toBeInTheDocument();
+	});
+
+	it("leaves a reader who scrolled on before the send was answered", async () => {
+		let answer!: (sent: { runId: string }) => void;
+		request.sendHarnessMessage.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+		const el = await reading();
+		await userEvent.type(input(), "{Enter}");
+		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalled());
+		el.scrollTop = 100;
+		fireEvent.scroll(el);
+		await act(async () => answer({ runId: "run-1" }));
+		expect(input()).toHaveValue("");
+		expect(el.scrollTop).toBe(100);
+	});
+
 	it("keeps the settled height scrollable under the transcript, as WebKit cuts the position while rows mount", async () => {
 		const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(1234);
 		try {

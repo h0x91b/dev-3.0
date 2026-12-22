@@ -337,8 +337,8 @@ interface HarnessComposerProps {
 	/** Edit the newest message (↑ in an empty box); absent while it cannot be edited. */
 	onEditLast?: () => void;
 	onEditEnd?: () => void;
-	/** A message went into the conversation: the view shows where it lands. A queued one is not in it yet. */
-	onSent?: () => void;
+	/** The user sends a message; the returned call says it went into the conversation, not for one kept in the queue. */
+	onSending?: () => () => void;
 	/** Opens the search over this chat. */
 	findRef?: RefObject<OpenChatSearch | null>;
 	/** Set by the composer: images dropped anywhere on the conversation land in its tray. */
@@ -350,7 +350,7 @@ interface HarnessComposerProps {
 }
 const NO_HISTORY: readonly HistoryPrompt[] = [];
 
-function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onMode, onModel, onAccount, onThinkingLevel, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, onSent, dropRef, stopRef, findRef, history = NO_HISTORY }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onMode, onModel, onAccount, onThinkingLevel, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, onSending, dropRef, stopRef, findRef, history = NO_HISTORY }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => textDraft(taskId));
 	const [images, setImages] = useState<TrayImage[]>(() => attachmentDrafts.get(taskId)?.images ?? []);
@@ -966,6 +966,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	};
 
 	const sendEdit = async (edit: HarnessEdit) => {
+		const landed = onSending?.();
 		setSending(true);
 		setError(null);
 		sent.set(taskId, { text, images, pastes, runId: null });
@@ -977,7 +978,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			const mine = sent.get(taskId);
 			if (mine?.text === text) mine.runId = runId;
 			setSentRunId(runId);
-			onSent?.();
+			landed?.();
 			endEdit();
 		} catch (err) {
 			sent.delete(taskId);
@@ -1044,13 +1045,14 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	// The host steers it into the running turn, queues it when the turn cannot take it, or sends it when the turn ended.
 	const steer = async () => {
 		if (!canSteer) return;
+		const landed = onSending?.();
 		setSending(true);
 		setError(null);
 		sent.set(taskId, { text, images, pastes, runId: null });
 		try {
 			const result = await api.request.steerHarnessMessage({ projectId, taskId, text, ...payload() });
 			clearDraft();
-			onSent?.();
+			if (result.mode !== "queued") landed?.();
 			if (result.mode === "sent") {
 				rememberSentImages(taskId, result.runId, images);
 				const mine = sent.get(taskId);
@@ -1199,6 +1201,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			return;
 		}
 		if (!canSend) return;
+		const landed = onSending?.();
 		setSending(true);
 		setError(null);
 		// Enter right after an account pick sends on that account: never ahead of its save, never after it failed.
@@ -1217,7 +1220,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 				return;
 			}
 			const { runId } = result;
-			onSent?.();
+			landed?.();
 			rememberSentImages(taskId, runId, images);
 			const mine = sent.get(taskId);
 			if (mine?.text === text) mine.runId = runId;
