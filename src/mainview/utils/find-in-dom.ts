@@ -160,21 +160,23 @@ export function paintFindRanges(
 	activeIndex: number,
 	names: FindHighlightNames = DEFAULT_HIGHLIGHT_NAMES,
 ): void {
+	const active = ranges[activeIndex];
+	paintFindRangeSets(ranges.filter((_, index) => index !== activeIndex), active ? [active] : [], names);
+}
+
+/** {@link paintFindRanges} for a find whose current result can hold several matches. */
+export function paintFindRangeSets(rest: readonly Range[], active: readonly Range[], names: FindHighlightNames): void {
 	const registry = highlightRegistry();
 	// No Custom Highlight API (older WebKit): fall back to selecting the active
 	// match, so stepping is still visible even without the other matches tinted.
 	if (!registry) {
-		selectRange(ranges[activeIndex] ?? null);
+		selectRange(active[0] ?? null);
 		return;
 	}
 	clearFindHighlights(names);
-	if (ranges.length === 0) return;
-
 	const HighlightCtor = (globalThis as { Highlight: new (...ranges: Range[]) => unknown }).Highlight;
-	const rest = ranges.filter((_, index) => index !== activeIndex);
 	if (rest.length > 0) registry.set(names.rest, new HighlightCtor(...rest));
-	const active = ranges[activeIndex];
-	if (active) registry.set(names.active, new HighlightCtor(active));
+	if (active.length > 0) registry.set(names.active, new HighlightCtor(...active));
 }
 
 export function scrollRangeIntoView(range: Range | undefined): void {

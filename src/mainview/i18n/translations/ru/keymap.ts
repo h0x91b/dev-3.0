@@ -51,6 +51,7 @@ const keymap = {
 	"keymap.shortcut.terminalFullscreen": "Переключить иммерсивный fullscreen терминала (только в терминале задачи)",
 	"keymap.shortcut.artifactSearch": "Поиск в открытом HTML-артефакте",
 	"keymap.shortcut.filePreviewSearch": "Поиск в открытом предпросмотре файла",
+	"keymap.shortcut.harnessChatSearch": "Поиск по всему открытому чату dev3 Agent",
 	"keymap.shortcut.harnessEditLast": "Изменить последнее сообщение или вернуть последнее из очереди (чат dev3 Agent, пустое поле)",
 	"keymap.shortcut.harnessHistoryPrev": "Вернуть более раннее своё сообщение как редактируемую копию (чат dev3 Agent, курсор на первой строке)",
 	"keymap.shortcut.harnessHistoryNext": "Пройти по вызванным сообщениям обратно к черновику (чат dev3 Agent, курсор на последней строке)",

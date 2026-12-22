@@ -57,6 +57,14 @@ function replyText(reply: Extract<HarnessAskReply, { ok: true }>): string {
 	return `${state}. No answer yet, and silence is never permission or a refusal. Go on with everything that does not depend on it. The answer comes as a message naming ${id}; any other message is not the answer. When nothing independent is left, end your turn: the answer starts a new one.`;
 }
 
+/** The user's answer inside an `ask_user` result that waited for it, as `replyText` wrote it; null for any other result. */
+export function storedAnswer(result: { toolName?: string; content?: unknown; details?: unknown }): string | null {
+	if (result.toolName !== ASK_USER_TOOL || (result.details as { status?: unknown } | undefined)?.status !== "answered" || !Array.isArray(result.content)) return null;
+	const text: unknown = result.content[0]?.text;
+	const opening = typeof text === "string" ? text.indexOf(":\n\n") : -1;
+	return opening < 0 ? null : (text as string).slice(opening + 3);
+}
+
 /** Rejects as soon as the turn stops: a wait never outlives the Stop button. The question itself stays open. */
 function untilStopped<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
 	if (!signal) return work;

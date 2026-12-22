@@ -2846,6 +2846,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 			expect.stringMatching(/^\/model/),
 			expect.stringMatching(/^\/thinking/),
 			expect.stringMatching(/^\/reload-skills/),
+			expect.stringMatching(/^\/find/),
 			expect.stringMatching(/^\/skill:tddTest first/),
 		]);
 		type("/skill:t");

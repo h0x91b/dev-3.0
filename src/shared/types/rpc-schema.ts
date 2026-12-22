@@ -38,6 +38,7 @@ import type { AwsProfileList } from "../aws-profiles";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
 import type { HarnessContextManifest } from "../harness-context";
+import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../harness-history-search";
 import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
 import type { HarnessHistoryPage, HistoryAnchor } from "../harness-history";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
@@ -1153,6 +1154,16 @@ export type AppRPCSchema = {
 			compactHarnessConversation: {
 				params: { taskId: string; projectId: string; instructions: string };
 				response: { runId: string };
+			};
+			/** Text search over the chat's whole saved history (its current session, active branch), a page of hits at a time. */
+			searchHarnessHistory: {
+				params: HarnessHistorySearchParams;
+				response: HarnessHistorySearchResult;
+			};
+			/** The view closed its search: whatever it still looks for is dropped. */
+			cancelHarnessHistorySearch: {
+				params: { taskId: string; projectId: string; view: string };
+				response: void;
 			};
 			/** The composer's `/usage`: token and cost totals from the task's session file. */
 			getHarnessUsage: {
