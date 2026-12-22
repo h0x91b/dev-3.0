@@ -162,7 +162,6 @@ const harness = {
 	"harness.effortReset": "Use default",
 	"harness.effortResetTitle": "Go back to the account's own effort for this model",
 	"harness.effortDefaultIs": "Default ({level})",
-	"harness.effortNow": "Effort: {level}",
 	"harness.settingsLabelEffort": "{model}, {effort} effort, settings",
 	"harness.meterFailed": "Usage unavailable",
 	"harness.meterTitle": "This session",
