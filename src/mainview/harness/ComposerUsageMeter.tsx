@@ -130,31 +130,32 @@ function Separator() {
 function ContextGauge({ t, left, toCompaction, estimated, danger }: { t: TFunction; left: number | null; toCompaction: boolean; estimated: boolean; danger: boolean }) {
 	const tone = danger ? "stroke-danger" : "stroke-accent";
 	return (
-		<div className="relative grid size-[5rem] shrink-0 place-items-center">
-			<svg viewBox="0 0 80 80" aria-hidden="true" className="absolute inset-0 size-full -rotate-90" fill="none" data-gauge={left === null ? "unknown" : "known"}>
+		<div className="flex shrink-0 flex-col items-center">
+			<div className="relative grid size-[5rem] shrink-0 place-items-center">
+				<svg viewBox="0 0 80 80" aria-hidden="true" className="absolute inset-0 size-full -rotate-90" fill="none" data-gauge={left === null ? "unknown" : "known"}>
+					{left === null ? (
+						<circle cx="40" cy="40" r="35" strokeWidth="5" strokeDasharray="3 5.6" className="stroke-fg-muted/60" />
+					) : (
+						<>
+							<circle cx="40" cy="40" r="35" strokeWidth="5" className="stroke-edge/50" />
+							{left < 100 && (
+								<circle cx="40" cy="40" r="35" strokeWidth="5" strokeLinecap="round" pathLength="100" strokeDasharray={`${100 - left} 100`} className={`usage-gauge-arc ${tone}`} />
+							)}
+						</>
+					)}
+				</svg>
 				{left === null ? (
-					<circle cx="40" cy="40" r="35" strokeWidth="5" strokeDasharray="3 5.6" className="stroke-fg-muted/60" />
+					<span aria-hidden="true" className="text-xl leading-none text-fg-muted">–</span>
 				) : (
-					<>
-						<circle cx="40" cy="40" r="35" strokeWidth="5" className="stroke-edge/50" />
-						{left < 100 && (
-							<circle cx="40" cy="40" r="35" strokeWidth="5" strokeLinecap="round" pathLength="100" strokeDasharray={`${100 - left} 100`} className={`usage-gauge-arc ${tone}`} />
-						)}
-					</>
-				)}
-			</svg>
-			<span className="flex flex-col items-center leading-none">
-				{left === null ? (
-					<span aria-hidden="true" className="text-xl text-fg-muted">–</span>
-				) : (
-					<span className={`text-xl font-semibold tabular-nums tracking-tight ${danger ? "text-danger" : "text-fg"}`}>
+					// Proportional digits: a tabular "1" carries side space that pushes "1%" and "100%" off centre.
+					<span className={`text-xl font-semibold leading-none tracking-tight ${danger ? "text-danger" : "text-fg"}`}>
 						{/* A smaller "~" keeps an estimate inside the ring at three digits. */}
-						{estimated && <span className="text-sm-plus font-normal">~</span>}
+						{estimated && <span className="text-sm-plus font-normal leading-none">~</span>}
 						{left}%
 					</span>
 				)}
-				{left !== null && <span className="mt-1 text-micro text-fg-3">{t(toCompaction ? "harness.usageRemaining" : "harness.usageLeft")}</span>}
-			</span>
+			</div>
+			{left !== null && <span className="text-micro text-fg-3">{t(toCompaction ? "harness.usageRemaining" : "harness.usageLeft")}</span>}
 		</div>
 	);
 }
