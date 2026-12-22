@@ -175,7 +175,7 @@ export interface AgentMessageSource {
 	projectId?: string;
 	/** The sending agent itself, so the reply command reaches it and no sibling. */
 	agent?: ScheduledMessageAuthor;
-	/** Why no sending agent could be proven; the envelope then offers no reply command. */
+	/** Why no sending agent could be proven: told to the sender, never to the receiver, whose envelope just has no reply command. */
 	agentUnavailable?: string;
 }
 

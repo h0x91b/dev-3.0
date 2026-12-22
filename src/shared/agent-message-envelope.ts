@@ -28,12 +28,6 @@ export const REMINDER_CHOICE_PLACEHOLDER = "<1h|never>";
 export const AGENT_MESSAGE_BURST_SEPARATOR = "\n\n";
 
 /**
- * What `<reply-unavailable>` says when the record predates sender identities, or
- * whoever stamped it did not say why none was proven.
- */
-export const REPLY_UNAVAILABLE_UNRECORDED = "the sending agent's identity was not recorded";
-
-/**
  * Wrap a cross-task agent message in a pseudo-XML envelope so the receiving
  * agent immediately sees the text came from another task's agent (not from the
  * human) and knows the exact command to answer with.
@@ -41,8 +35,9 @@ export const REPLY_UNAVAILABLE_UNRECORDED = "the sending agent's identity was no
  * The reply command addresses the sending AGENT (`--agent`): a task-level reply
  * may reach a sibling of the asker. `senderAlone` drops it when the caller proved
  * the sender is its task's only agent and the main one, which a task-level reply
- * reaches anyway. With no proven sender there is no reply command at all, only
- * `<reply-unavailable>` saying why (#1809).
+ * reaches anyway, and so does a dev3 task's own conversation: it has no handle, and
+ * the task's address is always its inbox, whoever else joined. With no proven sender
+ * there is no reply command and no word about it: the sender is told instead (#1809).
  *
  * `receiverIsCoordinator` puts the `--remind-me-in` slot into the reply command.
  *
@@ -75,27 +70,22 @@ export function wrapAgentMessage(
 	// this is about before reading it. Absent on a message queued before subjects
 	// were required.
 	if (shownSubject) lines.push(`<subject>${escapeXmlText(shownSubject)}</subject>`);
-	lines.push(
-		source.chatId || source.agent
-			? `<reply-with>${agentReplyCommand({
-				target: {
-					id: source.taskId,
-					seq: source.seq,
-					seqShared,
-					variantIndex: source.variantIndex,
-					projectId: source.projectId,
-				},
-				fromProjectId: receiverProjectId,
-				quoted: "your reply",
-				agentHandle: source.chatId ? chatAgentHandle(source.chatId) : source.agent && !senderAlone ? encodeAgentHandle(source.agent) : undefined,
-				reminderChoice: receiverIsCoordinator,
-			})}</reply-with>`
-			: `<reply-unavailable>${escapeXmlText(source.agentUnavailable || REPLY_UNAVAILABLE_UNRECORDED)}</reply-unavailable>`,
-		"<message>",
-		body,
-		"</message>",
-		"</dev3-ai-message>",
-	);
+	if (source.chatId || source.agent || source.dev3Agent) {
+		lines.push(`<reply-with>${agentReplyCommand({
+			target: {
+				id: source.taskId,
+				seq: source.seq,
+				seqShared,
+				variantIndex: source.variantIndex,
+				projectId: source.projectId,
+			},
+			fromProjectId: receiverProjectId,
+			quoted: "your reply",
+			agentHandle: source.chatId ? chatAgentHandle(source.chatId) : source.agent && !senderAlone ? encodeAgentHandle(source.agent) : undefined,
+			reminderChoice: receiverIsCoordinator,
+		})}</reply-with>`);
+	}
+	lines.push("<message>", body, "</message>", "</dev3-ai-message>");
 	return lines.join("\n");
 }
 

@@ -168,7 +168,13 @@ describe("agent and artifact envelopes", () => {
 	it("reads a task's message: sender, title, role, subject, reply command and body with refs", () => {
 		const text = wrapAgentMessage("Done, see <seq:3049> and <pr:2764>.", { taskId: "t", seq: 2916, title: "Coordinate", role: "coordinator" }, PROJECT, "status update");
 		const [event] = split(text) as [EnvelopeMessageEvent];
-		expect(event).toMatchObject({ kind: "envelope-message", from: { kind: "task", ref: "<seq:2916>", title: "Coordinate", role: "coordinator" }, subject: "status update", body: "Done, see <seq:3049> and <pr:2764>.", replyUnavailable: expect.any(String) });
+		expect(event).toMatchObject({ kind: "envelope-message", from: { kind: "task", ref: "<seq:2916>", title: "Coordinate", role: "coordinator" }, subject: "status update", body: "Done, see <seq:3049> and <pr:2764>." });
+		expect(event).not.toHaveProperty("replyWith");
+	});
+
+	it("still reads a stored message that carries the retired reply-unavailable line", () => {
+		const text = "<dev3-ai-message>\n<from-task><seq:7></from-task>\n<reply-unavailable>not recorded</reply-unavailable>\n<message>\nhi\n</message>\n</dev3-ai-message>";
+		expect(split(text)).toMatchObject([{ kind: "envelope-message", from: { kind: "task", ref: "<seq:7>" }, body: "hi" }]);
 	});
 
 	it("reads an external sender, and a held-batch pointer with no sender", () => {

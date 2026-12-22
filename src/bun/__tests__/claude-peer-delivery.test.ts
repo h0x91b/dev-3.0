@@ -120,6 +120,15 @@ describe("a peer message to a Claude session with dev3's mod", () => {
 		expectNothingTyped();
 	});
 
+	it("brings the reply command of a dev3 conversation on another board, and no remark when the sender is unproven", async () => {
+		await sendMessageImmediately(task(), "hi", null, { taskId: "native", seq: 42, projectId: "bbbbbbbb-2", dev3Agent: true }, { subject: "s" });
+		await sendMessageImmediately(task(), "hi", null, { taskId: "native", seq: 42, projectId: "bbbbbbbb-2", agentUnavailable: "unproven" }, { subject: "s" });
+		await session.nextStep();
+		expect(session.read[0]).toContain('<reply-with>dev3 message --task seq:42 --project bbbbbbbb --subject "what your reply is about" "your reply"</reply-with>');
+		expect(session.read[1]).not.toMatch(/reply-with|reply-unavailable|unproven/);
+		expectNothingTyped();
+	});
+
 	it("leaves a half-written draft alone, however long the user has paused", async () => {
 		session.draft = "half a thou";
 		await send("no rush");

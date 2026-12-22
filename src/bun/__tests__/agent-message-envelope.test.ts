@@ -28,7 +28,6 @@ describe("wrapAgentMessage", () => {
 	it("pins the reply to the sending chat across a primary change", () => {
 		const out = wrapAgentMessage("hi", { taskId: "t", seq: 9, projectId: PROJECT_A, chatId: PROJECT_B }, PROJECT_A);
 		expect(out).toContain(`<reply-with>dev3 message --task seq:9 --agent dev3-${PROJECT_B} --subject`);
-		expect(out).not.toContain("reply-unavailable");
 	});
 
 	it("drops --agent from the reply when the caller proved the sender is alone in its task", () => {
@@ -36,7 +35,7 @@ describe("wrapAgentMessage", () => {
 		const alone = wrapAgentMessage("hi", source, PROJECT_A, "s", true);
 		expect(alone).toContain(`<reply-with>dev3 message --task seq:1310 --subject "what your reply is about" "your reply"</reply-with>`);
 		expect(utf8Length(alone)).toBeLessThan(utf8Length(wrapAgentMessage("hi", source, PROJECT_A, "s")));
-		expect(wrapAgentMessage("hi", { taskId: "t-1", seq: 1310 }, PROJECT_A, "s", true)).toContain("<reply-unavailable>");
+		expect(wrapAgentMessage("hi", { taskId: "t-1", seq: 1310 }, PROJECT_A, "s", true)).not.toContain("reply-with");
 	});
 
 	it("gives a coordinator receiver a reply command with the reminder choice left open, and nobody else", async () => {
@@ -154,20 +153,18 @@ describe("wrapAgentMessage", () => {
 		]);
 	});
 
-	it("offers NO reply command when the sending agent was not proven or never recorded, and says why", () => {
-		const out = wrapAgentMessage(
-			"hi",
-			{ taskId: "t-1", seq: 1623, projectId: PROJECT_A, agentUnavailable: "a shell in the pane <not an agent>" },
-			PROJECT_A,
-		);
-		expect(out).not.toContain("<reply-with>");
-		expect(out).not.toContain("dev3 message");
-		expect(out).toContain("<reply-unavailable>a shell in the pane &lt;not an agent&gt;</reply-unavailable>");
-		expect(out.indexOf("<reply-unavailable>")).toBeLessThan(out.indexOf("<message>"));
-		// A record queued before sender identities is unproven, never task-addressed.
-		const legacy = wrapAgentMessage("hi", { taskId: "t-1", seq: 1623 }, PROJECT_A);
-		expect(legacy).not.toContain("<reply-with>");
-		expect(legacy).toContain("<reply-unavailable>the sending agent's identity was not recorded</reply-unavailable>");
+	it("answers a dev3 task's own conversation at the task's address, with --project across boards and the reminder slot for a coordinator", () => {
+		const source = { taskId: "t-1", seq: 116, projectId: PROJECT_A, role: "coordinator" as const, dev3Agent: true as const };
+		expect(wrapAgentMessage("hi", source, PROJECT_A)).toContain('<reply-with>dev3 message --task seq:116 --subject "what your reply is about" "your reply"</reply-with>');
+		expect(wrapAgentMessage("hi", source, PROJECT_B, undefined, false, true)).toContain('<reply-with>dev3 message --task seq:116 --project aaaaaaaa --remind-me-in "<1h|never>" --subject');
+		expect(wrapAgentMessage("hi", { ...source, seqShared: true, variantIndex: 2 }, PROJECT_A)).toContain("--task seq:116 --variant 2 --subject");
+	});
+
+	it("offers no reply command, and no remark about the sender, when none was proven or recorded", () => {
+		for (const agentUnavailable of ["a shell in the pane", undefined]) {
+			const out = wrapAgentMessage("hi", { taskId: "t-1", seq: 1623, projectId: PROJECT_A, agentUnavailable }, PROJECT_A);
+			expect(out).toBe("<dev3-ai-message>\n<from-task><seq:1623></from-task>\n<message>\nhi\n</message>\n</dev3-ai-message>");
+		}
 	});
 });
 
