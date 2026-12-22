@@ -22,6 +22,12 @@ export interface SelectOption {
 	/** Draws a separator above this option (e.g. before a trailing action). Like
 	 *  `section`, it is not a row: keyboard navigation and indices skip it. */
 	divider?: boolean;
+	/** Stays listed whatever the filter query, e.g. a trailing action that is the
+	 *  way to get what the query did not find. */
+	alwaysShow?: boolean;
+	/** Extra text the filter matches besides the label, such as a caption the row
+	 *  displays next to it. */
+	searchText?: string;
 }
 
 /** Substring match that ignores case and separators, so "xhigh" finds "X-High". */
@@ -83,7 +89,7 @@ interface ListboxProps {
 	onHover: (index: number) => void;
 	onPick: (index: number) => void;
 	onDismiss: () => void;
-	/** Shown in place of rows when there are none. */
+	/** Shown above the rows when only `alwaysShow` rows, or none, are left. */
 	emptyLabel?: string;
 	/** Filter field rendered inside the panel; focus lives on it while open. */
 	search?: {
@@ -189,6 +195,9 @@ function SelectListbox({
 
 	const rows = (
 		<>
+			{options.every((o) => o.alwaysShow) && emptyLabel && (
+				<div className="px-3 py-2 text-sm text-fg-muted">{emptyLabel}</div>
+			)}
 			{options.map((opt, index) => {
 				const isSelected = opt.value === value;
 				const isActive = index === activeIndex;
@@ -259,9 +268,6 @@ function SelectListbox({
 					</Fragment>
 				);
 			})}
-			{options.length === 0 && emptyLabel && (
-				<div className="px-3 py-2 text-sm text-fg-muted">{emptyLabel}</div>
-			)}
 		</>
 	);
 
@@ -416,8 +422,10 @@ function Select({
 		? { value, label: value, custom: true }
 		: undefined;
 	const trimmed = query.trim();
-	const matchText = (o: SelectOption) => (matchOn === "label" ? o.label : `${o.label} ${o.value}`);
-	const filtered = withSearch && trimmed ? options.filter((o) => looseIncludes(matchText(o), trimmed)) : options;
+	const matchText = (o: SelectOption) =>
+		[o.label, matchOn === "label" ? "" : o.value, o.searchText ?? ""].join(" ");
+	const matches = (o: SelectOption, needle: string) => o.alwaysShow || looseIncludes(matchText(o), needle);
+	const filtered = withSearch && trimmed ? options.filter((o) => matches(o, trimmed)) : options;
 	const typedIsNew = !!(allowCustom && trimmed) &&
 		!options.some((o) => o.value === trimmed || o.label.toLowerCase() === trimmed.toLowerCase());
 	const rowOptions: SelectOption[] = [
@@ -436,7 +444,7 @@ function Select({
 		if (!allowCustom) return 0;
 		if (!preferPrefixMatch) return -1;
 		const needle = q.trim().toLowerCase();
-		const rows = withSearch && needle ? options.filter((o) => looseIncludes(matchText(o), needle)) : options;
+		const rows = withSearch && needle ? options.filter((o) => matches(o, needle)) : options;
 		const names = (o: SelectOption) => [o.value.toLowerCase(), o.label.toLowerCase()];
 		const exact = rows.findIndex((o) => names(o).includes(needle));
 		return exact >= 0 ? exact : rows.findIndex((o) => names(o).some((n) => n.startsWith(needle)));
@@ -725,7 +733,7 @@ function Select({
 					onHover={setActiveIndex}
 					onPick={commitOption}
 					onDismiss={closeList}
-					emptyLabel={withSearch ? emptyLabel : undefined}
+					emptyLabel={withSearch && (trimmed || rowOptions.length === 0) ? emptyLabel : undefined}
 					search={withSearch && !inline ? {
 						query,
 						placeholder: searchPlaceholder ?? "Filter…",

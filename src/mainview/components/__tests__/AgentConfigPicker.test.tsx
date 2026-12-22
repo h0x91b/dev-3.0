@@ -174,7 +174,7 @@ describe("AgentConfigPicker", () => {
 		const search = screen.getByPlaceholderText("Search models…");
 		await user.type(search, "opus");
 		const rows = screen.getAllByRole("option").map((o) => o.textContent?.trim());
-		expect(rows).toEqual(["Opus 4.8"]);
+		expect(rows).toEqual(["Opus 4.8", "+ Connect a provider…"]);
 
 		await user.keyboard("{Enter}");
 		expect(onChange).toHaveBeenLastCalledWith({ agentId: "builtin-claude", configId: "opus-bypass-xhigh" });
@@ -260,6 +260,39 @@ describe("AgentConfigPicker", () => {
 			const rows = Array.from(overlays[overlays.length - 1]?.querySelectorAll("button") ?? []);
 			const builtin = rows.find((b) => b.textContent?.includes("GPT-5.5"));
 			expect(builtin?.textContent).not.toContain("OpenRouter");
+		});
+
+		it("finds a row by the provider caption it shows", async () => {
+			const user = userEvent.setup();
+			render(<RoutedHarness />);
+			await waitFor(() => expect(text(model())).toContain("OpenRouter"));
+
+			await user.click(model());
+			await user.type(screen.getByPlaceholderText("Search models…"), "openrouter");
+			const rows = screen.getAllByRole("option").map((o) => o.textContent ?? "");
+			expect(rows.some((r) => r.includes("DS-Flash"))).toBe(true);
+			expect(rows.some((r) => r.includes("GPT-5.5"))).toBe(false);
+		});
+
+		it("keeps Connect a provider reachable when the query matches no model", async () => {
+			const user = userEvent.setup();
+			render(<RoutedHarness />);
+			await waitFor(() => expect(text(model())).toContain("OpenRouter"));
+
+			await user.click(model());
+			await user.type(screen.getByPlaceholderText("Search models…"), "kimi");
+			expect(screen.getAllByRole("option").map((o) => o.textContent?.trim())).toEqual(["+ Connect a provider…"]);
+			expect(screen.getByText("Nothing matches")).toBeInTheDocument();
+		});
+
+		it("does not match the Connect row's internal value", async () => {
+			const user = userEvent.setup();
+			render(<RoutedHarness />);
+			await waitFor(() => expect(text(model())).toContain("OpenRouter"));
+
+			await user.click(model());
+			await user.type(screen.getByPlaceholderText("Search models…"), "dev3connect");
+			expect(screen.getByText("Nothing matches")).toBeInTheDocument();
 		});
 	});
 });

@@ -386,6 +386,42 @@ describe("Select — inline search field", () => {
 
 		expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["design-system"]);
 	});
+
+	it("matches an option's searchText as well as its label, but never its value under matchOn label", async () => {
+		const user = userEvent.setup();
+		const captioned: SelectOption[] = [
+			{ value: "__sentinel-a__", label: "acme-web", searchText: "OpenRouter" },
+			{ value: "__sentinel-b__", label: "mobile-app" },
+		];
+		render(<InlineHarness initial={captioned[0].value} opts={captioned} matchOn="label" />);
+		await user.clear(inlineField());
+		await user.keyboard("openrouter");
+		expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["acme-web"]);
+
+		await user.clear(inlineField());
+		await user.keyboard("sentinel");
+		expect(screen.queryAllByRole("option")).toHaveLength(0);
+		expect(screen.getByText("Nothing matches")).toBeInTheDocument();
+	});
+
+	it("keeps an alwaysShow option listed under a query nothing matches, with the empty label above it", async () => {
+		const user = userEvent.setup();
+		const withAction: SelectOption[] = [
+			{ value: "alpha", label: "Alpha" },
+			{ value: "beta", label: "Beta" },
+			{ value: "__action__", label: "+ Connect", alwaysShow: true },
+		];
+		render(<InlineHarness opts={withAction} />);
+		await user.clear(inlineField());
+		await user.keyboard("zzz");
+		expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["+ Connect"]);
+		expect(screen.getByText("Nothing matches")).toBeInTheDocument();
+
+		await user.clear(inlineField());
+		await user.keyboard("alp");
+		expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Alpha", "+ Connect"]);
+		expect(screen.queryByText("Nothing matches")).toBeNull();
+	});
 });
 
 describe("section headings", () => {
