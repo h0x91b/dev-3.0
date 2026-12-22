@@ -8,6 +8,7 @@ import {
 	USER_PROFILE_REFUSED_PREFIX,
 	userProfileView,
 } from "../../shared/user-profile";
+import { getTaskTitle } from "../../shared/types";
 import { getPushMessage, isProjectSilenced, pushUserProfileNotice, setFocusMode } from "../rpc-handlers";
 import { loadSettings } from "../settings";
 import { loadUserProfile, recordAgentLevel } from "../user-profile-store";
@@ -59,7 +60,18 @@ export const userProfileCommandHandlers: Record<string, Handler> = {
 		if (outcome.status === "refused") throw new Error(`${USER_PROFILE_REFUSED_PREFIX}${refusalText(outcome.reason, outcome.topic, known)}`);
 		if (outcome.status === "changed" || outcome.status === "suggested") push?.("userProfileUpdated", { profile: await loadUserProfile() });
 		if (outcome.status === "changed") {
-			pushUserProfileNotice({ topic: outcome.topic.name, level: outcome.topic.level, reason: outcome.topic.reason ?? "", first, taskId: caller.task.id, projectId: caller.project.id });
+			pushUserProfileNotice({
+				topic: outcome.topic.name,
+				level: outcome.topic.level,
+				...(outcome.previous ? { previous: outcome.previous } : {}),
+				reason: outcome.topic.reason ?? "",
+				first,
+				taskId: caller.task.id,
+				taskSeq: caller.task.seq,
+				taskTitle: getTaskTitle(caller.task),
+				projectId: caller.project.id,
+				projectName: caller.project.name,
+			});
 		}
 		return { status: outcome.status, topic: outcome.topic.name, level: outcome.topic.level };
 	},

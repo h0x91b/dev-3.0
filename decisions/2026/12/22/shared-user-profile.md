@@ -2,6 +2,8 @@
 
 Status: agreed with the user and implemented on 2026-12-22.
 
+The notification's look and wording are superseded on 2026-12-22 by `decisions/2026/12/22/profile-notice-level-scale.md`: a level scale in its own colour replaces the one-sentence text with a user icon.
+
 ## Context
 
 Every agent starts without knowing the person, so it explains what they already know or assumes terms they do not. A
@@ -49,7 +51,7 @@ throwaway prototype with two synthetic agents came first; it was removed when th
 - Reaching agents: `resolveAgentCommandDetails` (`src/bun/agents.ts`), the agy and Copilot session hooks, and
   `src/bun/harness-turn-context.ts` for dev3 Agent. The per-agent table is in `agent-support-matrix.md`.
 - CLI: `dev3 user-profile`, `dev3 user-profile set`; exit codes 60 (someone else's code) and 61 (refused by a rule).
-- Interface: `UserProfileSettingsSection.tsx`, `src/mainview/user-profile-toast.ts`.
+- Interface: `UserProfileSettingsSection.tsx`, `src/mainview/user-profile-toast.tsx`.
 
 ### Settled while building
 

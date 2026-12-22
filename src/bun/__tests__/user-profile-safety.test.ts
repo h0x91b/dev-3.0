@@ -74,7 +74,8 @@ it("no code of the profile talks to telemetry", () => {
 		"bun/user-profile-store.ts",
 		"bun/rpc-handlers/user-profile.ts",
 		"bun/cli-socket/user-profile-commands.ts",
-		"mainview/user-profile-toast.ts",
+		"mainview/user-profile-toast.tsx",
+		"mainview/components/UserProfileNoticeContent.tsx",
 		"mainview/components/global-settings/UserProfileSettingsSection.tsx",
 	]) expect(readFileSync(`${root}/${file}`, "utf8")).not.toMatch(/analytics|posthog|telemetry|trackEvent/i);
 });

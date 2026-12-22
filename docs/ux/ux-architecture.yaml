@@ -527,7 +527,7 @@ ux_architecture:
     toast:
       purpose: "Transient feedback for EVERY origin — in-app action, agent/CLI push (`dev3 notify`, show-image, show-artifact), background watcher. One anatomy regardless of origin: source line -> message -> click target -> dismiss."
       status: "observed"
-      allowed: ["status_message", "error", "success", "warning", "agent (identity, not severity — agent-to-agent `dev3 message` traffic, violet --agent)", "click_through (to the surface the toast is about)"]
+      allowed: ["status_message", "error", "success", "warning", "agent and profile (identity, not severity; --agent, --profile)", "click_through (to the surface the toast is about)"]
       forbidden: ["persistent_action", "primary_action", "multi_step_flow", "fabricated_source_line (a seq/project invented for a toast that has no task)"]
       anatomy:
         source_line: "WHERE IT CAME FROM, single line, truncate, text-micro font-mono text-fg-muted. Fallback order task -> project -> app area, first match wins: `#seq · project · task title`, else the project name, else a localized area label (Settings/Update/Dashboard/Terminal/Menu). `#seq` leads so the ellipsis eats the title, not the identifier. `contextDetail` appends one more segment (`dev-3.0 · Nightly digest`). Never fabricated from the app's own name — a line that carries nothing is fabrication by another route."

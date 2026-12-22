@@ -222,6 +222,8 @@ html {
 	/* Agent-to-agent traffic: violet, the only hue no state token owns, so
 	   "one agent wrote to another" never reads as status/error/success. */
 	--agent: 178 152 253;
+	/* The user-profile notification: cyan-teal, between the success green and the accent blue. */
+	--profile: 62 218 218;
 	/* Who speaks in a harness conversation: the user (the accent), the coordinator
 	   (teal) and this task's own agent (orange). Badge ink on its own /15 tint. */
 	--role-user: 69 150 254;
@@ -398,6 +400,7 @@ html {
 	--warning-fill-hover: 82 67 7;
 	/* Agent-to-agent traffic — deepened so violet ink carries on tinted paper. */
 	--agent: 109 40 217;
+	--profile: 0 104 108;
 	/* Speaker roles, deepened past their light-theme hues: ≥ 4.5:1 as 10px badge
 	   ink on their own /15 tint over base (--accent there is only 3.2:1). */
 	--role-user: 7 88 190;
@@ -638,6 +641,11 @@ body, #root {
 [data-streamer="on"] .streamer-private {
 	filter: blur(0.45em);
 	opacity: 0.8;
+}
+
+/* The lit step of a level scale shows through any blur, so the scale goes entirely. */
+[data-streamer="on"] [data-profile-scale] {
+	visibility: hidden;
 }
 
 /* Media variant: QR codes / images need a strong fixed radius — an em-based

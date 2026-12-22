@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const DEV3_HOME = vi.hoisted(() => `${process.env.DEV3_TEST_ROOT}/user-profile`);
 const push = vi.hoisted(() => vi.fn());
-const callers = vi.hoisted(() => new Map<string, { project: { id: string }; task: Record<string, unknown> }>());
+const callers = vi.hoisted(() => new Map<string, { project: { id: string; name?: string }; task: Record<string, unknown> }>());
 
 vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../paths", async (original) => ({ ...await original<typeof import("../paths")>(), DEV3_HOME }));
@@ -25,6 +25,7 @@ import { profilePromptSection, PROFILE_SECTION_HEADING } from "../../shared/user
 const FILE = `${DEV3_HOME}/user-profile.json`;
 const PROMPTS = `${DEV3_HOME}/data/agent-prompts`;
 const set = (params: Record<string, unknown>) => commands["userProfile.set"]({ topic: "databases", level: "expert", reason: "tuned vacuum by hand", isNew: true, sourceTaskId: "own", ...params });
+const origin = { taskId: "t1", taskSeq: 7, taskTitle: "Tune", projectId: "p1", projectName: "Demo" };
 const notices = () => push.mock.calls.filter(([name]) => name === "userProfileNotice").map(([, payload]) => payload);
 
 beforeEach(() => {
@@ -32,7 +33,7 @@ beforeEach(() => {
 	mkdirSync(DEV3_HOME, { recursive: true });
 	push.mockClear();
 	callers.clear();
-	callers.set("own", { project: { id: "p1" }, task: { id: "t1", seq: 7 } });
+	callers.set("own", { project: { id: "p1", name: "Demo" }, task: { id: "t1", seq: 7, title: "Tune" } });
 	callers.set("foreign", { project: { id: "p1" }, task: { id: "t2", seq: 8, foreignCode: true } });
 });
 
@@ -42,10 +43,19 @@ describe("dev3 user-profile over the socket", () => {
 		await set({ topic: "git" });
 		await set({ topic: "git" });
 		expect(notices()).toEqual([
-			{ topic: "databases", level: "expert", reason: "tuned vacuum by hand", first: true, taskId: "t1", projectId: "p1" },
-			{ topic: "git", level: "expert", reason: "tuned vacuum by hand", first: false, taskId: "t1", projectId: "p1" },
+			{ topic: "databases", level: "expert", reason: "tuned vacuum by hand", first: true, ...origin },
+			{ topic: "git", level: "expert", reason: "tuned vacuum by hand", first: false, ...origin },
 		]);
 		expect((await loadUserProfile()).topics.map((topic) => topic.taskSeq)).toEqual([7, 7]);
+	});
+
+	it("sends the level a change replaced", async () => {
+		await set({ level: "working" });
+		const stored = JSON.parse(readFileSync(FILE, "utf8"));
+		stored.topics[0].levelAt = 0;
+		writeFileSync(FILE, JSON.stringify(stored));
+		await set({ level: "expert" });
+		expect(notices()[1]).toMatchObject({ level: "expert", previous: "working", first: false });
 	});
 
 	it.each(["foreign", "nobody", ""])("refuses a write from %s and leaves no file", async (sourceTaskId) => {
