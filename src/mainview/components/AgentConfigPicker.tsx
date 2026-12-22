@@ -687,6 +687,7 @@ function AgentConfigPicker({
 						searchable
 						matchOn="label"
 						searchPlaceholder={t("launch.searchModels")}
+						emptyLabel={t("launch.modelNoMatch")}
 						renderOption={(option) => {
 							const caption = modelCaption(option.value);
 							return (

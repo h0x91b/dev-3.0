@@ -404,6 +404,32 @@ describe("Select — inline search field", () => {
 		expect(screen.getByText("Nothing matches")).toBeInTheDocument();
 	});
 
+	it("matches label and searchText each on its own, never across the seam between them", async () => {
+		const user = userEvent.setup();
+		const captioned: SelectOption[] = [{ value: "opus", label: "Opus", searchText: "OpenRouter" }];
+		render(<InlineHarness initial="opus" opts={captioned} matchOn="label" />);
+		await user.clear(inlineField());
+		await user.keyboard("sope");
+		expect(screen.queryAllByRole("option")).toHaveLength(0);
+	});
+
+	it("does not commit an alwaysShow row on Enter when the query matches nothing else", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		const withAction: SelectOption[] = [
+			{ value: "alpha", label: "Alpha" },
+			{ value: "__action__", label: "+ Connect", alwaysShow: true },
+		];
+		render(<InlineHarness opts={withAction} onChange={onChange} />);
+		await user.clear(inlineField());
+		await user.keyboard("zzz{Enter}");
+		expect(onChange).not.toHaveBeenCalledWith("__action__");
+
+		await user.clear(inlineField());
+		await user.keyboard("alp{Enter}");
+		expect(onChange).toHaveBeenLastCalledWith("alpha");
+	});
+
 	it("keeps an alwaysShow option listed under a query nothing matches, with the empty label above it", async () => {
 		const user = userEvent.setup();
 		const withAction: SelectOption[] = [

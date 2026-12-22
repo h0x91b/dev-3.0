@@ -299,7 +299,18 @@ describe("AgentConfigPicker", () => {
 			await user.click(model());
 			await user.type(screen.getByPlaceholderText("Search models…"), "kimi");
 			expect(screen.getAllByRole("option").map((o) => o.textContent?.trim())).toEqual(["+ Connect a provider…"]);
-			expect(screen.getByText("Nothing matches")).toBeInTheDocument();
+			expect(screen.getByText("No model matches")).toBeInTheDocument();
+		});
+
+		it("does not open Connect a provider on Enter when the query matches no model", async () => {
+			const user = userEvent.setup();
+			render(<RoutedHarness />);
+			await waitFor(() => expect(text(model())).toContain("OpenRouter"));
+
+			await user.click(model());
+			await user.type(screen.getByPlaceholderText("Search models…"), "kimi{Enter}");
+			expect(screen.queryByRole("heading", { name: "Connect a provider" })).toBeNull();
+			expect(screen.getByRole("option", { name: "+ Connect a provider…" })).toBeInTheDocument();
 		});
 
 		it("does not match the Connect row's internal value", async () => {
@@ -309,7 +320,7 @@ describe("AgentConfigPicker", () => {
 
 			await user.click(model());
 			await user.type(screen.getByPlaceholderText("Search models…"), "dev3connect");
-			expect(screen.getByText("Nothing matches")).toBeInTheDocument();
+			expect(screen.getByText("No model matches")).toBeInTheDocument();
 		});
 	});
 });

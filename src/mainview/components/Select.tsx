@@ -422,9 +422,10 @@ function Select({
 		? { value, label: value, custom: true }
 		: undefined;
 	const trimmed = query.trim();
-	const matchText = (o: SelectOption) =>
-		[o.label, matchOn === "label" ? "" : o.value, o.searchText ?? ""].join(" ");
-	const matches = (o: SelectOption, needle: string) => o.alwaysShow || looseIncludes(matchText(o), needle);
+	// Each field on its own: joined, "sope" would find "Opus" + "OpenRouter" across the seam.
+	const matches = (o: SelectOption, needle: string) =>
+		!!o.alwaysShow ||
+		[o.label, matchOn === "label" ? undefined : o.value, o.searchText].some((f) => !!f && looseIncludes(f, needle));
 	const filtered = withSearch && trimmed ? options.filter((o) => matches(o, trimmed)) : options;
 	const typedIsNew = !!(allowCustom && trimmed) &&
 		!options.some((o) => o.value === trimmed || o.label.toLowerCase() === trimmed.toLowerCase());
@@ -441,10 +442,11 @@ function Select({
 	/** Row to highlight for a fresh query: a creatable list highlights nothing
 	 *  unless `preferPrefixMatch` finds a row the query names. */
 	function typingActiveIndex(q: string): number {
-		if (!allowCustom) return 0;
-		if (!preferPrefixMatch) return -1;
 		const needle = q.trim().toLowerCase();
 		const rows = withSearch && needle ? options.filter((o) => matches(o, needle)) : options;
+		// A query nothing matches highlights nothing, so Enter never runs a row kept by `alwaysShow`.
+		if (!allowCustom) return rows.findIndex((o) => !o.alwaysShow);
+		if (!preferPrefixMatch) return -1;
 		const names = (o: SelectOption) => [o.value.toLowerCase(), o.label.toLowerCase()];
 		const exact = rows.findIndex((o) => names(o).includes(needle));
 		return exact >= 0 ? exact : rows.findIndex((o) => names(o).some((n) => n.startsWith(needle)));
@@ -480,7 +482,7 @@ function Select({
 		// matching means "5.5" still lists the shipped "5", and committing
 		// that instead of the typed amount silently changes the value.
 		const typedRow = typedIsNew ? rowOptions.findIndex((o) => o.custom && o.value === trimmed) : -1;
-		const fallback = typedRow >= 0 ? typedRow : 0;
+		const fallback = typedRow >= 0 ? typedRow : rowOptions.findIndex((o) => !o.alwaysShow);
 		commitOption(activeIndex >= 0 ? activeIndex : fallback);
 	}
 
