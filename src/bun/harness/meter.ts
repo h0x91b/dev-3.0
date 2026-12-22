@@ -20,10 +20,11 @@ export interface SoftLimit {
 	window?: number;
 }
 import { type CleanupEvent, type CleanupLimits, type CleanupState, cleanupAfter, cleanupUnder, MAX_BATCHES, MAX_IDLE_REPLIES, MAX_SMALL_BATCHES, NO_CLEANUP } from "./cleanup";
-import { type CallCount, confirmedTokens, type ContextNow, countCall, type LinesOut, type RequestLedger, standsTo } from "./context-projection";
+import { type CallCount, confirmedTokens, type ContextNow, countCall, type LinesOut, modelKeyOf, type RequestLedger, standsTo } from "./context-projection";
 import { type CountedMessage, countModel, messageKey, messageParts, sumOf } from "./context-tokens";
 import { type CutEntry, cutReplies, editedSinceRequest } from "./meter-cut";
 import { SUBAGENT_EXTENSION } from "./subagents";
+import { appendsSystemText, asOnePrompt, nextSystemCut, type PlacedCut, sectionUse, systemTokens, withoutSuperseded } from "./system-cut";
 import { SUBAGENT_TOOL } from "./protocol";
 import type { ExtensionFactory } from "./turn";
 
@@ -223,6 +224,13 @@ export function lastActive(idleSeconds: number | null): string {
 
 const cutOf = (entry: CutEntry) => stampOf(entry as BranchEntry)?.cut ?? null;
 
+/** The system cuts the branch's calls made, in order. */
+const systemCuts = (branch: readonly BranchEntry[]): PlacedCut[] =>
+	branch.flatMap((entry, end) => {
+		const cut = stampOf(entry)?.system;
+		return cut ? [{ from: cut.from, end }] : [];
+	});
+
 /** The local day the newest line still in the context names: a failed call's line is gone, and so is a cut one or a dropped reply's. */
 function toldDay(branch: readonly BranchEntry[], cutFrom: string | null): string | null {
 	const cut = cutReplies(branch as readonly CutEntry[], cutOf, cutFrom);
@@ -284,6 +292,8 @@ const cleanupLimits = (limits: SoftLimit, words: MeterWords, window: number): Cl
 /** What a branch entry means for the cleanup; null for one that means nothing to it. */
 function cleanupEvent(entry: BranchEntry): CleanupEvent | null {
 	if (entry.type === "compaction") return { kind: "compaction" };
+	const stamp = stampOf(entry);
+	if (stamp) return { kind: "fixed", tokens: count(stamp.fixed) };
 	const message = entry.type === "message" ? entry.message : undefined;
 	if (!message) return null;
 	if (message.role === "user") return { kind: "user" };
@@ -527,6 +537,7 @@ const PAUSE_WORDS = {
 	idle: `${MAX_IDLE_REPLIES} replies passed without an edit`,
 	exhausted: "context_list shows too little left to clear",
 	unread: "no usage reading came back",
+	fixed: "which no edit can reach",
 } as const;
 
 /** Where the target is from a projection after an edit, as its error allows: the next reply's usage decides. */
@@ -545,12 +556,15 @@ export function cleanupWords(limits: LineLimits, contextWindow: number | null, n
 	if (limits.words < 7 || contextWindow === null || !now) return measuredCleanupWords(limits, contextWindow);
 	const target = cleanupTargetTokens(limits.soft, contextWindow, limits.words, limits.target);
 	const goal = `${percent(target / contextWindow)}% (${tokens(target)})`;
-	const distance = distanceWords(now, target);
+	const fixed = limits.cleanup?.fixed ?? 0;
+	const distance = fixed > 0 && standsTo(now, target) !== "reached" ? fixedWords(fixed) : distanceWords(now, target);
 	if (limits.cleanup?.phase !== "on") return [measuredCleanupWords(limits, contextWindow), `cleanup target ${goal}: ${distance}`].filter(Boolean).join(" · ");
 	const over = now.tokens / contextWindow >= limits.soft ? `${overWords(limits, contextWindow)}: ` : "";
 	const until = `${over}cleanup on until a reply reads ${goal} or less: ${distance}`;
 	return standsTo(now, target) === "above" ? `${until}: before more work, ${batchWords(limits.words)}` : `${until}; clear nothing more before that, carry on`;
 }
+
+const fixedWords = (fixed: number) => `out of reach, the system instructions and tools alone hold ~${tokens(fixed)}`;
 
 function overWords(limits: LineLimits, contextWindow: number): string {
 	// Limits set in tokens are named in tokens too: a whole percent of the window would blur them.
@@ -571,6 +585,9 @@ function measuredCleanupWords(limits: LineLimits, contextWindow: number | null):
 	if (state.phase === "off") return state.news === "done" ? `cleanup done, target ${share(target)} reached` : null;
 	if (state.phase === "paused") {
 		if (state.news !== "paused" || state.reason === null) return over ? `${limit}, cleanup paused` : null;
+		if (state.reason === "fixed") {
+			return `${lead}cleanup target ${share(target)} is ${fixedWords(state.fixed)}: clear only what you no longer need, carry on with the task, pi compacts by itself if the context fills`;
+		}
 		const early = limits.compactsAt !== null && state.resumeAt >= limits.compactsAt * contextWindow;
 		const resumes = state.reason === "unread" ? "it resumes with the next reading" : state.resumeOnMessage ? "it resumes with the next user message" : early ? "pi compacts by itself if it fills" : `it resumes at ${share(state.resumeAt)}`;
 		return `${lead}cleanup paused ${tokens(state.reading - target)} above its ${percent(target / contextWindow)}% target, ${PAUSE_WORDS[state.reason]}: carry on with the task, ${resumes}`;
@@ -611,9 +628,9 @@ export function softLimitWords(limits: LineLimits, contextWindow: number | null 
 function projectionWords(now: ContextNow, confirmed: number | null, contextWindow: number): string[] {
 	const share = (value: number) => percent(value / contextWindow);
 	return [
-		`context now ~${tokens(now.tokens)} of ${tokens(contextWindow)} tokens (~${share(now.tokens)}%), estimated after your edits ±${tokens(Math.ceil(now.margin / 100) * 100)}`,
+		`context now ~${tokens(now.tokens)} of ${tokens(contextWindow)} tokens (~${share(now.tokens)}%), estimated after ${now.system ? "dev3 took outdated system text out" : "your edits"} ±${tokens(Math.ceil(now.margin / 100) * 100)}`,
 		`~${tokens(Math.max(0, contextWindow - now.tokens))} free`,
-		confirmed === null ? "no confirmed reading yet" : `last confirmed, before them: ${tokens(confirmed)} (${share(confirmed)}%)`,
+		confirmed === null ? "no confirmed reading yet" : `last confirmed, before ${now.system ? "that" : "them"}: ${tokens(confirmed)} (${share(confirmed)}%)`,
 	];
 }
 
@@ -706,12 +723,19 @@ export async function subscriptionProviders(listCredentials: () => Promise<reado
 	return new Set(credentials.filter((credential) => isSubscriptionSignIn(credential.providerId, credential.type)).map((credential) => credential.providerId));
 }
 
-/** Of the lines out now, those a request had sent and none had left out when the branch ended at `index`. */
+/** Of the lines out now, those a request had sent and none had left out when the branch ended at `index`, and the system text cut since. */
 function linesOutSince(branch: readonly BranchEntry[], index: number, out: ReadonlyMap<string, MeterLine>): LinesOut {
 	const until = branch.slice(0, index + 1);
 	const earlier = cutReplies(until as readonly CutEntry[], cutOf);
 	const sent = new Set(until.flatMap(({ message }) => (message?.role === "assistant" ? [key(message)] : [])));
-	return { lines: [...out].flatMap(([reply, line]) => (sent.has(reply) && !earlier.has(reply) ? [line] : [])), counted: (reply) => !earlier.has(messageKey(reply)) };
+	const system = branch.slice(index + 1).reduce((sum, entry) => sum + count(stampOf(entry)?.system?.tokens), 0);
+	return { system, lines: [...out].flatMap(([reply, line]) => (sent.has(reply) && !earlier.has(reply) ? [line] : [])), counted: (reply) => !earlier.has(messageKey(reply)) };
+}
+
+/** Whether the newest finished reply came from another model: this one's cache holds nothing of the conversation. */
+function answeredByAnother(branch: readonly BranchEntry[], modelKey: string | null): boolean {
+	const newest = [...branch].reverse().find(({ message }) => confirmedTokens(message as CountedMessage | undefined) > 0)?.message;
+	return newest !== undefined && modelKeyOf(newest as CountedMessage) !== modelKey;
 }
 
 export interface MeterOptions {
@@ -745,6 +769,7 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 			const modelKey = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null;
 			const current = options.limits?.(modelKey, window) ?? null;
 			const before = current && (options.before?.(modelKey, window) ?? current);
+			const appends = appendsSystemText(ctx.model);
 			const lines = (cutFrom: string | null = null) => {
 				const branch = ctx.sessionManager.getBranch() as unknown as BranchEntry[];
 				const limitsAt = before && limitsAtLines(branch, context, before, window);
@@ -755,7 +780,9 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 					(cut.has(key(reply)) ? out : shown).set(key(reply), line);
 					return cut.has(key(reply));
 				};
-				return { branch, shown, out, limits: limitsAt?.(context.length) ?? null, messages: withMeters(context, meterHidden(branch, context, pricing), window, pricing, limitsAt, styleAtLines(branch, context), stampAtLines(branch, context), isCut) };
+				// After the lines are built: a line takes its timestamp from the message before it, cut or not.
+				const cutSystem = (messages: (MeterMessage | MeterLine)[]) => (appends ? withoutSuperseded(messages as CountedMessage[], branch as readonly CutEntry[], systemCuts(branch)) : (messages as CountedMessage[]));
+				return { branch, shown, out, limits: limitsAt?.(context.length) ?? null, messages: cutSystem(withMeters(context, meterHidden(branch, context, pricing), window, pricing, limitsAt, styleAtLines(branch, context), stampAtLines(branch, context), isCut)) };
 			};
 			let call: CallCount | undefined;
 			if (options.limits) {
@@ -765,11 +792,22 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 				const model = countModel(ctx.model?.id);
 				const { byReply } = stampsByReply(branch);
 				// All but the fresh line: it depends on this count.
-				const counted = countCall(messages.slice(0, -1) as CountedMessage[], branch, model, modelKey, (reply) => byReply.get(key(reply))?.size ?? null, (anchor) => linesOutSince(branch, anchor, out));
+				const earlier = messages.slice(0, -1);
+				const system = appends && options.stamp ? nextSystemCut(earlier, branch as readonly CutEntry[], model, window, cutFrom, answeredByAnother(branch, modelKey)) : null;
+				const sent = !appends ? asOnePrompt(earlier) : system ? withoutSuperseded(earlier, branch as readonly CutEntry[], [{ from: system.from, end: branch.length }]) : earlier;
+				const outSince = (anchor: number): LinesOut => {
+					const since = linesOutSince(branch, anchor, out);
+					return { ...since, system: since.system + (system?.tokens ?? 0) };
+				};
+				const counted = countCall(sent, branch, model, modelKey, (reply) => byReply.get(key(reply))?.size ?? null, outSince, system?.from === null);
+				const target = limits && window ? cleanupTargetTokens(limits.soft, window, limits.words, limits.target) : null;
+				const fixed = systemTokens(asOnePrompt(sent), model) + (counted.request.kinds.tools ?? 0);
+				// A count past the window itself does not describe this model: nothing is concluded from it.
+				const unreachable = target !== null && window !== null && fixed >= target && fixed <= window;
 				const size = (line: MeterLine) => sumOf(messageParts(line, model));
 				const newlyOut = cutFrom === null ? [] : linesOutSince(branch, branch.length - 1, out).lines;
-				call = { ...counted.call, ...(cutFrom === null ? {} : { cut: { from: cutFrom, tokens: newlyOut.reduce((sum, line) => sum + size(line as MeterLine), 0) } }) };
-				if (options.ledger) options.ledger.last = { ...counted.request, scales: counted.scales, lines: new Map([...shown].map(([reply, line]) => [reply, size(line)])), model, modelKey, window, target: limits && window ? cleanupTargetTokens(limits.soft, window, limits.words, limits.target) : null };
+				call = { ...counted.call, ...(system ? { system } : {}), ...(unreachable ? { fixed } : {}), ...(cutFrom === null ? {} : { cut: { from: cutFrom, tokens: newlyOut.reduce((sum, line) => sum + size(line as MeterLine), 0) } }) };
+				if (options.ledger) options.ledger.last = { ...counted.request, scales: counted.scales, lines: new Map([...shown].map(([reply, line]) => [reply, size(line)])), sections: sectionUse(sent, model), model, modelKey, window, target };
 			}
 			await options.stamp?.(ctx.sessionManager.getBranch(), call);
 			return { messages: lines().messages as unknown as typeof event.messages };

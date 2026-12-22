@@ -18,6 +18,8 @@ export interface ChatgptRequest {
 	previousSummary: boolean;
 	/** One hash per part the provider caches by, in order: the instructions with the tools, then each input item. */
 	cache: string[];
+	/** Every system text in it, in order: the instructions, then each `system` or `developer` item. */
+	system: string[];
 }
 
 export interface FakeChatgpt {
@@ -71,6 +73,7 @@ export function startFakeChatgpt(): FakeChatgpt {
 				users: own.map((text) => text.slice(0, 40)),
 				meter: users.filter((text) => text.startsWith("[dev3 meter]")).pop() ?? null,
 				previousSummary: users.some((text) => text.includes("<previous-summary>")),
+				system: [body.instructions ?? "", ...body.input.filter((item) => item.role === "system" || item.role === "developer").map(itemText)].filter(Boolean),
 				cache: [{ instructions: body.instructions, tools: body.tools }, ...body.input].map((part) => Bun.hash(JSON.stringify(part)).toString(36)),
 			};
 			requests.push(entry);

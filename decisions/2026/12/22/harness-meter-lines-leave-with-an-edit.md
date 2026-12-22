@@ -1,5 +1,7 @@
 # Old meter lines leave the request with a context edit, and only then
 
+Extended on 2026-12-22 by `decisions/2026/12/22/superseded-system-text-leaves-the-request.md`: superseded system text goes with the same edit, pinned in the same stamp.
+
 ## Context
 
 Each model call leaves its meter line in every later request. In one long chat `context_list` counted about 13,200 tokens of them out of 214k, all "fixed". Taking them out on any call would re-send the conversation; a `context_edit` or `context_fold` already does that for everything after the earliest entry it changes.

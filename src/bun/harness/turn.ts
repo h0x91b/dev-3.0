@@ -38,11 +38,14 @@ import { turnSkills } from "./skill-catalog";
 import { harnessContextFiles, type InstructionSkip, readUserGlobalInstructions, renderUserGlobalInstructions } from "./instruction-files";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
 import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SUBAGENT_ROLES, SubagentPool, subagentExtension } from "./subagents";
+import { systemSections, systemSectionsExtension, withdrawnProfileExtension } from "./system-sections";
+import { PROFILE_SECTION } from "./system-cut";
+import { loadProfileSection } from "../user-profile-store";
 import { ToolCallAborts } from "./tool-abort";
 import type { HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 import { contextManifest } from "./context-manifest";
 import { responseStyleInstruction, responseStyleReminder } from "../../shared/harness-response-style";
-import { profileReminder } from "../../shared/user-profile";
+import { holdsProfileRecords, profileReminder } from "../../shared/user-profile";
 import { branchForEdit, undoUnsentEdit } from "./edit";
 import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-tool";
 import { DISCUSSION_EXTENSION, discussionExtension, type HarnessDiscussionHost } from "./discussion-tool";
@@ -743,6 +746,7 @@ export function startHarnessTurn(
 		let droppedFiles: { path: string; reason: InstructionSkip; linkTarget?: string }[] = [];
 		mcp = turnMcp(request);
 		const systemParts: HarnessSystemPart[] = [...(request.appendSystemPrompt ?? []), ...(userGlobal.ok ? [{ part: "user-global" as const, text: renderUserGlobalInstructions(userGlobal) }] : [])];
+		const system = systemSections(systemParts);
 		const ledger: RequestLedger = { last: null };
 		// Read on use: the loader resolves the catalog only in `reload` below.
 		const skills = skillLifecycle({ catalog: () => resourceLoader.getSkills().skills, parse: pi.parseFrontmatter, cwd: request.cwd });
@@ -751,7 +755,7 @@ export function startHarnessTurn(
 			agentDir,
 			settingsManager,
 			// Never undefined: pi would then discover an `APPEND_SYSTEM.md` in the agent dir or the project.
-			appendSystemPrompt: systemParts.map((part) => part.text),
+			appendSystemPrompt: system.addendum,
 			...harnessLoaderSources(request.extensionPaths),
 			agentsFilesOverride: (base) => {
 				droppedFiles = [];
@@ -769,6 +773,7 @@ export function startHarnessTurn(
 			// The CLI adds these itself; the SDK does not (docs/sdk.md).
 			extensionFactories: [
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
+				{ name: "dev3-system-sections", factory: systemSectionsExtension(system.sections) },
 				// A subagent cannot ask the user: a question is its answer to the parent.
 				...(request.subagent ? [] : [{ name: ASK_USER_EXTENSION, factory: askUserExtension((call) => askUser?.(call) ?? Promise.resolve({ ok: false, error: "Nobody can be asked in this turn" })) }]),
 				...(children
@@ -845,12 +850,13 @@ export function startHarnessTurn(
 							{ name: SKILLS_EXTENSION, factory: skills.factory },
 						]),
 				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined, runsOwnWindow) },
+				...(holdsProfileRecords(system.sections[PROFILE_SECTION] ?? "") ? [{ name: "dev3-withdrawn-profile", factory: withdrawnProfileExtension(async () => !holdsProfileRecords(await loadProfileSection(false))) }] : []),
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
 				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, ledger, stamp: async (branch, call) => {
 					const idle = request.taskWatch && callTaskWatch && !request.subagent ? await askUserIdle(callTaskWatch) : undefined;
 					sessionManager.appendCustomEntry(STAMP_ENTRY_TYPE, meterStamp(branch, Date.now(), turnAt, idle, call));
 					stamped();
-					if (call?.cut) onEvent({ type: METER_CUT });
+					if (call?.cut || call?.system) onEvent({ type: METER_CUT });
 				} }) },
 			],
 		});
@@ -1116,7 +1122,7 @@ export function startHarnessTurn(
 		}
 		if (request.planned) {
 			await dropOldCompactRequest(session, request.planned);
-			await resumeBatch(session, cancel.signal, prepare);
+			await resumeBatch(session, cancel.signal, prepare, system.sections);
 		} else if (request.compact) await session.compact(request.compact.instructions || undefined);
 		else if (request.continuation) {
 			await session.sendCustomMessage({ customType: "dev3-crash-continuation", content: CONTINUATION_MESSAGE, display: true }, { triggerTurn: true });

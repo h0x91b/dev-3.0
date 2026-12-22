@@ -1,5 +1,7 @@
 # A topic fold leaves pi's system messages in place
 
+Extended on 2026-12-22 by `decisions/2026/12/22/superseded-system-text-leaves-the-request.md`: a system message still keeps its place in the session, but the request leaves out the section versions a later one replaced.
+
 ## Context
 
 `context_fold` answered "Queued the fold … It takes effect from your next call", yet the fold never applied: `context_list` still listed the turns and `context_read <from>/topic` said "is not a folded topic". It was first seen right after a stopped `compact`, so the abort was suspected.
