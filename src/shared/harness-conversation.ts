@@ -317,6 +317,8 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				returned: boolean;
 				/** The model takes no image from a tool in this chat: later ones are left out too. */
 				toolImages: boolean;
+				/** The request held more images than the provider takes: the oldest are left out. */
+				tooMany: boolean;
 				blocks: [{ kind: "text"; text: string }];
 				error?: never;
 				stopped?: never;

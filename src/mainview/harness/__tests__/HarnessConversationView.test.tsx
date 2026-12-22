@@ -3120,12 +3120,12 @@ describe("composer commands and skills (H8 item 6)", () => {
 	});
 
 	it("tells the user which image was left out, in place of the provider's refusal (review 2864)", async () => {
-		const left = (id: string, attached: boolean, toolImages: boolean) => ({ id, at: "t", role: "images-left-out" as const, attached, returned: !attached, toolImages, blocks: [{ kind: "text" as const, text: "dev3: for the model" }] as [{ kind: "text"; text: string }] });
+		const left = (id: string, attached: boolean, toolImages: boolean) => ({ id, at: "t", role: "images-left-out" as const, attached, returned: !attached, toolImages, tooMany: false, blocks: [{ kind: "text" as const, text: "dev3: for the model" }] as [{ kind: "text"; text: string }] });
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: [
 			{ id: "u", at: "t", role: "user", text: "look" },
 			{ id: "e", at: "t", role: "assistant", blocks: [], error: "400 no images please" },
 			{ id: "s", at: "t", role: "user", text: "mind the margins", steered: true },
-			left("n1", true, false), left("n2", false, false), left("n3", false, true),
+			left("n1", true, false), left("n2", false, false), left("n3", false, true), { ...left("n4", true, false), tooMany: true },
 			{ id: "a", at: "t", role: "assistant", blocks: [{ kind: "text", text: "Done" }] },
 		] }));
 		renderView();
@@ -3134,6 +3134,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 			"The provider refused one or more images you attached, so the model did not see them. Attach them in another format or size, or pick another model.",
 			"The provider refused one or more images from tools, so the model did not see them.",
 			"The provider refuses images from tools for this model, so dev3 leaves them out. Images you attach are still sent.",
+			"The chat holds more images than the provider takes at once, so the model no longer sees the oldest ones.",
 		]);
 		expect(screen.queryByText(/no images please/)).not.toBeInTheDocument();
 		expect(screen.queryByText("dev3: for the model")).not.toBeInTheDocument();

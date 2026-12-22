@@ -58,7 +58,7 @@ describe("planned chat restart", () => {
 				{ type: "run-end", at: time, runId, outcome: "error", error: "fetch failed" } as LedgerRecord,
 			];
 			const failed = (id: string, error: string): HarnessTranscriptMessage => ({ id, at: time, role: "assistant", blocks: [], error });
-			const notice: HarnessTranscriptMessage = { id: "n", at: time, role: "images-left-out", attached: true, returned: false, toolImages: false, blocks: [{ kind: "text", text: "left out" }] };
+			const notice: HarnessTranscriptMessage = { id: "n", at: time, role: "images-left-out", attached: true, returned: false, toolImages: false, tooMany: false, blocks: [{ kind: "text", text: "left out" }] };
 			const recovery = recoveryFor(dir, run, [{ id: "u", at: time, role: "user", text: "look" }, failed("e1", "400 no images"), notice, failed("e2", "fetch failed")]);
 			expect(recovery).toMatchObject({ view: { action: "retry", reason: "provider" }, plan: { automatic: true, entryId: "u" } });
 		} finally {

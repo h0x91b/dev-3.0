@@ -2282,6 +2282,14 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const afterWebp = await later("after-webp", "fake-refuse-webp", { prompt: "what is this", ...attach("unsuitable.png") });
 		const afterSize = await later("after-size", "fake-refuse-size", { prompt: "what is this", ...attach("unsuitable.png") });
 		const afterWrapped = await later("after-wrapped", "fake-refuse-wrapped", { prompt: "what is this", ...attach("unsuitable.png") });
+		// One image a request: the first is answered, then each newer one takes its place.
+		writePng(join(workDir, "third.png"), 11);
+		const counted: { outcome: string; last: boolean[] }[] = [];
+		for (const name of ["unsuitable.png", "valid.png", "third.png"]) {
+			const turn = await observe(worker, request({ sessionId: "counted", model: { provider: "fake", id: "fake-refuse-second" }, prompt: "and this?", ...attach(name) }));
+			const raw = turn.requests[turn.requests.length - 1].raw.join("");
+			counted.push({ outcome: turn.result.outcome, last: ["unsuitable.png", "valid.png", "third.png"].map((each) => raw.includes(png(each))) });
+		}
 		const stuckTold = await notices("stuck");
 		// A steer sent while the refused request is out: pi goes on with it by itself, and the notice goes along.
 		const steeredRequest = request({ sessionId: "steered", model: { provider: "fake", id: "fake-refuse-tool-image" }, prompt: "read the png" });
@@ -2303,6 +2311,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			stored,
 			stuckTold,
 			steered,
+			counted,
 			later: { afterTool, afterWebp, afterSize, afterWrapped },
 		};
 	},

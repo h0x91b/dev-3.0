@@ -147,6 +147,7 @@ export const FAKE_MODELS = [
 	"fake-vision",
 	"fake-refuse-image",
 	"fake-refuse-tool-image",
+	"fake-refuse-second",
 	...Object.keys(FAKE_UNSUITABLE),
 	"fake-slow",
 	"fake-batch",
@@ -386,6 +387,9 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			if (body.model === "fake-refuse-tool-image" && requests[requests.length - 1].raw.some((message) => message.includes('"image_url"') && message.includes("Attached image(s) from tool result:"))) {
 				await options.beforeImageRefusal?.();
 				return Response.json({ error: { message: FAKE_IMAGE_REFUSAL } }, { status: 400 });
+			}
+			if (body.model === "fake-refuse-second" && requests[requests.length - 1].raw.join("").split('"image_url":{').length > 2) {
+				return Response.json({ error: { message: "At most 1 image(s) may be provided in one request." } }, { status: 400 });
 			}
 			if (FAKE_UNSUITABLE[body.model] && options.unsuitableImagePath) {
 				const unsuitable = readFileSync(options.unsuitableImagePath).toString("base64");
@@ -699,7 +703,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 						: text(`no mcp tools; offered: ${offered.join(",")}`);
 			} else if (body.model === "fake-refuse-tool-image" && !afterTool && messageText(messages[promptIndex]).startsWith("read")) {
 				parts = toolCalls([{ name: "read", args: { path: options.imagePath ?? "missing.png" } }]);
-			} else if (afterTool || body.model === "fake-refuse-tool-image" || FAKE_UNSUITABLE[body.model] || body.model === "fake-text" || body.model === "fake-vision" || body.model === "fake-slow" || body.model === "fake-reasoning") {
+			} else if (afterTool || body.model === "fake-refuse-tool-image" || body.model === "fake-refuse-second" || FAKE_UNSUITABLE[body.model] || body.model === "fake-text" || body.model === "fake-vision" || body.model === "fake-slow" || body.model === "fake-reasoning") {
 				parts = text(`done after ${messages.length} messages`);
 			} else if (body.model === "fake-read-big") {
 				// A summary request has no tools.

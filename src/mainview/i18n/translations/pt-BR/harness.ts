@@ -477,6 +477,7 @@ const harness = {
 	"harness.attachedImageLeftOut": "O provedor recusou uma ou mais imagens que você anexou, então o modelo não as viu. Anexe-as em outro formato ou tamanho, ou escolha outro modelo.",
 	"harness.toolImageLeftOut": "O provedor recusou uma ou mais imagens de ferramentas, então o modelo não as viu.",
 	"harness.toolImagesLeftOut": "O provedor não aceita imagens de ferramentas para este modelo, então o dev3 as omite. As imagens que você anexa continuam sendo enviadas.",
+	"harness.oldestImagesLeftOut": "O chat tem mais imagens do que o provedor aceita de uma vez, então o modelo não vê mais as mais antigas.",
 	"harness.closedDuringReply": "O dev3 fechou antes de terminar a resposta",
 	"harness.workerStopped": "O agente parou de responder",
 	"harness.connectionFailed": "O serviço não respondeu",

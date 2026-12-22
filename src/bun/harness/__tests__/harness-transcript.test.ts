@@ -526,7 +526,7 @@ it("shows the user which images a refusal left out, in order", async () => {
 	const dir = session([header, user("u1", null, "look"), JSON.stringify({ ...note, id: "n", parentId: "u1" }), assistant("a", "n", [{ type: "text", text: "Done" }])]);
 	const messages = await readHarnessTranscript(dir, SESSION);
 	expect(messages.map((message) => message.id)).toEqual(["u1", "n", "a"]);
-	expect(messages[1]).toEqual({ id: "n", at: at(2), role: "images-left-out", attached: true, returned: false, toolImages: false, blocks: [{ kind: "text", text: "dev3: left out" }] });
+	expect(messages[1]).toEqual({ id: "n", at: at(2), role: "images-left-out", attached: true, returned: false, toolImages: false, tooMany: false, blocks: [{ kind: "text", text: "dev3: left out" }] });
 });
 
 describe("compaction and skill commands in the transcript (H8 item 6)", () => {

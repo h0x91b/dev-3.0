@@ -3,7 +3,7 @@ import { transientFailure } from "./retry";
 import type { ExtensionFactory } from "./turn";
 
 type Block = { type?: string; text?: unknown; data?: unknown; [key: string]: unknown };
-type Message = { role?: string; content?: unknown; stopReason?: string; errorMessage?: string; provider?: string; model?: string; customType?: string; details?: unknown; timestamp?: number };
+type Message = { role?: string; content?: unknown; stopReason?: string; errorMessage?: string; provider?: string; model?: string; customType?: string; details?: unknown; timestamp?: number; toolCallId?: string };
 type ModelRef = { provider: string; id: string };
 
 /** What the model reads in place of an image it cannot take. */
@@ -40,41 +40,50 @@ const ONE_IMAGE = new RegExp([
 	String.raw`\bmedia_type: input should be 'image/`,
 	String.raw`\bimage does not match the provided media type\b`,
 	String.raw`\bnot represent a valid image\b`,
-	String.raw`\b(?:too many images|at most \d+ images?)\b`,
 	String.raw`\bimages? (?:exceeds?|(?:is|are) too (?:large|big|small))\b`,
 	String.raw`\b(?:could not|cannot|unable to|failed to) (?:process|decode|read|download) (?:the |this |your |input )*images?\b`,
 	String.raw`\bimage was specified using the\b`,
 ].join("|"), "i");
 
-/** What a provider's error says about images: `every` it takes none there, `one` is unsuitable, null when it is no image refusal. */
-export function imageRefusal(error: string | undefined): "every" | "one" | null {
+/** Each image is fine; the request holds more than the provider takes. */
+const TOO_MANY = /\b(?:too many images|(?:at most|more than) \d+ images?)\b/i;
+
+/** What a provider's error says about images: `every` it takes none there, `one` is unsuitable, `many` are too many, null when it is no image refusal. */
+export function imageRefusal(error: string | undefined): "every" | "one" | "many" | null {
 	if (!error) return null;
 	// Before the transient check: llama.cpp answers "image input is not supported" with a 500.
 	if (EVERY_IMAGE.test(error)) return "every";
-	return ONE_IMAGE.test(error) && !transientFailure(error) ? "one" : null;
+	if (transientFailure(error)) return null;
+	return TOO_MANY.test(error) ? "many" : ONE_IMAGE.test(error) ? "one" : null;
 }
 
 export interface ImagesLeftOut {
 	provider: string;
 	model: string;
-	/** The images this refusal took out (`keyOf`). */
+	/** The images this refusal took out (`Image.key`, or `Image.id` over a count limit). */
 	images: string[];
 	/** How many of them the user attached, and how many came from a tool or an extension. */
 	attached: number;
 	returned: number;
 	/** The model takes no image from a tool: later ones stay out too. An image the user attaches is always tried. */
 	toolImages: boolean;
+	/** The request held too many images: these were the oldest. */
+	tooMany: boolean;
 }
 
 interface Image {
+	/** What a refusal of the image itself takes out: for a tool's, its bytes, so reading the file again is no new try. */
 	key: string;
+	/** This one appearance of it, which a count limit takes out: read again, it is the newest. */
+	id: string;
 	role: string;
 }
 
-/** A tool's image is known by its bytes, so reading the file again is no new try; the user's also by its message, so attaching it again is. */
-function keyOf(message: Message, block: Block): string {
+function imageOf(message: Message, block: Block): Image {
 	const hash = createHash("sha256").update(String(block.data ?? "")).digest("hex").slice(0, 24);
-	return message.role === "user" ? `${message.timestamp ?? ""}:${hash}` : hash;
+	// The user attaching the same picture again is a new try. pi may restamp an extension's message, so its bytes must do.
+	const id = message.role === "user" ? `${message.timestamp ?? ""}:${hash}` : message.role === "toolResult" ? `${message.toolCallId ?? message.timestamp ?? ""}:${hash}` : hash;
+	return { key: message.role === "user" ? id : hash, id, role: message.role as string };
 }
 
 const carriesImages = (message: Message) => (message.role === "user" || message.role === "toolResult" || message.role === "custom") && Array.isArray(message.content);
@@ -87,7 +96,7 @@ function noticeOf(message: Message, model: ModelRef): ImagesLeftOut | null {
 
 /**
  * What `model`'s refusals in this history leave out, replayed in order. A refusal is about the images the model had not
- * answered before, a tool's ahead of the user's; a notice then settles what it took out. `untold`: no notice says it yet.
+ * answered before, a tool's ahead of the user's; one of their number, about the oldest. A notice then settles what it took out. `untold`: no notice says it yet.
  */
 function replay(messages: readonly Message[], model: ModelRef): { isOut: (image: Image) => boolean; untold: ImagesLeftOut | null } | null {
 	const ours = (message: Message) => message.role === "assistant" && message.provider === model.provider && message.model === model.id;
@@ -96,15 +105,24 @@ function replay(messages: readonly Message[], model: ModelRef): { isOut: (image:
 
 	const out = new Set<string>();
 	let toolImages = false;
-	const isOut = (image: Image) => out.has(image.key) || (toolImages && image.role === "toolResult");
+	const isOut = (image: Image) => out.has(image.key) || out.has(image.id) || (toolImages && image.role === "toolResult");
 	const accepted: Image[] = [];
 	let fresh: Image[] = [];
-	let untold: Image[] = [];
+	let untold: { mark: string; role: string }[] = [];
+	let tooMany = false;
 	let toolImagesTold = false;
 	for (const message of messages) {
 		const refused = refusalOf(message);
 		const notice = noticeOf(message, model);
-		if (refused) {
+		if (refused === "many") {
+			// Half of them, so a long chat at its limit is not refused again for each new image.
+			const held = [...accepted, ...fresh].filter((image) => !isOut(image));
+			for (const image of held.slice(0, Math.ceil(held.length / 2))) {
+				out.add(image.id);
+				untold.push({ mark: image.id, role: image.role });
+				tooMany = true;
+			}
+		} else if (refused) {
 			const sent = fresh.filter((image) => !isOut(image));
 			const unseen = sent.filter((image) => !accepted.some((seen) => seen.key === image.key));
 			const suspects = [unseen, sent, accepted.filter((image) => !isOut(image))].find((images) => images.length > 0) ?? [];
@@ -112,14 +130,15 @@ function replay(messages: readonly Message[], model: ModelRef): { isOut: (image:
 			const left = tools.length > 0 ? tools : suspects;
 			if (refused === "every" && tools.length > 0 && !accepted.some((image) => image.role === "toolResult")) toolImages = true;
 			for (const image of left) out.add(image.key);
-			untold.push(...left);
+			untold.push(...left.map((image) => ({ mark: image.key, role: image.role })));
 		} else if (notice) {
 			// What the notice recorded stands: the agent may have folded away the image it was about since.
-			for (const image of untold) out.delete(image.key);
+			for (const image of untold) out.delete(image.mark);
 			for (const key of notice.images) out.add(key);
 			toolImagesTold ||= notice.toolImages === true;
 			toolImages = toolImagesTold;
 			untold = [];
+			tooMany = false;
 		} else if (ours(message)) {
 			// A reply that began proves the provider took the images, even when it was stopped or cut off.
 			const failed = message.stopReason === "error" || message.stopReason === "aborted";
@@ -127,13 +146,13 @@ function replay(messages: readonly Message[], model: ModelRef): { isOut: (image:
 			accepted.push(...fresh.filter((image) => !isOut(image)));
 			fresh = [];
 		} else if (carriesImages(message)) {
-			for (const block of message.content as Block[]) if (block.type === "image") fresh.push({ key: keyOf(message, block), role: message.role as string });
+			for (const block of message.content as Block[]) if (block.type === "image") fresh.push(imageOf(message, block));
 		}
 	}
 	const attached = untold.filter((image) => image.role === "user").length;
 	return {
 		isOut,
-		untold: untold.length === 0 ? null : { provider: model.provider, model: model.id, images: [...new Set(untold.map((image) => image.key))], attached, returned: untold.length - attached, toolImages },
+		untold: untold.length === 0 ? null : { provider: model.provider, model: model.id, images: [...new Set(untold.map((image) => image.mark))], attached, returned: untold.length - attached, toolImages, tooMany },
 	};
 }
 
@@ -146,9 +165,10 @@ export function untoldImages(messages: readonly unknown[], model: ModelRef | und
 export function imagesLeftOutMessage(details: ImagesLeftOut): { customType: string; content: string; display: true; details: ImagesLeftOut } {
 	const from = [details.attached > 0 ? "the user attached" : "", details.returned > 0 ? "a tool returned" : ""].filter(Boolean).join(" and ");
 	const later = details.toolImages ? " It takes no images from tools." : "";
+	const what = details.tooMany ? "The chat holds more images than the provider takes at once, so you no longer see the oldest ones." : `The provider refused images ${from}, so you do not see them.`;
 	return {
 		customType: IMAGES_LEFT_OUT_TYPE,
-		content: `dev3: The provider refused images ${from}, so you do not see them.${later} Continue answering the last user message.`,
+		content: `dev3: ${what}${later} Continue answering the last user message.`,
 		display: true,
 		details,
 	};
@@ -167,7 +187,7 @@ export function withoutRefusedImages<T>(messages: readonly T[], model: ModelRef 
 		const content: Block[] = [];
 		let changed = false;
 		for (const block of message.content as Block[]) {
-			if (block.type !== "image" || !plan.isOut({ key: keyOf(message, block), role: message.role as string })) {
+			if (block.type !== "image" || !plan.isOut(imageOf(message, block))) {
 				content.push(block);
 				continue;
 			}

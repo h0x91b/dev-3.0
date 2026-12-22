@@ -1375,8 +1375,9 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 			return (
 				<StreamRow key={key} {...timeOf(message.at)} glyph={speaker("dev3")} entries={message.id}>
 					<div className="flex flex-col gap-1 text-sm text-fg-2" data-testid="harness-images-left-out">
-						{message.attached && <p>{t("harness.attachedImageLeftOut")}</p>}
-						{message.returned && <p>{t(message.toolImages ? "harness.toolImagesLeftOut" : "harness.toolImageLeftOut")}</p>}
+						{message.tooMany && <p>{t("harness.oldestImagesLeftOut")}</p>}
+						{message.attached && !message.tooMany && <p>{t("harness.attachedImageLeftOut")}</p>}
+						{message.returned && !message.tooMany && <p>{t(message.toolImages ? "harness.toolImagesLeftOut" : "harness.toolImageLeftOut")}</p>}
 					</div>
 				</StreamRow>
 			);

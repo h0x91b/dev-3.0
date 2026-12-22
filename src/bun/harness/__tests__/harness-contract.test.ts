@@ -1630,7 +1630,7 @@ describe("features the chunk must carry", () => {
 	it("sends an image the user attaches after a refusal, whichever image was refused, and tells the user what was left out (review 2864)", () => {
 		type Notice = { attached: boolean; returned: boolean; toolImages: boolean };
 		type Later = { refused: { outcome: string; requests: number; retries: number }; told: Notice[]; valid: { outcome: string; sent: boolean[]; others: boolean }; toldAfter: Notice[] };
-		const out = output<{ stuckTold: Notice[]; steered: { lastText: string }; later: Record<"afterTool" | "afterWebp" | "afterSize" | "afterWrapped", Later> }>("image-refusal");
+		const out = output<{ stuckTold: Notice[]; steered: { lastText: string }; counted: unknown; later: Record<"afterTool" | "afterWebp" | "afterSize" | "afterWrapped", Later> }>("image-refusal");
 		const valid = { outcome: "settled", sent: [true], others: false };
 		const tool = [{ attached: false, returned: true, toolImages: true }];
 		const attached = [{ attached: true, returned: false, toolImages: false }];
@@ -1644,6 +1644,7 @@ describe("features the chunk must carry", () => {
 		// A steer that waits while the provider refuses: one next call takes both, and the user is still told.
 		const none = { image: false, leftOut: false };
 		expect(out.steered).toMatchObject({ outcome: "settled", sent: [none, { image: true, leftOut: false }, { image: false, leftOut: true }], rows: ["user", "assistant", "assistant", "user", "images-left-out", "assistant"] });
+		expect(out.counted).toEqual([[true, false, false], [false, true, false], [false, false, true]].map((last) => ({ outcome: "settled", last })));
 		expect(out.steered.lastText).toContain("done after");
 	});
 

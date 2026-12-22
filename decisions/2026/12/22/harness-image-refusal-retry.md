@@ -10,10 +10,11 @@ Three requests to Bedrock `converse` (us-west-2) on 2026-12-22, each with a synt
 
 ## 3. Decision
 
-`src/bun/harness/image-refusal.ts` replays the chat's history per provider and model. `imageRefusal` tells a refusal of images as such (`every`) from one about a single image's format, size or bytes (`one`); a wording it cannot place counts as `one`. What a refusal takes out:
+`src/bun/harness/image-refusal.ts` replays the chat's history per provider and model. `imageRefusal` tells a refusal of images as such (`every`) from one about a single image's format, size or bytes (`one`) and one about their number (`many`); a wording it cannot place counts as `one`. What a refusal takes out:
 
 - Only images the model had not answered before, a tool's first. If the request without them is refused too, the user's go next. Images it answered before go only when nothing newer explains the refusal.
 - After an `every` refusal of a tool's image, later tool images stay out too, unless the model took one before.
+- After a `many` refusal, the older half of the images; the newest is always sent.
 - An image the user attaches later is always sent once, whatever was refused before it.
 
 Each refusal that takes something out adds a `dev3-images-left-out` message: the chat shows it to the user (role `images-left-out`), its text tells the model, and its details hold the images' hashes, so a later context edit cannot shift the blame to another image. `turn.ts` queues that message as the refusal lands, so it sends the turn on together with any waiting steer, up to `MAX_IMAGE_RETRIES` times. Another model never reads it. Those refusals leave no `blocked`, `failed` or `partial` mark, and `TurnRetries.hold` keeps pi from retrying the refusal itself until the notice goes out (`forgive`), so a network failure afterwards still gets the automatic retries and recovery, and a crash later in the turn still continues (`canContinue`). The session keeps the images, and another model of the chat still gets them. The catalog stays as it is.

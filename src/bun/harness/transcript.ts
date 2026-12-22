@@ -307,7 +307,7 @@ export function toCustomMessage(entry: SessionEntry): HarnessTranscriptMessage |
 	}
 	if (entry.customType === IMAGES_LEFT_OUT_TYPE && typeof entry.content === "string") {
 		const details = entry.details as Partial<ImagesLeftOut> | undefined;
-		return { id: entry.id, at: entry.timestamp ?? "", role: "images-left-out", attached: Number(details?.attached) > 0, returned: Number(details?.returned) > 0, toolImages: details?.toolImages === true, blocks: [{ kind: "text", text: entry.content }] };
+		return { id: entry.id, at: entry.timestamp ?? "", role: "images-left-out", attached: Number(details?.attached) > 0, returned: Number(details?.returned) > 0, toolImages: details?.toolImages === true, tooMany: details?.tooMany === true, blocks: [{ kind: "text", text: entry.content }] };
 	}
 	if (entry.customType !== APPROVAL_MESSAGE_TYPE) return null;
 	const details = entry.details as Partial<ApprovalDetails> | undefined;

@@ -54,10 +54,15 @@ describe("imageRefusal", () => {
 		"Invalid MIME type. Only image types are supported.",
 		"Unsupported MIME type: image/bmp",
 		"Provided image is not valid.",
-		"Too many images in request: 101 > 100",
-		"At most 5 image(s) may be provided in one prompt.",
 		"You uploaded an unsupported image. Please make sure your image is valid.",
 	])("takes %j as this image only", (error) => expect(imageRefusal(error)).toBe("one"));
+
+	it.each([
+		"Too many images in request: 101 > 100",
+		"400 At most 5 image(s) may be provided in one prompt.",
+		"messages: too many images and documents: 101 > 100",
+		"cannot accept more than 20 images per request",
+	])("takes %j as too many images", (error) => expect(imageRefusal(error)).toBe("many"));
 
 	it.each([
 		undefined,
@@ -138,6 +143,19 @@ describe("what a refusal leaves out", () => {
 		const cut = (stopReason: string, errorMessage?: string) => ({ ...reply(), stopReason, errorMessage });
 		expect(sent([user("good"), cut("aborted"), user("huge"), refusal(WEBP)])).toEqual(["good"]);
 		expect(sent([user("good"), cut("error", "fetch failed"), user("huge"), refusal(WEBP)])).toEqual(["good"]);
+	});
+
+	it("leaves out the oldest images over a count limit and always sends the newest", () => {
+		const LIMIT = "400 At most 1 image(s) may be provided in one request.";
+		const history: unknown[] = [user("a"), reply(), user("b"), refusal(LIMIT)];
+		expect(sent(history)).toEqual(["b"]);
+		expect(untoldImages(history, model)).toMatchObject({ attached: 1, returned: 0, tooMany: true, toolImages: false });
+		history.push(notice(history), reply(), tool("c"), refusal(LIMIT));
+		expect(sent(history)).toEqual(["c"]);
+		history.push(notice(history), reply());
+		// Reading an image again brings it back as the newest one.
+		expect(sent([...history, tool("d"), refusal(LIMIT), tool("c")])).toEqual(["d", "c"]);
+		expect(sent([user("a", "b"), refusal(LIMIT)])).toEqual(["b"]);
 	});
 
 	it("falls back to the images accepted before when no new one explains the refusal", () => {
