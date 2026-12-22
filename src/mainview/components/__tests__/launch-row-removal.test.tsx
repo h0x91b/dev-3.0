@@ -18,6 +18,8 @@ vi.mock("../../rpc", () => ({
 		request: {
 			...mocks,
 			getSystemMemory: vi.fn().mockResolvedValue(null),
+			getProjectClaudeLogin: vi.fn().mockResolvedValue({ configDir: null, identity: null }),
+			getAgentRateLimits: vi.fn().mockResolvedValue(null),
 			checkAgentAvailability: vi.fn().mockResolvedValue([]),
 			markAgentRequestShown: vi.fn().mockResolvedValue({ autoApproveAt: null }),
 			modelCatalogGet: vi.fn().mockResolvedValue({ providers: [], models: [] }),
@@ -104,8 +106,8 @@ beforeEach(() => {
 	let release: (value: unknown) => void = () => {};
 	const opusList = new Promise((resolve) => (release = resolve));
 	releaseOpusList = () => act(async () => release({ status: "resolved", models: [opus] }));
-	mocks.getAgentLiveModels.mockImplementation(({ accountId }: { accountId?: string }) =>
-		accountId === "acct-max" ? opusList : Promise.resolve({ status: "resolved", models: [astra] }),
+	mocks.getAgentLiveModels.mockImplementation(({ agentId, accountId }: { agentId: string; accountId?: string }) =>
+		accountId === "acct-max" ? opusList : Promise.resolve({ status: "resolved", models: agentId === DEV3_AGENT.id ? [astra] : [] }),
 	);
 });
 
@@ -269,10 +271,11 @@ it("keeps the newest favorite's answer when an older one answers later during a 
 
 it.each([false, true])("applies a dev3 favorite from another agent's row, unless its account was removed meanwhile (removed: %s)", async (removed) => {
 	const claude = { id: "builtin-claude", name: "Claude", baseCommand: "claude", configurations: [{ id: "c-default", name: "Default" }], defaultConfigId: "c-default" } as CodingAgent;
-	const onClaude = { ...settings, defaultLaunchAgentId: claude.id, defaultLaunchConfigId: "c-default" } as GlobalSettings;
+	const onClaude = { ...settings, defaultAgentId: claude.id, defaultConfigId: "c-default", defaultLaunchAgentId: claude.id, defaultLaunchConfigId: "c-default" } as GlobalSettings;
 	const user = userEvent.setup();
 	render(<I18nProvider><LaunchVariantsModal task={task} project={project} targetStatus="in-progress" agents={[claude, DEV3_AGENT]} globalSettings={onClaude} dispatch={vi.fn()} onClose={vi.fn()} /></I18nProvider>);
 	await user.click(await screen.findByRole("button", { name: "Favorites" }));
+	expect(document.getElementById("variant-0-harness")).toHaveTextContent("Claude");
 	await waitFor(() => expect(mocks.getAgentLiveModels).toHaveBeenCalled());
 	await user.click(await screen.findByRole("menuitemradio", { name: /opus/i }));
 	await waitFor(() => expect(mocks.getAgentLiveModels).toHaveBeenCalledWith({ agentId: DEV3_AGENT.id, accountId: "acct-max" }));
