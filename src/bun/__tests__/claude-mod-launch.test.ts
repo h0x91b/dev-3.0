@@ -116,6 +116,20 @@ it("never leaves a session resumed without the mod looking connected through its
 	expect(readClaudeInboxLink(session, home)).toBeNull();
 });
 
+it("starts Claude with its usual command when the check of the mod hangs, after two short waits", async () => {
+	vi.useFakeTimers();
+	const kill = vi.fn();
+	try {
+		vi.mocked(spawn).mockImplementation((() => ({ stdout: new ReadableStream(), stderr: new ReadableStream(), exited: new Promise(() => {}), kill })) as never);
+		const started = applyAgentHooksToCommand(folder, "claude", "claude --model x 'go'", { env: { CLAUDE_CONFIG_DIR: config } });
+		await vi.advanceTimersByTimeAsync(6_000);
+		expect(await started).toBe("claude --model x 'go'");
+		expect(kill).toHaveBeenCalledTimes(2);
+	} finally {
+		vi.useRealTimers();
+	}
+});
+
 it("finds the key in any policy file, a drop-in and a binary one included", () => {
 	const managed = join(home, "managed");
 	mkdirSync(join(managed, "managed-settings.d"), { recursive: true });
