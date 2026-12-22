@@ -14,6 +14,7 @@ import { hookMoveKeepsCustomColumn } from "../shared/agent-hooks";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
 import { moveTask } from "./rpc-handlers";
+import { noteAgentTurnEnded } from "./turn-end-feed";
 import { recordTaskActivity } from "./task-activity";
 import { raiseTurnAttention, withdrawTurnAttention } from "./turn-attention";
 
@@ -48,7 +49,10 @@ export function applyHarnessTurnChange(ids: { projectId: string; taskId: string 
 			const task = await data.getTask(project, harnessOwnerTaskId(ids.taskId));
 			if (ownsCard(task, ids.taskId)) await applyMove(project, task, change);
 		})
-		.catch((error) => log.warn("Could not move a harness task's card", { taskId: ids.taskId.slice(0, 8), change: change.kind, error: String(error) }));
+		.catch((error) => log.warn("Could not move a harness task's card", { taskId: ids.taskId.slice(0, 8), change: change.kind, error: String(error) }))
+		.finally(() => {
+			if (change.kind === "ended" || change.kind === "question-closed") noteAgentTurnEnded();
+		});
 }
 
 /** A card in Agent is Working whose turn no longer runs anywhere: dev3 died during it, or none ever ran. */

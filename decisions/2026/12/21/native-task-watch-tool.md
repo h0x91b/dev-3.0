@@ -1,5 +1,7 @@
 # Native task_watch tool and attention digest for dev3 Agent coordinators
 
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/coordinator-obligations-digest.md`: the digest also carries what is still owed after an ack, and `task_watch set` takes `dependsOn`.
+
 ## Context
 `dev3 task watch` (snapshot + per-parent memory + event wakes) lets a coordinator follow delegated tasks from a shell. A coordinator on the built-in harness should get the same thing without bash, plus a bounded reminder of what still needs it when a turn starts. It must not grow a second state or scheduler, must not hand authority to child titles, and reading must never acknowledge.
 

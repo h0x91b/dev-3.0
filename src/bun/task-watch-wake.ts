@@ -1,8 +1,8 @@
 /**
  * Task Watch wake engine: tells an opted-in, live coordinator once about each actionable
- * change in the tasks it watches. Event-driven end to end — a board save, a memory write
- * or one timer armed for the earliest due moment (a grace period ending, a next check, the
- * per-parent gap). There is no periodic tick, no GitHub call and no model call here: a
+ * change in the tasks it watches. Event-driven end to end — a board save, a memory write,
+ * an agent's turn ending, or one timer armed for the earliest due moment (a grace period
+ * ending, a next check, the per-parent gap, a failed hand-over). There is no periodic tick, no GitHub call and no model call here: a
  * wake costs the coordinator one turn only when something new and actionable happened.
  *
  * What it never does: start, resume or wake a hibernated agent; type into a prompt or
@@ -31,6 +31,11 @@ const log = createLogger("task-watch-wake");
 /** A burst of board saves becomes one evaluation: this much quiet, at most this long a wait. */
 export const WAKE_QUIET_MS = 3_000;
 export const WAKE_MAX_WAIT_MS = 20_000;
+/** The due timer sleeps at most this long before it reads the clock again: one `setTimeout` past 24.8 days fires at once, and one across a machine's sleep fires late. */
+export const WAKE_TIMER_CHUNK_MS = 5 * 60_000;
+/** A wake that could not be handed over is tried again this often, this many times; after that only a change or a new due moment tries. */
+export const WAKE_RETRY_MS = 5 * 60_000;
+export const WAKE_MAX_RETRIES = 3;
 
 export interface WakeClock {
 	now(): number;
@@ -99,6 +104,7 @@ export class TaskWatchWakeEngine {
 	private rerun = false;
 	private stopped = false;
 	private readonly statuses = new Map<string, WakeParentStatus>();
+	private readonly retries = new Map<string, { tried: number; at: number }>();
 
 	constructor(private readonly deps: WakeDeps) {}
 
@@ -184,6 +190,7 @@ export class TaskWatchWakeEngine {
 		}
 		const live = new Set(parents.map((parent) => parent.parentTaskId));
 		for (const id of this.statuses.keys()) if (!live.has(id)) this.statuses.delete(id);
+		for (const id of this.retries.keys()) if (!live.has(id)) this.retries.delete(id);
 		let earliest: number | null = null;
 		for (const parent of parents) {
 			const due = await this.evaluateParent(parent);
@@ -199,12 +206,31 @@ export class TaskWatchWakeEngine {
 		if (this.dueTimer !== null) this.deps.clock.clearTimeout(this.dueTimer);
 		this.dueTimer = null;
 		this.dueAt = at;
-		if (at === null) return;
+		if (at !== null) this.sleepUntil(at);
+	}
+
+	/** Sleeps in chunks: a chunk that ends early reads only the clock, never a board. */
+	private sleepUntil(at: number): void {
+		const left = Math.max(0, at - this.deps.clock.now());
 		this.dueTimer = this.deps.clock.setTimeout(() => {
+			if (this.deps.clock.now() < at) {
+				this.sleepUntil(at);
+				return;
+			}
 			this.dueTimer = null;
 			this.dueAt = null;
 			void this.evaluateNow();
-		}, Math.max(0, at - this.deps.clock.now()));
+		}, Math.min(left, WAKE_TIMER_CHUNK_MS));
+	}
+
+	/** When to try a failed hand-over again, null once the tries are spent. Changes in between do not use them up. */
+	private retryAt(parentTaskId: string, now: number): number | null {
+		const last = this.retries.get(parentTaskId);
+		if (last && last.at > now) return last.at;
+		if ((last?.tried ?? 0) >= WAKE_MAX_RETRIES) return null;
+		const at = now + WAKE_RETRY_MS;
+		this.retries.set(parentTaskId, { tried: (last?.tried ?? 0) + 1, at });
+		return at;
 	}
 
 	/** A held wake was dropped before it was typed: forget it and judge the parent again. */
@@ -222,6 +248,7 @@ export class TaskWatchWakeEngine {
 	private async evaluateParent(ref: WakeParentRef): Promise<number | null> {
 		const now = this.deps.clock.now();
 		const record = (status: Omit<WakeParentStatus, "evaluatedAt">) => this.statuses.set(ref.parentTaskId, { evaluatedAt: now, ...status });
+		let nextEventAt: number | null = null;
 		try {
 			const read = await readWakeFile(ref.parentTaskId);
 			if (read.kind !== "ok" || !read.file.optIn?.enabled) return null;
@@ -241,6 +268,7 @@ export class TaskWatchWakeEngine {
 				lastDeliveryAt: Number.isFinite(lastDeliveryAt) ? lastDeliveryAt : null,
 				now,
 			});
+			nextEventAt = decision.nextEventAt;
 			record({ blocked: decision.blocked, pending: decision.deliver.length, nextDueAt: decision.nextDueAt, lastError: null });
 			if (decision.deliver.length === 0) return decision.nextDueAt;
 
@@ -271,6 +299,7 @@ export class TaskWatchWakeEngine {
 			await updateWakeFile(ref.parentTaskId, ref.projectId, (file) => settleDelivery(file, wakeId, {
 				status: result.status, durable: result.durable, messageId: result.messageId,
 			}, new Date(this.deps.clock.now())));
+			this.retries.delete(ref.parentTaskId);
 			log.info("Task Watch wake delivered", {
 				parent: ref.parentTaskId.slice(0, 8), events: decision.deliver.length, overflow: decision.overflow, status: result.status,
 				kinds: [...new Set(decision.deliver.map((event) => event.kind))].join(","),
@@ -278,10 +307,12 @@ export class TaskWatchWakeEngine {
 			record({ blocked: null, pending: 0, nextDueAt: decision.nextDueAt, lastError: null });
 			return decision.nextDueAt;
 		} catch (err) {
-			// Not delivered: nothing is recorded, and only the next change tries again — never a retry loop.
-			log.warn("Task Watch wake skipped a parent", { parent: ref.parentTaskId.slice(0, 8), error: String(err) });
-			record({ blocked: null, pending: 0, nextDueAt: null, lastError: String((err as Error)?.message ?? err) });
-			return null;
+			// Not delivered and not recorded: a change, a later due moment or one of a few spaced retries tries again.
+			const retryAt = this.retryAt(ref.parentTaskId, now);
+			const next = retryAt === null || nextEventAt === null ? retryAt ?? nextEventAt : Math.min(retryAt, nextEventAt);
+			log.warn("Task Watch wake skipped a parent", { parent: ref.parentTaskId.slice(0, 8), error: String(err), retry: retryAt !== null });
+			record({ blocked: null, pending: 0, nextDueAt: next, lastError: String((err as Error)?.message ?? err) });
+			return next;
 		}
 	}
 }

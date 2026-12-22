@@ -200,6 +200,10 @@ describe("COORDINATOR_PROMPT", () => {
 		expect(prompt).toContain("Skip any still working or whose request or merge offer is pending, declined, timed out or unclear");
 		expect(prompt).toContain("Never --force or cancel instead");
 		expect(prompt).toContain("manual disposition, blocker, resume condition");
+		// What outlives an ack is recorded where dev3 can bring it back, not in a note nobody re-reads.
+		expect(prompt).toContain("RECORD EVERY WAIT AT ONCE");
+		expect(prompt).toContain("`dev3 task watch set <task> --hold/--depends-on/--next-check/--next`");
+		expect(prompt).toContain("An ack ends no wait");
 		expect(prompt).not.toMatch(/dev3 task move[^\n`]*(--force|cancelled)/);
 	});
 
@@ -216,7 +220,7 @@ describe("COORDINATOR_PROMPT", () => {
 		expect(COORDINATOR_PROMPT).toContain("START AT YOUR SAVED CURSOR");
 		expect(COORDINATOR_PROMPT).toContain("dev3 events --from <cursor>");
 		expect(COORDINATOR_PROMPT).toContain("ADVANCE THE CURSOR ONLY AFTER CONSUMING WHAT CAME BACK");
-		expect(COORDINATOR_PROMPT).toMatch(/store the one the run returned, not one you composed/);
+		expect(COORDINATOR_PROMPT).toMatch(/store the one returned, not one you composed/);
 
 		expect(COORDINATOR_PROMPT).toMatch(/NO CURSOR YET\?/);
 		expect(COORDINATOR_PROMPT).toMatch(/bounded WINDOW, not a position/);
@@ -237,7 +241,7 @@ describe("COORDINATOR_PROMPT", () => {
 		expect(COORDINATOR_PROMPT).toContain("dev3 note show <id> --task seq:");
 		// Scoped to NOTE rows, and the owning task is what makes the lookup resolve.
 		expect(COORDINATOR_PROMPT).toMatch(/open a NOTE row in full/);
-		expect(COORDINATOR_PROMPT).toMatch(/needs `--task`, or it reads YOUR notes/);
+		expect(COORDINATOR_PROMPT).toMatch(/no `--task`: YOUR notes/);
 
 		expect(COORDINATOR_PROMPT).toContain("A FAILED READ IS NOT A QUIET BOARD");
 		expect(COORDINATOR_PROMPT).toMatch(/keep the old cursor/);

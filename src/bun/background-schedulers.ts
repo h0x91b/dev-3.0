@@ -9,6 +9,7 @@ import { discoverPeerSockets } from "./instance-broadcast";
 import { startLogArchiveScheduler, stopLogArchiveScheduler } from "./log-archive-scheduler";
 import { startTaskWatchWake, stopTaskWatchWake } from "./task-watch-wake-live";
 import { wakeTargetsFromSnapshot, watchMemoryChangeFeed } from "./task-watch-wake-sources";
+import { onAgentTurnEnded } from "./turn-end-feed";
 import { createLogger } from "./logger";
 
 const log = createLogger("background-schedulers");
@@ -48,7 +49,7 @@ function startClockJobs(): void {
 	// Packs day logs older than three days into `.tgz`. First pass five minutes after boot.
 	startLogArchiveScheduler();
 	// Task Watch notices to opted-in coordinators; one process only, or every notice goes out twice.
-	startTaskWatchWake({ targets: wakeTargetsFromSnapshot, changeFeeds: [watchMemoryChangeFeed] });
+	startTaskWatchWake({ targets: wakeTargetsFromSnapshot, changeFeeds: [watchMemoryChangeFeed, onAgentTurnEnded] });
 }
 
 function stopClockJobs(): void {

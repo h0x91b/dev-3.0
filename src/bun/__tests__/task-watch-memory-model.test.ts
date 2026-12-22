@@ -57,6 +57,16 @@ describe("follow / unfollow", () => {
 });
 
 describe("set", () => {
+	it("keeps what a task depends on across an ack and a reload, bounded, never itself", () => {
+		const set = run(null, A, { kind: "set", dependsOn: [B, B] });
+		expect(set.record?.dependsOn).toEqual([B]);
+		const acked = run(set.file, A, { kind: "ack", events: [{ id: "e", version: "1" }] });
+		expect(parseWatchMemory(JSON.stringify(acked.file), PARENT).targets["proj-a:task-a"].dependsOn).toEqual([B]);
+		expect(() => run(null, A, { kind: "set", dependsOn: [A] })).toThrow();
+		expect(() => run(null, A, { kind: "set", dependsOn: Array.from({ length: 6 }, (_, n) => ({ projectId: "p", taskId: `t${n}` })) })).toThrow();
+		expect(run(acked.file, A, { kind: "set", dependsOn: null }).record?.dependsOn).toBeUndefined();
+	});
+
 	it("sets and clears memo fields, keeps hold.since across a reason change", () => {
 		const first = run(null, A, { kind: "set", expectation: "x", nextAction: "y", nextCheck: "2026-12-21T12:00:00Z", hold: { on: "user", reason: "waiting on design" } });
 		expect(first.record).toMatchObject({ expectation: "x", nextAction: "y", nextCheck: "2026-12-21T12:00:00.000Z", hold: { on: "user", since: new Date(T0).toISOString() } });
@@ -192,6 +202,13 @@ describe("bounds", () => {
 
 	it("fails clearly rather than evict a next check, expectation, hold or follow", () => {
 		expect(() => run(full(true), A, { kind: "set", expectation: "x" })).toThrow(/forget some/);
+	});
+
+	it("lets a closed task's memo go first, whatever it holds", () => {
+		const result = applyWatchMemoryOp(full(true), PARENT, A, { kind: "set", expectation: "x" }, T0, new Set(["p:t7"]));
+		expect(result.file.targets["p:t7"]).toBeUndefined();
+		expect(result.file.targets["p:t0"]).toBeDefined();
+		expect(result.file.targets["proj-a:task-a"]?.expectation).toBe("x");
 	});
 });
 
