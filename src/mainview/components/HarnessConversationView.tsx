@@ -40,6 +40,7 @@ import { registerStrayDrop, type StrayDropPlace } from "../harness/stray-drop";
 import { setTaskDockDrawerOpen } from "../task-panels/dock-store";
 import { MessageAttachments } from "../harness/MessageAttachments";
 import { closeAttachmentPreviewOf } from "../harness/AttachmentPreview";
+import { closeExpandedChartOf } from "../harness/inline-charts/ExpandedChart";
 import { HARNESS_COLUMN, HARNESS_MEASURE } from "../harness/column";
 import { MessageFolds } from "../harness/MessageFolds";
 import { ContextMarker } from "../harness/ContextMarker";
@@ -853,7 +854,10 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		},
 		[projectId, taskId, reload],
 	);
-	useEffect(() => () => closeAttachmentPreviewOf(`${projectId}/${taskId}`), [projectId, taskId]);
+	useEffect(() => () => {
+		closeAttachmentPreviewOf(`${projectId}/${taskId}`);
+		closeExpandedChartOf(`${projectId}/${taskId}`);
+	}, [projectId, taskId]);
 	const dismissQuestion = useCallback(
 		async (questionId: string) => {
 			const { dismissed } = await api.request.dismissHarnessQuestion({ projectId, taskId, questionId });

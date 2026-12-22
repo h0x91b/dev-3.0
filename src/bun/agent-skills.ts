@@ -1517,7 +1517,7 @@ Several agents at once is the normal case here. Variants (step 4) fan one brief 
 | "A panel next to the chat that shows …" | A side panel in dev3 Agent chats |
 | "Give the agent a tool that …", "react when the agent …" | An agent part: it registers tools and reacts to events inside dev3 Agent turns, never on someone else's code. Terminal agents do not get it |
 
-Charts and Mermaid diagrams in dev3 Agent replies are already built in. The agent draws one when a pattern in the numbers is the point (Response style Balanced or Rich), and on request at any level.
+Charts and Mermaid diagrams in dev3 Agent replies are already built in. The agent draws one when a pattern in the numbers is the point (Response style Balanced or Rich), and on request at any level. **Expand** in a chart's header opens it live across the whole window; Escape or Close goes back to the chat.
 
 **3. Not open to extensions: say so, do not improvise.**
 

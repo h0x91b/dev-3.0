@@ -99,6 +99,7 @@ import RemoteSignIn from "./components/RemoteSignIn";
 import RemoteAccessExposedPorts from "./components/RemoteAccessExposedPorts";
 import { ConfirmHost, confirm, whenConfirmHostMounted } from "./confirm";
 import { AttachmentPreviewHost } from "./harness/AttachmentPreview";
+import { ExpandedChartHost } from "./harness/inline-charts/ExpandedChart";
 import SecretRequestModal from "./components/SecretRequestModal";
 import type { SecretRequest } from "../shared/secret-request";
 import AgentLaunchRequestModal from "./components/AgentLaunchRequestModal";
@@ -4259,6 +4260,7 @@ function App() {
 			    mounted — so the hosts stay up in immersive fullscreen too. */}
 			<ConfirmHost onBusyChange={setConfirmBusy} />
 			<AttachmentPreviewHost />
+			<ExpandedChartHost />
 			<CompletionOfferDialogHost ready={settingsLoaded} onOpenTask={openTaskFromCompletionAsk} />
 			<AgentBatchRequestHost answer={answerBatchRow} onApproved={leaveApprovedBatchTasks} held={confirmBusy} />
 			{/* Answering these is not the user working elsewhere: the next queued request need not wait. */}
