@@ -4,7 +4,7 @@ import { createElement as h, useEffect, useReducer } from "react";
 
 const VIEW_ID = "focus-list:focus";
 const COMMAND_ID = "focus-list:open-top";
-const OPEN = new Set(["todo", "in-progress", "user-questions", "review-by-ai", "review-by-user"]);
+const OPEN = new Set(["todo", "in-progress", "user-questions", "review-by-ai", "review-by-user", "review-by-colleague"]);
 
 // Inline styles cannot express :hover or :focus-visible, so the view ships its own small stylesheet,
 // scoped under one class. dev3's theme tokens are CSS variables holding "r g b", so colours follow

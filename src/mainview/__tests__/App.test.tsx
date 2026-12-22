@@ -1,8 +1,9 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { plainTaskLinks } from "../components/TaskSeqLink";
 import userEvent from "@testing-library/user-event";
 import { agentRequestsHeldForInput, holdUnsolicitedDialogsForViewer } from "../unsolicited-dialog-turn";
 import App from "../App";
+import { resetBoardUrlForTests } from "../board-url";
 import { registerBoardViewCommandHandler, resetBoardViewCommandsForTests } from "../board-views/view-commands";
 import { MobileProvider } from "../hooks/useMobile";
 import { I18nProvider } from "../i18n";
@@ -395,6 +396,41 @@ describe("App keyboard shortcuts", () => {
 
 	afterEach(() => {
 		Object.defineProperty(globalThis, "navigator", { value: realNavigator, writable: true, configurable: true });
+	});
+
+	describe("a board named in the URL", () => {
+		const projects = ["p1", "p2"].map((id) => ({ id, name: id, path: `/tmp/${id}`, setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "2025-01-01T00:00:00Z", labels: [] }));
+		const lastRoute = (projectId: string) => vi.mocked(api.request.getLastRoute).mockResolvedValue({ route: JSON.stringify({ screen: "project", projectId, activeTaskId: "t1" }) });
+		const shown = () => screen.getByTestId("project-screen");
+
+		beforeEach(() => {
+			window.history.replaceState(null, "", "/?project=p1&view=demo%3Amain");
+			resetBoardUrlForTests();
+			vi.mocked(api.request.getProjects).mockResolvedValue(projects as never);
+		});
+		afterEach(() => {
+			vi.restoreAllMocks();
+			window.history.replaceState(null, "", "/");
+			resetBoardUrlForTests();
+		});
+
+		it("wins over the last route on a visit", async () => {
+			lastRoute("p2");
+			await renderApp();
+			expect(shown()).toHaveAttribute("data-project-id", "p1");
+		});
+
+		it("comes back to the task open on that board after a reload, but not to another project", async () => {
+			vi.spyOn(performance, "getEntriesByType").mockReturnValue([{ type: "reload" }] as never);
+			lastRoute("p1");
+			await renderApp();
+			expect(shown()).toHaveAttribute("data-active-task-id", "t1");
+			cleanup();
+			resetBoardUrlForTests();
+			lastRoute("p2");
+			await renderApp();
+			expect(shown()).toHaveAttribute("data-project-id", "p1");
+		});
 	});
 
 	describe("launch-location gate", () => {

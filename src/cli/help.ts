@@ -12,9 +12,10 @@ import { MAX_MESSAGE_SUBJECT_LENGTH, MESSAGE_SUBJECT_WORD_GUIDANCE } from "../sh
 import type { CliCommandSpec } from "../shared/codex-exec-policy";
 import { PANE_RUN_VERB } from "../bun/pane-run-store";
 import { DEV_SERVER_LOG_SINK_VERB } from "../shared/dev-server-log";
+import { EXTENSION_DEV_VERB } from "../shared/extension-dev";
 import { WATCH_MEMORY_HELP_LINES, WATCH_MEMORY_HELP_USAGE } from "./commands/task-watch-memory";
 import { WATCH_NOTIFY_HELP_LINES } from "./commands/task-watch-notify";
-import { CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT, CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA, CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED, CLI_EXIT_CODE_BULK_PARTIAL_FAILURE, CLI_EXIT_CODE_HIBERNATE_DECLINED, CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE, CLI_EXIT_CODE_LAUNCH_DECLINED, CLI_EXIT_CODE_PANE_NO_ROOM, CLI_EXIT_CODE_RESUME_ALREADY_RUNNING, CLI_EXIT_CODE_RESUME_UNAVAILABLE, CLI_EXIT_CODE_TASK_NOT_HIBERNATED } from "../shared/cli-exit-codes";
+import { CLI_EXIT_CODE_AGENT_EXIT_MAIN_AGENT, CLI_EXIT_CODE_AGENT_EXIT_NOT_EXTRA, CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED, CLI_EXIT_CODE_BULK_PARTIAL_FAILURE, CLI_EXIT_CODE_EXTENSION_PROBLEM, CLI_EXIT_CODE_EXTENSION_WAIT_TIMEOUT, CLI_EXIT_CODE_HIBERNATE_DECLINED, CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE, CLI_EXIT_CODE_LAUNCH_DECLINED, CLI_EXIT_CODE_PANE_NO_ROOM, CLI_EXIT_CODE_RESUME_ALREADY_RUNNING, CLI_EXIT_CODE_RESUME_UNAVAILABLE, CLI_EXIT_CODE_TASK_NOT_HIBERNATED } from "../shared/cli-exit-codes";
 
 /** The bulk selectors every multi-task command shares (`src/cli/bulk.ts`). */
 const BULK_HELP = [
@@ -1380,6 +1381,54 @@ const COMMANDS: CommandHelp[] = [
 		],
 	},
 	{
+		name: "extension",
+		summary: "Write and check dev3 extensions: board views, palette commands, conversation renderers.",
+		subcommands: [
+			{
+				name: "status",
+				usage: "dev3 extension status [<id>] [--json] [--wait [--timeout <seconds>]]",
+				summary: "Whether each installed extension runs in the app, and why not.",
+				details: [
+					"States: running, waiting (its plugin starts once a board opens), failed, not-loaded (no window",
+					"has loaded this version), agent-only, untrusted, incompatible, invalid, disabled, off.",
+					"A failure names its kind, item, message and the lines of index.js in its stack.",
+					"--wait           Return once nothing is undecided, or at the timeout.",
+					"--timeout <s>    With --wait: 1..300 seconds, default 20.",
+					"--json           The report as one object; the exit code is the same.",
+					`Exit 0 = fine, ${CLI_EXIT_CODE_EXTENSION_PROBLEM} = one is broken (or the named one is not installed or off), ${CLI_EXIT_CODE_EXTENSION_WAIT_TIMEOUT} = still undecided.`,
+					"Read-only. Installing and trusting stay the user's own act in Settings → Extensions.",
+				],
+			},
+			{
+				name: "types",
+				usage: "dev3 extension types > dev3-extension.d.ts",
+				summary: "Print the TypeScript types of the extension API.",
+				details: ["One self-contained file: it imports nothing, React included. Needs no running app."],
+			},
+			{
+				name: "dev",
+				usage: "dev3 extension dev <path> [--conversation <file.json>] [--json]",
+				summary: "Run the extension in <path> on a throwaway board and reload it on every save.",
+				details: [
+					"Starts dev3's own UI on this machine only, with a synthetic board, and prints a URL that opens the",
+					"extension's first board view, or a sample dev3 conversation when it only draws there.",
+					"Open it in a browser: nothing runs until a window is open.",
+					"Every version of the files gets exactly one outcome: ok, failed, invalid, incompatible,",
+					"unsupported (agent part only), timeout or superseded.",
+					"--conversation <file.json>  Your own messages for the sample conversation, a list of",
+					"                 { role: \"user\", text } and { role: \"assistant\", blocks } as `dev3 extension types` names them.",
+					"--json           One JSON object per line instead of text.",
+					"The printed Status command asks the same question from another shell.",
+					"Your own dev3, its data and its trust records are not read or changed: the home folder, board and",
+					"trust record are temporary and go away on Ctrl-C. No agent, terminal, account or git command runs.",
+					"This is not a sandbox for code you do not trust: it runs as an ordinary web page, which can send what",
+					"it sees to the network. Read someone else's index.js before you open the URL.",
+					"Not covered: agent.js. Items nothing has drawn, such as a panel nobody opened, are named in the outcome.",
+				],
+			},
+		],
+	},
+	{
 		name: "peek",
 		summary: "Read-only glance at a task's terminal — what it was doing and how fresh that is.",
 		subcommands: [],
@@ -1595,7 +1644,7 @@ COMMAND_INDEX.set("space", COMMAND_INDEX.get("spaces") as CommandHelp);
  */
 const UNLISTED_COMMANDS = [
 	"live", "show-image", "epics", "hook", "statusline", "local", "remote", "gui", "update",
-	PANE_RUN_VERB, DEV_SERVER_LOG_SINK_VERB,
+	PANE_RUN_VERB, DEV_SERVER_LOG_SINK_VERB, EXTENSION_DEV_VERB,
 ];
 
 /** Every top-level command with its subcommands, aliases included. */

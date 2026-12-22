@@ -31,6 +31,10 @@ export interface ExtensionFailureReport {
 	slot?: string;
 	/** The failing item's registered id, e.g. `focus-list:focus`. */
 	itemId?: string;
+	/** `InstalledExtension.codeHash` of the code this window runs. */
+	codeHash?: string;
+	/** The failure took the extension down; absent when it keeps running without the failed item. */
+	unloaded?: true;
 }
 
 export interface ExtensionFailureEvent extends ExtensionFailureReport {
@@ -75,11 +79,14 @@ export function normalizeExtensionFailureReport(raw: unknown): ExtensionFailureR
 	if (stack) report.stack = stack;
 	if (slot) report.slot = slot;
 	if (itemId) report.itemId = itemId;
+	const codeHash = clip(r.codeHash, NAME_LIMIT);
+	if (codeHash) report.codeHash = codeHash;
+	if (r.unloaded === true) report.unloaded = true;
 	return report;
 }
 
 function sameFailure(a: ExtensionFailureReport, b: ExtensionFailureReport): boolean {
-	return a.kind === b.kind && a.message === b.message && a.slot === b.slot && a.itemId === b.itemId;
+	return a.kind === b.kind && a.message === b.message && a.slot === b.slot && a.itemId === b.itemId && a.codeHash === b.codeHash;
 }
 
 /** The record after one more failure. A repeat of the latest event bumps its count instead of filling the history. */

@@ -56,6 +56,8 @@ export const CLI_EXIT_CODE_HARNESS_TASK_HIDDEN = 54;
 export const CLI_EXIT_CODE_ARTIFACT_TOO_LARGE = 55;
 export const CLI_EXIT_CODE_BULK_PARTIAL_FAILURE = 56;
 export const CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED = 57;
+export const CLI_EXIT_CODE_EXTENSION_PROBLEM = 58;
+export const CLI_EXIT_CODE_EXTENSION_WAIT_TIMEOUT = 59;
 
 export const CLI_EXIT_CODE_DEFINITIONS = [
 	{
@@ -400,5 +402,17 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		code: CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED,
 		description:
 			"`dev3 agent promote` found no agent pane that can become the task's main agent, so **nothing** changed and no dialog was shown: the calling shell has no pane id, the `--agent` handle names no live agent, the pane is a bug hunter or the AI Review agent, its agent has exited, or the task runs on the native terminal backend (which keeps its main agent in its first pane). Distinct from exit 1 so an agent picks another pane instead of retrying.",
+	},
+	{
+		constant: "CLI_EXIT_CODE_EXTENSION_PROBLEM",
+		code: CLI_EXIT_CODE_EXTENSION_PROBLEM,
+		description:
+			"`dev3 extension status` found an extension that is not usable: it failed to load, start, render or answer a callback, its manifest is invalid, it needs another extension API, or it is not trusted. When the command names one id, an extension that is not installed or is switched off counts too. The report still goes to stdout (`--json` for the failure's kind, item and stack). Distinct from exit 1 so a script can tell a broken extension from a command that could not run.",
+	},
+	{
+		constant: "CLI_EXIT_CODE_EXTENSION_WAIT_TIMEOUT",
+		code: CLI_EXIT_CODE_EXTENSION_WAIT_TIMEOUT,
+		description:
+			"`dev3 extension status --wait` reached its `--timeout` while an extension was still undecided: no window has loaded this version of it, its plugin waits for a board, or its view was not drawn. Nothing is known to be broken. Open a window on the board and run it again. Distinct from exit 58 so a script does not read \"nobody looked\" as \"it failed\".",
 	},
 ] as const;
