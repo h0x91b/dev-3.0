@@ -239,6 +239,22 @@ describe("completion offer bells", () => {
 		expect(run().bellCounts.get("t1")).toBe(5);
 	});
 
+	it.each([
+		["opening the task", [
+			{ type: "navigate", route: { screen: "task", projectId: "p1", taskId: "t1" } },
+			{ type: "navigate", route: { screen: "dashboard" } },
+		]],
+		["clearBell", [{ type: "clearBell", taskId: "t1" }]],
+	] as const)("leaves no offer marker behind after %s", (_label, clear) => {
+		run(({ result }) => {
+			act(() => result.current[1](raiseOffer));
+			for (const action of clear) act(() => result.current[1](action));
+			act(() => result.current[1]({ type: "addBell", taskId: "t1", reason: "R" }));
+		});
+		expect(read().bellCounts.get("t1")).toBe(1);
+		expect(read().bellReasons.get("t1")).toEqual(["R"]);
+	});
+
 	it("stays out of storage while the task's other bells are kept", () => {
 		const state = run(({ result }) => act(() => {
 			result.current[1]({ type: "addBell", taskId: "t1", reason: "Need DB credentials" });
