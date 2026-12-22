@@ -1,6 +1,7 @@
 import { CLAUDE_INBOX_ACK, CLAUDE_INBOX_PROTOCOL, CLAUDE_INBOX_TAKE, claudeInboxEndpoint, type ClaudeInboxMessage, isClaudeInboxId, writeClaudeInboxLink } from "../../shared/claude-inbox";
 import type { CliContext } from "../context";
 import { sendRequest } from "../socket-client";
+import { forwardClaudeLifecycle } from "./claude-lifecycle";
 import { claudeHookPaneId } from "./claude-prompt";
 
 interface InboxRequest {
@@ -14,7 +15,8 @@ interface InboxRequest {
 
 /**
  * `dev3 hook claude-inbox`: what dev3's mod inside a Claude session runs (`shared/claude-mod.ts`). `hello` notes where
- * the session runs, `take` prints the next message waiting for it, `ack` reports what became of it. The request comes on
+ * the session runs, `take` prints the next message waiting for it, `ack` reports what became of it, `lifecycle` passes on
+ * session events for comparison. The request comes on
  * stdin and the text goes back on stdout, so neither shows in a process list. Always quiet and exit 0.
  */
 export async function handleClaudeInbox(rawInput: string, socketPath: string | null, context: CliContext | null, env: NodeJS.ProcessEnv = process.env): Promise<void> {
@@ -25,6 +27,11 @@ export async function handleClaudeInbox(rawInput: string, socketPath: string | n
 		if (!isClaudeInboxId(sessionId)) return;
 		const paneId = claudeHookPaneId(env) ?? null;
 		if (request.op === "hello") return writeClaudeInboxLink(sessionId, { protocol: typeof request.protocol === "number" ? request.protocol : CLAUDE_INBOX_PROTOCOL, taskId: context.taskId, paneId });
+		if (request.op === "lifecycle") {
+			const answer = await forwardClaudeLifecycle(request, socketPath, context);
+			if (answer) process.stdout.write(JSON.stringify(answer));
+			return;
+		}
 		// The dev3 that rang is the one that holds the message; with several running, another knows nothing of it.
 		const rang = claudeInboxEndpoint(sessionId);
 		const common = { taskId: context.taskId, projectId: context.projectId, sessionId };

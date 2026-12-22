@@ -1,0 +1,48 @@
+import { expect, test } from 'claude-code/testing'
+// Runs inside Claude Code's own mod engine (`claude plugin test`): no session, no model. See claude-mod-engine.test.ts.
+const A = 'aaaaaaaa-1111-4111-8111-111111111111'
+const B = 'bbbbbbbb-2222-4222-8222-222222222222'
+test('session events', async ($, on) => {
+  const sent: any[] = []
+  let id = A
+  on('session.id', () => ({ value: id }))
+  on('clock.every', async () => { await new Promise(r => setTimeout(r, 10)); return { value: undefined } as any })
+  on('fs.stat', () => ({ value: null }) as any)
+  on('process.run', (_, e: any) => {
+    const request = JSON.parse(e.stdin ?? e.init?.stdin)
+    if (request.op === 'lifecycle') sent.push(request)
+    return { value: { exitCode: 0, stdout: request.op === 'lifecycle' ? '{"ok":true}' : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as any
+  })
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.state', (_, e) => ({ status: e.status }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: 'the answer' }))
+  on('session.stop', (_, e) => ({ isTurnRunning: e.isTurnRunning }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
+  // The kit takes no new id from a test, so the conversation after /clear is found the slower way.
+  on('session.load', () => ({ skip: 'no' }))
+  const turn = { answer: 'SECRET', durationMs: 5 }
+
+  await $.session.start({ cwd: '/SECRET', surface: 'terminal', isInteractive: true })
+  await new Promise(r => setTimeout(r, 20))
+  expect(await $.turn.start({ text: 'SECRET', turnId: 't1' })).toEqual({ turnId: 't1' })
+  expect(await $.session.state({ status: 'busy' })).toEqual({ status: 'busy' })
+  await $.session.state({ status: 'waiting', waitingFor: 'permission prompt' })
+  await $.session.state({ status: 'busy' })
+  await $.turn.start({ text: 'SECRET', turnId: 't2', agentId: 'agent-x' })
+  await $.turn.complete({ ...turn, turnId: 't2', agentId: 'agent-x', isAborted: false, reason: 'answer' } as any)
+  await $.session.stop({ isTurnRunning: true, source: 'user', via: 'terminal' })
+  expect((await $.turn.complete({ ...turn, turnId: 't1', isAborted: true, reason: 'aborted' } as any) as any).text).toBe('the answer')
+  await $.session.state({ status: 'idle' })
+  await $.session.end({ reason: 'clear', sessionId: A, resume: { id: A } } as any)
+  id = B
+  expect(await $.session.load({} as any)).toEqual({ skip: 'no' })
+  const seen = () => sent.flatMap(b => b.events.map((e: any) => [b.sessionId[0], e.kind, e.status ?? e.reason, e.waitingFor, e.agent].filter(v => v !== undefined).join(' ')))
+  for (let i = 0; i < 300 && seen().length < 12; i++) await new Promise(r => setTimeout(r, 10))
+  expect(seen()).toEqual([
+    'a open', 'a turn-start', 'a state busy', 'a state waiting permission prompt', 'a state busy', 'a turn-start 3',
+    'a turn-end answer 3', 'a stop', 'a turn-end aborted', 'a state idle', 'a close', 'b open',
+  ])
+  expect(JSON.stringify(sent).includes('SECRET')).toBe(false)
+  expect(JSON.stringify(sent).includes('agent-x')).toBe(false)
+})

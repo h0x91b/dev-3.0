@@ -13,6 +13,7 @@ import { extensionHandlers } from "./cli-socket/extension-commands";
 import { userProfileCommandHandlers } from "./cli-socket/user-profile-commands";
 import { externalSenderHandlers } from "./cli-socket/external-sender-commands";
 import { claudeInboxHandlers } from "./cli-socket/claude-inbox-commands";
+import { claudeLifecycleHandlers } from "./cli-socket/claude-lifecycle-commands";
 import { hookMailboxHandlers } from "./cli-socket/hook-mailbox-commands";
 import { claudePromptHookHandlers } from "./cli-socket/claude-prompt-hook-commands";
 import { liveHandlers } from "./cli-socket/live-commands";
@@ -72,6 +73,7 @@ const handlers: Record<string, Handler> = {
 	...hookMailboxHandlers,
 	...claudePromptHookHandlers,
 	...claudeInboxHandlers,
+	...claudeLifecycleHandlers,
 	...paneHandlers,
 	...boardMetadataHandlers,
 	...automationHandlers,

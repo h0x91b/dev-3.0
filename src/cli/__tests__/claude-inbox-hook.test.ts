@@ -62,6 +62,14 @@ it("reports an outcome to another dev3 when the one that rang is gone", async ()
 	expect(stdout).toBe("");
 });
 
+it("passes session events to the app the hooks use, stripped to the known words", async () => {
+	mockSend.mockResolvedValue({ id: "1", ok: true, data: { ok: true, off: true } });
+	const event = { n: 1, at: 5, kind: "state", status: "waiting", waitingFor: "permission prompt" };
+	await run({ op: "lifecycle", loadedAt: 4, lost: 0, events: [{ ...event, text: "rm -rf /Users/me" }, { n: 2, at: 6, kind: "tool", tool: "Bash" }] });
+	expect(mockSend).toHaveBeenCalledExactlyOnceWith("/tmp/found.sock", "claude.lifecycleShadow", { taskId: "t1", projectId: "p1", sessionId: SESSION, loadedAt: 4, lost: 1, events: [event] }, { timeoutMs: 3_000 });
+	expect(JSON.parse(stdout)).toEqual({ ok: true, off: true });
+});
+
 it.each([
 	["outside a dev3 task", { op: "hello" }, null],
 	["for a session id that is a path", { op: "hello", sessionId: "../../x" }, CONTEXT],

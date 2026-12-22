@@ -170,6 +170,7 @@ describe("saveSettings", () => {
 			["experimentalTerminalBidi", undefined, false, true],
 			// Default-off: only an explicit true is a stored opt-in.
 			["freezeDiagnosticsEnabled", undefined, undefined, true],
+			["claudeLifecycleShadow", undefined, undefined, true],
 			// Absent = the docked panel; an explicit false is a choice and must survive a restart.
 			["openArtifactsInPopup", undefined, false, true],
 		];
@@ -425,6 +426,7 @@ describe("saveSettings", () => {
 			autoCleanupTaskHistory: false,
 			logRetentionDays: 730,
 			leanAgentProtocol: true,
+			claudeLifecycleShadow: true,
 			agentTrafficExperiment: "1",
 			lowBatteryEnabled: true,
 			lowBatteryDisabled: true,

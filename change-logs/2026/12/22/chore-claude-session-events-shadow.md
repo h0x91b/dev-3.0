@@ -1,0 +1,1 @@
+dev3 can compare the session events of its Claude Code mod with the status hooks in a small local file, to check whether the events are good enough to drive task status later. It is off by default, moves no card, and records no text, commands or paths.

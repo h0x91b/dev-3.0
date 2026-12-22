@@ -360,6 +360,8 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 		leanAgentProtocol: d.leanAgentProtocol === true ? true : undefined,
 		// Default-off local diagnostics — only an explicit true is a stored opt-in.
 		freezeDiagnosticsEnabled: d.freezeDiagnosticsEnabled === true ? true : undefined,
+		// Default-off local comparison; a hand edit of settings.json is the only way on for now.
+		claudeLifecycleShadow: d.claudeLifecycleShadow === true ? true : undefined,
 		// Only the user's choice; absent stays absent, and `ownHarnessOn` supplies the build's default.
 		experimentalOwnHarness: typeof d.experimentalOwnHarness === "boolean" ? d.experimentalOwnHarness : undefined,
 		// Balanced is the default and stays absent; an unknown level falls back to it.

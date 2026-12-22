@@ -20,6 +20,7 @@ export async function handleClaudeStopFailure(
 			taskId: context.taskId,
 			projectId: context.projectId,
 			error: payload.error,
+			...(payload.sessionId ? { sessionId: payload.sessionId } : {}),
 			...(payload.errorDetails ? { errorDetails: payload.errorDetails } : {}),
 			...(payload.lastAssistantMessage ? { lastAssistantMessage: payload.lastAssistantMessage } : {}),
 		}, { timeoutMs: 3_000, connectAttempts: 2, retryDelayMs: 50 });

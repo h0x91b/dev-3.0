@@ -4,6 +4,7 @@ import { hookEventStartsTurn, hookMoveKeepsCustomColumn } from "../../shared/age
 import { claudeApprovals } from "../claude-approval-state";
 import { heldForOtherPane } from "./held-for-other-pane";
 import { moveTask } from "../rpc-handlers";
+import { noteClaudeHook } from "../claude-lifecycle-shadow";
 import { log, type Handler } from "./shared";
 import { resolveTaskFromParams } from "./task-resolution";
 
@@ -39,6 +40,7 @@ export const applyClaudeHookStatus: Handler = (params) => claudeApprovals.run(St
 	const event = params.event as ClaudeToolStatusEvent | "UserPromptSubmit";
 	if (event !== "UserPromptSubmit" && !CLAUDE_TOOL_STATUS_EVENTS.includes(event)) throw new Error("Unsupported Claude status event");
 	const { task } = await resolveTaskFromParams(params);
+	noteClaudeHook({ taskId: task.id, sessionId: params.sessionId, event, agentId: params.agentId });
 	try {
 		const sessionId = typeof params.sessionId === "string" ? params.sessionId : undefined;
 		const target = claudeApprovals.apply(task.id, task.status, event, {
