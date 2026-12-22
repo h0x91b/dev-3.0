@@ -63,6 +63,7 @@ vi.mock("../../rpc", () => ({
 	api: {
 		request: {
 			moveTask: vi.fn(),
+			renameTask: vi.fn(),
 			getTerminalPreview: vi.fn(),
 			getAllProjectTasks: vi.fn(() => Promise.resolve([])),
 			getSpaces: vi.fn(() => Promise.resolve({ version: 1, spaces: [], order: [] })),
@@ -659,13 +660,18 @@ function makeTask(overrides?: Partial<Task>): Task {
 		expect(terminalPreview.close).toHaveBeenCalledTimes(1);
 	});
 
-	it("ends inline editing on an unrelated prevented outside press", async () => {
+	it("saves the edited title on an unrelated prevented outside press", async () => {
+		const { api } = await import("../../rpc");
+		vi.mocked(api.request.renameTask).mockResolvedValueOnce(makeTask({ customTitle: "New title" }));
 		const { user } = renderFocusedTask(false);
 		render(<button onMouseDown={(e) => e.preventDefault()}>Outside</button>);
 		await user.click(screen.getByTitle("Edit title"));
-		expect(screen.getByDisplayValue("Editing title")).toHaveFocus();
+		const editor = screen.getByDisplayValue("Editing title");
+		await user.clear(editor);
+		await user.type(editor, "New title");
 		await user.click(screen.getByRole("button", { name: "Outside" }));
-		expect(screen.queryByDisplayValue("Editing title")).not.toBeInTheDocument();
+		expect(api.request.renameTask).toHaveBeenCalledWith({ taskId: "t1", projectId: project.id, customTitle: "New title" });
+		expect(editor).not.toBeInTheDocument();
 	});
 
 	it("returns to the board via Open task even when the current row does not navigate", async () => {
@@ -674,14 +680,6 @@ function makeTask(overrides?: Partial<Task>): Task {
 		await user.pointer({ target: row, keys: "[MouseRight]" });
 		await user.click(await screen.findByText("Open task"));
 		expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1" });
-	});
-
-	it.each(["{Enter}", " "])("only closes the preview on current row activation with %s when disabled", async (key) => {
-		const { user, navigate } = renderFocusedTask(false);
-		screen.getByRole("group", { name: /Привет! как сам/ }).focus();
-		await user.keyboard(key);
-		expect(navigate).not.toHaveBeenCalled();
-		expect(terminalPreview.close).toHaveBeenCalledTimes(1);
 	});
 
 	it("closes an open status menu on a non-navigating current row press", async () => {

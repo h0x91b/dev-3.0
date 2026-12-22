@@ -65,13 +65,14 @@ export default function InlineRename({
 		savingRef.current = false;
 	}
 
-	// Click outside → save; no onBlur needed (avoids race with Escape)
+	// Save on outside presses instead of blur to avoid racing Escape.
+	// Only skip a press when the marked row deliberately keeps focus in this input.
 	useEffect(() => {
 		if (!editing) return;
 		function handleMouseDown(e: MouseEvent) {
 			if (
 				e.defaultPrevented && document.activeElement === inputRef.current &&
-				e.target instanceof Element && e.target.closest("[data-preserve-rename-focus]")
+				(e.target as Element).closest("[data-preserve-rename-focus]")
 			) return;
 			if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
 				save(value);
