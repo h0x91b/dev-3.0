@@ -330,7 +330,7 @@ describe("TaskContextMenu", () => {
 	it("tells a dev3 task's hibernate what it keeps: no terminal panes to lose", async () => {
 		renderMenu(makeTask({ agentId: "builtin-dev3" }));
 		await userEvent.click(screen.getByTestId("task-menu-hibernate"));
-		expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("messages sent meanwhile wait until you wake it") }));
+		expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("messages from other agents wait until you wake it or write to it") }));
 		await waitFor(() => expect(mockedApi.request.hibernateTask).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1" }));
 	});
 

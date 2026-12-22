@@ -109,11 +109,14 @@ function TaskWorkspacePane({
 	// A dev3 task has no terminal: its agent runs inside dev3.
 	const standalone = isDev3Variant(task);
 	const { chats, chat, primary: chatPrimary, terminal, reopened } = useWorkspaceChats(task);
-	const tabbed = !!chats?.length && !!task && !task.hibernated && !task.preparing && !task.shuttingDown && ACTIVE_STATUSES.includes(task.status);
+	// Asleep, a task dev3 leads shows its chat, which wakes it; one a terminal agent leads shows the terminal's wake screen.
+	const asleep = task?.hibernated === true;
+	const tabbed = !!chats?.length && !!task && (!asleep || !!chatPrimary) && !task.preparing && !task.shuttingDown && ACTIVE_STATUSES.includes(task.status);
 	const selected = tabbed ? chat : undefined;
 	// Once a chat took over, the terminal is optional: its end never offers to close the task or revives its agent.
 	const secondary = tabbed ? chatPrimary : undefined;
-	const terminalMounted = !secondary || terminal !== "ended";
+	// Asleep it mounts only when picked: a chat's Send wakes the task, and a wake screen left behind it would be stale.
+	const terminalMounted = !secondary || (asleep ? !selected : terminal !== "ended");
 	// Terminal agents that joined a dev3 task get a Terminal tab beside its conversation, which stays primary.
 	const joined = useDev3TaskTerminal(standalone ? task : undefined);
 	const conversationKey = harnessConversationKey(taskId, selected?.id);
@@ -154,6 +157,8 @@ function TaskWorkspacePane({
 		const tab = agentTabId(taskId, id);
 		return { role: "tabpanel", id: `${tab}-panel`, "aria-labelledby": tab };
 	};
+
+	const wake = async () => dispatch({ type: "updateTask", task: await api.request.wakeDev3Task({ projectId, taskId }) });
 
 	return (
 		<div ref={workspaceRef} className="relative flex h-full w-full flex-col overflow-hidden" data-task-workspace={taskId} data-help-id={immersive ? undefined : "terminal.task"} data-tour-anchor={immersive ? undefined : "task.terminal"}>
@@ -201,9 +206,9 @@ function TaskWorkspacePane({
 									projectId={projectId}
 									taskId={taskId}
 									navigate={navigate}
-									hibernated={task?.hibernated === true}
+									hibernated={asleep}
 									review={task?.review}
-									onWake={async () => dispatch({ type: "updateTask", task: await api.request.wakeDev3Task({ projectId, taskId }) })}
+									onWake={wake}
 								/>
 							</TerminalCompanion>
 						)}
@@ -266,6 +271,9 @@ function TaskWorkspacePane({
 										navigate={navigate}
 										review={task.review}
 										chat={entry}
+										hibernated={asleep}
+										onWake={wake}
+										terminalAgents
 										handoffSource={handoffSourceName(task, agents)}
 									/>
 								)}

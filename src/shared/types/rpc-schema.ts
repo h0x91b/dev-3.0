@@ -1060,7 +1060,7 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; accountId: string; model: HarnessModelRef | null; level: HarnessThinkingLevel | null };
 				response: HarnessComposerState;
 			};
-			/** Wakes a hibernated dev3 task; what waited in its inbox is sent to its agent. */
+			/** Wakes a hibernated task whose main agent is dev3; what waited in its inbox is sent to its agent. */
 			wakeDev3Task: {
 				params: { taskId: string; projectId: string };
 				response: Task;
@@ -1071,10 +1071,11 @@ export type AppRPCSchema = {
 			};
 			/** Resolves once the turn holds the task's lock; its progress arrives as `harnessConversationEvent`. */
 			sendHarnessMessage: {
-				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] };
+				/** `wake`: the user's own Send in a sleeping chat wakes the task first; without it a hibernated task refuses. */
+				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; wake?: true };
 				/**
 				 * `queued`: an app restart is under way, or another dev3 runs the turn, so the message waits in the queue.
-				 * `busy`: a turn already runs here and the view did not know: nothing was sent or queued.
+				 * `busy`: a turn already runs here and the view did not know: nothing was sent or queued. Never with `wake`: that turn takes it.
 				 */
 				response: { runId: string } | { queued: string } | { busy: true };
 			};

@@ -14,7 +14,7 @@ const project = { id: "p1" } as Project;
 
 describe("the header's Hibernate", () => {
 	it("tells a dev3 task what it keeps, and a terminal task what it loses", async () => {
-		for (const [agentId, text] of [["builtin-dev3", "messages sent meanwhile wait until you wake it"], ["builtin-claude", "terminal"]] as const) {
+		for (const [agentId, text] of [["builtin-dev3", "messages from other agents wait until you wake it or write to it"], ["builtin-claude", "terminal"]] as const) {
 			const task = { id: "t1", title: "T", agentId, sessionState: null } as unknown as Task;
 			const { result } = renderHook(() => useTaskSessionController({ task, project, dispatch: vi.fn() }), { wrapper });
 			await act(() => result.current.hibernate());

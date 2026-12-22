@@ -1154,6 +1154,19 @@ export class HarnessConversations {
 		return filed;
 	}
 
+	/** Everything about a send that can be refused without starting it, so a sleeping task is not woken for nothing. */
+	async assertSendable(project: StorageProject, task: ConversationTask, text: string, options: { images?: unknown; pastes?: unknown } = {}): Promise<void> {
+		this.assertEnabled();
+		userMessage(text, options.images, options.pastes);
+		if (this.runState(project, task).newerVersion) throw new Error("A newer dev3 continued this conversation. Update dev3 to continue.");
+		const { choice } = await this.composer(project, task);
+		if (!choice) throw new HarnessNoAccountError();
+		if (choice.model) return;
+		// A list that cannot be read refuses nothing here, as in `turnModel`.
+		const models = await this.models(choice.accountId).catch(() => []);
+		if (models.length > 0 && !models.some((model) => model.isDefault)) throw new HarnessModelChoiceError();
+	}
+
 	/**
 	 * `send` for the composer's Send: refused by a restart under way, the message is queued instead of lost. A turn the
 	 * user's own words in a card started takes it as Enter would: the composer may not know of that turn yet. So does

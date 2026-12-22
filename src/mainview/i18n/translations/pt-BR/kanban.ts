@@ -167,7 +167,7 @@ const kanban = {
 	"task.hibernatedToastMem": "Tarefa hibernada — cerca de {mem} liberados.",
 	"task.hibernateConfirmTitle": "Encerrar esta sessão?",
 	"task.hibernateConfirmBody": "O agente, o terminal e o dev server são parados. Seu worktree, alterações sem commit, branch e a transcrição do agente são mantidos — o histórico de rolagem do terminal não é, e não volta.",
-	"task.hibernateConfirmBodyDev3": "O turno em andamento e o dev server são parados. O worktree, a branch e a conversa são mantidos, e as mensagens enviadas nesse meio-tempo esperam até você acordar a tarefa.",
+	"task.hibernateConfirmBodyDev3": "O turno em andamento e o dev server são parados. O worktree, a branch e a conversa são mantidos, e as mensagens de outros agentes esperam até você acordar a tarefa ou escrever para ela.",
 	"task.hibernateConfirmMulti": "Esta tarefa está executando {count} agentes. Acordá-la com \u201cAcordar e retomar o agente\u201d traz todos de volta; um shell simples não inicia nenhum deles, e as conversas continuam salvas.",
 	"task.hibernateConfirmCta": "Hibernar",
 	"task.hibernateFailed": "Não foi possível hibernar a tarefa — tente novamente. ({error})",

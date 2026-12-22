@@ -71,9 +71,11 @@ interface HarnessConversationViewProps {
 	projectId: string;
 	taskId: string;
 	navigate: (route: Route) => void;
-	/** The task is hibernated: nothing is sent until it is woken, which `onWake` does. */
+	/** The task is hibernated: the user's Send wakes it, and `onWake` wakes it without a message. */
 	hibernated?: boolean;
 	onWake?: () => Promise<void>;
+	/** Terminal agents share the task; they stay stopped when this chat wakes it. */
+	terminalAgents?: boolean;
 	/** The task's review comments: those on reply text are written and sent from this view. */
 	review?: ReviewComment[];
 	/** The agent a chat's handoff summarizes, when the task has exactly one kind of agent. */
@@ -827,7 +829,7 @@ export default function HarnessConversationView(props: HarnessConversationViewPr
 	return <TaskConversation key={props.taskId} {...props} />;
 }
 
-function TaskConversation({ projectId, taskId, chat, navigate, hibernated = false, onWake, review, handoffSource = null }: HarnessConversationViewProps) {
+function TaskConversation({ projectId, taskId, chat, navigate, hibernated = false, onWake, terminalAgents = false, review, handoffSource = null }: HarnessConversationViewProps) {
 	const t = useT();
 	// The first message on screen's page, set by the window below: what is read again starts there.
 	const readFrom = useRef<() => string | undefined>(() => undefined);
@@ -1499,6 +1501,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 				approvalPending={pendingApproval !== null && !pendingApproval.expired}
 				lastEnd={shownEnd?.notRun && (running || recovery) ? null : shownEnd}
 				hibernated={hibernated}
+				terminalAgents={terminalAgents}
 				onWake={onWake}
 				onMode={setMode}
 				onModel={setModel}
