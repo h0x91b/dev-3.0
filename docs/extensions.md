@@ -202,7 +202,7 @@ export default {
   name is in `tools`, in a reply and in the record of calls the user let run after an approval. `call` is frozen: `{ id, name, args, state, output, isError, patch, tail, scope }`; `state` is
   `running`, `done`, `failed`, `unfinished` or `not-run`. `next()` is the rest of the chain, ending at dev3's own card:
   return it as is, wrap it, or replace it. A `null`, a throw or a crash falls back to `next()`, so a call never
-  vanishes. `ask_user` cannot be listed: its card takes the user's answer.
+  vanishes. `ask_user` and `offer_task_message` cannot be listed: their cards take the user's own word.
 - **`harnessPanels`** — `{ id, title, order?, when?, component }`: a side panel in the task's dock. dev3 adds a ⇧⌘P
   command "Open ‹title›", shown only on a dev3 task whose window has room for the dock (not a narrow or immersive
   one), and only when `when({ projectId, taskId, locale })` returns

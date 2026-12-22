@@ -1,8 +1,10 @@
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { memo, useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { SUBAGENT_TOOL } from "../../shared/harness-conversation";
+import { OFFER_TOOL } from "../../shared/message-offers";
 import { useLocale } from "../i18n";
 import { ToolCard, type ToolCardProps } from "../harness/HarnessBlocks";
+import { OfferCard } from "../harness/OfferCard";
 import { SubagentCard } from "../harness/SubagentCard";
 import { CordisContext } from "../plugins/react";
 import { SlotErrorBoundary } from "../plugins/SlotHost";
@@ -14,8 +16,11 @@ const SLOT = "harnessToolRenderers";
 
 type Chain = readonly SlotEntry<HarnessToolRendererDef>[];
 
-/** dev3's own card for a call: the end of every chain. A `subagent` call gets its child's card (H9). */
+/** dev3's own card for a call: the end of every chain. A `subagent` call gets its child's card (H9), a stored offer its button. */
 function HostCard(props: ToolCardProps) {
+	if (props.name === OFFER_TOOL && props.result?.offerId) {
+		return <OfferCard offerId={props.result.offerId} reserve={typeof props.args.message === "string" ? props.args.message : ""} projectId={props.projectId} taskId={props.taskId} />;
+	}
 	return props.name === SUBAGENT_TOOL ? <SubagentCard {...props} /> : <ToolCard {...props} />;
 }
 

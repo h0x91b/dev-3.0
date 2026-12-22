@@ -107,6 +107,7 @@ import { harnessChatHandlers } from "./rpc-handlers/harness-chats";
 import { harnessConversationHandlers } from "./rpc-handlers/harness-conversation";
 import { harnessAccountsHandlers } from "./rpc-handlers/harness-accounts";
 import { harnessMcpHandlers } from "./rpc-handlers/harness-mcp";
+import { messageOfferHandlers } from "./rpc-handlers/message-offers";
 
 export const handlers = {
 	...secretHandlers,
@@ -114,6 +115,7 @@ export const handlers = {
 	...harnessChatHandlers,
 	...harnessAccountsHandlers,
 	...harnessMcpHandlers,
+	...messageOfferHandlers,
 	...appHandlers,
 	...terminalPathHandlers,
 	...fileExplorerHandlers,

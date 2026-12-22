@@ -27,6 +27,7 @@ import { runSignIn, type SignInHandle, type SignInRuntime, signInProviders } fro
 import { type HarnessTurnHandle, type PiModule, startHarnessTurn } from "../harness/turn";
 import type { HarnessAskCall, HarnessAskReply } from "../harness/ask-user";
 import { HostCalls } from "../harness/host-calls";
+import { type HarnessOfferCall, type HarnessOfferReply, OFFER_CALL_TIMEOUT_MS } from "../harness/offer-tool";
 import { TaskWatchCalls } from "../harness/task-watch-tool";
 import { inheritWorkerEnvInSpawns } from "../harness/worker-spawn-env";
 
@@ -34,6 +35,7 @@ const config = workerData as HarnessWorkerData;
 const live = new Map<string, HarnessTurnHandle>();
 const taskWatchCalls = new TaskWatchCalls((message) => post(message));
 const askCalls = new HostCalls<HarnessAskCall, HarnessAskReply>("ask", (message) => post({ type: "ask-user", ...message }), (error) => ({ ok: false, error }));
+const offerCalls = new HostCalls<HarnessOfferCall, HarnessOfferReply>("offer", (message) => post({ type: "message-offer", ...message }), (error) => ({ ok: false, error }), OFFER_CALL_TIMEOUT_MS);
 /** Turns waiting for pi to load. An abort that arrives meanwhile is kept, not dropped. */
 const loading = new Map<string, HarnessSteer[]>();
 const abortedWhileLoading = new Set<string>();
@@ -254,6 +256,10 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		askCalls.reply(request.callId, request.reply);
 		return;
 	}
+	if (request.op === "message-offer-reply") {
+		offerCalls.reply(request.callId, request.reply);
+		return;
+	}
 	if (request.op === "stats") {
 		post({ type: "stats", stats: await collectStats() });
 		return;
@@ -316,6 +322,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 			onConfirm: (message) => post({ ...message, runId }),
 			askUser: (call) => askCalls.call(runId, call),
 			...(request.request.taskWatch ? { callTaskWatch: (call: Parameters<TaskWatchCalls["call"]>[1]) => taskWatchCalls.call(runId, call) } : {}),
+			...(request.request.messageOffers ? { callOffer: (call: HarnessOfferCall) => offerCalls.call(runId, call) } : {}),
 			prepareRuntime: async (runtime) => {
 				await applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: false, onError: onCatalogError });
 				applyBedrockFloor(runtime);
@@ -328,6 +335,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	live.delete(runId);
 	taskWatchCalls.endRun(runId);
 	askCalls.endRun(runId);
+	offerCalls.endRun(runId);
 	turnsServed += 1;
 	post({ type: "result", runId, result });
 });

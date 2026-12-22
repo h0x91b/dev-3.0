@@ -3974,3 +3974,125 @@ describe("switching a conversation's account", () => {
 		expect(readLedger(dir).filter((record) => record.type === "run-start").pop()).toMatchObject({ route: { accountId: "acc-2" } });
 	});
 });
+
+describe("an inline task button's click (deliverOffer)", () => {
+	const ended = (count: number) => vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(count));
+	const ask = (id: string, question: string) => appendLedger(taskDir(), { type: "question-asked", at: new Date().toISOString(), id, toolCallId: `call-${id}`, question, options: ["Yes", "No"] });
+	async function settledChat(over: Partial<ConversationDeps> = {}, script: FakeScript = {}) {
+		const made = service(over, undefined, null, script);
+		await made.conversations.send(project, task, "set it up");
+		release();
+		await ended(1);
+		return { ...made, target: await made.conversations.offerTarget(project, task) };
+	}
+
+	it("starts an idle chat's turn with the exact text as the user's own message", async () => {
+		const { conversations, target } = await settledChat();
+		await expect(conversations.deliverOffer(project, task, "Go, no merge.", target.context)).resolves.toEqual({ sent: true, mode: "started" });
+		expect(requests[1].prompt).toBe("Go, no merge.");
+		expect(requests[1].decision).toBeUndefined();
+		expect(readLedger(taskDir()).filter((record) => record.type === "run-start").pop()).not.toHaveProperty("source.kind", "agent");
+		release();
+		await ended(2);
+	});
+
+	it("steers a running turn, and streamed text, tools or its end never make the offer stale", async () => {
+		const { conversations } = service();
+		await conversations.send(project, task, "set it up");
+		const { context, working } = await conversations.offerTarget(project, task);
+		expect(working).toBe(true);
+		emit(textDelta("more"));
+		await expect(conversations.deliverOffer(project, task, "Go.", context)).resolves.toEqual({ sent: true, mode: "steered" });
+		expect(steered.map((steer) => steer.text)).toEqual(["Go."]);
+		release();
+		await ended(1);
+	});
+
+	it("sends nothing once the user wrote to that chat, even when the write lands under the click", async () => {
+		const { conversations, target } = await settledChat();
+		await conversations.send(project, task, "wait, not yet");
+		await expect(conversations.deliverOffer(project, task, "Go.", target.context)).resolves.toEqual({ sent: false, reason: "changed" });
+		release();
+		await ended(2);
+		await expect(conversations.deliverOffer(project, task, "Go.", target.context)).resolves.toEqual({ sent: false, reason: "changed" });
+		expect(requests).toHaveLength(2);
+		expect(steered).toEqual([]);
+	});
+
+	it("re-checks under the turn's lock: a question asked between the click and the turn stops it", async () => {
+		const dir = taskDir();
+		let late = false;
+		const { conversations, target } = await settledChat({
+			account: async (accountId) => {
+				// Another dev3 on this board records input while this one resolves the account.
+				if (late) appendLedger(dir, { type: "new-conversation", at: new Date().toISOString() } as never);
+				return { id: accountId, agentDir: `/accounts/${accountId}` };
+			},
+		});
+		late = true;
+		await expect(conversations.deliverOffer(project, task, "Go.", target.context)).resolves.toEqual({ sent: false, reason: "changed" });
+		expect(requests).toHaveLength(1);
+	});
+
+	it("answers only the question it names; without a name the question stays open", async () => {
+		const { conversations } = await settledChat();
+		ask("q-1", "Publish?");
+		ask("q-2", "Which name?");
+		const target = await conversations.offerTarget(project, task);
+		const both = [{ id: "q-1", text: "Publish?" }, { id: "q-2", text: "Which name?" }];
+		expect(target.questions).toEqual(both);
+		await expect(conversations.deliverOffer(project, task, "Yes", target.context, "q-9")).resolves.toEqual({ sent: false, reason: "changed" });
+		await expect(conversations.deliverOffer(project, task, "By the way", target.context)).resolves.toEqual({ sent: true, mode: "started" });
+		release();
+		await ended(2);
+		const next = await conversations.offerTarget(project, task);
+		expect(next.questions).toEqual(both);
+		await expect(conversations.deliverOffer(project, task, "Yes", next.context, "q-1")).resolves.toEqual({ sent: true, mode: "answered" });
+		await vi.waitFor(() => expect(requests).toHaveLength(3));
+		expect(requests[2].prompt).toMatch(/The user answered your question q-1 "Publish\?":\n\nYes$/);
+		release();
+		await ended(3);
+		expect((await conversations.offerTarget(project, task)).questions).toEqual([both[1]]);
+	});
+
+	it("never passes for the user's Run on a call waiting for them", async () => {
+		const args = { command: "rm -rf build" };
+		const { conversations } = service({}, undefined, null, { confirm: { type: "confirm", confirmId: "k1", calls: [{ id: "c1", name: "bash", argsHash: argsHash(args), summary: "bash: rm -rf build", arguments: args }] } as unknown as HarnessConfirmMessage });
+		await conversations.send(project, task, "clean up");
+		await vi.waitFor(async () => expect((await conversations.offerTarget(project, task)).approvalOpen).toBe(true));
+		const { context } = await conversations.offerTarget(project, task);
+		await expect(conversations.deliverOffer(project, task, "yes, run it", context)).resolves.toEqual({ sent: false, reason: "approval" });
+		expect(steered).toEqual([]);
+		release();
+		await ended(1);
+	});
+
+	it("keeps nothing for later while dev3 restarts", async () => {
+		const gate = new RestartGate();
+		const { conversations, target } = await settledChat({ restartGate: gate });
+		const restarted = Promise.withResolvers<{ restarting: boolean }>();
+		gate.requestRestart({ source: "update", perform: () => restarted.promise });
+		await expect(conversations.deliverOffer(project, task, "Go.", target.context)).resolves.toEqual({ sent: false, reason: "busy" });
+		restarted.resolve({ restarting: false });
+		await Promise.resolve();
+		expect(readInbox(taskDir(), readLedger(taskDir()), { maxChars: MAX_INBOX_MESSAGE_CHARS })).toEqual([]);
+		expect(requests).toHaveLength(1);
+		gate.resetForTests();
+	});
+
+	it("reports a refusal that left nothing behind as unsent", async () => {
+		let broken = false;
+		const { conversations, target } = await settledChat({
+			account: async (accountId) => {
+				if (broken) throw new Error("Signed out");
+				return { id: accountId, agentDir: `/accounts/${accountId}` };
+			},
+		});
+		broken = true;
+		await expect(conversations.deliverOffer(project, task, "Go.", target.context)).resolves.toEqual({ sent: false, reason: "refused", detail: "Signed out" });
+		broken = false;
+		await expect(conversations.deliverOffer(project, task, "Go.", target.context)).resolves.toEqual({ sent: true, mode: "started" });
+		release();
+		await ended(2);
+	});
+});

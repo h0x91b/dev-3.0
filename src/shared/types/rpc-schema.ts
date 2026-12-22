@@ -75,6 +75,7 @@ import type { AgentCheckResult, AgentSkillInfo, HarnessReadinessReport, HarnessS
 import type { ExplorerListing, FolderListing, ProjectFolder } from "./file-explorer";
 import type { AgentUsageReport, ProductivityStats } from "./usage-stats";
 import type { ClaudeFolderNotice, ClaudeFolderSwitchImpact } from "../claude-folder-notice";
+import type { MessageOfferView } from "../message-offers";
 
 
 /** Renderer translation keys a host-raised toast may carry; the English `message` stays its fallback. */
@@ -918,6 +919,16 @@ export type AppRPCSchema = {
 			setTaskHidden: {
 				params: { taskId: string; projectId: string; hidden: boolean };
 				response: Task[];
+			};
+			/** An inline task button as its card shows it; `taskId` names the conversation that made it. */
+			getMessageOffer: {
+				params: { taskId: string; projectId: string; offerId: string };
+				response: MessageOfferView;
+			};
+			/** The user's click on it: sends the stored message once, as the user. Never offered on the CLI socket. */
+			sendMessageOffer: {
+				params: { taskId: string; projectId: string; offerId: string };
+				response: MessageOfferView;
 			};
 			/** A harness task's text-only transcript, its running turn and the composer's account and model. */
 			getHarnessConversation: {
@@ -2750,6 +2761,7 @@ export type AppRPCSchema = {
 		};
 		messages: {
 			harnessConversationEvent: HarnessConversationEvent;
+			messageOfferChanged: { taskId: string; projectId: string; offerId: string };
 			harnessSignInChanged: HarnessSignInState;
 			harnessAccountsChanged: Record<string, never>;
 			taskUpdated: { projectId: string; task: Task };

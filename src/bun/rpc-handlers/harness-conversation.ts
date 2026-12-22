@@ -13,7 +13,8 @@ import * as data from "../data";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { type Dev3Mode, isDev3Variant } from "../../shared/dev3-agent";
 import { dev3FallbackAccount } from "../../shared/harness-accounts";
-import { type ConversationDeps, HarnessConversations } from "../harness/conversation";
+import { type ChatOfferTarget, type ConversationDeps, HarnessConversations, type OfferDelivery } from "../harness/conversation";
+import type { ChatOfferContext } from "../harness/offer-context";
 import { chunkPiVersion } from "../harness/account-worker";
 import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns } from "../harness/accounts";
 import { harnessSkillCatalog, harnessSkillRows, harnessSkillsDir, skillScope } from "../harness/skill-catalog";
@@ -206,6 +207,22 @@ export async function enqueueHarnessPrompt(
 	if (!hold && !harnessTaskTakesMessages(fresh)) throw new Error(`A harness task in ${fresh.status} takes no messages`);
 	const preparing = chatId && chatOf(fresh, chatId).handoff?.state === "preparing";
 	return conversations.enqueue(project, fresh, text, { ...delivery, hold: hold || !!preparing });
+}
+
+/** An inline task button's recipient chat, as it is now. Refuses a chat that takes no messages. */
+export async function harnessOfferTarget(ids: { projectId: string; taskId: string }): Promise<ChatOfferTarget> {
+	const { project, task } = await harnessTask(ids);
+	return conversations.offerTarget(project, task);
+}
+
+/** The user's click on an inline task button: their own message to that chat, as the composer sends it. */
+export async function deliverHarnessOffer(ids: { projectId: string; taskId: string }, text: string, expected: ChatOfferContext, answers?: string): Promise<OfferDelivery> {
+	await afterChoices(ids);
+	const { project, task } = await harnessTask(ids);
+	assertAwake(task);
+	if (!harnessTaskTakesMessages(task)) return { sent: false, reason: "changed" };
+	conversations.reopen(task.id);
+	return conversations.deliverOffer(project, task, text, expected, answers);
 }
 
 /** Sends what waits in a harness task's inbox, e.g. at boot after dev3 died with messages queued. */

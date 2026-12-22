@@ -717,7 +717,7 @@ const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projec
 			/>
 			</ItemScopeContext.Provider>
 		);
-		if (block.name === SUBAGENT_TOOL) {
+		if (block.name === SUBAGENT_TOOL || result?.offerId) {
 			endStep();
 			shown.push(card);
 		} else step.push({ id: block.id, state, summarized: !dropped && !!result?.contextReplacement, durationMs: result?.durationMs, scope, batch: batches?.[index], node: card });
