@@ -1509,6 +1509,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 				onEditLast={startEdit}
 				onEditEnd={() => setEditing(null)}
 				onSending={paging.onSending}
+				onBehind={reload}
 				dropRef={dropImages}
 				stopRef={stopTurn}
 				findRef={openSearch}

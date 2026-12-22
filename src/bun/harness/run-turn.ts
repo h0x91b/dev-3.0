@@ -248,6 +248,8 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				stopCause: "worker-stopped",
 				error: "dev3 exited during this turn",
 				piVersion: "",
+				// It never went on after its planned restart: what it had not taken yet waits in the queue again.
+				...(previous?.start.runId === deadRun && previous.planned?.point.steers?.length ? { steersUndelivered: previous.planned.point.steers } : {}),
 			});
 		}
 		const consume = () => {

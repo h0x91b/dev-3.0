@@ -339,6 +339,8 @@ interface HarnessComposerProps {
 	onEditEnd?: () => void;
 	/** The user sends a message; the returned call says it went into the conversation, not for one kept in the queue. */
 	onSending?: () => () => void;
+	/** The host refused a Send because a turn this view does not know runs: the view reads the conversation again. */
+	onBehind?: () => void;
 	/** Opens the search over this chat. */
 	findRef?: RefObject<OpenChatSearch | null>;
 	/** Set by the composer: images dropped anywhere on the conversation land in its tray. */
@@ -350,7 +352,7 @@ interface HarnessComposerProps {
 }
 const NO_HISTORY: readonly HistoryPrompt[] = [];
 
-function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onMode, onModel, onAccount, onThinkingLevel, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, onSending, dropRef, stopRef, findRef, history = NO_HISTORY }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, onMode, onModel, onAccount, onThinkingLevel, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, onSending, onBehind, dropRef, stopRef, findRef, history = NO_HISTORY }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => textDraft(taskId));
 	const [images, setImages] = useState<TrayImage[]>(() => attachmentDrafts.get(taskId)?.images ?? []);
@@ -1214,6 +1216,13 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		sent.set(taskId, { text, images, pastes, runId: null });
 		try {
 			const result = await api.request.sendHarnessMessage({ projectId, taskId, text, ...payload() });
+			// A turn this view missed: nothing left the box, and the fresh read brings Steer and Queue.
+			if ("busy" in result) {
+				sent.delete(taskId);
+				setError(t("harness.sendBusy"));
+				onBehind?.();
+				return;
+			}
 			clearDraft();
 			// dev3 restarts for an update: the message waits in the queue and goes once it is back.
 			if ("queued" in result) {

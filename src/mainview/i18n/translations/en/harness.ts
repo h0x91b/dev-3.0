@@ -391,6 +391,7 @@ const harness = {
 	"harness.send": "Send",
 	"harness.stop": "Stop",
 	"harness.sendFailed": "Not sent: {error}",
+	"harness.sendBusy": "The agent is already working, so this was not sent. Your message is still in the box: steer the agent now, or queue it for after this run.",
 	"harness.account": "Account",
 	"harness.accountSignedOut": "Signed out. Sign this account in again to continue.",
 	"harness.model": "Model",

@@ -1072,8 +1072,11 @@ export type AppRPCSchema = {
 			/** Resolves once the turn holds the task's lock; its progress arrives as `harnessConversationEvent`. */
 			sendHarnessMessage: {
 				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] };
-				/** `queued`: an app restart is under way, so the message waits in the queue and goes once dev3 is back. */
-				response: { runId: string } | { queued: string };
+				/**
+				 * `queued`: an app restart is under way, or another dev3 runs the turn, so the message waits in the queue.
+				 * `busy`: a turn already runs here and the view did not know: nothing was sent or queued.
+				 */
+				response: { runId: string } | { queued: string } | { busy: true };
 			};
 			/**
 			 * The composer's Enter while a turn may run: steered into the running turn at its next step, sent when none

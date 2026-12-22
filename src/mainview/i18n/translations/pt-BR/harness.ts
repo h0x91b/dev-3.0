@@ -398,6 +398,7 @@ const harness = {
 	"harness.send": "Enviar",
 	"harness.stop": "Parar",
 	"harness.sendFailed": "Não enviada: {error}",
+	"harness.sendBusy": "O agente já está trabalhando, então a mensagem não foi enviada. Ela continua na caixa: guie o agente agora ou coloque-a na fila para depois desta execução.",
 	"harness.account": "Conta",
 	"harness.accountSignedOut": "Desconectada. Entre de novo nesta conta para continuar.",
 	"harness.model": "Modelo",

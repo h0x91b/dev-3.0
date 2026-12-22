@@ -332,7 +332,7 @@ export const harnessConversationHandlers = {
 		conversations.reopen(task.id);
 		const sent = await conversations.sendOrQueue(project, task, params.text, { images: params.images, pastes: params.pastes });
 		const id = harnessChatId(task.id);
-		if (id && chatOf(task, id).continuationError) {
+		if (!("busy" in sent) && id && chatOf(task, id).continuationError) {
 			await updateChat(project, task.id, (chat) => ({ ...chat, continuationError: undefined }));
 		}
 		return sent;

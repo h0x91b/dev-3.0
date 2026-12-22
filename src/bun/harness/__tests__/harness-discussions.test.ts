@@ -270,7 +270,7 @@ describe("discussions in a conversation", () => {
 		await running(2);
 		expect(requests[1].prompt).toBe("Now run the tests");
 		// A turn the composer itself started still refuses a second Send of it.
-		await expect(conversations.sendOrQueue(project, task, "Now run the tests")).rejects.toThrow("already running");
+		await expect(conversations.sendOrQueue(project, task, "Now run the tests")).resolves.toEqual({ busy: true });
 		await finish();
 	});
 
