@@ -1,4 +1,7 @@
-/** Run with `bun src/bun/harness/__tests__/fixtures/crash-driver.ts` on macOS/Linux with curl. */
+/**
+ * Run on macOS/Linux with curl, from a throwaway environment (importing the backend writes under DEV3_TEST_ROOT):
+ * `env -i PATH="$PATH" HOME=<dir>/home TMPDIR=<dir>/tmp DEV3_TEST_ROOT=<dir>/dev3 bun src/bun/harness/__tests__/fixtures/crash-driver.ts [scenario]`
+ */
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,6 +11,7 @@ import { dev3ConfigId, DEV3_MODE_NEVER_ASK } from "../../../../shared/dev3-agent
 import { harnessConversationKey } from "../../../../shared/harness-chats";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { reviewRpc } from "./review-rpc";
+import { wrapReminderMessage } from "../../../../shared/agent-message-envelope";
 import { buildReviewPrompt } from "../../../../shared/review";
 import type { ConversationDeps } from "../../conversation";
 import { composePrompt } from "../../prompt-pastes";
@@ -17,14 +21,22 @@ const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQU
 const attachments = { images: [{ mimeType: "image/png", data: png }], pastes: ["pasted context"] };
 const prompt = "Count once for the crash fixture.";
 const model = { provider: "fake", id: "fake-bash" };
-const scenarios = ["annotation", "text-review", "queued", "mixed", "peer", "steer", "review-missing", "ambiguous", "primary", "secondary", "recheck", "second-crash"] as const;
+const scenarios = ["annotation", "text-review", "queued", "mixed", "peer", "steer", "review-missing", "ambiguous", "primary", "secondary", "recheck", "second-crash", "reminder-taken", "reminder-pending", "reminder-peer", "peer-steer-pending", "user-steer-pending", "stopped-pending", "worker-lost"] as const;
 type Scenario = typeof scenarios[number];
+const reminder = "Check the deploy log.";
+const hasReminder = (scenario: Scenario) => scenario.startsWith("reminder");
+/** A message handed over inside the first tool call, before the model can take it; `lateHost` drives these. */
+const isLate = (scenario: Scenario) => scenario.endsWith("-pending") && !hasReminder(scenario) || scenario === "worker-lost";
+const pendingReminder = (scenario: Scenario) => scenario === "reminder-pending" || scenario === "reminder-peer";
+const steered = (scenario: Scenario) => scenario === "steer" || scenario === "reminder-taken";
 
 async function host(root: string, scenario: Scenario, phase: string) {
 	const dir = join(root, scenario);
 	const dev3Home = join(dir, "home", ".dev3.0");
 	assert.equal(process.env.HOME, join(dir, "home"));
 	assert.equal(process.env.DEV3_HOME, dev3Home);
+	assert.equal(process.env.TMPDIR, join(dir, "tmp"));
+	assert.equal(process.env.DEV3_TEST_ROOT, join(dir, "dev3"));
 	assert.equal(process.cwd(), dir);
 	const { markDev3HostThread, LOCK_FILE } = await import("../../lock");
 	const { setOwnHarnessEnabled } = await import("../../../harness-visibility");
@@ -50,18 +62,19 @@ async function host(root: string, scenario: Scenario, phase: string) {
 	const data = harnessTaskDataDir(dev3Home, project, task.id);
 	const chunkPath = join(root, "harness", "pi-sdk.js");
 	const agentDir = join(dir, "agent");
-	const worker = new HarnessAccountWorker({
+	const newWorker = () => new HarnessAccountWorker({
 		accountId: task.accountId, agentDir, chunkPath,
 		quickjsWasmPath: join(root, "harness", "quickjs.wasm"),
 		workerPath: resolve(import.meta.dir, "../../../workers/harness-worker.ts"),
 	});
+	let worker = newWorker();
 	const ended = Promise.withResolvers<string>();
 	const deps: ConversationDeps = {
 		dev3Home,
 		harnessAccounts: async () => ({ accounts: [{ id: task.accountId, label: "Contract", email: null, signedIn: true }], activeId: null }),
 		defaultModel: () => model,
 		account: async (id) => ({ id, agentDir }),
-		worker: () => worker,
+		worker: () => worker.isAlive ? worker : (worker = newWorker()),
 		push: (event) => {
 			if (event.kind === "turn-ended") ended.resolve(event.error ?? event.outcome);
 		},
@@ -71,10 +84,77 @@ async function host(root: string, scenario: Scenario, phase: string) {
 	};
 	const conversations = new HarnessConversations(deps);
 	const ids = { projectId: project.id, taskId: task.id };
+	const lateHost = async (phase: string) => {
+		const starts = () => readLedger(data).filter(r => r.type === "run-start").length;
+		const queued = async () => (await conversations.conversation(project, task)).queued;
+		const users = () => readFileSync(findHarnessSessionFile(data, harnessSessionId(task.id, readLedger(data)))!, "utf8").trim().split("\n")
+			.map(line => JSON.parse(line)).filter(e => e.message?.role === "user").map(e => JSON.stringify(e.message.content));
+		const said = () => users().filter(text => text.includes(reminder)).length;
+		const settled = async (runs: number) => {
+			while (starts() < runs || !latestRun(readLedger(data))?.end) await Bun.sleep(10);
+			assert.equal(latestRun(readLedger(data))?.end?.outcome, "settled");
+		};
+		const goOn = async (runs: number) => {
+			await conversations.send(project, task, "go on");
+			await settled(runs);
+			assert.equal(said(), 1);
+			assert.equal(await queued(), 0);
+		};
+		// The user's own message waits for the resumed run to end; an agent's goes into it.
+		const total = scenario === "user-steer-pending" ? 3 : 2;
+		if (phase === "send") {
+			await conversations.send(project, task, sent);
+			while (!existsSync(join(dir, "worktree/counter"))) await Bun.sleep(5);
+			if (scenario === "user-steer-pending") assert.equal((await conversations.steer(project, task, reminder)).mode, "steered");
+			else {
+				const from = scenario === "peer-steer-pending" ? { kind: "task" as const, ref: "<seq:12>" } : { kind: "reminder" as const, label: "Own reminder" };
+				conversations.enqueue(project, task, reminder, { origin: { kind: "agent-message", from, body: reminder } });
+			}
+			assert.equal(latestRun(readLedger(data))?.steers.length, 1);
+			if (scenario === "worker-lost") {
+				await worker.terminate();
+				await ended.promise;
+				const end = latestRun(readLedger(data))?.end;
+				assert.equal(end?.outcome, "interrupted");
+				assert.equal(end?.steersUndelivered?.length, 1);
+				assert.equal(await queued(), 1);
+				// Longer than the first retry delay: dev3 waits for the user.
+				await Bun.sleep(4_000);
+				assert.equal(starts(), 1);
+				assert.equal(said(), 0);
+				await goOn(2);
+				return;
+			}
+			if (scenario === "stopped-pending") {
+				assert.ok(conversations.abort(task.id));
+				assert.equal(await ended.promise, "aborted");
+			}
+			process.kill(process.pid, "SIGKILL");
+			await new Promise(() => {});
+		}
+		const stopped = scenario === "stopped-pending";
+		assert.equal(await conversations.recoverAtBoot(project, task), phase === "recover" && !stopped && scenario !== "worker-lost");
+		if (stopped && phase === "recover") {
+			await conversations.drain(project, task, { respectHold: true });
+			assert.equal(starts(), 1);
+			// pi may write it into the stopped conversation itself: it is in one place, never both or neither.
+			assert.equal(await queued() + said(), 1);
+			await goOn(2);
+		}
+		await settled(total);
+		await conversations.drain(project, task, { respectHold: true });
+		assert.equal(starts(), total);
+		assert.equal(said(), 1);
+		assert.equal(await queued(), 0);
+	};
 	const rpc = scenario === "annotation" ? await reviewRpc(project, task, deps) : null;
 	try {
+		if (isLate(scenario)) {
+			await lateHost(phase);
+			return;
+		}
 		if (phase === "send") {
-			if (scenario === "mixed" || scenario === "peer") {
+			if (scenario === "mixed" || scenario === "peer" || scenario === "reminder-peer") {
 				conversations.enqueue(project, task, scenario === "mixed" ? "peer context" : prompt, {
 					hold: scenario === "mixed", origin: { kind: "agent-message", from: { kind: "task", ref: "<seq:12>" }, body: "peer context" },
 				});
@@ -82,8 +162,13 @@ async function host(root: string, scenario: Scenario, phase: string) {
 			if (rpc) await rpc.sendAgentMessageNow({ ...ids, text: sent });
 			else if (review) conversations.enqueue(project, task, sent, { origin: "user" });
 			else if (scenario === "queued") conversations.queue(project, task, sent, attachments);
-			else if (scenario !== "peer") await conversations.send(project, task, sent);
+			else if (scenario !== "peer" && scenario !== "reminder-peer") await conversations.send(project, task, sent);
 			if (scenario === "steer") assert.equal((await conversations.steer(project, task, "follow up", attachments)).mode, "steered");
+			// Inside the first tool call: pi takes it only at the next step.
+			while (hasReminder(scenario) && !existsSync(join(dir, "worktree/counter"))) await Bun.sleep(5);
+			if (hasReminder(scenario)) conversations.enqueue(project, task, wrapReminderMessage(reminder, "deploy"), {
+				id: "reminder-1", origin: { kind: "agent-message", from: { kind: "reminder", label: "Own reminder" }, subject: "deploy", body: reminder },
+			});
 			assert.fail(`Turn ended before SIGKILL: ${await ended.promise}`);
 		}
 		const before = readLedger(data);
@@ -104,17 +189,34 @@ async function host(root: string, scenario: Scenario, phase: string) {
 			}
 			assert.ok(run.start.checkpoint);
 			assert.ok(!latestRun(before)?.end);
-			assert.equal(original.filter(e => e.message?.role === "toolResult").length, missingResult(scenario) ? 0 : scenario === "recheck" || scenario === "steer" ? 2 : 1);
+			assert.equal(original.filter(e => e.message?.role === "toolResult").length, missingResult(scenario) ? 0 : scenario === "recheck" || steered(scenario) ? 2 : 1);
 		}
-		const expected = phase === "recover" && scenario !== "peer";
+		const expected = phase === "recover" && scenario !== "peer" && scenario !== "reminder-peer";
 		if (rpc) await rpc.drainHarnessInbox(ids, true);
 		else assert.equal(await conversations.recoverAtBoot(project, task), expected, `${scenario}: ${phase} should start a turn: ${expected}`);
 		if (expected) assert.equal(await ended.promise, "settled");
+		if (scenario === "reminder-peer") {
+			// Nobody typed this run's prompt, so dev3 does not go on by itself: the reminder starts the next turn.
+			assert.equal((await conversations.conversation(project, task)).queued, phase === "recover" ? 1 : 0);
+			await conversations.drain(project, task, { respectHold: true });
+			if (phase === "recover") assert.equal(await ended.promise, "settled");
+			const said = entries().filter(e => e.message?.role === "user");
+			assert.equal(said.length, 2);
+			assert.ok(JSON.stringify(said[1].message.content).includes(reminder));
+			assert.equal(readLedger(data).filter(r => r.type === "run-start").length, 2);
+			return;
+		}
 		const rows = entries();
 		if (!expected) assert.deepEqual(rows, original);
 		const users = rows.filter(e => e.message?.role === "user");
-		assert.deepEqual(users, original.filter(e => e.message?.role === "user"));
-		assert.equal(users.length, scenario === "steer" ? 2 : 1);
+		// The reminder pi never took before the crash is the only new user message, and it comes once.
+		const late = scenario === "reminder-pending" && phase === "recover";
+		assert.deepEqual(late ? users.slice(0, 1) : users, original.filter(e => e.message?.role === "user"));
+		assert.equal(users.length, steered(scenario) || scenario === "reminder-pending" ? 2 : 1);
+		if (hasReminder(scenario)) {
+			assert.equal(rows.filter(e => e.message?.role === "user" && JSON.stringify(e.message.content).includes(reminder)).length, 1);
+			assert.equal((await conversations.conversation(project, task)).queued, 0);
+		}
 		if (scenario === "peer") {
 			assert.equal(readLedger(data).filter(r => r.type === "run-start").length, 1);
 			return;
@@ -139,13 +241,13 @@ async function host(root: string, scenario: Scenario, phase: string) {
 	}
 }
 
-const missingResult = (scenario: Scenario) => scenario === "ambiguous" || scenario === "review-missing";
+const missingResult = (scenario: Scenario) => isLate(scenario) || scenario === "ambiguous" || scenario === "review-missing" || pendingReminder(scenario);
 
 async function prove(root: string, scenario: Scenario) {
 	const { spawn } = await import("../../../spawn");
 	const dir = join(root, scenario);
 	const home = join(dir, "home");
-	for (const name of ["project", "worktree", "agent", "home/.dev3.0"]) mkdirSync(join(dir, name), { recursive: true });
+	for (const name of ["project", "worktree", "agent", "home/.dev3.0", "tmp", "dev3"]) mkdirSync(join(dir, name), { recursive: true });
 	let blocked = Promise.withResolvers<void>();
 	let release = Promise.withResolvers<void>();
 	// A second loopback request holds the shell inside the tool, after its append but before it can return.
@@ -156,10 +258,10 @@ async function prove(root: string, scenario: Scenario) {
 	} });
 	const ambiguous = missingResult(scenario);
 	const recheck = scenario === "recheck";
-	const beforeCrash = ambiguous ? 1 : recheck || scenario === "steer" ? 3 : 2;
+	const beforeCrash = ambiguous ? 1 : recheck || steered(scenario) ? 3 : 2;
 	const fake = startFakeOpenAI({ async bashReply(n) {
-		if (n === 1) return "echo ran >> counter; echo incremented" + (ambiguous ? `; exec curl -fsS --max-time 30 http://127.0.0.1:${shell.port}/` : "");
-		if (scenario === "steer" && n === 2) return "echo steered";
+		if (n === 1) return "echo ran >> counter; echo incremented" + (scenario === "reminder-taken" ? "; sleep 1" : "") + (ambiguous ? `; exec curl -fsS --max-time 30 http://127.0.0.1:${shell.port}/` : "");
+		if (steered(scenario) && n === 2) return "echo steered";
 		if ((recheck && n === 2) || ((ambiguous || recheck) && n === beforeCrash + 1)) return "echo checked:$(wc -l < counter | tr -d ' ')";
 		if (n === beforeCrash || (n === 3 && scenario === "second-crash")) {
 			blocked.resolve();
@@ -173,14 +275,35 @@ async function prove(root: string, scenario: Scenario) {
 		writeFileSync(join(dir, "agent/models.json"), JSON.stringify(models));
 		writeFileSync(join(dir, "shot.png"), Buffer.from(png, "base64"));
 		writeFileSync(join(dir, "agent/auth.json"), "{}");
+		if (isLate(scenario)) {
+			for (const phase of ["send", "recover", "reopen"]) {
+				const proc = spawn([process.execPath, import.meta.path, root, scenario, phase], {
+					cwd: dir, env: { HOME: home, DEV3_HOME: join(home, ".dev3.0"), TMPDIR: join(dir, "tmp"), DEV3_TEST_ROOT: join(dir, "dev3") }, stdout: "inherit", stderr: "inherit",
+				});
+				const timer = setTimeout(() => proc.kill("SIGTERM"), 45_000);
+				const code = await proc.exited;
+				clearTimeout(timer);
+				release.resolve();
+				if (phase === "send" && scenario !== "worker-lost") assert.equal(proc.signalCode, "SIGKILL");
+				else assert.equal(code, 0, `${scenario}: ${phase} failed`);
+				assert.equal(readFileSync(join(dir, "worktree/counter"), "utf8"), "ran\n");
+			}
+			// The last request holds the message once: the model never sees it twice.
+			assert.equal(fake.requests[fake.requests.length - 1].raw.filter(line => line.includes(reminder)).length, 1);
+			console.log(`PASS ${scenario}: ${fake.requests.length} model calls, one side effect, message delivered once`);
+			return;
+		}
 		for (const phase of ["send", "recover", "reopen"]) {
 			const proc = spawn([process.execPath, import.meta.path, root, scenario, phase], {
-				cwd: dir, env: { HOME: home, DEV3_HOME: join(home, ".dev3.0") }, stdout: "inherit", stderr: "inherit",
+				cwd: dir, env: { HOME: home, DEV3_HOME: join(home, ".dev3.0"), TMPDIR: join(dir, "tmp"), DEV3_TEST_ROOT: join(dir, "dev3") }, stdout: "inherit", stderr: "inherit",
 			});
 			const timer = setTimeout(() => proc.kill("SIGKILL"), 45_000);
 			try {
 				if (phase === "send" || (phase === "recover" && scenario === "second-crash")) {
 					await Promise.race([blocked.promise, proc.exited.then(code => assert.fail(`Host exited before barrier: ${code}`))]);
+					// Handed to the run before it dies: the ledger says so.
+					const ledger = join(harnessTaskDataDir(join(home, ".dev3.0"), { path: join(dir, "project") }, "task"), "runs.jsonl");
+					while (phase === "send" && hasReminder(scenario) && !readFileSync(ledger, "utf8").includes('"type":"steer"')) await Bun.sleep(10);
 					proc.kill("SIGKILL");
 					await proc.exited;
 					assert.equal(proc.signalCode, "SIGKILL");
@@ -196,7 +319,7 @@ async function prove(root: string, scenario: Scenario) {
 			if (phase !== "send" && scenario !== "peer") {
 				const wire = fake.requests[beforeCrash].raw;
 				assert.equal(wire.filter(line => line.includes(prompt)).length, 1);
-				assert.equal(wire.filter(line => line.includes("dev3: You were interrupted mid-task.")).length, 1);
+				assert.equal(wire.filter(line => line.includes("dev3: You were interrupted mid-task.")).length, scenario === "reminder-peer" ? 0 : 1);
 				if (scenario === "queued" || scenario === "steer") {
 					assert.equal(wire.join("").split(png).length, 2);
 					assert.equal(wire.join("").split("pasted context").length, 2);
@@ -206,6 +329,10 @@ async function prove(root: string, scenario: Scenario) {
 					assert.equal(wire.join("").split(JSON.stringify('id="local"').slice(1, -1)).length, 2);
 				}
 				if (scenario === "mixed") assert.equal(wire.join("").split("peer context").length, 2);
+				if (hasReminder(scenario)) {
+					const last = fake.requests[fake.requests.length - 1].raw;
+					assert.equal(last.filter(line => line.includes(reminder)).length, 1);
+				}
 				if (ambiguous) assert.ok(wire.some(line => line.includes("No result provided")));
 				if (ambiguous || recheck) {
 					const checks = fake.requests[beforeCrash + 1].raw.filter(line => JSON.parse(line).role === "tool" && line.includes("checked:1"));
@@ -223,16 +350,17 @@ async function prove(root: string, scenario: Scenario) {
 }
 
 assert.ok(import.meta.main, "Run this fixture as a separate process");
-if (process.argv[2]) {
+const only = process.argv.slice(2).filter((each) => (scenarios as readonly string[]).includes(each));
+if (process.argv[4]) {
 	await host(process.argv[2], process.argv[3] as Scenario, process.argv[4]);
 } else {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "dev3-crash-")));
 	try {
 		// The spawn wrapper merges the parent's environment. Keep credentials, profiles and task bindings out.
 		for (const key of Object.keys(process.env)) delete process.env[key];
-		Object.assign(process.env, { HOME: root, PATH: "/usr/bin:/bin", SHELL: "/bin/bash" });
+		Object.assign(process.env, { HOME: root, PATH: "/usr/bin:/bin", SHELL: "/bin/bash", TMPDIR: root, DEV3_TEST_ROOT: root });
 		assert.ok(await buildHarnessChunk(join(root, "harness")));
-		for (const scenario of scenarios) await prove(root, scenario);
+		for (const scenario of only.length ? scenarios.filter((each) => only.includes(each)) : scenarios) await prove(root, scenario);
 	} finally {
 		rmSync(root, { recursive: true, force: true });
 	}

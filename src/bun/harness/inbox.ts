@@ -259,18 +259,19 @@ export function inQueueOrder<T extends { id: string }>(messages: readonly T[], o
 /**
  * What the ledger says about queued messages: `taken` ones are not sent again; `settled` ones belong
  * to a turn that has ended, so their files can go. A run with no `run-end` may still be running, or
- * died with dev3 not knowing whether pi had them: taken, at most once.
+ * died with dev3 not knowing whether pi had them: taken, at most once, until `returnLostSteers` finds pi never did.
  */
 export function inboxLedgerState(records: LedgerRecord[]): { taken: Set<string>; settled: Set<string> } {
 	const ends = new Map<string, Extract<LedgerRecord, { type: "run-end" }>>();
 	for (const record of records) if (record.type === "run-end") ends.set(record.runId, record);
+	const returned = new Set(records.flatMap((record) => (record.type === "steers-returned" ? record.inbox.map((id) => `${record.runId} ${id}`) : [])));
 	const taken = new Set<string>();
 	const settled = new Set<string>();
 	for (const record of records) {
 		if (record.type === "steer") {
 			// pi never took it: it waits in the queue again, like a message whose turn never reached the prompt.
 			const end = ends.get(record.runId);
-			if (end?.steersUndelivered?.includes(record.inbox)) continue;
+			if (end?.steersUndelivered?.includes(record.inbox) || returned.has(`${record.runId} ${record.inbox}`)) continue;
 			taken.add(record.inbox);
 			if (end) settled.add(record.inbox);
 			continue;

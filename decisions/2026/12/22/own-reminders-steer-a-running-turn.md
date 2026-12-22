@@ -27,11 +27,19 @@ self-message has none (`resolveAgentMessageSource` returns null for the sender's
   no permission and answers no question. A terminal agent still gets the plain text.
 - The scheduled message's id is the inbox id. `HarnessConversations.enqueue` files nothing for an id that waits or that a run
   took, and `readInbox` reads two files with one id as one message.
+- After a hard dev3 crash, boot (or the next turn's start) runs `returnLostSteers` (`lost-steers.ts`) under the run lock: a
+  steer the stored conversation does not hold gets a `steers-returned` ledger record and waits in the queue again. pi stores a
+  message before it asks the model, so a missing one was never acted on. The verified crash continuation then goes on and takes it.
+- An automatic retry says it is waiting before the run counts as started, and hands steers over only once the worker has the run.
 - While a turn runs, its host lists the inbox once a second (`INBOX_WATCH_MS`) and steers what another process filed.
 
 ## Risks
 
-- A run that took any steer is not restarted automatically after a crash (`!entry.steers.size`). Own reminders now count.
+- When only the worker dies, a run that took any steer is not retried by itself (`!entry.steers.size`). Own reminders now
+  count; the chat waits for the user, and what pi had not taken is back in the queue (`worker-lost` in `crash-driver.ts`).
+- `returnLostSteers` leaves every steer of the run taken when it has a doubt (unreadable history, a stored message no record
+  explains, such as an expanded `/skill:`), so such a crash can still lose one: at most once wins over a repeat.
+- An older dev3 ignores `steers-returned`. The next run's `run-end` for the dead run repeats it as `steersUndelivered`, which it reads.
 - Messages from dev3 itself without a sender, such as `dev3 pr watch` notices and hand-offs, still wait for the run to end.
 - An older dev3 on the same data ignores `selfReminder` and queues the reminder as before.
 
@@ -40,4 +48,5 @@ self-message has none (`resolveAgentMessageSource` returns null for the sender's
 - **Steer every unsigned message**: would also steer the user's "Send later", descriptions and hand-offs.
 - **Present it as a message from the same task's agent**: it would read as a peer, or as a coordinator on a coordinator task.
 - **Take the message off the queue before filing it**: a crash in between loses the reminder.
+- **Hand every unfinished steer back after a crash**: repeats one the model already acted on.
 - **`fs.watch` on the inbox**: unreliable across platforms, and one directory listing a second costs nothing noticeable.

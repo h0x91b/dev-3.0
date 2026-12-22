@@ -5,14 +5,14 @@ import type { ConversationDeps } from "../../conversation";
 export async function reviewRpc(project: object, task: object, deps: ConversationDeps) {
 	const { mock } = await import("bun:test");
 	const boardTask = { ...task, projectId: "project", seq: 1, title: "Review", status: "in-progress", agentId: "builtin-dev3", taskType: "coordinator" };
-	mock.module("../../../pty-server", () => ({}));
+	mock.module("../../../pty-server", () => ({ nativePaneTerminal: assert.fail }));
 	mock.module("../../../agent-prompt-native", () => ({
 		resolveNativeAgentPane: assert.fail, sendPromptToNativeAgentPane: assert.fail, sendPromptToNativePane: assert.fail,
 	}));
 	mock.module("../../../agent-prompt", () => ({
 		holdMessageForPane: assert.fail, resolveHandoffPane: assert.fail, sendPromptToAgentPane: assert.fail, sendPromptToPane: assert.fail,
 	}));
-	mock.module("../../../scheduled-message-author", () => ({ resolveScheduledMessageAuthorPane: assert.fail }));
+	mock.module("../../../scheduled-message-author", () => ({ resolveScheduledMessageAuthorPane: assert.fail, readPaneAgentIdentity: assert.fail, paneAgentProcess: assert.fail }));
 	mock.module("../../../agent-hooks-refresh", () => ({ refreshClaudeHooksForTask: assert.fail }));
 	const data = await import("../../../data");
 	mock.module("../../../data", () => ({ ...data, getProject: async () => project, getTask: async () => boardTask }));

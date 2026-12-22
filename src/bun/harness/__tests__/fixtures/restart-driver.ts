@@ -1,4 +1,7 @@
-/** Run with `bun src/bun/harness/__tests__/fixtures/restart-driver.ts` on macOS/Linux with bash. */
+/**
+ * Run on macOS/Linux with bash, from a throwaway environment (importing the backend writes under DEV3_TEST_ROOT):
+ * `env -i PATH="$PATH" HOME=<dir>/home TMPDIR=<dir>/tmp DEV3_TEST_ROOT=<dir>/dev3 bun src/bun/harness/__tests__/fixtures/restart-driver.ts [scenario]`
+ */
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,6 +12,7 @@ import { harnessConversationKey } from "../../../../shared/harness-chats";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { reviewRpc } from "./review-rpc";
 import type { ConversationDeps } from "../../conversation";
+import { wrapReminderMessage } from "../../../../shared/agent-message-envelope";
 import { buildReviewPrompt } from "../../../../shared/review";
 import { OLD_COMPACT_REQUEST } from "../../planned-restart";
 import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
@@ -25,7 +29,8 @@ async function host(root: string, scenario: string, phase: string) {
 	const stop = scenario === "stop";
 	const changed = scenario === "changed";
 	const resumes = !final && !stop && !changed;
-	const steer = scenario === "steer";
+	const reminder = scenario === "reminder";
+	const steer = scenario === "steer" || reminder;
 	const oldCompact = scenario === "old-compact";
 	const staying = scenario === "cancel" || scenario === "failure";
 	const barrier = Promise.withResolvers<void>();
@@ -33,6 +38,8 @@ async function host(root: string, scenario: string, phase: string) {
 	const dev3Home = join(dir, "home", ".dev3.0");
 	assert.equal(process.env.HOME, join(dir, "home"));
 	assert.equal(process.env.DEV3_HOME, dev3Home);
+	assert.equal(process.env.TMPDIR, join(dir, "tmp"));
+	assert.equal(process.env.DEV3_TEST_ROOT, join(dir, "dev3"));
 	assert.equal(process.cwd(), dir);
 	const { markDev3HostThread } = await import("../../lock");
 	const { setOwnHarnessEnabled } = await import("../../../harness-visibility");
@@ -130,6 +137,14 @@ async function host(root: string, scenario: string, phase: string) {
 		}
 		if (steer) {
 			for (const t of tasks) {
+				if (reminder) {
+					const body = "follow-up for " + t.id;
+					conversations.enqueue(project, t, wrapReminderMessage(body, "later"), {
+						id: "reminder-" + t.id, origin: { kind: "agent-message", from: { kind: "reminder", label: "Own reminder" }, subject: "later", body },
+					});
+					assert.equal(readLedger(data(t.id)).filter(r => r.type === "steer").length, 1);
+					continue;
+				}
 				const result = await conversations.steer(project, t, "follow-up for " + t.id);
 				assert.equal(result.mode, "steered");
 			}
@@ -233,7 +248,7 @@ async function host(root: string, scenario: string, phase: string) {
 		assert.equal(answers.filter(r => r.message.stopReason === "aborted").length, stop ? 1 : 0);
 	}
 	if (phase === "recover" && steer) for (const t of tasks) {
-		assert.equal(fake.requests.filter(req => req.raw.some(line => line.includes('"follow-up for ' + t.id + '"'))).length, 1);
+		assert.equal(fake.requests.filter(req => req.raw.some(line => line.includes((reminder ? "follow-up for " + t.id + "\\n" : '"follow-up for ' + t.id + '"')))).length, 1);
 	}
 	if (phase === "recover" && resumes) assert.equal(fake.requests.filter(req => req.tools.includes("task_watch")).length, probeMode ? 2 : 1);
 	if (phase === "recover" && resumes) assert.equal(fake.requests.filter(req => req.raw.join("").includes("image_url")).length, probeMode ? 2 : 1);
@@ -252,20 +267,20 @@ async function host(root: string, scenario: string, phase: string) {
 }
 
 assert.ok(import.meta.main);
-if (process.argv[2]) await host(process.argv[2], process.argv[3], process.argv[4]);
+if (process.argv[4]) await host(process.argv[2], process.argv[3], process.argv[4]);
 else {
 	const root = realpathSync(mkdtempSync(join(tmpdir(), "dev3-planned-")));
 	try {
 		for (const key of Object.keys(process.env)) delete process.env[key];
-		Object.assign(process.env, { HOME: root, PATH: "/usr/bin:/bin", SHELL: "/bin/bash" });
+		Object.assign(process.env, { HOME: root, PATH: "/usr/bin:/bin", SHELL: "/bin/bash", TMPDIR: root, DEV3_TEST_ROOT: root });
 		assert.ok(await buildHarnessChunk(join(root, "harness")));
-		for (const scenario of ["stop", "changed", "batch", "crash", "waiting-crash", "steer", "old-compact", "stream", "final", "cancel", "failure"]) {
+		for (const scenario of ["stop", "changed", "batch", "crash", "waiting-crash", "steer", "reminder", "old-compact", "stream", "final", "cancel", "failure"].filter((each) => !process.argv[2] || each === process.argv[2])) {
 			const dir = join(root, scenario);
-			for (const name of ["project", "worktree", "agent", "home/.dev3.0"]) mkdirSync(join(dir, name), { recursive: true });
+			for (const name of ["project", "worktree", "agent", "home/.dev3.0", "tmp", "dev3"]) mkdirSync(join(dir, name), { recursive: true });
 			for (const phase of scenario === "cancel" || scenario === "failure" ? ["send"] : ["send", "recover", "reopen"]) {
 				const { spawn } = await import("../../../spawn");
 				const proc = spawn([process.execPath, import.meta.path, root, scenario, phase], {
-					cwd: dir, env: { HOME: join(dir, "home"), DEV3_HOME: join(dir, "home/.dev3.0") },
+					cwd: dir, env: { HOME: join(dir, "home"), DEV3_HOME: join(dir, "home/.dev3.0"), TMPDIR: join(dir, "tmp"), DEV3_TEST_ROOT: join(dir, "dev3") },
 					stdout: "inherit", stderr: "inherit",
 				});
 				const exit = await proc.exited;

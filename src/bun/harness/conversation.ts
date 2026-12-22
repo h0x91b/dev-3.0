@@ -70,6 +70,7 @@ import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion
 import { checkedAnchor, checkedDiscussionText, checkedMessageId, discussionNotices, discussionsAfter, discussionsView, discussionThreads, leftToAnswer, newDiscussionId, unansweredRead } from "./discussions";
 import { createLogger } from "../logger";
 import { enqueueInbox, fileNotice, type HarnessNoticePart, type InboxDrop, type InboxLogRecord, type InboxMessage, inboxBatch, inboxFileIds, inboxLedgerState, inboxPrompt, inQueueOrder, MAX_INBOX_MESSAGE_CHARS, noticePartOf, readInbox, readInboxLog, readInboxMessage, readQueueSettings, removeInboxMessages, rewriteInboxMessage, writeQueueSettings } from "./inbox";
+import { returnLostSteers } from "./lost-steers";
 import { batchParts, pastedTextOf, splitComposedPrompt, withUserParts } from "./user-parts";
 import { checkPromptPastes, composePrompt } from "./prompt-pastes";
 import { HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn, type HarnessTaskTurn } from "./run-turn";
@@ -2249,6 +2250,13 @@ export class HarnessConversations {
 				this.pushQueued(project, task);
 				return false;
 			}
+		}
+		if (latest && !latest.end && latest.steers.length && !this.turns.has(task.id)) {
+			const acquired = acquireRunLock(dir, randomUUID());
+			if (!acquired.ok) return false;
+			let returned: string[];
+			try { returned = returnLostSteers(dir, task.id); } finally { acquired.lock.release(); }
+			if (returned.length) this.pushQueued(project, task);
 		}
 		if (!latest?.start.checkpoint || latest.end || latest.marked("cancelled") || latest.marked("shutdown")) return false;
 		return this.retry(project, task, latest.start.runId, true);
