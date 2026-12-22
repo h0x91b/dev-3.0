@@ -719,6 +719,21 @@ function makeTask(overrides?: Partial<Task>): Task {
 		expect(await screen.findByTestId("sidebar-task-menu-t1")).toBeInTheDocument();
 	});
 
+	it.each(["{Shift>}{F10}{/Shift}", "{ContextMenu}"])("opens the non-navigating row menu from a focused button with %s", async (shortcut) => {
+		const { user } = renderFocusedTask(false);
+		const toggle = screen.getByTestId("sidebar-task-hidden-toggle-t1");
+		expect(toggle.tabIndex).toBe(0);
+		toggle.focus();
+		expect(toggle).toHaveFocus();
+		const preventMenu = (e: KeyboardEvent) => e.preventDefault();
+		toggle.addEventListener("keydown", preventMenu);
+		await user.keyboard(shortcut);
+		expect(screen.queryByTestId("sidebar-task-menu-t1")).not.toBeInTheDocument();
+		toggle.removeEventListener("keydown", preventMenu);
+		await user.keyboard(shortcut);
+		expect(screen.queryByTestId("sidebar-task-menu-t1")).toBeInTheDocument();
+	});
+
 	it("lets nested buttons take focus even when returning to the board is disabled", async () => {
 		const { user } = renderFocusedTask(false);
 		const toggle = screen.getByTestId("sidebar-task-hidden-toggle-t1");

@@ -276,16 +276,14 @@ function ActiveTaskRow({
 				contextMenu.handlers.onContextMenu(e);
 			}}
 			onKeyDown={(e) => {
-				// Row is a div (so the nested buttons are valid HTML); restore
-				// native button keyboard activation.
-				if (e.target !== e.currentTarget) return;
 				if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
+					if (e.defaultPrevented || (canNavigate && e.target !== e.currentTarget)) return;
 					e.preventDefault();
 					const rect = e.currentTarget.getBoundingClientRect();
 					contextMenu.open({ x: rect.left + 24, y: rect.top + 24 });
 					return;
 				}
-				if (e.key === "Enter" || e.key === " ") {
+				if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
 					e.preventDefault();
 					activateRow();
 				}
