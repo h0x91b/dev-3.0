@@ -134,6 +134,11 @@ describe("the main conversation around discussions", () => {
 		expect(discussionTranscript([user("u1"), agent("a1", text)])).toMatchObject({ quietEnd: false });
 	});
 
+	it("keeps a turn that asks the user a question, so its card and record have a place", () => {
+		const ask = { kind: "tool", id: "c9", name: "ask_user", args: {} };
+		expect(discussionTranscript([user("u1"), agent("a1", text), user("u2", { parts: [part] }), agent("a2", answer, ask)])).toMatchObject({ quietEnd: false, hidden: new Set() });
+	});
+
 	it("hides a failed or stopped answer too, and shows the turn while its live text goes on", () => {
 		const failed = [user("u1", { parts: [part] }), { ...agent("a1"), error: "down" } as HarnessTranscriptMessage];
 		expect(discussionTranscript(failed)).toMatchObject({ quietEnd: true });

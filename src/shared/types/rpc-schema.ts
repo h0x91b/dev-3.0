@@ -39,7 +39,7 @@ import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } fr
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
 import type { HarnessContextManifest } from "../harness-context";
 import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../harness-history-search";
-import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
+import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
 import type { HarnessDiscussionAnchor } from "../harness-discussions";
 import type { HarnessHistoryPage, HistoryAnchor } from "../harness-history";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
@@ -1120,11 +1120,11 @@ export type AppRPCSchema = {
 			};
 			/**
 			 * Answers the open `ask_user` question `questionId`: its option `option`, taken from the host's record, or the
-			 * user's own `text`. The agent reads it at once, at its next step, or in a turn it starts. False when that
+			 * user's own `text` (both for a picture and a remark on it), or `picks`, one per item of a decision sheet. The agent reads it at once, at its next step, or in a turn it starts. False when that
 			 * question no longer waits: never a second answer.
 			 */
 			answerHarnessQuestion: {
-				params: { taskId: string; projectId: string; questionId: string; option?: number; text?: string };
+				params: { taskId: string; projectId: string; questionId: string; option?: number; text?: string; picks?: HarnessQuestionPick[] };
 				response: { answered: boolean };
 			};
 			/** Closes the open `ask_user` question `questionId` without answering it. False when it no longer waits. */
@@ -1159,6 +1159,11 @@ export type AppRPCSchema = {
 			decideHarnessApproval: {
 				params: { taskId: string; projectId: string; parkedAt: string; argsHashes: string[]; run: boolean };
 				response: { decided: boolean };
+			};
+			/** Picture `index` of question `questionId`, as the user was shown it: dev3 keeps its own copy. Null when gone. */
+			readHarnessQuestionPicture: {
+				params: { taskId: string; projectId: string; questionId: string; index: number };
+				response: { dataUrl: string | null };
 			};
 			/** An image a harness reply names, read from the task's worktree only (symlinks resolved); null otherwise. */
 			readHarnessImage: {

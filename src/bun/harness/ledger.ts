@@ -7,7 +7,7 @@ import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { type FailedAgentExtension, type HarnessParkedCall, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
+import { type FailedAgentExtension, type HarnessParkedCall, type HarnessQuestionItem, type HarnessQuestionPick, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
 import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 import { readInboxLog } from "./inbox";
 import { compareVersions } from "./versions";
@@ -90,6 +90,13 @@ export interface PlannedRestart {
 	compactInstructions?: string;
 }
 
+/** A picture an `ask_user` question shows: the path the agent gave, the file it was, and its bytes' hash. */
+export interface LedgerPicture {
+	path: string;
+	file: string;
+	sha256: string;
+}
+
 export type LedgerRecord =
 	| { type: "planned-restart"; runId: string; at: string; point: PlannedRestart }
 	| { type: "restart-resumed"; runId: string; at: string }
@@ -170,9 +177,9 @@ export type LedgerRecord =
 	| { type: "discussion-resolved"; at: string; id: string; resolved: boolean }
 	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string }
 	/** The agent asked the user. `deadline`: its call waits for the answer until then. */
-	| { type: "question-asked"; runId?: string; at: string; id: string; toolCallId: string; question: string; options: string[]; deadline?: string }
+	| { type: "question-asked"; runId?: string; at: string; id: string; toolCallId: string; question: string; options: string[]; deadline?: string; items?: HarnessQuestionItem[]; pictures?: LedgerPicture[] }
 	/** `notice` identifies what the agent must be told; the first record that settles a question wins. */
-	| { type: "question-answered"; at: string; id: string; text: string; notice: string }
+	| { type: "question-answered"; at: string; id: string; text: string; notice: string; picks?: HarnessQuestionPick[] }
 	/** The wait gave up; the question stays open. */
 	| { type: "question-timeout"; at: string; id: string; notice: string }
 	| { type: "question-closed"; at: string; id: string; by: "user" | "agent"; reason?: string; notice?: string }

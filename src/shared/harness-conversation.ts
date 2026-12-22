@@ -378,6 +378,28 @@ export interface HarnessApprovalBinding {
 	argsHashes: string[];
 }
 
+/** One decision of a decision sheet: options to pick from, or none for the user's own words. */
+export interface HarnessQuestionItem {
+	question: string;
+	options: string[];
+	/** Any number of options may be picked, not one. */
+	multiple?: true;
+	/** The option the agent advises: marked, never picked for the user. */
+	recommended?: string;
+}
+
+/** The answer to one item: option indexes, the user's own words, or both. */
+export interface HarnessQuestionPick {
+	options: number[];
+	text?: string;
+}
+
+/** What dev3 adds for the agent under the answer to a picture question whose file is no longer what the user saw. */
+export const changedPictureNote = (path: string, copy: string): string => `[dev3] ${path} changed after the user was asked. The picture they chose: ${copy}`;
+
+/** An answer as the user gave it, without that note: the chat shows it as their own words. */
+export const answerWithoutNote = (answer: string): string => answer.replace(/\n\n\[dev3\] [^\n]+ changed after the user was asked\. The picture they chose: [^\n]+$/, "");
+
 /** A question that no longer waits. `undelivered`: the user answered, and the agent has not read it yet. */
 export interface HarnessSettledQuestion {
 	id: string;
@@ -388,6 +410,12 @@ export interface HarnessSettledQuestion {
 	/** Why the agent withdrew it. */
 	reason?: string;
 	undelivered?: true;
+	/** From the host's record, for a decision sheet and a picture question: the transcript may clip the call. */
+	options?: string[];
+	items?: HarnessQuestionItem[];
+	pictures?: number;
+	/** What was picked: one entry per item, or one for a picture question. */
+	picks?: HarnessQuestionPick[];
 }
 
 /** An open question the agent asked with `ask_user`: only its own card, or a call naming its id, answers it. */
@@ -398,6 +426,10 @@ export interface HarnessQuestion {
 	question: string;
 	/** Short answers to pick from; empty when the answer is free text. */
 	options: string[];
+	/** A decision sheet: every item is answered, all in one go. `options` is empty then. */
+	items?: HarnessQuestionItem[];
+	/** How many pictures it shows, one per option, read by index (`readHarnessQuestionPicture`). */
+	pictures?: number;
 	at?: string;
 	/** The agent's turn is held for the answer until then. */
 	waitUntil?: string;

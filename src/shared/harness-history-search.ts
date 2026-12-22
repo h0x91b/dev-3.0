@@ -119,8 +119,10 @@ export function searchSegments(message: HarnessTranscriptMessage, pastes: readon
 		if (block.kind === "text") return textSegments(block.text, "agent");
 		// The agent's question and its options are shown as a card of their own, not as tool output.
 		if (block.kind !== "tool" || block.name !== ASK_USER) return [];
-		const { question, options } = block.args;
-		return [question, ...(Array.isArray(options) ? options : [])].flatMap((text) => (typeof text === "string" ? textSegments(text, "agent") : []));
+		const { question, options, items } = block.args;
+		const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+		const sheet = list(items).flatMap((item) => (item && typeof item === "object" ? [(item as { question?: unknown }).question, ...list((item as { options?: unknown }).options)] : []));
+		return [question, ...list(options), ...sheet].flatMap((text) => (typeof text === "string" ? textSegments(text, "agent") : []));
 	});
 }
 

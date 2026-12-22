@@ -8,6 +8,8 @@ export interface DockedDecision {
 	key: string;
 	label: string;
 	card: ReactNode;
+	/** Its card needs room to be read before it can be answered: a decision sheet, pictures. */
+	tall?: boolean;
 }
 
 export const APPROVAL_DECISION = "approval";
@@ -20,7 +22,7 @@ const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visibl
 
 /** A card in the dock, framed in the "needs you" amber with the mockup's 3px amber top edge (the frame alone is faint in light). */
 export const DOCKED_CARD = "!border-warning/60 !shadow-[0_10px_28px_rgb(var(--dev3-shadow)/0.14),inset_0_3px_0_rgb(var(--warning)/0.7)]";
-/** The card's actions stay in view while its text scrolls under them (the dock is a third of the pane at most). */
+/** The card's actions stay in view while its text scrolls under them (the dock is a third of the pane at most, two thirds for a `tall` one). */
 export const DOCKED_ACTIONS =
 	"sticky bottom-0 z-[1] -mx-4 !-mb-4 px-4 pb-4 pt-2.5 [background:inherit] transition-shadow duration-150 group-data-[covered]/dock:shadow-[0_-10px_14px_-12px_rgb(var(--dev3-shadow)/0.5)]";
 /** The small amber line that says what kind of decision a docked card is. */
@@ -165,7 +167,7 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 			ref={root}
 			aria-label={t("harness.dockTitle")}
 			data-testid="harness-decision-dock"
-			className={`${HARNESS_COLUMN} flex max-h-[33%] min-h-0 shrink-0 flex-col gap-2 pb-2 pt-3`}
+			className={`${HARNESS_COLUMN} flex ${decisions.find((decision) => decision.key === active)?.tall ? "max-h-[65%]" : "max-h-[33%]"} min-h-0 shrink-0 flex-col gap-2 pb-2 pt-3`}
 			onFocus={() => {
 				focusInside.current = true;
 			}}

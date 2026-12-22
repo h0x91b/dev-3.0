@@ -1,0 +1,149 @@
+import type { KeyboardEvent } from "react";
+import type { HarnessQuestionPick } from "../../shared/harness-conversation";
+import { useT } from "../i18n";
+import { openAttachmentPreview, type PreviewItem } from "./AttachmentPreview";
+import { questionPictureUrl } from "./composer-images";
+import { HarnessIcon } from "./HarnessIcon";
+import { useNearScreen } from "./MessageImages";
+import { ANSWER_CONTROL, AnswerField, questionHeadingId, questionHintId, type QuestionCardProps, QuestionFrame, useQuestionHint } from "./QuestionFrame";
+import { usePickDraft, useQuestionActions } from "./question-answer";
+import { READ_FAILED, useAttachmentRead } from "./read-cache";
+import { TOUCH_TARGET } from "./touch-target";
+
+/** The picture itself as a button: none of the kit's own frame, fill or lift. */
+const PICTURE_BUTTON = "!flex size-full !min-h-0 cursor-zoom-in items-center justify-center !rounded-md !border-0 !bg-transparent !p-0 !shadow-none !transform-none";
+
+function pictureItems(projectId: string, taskId: string, questionId: string, options: readonly string[]): PreviewItem[] {
+	return options.map((label, index) => ({ key: `${taskId}/question/${questionId}/${index}`, kind: "image", label, read: () => questionPictureUrl(projectId, taskId, questionId, index) }));
+}
+
+/** A picture that fills its frame whole, never cropped: what differs may sit at an edge. `onOpen`: a press on it opens the viewer. */
+function Picture({ item, className, onOpen }: { item: PreviewItem; className: string; onOpen?: (trigger: HTMLElement) => void }) {
+	const t = useT();
+	const [ref, near] = useNearScreen<HTMLSpanElement>();
+	const [url, retry] = useAttachmentRead(item.read, item.key, near);
+	const image = typeof url === "string" && <img src={url} alt={item.label} draggable={false} className="img-edge max-h-full max-w-full object-contain" data-testid="harness-picture" />;
+	return (
+		<span ref={ref} className={`flex items-center justify-center overflow-hidden rounded-md bg-base ${className}`}>
+			{image && onOpen ? (
+				// The magnifier beside it is the keyboard's and screen reader's way in: one stop per picture.
+				<button type="button" tabIndex={-1} aria-haspopup="dialog" aria-label={t("harness.pictureOpen", { option: item.label })} onClick={(event) => onOpen(event.currentTarget)} className={PICTURE_BUTTON} data-testid="harness-picture-view">
+					{image}
+				</button>
+			) : (
+				image
+			)}
+			{(url === null || url === READ_FAILED) && (
+				<span className="flex flex-col items-center gap-1.5 p-2 text-center text-xs text-fg-2" data-testid="harness-picture-missing">
+					{t(url === READ_FAILED ? "harness.readFailedPanel" : "harness.pictureGone")}
+					{url === READ_FAILED && onOpen && (
+						<button type="button" onClick={retry} className={`text-xs ${TOUCH_TARGET}`}>
+							{t("harness.retry")}
+						</button>
+					)}
+				</span>
+			)}
+		</span>
+	);
+}
+
+/** An open question the user answers by eye: one picture per option. A picture only opens; its radio or caption picks it, and Send sends. */
+export function PictureQuestionCard({ question, onAnswer, onDismiss, running = false, projectId, taskId, docked }: QuestionCardProps) {
+	const t = useT();
+	const [[pick], change, forget] = usePickDraft(taskId, question.id, 1);
+	const state = useQuestionActions(question.id, onAnswer, onDismiss, forget);
+	const hint = useQuestionHint(question, running);
+	const items = pictureItems(projectId, taskId, question.id, question.options);
+	const chosen = pick.options[0];
+	const remark = pick.text?.trim() ?? "";
+	const send = () => {
+		if (chosen !== undefined) void state.send({ option: chosen, ...(remark ? { text: remark } : {}) });
+		else if (remark) void state.send({ text: remark });
+	};
+	const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+		if (event.nativeEvent.isComposing || event.key !== "Enter" || event.shiftKey || event.altKey) return;
+		event.preventDefault();
+		send();
+	};
+	return (
+		<QuestionFrame
+			question={question}
+			projectId={projectId}
+			taskId={taskId}
+			docked={docked}
+			hint={hint}
+			state={state}
+			actions={
+				<>
+					<div className="flex min-w-0 basis-full">
+						<AnswerField value={pick.text ?? ""} onChange={(text) => change(0, { text })} onKeyDown={onKeyDown} label={t("harness.pictureRemarkLabel")} describedBy={hint ? questionHintId(question) : undefined} placeholder={t("harness.pictureRemark")} testId="harness-picture-remark" />
+					</div>
+					<button type="button" disabled={state.sending || (chosen === undefined && !remark)} onClick={send} className={`max-w-[min(100%,24rem)] ${ANSWER_CONTROL}`} data-testid="harness-picture-send">
+						<span className="truncate">{chosen === undefined ? t("harness.questionSendAnswer") : t("harness.pictureChoose", { option: question.options[chosen] })}</span>
+					</button>
+				</>
+			}
+		>
+			<div role="radiogroup" aria-labelledby={questionHeadingId(question)} className="mt-3 grid gap-2.5 [grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr))]">
+				{items.map((item, index) => {
+					const picked = chosen === index;
+					return (
+						<div key={item.key} className={`relative flex min-w-0 flex-col gap-1.5 rounded-xl p-1.5 transition-colors ${picked ? "bg-accent/[0.13] ring-2 ring-inset ring-accent/70" : "ring-1 ring-inset ring-edge hover:bg-raised-hover"}`}>
+							<Picture item={item} className="h-44 w-full" onOpen={(trigger) => openAttachmentPreview(items, index, trigger)} />
+							<label className={`flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 pe-10 ps-1 text-sm text-fg max-sm:pe-[52px] [@media(pointer:coarse)]:pe-[52px] ${TOUCH_TARGET}`}>
+								<input type="radio" name={question.id} checked={picked} disabled={state.sending} onChange={() => change(0, { options: [index] })} onClick={() => picked && change(0, { options: [] })} className="shrink-0" data-testid="harness-picture-option" />
+								<span className="min-w-0 break-words">{item.label}</span>
+							</label>
+							<button
+								type="button"
+								onClick={(event) => openAttachmentPreview(items, index, event.currentTarget)}
+								aria-haspopup="dialog"
+								aria-label={t("harness.pictureOpen", { option: item.label })}
+								title={t("harness.pictureOpen", { option: item.label })}
+								className="ghost !absolute bottom-1.5 end-1.5 flex size-8 items-center justify-center !p-0 max-sm:size-[44px] [@media(pointer:coarse)]:size-[44px]"
+								data-testid="harness-picture-open"
+							>
+								<HarnessIcon name="zoom-in" className="size-4" />
+							</button>
+						</div>
+					);
+				})}
+			</div>
+		</QuestionFrame>
+	);
+}
+
+/** A settled picture question in the conversation: the same pictures, small, the chosen one marked. Each only opens full size: the answer is given. */
+export function PictureRecord({ projectId, taskId, questionId, options, pick }: { projectId: string; taskId: string; questionId: string; options: readonly string[]; pick?: HarnessQuestionPick }) {
+	const t = useT();
+	const items = pictureItems(projectId, taskId, questionId, options);
+	const chosen = pick?.options[0];
+	return (
+		<>
+			<ul className="dev3-ui flex flex-wrap gap-2" data-testid="harness-picture-record">
+				{items.map((item, index) => (
+					<li key={item.key} className="w-40 min-w-0">
+						<button
+							type="button"
+							onClick={(event) => openAttachmentPreview(items, index, event.currentTarget)}
+							aria-haspopup="dialog"
+							title={t("harness.pictureOpen", { option: item.label })}
+							aria-current={index === chosen ? "true" : undefined}
+							className={`ghost !flex w-full cursor-zoom-in flex-col !items-stretch gap-1 !p-1 text-start ${index === chosen ? "!bg-accent/[0.13] ring-2 ring-inset ring-accent/70" : ""}`}
+							data-testid={index === chosen ? "harness-picture-chosen" : "harness-picture-other"}
+						>
+							<Picture item={item} className="h-20 w-full" />
+							<span className={`flex min-w-0 items-center gap-1 text-xs ${index === chosen ? "font-semibold text-accent-emphasis" : "font-normal text-fg-2"}`}>
+								{index === chosen && <HarnessIcon name="square-check" className="size-3.5 shrink-0" />}
+								<span className="line-clamp-2 min-w-0 break-words">{item.label}</span>
+								{index === chosen && <span className="sr-only"> ({t("harness.questionChosen")})</span>}
+								<HarnessIcon name="zoom-in" className="ms-auto size-4 shrink-0 text-fg-2" />
+							</span>
+						</button>
+					</li>
+				))}
+			</ul>
+			{pick?.text && <p className="whitespace-pre-wrap break-words text-sm-plus text-fg" data-testid="harness-picture-said">{pick.text}</p>}
+		</>
+	);
+}
