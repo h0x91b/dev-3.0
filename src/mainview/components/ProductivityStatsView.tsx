@@ -434,7 +434,7 @@ function ProductivityStatsView({ navigate, goBack, canGoBack }: ProductivityStat
 
 						{/* Charts */}
 						<div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-							<div className="rounded-2xl border border-edge bg-raised p-4">
+							<div className="rounded-2xl border border-edge bg-glass-card p-4">
 								<div className="text-fg-2 text-sm font-semibold mb-3">{t("stats.chart.completedTitle")}</div>
 								<BarChart
 									data={data.series.map((b) => ({ label: b.label, value: b.completed, startMs: b.startMs }))}
@@ -442,7 +442,7 @@ function ProductivityStatsView({ navigate, goBack, canGoBack }: ProductivityStat
 									emptyLabel={t("stats.chart.empty")}
 								/>
 							</div>
-							<div className="rounded-2xl border border-edge bg-raised p-4">
+							<div className="rounded-2xl border border-edge bg-glass-card p-4">
 								<div className="flex items-center justify-between mb-3">
 									<div className="text-fg-2 text-sm font-semibold">{t("stats.chart.linesTitle")}</div>
 									<div className="text-fg-muted text-dense">
@@ -467,7 +467,7 @@ function ProductivityStatsView({ navigate, goBack, canGoBack }: ProductivityStat
 								<div className="text-fg-2 text-sm font-semibold">{t("stats.heatmap.title")}</div>
 								<div className="text-fg-muted text-dense">{t("stats.heatmap.subtitle")}</div>
 							</div>
-							<div className="rounded-2xl border border-edge bg-raised p-4">
+							<div className="rounded-2xl border border-edge bg-glass-card p-4">
 								<ContributionHeatmap
 									days={data.heatmap.days}
 									maxCount={data.heatmap.maxCount}
@@ -529,7 +529,7 @@ function ProductivityStatsView({ navigate, goBack, canGoBack }: ProductivityStat
 								</div>
 							</div>
 							{data.time.activeTasks === 0 && data.time.focusMs === 0 ? (
-								<div className="rounded-xl border border-edge bg-raised px-4 py-6 text-center text-fg-muted text-xs">{t("stats.time.empty")}</div>
+								<div className="rounded-xl border border-edge bg-glass-card px-4 py-6 text-center text-fg-muted text-xs">{t("stats.time.empty")}</div>
 							) : (
 								<div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
 									<TimeCard
@@ -600,7 +600,7 @@ function ProductivityStatsView({ navigate, goBack, canGoBack }: ProductivityStat
 											key={p.projectId}
 											onClick={() => navigate({ screen: "project", projectId: p.projectId })}
 											className={`group flex flex-col gap-1.5 rounded-xl border px-3 py-2.5 text-left transition-colors ${
-												p.busiest ? "border-accent/50 bg-accent/5 hover:bg-accent/10" : "border-edge bg-raised hover:bg-raised-hover"
+												p.busiest ? "border-accent/50 bg-accent/5 hover:bg-accent/10" : "border-edge bg-glass-card hover:bg-glass-card-hover"
 											}`}
 										>
 											<div className="flex items-center justify-between gap-2">
@@ -644,7 +644,7 @@ function ProductivityStatsView({ navigate, goBack, canGoBack }: ProductivityStat
 										<p className="mt-1">{t("stats.perAgent.emptyHint")}</p>
 									</div>
 								) : (
-									<div className="rounded-2xl border border-edge bg-raised p-4 max-w-md">
+									<div className="rounded-2xl border border-edge bg-glass-card p-4 max-w-md">
 										<BreakdownPie
 											data={data.perAgent.map((agent) => ({
 												id: agent.agentId,
@@ -672,7 +672,7 @@ function ProductivityStatsView({ navigate, goBack, canGoBack }: ProductivityStat
 										<p className="mt-1">{t("stats.perModelConfiguration.emptyHint")}</p>
 									</div>
 								) : (
-									<div className="rounded-2xl border border-edge bg-raised p-4 max-w-md">
+									<div className="rounded-2xl border border-edge bg-glass-card p-4 max-w-md">
 										<BreakdownPie
 											data={data.perModelConfiguration.map((config) => ({
 												id: config.key,
@@ -709,7 +709,7 @@ function Counter({
 	format?: (n: number) => string;
 }) {
 	return (
-		<div className="rounded-xl border border-edge bg-raised px-4 py-3 flex flex-col gap-0.5" title={hint}>
+		<div className="rounded-xl border border-edge bg-glass-card px-4 py-3 flex flex-col gap-0.5" title={hint}>
 			<div className="text-fg text-2xl font-bold tabular-nums leading-none">
 				<CountUp value={value} format={format} />
 			</div>
@@ -738,7 +738,7 @@ function TimeCard({
 }) {
 	const valueColor = accent ? "text-accent" : "text-fg";
 	return (
-		<div className="rounded-xl border border-edge bg-raised px-4 py-3 flex flex-col gap-0.5">
+		<div className="rounded-xl border border-edge bg-glass-card px-4 py-3 flex flex-col gap-0.5">
 			<div className={`text-2xl font-bold tabular-nums leading-none ${valueColor}`}>{formatDuration(ms)}</div>
 			<div className="text-fg-2 text-xs font-semibold">{label}</div>
 			<div className="text-fg-muted text-dense leading-tight">{caption}</div>
@@ -777,7 +777,7 @@ function AgentVsYouBar({
 	const agentPct = total > 0 ? (agentMs / total) * 100 : 0;
 	const youPct = 100 - agentPct;
 	return (
-		<div className="mt-3 rounded-2xl border border-edge bg-raised p-4">
+		<div className="mt-3 rounded-2xl border border-edge bg-glass-card p-4">
 			<div className="flex items-center justify-between mb-2">
 				<span className="text-fg-2 text-xs font-semibold">{title}</span>
 				<span className="text-fg-muted text-dense tabular-nums">{Math.round(agentPct)}% · {Math.round(youPct)}%</span>
@@ -826,7 +826,7 @@ function HeroStat({
 	const hasTrend = trendPct != null;
 	const up = (trendPct ?? 0) >= 0;
 	return (
-		<div className="flex flex-col gap-1 rounded-xl border border-edge bg-raised px-3 py-2.5">
+		<div className="flex flex-col gap-1 rounded-xl border border-edge bg-glass-card px-3 py-2.5">
 			<div className="flex items-baseline justify-between gap-1.5">
 				<span className="text-fg text-xl-sm font-bold tabular-nums leading-none">
 					{format ? <CountUp value={value} format={format} /> : (displayValue ?? String(value))}
@@ -850,7 +850,7 @@ function HeroStat({
 /** Compact Lines placeholder for narrow viewports (desktop uses a tall dashed card). */
 function CompactLocPlaceholder({ label, body }: { label: string; body: string }) {
 	return (
-		<div className="flex flex-col gap-1 rounded-xl border border-edge border-dashed bg-raised px-3 py-2.5">
+		<div className="flex flex-col gap-1 rounded-xl border border-edge border-dashed bg-glass-card px-3 py-2.5">
 			<div className="text-fg-2 text-xs font-semibold leading-tight">{label}</div>
 			<div className="text-fg-muted text-dense leading-tight">{body}</div>
 		</div>
@@ -860,7 +860,7 @@ function CompactLocPlaceholder({ label, body }: { label: string; body: string })
 /** Placeholder shown in the Lines gauge slot before any diff data exists. */
 function LocPlaceholder({ label, body }: { label: string; body: string }) {
 	return (
-		<div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-edge border-dashed bg-raised px-4 py-4 text-center min-h-[17rem]">
+		<div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-edge border-dashed bg-glass-card px-4 py-4 text-center min-h-[17rem]">
 			<span className="text-fg-muted text-4xl leading-none" style={{ fontFamily: ICON }}>{"\u{F0645}"}</span>
 			<div className="text-fg-2 text-sm font-semibold">{label}</div>
 			<div className="text-fg-muted text-xs max-w-[12rem]">{body}</div>

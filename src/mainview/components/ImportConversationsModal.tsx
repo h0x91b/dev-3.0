@@ -102,7 +102,7 @@ function ImportConversationsModal({ project, autoOffer, onClose }: ImportConvers
 
 	return (
 		<div
-			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 glass-scrim"
 			onMouseDown={(e) => { if (e.target === e.currentTarget && !importing) onClose(); }}
 		>
 			<div
@@ -112,7 +112,7 @@ function ImportConversationsModal({ project, autoOffer, onClose }: ImportConvers
 				aria-labelledby="import-conversations-title"
 				tabIndex={-1}
 				data-help-id="modal.import-conversations"
-				className="bg-overlay border border-edge rounded-2xl shadow-2xl w-[34rem] max-h-[85vh] flex flex-col outline-none"
+				className="glass-dialog border border-edge rounded-2xl shadow-2xl w-[34rem] max-h-[85vh] flex flex-col outline-none"
 			>
 				<div className="px-6 pt-6 pb-4 space-y-1">
 					<div className="flex items-center gap-1.5">

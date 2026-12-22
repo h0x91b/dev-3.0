@@ -46,7 +46,7 @@ export default function AboutModal({ version, buildChannel, onClose }: AboutModa
 	}, []);
 	return (
 		<div
-			className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50"
+			className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 glass-scrim"
 			onMouseDown={(e) => {
 				if (e.target === e.currentTarget) onClose();
 			}}
@@ -57,7 +57,7 @@ export default function AboutModal({ version, buildChannel, onClose }: AboutModa
 				aria-modal="true"
 				aria-labelledby="about-dialog-title"
 				tabIndex={-1}
-				className="bg-overlay border border-edge rounded-2xl shadow-2xl w-[24rem] p-6 space-y-2 text-center outline-none"
+				className="glass-dialog border border-edge rounded-2xl shadow-2xl w-[24rem] p-6 space-y-2 text-center outline-none"
 			>
 				<div
 					className="text-accent text-4xl leading-none"

@@ -1,5 +1,7 @@
 # Inspector dock glass beside the dark Agent chat
 
+> Superseded on 2026-12-22 by `decisions/2026/12/22/glass-surfaces-by-role.md`: the dock uses the shared panel and bar roles in every theme and for terminal tasks too.
+
 ## Context
 
 After the chat gained its gradient glass, the right Inspector (`TaskDock`) still painted an opaque `bg-raised`, and Session tinted that solid fill and drew dark `bg-base/50` wells on it. The panel read flat next to the chat.

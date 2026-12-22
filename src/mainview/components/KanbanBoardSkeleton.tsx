@@ -55,12 +55,12 @@ export default function KanbanBoardSkeleton({
 				</div>
 				<div className="flex-1 min-h-0 flex px-3 pb-3 pt-2">
 					<div
-						className="flex-1 min-w-0 flex flex-col gap-3 overflow-hidden rounded-2xl border border-edge bg-raised/40 p-3 animate-pulse"
+						className="flex-1 min-w-0 flex flex-col gap-3 overflow-hidden rounded-2xl border border-edge bg-glass-panel p-3 animate-pulse"
 						data-testid="kanban-skeleton-column"
 					>
 						<div className="h-3 w-24 flex-shrink-0 rounded-full bg-elevated" />
 						{Array.from({ length: PHONE_CARDS }, (_, cardIndex) => (
-							<div key={cardIndex} className="h-20 flex-shrink-0 rounded-xl bg-elevated" />
+							<div key={cardIndex} className="h-20 flex-shrink-0 rounded-xl bg-glass-card" />
 						))}
 					</div>
 				</div>
@@ -78,12 +78,12 @@ export default function KanbanBoardSkeleton({
 			{COLUMN_CARDS.map((cards, columnIndex) => (
 				<div
 					key={columnIndex}
-					className="flex-1 min-w-0 flex flex-col gap-3 rounded-2xl border border-edge bg-raised/40 p-3 animate-pulse"
+					className="flex-1 min-w-0 flex flex-col gap-3 rounded-2xl border border-edge bg-glass-panel p-3 animate-pulse"
 					data-testid="kanban-skeleton-column"
 				>
 					<div className="h-3 w-24 rounded-full bg-elevated" />
 					{Array.from({ length: cards }, (_, cardIndex) => (
-						<div key={cardIndex} className="h-20 rounded-xl bg-elevated" />
+						<div key={cardIndex} className="h-20 rounded-xl bg-glass-card" />
 					))}
 				</div>
 			))}

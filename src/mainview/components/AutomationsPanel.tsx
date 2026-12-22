@@ -112,7 +112,7 @@ function AutomationsPanel({ project }: AutomationsPanelProps) {
 					<div className="w-2 h-2 rounded-full bg-accent animate-pulse" />
 				</div>
 			) : automations.length === 0 ? (
-				<div className="rounded-xl border border-edge bg-raised/40 px-4 py-6 text-center">
+				<div className="rounded-xl border border-edge bg-glass-card px-4 py-6 text-center">
 					<p className="text-fg-3 text-sm mb-1">{t("automations.empty")}</p>
 					<p className="text-fg-muted text-xs">{t("automations.emptyHint")}</p>
 				</div>
@@ -123,7 +123,7 @@ function AutomationsPanel({ project }: AutomationsPanelProps) {
 						const lastRun = automation.runs[0];
 						const expanded = expandedId === automation.id;
 						return (
-							<div key={automation.id} className="rounded-xl border border-edge bg-raised/40 px-4 py-3">
+							<div key={automation.id} className="rounded-xl border border-edge bg-glass-card px-4 py-3">
 								<div className="flex items-center gap-3">
 									{/* Enabled toggle */}
 									<button

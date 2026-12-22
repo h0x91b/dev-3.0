@@ -190,7 +190,7 @@ function getSelectedText(button: HTMLButtonElement): string {
 /** Click a custom Select trigger to open it, then click the option with the given label */
 async function selectOption(user: ReturnType<typeof userEvent.setup>, button: HTMLButtonElement, optionLabel: string) {
 	await user.click(button);
-	const overlays = document.querySelectorAll(".bg-overlay.border");
+	const overlays = document.querySelectorAll(".glass-float.border");
 	const dropdown = overlays[overlays.length - 1];
 	const option = Array.from(dropdown?.querySelectorAll("button") ?? []).find((b) => b.textContent?.trim() === optionLabel);
 	if (!option) throw new Error(`Option "${optionLabel}" not found in dropdown`);
@@ -200,7 +200,7 @@ async function selectOption(user: ReturnType<typeof userEvent.setup>, button: HT
 /** Open a custom Select and return all option labels */
 async function getDropdownOptions(user: ReturnType<typeof userEvent.setup>, button: HTMLButtonElement): Promise<string[]> {
 	await user.click(button);
-	const overlays = document.querySelectorAll(".bg-overlay.border");
+	const overlays = document.querySelectorAll(".glass-float.border");
 	const dropdown = overlays[overlays.length - 1];
 	const optionButtons = dropdown?.querySelectorAll("button") ?? [];
 	const labels = Array.from(optionButtons).map((b) => b.textContent?.trim() ?? "");

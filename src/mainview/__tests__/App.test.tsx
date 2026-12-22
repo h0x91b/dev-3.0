@@ -3691,7 +3691,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 
 		async function modelOptionLabels(modelButton: HTMLButtonElement): Promise<string[]> {
 			await userEvent.click(modelButton);
-			const overlays = document.querySelectorAll(".bg-overlay.border");
+			const overlays = document.querySelectorAll(".glass-float.border");
 			const dropdown = overlays[overlays.length - 1];
 			const labels = Array.from(dropdown?.querySelectorAll("button") ?? []).map((b) => b.textContent?.trim() ?? "");
 			await userEvent.click(modelButton);

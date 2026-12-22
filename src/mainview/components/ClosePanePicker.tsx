@@ -232,7 +232,7 @@ export default function ClosePanePicker({ taskId }: ClosePanePickerProps) {
 			onClick={cancel}
 		>
 			{/* Mode hint — solid pill so it stays readable over any terminal output. */}
-			<div className="pointer-events-none absolute left-1/2 top-4 z-10 flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-edge-active bg-overlay/95 px-4 py-2 text-sm text-fg shadow-2xl shadow-black/50">
+			<div className="pointer-events-none absolute left-1/2 top-4 z-10 flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-edge-active glass-float px-4 py-2 text-sm text-fg shadow-2xl shadow-black/50">
 				<svg className="h-4 w-4 flex-shrink-0 text-danger" viewBox="0 0 24 24" fill="none" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
 					<circle cx="12" cy="12" r="9" stroke="currentColor" />
 					<path d="M9 9 L15 15 M15 9 L9 15" stroke="currentColor" />

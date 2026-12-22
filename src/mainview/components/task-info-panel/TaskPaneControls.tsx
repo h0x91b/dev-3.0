@@ -418,7 +418,7 @@ export default function TaskPaneControls({ taskId, compact = false }: TaskPaneCo
 				<div
 					ref={layoutMenuRef}
 					role="menu"
-					className="fixed z-50 bg-overlay rounded-xl shadow-2xl shadow-black/40 border border-edge-active p-2 min-w-[15rem]"
+					className="fixed z-50 glass-float rounded-xl shadow-2xl shadow-black/40 border border-edge-active p-2 min-w-[15rem]"
 					style={{ top: layoutPos.top, left: layoutPos.left, visibility: layoutVisible ? "visible" : "hidden" }}
 					onMouseEnter={showLayout}
 					onMouseLeave={hideLayout}

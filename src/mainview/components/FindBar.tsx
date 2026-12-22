@@ -67,7 +67,7 @@ const FindBar = forwardRef<FindBarHandle, FindBarProps>(
 		return (
 			<div
 				data-testid="find-bar"
-				className="absolute top-2 right-2 z-30 flex items-center gap-1 rounded-lg border border-edge bg-elevated/95 px-2 py-1 shadow-lg shadow-black/30 backdrop-blur-sm"
+				className="absolute top-2 right-2 z-30 flex items-center gap-1 rounded-lg border border-edge glass-float px-2 py-1 shadow-lg shadow-black/30"
 			>
 			{/* Nerd Font draws this glyph high in its em box, so box-centering alone
 			    leaves it ~3px above the query text's optical center - nudge it back down. */}

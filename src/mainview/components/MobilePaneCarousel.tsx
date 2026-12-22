@@ -375,7 +375,7 @@ function MobilePaneCarousel({ taskId, refreshKey, children }: { taskId: string; 
 						{menuOpen && (
 							<div
 								role="listbox"
-								className="absolute left-0 right-0 top-full mt-1 z-50 bg-overlay rounded-xl shadow-2xl shadow-black/40 border border-edge-active p-1 max-h-64 overflow-auto"
+								className="absolute left-0 right-0 top-full mt-1 z-50 glass-float rounded-xl shadow-2xl shadow-black/40 border border-edge-active p-1 max-h-64 overflow-auto"
 							>
 								{Array.from({ length: info.count }, (_, i) => (
 									<button

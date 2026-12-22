@@ -65,7 +65,7 @@ export function LabelRow({
 
 	return (
 		<div
-			className={`group relative flex items-center gap-1.5 p-2 pl-1.5 bg-elevated rounded-xl border border-edge hover:border-edge-active transition-[opacity,border-color] duration-150 ease-out ${dragged ? "opacity-50" : ""}`}
+			className={`group relative flex items-center gap-1.5 p-2 pl-1.5 bg-glass-card rounded-xl border border-edge hover:border-edge-active transition-[opacity,border-color] duration-150 ease-out ${dragged ? "opacity-50" : ""}`}
 			onDragOver={onDragOver}
 			onDragLeave={onDragLeave}
 			onDrop={onDrop}

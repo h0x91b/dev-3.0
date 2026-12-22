@@ -54,7 +54,7 @@ function NotesDialog({ task, title, onClose, children }: { task: Task; title: st
 	useEscapeKey(onClose);
 
 	return (
-		<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={onClose}>
+		<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 glass-scrim" onClick={onClose}>
 			<div
 				ref={trapRef}
 				role="dialog"
@@ -62,7 +62,7 @@ function NotesDialog({ task, title, onClose, children }: { task: Task; title: st
 				aria-labelledby="task-notes-title"
 				tabIndex={-1}
 				data-testid="task-notes-dialog"
-				className="bg-overlay rounded-2xl shadow-2xl shadow-black/50 border border-edge-active w-full max-w-2xl max-h-[calc(100dvh-4rem)] mx-4 flex flex-col overflow-hidden outline-none"
+				className="glass-dialog rounded-2xl shadow-2xl shadow-black/50 border border-edge-active w-full max-w-2xl max-h-[calc(100dvh-4rem)] mx-4 flex flex-col overflow-hidden outline-none"
 				onClick={(e) => e.stopPropagation()}
 			>
 				<div className="px-6 py-4 border-b border-edge flex items-start justify-between gap-3">

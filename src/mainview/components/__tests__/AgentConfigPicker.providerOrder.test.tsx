@@ -50,7 +50,7 @@ async function providerOrder(): Promise<string[]> {
 		</I18nProvider>,
 	);
 	await user.click(document.getElementById("t-harness") as HTMLButtonElement);
-	const overlays = document.querySelectorAll(".bg-overlay.border");
+	const overlays = document.querySelectorAll(".glass-float.border");
 	const dropdown = overlays[overlays.length - 1]!;
 	return Array.from(dropdown.querySelectorAll("button")).map((b) => (b.textContent ?? "").replace(/Not installed.*/i, "").trim());
 }

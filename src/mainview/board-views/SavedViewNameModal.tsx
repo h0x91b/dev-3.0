@@ -35,7 +35,7 @@ export function SavedViewNameModal({ mode, initialName, takenNames, onSubmit, on
 
 	return (
 		<div
-			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 glass-scrim"
 			onMouseDown={(e) => {
 				if (e.target === e.currentTarget) onClose();
 			}}
@@ -46,7 +46,7 @@ export function SavedViewNameModal({ mode, initialName, takenNames, onSubmit, on
 				aria-modal="true"
 				aria-labelledby="saved-view-name-title"
 				tabIndex={-1}
-				className="bg-overlay border border-edge rounded-2xl shadow-2xl w-[26rem] max-w-[92vw] p-6 space-y-4 outline-none"
+				className="glass-dialog border border-edge rounded-2xl shadow-2xl w-[26rem] max-w-[92vw] p-6 space-y-4 outline-none"
 				data-testid="saved-view-name-dialog"
 			>
 				<h2 id="saved-view-name-title" className="text-fg text-lg font-semibold">

@@ -68,7 +68,7 @@ export default function LaunchLocationGate({ issue }: { issue: NonNullable<Launc
 	const moving = phase.kind === "moving" || waiting;
 
 	return (
-		<div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60" data-testid="launch-location-gate">
+		<div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/60 glass-scrim" data-testid="launch-location-gate">
 			<div
 				ref={trapRef}
 				role="alertdialog"
@@ -76,7 +76,7 @@ export default function LaunchLocationGate({ issue }: { issue: NonNullable<Launc
 				aria-labelledby="launch-location-title"
 				aria-describedby="launch-location-body"
 				tabIndex={-1}
-				className="bg-overlay border border-edge rounded-2xl shadow-2xl w-[34rem] max-w-[calc(100vw-2rem)] p-6 space-y-3 outline-none"
+				className="glass-dialog border border-edge rounded-2xl shadow-2xl w-[34rem] max-w-[calc(100vw-2rem)] p-6 space-y-3 outline-none"
 			>
 				<div className="flex items-center gap-3">
 					<span

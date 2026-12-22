@@ -419,7 +419,7 @@ function FolderPickerModal({ options, onClose }: ModalProps) {
 
 	return (
 		<div
-			className="fixed inset-0 z-[85] flex items-center justify-center bg-black/50"
+			className="fixed inset-0 z-[85] flex items-center justify-center bg-black/50 glass-scrim"
 			onMouseDown={(e) => {
 				if (e.target === e.currentTarget) onClose(null);
 			}}
@@ -431,7 +431,7 @@ function FolderPickerModal({ options, onClose }: ModalProps) {
 				aria-modal="true"
 				aria-labelledby="folder-picker-title"
 				tabIndex={-1}
-				className="bg-overlay border border-edge rounded-2xl shadow-[0_20px_60px_-15px_rgba(0,0,0,0.55)] w-[56rem] max-w-[94vw] max-h-[92dvh] flex flex-col overflow-hidden outline-none"
+				className="glass-dialog border border-edge rounded-2xl shadow-[0_20px_60px_-15px_rgba(0,0,0,0.55)] w-[56rem] max-w-[94vw] max-h-[92dvh] flex flex-col overflow-hidden outline-none"
 			>
 				{/* Header */}
 				<div className="px-5 py-3 border-b border-edge flex items-center justify-between gap-3">

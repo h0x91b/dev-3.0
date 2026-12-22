@@ -431,7 +431,7 @@ function LaunchVariantsModal({
 
 	return (
 		<div
-			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 glass-scrim"
 			onClick={onClose}
 		>
 			<div
@@ -441,7 +441,7 @@ function LaunchVariantsModal({
 				aria-labelledby="launch-variants-title"
 				tabIndex={-1}
 				data-tour-anchor="launch.modal"
-				className="bg-overlay rounded-2xl shadow-2xl shadow-black/50 border border-edge-active w-full max-w-3xl mx-4 overflow-hidden outline-none"
+				className="glass-dialog rounded-2xl shadow-2xl shadow-black/50 border border-edge-active w-full max-w-3xl mx-4 overflow-hidden outline-none"
 				onClick={(e) => e.stopPropagation()}
 			>
 				{/* Header */}

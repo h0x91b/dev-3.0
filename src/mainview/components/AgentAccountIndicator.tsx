@@ -456,7 +456,7 @@ function SwitcherPopover({
 			ref={menuRef}
 			role="menu"
 			aria-label={title}
-			className="fixed z-[10000] bg-overlay rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-1.5 w-[25rem] max-w-[calc(100vw-1rem)]"
+			className="fixed z-[10000] glass-float rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-1.5 w-[25rem] max-w-[calc(100vw-1rem)]"
 			// Opacity, not `visibility`, hides the pre-measure frame: a
 			// visibility-hidden element cannot take focus, so autofocusing the
 			// active row silently did nothing.

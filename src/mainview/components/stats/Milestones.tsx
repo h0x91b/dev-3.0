@@ -38,7 +38,7 @@ export function Milestones({ reached, next, current, format, nextLabel, tooltipR
 			{next != null && (
 				<div
 					title={tooltipNext(next)}
-					className="inline-flex items-center gap-2 rounded-xl border border-edge bg-raised px-3 py-2 min-w-[150px]"
+					className="inline-flex items-center gap-2 rounded-xl border border-edge bg-glass-card px-3 py-2 min-w-[150px]"
 				>
 					<span className="text-fg-muted text-base leading-none" style={{ fontFamily: ICON }}>{TROPHY}</span>
 					<div className="flex flex-col gap-1 min-w-0 flex-1">

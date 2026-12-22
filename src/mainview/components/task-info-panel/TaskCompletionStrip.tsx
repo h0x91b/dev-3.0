@@ -308,7 +308,7 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 				onMouseLeave={() => { cancelHoverOpen(); setHoverOpen(false); }}
 				onAnimationEnd={endHighlight}
 				// On a wide terminal the corner is far from the prompt, so the bar stops within 72rem of the pane's left edge.
-				className={`group absolute bottom-1 right-[max(0.75rem,calc(100%-72rem))] z-20 flex max-w-[min(40rem,calc(100%-1.5rem))] flex-col items-end text-sm px-2 py-1 rounded-xl border bg-overlay shadow-lg ${border} ${highlightClass}`}
+				className={`group absolute bottom-1 right-[max(0.75rem,calc(100%-72rem))] z-20 flex max-w-[min(40rem,calc(100%-1.5rem))] flex-col items-end text-sm px-2 py-1 rounded-xl border glass-float shadow-lg ${border} ${highlightClass}`}
 			>
 				{liveRegion}
 				{/* Opens upward after a short hover, on focus, and after a Complete click that would lose work; a pointer without hover always sees it. */}
@@ -365,7 +365,7 @@ function Strip({ offer, task, project, bar, revealPaneId }: {
 			data-help-id="task.completion-strip"
 			data-layout="row"
 			onAnimationEnd={endHighlight}
-			className={`group flex flex-wrap items-center gap-x-3 gap-y-2 text-sm px-3 py-2 flex-shrink-0 border-b bg-raised ${border} ${highlightClass}`}
+			className={`group flex flex-wrap items-center gap-x-3 gap-y-2 text-sm px-3 py-2 flex-shrink-0 border-b bg-glass-panel ${border} ${highlightClass}`}
 		>
 			{liveRegion}
 			<div className="flex items-center basis-full md:basis-[18rem] gap-2 min-w-0 flex-1">

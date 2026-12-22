@@ -37,9 +37,9 @@ export function useYaziLauncher(task: Task | undefined, project: Project | undef
 	}
 
 	const dialog = installPopup ? createPortal(
-		<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50" onClick={() => setInstallPopup(false)}>
+		<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 glass-scrim" onClick={() => setInstallPopup(false)}>
 			<div
-				className="bg-overlay rounded-xl shadow-2xl shadow-black/40 border border-edge-active p-5 max-w-lg w-full mx-4"
+				className="glass-dialog rounded-xl shadow-2xl shadow-black/40 border border-edge-active p-5 max-w-lg w-full mx-4"
 				onClick={(event) => event.stopPropagation()}
 			>
 				<div className="text-sm font-semibold text-fg mb-2">{t("fileBrowser.notInstalledTitle")}</div>

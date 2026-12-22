@@ -232,7 +232,7 @@ function LabelPicker({ project, onCreateLabel, onClose, anchorEl, selectedIds, o
 		<div
 			ref={pickerRef}
 			data-menu-surface
-			className="fixed z-50 bg-overlay rounded-xl shadow-2xl shadow-black/40 border border-edge-active overflow-hidden"
+			className="fixed z-50 glass-float rounded-xl shadow-2xl shadow-black/40 border border-edge-active overflow-hidden"
 			style={{
 				top: pos.top,
 				left: pos.left,

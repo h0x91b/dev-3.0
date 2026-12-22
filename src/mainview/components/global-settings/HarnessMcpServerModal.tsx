@@ -146,7 +146,7 @@ export default function HarnessMcpServerModal({ server, baseEnv, onCancel, onSav
 	const title = server ? t("harness.mcp.form.editTitle", { name: server.name }) : t("harness.mcp.form.addTitle");
 	return (
 		<div
-			className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-4"
+			className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 glass-scrim p-4"
 			onMouseDown={(e) => {
 				if (e.target === e.currentTarget) onCancel();
 			}}
@@ -164,7 +164,7 @@ export default function HarnessMcpServerModal({ server, baseEnv, onCancel, onSav
 						onCancel();
 					}
 				}}
-				className="bg-overlay border border-edge rounded-2xl shadow-2xl w-[34rem] max-w-full max-h-[calc(100vh-2rem)] overflow-y-auto p-6 outline-none"
+				className="glass-dialog border border-edge rounded-2xl shadow-2xl w-[34rem] max-w-full max-h-[calc(100vh-2rem)] overflow-y-auto p-6 outline-none"
 			>
 				<form
 					className="space-y-4"

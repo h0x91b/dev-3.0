@@ -400,7 +400,7 @@ function TmuxSessionManager({ navigate, variant = "bar" }: TmuxSessionManagerPro
 						data-header-flyout={variant === "menu" ? "true" : undefined}
 						// Popover tier: above the narrow header bottom sheet (z-[70]) it can be
 						// folded into on mobile, and above the toast stack.
-						className="fixed z-[1200] bg-overlay rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-2 min-w-[22.5rem] max-w-[30rem] max-h-[25rem] flex flex-col"
+						className="fixed z-[1200] glass-float rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-2 min-w-[22.5rem] max-w-[30rem] max-h-[25rem] flex flex-col"
 						style={{
 							top: popoverPos.top,
 							left: popoverPos.left,

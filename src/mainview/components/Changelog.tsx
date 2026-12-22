@@ -189,7 +189,7 @@ function FeatureCard({
 		</>
 	);
 
-	const base = "relative rounded-xl border bg-raised p-4 overflow-hidden transition-colors";
+	const base = "relative rounded-xl border bg-glass-card p-4 overflow-hidden transition-colors";
 	const span = expanded || wide ? "sm:col-span-2" : "";
 
 	if (!hasBody) {
@@ -389,9 +389,9 @@ function Changelog({ navigate, goBack, canGoBack }: ChangelogProps) {
 										<div className="h-3 w-16 rounded bg-raised" />
 									</div>
 									<div className="grid grid-cols-1 gap-3 border-l border-edge pl-5 sm:grid-cols-2 sm:pl-7">
-										<div className="h-24 rounded-xl bg-raised" />
-										<div className="h-24 rounded-xl bg-raised" />
-										<div className="h-16 rounded-xl bg-raised sm:col-span-2" />
+										<div className="h-24 rounded-xl bg-glass-card" />
+										<div className="h-24 rounded-xl bg-glass-card" />
+										<div className="h-16 rounded-xl bg-glass-card sm:col-span-2" />
 									</div>
 								</div>
 							))}
@@ -423,7 +423,7 @@ function Changelog({ navigate, goBack, canGoBack }: ChangelogProps) {
 					</p>
 				</header>
 
-				<div className="sticky top-0 z-20 -mx-2 mb-8 bg-base px-2 py-3 border-b border-edge/70">
+				<div className="sticky top-0 z-20 -mx-2 mb-8 glass-bar px-2 py-3 border-b border-edge/70">
 					<div className="flex flex-wrap items-center gap-2">
 						<div className="relative w-full sm:w-72">
 							<Glyph

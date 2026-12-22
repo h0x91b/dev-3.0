@@ -139,7 +139,7 @@ function ExtraKeyBar({ handle, rawMode, onToggleRaw, attachProjectId, attachTask
 	const btnArrow = `${btnBase} h-[11vw] w-[11vw] text-[3.5vw] bg-elevated text-fg-2`;
 
 	return (
-		<div className="flex-shrink-0 flex items-center gap-[1vw] px-[2vw] py-[1.5vw] bg-base border-t border-edge overflow-x-auto">
+		<div className="flex-shrink-0 flex items-center gap-[1vw] px-[2vw] py-[1.5vw] bg-glass-panel border-t border-edge overflow-x-auto">
 			{onToggleRaw && (
 				<>
 					<button

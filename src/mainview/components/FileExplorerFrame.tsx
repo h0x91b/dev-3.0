@@ -282,7 +282,7 @@ export default function FileExplorerFrame({ projectId, taskId, rootLabel, enable
 function ExplorerCrashed() {
 	const t = useT();
 	return (
-		<div className="h-full min-h-0 overflow-y-auto bg-raised p-2">
+		<div className="h-full min-h-0 overflow-y-auto bg-glass-panel p-2">
 			<div role="alert" data-testid="file-explorer-crashed" className="flex flex-col items-start gap-1.5 rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger [overflow-wrap:anywhere]">
 				<span>{t("fileExplorer.crashed")}</span>
 				<button type="button" onClick={() => setFileExplorerMode("hidden")} className="rounded-md underline underline-offset-2 hover:text-fg active:scale-[0.96] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60">

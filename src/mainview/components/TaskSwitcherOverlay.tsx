@@ -77,14 +77,14 @@ function TaskSwitcherOverlay({
 
 	return createPortal(
 		<div
-			className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50"
+			className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 glass-scrim"
 			onMouseDown={(e) => {
 				if (e.target === e.currentTarget) onCancel();
 			}}
 			data-testid="task-switcher-overlay"
 		>
 			<div
-				className="bg-overlay border border-edge rounded-2xl shadow-2xl w-[46rem] max-w-[92vw] max-h-[74vh] flex flex-col overflow-hidden"
+				className="glass-dialog border border-edge rounded-2xl shadow-2xl w-[46rem] max-w-[92vw] max-h-[74vh] flex flex-col overflow-hidden"
 				role="dialog"
 				aria-label={t("taskSwitcher.title")}
 			>

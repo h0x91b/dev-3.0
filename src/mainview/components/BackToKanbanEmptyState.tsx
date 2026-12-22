@@ -23,7 +23,7 @@ function BackToKanbanEmptyState({ message, hint, onBack, testId, action }: BackT
 	return (
 		<div
 			data-testid={testId}
-			className="h-full w-full flex flex-col items-center justify-center gap-4 bg-base px-6 text-center"
+			className="h-full w-full flex flex-col items-center justify-center gap-4 px-6 text-center"
 		>
 			<div className="space-y-1">
 				<p className="text-fg-muted text-sm">{message}</p>

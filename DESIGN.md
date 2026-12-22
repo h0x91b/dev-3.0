@@ -17,7 +17,7 @@ intensity is calibrated by eye between "bleached" and "too much". Status colours
 go deep and fully saturated instead of pastel, because the glass veil eats most of
 their chroma on the way to the screen.
 
-Glass morphism is the defining visual pattern — every kanban column and card uses backdrop blur with semi-transparent backgrounds. This creates layered depth without heavy shadows.
+Glass morphism is the defining visual pattern — panels, columns and cards let one app gradient through semi-transparent fills, and surfaces that float over content add backdrop blur. This creates layered depth without heavy shadows.
 
 ---
 
@@ -302,7 +302,7 @@ Four-level surface hierarchy: glass blur plus a **soft layered transparent shado
 **Do:**
 - Use CSS variables for all colors — never hardcode hex in components
 - Use the `rgb(var(--name) / alpha)` pattern for transparency
-- Reserve frosted glass for kanban columns and cards. The dark Agent conversation uses the unblurred exception in §9.
+- Pick a glass fill by the surface's role from the table in §9. Never put an opaque `bg-base`/`bg-raised` wrapper on a docked panel or a page: it hides the app gradient.
 - Keep status colors semantic — each status has one assigned color, never reuse
 - Use `transition-colors` on all interactive elements
 
@@ -339,11 +339,30 @@ Note: This is primarily a desktop app (Electrobun). Mobile layout is secondary b
 
 ## 9. Kanban Glass Morphism
 
-This is the signature visual element of dev-3.0. Every kanban column and card uses frosted glass with dynamic color glow.
+This is the signature visual element of dev-3.0. Every kanban column and card is translucent with a dynamic color glow.
 
-### Dark Agent conversation exception
+### Glass by role, app-wide
 
-The built-in Agent chat uses the board’s 115° gradient behind prose and the composer. Inline stats, cards, tools and the composer use translucent fills without per-row blur. The docked Inspector lets the app's own gradient through a light tint, its tab strip is transparent, and Session cards use the chat's translucent card fill. A drawer over a narrow chat frosts the transcript under a 90% column fill, dense enough to read where the blur is not painted, and falls back to the solid raised surface without backdrop-filter. Code and tables have denser fills, and charts keep their own opaque backgrounds. With reduced transparency, use the ordinary chat surfaces. Keep these rules in `src/mainview/harness/conversation.css` so the shared UI kit, artifacts, terminal and other themes retain their existing surfaces.
+`#root` paints one gradient behind the whole window. A surface shows it unless its own wrapper is opaque, so each kind of surface has one shared fill. The fills live in `src/mainview/index.css` for every theme, with one place for the fallbacks.
+
+| Role | Class | Blur |
+|---|---|---|
+| Docked rail, dock, toolbar, tab strip, settings shell | `bg-glass-panel` | no |
+| Card straight on the page canvas | `bg-glass-card`, hover `bg-glass-card-hover` | no |
+| Kanban column, card, app header | `glass-column`, `glass-card`, `glass-header` | no |
+| Sticky bar or drawer that content scrolls behind | `glass-bar` | yes |
+| Menu, popover, hover card, tooltip, toast | `glass-float` | yes |
+| The same, when it opens fixed or nested menus inside itself | `glass-float glass-host` | yes |
+| Dialog and its dimmed page | `glass-dialog` inside `glass-scrim` | on the scrim |
+
+- **Blur only what passes behind.** Blurring the smooth gradient changes nothing and costs a layer. Never blur per row.
+- **Every fill reads without its blur.** Some engines never paint it, so bars, menus and dialogs stay at 94% or denser.
+- **Solid on purpose:** terminal canvas, code and diffs, media stages, artifact frames, QR codes, charts, inputs and buttons, the crash screen, the mobile browser top band (Safari tints its status bar from it), and the light and beige chat transcript.
+- Reduced transparency makes every role solid; a browser without `backdrop-filter` gets solid bars, menus and dialogs.
+
+### Dark Agent conversation
+
+The built-in Agent chat uses the board’s 115° gradient behind prose and the composer. Inline stats, cards, tools and the composer use translucent fills without per-row blur. Code and tables have denser fills, and charts keep their own opaque backgrounds. With reduced transparency, use the ordinary chat surfaces. These rules live in `src/mainview/harness/conversation.css`.
 
 ### Glass Variables
 
@@ -356,8 +375,14 @@ The built-in Agent chat uses the board’s 115° gradient behind prose and the c
 | `--glass-card-hover-alpha` | `0.09` | `0.81` |
 | `--glass-header-rgb` | `12 15 23` | `255 255 255` |
 | `--glass-header-alpha` | `0.46` | `0.58` |
-| `--glass-blur-column` | `12px` | `18px` |
-| `--glass-blur-header` | `16px` | `22px` |
+| `--glass-panel-alpha` | `0.3` | `0.84` |
+| `--glass-page-card-alpha` | `0.04` | `0.88` |
+| `--glass-page-card-hover-alpha` | `0.09` | `0.96` |
+| `--glass-bar-alpha`, `--glass-float-alpha` | `0.95` | `0.95` |
+| `--glass-dialog-alpha` | `0.94` | `0.94` |
+| `--glass-blur-bar` | `blur(12px)` | same |
+| `--glass-blur-float` | `blur(20px) saturate(1.4)` | same |
+| `--glass-blur-scrim` | `blur(4px)` | same |
 
 ### Glass Border
 
@@ -400,7 +425,7 @@ box-shadow: 0 4px 20px -4px rgb(var(--col-rgb) / 0.31),
 
 ```
 .glass-column.column-glow.rounded-2xl.border
-├── Header (glass-header, backdrop-blur)
+├── Header (glass-header)
 │   ├── Status color dot
 │   ├── Column title
 │   └── Task count badge
@@ -430,7 +455,7 @@ box-shadow: 0 4px 20px -4px rgb(var(--col-rgb) / 0.31),
 **When generating UI for this project:**
 1. Always use Tailwind utility classes with CSS variable references (`bg-raised`, `text-fg`, `border-edge`)
 2. Never hardcode colors — always use semantic tokens
-3. Keep glass on the kanban board and the dark built-in Agent conversation (§9). Other surfaces stay solid.
+3. Choose the glass role from §9 for any new panel, card, menu or dialog; keep the listed exceptions solid.
 4. Both themes must work — test dark and light
 5. Transitions: `transition-colors` on all interactive elements
 6. Border-radius: `rounded-xl` for cards, `rounded-2xl` for containers, `rounded-lg` for buttons/inputs

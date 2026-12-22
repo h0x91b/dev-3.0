@@ -222,7 +222,7 @@ function ProjectTerminal({ projectId, projectPath, projectName, onBack, onSessio
 	return (
 		<div className="relative h-full w-full flex flex-col overflow-hidden">
 			{/* Back to board toolbar */}
-			<div ref={toastClearanceRef} className="flex items-center justify-between px-4 py-1.5 border-b border-edge flex-shrink-0 bg-raised" data-collapse-on-compose>
+			<div ref={toastClearanceRef} className="flex items-center justify-between px-4 py-1.5 border-b border-edge flex-shrink-0 bg-glass-panel" data-collapse-on-compose>
 				<button
 					onClick={onBack}
 					className="header-anim flex items-center gap-1.5 text-fg-3 hover:text-fg transition-colors text-sm"

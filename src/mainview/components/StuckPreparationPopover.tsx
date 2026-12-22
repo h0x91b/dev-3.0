@@ -208,7 +208,7 @@ function StuckPreparationPopover({ tasks, thresholdMsOverride, forcePlatformMac 
 			data-task-id={stuck.id}
 			role="dialog"
 			aria-labelledby="stuck-prep-popover-title"
-			className="fixed z-50 rounded-2xl border border-edge-active bg-overlay shadow-2xl shadow-black/40 backdrop-blur-md"
+			className="fixed z-50 rounded-2xl border border-edge-active glass-float shadow-2xl shadow-black/40"
 			style={{
 				top: position.top,
 				left: position.left,

@@ -77,7 +77,7 @@ function DevServerMenu({ position, scriptArgs, onRestart, onStop, onClose, onSho
 		<div
 			ref={menuRef}
 			onKeyDown={(event) => moveFocusWithArrows(event, menuRef.current)}
-			className="fixed z-50 bg-overlay rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-1.5 min-w-[11.25rem] w-max select-none"
+			className="fixed z-50 glass-float rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-1.5 min-w-[11.25rem] w-max select-none"
 			style={{ top: menuPos.top, left: menuPos.left, visibility: visible ? "visible" : "hidden" }}
 			onClick={(event) => event.stopPropagation()}
 		>
@@ -238,7 +238,7 @@ function DevServerList({ position, servers, status, busy, onStart, onStop, onRes
 			role="group"
 			aria-labelledby="dev-server-list-title"
 			onKeyDown={(event) => moveFocusWithArrows(event, menuRef.current)}
-			className="fixed z-50 bg-overlay rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-1.5 min-w-[17rem] select-none"
+			className="fixed z-50 glass-float rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-1.5 min-w-[17rem] select-none"
 			style={{ top: menuPos.top, left: menuPos.left, visibility: visible ? "visible" : "hidden" }}
 			onClick={(event) => event.stopPropagation()}
 		>
@@ -742,7 +742,7 @@ export default function TaskDevServer({ task, project, isTaskActive, compact = f
 			{devServerHintOpen && createPortal(
 				<div
 					ref={devServerHintRef}
-					className="fixed z-[9999] bg-overlay border border-edge rounded-lg shadow-lg p-3 w-72"
+					className="fixed z-[9999] glass-float border border-edge rounded-lg shadow-lg p-3 w-72"
 					style={{ top: devServerHintPos.top, left: devServerHintPos.left }}
 				>
 					<div className="flex items-center justify-between mb-2">
