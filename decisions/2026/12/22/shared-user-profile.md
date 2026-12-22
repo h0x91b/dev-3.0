@@ -21,6 +21,7 @@ prototype in `src/bun/prototypes/user-profile/` shows two synthetic agents shari
 | How an agent gets it | The values at launch are always written into the agent's starting prompt. A separate CLI command, `dev3 user-profile`, reads fresh values and records new ones | Agents forget to ask, so the values must already be there; the command covers changes made later |
 | What a level is judged by | Questions about the topic first of all: a basic question or "what does this term mean?" points to a low level. Then command of the terminology and behaviour | Questions show gaps most directly |
 | What is not evidence | "Explain it more simply" never lowers a level | The person may be tired or short of time and still know the topic well |
+| "Explain it more simply" said to one agent | Only that agent answers more simply. Nothing is written to the profile | The state passes quickly and dev3 cannot tell when |
 
 ## Risks
 
@@ -52,3 +53,4 @@ prototype in `src/bun/prototypes/user-profile/` shows two synthetic agents shari
 - **Reading on demand only:** always fresh, but agents often forget to look.
 - **Telling running agents about every change:** always current, but interrupts them for small things.
 - **Explicit statements only (recommended, not chosen):** fewer mistakes, but the profile fills slowly.
+- **A shared "low on energy" mark or switch for every agent:** may be worth adding later; not in the first version.
