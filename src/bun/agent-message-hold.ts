@@ -196,7 +196,7 @@ export interface HookDeliverable {
 	 * Text added once after the whole drain, like the typed epilogue: the coordinator's
 	 * board snapshot. The newest message's trailer wins; null or too long adds nothing.
 	 */
-	trailer?: { (): Promise<string | null>; lost?: () => void };
+	trailer?: { (budgetBytes?: number): Promise<string | null>; lost?: () => void };
 }
 
 /**
@@ -616,7 +616,7 @@ function restoreUnacknowledgedClaim(claimId: string): void {
 async function hookTrailer(hold: Hold, newest: HeldDelivery, budgetChars: number): Promise<string | null> {
 	if (!newest.hook?.trailer || budgetChars <= 0) return null;
 	try {
-		const trailer = await newest.hook.trailer();
+		const trailer = await newest.hook.trailer(budgetChars);
 		if (!trailer) return null;
 		if (trailer.length <= budgetChars) return trailer;
 		newest.hook.trailer.lost?.();

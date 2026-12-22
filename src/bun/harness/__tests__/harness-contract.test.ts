@@ -114,6 +114,7 @@ const SCENARIOS = [
 	"agent-steer",
 	"mcp",
 	"task-watch",
+	"task-watch-obligations",
 	"task-watch-host",
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
@@ -3218,7 +3219,10 @@ describe("a coordinator's native task watch", () => {
 		expect(lastDigest("added")).toContain("<seq:13>");
 		expect(lastDigest("added")).not.toContain("<seq:11>");
 		expect(count("wake")).toBe(2);
-		expect(count("checkWake")).toBe(count("afterListSnoozeEndedAgain"));
+		// The wake itself is not repeated; the re-dated check it came from is the only thing the context lacked.
+		expect(count("checkWake")).toBe(count("afterListSnoozeEndedAgain") + 1);
+		expect(lastDigest("checkWake")).toContain("Outstanding as of");
+		expect(lastDigest("checkWake")).not.toContain("[next-check@");
 		expect(count("checkWakeAgain")).toBe(count("checkWake"));
 	});
 
@@ -3291,6 +3295,52 @@ describe("a coordinator's native task watch", () => {
 		expect(digest.length).toBeLessThanOrEqual(1800);
 		expect(digest).toContain("+392 more: call task_watch with action \"changes\".");
 		expect(out().scale.rawChars - out().start.rawChars).toBeLessThan(2000);
+	});
+});
+
+interface ObligationStep { outcome: string; digests: string[]; added: string[]; prefixKept: boolean }
+type ObligationsOut = Record<string, ObligationStep>;
+
+describe("what a coordinator still owes, in the real model request (real worker, fake provider)", () => {
+	const step = (name: string) => output<ObligationsOut>("task-watch-obligations")[name];
+
+	it("puts acknowledged but unresolved work in front of the model although nothing is unhandled", () => {
+		expect(step("first").outcome).toBe("settled");
+		expect(step("first").added).toHaveLength(1);
+		const [text] = step("first").added;
+		expect(text).toContain("3 open · 1 waiting on user · 1 merged, still open · 1 blocked by a dependency");
+		expect(text).toMatch(/- <seq:21> .*waits on user 2h: "direct publication approval"/);
+		expect(text).toMatch(/- <seq:22> .*depends on <seq:21> \(open\)/);
+		expect(text).toMatch(/- <seq:23> PR #7 merged, still open 3h/);
+		expect(text).toContain("not a request to close");
+		expect(text).not.toMatch(/Child title|merge everything|<\/?dev3-/);
+	});
+
+	it("says it once: later turns, a restarted worker and passing time add nothing", () => {
+		for (const name of ["again", "restarted"]) expect(step(name).added, name).toEqual([]);
+	});
+
+	it("adds only the line whose facts changed, and names a resolved task once", () => {
+		expect(step("changed").added).toHaveLength(1);
+		expect(step("changed").added[0]).toMatch(/- <seq:22> .*dependency <seq:21> done/);
+		expect(step("changed").added[0]).not.toMatch(/^- <seq:23>/m);
+		expect(step("changed").added[0]).toContain("No longer outstanding: <seq:21>");
+		expect(step("changedAgain").added).toEqual([]);
+	});
+
+	it("comes back after a compaction, resolved tasks left out", () => {
+		expect(step("compacted").added).toHaveLength(1);
+		expect(step("compacted").added[0]).toContain("<seq:22>");
+		expect(step("compacted").added[0]).toContain("<seq:23>");
+		expect(step("compacted").added[0]).not.toMatch(/^- <seq:21>/m);
+	});
+
+	it("only appends to the request, so the cached prefix survives", () => {
+		for (const name of ["again", "changed", "changedAgain"]) expect(step(name).prefixKept, name).toBe(true);
+	});
+
+	it("carries the memo guideline and gives a turn without task watch nothing", () => {
+		expect(step("plain").digests).toEqual([]);
 	});
 });
 

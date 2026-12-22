@@ -18,6 +18,7 @@ export const WATCH_TEXT_MAX = 280;
 export const WATCH_MAX_TARGETS = 200;
 export const WATCH_MAX_ACKED = 64;
 export const WATCH_EVENT_ID_MAX = 160;
+export const WATCH_MAX_DEPENDENCIES = 5;
 
 export const WATCH_HOLD_ON = ["user", "parent", "other"] as const;
 export type WatchHoldOn = (typeof WATCH_HOLD_ON)[number];
@@ -49,6 +50,8 @@ export interface WatchTargetMemory extends WatchTargetKey {
 	hold?: WatchHold;
 	nextCheck?: string;
 	snooze?: WatchSnooze;
+	/** Tasks this one waits for, as the parent recorded it. */
+	dependsOn?: WatchTargetKey[];
 	acked?: Record<string, { version: string; at: string }>;
 	updatedAt: string;
 	/** Fields a newer app version wrote; carried through untouched. */
@@ -72,6 +75,7 @@ export type WatchMemoryOp =
 		nextAction?: string | null;
 		nextCheck?: string | null;
 		hold?: { on: WatchHoldOn; reason?: string } | null;
+		dependsOn?: WatchTargetKey[] | null;
 	}
 	| { kind: "snooze"; until?: string; baseline: WatchEventRef[] }
 	| { kind: "unsnooze" }
@@ -129,7 +133,7 @@ function normalizeTarget(raw: unknown): WatchTargetMemory | null {
 	const { projectId, taskId } = raw;
 	if (typeof projectId !== "string" || !projectId || typeof taskId !== "string" || !taskId) return null;
 	const out: WatchTargetMemory = { ...raw, projectId, taskId, updatedAt: validIso(raw.updatedAt) ? raw.updatedAt : new Date(0).toISOString() };
-	for (const field of ["follow", "expectation", "nextAction", "hold", "nextCheck", "snooze", "acked"] as const) delete out[field];
+	for (const field of ["follow", "expectation", "nextAction", "hold", "nextCheck", "snooze", "dependsOn", "acked"] as const) delete out[field];
 
 	if (raw.follow === "explicit" || raw.follow === "muted") out.follow = raw.follow;
 	const expectation = optionalText(raw.expectation);
@@ -145,6 +149,12 @@ function normalizeTarget(raw: unknown): WatchTargetMemory | null {
 		const baseline: Record<string, string> = {};
 		for (const [id, version] of Object.entries(raw.snooze.baseline)) if (typeof version === "string") baseline[id] = version;
 		out.snooze = { baseline, since: raw.snooze.since, ...(validIso(raw.snooze.until) ? { until: raw.snooze.until } : {}) };
+	}
+	if (Array.isArray(raw.dependsOn)) {
+		const dependsOn = raw.dependsOn
+			.filter((key): key is WatchTargetKey => isPlainObject(key) && typeof key.projectId === "string" && typeof key.taskId === "string")
+			.map((key) => ({ projectId: key.projectId, taskId: key.taskId })).slice(0, WATCH_MAX_DEPENDENCIES);
+		if (dependsOn.length) out.dependsOn = dependsOn;
 	}
 	if (isPlainObject(raw.acked)) {
 		const acked: Record<string, { version: string; at: string }> = {};
@@ -190,7 +200,7 @@ function isEmptyRecord(record: WatchTargetMemory): boolean {
 }
 
 function isEvictable(record: WatchTargetMemory): boolean {
-	return !record.follow && !record.expectation && !record.nextAction && !record.hold && !record.nextCheck && !record.snooze;
+	return !record.follow && !record.expectation && !record.nextAction && !record.hold && !record.nextCheck && !record.snooze && !record.dependsOn;
 }
 
 function sameJson(a: unknown, b: unknown): boolean {
@@ -213,6 +223,8 @@ export function applyWatchMemoryOp(
 	target: WatchTargetKey,
 	op: WatchMemoryOp,
 	nowMs: number,
+	/** Keys of closed tasks: past the cap their memos go first. */
+	closed: ReadonlySet<string> = new Set(),
 ): WatchMemoryApplyResult {
 	const file: WatchMemoryFile = current
 		? { ...current, targets: { ...current.targets } }
@@ -251,6 +263,14 @@ export function applyWatchMemoryOp(
 				const reason = op.hold.reason === undefined ? undefined : sanitizeWatchText(op.hold.reason, "reason");
 				const since = next.hold?.on === op.hold.on ? next.hold.since : now;
 				next.hold = { on: op.hold.on, since, ...(reason ? { reason } : {}) };
+			}
+			if (op.dependsOn === null) delete next.dependsOn;
+			else if (op.dependsOn !== undefined) {
+				const unique = [...new Map(op.dependsOn.map((dependency) => [watchTargetKey(dependency), dependency])).values()];
+				if (unique.length > WATCH_MAX_DEPENDENCIES) throw new WatchMemoryError(`A task can depend on at most ${WATCH_MAX_DEPENDENCIES} tasks here.`);
+				if (unique.some((dependency) => watchTargetKey(dependency) === key)) throw new WatchMemoryError("A task cannot depend on itself.");
+				if (unique.length) next.dependsOn = unique.map(({ projectId, taskId }) => ({ projectId, taskId }));
+				else delete next.dependsOn;
 			}
 			break;
 		}
@@ -301,17 +321,17 @@ export function applyWatchMemoryOp(
 	} else {
 		delete file.targets[key];
 	}
-	evictOverflow(file, key);
+	evictOverflow(file, key, closed);
 	file.rev = (current?.rev ?? 0) + 1;
 	return { file, record: next, changed: true };
 }
 
-function evictOverflow(file: WatchMemoryFile, keep: string): void {
+function evictOverflow(file: WatchMemoryFile, keep: string, closed: ReadonlySet<string>): void {
 	const keys = Object.keys(file.targets);
 	if (keys.length <= WATCH_MAX_TARGETS) return;
 	const evictable = keys
-		.filter((key) => key !== keep && isEvictable(file.targets[key]))
-		.sort((a, b) => Date.parse(file.targets[a].updatedAt) - Date.parse(file.targets[b].updatedAt));
+		.filter((key) => key !== keep && (closed.has(key) || isEvictable(file.targets[key])))
+		.sort((a, b) => Number(closed.has(b)) - Number(closed.has(a)) || Date.parse(file.targets[a].updatedAt) - Date.parse(file.targets[b].updatedAt));
 	const excess = keys.length - WATCH_MAX_TARGETS;
 	if (evictable.length < excess) {
 		throw new WatchMemoryError(`This task already remembers ${WATCH_MAX_TARGETS} watched tasks; forget some with \`dev3 task watch forget <task>\`.`);

@@ -36,6 +36,7 @@ import {
 	stateGeneration,
 } from "./extra-agent-exit-state";
 import { createLogger } from "./logger";
+import { noteAgentTurnEnded } from "./turn-end-feed";
 import { deliverPaneInput, newPaneInputDeliveryId, pinTaskPane } from "./pane-input";
 import { readPaneAgentIdentity } from "./scheduled-message-author";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
@@ -83,6 +84,7 @@ export async function recordAgentTurnEvent(
 		return;
 	}
 	rememberTurn(key, event);
+	if (event === "Stop") noteAgentTurnEnded();
 	const exit = pending.get(key);
 	if (!exit) return;
 	if (event === "Stop") {

@@ -8,6 +8,7 @@
  * decisions/2026/12/21/native-task-watch-tool.md.
  */
 import { plainText } from "./plain-text";
+import { agentActivity, type WatchDependency } from "./task-watch-obligations";
 
 /**
  * The part of a Task Watch snapshot item (`src/shared/task-watch.ts`, with the memory overlay of
@@ -47,6 +48,10 @@ export interface TaskWatchItem {
 	closed: boolean;
 	column: { label: string };
 	agent: { state: string };
+	turn?: { state: "busy" | "idle" | "unknown" };
+	waiting?: readonly { on: string }[];
+	manualCompletion?: boolean;
+	dependencies?: readonly WatchDependency[];
 	pr: { number: number; state: string; ci: string | null } | null;
 	conditions: TaskWatchCondition[];
 	memory?: WatchMemoryOverlay;
@@ -90,7 +95,6 @@ function laterOf(a: string | null, b: string | undefined): string | null {
 	return Date.parse(b) > Date.parse(a) ? b : a;
 }
 
-/** A hold on the user or someone else silences the task; waiting on the parent is exactly when it must act. */
 /**
  * The unhandled changes, in the snapshot's order (actionable first), by the CLI's `needsAttention` rule: each actionable
  * condition not acknowledged at its current version unless the task is snoozed, and each due next check (snoozed or
@@ -214,9 +218,11 @@ export function renderWatchDigest(
 	return { text: [DIGEST_HEADER, ...lines, ...more, DIGEST_FOOTER].join("\n"), shown };
 }
 
-function memoryLine(memory: WatchMemoryOverlay | undefined): string {
-	if (!memory) return "";
+function memoryLine({ memory, dependencies = [] }: TaskWatchItem): string {
+	if (!memory && !dependencies.length) return "";
 	const parts: string[] = [];
+	parts.push(...dependencies.map(({ ref, state }) => `depends on <${ref}> (${state})`));
+	if (!memory) return `\n    memo: ${parts.join(" · ")}`;
 	if (memory.follow !== "implicit") parts.push(memory.follow);
 	if (memory.snoozed) parts.push(memory.snoozeUntil ? `snoozed until ${memory.snoozeUntil}` : "snoozed until a change");
 	if (memory.hold) parts.push(`hold on ${memory.hold.on}${memory.hold.reason ? ` (${plainText(memory.hold.reason, MEMO_CHARS)})` : ""}`);
@@ -231,11 +237,11 @@ export function renderWatchItem(item: TaskWatchItem): string {
 	const unacked = item.memory ? new Set(item.memory.unacked.map((event) => `${event.id}@${event.version}`)) : null;
 	const mark = (c: TaskWatchCondition) => (!c.actionable ? "·" : unacked && !unacked.has(`${c.id}@${c.version}`) ? "✓" : "!");
 	const conditions = item.conditions
-		.map((c) => `\n    ${mark(c)} ${plainText(c.reason, REASON_CHARS)} [${c.id}@${c.version}]${mark(c) === "✓" ? " acknowledged" : ""}`)
+		.map((c) => `\n    ${mark(c)} ${plainText(c.reason, REASON_CHARS)} [${c.id}@${c.version}]${mark(c) === "✓" ? " acknowledged, still true" : ""}`)
 		.join("");
 	const pr = item.pr ? ` · PR #${item.pr.number} ${item.pr.state}${item.pr.ci ? ` CI ${item.pr.ci}` : ""}` : "";
-	const head = `<${item.ref}> "${plainText(item.title, TITLE_CHARS)}" · ${item.relation}${item.closed ? " · closed" : ""} · ${plainText(item.column.label, 40)} · agent ${item.agent.state}${pr}`;
-	return `${head}${conditions}${memoryLine(item.memory)}`;
+	const head = `<${item.ref}> "${plainText(item.title, TITLE_CHARS)}" · ${item.relation}${item.closed ? " · closed" : ""} · ${plainText(item.column.label, 40)} · ${agentActivity(item)}${pr}`;
+	return `${head}${conditions}${memoryLine(item)}`;
 }
 
 /** A list for the tool, capped; the cut is named, never silent. */

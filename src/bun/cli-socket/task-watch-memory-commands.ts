@@ -31,12 +31,16 @@ export function readRequestOp(raw: unknown): WatchMemoryRequestOp {
 				const { on, reason } = op.hold as { on?: unknown; reason?: unknown };
 				hold = { on: String(on) as WatchHoldOn, ...(readText(reason, "reason") ? { reason: reason as string } : {}) };
 			}
+			if (op.dependsOn !== undefined && op.dependsOn !== null && !(Array.isArray(op.dependsOn) && op.dependsOn.every((ref) => typeof ref === "string"))) {
+				throw new WatchMemoryError("dependsOn must be a list of tasks.");
+			}
 			return {
 				kind: "set",
 				expectation: readText(op.expectation, "expectation"),
 				nextAction: readText(op.nextAction, "nextAction"),
 				nextCheck: readText(op.nextCheck, "nextCheck"),
 				hold,
+				dependsOn: op.dependsOn as string[] | null | undefined,
 			};
 		}
 		case "snooze":

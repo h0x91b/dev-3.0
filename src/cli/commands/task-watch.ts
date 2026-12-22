@@ -4,6 +4,7 @@ import type { ParsedArgs } from "../args";
 import { expandShortId, resolveProjectId, type CliContext } from "../context";
 import { rejectUnknownFlags } from "../flag-validation";
 import { formatWatchSnapshot, type TaskWatchSnapshot } from "../../shared/task-watch";
+import { countObligations, formatObligationCounts } from "../../shared/task-watch-obligations";
 import { WATCH_MEMORY_SUBCOMMANDS } from "./task-watch-memory";
 import { WATCH_NOTIFY_SUBCOMMANDS } from "./task-watch-notify";
 
@@ -42,6 +43,8 @@ async function listWatched(args: ParsedArgs, socketPath: string, context: CliCon
 		return;
 	}
 	process.stdout.write(`${formatWatchSnapshot(snapshot, { limit })}\n`);
+	const counts = countObligations(snapshot.items, Date.parse(snapshot.observedAt));
+	if (counts.open + counts.snoozed > 0) process.stdout.write(`  outstanding, acknowledged or not: ${formatObligationCounts(counts)}\n`);
 }
 
 /** Every `dev3 task watch <sub>`; other lanes spread their subcommands into this map. */

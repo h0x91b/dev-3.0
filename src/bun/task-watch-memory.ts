@@ -65,6 +65,7 @@ export async function mutateWatchMemory(
 	target: WatchTargetKey,
 	op: WatchMemoryOp,
 	nowMs: number = Date.now(),
+	closed?: ReadonlySet<string>,
 ): Promise<WatchMemoryMutation> {
 	const path = watchMemoryPath(parentTaskId);
 	const mutation = await withFileLock(path, async () => {
@@ -77,7 +78,7 @@ export async function mutateWatchMemory(
 				throw corrupt(path, error);
 			}
 		}
-		const result = applyWatchMemoryOp(current, parentTaskId, target, op, nowMs);
+		const result = applyWatchMemoryOp(current, parentTaskId, target, op, nowMs, closed);
 		if (result.changed) {
 			await mkdir(WATCH_MEMORY_DIR, { recursive: true });
 			await atomicWriteFile(path, `${JSON.stringify(result.file, null, 2)}\n`);

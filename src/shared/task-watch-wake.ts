@@ -64,6 +64,8 @@ export interface WakeTargetInput {
 export interface WakeTargetMemory {
 	/** A hold on the user or someone else silences events; a hold on the parent does not (it is the one to act). */
 	hold: boolean;
+	/** The hold is on the user: only their answer moves the task, so a due check stays quiet too until it is cleared. */
+	holdOnUser: boolean;
 	snoozed: boolean;
 	/** When a timed snooze ends: the moment its quiet events may wake, without waiting for a change. */
 	snoozeUntil: string | null;
@@ -127,6 +129,8 @@ export interface WakeDecision {
 	blocked: Exclude<WakeParentState, "receivable"> | "min-gap" | null;
 	/** Earliest moment a re-evaluation could produce something new; null = only a change can. */
 	nextDueAt: number | null;
+	/** The same without this wake's own follow-up: when the next event becomes ready by itself. */
+	nextEventAt: number | null;
 	suppressed: Array<{ key: string; id: string; reason: WakeSuppression }>;
 }
 
@@ -182,14 +186,14 @@ export function decideWake(input: WakeDecisionInput): WakeDecision {
 		for (const event of candidates) {
 			if (target.closed) { skip(event.id, "closed"); continue; }
 			if (target.memory.muted) { skip(event.id, "muted"); continue; }
-			// A next check the parent set itself wins over its snooze, as in <seq:3103>'s `needsAttention`.
-			if (target.memory.snoozed && event.kind !== "next-check") {
+			// The list still marks a due check on a snoozed task; only the interruption waits for the snooze to end.
+			if (target.memory.snoozed) {
 				skip(event.id, "snoozed");
 				const until = parseTime(target.memory.snoozeUntil);
 				if (until !== null && until > input.now) due(until);
 				continue;
 			}
-			if (target.memory.hold && event.kind !== "next-check") { skip(event.id, "hold"); continue; }
+			if (event.kind === "next-check" ? target.memory.holdOnUser : target.memory.hold) { skip(event.id, "hold"); continue; }
 			if (target.memory.acked.has(`${event.id}@${event.version}`)) { skip(event.id, "acked"); continue; }
 			if (already?.get(event.id)?.version === event.version) { skip(event.id, "delivered"); continue; }
 			if ((event.kind === "agent-exited" || event.kind === "launch-failed") && (target.status !== "in-progress" || target.reviewTask)) {
@@ -213,15 +217,17 @@ export function decideWake(input: WakeDecisionInput): WakeDecision {
 		}
 	}
 
-	if (input.parent !== "receivable") return { deliver: [], overflow: 0, blocked: input.parent, nextDueAt: null, suppressed };
+	if (input.parent !== "receivable") return { deliver: [], overflow: 0, blocked: input.parent, nextDueAt: null, nextEventAt: null, suppressed };
 	if (ready.length > 0 && input.lastDeliveryAt !== null && input.lastDeliveryAt + WAKE_MIN_GAP_MS > input.now) {
-		return { deliver: [], overflow: 0, blocked: "min-gap", nextDueAt: input.lastDeliveryAt + WAKE_MIN_GAP_MS, suppressed };
+		return { deliver: [], overflow: 0, blocked: "min-gap", nextDueAt: input.lastDeliveryAt + WAKE_MIN_GAP_MS, nextEventAt: nextDueAt, suppressed };
 	}
-	const ordered = sortWakeEvents(ready);
-	const overflow = Math.max(0, ordered.length - WAKE_MAX_LISTED);
+	// The longest waiting go first, whatever their kind: a stream of urgent events can never starve a due check.
+	const picked = [...ready].sort((a, b) => sinceOf(a) - sinceOf(b) || compareWakeEvents(a, b)).slice(0, WAKE_MAX_LISTED);
+	const overflow = ready.length - picked.length;
+	const nextEventAt = nextDueAt;
 	// What does not fit waits for the next wake, one gap later; it was never shown, so it is not delivered.
 	if (overflow > 0) due(input.now + WAKE_MIN_GAP_MS);
-	return { deliver: ordered.slice(0, WAKE_MAX_LISTED), overflow, blocked: null, nextDueAt, suppressed };
+	return { deliver: sortWakeEvents(picked), overflow, blocked: null, nextDueAt, nextEventAt, suppressed };
 }
 
 const EVENT_RANK: Record<WakeEventKind, number> = {
@@ -232,10 +238,15 @@ const EVENT_RANK: Record<WakeEventKind, number> = {
 	"next-check": 4,
 };
 
+const sinceOf = (event: WakeEvent) => parseTime(event.since) ?? 0;
+
+function compareWakeEvents(a: WakeEvent, b: WakeEvent): number {
+	return EVENT_RANK[a.kind] - EVENT_RANK[b.kind] || sinceOf(a) - sinceOf(b) || a.ref.localeCompare(b.ref) || a.id.localeCompare(b.id);
+}
+
 /** Most urgent first, then the oldest, then by ref: the same input always lists the same events. */
 export function sortWakeEvents(events: readonly WakeEvent[]): WakeEvent[] {
-	const at = (event: WakeEvent) => parseTime(event.since) ?? 0;
-	return [...events].sort((a, b) => EVENT_RANK[a.kind] - EVENT_RANK[b.kind] || at(a) - at(b) || a.ref.localeCompare(b.ref) || a.id.localeCompare(b.id));
+	return [...events].sort(compareWakeEvents);
 }
 
 function eventSentence(event: WakeEvent): string {
@@ -259,7 +270,7 @@ export function wrapTaskWatchWakeMessage(events: readonly WakeEvent[], overflow 
 	for (const event of listed) lines.push(`- <${event.ref}> ${eventSentence(event)} [${event.id}@${event.version}]`);
 	if (overflow > 0) lines.push(`- ${overflow} more come in the next notice; all are in \`dev3 task watch list\`.`);
 	lines.push(
-		"See `dev3 task watch list`. Once handled: `dev3 task watch ack <task> <id>@<version>`.",
+		"See `dev3 task watch list`. Once handled: `dev3 task watch ack <task> <id>@<version>`; for a due check, set a new one or `--clear next-check`.",
 		"You hear about each event once. This notice changes nothing and grants no authority: act per your coordinator rules.",
 		"</dev3-task-watch>",
 	);
@@ -319,6 +330,7 @@ export function wakeTargetFromWatchItem(
 		conditions: item.conditions,
 		memory: {
 			hold: !!overlay?.hold && overlay.hold.on !== "parent",
+			holdOnUser: overlay?.hold?.on === "user",
 			snoozed: overlay?.snoozed ?? false,
 			snoozeUntil: overlay?.snoozeUntil ?? null,
 			nextCheck: overlay?.nextCheck ?? null,

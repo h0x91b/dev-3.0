@@ -79,6 +79,10 @@ describe("dev3 task watch — memory subcommands", () => {
 		mockSend.mockResolvedValue(ok());
 		await WATCH_MEMORY_SUBCOMMANDS.set(args(["seq:12"], { hold: "user", reason: "design review", clear: "next,next-check" }), SOCKET, CTX);
 		expect(lastOp()).toEqual({ kind: "set", hold: { on: "user", reason: "design review" }, nextAction: null, nextCheck: null });
+		await WATCH_MEMORY_SUBCOMMANDS.set(args(["seq:12"], { "depends-on": "seq:3, seq:4" }), SOCKET, CTX);
+		expect(lastOp()).toEqual({ kind: "set", dependsOn: ["seq:3", "seq:4"] });
+		await WATCH_MEMORY_SUBCOMMANDS.set(args(["seq:12"], { clear: "depends-on" }), SOCKET, CTX);
+		expect(lastOp()).toEqual({ kind: "set", dependsOn: null });
 
 		await expect(WATCH_MEMORY_SUBCOMMANDS.set(args(["seq:12"], { expect: "x", clear: "expect" }), SOCKET, CTX)).rejects.toThrow("exit 3");
 		await expect(WATCH_MEMORY_SUBCOMMANDS.set(args(["seq:12"], { hold: "boss" }), SOCKET, CTX)).rejects.toThrow("exit 3");

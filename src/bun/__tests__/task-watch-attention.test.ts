@@ -135,7 +135,7 @@ describe("plainText and renderWatchItem", () => {
 
 	it("marks an acknowledged event apart from an open one, and keeps column and agent apart", () => {
 		const text = renderWatchItem(item("seq:1", [cond("needs-input", "a"), cond("ci-failed:7", "c1")], memo([{ id: "ci-failed:7", version: "c1" }], { expectation: "PR by 15:00" })));
-		expect(text).toContain("In Progress · agent running");
+		expect(text).toContain("In Progress · agent process running, activity unknown");
 		expect(text).toContain("✓ needs-input happened [needs-input@a] acknowledged");
 		expect(text).toContain("! ci-failed:7 happened [ci-failed:7@c1]");
 		expect(text).toContain("expect: PR by 15:00");

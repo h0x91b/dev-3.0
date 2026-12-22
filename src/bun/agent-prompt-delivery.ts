@@ -60,7 +60,8 @@ const log = createLogger("agent-prompt-delivery");
  * "" adds nothing at all.
  */
 export interface AgentPromptEpilogue {
-	(): Promise<string>;
+	/** `budgetBytes`: what one read still holds after the messages; absent when the delivery has no such limit. */
+	(budgetBytes?: number): Promise<string>;
 	/** A trailer it built never reached the agent: whatever it remembered about the delivery is void. */
 	lost?: () => void;
 }
