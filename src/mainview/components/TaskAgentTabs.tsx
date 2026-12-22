@@ -41,8 +41,9 @@ export function TaskAgentTabs({ task, chats, selected, primary: chatPrimary, ter
 	const agentPanes = useTaskPaneState(task.id)?.agentPanes;
 	const active = selected?.id ?? null;
 	const primary = task.primaryChatId ?? null;
-	const paneId = !main?.parked && (!primary || agentPanes?.some((pane) => pane.paneId === main?.paneId)) ? main?.paneId : null;
-	const canPromote = active !== primary && (!!selected || !!paneId);
+	const paneId = !task.hibernated && !main?.parked && (!primary || agentPanes?.some((pane) => pane.paneId === main?.paneId)) ? main?.paneId : null;
+	// Nothing to promote or stop in a sleeping task: the host refuses both.
+	const canPromote = !task.hibernated && active !== primary && (!!selected || !!paneId);
 	// Numbers follow creation order; the primary leads, and a terminal that was replaced goes last.
 	const chatTabs = chats.map(({ id }, index) => ({ id: id as string | null, name: t("harness.chatTab", { number: String(index + 1) }) }));
 	const terminalTabs = terminal === "shown" ? [{ id: null as string | null, name: t("harness.terminalTab") }] : [];

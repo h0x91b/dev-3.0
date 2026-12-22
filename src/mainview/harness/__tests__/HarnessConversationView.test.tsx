@@ -605,21 +605,95 @@ describe("HarnessConversationView", () => {
 		});
 	});
 
-	it("offers Wake instead of Send on a hibernated task, and says why when waking fails", async () => {
-		const onWake = vi.fn().mockRejectedValueOnce(new Error("worktree is gone")).mockResolvedValueOnce(undefined);
-		render(
-			<I18nProvider>
-				<HarnessConversationView projectId={ids.projectId} taskId={ids.taskId} navigate={vi.fn()} hibernated onWake={onWake} />
-			</I18nProvider>,
-		);
-		expect(await screen.findByTestId("harness-hibernated")).toHaveTextContent("This task is hibernated. Messages sent to it wait until you wake it.");
-		expect(input()).toBeDisabled();
-		expect(screen.queryByTestId("harness-no-account")).not.toBeInTheDocument();
-		fireEvent.click(screen.getByRole("button", { name: "Wake task" }));
-		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Could not wake the task: worktree is gone");
-		fireEvent.click(screen.getByRole("button", { name: "Wake task" }));
-		await waitFor(() => expect(onWake).toHaveBeenCalledTimes(2));
-		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+	describe("on a hibernated task", () => {
+		const renderAsleep = async (props: Partial<Parameters<typeof HarnessConversationView>[0]> = {}) => {
+			const onWake = vi.fn().mockResolvedValue(undefined);
+			render(
+				<I18nProvider>
+					<HarnessConversationView projectId={ids.projectId} taskId={ids.taskId} navigate={vi.fn()} hibernated onWake={onWake} {...props} />
+				</I18nProvider>,
+			);
+			await screen.findByTestId("harness-hibernated");
+			return onWake;
+		};
+		const wakeAndSend = () => screen.getByRole("button", { name: "Wake and send" });
+
+		it("says it sleeps and that sending wakes it, in the card the message box points at", async () => {
+			await renderAsleep();
+			expect(screen.getByRole("heading", { name: "This task is hibernated" })).toBeInTheDocument();
+			expect(input()).toBeEnabled();
+			expect(input()).toHaveAccessibleDescription(/Your next message wakes the task/);
+			expect(input()).toHaveAttribute("placeholder", "Message the agent. Sending wakes the task.");
+			expect(screen.queryByText(/terminal agents stay stopped/)).toBeNull();
+		});
+
+		it("wakes for nothing but a message: not for opening, typing, an empty Send or a command", async () => {
+			const onWake = await renderAsleep();
+			expect(wakeAndSend()).toBeDisabled();
+			fireEvent.keyDown(input(), { key: "Enter" });
+			fireEvent.change(input(), { target: { value: "   " } });
+			fireEvent.keyDown(input(), { key: "Enter" });
+			fireEvent.change(input(), { target: { value: "/compact" } });
+			fireEvent.keyDown(input(), { key: "Enter" });
+			expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Wake it to compact the conversation");
+			expect(input()).toHaveValue("/compact");
+			expect(onWake).not.toHaveBeenCalled();
+			expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+			expect(request.compactHarnessConversation).not.toHaveBeenCalled();
+		});
+
+		it.each(["button", "Enter"])("sends the message once with the wake, by %s", async (how) => {
+			const onWake = await renderAsleep();
+			let answer: (value: { runId: string }) => void = () => {};
+			request.sendHarnessMessage.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)) as never);
+			fireEvent.change(input(), { target: { value: "carry on" } });
+			const press = () => (how === "button" ? fireEvent.click(screen.getByTestId("harness-send")) : fireEvent.keyDown(input(), { key: "Enter" }));
+			press();
+			press();
+			expect(screen.getByTestId("harness-send")).toHaveTextContent("Waking…");
+			await act(async () => answer({ runId: "run-1" }));
+			expect(request.sendHarnessMessage).toHaveBeenCalledTimes(1);
+			expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "carry on", wake: true });
+			expect(onWake).not.toHaveBeenCalled();
+			expect(input()).toHaveValue("");
+		});
+
+		it("keeps the draft and says why when the task could not be woken", async () => {
+			await renderAsleep();
+			request.sendHarnessMessage.mockRejectedValueOnce(new Error("worktree is gone"));
+			fireEvent.change(input(), { target: { value: "carry on" } });
+			fireEvent.click(wakeAndSend());
+			expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Not sent: worktree is gone");
+			expect(input()).toHaveValue("carry on");
+			expect(wakeAndSend()).toBeEnabled();
+		});
+
+		it("still wakes without a message, and says why when that fails", async () => {
+			const onWake = await renderAsleep({ terminalAgents: true });
+			expect(screen.getByText(/terminal agents stay stopped/)).toBeInTheDocument();
+			onWake.mockRejectedValueOnce(new Error("worktree is gone"));
+			fireEvent.click(screen.getByRole("button", { name: "Wake task" }));
+			expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Could not wake the task: worktree is gone");
+			fireEvent.click(screen.getByRole("button", { name: "Wake task" }));
+			await waitFor(() => expect(onWake).toHaveBeenCalledTimes(2));
+			expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+		});
+
+		it("says what the queue waits for and offers no Send now", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ queue: { ...NO_QUEUE, items: [queueItem("q1", "later")] } }));
+			await renderAsleep();
+			expect(screen.getByTestId("harness-queue-hint")).toHaveTextContent("Goes once you wake the task");
+			expect(screen.queryByTestId("harness-queue-flush")).toBeNull();
+		});
+	});
+
+	it("sends without a wake on an awake task", async () => {
+		renderView();
+		await screen.findByTestId("harness-composer");
+		fireEvent.change(input(), { target: { value: "carry on" } });
+		fireEvent.click(screen.getByRole("button", { name: "Send" }));
+		await waitFor(() => expect(request.sendHarnessMessage).toHaveBeenCalledWith({ ...ids, text: "carry on" }));
+		expect(screen.queryByTestId("harness-hibernated")).toBeNull();
 	});
 
 	it("shows Stop for a turn already running when the view opens", async () => {

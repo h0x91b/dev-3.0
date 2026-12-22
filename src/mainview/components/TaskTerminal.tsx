@@ -233,6 +233,8 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 	const [nativePaneState, setNativePaneState] = useState<TaskPaneState | null>(null);
 	/** Consecutive pane reads that found no native session. @see NATIVE_ABSENT_READS */
 	const [absentReads, setAbsentReads] = useState(0);
+	const noSessionYetRef = useRef(false);
+	noSessionYetRef.current = task?.hibernated === true || hibernated;
 	const [paneUrls, setPaneUrls] = useState<Map<string, string>>(() => new Map());
 	// Panes whose host this viewer could not attach to. Kept next to `alive` so a
 	// lost socket and a dead pane render the SAME recovery block in every viewer,
@@ -356,7 +358,8 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 			// Two reads, not one: a task whose panes are still being created answers
 			// absent for ~1s, and flashing "the terminal is gone" at someone whose
 			// terminal is opening would be its own lie. Any live read resets it.
-			setAbsentReads((n) => (state.sessionAbsent ? n + 1 : 0));
+			// A sleeping or waking task has no session by design, so its absence says nothing.
+			setAbsentReads((n) => (state.sessionAbsent && !noSessionYetRef.current ? n + 1 : 0));
 			// Forget panes the coordinator has since reconciled away.
 			setGonePaneIds((prev) => {
 				if (prev.size === 0) return prev;

@@ -16,6 +16,7 @@ import { type Dev3Mode, isDev3Variant } from "../../shared/dev3-agent";
 import { dev3FallbackAccount } from "../../shared/harness-accounts";
 import { type ChatOfferTarget, type ConversationDeps, HarnessConversations, type OfferDelivery } from "../harness/conversation";
 import type { ChatOfferContext } from "../harness/offer-context";
+import { primaryChat } from "../harness-sender";
 import { chunkPiVersion } from "../harness/account-worker";
 import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns, withAstraLimits } from "../harness/accounts";
 import { harnessSkillCatalog, harnessSkillRows, harnessSkillsDir, skillScope } from "../harness/skill-catalog";
@@ -244,12 +245,85 @@ export function reopenHarnessTask(taskId: string): void {
 	conversations.reopen(taskId);
 }
 
+/** Chats whose user message is waking their task right now; it leads, and what waited follows its turn. */
+const wakingSends = new Set<string>();
+/** One waking send per task at a time: the first wakes it, the next finds it awake. */
+const wakeChains = new Map<string, Promise<unknown>>();
+
+interface UserSend { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] }
+
+/** Wakes `owner` for a message to `task`, refusing first whatever would leave it awake with nothing sent. */
+async function wakeForSend(project: Project, owner: Task, task: Task, params: UserSend): Promise<void> {
+	// Woken under a terminal agent, the view would start or offer that agent: this stays the wake screen's job.
+	if (harnessChatId(task.id) && !primaryChat(owner)) throw new Error("This chat is no longer the task's main one: wake the task first");
+	if (!harnessTaskParked(task) || (harnessChatId(task.id) && chatOf(task, harnessChatId(task.id)!).handoff?.state === "preparing")) throw new Error("This chat is not ready to run.");
+	await conversations.assertSendable(project, task, params.text, { images: params.images, pastes: params.pastes });
+	assertTaskWorkspacePresent(project, owner.worktreePath, owner);
+	await wakeIfHibernated(project, owner);
+}
+
+/** The user's own Send in a sleeping chat: wakes its task and delivers that message once, ahead of what waited. */
+async function wakeAndSend(params: UserSend): Promise<Sent> {
+	wakingSends.add(params.taskId);
+	try {
+		const { project, task } = await harnessTask(params);
+		if (task.hibernated) {
+			const owner = harnessChatId(task.id) ? await data.getTask(project, harnessOwnerTaskId(task.id)) : task;
+			await wakeForSend(project, owner, task, params);
+		}
+		return await sendAwake(params, true);
+	} catch (error) {
+		// What this send held back goes as a plain wake would send it; a task still asleep keeps it.
+		void drainHarnessInbox(params).catch((reason) => log.warn("Could not send a woken harness task's queued messages", { taskId: params.taskId.slice(0, 8), error: String(reason) }));
+		throw error;
+	} finally {
+		wakingSends.delete(params.taskId);
+	}
+}
+
+function inWakeOrder<T>(ids: { projectId: string; taskId: string }, run: () => Promise<T>): Promise<T> {
+	const key = `${ids.projectId}:${harnessOwnerTaskId(ids.taskId)}`;
+	const next = (wakeChains.get(key) ?? Promise.resolve()).then(run, run);
+	const tail = next.then(() => undefined, () => undefined);
+	wakeChains.set(key, tail);
+	void tail.then(() => {
+		if (wakeChains.get(key) === tail) wakeChains.delete(key);
+	});
+	return next;
+}
+
+type Sent = { runId: string } | { queued: string };
+
+/** `joins`: a turn that started first, e.g. from another window's wake, takes the message instead of answering `busy`. */
+function sendAwake(params: UserSend, joins: true): Promise<Sent>;
+function sendAwake(params: UserSend): Promise<Sent | { busy: true }>;
+async function sendAwake(params: UserSend, joins?: true): Promise<Sent | { busy: true }> {
+	const { project, task } = await harnessTask(params);
+	assertAwake(task);
+	// The user's own message: a task they still write to is not being torn down.
+	conversations.reopen(task.id);
+	const attached = { images: params.images, pastes: params.pastes };
+	let sent = await conversations.sendOrQueue(project, task, params.text, attached);
+	if ("busy" in sent) {
+		if (!joins) return sent;
+		const joined = await conversations.steer(project, task, params.text, attached);
+		sent = joined.mode === "sent" ? { runId: joined.runId } : { queued: joined.id };
+	}
+	const id = harnessChatId(task.id);
+	if (id && chatOf(task, id).continuationError) {
+		await updateChat(project, task.id, (chat) => ({ ...chat, continuationError: undefined }));
+	}
+	return sent;
+}
+
 /**
  * Woken from hibernation: the task takes messages again, and what its teardown left queued goes now
  * (review 2575 W2). A queue the user stopped stays held.
  */
 export function wakeHarnessTask(ids: { projectId: string; taskId: string }): void {
 	conversations.reopen(ids.taskId);
+	// The user's message goes first: draining now could take the turn it is about to start.
+	if (wakingSends.has(ids.taskId)) return;
 	void drainHarnessInbox(ids).catch((error) => log.warn("Could not send a woken harness task's queued messages", { taskId: ids.taskId.slice(0, 8), error: String(error) }));
 }
 
@@ -323,19 +397,11 @@ export const harnessConversationHandlers = {
 			return conversations.setAccount(project, task, params.accountId, params.model ?? null, params.level ?? null);
 		});
 	},
-	async sendHarnessMessage(params: { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] }) {
+	/** `wake`: the user sent this from a sleeping chat, so it may wake the task. Without it a hibernated task refuses. */
+	async sendHarnessMessage(params: UserSend & { wake?: true }) {
 		// A message sent right after an account, model or effort pick runs on that pick, never the one it replaced.
 		await afterChoices(params);
-		const { project, task } = await harnessTask(params);
-		assertAwake(task);
-		// The user's own message: a task they still write to is not being torn down.
-		conversations.reopen(task.id);
-		const sent = await conversations.sendOrQueue(project, task, params.text, { images: params.images, pastes: params.pastes });
-		const id = harnessChatId(task.id);
-		if (!("busy" in sent) && id && chatOf(task, id).continuationError) {
-			await updateChat(project, task.id, (chat) => ({ ...chat, continuationError: undefined }));
-		}
-		return sent;
+		return params.wake === true ? inWakeOrder(params, () => wakeAndSend(params)) : sendAwake(params);
 	},
 	async steerHarnessMessage(params: { projectId: string; taskId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] }) {
 		const { project, task } = await harnessTask(params);
@@ -476,10 +542,14 @@ export const harnessConversationHandlers = {
 		const source = params.source && typeof params.source === "object" ? params.source : null;
 		return { value: source ? conversations.pendingAttachment(project, task, source, params.kind, params.index) : null };
 	},
-	/** Wakes a hibernated dev3 task: it takes messages again, and what waited in its inbox goes now. */
+	/**
+	 * Wakes a hibernated task whose main agent is dev3: its own, or a chat that took over. It takes messages again and
+	 * what waited in its inbox goes now; no terminal or external agent starts.
+	 */
 	async wakeDev3Task(params: { projectId: string; taskId: string }): Promise<Task> {
 		if (harnessChatId(params.taskId)) throw new Error("Wake the owning task");
-		const { project, task } = await harnessTask(params);
+		const { project, task } = await loadHarnessTask(params);
+		if (!isDev3Variant(task) && !primaryChat(task)) throw new Error("Only a harness task has a conversation");
 		if (!task.hibernated) return task;
 		assertTaskWorkspacePresent(project, task.worktreePath, task);
 		// The lifecycle's wake clears the flag and drains the inbox (executor `liftHarnessHoldOnWake`).

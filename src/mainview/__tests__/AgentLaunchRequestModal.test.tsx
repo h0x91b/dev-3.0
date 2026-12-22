@@ -402,7 +402,7 @@ describe("AgentLaunchRequestModal", () => {
 		renderModal(makeRequest({ canAddVariants: false, sessionAction: { kind: "hibernate", paneCount: 1, dev3: true } }));
 		await screen.findByRole("heading", { name: "Agent wants to hibernate this task" });
 		const body = screen.getByTestId("agent-launch-session-action");
-		expect(body).toHaveTextContent("messages sent meanwhile wait until you wake it");
+		expect(body).toHaveTextContent("messages from other agents wait until you wake it or write to it");
 		expect(body).not.toHaveTextContent("terminal");
 	});
 
