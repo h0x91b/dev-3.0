@@ -1,11 +1,11 @@
 import type { AgentConfiguration, CodingAgent, FavoriteAgentConfig } from "../../shared/types";
 import { DEFAULT_AGENTS, DEPRECATED_DEFAULT_CONFIG_REMAP } from "../../shared/types";
-import { orderFavorites } from "../../shared/favorites";
+import { isFavorite, orderFavorites } from "../../shared/favorites";
 import { modelRolesForAgent, type CatalogProviderKind } from "../../shared/model-catalog";
 import { unconnectedRecommendations, type RecommendedModel } from "../../shared/recommended-models";
 import { AGENT_CHOSEN_MODEL_SLUGS, modelReleaseDate } from "../../shared/model-release-dates";
-import { findAgentConfig, isLiveModelConfig, parseLiveModelConfigId } from "../../shared/agent-live-models";
-import { sameModelOn, type HarnessModelRef, type HarnessThinkingLevel } from "../../shared/harness-conversation";
+import { findAgentConfig, isLiveModelConfig, liveSelectorRef, parseLiveModelConfigId } from "../../shared/agent-live-models";
+import { sameModelOn, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { translate } from "../i18n";
 
 /**
@@ -434,7 +434,10 @@ export function resolveFavoriteChips(
 		const agent = agents.find((a) => a.id === fav.agentId);
 		if (!agent) continue;
 		const remapped = DEPRECATED_DEFAULT_CONFIG_REMAP[fav.configId] ?? fav.configId;
-		const resolvedConfigId = listedLiveConfigId(agent, remapped) ?? remapped;
+		const relisted = listedLiveConfigId(agent, remapped);
+		// The favorite saved under the listed key is the one its launches count toward, so it is the row shown.
+		if (relisted && isFavorite(favorites, agent.id, relisted, fav.harnessThinkingLevel)) continue;
+		const resolvedConfigId = relisted ?? remapped;
 		const config = findAgentConfig(agent, resolvedConfigId);
 		if (!config) continue;
 		const key = `${agent.id} ${resolvedConfigId} ${fav.harnessThinkingLevel ?? ""}`;
@@ -461,13 +464,6 @@ export function resolveFavoriteChips(
 		const model = provider && (counts.get(plain(entry)) ?? 0) > 1 ? `${modelLabel} · ${provider}` : modelLabel;
 		return { ...chip, label: `${agentName} · ${model} · ${modeLabel}` };
 	});
-}
-
-/** A live selector's provider and id: the provider ends at the first "/" (a model id may contain more). */
-function liveSelectorRef(selector: string | undefined): HarnessModelRef | null {
-	if (!selector) return null;
-	const slash = selector.indexOf("/");
-	return slash > 0 && slash < selector.length - 1 ? { provider: selector.slice(0, slash), id: selector.slice(slash + 1) } : null;
 }
 
 /**

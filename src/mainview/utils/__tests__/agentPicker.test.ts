@@ -512,6 +512,18 @@ describe("resolveFavoriteChips", () => {
 		]);
 	});
 
+	it("shows the favorite saved under the listed key when two collapse onto it, the one launches count toward", () => {
+		const listed = "dev3-never-ask|model=openai-codex/gpt-6.3-astra";
+		const dev3: CodingAgent = {
+			id: "builtin-dev3",
+			name: "dev3 Agent",
+			baseCommand: "",
+			configurations: [{ id: "dev3-never-ask", name: "Never ask" }, { id: listed, name: "Never ask", model: "openai-codex/gpt-6.3-astra" }],
+		};
+		const chips = resolveFavoriteChips([fav("builtin-dev3", "dev3-never-ask|model=openai/gpt-6.3-astra", 5, 0), fav("builtin-dev3", listed, 0, 0)], [dev3]);
+		expect(chips.map((c) => c.storedConfigId)).toEqual([listed]);
+	});
+
 	it("keeps the provider out of labels that already differ by effort", () => {
 		const dev3: CodingAgent = { id: "builtin-dev3", name: "dev3 Agent", baseCommand: "", configurations: [{ id: "dev3-never-ask", name: "Never ask" }] };
 		const chips = resolveFavoriteChips(

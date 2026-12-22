@@ -37,6 +37,7 @@ import type { CodingAgent, FavoriteAgentConfig } from "../../../shared/types";
 
 const claude: CodingAgent = { id: "builtin-claude", name: "Claude", baseCommand: "claude", configurations: [{ id: "c-default", name: "Default" }], defaultConfigId: "c-default" };
 const gemini: CodingAgent = { id: "builtin-gemini", name: "Gemini", baseCommand: "gemini", configurations: [{ id: "g-default", name: "Default" }], defaultConfigId: "g-default" };
+const omp: CodingAgent = { id: "builtin-omp", name: "Oh My Pi", baseCommand: "omp", configurations: [{ id: "omp-default", name: "Default" }], defaultConfigId: "omp-default" };
 const accounts = {
 	accounts: [
 		{ id: "acct-work", label: "Work", signIns: [{ provider: "anthropic", type: "oauth" }], createdAt: 1 },
@@ -186,7 +187,7 @@ describe("AgentConfigPicker — dev3", () => {
 					<AgentConfigPicker
 						taskThinkingLevel={taskLevel}
 						idPrefix="test"
-						agents={[claude, DEV3_AGENT]}
+						agents={[claude, DEV3_AGENT, omp]}
 						agentId={sel.agentId}
 						configId={sel.configId}
 						accountId="acct-work"
@@ -322,6 +323,129 @@ describe("AgentConfigPicker — dev3", () => {
 				expect(onSelect).not.toHaveBeenCalled();
 				expect(onLevel).not.toHaveBeenCalledWith("medium");
 				expect(screen.getByLabelText("Effort")).toHaveTextContent("Low");
+			});
+		});
+
+		describe("applying a favorite before its model list arrives (review 2842, second round)", () => {
+			const levels = ["off", "low", "medium", "high"];
+			const model = (provider: string, id: string, name: string) => ({ selector: `${provider}/${id}`, provider, id, name, thinkingLevels: levels });
+			const newest = model("openai-codex", "gpt-6.2", "GPT-6.2");
+			const astra = model("openai-codex", "gpt-6.3-astra", "GPT-6.3 Astra");
+			const favorite: FavoriteAgentConfig = { agentId: DEV3_AGENT.id, configId: "dev3-never-ask|model=openai/gpt-6.3-astra", uses: 1, lastUsedAt: 1, harnessThinkingLevel: "high" };
+			const starts: Array<[string, AgentConfigSelection]> = [
+				["Claude", { agentId: claude.id, configId: "c-default" }],
+				["dev3 Agent", { agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }],
+			];
+			const settle = () => act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			});
+
+			/** Every list request stays open until `arrive`, which also answers later ones. */
+			function lateList() {
+				let arrive!: (models: unknown[]) => void;
+				const list = new Promise((resolve) => {
+					arrive = (models) => resolve({ status: "resolved", models });
+				});
+				getAgentLiveModels.mockImplementation(({ agentId }: { agentId: string }) => (agentId === claude.id ? Promise.resolve({ status: "unknown" }) : list));
+				return async (models: unknown[]) => {
+					arrive(models);
+					await settle();
+				};
+			}
+
+			async function applyFavorite(name: RegExp) {
+				const user = userEvent.setup();
+				await user.click(screen.getByRole("button", { name: "Favorites" }));
+				await user.click(await screen.findByRole("menuitemradio", { name }));
+			}
+
+			for (const [name, initial] of starts) {
+				it(`from ${name}: resolves to the account's own key and keeps the effort`, async () => {
+					const arrive = lateList();
+					const onSelect = vi.fn();
+					const onLevel = vi.fn();
+					render(<EffortHarness initial={initial} onLevel={onLevel} onSelect={onSelect} favorites={[favorite]} />);
+					await applyFavorite(/gpt-6.3-astra/);
+					await arrive([newest, astra]);
+					expect(onSelect).toHaveBeenLastCalledWith({ agentId: DEV3_AGENT.id, configId: "dev3-never-ask|model=openai-codex/gpt-6.3-astra" });
+					expect(screen.getByLabelText("Effort")).toHaveTextContent("High");
+					expect(onLevel).toHaveBeenLastCalledWith("high");
+					expect(toastInfo).not.toHaveBeenCalled();
+				});
+
+				it(`from ${name}: puts the selection back and says so when the account does not list the model`, async () => {
+					const arrive = lateList();
+					const onSelect = vi.fn();
+					render(<EffortHarness initial={initial} onLevel={() => {}} onSelect={onSelect} favorites={[favorite]} />);
+					await applyFavorite(/gpt-6.3-astra/);
+					await arrive([newest]);
+					expect(toastInfo).toHaveBeenCalledTimes(1);
+					expect(toastInfo).toHaveBeenCalledWith(expect.stringContaining("gpt-6.3-astra"));
+					expect(onSelect).toHaveBeenLastCalledWith(initial);
+					expect(onSelect).not.toHaveBeenCalledWith(expect.objectContaining({ configId: expect.stringContaining("gpt-6.2") }));
+				});
+			}
+
+			it("does not guess between two other provider keys", async () => {
+				const arrive = lateList();
+				const onSelect = vi.fn();
+				render(<EffortHarness initial={starts[0][1]} onLevel={() => {}} onSelect={onSelect} favorites={[favorite]} />);
+				await applyFavorite(/gpt-6.3-astra/);
+				await arrive([astra, model("azure", "gpt-6.3-astra", "GPT-6.3 Astra")]);
+				expect(toastInfo).toHaveBeenCalledTimes(1);
+				expect(onSelect).toHaveBeenLastCalledWith(starts[0][1]);
+			});
+
+			it("keeps an applied favorite without a model when the list arrives", async () => {
+				const arrive = lateList();
+				const onSelect = vi.fn();
+				render(<EffortHarness initial={starts[0][1]} onLevel={() => {}} onSelect={onSelect} favorites={[{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask", uses: 1, lastUsedAt: 1 }]} />);
+				await applyFavorite(/dev3 Agent/);
+				await arrive([newest]);
+				expect(onSelect).toHaveBeenLastCalledWith({ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" });
+			});
+
+			it("says so, and picks no other model, when a reloaded list no longer has the applied favorite", async () => {
+				getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [newest, astra] });
+				const onSelect = vi.fn();
+				render(<EffortHarness initial={starts[0][1]} onLevel={() => {}} onSelect={onSelect} favorites={[favorite]} />);
+				await applyFavorite(/Astra/i);
+				await settle();
+				expect(toastInfo).not.toHaveBeenCalled();
+				getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [newest] });
+				act(() => void window.dispatchEvent(new CustomEvent("rpc:harnessAccountsChanged")));
+				await settle();
+				expect(toastInfo).toHaveBeenCalledTimes(1);
+				expect(onSelect).toHaveBeenLastCalledWith({ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" });
+			});
+
+			describe("with favorites on two other harnesses", () => {
+				const ompFavorite: FavoriteAgentConfig = { agentId: omp.id, configId: "omp-default|model=openai/gpt-6.3-astra", uses: 0, lastUsedAt: 1 };
+				const ompFirst = model("anthropic", "fable-5", "Fable 5");
+				const lists = (ompModels: unknown[]) =>
+					getAgentLiveModels.mockImplementation(async ({ agentId }: { agentId: string }) =>
+						agentId === claude.id ? { status: "unknown" } : { status: "resolved", models: agentId === omp.id ? ompModels : [newest, astra] });
+
+				it("never turns the second one's missing model into its first model", async () => {
+					lists([ompFirst]);
+					const onSelect = vi.fn();
+					render(<EffortHarness initial={starts[0][1]} onLevel={() => {}} onSelect={onSelect} favorites={[favorite, ompFavorite]} />);
+					await applyFavorite(/^Oh My Pi/);
+					await settle();
+					expect(toastInfo).toHaveBeenCalledTimes(1);
+					expect(onSelect).not.toHaveBeenCalledWith(expect.objectContaining({ configId: expect.stringContaining("fable-5") }));
+					expect(screen.getByLabelText("Harness")).toHaveTextContent("Claude");
+				});
+
+				it("names and applies the second one as its own list keys it", async () => {
+					lists([ompFirst, astra]);
+					const onSelect = vi.fn();
+					render(<EffortHarness initial={starts[0][1]} onLevel={() => {}} onSelect={onSelect} favorites={[favorite, ompFavorite]} />);
+					await applyFavorite(/^Oh My Pi · GPT-6.3 Astra/);
+					await settle();
+					expect(onSelect).toHaveBeenLastCalledWith({ agentId: omp.id, configId: "omp-default|model=openai-codex/gpt-6.3-astra" });
+					expect(toastInfo).not.toHaveBeenCalled();
+				});
 			});
 		});
 

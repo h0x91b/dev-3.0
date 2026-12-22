@@ -1,3 +1,4 @@
+import { liveSelectorRef, parseLiveModelConfigId } from "./agent-live-models";
 import { isHarnessThinkingLevel, type HarnessThinkingLevel } from "./harness-conversation";
 import type { FavoriteAgentConfig } from "./types";
 
@@ -62,10 +63,31 @@ export function toggleFavorite(
 	return [...favorites.slice(0, victim), ...favorites.slice(victim + 1), entry];
 }
 
+/** True for the same preset and model id under another provider key: what a favorite launches as on such an account. */
+function sameModelOtherProvider(favoriteConfigId: string, launchedConfigId: string): boolean {
+	const favorite = parseLiveModelConfigId(favoriteConfigId);
+	const launched = parseLiveModelConfigId(launchedConfigId);
+	const id = liveSelectorRef(favorite?.selector)?.id;
+	return !!id && favorite?.presetId === launched?.presetId && id === liveSelectorRef(launched?.selector)?.id;
+}
+
+/** The favorite a launch came from: the exact combo, else the top-ranked one (the row the menu shows) under another key. */
+function launchedFavorite(
+	favorites: FavoriteAgentConfig[],
+	agentId: string,
+	configId: string,
+	effort: FavoriteEffort,
+): FavoriteAgentConfig | undefined {
+	return (
+		favorites.find((f) => samePair(f, agentId, configId, effort)) ??
+		orderFavorites(favorites).find((f) => samePair(f, agentId, f.configId, effort) && sameModelOtherProvider(f.configId, configId))
+	);
+}
+
 /**
  * Bump `uses` and refresh `lastUsedAt` for the matching favorite (called once
  * per spawned agent on any launch of that combo). Returns the original array
- * unchanged when the pair is not a favorite, so callers can skip a save.
+ * unchanged when no favorite matches, so callers can skip a save.
  */
 export function recordFavoriteUsage(
 	favorites: FavoriteAgentConfig[],
@@ -74,10 +96,9 @@ export function recordFavoriteUsage(
 	now: number,
 	effort?: FavoriteEffort,
 ): FavoriteAgentConfig[] {
-	if (!isFavorite(favorites, agentId, configId, effort)) return favorites;
-	return favorites.map((f) =>
-		samePair(f, agentId, configId, effort) ? { ...f, uses: f.uses + 1, lastUsedAt: now } : f,
-	);
+	const launched = launchedFavorite(favorites, agentId, configId, effort);
+	if (!launched) return favorites;
+	return favorites.map((f) => (f === launched ? { ...f, uses: f.uses + 1, lastUsedAt: now } : f));
 }
 
 /** Display order: most-used first, ties broken by most-recently-used. Pure. */
