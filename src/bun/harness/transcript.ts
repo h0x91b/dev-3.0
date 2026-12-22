@@ -5,7 +5,7 @@
 import { lstatSync, readdirSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessToolResult, type HarnessTranscriptMessage } from "../../shared/harness-conversation";
+import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessToolResult, type HarnessTranscriptMessage, type HarnessUsageLimits } from "../../shared/harness-conversation";
 import { APPROVAL_MESSAGE_TYPE, type ApprovalDetails, PARKED_BATCH_REASON, PARKED_REASON } from "./approvals";
 import { ASK_USER_TOOL, LEGACY_ASK_USER_SHOWN } from "./ask-user";
 import { tokensOf } from "./context-edit";
@@ -525,6 +525,15 @@ export interface SessionUsage {
 	freedTokens: number;
 	/** The part of `contextTokens` the agent's edits committed after that reply took out, by the same rough count; 0 without a context. */
 	contextFreed: number;
+	/** The newest limits recorded with the window they belong to (`recordMeterLimits`). */
+	limits?: HarnessUsageLimits;
+}
+
+/** The token points of a limits entry that names its window; undefined for any other. */
+function usageLimits(data: unknown): HarnessUsageLimits | undefined {
+	const { soft, compactsAt, window } = (data ?? {}) as { soft?: unknown; compactsAt?: unknown; window?: unknown };
+	if (typeof soft !== "number" || typeof window !== "number") return undefined;
+	return { window, cleanupAt: Math.round(soft * window), compactAt: typeof compactsAt === "number" ? Math.round(compactsAt * window) : null };
 }
 
 type UsageRecord = { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown; totalTokens?: unknown; cost?: unknown };
@@ -560,6 +569,7 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 	let compactedSince = false;
 	let contextFound = false;
 	let calledCost = 0;
+	let limitsFound = false;
 	// Context edits by target, newest first, as the transcript reads them: the target comes later in this walk.
 	const contextEdits = new ContextEdits<unknown>();
 	const sinceContext = new FreedSinceContext();
@@ -569,6 +579,14 @@ export async function readHarnessUsage(dir: string, sessionId: string): Promise<
 		if (wanted !== undefined && head.id !== wanted) continue;
 		wanted = head.parentId;
 		if (head.type === "compaction" && !contextFound) compactedSince = true;
+		if (!limitsFound && head.type === "custom" && line.whole().includes(`"${LIMITS_ENTRY_TYPE}"`)) {
+			const entry = parseLine(line) as { customType?: unknown; data?: unknown } | null;
+			if (entry?.customType === LIMITS_ENTRY_TYPE) {
+				limitsFound = true;
+				const limits = usageLimits(entry.data);
+				if (limits) usage.limits = limits;
+			}
+		}
 		let entryTokens: number | null = null;
 		if (head.type === "context_edit") {
 			const entry = parseLine(line, true);

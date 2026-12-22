@@ -574,6 +574,16 @@ describe("readHarnessUsage (/usage)", () => {
 		expect((await readHarnessUsage(failed, SESSION)).contextTokens).toBe(505);
 	});
 
+	it("reads the newest recorded limits in tokens, and none from an entry that names no window", async () => {
+		const limits = (id: string, parentId: string, data: object) => JSON.stringify({ type: "custom", customType: "dev3-context-limits", id, parentId, timestamp: at(1), data });
+		const old = limits("l1", "u1", { soft: 0.8, compactsAt: 0.94, repeat: true });
+		const read = async (...lines: string[]) => (await readHarnessUsage(session([header, user("u1", null, "One"), ...lines]), SESSION)).limits;
+		expect(await read(old)).toBeUndefined();
+		expect(await read(old, limits("l2", "l1", { soft: 350 / 600, compactsAt: 400 / 600, target: 160 / 600, window: 600_000 }))).toEqual({ window: 600_000, cleanupAt: 350_000, compactAt: 400_000 });
+		// A later turn on another model: its entry has no window, so no older one is shown.
+		expect(await read(limits("l1", "u1", { soft: 0.5, compactsAt: null, window: 600_000 }), limits("l2", "l1", { soft: 0.8, compactsAt: 0.94 }))).toBeUndefined();
+	});
+
 	it("is empty with no session file", async () => {
 		expect(await readHarnessUsage(mkdtempSync(join(tmpdir(), "harness-usage-")), SESSION)).toEqual({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costByProvider: {}, apiCost: 0, subagentOnSubscription: false, replies: 0, freedTokens: 0, contextFreed: 0 });
 	});

@@ -13,6 +13,10 @@ import { isSubscriptionSignIn } from "../../shared/harness-accounts";
 export interface SoftLimit {
 	soft: number;
 	compactsAt: number | null;
+	/** Where the cleanup ends, as a fraction of the window; absent: half the soft limit. */
+	target?: number;
+	/** The window these are fractions of, for limits set in tokens: the usage panel shows those. */
+	window?: number;
 }
 import { type CleanupEvent, type CleanupLimits, type CleanupState, cleanupAfter, cleanupUnder, MAX_BATCHES, MAX_IDLE_REPLIES, MAX_SMALL_BATCHES, NO_CLEANUP } from "./cleanup";
 import { SUBAGENT_EXTENSION } from "./subagents";
@@ -122,7 +126,7 @@ function limitsRecordOf(entry: BranchEntry): LimitsRecord | null {
 	return typeof data?.soft === "number" ? (data as LimitsRecord) : null;
 }
 
-const sameLimits = (a: SoftLimit, b: SoftLimit) => a.soft === b.soft && a.compactsAt === b.compactsAt;
+const sameLimits = (a: SoftLimit, b: SoftLimit) => a.soft === b.soft && a.compactsAt === b.compactsAt && a.target === b.target && a.window === b.window;
 
 /**
  * Pins the limits this turn's meter lines use, so a changed setting or default never rewrites a line already sent and the
@@ -136,7 +140,8 @@ export function recordMeterLimits(
 	const records = (manager.getBranch() as BranchEntry[]).flatMap((entry) => limitsRecordOf(entry) ?? []);
 	const latest = records[records.length - 1];
 	if (latest?.repeat && (latest.words ?? 1) === METER_WORDS && sameLimits(latest, current)) return false;
-	const record: LimitsRecord = { soft: current.soft, compactsAt: current.compactsAt, repeat: true, words: METER_WORDS };
+	const tokenBased = { ...(current.target !== undefined ? { target: current.target } : {}), ...(current.window !== undefined ? { window: current.window } : {}) };
+	const record: LimitsRecord = { soft: current.soft, compactsAt: current.compactsAt, ...tokenBased, repeat: true, words: METER_WORDS };
 	manager.appendCustomEntry(LIMITS_ENTRY_TYPE, latest ? record : { ...record, before: { soft: before.soft, compactsAt: before.compactsAt } });
 	return true;
 }
@@ -239,7 +244,7 @@ export function stampAtLines(branch: readonly BranchEntry[], context: readonly M
 	return (end) => (end < context.length ? (byReply.get(key(context[end])) ?? null) : pending);
 }
 
-const cleanupLimits = (limits: SoftLimit, words: MeterWords, window: number): CleanupLimits => ({ window, soft: limits.soft, target: cleanupTargetTokens(limits.soft, window, words) });
+const cleanupLimits = (limits: SoftLimit, words: MeterWords, window: number): CleanupLimits => ({ window, soft: limits.soft, target: cleanupTargetTokens(limits.soft, window, words, limits.target) });
 
 /** What a branch entry means for the cleanup; null for one that means nothing to it. */
 function cleanupEvent(entry: BranchEntry): CleanupEvent | null {
@@ -313,7 +318,7 @@ export function styleAtLines(branch: readonly BranchEntry[], context: readonly M
  */
 export function limitsAtLines(branch: readonly BranchEntry[], context: readonly MeterMessage[], fallback: SoftLimit, contextWindow: number | null): (end: number) => LineLimits {
 	const records = placedEntries(branch, context, limitsRecordOf);
-	const placed = records.map(({ at, value }) => ({ at, limits: { soft: value.soft, compactsAt: value.compactsAt, repeat: value.repeat === true, words: value.words ?? 1 } as LineLimits }));
+	const placed = records.map(({ at, value }) => ({ at, limits: { soft: value.soft, compactsAt: value.compactsAt, ...(typeof value.target === "number" ? { target: value.target } : {}), repeat: value.repeat === true, words: value.words ?? 1 } as LineLimits }));
 	const legacy = records[0]?.value.before ?? fallback;
 	const start: LineLimits = { soft: legacy.soft, compactsAt: legacy.compactsAt, repeat: false, words: 1 };
 	const cleanupAt = contextWindow === null ? null : cleanupAtLines(branch, context, legacy, contextWindow);
@@ -480,8 +485,9 @@ export function cleanupTargetPercent(soft: number, words: MeterWords = METER_WOR
 	return Math.max(1, Math.round(words === 3 ? (percent(soft) * 3) / 7 : percent(soft) / 2));
 }
 
-/** The target in tokens: a reading at or under it ends the cleanup. */
-export const cleanupTargetTokens = (soft: number, contextWindow: number, words: MeterWords = METER_WORDS) => Math.round((contextWindow * cleanupTargetPercent(soft, words)) / 100);
+/** The target in tokens: a reading at or under it ends the cleanup. `target`: the limits' own, where they name one. */
+export const cleanupTargetTokens = (soft: number, contextWindow: number, words: MeterWords = METER_WORDS, target?: number) =>
+	target !== undefined ? Math.round(contextWindow * target) : Math.round((contextWindow * cleanupTargetPercent(soft, words)) / 100);
 
 /** Why a cleanup paused, for the one line that says so. */
 const PAUSE_WORDS = {
@@ -500,9 +506,11 @@ export function cleanupWords(limits: LineLimits, contextWindow: number | null): 
 	const state = limits.cleanup;
 	if (!state || state.reading === null || contextWindow === null) return null;
 	const share = (value: number) => `${percent(value / contextWindow)}% (${tokens(value)})`;
-	const target = cleanupTargetTokens(limits.soft, contextWindow, limits.words);
+	const target = cleanupTargetTokens(limits.soft, contextWindow, limits.words, limits.target);
+	// Limits set in tokens are named in tokens too: a whole percent of the window would blur them.
+	const at = (fraction: number, suffix = "") => `${percent(fraction)}%${suffix}${limits.target === undefined ? "" : ` (${tokens(Math.round(fraction * contextWindow))})`}`;
 	const over = state.reading / contextWindow >= limits.soft;
-	const limit = `over the ${percent(limits.soft)}% soft limit${limits.compactsAt === null ? "" : `, pi compacts at ${percent(limits.compactsAt)}%`}`;
+	const limit = `over the ${at(limits.soft, " soft limit")}${limits.compactsAt === null ? "" : `, pi compacts at ${at(limits.compactsAt)}`}`;
 	const lead = over ? `${limit}: ` : "";
 	if (state.phase === "off") return state.news === "done" ? `cleanup done, target ${share(target)} reached` : null;
 	if (state.phase === "paused") {

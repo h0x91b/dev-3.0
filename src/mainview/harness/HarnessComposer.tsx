@@ -832,6 +832,11 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	// Text typed after a paste can still pass the limit: Send waits, and the tray says why (review 2701 W1).
 	const overLimit = pastes.length > 0 && overMessageLimit(text, pastes);
 	const chosenModel = nextModelOf(choice, models);
+	// A turn that found its provider takes less than the listed window: the list says so from then on, so it is read again.
+	const ranWindow = chosenModel?.chatgptAstra && usage?.model?.id === chosenModel.id ? usage.limits?.window : undefined;
+	useEffect(() => {
+		if (ranWindow !== undefined && ranWindow !== chosenModel?.contextWindow) void loadModels();
+	}, [ranWindow]);
 	// Checked again on every model switch: the same draft goes to a model whose context holds it.
 	const tooBig = overLimit ? null : windowRefusal(text, pastes, chosenModel);
 	const overAttachments = overAttachmentLimits({ images, pastes });

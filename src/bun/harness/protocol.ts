@@ -308,6 +308,8 @@ export interface HarnessModelInfo {
 	thinkingLevels?: string[];
 	/** The model takes image input (pi's `input` names "image"). */
 	images?: true;
+	/** GPT-6.3 Astra on a ChatGPT sign-in: it runs dev3's own window and token limits (`CHATGPT_ASTRA_LIMITS`). */
+	chatgptAstra?: true;
 }
 
 /** Taken after a full GC. `heapUsedMb` is informational: JIT code makes it swing by tens of MB. */
