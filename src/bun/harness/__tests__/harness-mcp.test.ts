@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { freeHarnessMcpName, harnessMcpNameClash, harnessMcpProblems, type HarnessMcpServerDef, type HarnessMcpServerInput } from "../../../shared/harness-mcp";
 import { definitionHash, looksSecret, mcpBaseEnv, redactSecrets, resolveLaunch, secretField, shownArgs, shownUrl } from "../mcp-servers";
 import { foreignEntryDef, type ImportSource, McpStore, MCP_SERVERS_FILE } from "../mcp-store";
-import { bindParkedMcp, describeMcpError, mcpLaunchOfTool, McpStatusRecorder, staleMcpCall } from "../mcp-turn";
+import { bindParkedMcp, describeMcpError, mcpLaunchOfTool, McpStatusRecorder, namedLikeAnother, staleMcpCall } from "../mcp-turn";
 import { turnMcp, waitForTools } from "../turn";
 
 const SENTINEL = "sentinel-literal-token-9f8e7d6c5b4a";
@@ -274,19 +274,26 @@ describe("inside the worker", () => {
 		expect(describeMcpError(Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }), http)).toMatch(/mcp\.example\.com: nothing is listening/);
 	});
 
-	it("records only servers that never offered a tool, redacted, and nothing after the session closes", () => {
+	it("records why a server failed, redacted, until it answers, and nothing after the session closes", () => {
 		const other = { ...launch, name: "docs-2" };
-		const recorder = new McpStatusRecorder([launch, other], [SENTINEL]);
+		const recorder = new McpStatusRecorder([SENTINEL]);
 		recorder.fail(launch, new Error(`boom ${SENTINEL}`));
 		recorder.fail(launch, new Error("closed"), undefined, { keepEarlier: true });
-		expect(recorder.problems(["mcp__docs_2__echo"])).toEqual([{ name: "files", state: "failed", error: "boom ••••" }]);
-		expect(recorder.problems([])).toEqual([
-			{ name: "files", state: "failed", error: "boom ••••" },
-			{ name: "docs-2", state: "pending" },
-		]);
+		expect(recorder.failure("files")?.text).toBe("boom ••••");
+		expect(recorder.failure("docs-2")).toBeUndefined();
+		recorder.answered(launch);
+		expect(recorder.failure("files")).toBeUndefined();
 		recorder.close();
 		recorder.fail(other, new Error("late"));
-		expect(recorder.problems([]).find((problem) => problem.name === "docs-2")).toEqual({ name: "docs-2", state: "pending" });
+		expect(recorder.failure("docs-2")).toBeUndefined();
+	});
+
+	it("knows a tool named like another server's, whoever connects first", () => {
+		const servers = [{ name: "team" }, { name: "team__docs" }, { name: "other" }];
+		expect(namedLikeAnother({ name: "team" }, "docs__read", servers)).toBe(true);
+		expect(namedLikeAnother({ name: "team" }, "docs_read", servers)).toBe(false);
+		expect(namedLikeAnother({ name: "team__docs" }, "read", servers)).toBe(false);
+		expect(namedLikeAnother({ name: "team" }, "docs__read", [{ name: "team" }])).toBe(false);
 	});
 
 	it("binds a parked MCP call to its server's approval, and runs it only on that approval", () => {

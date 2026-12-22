@@ -11,6 +11,7 @@ import { canContinue, CONTINUATION_MESSAGE, sessionStamp } from "./continuation"
 import { appendLedger } from "./ledger";
 import { randomUUID } from "node:crypto";
 import type { HarnessMcpLaunch } from "./mcp-servers";
+import { ToolDiscovery } from "./tool-discovery";
 import { bindParkedMcp, MCP_STARTUP_WAIT_MS, mcpExtensionOptions, McpStatusRecorder, STALE_MCP_CALL_TEXT, staleMcpCall } from "./mcp-turn";
 import { statSync } from "node:fs";
 import { homedir } from "node:os";
@@ -235,7 +236,7 @@ interface TurnMcp {
  */
 export function turnMcp(request: Pick<HarnessTurnRequest, "mcpServers" | "mcpSecrets" | "foreignCode" | "compact" | "subagent">): TurnMcp | null {
 	if (request.foreignCode || request.compact || request.subagent || !request.mcpServers?.length) return null;
-	return { launches: request.mcpServers, recorder: new McpStatusRecorder(request.mcpServers, request.mcpSecrets ?? []) };
+	return { launches: request.mcpServers, recorder: new McpStatusRecorder(request.mcpSecrets ?? []) };
 }
 
 /** Tells the agent, ahead of the user's text, what became of the batch its last turn parked (H4b-2a). */
@@ -414,6 +415,7 @@ export function startHarnessTurn(
 		if (request.checkpoint) appendLedger(request.sessionDir, { type: "recovery", runId: request.runId, at: new Date().toISOString(), state, attempt, due });
 	};
 	let mcp: TurnMcp | null = null;
+	let discovery: ToolDiscovery | null = null;
 	// A subagent's turn starts none of its own (depth 1).
 	const children = request.subagent ? null : new SubagentPool();
 	const aborts = new ToolCallAborts();
@@ -461,7 +463,7 @@ export function startHarnessTurn(
 			...(parked ? { parked } : {}),
 			...(usage ? { usage } : {}),
 		};
-		const mcpProblems = mcp?.recorder.problems(result.activeTools);
+		const mcpProblems = discovery?.problems();
 		if (mcpProblems?.length) result.mcp = mcpProblems;
 		mcp?.recorder.close();
 		if (!session) {
@@ -745,6 +747,17 @@ export function startHarnessTurn(
 		// Files pi found and the safety rules dropped, kept for the Context tab; a reload of the loader starts the list over.
 		let droppedFiles: { path: string; reason: InstructionSkip; linkTarget?: string }[] = [];
 		mcp = turnMcp(request);
+		/** Lists the context again once the servers answered: the run no longer waits for them to start. */
+		let listAgain: () => void = () => {};
+		const tools = new ToolDiscovery({
+			ranker: pi,
+			launches: mcp?.launches ?? [],
+			recorder: mcp?.recorder,
+			secrets: request.mcpSecrets,
+			asks: () => request.approvals !== undefined && request.approvals !== false && approvedCalls.asks,
+			onSettled: () => listAgain(),
+		});
+		discovery = tools;
 		const systemParts: HarnessSystemPart[] = [...(request.appendSystemPrompt ?? []), ...(userGlobal.ok ? [{ part: "user-global" as const, text: renderUserGlobalInstructions(userGlobal) }] : [])];
 		const system = systemSections(systemParts);
 		const ledger: RequestLedger = { last: null };
@@ -839,8 +852,9 @@ export function startHarnessTurn(
 				...(replyInDiscussion && !request.subagent ? [{ name: DISCUSSION_EXTENSION, factory: discussionExtension(replyInDiscussion) }] : []),
 				...(request.messageOffers && callOffer && !request.subagent && !request.foreignCode ? [{ name: OFFER_EXTENSION, factory: offerExtension(callOffer) }] : []),
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
-				{ name: TOOL_SEARCH_EXTENSION, factory: pi.createToolSearchExtension(), replaceable: true },
-				{ name: "mcp", factory: pi.createMcpExtension(mcp ? mcpExtensionOptions(pi, mcp.launches, mcp.recorder) : { loadConfig: NO_MCP_CONFIG }), replaceable: true },
+				{ name: "mcp", factory: mcp ? tools.watchMcp(pi.createMcpExtension(mcpExtensionOptions(pi, mcp.launches, mcp.recorder))) : pi.createMcpExtension({ loadConfig: NO_MCP_CONFIG }), replaceable: true },
+				// After the MCP extension: it asks that one when its servers are ready.
+				{ name: TOOL_SEARCH_EXTENSION, factory: tools.factory },
 				...trustedTier.parts.map((part) => ({ name: trustedExtensionName(part.id), factory: verifiedPartFactory(pi, part) as ExtensionFactory })),
 				// A subagent runs one short task: it has no long history to manage. The skills come after: they read what the context tools commit.
 				...(request.subagent
@@ -934,9 +948,16 @@ export function startHarnessTurn(
 		// Only the conversation's own turn: a subagent's or a compaction's context is not the one the user reads about.
 		// Sent at the run's start, so a prompt an extension command answers (no run, no model request) sends none.
 		let manifestSent = request.subagent !== undefined || request.compact !== undefined;
+		const listsContext = !manifestSent;
+		listAgain = () => {
+			if (!listsContext || !manifestSent || finished || !session) return;
+			manifestSent = false;
+			sendManifest(session);
+		};
 		const sendManifest = (session: AgentSession) => {
 			if (manifestSent) return;
 			manifestSent = true;
+			tools.changed = false;
 			try {
 				onEvent({
 					type: CONTEXT_MANIFEST_EVENT,
@@ -959,7 +980,7 @@ export function startHarnessTurn(
 						tools: session.getAllTools(),
 						activeTools: session.getActiveToolNames(),
 						mcpServers: mcp?.launches.map((launch) => launch.name) ?? [],
-						mcpProblems: mcp?.recorder.problems(session.getActiveToolNames()) ?? [],
+						mcpProblems: tools.problems(true),
 						mcpSecrets: request.mcpSecrets ?? [],
 						subagentRoles: children ? SUBAGENT_ROLES : [],
 						extensions: request.trustedExtensions ?? [],
@@ -1034,6 +1055,7 @@ export function startHarnessTurn(
 			else if (event.type === "tool_execution_end") aborts.ended(event.toolCallId);
 			// pi stores the call before tool_execution_start and the results before turn_end.
 			if (event.type === "turn_end" && event.toolResults.length) checkpointBoundary();
+			if (event.type === "turn_end" && tools.changed) listAgain();
 			const message = (event as { message?: { role?: string } }).message;
 			const steerId = event.type === "message_start" && message?.role === "user" ? steerIds.get(message) : undefined;
 			if (steerId) {
@@ -1089,6 +1111,14 @@ export function startHarnessTurn(
 			}
 			edit = branched;
 		}
+		// After an edit: the branch it left may have loaded other tools. A parked call from before tools loaded on demand
+		// needs its tool declared once more to run.
+		const parkedMcp = (request.decision?.decision === "run" ? request.decision.calls : []).filter((call) => call.name.startsWith("mcp__") && !staleMcpCall(call, mcp?.launches ?? []));
+		await tools.start(sessionManager.getBranch() as never, cancel.signal, parkedMcp.map((call) => ({ name: call.name, approval: call.mcpApproval })));
+		if (cancel.signal.aborted) {
+			finish("aborted");
+			return;
+		}
 		pinMeterLimits(session);
 		// A subagent answers its parent, never the user: its meter names no style.
 		if (request.responseStyle && !request.subagent) {
@@ -1122,7 +1152,7 @@ export function startHarnessTurn(
 		}
 		if (request.planned) {
 			await dropOldCompactRequest(session, request.planned);
-			await resumeBatch(session, cancel.signal, prepare, system.sections);
+			await resumeBatch(session, cancel.signal, prepare, { ...system.sections, ...tools.sections() });
 		} else if (request.compact) await session.compact(request.compact.instructions || undefined);
 		else if (request.continuation) {
 			await session.sendCustomMessage({ customType: "dev3-crash-continuation", content: CONTINUATION_MESSAGE, display: true }, { triggerTurn: true });

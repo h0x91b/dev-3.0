@@ -4,12 +4,12 @@
  * - Transports are built from the host's resolved launch: a stdio server never inherits the worker's env (it holds
  *   the account's keys), and no value reaches pi's `${VAR}`/`!command` expansion.
  * - No OAuth: an in-memory credential store, so the account dir's `mcp-auth.json` is never read; a 401 is reported.
- * - pi's own reports go to a UI this headless turn does not have, so dev3 records each server's failures itself and
- *   the turn's result names every server that never offered a tool.
+ * - pi's own reports go to a UI this headless turn does not have, so dev3 records each server's failures itself.
+ * - Tools register as `deferred`: the model gets them through `tool-discovery.ts`, never all at once.
  * `decisions/2026/12/21/harness-mcp-servers.md`.
  */
 import { devNull } from "node:os";
-import { harnessMcpNamespace, type HarnessMcpProblem, type HarnessMcpTestResult, type HarnessMcpTool } from "../../shared/harness-mcp";
+import { harnessMcpNamespace, type HarnessMcpTestResult, type HarnessMcpTool } from "../../shared/harness-mcp";
 import type { HarnessParkedCall } from "../../shared/harness-conversation";
 import type { HarnessMcpLaunch } from "./mcp-servers";
 import { redactSecrets } from "./mcp-servers";
@@ -19,7 +19,7 @@ type McpExtensionOptions = NonNullable<Parameters<PiModule["createMcpExtension"]
 type McpTransportFactory = NonNullable<McpExtensionOptions["createTransport"]>;
 type McpTransport = ReturnType<McpTransportFactory>;
 
-/** How long the first prompt waits for servers to connect (pi's default is 10 s). */
+/** How long an approved parked call waits for its server's tools. */
 export const MCP_STARTUP_WAIT_MS = 15_000;
 export const MCP_PROBE_TIMEOUT_MS = 20_000;
 const STDERR_TAIL_CHARS = 600;
@@ -89,17 +89,15 @@ function hostOf(url: string): string {
 
 /** Remembers why each server failed this turn, redacted at the moment it is written down. */
 export class McpStatusRecorder {
-	private readonly failures = new Map<string, string>();
+	private readonly failures = new Map<string, { text: string; at: number }>();
+	private readonly omitted = new Map<string, string[]>();
 	private closed = false;
 
-	constructor(
-		private readonly launches: readonly HarnessMcpLaunch[],
-		private readonly secrets: readonly string[],
-	) {}
+	constructor(private readonly secrets: readonly string[]) {}
 
 	fail(launch: HarnessMcpLaunch, error: unknown, stderr?: string, options: { keepEarlier?: boolean } = {}): void {
 		if (this.closed || (options.keepEarlier && this.failures.has(launch.name))) return;
-		this.failures.set(launch.name, redactSecrets(describeMcpError(error, launch, stderr), this.secrets));
+		this.failures.set(launch.name, { text: redactSecrets(describeMcpError(error, launch, stderr), this.secrets), at: Date.now() });
 	}
 
 	/** The session is closing: an exit from now on is dev3 stopping the server, not a failure. */
@@ -107,14 +105,23 @@ export class McpStatusRecorder {
 		this.closed = true;
 	}
 
-	/** Every server that offered no tool by the end of the turn, with what went wrong if anything did. */
-	problems(activeTools: readonly string[]): HarnessMcpProblem[] {
-		return this.launches.flatMap((launch): HarnessMcpProblem[] => {
-			const prefix = `mcp__${harnessMcpNamespace(launch.name)}__`;
-			if (activeTools.some((tool) => tool.startsWith(prefix))) return [];
-			const error = this.failures.get(launch.name);
-			return [error ? { name: launch.name, state: "failed", error } : { name: launch.name, state: "pending" }];
-		});
+	/** It answers: an earlier failed attempt no longer says anything about it. */
+	answered(launch: HarnessMcpLaunch): void {
+		this.failures.delete(launch.name);
+	}
+
+	/** Why it last failed and when; undefined while it connects or works. */
+	failure(name: string): { text: string; at: number } | undefined {
+		return this.failures.get(name);
+	}
+
+	leaveOut(launch: HarnessMcpLaunch, tools: string[]): void {
+		this.omitted.set(launch.name, tools);
+	}
+
+	/** Its tools dev3 never registered, because their names read as another server's. */
+	leftOut(name: string): readonly string[] {
+		return this.omitted.get(name) ?? [];
 	}
 }
 
@@ -132,8 +139,19 @@ function stderrOf(transport: McpTransport): string | undefined {
 	return typeof value === "string" ? value : undefined;
 }
 
-/** Wraps a transport so every way it can fail lands in `recorder`; behaviour is unchanged. */
-function watched(transport: McpTransport, launch: HarnessMcpLaunch, recorder: McpStatusRecorder): McpTransport {
+/**
+ * Whether pi's name for `tool` would read as a tool of another approved server: `a` with `b__c` beside a server `a__b`.
+ * Which of the two got the plain name would depend on who connected first, so an ID could change hands between turns.
+ */
+export function namedLikeAnother(launch: Pick<HarnessMcpLaunch, "name">, tool: string, launches: readonly Pick<HarnessMcpLaunch, "name">[]): boolean {
+	const own = `${harnessMcpNamespace(launch.name)}__`;
+	const name = `${own}${harnessMcpNamespace(tool)}`;
+	return launches.some((other) => other.name !== launch.name && harnessMcpNamespace(other.name).startsWith(own) && name.startsWith(`${harnessMcpNamespace(other.name)}__`));
+}
+
+/** Wraps a transport so every way it can fail lands in `recorder`, and tools named like another server's never arrive. */
+function watched(transport: McpTransport, launch: HarnessMcpLaunch, recorder: McpStatusRecorder, launches: readonly HarnessMcpLaunch[]): McpTransport {
+	const onMessage = transport.onMessage.bind(transport);
 	const start = transport.start.bind(transport);
 	const send = transport.send.bind(transport);
 	let ready = false;
@@ -153,9 +171,19 @@ function watched(transport: McpTransport, launch: HarnessMcpLaunch, recorder: Mc
 			throw error;
 		}
 	};
-	transport.onMessage(() => {
+	onMessage(() => {
 		ready = true;
+		recorder.answered(launch);
 	});
+	transport.onMessage = (listener) =>
+		onMessage((message) => {
+			const result = (message as { result?: { tools?: unknown } }).result;
+			if (!Array.isArray(result?.tools)) return listener(message);
+			const tools = result.tools as { name?: unknown }[];
+			const foreign = tools.filter((tool) => typeof tool.name === "string" && namedLikeAnother(launch, tool.name, launches));
+			recorder.leaveOut(launch, foreign.map((tool) => String(tool.name)));
+			listener(foreign.length ? ({ ...message, result: { ...result, tools: tools.filter((tool) => !foreign.includes(tool)) } } as typeof message) : message);
+		});
 	transport.onError((error) => recorder.fail(launch, error, stderrOf(transport)));
 	transport.onClose(() => {
 		// A send that failed already said why; the close that follows it says less.
@@ -166,7 +194,7 @@ function watched(transport: McpTransport, launch: HarnessMcpLaunch, recorder: Mc
 
 /** pi's config shape for a launch: only what pi decides on. Values, args and secrets stay in the launch. */
 function piServerConfig(launch: HarnessMcpLaunch): Record<string, unknown> {
-	const common = { exposure: "direct", timeout: MCP_REQUEST_TIMEOUT_S, ...(launch.description ? { description: launch.description } : {}) };
+	const common = { exposure: "deferred", timeout: MCP_REQUEST_TIMEOUT_S, ...(launch.description ? { description: launch.description } : {}) };
 	if (launch.transport === "stdio") return { ...common, command: launch.command };
 	// The header marks it as not OAuth for pi; the transport sends the launch's real headers only.
 	let url = launch.url;
@@ -191,14 +219,13 @@ export function mcpExtensionOptions(pi: PiModule, launches: readonly HarnessMcpL
 		createTransport: (entry) => {
 			const launch = byName.get(entry.name);
 			if (!launch) throw new Error(`MCP server "${entry.name}" is not one dev3 approved`);
-			return watched(createLaunchTransport(pi, launch), launch, recorder);
+			return watched(createLaunchTransport(pi, launch), launch, recorder, launches);
 		},
 		credentials: new pi.McpOAuthCredentialStore(new pi.InMemoryAuthStorageBackend()) as never,
 		// Server log notifications are the server's own words: they are not kept.
 		logPath: devNull,
 		openUrl: () => {},
 		updateConfig: () => {},
-		startupWaitMs: MCP_STARTUP_WAIT_MS,
 	};
 }
 

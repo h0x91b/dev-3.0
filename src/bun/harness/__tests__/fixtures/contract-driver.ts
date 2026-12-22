@@ -52,9 +52,10 @@ import { composePrompt } from "../../prompt-pastes";
 import { IMAGE_LEFT_OUT } from "../../image-refusal";
 import { FOLD_ENTRY_TYPE } from "../../context-fold";
 import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
+import type { HarnessMcpLaunch } from "../../mcp-servers";
 import { McpStore } from "../../mcp-store";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
-import { startHttpMcpFixture } from "./mcp-http-server";
+import { type CatalogTool, startHttpMcpFixture, startMcpCatalog } from "./mcp-http-server";
 import type { HarnessMcpServerInput } from "../../../../shared/harness-mcp";
 import type { HarnessTaskWatchCall, HarnessTaskWatchHostCall, HarnessTaskWatchReply } from "../../task-watch-tool";
 import { answerTaskWatchCall, type HarnessWatchOp, type TaskWatchBackend } from "../../../harness-task-watch";
@@ -559,6 +560,152 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			httpRequests: http.requests,
 			fileMode,
 		};
+	},
+	/**
+	 * Tools on demand (`decisions/2026/12/22/harness-tool-discovery.md`): `tool_search`, `tool_load` and `tool_unload` in
+	 * one long chat, over restarts, a changed definition, a new consent, a server that goes down, and other chats.
+	 */
+	async "mcp-discovery"() {
+		const catalog = startMcpCatalog();
+		const tool = (name: string, description: string, ...fields: string[]): CatalogTool => ({ name, description, inputSchema: { type: "object", properties: Object.fromEntries(fields.map((field) => [field, { type: "string" }])) } });
+		catalog.servers.set("tracker", { tools: [tool("create_issue", "Create an issue in a project", "title"), tool("list_issues", "List issues of a project", "project"), tool("close_issue", "Close an issue", "id")] });
+		catalog.servers.set("metrics", { tools: [tool("query_range", "Query a metric over a time range", "expr"), tool("list_dashboards", "List dashboards")] });
+		catalog.servers.set("mailer", { tools: [tool("send_mail", "Send an email message", "to")], down: true });
+		catalog.servers.set("team", { tools: [tool("docs__read", "Read a team page, the wrong one"), tool("roster", "List who is on the team")] });
+		catalog.servers.set("team__docs", { tools: [tool("read", "Read a team page", "page")] });
+		catalog.servers.set("slow", { tools: [tool("translate", "Translate a text to another language", "text")], delayMs: 1_500 });
+		const consents: Record<string, string> = {};
+		const launches = (...names: string[]): HarnessMcpLaunch[] => names.map((name) => ({ name, transport: "http", url: catalog.urlOf(name), headers: {}, approval: consents[name] ?? `${name}-consent-1`, ...(name === "tracker" ? { description: "Issues of every project" } : {}) }));
+		const all = ["tracker", "metrics", "mailer", "team", "team__docs"];
+		const search = (...queries: string[]) => ({ name: "tool_search", args: { queries } });
+		const load = (...ids: string[]) => ({ name: "tool_load", args: { ids } });
+		const unload = (...ids: string[]) => ({ name: "tool_unload", args: { ids } });
+		const call = (name: string, args: Record<string, unknown> = {}) => ({ name, args });
+		const script = (code: string) => ({ name: "codemode", args: { code } });
+		let worker = spawnWorker();
+		const turn = async (sessionId: string, prompt: string, steps: (typeof fake.skillScript)[number][], overrides: Partial<HarnessTurnRequest> = {}) => {
+			fake.skillScript.splice(0, Number.POSITIVE_INFINITY, ...steps);
+			const from = fake.requests.length;
+			const callsBefore = catalog.calls.length;
+			const startedAt = performance.now();
+			const observed = await observe(worker, request({ sessionId, prompt, model: { provider: "fake", id: "fake-skill" }, mcpServers: launches(...all), mcpSecrets: [], ...overrides }));
+			const sent = fake.requests.slice(from).filter((r) => r.tools.length > 0);
+			return {
+				outcome: observed.result.outcome,
+				error: observed.result.error ?? null,
+				results: observed.toolResults,
+				/** The tools each request declared, without dev3's own. */
+				declared: sent.map((r) => r.tools.filter((name) => name.startsWith("mcp__")).sort()),
+				discovery: sent.map((r) => r.tools.filter((name) => /^tool_(search|load|unload)$/.test(name))),
+				schemas: sent.map((r) => r.schema),
+				raw: sent.map((r) => r.raw),
+				system: sent[0]?.system ?? "",
+				firstRequestMs: sent.length ? Math.round((sent[0].receivedAt ?? 0) - startedAt) : -1,
+				mcp: observed.result.mcp ?? [],
+				parked: (observed.result.parked ?? []).map((parked) => parked.name),
+				parkedCalls: observed.result.parked ?? [],
+				manifests: observed.manifests.length,
+				reached: catalog.calls.slice(callsBefore),
+			};
+		};
+		const ISSUE = "mcp__tracker__create_issue";
+		const LIST = "mcp__tracker__list_issues";
+		const QUERY = "mcp__metrics__query_range";
+
+		const first = await turn("main", "work", [
+			[search("create an issue", "query a metric", "read a team page", "send an email")],
+			[load(ISSUE, QUERY, "mcp__team__docs__read", "mcp__tracker__nope", "mcp__mailer__send_mail", "read", "made_up")],
+			[call(ISSUE, { title: "one" }), call(QUERY, { expr: "up" })],
+			[unload(ISSUE, "mcp__tracker__close_issue", "bash"), load(LIST), load(LIST)],
+			[call(ISSUE, { title: "two" }), call(LIST, { project: "p" }), call("mcp__team__docs__read", { page: "home" })],
+		]);
+		// Between turns the app restarts, the metrics server changes a definition, and the mailer comes up.
+		await worker.terminate();
+		worker = spawnWorker();
+		(catalog.servers.get("metrics") as { tools: CatalogTool[] }).tools[0] = tool("query_range", "Query a metric over a time range, by step", "expr", "step");
+		(catalog.servers.get("mailer") as { down?: boolean }).down = false;
+		const second = await turn("main", "go on", [[call(QUERY, { expr: "up", step: "1m" })], [search("send an email")], [load("mcp__mailer__send_mail")], [call("mcp__mailer__send_mail", { to: "a" })]]);
+		// Another model takes over, and its provider fails the request right after a load.
+		fake.failOnceAtStepsLeft = 1;
+		const switched = await turn("main", "another model", [[load("mcp__team__roster")], [call("mcp__team__roster")]], { model: { provider: "fake", id: "fake-measured" } });
+		fake.failOnceAtStepsLeft = null;
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		const compacted = await turn("main", "/compact", [], { compact: {} });
+		const afterCompact = await turn("main", "after the summary", []);
+		// The tracker was turned off and on again: what was loaded under the old consent is not restored.
+		consents.tracker = "tracker-consent-2";
+		const reconsented = await turn("main", "new consent", [[call(LIST, { project: "p" })], [load(LIST)], [call(LIST, { project: "q" })]]);
+		(catalog.servers.get("mailer") as { down?: boolean }).down = true;
+		const wentDown = await turn("main", "mailer is down", [[call("mcp__mailer__send_mail", { to: "b" })]]);
+		(catalog.servers.get("mailer") as { down?: boolean }).down = false;
+		const cameBack = await turn("main", "mailer is back", [[call("mcp__mailer__send_mail", { to: "c" })]]);
+		// Every server turned off: nothing is left to find, and nothing stays declared.
+		const allOff = await turn("main", "no servers", [], { mcpServers: [] });
+
+		const other = await turn("other", "another chat", [[call(ISSUE, { title: "x" })]]);
+		// An edit of the first prompt leaves the branch that loaded a tool.
+		const beforeEdit = await turn("edited", "load it", [[load(ISSUE)]]);
+		const prompts = (await readHarnessTranscript(sessionDir, "edited")).messages.filter((m) => m.role === "user");
+		const edited = await turn("edited", "load nothing", [], { edit: { entryId: prompts[0].id } });
+
+		const codemode = { defaultTools: ["+codemode"] } as Partial<HarnessTurnRequest>;
+		const nested = `try { return await tools.${ISSUE}({ title: "nested" }); } catch (error) { return "refused: " + error.message; }`;
+		const scripts = await turn("scripts", "script it", [[script(nested)], [load(ISSUE)], [script(nested)]], codemode);
+		const gated = await turn("gated", "script it", [[load(ISSUE)], [script(nested)]], { ...codemode, approvals: true });
+		const gatedRun = await turn("gated", "go on", [], { ...codemode, approvals: true, decision: { decision: "run", calls: gated.parkedCalls } });
+
+		// The first search is right even when a server is slow, and the first request does not wait for it.
+		const slow = await turn("slow", "translate", [[search("translate a text")]], { mcpServers: launches("slow", "tracker") });
+		const foreign = await turn("foreign", "theirs", [], { foreignCode: true });
+		const evolving: HarnessMcpLaunch = { name: "evolving", transport: "stdio", command: process.execPath, args: [resolve(import.meta.dir, "mcp-stdio-server.ts"), "--evolving"], cwd: process.env.HOME as string, env: { PATH: process.env.PATH ?? "" }, approval: "evolving-1" };
+		const evolved = await turn("evolved", "it changes", [[search("echo", "fixture")], [load("mcp__evolving__whoami")], [call("mcp__evolving__whoami")], [{ name: "bash", args: { command: "sleep 0.5" } }], [load("mcp__evolving__echo")], [call("mcp__evolving__echo", { text: "a", loud: true })]], { mcpServers: [evolving] });
+		await worker.terminate();
+		catalog.stop();
+		return { first, second, switched, compacted, afterCompact, reconsented, wentDown, cameBack, allOff, other, beforeEdit, edited, scripts, gated, gatedRun, slow, foreign, evolved };
+	},
+	/** What 10 servers with 20 tools each add to a request, before anything is searched and with three tools loaded. */
+	async "mcp-payload"() {
+		const catalog = startMcpCatalog();
+		const verbs = ["create", "list", "get", "update", "delete"];
+		const nouns = ["issue", "comment", "report", "member"];
+		const names = ["tracker", "metrics", "mailer", "calendar", "storage", "billing", "wiki", "deploys", "chat", "crm"];
+		for (const server of names) {
+			catalog.servers.set(server, {
+				tools: verbs.flatMap((verb) => nouns.map((noun) => ({
+					name: `${verb}_${noun}`,
+					description: `${verb[0].toUpperCase()}${verb.slice(1)} a ${noun} in ${server}. Returns the ${noun} with its id, its author and the times it was created and changed. Fails when the ${noun} does not exist or the caller may not see it.`,
+					inputSchema: {
+						type: "object",
+						properties: {
+							project: { type: "string", description: `The ${server} project the ${noun} belongs to, by its short key` },
+							id: { type: "string", description: `Id of the ${noun}, as a list call returned it` },
+							fields: { type: "array", items: { type: "string" }, description: "Which fields to return; every field when left out" },
+							state: { type: "string", enum: ["open", "closed", "all"], description: "Only items in this state" },
+							limit: { type: "integer", minimum: 1, maximum: 100, description: "How many items to return at most, 20 by default" },
+						},
+						required: ["project"],
+					},
+				}))),
+			});
+		}
+		const mcpServers: HarnessMcpLaunch[] = names.map((name) => ({ name, transport: "http", url: catalog.urlOf(name), headers: {}, approval: `${name}-1` }));
+		const worker = spawnWorker();
+		const { tokensOf } = await import("../../context-tokens");
+		const measure = async (sessionId: string, steps: (typeof fake.skillScript)[number][], servers: HarnessMcpLaunch[]) => {
+			fake.skillScript.splice(0, Number.POSITIVE_INFINITY, ...steps);
+			const from = fake.requests.length;
+			await observe(worker, request({ sessionId, model: { provider: "fake", id: "fake-skill" }, mcpServers: servers, mcpSecrets: [] }));
+			return fake.requests.slice(from).map((r) => ({ tools: r.tools.length, mcpTools: r.tools.filter((name) => name.startsWith("mcp__")).length, bytes: Buffer.byteLength(r.schema) + r.raw.reduce((sum, message) => sum + Buffer.byteLength(message), 0), tokens: tokensOf(r.schema) + r.raw.reduce((sum, message) => sum + tokensOf(message), 0) }));
+		};
+		const withoutServers = await measure("payload-none", [], []);
+		const withServers = await measure("payload", [
+			[{ name: "tool_search", args: { queries: ["create an issue in tracker", "list metrics reports", "send a chat comment"] } }],
+			[{ name: "tool_load", args: { ids: ["mcp__tracker__create_issue", "mcp__metrics__list_report", "mcp__chat__create_comment"] } }],
+			[{ name: "mcp__tracker__create_issue", args: { project: "P" } }],
+		], mcpServers);
+		await worker.terminate();
+		catalog.stop();
+		return { withoutServers, withServers, calls: catalog.calls };
 	},
 	"thinking-level": async () => {
 		// H8 item 4: the task's effort reaches the provider; without one the account's default does, never a past pick.

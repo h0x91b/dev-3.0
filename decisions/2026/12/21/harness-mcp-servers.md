@@ -1,5 +1,7 @@
 # MCP servers in dev3 Agent chats: a consented list, never ambient config
 
+> **Partly superseded by `decisions/2026/12/22/harness-tool-discovery.md`:** tools are no longer declared directly, they load on demand, and the first request no longer waits for servers. Consent, launch and redaction rules here still hold.
+
 ## Context
 Users asked for MCP tools in dev3's own harness. pi 1.7 ships an MCP extension, but its defaults are wrong for dev3: a stdio server inherits the worker's whole environment (account keys included), values expand `!cmd` and `${VAR}`, it reads and writes `mcp.json`, `mcp-auth.json` and `mcp.log` in the account folder, and failures stay silent in a headless turn. `harness-trusted-tier-extensions.md` and review 2591 already ruled out reading project or account MCP files.
 
