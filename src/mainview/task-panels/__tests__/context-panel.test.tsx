@@ -7,6 +7,7 @@ import { I18nProvider } from "../../i18n";
 import { HARNESS_EVENT } from "../../harness/useHarnessConversation";
 import { _resetUsageLive } from "../../harness/usage-live";
 import { _resetHarnessModels } from "../../harness/model-lists";
+import { OPEN_FILE_PREVIEW_EVENT, type OpenFilePreviewDetail } from "../../terminal-path-open";
 import { ContextPanel, displayPath } from "../context-panel";
 import type { TaskPanelPresentation } from "../registry";
 
@@ -40,7 +41,7 @@ const MANIFEST: HarnessContextManifest = {
 };
 
 function conversation(): HarnessConversation {
-	return { messages: [], runStarts: {}, runStats: {}, queue: { items: [] }, composer: { choice: null } } as unknown as HarnessConversation;
+	return { messages: [], runStarts: {}, runStats: {}, queue: { items: [] }, questions: { open: [], settled: [] }, composer: { choice: null } } as unknown as HarnessConversation;
 }
 
 function renderPanel(presentation: TaskPanelPresentation = "docked") {
@@ -96,6 +97,95 @@ describe("ContextPanel", () => {
 		expect(detail).toHaveTextContent("Test first");
 		expect(detail).toHaveTextContent("≈1.0k tokens when used");
 		expect(detail).toHaveTextContent("/Users/me/.agents/skills/tdd/SKILL.md");
+	});
+
+	it("lists every instruction file under its owner, says why one was left out, and shows a file on click", async () => {
+		request.getHarnessContext.mockResolvedValue({
+			...MANIFEST,
+			items: [
+				{ section: "instructions", name: "AGENTS.md", path: "/Users/me/.agents/AGENTS.md", scope: "user", chars: 400, cutDev3Block: true },
+				{ section: "instructions", name: "personal-rules.md", path: "/Users/me/.claude/rules/personal-rules.md", scope: "user", chars: 2_800 },
+				{ section: "instructions", name: "AGENTS.md", path: "/Users/me/repo/wt/AGENTS.md", scope: "project", chars: 2_000 },
+				{ section: "instructions", name: "CLAUDE.md", path: "/Users/me/repo/wt/CLAUDE.md", scope: "project", chars: 0, skipped: "foreign-code" },
+			],
+		});
+		renderPanel();
+		const instructions = await screen.findByTestId("context-section-instructions");
+		expect(within(instructions).getAllByTestId("context-scope").map((header) => header.textContent)).toEqual(["Yours, in every project", "This project"]);
+		const rows = within(instructions).getAllByTestId("context-item");
+		expect(rows.map((row) => row.textContent)).toEqual([
+			expect.stringContaining("AGENTS.md"),
+			expect.stringContaining("personal-rules.md"),
+			expect.stringContaining("AGENTS.md"),
+			expect.stringContaining("CLAUDE.md"),
+		]);
+		expect(rows[0]).toHaveTextContent("dev3's terminal-agent block was left out");
+		expect(rows[1]).toHaveTextContent("≈700");
+		expect(within(rows[1]).getByText("~/.claude/rules/personal-rules.md")).toHaveClass("streamer-private");
+		expect(rows[3]).toHaveTextContent("someone else's code");
+		expect(within(rows[3]).getByTestId("context-item-note")).toHaveClass("text-fg-3");
+
+		const opened: OpenFilePreviewDetail[] = [];
+		const onOpen = (e: Event) => opened.push((e as CustomEvent<OpenFilePreviewDetail>).detail);
+		window.addEventListener(OPEN_FILE_PREVIEW_EVENT, onOpen);
+		fireEvent.click(rows[1]);
+		window.removeEventListener(OPEN_FILE_PREVIEW_EVENT, onOpen);
+		expect(opened).toEqual([expect.objectContaining({ path: "/Users/me/.claude/rules/personal-rules.md", taskId: "t1", returnFocus: "opener", note: expect.stringContaining("on disk now") })]);
+	});
+
+	it("never opens a skipped link: the row says where it leads instead (review 2851 #1)", async () => {
+		request.getHarnessContext.mockResolvedValue({
+			...MANIFEST,
+			items: [
+				{ section: "instructions", name: "AGENTS.md", path: "/Users/me/repo/wt/AGENTS.md", scope: "project", chars: 0, skipped: "outside-checkout", linkTarget: "/Users/me/.ssh/notes.md" },
+				{ section: "instructions", name: "CLAUDE.md", path: "/Users/me/repo/wt/CLAUDE.md", scope: "project", chars: 0, skipped: "foreign-code", linkTarget: "/etc/hosts" },
+				{ section: "instructions", name: "GEMINI.md", path: "/Users/me/repo/wt/GEMINI.md", scope: "project", chars: 0, skipped: "user-global-link" },
+				{ section: "instructions", name: "AGENTS.md", path: "/Users/me/repo/wt/sub/AGENTS.md", scope: "project", chars: 0, skipped: "foreign-code" },
+			],
+		});
+		renderPanel();
+		const instructions = await screen.findByTestId("context-section-instructions");
+		const rows = within(instructions).getAllByTestId("context-item");
+		expect(rows.map((row) => row.tagName)).toEqual(["DIV", "DIV", "DIV", "BUTTON"]);
+		const links = within(instructions).getAllByTestId("context-item-link");
+		expect(links.map((link) => link.textContent)).toEqual(["Links to~/.ssh/notes.md", "Links to/etc/hosts"]);
+		expect(within(links[0]).getByText("~/.ssh/notes.md")).toHaveClass("streamer-private");
+
+		const opened: OpenFilePreviewDetail[] = [];
+		const onOpen = (e: Event) => opened.push((e as CustomEvent<OpenFilePreviewDetail>).detail);
+		window.addEventListener(OPEN_FILE_PREVIEW_EVENT, onOpen);
+		for (const row of rows.slice(0, 3)) fireEvent.click(row);
+		window.removeEventListener(OPEN_FILE_PREVIEW_EVENT, onOpen);
+		expect(opened).toEqual([]);
+	});
+
+	it("groups files from folders above the task's on their own, between yours and this project's (review 2851 #2)", async () => {
+		request.getHarnessContext.mockResolvedValue({
+			...MANIFEST,
+			items: [
+				{ section: "instructions", name: "AGENTS.md", path: "/Users/me/repo/wt/AGENTS.md", scope: "project", chars: 2_000 },
+				{ section: "instructions", name: "CLAUDE.md", path: "/Users/me/repo/CLAUDE.md", scope: "parent", chars: 1_200 },
+				{ section: "instructions", name: "AGENTS.md", path: "/Users/me/.agents/AGENTS.md", scope: "user", chars: 400 },
+			],
+		});
+		renderPanel();
+		const instructions = await screen.findByTestId("context-section-instructions");
+		expect(within(instructions).getAllByTestId("context-scope").map((header) => header.textContent)).toEqual(["Yours, in every project", "From folders above this task's folder", "This project"]);
+		expect(within(instructions).getAllByTestId("context-item")[1]).toHaveTextContent("~/repo/CLAUDE.md");
+	});
+
+	it("offers a skill's file from its details", async () => {
+		request.getHarnessContext.mockResolvedValue(MANIFEST);
+		renderPanel();
+		const skills = await screen.findByTestId("context-section-skills");
+		fireEvent.click(within(skills).getByRole("button", { expanded: false }));
+		fireEvent.click(within(skills).getByRole("button", { name: /tdd/ }));
+		const opened: OpenFilePreviewDetail[] = [];
+		const onOpen = (e: Event) => opened.push((e as CustomEvent<OpenFilePreviewDetail>).detail);
+		window.addEventListener(OPEN_FILE_PREVIEW_EVENT, onOpen);
+		fireEvent.click(within(skills).getByTestId("context-open-file"));
+		window.removeEventListener(OPEN_FILE_PREVIEW_EVENT, onOpen);
+		expect(opened).toEqual([expect.objectContaining({ path: "/Users/me/.agents/skills/tdd/SKILL.md" })]);
 	});
 
 	it("groups MCP tools under their server and names a server that offered none", async () => {

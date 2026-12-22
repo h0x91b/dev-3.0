@@ -34,6 +34,7 @@ import {
 	scheduledExtraAgentExitWait,
 } from "../extra-agent-exit";
 import * as data from "../data";
+import { onAgentTurnEnded } from "../turn-end-feed";
 import { forgetPaneExitState, forgetTaskExitState, notePaneStartedIdle, pending } from "../extra-agent-exit-state";
 import { addressedAgentRefusal } from "../agent-message-target";
 import { readPaneAgentIdentity } from "../scheduled-message-author";
@@ -89,6 +90,20 @@ beforeEach(() => {
 afterEach(() => {
 	_resetExtraAgentExitForTests();
 	vi.useRealTimers();
+});
+
+describe("the turn-end feed", () => {
+	it("hears a proven Stop and nothing else", async () => {
+		const heard = vi.fn();
+		const off = onAgentTurnEnded(heard);
+		await report("UserPromptSubmit", PANE);
+		expect(heard).not.toHaveBeenCalled();
+		await report("Stop", PANE);
+		expect(heard).toHaveBeenCalledTimes(1);
+		off();
+		await report("Stop", PANE);
+		expect(heard).toHaveBeenCalledTimes(1);
+	});
 });
 
 describe("extra agent exit scheduling", () => {

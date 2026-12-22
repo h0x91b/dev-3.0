@@ -2,6 +2,7 @@ import type { ComponentType, ReactNode } from "react";
 import type { Locale } from "../i18n";
 import { ALL_LOCALES } from "../i18n/types";
 import type { HarnessTranscriptMessage } from "../../shared/harness-conversation";
+import { OFFER_TOOL } from "../../shared/message-offers";
 import type { CommandTitle } from "../commands/public";
 import { INLINE_BLOCK_LANGUAGE } from "../harness/inline-blocks/language";
 
@@ -65,7 +66,7 @@ export interface HarnessToolCall {
 export interface HarnessToolRendererDef {
 	/** `<extension id>:<id>`, as declared in `contributes.harnessToolRenderers`. */
 	id: string;
-	/** Tool names it renders, e.g. `["bash"]`. `ask_user` is never offered: its card takes the user's answer. */
+	/** Tool names it renders, e.g. `["bash"]`. `ask_user` and `offer_task_message` are never offered: their cards take the user's word. */
 	tools: readonly string[];
 	order?: number;
 	/** `next()` is the rest of the chain, ending at dev3's own card: wrap it, replace it, or return it as is. */
@@ -100,8 +101,8 @@ const TOOL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$/;
 const MAX_NAMES = 32;
 /** dev3's own inline UI block: the reply draws it, and no extension may take the language. */
 export const RESERVED_LANGUAGES: ReadonlySet<string> = new Set([INLINE_BLOCK_LANGUAGE]);
-/** The question card takes the user's answer: no extension may draw over it. */
-export const NEVER_RENDERED_TOOLS: ReadonlySet<string> = new Set(["ask_user"]);
+/** The question card and the inline task button take the user's own word: no extension may draw over them. */
+export const NEVER_RENDERED_TOOLS: ReadonlySet<string> = new Set(["ask_user", OFFER_TOOL]);
 
 function finiteOrder(id: unknown, order: unknown): number {
 	if (order === undefined) return 0;

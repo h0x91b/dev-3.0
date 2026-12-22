@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { HarnessReplyMarkdown } from "../../components/pr-review/markdown";
 import { I18nProvider } from "../../i18n";
@@ -188,10 +189,29 @@ describe("```echarts in a harness reply", () => {
 	it("reserves the final height while streaming, naming the series already seen, and draws nothing half-written", async () => {
 		render(reply(`\`\`\`echarts\n{"height": 420, "series": [{"type": "bar", "data": [1, 2`, true));
 		const figure = await screen.findByTestId("harness-chart");
-		expect(within(figure).getByTestId("harness-chart-pending")).toHaveAttribute("data-sized");
-		expect(within(figure).getByTestId("harness-chart-pending").style.getPropertyValue("--dev3-chart-h")).toBe("420");
+		expect(within(figure).getByTestId("harness-chart-pending")).toBeInTheDocument();
+		const body = figure.querySelector(".dev3-chart-body") as HTMLElement;
+		expect(body).toHaveAttribute("data-sized");
+		expect(body.style.getPropertyValue("--dev3-chart-h")).toBe("420");
 		expect(figure).toHaveAttribute("aria-label", "Chart: bar");
 		expect(charts.instances).toHaveLength(0);
+	});
+
+	it("asks for the lane's width itself: fitted to its content, a chart shrinks to its header in a wide pane", () => {
+		const css = readFileSync("src/mainview/harness/inline-charts/inline-charts.css", "utf8");
+		const rule = /\.dev3-chart\[data-family="chart"\] \{([^}]*)\}/.exec(css)?.[1] ?? "the chart's width rule moved: update this selector";
+		expect(rule).toContain("width: 100%;");
+		expect(rule).toContain("max-width: 60rem;");
+	});
+
+	it("leaves a chart without a height to the frame's width, streaming and drawn alike", async () => {
+		const sized = () => screen.getByTestId("harness-chart").querySelector(".dev3-chart-body")!.hasAttribute("data-sized");
+		const { rerender } = render(reply(`\`\`\`echarts\n${LINE.slice(0, -5)}`, true));
+		await screen.findByTestId("harness-chart-pending");
+		expect(sized()).toBe(false);
+		rerender(reply(echarts(LINE)));
+		await waitFor(() => expect(charts.instances).toHaveLength(1));
+		expect(sized()).toBe(false);
 	});
 
 	it("shows the source with the reason when the JSON is broken, a map is asked for, or a function is needed", async () => {

@@ -58,6 +58,11 @@ jobs:
           path: ./node_modules
           key: bun-deps-windows-x64-${{ hashFiles('bun.lock', 'patches/**') }}
 
+      # Gitignored, and the tests below import it: a clean runner has no copy. No `--channel`,
+      # because these tests expect a build with no channel default.
+      - name: Generate build info
+        run: bun scripts/generate-build-info.ts
+
       - name: Native shell launch pure tests
         run: bun run test:native-shell-launch
 

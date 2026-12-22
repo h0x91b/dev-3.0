@@ -93,6 +93,7 @@ const pushMessageHandlers: Record<string, (payload: any) => void> = {
 	secretRequestResolved: (payload) => window.dispatchEvent(new CustomEvent("rpc:secretRequestResolved", { detail: payload })),
 	taskUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:taskUpdated", { detail: payload })),
 	harnessConversationEvent: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessConversationEvent", { detail: payload })),
+	messageOfferChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:messageOfferChanged", { detail: payload })),
 	harnessSignInChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessSignInChanged", { detail: payload })),
 	harnessAccountsChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessAccountsChanged", { detail: payload })),
 	autoHibernateSuggestionChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:autoHibernateSuggestionChanged", { detail: payload })),

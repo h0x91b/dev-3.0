@@ -215,3 +215,31 @@
 		transform: translateX(1px);
 	}
 }
+
+/* Streamdown draws a code block off screen as a 200px box and grows it once it comes into view, moving the line below. */
+.harness-chat .dev3-reply-md [data-streamdown="code-block"] {
+	content-visibility: visible !important;
+}
+
+/* A chat search's matches (chat-search-highlight.ts), painted without touching the rendered Markdown. */
+::highlight(dev3-chat-find) {
+	background-color: rgb(var(--diff-search-highlight-from) / 0.28);
+	color: rgb(var(--text-primary));
+}
+::highlight(dev3-chat-find-active) {
+	background-color: rgb(var(--diff-search-highlight-from) / 0.9);
+	color: rgb(var(--diff-search-highlight-ink));
+}
+
+.harness-search-mark {
+	border-radius: 0.125rem;
+	background-color: rgb(var(--diff-search-highlight-from) / 0.28);
+	color: rgb(var(--text-primary));
+}
+
+/* The match is in a pasted chip or in Markdown the reader does not see: the message itself is marked. */
+[data-chat-found] {
+	border-radius: 0.5rem;
+	outline: 2px solid rgb(var(--diff-search-highlight-from) / 0.7);
+	outline-offset: 4px;
+}

@@ -11,6 +11,7 @@
 import { parseDelay } from "../shared/duration";
 import { parseScheduleAt } from "../shared/schedule-at";
 import { DIGEST_MAX_ENTRIES, type TaskWatchItem, unhandledWatchChanges, unseenEntries, type WatchSighting } from "../shared/task-watch-attention";
+import { renderObligations } from "../shared/task-watch-obligations";
 import { isCoordinatorTask, type Task } from "../shared/types";
 import type { HarnessTaskWatchCall, HarnessTaskWatchDigestCall, HarnessTaskWatchHost, HarnessTaskWatchReply } from "./harness/task-watch-tool";
 import { createLogger } from "./logger";
@@ -21,7 +22,7 @@ const log = createLogger("harness-task-watch");
 export type HarnessWatchOp =
 	| { kind: "follow"; expectation?: string; nextAction?: string }
 	| { kind: "unfollow" }
-	| { kind: "set"; expectation?: string | null; nextAction?: string | null; nextCheck?: string | null; hold?: { on: "user" | "parent" | "other"; reason?: string } | null }
+	| { kind: "set"; expectation?: string | null; nextAction?: string | null; nextCheck?: string | null; hold?: { on: "user" | "parent" | "other"; reason?: string } | null; dependsOn?: string[] | null }
 	| { kind: "snooze"; until?: string }
 	| { kind: "unsnooze" }
 	| { kind: "ack"; all: true }
@@ -30,7 +31,7 @@ export type HarnessWatchOp =
 /** The Task Watch backend as the host offers it to this tool. Every reference is resolved and access-checked inside. */
 export interface TaskWatchBackend {
 	view(parentRef: string, options: { includeClosed: boolean; now: number }): Promise<{ items: TaskWatchItem[]; limits: string[] }>;
-	apply(refs: { parentRef: string; targetRef: string }, op: HarnessWatchOp, now: number): Promise<{ changed: boolean; targetTaskId: string }>;
+	apply(refs: { parentRef: string; targetRef: string }, op: HarnessWatchOp, now: number): Promise<{ changed: boolean; targetTaskId: string; noticesOn?: boolean }>;
 }
 
 /** The live task as it is now, for the per-call check. */
@@ -78,6 +79,7 @@ export function watchOpFor(call: HarnessTaskWatchCall, now: number): HarnessWatc
 				...(clear.has("next") ? { nextAction: null } : call.next !== undefined ? { nextAction: call.next } : {}),
 				...(clear.has("next-check") ? { nextCheck: null } : call.nextCheck ? { nextCheck: resolveWatchTime(call.nextCheck.trim(), now) } : {}),
 				...(clear.has("hold") ? { hold: null } : call.hold ? { hold: { on: call.hold, ...(call.reason ? { reason: call.reason } : {}) } } : {}),
+				...(clear.has("depends-on") ? { dependsOn: null } : call.dependsOn ? { dependsOn: call.dependsOn } : {}),
 			};
 		}
 		default:
@@ -109,14 +111,16 @@ function seenOf(raw: unknown): WatchSighting[] {
 }
 
 /**
- * The digest's entries: every unhandled change minus what the context shows, filtered over the whole list before any
+ * The digest's entries and the obligations beside them: every unhandled change minus what the context shows, filtered over the whole list before any
  * cap, so an event never hides behind ones the model already saw. `total` counts all unseen, for the "more" line.
  */
 export async function answerTaskWatchDigest(backend: TaskWatchBackend, parentRef: string, seen: unknown, now: number): Promise<HarnessTaskWatchReply> {
 	try {
-		const all = unhandledWatchChanges((await backend.view(parentRef, { includeClosed: false, now })).items);
-		const unseen = unseenEntries(all, seenOf(seen));
-		return { ok: true, entries: unseen.slice(0, DIGEST_MAX_ENTRIES), total: unseen.length };
+		const { items } = await backend.view(parentRef, { includeClosed: false, now });
+		const sightings = seenOf(seen);
+		const unseen = unseenEntries(unhandledWatchChanges(items), sightings);
+		const obligations = renderObligations(items, sightings, now);
+		return { ok: true, entries: unseen.slice(0, DIGEST_MAX_ENTRIES), total: unseen.length, ...(obligations ? { obligations } : {}) };
 	} catch (error) {
 		log.warn("No task watch digest for this turn", { error: String(error) });
 		return { ok: false, error: "the watch list could not be read" };
@@ -149,7 +153,7 @@ export async function answerTaskWatchCall(
 		const result = await backend.apply({ parentRef, targetRef }, watchOpFor(call, now), now);
 		const view = await backend.view(parentRef, { includeClosed: true, now });
 		const item = findItem(view.items, { taskId: result.targetTaskId });
-		return { ok: true, note: `${call.action} ${targetRef}: ${result.changed ? "saved" : "already so, nothing changed"}`, ...(item ? { items: [item] } : {}) };
+		return { ok: true, note: `${call.action} ${targetRef}: ${result.changed ? "saved" : "already so, nothing changed"}${call.nextCheck && result.noticesOn === false ? ". Notices are off, so nothing wakes you then: the check shows on your next turn" : ""}`, ...(item ? { items: [item] } : {}) };
 	} catch (error) {
 		return { ok: false, error: String((error as Error)?.message ?? error) };
 	}

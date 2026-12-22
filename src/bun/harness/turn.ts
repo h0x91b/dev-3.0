@@ -12,24 +12,30 @@ import { appendLedger } from "./ledger";
 import { randomUUID } from "node:crypto";
 import type { HarnessMcpLaunch } from "./mcp-servers";
 import { bindParkedMcp, MCP_STARTUP_WAIT_MS, mcpExtensionOptions, McpStatusRecorder, STALE_MCP_CALL_TEXT, staleMcpCall } from "./mcp-turn";
-import { existsSync, statSync } from "node:fs";
+import { statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { cappedModel, readContextCaps, refusedWindow, writeContextCap } from "./context-cap";
+import { guardRequestSize, requestTokens } from "./context-guard";
 import { lunaCompaction } from "./luna-compaction";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
+import { confirmedTokens, type RequestLedger } from "./context-projection";
 import { METER_CUSTOM_TYPE, meterExtension, meterStamp, recordMeterLimits, recordMeterStyle, resumedTurnStart, STAMP_ENTRY_TYPE, subscriptionProviders } from "./meter";
-import { QUESTION_NOTE_EXTENSION, questionNoteExtension, WITHDRAW_QUESTION_TOOL } from "./question-note";
+import { askUserExtension, type HarnessAskCall, type HarnessAskReply } from "./ask-user";
+import { QUESTION_NOTE_EXTENSION, questionNoteExtension } from "./question-note";
 import { handoffContext } from "./handoff-context";
 import { accountReplayContext } from "./account-replay";
+import { imageRefusal, imageRefusalContext, IMAGES_LEFT_OUT_TYPE, imagesLeftOutMessage, MAX_IMAGE_RETRIES, untoldImages } from "./image-refusal";
 import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-style";
 import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
-import type { HarnessParkedCall, HarnessQuestion } from "../../shared/harness-conversation";
+import type { HarnessParkedCall } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
 import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
-import { withoutTerminalSkills } from "./skills";
-import { harnessContextFiles, readUserGlobalInstructions, renderUserGlobalInstructions } from "./instruction-files";
+import { skillLifecycle, SKILLS_EXTENSION } from "./skill-lifecycle";
+import { turnSkills } from "./skill-catalog";
+import { harnessContextFiles, type InstructionSkip, readUserGlobalInstructions, renderUserGlobalInstructions } from "./instruction-files";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
 import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SUBAGENT_ROLES, SubagentPool, subagentExtension } from "./subagents";
 import { ToolCallAborts } from "./tool-abort";
@@ -37,8 +43,9 @@ import type { HarnessToolAbortOutcome } from "../../shared/harness-conversation"
 import { contextManifest } from "./context-manifest";
 import { responseStyleInstruction, responseStyleReminder } from "../../shared/harness-response-style";
 import { branchForEdit, undoUnsentEdit } from "./edit";
+import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-tool";
 import { askUserIdle, TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
-import { type HarnessContextLimits, limitsForModel, limitsOnWindow, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
+import { type HarnessContextLimits, isChatgptAstra, limitsForModel, limitsOnWindow, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
 import type { SoftLimit } from "./meter";
 
 export type PiModule = typeof import("./pi-entry");
@@ -90,7 +97,10 @@ export function hardLimitOverrides(
 		models
 			.map((model) => ({ key: `${model.provider}/${model.id}`, window: model.contextWindow }))
 			.filter(({ key, window }) => window > 0 && typeof own.modelOverrides?.[key]?.reserveTokens !== "number")
-			.map(({ key, window }) => [key, { reserveTokens: reserveTokensFor(window, limitsFor(key, window).hard) }]),
+			.map(({ key, window }) => {
+				const { hard, atHard } = limitsFor(key, window);
+				return [key, { reserveTokens: reserveTokensFor(window, hard, atHard) }];
+			}),
 	);
 }
 
@@ -109,10 +119,10 @@ export function meterLimits(
 	if (request.subagent) return null;
 	return (modelKey, contextWindow) => {
 		const set = limitsFor(modelKey, contextWindow);
-		if (compactsAt(modelKey, set.hard, own) === null) return { soft: set.soft, compactsAt: null };
+		if (compactsAt(modelKey, set.hard, own) === null) return { soft: set.soft, compactsAt: null, ...(set.target !== undefined ? { target: set.target } : {}) };
 		// The words name where pi really compacts on this window, and warn before it (review 2690 N-b).
 		const acting = limitsOnWindow(set, contextWindow ?? 0);
-		return { soft: acting.soft, compactsAt: acting.hard };
+		return { soft: acting.soft, compactsAt: acting.hard, ...(acting.target !== undefined ? { target: acting.target } : {}) };
 	};
 }
 
@@ -169,15 +179,13 @@ export function cancelGuard(signal: AbortSignal): ExtensionFactory {
 /**
  * What a turn's loader reads besides dev3's own list. pi auto-loads extensions, packages, skills, prompt
  * templates, themes and a `SYSTEM.md` from the agent dir, with no consent; the harness turns all of that off.
- * Skills keep `~/.agents/skills` (HOME as pi reads it), where dev3 installs its own.
+ * Skills come from dev3's catalog instead (`turnSkills`).
  */
-export function harnessLoaderSources(extensionPaths: string[] = [], skillPaths: string[] = [], home = process.env.HOME || homedir()) {
-	const sharedSkills = join(home, ".agents", "skills");
+export function harnessLoaderSources(extensionPaths: string[] = []) {
 	return {
 		noExtensions: true,
 		additionalExtensionPaths: extensionPaths,
 		noSkills: true,
-		additionalSkillPaths: [...skillPaths, sharedSkills].filter((dir) => existsSync(dir)),
 		noPromptTemplates: true,
 		noThemes: true,
 		// A set source is never discovered: `<agentDir>/SYSTEM.md` would replace pi's base prompt. Empty means pi's own.
@@ -186,7 +194,7 @@ export function harnessLoaderSources(extensionPaths: string[] = [], skillPaths: 
 	};
 }
 
-/** A global file that is absent, or holds only dev3's own block, is normal: the Context tab does not call it skipped. */
+/** A global file that is absent or blank is not one the loader left out: the Context tab does not list it. */
 const QUIET_INSTRUCTION_MISSES = new Set(["ENOENT", "empty"]);
 
 /** No `mcp.json` from the account dir or the project: MCP comes back as a list dev3 asks consent for (H5). */
@@ -215,112 +223,6 @@ interface TurnMcp {
 export function turnMcp(request: Pick<HarnessTurnRequest, "mcpServers" | "mcpSecrets" | "foreignCode" | "compact" | "subagent">): TurnMcp | null {
 	if (request.foreignCode || request.compact || request.subagent || !request.mcpServers?.length) return null;
 	return { launches: request.mcpServers, recorder: new McpStatusRecorder(request.mcpServers, request.mcpSecrets ?? []) };
-}
-
-export const ASK_USER_TOOL = "ask_user";
-export const MAX_ASK_USER_OPTIONS = 6;
-const MAX_QUESTION_CHARS = 2_000;
-const MAX_OPTION_CHARS = 200;
-export const ASK_USER_SHOWN = "The question is shown to the user. Their answer arrives as their next message: end your turn now.";
-/** What the model hears when it asks while its earlier question still waits: nothing is asked, the run goes on. */
-export function askUserWaitingReason(waiting: string): string {
-	const quoted = waiting.length > 300 ? `${waiting.slice(0, 299)}…` : waiting;
-	return `Not asked: your earlier question "${quoted}" still waits for the user's answer on its card, and only one question can wait at a time. Go on without asking; ask again after they answer if you still need to.`;
-}
-const MAX_WITHDRAW_REASON_CHARS = 200;
-export const WITHDRAW_QUESTION_DONE = "Withdrawn: the question is closed and the user sees your reason. No answer is coming; go on without one.";
-const WITHDRAW_QUESTION_AGAIN = "Already withdrawn in this turn.";
-export const ASK_USER_BATCH_REASON =
-	"Not run: this message asks the user a question, and nothing else runs until they answer. Call it again after the answer if it is still needed.";
-
-/**
- * dev3's `ask_user` (design D3, H4b-1): the turn ends on the question, the host shows it, and the user's
- * answer is the next message. Every other call in the asking message is blocked and terminating (the batch
- * rule). pi fails some siblings before any hook (an unknown tool, arguments that do not validate), and then
- * the batch does not end the run, so once a question was asked the next model turn is cut at its start: the
- * question stays, and nothing acts before the answer (review 2576 B1).
- */
-export function askUserExtension(onAsk: (question: HarnessQuestion) => void, waitingQuestion?: Pick<HarnessQuestion, "toolCallId" | "question">, onWithdraw?: (withdrawn: { toolCallId: string; reason: string }) => void): ExtensionFactory {
-	return (pi) => {
-		let asking: string | null = null;
-		let asked = false;
-		// The question this run was sent beside; once withdrawn, the agent may ask anew.
-		let waiting = waitingQuestion?.question;
-		pi.on("turn_start", (_event, ctx) => {
-			if (asked) ctx.abort();
-		});
-		pi.on("message_end", (event) => {
-			const message = event.message as { role?: string; content?: unknown };
-			if (message.role !== "assistant") return;
-			const content = Array.isArray(message.content) ? (message.content as { type?: string; id?: string; name?: string }[]) : [];
-			// A question asked while another waits is refused below, so it does not hold its siblings back either.
-			asking = waiting === undefined ? (content.find((block) => block?.type === "toolCall" && block.name === ASK_USER_TOOL)?.id ?? null) : null;
-		});
-		pi.on("tool_call", (event) => (asking && event.toolCallId !== asking ? { block: true, reason: ASK_USER_BATCH_REASON, terminate: true } : undefined));
-		pi.registerTool({
-			name: ASK_USER_TOOL,
-			label: "Ask the user",
-			exposure: "model-only",
-			description:
-				"Ask the user a question only they can answer, optionally with up to 6 short answers to pick from. It ends your turn; the user's answer arrives as their next message.",
-			promptSnippet: "Ask the user a question and wait for their answer",
-			promptGuidelines: [
-				"Use ask_user only when you cannot go on without the user's decision, call nothing else in the same message, and end your turn after it.",
-			],
-			parameters: {
-				type: "object",
-				properties: {
-					question: { type: "string", minLength: 1, description: "The question, complete on its own" },
-					options: { type: "array", items: { type: "string" }, maxItems: MAX_ASK_USER_OPTIONS, description: "Short answers the user can pick; omit for a free answer" },
-				},
-				required: ["question"],
-				additionalProperties: false,
-			} as never,
-			async execute(toolCallId: string, params: { question: string; options?: string[] }) {
-				const text = params.question.trim();
-				// A blank question would leave the task waiting on nothing it can show (review 2576 W3): the model retries.
-				if (!text) throw new Error("ask_user needs a question: it was empty");
-				// The question the user already has stays theirs to answer: a second one would replace it (seq 2916).
-				if (waiting !== undefined) throw new Error(askUserWaitingReason(waiting));
-				const question = {
-					toolCallId,
-					question: text.slice(0, MAX_QUESTION_CHARS),
-					options: (params.options ?? [])
-						.map((option) => option.trim().slice(0, MAX_OPTION_CHARS))
-						.filter(Boolean)
-						.slice(0, MAX_ASK_USER_OPTIONS),
-				};
-				asked = true;
-				onAsk(question);
-				return { content: [{ type: "text" as const, text: ASK_USER_SHOWN }], details: question, terminate: true };
-			},
-		});
-		// Only a run beside a waiting question can withdraw it, and only that one question of this chat.
-		if (!waitingQuestion) return;
-		pi.registerTool({
-			name: WITHDRAW_QUESTION_TOOL,
-			label: "Withdraw your question",
-			exposure: "model-only",
-			description:
-				"Withdraw your own question that still waits for the user, when it no longer needs an answer: resolved by this conversation, or obsolete. The user sees it closed with your reason. It is not an answer and grants nothing.",
-			promptSnippet: "Withdraw your waiting question when it is no longer needed",
-			promptGuidelines: ["Use withdraw_question only when your waiting question became unnecessary; never to answer it yourself or to assume the user's consent."],
-			parameters: {
-				type: "object",
-				properties: { reason: { type: "string", minLength: 1, maxLength: MAX_WITHDRAW_REASON_CHARS, description: "Why the question is no longer needed, in one short sentence the user reads" } },
-				required: ["reason"],
-				additionalProperties: false,
-			} as never,
-			async execute(_toolCallId: string, params: { reason: string }) {
-				const reason = (params.reason ?? "").replace(/\s+/g, " ").trim().slice(0, MAX_WITHDRAW_REASON_CHARS);
-				if (!reason) throw new Error("withdraw_question needs a short reason the user can read: it was empty");
-				if (waiting === undefined) return { content: [{ type: "text" as const, text: WITHDRAW_QUESTION_AGAIN }], details: undefined };
-				waiting = undefined;
-				onWithdraw?.({ toolCallId: waitingQuestion.toolCallId, reason });
-				return { content: [{ type: "text" as const, text: WITHDRAW_QUESTION_DONE }], details: { toolCallId: waitingQuestion.toolCallId, reason } };
-			},
-		});
-	};
 }
 
 /** Tells the agent, ahead of the user's text, what became of the batch its last turn parked (H4b-2a). */
@@ -425,6 +327,10 @@ export interface HarnessTurnHooks {
 	confirmQueue?: ConfirmQueue;
 	/** Answers a `task_watch` call on the host; without it, or without `request.taskWatch`, the tool does not exist. */
 	callTaskWatch?: (call: HarnessTaskWatchHostCall) => Promise<HarnessTaskWatchReply>;
+	/** Stores, shows and times the agent's questions on the host. */
+	askUser?: (call: HarnessAskCall) => Promise<HarnessAskReply>;
+	/** Stores an `offer_task_message` call on the host; without it, or without `request.messageOffers`, the tool does not exist. */
+	callOffer?: HarnessOfferHost["call"];
 }
 
 /**
@@ -447,7 +353,7 @@ export function startHarnessTurn(
 	onEvent: (event: HarnessEvent) => void,
 	hooks: HarnessTurnHooks = {},
 ): HarnessTurnHandle {
-	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, callTaskWatch } = hooks;
+	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, callTaskWatch, askUser, callOffer } = hooks;
 	const confirmQueue = hooks.confirmQueue ?? new ConfirmQueue();
 	const startedAt = performance.now();
 	/** When the turn began, for the meter: this run, unless it goes on with an earlier one's turn. */
@@ -465,8 +371,6 @@ export function startHarnessTurn(
 	let promptSent = false;
 	/** An edit's marker: while it is still the session's leaf, the edited message never reached pi. */
 	let edit: { markerId: string; previousLeaf: string } | null = null;
-	let question: HarnessQuestion | null = null;
-	let withdrawn: { toolCallId: string; reason: string } | null = null;
 	let parked: HarnessParkedCall[] | null = null;
 	// Each steer's pi message, by identity: pi emits that same object as it takes it into the conversation.
 	const steerIds = new WeakMap<object, string>();
@@ -481,13 +385,14 @@ export function startHarnessTurn(
 	let steering: Promise<void> = Promise.resolve();
 	/** Steers sent while the session loads: pi takes them with the prompt, at the loop's first poll. */
 	const early: HarnessSteer[] = [];
-	/** Other agents' steers, and whether the turn now waits for the user: from then on none of them reaches pi. */
+	/** Steers the user did not type, and whether a batch parked for the user: from then on none of them reaches pi. */
 	const agentSteers = new Set<string>();
 	let waitsForUser = false;
 	const cancel = new AbortController();
 	const retries = new TurnRetries(request.retries);
 	let partial = false;
 	let providerError: string | undefined;
+	let imageRetries = 0;
 	const mark = (state: "partial" | "completed" | "failed" | "blocked" | "waiting" | "attempt", attempt?: number, due?: number) => {
 		if (request.checkpoint) appendLedger(request.sessionDir, { type: "recovery", runId: request.runId, at: new Date().toISOString(), state, attempt, due });
 	};
@@ -536,8 +441,6 @@ export function startHarnessTurn(
 			activeTools: session?.getActiveToolNames() ?? [],
 			durationMs: Math.round(performance.now() - startedAt),
 			promptSent: promptSent && !(undone && outcome !== "settled"),
-			...(question ? { question } : {}),
-			...(withdrawn ? { withdrawn } : {}),
 			...(parked ? { parked } : {}),
 			...(usage ? { usage } : {}),
 		};
@@ -767,18 +670,28 @@ export function startHarnessTurn(
 		// before trust is resolved (the SDK default is `?? true`).
 		// Built over pi's own file storage, without the settings that load or run code (`withoutCodeSettings`).
 		const settingsManager = pi.SettingsManager.fromStorage(withoutCodeSettings(new pi.FileSettingsStorage(request.cwd, agentDir)), { projectTrusted: false });
-		const limitsFor = (modelKey: string | null, contextWindow: number | null) => limitsForModel(request.contextLimits, modelKey, { contextWindow });
+		const onAstra = (model: { provider: string; id: string }) => isChatgptAstra(model, subscriptions);
+		const astraKey = (modelKey: string | null) => {
+			const slash = modelKey?.indexOf("/") ?? -1;
+			return !!modelKey && slash > 0 && onAstra({ provider: modelKey.slice(0, slash), id: modelKey.slice(slash + 1) });
+		};
+		const limitsFor = (modelKey: string | null, contextWindow: number | null) => limitsForModel(request.contextLimits, modelKey, { contextWindow, chatgptAstra: astraKey(modelKey) });
+		const caps = readContextCaps(agentDir);
+		const withCap = <M extends { provider: string; id: string; contextWindow: number }>(model: M): M => (onAstra(model) ? cappedModel(model, caps) : model);
 		const ownCompaction = (settingsManager.getGlobalSettings().compaction ?? {}) as OwnCompactionSettings;
-		const meterNow = meterLimits(request, limitsFor, ownCompaction);
+		const limitsNow = meterLimits(request, limitsFor, ownCompaction);
+		// This route's window is dev3's own and may drop during a turn: the entry keeps which one its limits belong to.
+		const meterNow = limitsNow && ((modelKey: string | null, contextWindow: number | null): SoftLimit => ({ ...limitsNow(modelKey, contextWindow), ...(contextWindow !== null && astraKey(modelKey) ? { window: contextWindow } : {}) }));
 		const meterBefore = meterLimits(request, (modelKey, contextWindow) => limitsForModel(request.contextLimits, modelKey, { contextWindow, defaults: PRE_RECORD_CONTEXT_LIMITS, families: false }), ownCompaction);
-		pinSettingsOverrides(settingsManager, {
+		const settingsOverrides = {
 			...PI_PRIVACY_SETTINGS,
 			// The session can omit a failed response without replaying earlier tools. No nested transport retries.
 			retry: { provider: { maxRetries: 0 } },
 			...(request.defaultTools ? { defaultTools: request.defaultTools } : {}),
 			// The hard limit: pi's auto-compaction fires past `hard` of each model's window, whichever model the turn uses.
-			compaction: { modelOverrides: hardLimitOverrides(modelRuntime.getModels(), limitsFor, ownCompaction) },
-		});
+			compaction: { modelOverrides: hardLimitOverrides(modelRuntime.getModels().map(withCap), limitsFor, ownCompaction) },
+		};
+		pinSettingsOverrides(settingsManager, settingsOverrides);
 		settingsManager.getRetrySettings = retries.settings;
 		// The trusted tier: verified here again, and never on someone else's code (review 2593 W2b, W3).
 		const trustedTier = verifyTrustedExtensions(request.trustedExtensions ?? [], request.foreignCode);
@@ -790,43 +703,38 @@ export function startHarnessTurn(
 		const home = process.env.HOME || homedir();
 		// Read every turn, a child's too, so an edit reaches the next one; it is system text, never a message, so a resume does not repeat it.
 		const userGlobal = readUserGlobalInstructions(home);
+		// Files pi found and the safety rules dropped, kept for the Context tab; a reload of the loader starts the list over.
+		let droppedFiles: { path: string; reason: InstructionSkip; linkTarget?: string }[] = [];
 		mcp = turnMcp(request);
 		const systemParts: HarnessSystemPart[] = [...(request.appendSystemPrompt ?? []), ...(userGlobal.ok ? [{ part: "user-global" as const, text: renderUserGlobalInstructions(userGlobal) }] : [])];
-		const resourceLoader = new pi.DefaultResourceLoader({
+		const ledger: RequestLedger = { last: null };
+		// Read on use: the loader resolves the catalog only in `reload` below.
+		const skills = skillLifecycle({ catalog: () => resourceLoader.getSkills().skills, parse: pi.parseFrontmatter, cwd: request.cwd });
+		const resourceLoader: InstanceType<PiModule["DefaultResourceLoader"]> = new pi.DefaultResourceLoader({
 			cwd: request.cwd,
 			agentDir,
 			settingsManager,
 			// Never undefined: pi would then discover an `APPEND_SYSTEM.md` in the agent dir or the project.
 			appendSystemPrompt: systemParts.map((part) => part.text),
-			...harnessLoaderSources(request.extensionPaths, request.skillPaths, home),
-			agentsFilesOverride: (base) => ({
-				agentsFiles: harnessContextFiles(base.agentsFiles, {
-					cwd: request.cwd,
-					foreignCode: request.foreignCode,
-					home,
-				}),
-			}),
-			// The terminal protocol would contradict the harness body this turn carries (no panes, turns own the status).
-			skillsOverride: withoutTerminalSkills,
+			...harnessLoaderSources(request.extensionPaths),
+			agentsFilesOverride: (base) => {
+				droppedFiles = [];
+				return {
+					agentsFiles: harnessContextFiles(base.agentsFiles, {
+						cwd: request.cwd,
+						foreignCode: request.foreignCode,
+						home,
+						onSkip: (path, reason, linkTarget) => droppedFiles.push({ path, reason, ...(linkTarget ? { linkTarget } : {}) }),
+					}),
+				};
+			},
+			// Runs on every reload of the loader, so each one reads the files again under this request's trust.
+			skillsOverride: (base) => ({ ...base, skills: turnSkills(request, base.skills, home) as typeof base.skills }),
 			// The CLI adds these itself; the SDK does not (docs/sdk.md).
 			extensionFactories: [
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
 				// A subagent cannot ask the user: a question is its answer to the parent.
-				...(request.subagent
-					? []
-					: [
-							{
-								name: ASK_USER_EXTENSION,
-								factory: askUserExtension(
-									(asked) => {
-										question = asked;
-										holdAgentSteers();
-									},
-									request.questionNote?.kind === "aside" ? request.questionNote : undefined,
-									(closed) => (withdrawn = closed),
-								),
-							},
-						]),
+				...(request.subagent ? [] : [{ name: ASK_USER_EXTENSION, factory: askUserExtension((call) => askUser?.(call) ?? Promise.resolve({ ok: false, error: "Nobody can be asked in this turn" })) }]),
 				...(children
 					? [
 							{
@@ -858,6 +766,10 @@ export function startHarnessTurn(
 											} : undefined,
 											// Never: watching delegated tasks is the coordinator's own job, not a one-shot child's.
 											callTaskWatch: undefined,
+											// Never: a child's question is its answer to the parent.
+											askUser: undefined,
+											// Never: a button that speaks for the user is the user's own chat's to offer.
+											callOffer: undefined,
 										};
 										return startHarnessTurn(pi, agentDir, child, onChildEvent, childHooks);
 									},
@@ -872,6 +784,7 @@ export function startHarnessTurn(
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),
 				// A subagent answers its parent, never the user: it gets no style.
 				...(request.dropReplayBefore !== undefined && !request.subagent ? [{ name: "dev3-account-replay", factory: accountReplayContext(request.dropReplayBefore) }] : []),
+				{ name: "dev3-image-refusal", factory: imageRefusalContext() },
 				...(request.handoffSummary && !request.subagent ? [{ name: "dev3-handoff", factory: handoffContext(request.handoffSummary) }] : []),
 				...(request.responseStyle && !request.subagent ? [{ name: RESPONSE_STYLE_EXTENSION, factory: responseStyleExtension(request.responseStyle) }] : []),
 				...(request.questionNote && !request.subagent && !request.compact ? [{ name: QUESTION_NOTE_EXTENSION, factory: questionNoteExtension(request.questionNote) }] : []),
@@ -879,17 +792,23 @@ export function startHarnessTurn(
 				...(request.taskWatch && callTaskWatch && !request.subagent
 					? [{ name: TASK_WATCH_EXTENSION, factory: taskWatchExtension({ call: callTaskWatch, turn: request.compact ? {} : request.taskWatch }) }]
 					: []),
+				...(request.messageOffers && callOffer && !request.subagent && !request.foreignCode ? [{ name: OFFER_EXTENSION, factory: offerExtension(callOffer) }] : []),
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
 				{ name: TOOL_SEARCH_EXTENSION, factory: pi.createToolSearchExtension(), replaceable: true },
 				{ name: "mcp", factory: pi.createMcpExtension(mcp ? mcpExtensionOptions(pi, mcp.launches, mcp.recorder) : { loadConfig: NO_MCP_CONFIG }), replaceable: true },
 				...trustedTier.parts.map((part) => ({ name: trustedExtensionName(part.id), factory: verifiedPartFactory(pi, part) as ExtensionFactory })),
-				// A subagent runs one short task: it has no long history to manage.
-				...(request.subagent ? [] : [{ name: CONTEXT_EXTENSION, factory: contextExtension() }]),
-				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined) },
+				// A subagent runs one short task: it has no long history to manage. The skills come after: they read what the context tools commit.
+				...(request.subagent
+					? []
+					: [
+							{ name: CONTEXT_EXTENSION, factory: contextExtension(skills.held, ledger) },
+							{ name: SKILLS_EXTENSION, factory: skills.factory },
+						]),
+				{ name: "dev3-luna-compaction", factory: lunaCompaction(pi, modelRuntime, () => session ?? undefined, onAstra) },
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
-				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, stamp: async (branch) => {
+				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, ledger, stamp: async (branch, call) => {
 					const idle = request.taskWatch && callTaskWatch && !request.subagent ? await askUserIdle(callTaskWatch) : undefined;
-					sessionManager.appendCustomEntry(STAMP_ENTRY_TYPE, meterStamp(branch, Date.now(), turnAt, idle));
+					sessionManager.appendCustomEntry(STAMP_ENTRY_TYPE, meterStamp(branch, Date.now(), turnAt, idle, call));
 					stamped();
 				} }) },
 			],
@@ -933,7 +852,38 @@ export function startHarnessTurn(
 		}
 		session = created.session;
 		tagSteers(session);
+		// What dev3 steers back after a compaction (the style, the skills) goes with one reply, not one reply each.
+		session.agent.steeringMode = "all";
 		if (request.approvals) guardTools(session);
+		if (session.model) session.agent.state.model = withCap(session.model);
+		guardRequestSize(pi, session, onAstra);
+		/** Pins the limits the meter's next lines are written with: the turn's model on its window. */
+		const pinMeterLimits = (live: AgentSession) => {
+			if (!meterNow || !meterBefore || !live.model) return;
+			const modelKey = `${live.model.provider}/${live.model.id}`;
+			const window = live.model.contextWindow > 0 ? live.model.contextWindow : null;
+			recordMeterLimits(live.sessionManager, meterNow(modelKey, window), meterBefore(modelKey, window));
+		};
+		/** The provider refused a request for its size: from here on this account's window is what it takes. pi's own recovery follows. */
+		const learnCap = (live: AgentSession, reply: { stopReason?: string; errorMessage?: string; provider: string; model: string }) => {
+			const model = live.model;
+			if (!model || !onAstra(model) || reply.provider !== model.provider || reply.model !== model.id || !pi.isContextOverflow(reply as never)) return;
+			const accepted = Math.max(0, ...live.sessionManager.getBranch().map((entry) => (entry.type === "message" && entry.message.role === "assistant" && entry.message.provider === model.provider && entry.message.model === model.id ? confirmedTokens(entry.message as never) : 0)));
+			const cap = refusedWindow(reply.errorMessage ?? "", { window: model.contextWindow, refused: requestTokens(pi, live), accepted });
+			if (cap === null) return;
+			const key = `${model.provider}/${model.id}`;
+			caps.set(key, cap);
+			const lowered = withCap(model);
+			live.agent.state.model = lowered;
+			Object.assign(settingsOverrides.compaction.modelOverrides, hardLimitOverrides([lowered], limitsFor, ownCompaction));
+			settingsManager.applyOverrides(settingsOverrides);
+			pinMeterLimits(live);
+			try {
+				writeContextCap(agentDir, key, cap);
+			} catch {
+				// Not kept for later: another turn learns it from one refused request again.
+			}
+		};
 		// Only the conversation's own turn: a subagent's or a compaction's context is not the one the user reads about.
 		// Sent at the run's start, so a prompt an extension command answers (no run, no model request) sends none.
 		let manifestSent = request.subagent !== undefined || request.compact !== undefined;
@@ -948,7 +898,13 @@ export function startHarnessTurn(
 						at: new Date().toISOString(),
 						...(request.model ? { model: `${request.model.provider}/${request.model.id}` } : {}),
 						foreignCode: request.foreignCode,
-						skippedFiles: !userGlobal.ok && !QUIET_INSTRUCTION_MISSES.has(userGlobal.reason) ? [{ path: userGlobal.path, reason: userGlobal.reason }] : [],
+						skippedFiles: [
+							...(!userGlobal.ok && !QUIET_INSTRUCTION_MISSES.has(userGlobal.reason) ? [{ path: userGlobal.path, reason: userGlobal.reason, scope: "user" as const }] : []),
+							...droppedFiles,
+						],
+						userFiles: userGlobal.ok ? [{ path: userGlobal.path, content: userGlobal.content, cutDev3Block: userGlobal.cutDev3Block }] : [],
+						userDirs: [agentDir, join(home, ".agents")],
+						taskDir: request.cwd,
 						systemPrompt: session.systemPrompt,
 						appended: systemParts,
 						contextFiles: resourceLoader.getAgentsFiles().agentsFiles,
@@ -983,13 +939,26 @@ export function startHarnessTurn(
 			retries.response(info);
 			return response?.(info, model);
 		};
+		/** The provider refused an image: go on without it (`image-refusal.ts`). False when there is nothing more to leave out. */
+		const answerRefusal = (live: AgentSession, reply: AgentSession["messages"][number]): boolean => {
+			if (request.compact || aborted || imageRetries >= MAX_IMAGE_RETRIES || !imageRefusal(providerError)) return false;
+			const history = live.messages;
+			const leftOut = untoldImages(history.includes(reply) ? history : [...history, reply], live.model, sessionManager.getBranch());
+			if (!leftOut) return false;
+			imageRetries++;
+			retries.hold();
+			mark("attempt");
+			// Queued, not sent after the run: pi goes on by itself when a steer already waits, and the notice must go with it.
+			void live.sendCustomMessage(imagesLeftOutMessage(leftOut), { deliverAs: "steer" });
+			return true;
+		};
 		let retryPending = false;
 		const delivered = [...(request.planned?.crashBoundary?.steers ?? [])];
 		let pointUser = request.planned?.crashBoundary?.entryId;
 		let steerPendingPoint = false;
 		let lastLeaf: string | undefined;
 		const checkpointBoundary = () => {
-			if (!request.worktreeIdentity || request.continuation || question || parked || cancel.signal.aborted) return;
+			if (!request.worktreeIdentity || request.continuation || parked || cancel.signal.aborted) return;
 			// pi can take early steers before the very first stream delta.
 			if (!pointUser) {
 				const users = sessionManager.getBranch().filter(e => e.type === "message" && e.message.role === "user");
@@ -1028,6 +997,7 @@ export function startHarnessTurn(
 			const projected = projectSessionEvent(event as unknown as { type: string } & Record<string, unknown>);
 			if (!projected) return;
 			retries.event(projected);
+			if (event.type === "message_start" && event.message.role === "custom" && event.message.customType === IMAGES_LEFT_OUT_TYPE) retries.forgive();
 			if (event.type === "turn_start" && retryPending) {
 				mark("attempt");
 				retryPending = false;
@@ -1046,8 +1016,12 @@ export function startHarnessTurn(
 			if (event.type === "tool_execution_start" || (streamed && steerPendingPoint)) checkpointBoundary();
 			if (event.type === "message_end" && event.message.role === "assistant") {
 				const reply = event.message;
+				// "image size exceeds the limit of N" is no word about the context window.
+				if (session && !imageRefusal(reply.errorMessage)) learnCap(session, reply);
 				providerError = reply.stopReason === "error" ? reply.errorMessage || "The model returned an error" : undefined;
-				if (providerError) mark(retries.blocked ? "blocked" : "failed", undefined, retries.retryAt);
+				if (session && answerRefusal(session, reply)) {
+					// The run goes on without the image: this error blocks nothing.
+				} else if (providerError) mark(retries.blocked ? "blocked" : "failed", undefined, retries.retryAt);
 				else if ((reply.stopReason === "stop" || reply.stopReason === "length") && !reply.content.some((block) => block.type === "toolCall")) mark("completed");
 				else if (!partial) mark("partial");
 			}
@@ -1068,12 +1042,7 @@ export function startHarnessTurn(
 			}
 			edit = branched;
 		}
-		const turnModel = session.model;
-		if (meterNow && meterBefore && turnModel) {
-			const modelKey = `${turnModel.provider}/${turnModel.id}`;
-			const window = turnModel.contextWindow > 0 ? turnModel.contextWindow : null;
-			recordMeterLimits(session.sessionManager, meterNow(modelKey, window), meterBefore(modelKey, window));
-		}
+		pinMeterLimits(session);
 		// A subagent answers its parent, never the user: its meter names no style.
 		if (request.responseStyle && !request.subagent) recordMeterStyle(session.sessionManager, responseStyleReminder(request.responseStyle));
 		const goesOn = request.planned ? undefined : (request.continuation?.entryId ?? request.resumeEntryId);
@@ -1089,7 +1058,7 @@ export function startHarnessTurn(
 			// pi only reaches this hook for a continuing turn, after every sibling's message_end and turn_end.
 			session.agent.prepareNextTurnWithContext = async (turn, signal) => {
 				const leaf = sessionManager.getLeafId();
-				if (leaf && turn.toolResults.length && !question && !parked && !aborted && completeBatch(sessionManager)) {
+				if (leaf && turn.toolResults.length && !parked && !aborted && completeBatch(sessionManager)) {
 					await new Promise<void>(resolve => {
 						nextStep = resolve;
 						notify(leaf);
@@ -1114,9 +1083,15 @@ export function startHarnessTurn(
 				finish("error", "The conversation changed before the reply could be retried");
 				return;
 			}
-			await session.sendCustomMessage({ customType: "dev3-retry", content: "Continue answering the last user message.", display: false }, { triggerTurn: true });
-		} else await session.prompt(request.prompt, request.images?.length ? { images: request.images.map((image) => ({ type: "image" as const, ...image })) } : undefined);
-		if (!aborted && !question && !parked && providerError) finish("error", providerError);
+			const leftOut = untoldImages(session.messages, session.model, sessionManager.getBranch());
+			await session.sendCustomMessage(leftOut ? imagesLeftOutMessage(leftOut) : { customType: "dev3-retry", content: "Continue answering the last user message.", display: false }, { triggerTurn: true });
+		} else {
+			// A refusal an earlier turn ended on: this message goes without those images, and the user is told.
+			const leftOut = untoldImages(session.messages, session.model, sessionManager.getBranch());
+			if (leftOut) await session.sendCustomMessage(imagesLeftOutMessage(leftOut), { deliverAs: "nextTurn" });
+			await session.prompt(request.prompt, request.images?.length ? { images: request.images.map((image) => ({ type: "image" as const, ...image })) } : undefined);
+		}
+		if (!aborted && !parked && providerError) finish("error", providerError);
 		else finish(aborted ? "aborted" : "settled");
 	};
 
@@ -1159,8 +1134,8 @@ export function startHarnessTurn(
 	}
 
 	/**
-	 * The turn asked the user, or parked a batch for their decision: another agent's message pi has not taken yet would
-	 * reach the model before the user's reply. It stays out; the run's end hands it back to the queue, which waits.
+	 * The turn parked a batch for the user's decision: another agent's message or a question notice pi has not taken yet
+	 * would reach the model before it. It stays out; the run's end hands it back to the queue, which waits.
 	 */
 	function holdAgentSteers(): void {
 		waitsForUser = true;

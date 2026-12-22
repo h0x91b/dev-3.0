@@ -30,15 +30,26 @@ vi.mock("../rpc-handlers", () => ({
 	pushCliAttention: (...args: unknown[]) => pushCliAttention(...args),
 }));
 
+const enqueueHarnessPrompt = vi.fn();
+vi.mock("../rpc-handlers/harness-conversation", () => ({
+	enqueueHarnessPrompt: (...args: unknown[]) => enqueueHarnessPrompt(...args),
+}));
+
+const applyHarnessTurnChange = vi.fn();
+vi.mock("../harness-turn-status", () => ({
+	applyHarnessTurnChange: (...args: unknown[]) => applyHarnessTurnChange(...args),
+}));
+
 vi.mock("../git", () => ({
 	taskDir: (_project: unknown, task: { id: string }) => `/tmp/wt/${task.id.slice(0, 8)}`,
 }));
 
 import { wrapAgentMessage } from "../../shared/agent-message-envelope";
-import { AGENT_MESSAGE_SPILL_THRESHOLD_BYTES } from "../../shared/types";
+import { AGENT_MESSAGE_SPILL_THRESHOLD_BYTES, type Task } from "../../shared/types";
 import { buildHandoffMessage, deliverLaunchHandoff, HANDOFF_SUBJECT } from "../agent-launch-handoff";
+import { queueHarnessLaunchPrompt, takeLaunchPrompt } from "../harness-launch-prompt";
 import { noteAgentExited, noteAgentLaunched, noteAgentSessionStarted, resetAgentSessionRecordsForTests } from "../agent-session-receipts";
-import { markRecoveredLaunch } from "../recovered-launch";
+import { markRecoveredLaunch, RECOVERED_LAUNCH_NOTE } from "../recovered-launch";
 
 const project = { id: "p1", path: "/tmp/proj" };
 const source = { taskId: "parent", seq: 7, title: "Parent" };
@@ -58,6 +69,8 @@ beforeEach(() => {
 	resetAgentSessionRecordsForTests();
 	getProject.mockResolvedValue(project);
 	resolveTaskAcrossProjects.mockResolvedValue(null);
+	enqueueHarnessPrompt.mockResolvedValue(undefined);
+	applyHarnessTurnChange.mockResolvedValue(undefined);
 	sendMessageImmediately.mockResolvedValue({ status: "delivered", spilledPath: null });
 });
 
@@ -70,6 +83,9 @@ describe("buildHandoffMessage", () => {
 		expect(body).toMatch(/as a FILE/);
 		expect(body).toMatch(/absolute path/);
 		expect(body).toMatch(/description is the brief/);
+
+		// The child asks the user itself: a brief's "don't close it" must not leave a merged task parked.
+		expect(body).toContain("Once it is reported and preserved, request completion yourself per your dev3 protocol, unless the user holds it.");
 
 		const withNote = buildHandoffMessage("/tmp/wt/child-12/reports", "  Protocol: read orders/PROTOCOL.md  ");
 		expect(withNote, "note keeps the default").toContain("absolute path");
@@ -113,7 +129,7 @@ describe("the reason the handoff gives follows where the child's replies land", 
 	])("%s", async (_name, from, launcher, whole) => {
 		resolveTaskAcrossProjects.mockResolvedValue(launcher ? { project, task: launcher } : null);
 		getTask.mockResolvedValue(liveTask());
-		await deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", source: from as typeof source });
+		await deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", launchRunId: null, source: from as typeof source });
 		expect(sendMessageImmediately.mock.calls[0]?.[1]).toBe(buildHandoffMessage("/tmp/wt/child-12/reports", undefined, whole as boolean));
 	});
 });
@@ -121,7 +137,7 @@ describe("the reason the handoff gives follows where the child's replies land", 
 describe("deliverLaunchHandoff", () => {
 	it("delivers the note once the child's agent pane is up", async () => {
 		getTask.mockResolvedValue(liveTask());
-		await expect(deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", source })).resolves.toBe(true);
+		await expect(deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", launchRunId: null, source })).resolves.toBe(true);
 		expect(sendMessageImmediately).toHaveBeenCalledWith(
 			expect.objectContaining({ id: "child-1234" }),
 			buildHandoffMessage("/tmp/wt/child-12/reports"),
@@ -133,7 +149,7 @@ describe("deliverLaunchHandoff", () => {
 
 	it("carries the launcher's handoff note into the delivered body", async () => {
 		getTask.mockResolvedValue(liveTask());
-		await deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", source, launcherNote: "Report to Seq 1141 only." });
+		await deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", launchRunId: null, source, launcherNote: "Report to Seq 1141 only." });
 		expect(sendMessageImmediately.mock.calls[0]?.[1]).toContain("Report to Seq 1141 only.");
 	});
 
@@ -141,13 +157,13 @@ describe("deliverLaunchHandoff", () => {
 	// window while its launcher waits for a reply that cannot come.
 	it("never holds the note — the child hears it at once", async () => {
 		getTask.mockResolvedValue(liveTask());
-		await deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", source });
+		await deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", launchRunId: null, source });
 		expect(sendMessageImmediately.mock.calls[0]?.[4]).toMatchObject({ hold: false });
 	});
 
 	it("gives up without sending when the child is already terminal", async () => {
 		getTask.mockResolvedValue(liveTask({ status: "cancelled" }));
-		await expect(deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", source })).resolves.toBe(false);
+		await expect(deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", launchRunId: null, source })).resolves.toBe(false);
 		expect(sendMessageImmediately).not.toHaveBeenCalled();
 	});
 
@@ -155,9 +171,21 @@ describe("deliverLaunchHandoff", () => {
 		getTask.mockResolvedValue(liveTask());
 		markRecoveredLaunch("child-1234", true);
 		try {
-			await expect(deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", source })).resolves.toBe(false);
+			await expect(deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", launchRunId: null, source })).resolves.toBe(false);
 			expect(sendMessageImmediately).not.toHaveBeenCalled();
 			expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("interrupted run") }));
+		} finally {
+			markRecoveredLaunch("child-1234", false);
+		}
+	});
+
+	it("types nothing into a recovered start back in To Do that still lists a pane", async () => {
+		getTask.mockResolvedValue(liveTask({ status: "todo" }));
+		markRecoveredLaunch("child-1234", true);
+		try {
+			await expect(deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", launchRunId: null, source })).resolves.toBe(false);
+			expect(sendMessageImmediately).not.toHaveBeenCalled();
+			expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("no agent is running") }));
 		} finally {
 			markRecoveredLaunch("child-1234", false);
 		}
@@ -169,6 +197,7 @@ describe("deliverLaunchHandoff", () => {
 		const result = await deliverLaunchHandoff({
 			projectId: "p1",
 			childTaskId: "child-1234",
+			launchRunId: null,
 			source,
 			sleep: async () => { clock += 1_000; },
 			now: () => clock,
@@ -190,6 +219,7 @@ describe("deliverLaunchHandoff — a launched agy session", () => {
 		return deliverLaunchHandoff({
 			projectId: "p1",
 			childTaskId: "child-1234",
+			launchRunId: null,
 			source,
 			sleep: async (ms) => {
 				clock += ms;
@@ -300,6 +330,7 @@ describe("deliverLaunchHandoff — a launched Claude session", () => {
 		return deliverLaunchHandoff({
 			projectId: "p1",
 			childTaskId: "child-1234",
+			launchRunId: null,
 			source,
 			sleep: async (ms) => {
 				clock += ms;
@@ -381,7 +412,7 @@ describe("deliverLaunchHandoff — a launched Claude session", () => {
 		sendMessageImmediately.mockRejectedValue(new Error("no live agent session"));
 		let clock = 0;
 		const result = await deliverLaunchHandoff({
-			projectId: "p1", childTaskId: "child-1234", source,
+			projectId: "p1", childTaskId: "child-1234", launchRunId: null, source,
 			sleep: async (ms) => { clock += ms; },
 			now: () => clock,
 		});
@@ -412,6 +443,7 @@ describe("deliverLaunchHandoff — a launch without start receipts (Codex style)
 		return deliverLaunchHandoff({
 			projectId: "p1",
 			childTaskId: "child-1234",
+			launchRunId: null,
 			source,
 			sleep: async (ms) => {
 				clock += ms;
@@ -589,6 +621,7 @@ describe("deliverLaunchHandoff — a Claude resume", () => {
 		return deliverLaunchHandoff({
 			projectId: "p1",
 			childTaskId: "child-1234",
+			launchRunId: null,
 			source,
 			sleep: async (ms) => {
 				clock += ms;
@@ -658,7 +691,7 @@ describe("deliverLaunchHandoff — a launch that ran no agent", () => {
 
 	function run() {
 		let clock = 0;
-		return deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", source, sleep: async (ms) => { clock += ms; }, now: () => clock });
+		return deliverLaunchHandoff({ projectId: "p1", childTaskId: "child-1234", launchRunId: null, source, sleep: async (ms) => { clock += ms; }, now: () => clock });
 	}
 
 	it.each([
@@ -689,5 +722,230 @@ describe("deliverLaunchHandoff — a launch that ran no agent", () => {
 		getTask.mockResolvedValue(parkedTask("agy"));
 		await expect(run()).resolves.toBe(false);
 		expect(sendMessageImmediately.mock.calls.every((call) => call[4]?.subject !== HANDOFF_SUBJECT)).toBe(true);
+	});
+});
+
+// A dev3 variant (Own Harness) runs a conversation, not a pane: its note joins the inbox after the start queued its description.
+describe("deliverLaunchHandoff — a dev3 variant", () => {
+	const launcher = { id: "parent", seq: 7, status: "in-progress" };
+	const RUN = "run-1";
+	const MAX_WAIT_MS = 120_000;
+	const dev3Task = (overrides: Record<string, unknown> = {}) =>
+		liveTask({ seq: 12, agentId: "builtin-dev3", description: "Do it", sessionState: undefined, ...overrides });
+	const preparingRun = (runId: string) => dev3Task({ preparing: true, runtimeState: { runtime: "preparing", runId } });
+	const prepared = () => dev3Task({ runtimeState: { runtime: "running" } });
+	const handoffCalls = () => sendMessageImmediately.mock.calls.filter((call) => call[4]?.subject === HANDOFF_SUBJECT);
+	const launcherCalls = () => sendMessageImmediately.mock.calls.filter((call) => call[4]?.subject === "Launch of <seq:12> failed");
+	const settle = (runId = RUN, withDescription = true) => queueHarnessLaunchPrompt(dev3Task() as unknown as Task, { runId, withDescription });
+
+	beforeEach(() => {
+		resolveTaskAcrossProjects.mockResolvedValue({ project, task: launcher });
+		takeLaunchPrompt(RUN);
+	});
+
+	function run(extra: { launchRunId?: string | null } = {}) {
+		let clock = 0;
+		return deliverLaunchHandoff({
+			projectId: "p1",
+			childTaskId: "child-1234",
+			source,
+			launchRunId: RUN,
+			...extra,
+			sleep: async (ms) => { clock += ms; },
+			now: () => clock,
+		});
+	}
+
+	/** `phase(poll)` is what poll N (1-based) reads; `before[N]` runs just before it. Returns what each poll saw. */
+	function script(phase: (poll: number) => unknown, before: Record<number, () => Promise<void>> = {}) {
+		const handoffsSeenAtPoll: number[] = [];
+		let polls = 0;
+		getTask.mockImplementation(async () => {
+			polls += 1;
+			handoffsSeenAtPoll.push(handoffCalls().length);
+			await before[polls]?.();
+			return phase(polls);
+		});
+		return { polls: () => polls, handoffsSeenAtPoll };
+	}
+
+	it("sends once, with no pane target, after the description recorded while the task was preparing", async () => {
+		const seen = script((poll) => (poll <= 2 ? preparingRun(RUN) : prepared()), { 3: () => settle() });
+		await expect(run()).resolves.toBe(true);
+		expect(seen.polls()).toBe(3);
+		expect(enqueueHarnessPrompt).toHaveBeenCalledTimes(1);
+		expect(sendMessageImmediately).toHaveBeenCalledTimes(1);
+		expect(sendMessageImmediately).toHaveBeenCalledWith(
+			expect.objectContaining({ id: "child-1234" }),
+			expect.any(String),
+			null,
+			source,
+			{ hold: false, subject: HANDOFF_SUBJECT },
+		);
+		expect(launcherCalls()).toHaveLength(0);
+		expect(pushCliToast).not.toHaveBeenCalled();
+		expect(pushCliAttention).not.toHaveBeenCalled();
+	});
+
+	it("sends after a fast launch whose description was recorded before the first poll", async () => {
+		await settle();
+		const seen = script(() => prepared());
+		await expect(run()).resolves.toBe(true);
+		expect(seen.polls()).toBe(1);
+		expect(handoffCalls()).toHaveLength(1);
+	});
+
+	it("holds the note while the description is pending, even if the task was never seen preparing", async () => {
+		const seen = script(() => prepared(), { 6: () => settle() });
+		await expect(run()).resolves.toBe(true);
+		expect(seen.polls()).toBe(6);
+		expect(seen.handoffsSeenAtPoll.every((n) => n === 0)).toBe(true);
+		expect(handoffCalls()).toHaveLength(1);
+	});
+
+	it("sends when the start has no description to queue, as on a reopen from Completed", async () => {
+		await settle(RUN, false);
+		script(() => prepared());
+		await expect(run()).resolves.toBe(true);
+		expect(enqueueHarnessPrompt).not.toHaveBeenCalled();
+		expect(handoffCalls()).toHaveLength(1);
+	});
+
+	it("sends when not preparing if the caller gave no run id", async () => {
+		const seen = script((poll) => (poll <= 2 ? preparingRun(RUN) : prepared()));
+		await expect(run({ launchRunId: null })).resolves.toBe(true);
+		expect(seen.polls()).toBe(3);
+		expect(handoffCalls()).toHaveLength(1);
+	});
+
+	it("holds the note back and tells the launcher when the description could not be queued", async () => {
+		enqueueHarnessPrompt.mockRejectedValue(new Error("too long"));
+		await settle();
+		script(() => prepared());
+		await expect(run()).resolves.toBe(false);
+		expect(handoffCalls()).toHaveLength(0);
+		await vi.waitFor(() => expect(applyHarnessTurnChange).toHaveBeenCalledTimes(1));
+		expect(launcherCalls()).toHaveLength(1);
+		expect(launcherCalls()[0]![1]).toContain("description could not be sent");
+		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ level: "error", message: expect.stringContaining("description could not be sent") }));
+	});
+
+	it("waits through a preparation longer than the ordinary ceiling, as a setup script may run that long", async () => {
+		const seen = script((poll) => (poll <= 31 * 60 ? preparingRun(RUN) : prepared()), { [31 * 60 + 1]: () => settle() });
+		await expect(run()).resolves.toBe(true);
+		expect(seen.polls()).toBe(31 * 60 + 1);
+		expect(handoffCalls()).toHaveLength(1);
+		expect(pushCliToast).not.toHaveBeenCalled();
+		expect(pushCliAttention).not.toHaveBeenCalled();
+	});
+
+	it("gives up on a preparation stuck past the setup timeout plus the boot window, and not before", async () => {
+		const seen = script(() => preparingRun(RUN));
+		await expect(run()).resolves.toBe(false);
+		// Poll N reads at (N - 1) s: the last poll in the loop is the one at 32 min - 1 s.
+		expect(seen.polls()).toBeGreaterThanOrEqual(32 * 60);
+		expect(seen.polls()).toBeLessThanOrEqual(32 * 60 + 1);
+		expect(handoffCalls()).toHaveLength(0);
+		expect(launcherCalls()[0]![1]).toContain("was not delivered");
+		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ level: "error" }));
+	});
+
+	it("abandons as never ready when no description outcome shows up within the boot window after preparing", async () => {
+		const seen = script(() => prepared());
+		await expect(run()).resolves.toBe(false);
+		expect(seen.polls()).toBeGreaterThanOrEqual(MAX_WAIT_MS / 1_000);
+		expect(seen.polls()).toBeLessThanOrEqual(MAX_WAIT_MS / 1_000 + 2);
+		expect(handoffCalls()).toHaveLength(0);
+		expect(launcherCalls()[0]![1]).toContain("was not delivered");
+	});
+
+	it("abandons as restarted when a retry puts the task into a different preparation run", async () => {
+		const seen = script((poll) => preparingRun(poll === 1 ? RUN : "run-2"));
+		await expect(run()).resolves.toBe(false);
+		expect(seen.polls()).toBe(2);
+		expect(handoffCalls()).toHaveLength(0);
+		expect(launcherCalls()).toHaveLength(1);
+		expect(launcherCalls()[0]![1]).toContain("was restarted");
+	});
+
+	it("keeps the run binding after the outcome was taken: a retried send still abandons as restarted", async () => {
+		await settle();
+		sendMessageImmediately.mockImplementation(async (_task, _body, _target, _source, opts) => {
+			if (opts.subject !== HANDOFF_SUBJECT) return { status: "delivered", spilledPath: null };
+			throw new Error("inbox unavailable");
+		});
+		const seen = script((poll) => (poll === 1 ? prepared() : preparingRun("run-2")));
+		await expect(run()).resolves.toBe(false);
+		expect(seen.polls()).toBe(2);
+		expect(handoffCalls()).toHaveLength(1);
+		expect(launcherCalls()).toHaveLength(1);
+		expect(launcherCalls()[0]![1]).toContain("was restarted");
+	});
+
+	it("abandons as never ready when the send keeps failing, not as no agent", async () => {
+		await settle();
+		script(() => prepared());
+		sendMessageImmediately.mockImplementation(async (_task, _body, _target, _source, opts) => {
+			if (opts.subject === HANDOFF_SUBJECT) throw new Error("inbox unavailable");
+			return { status: "delivered", spilledPath: null };
+		});
+		await expect(run()).resolves.toBe(false);
+		expect(handoffCalls().length).toBeGreaterThan(1);
+		expect(launcherCalls()).toHaveLength(1);
+		expect(launcherCalls()[0]![1]).toContain("never became ready");
+		expect(pushCliToast).toHaveBeenCalledTimes(1);
+	});
+
+	it("stays silent when the task is being torn down", async () => {
+		getTask.mockResolvedValue(dev3Task({ runtimeState: { runtime: "tearing-down" } }));
+		await expect(run()).resolves.toBe(false);
+		expect(getTask).toHaveBeenCalledTimes(1);
+		expect(sendMessageImmediately).not.toHaveBeenCalled();
+		expect(pushCliToast).not.toHaveBeenCalled();
+		expect(pushCliAttention).not.toHaveBeenCalled();
+	});
+
+	it("abandons at once as no agent when failed preparation put the task back in To Do, and a relaunch delivers on its own", async () => {
+		getTask.mockResolvedValue(dev3Task({ status: "todo" }));
+		await expect(run()).resolves.toBe(false);
+		expect(getTask).toHaveBeenCalledTimes(1);
+		expect(handoffCalls()).toHaveLength(0);
+		expect(launcherCalls()).toHaveLength(1);
+		expect(launcherCalls()[0]![1]).toContain("no agent is running");
+
+		await settle("run-2");
+		script(() => prepared());
+		await expect(run({ launchRunId: "run-2" })).resolves.toBe(true);
+		expect(handoffCalls()).toHaveLength(1);
+	});
+
+	it("abandons as recovered on a taken-back folder: only the recovery note, no assignment again, no handoff", async () => {
+		markRecoveredLaunch("child-1234", true);
+		try {
+			const recover = () => queueHarnessLaunchPrompt(dev3Task({ description: RECOVERED_LAUNCH_NOTE }) as unknown as Task, { runId: RUN, withDescription: true });
+			script((poll) => (poll <= 2 ? preparingRun(RUN) : prepared()), { 3: recover });
+			await expect(run()).resolves.toBe(false);
+		} finally {
+			markRecoveredLaunch("child-1234", false);
+		}
+		expect(enqueueHarnessPrompt).toHaveBeenCalledTimes(1);
+		expect(enqueueHarnessPrompt).toHaveBeenCalledWith(expect.objectContaining({ description: RECOVERED_LAUNCH_NOTE }), RECOVERED_LAUNCH_NOTE, { first: true });
+		expect(takeLaunchPrompt(RUN)).toBe("queued");
+		expect(handoffCalls()).toHaveLength(0);
+		expect(launcherCalls()).toHaveLength(1);
+		expect(launcherCalls()[0]?.[1]).toContain("so the handoff note was not delivered and its assignment was not sent again");
+		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("interrupted run") }));
+	});
+
+	it("reports no agent, not a recovery, when a recovered start went back to To Do", async () => {
+		markRecoveredLaunch("child-1234", true);
+		try {
+			script((poll) => (poll <= 2 ? preparingRun(RUN) : dev3Task({ status: "todo" })));
+			await expect(run()).resolves.toBe(false);
+		} finally {
+			markRecoveredLaunch("child-1234", false);
+		}
+		expect(handoffCalls()).toHaveLength(0);
+		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("no agent is running") }));
 	});
 });

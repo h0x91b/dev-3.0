@@ -6,24 +6,24 @@
 import { getAgentHookTargetStatus } from "../../shared/agent-hooks";
 import { ACTIVE_STATUSES, type TaskStatus } from "../../shared/types";
 import { approvalSummary } from "./approvals";
-import { type LedgerRecord, pendingApproval, pendingQuestion, readLedger, latestRun, lastRunInterrupted } from "./ledger";
+import { questionState } from "./questions";
+import { type LedgerRecord, pendingApproval, readLedger, latestRun, lastRunInterrupted } from "./ledger";
 import { runLockLive } from "./lock";
 import { HARNESS_LOCK_TAKEN_OVER } from "./run-turn";
 import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 
+/** `open`: the agent's questions that wait for the user, which keep the card on them even while it works. */
 export type HarnessTurnChange =
-	| { kind: "started" }
+	| { kind: "started"; open?: string[] }
+	/** The running turn asked the user a question; it goes on, or waits for the answer. */
+	| { kind: "asked"; question: string }
 	/** The running turn asks the user before a call that can change things (H4b-2b); `started` again once answered. */
 	| { kind: "confirm"; approval: string }
-	/**
-	 * `question`: the turn settled on an `ask_user` question, which waits for the user; `carried`: one it was sent beside,
-	 * still waiting; `withdrawn`: the one it was sent beside, which the agent withdrew.
-	 */
-	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string; question?: string; carried?: boolean; withdrawn?: string; approval?: string }
-	/** The user dismissed the waiting `question` unanswered; `approval`: a parked batch still waits. */
-	| { kind: "question-closed"; question?: string; approval?: string }
+	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string; open?: string[]; approval?: string }
+	/** `question` was answered, dismissed or withdrawn; `approval`: a batch still waits for the user's decision. */
+	| { kind: "question-closed"; question: string; open?: string[]; approval?: string; running?: true }
 	/** No turn runs: what the ledger says about the last one. */
-	| { kind: "idle"; interrupted: boolean; everRan: boolean; question?: string; approval?: string };
+	| { kind: "idle"; interrupted: boolean; everRan: boolean; open?: string[]; approval?: string };
 
 export interface HarnessBoardMove {
 	status: TaskStatus;
@@ -54,16 +54,11 @@ function approvalReason(summary: string): string {
 	return `Approval needed: ${clipReason(summary)}`;
 }
 
-/** What a turn left waiting for the user, as the card's reason: its question, or its parked batch. */
-function waitingReason(change: { question?: string; approval?: string }): string | null {
-	if (change.question) return questionReason(change.question);
-	return change.approval ? approvalReason(change.approval) : null;
-}
-
-/** The badge reason a question raised that no longer waits after `change`: closed by the user, or withdrawn by the agent. */
+/** The badge reason a closed question raised, unless another open one reads the same. */
 export function closedQuestionReason(change: HarnessTurnChange): string | null {
-	if (change.kind === "question-closed") return change.question ? questionReason(change.question) : null;
-	return change.kind === "ended" && change.withdrawn ? questionReason(change.withdrawn) : null;
+	if (change.kind !== "question-closed") return null;
+	const reason = questionReason(change.question);
+	return change.open?.some((question) => questionReason(question) === reason) ? null : reason;
 }
 
 /** Why an ended turn needs the user, or null when it ended as asked. */
@@ -83,7 +78,9 @@ export function harnessTurnFailure(change: Extract<HarnessTurnChange, { kind: "e
 /** Where a card in `status` goes after `change`, or null to leave it. */
 export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus): HarnessBoardMove | null {
 	if (!ACTIVE_STATUSES.includes(status)) return null;
+	if (change.kind === "asked") return { status: "user-questions", attention: questionReason(change.question) };
 	if (change.kind === "started") {
+		if (change.open?.length) return { status: "user-questions" };
 		const target = getAgentHookTargetStatus("UserPromptSubmit", status, HARNESS_STOP_TARGET);
 		return target ? { status: target } : null;
 	}
@@ -94,23 +91,23 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 	if (change.kind === "ended") {
 		const failure = harnessTurnFailure(change);
 		if (failure) return { status: "user-questions", attention: failure };
-		// The question the user was already told about still waits: the card stays on it with no second alert.
-		if (change.carried && change.question) return change.approval ? { status: "user-questions", attention: approvalReason(change.approval) } : { status: "user-questions" };
-		const waiting = waitingReason(change);
-		if (waiting) return { status: "user-questions", attention: waiting };
+		if (change.approval) return { status: "user-questions", attention: approvalReason(change.approval) };
+		// The user was told about each question as it was asked: the card stays on them with no second alert.
+		if (change.open?.length) return { status: "user-questions" };
 		const target = getAgentHookTargetStatus("Stop", status, HARNESS_STOP_TARGET);
 		return target ? { status: target } : null;
 	}
 	if (change.kind === "question-closed") {
-		// Nothing else waits on the user: the card leaves Has Questions as if the turn had ended on no question.
-		return status === "user-questions" && !change.approval ? { status: HARNESS_STOP_TARGET } : null;
+		// Nothing else waits on the user: the card goes where the turn, or its end, would have put it.
+		if (status !== "user-questions" || change.approval || change.open?.length) return null;
+		return { status: change.running ? "in-progress" : HARNESS_STOP_TARGET };
 	}
 	// Only a card that claims a turn is running can be wrong about it.
 	if (status !== "in-progress") return null;
 	if (change.interrupted) return { status: "user-questions", attention: "dev3 stopped during the harness turn: send a message to go on" };
+	if (change.approval) return { status: "user-questions", attention: approvalReason(change.approval) };
 	// dev3 died after the turn recorded its question and before the card moved (review 2576 N3).
-	const waiting = waitingReason(change);
-	if (waiting) return { status: "user-questions", attention: waiting };
+	if (change.open?.length) return { status: "user-questions", attention: questionReason(change.open[change.open.length - 1]) };
 	return { status: change.everRan ? HARNESS_STOP_TARGET : "user-questions" };
 }
 
@@ -122,13 +119,13 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 export function harnessIdleState(dir: string, read: (dir: string) => LedgerRecord[] = readLedger): Extract<HarnessTurnChange, { kind: "idle" }> | null {
 	const records = read(dir);
 	if (latestRun(records)?.planned || runLockLive(dir)) return null;
-	const question = pendingQuestion(records)?.question;
+	const open = questionState(records).open.map((each) => each.question);
 	const approval = approvalSummary(pendingApproval(records)?.calls);
 	return {
 		kind: "idle",
 		interrupted: lastRunInterrupted(records),
 		everRan: records.some((record) => record.type === "run-start"),
-		...(question ? { question } : {}),
+		...(open.length ? { open } : {}),
 		...(approval ? { approval } : {}),
 	};
 }

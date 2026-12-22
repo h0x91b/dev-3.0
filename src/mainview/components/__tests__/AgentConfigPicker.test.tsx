@@ -21,6 +21,7 @@ vi.mock("../../rpc", () => ({
 }));
 
 import AgentConfigPicker, { type AgentConfigSelection } from "../AgentConfigPicker";
+import { api } from "../../rpc";
 import { I18nProvider } from "../../i18n";
 import type { CodingAgent } from "../../../shared/types";
 
@@ -165,6 +166,37 @@ describe("AgentConfigPicker", () => {
 		expect(text(mode())).toBe("Bypass · X-High");
 	});
 
+	it("filters the open Model list by what the user types", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		render(<Harness initial={{ agentId: "builtin-claude", configId: "fable-bypass-xhigh" }} onChange={onChange} />);
+
+		await user.click(model());
+		const search = screen.getByPlaceholderText("Search models…");
+		await user.type(search, "opus");
+		const rows = screen.getAllByRole("option").map((o) => o.textContent?.trim());
+		expect(rows).toEqual(["Opus 4.8", "+ Connect a provider…"]);
+
+		await user.keyboard("{Enter}");
+		expect(onChange).toHaveBeenLastCalledWith({ agentId: "builtin-claude", configId: "opus-bypass-xhigh" });
+	});
+
+	it("does not match a locked model's price note, only the names and providers rows show", async () => {
+		const user = userEvent.setup();
+		// No provider connected: the open-source rows show "$N/M vs Fable 5" in place of a provider.
+		const catalogGet = vi.mocked(api.request.modelCatalogGet);
+		const connected = await catalogGet();
+		catalogGet.mockResolvedValue({ providers: [], models: [] } as never);
+		onTestFinished(() => void catalogGet.mockResolvedValue(connected));
+		render(<Harness initial={{ agentId: "builtin-claude", configId: "fable-auto-medium" }} />);
+
+		await user.click(model());
+		await waitFor(() => expect(screen.getAllByRole("option").some((o) => /vs Fable/.test(o.textContent ?? ""))).toBe(true));
+		await user.type(screen.getByPlaceholderText("Search models…"), "fable");
+		const rows = screen.getAllByRole("option").map((o) => o.textContent?.trim());
+		expect(rows).toEqual(["Fable 5", "+ Connect a provider…"]);
+	});
+
 	it("shows the field labels by default (Settings and single-picker dialogs)", () => {
 		render(<Harness initial={{ agentId: "builtin-claude", configId: "fable-auto-medium" }} />);
 		const label = document.querySelector('label[for="test-harness"]');
@@ -179,7 +211,7 @@ describe("AgentConfigPicker", () => {
 		expect(document.querySelector('label[for="test-model"]')?.className).toContain(
 			"[@container_(min-width:34rem)]:sr-only",
 		);
-		expect(screen.getByRole("combobox", { name: "Model" })).toBe(model());
+		expect(screen.getByRole("button", { name: "Model" })).toBe(model());
 	});
 
 	it("changing Mode updates only the config id", async () => {
@@ -245,6 +277,50 @@ describe("AgentConfigPicker", () => {
 			const rows = Array.from(overlays[overlays.length - 1]?.querySelectorAll("button") ?? []);
 			const builtin = rows.find((b) => b.textContent?.includes("GPT-5.5"));
 			expect(builtin?.textContent).not.toContain("OpenRouter");
+		});
+
+		it("finds a row by the provider caption it shows", async () => {
+			const user = userEvent.setup();
+			render(<RoutedHarness />);
+			await waitFor(() => expect(text(model())).toContain("OpenRouter"));
+
+			await user.click(model());
+			await user.type(screen.getByPlaceholderText("Search models…"), "openrouter");
+			const rows = screen.getAllByRole("option").map((o) => o.textContent ?? "");
+			expect(rows.some((r) => r.includes("DS-Flash"))).toBe(true);
+			expect(rows.some((r) => r.includes("GPT-5.5"))).toBe(false);
+		});
+
+		it("keeps Connect a provider reachable when the query matches no model", async () => {
+			const user = userEvent.setup();
+			render(<RoutedHarness />);
+			await waitFor(() => expect(text(model())).toContain("OpenRouter"));
+
+			await user.click(model());
+			await user.type(screen.getByPlaceholderText("Search models…"), "kimi");
+			expect(screen.getAllByRole("option").map((o) => o.textContent?.trim())).toEqual(["+ Connect a provider…"]);
+			expect(screen.getByText("No model matches")).toBeInTheDocument();
+		});
+
+		it("does not open Connect a provider on Enter when the query matches no model", async () => {
+			const user = userEvent.setup();
+			render(<RoutedHarness />);
+			await waitFor(() => expect(text(model())).toContain("OpenRouter"));
+
+			await user.click(model());
+			await user.type(screen.getByPlaceholderText("Search models…"), "kimi{Enter}");
+			expect(screen.queryByRole("heading", { name: "Connect a provider" })).toBeNull();
+			expect(screen.getByRole("option", { name: "+ Connect a provider…" })).toBeInTheDocument();
+		});
+
+		it("does not match the Connect row's internal value", async () => {
+			const user = userEvent.setup();
+			render(<RoutedHarness />);
+			await waitFor(() => expect(text(model())).toContain("OpenRouter"));
+
+			await user.click(model());
+			await user.type(screen.getByPlaceholderText("Search models…"), "dev3connect");
+			expect(screen.getByText("No model matches")).toBeInTheDocument();
 		});
 	});
 });

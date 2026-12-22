@@ -190,6 +190,17 @@ describe("loadTaskWatchSnapshot", () => {
 		expect(snap.items.some((i) => i.taskId === "grand-0001")).toBe(false);
 	});
 
+	it("resolves what a task depends on across boards, live, and never mixes boards up", async () => {
+		const dependsOn = new Map([[`${A.id}:quiet-0001`, [
+			{ projectId: B.id, taskId: "merged-001" }, { projectId: B.id, taskId: "done-00001" }, { projectId: A.id, taskId: "exited-001" }, { projectId: A.id, taskId: "never-was1" },
+		]], [`${B.id}:exited-001`, [{ projectId: A.id, taskId: "quiet-0001" }]]]);
+		const snap = await loadTaskWatchSnapshot({ parentRef: "parent-1", now: NOW, watchMemory: async () => ({ followed: [], muted: new Set(), dependsOn }) });
+		expect(snap.items.find((i) => i.taskId === "quiet-0001")?.dependencies?.map(({ ref, state }) => [ref, state])).toEqual([
+			["seq:bbbbbbbb/3", "merged"], ["seq:bbbbbbbb/4", "done"], ["seq:11", "open"], ["seq:aaaaaaaa/0", "gone"],
+		]);
+		expect(snap.items.find((i) => i.taskId === "exited-001")?.dependencies).toBeUndefined();
+	});
+
 	it("scopes a bare seq to the given board and throws a typed error for a missing parent", async () => {
 		const snap = await loadTaskWatchSnapshot({ parentRef: "seq:3", projectId: B.id, now: NOW });
 		expect(snap.parent.taskId).toBe("merged-001");

@@ -10,6 +10,7 @@ import type { CustomColumn, Task, TaskStatus, TaskType } from "./types";
 import { STATUS_LABELS, isTaskAgentExited, isTaskDisconnected, taskCompletesManually } from "./types";
 import { isDev3Variant } from "./dev3-agent";
 import type { WatchMemoryOverlay } from "./task-watch-memory";
+import type { WatchDependency } from "./task-watch-obligations";
 
 export const TASK_WATCH_SNAPSHOT_VERSION = 1;
 
@@ -137,6 +138,8 @@ export interface TaskWatchItem {
 	events: WatchEventRef[];
 	/** What the parent remembers about this task (task watch memory); absent when it remembers nothing. */
 	memory?: WatchMemoryOverlay;
+	/** Tasks this one waits for: the parent's memo and its own "start after" condition. Absent when none. */
+	dependencies?: WatchDependency[];
 }
 
 /** A pending approval dialog that concerns the watched task. */
@@ -522,6 +525,7 @@ function memorySummary(memory: WatchMemoryOverlay, nowMs: number): string {
 	if (memory.nextCheckDue) parts.push("check due");
 	else if (memory.nextCheck && !memory.closed) parts.push(`check in ${timeLeft(memory.nextCheck)}`);
 	if (memory.expectation) parts.push(`expect "${memory.expectation}"`);
+	if (memory.nextAction) parts.push(`next "${memory.nextAction}"`);
 	return parts.join(" · ");
 }
 
@@ -542,7 +546,7 @@ export function formatWatchLine(item: TaskWatchItem, nowMs: number): string {
 		const info = item.conditions.find((c) => c.kind === "stale-prompt" || c.kind === "agent-disconnected" || c.kind === "hibernated");
 		if (info) what += ` · ${info.reason}`;
 	}
-	const memo = item.memory ? memorySummary(item.memory, nowMs) : "";
+	const memo = [...(item.dependencies ?? []).map(({ ref: on, state }) => `depends on <${on}> (${state})`), item.memory ? memorySummary(item.memory, nowMs) : ""].filter(Boolean).join(" · ");
 	return `${mark} ${ref.padEnd(14)} ${clip(item.title, 32).padEnd(32)}  ${where.padEnd(34)}  ${clip(what, 140)}${memo ? ` · ${clip(memo, 120)}` : ""}`;
 }
 

@@ -170,6 +170,18 @@ describe("Task Watch wake across the snapshot, memory and notify lanes", () => {
 		await advance(5_000);
 		expect(sent).toHaveLength(2);
 
+		// Everything handled, yet what is still owed reaches the coordinator's context, once, from the files on disk.
+		await cli("set", ["seq:3"], { hold: "user", reason: "direct publication", "depends-on": "seq:2" });
+		await cli("ack", ["seq:3"], { all: "true" });
+		const { coordinatorObligations } = await import("../coordinator-obligations");
+		const coord = (JSON.parse(readFileSync(tasksFile(), "utf8")) as Task[]).find((each) => each.id === COORD)!;
+		const owed = await coordinatorObligations(coord);
+		expect(owed).toMatch(/- <seq:3> in review .* · waits on user <1m: "direct publication" · depends on <seq:2> \(open\)/);
+		expect(owed).not.toContain("Task 3");
+		expect(await coordinatorObligations(coord)).toBe("");
+		(await import("../coordinator-board-baselines")).clearBoardBaselines();
+		expect(await coordinatorObligations(coord)).toContain("<seq:3>");
+
 		// Off: a new exit goes nowhere.
 		await cli("notify", ["off"]);
 		patchTask(QUIET, { agentExitedAt: new Date(clock.t).toISOString() });

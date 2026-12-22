@@ -10,6 +10,7 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
 import { AccountFilesRefused, configCommandRefusal, createAccountRuntime, signedInModels, signOutWithoutRuntime } from "../harness/account-dir";
+import { type AnthropicCatalogState, applyAnthropicCatalog, applyAnthropicFloor } from "../harness/anthropic-catalog";
 import { applyBedrockFloor } from "../harness/bedrock-catalog";
 import { applyChatgptCatalogs, catalogFailureReason, type ChatgptCatalogState } from "../harness/chatgpt-catalog";
 import {
@@ -22,15 +23,23 @@ import {
 	type HostToWorker,
 	type WorkerToHost,
 } from "../harness/protocol";
+import { cappedModel, forgetContextCaps, readContextCaps } from "../harness/context-cap";
+import { subscriptionProviders } from "../harness/meter";
+import { isChatgptAstra } from "../../shared/harness-context-limits";
 import { probeMcpServer } from "../harness/mcp-turn";
 import { runSignIn, type SignInHandle, type SignInRuntime, signInProviders } from "../harness/sign-in-runner";
 import { type HarnessTurnHandle, type PiModule, startHarnessTurn } from "../harness/turn";
+import type { HarnessAskCall, HarnessAskReply } from "../harness/ask-user";
+import { HostCalls } from "../harness/host-calls";
+import { type HarnessOfferCall, type HarnessOfferReply, OFFER_CALL_TIMEOUT_MS } from "../harness/offer-tool";
 import { TaskWatchCalls } from "../harness/task-watch-tool";
 import { inheritWorkerEnvInSpawns } from "../harness/worker-spawn-env";
 
 const config = workerData as HarnessWorkerData;
 const live = new Map<string, HarnessTurnHandle>();
 const taskWatchCalls = new TaskWatchCalls((message) => post(message));
+const askCalls = new HostCalls<HarnessAskCall, HarnessAskReply>("ask", (message) => post({ type: "ask-user", ...message }), (error) => ({ ok: false, error }));
+const offerCalls = new HostCalls<HarnessOfferCall, HarnessOfferReply>("offer", (message) => post({ type: "message-offer", ...message }), (error) => ({ ok: false, error }), OFFER_CALL_TIMEOUT_MS);
 /** Turns waiting for pi to load. An abort that arrives meanwhile is kept, not dropped. */
 const loading = new Map<string, HarnessSteer[]>();
 const abortedWhileLoading = new Set<string>();
@@ -38,6 +47,7 @@ let piModule: Promise<PiModule> | null = null;
 let turnsServed = 0;
 /** This account's ChatGPT model lists, shared by its listings and turns (`chatgpt-catalog.ts`). */
 const chatgptCatalog: ChatgptCatalogState = {};
+const anthropicCatalog: AnthropicCatalogState = {};
 const onCatalogError = (error: unknown) => post({ type: "catalog-error", reason: catalogFailureReason(error) });
 let sessionsCreated = 0;
 let sessionsCollected = 0;
@@ -105,10 +115,16 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 	}
 	try {
 		const runtime = await createAccountRuntime(pi.ModelRuntime, config.agentDir);
-		await applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: true, onError: onCatalogError });
+		await Promise.all([
+			applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: true, onError: onCatalogError }),
+			applyAnthropicCatalog(runtime, anthropicCatalog, { onError: onCatalogError }),
+		]);
 		applyBedrockFloor(runtime);
 		const available = await runtime.getAvailable();
-		return { models: signedInModels(available, (provider) => runtime.getProviderAuthStatus(provider)).map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id, ...(model.contextWindow > 0 ? { contextWindow: model.contextWindow } : {}), ...(model.reasoning ? { thinkingLevels: pi.getSupportedThinkingLevels(model) } : {}), ...(model.input?.includes("image") ? { images: true as const } : {}) })) };
+		const subscriptions = await subscriptionProviders(() => runtime.listCredentials());
+		const caps = readContextCaps(config.agentDir);
+		const listed = signedInModels(available, (provider) => runtime.getProviderAuthStatus(provider)).map((model) => (isChatgptAstra(model, subscriptions) ? { ...cappedModel(model, caps), chatgptAstra: true as const } : { ...model, chatgptAstra: undefined }));
+		return { models: listed.map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id, ...(model.contextWindow > 0 ? { contextWindow: model.contextWindow } : {}), ...(model.reasoning ? { thinkingLevels: pi.getSupportedThinkingLevels(model) } : {}), ...(model.input?.includes("image") ? { images: true as const } : {}), ...(model.chatgptAstra ? { chatgptAstra: true as const } : {}) })) };
 	} catch (error) {
 		return { error: String((error as Error)?.message ?? error) };
 	}
@@ -135,6 +151,14 @@ async function handleSignIn(request: Extract<HostToWorker, { op: `sign-${string}
 		else cancelledEarly.add(request.loginId);
 		return;
 	}
+	const forgetCaps = (providerId: string) => {
+		try {
+			forgetContextCaps(config.agentDir, providerId);
+		} catch (error) {
+			post({ type: "stray-error", error: `The learnt context limits were not cleared: ${String(error)}` });
+		}
+	};
+	if (request.op === "sign-out") forgetCaps(request.providerId);
 	let runtime: SignInRuntime;
 	try {
 		runtime = await signInRuntime();
@@ -175,7 +199,10 @@ async function handleSignIn(request: Extract<HostToWorker, { op: `sign-${string}
 	} else if (cancelledEarly.delete(request.loginId)) {
 		post({ type: "sign-in-done", loginId: request.loginId, ok: false, cancelled: true });
 	} else {
-		const handle = runSignIn(runtime, request, post);
+		const handle = runSignIn(runtime, request, (message) => {
+			if (message.type === "sign-in-done" && message.ok) forgetCaps(request.providerId);
+			post(message);
+		});
 		signIns.set(request.loginId, handle);
 		await handle.done;
 		signIns.delete(request.loginId);
@@ -247,6 +274,14 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		taskWatchCalls.reply(request.callId, request.reply);
 		return;
 	}
+	if (request.op === "ask-user-reply") {
+		askCalls.reply(request.callId, request.reply);
+		return;
+	}
+	if (request.op === "message-offer-reply") {
+		offerCalls.reply(request.callId, request.reply);
+		return;
+	}
 	if (request.op === "stats") {
 		post({ type: "stats", stats: await collectStats() });
 		return;
@@ -307,9 +342,12 @@ parentPort?.on("message", async (request: HostToWorker) => {
 			},
 			whileLoadingCode,
 			onConfirm: (message) => post({ ...message, runId }),
+			askUser: (call) => askCalls.call(runId, call),
 			...(request.request.taskWatch ? { callTaskWatch: (call: Parameters<TaskWatchCalls["call"]>[1]) => taskWatchCalls.call(runId, call) } : {}),
+			...(request.request.messageOffers ? { callOffer: (call: HarnessOfferCall) => offerCalls.call(runId, call) } : {}),
 			prepareRuntime: async (runtime) => {
 				await applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: false, onError: onCatalogError });
+				applyAnthropicFloor(runtime);
 				applyBedrockFloor(runtime);
 			},
 		},
@@ -319,6 +357,8 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	const result = await handle.done;
 	live.delete(runId);
 	taskWatchCalls.endRun(runId);
+	askCalls.endRun(runId);
+	offerCalls.endRun(runId);
 	turnsServed += 1;
 	post({ type: "result", runId, result });
 });

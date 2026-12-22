@@ -1,5 +1,6 @@
 import { statSync } from "node:fs";
 import type { ContinuationPoint } from "./ledger";
+import { imageRefusal } from "./image-refusal";
 import type { PiModule } from "./turn";
 
 export const CONTINUATION_MESSAGE = "dev3: You were interrupted mid-task. I don't know which actions finished. Check where you left off and what actually happened, then continue from there without repeating completed work.";
@@ -31,13 +32,15 @@ export function canContinue(manager: Manager, point: ContinuationPoint, cwd: str
 	if (index < 0) return false;
 	const tail = branch.slice(index + 1);
 	if (tail.filter(e => e.type === "message" && e.message.role === "user").length !== (point.steers?.length ?? 0)) return false;
-	return tail.every(entry => {
+	// A refused image dev3 left out: a later call in the same run shows the turn went on past it.
+	const wentOn = (index: number) => tail.slice(index + 1).some(e => e.type === "message" && e.message.role === "assistant" && e.message.stopReason === "toolUse");
+	return tail.every((entry, index) => {
 		if (entry.type === "branch_summary") return false;
 		if (entry.type !== "message") return true;
 		const m = entry.message;
 		if (m.role === "user" || m.role === "system" || m.role === "toolResult") return true;
+		if (m.role === "assistant" && m.stopReason === "error" && m.content.length === 0 && imageRefusal(m.errorMessage) && wentOn(index)) return true;
 		if (m.role !== "assistant" || m.stopReason === "error" || m.stopReason === "aborted") return false;
-		const calls = m.content.filter(block => block.type === "toolCall");
-		return calls.length > 0 && !calls.some(call => call.name === "ask_user");
+		return m.content.some(block => block.type === "toolCall");
 	});
 }

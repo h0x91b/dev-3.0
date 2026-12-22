@@ -24,7 +24,7 @@ const request = vi.hoisted(() => ({
 	taskPaneState: vi.fn(),
 	getHarnessConversation: vi.fn(),
 	getTaskReview: vi.fn().mockResolvedValue(null),
-	listHarnessSkills: vi.fn().mockResolvedValue([]),
+	listHarnessSkills: vi.fn().mockResolvedValue({ scope: "own:", skills: [] }),
 	listHarnessModels: vi.fn().mockResolvedValue([]),
 	listRecalledHarnessSteers: vi.fn().mockResolvedValue([]),
 	getHarnessUsage: vi.fn(() => new Promise(() => {})),
@@ -70,8 +70,8 @@ const second = harnessConversationKey(task.id, "second");
 
 function conversation(overrides: Partial<HarnessConversation> = {}): HarnessConversation {
 	return {
-		messages: [], truncated: false, runningRunId: null, runningMessage: null, runStarts: {}, runStats: {},
-		interrupted: false, newerVersion: false, queued: 0, question: null, approval: null, extensionFailure: null,
+		messages: [], truncated: false, sessionId: "session-1", runningRunId: null, runningMessage: null, runStarts: {}, runStats: {},
+		interrupted: false, newerVersion: false, queued: 0, questions: { open: [], settled: [] }, approval: null, extensionFailure: null,
 		unsentTurn: null, queue: { items: [], together: true, held: false, waitsFor: null },
 		composer: {
 			account: { id: "fake", label: "Fake", email: null, signedIn: true, status: "ready" },

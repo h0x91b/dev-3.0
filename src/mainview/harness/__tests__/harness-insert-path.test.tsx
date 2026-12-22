@@ -26,7 +26,7 @@ const choice = { accountId: "acc-1", model: { provider: "fake", id: "fake" }, th
 function conversation(over: Partial<HarnessConversation> = {}): HarnessConversation {
 	return {
 		messages: [],
-		truncated: false,
+		truncated: false, sessionId: "session-1",
 		runningRunId: null,
 		runningMessage: null,
 		runStarts: {},
@@ -35,7 +35,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		newerVersion: false,
 		queued: 0,
 		queue: { items: [], together: true, held: false, waitsFor: null },
-		question: null,
+		questions: { open: [], settled: [] },
 		approval: null,
 		extensionFailure: null,
 		unsentTurn: null,
@@ -65,7 +65,7 @@ beforeEach(() => {
 	_resetComposerMemory();
 	request.getHarnessConversation.mockResolvedValue(conversation());
 	request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake", name: "Fake" }]);
-	request.listHarnessSkills.mockResolvedValue([]);
+	request.listHarnessSkills.mockResolvedValue({ scope: "own:", skills: [] });
 	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [] });
 	request.getHarnessUsage.mockResolvedValue({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0 });
 });

@@ -504,6 +504,8 @@ archive (H4c). *Built: see `decisions/2026/12/12/dev3-conversation-retention.md`
     untouched; nested calls (`ctx.executeTool`) are not bound. Contract cases with `rewrite-bash.ts`, live and parked.
     Blocked, declined and held calls render as "Not run", never as a failure (W2, N5); a call summary is escaped
     (`visibleSummary`) before it reaches the board, a toast or an aria-live announcement (W3).
+- **Questions** (superseded on 2026-12-22 by `decisions/2026/12/22/ask-user-async-by-default.md`: async by default, several open, no cut after the
+  question; what follows is the first version):
 - **Questions:** dev3's built-in extension registers `ask_user` (`model-only`, `terminate`), with the same
   batch rule. Its options render as host UI, and the answer becomes the next message.
   *H4b-1 (built):* `askUserExtension` (`harness/turn.ts`) registers the tool. At an assistant message's end, a

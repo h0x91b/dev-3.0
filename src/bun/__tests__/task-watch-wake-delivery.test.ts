@@ -102,7 +102,7 @@ const native = { agentId: "builtin-dev3" } as Partial<Task>;
 const exitedChild: WakeTargetInput = {
 	key: `${project.id}:child-1`, ref: "seq:3088", closed: false, status: "in-progress", reviewTask: false, manualCompletion: false, lastReportAt: null, prNumber: null,
 	conditions: [{ id: "agent-exited", version: "2026-12-21T11:59:00.000Z", kind: "agent-exited", actionable: true, since: "2026-12-21T11:59:00.000Z" }],
-	memory: { hold: false, snoozed: false, snoozeUntil: null, nextCheck: null, acked: new Set(), muted: false },
+	memory: { hold: false, holdOnUser: false, snoozed: false, snoozeUntil: null, nextCheck: null, acked: new Set(), muted: false },
 };
 
 /** Start the live engine with no immediate pass, then drive it by a board save as the app would. */
@@ -259,6 +259,8 @@ describe("wakeParentStateOf", () => {
 		expect(wakeParentStateOf(coordinator({ ...terminal, runtimeState: { runtime: "idle", updatedAt: 0 } } as Partial<Task>))).toBe("no-live-agent");
 		expect(wakeParentStateOf(coordinator({ ...terminal, draft: true }))).toBe("no-live-agent");
 		expect(wakeParentStateOf(coordinator({ ...terminal, status: "todo" }))).toBe("no-live-agent");
-		expect(wakeParentStateOf(coordinator({ ...native, status: "user-questions" }))).toBe("waiting-on-user");
+		expect(wakeParentStateOf(coordinator({ ...terminal, status: "user-questions" }))).toBe("waiting-on-user");
+		// Its open question holds nothing back; `wakeParentLiveState` reads what does from its ledger.
+		expect(wakeParentStateOf(coordinator({ ...native, status: "user-questions" }))).toBe("receivable");
 	});
 });

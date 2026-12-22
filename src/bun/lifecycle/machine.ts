@@ -843,7 +843,7 @@ export function transition(state: LifecycleState, event: LifecycleEvent): Transi
 					...(!event.columnReserved
 						? [effect({ type: "notifyStatusChange", from: event.origin.status, to: state.column.status })]
 						: []),
-					...(event.origin.status === "todo" ? [effect({ type: "queueLaunchPrompt" })] : []),
+					effect({ type: "queueLaunchPrompt", runId: event.runId, withDescription: event.origin.status === "todo" }),
 					effect({ type: "launchColumnAgent", column: state.column }),
 				],
 			};

@@ -1,5 +1,7 @@
 # A message beside a waiting ask_user question is not its answer
 
+Superseded on 2026-12-22 by `decisions/2026/12/22/ask-user-async-by-default.md`: a question no longer ends the turn, several can be open, each has its own ledger record and id, and Tab and unsigned traffic no longer wait. Still true: only the card answers.
+
 Superseded in part on 2026-12-21 by `decisions/2026/12/21/harness-agent-messages-beside-waiting-question.md`: other agents' signed messages no longer wait for the answer; they go beside the question too, with a note naming them another agent's. Tab and unsigned traffic still wait.
 
 ## Context

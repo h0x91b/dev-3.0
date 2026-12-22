@@ -36,7 +36,7 @@ const choice = { accountId: "acc-1", model: { provider: "fake", id: "fake-markdo
 function conversation(over: Partial<HarnessConversation> = {}): HarnessConversation {
 	return {
 		messages: [],
-		truncated: false,
+		truncated: false, sessionId: "session-1",
 		runningRunId: null,
 		runningMessage: null,
 		runStarts: {},
@@ -45,7 +45,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		newerVersion: false,
 		queued: 0,
 		queue: { items: [], together: true, held: false, waitsFor: null },
-		question: null,
+		questions: { open: [], settled: [] },
 		approval: null,
 		extensionFailure: null,
 		unsentTurn: null,
@@ -111,7 +111,7 @@ beforeEach(() => {
 	writeText.mockReset().mockResolvedValue(undefined);
 	Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
 	request.listHarnessModels.mockResolvedValue([]);
-	request.listHarnessSkills.mockResolvedValue([]);
+	request.listHarnessSkills.mockResolvedValue({ scope: "own:", skills: [] });
 	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [] });
 	request.getHarnessUsage.mockResolvedValue({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0, freedTokens: 0, contextFreed: 0 });
 });

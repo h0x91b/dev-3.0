@@ -3,7 +3,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, 
 import { useT } from "../i18n";
 import { HARNESS_COLUMN } from "./column";
 
-/** One decision the agent waits on: a parked batch (`approval`) or a question (`question:<call id>`). */
+/** One decision the agent waits on: a parked batch (`approval`) or a question (`question:<id>`). */
 export interface DockedDecision {
 	key: string;
 	label: string;
@@ -11,7 +11,7 @@ export interface DockedDecision {
 }
 
 export const APPROVAL_DECISION = "approval";
-export const questionDecision = (toolCallId: string): string => `question:${toolCallId}`;
+export const questionDecision = (id: string): string => `question:${id}`;
 
 /** Lets a card focused from the keyboard keep its ring, which `tabindex="-1"` otherwise drops. */
 export const REVEAL_FOCUS_ATTR = "data-reveal-focus";
@@ -51,7 +51,7 @@ export function focusDecisionCard(card: HTMLElement): void {
 }
 
 /**
- * The stream's one line while the agent waits on the user (direction C): how many decisions, and where they are.
+ * The stream's one line while something waits on the user (direction C): how many decisions, and where they are.
  * It sits at the end of the turn; a click focuses the dock's card in front, never switching the tab the user chose.
  */
 export function DecisionMarker({ taskId, count }: { taskId: string; count: number }) {
@@ -73,7 +73,7 @@ export function DecisionMarker({ taskId, count }: { taskId: string; count: numbe
 
 /**
  * The decisions a dev3 conversation waits on, above its composer so none scrolls away: one at a time, a tab
- * each when two wait. Never dismissed and never focused on its own; answering one moves focus to the next,
+ * each when several wait. Never dismissed and never focused on its own; answering one moves focus to the next,
  * or to the composer when none is left.
  */
 export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; decisions: readonly DockedDecision[]; onEmpty: () => void }) {
@@ -124,6 +124,11 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 			shows.delete(taskId);
 		};
 	}, [taskId]);
+
+	// With many open, the tabs scroll sideways: the one in front is never the one out of sight.
+	useLayoutEffect(() => {
+		if (active) root.current?.querySelector<HTMLElement>(`[data-decision-tab="${CSS.escape(active)}"]`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+	}, [active]);
 
 	useLayoutEffect(() => {
 		if (!focusKey) return;
@@ -183,7 +188,7 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 					{tabbed ? t("harness.dockTitleCount", { count: String(decisions.length) }) : t("harness.dockTitle")}
 				</h3>
 				{tabbed && (
-					<div role="tablist" aria-label={t("harness.dockTitle")} className="flex min-w-0 gap-1.5">
+					<div role="tablist" aria-label={t("harness.dockTitle")} className="-m-0.5 flex min-w-0 gap-1.5 overflow-x-auto p-0.5 [scrollbar-width:none]">
 						{decisions.map((decision, index) => {
 							const selected = decision.key === active;
 							return (
@@ -196,7 +201,7 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 									aria-controls={`${id}-panel-${index}`}
 									tabIndex={selected ? 0 : -1}
 									data-decision-tab={decision.key}
-									className={`${FOCUS_RING} ${decision.key === APPROVAL_DECISION ? "shrink-0" : "min-w-0"} flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors ${selected ? "border-warning/60 bg-warning/10 font-medium text-warning-strong" : "border-edge text-fg-2 hover:border-edge-active hover:text-fg"}`}
+									className={`${FOCUS_RING} ${decision.key === APPROVAL_DECISION ? "shrink-0" : "min-w-28 max-w-72"} flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors ${selected ? "border-warning/60 bg-warning/10 font-medium text-warning-strong" : "border-edge text-fg-2 hover:border-edge-active hover:text-fg"}`}
 									onClick={() => setPicked(decision.key)}
 									onKeyDown={(event) => onTabKey(event, index)}
 								>

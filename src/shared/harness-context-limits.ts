@@ -5,6 +5,10 @@
 export interface HarnessContextLimits {
 	soft: number;
 	hard: number;
+	/** Where a cleanup that started at `soft` ends; absent: half the soft limit. */
+	target?: number;
+	/** Compact on reaching `hard`; absent: only past it, as pi compares. */
+	atHard?: true;
 }
 
 /** Warn at 80 %, compact at 95 %: on a window under ~328k pi's reserve floor moves the compaction point lower ({@link effectiveHard}). */
@@ -44,6 +48,30 @@ export interface ModelFamilyLimits {
 	matches: (modelId: string) => boolean;
 	softTokens: number;
 	hardTokens: number;
+	/** Where a cleanup ends; absent: half the soft limit. */
+	targetTokens?: number;
+	/** pi compacts on reaching `hardTokens`, not one token later. */
+	atHard?: true;
+}
+
+/**
+ * GPT-6.3 Astra on a ChatGPT sign-in. The backend's 272k is the window it suggests, not the most it takes (its list
+ * names a larger `max_context_window`), so dev3 runs a window of its own and manages the context at fixed token counts.
+ */
+export const CHATGPT_ASTRA_ID = "gpt-6.3-astra";
+export const CHATGPT_ASTRA_WINDOW = 600_000;
+export const CHATGPT_ASTRA_LIMITS: ModelFamilyLimits = {
+	family: "GPT-6.3 Astra (ChatGPT)",
+	matches: (id) => id === CHATGPT_ASTRA_ID,
+	softTokens: 350_000,
+	hardTokens: 400_000,
+	targetTokens: 160_000,
+	atHard: true,
+};
+
+/** Whether a model is GPT-6.3 Astra reached through a ChatGPT sign-in; `subscriptions`: the providers signed in that way. */
+export function isChatgptAstra(model: { provider: string; id: string }, subscriptions: ReadonlySet<string>): boolean {
+	return CHATGPT_ASTRA_LIMITS.matches(model.id) && (model.provider === "openai" || model.provider === "openai-codex") && subscriptions.has(model.provider);
 }
 
 export const MODEL_FAMILY_LIMITS: readonly ModelFamilyLimits[] = [
@@ -53,13 +81,15 @@ export const MODEL_FAMILY_LIMITS: readonly ModelFamilyLimits[] = [
 
 /**
  * The family whose token limits a `provider/id` model runs on in a window: only one where pi, after its reserve floor,
- * can still compact at the family's hard limit. So the 272k listings of GPT Astra run on the account's values.
+ * can still compact at the family's hard limit. So the 272k listings of GPT Astra run on the account's values. With
+ * `chatgptAstra` only that route's own limits count, never the family of the other Astra listings.
  */
-export function modelFamily(modelKey: string | null, contextWindow: number | null | undefined): ModelFamilyLimits | null {
+export function modelFamily(modelKey: string | null, contextWindow: number | null | undefined, chatgptAstra = false): ModelFamilyLimits | null {
 	const slash = modelKey?.indexOf("/") ?? -1;
 	if (!modelKey || slash < 0 || !contextWindow) return null;
 	const id = modelKey.slice(slash + 1);
-	return MODEL_FAMILY_LIMITS.find((family) => family.matches(id) && contextWindow >= familyMinWindow(family)) ?? null;
+	const families = chatgptAstra ? [CHATGPT_ASTRA_LIMITS] : MODEL_FAMILY_LIMITS;
+	return families.find((family) => family.matches(id) && contextWindow >= familyMinWindow(family)) ?? null;
 }
 
 /** The smallest window a family's limits apply on: its hard limit plus pi's reserve floor. */
@@ -78,6 +108,8 @@ export interface ModelLimitsOptions {
 	defaults?: HarnessContextLimits;
 	/** False for the limits a session ran on before it recorded any: those were written without family limits. */
 	families?: boolean;
+	/** The model is reached the way {@link isChatgptAstra} tells. */
+	chatgptAstra?: boolean;
 }
 
 /**
@@ -85,12 +117,16 @@ export interface ModelLimitsOptions {
  * of a window large enough for them, else the account's values, else the defaults, clamped.
  */
 export function limitsForModel(setting: HarnessContextLimitsSetting | null | undefined, modelKey: string | null, options: ModelLimitsOptions = {}): HarnessContextLimits {
-	const { contextWindow, defaults = DEFAULT_CONTEXT_LIMITS, families = true } = options;
+	const { contextWindow, defaults = DEFAULT_CONTEXT_LIMITS, families = true, chatgptAstra = false } = options;
 	const own = modelKey ? setting?.models?.[modelKey] : undefined;
-	const family = families ? modelFamily(modelKey, contextWindow) : null;
+	const family = families ? modelFamily(modelKey, contextWindow, chatgptAstra) : null;
 	const fromFamily = family && contextWindow ? { soft: family.softTokens / contextWindow, hard: family.hardTokens / contextWindow } : undefined;
 	// Overrides and family values resolve exactly (Settings keeps a token-converted value exact); account values in whole percents.
-	return contextLimits({ soft: own?.soft ?? fromFamily?.soft ?? wholePercent(setting?.soft), hard: own?.hard ?? fromFamily?.hard ?? wholePercent(setting?.hard) }, defaults, true);
+	const limits = contextLimits({ soft: own?.soft ?? fromFamily?.soft ?? wholePercent(setting?.soft), hard: own?.hard ?? fromFamily?.hard ?? wholePercent(setting?.hard) }, defaults, true);
+	// The family's target belongs to its soft limit: a user's own soft limit gets half of itself, as everywhere.
+	const target = family?.targetTokens && contextWindow && limits.soft === fromFamily?.soft ? family.targetTokens / contextWindow : null;
+	const atHard = family?.atHard && limits.hard === fromFamily?.hard;
+	return { ...limits, ...(target !== null ? { target } : {}), ...(atHard ? { atHard } : {}) };
 }
 
 const finiteOrNothing = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
@@ -126,11 +162,12 @@ export const MIN_RESERVE_TOKENS = 16_384;
 
 /**
  * pi's `reserveTokens` that makes it compact once the context passes `hard` of `contextWindow`, but never with less room
- * than pi's default reserve, capped at a quarter of a small window so that one can still fill up.
+ * than pi's default reserve, capped at a quarter of a small window so that one can still fill up. `atHard`: one token
+ * more, since pi compacts only past its point.
  */
-export function reserveTokensFor(contextWindow: number, hard: number): number {
+export function reserveTokensFor(contextWindow: number, hard: number, atHard = false): number {
 	const floor = Math.min(MIN_RESERVE_TOKENS, Math.floor(contextWindow / 4));
-	return Math.max(1, floor, contextWindow - Math.floor(contextWindow * hard));
+	return Math.max(1, floor, contextWindow - Math.floor(contextWindow * hard) + (atHard ? 1 : 0));
 }
 
 /**
@@ -146,5 +183,5 @@ export function effectiveHard(contextWindow: number, hard: number): number {
 /** The limits as they act on one window: pi's real compaction point, and the soft limit kept at least 5 points below it. */
 export function limitsOnWindow(limits: HarnessContextLimits, contextWindow: number): HarnessContextLimits {
 	const hard = effectiveHard(contextWindow, limits.hard);
-	return { soft: Math.min(limits.soft, Math.max(0, hundredths(hard - MIN_GAP))), hard };
+	return { soft: Math.min(limits.soft, Math.max(0, hundredths(hard - MIN_GAP))), hard, ...(limits.target !== undefined ? { target: limits.target } : {}) };
 }

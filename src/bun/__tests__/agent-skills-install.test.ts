@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { readUserGlobalInstructions } from "../harness/instruction-files";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 describe("installAgentSkills", () => {
@@ -96,6 +96,18 @@ describe("installAgentSkills", () => {
 		expect(ompSkill).not.toContain("Start of every turn");
 		expect(existsSync(join(tempHome, ".gemini/skills/dev3-tmux"))).toBe(false);
 		expect(ensureCodexConfigFile).toHaveBeenCalledWith(tempHome);
+	});
+
+	it("replaces an older coordinator skill for every agent on the next install", async () => {
+		const { installAgentSkills, getCoordinatorSkillContent, MANAGED_SKILL_FILES } = await loadModule();
+		const files = MANAGED_SKILL_FILES.filter((file) => file.includes("/skills/dev3-coordinator/")).map((file) => join(tempHome, file));
+		expect(files.length).toBeGreaterThanOrEqual(7);
+		for (const file of files) {
+			mkdirSync(dirname(file), { recursive: true });
+			writeFileSync(file, "A worker's no-self-close brief doesn't bind you.", "utf-8");
+		}
+		await installAgentSkills();
+		for (const file of files) expect(readFileSync(file, "utf-8"), file).toBe(getCoordinatorSkillContent());
 	});
 
 	it("installs compact references with complete family-specific fallbacks only when opted in", async () => {
@@ -361,7 +373,7 @@ describe("installAgentSkills", () => {
 			expect(readlinkSync(global())).toBe("../dotfiles/not-yet.md");
 			expect(readFileSync(join(tempHome, "dotfiles", "not-yet.md"), "utf-8")).toContain("<!-- dev3:start -->");
 			// Only dev3's block in it: nothing for the dev3 Agent.
-			expect(readUserGlobalInstructions(tempHome)).toMatchObject({ ok: false, reason: "empty" });
+			expect(readUserGlobalInstructions(tempHome)).toMatchObject({ ok: false, reason: "dev3-block-only" });
 		});
 	});
 });

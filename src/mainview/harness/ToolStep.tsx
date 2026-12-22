@@ -3,7 +3,7 @@ import { createContext, type ReactNode, useContext, useId, useState } from "reac
 import { useLocale, useT } from "../i18n";
 import { HARNESS_FIT } from "./column";
 import { InToolStepContext, OpenToolsContext, type ToolState } from "./HarnessBlocks";
-import { ItemScopeContext, itemPanelId, scopedItemId, useFrontItem } from "./item-tabs";
+import { ItemScopeContext, itemPanelId, messageIdOf, scopedItemId, useFrontItem } from "./item-tabs";
 import { formatDuration } from "./tool-outcome";
 import { TOUCH_TARGET } from "./touch-target";
 import "./tool-step.css";
@@ -144,6 +144,7 @@ export function ToolStep({ calls, taskId }: { calls: readonly ToolGroupCall[]; t
 				hidden={!open}
 				className={open ? `flex flex-col px-1 ${grouped ? "harness-tool-calls border-t border-edge/30 pb-1" : "py-0.5"}` : undefined}
 				data-testid={grouped ? "harness-tool-group-body" : undefined}
+				data-call-entries={calls.map((call) => messageIdOf(call.scope)).join(" ")}
 				onFocus={() => setFocusInside(true)}
 				onBlur={(event) => {
 					if (!event.currentTarget.contains(event.relatedTarget)) setFocusInside(false);

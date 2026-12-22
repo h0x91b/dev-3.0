@@ -15,8 +15,10 @@ export interface HarnessToolResult {
 	isError: boolean;
 	/** The unified patch an edit made (pi's `details.patch`). */
 	patch?: string;
-	/** dev3 held the call back (the `ask_user` batch rule, a cancel): it never ran, and nothing failed. */
+	/** dev3 held the call back (an approval, a cancel): it never ran, and nothing failed. */
 	notRun?: true;
+	/** The question an `ask_user` call asked, as its result names it. */
+	questionId?: string;
 	/** A `subagent` call's child, as its stored result recorded it (H9). */
 	subagent?: HarnessSubagentSummary;
 	/** The agent shortened this result in its own context (H10a): it reads this instead of the text here. */
@@ -32,6 +34,8 @@ export interface HarnessToolResult {
 	lines?: number;
 	/** The user aborted this call while it ran: `text` is its partial output, and the model was told not to rerun it. */
 	userAborted?: true;
+	/** An `offer_task_message` call's stored offer: its card asks the host for everything it shows. */
+	offerId?: string;
 }
 
 /**
@@ -88,6 +92,8 @@ interface HarnessMessageBase {
 	at: string;
 	/** The agent folded this message into a topic summary in its own context: the id of the message carrying it. */
 	topic?: string;
+	/** Entries between this message and the one before it are missing from the session file. */
+	gap?: true;
 }
 
 /** A finished topic the agent folded into one summary in its own context (`context_fold`); the history keeps it whole. */
@@ -124,7 +130,7 @@ export type HarnessInboxOrigin = "user" | HarnessAgentMessagePart;
  * One piece of a user-role turn. Only the host makes an `agent-message` part, from what it recorded when it
  * delivered that message; text that merely looks like an envelope stays `text`.
  */
-export type HarnessUserPart = { kind: "text"; text: string } | HarnessAgentMessagePart | HarnessPastedPart;
+export type HarnessUserPart = { kind: "text"; text: string } | HarnessAgentMessagePart | HarnessPastedPart | HarnessQuestionPart;
 
 /**
  * Text the user pasted as a chip (A2): it went to the model inside the prompt, and the host matched it against its own
@@ -272,7 +278,7 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				edited?: true;
 				/** The user steered the running turn with it: pi took it in at a step boundary, mid-run. */
 				steered?: true;
-				/** What dev3 told the agent it is to the waiting `ask_user` question: sent beside it, or its answer. */
+				/** Only on turns older dev3 versions ran: whether it went beside the waiting question or answered it. */
 				question?: { kind: "aside" | "answer"; toolCallId: string };
 		  }
 		| {
@@ -299,6 +305,20 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 		| {
 				/** dev3's instruction to resume an interrupted turn. Plain-text readers keep the original. */
 				role: "crash-continuation";
+				blocks: [{ kind: "text"; text: string }];
+				error?: never;
+				stopped?: never;
+		  }
+		| {
+				/** The provider refused images for this model, so dev3 left them out. Plain-text readers keep the original. */
+				role: "images-left-out";
+				/** Whether any was the user's own attachment, and any a tool's. */
+				attached: boolean;
+				returned: boolean;
+				/** The model takes no image from a tool in this chat: later ones are left out too. */
+				toolImages: boolean;
+				/** The request held more images than the provider takes: the oldest are left out. */
+				tooMany: boolean;
 				blocks: [{ kind: "text"; text: string }];
 				error?: never;
 				stopped?: never;
@@ -357,20 +377,46 @@ export interface HarnessApprovalBinding {
 	argsHashes: string[];
 }
 
-/** A question closed without an answer: the user dismissed it, or the agent withdrew it with a short reason. */
-export interface HarnessClosedQuestion {
+/** A question that no longer waits. `undelivered`: the user answered, and the agent has not read it yet. */
+export interface HarnessSettledQuestion {
+	id: string;
 	toolCallId: string;
-	by: "user" | "agent";
+	outcome: "answered" | "dismissed" | "withdrawn";
 	at: string;
+	answer?: string;
+	/** Why the agent withdrew it. */
 	reason?: string;
+	undelivered?: true;
 }
 
-/** A question the agent asked with `ask_user`: its turn ended on it, and the user's next message answers it. */
+/** An open question the agent asked with `ask_user`: only its own card, or a call naming its id, answers it. */
 export interface HarnessQuestion {
+	/** Stable, unique in the conversation; a provider may repeat a `toolCallId`. */
+	id: string;
 	toolCallId: string;
 	question: string;
 	/** Short answers to pick from; empty when the answer is free text. */
 	options: string[];
+	at?: string;
+	/** The agent's turn is held for the answer until then. */
+	waitUntil?: string;
+	/** The agent waited, heard that nobody answered, and went on. */
+	timedOut?: true;
+}
+
+/** The conversation's questions: the open ones oldest first, and the settled ones. */
+export interface HarnessQuestions {
+	open: HarnessQuestion[];
+	settled: HarnessSettledQuestion[];
+}
+
+/** What dev3 told the agent about one of its questions, delivered as a message. */
+export interface HarnessQuestionPart {
+	kind: "question";
+	id: string;
+	event: "answered" | "timeout" | "dismissed";
+	question: string;
+	answer?: string;
 }
 
 export interface HarnessModelRef {
@@ -386,6 +432,8 @@ export interface HarnessModelOption extends HarnessModelRef {
 	thinkingLevels?: HarnessThinkingLevel[];
 	/** The model reads images; absent: pi swaps an attached image for a note that it was left out. */
 	images?: true;
+	/** GPT-6.3 Astra on a ChatGPT sign-in: it runs dev3's own window and token limits (`CHATGPT_ASTRA_LIMITS`). */
+	chatgptAstra?: true;
 }
 
 /**
@@ -435,6 +483,15 @@ export interface HarnessUsage {
 	 * their difference, an estimate until the next reply measures it again. 0 when there are none, or no context.
 	 */
 	contextFreed: number;
+	/** Where the last turn's cleanup starts and pi compacts, in tokens of `window`; only for a model on dev3's own window. */
+	limits?: HarnessUsageLimits;
+}
+
+export interface HarnessUsageLimits {
+	window: number;
+	cleanupAt: number;
+	/** Null when the account's own pi settings decide it. */
+	compactAt: number | null;
 }
 
 /** What a running turn is busy with besides its calls: pi compacting the context, or waiting to retry a failed request. */
@@ -476,6 +533,8 @@ export interface HarnessComposerChoice {
 	accountId: string;
 	/** Null: pi starts on the account's own default. */
 	model: HarnessModelRef | null;
+	/** `model` is the one the chat already runs on Default, not a pick. */
+	heldModel?: true;
 	/** Null: the account's default effort (its settings), else pi's. */
 	thinkingLevel: HarnessThinkingLevel | null;
 	/** What Default runs as on this account, from its settings.json; absent when dev3 cannot read them. */
@@ -552,8 +611,8 @@ export interface HarnessQueue {
 	together: boolean;
 	/** The user's Stop holds it: it goes when they send again or press Send now. */
 	held: boolean;
-	/** What it waits behind: the agent's question or a parked approval, which a queued message never answers. */
-	waitsFor: "question" | "approval" | null;
+	/** What it waits behind: a parked approval, which a queued message never decides. */
+	waitsFor: "approval" | null;
 }
 
 /** A queue row carries at most this much of its text; the whole message is read when the user edits it. */
@@ -588,14 +647,23 @@ export interface HarnessRecovery {
 }
 
 export interface HarnessConversation {
+	/** pi's id of the session these messages are stored in: a Restart starts another. */
+	sessionId: string;
 	handoff?: ChatHandoff & { summary?: string };
 	recovery?: HarnessRecovery;
 	/** The newest messages only, oldest first. */
 	messages: HarnessTranscriptMessage[];
 	/** Older messages exist that `messages` leaves out. */
 	truncated: boolean;
+	/**
+	 * The user's own recent messages, and compactions, older than `messages`, oldest first: what the composer recalls and
+	 * edits when one long turn fills `messages`. Only with a `limit`.
+	 */
+	earlierPrompts?: HarnessTranscriptMessage[];
 	/** The turn running in this dev3, if any. */
 	runningRunId: string | null;
+	/** How many assistant messages the running turn had finished, all of them in `messages`' session, at this read. */
+	runningEnded?: number;
 	/** The running turn's unstored assistant message as streamed so far; later pushes continue it. Null with no turn. */
 	runningMessage: HarnessStreamBlock[] | null;
 	/** The running turn's calls that already ended while their batch goes on, by call id: the transcript has them only once all end. */
@@ -623,12 +691,7 @@ export interface HarnessConversation {
 	queued: number;
 	/** Those messages as the tray shows them, with the running turn's steers pi has not taken yet. */
 	queue: HarnessQueue;
-	/** The question the last turn ended on, while no turn has answered it; null while a turn runs. */
-	question: HarnessQuestion | null;
-	/** Questions closed unanswered in this conversation: their records say so instead of folding an answer. */
-	closedQuestions?: HarnessClosedQuestion[];
-	/** The user's answer to `question`, given while a turn ran beside it: it goes first when that turn ends. */
-	queuedAnswer?: { toolCallId: string; text: string };
+	questions: HarnessQuestions;
 	/** The batch the last turn parked for the user's approval, while no turn has decided it. */
 	approval: HarnessApproval | null;
 	/** The newest turn failed to load this agent extension and never ran, until a later turn starts. */
@@ -676,8 +739,7 @@ export interface HarnessSubagentTranscript {
 
 export type HarnessConversationEvent = HarnessConversationEventBase &
 	(
-		/** `question`: the `ask_user` question the turn was sent beside, still waiting while it runs. */
-		| { kind: "turn-started"; prompt: string; at: string; parts?: HarnessUserPart[]; images?: number; compact?: true; replaces?: string; question?: HarnessQuestion }
+		| { kind: "turn-started"; prompt: string; at: string; parts?: HarnessUserPart[]; images?: number; compact?: true; replaces?: string }
 		| { kind: "assistant-delta"; delta: string }
 		| { kind: "thinking-delta"; delta: string }
 		/** The thinking just streamed ended: its time goes on the last thinking block, added up when two stream as one. */
@@ -708,12 +770,8 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		/** The user restarted the task: what the view shows belongs to the old conversation. */
 		| { kind: "restarted" }
 		| { kind: "mode-changed"; mode: import("./dev3-agent").Dev3Mode }
-		/** The user dismissed the waiting question `toolCallId` without answering it: read the conversation again. */
-		| { kind: "question-closed"; toolCallId: string }
-		/** The user answered `toolCallId` while a turn ran beside it: the answer goes first when that turn ends. */
-		| { kind: "answer-queued"; toolCallId: string; answer: string }
-		/** The queued answer to `toolCallId` never reached the agent: the question closed first, or sending failed (`error`). */
-		| { kind: "answer-dropped"; toolCallId: string; answer: string; error?: string }
+		/** The questions changed: this replaces what the view has. */
+		| { kind: "questions"; questions: HarnessQuestions }
 		/** The running turn asks before a call that can change things (`approval.live`), or stopped asking (null). */
 		| { kind: "approval"; approval: HarnessApproval | null }
 		/**
@@ -737,7 +795,7 @@ export function editableMessageId(messages: readonly HarnessTranscriptMessage[])
 		const message = messages[index];
 		if (message.role === "compaction") return null;
 		if (message.role !== "user") continue;
-		return message.parts?.some((part) => part.kind === "agent-message") ? null : message.id;
+		return message.parts?.some((part) => part.kind === "agent-message" || part.kind === "question") ? null : message.id;
 	}
 	return null;
 }

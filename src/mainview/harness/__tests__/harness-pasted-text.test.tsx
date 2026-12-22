@@ -36,7 +36,7 @@ const PNG = "iVBORw0KGgoAAAAN";
 function conversation(over: Partial<HarnessConversation> = {}): HarnessConversation {
 	return {
 		messages: [],
-		truncated: false,
+		truncated: false, sessionId: "session-1",
 		runningRunId: null,
 		runningMessage: null,
 		runStarts: {},
@@ -45,7 +45,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		newerVersion: false,
 		queued: 0,
 		queue: { items: [], together: true, held: false, waitsFor: null },
-		question: null,
+		questions: { open: [], settled: [] },
 		approval: null,
 		extensionFailure: null,
 		unsentTurn: null,
@@ -86,7 +86,7 @@ beforeEach(() => {
 	request.sendHarnessMessage.mockResolvedValue({ runId: "run-1" });
 	request.editHarnessMessage.mockResolvedValue({ runId: "run-e" });
 	request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-vision", name: "Fake Vision", images: true }]);
-	request.listHarnessSkills.mockResolvedValue([]);
+	request.listHarnessSkills.mockResolvedValue({ scope: "own:", skills: [] });
 	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [] });
 	request.getHarnessUsage.mockResolvedValue({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0 });
 	request.readHarnessMessageImage.mockImplementation(async ({ index }: { index: number }) => ({ dataUrl: `data:image/png;base64,${PNG}${index}` }));
@@ -101,7 +101,7 @@ describe("pasted text chips in the composer (A2)", () => {
 		expect(chips()).toHaveLength(0);
 		expect(paste(lines(PASTE_CHIP_MIN_LINES))).toBe(false);
 		expect(paste("y".repeat(PASTE_CHIP_MIN_CHARS))).toBe(false);
-		expect(chips().map((chip) => chip.textContent)).toEqual([`Pasted text${PASTE_CHIP_MIN_LINES} lines`, "Pasted text2,000 characters"]);
+		expect(chips().map((chip) => chip.textContent)).toEqual([`Pasted text 1${PASTE_CHIP_MIN_LINES} lines · Edit`, "Pasted text 22,000 characters · Edit"]);
 	});
 
 	it("sends the pastes' raw text beside the typed words, as a message even when the words are a command, and empties the tray", async () => {

@@ -3635,11 +3635,15 @@ describe("task.update", () => {
 			expect(body.rolePromptSource).toBe("project");
 		});
 
-		it("re-prints the brief on a repeat that changes nothing on the board", async () => {
+		// The second row is how a coordinator started on an older version picks up the current brief.
+		it.each([
+			["the current brief", COORDINATOR_PROMPT],
+			["an older saved brief", "You are the COORDINATOR. Request one approval dialog yourself for all accepted, ready children together."],
+		])("re-prints the current brief on a repeat that changes nothing on the board, from %s", async (_name, saved) => {
 			const project = makeProject();
 			const task = makeTask({
 				taskType: "coordinator",
-				description: withPresetPrompt("coordinate my board", COORDINATOR_PROMPT),
+				description: withPresetPrompt("coordinate my board", saved),
 			});
 			vi.mocked(data.getProject).mockResolvedValue(project);
 			vi.mocked(data.loadTasks).mockResolvedValue([task]);

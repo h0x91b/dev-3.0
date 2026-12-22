@@ -136,6 +136,14 @@ function renderModal(onClose = vi.fn()) {
 	);
 }
 
+function pressHandledEnter() {
+	// What a Select's Enter looks like once it picked a row: already handled, and the
+	// dialog it opened has pulled focus onto a plain container.
+	const ev = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+	ev.preventDefault();
+	document.body.dispatchEvent(ev);
+}
+
 describe("SpawnAgentModal", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -596,6 +604,31 @@ describe("SpawnAgentModal", () => {
 			});
 		});
 
+		it("does not spawn on an Enter a control already handled", async () => {
+			renderModal();
+			await vi.waitFor(() => {
+				const agentBtn = document.getElementById("spawn-harness") as HTMLButtonElement;
+				expect(agentBtn?.textContent?.trim()).toBe("Claude");
+			});
+			(screen.getByRole("dialog") as HTMLElement).focus();
+			pressHandledEnter();
+			expect(mockedApi.request.spawnAgentInTask).not.toHaveBeenCalled();
+		});
+
+		it("does not spawn on Enter while Connect a provider is open over it", async () => {
+			const user = userEvent.setup();
+			renderModal();
+			await vi.waitFor(() => {
+				const agentBtn = document.getElementById("spawn-harness") as HTMLButtonElement;
+				expect(agentBtn?.textContent?.trim()).toBe("Claude");
+			});
+			await user.click(screen.getByRole("button", { name: "Model" }));
+			await user.click(screen.getByRole("option", { name: "+ Connect a provider…" }));
+			await screen.findByRole("heading", { name: "Connect a provider" });
+			await user.keyboard("{Enter}");
+			expect(mockedApi.request.spawnAgentInTask).not.toHaveBeenCalled();
+		});
+
 		it("does not spawn on Cmd/Ctrl/Shift+Enter", async () => {
 			renderModal();
 			await vi.waitFor(() => {
@@ -782,7 +815,7 @@ describe("SpawnAgentModal — Migrate to dev3", () => {
 		const close = vi.fn();
 		renderMigrate(coordinator, close);
 		expect(await screen.findByRole("heading", { name: "Migrate to dev3 Agent" })).toBeInTheDocument();
-		expect(await screen.findByRole("combobox", { name: "Model" })).toBeInTheDocument();
+		expect(await screen.findByRole("button", { name: "Model" })).toBeInTheDocument();
 		expect(screen.getByRole("combobox", { name: "Mode" })).toHaveTextContent("Bypass permissions");
 		expect(screen.queryByRole("combobox", { name: "Harness" })).toBeNull();
 		const submit = await screen.findByRole("button", { name: "Migrate to dev3 Agent" });

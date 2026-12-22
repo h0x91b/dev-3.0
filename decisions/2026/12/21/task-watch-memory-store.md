@@ -1,5 +1,7 @@
 # Task Watch memory: one file per watching task, field-level ops under a lock
 
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/coordinator-obligations-digest.md`: memory also keeps `dependsOn`, and past 200 targets the memos of closed tasks go first, whatever they hold.
+
 ## Context
 Coordinators lose track of what they asked delegated tasks to do, when to look again and which events they already saw: the conversation compacts, the agent is handed off or the app restarts. Task Watch (lanes <seq:3102> snapshot, <seq:3103> memory, <seq:3104> wake, <seq:3105> native tool) needs durable, compact, parent-scoped memory that is not another task list.
 

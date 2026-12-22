@@ -6,15 +6,18 @@ import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../..
 import { afterChoices, inChoiceOrder } from "../harness/choice-order";
 import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
 import type { HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessThinkingLevel } from "../../shared/harness-conversation";
-import { ACTIVE_STATUSES, type Project, type Task } from "../../shared/types";
+import { HISTORY_PAGE_MESSAGES, type HarnessHistoryPage, type HistoryAnchor, MAX_WINDOW_MESSAGES } from "../../shared/harness-history";
+import { type HarnessHistorySearchParams, MAX_HISTORY_QUERY_CHARS } from "../../shared/harness-history-search";
+import { ACTIVE_STATUSES, type HarnessSkillList, type Project, type Task } from "../../shared/types";
 import * as data from "../data";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { type Dev3Mode, isDev3Variant } from "../../shared/dev3-agent";
 import { dev3FallbackAccount } from "../../shared/harness-accounts";
-import { type ConversationDeps, HarnessConversations } from "../harness/conversation";
+import { type ChatOfferTarget, type ConversationDeps, HarnessConversations, type OfferDelivery } from "../harness/conversation";
+import type { ChatOfferContext } from "../harness/offer-context";
 import { chunkPiVersion } from "../harness/account-worker";
 import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns } from "../harness/accounts";
-import { listHarnessSkills } from "../harness/skills";
+import { harnessSkillCatalog, harnessSkillRows, harnessSkillsDir, skillScope } from "../harness/skill-catalog";
 import { dev3ModelOrder, type AgentLiveModels, type LiveModel } from "../../shared/agent-live-models";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
 import { readWorktreeImage } from "../harness/worktree-image";
@@ -122,6 +125,7 @@ const defaultDeps: ConversationDeps = {
 	saveThinkingLevel: (ids, level) => saveChoice(ids, { harnessThinkingLevel: level }),
 	saveAccount: (ids, account) => saveChoice(ids, account),
 	saveChoice: (ids, choice) => saveChoice(ids, choice),
+	userIdleSeconds: async () => (await import("../user-activity")).getUserIdleSeconds(),
 	headSha: async (worktreePath) => (await import("../git")).getHeadSha(worktreePath),
 };
 
@@ -205,6 +209,22 @@ export async function enqueueHarnessPrompt(
 	return conversations.enqueue(project, fresh, text, { ...delivery, hold: hold || !!preparing });
 }
 
+/** An inline task button's recipient chat, as it is now. Refuses a chat that takes no messages. */
+export async function harnessOfferTarget(ids: { projectId: string; taskId: string }): Promise<ChatOfferTarget> {
+	const { project, task } = await harnessTask(ids);
+	return conversations.offerTarget(project, task);
+}
+
+/** The user's click on an inline task button: their own message to that chat, as the composer sends it. */
+export async function deliverHarnessOffer(ids: { projectId: string; taskId: string }, text: string, expected: ChatOfferContext, answers?: string): Promise<OfferDelivery> {
+	await afterChoices(ids);
+	const { project, task } = await harnessTask(ids);
+	assertAwake(task);
+	if (!harnessTaskTakesMessages(task)) return { sent: false, reason: "changed" };
+	conversations.reopen(task.id);
+	return conversations.deliverOffer(project, task, text, expected, answers);
+}
+
 /** Sends what waits in a harness task's inbox, e.g. at boot after dev3 died with messages queued. */
 export async function drainHarnessInbox(ids: { projectId: string; taskId: string }, boot = false): Promise<void> {
 	if (!isOwnHarnessEnabled()) return;
@@ -246,12 +266,35 @@ export function drainAllHarnessInboxes(tasks: readonly Task[]): void {
 	}
 }
 
+/** A page size a caller may ask for, or undefined for none. */
+function pageSize(value: unknown): number | undefined {
+	return typeof value === "number" && Number.isInteger(value) && value > 0 ? Math.min(value, MAX_WINDOW_MESSAGES) : undefined;
+}
+
+function historyAnchor(value: unknown): HistoryAnchor | null {
+	const { before, after, around } = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+	if (typeof before === "string") return { before };
+	if (typeof after === "string") return { after };
+	return typeof around === "string" ? { around } : null;
+}
+
 export const harnessConversationHandlers = {
-	async getHarnessConversation(params: { projectId: string; taskId: string }) {
+	async getHarnessConversation(params: { projectId: string; taskId: string; limit?: number; from?: string }) {
 		const { project, task } = await harnessTask(params);
-		const result = await conversations.conversation(project, task);
+		const result = await conversations.conversation(project, task, { ...(pageSize(params.limit) ? { limit: pageSize(params.limit) } : {}), ...(typeof params.from === "string" ? { from: params.from } : {}) });
 		const handoff = chatHandoff(project, task, task.id);
 		return handoff ? { ...result, handoff } : result;
+	},
+	async getHarnessHistoryPage(params: { projectId: string; taskId: string; sessionId: string; anchor: HistoryAnchor; limit: number }): Promise<HarnessHistoryPage> {
+		const { project, task } = await harnessTask(params);
+		const anchor = historyAnchor(params.anchor);
+		if (!anchor || typeof params.sessionId !== "string") return { status: "gone" };
+		return conversations.history(project, task, params.sessionId, anchor, pageSize(params.limit) ?? HISTORY_PAGE_MESSAGES);
+	},
+	async getHarnessReplyMarkdown(params: { projectId: string; taskId: string; sessionId: string; entryId: string }) {
+		const { project, task } = await harnessTask(params);
+		if (typeof params.sessionId !== "string" || typeof params.entryId !== "string") return null;
+		return conversations.replyMarkdown(project, task, params.sessionId, params.entryId);
 	},
 	async listHarnessModels(params: { accountId: string }) {
 		return conversations.models(params.accountId);
@@ -359,20 +402,20 @@ export const harnessConversationHandlers = {
 		conversations.reopen(task.id);
 		return conversations.edit(project, task, params.entryId, params.text, params.images, params.pastes);
 	},
-	async answerHarnessQuestion(params: { projectId: string; taskId: string; toolCallId: string; option?: number; text?: string }) {
+	async answerHarnessQuestion(params: { projectId: string; taskId: string; questionId: string; option?: number; text?: string }) {
 		const { project, task } = await harnessTask(params);
 		assertAwake(task);
 		const choice = Number.isInteger(params.option) ? { option: params.option as number } : typeof params.text === "string" ? { text: params.text } : null;
-		if (typeof params.toolCallId !== "string" || !choice) throw new Error("An answer names the question and an option or its text");
+		if (typeof params.questionId !== "string" || !choice) throw new Error("An answer names the question and an option or its text");
 		conversations.reopen(task.id);
-		return conversations.answer(project, task, params.toolCallId, choice);
+		return conversations.answer(project, task, params.questionId, choice);
 	},
-	async dismissHarnessQuestion(params: { projectId: string; taskId: string; toolCallId: string }) {
+	async dismissHarnessQuestion(params: { projectId: string; taskId: string; questionId: string }) {
 		const { project, task } = await harnessTask(params);
 		assertAwake(task);
-		if (typeof params.toolCallId !== "string" || !params.toolCallId) throw new Error("A dismissal names the question");
+		if (typeof params.questionId !== "string" || !params.questionId) throw new Error("A dismissal names the question");
 		conversations.reopen(task.id);
-		return conversations.dismissQuestion(project, task, params.toolCallId);
+		return conversations.dismissQuestion(project, task, params.questionId);
 	},
 	async decideHarnessApproval(params: { projectId: string; taskId: string; parkedAt: string; argsHashes: string[]; run: boolean }) {
 		const { project, task } = await harnessTask(params);
@@ -432,6 +475,16 @@ export const harnessConversationHandlers = {
 		const { project, task } = await harnessTask(params);
 		return conversations.context(project, task);
 	},
+	async searchHarnessHistory(params: HarnessHistorySearchParams) {
+		const { project, task } = await harnessTask(params);
+		const whole = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined);
+		if (typeof params.view !== "string" || !params.view || params.view.length > 200 || typeof params.query !== "string") throw new Error("A search names its view and its text");
+		return conversations.searchHistory(project, task, { view: params.view, query: params.query.slice(0, MAX_HISTORY_QUERY_CHARS), start: whole(params.start), limit: whole(params.limit) });
+	},
+	async cancelHarnessHistorySearch(params: { projectId: string; taskId: string; view: string }) {
+		const { task } = await harnessTask(params);
+		if (typeof params.view === "string") conversations.cancelHistorySearch(task, params.view);
+	},
 	async getHarnessUsage(params: { projectId: string; taskId: string }) {
 		const { project, task } = await harnessTask(params);
 		return conversations.usage(project, task);
@@ -442,9 +495,16 @@ export const harnessConversationHandlers = {
 		if (!plainId(params.subagentId) || (params.entryId !== undefined && !plainId(params.entryId))) return null;
 		return conversations.subagentTranscript(project, task, params.subagentId, params.entryId);
 	},
-	async listHarnessSkills() {
-		if (!isOwnHarnessEnabled()) return [];
-		return listHarnessSkills(undefined, DEV3_HOME);
+	/** The renderer names only the task: its folder and trust are read here, from the task as it is now. */
+	async listHarnessSkills(params: { projectId: string; taskId: string }): Promise<HarnessSkillList> {
+		if (!isOwnHarnessEnabled()) return { scope: "off", skills: [] };
+		const { task } = await harnessTask(params);
+		const policy = { worktree: task.worktreePath ?? null, foreignCode: task.foreignCode === true };
+		const catalog = harnessSkillCatalog({ ...policy, dev3Dirs: [harnessSkillsDir(DEV3_HOME)] });
+		if (catalog.invalid.length) log.warn("Skills left out: their frontmatter is not valid YAML", { taskId: task.id, files: catalog.invalid });
+		const scope = skillScope(policy);
+		const [failed] = catalog.unreadable;
+		return failed ? { scope, skills: null, error: failed.code } : { scope, skills: harnessSkillRows(catalog.skills) };
 	},
 	async retryHarnessTurn(params: { projectId: string; taskId: string; runId: string }) {
 		const { project, task } = await harnessTask(params);

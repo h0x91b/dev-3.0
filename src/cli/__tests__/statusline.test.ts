@@ -221,11 +221,10 @@ describe("compiled entry fast path (subprocess)", () => {
 	const MAIN = resolve(import.meta.dirname, "../main.ts");
 
 	/** One statusLine call in a fresh sandbox home; returns what Claude would show and what was saved. */
-	function run(script: string, args: string[], sandbox: string): { stdout: string; status: number | null; saved: unknown } {
+	function run(script: string, args: string[], sandbox: string, resets_at: number): { stdout: string; status: number | null; saved: unknown } {
 		const sandboxHome = join(tmp, sandbox);
 		writeSettings(sandboxHome, { type: "command", command: "printf 'user-line'" });
 		writeFileSync(join(sandboxHome, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "dev@example.com" } }));
-		const resets_at = Math.floor(Date.now() / 1000) + 3600;
 		const result = spawnSync(BUN, [script, ...args], {
 			input: JSON.stringify({ workspace: { current_dir: projectDir }, rate_limits: { five_hour: { used_percentage: 42, resets_at } } }),
 			env: { ...process.env, HOME: sandboxHome, USERPROFILE: sandboxHome, DEV3_HOME: join(sandboxHome, ".dev3.0"), CLAUDE_CONFIG_DIR: "", DEV3_TASK_ID: "task-1", [STATUSLINE_NESTED_ENV]: "" },
@@ -238,8 +237,10 @@ describe("compiled entry fast path (subprocess)", () => {
 	}
 
 	it.each([[["statusline"]], [["statusline", "--account"]]])("%j prints and saves what the full router does", (args) => {
-		const fast = run(ENTRY, args, "fast");
-		const full = run(MAIN, args, "full");
+		// 60m29s rounds to "↻1h" until almost a minute has passed, so a slow second run prints the same countdown.
+		const resets_at = Math.floor(Date.now() / 1000) + 3629;
+		const fast = run(ENTRY, args, "fast", resets_at);
+		const full = run(MAIN, args, "full", resets_at);
 		expect(fast.status).toBe(0);
 		expect(fast.stdout).toContain("user-line");
 		expect(fast.stdout).toContain("5h 42%");

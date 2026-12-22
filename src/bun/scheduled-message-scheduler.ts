@@ -8,6 +8,7 @@ import {
 	type ScheduledMessageTarget,
 	type TaskMessageDraft,
 	getTaskTitle,
+	isCoordinatorTask,
 	MAX_SCHEDULED_MESSAGES_PER_TASK,
 	MAX_SCHEDULED_MESSAGE_LENGTH,
 	MESSAGE_DRAFT_CHANGED_ERROR,
@@ -17,8 +18,8 @@ import { AGENT_PROMPT_QUEUED_FOR_HARNESS, type AgentPromptDelivery } from "../sh
 import type { AgentMessageOrigin } from "../shared/agent-message-log";
 import { type AgentPromptEpilogue, announceHeldBehindPrompt, deliverAgentPrompt, handoffPaneBehindPrompt, type AgentPromptReleaseCheck } from "./agent-prompt-delivery";
 import { agentPromptLedger } from "./agent-prompt-ledger";
-import { coordinatorBoardEpilogue } from "./coordinator-board";
-import { boardRecipientKey, forgetBoardBaseline } from "./coordinator-board-baselines";
+import { boardRecipientKey, forgetBoardBaseline, forgetObligationsShown } from "./coordinator-board-baselines";
+import { coordinatorTrailer } from "./coordinator-obligations";
 import { harnessConversationKey } from "../shared/harness-chats";
 import { agentMessageView, type ExternalSenderStamp, wrapAgentMessage, wrapExternalSenderMessage } from "../shared/agent-message-envelope";
 import type { HarnessInboxOrigin } from "../shared/harness-conversation";
@@ -199,7 +200,18 @@ async function deliverToTarget(
 	const recipient = harness
 		? boardRecipientKey(task.id, { conversation: harnessConversationKey(task.id, targetChatId(task, target)) })
 		: boardRecipientKey(task.id, target.kind === "pane" ? { pane: target.paneId } : {});
-	const epilogue: AgentPromptEpilogue = Object.assign(() => coordinatorBoardEpilogue(task, recipient), { lost: () => forgetBoardBaseline(recipient) });
+	// A terminal's main agent also gets what it still owes its tasks; a conversation has that in its own digest.
+	const obligations = !harness && isCoordinatorTask(task)
+		&& (target.kind === "agent" || (target.kind === "pane" && (await recipientRole(task, target.paneId)) === "main"));
+	const epilogue: AgentPromptEpilogue = Object.assign(
+		(budgetBytes?: number) => coordinatorTrailer(task, recipient, { obligations, budgetBytes }),
+		{
+			lost: () => {
+				forgetBoardBaseline(recipient);
+				if (obligations) forgetObligationsShown(boardRecipientKey(task.id));
+			},
+		},
+	);
 	const envelope: AgentMessageEnvelope | null = sender
 		? { sender, subject: message.subject }
 		: message.source ? { source: message.source, subject: message.subject } : null;

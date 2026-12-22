@@ -40,6 +40,8 @@ Codex and Claude Code support task hibernation and resume through their saved co
 
 With the dev3 Agent beta enabled, **+ Agent → dev3 Agent** opens a separate conversation tab on a tmux task. **Continue this task’s conversation** uses the existing handoff sources and displays one summary. **Make primary** moves default message delivery, coordinator authority and turn status to that agent while keeping the terminal session and any previous work running. Explicit chat and terminal addresses remain available through `dev3 pane list`.
 
+**Inline task buttons** (`offer_task_message`, dev3 Agent only) send a message as the user to any dev3 Agent chat in one click. For a task whose agent runs in a terminal, whichever agent and on every platform, the button copies the text and opens the task instead: dev3 types nothing there, as it cannot prove that no menu or draft would take the keys, and never calls the message sent.
+
 The **"No agent" mark** for an agent that exited to a shell is tmux-only: the native terminal backend (and so every Windows task) never gets it, because its main agent is recorded without a pane id and the exit probe reads that as `unknown`. A task whose terminal is gone is marked on every backend. See [`no-agent-mark-agent-exited-probe`](decisions/2026/11/13/no-agent-mark-agent-exited-probe.md).
 
 ## Feature Matrix
@@ -321,6 +323,8 @@ A user-invocable skill that turns the task the agent is **already running in** i
 The full catalog of the inline UI block: a fenced block tagged `dev3` holding static HTML with kit classes, which only dev3's own harness draws (in a reply, after an allowlist; `src/mainview/harness/inline-blocks/`). It is written to `<dev3 home>/harness-skills/dev3-ui-blocks/` and reaches a harness turn's loader through the turn request's `skillPaths`, never `~/.agents/skills/`, because Codex, agy and the other terminal agents read that dir and would print the fence raw. The harness protocol carries a short cheat sheet (`SKILL_INLINE_UI_BLOCKS_HARNESS`) pointing at it. No terminal agent gets either. See [`harness-inline-ui-blocks`](decisions/2026/12/20/harness-inline-ui-blocks.md).
 
 **Mid-conversation discovery limit:** a harness lists its skills when the session starts. A session that was already running when dev-3.0 first wrote this file will not offer `/dev3-coordinator` until it restarts; the underlying command works regardless.
+
+**Who asks to complete a child:** the child does; the coordinator asks only for finished children that never asked. The rule is in the brief and in the shared protocol, so it also reaches a coordinator with an older saved brief: dev3 Agent on its next turn, Claude, Codex, omp, pi, Copilot and agy on launch or resume, Cursor and OpenCode only on a fresh launch, Gemini through its skill file. See [`children-request-their-own-completion`](decisions/2026/12/22/children-request-their-own-completion.md).
 
 For Gemini CLI specifically, dev-3.0 installs these managed skills only via the shared `~/.agents/skills/` alias. Gemini also discovers `~/.gemini/skills/`, but duplicating the same skill name in both user-scope directories triggers same-tier conflict warnings and the alias already has precedence.
 

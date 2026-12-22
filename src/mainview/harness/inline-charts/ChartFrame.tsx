@@ -75,9 +75,9 @@ export function ChartFrame({ family, language, kind, code, note, sourceOpen, bus
 }
 
 /** The placeholder a chart holds while its fence streams or its library loads: the size it will take, so nothing jumps. */
-export function ChartPending({ label, height }: { label: string; height?: number }) {
+export function ChartPending({ label }: { label: string }) {
 	return (
-		<div className="dev3-chart-pending" style={height ? { ["--dev3-chart-h" as string]: height } : undefined} data-testid="harness-chart-pending" data-sized={height ? "" : undefined}>
+		<div className="dev3-chart-pending" data-testid="harness-chart-pending">
 			<span role="status">{label}</span>
 		</div>
 	);

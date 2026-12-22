@@ -380,7 +380,7 @@ function holdAgentMessageForPane(
 			...(epilogue
 				? {
 					epilogue: async (budgetBytes) => {
-						const trailer = await epilogue();
+						const trailer = await epilogue(budgetBytes);
 						if (!trailer) return false;
 						if (utf8Length(trailer) > budgetBytes) {
 							// A board that does not fit would split the turn, and the piece the

@@ -256,6 +256,8 @@ in source order, so never guess the screen size and never repeat the content for
 
 ## Style
 
+- When the point is the pattern in three or more comparable numbers, the Balanced and Rich response styles ask for an
+  \`echarts\` chart (\`dev3-charts\` skill), not \`stats\` or a table of them.
 - Short labels, numbers in \`stat-value\`, at most four stats in a row, tables of six columns or fewer.
 - Colour means something: green done/good, yellow needs attention, red broken. Neutral otherwise.
 - Do not wrap a whole answer in a block, and do not repeat in prose what the block already says.

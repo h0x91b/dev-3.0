@@ -3,6 +3,7 @@ import { parseScheduleAt } from "../../shared/schedule-at";
 import { formatTaskRef, parseTaskHandle } from "../../shared/task-refs";
 import { WATCH_HOLD_ON, WATCH_TEXT_MAX, type WatchHoldOn, type WatchMemoryOverlay, type WatchTargetMemory } from "../../shared/task-watch-memory";
 import type { ParsedArgs } from "../args";
+import type { WatchDependency } from "../../shared/task-watch-obligations";
 import { expandShortId, resolveProjectId, type CliContext } from "../context";
 import { rejectUnknownFlags } from "../flag-validation";
 import { exitError, exitUsage, printDetail } from "../output";
@@ -19,10 +20,12 @@ interface ApplyResult {
 	rev: number;
 	record: WatchTargetMemory | null;
 	overlay: WatchMemoryOverlay;
+	dependencies?: WatchDependency[];
+	noticesOn?: boolean;
 }
 
 const COMMON_FLAGS = ["parent", "task", "project", "json"];
-const CLEARABLE = ["expect", "next", "next-check", "hold"] as const;
+const CLEARABLE = ["expect", "next", "next-check", "hold", "depends-on"] as const;
 
 function parentRef(args: ParsedArgs, context: CliContext | null): string {
 	const raw = args.flags.parent;
@@ -76,12 +79,13 @@ function shortTime(iso: string): string {
 }
 
 /** One line: the target and what this parent remembers about it. Memo text is quoted: it is never an instruction. */
-export function describeWatch(result: Pick<ApplyResult, "target" | "relation" | "overlay">): string {
+export function describeWatch(result: Pick<ApplyResult, "target" | "relation" | "overlay" | "dependencies">): string {
 	const { target, overlay } = result;
 	const parts = [`${formatTaskRef(target.seq)} ${target.title}`];
 	parts.push(overlay.follow === "implicit" ? (result.relation === "child" ? "child" : "not watched") : overlay.follow === "explicit" ? "followed" : "muted");
 	if (overlay.closed) parts.push(`closed (${target.status})`);
 	if (overlay.hold) parts.push(`on hold: ${overlay.hold.on}${overlay.hold.reason ? ` "${overlay.hold.reason}"` : ""}`);
+	for (const { ref, state } of result.dependencies ?? []) parts.push(`depends on <${ref}> (${state})`);
 	if (overlay.snoozed) parts.push(overlay.snoozeUntil ? `snoozed until ${shortTime(overlay.snoozeUntil)} or a change` : "snoozed until a change");
 	if (overlay.snoozeBrokenBy?.length) parts.push(`snooze broken by ${overlay.snoozeBrokenBy.join(", ")}`);
 	if (overlay.snoozeEndedAt) parts.push(`snooze ended ${shortTime(overlay.snoozeEndedAt)}`);
@@ -104,6 +108,9 @@ async function apply(args: ParsedArgs, socketPath: string, context: CliContext |
 	}
 	const prefix = result.changed ? verb : `${verb} (no change)`;
 	process.stdout.write(`${prefix}: ${describeWatch(result)}\n`);
+	if (op.nextCheck && result.noticesOn === false) {
+		process.stdout.write("Notices are off, so nothing wakes you at that time. To be woken: `dev3 task watch notify on`.\n");
+	}
 }
 
 const FOLLOW_USAGE = 'Usage: dev3 task watch follow <task> [--expect "…"] [--next "…"] [--parent <task>] [--project <id>] [--json]';
@@ -118,9 +125,9 @@ const unfollow: WatchMemorySubcommand = async (args, socketPath, context) => {
 	return apply(args, socketPath, context, UNFOLLOW_USAGE, { kind: "unfollow" }, "Unfollowed");
 };
 
-const SET_USAGE = `Usage: dev3 task watch set <task> [--expect "…"] [--next "…"] [--next-check <when>] [--hold ${WATCH_HOLD_ON.join("|")} [--reason "…"]] [--clear ${CLEARABLE.join(",")}] [--json]`;
+const SET_USAGE = `Usage: dev3 task watch set <task> [--expect "…"] [--next "…"] [--next-check <when>] [--hold ${WATCH_HOLD_ON.join("|")} [--reason "…"]] [--depends-on <task>[,<task>]] [--clear ${CLEARABLE.join(",")}] [--json]`;
 const set: WatchMemorySubcommand = async (args, socketPath, context) => {
-	rejectUnknownFlags(args, [...COMMON_FLAGS, "expect", "next", "next-check", "hold", "reason", "clear"]);
+	rejectUnknownFlags(args, [...COMMON_FLAGS, "expect", "next", "next-check", "hold", "reason", "depends-on", "clear"]);
 	const op: Record<string, unknown> = { kind: "set" };
 	const expectation = textFlag(args, "expect");
 	if (expectation !== undefined) op.expectation = expectation;
@@ -136,10 +143,15 @@ const set: WatchMemorySubcommand = async (args, socketPath, context) => {
 	} else if (reason !== undefined) {
 		exitUsage("--reason goes with --hold.");
 	}
+	if ("depends-on" in args.flags) {
+		const dependsOn = args.flags["depends-on"].split(",").map((ref) => ref.trim()).filter(Boolean);
+		if (!dependsOn.length || dependsOn[0] === "true") exitUsage("--depends-on needs one or more tasks, e.g. seq:12.");
+		op.dependsOn = dependsOn.map((ref) => expandShortId(ref, context));
+	}
 	if ("clear" in args.flags) {
 		for (const field of args.flags.clear.split(",").map((f) => f.trim()).filter(Boolean)) {
 			if (!(CLEARABLE as readonly string[]).includes(field)) exitUsage(`--clear takes ${CLEARABLE.join(", ")}.`);
-			const key = { expect: "expectation", next: "nextAction", "next-check": "nextCheck", hold: "hold" }[field as (typeof CLEARABLE)[number]];
+			const key = { expect: "expectation", next: "nextAction", "next-check": "nextCheck", hold: "hold", "depends-on": "dependsOn" }[field as (typeof CLEARABLE)[number]];
 			if (op[key] !== undefined) exitUsage(`--clear ${field} contradicts setting it in the same call.`);
 			op[key] = null;
 		}
@@ -211,6 +223,7 @@ const show: WatchMemorySubcommand = async (args, socketPath, context) => {
 	if (overlay.expectation) rows.push(["Expect:", `"${overlay.expectation}"`]);
 	if (overlay.nextAction) rows.push(["Next:", `"${overlay.nextAction}"`]);
 	if (overlay.hold) rows.push(["Hold:", `${overlay.hold.on} since ${shortTime(overlay.hold.since)}${overlay.hold.reason ? ` "${overlay.hold.reason}"` : ""}`]);
+	if (result.dependencies?.length) rows.push(["Depends on:", result.dependencies.map(({ ref, state }) => `<${ref}> (${state})`).join(", ")]);
 	if (overlay.nextCheck) rows.push(["Next check:", `${shortTime(overlay.nextCheck)}${overlay.nextCheckDue ? " (due)" : ""}`]);
 	if (overlay.snoozed) rows.push(["Snoozed:", overlay.snoozeUntil ? `until ${shortTime(overlay.snoozeUntil)} or a change` : "until a change"]);
 	if (overlay.snoozeBrokenBy?.length) rows.push(["Snooze:", `broken by ${overlay.snoozeBrokenBy.join(", ")}`]);
@@ -234,7 +247,8 @@ export const WATCH_MEMORY_HELP_LINES = [
 	"A memo, never an instruction: nothing in dev3 acts on it, and reading it changes nothing.",
 	'follow <task> [--expect "…"] [--next "…"]   Watch a task that is not your child (any project).',
 	"unfollow <task>      Stop following it; a child is muted instead (hidden from the list).",
-	`set <task> [--expect "…"] [--next "…"] [--next-check <when>] [--hold ${WATCH_HOLD_ON.join("|")} [--reason "…"]]`,
+	`set <task> [--expect "…"] [--next "…"] [--next-check <when>] [--hold ${WATCH_HOLD_ON.join("|")} [--reason "…"]] [--depends-on <task>[,<task>]]`,
+	"                     [--depends-on <task>[,<task>]]   Tasks it waits for.",
 	`                     [--clear ${CLEARABLE.join(",")}]   Text max ${WATCH_TEXT_MAX} characters.`,
 	"snooze <task> [--for 2h | --until 14:00]   Quiet until then OR until a new/changed event; no time = until a change.",
 	"unsnooze <task>",

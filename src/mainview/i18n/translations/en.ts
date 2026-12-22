@@ -22,6 +22,7 @@ import panes from "./en/panes";
 import tour from "./en/tour";
 import fileExplorer from "./en/fileExplorer";
 import harness from "./en/harness";
+import messageOffer from "./en/messageOffer";
 
 const en = {
 	...common,
@@ -48,6 +49,7 @@ const en = {
 	...tour,
 	...fileExplorer,
 	...harness,
+	...messageOffer,
 } as const;
 
 export type TranslationKey = keyof typeof en;

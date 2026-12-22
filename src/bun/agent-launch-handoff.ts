@@ -1,9 +1,11 @@
 import { getAgentAdapter } from "../shared/agent-adapters";
+import { DEV3_SETUP_TIMEOUT_MS, isDev3Variant } from "../shared/dev3-agent";
 import { formatTaskRefFor } from "../shared/task-refs";
-import { type AgentMessageSource, getTaskTitle, type Project, type ScheduledMessageTarget, type Task } from "../shared/types";
+import { ACTIVE_STATUSES, type AgentMessageSource, getTaskTitle, type Project, type ScheduledMessageTarget, type Task } from "../shared/types";
 import { type AgentSessionRecord, latestAgentLaunch } from "./agent-session-receipts";
 import * as data from "./data";
 import { taskDir } from "./git";
+import { takeLaunchPrompt } from "./harness-launch-prompt";
 import { routesToHarness } from "./harness-sender";
 import { createLogger } from "./logger";
 import { isRecoveredLaunch } from "./recovered-launch";
@@ -55,6 +57,7 @@ export function buildHandoffMessage(reportsDir: string, launcherNote?: string | 
 		`Report progress and your final result as a FILE under ${reportsDir}/ , then message back ` +
 		`only its absolute path plus one line saying what it is — ${why} Questions and one-line status ` +
 		"still go straight in a message, with the envelope's reply command when it carries one.",
+		"Once it is reported and preserved, request completion yourself per your dev3 protocol, unless the user holds it.",
 	];
 	const note = launcherNote?.trim();
 	if (note) parts.push(`Standing instructions from your launcher:\n${note}`);
@@ -89,6 +92,9 @@ export const HANDOFF_SUBJECT = "Started by a peer agent";
  * agent running (none started, or its pane parked after it died). Every abandoned note also
  * messages the launching task.
  *
+ * A dev3 variant (Own Harness) has no pane: its note joins the conversation inbox after the start has queued its
+ * description; a variant put back in To Do abandons as no agent, one whose description failed as no brief.
+ *
  * Best-effort and never throws — the child still runs if the note never lands.
  */
 export async function deliverLaunchHandoff(opts: {
@@ -97,6 +103,8 @@ export async function deliverLaunchHandoff(opts: {
 	source: AgentMessageSource;
 	/** The launcher's standing text, read from its `--handoff-file`. */
 	launcherNote?: string | null;
+	/** The preparation run the launch started: a dev3 variant's note waits for that run's description. */
+	launchRunId: string | null;
 	sleep?: (ms: number) => Promise<void>;
 	now?: () => number;
 }): Promise<boolean> {
@@ -108,22 +116,51 @@ export async function deliverLaunchHandoff(opts: {
 	let failingSince: number | null = null;
 	let boundLaunchId: string | null = null;
 	let boundPaneId: string | null = null;
+	let deadline = startedAt + STARTUP_CEILING_MS;
+	// Without a run id (the launch did not start preparing) there is no launch prompt outcome to wait for.
+	let briefSettled = !opts.launchRunId;
+	let preparedAt: number | null = null;
 
-	while (now() < startedAt + STARTUP_CEILING_MS) {
+	while (now() < deadline) {
 		try {
 			const project = await data.getProject(opts.projectId);
 			const task = await data.getTask(project, opts.childTaskId);
-			// Terminal task: the user killed or completed it mid-boot. Nothing to say.
-			if (task.status === "completed" || task.status === "cancelled") {
-				log.info("Handoff abandoned — task is terminal", { taskId: shortId, status: task.status });
+			// Terminal or stopping task: the user killed, completed or is closing it mid-boot. Nothing to say.
+			if (task.status === "completed" || task.status === "cancelled" || task.runtimeState?.runtime === "tearing-down") {
+				log.info("Handoff abandoned — task is terminal", { taskId: shortId, status: task.status, runtime: task.runtimeState?.runtime });
 				return false;
 			}
 			// A start that took back a kept folder was told to wait for the user: the note would hand it the brief again.
-			if (!task.preparing && isRecoveredLaunch(task.id)) return await abandon(project, task, opts, { kind: "recovered" });
+			if (!task.preparing && isRecoveredLaunch(task.id)) {
+				return await abandon(project, task, opts, { kind: ACTIVE_STATUSES.includes(task.status) ? "recovered" : "no-agent" });
+			}
 			const panes = task.sessionState?.panes ?? [];
-			// No pane, or a parked one (refused or notice-only launch, or its agent died), has no agent to take a note.
-			if (!task.preparing && (panes.length === 0 || panes[0]!.parked)) return await abandon(project, task, opts, { kind: "no-agent" });
-			if (!task.preparing && panes.length > 0 && waitsForSessionCapture(panes[0]!)) {
+			// Its preparation runs the setup script, so the deadline allows for that script's own timeout.
+			if (isDev3Variant(task)) deadline = startedAt + DEV3_SETUP_TIMEOUT_MS + MAX_WAIT_MS;
+			if (task.preparing) {
+				const runId = task.runtimeState?.runId;
+				// A different run than the one launched is a cancel and retry: the note was meant for the gone run.
+				if (isDev3Variant(task) && opts.launchRunId && runId && runId !== opts.launchRunId) {
+					return await abandon(project, task, opts, { kind: "restarted" });
+				}
+				if (!isDev3Variant(task) && now() >= startedAt + MAX_WAIT_MS) break;
+			} else if (isDev3Variant(task)) {
+				// Failed or cancelled preparation puts it back in To Do: no agent will run.
+				if (!ACTIVE_STATUSES.includes(task.status)) return await abandon(project, task, opts, { kind: "no-agent" });
+				// A dev3 variant has no pane: its note follows its description, which the start queues right after preparing.
+				if (!briefSettled) {
+					const outcome = takeLaunchPrompt(opts.launchRunId!);
+					if (outcome === "failed") return await abandon(project, task, opts, { kind: "no-brief" });
+					briefSettled = outcome !== null;
+				}
+				if (briefSettled) return await sendHandoff(project, task, opts, null);
+				// That step runs right after the persist: a gap of minutes means it never ran.
+				preparedAt ??= now();
+				if (now() >= preparedAt + MAX_WAIT_MS) break;
+			} else if (panes.length === 0 || panes[0]!.parked) {
+				// No pane, or a parked one (refused or notice-only launch, or its agent died), has no agent to take a note.
+				return await abandon(project, task, opts, { kind: "no-agent" });
+			} else if (waitsForSessionCapture(panes[0]!)) {
 				const main = panes[0]!;
 				// A relaunch brings a new pane (and its own handoff): the pane seen first is the one meant.
 				if (main.paneId) {
@@ -144,7 +181,7 @@ export async function deliverLaunchHandoff(opts: {
 					log.warn("Handoff still waiting — the agent has not reported its session", { taskId: shortId });
 					pushCliAttention({ taskId: task.id, projectId: project.id, reason: STARTUP_WAIT_REASON });
 				}
-			} else if (!task.preparing && panes.length > 0) {
+			} else {
 				const latest = latestAgentLaunch(task.id);
 				if (!latest) {
 					// No record at all: an older CLI or an app restart. Nothing says the agent is dead, so keep the pane rule.
@@ -160,8 +197,6 @@ export async function deliverLaunchHandoff(opts: {
 					log.warn("Handoff still waiting — the agent has not finished starting", { taskId: shortId });
 					pushCliAttention({ taskId: task.id, projectId: project.id, reason: STARTUP_WAIT_REASON });
 				}
-			} else if (now() >= startedAt + MAX_WAIT_MS) {
-				break;
 			}
 		} catch (err) {
 			log.debug("Handoff attempt failed; retrying", { taskId: shortId, error: String(err) });
@@ -245,13 +280,20 @@ async function sendHandoff(
 	return true;
 }
 
-type AbandonReason = { kind: "exited"; exitCode: number | null } | { kind: "restarted" } | { kind: "never-ready" } | { kind: "no-agent" } | { kind: "recovered" };
+type AbandonReason =
+	| { kind: "exited"; exitCode: number | null }
+	| { kind: "restarted" }
+	| { kind: "never-ready" }
+	| { kind: "no-agent" }
+	| { kind: "no-brief" }
+	| { kind: "recovered" };
 
 const TOAST_TEXT: Record<AbandonReason["kind"], string> = {
 	exited: "This task was launched by an agent, but its agent exited before the handoff note could be delivered.",
 	restarted: "This task was launched by an agent, but its agent was restarted before the handoff note could be delivered.",
 	"never-ready": "This task was launched by an agent, but the handoff note could not be delivered.",
 	"no-agent": "This task was launched by an agent, but no agent is running in it, so the handoff note could not be delivered.",
+	"no-brief": "This task was launched by an agent, but its description could not be sent, so the handoff note was not delivered.",
 	recovered: "This task picked up its folder from an interrupted run, so its agent waits for you and the handoff note was not delivered.",
 };
 
@@ -269,13 +311,15 @@ function launcherText(ref: string, reason: AbandonReason): string {
 			return `Task ${ref} was launched by you, but its agent exited${code} before it took the handoff note, so nothing was typed. The reason is in that task's terminal.`;
 		}
 		case "restarted":
-			return `Task ${ref} was launched by you, but its agent was restarted before it took the handoff note, so the note was not typed. Check that task's terminal.`;
+			return `Task ${ref} was launched by you, but its agent was restarted before it took the handoff note, so the note was not delivered. Check that task's terminal or conversation.`;
 		case "never-ready":
-			return `Task ${ref} was launched by you, but its agent never became ready for the handoff note, so nothing was typed. Check that task's terminal.`;
+			return `Task ${ref} was launched by you, but its agent never became ready for the handoff note, so it was not delivered. Check that task's terminal or conversation.`;
 		case "no-agent":
-			return `Task ${ref} was launched by you, but no agent is running in it, so the handoff note was not typed. Check that task's terminal.`;
+			return `Task ${ref} was launched by you, but no agent is running in it, so the handoff note was not delivered. Check that task's terminal or conversation.`;
+		case "no-brief":
+			return `Task ${ref} was launched by you, but its description could not be sent to its agent, so the handoff note was not delivered either. Check that task's conversation.`;
 		case "recovered":
-			return `Task ${ref} was launched by you and picked up its folder from an interrupted run. Its agent was told to wait for the user, so the handoff note was not typed and its assignment was not sent again.`;
+			return `Task ${ref} was launched by you and picked up its folder from an interrupted run. Its agent was told to wait for the user, so the handoff note was not delivered and its assignment was not sent again.`;
 	}
 }
 

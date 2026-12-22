@@ -4255,6 +4255,7 @@ function App() {
 				<FilePreviewModal
 					path={filePreview.path}
 					line={filePreview.line}
+					note={filePreview.note}
 					taskId={filePreview.taskId}
 					projectId={state.currentProjectTasks.find((candidate) => candidate.id === filePreview.taskId)?.projectId}
 					task={state.currentProjectTasks.find((candidate) => candidate.id === filePreview.taskId)}

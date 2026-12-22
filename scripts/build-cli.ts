@@ -39,6 +39,7 @@ export const WORKER_ENTRIES = [
 	"src/bun/workers/clipboard-image-worker.ts",
 	"src/bun/workers/worktree-cleanup-worker.ts",
 	"src/bun/workers/harness-worker.ts",
+	"src/bun/workers/harness-search-worker.ts",
 ];
 
 function runOrExit(command: string[], label: string): void {

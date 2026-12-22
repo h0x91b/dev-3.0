@@ -27,23 +27,23 @@ export const SESSION_MAX_FILES = 8;
 /** How many files and subagents "Since you left" names before it only counts the rest. */
 export const SINCE_MAX_ROWS = 5;
 
-/** Only one approval is pending at a time; question cards stay as records, so a question is found by its call. */
-type Decision = { kind: "approval" } | { kind: "question"; toolCallId: string };
+/** Only one approval is pending at a time; question cards stay as records, so a question is found by its id. */
+type Decision = { kind: "approval" } | { kind: "question"; questionId: string };
 
 /** The pending decision's card in this task's conversation, so a row can bring it into view. */
 function decisionCard(taskId: string, decision: Decision): HTMLElement | null {
 	const pane = document.querySelector(`[data-task-workspace="${CSS.escape(harnessOwnerTaskId(taskId))}"]`);
 	const selector = decision.kind === "approval"
 		? `[data-testid="harness-approval"]`
-		: `[data-testid="harness-question"][data-tool-call-id="${CSS.escape(decision.toolCallId)}"]`;
-	// The newest match: a provider that reuses a call id in a later turn must not send focus to the old card.
+		: `[data-testid="harness-question"][data-question-id="${CSS.escape(decision.questionId)}"]`;
+	// The newest match: the same question asked twice shows its record twice.
 	const matches = pane?.querySelectorAll<HTMLElement>(selector);
 	return matches && matches.length > 0 ? matches[matches.length - 1] : null;
 }
 
 /** Brings the card to the front of the decision dock, or into view where no dock shows it, and focuses the card itself. */
 export function revealDecision(taskId: string, decision: Decision): void {
-	if (showDecision(taskId, decision.kind === "approval" ? APPROVAL_DECISION : questionDecision(decision.toolCallId))) return;
+	if (showDecision(taskId, decision.kind === "approval" ? APPROVAL_DECISION : questionDecision(decision.questionId))) return;
 	const card = decisionCard(taskId, decision);
 	if (card) focusDecisionCard(card);
 }
@@ -66,7 +66,7 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 	const files = useBranchFiles(task, project, hasGit);
 	const openFile = openDiff && project ? (path: string) => openDiff(fileDiffRequest(task, project, path)) : undefined;
 	// A pending decision is the one thing to act on, so the summary never pushes it down.
-	const waitsOnUser = !!conversation && (!!waitingApproval(conversation) || !!conversation.question);
+	const waitsOnUser = !!conversation && pendingDecisions(conversation) > 0;
 	const since = conversation && <SinceSection taskId={taskId} conversation={conversation} files={files} />;
 
 	return (
@@ -201,7 +201,7 @@ function WaitingSection({ taskId, conversation, running }: { taskId: string; con
 			</Section>
 		);
 	}
-	const { question, queued } = conversation;
+	const { questions, queued } = conversation;
 	const approval = waitingApproval(conversation);
 	const pending = pendingDecisions(conversation);
 	const call = approval?.calls.find((c) => c.gated) ?? approval?.calls[0];
@@ -215,14 +215,14 @@ function WaitingSection({ taskId, conversation, running }: { taskId: string; con
 					/>
 				</RowLink>
 			)}
-			{question && (
-				<RowLink onClick={() => revealDecision(taskId, { kind: "question", toolCallId: question.toolCallId })} icon="question" testId="session-question" title={question.question}>
+			{questions.open.map((question) => (
+				<RowLink key={question.id} onClick={() => revealDecision(taskId, { kind: "question", questionId: question.id })} icon="question" testId="session-question" title={question.question}>
 					<span className="min-w-0 truncate">
 						<span className="sr-only">{t("sessionPanel.answerPrefix")} </span>
 						{question.question}
 					</span>
 				</RowLink>
-			)}
+			))}
 			{running && pending === 0 && (
 				<p className="flex items-center gap-2 py-[3px]" data-testid="session-running">
 					<HarnessIcon name="beadTriangle" className="mx-[3px] size-2 shrink-0 text-accent motion-safe:animate-pulse" />

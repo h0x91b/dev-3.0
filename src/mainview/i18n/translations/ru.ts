@@ -23,6 +23,7 @@ import panes from "./ru/panes";
 import tour from "./ru/tour";
 import fileExplorer from "./ru/fileExplorer";
 import harness from "./ru/harness";
+import messageOffer from "./ru/messageOffer";
 
 const ru: TranslationRecord & Record<string, string> = {
 	...common,
@@ -49,6 +50,7 @@ const ru: TranslationRecord & Record<string, string> = {
 	...tour,
 	...fileExplorer,
 	...harness,
+	...messageOffer,
 };
 
 export default ru;

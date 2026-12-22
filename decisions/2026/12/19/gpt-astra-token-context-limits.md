@@ -1,5 +1,7 @@
 # GPT Astra's dev3 context limits are set in tokens, not percents
 
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/chatgpt-astra-token-window.md`: GPT-6.3 Astra on a ChatGPT sign-in runs a 600k window with cleanup at 350k and compaction at 400k, never this family; every other Astra listing is unchanged.
+
 Superseded in part on 2026-12-21 by `decisions/2026/12/21/harness-context-80-40-95.md`: the defaults are now 80 / 95, so a 272k listing warns at 217.6k and pi compacts at 255,616 (its 16,384-token reserve floor); the family's 220k / 300k are unchanged.
 
 ## Context

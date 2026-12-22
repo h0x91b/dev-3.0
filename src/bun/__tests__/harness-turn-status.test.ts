@@ -19,6 +19,7 @@ import { applyHarnessTurnChange, reconcileHarnessTask, recoverHarnessTask } from
 import { drainHarnessInbox } from "../rpc-handlers/harness-conversation";
 import { setOwnHarnessEnabled } from "../harness-visibility";
 import { moveTask } from "../rpc-handlers";
+import { onAgentTurnEnded } from "../turn-end-feed";
 import { raiseTurnAttention, withdrawTurnAttention } from "../turn-attention";
 
 const project = { id: "p1", path: "/projects/app", name: "app" };
@@ -47,6 +48,20 @@ beforeEach(() => {
 afterEach(() => setOwnHarnessEnabled(false));
 
 describe("applyHarnessTurnChange", () => {
+	it("tells the turn-end feed after the card settled, also when the end moves no card", async () => {
+		const seen: TaskStatus[] = [];
+		const off = onAgentTurnEnded(() => seen.push(task.status));
+		withStatus("user-questions");
+		await applyHarnessTurnChange(ids, { kind: "started" });
+		expect(seen).toEqual([]);
+		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "settled" });
+		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "settled" });
+		vi.mocked(data.getTask).mockRejectedValueOnce(new Error("gone"));
+		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "settled" });
+		off();
+		expect(seen).toEqual(["review-by-user", "review-by-user", "review-by-user"]);
+	});
+
 	it("only lets the current chat primary move a shared task, even on a late stop", async () => {
 		const chats = ["a", "b"].map((id) => ({ id, configId: "dev3-never-ask", accountId: "qa", accountLabel: "QA" }));
 		withStatus("user-questions", { agentId: "builtin-claude", primaryChatId: "a", harnessChats: chats });
@@ -72,17 +87,16 @@ describe("applyHarnessTurnChange", () => {
 		await applyHarnessTurnChange(ids, { kind: "question-closed", question: "Which port?", approval: "bash: ls" });
 		expect(withdrawTurnAttention).toHaveBeenCalledWith(expect.anything(), "The agent asks: Which port?");
 		expect(task.status).toBe("user-questions");
-		// Withdrawn by the agent in the turn sent beside it.
-		withStatus("in-progress");
+		// Answered while the agent works: the card goes back to it.
+		withStatus("user-questions");
 		vi.mocked(withdrawTurnAttention).mockClear();
-		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "settled", withdrawn: "Which database?" });
+		await applyHarnessTurnChange(ids, { kind: "question-closed", question: "Which database?", running: true });
 		expect(withdrawTurnAttention).toHaveBeenCalledWith(expect.anything(), "The agent asks: Which database?");
+		expect(task.status).toBe("in-progress");
 		expect(raiseTurnAttention).not.toHaveBeenCalled();
 		// Nothing closed: nothing is taken back.
 		vi.mocked(withdrawTurnAttention).mockClear();
-		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "settled", question: "New?" });
-		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "settled", question: "Which database?", carried: true });
-		await applyHarnessTurnChange(ids, { kind: "question-closed" });
+		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "settled", open: ["Which database?"] });
 		expect(withdrawTurnAttention).not.toHaveBeenCalled();
 	});
 
