@@ -112,6 +112,15 @@ function eventful(): Session {
 
 beforeEach(() => _resetHistoryIndexes());
 
+it("pages to the notice of an image the provider refused, as the tail shows it", async () => {
+	const session = new Session();
+	session.user("look");
+	const notice = session.add("custom_message", { customType: "dev3-images-left-out", content: "dev3: left out", details: { attached: 1 } });
+	session.reply("done");
+	session.save();
+	expect((await walkBack(session, 1)).map((message) => message.id)).toContain(notice);
+});
+
 describe("history pages", () => {
 	it.each([1, 2, 3, 5, 50])("reads the same messages as one whole read, %i at a time in either direction", async (limit) => {
 		const s = eventful();

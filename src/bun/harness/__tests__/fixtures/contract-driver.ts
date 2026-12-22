@@ -81,7 +81,7 @@ writeFileSync(join(worktree, "README.md"), "# contract worktree\n");
 // Outside the repo, so jiti cannot fall back to the repo's node_modules.
 for (const file of readdirSync(EXTENSIONS)) copyFileSync(join(EXTENSIONS, file), join(extDir, file));
 
-const fake = startFakeOpenAI({ imagePath: join(workDir, "big.png"), slowMs: FAKE_SLOW_MS });
+const fake = startFakeOpenAI({ imagePath: join(workDir, "big.png"), unsuitableImagePath: join(workDir, "unsuitable.png"), slowMs: FAKE_SLOW_MS });
 writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
 writeFileSync(join(agentDir, "auth.json"), "{}");
 
@@ -2259,6 +2259,28 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		// Another model of the same chat that takes images still gets them.
 		const other = await observe(worker, request({ sessionId: "stuck", model: { provider: "fake", id: "fake-vision" }, prompt: "what do you see" }));
 		const stored = readFileSync(findHarnessSessionFile(sessionDir, "refused") as string, "utf8").includes(data);
+		// Later attachments of the same model: each is a new image the provider has not seen.
+		writePng(join(workDir, "unsuitable.png"), 9);
+		writePng(join(workDir, "valid.png"), 10);
+		const png = (name: string) => readFileSync(join(workDir, name)).toString("base64");
+		const attach = (name: string) => ({ images: [{ data: png(name), mimeType: "image/png" as const }] });
+		const notices = async (sessionId: string) => (await readHarnessTranscript(sessionDir, sessionId)).messages.flatMap((m) => (m.role === "images-left-out" ? [{ attached: m.attached, returned: m.returned, toolImages: m.toolImages }] : []));
+		const later = async (sessionId: string, id: string, first: Partial<HarnessTurnRequest>) => {
+			const model = { provider: "fake", id };
+			const refused = await observe(worker, request({ sessionId, model, ...first }));
+			const told = await notices(sessionId);
+			const valid = await observe(worker, request({ sessionId, model, prompt: "and this one?", ...attach("valid.png") }));
+			return {
+				refused: { outcome: refused.result.outcome, requests: refused.requests.length },
+				told,
+				valid: { outcome: valid.result.outcome, sent: valid.requests.map((req) => req.raw.join("").includes(png("valid.png"))), others: valid.requests.some((req) => req.raw.join("").includes(data) || req.raw.join("").includes(png("unsuitable.png"))) },
+				toldAfter: await notices(sessionId),
+			};
+		};
+		const afterTool = await later("after-tool", "fake-refuse-tool-image", { prompt: "read the png" });
+		const afterWebp = await later("after-webp", "fake-refuse-webp", { prompt: "what is this", ...attach("unsuitable.png") });
+		const afterSize = await later("after-size", "fake-refuse-size", { prompt: "what is this", ...attach("unsuitable.png") });
+		const stuckTold = await notices("stuck");
 		await worker.terminate();
 		return {
 			fresh: { outcome: fresh.result.outcome, sent: sent(fresh), states },
@@ -2267,6 +2289,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			stuck: { outcome: stuck.result.outcome, sent: sent(stuck) },
 			other: { outcome: other.result.outcome, sent: sent(other) },
 			stored,
+			stuckTold,
+			later: { afterTool, afterWebp, afterSize },
 		};
 	},
 

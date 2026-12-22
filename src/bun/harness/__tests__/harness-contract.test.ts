@@ -1618,12 +1618,29 @@ describe("features the chunk must carry", () => {
 		expect(out.fresh.states).not.toContain("failed");
 		// From then on the model never gets an image in this chat: no second refusal.
 		expect(out.next).toEqual({ outcome: "settled", sent: [leftOut, leftOut] });
-		// A refused attachment, before anything ran: first the attempt, never a partial mark that would stop recovery.
-		expect(out.attached).toEqual({ outcome: "settled", sent: [{ image: true, leftOut: false }, leftOut, leftOut], states: ["attempt", "partial", "completed"] });
+		// A refused attachment, before anything ran: first the attempt, never a partial mark that would stop recovery. The
+		// screenshot the model then reads is a new question to the provider: one more refusal, and no tool image after it.
+		expect(out.attached).toEqual({ outcome: "settled", sent: [{ image: true, leftOut: false }, leftOut, { image: true, leftOut: true }, leftOut, leftOut], states: ["attempt", "partial", "attempt", "completed"] });
 		expect(out.stuck).toEqual({ outcome: "settled", sent: [leftOut, leftOut] });
 		expect(out.other).toEqual({ outcome: "settled", sent: [{ image: true, leftOut: false }] });
 		// The user's history keeps the image.
 		expect(out.stored).toBe(true);
+	});
+
+	it("sends an image the user attaches after a refusal, whichever image was refused, and tells the user what was left out (review 2864)", () => {
+		type Notice = { attached: boolean; returned: boolean; toolImages: boolean };
+		type Later = { refused: { outcome: string; requests: number }; told: Notice[]; valid: { outcome: string; sent: boolean[]; others: boolean }; toldAfter: Notice[] };
+		const out = output<{ stuckTold: Notice[]; later: Record<"afterTool" | "afterWebp" | "afterSize", Later> }>("image-refusal");
+		const valid = { outcome: "settled", sent: [true], others: false };
+		const tool = [{ attached: false, returned: true, toolImages: true }];
+		const attached = [{ attached: true, returned: false, toolImages: false }];
+		// The read, the refused call, the retry without its image.
+		expect(out.later.afterTool).toEqual({ refused: { outcome: "settled", requests: 3 }, told: tool, valid, toldAfter: tool });
+		for (const later of [out.later.afterWebp, out.later.afterSize]) {
+			expect(later).toEqual({ refused: { outcome: "settled", requests: 2 }, told: attached, valid, toldAfter: attached });
+		}
+		// A chat an older build left on the refusal: the next message says it too.
+		expect(out.stuckTold).toEqual(tool);
 	});
 
 	it("sends a user's attached image to a model that reads images, and pi's note in its place to one that does not (A1)", () => {

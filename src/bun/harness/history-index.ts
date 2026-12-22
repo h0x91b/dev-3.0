@@ -8,6 +8,7 @@ import { dirname } from "node:path";
 import type { HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import type { HistoryAnchor } from "../../shared/harness-history";
 import { APPROVAL_MESSAGE_TYPE } from "./approvals";
+import { IMAGES_LEFT_OUT_TYPE } from "./image-refusal";
 import { FOLD_ENTRY_TYPE, isBlockFoldRecord, isTopicFoldRecord } from "./context-fold";
 import { headOf, Line, type NewerMarks, parseLine, readBranchLines } from "./transcript";
 import { fitTranscriptBudget } from "./tool-view";
@@ -103,7 +104,7 @@ class SessionIndex {
 		} else if (head.type === "compaction") entry.shows = true;
 		else if (head.type === "custom_message") {
 			const type = (parsed ?? parseLine(line, true))?.customType;
-			entry.shows = type === APPROVAL_MESSAGE_TYPE || type === "dev3-crash-continuation";
+			entry.shows = type === APPROVAL_MESSAGE_TYPE || type === IMAGES_LEFT_OUT_TYPE || type === "dev3-crash-continuation";
 		} else if (head.type === "context_edit") {
 			const target = (parsed ?? parseLine(line, true))?.targetId;
 			if (typeof target === "string") entry.marks = { kind: "edit", targets: [target] };

@@ -10,16 +10,24 @@ Three requests to Bedrock `converse` (us-west-2) on 2026-12-22, each with a synt
 
 ## 3. Decision
 
-`src/bun/harness/image-refusal.ts`: `imageInputRefused` knows the providers' wording; `imageRefusalContext`, registered on every turn in `turn.ts`, leaves every image out of a model call (the `IMAGE_LEFT_OUT` note in its place, in user, tool-result and extension messages) once the history holds an image refusal from that same provider and model. After the main prompt, a turn whose call was refused that way sends dev3's hidden retry message once, so the turn goes on by itself. That refusal leaves no `blocked`, `failed` or `partial` mark, the retry marks `attempt`, and `TurnRetries.forgive` clears its 400, so a network failure on the retry still gets the usual automatic retries and recovery. The session keeps the images, and another model of the same chat still gets them. The catalog stays as it is.
+`src/bun/harness/image-refusal.ts` replays the chat's history per provider and model. `imageRefusal` tells a refusal of images as such (`every`) from one about a single image's format, size or bytes (`one`); a wording it cannot place counts as `one`. What a refusal takes out:
+
+- Only images the model had not answered before, a tool's first. If the request without them is refused too, the user's go next. Images it answered before go only when nothing newer explains the refusal.
+- After an `every` refusal of a tool's image, later tool images stay out too, unless the model took one before.
+- An image the user attaches later is always sent once, whatever was refused before it.
+
+Each refusal that takes something out adds a `dev3-images-left-out` message: the chat shows it to the user (role `images-left-out`), its text tells the model, and its details hold the images' hashes, so a later context edit cannot shift the blame to another image. In `turn.ts` that message also sends the turn on, up to `MAX_IMAGE_RETRIES` times. Those refusals leave no `blocked`, `failed` or `partial` mark, and `TurnRetries.forgive` clears their 400, so a network failure afterwards still gets the automatic retries and recovery. The session keeps the images, and another model of the chat still gets them. The catalog stays as it is.
 
 ## 4. Risks
 
-- After a refusal, that model also gets no image the user attaches later in the chat, though Bedrock takes those; the note tells the model, and another model still sees them.
-- The first image of a chat still costs one refused call, and the transcript shows that error above the reply that follows.
-- A provider wording a refusal in words the pattern lacks stays stuck as before.
+- On a model that takes no images at all, each new attachment costs one refused call before the turn goes on. That is the price of never dropping a valid one on a misread wording.
+- Several new images in one refused request go out together, since the error does not say which one it is about; the notice tells the user.
+- A compaction can drop the notice, so the next tool image costs one more refused call.
+- A provider wording a refusal in words neither pattern knows stays stuck as before.
 
 ## 5. Alternatives considered
 
+- **Leave out every image after one refusal** (this record's first version): simpler, but a valid attachment then never reached the model and nobody told the user.
 - **Mark Bedrock OpenAI models text-only**: wrong, they read images in user messages, and it would hide every attachment.
 - **Move a tool result's image into a plain user message**: keeps the image. pi already does it on Bedrock for Claude's error tool results (`splitErrorToolResultImages`), but it is untested for OpenAI models on Bedrock and would change pi's request layout from outside pi.
 - **Make pi's own auto-retry take the refusal**: needs patching pi's private `_isRetryableError`.
