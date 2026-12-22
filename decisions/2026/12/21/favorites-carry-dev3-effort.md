@@ -1,5 +1,7 @@
 # Favorites carry dev3's effort as part of their identity
 
+Partly superseded on 2026-12-22 by `decisions/2026/12/22/favorite-switches-dev3-account.md`: an account without the favorite's model now switches to one that serves its provider; the toast remains when none does.
+
 ## Context
 
 `decisions/2026/07/11/agent-favorites.md` made a favorite a thin `(agentId, configId)` pointer. That holds for terminal agents, whose presets bake effort in ("Auto (Fable 5, Medium)"). dev3 Agent picks effort in a separate Effort row (`LaunchVariant.harnessThinkingLevel`), so a favorite could not remember it. Its model lives inside the configId (`<mode>|model=<provider>/<id>`), which `resolveFavoriteChips` matched only against static presets, so such favorites were saved but never listed.

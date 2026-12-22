@@ -584,3 +584,149 @@ describe("AgentConfigPicker — dev3", () => {
 		});
 	});
 });
+
+describe("AgentConfigPicker — a favorite the current dev3 account does not serve switches accounts", () => {
+	const levels = ["off", "low", "medium", "high"];
+	const model = (provider: string, id: string, name: string) => ({ selector: `${provider}/${id}`, provider, id, name, thinkingLevels: levels });
+	const bedrockAstra = model("amazon-bedrock", "global.openai.gpt-6.3-astra", "GPT-6.3 Astra (Global)");
+	const bedrockOpus = model("amazon-bedrock", "global.anthropic.claude-opus-5-5", "Claude Opus 5.5 (Global)");
+	const opus = model("anthropic", "claude-opus-5-5", "Claude Opus 5.5");
+	const favorite = "dev3-ask-changes|model=anthropic/claude-opus-5-5";
+	const favoriteRow = "dev3 Agent · claude-opus-5-5 · Ask before changing tools · Medium";
+	const start = `dev3-never-ask|model=${bedrockAstra.selector}`;
+	const account = (id: string, label: string, provider: string, createdAt: number) => ({ id, label, signIns: [{ provider, type: "oauth" }], createdAt });
+	const bedrock = account("acct-bedrock", "Amazon Bedrock", "amazon-bedrock", 1);
+	const max = account("acct-max", "Claude Max", "anthropic", 2);
+	const pro = account("acct-pro", "Claude Pro", "anthropic", 3);
+
+	function SwitchHarness({ onSelect, onLevel, onAccount }: { onSelect: (next: AgentConfigSelection) => void; onLevel: (level: string | null | undefined) => void; onAccount: (id: string | null | undefined) => void }) {
+		const [sel, setSel] = useState<AgentConfigSelection>({ agentId: DEV3_AGENT.id, configId: start });
+		const [level, setLevel] = useState<HarnessThinkingLevel | null | undefined>("low");
+		const [accountId, setAccountId] = useState<string | null | undefined>("acct-bedrock");
+		return (
+			<I18nProvider>
+				<AgentConfigPicker
+					idPrefix="test"
+					agents={[claude, DEV3_AGENT]}
+					agentId={sel.agentId}
+					configId={sel.configId}
+					accountId={accountId}
+					onAccountChange={(id) => {
+						setAccountId(id);
+						onAccount(id);
+					}}
+					onChange={(picked) => {
+						setSel(picked);
+						onSelect(picked);
+					}}
+					thinkingLevel={level}
+					onThinkingLevelChange={(picked) => {
+						setLevel(picked);
+						onLevel(picked);
+					}}
+					showFavorites
+					favorites={[{ agentId: DEV3_AGENT.id, configId: favorite, uses: 0, lastUsedAt: 1, harnessThinkingLevel: "medium" }]}
+				/>
+			</I18nProvider>
+		);
+	}
+
+	function listsByAccount(lists: Record<string, unknown[] | Promise<unknown>>) {
+		getAgentLiveModels.mockImplementation(({ accountId }: { accountId?: string }) => {
+			const list = lists[accountId ?? ""];
+			return list instanceof Promise ? list : Promise.resolve({ status: "resolved", models: list ?? [] });
+		});
+	}
+
+	async function applyFavorite() {
+		const user = userEvent.setup();
+		const spies = { onSelect: vi.fn(), onLevel: vi.fn(), onAccount: vi.fn() };
+		render(<SwitchHarness {...spies} />);
+		expect(await screen.findByLabelText("Effort")).toHaveTextContent("Low");
+		await user.click(screen.getByRole("button", { name: "Favorites" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: favoriteRow }));
+		return spies;
+	}
+
+	it("moves the Bedrock repro to the first Claude account, applies the model with its effort, and names the account (masked)", async () => {
+		listHarnessAccounts.mockResolvedValue({ accounts: [bedrock, max, pro], defaultId: "acct-bedrock" });
+		listsByAccount({ "acct-bedrock": [bedrockAstra, bedrockOpus], "acct-max": [opus], "acct-pro": [opus] });
+		const { onSelect, onLevel, onAccount } = await applyFavorite();
+		await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith({ agentId: DEV3_AGENT.id, configId: favorite }));
+		expect(onAccount).toHaveBeenCalledWith("acct-max");
+		expect(onLevel).toHaveBeenLastCalledWith("medium");
+		expect(screen.getByLabelText("Effort")).toHaveTextContent("Medium");
+		expect(toastInfo).toHaveBeenCalledTimes(1);
+		expect(toastInfo).toHaveBeenCalledWith("Switched to the Claude Max account to apply Claude Opus 5.5.", { privateText: "Claude Max" });
+	});
+
+	it("prefers the default account when it serves the favorite's provider", async () => {
+		listHarnessAccounts.mockResolvedValue({ accounts: [bedrock, max, pro], defaultId: "acct-pro" });
+		listsByAccount({ "acct-bedrock": [bedrockAstra, bedrockOpus], "acct-max": [opus], "acct-pro": [opus] });
+		const { onSelect, onAccount } = await applyFavorite();
+		await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith({ agentId: DEV3_AGENT.id, configId: favorite }));
+		expect(onAccount).toHaveBeenCalledWith("acct-pro");
+		expect(onAccount).not.toHaveBeenCalledWith("acct-max");
+	});
+
+	it("keeps today's toast and selection when no account serves the provider (Bedrock never stands in for anthropic)", async () => {
+		listHarnessAccounts.mockResolvedValue({ accounts: [bedrock, account("acct-codex", "ChatGPT", "openai-codex", 2)], defaultId: "acct-bedrock" });
+		listsByAccount({ "acct-bedrock": [bedrockAstra, bedrockOpus] });
+		const { onSelect, onLevel, onAccount } = await applyFavorite();
+		expect(toastInfo).toHaveBeenCalledWith("claude-opus-5-5 is not available on this account, so the favorite was not applied.");
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		});
+		expect(onAccount).not.toHaveBeenCalled();
+		expect(onSelect).not.toHaveBeenCalled();
+		expect(onLevel).not.toHaveBeenCalledWith("medium");
+	});
+
+	it("waits for the new account's list instead of letting the old pick fall back to its bare mode (livePickGone race)", async () => {
+		listHarnessAccounts.mockResolvedValue({ accounts: [bedrock, max], defaultId: "acct-bedrock" });
+		let release: (value: unknown) => void = () => {};
+		listsByAccount({ "acct-bedrock": [bedrockAstra, bedrockOpus], "acct-max": new Promise((resolve) => (release = resolve)) });
+		const { onSelect, onLevel } = await applyFavorite();
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		});
+		expect(onSelect).not.toHaveBeenCalled();
+		await act(async () => release({ status: "resolved", models: [opus] }));
+		await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith({ agentId: DEV3_AGENT.id, configId: favorite }));
+		expect(onSelect).toHaveBeenCalledTimes(1);
+		expect(onLevel).not.toHaveBeenCalledWith(undefined);
+		expect(onLevel).toHaveBeenLastCalledWith("medium");
+	});
+
+	it("puts the account back and keeps the selection when the switched-to account lacks the model too", async () => {
+		listHarnessAccounts.mockResolvedValue({ accounts: [bedrock, max], defaultId: "acct-bedrock" });
+		listsByAccount({ "acct-bedrock": [bedrockAstra, bedrockOpus], "acct-max": [model("anthropic", "fable-5", "Fable 5")] });
+		const { onSelect, onLevel, onAccount } = await applyFavorite();
+		await waitFor(() => expect(onAccount).toHaveBeenLastCalledWith("acct-bedrock"));
+		expect(toastInfo).toHaveBeenCalledWith("claude-opus-5-5 is not available on this account, so the favorite was not applied.");
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		});
+		for (const [picked] of onSelect.mock.calls) expect(picked).toEqual({ agentId: DEV3_AGENT.id, configId: start });
+		expect(onLevel).not.toHaveBeenCalled();
+		expect(screen.getByLabelText("Effort")).toHaveTextContent("Low");
+	});
+
+	it("also switches when the current account's list arrives after the click without the model", async () => {
+		listHarnessAccounts.mockResolvedValue({ accounts: [bedrock, max], defaultId: "acct-bedrock" });
+		let release: (value: unknown) => void = () => {};
+		const late = new Promise((resolve) => (release = resolve));
+		listsByAccount({ "acct-bedrock": late, "acct-max": [opus] });
+		const user = userEvent.setup();
+		const onSelect = vi.fn();
+		const onAccount = vi.fn();
+		render(<SwitchHarness onSelect={onSelect} onLevel={() => {}} onAccount={onAccount} />);
+		await user.click(screen.getByRole("button", { name: "Favorites" }));
+		await user.click(await screen.findByRole("menuitemradio", { name: favoriteRow }));
+		await act(async () => release({ status: "resolved", models: [bedrockAstra, bedrockOpus] }));
+		await waitFor(() => expect(onSelect).toHaveBeenLastCalledWith({ agentId: DEV3_AGENT.id, configId: favorite }));
+		expect(onAccount).toHaveBeenCalledWith("acct-max");
+		expect(screen.getByLabelText("Effort")).toHaveTextContent("Medium");
+		expect(toastInfo).toHaveBeenCalledWith("Switched to the Claude Max account to apply Claude Opus 5.5.", { privateText: "Claude Max" });
+	});
+});
