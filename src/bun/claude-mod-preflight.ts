@@ -8,6 +8,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
+import { launchClaudeConfigLocation } from "../shared/claude-config-dir";
 import { binaryFingerprint } from "./binary-fingerprint";
 import { createLogger } from "./logger";
 import { spawn, spawnSync } from "./spawn";
@@ -69,7 +70,7 @@ type Env = Record<string, string | undefined>;
 
 /** Null: the launch may carry the mod. */
 export async function claudeModRefusal(binary: string, modDir: string, env: Env = {}): Promise<ClaudeModRefusal | null> {
-	const configDir = env.CLAUDE_CONFIG_DIR || process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+	const configDir = launchClaudeConfigLocation(env, process.env, homedir()).dir;
 	const refusal = policyForbidsSideloading(claudePolicyFiles(configDir)) ? "policy" : (await refusedFlag(binary, modDir, env)) ?? (await refusedCode(binary, modDir, env));
 	if (refusal) log.info("Claude starts without dev3's mod", { refusal });
 	return refusal;
@@ -115,6 +116,9 @@ async function ask(argv: string[], env: Env): Promise<Answer | null> {
 	return (await askOnce(argv, env)) ?? (await askOnce(argv, env));
 }
 
+/** A refused variable is quoted with its value, which may be a key or a token. */
+const withoutValue = (error: unknown): string => String(error).replace(/\bReceived\b[\s\S]*/, "Received a value that is not logged");
+
 async function askOnce(argv: string[], env: Env): Promise<Answer | null> {
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let proc: ReturnType<typeof spawn> | undefined;
@@ -133,7 +137,7 @@ async function askOnce(argv: string[], env: Env): Promise<Answer | null> {
 		} catch {
 			// Already gone.
 		}
-		log.warn("Could not ask Claude about dev3's mod", { error: String(error) });
+		log.warn("Could not ask Claude about dev3's mod", { error: withoutValue(error) });
 		return null;
 	} finally {
 		clearTimeout(timer);
