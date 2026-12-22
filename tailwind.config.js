@@ -108,6 +108,7 @@ export default {
 				},
 				"warning-strong": "rgb(var(--warning-strong) / <alpha-value>)",
 				agent: "rgb(var(--agent) / <alpha-value>)",
+				profile: "rgb(var(--profile) / <alpha-value>)",
 				role: {
 					user: "rgb(var(--role-user) / <alpha-value>)",
 					coordinator: "rgb(var(--role-coordinator) / <alpha-value>)",

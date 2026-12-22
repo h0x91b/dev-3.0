@@ -388,11 +388,16 @@ export function userProfileView(profile: UserProfile, options: { foreignCode: bo
 export interface UserProfileNotice {
 	topic: string;
 	level: KnowledgeLevel;
+	/** The level before this change; absent for a topic that is new to the profile. */
+	previous?: KnowledgeLevel;
 	reason: string;
 	/** The first one ever: it also explains what the profile is. */
 	first: boolean;
 	taskId: string;
+	taskSeq: number;
+	taskTitle: string;
 	projectId: string;
+	projectName: string;
 }
 
 export const USER_PROFILE_READ_ONLY_PREFIX = "user-profile-read-only: ";
