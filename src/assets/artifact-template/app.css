@@ -761,6 +761,9 @@
     .table-tools input { width: 12rem; }
     .table-tools select { padding-right: 26px; background-position: right 14px center, right 9px center; }
     table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+    /* Stacking and print set their own display on these, which would revive a part
+       the report hid. The doubled attribute outranks every one of those rules. */
+    :is(table, thead, tbody, tr, th, td)[hidden][hidden] { display: none; }
     th, td { padding: 11px 18px; border-top: 1px solid rgb(var(--dev3-border)); overflow-wrap: break-word; text-align: left; font-size: .8125rem; line-height: 1.4; }
     /* A vertical rule keeps the eye inside one column across a wide row; every
        cell owns its trailing edge so a pinned column can strengthen its own. */

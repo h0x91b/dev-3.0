@@ -157,4 +157,63 @@ describe.skipIf(!browser)("artifact starter through file://", () => {
 		expect(output).toContain("Artifact workspace");
 		// Must outlast every browser attempt above, or vitest kills the retry.
 	}, BROWSER_TIMEOUTS_MS.reduce((sum, ms) => sum + ms, 10_000));
+
+	it("keeps hidden table parts hidden in the stacked layout, across resizes and toggles", () => {
+		copyFileSync(join(templateDir, "app.css"), join(tempDir, "app.css"));
+		const table = `<table><thead><tr><th>Name</th><th>Value</th></tr></thead>
+			<tbody><tr><td>A</td><td>1</td></tr><tr id="row" hidden><td>B</td><td>2</td></tr>
+			<tr><td>C</td><td id="cell" hidden>3</td></tr></tbody>
+			<tbody id="group" hidden><tr><td>D</td><td>4</td></tr></tbody></table>`;
+		// The frame is the viewport, so resizing it re-runs the real container query.
+		// `narrow` keeps the frame wide and shrinks only the panel around the table.
+		const page = `<!doctype html><link rel="stylesheet" href="app.css"><main class="app"><section class="card table-card">${table}</section></main>`;
+		const pagePath = join(tempDir, "hidden-rows.html");
+		writeFileSync(
+			pagePath,
+			`<!doctype html><iframe id="frame" style="border:0;height:820px"></iframe><pre id="result"></pre>
+			<script>
+				const frame = document.getElementById("frame");
+				frame.onload = () => {
+					const doc = frame.contentDocument;
+					const part = (id) => {
+						const element = doc.getElementById(id);
+						return frame.contentWindow.getComputedStyle(element).display + ":" + (element.offsetHeight > 0);
+					};
+					const measure = (width, panel, hidden) => {
+						frame.style.width = width + "px";
+						doc.querySelector(".table-card").style.width = panel;
+						for (const id of ["row", "cell", "group"]) doc.getElementById(id).hidden = hidden;
+						const rows = [...doc.querySelectorAll("tbody tr")].filter((row) => row.offsetHeight > 0).length;
+						return [part("row"), part("cell"), part("group"), rows].join(" ");
+					};
+					document.getElementById("result").textContent = JSON.stringify({
+						wide: measure(1280, "", true),
+						stacked: measure(375, "", true),
+						stackedShown: measure(375, "", false),
+						stackedHiddenAgain: measure(375, "", true),
+						wideAgain: measure(1280, "", true),
+						wideShown: measure(1280, "", false),
+						narrow: measure(1280, "360px", true),
+						narrowShown: measure(1280, "360px", false),
+					});
+				};
+				frame.srcdoc = ${JSON.stringify(page).replace(/</g, "\\u003c")};
+			</script>`,
+		);
+
+		const result = JSON.parse(dumpDom(pathToFileURL(pagePath).href).match(/<pre id="result">(.*?)<\/pre>/)![1]);
+
+		const hidden = "none:false none:false none:false 2";
+		const stackedShown = "grid:true block:true block:true 4";
+		expect(result).toEqual({
+			wide: hidden,
+			stacked: hidden,
+			stackedShown,
+			stackedHiddenAgain: hidden,
+			wideAgain: hidden,
+			wideShown: "table-row:true table-cell:true table-row-group:true 4",
+			narrow: hidden,
+			narrowShown: stackedShown,
+		});
+	}, 65_000);
 });
