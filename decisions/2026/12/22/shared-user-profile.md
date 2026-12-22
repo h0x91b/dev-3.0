@@ -12,12 +12,15 @@ prototype in `src/bun/prototypes/user-profile/` shows two synthetic agents shari
 | Question | Settled | Why |
 |---|---|---|
 | Which problem comes first | Explanations at the wrong level. The knowledge level by topic is the core record | It changes slowly, helps every agent, and re-asks show whether it works |
-| When other agents start using a record | At once, without confirmation. The adapted answer shows what changed and why, with an undo | Almost no effort for the person, so the profile fills itself. Visibility and undo replace approval |
+| When other agents start using a record | At once, without confirmation | Almost no effort for the person, so the profile fills itself |
+| How the person learns about a change | A dedicated dev3 notification with a user icon: "Profile updated: databases, expert". A click opens the profile page. No line, button or undo under answers | One signal that works for every agent, terminal ones included; controls under answers are clutter |
+| Where the person controls it | A profile page in Settings, mandatory: see every record, change, add and delete them, or turn the profile off | One place to repair a wrong record |
 
 ## Risks
 
 - A wrong or injected record can shape other chats before the person notices it. Accepted by the user on 2026-12-22 over
-  the recommended confirmation step; it makes the visible undo a safety control, not a convenience.
+  the recommended confirmation step, so the notification and the profile page are the safety controls.
+- A notification can be missed.
 - The prototype still implements the confirmation step and differs from this decision.
 - A wrong level hides something the person needed. Warnings and the recommendation therefore never depend on the profile
   (`composeAnswer` in the prototype).
@@ -32,3 +35,4 @@ prototype in `src/bun/prototypes/user-profile/` shows two synthetic agents shari
   the profile stays empty.
 - **Activate after several agreeing tasks:** filters random mistakes, not one hostile text read by several tasks.
 - **Only the person writes records:** safest, but the profile never learns.
+- **A line with undo under each adapted answer:** visible in place, but clutter, and impossible in terminal agents.
