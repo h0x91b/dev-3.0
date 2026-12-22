@@ -3,6 +3,7 @@ import { plainTaskLinks } from "../components/TaskSeqLink";
 import userEvent from "@testing-library/user-event";
 import { agentRequestsHeldForInput, holdUnsolicitedDialogsForViewer } from "../unsolicited-dialog-turn";
 import App from "../App";
+import { ATTENTION_BADGES_KEY } from "../attention-badge-storage";
 import { resetBoardUrlForTests } from "../board-url";
 import { registerBoardViewCommandHandler, resetBoardViewCommandsForTests } from "../board-views/view-commands";
 import { MobileProvider } from "../hooks/useMobile";
@@ -377,6 +378,9 @@ function boardsWithWork(...projectIds: string[]) {
 		})) as never,
 	);
 }
+
+// Badges persist across mounts; one test's bells must not reach the next.
+beforeEach(() => localStorage.removeItem(ATTENTION_BADGES_KEY));
 
 describe("App keyboard shortcuts", () => {
 	beforeEach(() => {

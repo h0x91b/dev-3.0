@@ -1,4 +1,5 @@
-import { useReducer } from "react";
+import { useEffect, useReducer } from "react";
+import { readAttentionBadges, writeAttentionBadges } from "./attention-badge-storage";
 import type { DevServerSummary, PortInfo, Project, Task, ResourceUsage } from "../shared/types";
 import type { SettingsEntryAnchor, SettingsRouteSectionId } from "./settings-registry";
 import type { TaskInlineDiffRequest } from "./components/task-inline-diff";
@@ -440,6 +441,22 @@ function dropQuestionBell(state: AppState, task: Task): AppState {
 	return { ...state, bellCounts, bellReasons, questionBells: withoutKey(state.questionBells, task.id) };
 }
 
+function dropBell(state: AppState, taskId: string): AppState {
+	if (!state.bellCounts.has(taskId) && !state.bellReasons.has(taskId)) return state;
+	return {
+		...state,
+		bellCounts: withoutKey(state.bellCounts, taskId),
+		bellReasons: withoutKey(state.bellReasons, taskId),
+		questionBells: withoutKey(state.questionBells, taskId),
+	};
+}
+
+/** Bring a badge in line with the task's status, which may have changed while the app was closed. */
+function reconcileBell(state: AppState, task: Task): AppState {
+	if (task.status === "completed" || task.status === "cancelled") return dropBell(state, task.id);
+	return dropQuestionBell(state, task);
+}
+
 function normalizeProjectPath(path: string): string {
 	return path.replace(/\/+$/, "");
 }
@@ -650,10 +667,13 @@ function reduceBoard(state: AppState, action: AppAction): AppState {
 			// Only this project's slice is replaced: a space board merges one fetch
 			// per member project, and a project board holds nothing else anyway.
 			const others = state.currentProjectTasks.filter((task) => task.projectId !== action.projectId);
-			return { ...state, currentProjectTasks: others.length > 0 ? [...others, ...action.tasks] : action.tasks };
+			return {
+				...action.tasks.reduce(reconcileBell, state),
+				currentProjectTasks: others.length > 0 ? [...others, ...action.tasks] : action.tasks,
+			};
 		}
 		case "updateTask": {
-			const next = dropQuestionBell(state, action.task);
+			const next = reconcileBell(state, action.task);
 			const exists = next.currentProjectTasks.some((t) => t.id === action.task.id);
 			if (exists) {
 				return {
@@ -782,15 +802,8 @@ function reduceBoard(state: AppState, action: AppAction): AppState {
 			bellReasons.set(action.taskId, nextList);
 			return { ...state, bellCounts, bellReasons, questionBells };
 		}
-		case "clearBell": {
-			if (!state.bellCounts.has(action.taskId) && !state.bellReasons.has(action.taskId)) return state;
-			return {
-				...state,
-				bellCounts: withoutKey(state.bellCounts, action.taskId),
-				bellReasons: withoutKey(state.bellReasons, action.taskId),
-				questionBells: withoutKey(state.questionBells, action.taskId),
-			};
-		}
+		case "clearBell":
+			return dropBell(state, action.taskId);
 		case "removeBellReason": {
 			// Withdraws one bell whose cause went away (an offer answered on another
 			// client), leaving every other bell on the task ringing.
@@ -855,6 +868,15 @@ export function canGoForward(state: AppState): boolean {
 	return state.historyIndex < state.routeHistory.length - 1;
 }
 
+function withStoredBadges(state: AppState): AppState {
+	return { ...state, ...readAttentionBadges(MAX_ATTENTION_REASONS) };
+}
+
 export function useAppState() {
-	return useReducer(reducer, initialState);
+	const store = useReducer(reducer, initialState, withStoredBadges);
+	const { bellCounts, bellReasons, questionBells } = store[0];
+	useEffect(() => {
+		writeAttentionBadges({ bellCounts, bellReasons, questionBells });
+	}, [bellCounts, bellReasons, questionBells]);
+	return store;
 }
