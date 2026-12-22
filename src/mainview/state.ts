@@ -78,7 +78,7 @@ export type Route =
 /** Maximum number of entries kept in the navigation history stack. */
 export const HISTORY_LIMIT = 15;
 
-/** Max attention reasons kept per task in the hover preview; oldest drop off. */
+/** Max attention reasons kept per task in the hover preview, offer reasons aside; oldest drop off. */
 export const MAX_ATTENTION_REASONS = 5;
 
 export interface AppState {
@@ -794,11 +794,11 @@ function reduceBoard(state: AppState, action: AppAction): AppState {
 			const bellReasons = new Map(state.bellReasons);
 			// Keep reasons unique while moving repeated text to the newest position,
 			// then retain only the most recent MAX_ATTENTION_REASONS entries.
-			const nextList = [
-				...(bellReasons.get(action.taskId) ?? []).filter((reason) => reason !== trimmed),
-				trimmed,
-			].slice(-MAX_ATTENTION_REASONS);
-			bellReasons.set(action.taskId, nextList);
+			const reasons = [...(bellReasons.get(action.taskId) ?? []).filter((reason) => reason !== trimmed), trimmed];
+			// Offer reasons take no slot: they are never stored, so they must not evict a stored one.
+			const offered = offerBells.get(action.taskId) ?? [];
+			const evicted = new Set(reasons.filter((reason) => !offered.includes(reason)).slice(0, -MAX_ATTENTION_REASONS));
+			bellReasons.set(action.taskId, reasons.filter((reason) => !evicted.has(reason)));
 			return { ...state, bellCounts, bellReasons, questionBells, offerBells };
 		}
 		case "clearBell":
@@ -808,7 +808,7 @@ function reduceBoard(state: AppState, action: AppAction): AppState {
 			// client), leaving every other bell on the task ringing.
 			const trimmed = action.reason.trim();
 			const reasons = state.bellReasons.get(action.taskId) ?? [];
-			// An offer's text may have been pushed out of the capped reasons; its bell still counts.
+			// Two offers can share one text: the first withdrawal removes it, the second bell still counts.
 			const offered = state.offerBells.get(action.taskId) ?? [];
 			const at = offered.indexOf(trimmed);
 			if (!reasons.includes(trimmed) && at < 0) return state;
@@ -895,15 +895,11 @@ export function canGoForward(state: AppState): boolean {
 export function useAppState() {
 	const store = useReducer(reducer, initialState, (state) => ({ ...state, ...readAttentionBadges(MAX_ATTENTION_REASONS) }));
 	const { bellCounts, bellReasons, questionBells, offerBells } = store[0];
-	// What this window last saved, at first the maps it started with: an unchanged mount writes
-	// nothing, so another version's value survives. By reference: StrictMode runs the effect twice.
+	// What this window last saved, at first the maps it started with: only what differs is written.
 	const baseline = useRef<BellMaps>(store[0]);
 	useEffect(() => {
-		const last = baseline.current;
-		if (bellCounts === last.bellCounts && bellReasons === last.bellReasons && questionBells === last.questionBells && offerBells === last.offerBells) return;
 		const current = { bellCounts, bellReasons, questionBells, offerBells };
-		writeAttentionBadges(current, last);
-		baseline.current = current;
+		if (writeAttentionBadges(current, baseline.current)) baseline.current = current;
 	}, [bellCounts, bellReasons, questionBells, offerBells]);
 	return store;
 }

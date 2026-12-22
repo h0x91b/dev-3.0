@@ -14,11 +14,11 @@ function isReason(value: unknown): value is string {
 	return typeof value === "string" && value !== "";
 }
 
-/** Badges left by the previous run. Anything malformed is dropped. */
-export function readAttentionBadges(maxReasons: number): BellMaps {
+/** The badges in a stored value. Anything malformed is dropped. */
+function parseAttentionBadges(raw: string | null, maxReasons: number): BellMaps {
 	const badges: BellMaps = { bellCounts: new Map(), bellReasons: new Map(), questionBells: new Map(), offerBells: new Map() };
 	try {
-		const stored: unknown = JSON.parse(localStorage.getItem(ATTENTION_BADGES_KEY) ?? "null");
+		const stored: unknown = JSON.parse(raw ?? "null");
 		if (!isRecord(stored) || stored.version !== 1) return badges;
 		const { counts, reasons, questions } = stored;
 		if (!isRecord(counts) || !isRecord(reasons) || !isRecord(questions)) return badges;
@@ -34,9 +34,19 @@ export function readAttentionBadges(maxReasons: number): BellMaps {
 			}
 		}
 	} catch {
-		// Unreadable storage or broken JSON: start without badges.
+		// Broken JSON: start without badges.
 	}
 	return badges;
+}
+
+/** Badges left by the previous run. */
+export function readAttentionBadges(maxReasons: number): BellMaps {
+	try {
+		return parseAttentionBadges(localStorage.getItem(ATTENTION_BADGES_KEY), maxReasons);
+	} catch {
+		// Unreadable storage: start without badges.
+		return parseAttentionBadges(null, maxReasons);
+	}
 }
 
 /** The badges without what pending offers raised. */
@@ -65,17 +75,23 @@ function copyEntry<V>(from: Map<string, V>, to: Map<string, V>, taskId: string):
 }
 
 /**
- * Saves what this window changed since `baseline`, task by task. Every other task stays as stored,
- * so one window cannot bring back a badge another one already took down.
+ * Saves what this window changed since `baseline`, task by task; every other task stays as stored.
+ * A task gone from storage comes back only with a new bell here. False when storage failed.
  */
-export function writeAttentionBadges(current: BellMaps, baseline: BellMaps): void {
+export function writeAttentionBadges(current: BellMaps, baseline: BellMaps): boolean {
 	const mine = durableBadges(current);
 	const before = durableBadges(baseline);
+	const changed = [...new Set([...mine.bellCounts.keys(), ...before.bellCounts.keys()])]
+		.filter((taskId) => entryOf(mine, taskId) !== entryOf(before, taskId));
+	if (changed.length === 0) return true;
 	try {
+		const raw = localStorage.getItem(ATTENTION_BADGES_KEY);
 		// Stored lists are already capped; an unreadable or other-version value reads as empty.
-		const merged = readAttentionBadges(Number.POSITIVE_INFINITY);
-		for (const taskId of new Set([...mine.bellCounts.keys(), ...before.bellCounts.keys()])) {
-			if (entryOf(mine, taskId) === entryOf(before, taskId)) continue;
+		const merged = parseAttentionBadges(raw, Number.POSITIVE_INFINITY);
+		// Another window took a task down: lowering this window's stale copy must not restore it.
+		const saved = changed.filter((taskId) => merged.bellCounts.has(taskId) || (mine.bellCounts.get(taskId) ?? 0) > (before.bellCounts.get(taskId) ?? 0));
+		if (saved.length === 0) return true;
+		for (const taskId of saved) {
 			copyEntry(mine.bellCounts, merged.bellCounts, taskId);
 			copyEntry(mine.bellReasons, merged.bellReasons, taskId);
 			copyEntry(mine.questionBells, merged.questionBells, taskId);
@@ -86,10 +102,13 @@ export function writeAttentionBadges(current: BellMaps, baseline: BellMaps): voi
 			reasons: Object.fromEntries(merged.bellReasons),
 			questions: Object.fromEntries(merged.questionBells),
 		});
-		if (next === localStorage.getItem(ATTENTION_BADGES_KEY)) return;
-		if (next === null) localStorage.removeItem(ATTENTION_BADGES_KEY);
-		else localStorage.setItem(ATTENTION_BADGES_KEY, next);
+		if (next !== raw) {
+			if (next === null) localStorage.removeItem(ATTENTION_BADGES_KEY);
+			else localStorage.setItem(ATTENTION_BADGES_KEY, next);
+		}
+		return true;
 	} catch {
-		// Private mode or full quota: badges just do not survive a restart.
+		// Private mode or full quota: the next change tries again.
+		return false;
 	}
 }

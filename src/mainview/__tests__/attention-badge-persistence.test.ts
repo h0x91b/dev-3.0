@@ -200,7 +200,7 @@ describe("completion offer bells", () => {
 	const settleOffer = { type: "removeBellReason", taskId: "t1", reason: OFFER } as const;
 	const reasons = Array.from({ length: MAX_ATTENTION_REASONS }, (_, index) => `reason ${index}`);
 
-	it("counts a replayed offer once after newer reasons pushed its text out", () => {
+	it("counts a replayed offer once beside a full list of reasons", () => {
 		run(({ result }) => act(() => {
 			result.current[1](raiseOffer);
 			for (const reason of reasons) result.current[1]({ type: "addBell", taskId: "t1", reason });
@@ -214,9 +214,15 @@ describe("completion offer bells", () => {
 			act(() => result.current[1](settleOffer));
 		});
 		expect(state.bellCounts.get("t1")).toBe(5);
-		// The replayed offer takes a slot under the reason cap, as any new reason does.
-		expect(state.bellReasons.get("t1")).toEqual(reasons.slice(1));
+		expect(state.bellReasons.get("t1")).toEqual(reasons);
 		expect(state.offerBells.size).toBe(0);
+	});
+
+	it("leaves another version's value alone when it is the only bell", () => {
+		const newer = JSON.stringify({ version: 2 });
+		store(newer);
+		run(({ result }) => act(() => result.current[1](raiseOffer)));
+		expect(localStorage.getItem(ATTENTION_BADGES_KEY)).toBe(newer);
 	});
 
 	it("is not restored on its own, only raised again by the replay", () => {
@@ -226,19 +232,30 @@ describe("completion offer bells", () => {
 		expect(run(({ result }) => act(() => result.current[1](raiseOffer))).bellCounts.get("t1")).toBe(1);
 	});
 
-	it("settles an offer whose text newer reasons pushed out", () => {
-		const state = run(({ result }) => {
+	it("gives an offer reason no slot under the cap", () => {
+		run(({ result }) => {
 			act(() => {
 				result.current[1](raiseOffer);
 				for (const reason of reasons) result.current[1]({ type: "addBell", taskId: "t1", reason });
 			});
+			expect(result.current[0].bellReasons.get("t1")).toEqual([OFFER, ...reasons]);
+
+			act(() => result.current[1](settleOffer));
+			expect(result.current[0].bellCounts.get("t1")).toBe(5);
+			expect(result.current[0].bellReasons.get("t1")).toEqual(reasons);
+		});
+		expect(run().bellReasons.get("t1")).toEqual(reasons);
+	});
+
+	it("settles both of two offers that share one text", () => {
+		const state = run(({ result }) => {
+			act(() => result.current[1](raiseOffer));
+			act(() => result.current[1](raiseOffer));
+			act(() => result.current[1](settleOffer));
 			act(() => result.current[1](settleOffer));
 		});
-		expect(state.bellCounts.get("t1")).toBe(5);
-		expect(state.bellReasons.get("t1")).toEqual(reasons);
+		expect(state.bellCounts.size).toBe(0);
 		expect(state.offerBells.size).toBe(0);
-		expect(read().bellCounts.get("t1")).toBe(5);
-		expect(run().bellCounts.get("t1")).toBe(5);
 	});
 
 	it.each([
@@ -280,28 +297,94 @@ describe("attention badges across windows", () => {
 	}
 
 	it("does not bring back a badge read in the other window", () => {
-		const [a, b] = twoWindows();
-		send(a, { type: "clearBell", taskId: "t1" });
-		send(b, { type: "addBell", taskId: "u" });
+		const [firstWindow, secondWindow] = twoWindows();
+		send(firstWindow, { type: "clearBell", taskId: "t1" });
+		send(secondWindow, { type: "addBell", taskId: "u" });
 
 		expect([...read().bellCounts]).toEqual([["u", 1]]);
-		expect(b.result.current[0].bellCounts.has("t1")).toBe(true);
+		expect(secondWindow.result.current[0].bellCounts.has("t1")).toBe(true);
 	});
 
 	it("counts a bell both windows raised once", () => {
-		const [a, b] = twoWindows();
-		send(a, { type: "addBell", taskId: "x", reason: "same push" });
-		send(b, { type: "addBell", taskId: "x", reason: "same push" });
+		const [firstWindow, secondWindow] = twoWindows();
+		send(firstWindow, { type: "addBell", taskId: "x", reason: "same push" });
+		send(secondWindow, { type: "addBell", taskId: "x", reason: "same push" });
 
 		expect(read().bellCounts.get("x")).toBe(1);
 	});
 
+	it("does not bring back a read badge when an offer lands on a full list", () => {
+		const offer = { type: "addBell", taskId: "t1", reason: "Branch merged", source: "offer" } as const;
+		run(({ result }) => act(() => {
+			for (let index = 0; index < MAX_ATTENTION_REASONS; index++) result.current[1]({ type: "addBell", taskId: "t1", reason: `reason ${index}` });
+		}));
+		const firstWindow = openWindow();
+		const secondWindow = openWindow();
+		send(firstWindow, { type: "clearBell", taskId: "t1" });
+		send(secondWindow, { type: "addBell", taskId: "u" });
+		send(secondWindow, offer);
+		expect(read().bellCounts.has("t1")).toBe(false);
+
+		send(secondWindow, { type: "removeBellReason", taskId: "t1", reason: offer.reason });
+		expect([...read().bellCounts]).toEqual([["u", 1]]);
+		expect(run().bellCounts.has("t1")).toBe(false);
+	});
+
+	/** Two windows that both restored an attention bell and a questions bell on t1. */
+	function twoBellWindows(): [BadgeWindow, BadgeWindow] {
+		run(({ result }) => act(() => {
+			result.current[1]({ type: "addBell", taskId: "t1", reason: "Need DB credentials" });
+			result.current[1]({ type: "addBell", taskId: "t1", reason: WAITING, source: "question" });
+		}));
+		return [openWindow(), openWindow()];
+	}
+
+	it.each([
+		["the questions share leaves", { type: "updateTask", task: task("t1", "in-progress") }],
+		["a reason is withdrawn", { type: "removeBellReason", taskId: "t1", reason: "Need DB credentials" }],
+	] as const)("keeps a read badge gone when %s in a stale window", (_label, action) => {
+		const [firstWindow, secondWindow] = twoBellWindows();
+		send(firstWindow, { type: "navigate", route: { screen: "task", projectId: "p1", taskId: "t1" } });
+		send(secondWindow, action);
+
+		expect(secondWindow.result.current[0].bellCounts.get("t1")).toBe(1);
+		expect(localStorage.getItem(ATTENTION_BADGES_KEY)).toBeNull();
+	});
+
+	it("saves a read task again on a new bell, with the stale window's whole entry", () => {
+		const [firstWindow, secondWindow] = twoBellWindows();
+		send(firstWindow, { type: "clearBell", taskId: "t1" });
+		send(secondWindow, { type: "addBell", taskId: "t1", reason: "CI failed" });
+
+		expect(read().bellCounts.get("t1")).toBe(3);
+	});
+
+	it("compares with its latest save, not with what it started from", () => {
+		const secondWindow = openWindow();
+		send(secondWindow, { type: "addBell", taskId: "x" });
+		const firstWindow = openWindow();
+		send(firstWindow, { type: "clearBell", taskId: "x" });
+		send(secondWindow, { type: "addBell", taskId: "y" });
+
+		expect([...read().bellCounts.keys()]).toEqual(["y"]);
+	});
+
+	it("does not mistake its own offer bell for a change to the stored entry", () => {
+		const [firstWindow, secondWindow] = twoBellWindows();
+		send(firstWindow, { type: "removeBellReason", taskId: "t1", reason: "Need DB credentials" });
+		send(secondWindow, { type: "addBell", taskId: "t1", reason: "Branch merged", source: "offer" });
+		send(secondWindow, { type: "addBell", taskId: "u" });
+
+		expect(read().bellCounts.get("t1")).toBe(1);
+		expect(read().bellReasons.get("t1")).toEqual([WAITING]);
+	});
+
 	it("still overwrites the stored entry with its own change to that task", () => {
-		const [a, b] = twoWindows();
-		send(a, { type: "addBell", taskId: "t1" });
+		const [firstWindow, secondWindow] = twoWindows();
+		send(firstWindow, { type: "addBell", taskId: "t1" });
 		expect(read().bellCounts.get("t1")).toBe(2);
 
-		send(b, { type: "clearBell", taskId: "t1" });
+		send(secondWindow, { type: "clearBell", taskId: "t1" });
 		expect(localStorage.getItem(ATTENTION_BADGES_KEY)).toBeNull();
 	});
 
@@ -311,6 +394,28 @@ describe("attention badges across windows", () => {
 		send(app, { type: "addBell", taskId: "t1" });
 
 		expect([...read().bellCounts]).toEqual([["z", 3], ["t1", 1]]);
+	});
+
+	it("saves a bell again after a write that failed", () => {
+		const real = localStorage;
+		let full = true;
+		vi.stubGlobal("localStorage", {
+			getItem: (key: string) => real.getItem(key),
+			removeItem: (key: string) => real.removeItem(key),
+			setItem: (key: string, value: string) => {
+				if (full) {
+					full = false;
+					throw new Error("quota");
+				}
+				real.setItem(key, value);
+			},
+		});
+		const app = openWindow();
+		send(app, { type: "addBell", taskId: "t1" });
+		expect(read().bellCounts.size).toBe(0);
+
+		send(app, { type: "addBell", taskId: "t2" });
+		expect([...read().bellCounts.keys()]).toEqual(["t1", "t2"]);
 	});
 
 	it("skips the write when the stored value would not change", () => {

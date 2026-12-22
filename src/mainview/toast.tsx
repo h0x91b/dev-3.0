@@ -26,8 +26,6 @@ export type ToastSource = "settings" | "update" | "dashboard" | "terminal" | "me
 export interface ToastOrigin {
 	/** Task identity. Also the durable fallback when capacity eviction drops the toast. */
 	taskId?: string;
-	/** Its bell is already raised, so eviction adds none. */
-	bellRaised?: boolean;
 	/** Project identity, for a toast that belongs to a project but to no single task. */
 	projectId?: string;
 	/** App area, for a toast that belongs to neither. */
@@ -96,6 +94,7 @@ export interface ToastEntry extends ToastOrigin, ToastDestinations {
 	/** Agent messages this one covered while still queued (see {@link queuePending}). */
 	earlier?: ToastBurstPair[];
 	quietWhileTaskInView?: boolean;
+	bellRaised?: boolean;
 }
 
 export interface ToastOpts extends ToastOrigin, ToastDestinations {
@@ -107,6 +106,8 @@ export interface ToastOpts extends ToastOrigin, ToastDestinations {
 	context?: string;
 	/** Drop it when `taskId` is already on screen in the foreground — the user is watching what it reports. */
 	quietWhileTaskInView?: boolean;
+	/** Its bell is already raised, so eviction adds none. */
+	bellRaised?: boolean;
 }
 
 /** Compact source line for a task-scoped toast, e.g. "#804 · dev-3.0 · Task title". */
@@ -184,7 +185,7 @@ const MAX_PENDING_ENTRIES = 5;
 const NARROW_MAX_VISIBLE_TOASTS = 1;
 const NARROW_VIEWPORT_PX = 768;
 
-/** Agent messages stay in the agent-traffic log, so a dropped one never earns a bell. */
+/** Agent messages stay in the agent-traffic log and a `bellRaised` toast has its bell, so neither earns one here. */
 function bellsOnOverflow(entry: ToastEntry): boolean {
 	return !!entry.taskId && entry.variant !== "agent" && !entry.bellRaised;
 }
@@ -246,7 +247,6 @@ function emit(message: string, variant: ToastVariant, opts?: ToastOpts): void {
 		variant,
 		durationMs: opts?.durationMs ?? DEFAULT_DURATION_MS,
 		taskId: opts?.taskId,
-		bellRaised: opts?.bellRaised,
 		projectId: opts?.projectId,
 		source: opts?.source,
 		contextDetail: opts?.contextDetail,
@@ -258,6 +258,7 @@ function emit(message: string, variant: ToastVariant, opts?: ToastOpts): void {
 		content: opts?.content,
 		burstKey: opts?.burstKey,
 		quietWhileTaskInView: opts?.quietWhileTaskInView,
+		bellRaised: opts?.bellRaised,
 	};
 	// Queue while immersive fullscreen suppresses toasts, and also while no host is
 	// subscribed yet: `ToastHost` subscribes from a passive effect, so a toast raised
