@@ -12,10 +12,11 @@
  *    all of its siblings (h0x91b/dev-3.0#1734).
  */
 
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEV3_HOME } from "./paths";
 import { createLogger } from "./logger";
+import { withoutProfileSection } from "../shared/user-profile";
 
 const log = createLogger("agent-system-prompt");
 
@@ -56,5 +57,29 @@ function readIfPresent(path: string): string | null {
 		return readFileSync(path, "utf-8");
 	} catch {
 		return null;
+	}
+}
+
+/** The files that carry the user profile, named apart so a launch without it never shares one. */
+export function profilePromptFileName(base: string, foreignCode: boolean): string {
+	return `${base}-profile${foreignCode ? "-foreign" : ""}`;
+}
+
+/** Take the user profile back out of every prompt file, after the person erased something. A pending launch still finds its file. */
+export function withoutProfileInPromptFiles(): void {
+	let names: string[];
+	try {
+		names = readdirSync(AGENT_PROMPTS_DIR);
+	} catch {
+		return;
+	}
+	for (const file of names.filter((name) => /-profile(-foreign)?\.md$/.test(name))) {
+		const text = readIfPresent(join(AGENT_PROMPTS_DIR, file));
+		if (text === null) continue;
+		try {
+			ensureAgentSystemPromptFile(file.slice(0, -".md".length), withoutProfileSection(text));
+		} catch {
+			// Logged by the writer; the next launch rewrites the file anyway.
+		}
 	}
 }

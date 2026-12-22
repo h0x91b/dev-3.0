@@ -28,6 +28,7 @@ export { getSystemRequirements } from "../../shared/system-requirements";
 
 // ── Electrobun/native-dependent exports ─────────────────────────────
 
+import type { UserProfileNotice } from "../../shared/user-profile";
 import { extname } from "node:path";
 import { Utils } from "../electrobun-platform";
 import { dlopen, FFIType } from "bun:ffi";
@@ -218,6 +219,7 @@ type QueuedTerminalNotification =
 	| { kind: "task"; task: Task; body: string; projectName?: string }
 	| { kind: "agentMessage"; payload: AgentMessagePayload }
 	| { kind: "agentClosedTask"; payload: AgentClosedTaskPayload }
+	| { kind: "userProfile"; payload: UserProfileNotice }
 	| { kind: "toast"; payload: TerminalFocusToastPayload }
 	| { kind: "attention"; payload: TerminalFocusAttentionPayload }
 	| { kind: "showImage"; payload: TerminalFocusImagePayload }
@@ -256,6 +258,8 @@ function flushQueuedNotifications(): void {
 			getPushMessage()?.("agentMessage", notification.payload);
 		} else if (notification.kind === "agentClosedTask") {
 			getPushMessage()?.("agentClosedTask", notification.payload);
+		} else if (notification.kind === "userProfile") {
+			getPushMessage()?.("userProfileNotice", notification.payload);
 		} else if (notification.kind === "toast") {
 			getPushMessage()?.("cliToast", notification.payload);
 		} else if (notification.kind === "attention") {
@@ -533,4 +537,17 @@ export function getUploadedImageExtension(filename?: string, mimeType?: string):
 	}
 
 	return ".png";
+}
+
+/**
+ * An agent changed a knowledge level. Dropped for a project that is sensitive on camera, because its reason quotes
+ * that project's chat; the profile page still marks the change.
+ */
+export function pushUserProfileNotice(payload: UserProfileNotice): void {
+	if (isProjectSilenced(payload.projectId)) return;
+	if (isNotificationSuppressed()) {
+		queuedTerminalNotifications.push({ kind: "userProfile", payload });
+		return;
+	}
+	getPushMessage()?.("userProfileNotice", payload);
 }

@@ -46,6 +46,7 @@ import { dev3ShellPromptEnv } from "../../shell-init";
 import { findTaskAcrossProjects } from "./task-state";
 import { listNativeTaskAgents, writeNativeAgentAttribution } from "../../native-agent-attribution";
 import { prepareOpenCodeLaunch, startOpenCodePrompt, stopOpenCodeServer, writeOpenCodeLaunchScript } from "../../opencode-server";
+import { commandWithoutProfile } from "../../../shared/user-profile";
 import { beginTaskLaunch, isCurrentTaskLaunch } from "../../task-launch-generation";
 
 const MAIN_AGENT_PANE_CAPTURE_ATTEMPTS = 10;
@@ -871,7 +872,7 @@ async function launchTaskPtyOnce(
 			await data.updateTask(project, task.id, { sessionState: { panes } });
 		}
 
-		log.info("Command resolved", { tmuxCmd, envKeys: Object.keys(extraEnv) });
+		log.info("Command resolved", { tmuxCmd: commandWithoutProfile(tmuxCmd), envKeys: Object.keys(extraEnv) });
 	} catch (err) {
 		releaseAccountReservation(reservationKey);
 		log.error("Failed to resolve command", {

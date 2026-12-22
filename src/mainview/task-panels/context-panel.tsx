@@ -42,6 +42,7 @@ const SECTION_TITLE: Record<HarnessContextSection, TranslationKey> = {
 const PART_LABEL: Record<NonNullable<HarnessContextItem["part"]>, TranslationKey> = {
 	"pi-base": "contextPanel.part.piBase",
 	protocol: "contextPanel.part.protocol",
+	profile: "contextPanel.part.profile",
 	notes: "contextPanel.part.notes",
 	"user-global": "contextPanel.part.userGlobal",
 	"subagent-preamble": "contextPanel.part.subagentPreamble",

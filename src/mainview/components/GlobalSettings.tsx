@@ -355,6 +355,11 @@ function SettingsNavigation({
 									}`}
 								>
 									{t(category.labelKey)}
+									{"icon" in category && (
+										<span aria-hidden="true" className="ml-auto text-base leading-none" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>
+											{category.icon}
+										</span>
+									)}
 								</button>
 							</li>
 						))}

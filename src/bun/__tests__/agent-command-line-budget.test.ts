@@ -7,6 +7,7 @@ import {
 } from "../../shared/agent-command-line-budget";
 import { AGY_SKILL_BODY, CLAUDE_SKILL_BODY, CODEX_SKILL_BODY, GENERIC_SKILL_BODY, OMP_SKILL_BODY, PI_SKILL_BODY, type SkillFamily } from "../../shared/agent-skill-content";
 import { BOARD_CLEANUP_PROMPT, COORDINATOR_PROMPT } from "../../shared/types";
+import { PROFILE_SECTION_LIMIT } from "../../shared/user-profile";
 import { __setCodexProfileV2Override, resolveAgentCommand, type TemplateContext } from "../agents";
 import type { CodingAgent } from "../../shared/types";
 
@@ -151,6 +152,22 @@ describe("the whole Windows command line fits", () => {
 			});
 		}
 	}
+
+	it.each(AGENT_COMMANDS)("%s starts with the largest user profile, or without it when the brief needs the room", async (command) => {
+		asPlatform("win32");
+		__setCodexProfileV2Override(false);
+		try {
+			const userProfile = "p".repeat(PROFILE_SECTION_LIMIT);
+			const launch = (taskDescription: string) => resolveAgentCommand(agent(command), undefined, { ...fullSizeContext(), taskDescription }, { userProfile });
+			expect((await launch(fullSizeContext().taskDescription)).length).toBeLessThan(WINDOWS_COMMAND_LINE_LIMIT);
+			const long = "x".repeat(Math.floor(AGENT_COMMAND_LINE_RESERVE * 0.8));
+			const without = await resolveAgentCommand(agent(command), undefined, { ...fullSizeContext(), taskDescription: long });
+			const cmd = await launch(long);
+			expect(cmd.length).toBeLessThan(Math.max(WINDOWS_COMMAND_LINE_LIMIT, without.length + 1));
+		} finally {
+			__setCodexProfileV2Override(null);
+		}
+	});
 
 	it.each(AGENT_COMMANDS)("%s fits a full-size task dense with path tokens", async (command) => {
 		asPlatform("win32");

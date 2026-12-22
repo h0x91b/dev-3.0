@@ -1158,6 +1158,35 @@ const COMMANDS: CommandHelp[] = [
 		],
 	},
 	{
+		name: "user-profile",
+		summary: "The user's knowledge levels and answer preferences, shared by every agent.",
+		subcommands: [
+			{
+				name: "show",
+				usage: "dev3 user-profile [show] [--json]",
+				summary: "Every topic with its level and what the level is based on (default subcommand).",
+				details: [
+					"newcomer  give background and explain the terms.",
+					"working   answer normally.",
+					"expert    only the point.",
+					"In a task on someone else's code the user's free-text note and the reasons are left out.",
+				],
+			},
+			{
+				name: "set",
+				usage: 'dev3 user-profile set "<topic>" newcomer|working|expert --reason "..." [--new] [--json]',
+				summary: "Record how well the user knows a topic. It applies at once and the user is notified.",
+				details: [
+					"--reason  What the user asked or did. Shown to the user.",
+					"--new     Create the topic after checking that no known one fits.",
+					"A level moves one step at a time and at most once a day (exit 61).",
+					"A level the user set themselves stays; yours becomes a suggestion in Settings → Profile.",
+					"Someone else's code and shells outside a task can only read (exit 60).",
+				],
+			},
+		],
+	},
+	{
 		name: "spaces",
 		summary: "List and create spaces, and change which spaces a project belongs to.",
 		subcommands: [

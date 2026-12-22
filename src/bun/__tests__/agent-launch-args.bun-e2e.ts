@@ -39,11 +39,12 @@ import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "../spawn";
-import { CLAUDE_SKILL_BODY } from "../../shared/agent-skill-content";
+import { CLAUDE_SKILL_BODY, CODEX_SKILL_BODY } from "../../shared/agent-skill-content";
 import { commandToken, shellEscape } from "../../shared/agent-adapters/shell";
 import { codexAdapter } from "../../shared/agent-adapters/codex";
 import type { AdapterLaunchOptions } from "../../shared/agent-adapters/types";
 import { AGENT_SKILL_BODY_LIMIT, WINDOWS_COMMAND_LINE_LIMIT } from "../../shared/agent-command-line-budget";
+import { applyAgentLevel, applyProfileEdit, emptyUserProfile, profilePromptSection } from "../../shared/user-profile";
 import { buildCmdScript, generatedScriptLaunch, generatedScriptName, writeLaunchScript } from "../rpc-handlers/shared-pure";
 import { removeTempTree } from "./helpers/remove-temp-tree";
 
@@ -96,6 +97,16 @@ const CASES: Array<[name: string, value: string]> = [
 	// survive on every platform. The ceiling itself is a leg of its own below.
 	["a long argument well inside the ceiling", `x${"long task description. ".repeat(400)}y`],
 ];
+
+/** The user profile block with a hostile note, as agents without a prompt file get it on their command line. */
+const PROFILE_BLOCK = profilePromptSection(
+	applyProfileEdit(
+		applyAgentLevel(emptyUserProfile(), { topic: "C++ & C#", level: "expert", reason: "r", isNew: true }, 0, "a").profile,
+		{ type: "preferences", preferences: { note: "my 24\" screen's $(Get-Date) $env:PATH `whoami` %PATH% ; calc & | > x \\" } }, 0, "",
+	),
+	{ foreignCode: false },
+);
+CASES.push(["the user profile with a hostile note", PROFILE_BLOCK]);
 
 /**
  * Values that Windows PowerShell 5.1 does NOT deliver, whatever dev3 writes.
@@ -199,6 +210,22 @@ try {
 				check(args?.[0] === "resume" && args[1] === "exact-session", `${name}: exact conversation preserved`);
 			}
 		}
+	}
+
+	console.log("\nCodex — the user profile arrives whole and never splits the line");
+	{
+		const command = codexAdapter.launchArgs(
+			`${commandToken(process.execPath)} ${shellEscape(PROBE)}`,
+			{ id: "c", name: "C" },
+			{ taskTitle: "T", taskDescription: "Fix the bug", projectName: "P", projectPath: root, worktreePath: root },
+			{ protocolBody: `${CODEX_SKILL_BODY}\n\n${PROFILE_BLOCK}` },
+		).join(" ");
+		await runCommand(command);
+		const args = received();
+		const carrier = args?.find((arg) => arg.startsWith("developer_instructions="));
+		const text = carrier && JSON.parse(carrier.slice("developer_instructions=".length)) as string;
+		check(!!text && text.endsWith(PROFILE_BLOCK), "developer_instructions ends with the exact block");
+		check(args?.[args.length - 1] === "Fix the bug", "the task is still the last argument");
 	}
 
 	console.log("\nper-argument — each value arrives at the binary byte-identical");

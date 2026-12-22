@@ -73,6 +73,8 @@ import { showStaleAgentPathToast, type StaleAgentPathDetail } from "./stale-agen
 import { getPluginsSnapshot, subscribePlugins } from "./plugins/runtime";
 import { showExtensionTrustNotice } from "./plugins/trust-notice";
 import { showAgentsStoreNoticeToast } from "./agents-store-notice-toast";
+import { showUserProfileToast } from "./user-profile-toast";
+import type { UserProfileNotice } from "../shared/user-profile";
 import { useSpaces } from "./useSpaces";
 import { noteTrafficArrival } from "./agent-traffic";
 import {
@@ -2093,6 +2095,15 @@ function App() {
 		const onStaleAgentPath = (e: Event) => showStaleAgentPathToast((e as CustomEvent).detail as StaleAgentPathDetail, t);
 		window.addEventListener("rpc:staleAgentPath", onStaleAgentPath);
 		return () => window.removeEventListener("rpc:staleAgentPath", onStaleAgentPath);
+	}, [t]);
+
+	useEffect(() => {
+		const onUserProfileNotice = (e: Event) => {
+			const notice = (e as CustomEvent).detail as UserProfileNotice;
+			if (!isProjectSilencedForDisplay(notice.projectId)) showUserProfileToast(notice, t);
+		};
+		window.addEventListener("rpc:userProfileNotice", onUserProfileNotice);
+		return () => window.removeEventListener("rpc:userProfileNotice", onUserProfileNotice);
 	}, [t]);
 
 	useEffect(() => {

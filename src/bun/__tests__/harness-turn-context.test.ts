@@ -2,10 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Task } from "../../shared/types";
 
 vi.mock("../data", () => ({ getProject: vi.fn(), getTask: vi.fn() }));
+vi.mock("../user-profile-store", () => ({ loadProfileSection: vi.fn(async () => "") }));
 vi.mock("../settings", () => ({ loadSettings: vi.fn(async () => ({})) }));
 vi.mock("../harness-task-env", () => ({ dev3TaskEnv: vi.fn(async () => ({ DEV3_TASK_ID: "t1", DEV3_PORT0: "4100" })) }));
 
 import * as data from "../data";
+import { loadProfileSection } from "../user-profile-store";
 import { dev3TaskEnv } from "../harness-task-env";
 import { harnessTurnContext } from "../harness-turn-context";
 import { harnessSkillBodyFor } from "../../shared/agent-skill-content";
@@ -29,6 +31,14 @@ describe("a dev3 harness turn's context", () => {
 		expect(dev3TaskEnv).toHaveBeenCalledWith(project, task, "/wt", "feat/x");
 		expect(context.taskEnv).toEqual({ DEV3_TASK_ID: "t1", DEV3_PORT0: "4100" });
 		expect(context.appendSystemPrompt).toEqual([{ part: "protocol", text: harnessSkillBodyFor("worktree") }]);
+	});
+
+	it("carries the user profile, read fresh for whose code the task runs", async () => {
+		vi.mocked(loadProfileSection).mockImplementation(async (foreign) => (foreign ? "levels only" : "levels and note"));
+		expect((await harnessTurnContext(ids)).appendSystemPrompt?.[1]).toEqual({ part: "profile", text: "levels and note" });
+		vi.mocked(data.getTask).mockResolvedValue({ ...task, foreignCode: true } as unknown as Task);
+		expect((await harnessTurnContext(ids)).appendSystemPrompt?.[1]).toEqual({ part: "profile", text: "levels only" });
+		vi.mocked(loadProfileSection).mockResolvedValue("");
 	});
 
 	it("adds the task's recent notes as their own block", async () => {
