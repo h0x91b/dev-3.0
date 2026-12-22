@@ -13,6 +13,7 @@ import type {
 } from "../../shared/harness-conversation";
 import { MAX_RUN_STARTS } from "../../shared/harness-conversation";
 import { TAIL_MESSAGES } from "../../shared/harness-history";
+import { RPC_STATUS_EVENT } from "../diagnostics";
 import { api } from "../rpc";
 import { pendingDecisions, publishDecisionCount } from "./decision-count";
 
@@ -176,11 +177,15 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 	tailRead.current = tail;
 	/** Messages the running turn finished since the last read. */
 	const finished = useRef(0);
-	const reload = useCallback(async (historyOnly = false) => {
+	/** Full reads under way. */
+	const reading = useRef(0);
+	/** `missed`: pushes may have been lost, so what streamed here is replaced by the host's account of it. */
+	const reload = useCallback(async (historyOnly = false, missed = false) => {
 		const mine = historyOnly ? generation.current : ++generation.current;
 		const history = ++historyGeneration.current;
 		const previousRun = active.current;
 		const revision = latestMode.current;
+		if (!historyOnly) reading.current++;
 		try {
 			let conversation = await api.request.getHarnessConversation({ projectId, taskId, ...(tailRead.current ? { limit: TAIL_MESSAGES, from: tailRead.current.from() } : {}) });
 			if (mine !== generation.current) return;
@@ -200,11 +205,13 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 			const superseded = active.current && active.current !== previousRun && active.current !== conversation.runningRunId;
 			if (!superseded) active.current = conversation.runningRunId;
 			else if (conversation.runningRunId) retire(conversation.runningRunId);
+			// The host's word wins, and a run it is about to resume keeps its id: neither has ended.
+			if (active.current) retired.current.delete(active.current);
 			for (const [id, at] of Object.entries(conversation.runStarts ?? {})) {
-				if (id !== active.current) retire(id);
+				if (id !== active.current && id !== conversation.resumingRunId) retire(id);
 				newest.current = Math.max(newest.current, Date.parse(at) || 0);
 			}
-			if (conversation.recovery) retire(conversation.recovery.runId);
+			if (conversation.recovery && conversation.recovery.runId !== active.current) retire(conversation.recovery.runId);
 			if (superseded) {
 				setState({ status: "ready", conversation: { ...conversation, runningRunId: null, runningMessage: null, recovery: undefined, interrupted: false } });
 				return;
@@ -213,12 +220,12 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 			setLive((current) => {
 				const { runningRunId, runningMessage, runningCompact } = conversation;
 				// Opened mid-message: start from what was streamed so far; the pushes that follow continue it.
-				if (runningRunId) return current?.runId === runningRunId ? (tailRead.current ? rebaseLive(current, conversation) : current) : { runId: runningRunId, prompt: "", blocks: runningMessage ?? [], open: true, base: conversation.runningEnded ?? 0, ...(runningCompact ? { compact: true } : {}) };
+				if (runningRunId) return !missed && current?.runId === runningRunId ? (tailRead.current ? rebaseLive(current, conversation) : current) : { runId: runningRunId, prompt: "", blocks: runningMessage ?? [], open: true, base: conversation.runningEnded ?? 0, ...(runningCompact ? { compact: true } : {}) };
 				return null;
 			});
 			// Results are in the transcript now; only a running turn's tools still need the overlay, seeded with the
 			// calls of its batch that ended before this read. A push already here is newer and wins.
-			if (!conversation.runningRunId) setTools({});
+			if (!conversation.runningRunId || missed) setTools(Object.fromEntries(Object.entries(conversation.runningToolResults ?? {}).map(([id, result]) => [id, { result }])));
 			else if (conversation.runningToolResults || tailRead.current) {
 				const ended = conversation.runningToolResults ?? {};
 				setTools((current) => {
@@ -229,10 +236,12 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 			}
 			const { runningRunId, runningStats } = conversation;
 			setLiveStats((current) =>
-				!runningRunId ? null : current?.runId === runningRunId && current.stats ? current : { runId: runningRunId, stats: runningStats ?? null, receivedAt: performance.now() },
+				!runningRunId ? null : !missed && current?.runId === runningRunId && current.stats ? current : { runId: runningRunId, stats: runningStats ?? null, receivedAt: performance.now() },
 			);
 		} catch (error) {
 			if (!historyOnly && mine === generation.current) setState({ status: "failed", error: String((error as Error)?.message ?? error) });
+		} finally {
+			if (!historyOnly) reading.current--;
 		}
 	}, [projectId, taskId]);
 
@@ -287,6 +296,11 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 				return;
 			}
 			if (event.kind !== "queued" && event.kind !== "restarted" && active.current && event.runId !== active.current) return;
+			// A run at work that this view never saw start: its start was missed, so the host is asked once.
+			if (!active.current && event.runId && event.kind !== "turn-ended" && event.kind !== "queued" && event.kind !== "restarted") {
+				if (!reading.current) void reload();
+				return;
+			}
 			if (event.kind === "turn-ended") {
 				retire(event.runId);
 				active.current = null;
@@ -349,6 +363,15 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 		window.addEventListener(HARNESS_EVENT, onEvent);
 		return () => window.removeEventListener(HARNESS_EVENT, onEvent);
 	}, [projectId, taskId, reload, applyMode]);
+
+	// Pushes sent while the connection was down never arrive: a turn may have started, gone on or ended meanwhile.
+	useEffect(() => {
+		const onStatus = (e: Event) => {
+			if ((e as CustomEvent<{ state: string }>).detail?.state === "connected") void reload(false, true);
+		};
+		window.addEventListener(RPC_STATUS_EVENT, onStatus);
+		return () => window.removeEventListener(RPC_STATUS_EVENT, onStatus);
+	}, [reload]);
 
 	// The dock tab and the Show rail count what waits on the user while no Session panel is on screen.
 	useEffect(() => {

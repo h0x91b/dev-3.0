@@ -1650,6 +1650,38 @@ describe("HarnessConversationView run states", () => {
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 	});
 
+	it("shows Steer, Queue and Stop once an app restart's run goes on, in a chat opened before it did", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, runStarts: { same: "2026-12-22T12:57:20Z" }, resumingRunId: "same" }));
+		renderView();
+		await screen.findByRole("button", { name: "Send" });
+		fireEvent.change(input(), { target: { value: "my draft" } });
+		push({ runId: "same", kind: "turn-started", prompt: "", at: "2026-12-22T12:58:19Z" });
+		push({ runId: "same", kind: "assistant-delta", delta: "going on" });
+		expect(screen.getByTestId("harness-steer")).toBeEnabled();
+		expect(screen.getByTestId("harness-queue")).toBeEnabled();
+		expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+		expect(screen.getByText("going on")).toBeInTheDocument();
+		expect(input().value).toBe("my draft");
+		fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+		expect(request.abortHarnessTurn).toHaveBeenCalledWith({ ...ids, runId: "same" });
+	});
+
+	it("keeps the draft and brings Steer and Queue when a Send meets a turn this view missed", async () => {
+		request.getHarnessConversation.mockResolvedValueOnce(conversation({ messages: stored }))
+			.mockResolvedValue(conversation({ messages: stored, runningRunId: "missed" }));
+		request.sendHarnessMessage.mockResolvedValueOnce({ busy: true });
+		renderView();
+		await screen.findByRole("button", { name: "Send" });
+		fireEvent.change(input(), { target: { value: "do not lose me" } });
+		fireEvent.click(screen.getByRole("button", { name: "Send" }));
+		expect(await screen.findByTestId("harness-steer")).toBeEnabled();
+		expect(screen.getByTestId("harness-send-error")).toHaveTextContent("Your message is still in the box");
+		expect(screen.getByTestId("harness-send-error")).not.toHaveTextContent("pid");
+		expect(input().value).toBe("do not lose me");
+		expect(request.sendHarnessMessage).toHaveBeenCalledTimes(1);
+		expect(request.steerHarnessMessage).not.toHaveBeenCalled();
+	});
+
 	it("keeps the retry countdown and Stop on the new run across stale events and a late read", async () => {
 		const waiting = { ...figures({}), phase: { kind: "retrying" as const, attempt: 2, maxAttempts: 3, delayMs: 2000 } };
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, runningRunId: "old" }));

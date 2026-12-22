@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { HarnessConversation, HarnessConversationEvent } from "../../../shared/harness-conversation";
+import { RPC_STATUS_EVENT } from "../../diagnostics";
 import { HARNESS_EVENT, REBASE_AFTER_MESSAGES, addSteer, useHarnessConversation } from "../useHarnessConversation";
 
 const request = vi.hoisted(() => ({ getHarnessConversation: vi.fn() }));
@@ -151,5 +152,79 @@ describe("useHarnessConversation: a bounded view of a long turn", () => {
 		push({ kind: "assistant-delta", delta: "first" });
 		await act(async () => result.current.reload());
 		expect(result.current.live?.blocks).toEqual([{ kind: "text", text: "first" }]);
+	});
+});
+
+describe("useHarnessConversation: a run dev3 resumes after an app restart", () => {
+	const at = "2026-12-22T10:00:00.000Z";
+	const idle: HarnessConversation = { ...running, runningRunId: null, runningMessage: null, runStarts: { "run-0": "2026-12-22T09:00:00.000Z", "run-1": at } };
+	const gap: HarnessConversation = { ...idle, resumingRunId: "run-1" };
+	const view = async (first: HarnessConversation) => {
+		request.getHarnessConversation.mockReset().mockResolvedValueOnce(first);
+		const hook = renderHook(() => useHarnessConversation(ids.projectId, ids.taskId, { from: () => undefined }));
+		await waitFor(() => expect(hook.result.current.state.status).toBe("ready"));
+		return hook;
+	};
+	const status = (state: string) => act(() => void window.dispatchEvent(new CustomEvent(RPC_STATUS_EVENT, { detail: { state } })));
+
+	it("follows the run to its end when the chat was opened before the resume", async () => {
+		const { result } = await view(gap);
+		push({ kind: "turn-started", prompt: "", at: "2026-12-22T10:01:00.000Z" });
+		push({ kind: "assistant-delta", delta: "back at work" });
+		expect(result.current.live).toMatchObject({ runId: "run-1", blocks: [{ kind: "text", text: "back at work" }] });
+		request.getHarnessConversation.mockResolvedValue(idle);
+		push({ kind: "turn-ended", outcome: "settled" });
+		await waitFor(() => expect(result.current.live).toBeNull());
+		expect(result.current.ended).toMatchObject({ runId: "run-1", outcome: "settled" });
+	});
+
+	it("keeps the resumed run when the read that began before it answers late", async () => {
+		let answer!: (value: HarnessConversation) => void;
+		request.getHarnessConversation.mockReset().mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+		const { result } = renderHook(() => useHarnessConversation(ids.projectId, ids.taskId));
+		push({ kind: "turn-started", prompt: "", at: "2026-12-22T10:01:00.000Z" });
+		await act(async () => answer(gap));
+		push({ kind: "assistant-delta", delta: "on" });
+		expect(result.current.live).toMatchObject({ runId: "run-1", blocks: [{ kind: "text", text: "on" }] });
+	});
+
+	it("still ignores every late event of a run that ended", async () => {
+		const { result } = await view(gap);
+		push({ kind: "turn-started", runId: "run-0", prompt: "late", at: "2026-12-22T09:00:00.000Z" });
+		push({ kind: "assistant-delta", runId: "run-0", delta: "late" });
+		expect(result.current.live).toBeNull();
+		expect(request.getHarnessConversation).toHaveBeenCalledTimes(1);
+	});
+
+	it("reads the conversation once when a run it never saw start is at work", async () => {
+		const { result } = await view(gap);
+		let answer!: (value: HarnessConversation) => void;
+		request.getHarnessConversation.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+		push({ kind: "assistant-delta", delta: "missed the start" });
+		push({ kind: "assistant-delta", delta: " and more" });
+		expect(request.getHarnessConversation).toHaveBeenCalledTimes(2);
+		await act(async () => answer({ ...idle, runningRunId: "run-1", runningMessage: [{ kind: "text", text: "missed the start and more" }] }));
+		push({ kind: "assistant-delta", delta: "." });
+		expect(result.current.live).toMatchObject({ runId: "run-1", blocks: [{ kind: "text", text: "missed the start and more." }] });
+	});
+
+	it("believes the host's running run over what it had taken for ended", async () => {
+		const { result } = await view(idle);
+		request.getHarnessConversation.mockResolvedValueOnce({ ...idle, runningRunId: "run-1", runningMessage: [] });
+		await act(async () => result.current.reload());
+		push({ kind: "assistant-delta", delta: "still here" });
+		expect(result.current.live).toMatchObject({ runId: "run-1", blocks: [{ kind: "text", text: "still here" }] });
+	});
+
+	it("reads everything again once the connection is back, a turn that ended meanwhile included", async () => {
+		const { result } = await view({ ...idle, runningRunId: "run-1", runningMessage: [{ kind: "text", text: "old" }] });
+		request.getHarnessConversation.mockResolvedValueOnce({ ...idle, runningRunId: "run-1", runningMessage: [{ kind: "text", text: "new" }] });
+		status("reconnecting");
+		status("connected");
+		await waitFor(() => expect(result.current.live?.blocks).toEqual([{ kind: "text", text: "new" }]));
+		request.getHarnessConversation.mockResolvedValueOnce(idle);
+		status("reconnecting");
+		status("connected");
+		await waitFor(() => expect(result.current.live).toBeNull());
 	});
 });

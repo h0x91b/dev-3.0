@@ -4170,6 +4170,96 @@ describe("switching a conversation's account", () => {
 	});
 });
 
+describe("a run waiting to resume after an app restart", () => {
+	/** What a host that quit for an update leaves: the run unended, a steer pi never took, its restart point, a dead owner's lock. */
+	async function quitMidTurn() {
+		const { conversations } = service();
+		const { runId } = await conversations.send(project, task, "first");
+		const dir = taskDir();
+		const records = readFileSync(join(dir, "runs.jsonl"), "utf8").replace(`"pid":${process.pid}`, '"pid":2147483640');
+		release();
+		await settledPushes();
+		writeFileSync(join(dir, "runs.jsonl"), records);
+		const at = new Date().toISOString();
+		const steer = enqueueInbox(dir, "also this", { user: { images: [] } }).id;
+		appendLedger(dir, { type: "steer", runId, at, inbox: steer });
+		appendLedger(dir, { type: "planned-restart", at, runId, point: { format: 1, runId, piVersion: "1.7.0", leaf: "l", binding: "b", worktree: "w", file: "f", steers: [steer], steerDigest: "" } });
+		writeFileSync(join(dir, LOCK_FILE), JSON.stringify({ runId, pid: 2147483640, instance: "old", startedAt: at }));
+		pushes = [];
+		return { runId, dir, steer };
+	}
+
+	it("names the run to a view opened before the resume, and only until it ends", async () => {
+		const { runId } = await quitMidTurn();
+		const { conversations } = service();
+		expect(await conversations.conversation(project, task, { limit: 50 })).toMatchObject({ runningRunId: null, resumingRunId: runId, interrupted: false });
+		// This point does not verify: the run ends for review, and an open view hears it.
+		expect(await conversations.recoverAtBoot(project, task)).toBe(false);
+		expect(pushes).toContainEqual(expect.objectContaining({ kind: "turn-ended", runId, outcome: "error", error: expect.stringContaining("could not be verified") }));
+		expect(await conversations.conversation(project, task)).not.toHaveProperty("resumingRunId");
+	});
+
+	it("does not call the queue stopped while the run waits to resume", async () => {
+		const { dir } = await quitMidTurn();
+		enqueueInbox(dir, "review comment", { user: { images: [] } });
+		const { conversations } = service();
+		const { queue } = await conversations.conversation(project, task);
+		expect(queue.held).toBe(false);
+		expect(queue.items.map((item) => item.text)).toContain("review comment");
+	});
+
+	it("tells an open tray that a stopped queue now goes after the new run", async () => {
+		mkdirSync(taskDir(), { recursive: true });
+		appendLedger(taskDir(), { type: "run-start", runId: "old", at: "x", pid: 1, instance: "gone" });
+		appendLedger(taskDir(), { type: "run-end", runId: "old", at: "x", outcome: "aborted", piVersion: "1.7.0", stoppedBy: "user" });
+		enqueueInbox(taskDir(), "for later", { user: { images: [] } });
+		const { conversations } = service();
+		expect((await conversations.conversation(project, task)).queue.held).toBe(true);
+		pushes = [];
+		await conversations.send(project, task, "second");
+		expect(pushes).toContainEqual(expect.objectContaining({ kind: "queued", queue: expect.objectContaining({ held: false, items: [expect.objectContaining({ text: "for later" })] }) }));
+		release();
+	});
+
+	it("says a Send met this dev3's own running turn, and files or sends nothing", async () => {
+		const { conversations } = service();
+		await conversations.send(project, task, "first");
+		expect(await conversations.sendOrQueue(project, task, "second")).toEqual({ busy: true });
+		expect(requests).toHaveLength(1);
+		expect(steered).toEqual([]);
+		expect(readInbox(taskDir(), readLedger(taskDir()))).toEqual([]);
+		release();
+	});
+
+	it("queues a Send once while another dev3 runs the turn", async () => {
+		const { conversations } = service();
+		mkdirSync(taskDir(), { recursive: true });
+		writeFileSync(join(taskDir(), LOCK_FILE), JSON.stringify({ pid: process.ppid, instance: "another-dev3", runId: "theirs", startedAt: "x" }));
+		expect(await conversations.sendOrQueue(project, task, "after theirs")).toEqual({ queued: expect.any(String) });
+		expect(requests).toEqual([]);
+		expect(readInbox(taskDir(), readLedger(taskDir())).map((message) => message.text)).toEqual(["after theirs"]);
+		expect((await conversations.conversation(project, task)).queue).toMatchObject({ held: false, items: [{ text: "after theirs" }] });
+	});
+
+	it("does not call the queue stopped while another dev3 runs a turn the user typed", async () => {
+		mkdirSync(taskDir(), { recursive: true });
+		appendLedger(taskDir(), { type: "run-start", runId: "theirs", at: "x", pid: process.ppid, instance: "another-dev3", checkpoint: { entryId: "e", input: { text: "typed there" } } as never });
+		writeFileSync(join(taskDir(), LOCK_FILE), JSON.stringify({ pid: process.ppid, instance: "another-dev3", runId: "theirs", startedAt: "x" }));
+		enqueueInbox(taskDir(), "after theirs", { user: { images: [] } });
+		const { conversations } = service();
+		expect((await conversations.conversation(project, task)).queue).toMatchObject({ held: false, items: [{ text: "after theirs" }] });
+	});
+
+	it("keeps the steer pi never took when the user's own message goes before the resume", async () => {
+		const { runId, dir, steer } = await quitMidTurn();
+		const { conversations } = service();
+		await conversations.sendOrQueue(project, task, "my message");
+		expect(readLedger(dir).find((record) => record.type === "run-end" && record.runId === runId)).toMatchObject({ outcome: "interrupted", steersUndelivered: [steer] });
+		expect(readInbox(dir, readLedger(dir)).map((message) => message.text)).toEqual(["also this"]);
+		release();
+	});
+});
+
 describe("an inline task button's click (deliverOffer)", () => {
 	const ended = (count: number) => vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(count));
 	const ask = (id: string, question: string) => appendLedger(taskDir(), { type: "question-asked", at: new Date().toISOString(), id, toolCallId: `call-${id}`, question, options: ["Yes", "No"] });

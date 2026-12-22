@@ -699,6 +699,8 @@ export interface HarnessConversation {
 	earlierPrompts?: HarnessTranscriptMessage[];
 	/** The turn running in this dev3, if any. */
 	runningRunId: string | null;
+	/** The newest run waits to go on after an app restart, under this same id: it did not end, and its events are still to come. */
+	resumingRunId?: string;
 	/** How many assistant messages the running turn had finished, all of them in `messages`' session, at this read. */
 	runningEnded?: number;
 	/** The running turn's unstored assistant message as streamed so far; later pushes continue it. Null with no turn. */

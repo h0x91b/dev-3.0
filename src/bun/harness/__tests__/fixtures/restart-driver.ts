@@ -79,6 +79,9 @@ async function host(root: string, scenario: string, phase: string) {
 		workerPath: resolve(import.meta.dir, "../../../workers/harness-worker.ts"),
 	});
 	const ended = new Map(tasks.map(t => [t.id, Promise.withResolvers<string>()]));
+	/** What a chat opened before the resume hears of the first task's run, and what its stale Send gets. */
+	const heard: { kind: string; runId: string }[] = [];
+	let staleSend: Promise<unknown> | undefined;
 	const deps: ConversationDeps = {
 		restartGate: gate,
 		dev3Home,
@@ -87,6 +90,8 @@ async function host(root: string, scenario: string, phase: string) {
 		account: async (id) => ({ id, agentDir }),
 		worker: getWorker,
 		push: (event) => {
+			if (event.taskId === task.id && event.runId) heard.push({ kind: event.kind, runId: event.runId });
+			if (!rpc && phase === "recover" && event.taskId === task.id && event.kind === "turn-started") staleSend = conversations.sendOrQueue(project, task, "typed in a chat that missed the resume");
 			if (event.kind === "assistant-delta") deltas.add(event.taskId);
 			if (event.kind === "turn-ended") ended.get(event.taskId)?.resolve(event.error ?? event.outcome);
 		},
@@ -179,11 +184,23 @@ async function host(root: string, scenario: string, phase: string) {
 			for (const row of rows) if (row.type === "planned-restart") row.point.compactInstructions = "keep the plan";
 			writeFileSync(path, rows.map(row => JSON.stringify(row) + "\n").join(""));
 		}
+		// A chat opened before the resume: the run neither works nor has ended, and it goes on under the same id.
+		const opened = resumes && phase === "recover" && !rpc ? await conversations.conversation(project, task, { limit: 50 }) : null;
 		await Promise.all(tasks.map(async t => {
 			if (rpc && t === task) await rpc.drainHarnessInbox(ids, true);
 			else assert.equal(await conversations.recoverAtBoot(project, t), resumes && phase === "recover");
 		}));
 		if (resumes && phase === "recover") await settle();
+		if (opened) {
+			assert.equal(opened.runningRunId, null);
+			assert.ok(opened.resumingRunId);
+			assert.equal(heard.find(event => event.kind === "turn-started")?.runId, opened.resumingRunId);
+			assert.ok(heard.some(event => event.kind === "assistant-delta" && event.runId === opened.resumingRunId));
+			assert.deepEqual(await staleSend, { busy: true });
+			const now = await conversations.conversation(project, task, { limit: 50 });
+			assert.equal(now.runningRunId ?? now.resumingRunId ?? null, null);
+			assert.equal(now.queued, 0);
+		}
 	}
 	const resumed = scenario === "batch" && !sending;
 	assert.equal(counts().length, final ? 0 : resumed ? 10 : 8);

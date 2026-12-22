@@ -57,7 +57,7 @@ import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessio
 import { ANTHROPIC_PROVIDER } from "./anthropic-catalog";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { visibleApprovalText } from "../../shared/visible-text";
-import { acquireRunLock, runLockLive } from "./lock";
+import { acquireRunLock, runLockElsewhere, runLockLive } from "./lock";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
 import type { AnswerChoice } from "./question-answer";
 import { loadPictures, readQuestionPicture } from "./question-pictures";
@@ -774,6 +774,8 @@ export class HarnessConversations {
 			const asked = runningRunId ? (now as TaskTurn).live : null;
 			const approval = runningRunId ? (asked && !asked.answered ? asked.approval : null) : await this.approvalView(project, task, ledger);
 			const state = this.runState(project, task);
+			const latest = runningRunId ? null : latestRun(ledger);
+			const resumingRunId = now?.planned?.runId ?? (latest?.planned ? latest.start.runId : undefined);
 			const target = !now && !state.newerVersion && !runLockLive(dir) ? recoveryFor(dir, ledger, transcript.messages) : null;
 			const recovery = target?.view;
 			if (recovery?.action === "retry" && target?.input && target.plan.checkpoint && !target.plan.entryId) {
@@ -781,7 +783,7 @@ export class HarnessConversations {
 				// A run of discussion messages alone shows in their threads, never as a prompt of the main conversation.
 				if (!this.discussionsOnly(dir, ledger, recovery.runId)) recovery.preview = { text: clipPrompt(typed), at: target.plan.checkpoint.origin, images: images.length, parts: parts?.map(clipPart) };
 			}
-			return { sessionId, messages, ...(earlierPrompts ? { earlierPrompts } : {}), questions: this.questionsView(task.id, dir, ledger), discussions: this.discussionsView(task.id, dir, ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...(runningEnded ? { runningEnded } : {}), ...(runningToolResults ? { runningToolResults } : {}), runStarts: runStarts(ledger), runAccounts: this.runAccountLabels(ledger, task, composer.accounts), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
+			return { sessionId, messages, ...(earlierPrompts ? { earlierPrompts } : {}), questions: this.questionsView(task.id, dir, ledger), discussions: this.discussionsView(task.id, dir, ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...(runningEnded ? { runningEnded } : {}), ...(runningToolResults ? { runningToolResults } : {}), runStarts: runStarts(ledger), runAccounts: this.runAccountLabels(ledger, task, composer.accounts), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), ...(resumingRunId ? { resumingRunId } : {}), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
 		}
 	}
 
@@ -1008,21 +1010,22 @@ export class HarnessConversations {
 	}
 
 	/**
-	 * The queue as the tray shows it: what waits, in order, then the running turn's steers pi has not taken yet. Async only
+	 * The queue as the tray shows it: what waits, in order, then the running turn's steers pi has not taken yet. A run that
+	 * resumes after a restart, or that another dev3 runs, holds nothing: the queue goes after it. Async only
 	 * while a batch is parked: an expired one holds nothing, as `drain` sends past it (review 2744 W3).
 	 */
 	private queueView(project: StorageProject & { id: string }, task: ConversationTask): HarnessQueue | Promise<HarnessQueue> {
 		const dir = this.dir(project, task.id);
 		const ledger = readLedger(dir);
 		const log = readInboxLog(dir);
-		const items = this.ordered(project, task).map((message) => queueItem(message, log.get(message.id)));
 		const entry = this.turns.get(task.id);
+		const idle = !entry;
+		const items = this.ordered(project, task).map((message) => queueItem(message, log.get(message.id)));
 		for (const [id, steer] of entry?.steers ?? []) {
 			if (steer.delivered || steer.recalled || steer.notice) continue;
 			items.push(steer.agent ?? { id, kind: "steer", text: clip(steer.typed, QUEUE_ROW_CHARS), images: steer.images, pastes: steer.pastes });
 		}
-		const idle = !entry;
-		const view: HarnessQueue = { items, together: readQueueSettings(dir).together, held: idle && lastRunHeld(ledger, dir), waitsFor: null };
+		const view: HarnessQueue = { items, together: readQueueSettings(dir).together, held: idle && !latestRun(ledger)?.planned && !runLockElsewhere(dir) && lastRunHeld(ledger, dir), waitsFor: null };
 		if (!idle) return view;
 		const parked = pendingApproval(ledger);
 		if (!parked) return view;
@@ -1153,13 +1156,16 @@ export class HarnessConversations {
 
 	/**
 	 * `send` for the composer's Send: refused by a restart under way, the message is queued instead of lost. A turn the
-	 * user's own words in a card started takes it as Enter would: the composer may not know of that turn yet.
+	 * user's own words in a card started takes it as Enter would: the composer may not know of that turn yet. So does
+	 * one another dev3 runs, which queues it. Any other turn here answers `busy`: the user picks Steer or Queue.
 	 */
-	async sendOrQueue(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: { images?: unknown; pastes?: unknown } = {}): Promise<{ runId: string } | { queued: string }> {
+	async sendOrQueue(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: { images?: unknown; pastes?: unknown } = {}): Promise<{ runId: string } | { queued: string } | { busy: true }> {
 		try {
 			return await this.send(project, task, text, options);
 		} catch (error) {
-			if (error instanceof HarnessTaskBusyError && this.turns.get(task.id)?.fromCards) {
+			if (error instanceof HarnessTaskBusyError) {
+				const entry = this.turns.get(task.id);
+				if (entry && !entry.fromCards) return { busy: true };
 				const taken = await this.steer(project, task, text, options);
 				return taken.mode === "sent" ? { runId: taken.runId } : { queued: taken.id };
 			}
@@ -1440,6 +1446,8 @@ export class HarnessConversations {
 		let noticesRefused = false;
 		for (let attempt = 1; attempt <= 3 && round < DRAIN_ROUNDS; round++) {
 			if (!isOwnHarnessEnabled() || this.turns.has(task.id)) return;
+			// Its holder sends them. Trying anyway would hide them from the tray until its lock refused the turn.
+			if (runLockElsewhere(this.dir(project, task.id))) return;
 			const ledger = readLedger(this.dir(project, task.id));
 			// A run planned to resume after a restart goes first. A parked batch waits for the user's decision: nothing goes
 			// before it. An expired one no longer waits: the queue goes out, and its turn tells the agent (review 2577 N5).
@@ -2162,16 +2170,20 @@ export class HarnessConversations {
 				// A changed account, history or SDK needs review. Never fall through to a crash prompt.
 				const acquired = acquireRunLock(dir, randomUUID());
 				if (!acquired.ok) return false;
+				const failure = "The planned restart could not be verified. Review this chat before continuing.";
 				try {
 					const run = latestRun(readLedger(dir));
 					if (!run?.planned || run.start.runId !== latest.start.runId) return false;
 					appendLedger(dir, {
 						type: "run-end", runId: run.start.runId, at: new Date().toISOString(), outcome: "error",
-						error: "The planned restart could not be verified. Review this chat before continuing.",
+						error: failure,
 						piVersion: run.start.piVersion ?? "", steersUndelivered: Array.isArray(run.planned.point?.steers) ? run.planned.point.steers : [],
 					});
 				} finally { acquired.lock.release(); }
 				this.board({ projectId: project.id, taskId: task.id }, ids => this.deps.turnStatus(ids, { kind: "ended", outcome: "error", error: "Review this chat before continuing after restart" }));
+				// A chat opened before this still waits for the run to go on.
+				this.deps.push({ projectId: project.id, taskId: task.id, runId: latest.start.runId, kind: "turn-ended", outcome: "error", error: failure });
+				this.pushQueued(project, task);
 				return false;
 			}
 		}
@@ -2568,7 +2580,8 @@ export class HarnessConversations {
 				// A worker that answered before the turn was handed back to us: its first events are not lost.
 				for (const event of early.splice(0)) forward(runId, event);
 				// What other agents sent while it started, or what still waits from before, steers it from its first step.
-				if (this.steerAgentMessages(project, task)) this.pushQueued(project, task);
+				// A queue a Stop held is held no longer: an open tray hears it now goes after this run.
+				if (this.steerAgentMessages(project, task) || this.waiting(project, task).length > 0) this.pushQueued(project, task);
 				void this.deliverNotices(project, task);
 				started(runId);
 			},
