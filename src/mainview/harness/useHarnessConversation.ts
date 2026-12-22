@@ -268,6 +268,12 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, questions } } : current));
 				return;
 			}
+			// So do discussions: an answer may come after its turn ended here.
+			if (event.kind === "discussions") {
+				const { discussions } = event;
+				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, discussions } } : current));
+				return;
+			}
 			if (event.kind !== "queued" && event.kind !== "restarted" && retired.current.has(event.runId)) return;
 			if (event.kind === "turn-started") {
 				const at = Date.parse(event.at);

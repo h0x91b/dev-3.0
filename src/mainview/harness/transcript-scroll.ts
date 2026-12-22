@@ -171,6 +171,13 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, a
 		settle();
 	}, [follow, settle]);
 
+	/** The content is about to grow at the reader's own request: their line stays, and the bottom lets go. */
+	const hold = useCallback(() => {
+		if (!following.current) return;
+		follow(false);
+		settle();
+	}, [follow, settle]);
+
 	/** Moves the view for the reader, to the top or where it is, and follows only if that is the bottom. */
 	const rest = useCallback((toTop: boolean) => {
 		const el = scrollRef.current;
@@ -181,5 +188,5 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, a
 		settle();
 	}, [follow, settle]);
 
-	return { scrollRef, contentRef, floorRef, stuck, onScroll, onWheel, onTouchStart, onTouchMove, onKeyDown, jumpToLatest, rest, isFollowing, centre };
+	return { scrollRef, contentRef, floorRef, stuck, onScroll, onWheel, onTouchStart, onTouchMove, onKeyDown, jumpToLatest, rest, hold, isFollowing, centre };
 }

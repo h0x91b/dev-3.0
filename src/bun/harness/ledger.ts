@@ -3,6 +3,7 @@
  * a `run-start` before it runs and a `run-end` after, so a start with no end is a turn that
  * died with dev3. Readers skip lines they do not know, and a torn last line.
  */
+import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -115,6 +116,8 @@ export type LedgerRecord =
 			told?: string[];
 			/** Questions an edit left behind on the old branch. */
 			droppedQuestions?: string[];
+			/** Discussions whose reply an edit left behind on the old branch. */
+			droppedDiscussions?: string[];
 			/** Written by dev3 before questions had records of their own: the waiting question the run was sent beside. */
 			question?: LegacyQuestion;
 			/** Also from then: the dismissed question the prompt told the model about. */
@@ -157,6 +160,14 @@ export type LedgerRecord =
 	 * taken unless that run's `run-end` names it undelivered. `prompt` splits it like a `run-start`'s.
 	 */
 	| { type: "steer"; runId: string; at: string; inbox: string; prompt?: PromptPiece[] }
+	/** The user opened a discussion beside a reply (`discussions.ts`). `notice` is its first message's id and how it is sent. */
+	| { type: "discussion-opened"; at: string; id: string; anchor: HarnessDiscussionAnchor; anchorAt: string; text: string; notice: string }
+	| { type: "discussion-message"; at: string; id: string; text: string; notice: string }
+	/** An unanswered message goes again, under a new notice id. */
+	| { type: "discussion-notice"; at: string; id: string; messageId: string; notice: string }
+	/** The agent answered the messages `answers`, all of which it had read by then. */
+	| { type: "discussion-replied"; at: string; id: string; runId: string; toolCallId: string; text: string; answers: string[] }
+	| { type: "discussion-resolved"; at: string; id: string; resolved: boolean }
 	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string }
 	/** The agent asked the user. `deadline`: its call waits for the answer until then. */
 	| { type: "question-asked"; runId?: string; at: string; id: string; toolCallId: string; question: string; options: string[]; deadline?: string }

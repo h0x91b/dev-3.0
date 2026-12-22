@@ -406,10 +406,10 @@ ux_architecture:
     harness_conversation:
       purpose: "Task conversation, one composer (Own harness)."
       tabs: "+ Agent → dev3 adds a full-width chat beside Terminal (any window). Focus routes input. Make primary routes, continues once, leads. Stop agent ends just the old agent; Hide/Show: view-only; its end yields. Handoff folds, gaps/failure shown."
-      allowed: ["markdown_reply_streamed", "user_row", "composer_text", "settings_chip", "usage_meter", "model_divider", "send_primary", "stop_secondary", "inline_turn_status", "retry_turn_secondary", "jump_to_latest", "tool_card_and_step_disclosure", "copy_tool_output", "copy_message", "thinking_disclosure", "image_click_to_load", "answer_question_option", "edit_last_message", "attach_images", "paste_chip", "chat_text_menu", "text_size"]
+      allowed: ["markdown_reply_streamed", "user_row", "composer_text", "settings_chip", "usage_meter", "model_divider", "send_primary", "stop_secondary", "inline_turn_status", "retry_turn_secondary", "jump_to_latest", "tool_card_and_step_disclosure", "copy_tool_output", "copy_message", "thinking_disclosure", "image_click_to_load", "answer_question_option", "edit_last_message", "attach_images", "paste_chip", "chat_text_menu", "margin_discussion", "text_size"]
       forbidden: ["tmux_controls", "agent_html_iframe", "second_composer", "status_move", "native_dialog", "slot_in_send_path", "remote_image_autoload"]
       states: "Loading, Retry, empty with model. Chip per chat: model, effort, account, permissions (next batch). Running: Stop, phase, time, figures. Footer on latest or hover/touch, folds Stopped. Inline errors keep draft. No account: disabled, reason, Accounts link. Fold tools/thinking. Crash: dev3 resume row or Retry/follow-up. Stop cancels delay. Update required disables. Dock ask_user/parked calls above input, mid-turn too: tabs, inline markers/outcomes. Secondary options/Run, ghost decline, no autofocus or always-allow. Card: answer/Dismiss; agent withdraws. Composer declines parked. Edit latest own message idle via pencil (hover/focus, always on touch) or Up in empty box. Warn files stay changed, Esc restores draft, mark edits. Tray: images (clip/paste/drop), 20+ line pastes; flags refusals, image-blind models; popup shows each, edits pastes."
-      responsive: "Icon rail, names on hover/focus; 100rem pairs. Narrow dock ≤33%, pinned buttons. Touch Enter = newline."
+      responsive: "Icon rail, names on hover/focus; 100rem pairs. Discussion: margin card, narrow = under its block; resolved = marker. Narrow dock ≤33%, pinned buttons. Touch Enter = newline."
       side_panels: "Dock 400px until dragged, chat ≥560px. Session then Context (what a turn loads; files preview), fixed, read-only. Session: 'Since you left' first; a waiting row focuses its card (no action); file rows open their diff; tab and Show rail count what waits; a dock >=900px pins Session in a 380px column. + = built-ins; Hide = Cmd+\\ or palette (no-op with no dock), then a thin Show rail, never over content. Pane <1180px: drawer over chat, min(520px, 62%), opened by Show/Cmd+\\ or the user (an agent's push dots Show), shut by Esc or chat work; never touches Hide. A tool row opens as a tab (max 6, then More), marked in front; no dock = inline. Terminal tasks keep the side dock. Not 'Inspector'."
       status: "proposed"
       evidence: ["src/mainview/components/HarnessConversationView.tsx", "src/mainview/task-panels/session-panel.tsx", "decisions/2026/12/09/own-harness-design.md"]
@@ -429,13 +429,13 @@ ux_architecture:
           open_on_github: { role: "link", note: "external deep link to the exact comment" }
           include_in_export: { role: "toggle", note: "opt-in selection into the existing XML export; exported entries carry an origin marker (github vs local)" }
       md_preview_review:
-        note: "The md preview is a full review surface: it creates and shows local comments on the SAME per-file/side/line threads as the source diff."
+        note: "The md preview creates and shows local comments on the SAME threads as the source diff."
         trigger: "Text selection -> floating 'Add comment' over the selection -> the shared ReviewComposer anchored under it. Zero toolbar slots (same exemption as the split-resize grip)."
         anchoring: "Blocks carry data-md-line-start/end from mdast positions; range = min(start)..max(end) of touched blocks. Side follows the rich-diff block: removed -> oldFile, else newFile."
         forbidden: ["gutter in the preview", "per-block hover + widget", "toolbar comment-mode toggle", "a disabled button for an unmappable selection"]
         existing_threads: "Both halves required: the commented block is marked in place (accent left border via the line-stamping override, never by mutating the DOM under React) and the threads render in full under the preview, ordered by line, each row scrolling to and flashing its block. Bubbles are NOT interleaved between blocks — the document parses as one unit. GitHub threads get one slim 'N review threads -> Source diff' link. Never silently dropped."
       inline_comment_actions:
-        note: "Actions on ONE local review comment, inside its bubble in the diff. Budget: 3 controls, no growth."
+        note: "One comment's bubble actions. Budget: 3, no growth."
         controls:
           edit_comment: { role: "neutral", token: "border-edge + bg-base, hover:bg-elevated-hover" }
           delete_comment: { role: "destructive", token: "text-danger + border-danger/25 + bg-danger/10" }
@@ -443,7 +443,7 @@ ux_architecture:
         sent_state:
           rule: "Sending is per comment and sticky: the comment is marked Sent and leaves the review_export payload, so review_copy / batch send cover ONLY unsent comments. Sent comments stay visible, greyed with a Sent badge; editing one clears the mark."
       review_export_card:
-        note: "The one budgeted action cluster on this surface. One primary only. Payload = unsent comments only."
+        note: "This surface's one budgeted cluster, one primary. Payload = unsent comments only."
         controls:
           copy_review: { role: "primary", token: "bg-accent (solid), success-tint on copied", visible: "always; disabled at 0 unsent comments" }
           reset_review: { role: "destructive", token: "ghost-danger: text-danger + border-danger/30 + hover:bg-danger/10", visible: "only when >=1 comment; confirm() required" }

@@ -123,6 +123,14 @@ describe("chat history search", () => {
 		expect(await ids("wrapper")).toEqual([]);
 	});
 
+	it("leaves out a discussion's message, which shows beside its reply", async () => {
+		const text = "[dev3] Discussion d-1\n\nneedle";
+		writeFileSync(join(dir, INBOX_LOG_FILE), `${JSON.stringify({ id: "in", chars: text.length, sha256: inboxTextHash(text), discussion: { kind: "discussion", id: "d-1", messageId: "m", entryId: "a", quote: "needle", text: "needle" } })}\n`);
+		writeFileSync(join(dir, LEDGER_FILE), `${JSON.stringify({ type: "run-start", runId: "r", at: at(1), pid: 1, instance: "i", inbox: ["in"] })}\n`);
+		user("n", text);
+		expect(await ids("needle")).toEqual([]);
+	});
+
 	it("leaves out a branch the user edited away", async () => {
 		user("root", "start");
 		user("old", "needle in the old wording", "root");

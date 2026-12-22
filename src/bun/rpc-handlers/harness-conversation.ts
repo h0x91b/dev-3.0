@@ -6,6 +6,7 @@ import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../..
 import { afterChoices, inChoiceOrder } from "../harness/choice-order";
 import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
 import type { HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessThinkingLevel } from "../../shared/harness-conversation";
+import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
 import { HISTORY_PAGE_MESSAGES, type HarnessHistoryPage, type HistoryAnchor, MAX_WINDOW_MESSAGES } from "../../shared/harness-history";
 import { type HarnessHistorySearchParams, MAX_HISTORY_QUERY_CHARS } from "../../shared/harness-history-search";
 import { ACTIVE_STATUSES, type HarnessSkillList, type Project, type Task } from "../../shared/types";
@@ -416,6 +417,32 @@ export const harnessConversationHandlers = {
 		if (typeof params.questionId !== "string" || !params.questionId) throw new Error("A dismissal names the question");
 		conversations.reopen(task.id);
 		return conversations.dismissQuestion(project, task, params.questionId);
+	},
+	async discussHarnessReply(params: { projectId: string; taskId: string; anchor: HarnessDiscussionAnchor; text: string; messageId: string }) {
+		const { project, task } = await harnessTask(params);
+		assertAwake(task);
+		conversations.reopen(task.id);
+		return conversations.discuss(project, task, params);
+	},
+	async replyHarnessDiscussion(params: { projectId: string; taskId: string; discussionId: string; text: string; messageId: string }) {
+		const { project, task } = await harnessTask(params);
+		assertAwake(task);
+		conversations.reopen(task.id);
+		await conversations.discussionMessage(project, task, params);
+		return { ok: true as const };
+	},
+	async resolveHarnessDiscussion(params: { projectId: string; taskId: string; discussionId: string; resolved: boolean }) {
+		const { project, task } = await harnessTask(params);
+		// Putting a thread away or back is reading, not running: a hibernated task allows it.
+		await conversations.resolveDiscussion(project, task, params.discussionId, params.resolved === true);
+		return { ok: true as const };
+	},
+	async retryHarnessDiscussion(params: { projectId: string; taskId: string; discussionId: string; messageId: string }) {
+		const { project, task } = await harnessTask(params);
+		assertAwake(task);
+		conversations.reopen(task.id);
+		await conversations.retryDiscussion(project, task, params.discussionId, params.messageId);
+		return { ok: true as const };
 	},
 	async decideHarnessApproval(params: { projectId: string; taskId: string; parkedAt: string; argsHashes: string[]; run: boolean }) {
 		const { project, task } = await harnessTask(params);
