@@ -9,6 +9,8 @@ import { downloadDataUrl } from "../utils/downloadBytes";
 import { useFocusTrap } from "../utils/useFocusTrap";
 import { HarnessIcon } from "./HarnessIcon";
 import { type AttachmentRead, READ_FAILED, useAttachmentRead } from "./read-cache";
+import { PastedTextArea, type PasteEditState } from "./PastedTextArea";
+import { registerUnsentDraftSource, unsentDraftsChanged } from "./unsent-drafts";
 
 /** One attachment the preview can show: a message's image or pasted text, read through the row's own cache. */
 export interface PreviewItem {
@@ -19,6 +21,18 @@ export interface PreviewItem {
 	/** What the card already says of it ("960 × 600 · 121 KB", "42 lines"). */
 	facts?: string;
 	read: () => Promise<AttachmentRead>;
+	/** A draft's pasted text is edited here; without it the text is read-only. */
+	edit?: {
+		/** Puts the text in the draft in place of the old one; false when that paste is not in the draft to take it. */
+		save: (text: string) => boolean;
+		remove: () => void;
+	};
+}
+
+/** An unsaved edit whose chat went off screen, kept until that chat shows again. */
+export interface ParkedEdit extends PasteEditState {
+	key: string;
+	label: string;
 }
 
 interface PreviewState {
@@ -30,6 +44,8 @@ interface PreviewState {
 	fallback: HTMLElement | null;
 	/** The conversation that opened it (`data-conversation`): leaving that chat closes it. */
 	owner: string | null;
+	/** An unsaved edit to reopen with. */
+	resume: ParkedEdit | null;
 	/** Bumped on each open, so reopening remounts the dialog at the new place. */
 	opened: number;
 }
@@ -42,11 +58,28 @@ const emit = () => {
 	for (const listener of listeners) listener();
 };
 
-export function openAttachmentPreview(items: readonly PreviewItem[], index: number, trigger: HTMLElement | null = null): void {
+const parkedEdits = new Map<string, ParkedEdit>();
+/** The open editor's unsaved edit, null when there is nothing to lose. */
+let openEdit: (() => ParkedEdit | null) | null = null;
+
+// An edit nobody saved is unsent input too: a pending restart waits for it.
+registerUnsentDraftSource(function* () {
+	const editing = current?.owner && openEdit?.() ? [current.owner] : [];
+	for (const owner of [...parkedEdits.keys(), ...editing]) yield { chatKey: owner.slice(owner.indexOf("/") + 1), kind: "attachments" as const };
+});
+
+/** The edit `conversation` was left with, handed over once. */
+export function takeParkedEdit(conversation: string): ParkedEdit | null {
+	const edit = parkedEdits.get(conversation) ?? null;
+	parkedEdits.delete(conversation);
+	return edit;
+}
+
+export function openAttachmentPreview(items: readonly PreviewItem[], index: number, trigger: HTMLElement | null = null, resumed: { edit: ParkedEdit; conversation: string } | null = null): void {
 	if (!items[index]) return;
-	const conversation = trigger?.closest<HTMLElement>("[data-conversation]") ?? null;
+	const conversation = trigger?.closest<HTMLElement>("[data-conversation]") ?? (resumed && document.querySelector<HTMLElement>(`[data-conversation="${CSS.escape(resumed.conversation)}"]`));
 	const fallback = conversation?.querySelector<HTMLElement>("textarea") ?? null;
-	current = { items: [...items], index, trigger, fallback, owner: conversation?.dataset.conversation ?? null, opened: ++opened };
+	current = { items: [...items], index, trigger, fallback, owner: conversation?.dataset.conversation ?? null, resume: resumed?.edit ?? null, opened: ++opened };
 	emit();
 }
 
@@ -56,9 +89,19 @@ export function closeAttachmentPreview(): void {
 	emit();
 }
 
-/** A conversation going away (another chat tab, another task) takes its open preview with it. */
+/** A conversation going away (another chat tab, another task) takes its open preview with it, an unsaved edit kept. */
 export function closeAttachmentPreviewOf(conversation: string): void {
-	if (current?.owner === conversation) closeAttachmentPreview();
+	if (current?.owner !== conversation) return;
+	const edit = openEdit?.();
+	if (edit) parkedEdits.set(conversation, edit);
+	closeAttachmentPreview();
+}
+
+/** Tests only. */
+export function _resetAttachmentPreview(): void {
+	parkedEdits.clear();
+	openEdit = null;
+	closeAttachmentPreview();
 }
 
 function subscribe(listener: () => void): () => void {
@@ -72,15 +115,18 @@ function subscribe(listener: () => void): () => void {
 export function AttachmentPreviewHost() {
 	const state = useSyncExternalStore(subscribe, () => current);
 	if (!state) return null;
-	return <AttachmentPreview key={state.opened} items={state.items} initialIndex={state.index} trigger={state.trigger} fallback={state.fallback} />;
+	return <AttachmentPreview key={state.opened} items={state.items} initialIndex={state.index} trigger={state.trigger} fallback={state.fallback} resume={state.resume} />;
 }
 
 const ZOOM_STEP = 1.5;
 const ICON_BUTTON = "ghost flex size-8 shrink-0 items-center justify-center rounded-lg p-0 text-fg-2 hover:text-fg disabled:opacity-40";
 
+/** Words, not glyphs, for what decides an edit's fate; `tabIndex` because WebKit's Tab skips plain buttons. */
+const EDIT_BUTTON = "shrink-0 px-3 py-1.5 text-xs [@media(pointer:coarse)]:min-h-[44px]";
+
 const extensionOf = (dataUrl: string): string => /^data:image\/(png|jpeg|gif|webp);/.exec(dataUrl)?.[1]?.replace("jpeg", "jpg") ?? "png";
 
-function AttachmentPreview({ items, initialIndex, trigger, fallback }: { items: readonly PreviewItem[]; initialIndex: number; trigger: HTMLElement | null; fallback: HTMLElement | null }) {
+function AttachmentPreview({ items, initialIndex, trigger, fallback, resume: parked }: { items: readonly PreviewItem[]; initialIndex: number; trigger: HTMLElement | null; fallback: HTMLElement | null; resume: ParkedEdit | null }) {
 	const t = useT();
 	const [index, setIndex] = useState(initialIndex);
 	const item = items[index] ?? items[0];
@@ -92,15 +138,61 @@ function AttachmentPreview({ items, initialIndex, trigger, fallback }: { items: 
 	const stage = useRef<HTMLDivElement | null>(null);
 	const trapRef = useFocusTrap<HTMLDivElement>({ shouldRestoreFocus: () => !trigger?.isConnected });
 
+	const area = useRef<HTMLTextAreaElement>(null);
+	const composing = useRef(false);
+	// Good for the first look only: stepping away and back shows the draft, never an edit already undone.
+	const [resume, setResume] = useState(parked);
+	const resumed = resume?.key === item.key ? resume : null;
+	/** What the open editor holds against the draft; `refused` once a save found its paste gone. */
+	const [edit, setEdit] = useState({ dirty: !!resumed, blank: false, refused: false });
+	const editable = !!item.edit && typeof value === "string";
+	/** The edited text, or null while it is still the draft's own. */
+	const editedText = (): string | null => {
+		const text = area.current?.value;
+		// A field reads back with one newline convention, whatever the paste had.
+		return !editable || text === undefined || text === value.replace(/\r\n?/g, "\n") ? null : text;
+	};
+	const onEdit = () => {
+		const text = editedText();
+		const next = { dirty: text !== null, blank: text !== null && !text.trim(), refused: false };
+		if (next.dirty !== edit.dirty || next.blank !== edit.blank || edit.refused) setEdit(next);
+		unsentDraftsChanged();
+	};
+	const readEdit = useRef<() => ParkedEdit | null>(() => null);
+	readEdit.current = () => {
+		const text = editedText();
+		const field = area.current;
+		if (text === null || !field) return null;
+		return { key: item.key, label: item.label, text, start: field.selectionStart, end: field.selectionEnd, scrollTop: field.scrollTop };
+	};
+	useEffect(() => {
+		const read = () => readEdit.current();
+		openEdit = read;
+		return () => {
+			if (openEdit === read) openEdit = null;
+		};
+	}, []);
+
 	const close = () => {
 		closeAttachmentPreview();
+		if (edit.dirty) unsentDraftsChanged();
 		// After the trap lets go: the card that opened it, when it is still there (a live row may have been replaced).
 		requestAnimationFrame(() => {
 			const target = trigger?.isConnected ? trigger : fallback?.isConnected ? fallback : null;
 			target?.focus({ preventScroll: true });
 		});
 	};
-	useEscapeKey(close);
+	// Escape in an input method's own popup belongs to it.
+	useEscapeKey(() => !composing.current && close());
+	const save = () => {
+		const text = editedText();
+		if (text !== null && !item.edit?.save(text)) return setEdit({ ...edit, refused: true });
+		close();
+	};
+	const remove = () => {
+		item.edit?.remove();
+		close();
+	};
 
 	// Every attachment is read at once: a live row's own records go once its turn ends, the session's copy stays.
 	useEffect(() => {
@@ -112,7 +204,11 @@ function AttachmentPreview({ items, initialIndex, trigger, fallback }: { items: 
 		zoomState.setT(IDENTITY);
 	}, [index]);
 
-	const go = (step: number) => setIndex((at) => Math.min(items.length - 1, Math.max(0, at + step)));
+	const go = (step: number) => {
+		if (edit.dirty) return;
+		setResume(null);
+		setIndex((at) => Math.min(items.length - 1, Math.max(0, at + step)));
+	};
 	const zoomBy = (factor: number) => {
 		const box = stage.current?.getBoundingClientRect();
 		if (!box || !loadedImage) return;
@@ -126,6 +222,14 @@ function AttachmentPreview({ items, initialIndex, trigger, fallback }: { items: 
 	};
 
 	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+		// The text's own keys: the caret moves, no attachment does.
+		if (event.target === area.current) return;
+		if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "a" && area.current) {
+			event.preventDefault();
+			area.current.focus({ preventScroll: true });
+			area.current.select();
+			return;
+		}
 		if (event.metaKey || event.ctrlKey || event.altKey) return;
 		if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
 			event.preventDefault();
@@ -153,13 +257,16 @@ function AttachmentPreview({ items, initialIndex, trigger, fallback }: { items: 
 	};
 	const copy = () => {
 		if (typeof value !== "string") return;
-		void copyTextToClipboard(value).then((copied) => (copied ? toast.success(t("harness.previewCopied")) : toast.error(t("harness.previewCopyFailed"))));
+		void copyTextToClipboard(editedText() ?? value).then((copied) => (copied ? toast.success(t("harness.previewCopied")) : toast.error(t("harness.previewCopyFailed"))));
 	};
+
+	/** On a phone the name takes its own line once the controls beside it would squeeze it out. */
+	const crowded = items.length > 1 || editable;
 
 	return createPortal(
 		<div
 			className="dev3-ui fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-3 sm:p-8"
-			onMouseDown={(event) => event.target === event.currentTarget && close()}
+			onMouseDown={(event) => event.target === event.currentTarget && !edit.dirty && close()}
 			data-testid="harness-attachment-preview-backdrop"
 		>
 			<div
@@ -173,23 +280,23 @@ function AttachmentPreview({ items, initialIndex, trigger, fallback }: { items: 
 				data-testid="harness-attachment-preview"
 				data-kind={item.kind}
 			>
-				<header className="flex items-center gap-1 border-b border-edge py-2 pe-2 ps-4">
-					<div className="me-auto min-w-0">
+				<header className={`flex items-center gap-1 border-b border-edge py-2 pe-2 ps-4 ${crowded ? "max-sm:flex-wrap max-sm:gap-y-2" : ""}`}>
+					<div className={`me-auto min-w-0 ${crowded ? "max-sm:w-full" : ""}`}>
 						<h2 className="truncate text-sm font-semibold text-fg" data-testid="harness-attachment-preview-label">{item.label}</h2>
 						{item.facts && <p className="truncate text-xs tabular-nums text-fg-2">{item.facts}</p>}
 					</div>
 					{items.length > 1 && (
 						<>
-							<button type="button" onClick={() => go(-1)} disabled={index === 0} aria-label={t("harness.previewPrevious")} title={t("harness.previewPrevious")} className={ICON_BUTTON} data-testid="harness-attachment-preview-prev">
+							<button type="button" onClick={() => go(-1)} disabled={edit.dirty || index === 0} aria-label={t("harness.previewPrevious")} title={t(edit.dirty ? "harness.pasteFinishEdit" : "harness.previewPrevious")} className={ICON_BUTTON} data-testid="harness-attachment-preview-prev">
 								<HarnessIcon name="chevron-left" className="size-4" />
 							</button>
-							<span className="px-1 text-xs tabular-nums text-fg-2" aria-live="polite" data-testid="harness-attachment-preview-position">
+							<span className="whitespace-nowrap px-1 text-xs tabular-nums text-fg-2" aria-live="polite" data-testid="harness-attachment-preview-position">
 								{t("harness.previewPosition", { n: String(index + 1), total: String(items.length) })}
 							</span>
-							<button type="button" onClick={() => go(1)} disabled={index === items.length - 1} aria-label={t("harness.previewNext")} title={t("harness.previewNext")} className={ICON_BUTTON} data-testid="harness-attachment-preview-next">
+							<button type="button" onClick={() => go(1)} disabled={edit.dirty || index === items.length - 1} aria-label={t("harness.previewNext")} title={t(edit.dirty ? "harness.pasteFinishEdit" : "harness.previewNext")} className={ICON_BUTTON} data-testid="harness-attachment-preview-next">
 								<HarnessIcon name="chevron-right" className="size-4" />
 							</button>
-							<span aria-hidden="true" className="mx-1 h-5 w-px bg-edge" />
+							<span aria-hidden="true" className="mx-1 h-5 w-px bg-edge max-sm:me-auto max-sm:bg-transparent" />
 						</>
 					)}
 					{isImage ? (
@@ -208,15 +315,44 @@ function AttachmentPreview({ items, initialIndex, trigger, fallback }: { items: 
 							</button>
 						</>
 					) : (
-						<button type="button" onClick={copy} disabled={typeof value !== "string"} aria-label={t("harness.previewCopy")} title={t("harness.previewCopy")} className={ICON_BUTTON} data-testid="harness-attachment-preview-copy">
+						<button type="button" onClick={copy} disabled={typeof value !== "string"} aria-label={t("harness.previewCopy")} title={t("harness.previewCopy")} className={ICON_BUTTON} tabIndex={0} data-testid="harness-attachment-preview-copy">
 							<HarnessIcon name="copy" className="size-4" />
 						</button>
 					)}
-					<button type="button" onClick={close} aria-label={t("harness.previewClose")} title={t("harness.previewClose")} className={ICON_BUTTON} data-testid="harness-attachment-preview-close">
-						<HarnessIcon name="x" className="size-4" />
-					</button>
+					{editable ? (
+						<>
+							<button type="button" onClick={close} tabIndex={0} className={`ghost ms-1 ${EDIT_BUTTON}`} data-testid="harness-paste-cancel">
+								{t("harness.editCancel")}
+							</button>
+							<button type="button" onClick={save} disabled={edit.blank} tabIndex={0} className={`primary ${EDIT_BUTTON}`} data-testid="harness-paste-save">
+								{t("harness.pasteSave")}
+							</button>
+						</>
+					) : (
+						<button type="button" onClick={close} tabIndex={0} aria-label={t("harness.previewClose")} title={t("harness.previewClose")} className={ICON_BUTTON} data-testid="harness-attachment-preview-close">
+							<HarnessIcon name="x" className="size-4" />
+						</button>
+					)}
 				</header>
-				<PreviewBody item={item} value={value} onRetry={retry} stage={stage} zoom={zoom} />
+				{editable && (
+					<div role="status" className="text-xs text-fg-2" data-testid="harness-paste-status">
+						{(edit.blank || edit.refused) && (
+							<div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-edge px-4 py-2">
+								<p className="text-pretty">{t(edit.refused ? "harness.pasteSaveGone" : "harness.pasteBlank")}</p>
+								{edit.blank && !edit.refused && (
+									<button type="button" onClick={remove} tabIndex={0} className={`ghost !text-danger ${EDIT_BUTTON}`} data-testid="harness-paste-remove">
+										{t("harness.removeAttachment", { name: item.label })}
+									</button>
+								)}
+							</div>
+						)}
+					</div>
+				)}
+				{item.kind === "pasted" && typeof value === "string" ? (
+					<PastedTextArea key={item.key} area={area} composing={composing} label={item.label} text={value} resume={resumed} readOnly={!item.edit} onInput={onEdit} />
+				) : (
+					<PreviewBody item={item} value={value} onRetry={retry} stage={stage} zoom={zoom} />
+				)}
 			</div>
 		</div>,
 		document.body,
@@ -240,16 +376,6 @@ function PreviewBody({ item, value, onRetry, stage, zoom }: { item: PreviewItem;
 					<HarnessIcon name="refresh-cw" className="size-3.5" />
 					{t("harness.retry")}
 				</button>
-			</div>
-		);
-	}
-	if (item.kind === "pasted") {
-		// Plain text in a text node: whatever the paste holds, nothing in it is ever parsed as markup.
-		return (
-			<div className="min-h-0 flex-1 overflow-auto bg-base">
-				<pre className="mx-auto max-w-[110ch] whitespace-pre-wrap break-words p-4 font-mono text-xs text-fg" data-testid="harness-attachment-preview-text">
-					{value}
-				</pre>
 			</div>
 		);
 	}
