@@ -4,7 +4,8 @@
  */
 import { basename } from "node:path";
 import { HARNESS_CONTEXT_DETAIL_CHARS, HARNESS_CONTEXT_MAX_ITEMS, type HarnessContextItem, type HarnessContextManifest } from "../../shared/harness-context";
-import { harnessMcpNamespace } from "../../shared/harness-mcp";
+import { type HarnessMcpProblem, harnessMcpNamespace } from "../../shared/harness-mcp";
+import { redactSecrets } from "./mcp-servers";
 import type { HarnessSystemPart } from "./protocol";
 
 export interface ContextManifestInput {
@@ -19,10 +20,15 @@ export interface ContextManifestInput {
 	/** dev3's sections pi appends to it, in order. */
 	appended: readonly HarnessSystemPart[];
 	contextFiles: readonly { path: string; content: string }[];
-	skills: readonly { name: string; description: string; filePath: string }[];
+	/** pi leaves a skill with `disableModelInvocation` out of the prompt: only the user can invoke it. */
+	skills: readonly { name: string; description: string; filePath: string; disableModelInvocation?: boolean }[];
 	tools: readonly { name: string; description?: string; parameters?: unknown; promptGuidelines?: unknown; exposure?: string }[];
 	activeTools: readonly string[];
 	mcpServers: readonly string[];
+	/** Servers that had offered no tool when the run started: failed, with why, or still connecting. */
+	mcpProblems?: readonly HarnessMcpProblem[];
+	/** The turn's MCP secrets, redacted from tool descriptions before they are clipped and stored. */
+	mcpSecrets?: readonly string[];
 	subagentRoles: readonly string[];
 	extensions: readonly { name: string; path?: string }[];
 	/** Text dev3 sends as a conversation message beside the prompt. */
@@ -71,6 +77,7 @@ export function contextManifest(input: ContextManifestInput): HarnessContextMani
 		items.push({ section: isMemoryFile(file.path) ? "memory" : "instructions", name: basename(file.path), path: file.path, chars: 0, skipped: file.reason });
 	}
 	for (const skill of input.skills) {
+		if (skill.disableModelInvocation) continue;
 		const chars = skill.name.length + skill.description.length + skill.filePath.length + SKILL_LISTING_OVERHEAD;
 		known += chars;
 		const body = input.fileSize?.(skill.filePath);
@@ -85,22 +92,27 @@ export function contextManifest(input: ContextManifestInput): HarnessContextMani
 	const servers = input.mcpServers.map((name) => ({ name, prefix: `mcp__${harnessMcpNamespace(name)}__` }));
 	for (const tool of input.tools) {
 		if (tool.exposure === "hidden") continue;
-		const onDemand = ON_DEMAND_EXPOSURES.has(tool.exposure ?? "");
+		// A deferred tool the agent has loaded is in every request from then on: it counts in full.
+		const onDemand = ON_DEMAND_EXPOSURES.has(tool.exposure ?? "") && !active.has(tool.name);
 		if (!onDemand && !active.has(tool.name)) continue;
 		const size = tool.name.length + (tool.description?.length ?? 0) + json(tool.parameters) + json(tool.promptGuidelines);
 		const server = servers.find((candidate) => tool.name.startsWith(candidate.prefix));
 		items.push({
 			section: server ? "mcp" : "tools",
 			name: tool.name,
-			detail: clip(tool.description),
+			detail: clip(tool.description === undefined ? undefined : redactSecrets(tool.description, input.mcpSecrets ?? [])),
 			chars: onDemand ? 0 : size,
 			...(onDemand ? { onDemand: true as const, onDemandChars: size } : {}),
 			...(server ? { group: server.name } : {}),
 		});
 	}
-	// A connected server that offered nothing is still listed, so its silence shows.
+	// A server that offered nothing is still listed, so its silence shows, with why when it failed or is still connecting.
+	const problems = new Map((input.mcpProblems ?? []).map((problem) => [problem.name, problem]));
 	for (const server of servers) {
-		if (!items.some((item) => item.group === server.name)) items.push({ section: "mcp", name: server.name, group: server.name, chars: 0 });
+		if (items.some((item) => item.group === server.name)) continue;
+		const problem = problems.get(server.name);
+		const detail = clip(problem?.error);
+		items.push({ section: "mcp", name: server.name, group: server.name, chars: 0, ...(problem ? { mcpState: problem.state } : {}), ...(detail ? { detail } : {}) });
 	}
 	for (const extension of input.extensions) items.push({ section: "extensions", name: extension.name, ...(extension.path ? { path: extension.path } : {}), chars: 0 });
 	return { runId: input.runId, at: input.at, ...(input.model ? { model: input.model } : {}), ...(input.foreignCode ? { foreignCode: true as const } : {}), items: items.slice(0, HARNESS_CONTEXT_MAX_ITEMS) };

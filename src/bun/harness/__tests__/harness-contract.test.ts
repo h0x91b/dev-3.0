@@ -2769,6 +2769,7 @@ describe("taking a pending steer back against a real pi", () => {
 describe("MCP servers the user approved (decisions/2026/12/21/harness-mcp-servers.md)", () => {
 	interface McpOut {
 		own: { outcome: string; toolResults: string[]; mcp: { name: string; state: string; error?: string }[]; activeTools: string[]; resultJson: string };
+		manifestJson: string;
 		startsAfterOwn: number;
 		probes: Record<string, { ok: boolean; tools?: { name: string }[]; error?: string }>;
 		unapprovedProbe: string;
@@ -2823,6 +2824,17 @@ describe("MCP servers the user approved (decisions/2026/12/21/harness-mcp-server
 		expect(byName.crashy.error).toContain("fatal: bad token ••••");
 		expect(byName.crashy.error).toContain("--api-key=••••");
 		expect(byName.keyed.error).toMatch(/HTTP 404/);
+	});
+
+	it("shows each broken server in the turn's context list as failed, not as offering no tools (review 2844 #3)", () => {
+		const { manifestJson } = output<McpOut>("mcp");
+		const [manifest] = JSON.parse(manifestJson) as HarnessContextManifest[];
+		const rows = Object.fromEntries(manifest.items.filter((item) => item.section === "mcp" && item.name === item.group).map((item) => [item.name, item]));
+		expect(Object.keys(rows).sort()).toEqual(["crashy", "keyed", "locked", "missing"]);
+		for (const row of Object.values(rows)) expect(row.mcpState).toBe("failed");
+		expect(rows.missing.detail).toMatch(/^Command not found: \/nonexistent\/dev3-mcp-fixture\./);
+		expect(rows.crashy.detail).toContain("--api-key=••••");
+		for (const secret of SECRETS) expect(manifestJson).not.toContain(secret);
 	});
 
 	it("names a variable that is not set without reading anything else of the environment", () => {

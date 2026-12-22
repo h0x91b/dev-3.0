@@ -68,7 +68,14 @@ function useHarnessContext(projectId: string, taskId: string): { loaded: Loaded;
 		reload();
 		const onEvent = (e: Event) => {
 			const event = (e as CustomEvent<HarnessConversationEvent>).detail;
-			if (!event || event.projectId !== projectId || event.taskId !== taskId || event.kind !== "context") return;
+			if (!event || event.projectId !== projectId || event.taskId !== taskId) return;
+			if (event.kind === "restarted") {
+				// A restart starts a new conversation with nothing loaded yet: the old list must not stay on screen.
+				setLoaded({ status: "ready", manifest: null });
+				reload();
+				return;
+			}
+			if (event.kind !== "context") return;
 			pushed.current = true;
 			setLoaded({ status: "ready", manifest: event.context });
 		};
@@ -198,7 +205,11 @@ export function displayPath(path: string, worktreePath: string | null): string {
 function itemLabel(t: ReturnType<typeof useT>, item: HarnessContextItem): string {
 	if (item.part) return t(PART_LABEL[item.part]);
 	if (item.section === "agents" && ROLE_LABEL[item.name]) return t(ROLE_LABEL[item.name]);
-	if (item.section === "mcp" && item.group && item.name === item.group) return t("contextPanel.noTools");
+	if (item.section === "mcp" && item.group && item.name === item.group) {
+		if (item.mcpState === "failed") return t("contextPanel.mcpFailed");
+		if (item.mcpState === "pending") return t("contextPanel.mcpPending");
+		return t("contextPanel.noTools");
+	}
 	if (item.group) return item.name.slice(`mcp__${harnessMcpNamespace(item.group)}__`.length) || item.name;
 	return item.name;
 }
@@ -222,7 +233,7 @@ function ItemRow({ item, worktreePath }: { item: HarnessContextItem; worktreePat
 	const head = (
 		<>
 			<span className="flex min-w-0 flex-1 flex-col">
-				<span className={`min-w-0 truncate ${item.group || item.section === "tools" ? "font-mono text-xs" : ""} ${item.skipped ? "text-fg-3" : ""}`}>{label}</span>
+				<span className={`min-w-0 truncate ${item.group || item.section === "tools" ? "font-mono text-xs" : ""} ${item.skipped ? "text-fg-3" : ""} ${item.mcpState === "failed" ? "text-danger" : ""}`}>{label}</span>
 				{path && !open && <span className="streamer-private min-w-0 truncate font-mono text-micro text-fg-3">{path}</span>}
 			</span>
 			{size && <span className={`flex-shrink-0 self-start text-xs tabular-nums ${item.skipped ? "text-danger" : "text-fg-3"}`}>{size}</span>}

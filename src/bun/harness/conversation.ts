@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { checkpointBinding, clearInput, matchesInput, recoveryFor, type RetryInput, type RetryPlan } from "./recovery";
 import { mkdirSync } from "node:fs";
 import { type HarnessContextManifest, parseHarnessContextManifest } from "../../shared/harness-context";
-import { readContextManifest, writeContextManifest } from "./context-store";
+import { clearContextManifest, readContextManifest, writeContextManifest } from "./context-store";
 import { dev3FallbackAccount, type HarnessSignIn, isSubscriptionSignIn } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
 import { dev3ModelOrder } from "../../shared/agent-live-models";
@@ -2195,6 +2195,8 @@ export class HarnessConversations {
 				forgetConversationBoard(task.id);
 				appendLedger(dir, { type: "new-conversation", at: new Date().toISOString(), generation: conversationGeneration(readLedger(dir)) + 1 });
 				clearInput(dir);
+				// The new conversation has loaded nothing yet: its Context tab reads none until its first turn.
+				await clearContextManifest(dir);
 			} finally {
 				acquired.lock.release();
 			}

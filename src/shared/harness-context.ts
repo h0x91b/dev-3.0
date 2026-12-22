@@ -30,6 +30,8 @@ export interface HarnessContextItem {
 	group?: string;
 	/** Why this item was left out of the context (a file that could not be read). */
 	skipped?: string;
+	/** An MCP server that offered no tool when the run started: it failed (`detail` says why) or was still connecting. */
+	mcpState?: "failed" | "pending";
 }
 
 export interface HarnessContextManifest {
@@ -78,6 +80,7 @@ export function parseHarnessContextManifest(value: unknown): HarnessContextManif
 		const group = clipText(item.group, 200);
 		const onDemandChars = count(item.onDemandChars);
 		const skipped = clipText(item.skipped, 200);
+		const mcpState = item.mcpState === "failed" || item.mcpState === "pending" ? item.mcpState : undefined;
 		items.push({
 			section,
 			name,
@@ -89,6 +92,7 @@ export function parseHarnessContextManifest(value: unknown): HarnessContextManif
 			...(onDemandChars ? { onDemandChars } : {}),
 			...(group ? { group } : {}),
 			...(skipped ? { skipped } : {}),
+			...(mcpState ? { mcpState } : {}),
 		});
 	}
 	const model = clipText(raw.model, 300);

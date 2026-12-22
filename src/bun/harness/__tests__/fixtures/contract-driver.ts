@@ -405,6 +405,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const fileMode = (await import("node:fs")).statSync(join(dev3Home, "harness-mcp-servers.json")).mode & 0o777;
 		return {
 			own: { outcome: own.result.outcome, toolResults: own.toolResults, mcp: own.result.mcp ?? [], activeTools: own.result.activeTools.filter((tool) => tool.startsWith("mcp__")), resultJson: JSON.stringify(own.result) },
+			manifestJson: JSON.stringify(own.manifests),
 			startsAfterOwn,
 			probes,
 			unapprovedProbe,

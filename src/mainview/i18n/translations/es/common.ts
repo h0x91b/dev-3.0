@@ -1062,6 +1062,8 @@ const common = {
 	"contextPanel.role.worker": "Worker: todas las herramientas",
 	"contextPanel.role.scout": "Scout: solo lectura",
 	"contextPanel.noTools": "No ofreció herramientas",
+	"contextPanel.mcpFailed": "No se pudo iniciar",
+	"contextPanel.mcpPending": "Todavía conectando",
 	"contextPanel.onUse": "Se carga al usarse",
 	"contextPanel.onUseSize": "≈{tokens} tokens al usarse",
 	"contextPanel.skipped": "Omitido",

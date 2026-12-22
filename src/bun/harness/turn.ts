@@ -938,6 +938,8 @@ export function startHarnessTurn(
 						tools: session.getAllTools(),
 						activeTools: session.getActiveToolNames(),
 						mcpServers: mcp?.launches.map((launch) => launch.name) ?? [],
+						mcpProblems: mcp?.recorder.problems(session.getActiveToolNames()) ?? [],
+						mcpSecrets: request.mcpSecrets ?? [],
 						subagentRoles: children ? SUBAGENT_ROLES : [],
 						extensions: request.trustedExtensions ?? [],
 						messages: [

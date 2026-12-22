@@ -108,6 +108,34 @@ describe("ContextPanel", () => {
 		expect(within(mcp).getByText("Offered no tools")).toBeInTheDocument();
 	});
 
+	it("shows a server that failed to start, with its reason, and one still connecting, instead of 'Offered no tools' (review 2844 #3)", async () => {
+		request.getHarnessContext.mockResolvedValue({
+			...MANIFEST,
+			items: [
+				{ section: "mcp", name: "broken", group: "broken", chars: 0, mcpState: "failed", detail: "Command not found: /x" },
+				{ section: "mcp", name: "slow", group: "slow", chars: 0, mcpState: "pending" },
+			],
+		});
+		renderPanel();
+		const mcp = await screen.findByTestId("context-section-mcp");
+		fireEvent.click(within(mcp).getAllByRole("button")[0]);
+		expect(within(mcp).queryByText("Offered no tools")).toBeNull();
+		expect(within(mcp).getByText("Still connecting")).toBeInTheDocument();
+		fireEvent.click(within(mcp).getByRole("button", { name: /Failed to start/ }));
+		expect(within(mcp).getByTestId("context-item-detail")).toHaveTextContent("Command not found: /x");
+	});
+
+	it("reads the list again when the chat restarts, so the new conversation shows none (review 2844 #1)", async () => {
+		request.getHarnessContext.mockResolvedValueOnce(MANIFEST).mockResolvedValue(null);
+		renderPanel();
+		await screen.findByTestId("context-section-system");
+		act(() => {
+			window.dispatchEvent(new CustomEvent(HARNESS_EVENT, { detail: { projectId: "p1", taskId: "t1", runId: "", kind: "restarted" } }));
+		});
+		await screen.findByTestId("context-empty");
+		expect(request.getHarnessContext).toHaveBeenCalledTimes(2);
+	});
+
 	it("replaces the list when a starting turn pushes a new one", async () => {
 		request.getHarnessContext.mockResolvedValue(null);
 		renderPanel();

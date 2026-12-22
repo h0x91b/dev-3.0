@@ -67,6 +67,50 @@ describe("contextManifest", () => {
 		expect(isMemoryFile("/repo/AGENTS.md")).toBe(false);
 	});
 
+	it("leaves out a skill hidden from the model, and its listing stays in pi's base text (review 2844 #2)", () => {
+		const manifest = contextManifest({
+			...base,
+			skills: [...base.skills, { name: "deploy", description: "Only when the user asks", filePath: "/home/.agents/skills/deploy/SKILL.md", disableModelInvocation: true }],
+		});
+		const visible = contextManifest(base);
+		expect(manifest.items.filter((item) => item.section === "skills").map((item) => item.name)).toEqual(["tdd"]);
+		expect(manifest.items.find((item) => item.part === "pi-base")!.chars).toBe(visible.items.find((item) => item.part === "pi-base")!.chars);
+	});
+
+	it("shows an MCP server that failed or is still connecting as such, with its reason (review 2844 #3)", () => {
+		const mcp = contextManifest({
+			...base,
+			mcpServers: ["github", "broken", "slow"],
+			mcpProblems: [{ name: "broken", state: "failed", error: "Command not found: /x" }, { name: "slow", state: "pending" }],
+		}).items.filter((item) => item.section === "mcp");
+		expect(mcp).toEqual([
+			expect.objectContaining({ name: "mcp__github__search", group: "github" }),
+			{ section: "mcp", name: "broken", group: "broken", chars: 0, mcpState: "failed", detail: "Command not found: /x" },
+			{ section: "mcp", name: "slow", group: "slow", chars: 0, mcpState: "pending" },
+		]);
+		const parsed = parseHarnessContextManifest(JSON.parse(JSON.stringify(contextManifest({ ...base, mcpServers: ["broken"], mcpProblems: [{ name: "broken", state: "failed" }] }))));
+		expect(parsed?.items.find((item) => item.name === "broken")).toMatchObject({ mcpState: "failed" });
+	});
+
+	it("counts a deferred tool in full once it is active, and as on demand only while it is not (review 2844 #4)", () => {
+		const tools = contextManifest({ ...base, activeTools: [...base.activeTools, "web_fetch"] }).items.filter((item) => item.section === "tools");
+		const fetch = tools.find((item) => item.name === "web_fetch")!;
+		expect(fetch.chars).toBe("web_fetch".length + "Fetch".length);
+		expect(fetch.onDemand).toBeUndefined();
+		expect(fetch.onDemandChars).toBeUndefined();
+	});
+
+	it("redacts the turn's MCP secrets from tool descriptions before clipping them (review 2844 #5)", () => {
+		// Built from parts so it reads as a placeholder, not a key.
+		const planted = ["sentinel", "mcp", "value"].join("-");
+		// The secret straddles the clip point: redacting after the clip would leave its first half behind.
+		const description = `${"d".repeat(230)}${planted} trailing`;
+		const manifest = contextManifest({ ...base, mcpSecrets: [planted], tools: [{ name: "mcp__github__search", description, exposure: "direct" }] });
+		const detail = manifest.items.find((item) => item.name === "mcp__github__search")!.detail!;
+		expect(JSON.stringify(manifest)).not.toContain("sentinel");
+		expect(detail.startsWith(`${"d".repeat(230)}••••`)).toBe(true);
+	});
+
 	it("lists subagent roles and extensions", () => {
 		const items = contextManifest(base).items;
 		expect(items.filter((item) => item.section === "agents").map((item) => item.name)).toEqual(["worker", "scout"]);
