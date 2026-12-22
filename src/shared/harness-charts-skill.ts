@@ -304,7 +304,7 @@ dev3 draws two fences as real, interactive graphics inside your reply, in the us
 - The fence holds **one JSON object**: an ECharts option. Comments and trailing commas are tolerated; functions are not
   possible, so formatters are template strings (\`"{b}: {c}"\`, \`"{value}%"\`). No \`custom\` series (needs a function)
   and no \`map\`/\`geo\` (needs map data dev3 does not ship).
-- Optional \`"height": 160–720\` (px at 100% text size, default 300). The width is the reply's.
+- Optional \`"height": 160–720\` (px at 100% text size). Left out, it follows the width (300–440). The width is the reply's, up to 960.
 - Colours: leave series uncoloured; dev3 applies the viz ramp. Write a colour only when it means something, as a token:
   \`"$viz-1"\`…\`"$viz-6"\`, \`"$accent"\`, \`"$success"\`, \`"$warning"\`, \`"$danger"\`, \`"$text"\`, \`"$muted"\`,
   \`"$border"\`, \`"$surface"\`, with alpha as \`"$viz-1/0.3"\`. Hex colours work but do not follow the theme.
