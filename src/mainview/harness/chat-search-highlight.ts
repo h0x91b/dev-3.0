@@ -16,8 +16,6 @@ export const FOUND_ROW_ATTR = "data-chat-found";
 
 const NAMES: FindHighlightNames = { rest: "dev3-chat-find", active: "dev3-chat-find-active" };
 const SEARCHED = `[${CHAT_TEXT_ATTR}], [${CHAT_SEARCH_ATTR}]`;
-/** Streamdown skips the layout of these while they are off screen. */
-const CODE_BLOCK = "[data-streamdown='code-block']";
 const NOT_SAID = "time, .sr-only, [aria-hidden='true'], [data-quote-skip]";
 const INLINE = /^(A|ABBR|B|BUTTON|CODE|DEL|EM|I|KBD|MARK|S|SMALL|SPAN|STRONG|SUB|SUP|U)$/;
 /** Enough for a window of messages; past it a one-letter query would only cost time. */
@@ -78,12 +76,7 @@ export function chatSearchRanges(root: HTMLElement, query: string, limit = MAX_R
 
 /** Where a jump puts the reader; null when the row shows no match, and the message itself is the place. */
 export function chatSearchTarget(row: HTMLElement, query: string): Range | null {
-	const range = chatSearchRanges(row, query, 1)[0];
-	if (!range) return null;
-	// WebKit gives text in a block it skips off screen (`content-visibility: auto`) no place: lay that block out first.
-	const block = range.startContainer.parentElement?.closest<HTMLElement>(CODE_BLOCK);
-	if (block) block.style.contentVisibility = "visible";
-	return range;
+	return chatSearchRanges(row, query, 1)[0] ?? null;
 }
 
 /** Whether `cover` lies over the found message's first match, or over the message when it shows none. */

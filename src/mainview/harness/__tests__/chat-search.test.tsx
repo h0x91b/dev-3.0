@@ -287,12 +287,6 @@ describe("marks on the transcript", () => {
 		expect(chatSearchTarget(row, "needle")?.toString()).toBe("needle");
 	});
 
-	it("lays out the code block a jump lands in, which is skipped while off screen", () => {
-		const row = element(`<div data-chat-text=""><div data-streamdown="code-block" style="content-visibility: auto"><code>needle</code></div></div>`);
-		chatSearchTarget(row, "needle");
-		expect(row.querySelector<HTMLElement>("[data-streamdown]")?.style.contentVisibility).toBe("visible");
-	});
-
 	it("moves the panel to the other edge when it covers the match", async () => {
 		const user = userEvent.setup();
 		const at = (top: number) => new DOMRect(0, top, 100, 50);

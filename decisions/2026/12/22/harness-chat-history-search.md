@@ -19,7 +19,7 @@ A dev3 Agent chat shows a window of its newest messages, so the browser's own fi
 - **One matcher** (`historyMatcher` in `src/shared/harness-history-search.ts`) counts on the host and highlights in the view, so the two agree.
 - **The view never sends a path.** The host derives the folder and the session from the task, and prefixes the view's id with it.
 - **Typing never moves the chat.** Only a picked message does, through `ChatHistoryNav.reveal`, which the paging code owns. A match with no visible text (a pasted chip, a link's address) outlines its message instead.
-- **Two corrections after a jump.** The chat's first and last messages cannot scroll out from under the bar, so the bar moves to the other edge when it covers the match (`coversFound`). WebKit reports no position for text inside a code block it skips off screen (`content-visibility: auto`), so `chatSearchTarget` lays that block out before it is measured.
+- **The bar steps aside.** The chat's first and last messages cannot scroll out from under it, so it moves to the other edge when it covers the match (`coversFound`).
 
 ## Risks
 
