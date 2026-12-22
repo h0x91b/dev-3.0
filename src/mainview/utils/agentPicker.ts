@@ -5,7 +5,7 @@ import { modelRolesForAgent, type CatalogProviderKind } from "../../shared/model
 import { unconnectedRecommendations, type RecommendedModel } from "../../shared/recommended-models";
 import { AGENT_CHOSEN_MODEL_SLUGS, modelReleaseDate } from "../../shared/model-release-dates";
 import { findAgentConfig, isLiveModelConfig, parseLiveModelConfigId } from "../../shared/agent-live-models";
-import type { HarnessThinkingLevel } from "../../shared/harness-conversation";
+import { sameModelOn, type HarnessModelRef, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { translate } from "../i18n";
 
 /**
@@ -419,7 +419,8 @@ export interface FavoriteChip {
  * is deprecation-remapped and resolved against the live agents; entries that no
  * longer resolve are **dropped from display** (never mutated in storage), and
  * duplicates that collapse onto the same live (agentId, configId) are de-duped
- * keeping the higher-ranked one. Provider is always included because model names
+ * keeping the higher-ranked one. A live model the agent's loaded list keys under another provider resolves to that
+ * listed entry. Provider is always included because model names
  * collide across providers (e.g. Opus 4.6, GPT-5.3 Codex).
  */
 export function resolveFavoriteChips(
@@ -428,23 +429,61 @@ export function resolveFavoriteChips(
 ): FavoriteChip[] {
 	const ordered = orderFavorites(favorites);
 	const seen = new Set<string>();
-	const chips: FavoriteChip[] = [];
+	const chips: Array<FavoriteChip & { modelLabel: string; modeLabel: string; provider: string | null }> = [];
 	for (const fav of ordered) {
 		const agent = agents.find((a) => a.id === fav.agentId);
 		if (!agent) continue;
-		const resolvedConfigId = DEPRECATED_DEFAULT_CONFIG_REMAP[fav.configId] ?? fav.configId;
+		const remapped = DEPRECATED_DEFAULT_CONFIG_REMAP[fav.configId] ?? fav.configId;
+		const resolvedConfigId = listedLiveConfigId(agent, remapped) ?? remapped;
 		const config = findAgentConfig(agent, resolvedConfigId);
 		if (!config) continue;
-		const key = `${agent.id} ${resolvedConfigId} ${fav.harnessThinkingLevel ?? ""}`;
+		const key = `${agent.id} ${resolvedConfigId} ${fav.harnessThinkingLevel ?? ""}`;
 		if (seen.has(key)) continue;
 		seen.add(key);
 		chips.push({
 			agentId: agent.id,
 			configId: resolvedConfigId,
 			storedConfigId: fav.configId,
-			label: `${agent.name} · ${getModelGroupLabel(config)} · ${getModeLeafLabel(config)}`,
+			label: "",
+			modelLabel: getModelGroupLabel(config),
+			modeLabel: getModeLeafLabel(config),
+			provider: liveSelectorRef(parseLiveModelConfigId(resolvedConfigId)?.selector)?.provider ?? null,
 			...(fav.harnessThinkingLevel ? { harnessThinkingLevel: fav.harnessThinkingLevel } : {}),
 		});
 	}
-	return chips;
+	// Two rows that would read the same (one model id under two provider keys, neither listed) name their provider.
+	const plain = (chip: (typeof chips)[number]) => `${chip.agentId} ${chip.modelLabel} ${chip.modeLabel} ${chip.harnessThinkingLevel ?? ""}`;
+	const counts = new Map<string, number>();
+	for (const chip of chips) counts.set(plain(chip), (counts.get(plain(chip)) ?? 0) + 1);
+	return chips.map((entry) => {
+		const { modelLabel, modeLabel, provider, ...chip } = entry;
+		const agentName = agents.find((a) => a.id === chip.agentId)?.name ?? chip.agentId;
+		const model = provider && (counts.get(plain(entry)) ?? 0) > 1 ? `${modelLabel} · ${provider}` : modelLabel;
+		return { ...chip, label: `${agentName} · ${model} · ${modeLabel}` };
+	});
+}
+
+/** A live selector's provider and id: the provider ends at the first "/" (a model id may contain more). */
+function liveSelectorRef(selector: string | undefined): HarnessModelRef | null {
+	if (!selector) return null;
+	const slash = selector.indexOf("/");
+	return slash > 0 && slash < selector.length - 1 ? { provider: selector.slice(0, slash), id: selector.slice(slash + 1) } : null;
+}
+
+/**
+ * A live-model configId as the agent's loaded list keys it: the same model under another provider key when exactly one
+ * listed entry has its id (`sameModelOn`), so a favorite applies and reads as the model the account really serves.
+ * Undefined when the list holds it as is, or does not hold it at all.
+ */
+function listedLiveConfigId(agent: CodingAgent, configId: string): string | undefined {
+	if (agent.configurations.some((config) => config.id === configId)) return undefined;
+	const live = parseLiveModelConfigId(configId);
+	const wanted = liveSelectorRef(live?.selector);
+	if (!live || !wanted) return undefined;
+	const listed = agent.configurations.flatMap((config) => {
+		const pick = parseLiveModelConfigId(config.id);
+		const ref = pick?.presetId === live.presetId ? liveSelectorRef(pick.selector) : null;
+		return ref ? [{ ...ref, configId: config.id }] : [];
+	});
+	return sameModelOn(listed, wanted)?.configId;
 }

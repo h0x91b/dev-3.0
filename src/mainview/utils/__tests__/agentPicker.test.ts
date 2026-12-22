@@ -494,6 +494,35 @@ describe("resolveFavoriteChips", () => {
 		expect(chips.map((c) => [c.configId, c.harnessThinkingLevel])).toEqual([[live, undefined], [live, "high"]]);
 		expect(chips[0].label).toBe("dev3 · claude-opus-5-6 · Never ask");
 	});
+
+	it("names the provider when two favorites would read the same (review 2842 point 3)", () => {
+		const dev3: CodingAgent = { id: "builtin-dev3", name: "dev3 Agent", baseCommand: "", configurations: [{ id: "dev3-never-ask", name: "Never ask" }] };
+		const chips = resolveFavoriteChips(
+			[
+				{ ...fav("builtin-dev3", "dev3-never-ask|model=openai/gpt-6.3-astra", 2, 0), harnessThinkingLevel: "high" },
+				{ ...fav("builtin-dev3", "dev3-never-ask|model=openai-codex/gpt-6.3-astra", 1, 0), harnessThinkingLevel: "high" },
+				fav("builtin-dev3", "dev3-never-ask|model=anthropic/fable-5", 0, 0),
+			],
+			[dev3],
+		);
+		expect(chips.map((c) => c.label)).toEqual([
+			"dev3 Agent · gpt-6.3-astra · openai · Never ask",
+			"dev3 Agent · gpt-6.3-astra · openai-codex · Never ask",
+			"dev3 Agent · fable-5 · Never ask",
+		]);
+	});
+
+	it("keeps the provider out of labels that already differ by effort", () => {
+		const dev3: CodingAgent = { id: "builtin-dev3", name: "dev3 Agent", baseCommand: "", configurations: [{ id: "dev3-never-ask", name: "Never ask" }] };
+		const chips = resolveFavoriteChips(
+			[
+				{ ...fav("builtin-dev3", "dev3-never-ask|model=openai/gpt-6.3-astra", 2, 0), harnessThinkingLevel: "high" },
+				{ ...fav("builtin-dev3", "dev3-never-ask|model=openai-codex/gpt-6.3-astra", 1, 0), harnessThinkingLevel: "low" },
+			],
+			[dev3],
+		);
+		expect(chips.map((c) => c.label)).toEqual(["dev3 Agent · gpt-6.3-astra · Never ask", "dev3 Agent · gpt-6.3-astra · Never ask"]);
+	});
 });
 
 describe("installedAgentsFirst", () => {

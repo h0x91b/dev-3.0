@@ -6,7 +6,7 @@
 
 ## Decision
 
-`FavoriteAgentConfig` gains an optional `harnessThinkingLevel`, and it is part of the identity: the same model at two efforts is two favorites (`samePair` in `src/shared/favorites.ts`). Absent means Default; the picker only passes an effort while its Effort row is shown. `resolveFavoriteChips` resolves through `findAgentConfig`, so model-carrying ids list. Applying a dev3 favorite sets the Effort row; usage counts per launch effort, including `addHarnessChat`. The dev3 sign-in account is deliberately not saved: it changes more often than model and effort and would make favorites go stale.
+`FavoriteAgentConfig` gains an optional `harnessThinkingLevel`, and it is part of the identity: the same model at two efforts is two favorites (`samePair` in `src/shared/favorites.ts`). Absent means Default; the picker saves and compares the effort the launch would send, so a pick made before the model list loads keeps its level. Applying a favorite on an account that keys its model under another provider uses that entry (`sameModelOn`, shared with the dev3 chat's account switch); an account that does not list the model at all keeps the selection and shows a toast, never a different model. `resolveFavoriteChips` resolves through `findAgentConfig`, so model-carrying ids list. Applying a dev3 favorite sets the Effort row; usage counts per launch effort, including `addHarnessChat`. The dev3 sign-in account is deliberately not saved: it changes more often than model and effort and would make favorites go stale.
 
 ## Risks
 

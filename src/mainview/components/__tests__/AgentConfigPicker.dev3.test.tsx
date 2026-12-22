@@ -5,6 +5,8 @@ import { useState } from "react";
 const getAgentLiveModels = vi.fn();
 const openHarnessSignIn = vi.fn();
 const listHarnessAccounts = vi.fn();
+const toastInfo = vi.fn();
+vi.mock("../../toast", () => ({ toast: { info: (...args: unknown[]) => toastInfo(...args), error: vi.fn(), success: vi.fn() } }));
 vi.mock("../../rpc", () => ({
 	api: {
 		request: {
@@ -67,6 +69,7 @@ beforeEach(() => {
 	getAgentLiveModels.mockReset().mockResolvedValue({ status: "resolved", models: [{ selector: "anthropic/fable-5", provider: "anthropic", id: "fable-5", name: "Fable 5" }] });
 	openHarnessSignIn.mockReset().mockResolvedValue({ sessionId: "s1", phase: "choose" });
 	listHarnessAccounts.mockReset().mockResolvedValue(accounts);
+	toastInfo.mockReset();
 });
 
 describe("AgentConfigPicker — dev3", () => {
@@ -172,7 +175,7 @@ describe("AgentConfigPicker — dev3", () => {
 		const reasoning = { selector: "anthropic/fable-5", provider: "anthropic", id: "fable-5", name: "Fable 5", thinkingLevels: ["off", "low", "high"] };
 		const plain = { selector: "openai-codex/gpt-6", provider: "openai-codex", id: "gpt-6", name: "GPT 6" };
 
-		function EffortHarness({ initial, level: start, onLevel, next, taskLevel, favorites, onToggleFavorite }: { initial: AgentConfigSelection; level?: HarnessThinkingLevel | null; onLevel: (level: string | null | undefined) => void; next?: AgentConfigSelection[]; taskLevel?: HarnessThinkingLevel | null; favorites?: FavoriteAgentConfig[]; onToggleFavorite?: (agentId: string, configId: string, effort?: HarnessThinkingLevel | null) => void }) {
+		function EffortHarness({ initial, level: start, onLevel, next, taskLevel, favorites, onToggleFavorite, onSelect }: { initial: AgentConfigSelection; level?: HarnessThinkingLevel | null; onLevel: (level: string | null | undefined) => void; next?: AgentConfigSelection[]; taskLevel?: HarnessThinkingLevel | null; favorites?: FavoriteAgentConfig[]; onToggleFavorite?: (agentId: string, configId: string, effort?: HarnessThinkingLevel | null) => void; onSelect?: (next: AgentConfigSelection) => void }) {
 			const [sel, setSel] = useState(initial);
 			const [level, setLevel] = useState<HarnessThinkingLevel | null | undefined>(start);
 			return (
@@ -188,7 +191,10 @@ describe("AgentConfigPicker — dev3", () => {
 						configId={sel.configId}
 						accountId="acct-work"
 						onAccountChange={() => {}}
-						onChange={setSel}
+						onChange={(picked) => {
+							setSel(picked);
+							onSelect?.(picked);
+						}}
 						thinkingLevel={level}
 						onThinkingLevelChange={(picked) => {
 							setLevel(picked);
@@ -256,6 +262,116 @@ describe("AgentConfigPicker — dev3", () => {
 			await user.click(screen.getByRole("button", { name: "Favorites" }));
 			expect(await screen.findByRole("menuitemradio", { name: "dev3 Agent · Fable 5 · Never ask · High" })).toBeInTheDocument();
 			expect(getAgentLiveModels).toHaveBeenCalledWith(expect.objectContaining({ agentId: DEV3_AGENT.id }));
+		});
+
+		describe("applying a favorite on an account that keys its model differently (review 2842 point 1)", () => {
+			const levels = ["off", "low", "medium", "high"];
+			const model = (provider: string, id: string, name: string) => ({ selector: `${provider}/${id}`, provider, id, name, thinkingLevels: levels });
+
+			for (const [from, to] of [["openai", "openai-codex"], ["openai-codex", "openai"]]) {
+				it(`applies a ${from} favorite as ${to}'s same model with its effort, and still recognizes it`, async () => {
+					const user = userEvent.setup();
+					getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [model(to, "gpt-6.2", "GPT-6.2"), model(to, "gpt-6.3-astra", "GPT-6.3 Astra")] });
+					const onSelect = vi.fn();
+					const onLevel = vi.fn();
+					render(
+						<EffortHarness
+							initial={{ agentId: DEV3_AGENT.id, configId: `dev3-never-ask|model=${to}/gpt-6.2` }}
+							onLevel={onLevel}
+							onSelect={onSelect}
+							favorites={[{ agentId: DEV3_AGENT.id, configId: `dev3-never-ask|model=${from}/gpt-6.3-astra`, uses: 1, lastUsedAt: 1, harnessThinkingLevel: "high" }]}
+						/>,
+					);
+					await screen.findByLabelText("Effort");
+					await user.click(screen.getByRole("button", { name: "Favorites" }));
+					await user.click(await screen.findByRole("menuitemradio", { name: /GPT-6.3 Astra · Never ask · High/ }));
+					await waitFor(() => expect(screen.getByLabelText("Effort")).toHaveTextContent("High"));
+					expect(onSelect).toHaveBeenLastCalledWith({ agentId: DEV3_AGENT.id, configId: `dev3-never-ask|model=${to}/gpt-6.3-astra` });
+					expect(onLevel).toHaveBeenLastCalledWith("high");
+					expect(toastInfo).not.toHaveBeenCalled();
+					await user.click(screen.getByRole("button", { name: "Favorites" }));
+					expect(await screen.findByRole("menuitemradio", { name: /GPT-6.3 Astra · Never ask · High/ })).toHaveAttribute("aria-checked", "true");
+					expect(screen.getByRole("menuitem", { name: /Remove favorite/ })).toBeInTheDocument();
+				});
+			}
+
+			it("keeps the selection and says so when the account does not list the favorite's model (the Bedrock account repro)", async () => {
+				const user = userEvent.setup();
+				const astra = model("amazon-bedrock", "global.openai.gpt-6.3-astra", "GPT-6.3 Astra (Global)");
+				getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [astra, model("amazon-bedrock", "global.anthropic.claude-opus-5-5", "Claude Opus 5.5 (Global)")] });
+				const onSelect = vi.fn();
+				const onLevel = vi.fn();
+				const initial = { agentId: DEV3_AGENT.id, configId: `dev3-never-ask|model=${astra.selector}` };
+				render(
+					<EffortHarness
+						initial={initial}
+						level="low"
+						onLevel={onLevel}
+						onSelect={onSelect}
+						favorites={[{ agentId: DEV3_AGENT.id, configId: "dev3-ask-changes|model=anthropic/claude-opus-5-5", uses: 0, lastUsedAt: 1, harnessThinkingLevel: "medium" }]}
+					/>,
+				);
+				expect(await screen.findByLabelText("Effort")).toHaveTextContent("Low");
+				await user.click(screen.getByRole("button", { name: "Favorites" }));
+				await user.click(await screen.findByRole("menuitemradio", { name: "dev3 Agent · claude-opus-5-5 · Ask before changing tools · Medium" }));
+				expect(toastInfo).toHaveBeenCalledWith(expect.stringContaining("claude-opus-5-5"));
+				// Give any fallback a chance to fire: nothing may move.
+				await act(async () => {
+					await new Promise((resolve) => setTimeout(resolve, 20));
+				});
+				expect(onSelect).not.toHaveBeenCalled();
+				expect(onLevel).not.toHaveBeenCalledWith("medium");
+				expect(screen.getByLabelText("Effort")).toHaveTextContent("Low");
+			});
+		});
+
+		describe("saving before the model list is known (review 2842 point 2)", () => {
+			const live = "dev3-never-ask|model=anthropic/fable-5";
+
+			it("saves the effort the launch would use", async () => {
+				const user = userEvent.setup();
+				getAgentLiveModels.mockReturnValue(new Promise(() => {}));
+				const onToggleFavorite = vi.fn();
+				render(<EffortHarness initial={{ agentId: DEV3_AGENT.id, configId: live }} level="high" onLevel={() => {}} favorites={[]} onToggleFavorite={onToggleFavorite} />);
+				await user.click(screen.getByRole("button", { name: "Favorites" }));
+				await user.click(await screen.findByRole("menuitem", { name: /Save as favorite/ }));
+				expect(onToggleFavorite).toHaveBeenCalledWith(DEV3_AGENT.id, live, "high");
+			});
+
+			it("recognizes a favorite saved at that effort", async () => {
+				const user = userEvent.setup();
+				getAgentLiveModels.mockReturnValue(new Promise(() => {}));
+				render(
+					<EffortHarness
+						initial={{ agentId: DEV3_AGENT.id, configId: live }}
+						level="high"
+						onLevel={() => {}}
+						favorites={[{ agentId: DEV3_AGENT.id, configId: live, uses: 1, lastUsedAt: 1, harnessThinkingLevel: "high" }]}
+					/>,
+				);
+				await user.click(screen.getByRole("button", { name: "Favorites" }));
+				expect(await screen.findByRole("menuitem", { name: /Remove favorite/ })).toBeInTheDocument();
+				expect(screen.getByRole("menuitemradio", { name: /fable-5 · Never ask · High/ })).toHaveAttribute("aria-checked", "true");
+			});
+		});
+
+		it("keeps a favorite's effort in its own non-shrinking element, outside the truncated label (review 2842 point 3)", async () => {
+			const user = userEvent.setup();
+			getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [reasoning] });
+			render(
+				<EffortHarness
+					initial={{ agentId: DEV3_AGENT.id, configId: "dev3-ask-changes|model=anthropic/fable-5" }}
+					onLevel={() => {}}
+					favorites={[{ agentId: DEV3_AGENT.id, configId: "dev3-ask-changes|model=anthropic/fable-5", uses: 1, lastUsedAt: 1, harnessThinkingLevel: "high" }]}
+				/>,
+			);
+			await user.click(screen.getByRole("button", { name: "Favorites" }));
+			const row = await screen.findByRole("menuitemradio", { name: "dev3 Agent · Fable 5 · Ask before changing tools · High" });
+			const effort = within(row).getByText("High");
+			expect(effort).toHaveClass("flex-shrink-0");
+			const truncated = row.querySelector(".truncate");
+			expect(truncated).toHaveTextContent("dev3 Agent · Fable 5 · Ask before changing tools");
+			expect(truncated).not.toHaveTextContent("High");
 		});
 
 		it("drops the pick for a model without levels and for another agent, so the launch keeps the task's own", async () => {

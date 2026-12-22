@@ -499,9 +499,17 @@ function AgentConfigPicker({
 		return models ? withLiveModelConfigs(a, models) : a;
 	});
 	const favoriteChips = showFavorites ? resolveFavoriteChips(favorites, chipAgents) : [];
-	// Only a shown Effort row is part of the combo; everywhere else a favorite carries none.
-	const currentEffort: FavoriteEffort = wantsEffort ? thinkingLevel : null;
-	const currentIsFavorite = !!(agentId && configId && isFavorite(favorites, agentId, configId, currentEffort));
+	// dev3's effort is part of the combo: the one the launch sends (the Effort row's, or the kept pick while the model
+	// list is loading or unknown). Every other agent's favorite carries none.
+	const currentEffort: FavoriteEffort = isDev3 ? (effortTarget ?? null) : null;
+	// A favorite resolved to the model the account lists (another provider key) still names the current combo.
+	const currentChip = favoriteChips.find(
+		(chip) => chip.agentId === agentId && chip.configId === configId && (chip.harnessThinkingLevel ?? null) === currentEffort,
+	);
+	const currentIsFavorite = !!currentChip || !!(agentId && configId && isFavorite(favorites, agentId, configId, currentEffort));
+	// The list a favorite's live model is checked against when applied; null when not loaded (the pick is kept as is).
+	const liveModelsFor = (favAgentId: string) =>
+		favAgentId === storedAgent?.id ? liveModels : favAgentId === otherLiveFavAgent?.id ? otherLiveModels : null;
 
 	// Labels stay in the DOM even when the parent renders them once above a list
 	// of pickers: they are the controls' accessible names (Select renders a
@@ -764,11 +772,19 @@ function AgentConfigPicker({
 					currentIsFavorite={currentIsFavorite}
 					canSaveCurrent={!!(agentId && configId)}
 					onToggleCurrent={() => {
-						if (agentId && configId) onToggleFavorite?.(agentId, configId, currentEffort);
+						if (agentId && configId) onToggleFavorite?.(agentId, currentChip?.storedConfigId ?? configId, currentEffort);
 					}}
 					anchorEl={favCaretRef.current}
 					triggerRef={favCaretRef}
 					onApply={(chip) => {
+						// Never another model in its place: an account that does not list it keeps the selection and says so.
+						const pick = parseLiveModelConfigId(chip.configId);
+						const listed = liveModelsFor(chip.agentId);
+						if (pick && listed && !listed.some((model) => model.selector === pick.selector)) {
+							toast.info(t("launch.favoriteModelUnavailable", { model: pick.selector.split("/").pop() || pick.selector }));
+							setFavMenuOpen(false);
+							return;
+						}
 						modelPickedByHand.current = false;
 						emitSelection(chip.agentId, chip.configId);
 						if (chip.agentId === DEV3_AGENT_ID) onThinkingLevelChange?.(chip.harnessThinkingLevel ?? null);
