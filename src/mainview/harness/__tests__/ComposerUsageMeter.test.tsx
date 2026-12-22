@@ -143,6 +143,14 @@ describe("ComposerUsageMeter context fill", () => {
 		expect(pie(meter)).toHaveAttribute("stroke-dasharray", "20 100");
 	});
 
+	it("keeps only the number inside the ring, with its caption under the ring", async () => {
+		await openPanel(renderMeter(usage(WINDOW * 0.69), WINDOW));
+		const ring = screen.getByTestId("harness-usage-context").querySelector("[data-gauge]")?.parentElement as HTMLElement;
+		expect(ring).toHaveClass("place-items-center");
+		expect(ring).toHaveTextContent(/^31%$/);
+		expect(ring.nextElementSibling).toHaveTextContent(/^left$/);
+	});
+
 	it.each([
 		{ state: "after a compaction", value: usage(null), contextWindow: WINDOW },
 		{ state: "without a known window", value: usage(41_000), contextWindow: undefined },
