@@ -13,6 +13,7 @@ import {
 	describeBlock,
 	FOLD_ENTRY_TYPE,
 	foldedContent,
+	insideUnloadedSkill,
 	isBlockFoldRecord,
 	isTopicFoldRecord,
 	MAX_FOLD_SUMMARY_CHARS,
@@ -276,8 +277,9 @@ class ContextView {
 	foldableBlocks(entryId: string): UserBlock[] {
 		const content = this.held.has(entryId) ? undefined : this.userContent(entryId);
 		if (content === undefined) return [];
-		const folded = new Set(this.foldsOf(entryId).map((fold) => fold.block.n));
-		return userBlocks(content).filter((block) => !folded.has(block.n) && blockTokens(content, block, this.model) >= MIN_BLOCK_TOKENS);
+		const folds = this.foldsOf(entryId);
+		const folded = new Set(folds.map((fold) => fold.block.n));
+		return userBlocks(content).filter((block) => !folded.has(block.n) && !insideUnloadedSkill(block, folds) && blockTokens(content, block, this.model) >= MIN_BLOCK_TOKENS);
 	}
 
 	/** What the entry costs per token dev3 counts, as long as nothing edited what the provider measured. */
@@ -658,6 +660,7 @@ function planFold(view: ContextView, edit: ContextEditRequest): BlockFoldRecord 
 	const block = userBlocks(content).find((candidate) => candidate.n === ref.n);
 	if (!block) return "that message has no such block";
 	if (view.foldsOf(ref.entryId).some((fold) => fold.block.n === ref.n)) return "it is already folded";
+	if (insideUnloadedSkill(block, view.foldsOf(ref.entryId))) return "it is part of a skill the user unloaded, which is out of your context already";
 	const before = blockTokens(content, block, view.model);
 	if (before < MIN_BLOCK_TOKENS) return `it is too small to fold (~${before} tokens, the floor is ${MIN_BLOCK_TOKENS})`;
 	const summary = (edit.text ?? "").trim();

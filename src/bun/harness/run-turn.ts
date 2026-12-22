@@ -99,6 +99,8 @@ export interface HarnessTaskTurn {
 	trustedExtensions?: TrustedExtensionRef[];
 	/** Approved MCP servers resolved for this turn, and those that could not be (a missing variable): noted in its run-end. */
 	mcp?: { servers: HarnessMcpLaunch[]; secrets: string[]; problems: HarnessMcpProblem[] };
+	/** What the user changed in this chat's context, as this turn goes out with it. */
+	contextChoices?: HarnessTurnRequest["contextChoices"];
 	appendSystemPrompt?: HarnessSystemPart[];
 	handoffSummary?: string;
 	responseStyle?: HarnessResponseStyle;
@@ -317,6 +319,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				...(turn.trustedExtensions?.length ? { trustedExtensions: turn.trustedExtensions } : {}),
 				...(turn.mcp?.servers.length ? { mcpServers: turn.mcp.servers, mcpSecrets: turn.mcp.secrets } : {}),
 				...(turn.approvals ? { approvals: turn.approvals, ...(turn.liveConfirmMs ? { liveConfirmMs: turn.liveConfirmMs } : {}) } : {}),
+				...(turn.contextChoices ? { contextChoices: turn.contextChoices } : {}),
 				...(decision ? { decision } : {}),
 				appendSystemPrompt: turn.appendSystemPrompt,
 				...(turn.handoffSummary ? { handoffSummary: turn.handoffSummary } : {}),

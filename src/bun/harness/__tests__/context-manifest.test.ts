@@ -12,7 +12,7 @@ const base: ContextManifestInput = {
 	systemPrompt: "x".repeat(10_000),
 	appended: [{ part: "protocol", text: "p".repeat(3_000) }, { part: "user-global", text: "g".repeat(500) }],
 	contextFiles: [{ path: "/repo/AGENTS.md", content: "a".repeat(2_000) }],
-	skills: [{ name: "tdd", description: "Test first", filePath: "/home/.agents/skills/tdd/SKILL.md" }],
+	skills: [{ name: "tdd", description: "Test first", filePath: "/home/.agents/skills/tdd/SKILL.md", listed: true }],
 	tools: [
 		{ name: "read", description: "Read a file", parameters: { type: "object" }, exposure: "direct" },
 		{ name: "web_fetch", description: "Fetch", exposure: "deferred" },
@@ -122,13 +122,18 @@ describe("contextManifest", () => {
 		expect(parsed?.items.find((item) => item.skipped)).toMatchObject({ linkTarget: "/etc/secret.md" });
 	});
 
-	it("leaves out a skill hidden from the model, and its listing stays in pi's base text (review 2844 #2)", () => {
+	it("counts no listing for a skill the prompt does not name, and shows it only with its state (review 2844 #2)", () => {
 		const manifest = contextManifest({
 			...base,
-			skills: [...base.skills, { name: "deploy", description: "Only when the user asks", filePath: "/home/.agents/skills/deploy/SKILL.md", disableModelInvocation: true }],
+			skills: [
+				...base.skills,
+				{ name: "deploy", description: "Only when the user asks", filePath: "/home/.agents/skills/deploy/SKILL.md", listed: false },
+				{ name: "release", description: "Hidden here", filePath: "/home/.agents/skills/release/SKILL.md", listed: false, state: { source: "global", text: "none", hidden: true, load: 90 } },
+			],
 		});
 		const visible = contextManifest(base);
-		expect(manifest.items.filter((item) => item.section === "skills").map((item) => item.name)).toEqual(["tdd"]);
+		expect(manifest.items.filter((item) => item.section === "skills").map((item) => [item.name, item.chars > 0])).toEqual([["tdd", true], ["release", false]]);
+		expect(parseHarnessContextManifest(JSON.parse(JSON.stringify(manifest)))?.items.find((item) => item.name === "release")?.skill).toEqual({ source: "global", text: "none", hidden: true, load: 90 });
 		expect(manifest.items.find((item) => item.part === "pi-base")!.chars).toBe(visible.items.find((item) => item.part === "pi-base")!.chars);
 	});
 

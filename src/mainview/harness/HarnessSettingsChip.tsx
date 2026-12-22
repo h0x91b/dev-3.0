@@ -17,11 +17,12 @@ import HarnessModelList from "./HarnessModelList";
 import { POPOVER_TOUCH_TARGET } from "./touch-target";
 import { ChatTextSizeControl } from "./ChatTextSizeControl";
 import { HarnessIcon } from "./HarnessIcon";
+import { McpSettingsRow } from "./McpSettingsRow";
 import { newestPerGptClass } from "./model-quick-list";
 
-/** What a `/model` or `/thinking` asks the chip to open on; `n` changes on every ask. */
+/** What a `/model`, `/thinking` or the Context tab asks the chip to open on; `n` changes on every ask. */
 export interface SettingsChipOpen {
-	view: "main" | "model";
+	view: "main" | "model" | "context";
 	focus?: "effort";
 	n: number;
 }
@@ -101,6 +102,10 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, accoun
 	const effortRef = useRef<HTMLDivElement>(null);
 	const panelId = useId();
 	const focusOn = (target: SettingsChipOpen["focus"]) => requestAnimationFrame(() => (target === "effort" ? effortRef.current : null)?.focus());
+	/** The limits were asked for: focus moves to them once they render, which can wait for the model list. */
+	const limitsAsked = useRef(false);
+	/** How many times it opened: the MCP row counts the servers again. */
+	const [opens, setOpens] = useState(0);
 	/** What the last account switch had to change, said until the panel closes or another switch. */
 	const [switched, setSwitched] = useState<{ plan: AccountSwitchPlan; label: string; dropped: string | null } | null>(null);
 	const [switching, setSwitching] = useState(false);
@@ -112,8 +117,10 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, accoun
 			pendingRef.current = null;
 			setView(pending?.view ?? "main");
 			setSwitched(null);
+			setOpens((count) => count + 1);
 			onOpen();
-			focusOn(pending?.focus);
+			limitsAsked.current = pending?.view === "context";
+			if (!limitsAsked.current) focusOn(pending?.focus);
 		},
 	});
 
@@ -124,7 +131,8 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, accoun
 		seenOpen.current = open.n;
 		if (triggerRef.current?.getAttribute("aria-expanded") === "true") {
 			setView(open.view);
-			focusOn(open.focus);
+			limitsAsked.current = open.view === "context";
+			if (!limitsAsked.current) focusOn(open.focus);
 		} else {
 			pendingRef.current = { view: open.view, focus: open.focus };
 			triggerRef.current?.click();
@@ -238,9 +246,15 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, accoun
 	);
 	const limitsModel = next?.context && contextBudgets && onContextBudget ? { ...next, context: next.context } : null;
 	const openLimits = () => {
+		limitsAsked.current = true;
 		setView("context");
-		requestAnimationFrame(() => panelRef.current?.querySelector<HTMLElement>('[data-testid="harness-settings-back"]')?.focus());
 	};
+	const limitsShown = view === "context" && limitsModel !== null;
+	useEffect(() => {
+		if (!limitsShown || !limitsAsked.current) return;
+		limitsAsked.current = false;
+		panelRef.current?.querySelector<HTMLElement>('[data-testid="harness-settings-back"]')?.focus();
+	}, [limitsShown, opens]);
 
 	return (
 		<>
@@ -420,7 +434,9 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, accoun
 							<hr />
 							<HarnessPermissions mode={mode} locked={modeLocked} onMode={onMode} />
 						</>}
-						{/* How this device shows every dev3 chat, not a setting of the task: last, and it applies at once. */}
+						<hr />
+					<McpSettingsRow opens={opens} />
+					{/* How this device shows every dev3 chat, not a setting of the task: last, and it applies at once. */}
 						<hr />
 						<ChatTextSizeControl />
 					</div>

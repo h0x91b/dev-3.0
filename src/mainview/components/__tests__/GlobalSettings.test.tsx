@@ -1221,15 +1221,16 @@ describe("GlobalSettings", () => {
 				await waitForLoad();
 				const landings = () => scrolled.filter((el) => el.getAttribute("data-settings-entry") === "harness-mcp-servers").length;
 				await waitFor(() => expect(landings()).toBe(1));
-				act(() => grown.forEach((fire) => fire()));
-				expect(landings()).toBe(1);
+				// The observer's first look counts: the rows may have arrived before it.
 				act(() => grown.forEach((fire) => fire()));
 				expect(landings()).toBe(2);
+				act(() => grown.forEach((fire) => fire()));
+				expect(landings()).toBe(3);
 				act(() => {
 					window.dispatchEvent(new WheelEvent("wheel"));
 				});
 				act(() => grown.forEach((fire) => fire()));
-				expect(landings()).toBe(2);
+				expect(landings()).toBe(3);
 			} finally {
 				vi.unstubAllGlobals();
 				if (original) Object.defineProperty(HTMLElement.prototype, "scrollIntoView", original);

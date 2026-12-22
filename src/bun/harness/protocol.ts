@@ -15,6 +15,7 @@ import type { HarnessContextBudget, WindowSource } from "../../shared/harness-co
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 import type { HarnessContextPart } from "../../shared/harness-context";
+import type { HarnessContextChoices } from "../../shared/harness-context-choices";
 
 export interface HarnessSystemPart {
 	part: HarnessContextPart;
@@ -23,6 +24,8 @@ export interface HarnessSystemPart {
 
 /** The worker's event naming what a turn loaded (`HarnessContextManifest`), sent once its session is built. */
 export const CONTEXT_MANIFEST_EVENT = "dev3_context_manifest";
+/** The worker's event with the list's skills as they are now (`items`), after a step or a compaction changed them. */
+export const CONTEXT_SKILLS_EVENT = "dev3_context_skills";
 /** The list could not be built; the turn runs on, and the host logs `error`. */
 export const CONTEXT_MANIFEST_FAILED_EVENT = "dev3_context_manifest_failed";
 import type { HarnessMcpProblem, HarnessMcpTestResult } from "../../shared/harness-mcp";
@@ -86,6 +89,8 @@ export interface HarnessTurnRequest {
 	extensionPaths?: string[];
 	/** dev3's own harness-only skill dirs (`harnessSkillsDir`), loaded beside the worktree's and `~/.agents/skills` (`turnSkills`). */
 	skillPaths?: string[];
+	/** What the user changed in this chat's context. Its skill clicks act only on a turn that brings a new message. */
+	contextChoices?: HarnessContextChoices;
 	/** Installed extensions' agent parts (the trusted tier); the worker drops them on a `foreignCode` turn. */
 	trustedExtensions?: TrustedExtensionRef[];
 	/** The MCP servers the user approved, resolved on the host; the worker drops them on a foreign, compact or subagent turn. */

@@ -11,6 +11,7 @@ import { callSummary, SUBAGENT_EXTENSION } from "./approvals";
 export { SUBAGENT_EXTENSION };
 import { type HarnessConfirmAnswer, type HarnessConfirmSubagent, type HarnessEvent, type HarnessSubagentEvent, type HarnessSubagentRole, type HarnessTurnUsage, type HarnessTurnOutcome, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT, SUBAGENT_DIR, SUBAGENT_EVENT_TASK_CHARS, SUBAGENT_TOOL } from "./protocol";
 import type { ExtensionFactory, HarnessTurnHandle } from "./turn";
+import { NO_CONTEXT_CHOICES } from "../../shared/harness-context-choices";
 import { HARNESS_THINKING_LEVELS, type HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 import { isUserAbort, type ToolCallAborts } from "./tool-abort";
 
@@ -177,6 +178,8 @@ export function subagentRequest(
 		...(parent.taskEnvUnset ? { taskEnvUnset: parent.taskEnvUnset } : {}),
 		...(parent.extensionPaths ? { extensionPaths: parent.extensionPaths } : {}),
 		...(parent.trustedExtensions ? { trustedExtensions: parent.trustedExtensions } : {}),
+		// A skill the user hid from this chat's agent is hidden from the agents it starts.
+		...(parent.contextChoices?.hiddenSkills.length ? { contextChoices: { ...NO_CONTEXT_CHOICES, hiddenSkills: parent.contextChoices.hiddenSkills } } : {}),
 		appendSystemPrompt: [{ part: "subagent-preamble", text: SUBAGENT_PREAMBLE }],
 		...(parent.defaultTools ? { defaultTools: parent.defaultTools } : {}),
 		// The hard limit holds for a child's session too; it gets no soft-limit words, having no context tools.

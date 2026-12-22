@@ -51,7 +51,7 @@ vi.mock("../transcript", async (importOriginal) => {
 });
 
 markDev3HostThread();
-import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_EVENT_TASK_CHARS } from "../protocol";
+import { CONTEXT_MANIFEST_EVENT, CONTEXT_SKILLS_EVENT, type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_EVENT_TASK_CHARS } from "../protocol";
 
 let dev3Home: string;
 let pushes: HarnessConversationEvent[];
@@ -195,7 +195,7 @@ function service(
 /** What the stream pushes, the turn's numbers (`turn-stats`, tested on their own) left out. */
 const streamPushes = () => pushes.filter((push) => push.kind !== "turn-stats");
 
-const settledPushes = () => vi.waitFor(() => expect(pushes.filter((push) => push.kind !== "questions").slice(-1)[0]?.kind).toBe("turn-ended"));
+const settledPushes = () => vi.waitFor(() => expect(pushes.filter((push) => push.kind !== "questions" && push.kind !== "context-choices").slice(-1)[0]?.kind).toBe("turn-ended"));
 
 beforeEach(() => {
 	dev3Home = mkdtempSync(join(tmpdir(), "harness-conversation-"));
@@ -215,6 +215,69 @@ beforeEach(() => {
 afterEach(() => setOwnHarnessEnabled(false));
 
 describe("harness conversations", () => {
+	describe("what the user changed in the chat's context", () => {
+		const launch = (name: string) => ({ name, transport: "stdio" as const, command: "npx", args: [], cwd: "/home/me", env: {} });
+		const mcpServers = async () => ({ servers: [launch("docs"), launch("git")], secrets: [], problems: [{ name: "docs", state: "failed" as const, error: "x" }] });
+
+		it("goes out with the next message, and a click made meanwhile waits for the one after", async () => {
+			const { conversations } = service({ mcpServers });
+			await conversations.changeContext(project, task, { kind: "server", server: "docs", on: false });
+			await conversations.send(project, task, "hi");
+			expect(requests[0].mcpServers?.map((server) => server.name)).toEqual(["git"]);
+			expect(requests[0].contextChoices?.serversOff).toEqual(["docs"]);
+			await conversations.changeContext(project, task, { kind: "skill-text", skill: "tdd", text: "unloaded" });
+			await vi.waitFor(() => expect(conversations.contextChoices(project, task).applied.serversOff).toEqual(["docs"]));
+			expect(conversations.contextChoices(project, task).applied.skills).toEqual({});
+			expect(requests[0].contextChoices?.skills).toEqual({});
+			release();
+			await settledPushes();
+			await conversations.send(project, task, "again");
+			expect(requests[1].contextChoices?.skills.tdd).toMatchObject({ text: "unloaded" });
+			release();
+			await settledPushes();
+			expect(readLedger(taskDir()).filter((record) => record.type === "run-end")).toHaveLength(2);
+		});
+
+		it("does not ride on a compact: that is no message of the user's", async () => {
+			const { conversations } = service();
+			await conversations.changeContext(project, task, { kind: "skill-text", skill: "tdd", text: "unloaded" });
+			await conversations.send(project, task, "/compact", { compact: {} });
+			expect(requests[0].contextChoices?.skills).toEqual({});
+			release();
+			await settledPushes();
+			expect(conversations.contextChoices(project, task).applied.skills).toEqual({});
+		});
+
+		it("still waits when the message never reached the model", async () => {
+			const { conversations } = service({}, undefined, null, { result: { outcome: "refused", promptSent: false, error: "newer pi" } });
+			await conversations.changeContext(project, task, { kind: "skill-listed", skill: "tdd", listed: false });
+			await conversations.send(project, task, "hi");
+			release();
+			await vi.waitFor(() => expect(pushes.some((push) => push.kind === "turn-ended")).toBe(true));
+			await vi.waitFor(() => expect(conversations.contextChoices(project, task)).toMatchObject({ chosen: { hiddenSkills: ["tdd"] }, applied: { hiddenSkills: [] } }));
+		});
+
+		it("tells open views, and touches no other chat", async () => {
+			const { conversations } = service();
+			const choices = await conversations.changeContext(project, task, { kind: "skill-listed", skill: "tdd", listed: false });
+			expect(pushes).toContainEqual({ projectId: project.id, taskId: task.id, runId: "", kind: "context-choices", choices });
+			expect(conversations.contextChoices(project, { ...task, id: "another-task" }).chosen.hiddenSkills).toEqual([]);
+		});
+
+		it("puts a skill's newer state into the turn's list, on disk and in open views", async () => {
+			const manifest = { runId: "r", at: "2026-12-22T10:00:00.000Z", items: [{ section: "tools", name: "read", chars: 4 }, { section: "skills", name: "tdd", chars: 90, skill: { source: "global", text: "none" } }] };
+			const items = [{ section: "skills", name: "tdd", chars: 90, skill: { source: "global", text: "loaded", present: 300 } }];
+			const { conversations } = service({}, undefined, null, { events: [{ type: CONTEXT_MANIFEST_EVENT, manifest }, { type: CONTEXT_SKILLS_EVENT, items }] });
+			await conversations.send(project, task, "hi");
+			release();
+			await settledPushes();
+			const shown = pushes.flatMap((push) => (push.kind === "context" ? [push.context] : []));
+			expect(shown.map((each) => each.items.find((item) => item.name === "tdd")?.skill?.text)).toEqual(["none", "loaded"]);
+			await vi.waitFor(async () => expect(await conversations.context(project, task)).toEqual(shown[1]));
+			expect(shown[1].items.map((item) => item.name)).toEqual(["read", "tdd"]);
+		});
+	});
+
 	it("refuses everything while the setting is off and writes nothing", async () => {
 		setOwnHarnessEnabled(false);
 		const { conversations } = service();
@@ -1830,6 +1893,16 @@ describe("harness conversations", () => {
 			expect(await conversations.context(project, task)).toMatchObject({ runId: "old" });
 			await conversations.restart(project, task, "");
 			expect(await conversations.context(project, task)).toBeNull();
+		});
+
+		it("starts over without the old conversation's loaded texts, with what is off still off", async () => {
+			const { conversations } = service();
+			await conversations.changeContext(project, task, { kind: "skill-text", skill: "tdd", text: "loaded" });
+			await conversations.changeContext(project, task, { kind: "server", server: "docs", on: false });
+			await conversations.restart(project, task, "");
+			const { chosen, applied } = conversations.contextChoices(project, task);
+			expect(chosen).toEqual(applied);
+			expect(chosen).toMatchObject({ skills: {}, serversOff: ["docs"] });
 		});
 
 		it("does not leave the old conversation's question in the way of the brief", async () => {

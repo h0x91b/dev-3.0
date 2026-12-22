@@ -12,9 +12,13 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { SKILLS_EXTENSION } from "./approvals";
 import { type ContextDraft, type ContextProjectedEntry, type ContextSourceEntry } from "./context-edit";
+import { FOLD_ENTRY_TYPE } from "./context-fold";
 import { tokensOf } from "./context-tokens";
 import { runAsksAgain } from "./response-style";
 import { resolveSkill } from "./skill-catalog";
+import { planSkillRemoval } from "./skill-removal";
+import type { HarnessContextSkill, HarnessContextSkillSource } from "../../shared/harness-context";
+import type { HarnessSkillChoice } from "../../shared/harness-context-choices";
 import type { ExtensionFactory } from "./turn";
 
 export { SKILLS_EXTENSION };
@@ -23,6 +27,8 @@ export const SKILL_UNLOAD_TOOL = "skill_unload";
 export const SKILL_STATUS_TOOL = "skill_status";
 /** The hidden message that puts pinned skills back and names what a compaction took. */
 export const SKILL_RESTORE_TYPE = "dev3.skills";
+/** The session's record of one click in the Context tab: never sent to the model, and why no click acts twice. */
+export const SKILL_CHOICE_TYPE = "dev3.skill-choice";
 
 /** The longest skill file one load may add, about 25k tokens; a longer one is read in parts. */
 export const MAX_SKILL_CHARS = 100_000;
@@ -37,6 +43,7 @@ const MIN_EVICTED_TOKENS = 100;
 /** The parts of pi's skill this module reads. */
 export interface CatalogSkill {
 	name: string;
+	description?: string;
 	filePath: string;
 	baseDir: string;
 	disableModelInvocation?: boolean;
@@ -45,6 +52,11 @@ export interface CatalogSkill {
 	/** Hidden by dev3, not by its file: usable when its source is named. */
 	explicit?: true;
 	aliasOf?: string;
+	source?: HarnessContextSkillSource;
+	/** The user took it off this chat's list: only they load it here. */
+	hiddenHere?: true;
+	/** The user loaded it in this chat, so its file's user-only mark does not keep its text out. */
+	byUser?: true;
 }
 
 export type SkillFile = { body: string; block: string; sha256: string; tokens: number } | { refused: string };
@@ -61,18 +73,31 @@ export interface SkillRecord {
 	pinned: boolean;
 }
 
+/** What one click of the user did, stored where it took effect. */
+export interface SkillChoiceRecord {
+	id: string;
+	skill: string;
+	op: "load" | "unload" | "pin";
+	sha256?: string;
+	pinned: boolean;
+	/** Why it did nothing. */
+	refused?: string;
+}
+
 export interface SkillRestoreDetails {
 	restored: { skill: string; sha256: string }[];
 	/** Skills this message says are gone: not said again until they are loaded and lost again. */
 	told: string[];
+	/** The user loaded them from the Context tab; otherwise dev3 put pinned ones back. */
+	by?: "user";
 }
 
-type SkillEntry = ContextSourceEntry & { content?: unknown; details?: unknown };
-type Message = { role?: string; content?: unknown; toolName?: unknown; toolCallId?: unknown; details?: unknown; isError?: unknown };
+export type SkillEntry = ContextSourceEntry & { content?: unknown; details?: unknown };
+export type SkillMessage = { role?: string; content?: unknown; toolName?: unknown; toolCallId?: unknown; details?: unknown; isError?: unknown };
 
 const unix = (text: string) => text.replace(/\r\n?/g, "\n");
 
-function textOf(content: unknown): string {
+export function textOf(content: unknown): string {
 	if (typeof content === "string") return unix(content);
 	if (!Array.isArray(content)) return "";
 	return unix(content.flatMap((part: { type?: string; text?: unknown }) => (part?.type === "text" && typeof part.text === "string" ? [part.text] : [])).join("\n"));
@@ -80,14 +105,14 @@ function textOf(content: unknown): string {
 
 /** A skill's file as it is on disk now, or why the agent may not have it. */
 export function readSkillFile(skill: CatalogSkill, parse: ParseFrontmatter): SkillFile {
-	if (skill.disableModelInvocation && !skill.explicit) return { refused: "only the user can invoke it" };
+	if (skill.disableModelInvocation && !skill.explicit && !skill.byUser) return { refused: "only the user can invoke it" };
 	try {
 		const stat = statSync(skill.filePath);
 		if (!stat.isFile()) return { refused: "its file is not a regular file" };
 		if (stat.size > MAX_SKILL_CHARS * 4) return { refused: `its file is too long to load whole (over ${MAX_SKILL_CHARS} characters); read the parts you need` };
 		const { frontmatter, body: raw } = parse(readFileSync(skill.filePath, "utf8"));
 		// The catalog was read when the turn began: a file that has since become another skill, or the user's alone, is not it.
-		if (frontmatter["disable-model-invocation"] === true) return { refused: "only the user can invoke it" };
+		if (frontmatter["disable-model-invocation"] === true && !skill.byUser) return { refused: "only the user can invoke it" };
 		if (typeof frontmatter.name === "string" && frontmatter.name && frontmatter.name !== (skill.declaredName ?? skill.name)) return { refused: "its file now names another skill" };
 		const body = unix(raw).trim();
 		if (!body) return { refused: "its file has no instructions" };
@@ -100,7 +125,10 @@ export function readSkillFile(skill: CatalogSkill, parse: ParseFrontmatter): Ski
 	}
 }
 
-type CopySource = "load" | "restore" | "read" | "invoked" | "other";
+/** How a skill's text opens, however it came in; the group is its file. */
+export const SKILL_BLOCK_HEAD = /^<skill name="[^"\n]*" location="([^"\n]*)">/;
+
+type CopySource = "load" | "restore" | "panel" | "read" | "invoked" | "other";
 
 interface SkillCopy {
 	id: string;
@@ -128,13 +156,20 @@ export interface SkillHistory {
 	told: boolean;
 }
 
-function recordOf(message: Message | undefined): SkillRecord | null {
+export function recordOf(message: SkillMessage | undefined): SkillRecord | null {
 	if (message?.role !== "toolResult" || message.isError || (message.toolName !== SKILL_LOAD_TOOL && message.toolName !== SKILL_UNLOAD_TOOL)) return null;
 	const record = (message.details as { skill?: unknown } | undefined)?.skill as Partial<SkillRecord> | undefined;
 	return record && typeof record.skill === "string" && (record.op === "load" || record.op === "unload") ? (record as SkillRecord) : null;
 }
 
-function restoreOf(entry: SkillEntry): SkillRestoreDetails | null {
+/** The user's click this entry records, if it is one. */
+export function choiceOf(entry: SkillEntry): SkillChoiceRecord | null {
+	if (entry.type !== "custom" || entry.customType !== SKILL_CHOICE_TYPE) return null;
+	const record = entry.data as Partial<SkillChoiceRecord> | undefined;
+	return record && typeof record.id === "string" && typeof record.skill === "string" && (record.op === "load" || record.op === "unload" || record.op === "pin") ? (record as SkillChoiceRecord) : null;
+}
+
+export function restoreOf(entry: SkillEntry): SkillRestoreDetails | null {
 	if (entry.type !== "custom_message" || entry.customType !== SKILL_RESTORE_TYPE) return null;
 	const details = entry.details as Partial<SkillRestoreDetails> | undefined;
 	return Array.isArray(details?.restored) && Array.isArray(details.told) ? (details as SkillRestoreDetails) : null;
@@ -152,6 +187,18 @@ function samePath(path: unknown, skill: CatalogSkill, cwd: string): boolean {
 	}
 }
 
+/** The calls of the branch that read this skill's file, by id. */
+export function readsOf(view: SkillView, skill: CatalogSkill): Map<string, { offset?: unknown; limit?: unknown }> {
+	const reads = new Map<string, { offset?: unknown; limit?: unknown }>();
+	for (const { message } of view.branch) {
+		if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
+		for (const block of message.content as { type?: string; id?: string; name?: string; arguments?: { path?: unknown; offset?: unknown; limit?: unknown } }[]) {
+			if (block?.type === "toolCall" && block.name === "read" && typeof block.id === "string" && skill.filePath && samePath(block.arguments?.path, skill, view.cwd)) reads.set(block.id, block.arguments ?? {});
+		}
+	}
+	return reads;
+}
+
 /** The chat as the lifecycle reads it: the whole branch, and what of it the next request carries. */
 export interface SkillView {
 	branch: readonly SkillEntry[];
@@ -159,10 +206,10 @@ export interface SkillView {
 	cwd: string;
 }
 
-/** One skill's state, replayed from the branch. Only a record in a tool's `details` unloads or pins; no text does. */
+/** One skill's state, replayed from the branch. Only a record, a tool's or a click's, unloads or pins; no text does. */
 export function skillHistory(view: SkillView, skill: CatalogSkill, file: SkillFile): SkillHistory {
-	const projected = new Map(view.projection.map((entry) => [entry.sourceEntry.id, entry.messages as readonly Message[]]));
-	const reads = new Map<string, { offset?: unknown; limit?: unknown }>();
+	const projected = new Map(view.projection.map((entry) => [entry.sourceEntry.id, entry.messages as readonly SkillMessage[]]));
+	const reads = readsOf(view, skill);
 	const edited = new Set<string>();
 	const copies: SkillCopy[] = [];
 	const body = "refused" in file ? null : file.body;
@@ -175,11 +222,14 @@ export function skillHistory(view: SkillView, skill: CatalogSkill, file: SkillFi
 	let sha256: string | undefined;
 	for (const entry of view.branch) {
 		if (entry.type === "context_edit" && entry.targetId) edited.add(entry.targetId);
-		const message = (entry.type === "message" ? entry.message : undefined) as Message | undefined;
-		if (message?.role === "assistant") {
-			for (const block of Array.isArray(message.content) ? (message.content as { type?: string; id?: string; name?: string; arguments?: { path?: unknown; offset?: unknown; limit?: unknown } }[]) : []) {
-				if (block?.type === "toolCall" && block.name === "read" && typeof block.id === "string" && samePath(block.arguments?.path, skill, view.cwd)) reads.set(block.id, block.arguments ?? {});
-			}
+		const message = (entry.type === "message" ? entry.message : undefined) as SkillMessage | undefined;
+		const choice = choiceOf(entry);
+		if (choice) {
+			if (choice.skill !== skill.name || choice.refused) continue;
+			managed = true;
+			pinned = choice.pinned;
+			sha256 = choice.sha256 ?? sha256;
+			if (choice.op !== "pin") active = choice.op === "load";
 			continue;
 		}
 		const custom = entry.type === "custom_message";
@@ -208,7 +258,7 @@ export function skillHistory(view: SkillView, skill: CatalogSkill, file: SkillFi
 		}
 		const restore = custom ? restoreOf(entry) : null;
 		if (restore) {
-			if (restore.restored.some((each) => each.skill === skill.name)) add("restore", true);
+			if (restore.restored.some((each) => each.skill === skill.name)) add(restore.by === "user" ? "panel" : "restore", true);
 			if (restore.told.includes(skill.name)) told = true;
 			continue;
 		}
@@ -218,7 +268,7 @@ export function skillHistory(view: SkillView, skill: CatalogSkill, file: SkillFi
 			const whole = !cut && read.limit === undefined && (read.offset === undefined || read.offset === 1);
 			if (whole || (recognizable && textOf(message?.content).includes(body as string))) add("read", true);
 			else partial = true;
-		} else if (message?.role === "user" && skill.filePath && /^<skill name="[^"\n]*" location="([^"\n]*)">/.exec(textOf(message.content))?.[1] === skill.filePath) add("invoked", true);
+		} else if (message?.role === "user" && skill.filePath && SKILL_BLOCK_HEAD.exec(textOf(message.content))?.[1] === skill.filePath) add("invoked", true);
 		else if (recognizable && projected.has(entry.id)) add("other");
 	}
 	// Whether a later edit is what removed a copy is known only once the whole branch is read.
@@ -229,13 +279,19 @@ export function skillHistory(view: SkillView, skill: CatalogSkill, file: SkillFi
 }
 
 /** The tokens of a skill's text still in the context, current or not. */
-const presentTokens = (history: SkillHistory) => history.copies.reduce((sum, copy) => sum + (copy.state === "gone" ? 0 : copy.tokens), 0);
+export const presentTokens = (history: SkillHistory) => history.copies.reduce((sum, copy) => sum + (copy.state === "gone" ? 0 : copy.tokens), 0);
 
 export function pinnedBudget(contextWindow: number | null | undefined): number {
 	return contextWindow && contextWindow > 0 ? Math.min(MAX_PINNED_TOKENS, Math.floor(contextWindow * MAX_PINNED_SHARE)) : MAX_PINNED_TOKENS;
 }
 
-const recordedNames = (view: SkillView) => new Set(view.branch.flatMap((entry) => recordOf(entry.message as Message | undefined)?.skill ?? []));
+const recordedNames = (view: SkillView) => new Set(view.branch.flatMap((entry) => recordOf(entry.message as SkillMessage | undefined)?.skill ?? choiceOf(entry)?.skill ?? []));
+
+/** Skills the user loaded here themselves: a file marked user-only is no obstacle to those. */
+const loadedByUser = (view: SkillView, name: string) => view.branch.some((entry) => {
+	const choice = choiceOf(entry);
+	return choice?.skill === name && choice.op === "load" && !choice.refused;
+});
 
 /**
  * The skill a name means. An explicit form is the skill itself, so it is never loaded twice; but one this branch already
@@ -243,7 +299,8 @@ const recordedNames = (view: SkillView) => new Set(view.branch.flatMap((entry) =
  */
 function skillNamed(view: SkillView, catalog: readonly CatalogSkill[], name: string): CatalogSkill | undefined {
 	const target = resolveSkill(catalog, name);
-	return target && target.name !== name && recordedNames(view).has(name) ? { ...target, name, explicit: true, declaredName: target.declaredName ?? target.name } : target;
+	const named = target && target.name !== name && recordedNames(view).has(name) ? { ...target, name, explicit: true as const, declaredName: target.declaredName ?? target.name } : target;
+	return named?.disableModelInvocation && loadedByUser(view, name) ? { ...named, byUser: true } : named;
 }
 
 /** Every catalog skill a lifecycle call of this branch named, first named first: that order also shares out the pinned budget. */
@@ -332,7 +389,7 @@ export function describeSkill(name: string, file: SkillFile, history: SkillHisto
 	const again = "refused" in file ? `it cannot be loaded: ${file.refused}` : `~${file.tokens} tokens to load`;
 	const pin = history.pinned ? ", pinned" : "";
 	const from = history.copies.filter((copy) => copy.state === "current").pop()?.from;
-	const how = { load: SKILL_LOAD_TOOL, restore: "restored by dev3 after a cleanup", read: "a read of its file", invoked: "the user's /skill command", other: "another message" };
+	const how = { load: SKILL_LOAD_TOOL, restore: "restored by dev3 after a cleanup", panel: "loaded by the user", read: "a read of its file", invoked: "the user's /skill command", other: "another message" };
 	switch (history.status) {
 		case "loaded":
 			return `${name}: loaded${pin} · ~${present} tokens in context, from ${how[from ?? "other"]}`;
@@ -359,8 +416,32 @@ export interface SkillLifecycleOptions {
 	cwd: string;
 }
 
+/** The session operations a click needs, as pi's session manager has them. */
+export interface SkillSessionWriter {
+	appendCustomEntry(customType: string, data: unknown): string;
+	appendCustomMessageEntry(customType: string, content: string, display: boolean, details: unknown): string;
+	appendContextEdit(targetId: string, replacement: unknown): string;
+}
+
+/** A skill as the Context tab lists it, with what its row needs beside its state. */
+export interface SkillListing {
+	name: string;
+	filePath: string;
+	description: string;
+	/** Whether the system prompt names it. */
+	listed: boolean;
+	state: HarnessContextSkill;
+}
+
 export interface SkillLifecycle {
 	factory: ExtensionFactory;
+	/**
+	 * Carries out the user's clicks this branch has not recorded yet, between turns: a text taken out is out of the very
+	 * next request. Returns whether the session changed, so the caller builds pi's context from it again.
+	 */
+	applyChoices: (ctx: ToolContext, writer: SkillSessionWriter, choices: Readonly<Record<string, HarnessSkillChoice>>) => boolean;
+	/** Every skill of the chat for the Context tab, with the ones it used that are gone. */
+	list: (ctx: ToolContext) => SkillListing[];
 	/** Entries holding a pinned skill's text, by id, with the skill's name: `context_edit` leaves them alone. */
 	held: (ctx: ToolContext) => ReadonlyMap<string, string>;
 }
@@ -392,20 +473,25 @@ export function skillLifecycle(options: SkillLifecycleOptions): SkillLifecycle {
 	};
 	const restore = (ctx: ToolContext, projection?: readonly unknown[]) => planSkillRestore(viewOf(ctx, projection), options.catalog(), parse, ctx.model?.contextWindow);
 
+	/** The tokens the other pinned skills hold: what is left of the budget is this one's. */
+	const pinnedBeside = (view: SkillView, name: string): number =>
+		managedSkills(view, options.catalog()).filter((each) => each.name !== name).reduce((sum, each) => {
+			const other = readSkillFile(each, parse);
+			return "refused" in other || !skillHistory(view, each, other).pinned ? sum : sum + other.tokens;
+		}, 0);
+
 	const load = (toolCallId: string, params: { name: string; pin?: boolean }, ctx: ToolContext) => {
 		const view = viewOf(ctx);
 		const skill = find(view, params.name);
 		const file = readSkillFile(skill, parse);
 		if ("refused" in file) throw new Error(`${skill.name} was not loaded: ${file.refused}.`);
 		const history = skillHistory(view, skill, file);
+		if (skill.hiddenHere && history.status !== "loaded") throw new Error(`${skill.name} was not loaded: the user hid it from you in this chat. Go on without it.`);
 		const budget = pinnedBudget(ctx.model?.contextWindow);
 		let pinned = params.pin ?? history.pinned;
 		let pinNote = "";
 		if (pinned) {
-			const others = managedSkills(view, options.catalog()).filter((each) => each.name !== skill.name).reduce((sum, each) => {
-				const other = readSkillFile(each, parse);
-				return "refused" in other || !skillHistory(view, each, other).pinned ? sum : sum + other.tokens;
-			}, 0);
+			const others = pinnedBeside(view, skill.name);
 			if (others + file.tokens > budget) {
 				pinned = false;
 				pinNote = ` Not pinned: pinned skills may hold ~${budget} tokens in all, and this would make ~${others + file.tokens}.`;
@@ -541,5 +627,119 @@ export function skillLifecycle(options: SkillLifecycleOptions): SkillLifecycle {
 		}
 		return out;
 	};
-	return { factory, held };
+
+	const applyChoices: SkillLifecycle["applyChoices"] = (ctx, writer, choices) => {
+		const done = new Set((ctx.sessionManager.getBranch() as readonly SkillEntry[]).flatMap((entry) => choiceOf(entry)?.id ?? []));
+		const loads: { skill: string; sha256: string; block: string }[] = [];
+		let changed = false;
+		for (const [name, choice] of Object.entries(choices)) {
+			if (done.has(choice.id)) continue;
+			changed = true;
+			const view = viewOf(ctx);
+			const wanted = vanishedSkills(view, options.catalog()).find((each) => each.name === name) ?? skillNamed(view, options.catalog(), name);
+			const op = choice.text === "loaded" ? "load" : choice.text === "unloaded" ? "unload" : "pin";
+			const record = (over: Partial<SkillChoiceRecord>) => writer.appendCustomEntry(SKILL_CHOICE_TYPE, { id: choice.id, skill: name, op, pinned: false, ...over } satisfies SkillChoiceRecord);
+			if (!wanted) {
+				record({ refused: "it is no longer in this chat's skills" });
+				continue;
+			}
+			const skill: CatalogSkill = { ...wanted, byUser: true };
+			const file: SkillFile = skill.filePath ? readSkillFile(skill, parse) : { refused: "its file is gone" };
+			const history = skillHistory(view, skill, file);
+			if (op === "unload") {
+				for (const draft of planSkillRemoval(view, skill, file)) {
+					if (draft.type === "context_edit") writer.appendContextEdit(draft.targetId, draft.replacement);
+					else writer.appendCustomEntry(FOLD_ENTRY_TYPE, draft.data);
+				}
+				record({ sha256: history.sha256 });
+				continue;
+			}
+			if ("refused" in file) {
+				record({ refused: file.refused });
+				continue;
+			}
+			if (op === "pin" && history.status !== "loaded" && choice.pinned) {
+				record({ refused: "its text is not loaded" });
+				continue;
+			}
+			const budget = pinnedBudget(ctx.model?.contextWindow);
+			const wantsPin = choice.pinned ?? history.pinned;
+			const pinned = wantsPin && pinnedBeside(view, name) + file.tokens <= budget;
+			if (op === "pin" && wantsPin && !pinned) {
+				record({ refused: `pinned skills may hold ~${budget} tokens in all` });
+				continue;
+			}
+			record({ sha256: file.sha256, pinned });
+			// The newest copy is what the agent follows: only a whole current one makes a second needless.
+			if (op === "load" && history.copies.filter((copy) => copy.state !== "gone").pop()?.state !== "current") loads.push({ skill: name, sha256: file.sha256, block: file.block });
+		}
+		if (loads.length > 0) {
+			const details: SkillRestoreDetails = { restored: loads.map(({ skill, sha256 }) => ({ skill, sha256 })), told: [], by: "user" };
+			writer.appendCustomMessageEntry(SKILL_RESTORE_TYPE, ["[dev3] The user loaded these skills for you. This is not a request.", ...loads.map(({ block }) => block)].join("\n"), false, details);
+		}
+		return changed;
+	};
+
+	const list: SkillLifecycle["list"] = (ctx) => {
+		const view = viewOf(ctx);
+		const catalog = options.catalog().filter((skill) => !skill.aliasOf);
+		const recorded = recordedNames(view);
+		const listed = new Set(catalog.map((skill) => skill.name));
+		// Named by a record under an explicit form (`global:x`): the skill itself is listed already unless it is shadowed.
+		const vanished = vanishedSkills(view, options.catalog()).filter((skill) => !listed.has(skill.name));
+		const readPaths = new Set<string>();
+		const inline = new Set<string>();
+		const lines = new Set<string>();
+		for (const { message } of view.branch) {
+			if (message?.role === "assistant") {
+				for (const block of Array.isArray(message.content) ? (message.content as { type?: string; name?: string; arguments?: { path?: unknown } }[]) : []) {
+					if (block?.type === "toolCall" && block.name === "read" && typeof block.arguments?.path === "string" && /\.md$/i.test(block.arguments.path)) readPaths.add(block.arguments.path);
+				}
+			} else if (message?.role === "user") {
+				const location = SKILL_BLOCK_HEAD.exec(textOf(message.content))?.[1];
+				if (location) inline.add(location);
+			}
+		}
+		for (const entry of view.projection) for (const message of entry.messages as readonly SkillMessage[]) if (message.role !== "assistant" && message.role !== "system") for (const line of textOf(message.content).split("\n")) if (line.length >= MIN_KNOWN_LINE) lines.add(line);
+		const sizes = view.projection.map((entry) => (entry.messages as readonly SkillMessage[]).reduce((sum, message) => sum + tokensOf(message.content), 0));
+		const position = new Map(view.projection.map((entry, index) => [entry.sourceEntry.id, index]));
+		const lastRefusal = new Map<string, string | undefined>();
+		for (const entry of view.branch) {
+			const choice = choiceOf(entry);
+			if (choice) lastRefusal.set(choice.skill, choice.refused);
+		}
+		return [...catalog, ...vanished].flatMap((each): SkillListing[] => {
+			const gone = !each.filePath;
+			const userOnly = !!each.disableModelInvocation && !each.explicit;
+			const file: SkillFile = gone ? { refused: "its file is gone" } : readSkillFile({ ...each, byUser: true }, parse);
+			// A long chat times a long catalog is slow to replay: only a skill the chat can have met is.
+			const met = recorded.has(each.name) || inline.has(each.filePath) || (!gone && [...readPaths].some((path) => samePath(path, each, cwd))) || (!("refused" in file) && lines.has(longestLine(file.body)));
+			const history = met ? skillHistory(view, { ...each, byUser: true }, file) : null;
+			const visible = history?.copies.filter((copy) => copy.state !== "gone") ?? [];
+			// The project's own skill replaced it, or it is gone: worth a row only while its text is here.
+			if ((gone || (each.explicit && !each.hiddenHere)) && visible.length === 0) return [];
+			const present = history ? presentTokens(history) : 0;
+			const first = Math.min(...visible.map((copy) => position.get(copy.id) ?? Number.POSITIVE_INFINITY));
+			const after = Number.isFinite(first) ? sizes.slice(first + 1).reduce((sum, size) => sum + size, 0) : 0;
+			const problem = lastRefusal.get(each.name) ?? ("refused" in file && !gone ? file.refused : undefined);
+			const state: HarnessContextSkill = {
+				source: each.source ?? "extension",
+				text: history?.status === "loaded" ? "loaded" : history?.status === "outdated" ? "older" : "none",
+				...(present ? { present } : {}),
+				...(after ? { after } : {}),
+				...("refused" in file ? {} : { load: file.tokens }),
+				...(history?.pinned ? { pinned: true as const } : {}),
+				...(each.hiddenHere ? { hidden: true as const } : {}),
+				...(userOnly ? { userOnly: true as const } : {}),
+				...(gone ? { gone: true as const } : {}),
+				...(problem ? { problem } : {}),
+			};
+			return [{ name: each.name, filePath: each.filePath, description: each.description ?? "", listed: !gone && !each.disableModelInvocation, state }];
+		});
+	};
+	return { factory, held, applyChoices, list };
 }
+
+/** Long enough that a line of a skill's text elsewhere is that skill's text. */
+const MIN_KNOWN_LINE = 24;
+const longestLine = (body: string): string => body.split("\n").reduce((longest, line) => (line.length > longest.length ? line : longest), "");

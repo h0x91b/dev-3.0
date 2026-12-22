@@ -959,6 +959,10 @@ const harness = {
 	"harness.mcp.turnNote_other": "{count} servidores MCP não estiveram disponíveis neste turno",
 	"harness.mcp.turnPending": "{name}: ainda conectando quando o turno terminou",
 	"harness.mcp.openSettings": "Abrir configurações de MCP",
+	"harness.mcp.rowTitle": "Configurações → Extensões → Servidores MCP",
+	"harness.mcp.rowOn": "{on} ativos",
+	"harness.mcp.rowOnChanged": "{on} ativos, {changed} alterados",
+	"harness.mcp.found.choose": "Escolher o que importar…",
 } as const;
 
 export default harness;

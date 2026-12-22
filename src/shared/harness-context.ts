@@ -18,6 +18,31 @@ export type HarnessContextSkip = (typeof HARNESS_CONTEXT_SKIPS)[number];
 /** Whose an instruction file is: the user's own (every project), this project's, or a folder's above the task folder. */
 export type HarnessContextScope = "user" | "project" | "parent";
 
+/** Where a skill comes from; `extension` when an extension of dev3 Agent added it. */
+export type HarnessContextSkillSource = "dev3" | "project" | "global" | "extension";
+
+/** One skill in this chat, replayed from its session: what its text costs now, and what changing it would. */
+export interface HarnessContextSkill {
+	source: HarnessContextSkillSource;
+	/** `none`: not in the context, or let go of. `older`: in it, but the file has changed since. */
+	text: "none" | "loaded" | "older";
+	/** Tokens of its text in the context, whatever `text` says: the agent's own unload leaves it there for a while. */
+	present?: number;
+	/** Tokens after the first copy: taking the text out makes the provider read them again. */
+	after?: number;
+	/** Tokens loading its file adds. */
+	load?: number;
+	pinned?: true;
+	/** Off this chat's list by the user's choice. */
+	hidden?: true;
+	/** Its own file keeps it from the agent: only `/skill:` or the user's Load brings it in. */
+	userOnly?: true;
+	/** Its file is gone, or the project no longer offers it. */
+	gone?: true;
+	/** Why its file cannot be loaded, or why the user's last click on it did nothing. */
+	problem?: string;
+}
+
 export interface HarnessContextItem {
 	section: HarnessContextSection;
 	/** A file's, skill's, tool's or role's own name; for a dev3 part, its id. */
@@ -45,6 +70,8 @@ export interface HarnessContextItem {
 	cutDev3Block?: true;
 	/** An MCP server that offered no tool when the run started: it failed (`detail` says why) or was still connecting. */
 	mcpState?: "failed" | "pending";
+	/** Only on a skill. */
+	skill?: HarnessContextSkill;
 }
 
 export interface HarnessContextManifest {
@@ -75,13 +102,22 @@ function count(value: unknown): number {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.round(value) : 0;
 }
 
-/** A manifest read from the wire or the disk, with every field checked; null when it is not one. */
-export function parseHarnessContextManifest(value: unknown): HarnessContextManifest | null {
-	if (!value || typeof value !== "object") return null;
+function parseSkill(value: unknown): HarnessContextSkill | undefined {
+	if (!value || typeof value !== "object") return undefined;
 	const raw = value as Record<string, unknown>;
-	if (typeof raw.runId !== "string" || typeof raw.at !== "string" || !Array.isArray(raw.items)) return null;
+	const source = (["dev3", "project", "global", "extension"] as const).find((known) => known === raw.source);
+	const text = (["none", "loaded", "older"] as const).find((known) => known === raw.text);
+	if (!source || !text) return undefined;
+	const problem = clipText(raw.problem, 200);
+	const sizes = (["present", "after", "load"] as const).flatMap((key) => (count(raw[key]) ? [[key, count(raw[key])]] : []));
+	const flags = (["pinned", "hidden", "userOnly", "gone"] as const).flatMap((key) => (raw[key] === true ? [[key, true]] : []));
+	return { source, text, ...Object.fromEntries([...sizes, ...flags]), ...(problem ? { problem } : {}) };
+}
+
+/** Items read from the wire or the disk, with every field checked. */
+export function parseHarnessContextItems(value: unknown): HarnessContextItem[] {
 	const items: HarnessContextItem[] = [];
-	for (const entry of raw.items.slice(0, HARNESS_CONTEXT_MAX_ITEMS)) {
+	for (const entry of Array.isArray(value) ? value.slice(0, HARNESS_CONTEXT_MAX_ITEMS) : []) {
 		if (!entry || typeof entry !== "object") continue;
 		const item = entry as Record<string, unknown>;
 		const section = HARNESS_CONTEXT_SECTIONS.find((known) => known === item.section);
@@ -96,6 +132,7 @@ export function parseHarnessContextManifest(value: unknown): HarnessContextManif
 		const mcpState = item.mcpState === "failed" || item.mcpState === "pending" ? item.mcpState : undefined;
 		const scope = item.scope === "user" || item.scope === "project" || item.scope === "parent" ? item.scope : undefined;
 		const linkTarget = clipText(item.linkTarget, 1_000);
+		const skill = section === "skills" ? parseSkill(item.skill) : undefined;
 		items.push({
 			section,
 			name,
@@ -111,8 +148,26 @@ export function parseHarnessContextManifest(value: unknown): HarnessContextManif
 			...(scope ? { scope } : {}),
 			...(linkTarget ? { linkTarget } : {}),
 			...(item.cutDev3Block === true ? { cutDev3Block: true as const } : {}),
+			...(skill ? { skill } : {}),
 		});
 	}
+	return items;
+}
+
+/** A manifest with its skills replaced by newer ones; everything else stays where it was. */
+export function withContextSkills(manifest: HarnessContextManifest, skills: readonly HarnessContextItem[]): HarnessContextManifest {
+	const first = manifest.items.findIndex((item) => item.section === "skills");
+	const rest = manifest.items.filter((item) => item.section !== "skills");
+	const at = first < 0 ? rest.length : first;
+	return { ...manifest, items: [...rest.slice(0, at), ...skills.filter((item) => item.section === "skills"), ...rest.slice(at)].slice(0, HARNESS_CONTEXT_MAX_ITEMS) };
+}
+
+/** A manifest read from the wire or the disk, with every field checked; null when it is not one. */
+export function parseHarnessContextManifest(value: unknown): HarnessContextManifest | null {
+	if (!value || typeof value !== "object") return null;
+	const raw = value as Record<string, unknown>;
+	if (typeof raw.runId !== "string" || typeof raw.at !== "string" || !Array.isArray(raw.items)) return null;
+	const items = parseHarnessContextItems(raw.items);
 	const model = clipText(raw.model, 300);
 	return { runId: raw.runId.slice(0, 200), at: raw.at.slice(0, 64), ...(model ? { model } : {}), ...(raw.foreignCode === true ? { foreignCode: true as const } : {}), items };
 }

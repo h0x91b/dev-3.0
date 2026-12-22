@@ -2,6 +2,7 @@ import type { ChatHandoff } from "./harness-chats";
 import type { HarnessDiscussion, HarnessDiscussionPart } from "./harness-discussions";
 import type { HarnessMcpProblem } from "./harness-mcp";
 import type { HarnessContextManifest } from "./harness-context";
+import type { HarnessContextChoicesState } from "./harness-context-choices";
 import type { HarnessContextBudgets, ModelContext } from "./harness-context-budget";
 import type { HarnessSignInKind } from "./harness-accounts";
 
@@ -823,6 +824,8 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "turn-stats"; stats: HarnessTurnStats; usage: HarnessUsage | null }
 		/** What the running turn put in the model's context, sent once its session is built. */
 		| { kind: "context"; context: HarnessContextManifest }
+		/** The user changed the chat's context, or a message went out with what they changed. */
+		| { kind: "context-choices"; choices: HarnessContextChoicesState }
 		/** The inbox changed; `runId` is the running turn's, or empty. */
 		| { kind: "queued"; count: number; queue: HarnessQueue }
 		/** pi took the user's steer `steerId` into the running turn: its row goes here, after what streamed so far. */

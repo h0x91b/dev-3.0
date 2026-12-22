@@ -15,6 +15,7 @@ const request = vi.hoisted(() => ({
 	editHarnessMessage: vi.fn(),
 	abortHarnessTurn: vi.fn(),
 	listHarnessModels: vi.fn(),
+	listHarnessMcpServers: vi.fn(async (): Promise<unknown> => ({ servers: [], baseEnv: [] })),
 	listHarnessSkills: vi.fn(),
 	listExtensions: vi.fn(),
 	getHarnessUsage: vi.fn(),

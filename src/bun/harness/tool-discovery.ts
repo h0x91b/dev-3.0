@@ -2,12 +2,13 @@
  * MCP tools on demand: `tool_search`, `tool_load` and `tool_unload` over pi's `deferred` tools. A tool costs nothing in
  * a request until it is loaded; pi then declares it at the next request and stores that in the session.
  *
- * - What is loaded is replayed from the stored results of the chat's own branch, each load bound to the consent its
+ * - What is loaded is replayed from the chat's own branch, the agent's calls and the user's clicks alike, each load bound to the consent its
  *   server ran under: a server switched off and on, edited or replaced has another one, and its tools are not restored.
  * - Servers connect in the background. A search waits for all of them, bounded, and names each one it could not read.
  * - pi's MCP extension runs behind `watchMcp`, the only way to its readiness and reconnect without a copy of it.
  * `decisions/2026/12/22/harness-tool-discovery.md`. The pi module is never imported here: only types.
  */
+import type { HarnessToolChoice } from "../../shared/harness-context-choices";
 import { harnessMcpNamespace, type HarnessMcpProblem } from "../../shared/harness-mcp";
 import { TOOL_LOAD_TOOL, TOOL_SEARCH_TOOL, TOOL_UNLOAD_TOOL } from "./approvals";
 import { tokensOf } from "./context-tokens";
@@ -23,6 +24,9 @@ type CommandHandler = (args: string, ctx: unknown) => Promise<void>;
 export const DISCOVERY_TOOLS: readonly string[] = [TOOL_SEARCH_TOOL, TOOL_LOAD_TOOL, TOOL_UNLOAD_TOOL];
 /** The hidden message that names tools the model had and this run does not declare. */
 export const TOOLS_GONE_TYPE = "dev3.tools-gone";
+
+/** The user's click on a tool in the Context tab, applied before the message it went out with. */
+export const TOOL_CHOICE_TYPE = "dev3.tool-choice";
 
 export const MAX_QUERIES = 8;
 export const DEFAULT_RESULTS = 5;
@@ -62,9 +66,19 @@ interface GoneRecord {
 	back: string[];
 }
 
+interface ToolChoiceRecord {
+	id: string;
+	tool: string;
+	/** Null: the server was not on for that message, so the click changed nothing. */
+	loaded: boolean | null;
+	server: string;
+	approval?: string;
+}
+
 interface BranchEntry {
 	type: string;
 	customType?: string;
+	data?: unknown;
 	details?: unknown;
 	message?: { role?: string; toolName?: string; details?: unknown; toolsAdded?: { name: string }[]; toolsRemoved?: { name: string }[] };
 }
@@ -74,10 +88,27 @@ function oneLine(text: string, max: number): string {
 	return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
+function choiceOf({ type, customType, data }: BranchEntry): ToolChoiceRecord | null {
+	return type === "custom" && customType === TOOL_CHOICE_TYPE ? (data as ToolChoiceRecord) : null;
+}
+
+/** The tools whose newest click took them out. */
+function unloadedByUser(branch: readonly BranchEntry[]): Set<string> {
+	const last = new Map(branch.flatMap((entry) => {
+		const choice = choiceOf(entry);
+		return choice ? [[choice.tool, choice.loaded] as const] : [];
+	}));
+	return new Set([...last].filter(([, loaded]) => loaded === false).map(([tool]) => tool));
+}
+
 /** Every load on the branch that a later unload did not take back, with the consent it ran under. */
 export function replayLoads(branch: readonly BranchEntry[]): Map<string, LoadedTool> {
 	const loaded = new Map<string, LoadedTool>();
-	for (const { type, message } of branch) {
+	for (const entry of branch) {
+		const { type, message } = entry;
+		const choice = choiceOf(entry);
+		if (choice?.loaded) loaded.set(choice.tool, { server: choice.server, ...(choice.approval ? { approval: choice.approval } : {}) });
+		else if (choice?.loaded === false) loaded.delete(choice.tool);
 		if (type !== "message" || message?.role !== "toolResult") continue;
 		if (message.toolName !== TOOL_LOAD_TOOL && message.toolName !== TOOL_UNLOAD_TOOL) continue;
 		const record = (message.details as { tools?: ToolLoadRecord } | undefined)?.tools;
@@ -163,6 +194,7 @@ export class ToolDiscovery {
 	/** Definitions as the last search showed them, to say when one changed before its load. */
 	private readonly seen = new Map<string, string>();
 	private change: GoneRecord = { gone: [], back: [] };
+	private byUser = new Set<string>();
 	/** Loads and unloads run one at a time, in the order the model wrote them. */
 	private queue: Promise<unknown> = Promise.resolve();
 
@@ -284,6 +316,16 @@ export class ToolDiscovery {
 		return this.options.launches.length ? { [SERVERS_SECTION]: serversSection(this.options.launches) } : {};
 	}
 
+	/** The user's clicks since the last message, each written to the branch once; `start` then replays them. */
+	applyChoices(session: { getBranch(): readonly unknown[]; appendCustomEntry(type: string, data: unknown): unknown }, choices: Readonly<Record<string, HarnessToolChoice>>): void {
+		const done = new Set((session.getBranch() as readonly BranchEntry[]).flatMap((entry) => choiceOf(entry)?.id ?? []));
+		for (const [tool, { id, loaded, server }] of Object.entries(choices)) {
+			if (done.has(id)) continue;
+			const launch = this.options.launches.find((each) => each.name === server);
+			session.appendCustomEntry(TOOL_CHOICE_TYPE, { id, tool, server, loaded: loaded && !launch ? null : loaded, ...(launch?.approval ? { approval: launch.approval } : {}) } satisfies ToolChoiceRecord);
+		}
+	}
+
 	/**
 	 * Before the turn's first request: the loaded set as the branch has it, and a bounded wait for its servers, so a tool
 	 * the model holds is not withdrawn and declared again each turn. `alsoNeeded`: tools of an approved parked batch.
@@ -300,6 +342,7 @@ export class ToolDiscovery {
 			this.syncAll();
 		}
 		const active = new Set(this.api?.getActiveTools() ?? []);
+		this.byUser = unloadedByUser(branch);
 		this.change = {
 			gone: declaredTools(branch, (name) => name.startsWith("mcp__") || this.mcpTools.has(name)).filter((name) => !active.has(name)),
 			back: toldGone(branch).filter((name) => active.has(name)),
@@ -506,7 +549,11 @@ export class ToolDiscovery {
 		const why = this.options.launches.length
 			? `Their server is unavailable, was turned off or approved anew, or its tools now load on demand. If you still need them, use ${TOOL_SEARCH_TOOL} and ${TOOL_LOAD_TOOL}.`
 			: "No MCP server is on for this chat now.";
-		const lines = [...(gone.length ? [`No longer declared to you: ${listed(gone)}. ${why}`] : []), ...(back.length ? [`Declared to you again: ${listed(back)}.`] : [])];
+		const [taken, lost] = [gone.filter((name) => this.byUser.has(name)), gone.filter((name) => !this.byUser.has(name))];
+		const lines = [
+			...(taken.length ? [`The user unloaded these tools to save context: ${listed(taken)}. ${TOOL_LOAD_TOOL} brings one back if you need it.`] : []),
+			...(lost.length ? [`No longer declared to you: ${listed(lost)}. ${why}`] : []), ...(back.length ? [`Declared to you again: ${listed(back)}.`] : []),
+		];
 		return { customType: TOOLS_GONE_TYPE, content: `[dev3] ${lines.join("\n")}`, display: false, details: change };
 	}
 }

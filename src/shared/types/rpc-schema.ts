@@ -3,7 +3,7 @@ import type { AgentClosedTaskPayload } from "../agent-closed-task";
 import type { AutoHibernateSuggestion } from "../auto-hibernate";
 import type { InterfaceOnboardingRequest, InterfaceOnboardingResponse } from "../interface-onboarding";
 import type { RPCSchema } from "electrobun/bun";
-import type { HarnessMcpImportListing, HarnessMcpOverview, HarnessMcpServerInput, HarnessMcpServerView, HarnessMcpTestResult } from "../harness-mcp";
+import type { HarnessMcpDiscovery, HarnessMcpImportListing, HarnessMcpOverview, HarnessMcpServerInput, HarnessMcpServerView, HarnessMcpTestResult } from "../harness-mcp";
 import type { PageMemoryCounters } from "../page-memory";
 import type { RestartWaitState } from "../restart-wait";
 import type { ConversationMatch } from "../conversation-search-core";
@@ -39,6 +39,7 @@ import type { AwsProfileList } from "../aws-profiles";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
 import type { HarnessContextManifest } from "../harness-context";
+import type { HarnessContextChange, HarnessContextChoicesState } from "../harness-context-choices";
 import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../harness-history-search";
 import type { HarnessContextBudgets } from "../harness-context-budget";
 import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
@@ -278,6 +279,11 @@ export type AppRPCSchema = {
 				response: HarnessMcpImportListing;
 			};
 			/** Adds the chosen candidates, off. Desktop only. */
+			/** Names of the servers other apps have set up; nothing of what they run. Desktop only. */
+			discoverHarnessMcpServers: {
+				params: void;
+				response: HarnessMcpDiscovery;
+			};
 			importHarnessMcpServers: {
 				params: { keys: string[] };
 				response: HarnessMcpServerView[];
@@ -964,6 +970,15 @@ export type AppRPCSchema = {
 				response: string | null;
 			};
 			/** What the conversation's newest turn put in the model's context (the Context tab); null before the first turn. */
+			/** What the user changed in this chat's context, and what its newest message went out with. */
+			getHarnessContextChoices: {
+				params: { projectId: string; taskId: string };
+				response: HarnessContextChoicesState;
+			};
+			changeHarnessContext: {
+				params: { projectId: string; taskId: string; change: HarnessContextChange };
+				response: HarnessContextChoicesState;
+			};
 			getHarnessContext: {
 				params: { taskId: string; projectId: string };
 				response: HarnessContextManifest | null;

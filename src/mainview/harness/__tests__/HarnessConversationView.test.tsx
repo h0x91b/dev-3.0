@@ -7,6 +7,7 @@ import HarnessConversationView, { type AgentMessageProps, _resetAnswerDrafts, sa
 import { mergedToolSteps } from "../transcript-rows";
 import { HarnessReplyMarkdown, remoteImageUrl } from "../../components/pr-review/markdown";
 import { ToolCard } from "../HarnessBlocks";
+import { openContextLimits } from "../open-context-limits";
 import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta, endThinking } from "../useHarnessConversation";
@@ -30,6 +31,7 @@ const request = vi.hoisted(() => ({
 	abortHarnessToolCall: vi.fn(),
 	retryHarnessTurn: vi.fn(),
 	listHarnessModels: vi.fn(),
+	listHarnessMcpServers: vi.fn(async (): Promise<unknown> => ({ servers: [], baseEnv: [] })),
 	setHarnessModel: vi.fn(),
 	setHarnessMode: vi.fn(),
 	setHarnessThinkingLevel: vi.fn(),
@@ -1010,6 +1012,38 @@ describe("HarnessConversationView", () => {
 		expect(screen.getByTestId("harness-stream").className).toContain(HARNESS_COLUMN);
 		expect(card.closest("[data-phase]")).toHaveAttribute("data-phase", "you");
 		expect(card.className).toContain(HARNESS_MEASURE);
+	});
+
+	it("leads from the settings panel to the MCP servers in Settings, counting them only once it opens", async () => {
+		request.listHarnessMcpServers.mockResolvedValue({ servers: [{ state: "on" }, { state: "on" }, { state: "changed" }, { state: "off" }], baseEnv: [] });
+		renderView();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		expect(request.listHarnessMcpServers).not.toHaveBeenCalled();
+		fireEvent.click(screen.getByTestId("harness-settings-chip"));
+		const row = screen.getByTestId("harness-settings-mcp");
+		await waitFor(() => expect(row).toHaveTextContent("MCP servers2 on, 1 changed"));
+		const opened: unknown[] = [];
+		const onOpen = (e: Event) => opened.push((e as CustomEvent).detail);
+		window.addEventListener("dev3:openSettingsSection", onOpen);
+		fireEvent.click(row);
+		window.removeEventListener("dev3:openSettingsSection", onOpen);
+		expect(opened).toEqual([{ section: "extensions", anchor: "harness-mcp-servers" }]);
+	});
+
+	it("opens the context limits when the Context tab of the same task asks", async () => {
+		const context = { standard: { target: 160_000, cleanup: 350_000, compact: 400_000, ceiling: 600_000 }, most: 600_000, mostFrom: "dev3", pi: { off: false, reserve: null } };
+		request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-markdown", name: "Fake markdown", contextWindow: 600_000, context }]);
+		request.getHarnessConversation.mockResolvedValue(conversation({ composer: { ...conversation().composer, contextBudgets: { shared: null, chat: null } } }));
+		renderView();
+		const chip = await screen.findByTestId("harness-settings-chip");
+		await waitFor(() => expect(chip).toHaveTextContent("Fake markdown"));
+		openContextLimits("another-task");
+		await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+		expect(chip).toHaveAttribute("aria-expanded", "false");
+		openContextLimits(ids.taskId);
+		await waitFor(() => expect(chip).toHaveAttribute("aria-expanded", "true"));
+		expect(screen.getByTestId("harness-limits-apply")).toBeInTheDocument();
+		await waitFor(() => expect(screen.getByTestId("harness-settings-back")).toHaveFocus());
 	});
 
 	it("lists models when it opens and on every chip open, names the model once listed, and says when a pick is not saved", async () => {

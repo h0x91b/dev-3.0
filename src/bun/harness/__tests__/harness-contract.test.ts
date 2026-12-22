@@ -14,7 +14,8 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { HarnessContextManifest } from "../../../shared/harness-context";
+import type { HarnessContextItem, HarnessContextManifest } from "../../../shared/harness-context";
+import type { HarnessContextChoicesState } from "../../../shared/harness-context-choices";
 import { type LedgerRecord, unfinishedRuns } from "../ledger";
 import type { HarnessConversation, HarnessConversationEvent, HarnessParkedCall, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
@@ -109,6 +110,7 @@ const SCENARIOS = [
 	"context-fold-topic",
 	"abort-compact-fold",
 	"skill-lifecycle",
+	"context-choices",
 	"composer-commands",
 	"thinking-level",
 	"edit-message",
@@ -125,6 +127,7 @@ const SCENARIOS = [
 	"agent-steer",
 	"mcp",
 	"mcp-discovery",
+	"tool-choices",
 	"mcp-payload",
 	"task-watch",
 	"task-watch-obligations",
@@ -3694,6 +3697,54 @@ describe("MCP servers the user approved (decisions/2026/12/21/harness-mcp-server
 	});
 });
 
+describe("the user's clicks on MCP tools (decisions/2026/12/22/harness-context-choices.md)", () => {
+	interface ToolTurn { outcome: string; declared: string[][]; raw: string; results: string[]; reached: number; listed: string[] }
+	const turnOf = (name: string) => output<Record<string, ToolTurn>>("tool-choices")[name];
+	const ISSUE = "mcp__tracker__create_issue";
+	const QUERY = "mcp__metrics__query_range";
+
+	it("declares a tool the user loaded from the next message's first request, and lists it as loaded", () => {
+		const loaded = turnOf("loaded");
+		expect(loaded.outcome).toBe("settled");
+		expect(loaded.declared[0]).toEqual([ISSUE]);
+		expect(loaded.reached).toBe(2);
+		expect(loaded.listed).toEqual([`${QUERY} loaded`, `${ISSUE} loaded`, "mcp__tracker__list_issues"]);
+	});
+
+	it("applies a click once: it outlives a restart, and does not undo what the agent did later", () => {
+		expect(turnOf("restarted").declared[0]).toEqual([QUERY, ISSUE]);
+		expect(turnOf("agentUnloaded").declared[0]).toEqual([QUERY]);
+	});
+
+	it("takes an unloaded tool out of the very next request, keeps its results and says the user did it", () => {
+		const out = turnOf("userUnloaded");
+		expect(out.declared[0]).toEqual([]);
+		expect(out.raw).toContain(`The user unloaded these tools to save context: ${QUERY}`);
+		expect(out.raw).toContain("metrics ran query_range");
+		expect(out.declared[out.declared.length - 1]).toEqual([QUERY]);
+		expect(out.reached).toBe(1);
+		expect(turnOf("agentReloaded").declared[0]).toEqual([QUERY]);
+		expect(turnOf("userReloaded").declared[0]).toEqual([QUERY, ISSUE]);
+	});
+
+	it("neither finds nor calls a tool of a server that is off here, and brings it back with the server", () => {
+		const off = turnOf("serverOff");
+		expect(off.declared.flat()).not.toContain(ISSUE);
+		expect(off.results.join("\n")).not.toContain(`- ${ISSUE}`);
+		expect(off.reached).toBe(0);
+		expect(turnOf("serverBack").declared[0]).toEqual([QUERY, ISSUE]);
+	});
+
+	it("binds a click to the consent it ran under, and to its own chat", () => {
+		expect(turnOf("newConsent").declared[0]).toEqual([QUERY]);
+		expect(turnOf("other").declared[0]).toEqual([]);
+		expect(turnOf("whileOff").declared[0]).toEqual([]);
+		expect(turnOf("afterOff").declared[0]).toEqual([]);
+		expect(turnOf("foreign").declared.flat()).toEqual([]);
+		expect(turnOf("foreign").listed).toEqual([]);
+	});
+});
+
 describe("MCP tools on demand (decisions/2026/12/22/harness-tool-discovery.md)", () => {
 	interface DiscoveryTurn {
 		outcome: string;
@@ -4187,6 +4238,113 @@ describe("skill lifecycle: what each operation really sends", () => {
 		expect(stopped).toBe("aborted");
 		expect(resumed.tools[0]).toContain("already loaded");
 		for (const raw of resumed.raw) expect(copies(raw, bodies.alpha)).toBe(1);
+	});
+});
+
+describe("context choices: what a click in the Context tab makes the next request carry", () => {
+	type Turn = { outcome: string; error: string | null; tools: string[]; raw: string[][]; system: string[]; schemas: string[]; skills: HarnessContextItem[][] };
+	type Out = {
+		bodies: Record<"alpha" | "beta" | "gamma" | "secret", string>; filesUnchanged: boolean; image: string; main: Turn[]; stored: string; transcript: string[];
+		retried: Turn; pins: Turn[]; hidden: Turn; userOnly: Turn; foreign: Turn; edited: Turn; states: Record<string, HarnessContextItem[]>;
+		host: { loaded: string[][]; during: string[][]; waiting: unknown; next: string[][]; other: string[][]; afterRestart: HarnessContextChoicesState; fresh: string[][]; context: HarnessContextManifest };
+	};
+	const out = () => output<Out>("context-choices");
+	const inJson = (text: string) => JSON.stringify(text).slice(1, -1);
+	const copies = (raw: string[], body: string) => raw.join("\n").split(inJson(body)).length - 1;
+	const RULE = "The alpha rule number 7: check it";
+	const skill = (items: HarnessContextItem[], name: string) => items.find((item) => item.name === name)?.skill;
+
+	it("takes every copy of a text out of the very next request, and keeps the user's words, the image and the other skill", () => {
+		const { main, bodies } = out();
+		expect(main.map((turn) => [turn.outcome, turn.error])).toEqual(main.map(() => ["settled", null]));
+		const before = main[0].raw[main[0].raw.length - 1];
+		// The user's own /skill and the agent's `cat`; a partial read holds some of the rules on top.
+		expect([copies(before, bodies.alpha), copies(before, bodies.beta), copies(before, bodies.gamma)]).toEqual([2, 1, 1]);
+		for (const raw of [...main[1].raw, ...main[2].raw]) {
+			expect([copies(raw, bodies.alpha), copies(raw, RULE), copies(raw, bodies.beta), copies(raw, bodies.gamma)]).toEqual([0, 0, 1, 0]);
+			const text = raw.join("\n");
+			// The fake model takes no images: pi's stand-in shows the attachment is still on the message.
+			for (const kept of ["OWN-WORDS stay", "BEFORE-CAT", "AFTER-CAT", "(image omitted"]) expect(text, kept).toContain(kept);
+		}
+	});
+
+	it("adds nothing after that: each request extends the last one, across a restart", () => {
+		const requests = out().main.slice(1, 3).flatMap((turn) => turn.raw);
+		for (let i = 1; i < requests.length; i++) expect(requests[i].slice(0, requests[i - 1].length), `request ${i}`).toEqual(requests[i - 1]);
+	});
+
+	it("leaves the stored history whole: the file and the chat still show what was said", () => {
+		const { stored, transcript, bodies, image, filesUnchanged } = out();
+		expect(stored).toContain(image);
+		expect(stored.split(inJson(bodies.alpha)).length - 1).toBeGreaterThanOrEqual(2);
+		expect(transcript[0]).toContain("OWN-WORDS stay");
+		expect(transcript[0]).not.toContain("[dev3]");
+		expect(filesUnchanged).toBe(true);
+	});
+
+	it("lets the agent load the text again, and an old click never takes that copy", () => {
+		const { main, bodies } = out();
+		expect(main[3].tools[0]).toContain("Loaded alpha");
+		expect(main[4].raw.map((raw) => copies(raw, bodies.alpha))).toEqual([1]);
+	});
+
+	it("goes on with a reply that never came without the text", () => {
+		const { retried, bodies } = out();
+		expect(retried.outcome).toBe("settled");
+		expect(retried.raw.length).toBeGreaterThan(0);
+		for (const raw of retried.raw) expect([copies(raw, bodies.alpha), copies(raw, RULE), copies(raw, bodies.beta), copies(raw, bodies.gamma)]).toEqual([0, 0, 1, 0]);
+	});
+
+	it("puts a text the user pinned back after a cleanup, and not once it is unpinned; load and unload work again", () => {
+		const { pins, bodies } = out();
+		expect(pins.map((turn) => turn.raw.map((raw) => copies(raw, bodies.alpha)))).toEqual([[1], [1], [1], [0], [1], [0]]);
+	});
+
+	it("takes a skill off the agent's list and refuses its load, and loads a user-only one for the user", () => {
+		const { hidden, userOnly, main, bodies } = out();
+		expect(main[0].system[0]).toContain("Synthetic beta skill");
+		for (const system of hidden.system) expect(system).not.toContain("Synthetic beta skill");
+		expect(hidden.system[0]).toContain("Synthetic alpha skill");
+		expect(hidden.tools[0]).toContain("the user hid it");
+		expect(userOnly.raw.map((raw) => copies(raw, bodies.secret))).toEqual([1]);
+	});
+
+	it("works the same on someone else's code with the user's own skills", () => {
+		const { foreign, bodies } = out();
+		expect(foreign.outcome).toBe("settled");
+		expect(foreign.raw.map((raw) => copies(raw, bodies.alpha))).toEqual([1]);
+	});
+
+	it("applies to the branch an edit makes", () => {
+		const { edited, bodies } = out();
+		expect(edited.outcome).toBe("settled");
+		expect(edited.raw.map((raw) => copies(raw, bodies.alpha))).toEqual([0]);
+	});
+
+	it("reports each skill's state after the turn", () => {
+		const { states } = out();
+		expect(skill(states.choices, "alpha")).toMatchObject({ source: "global", text: "loaded" });
+		expect(skill(states.choices, "beta")).toMatchObject({ text: "loaded", pinned: true });
+		expect(skill(states.choices, "gamma")).toMatchObject({ text: "none" });
+		expect(skill(states.choices, "gamma")).not.toHaveProperty("present");
+		expect(skill(states.hidden, "beta")).toMatchObject({ hidden: true, text: "none" });
+		expect(skill(states["user-only"], "secret")).toMatchObject({ userOnly: true, text: "loaded" });
+	});
+
+	it("holds a click made during a turn for the next message, in this chat only", () => {
+		const { host, bodies } = out();
+		expect(host.loaded.map((raw) => copies(raw, bodies.alpha))).toEqual([1, 1]);
+		expect(host.during.map((raw) => copies(raw, bodies.alpha))).toEqual([1, 1]);
+		expect(host.waiting).toMatchObject({ skills: [{ skill: "alpha", text: "unloaded" }] });
+		expect(host.next.map((raw) => copies(raw, bodies.alpha))).toEqual([0]);
+		expect(host.other.map((raw) => copies(raw, bodies.alpha))).toEqual([1]);
+	});
+
+	it("starts a new conversation without the old one's texts, with the skill still off its list", () => {
+		const { host, bodies } = out();
+		expect(host.afterRestart.chosen).toMatchObject({ hiddenSkills: ["beta"], skills: {} });
+		for (const raw of host.fresh) expect(copies(raw, bodies.alpha)).toBe(0);
+		expect(skill(host.context.items, "beta")).toMatchObject({ hidden: true });
 	});
 });
 

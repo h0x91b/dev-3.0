@@ -1042,6 +1042,10 @@ const harness = {
 	"harness.mcp.turnNote_other": "{count} MCP-сервера были недоступны в этом ходе",
 	"harness.mcp.turnPending": "{name}: ещё подключался, когда ход закончился",
 	"harness.mcp.openSettings": "Открыть настройки MCP",
+	"harness.mcp.rowTitle": "Настройки → Расширения → MCP-серверы",
+	"harness.mcp.rowOn": "включено {on}",
+	"harness.mcp.rowOnChanged": "включено {on}, изменилось {changed}",
+	"harness.mcp.found.choose": "Выбрать, что импортировать…",
 } as const;
 
 export default harness;

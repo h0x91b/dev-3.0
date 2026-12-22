@@ -5,7 +5,7 @@
  * `decisions/2026/12/21/harness-mcp-servers.md`.
  */
 import { dev3FallbackAccount } from "../../shared/harness-accounts";
-import type { HarnessMcpImportListing, HarnessMcpOverview, HarnessMcpServerInput, HarnessMcpServerView, HarnessMcpTestResult } from "../../shared/harness-mcp";
+import type { HarnessMcpDiscovery, HarnessMcpImportListing, HarnessMcpOverview, HarnessMcpServerInput, HarnessMcpServerView, HarnessMcpTestResult } from "../../shared/harness-mcp";
 import { harnessAccount, listHarnessAccounts } from "../harness/accounts";
 import { harnessMcpStore } from "../harness/mcp-store";
 import { redactSecrets } from "../harness/mcp-servers";
@@ -40,6 +40,12 @@ async function removeHarnessMcpServer(params: { name: string }): Promise<void> {
 	await harnessMcpStore().remove(params.name);
 }
 
+/** Read when a list opens, unasked, so it says names only; adding one still goes through Import and its review. */
+async function discoverHarnessMcpServers(): Promise<HarnessMcpDiscovery> {
+	desktopOnly("Finding MCP servers of other apps");
+	return harnessMcpStore().discover();
+}
+
 async function listHarnessMcpImports(): Promise<HarnessMcpImportListing> {
 	desktopOnly("Importing MCP servers");
 	return harnessMcpStore().importCandidates();
@@ -71,6 +77,7 @@ export const harnessMcpHandlers = {
 	approveHarnessMcpServer,
 	disableHarnessMcpServer,
 	removeHarnessMcpServer,
+	discoverHarnessMcpServers,
 	listHarnessMcpImports,
 	importHarnessMcpServers,
 	testHarnessMcpServer,

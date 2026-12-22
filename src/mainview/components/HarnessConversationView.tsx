@@ -27,7 +27,8 @@ import { clockMinute, gutterSpeakers, gutterTimes, type RowGlyph, StreamRow } fr
 import { FixedToolsContext, type ToolGroupCall, ToolStep, type ToolStepChoice, type ToolStepChoices, ToolStepChoicesContext } from "../harness/ToolStep";
 import { type CallOutcome, fixedCalls } from "../harness/tool-outcome";
 import { TaskRefText } from "./TaskRefText";
-import { OPEN_SETTINGS_SECTION_EVENT, type OpenSettingsSectionDetail, type Route } from "../state";
+import type { Route } from "../state";
+import { openMcpSettings } from "../harness/mcp-settings";
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import { HarnessReplyMarkdown } from "./pr-review/markdown";
 import { accountDividers, modelDividers } from "../harness/model-dividers";
@@ -551,8 +552,6 @@ export function sameOwnTools(prev: AgentMessageProps, next: AgentMessageProps): 
 	return next.blocks.every((block) => block.kind !== "tool" || prev.tools[block.id] === next.tools[block.id]);
 }
 
-const MCP_SETTINGS: OpenSettingsSectionDetail = { section: "extensions", anchor: "harness-mcp-servers" };
-
 /** Approved MCP servers a turn could not use: one actionable line each, never the whole turn failing. */
 export function McpTurnNote({ problems }: { problems: HarnessMcpProblem[] }) {
 	const t = useT();
@@ -568,7 +567,7 @@ export function McpTurnNote({ problems }: { problems: HarnessMcpProblem[] }) {
 			</ul>
 			<button
 				type="button"
-				onClick={() => window.dispatchEvent(new CustomEvent<OpenSettingsSectionDetail>(OPEN_SETTINGS_SECTION_EVENT, { detail: MCP_SETTINGS }))}
+				onClick={openMcpSettings}
 				className="text-accent hover:text-accent-emphasis underline underline-offset-2"
 			>
 				{t("harness.mcp.openSettings")}
