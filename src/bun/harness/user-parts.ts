@@ -225,3 +225,18 @@ export function pastedTextOf(message: { text: string; at: string }, ledger: read
 	}
 	return null;
 }
+
+/** One stored user message as its recorded turn sent it, with its pasted texts: what the history search reads. */
+export function userPartsReader(ledger: readonly LedgerRecord[], log: ReadonlyMap<string, InboxLogRecord>): (message: UserMessage) => { message: UserMessage; pastes: string[] } {
+	const turns = recordedTurns(ledger, log);
+	return (message) => {
+		const at = Date.parse(message.at);
+		for (let index = turns.length - 1; index >= 0; index--) {
+			const turn = turns[index];
+			if (!inWindow(at, turn)) continue;
+			const split = turn.split(message);
+			if (split) return { message: split, pastes: (turn.pastes && splitComposedPrompt(message.text, turn.pastes)?.pastes) || [] };
+		}
+		return { message, pastes: [] };
+	};
+}

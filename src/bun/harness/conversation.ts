@@ -77,6 +77,8 @@ import { readHistoryPage } from "./history-index";
 import { replyTurns, turnMarkdown } from "../../shared/harness-reply-markdown";
 import { type HarnessHistoryPage, type HistoryAnchor, MAX_WINDOW_CHARS, messageChars } from "../../shared/harness-history";
 import { findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript, readHarnessTranscriptFile, TRANSCRIPT_MESSAGE_LIMIT, readHarnessUsage, readStoredToolCalls, readUserMessageImage, readUserMessageText, type StoredToolCall } from "./transcript";
+import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../../shared/harness-history-search";
+import { cancelHistorySearch, searchHistory } from "./history-search";
 import { BUNDLED_PI_SESSION_VERSION, readSessionHeaderVersion, versionRefusal } from "./versions";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
@@ -1423,6 +1425,17 @@ export class HarnessConversations {
 		const live = entryId === undefined ? this.turns.get(task.id)?.subagents.get(subagentId) : undefined;
 		const file = (live && liveSubagentSessionFile(dir, live)) || (await findSubagentSessionFile(dir, harnessSessionId(task.id, readLedger(dir)), subagentId, entryId));
 		return file ? readHarnessTranscriptFile(file) : null;
+	}
+
+	/** Messages of the chat's current session that hold `query`: only the host names the folder and the session. */
+	async searchHistory(project: StorageProject & { id: string }, task: ConversationTask, search: Pick<HarnessHistorySearchParams, "view" | "query" | "start" | "limit">): Promise<HarnessHistorySearchResult> {
+		this.assertEnabled();
+		const dir = this.dir(project, task.id);
+		return searchHistory({ ...search, view: `${task.id}\n${search.view}`, dir, sessionId: harnessSessionId(task.id, readLedger(dir)) });
+	}
+
+	cancelHistorySearch(task: ConversationTask, view: string): void {
+		cancelHistorySearch(`${task.id}\n${view}`);
 	}
 
 	/** One image the user attached to message `entryId`, as a data URL; null when gone. */

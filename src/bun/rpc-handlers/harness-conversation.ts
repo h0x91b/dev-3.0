@@ -7,6 +7,7 @@ import { afterChoices, inChoiceOrder } from "../harness/choice-order";
 import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
 import type { HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { HISTORY_PAGE_MESSAGES, type HarnessHistoryPage, type HistoryAnchor, MAX_WINDOW_MESSAGES } from "../../shared/harness-history";
+import { type HarnessHistorySearchParams, MAX_HISTORY_QUERY_CHARS } from "../../shared/harness-history-search";
 import { ACTIVE_STATUSES, type HarnessSkillList, type Project, type Task } from "../../shared/types";
 import * as data from "../data";
 import { isOwnHarnessEnabled } from "../harness-visibility";
@@ -456,6 +457,16 @@ export const harnessConversationHandlers = {
 	async getHarnessContext(params: { projectId: string; taskId: string }) {
 		const { project, task } = await harnessTask(params);
 		return conversations.context(project, task);
+	},
+	async searchHarnessHistory(params: HarnessHistorySearchParams) {
+		const { project, task } = await harnessTask(params);
+		const whole = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined);
+		if (typeof params.view !== "string" || !params.view || params.view.length > 200 || typeof params.query !== "string") throw new Error("A search names its view and its text");
+		return conversations.searchHistory(project, task, { view: params.view, query: params.query.slice(0, MAX_HISTORY_QUERY_CHARS), start: whole(params.start), limit: whole(params.limit) });
+	},
+	async cancelHarnessHistorySearch(params: { projectId: string; taskId: string; view: string }) {
+		const { task } = await harnessTask(params);
+		if (typeof params.view === "string") conversations.cancelHistorySearch(task, params.view);
 	},
 	async getHarnessUsage(params: { projectId: string; taskId: string }) {
 		const { project, task } = await harnessTask(params);
