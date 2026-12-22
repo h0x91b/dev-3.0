@@ -850,6 +850,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const ownQueued = queue.items.filter((item) => item.kind === "you");
 	const newestQueued = ownQueued.reduce<HarnessQueueItem | undefined>((newest, item) => (!newest || (item.at ?? "") >= (newest.at ?? "") ? item : newest), undefined);
 	const stashKeys = paletteShortcutKeys("harness-stash", isMac(), isRemote());
+	const sendKeys = ["harness-steer", "harness-queue"].map((id) => paletteShortcutKeys(id, isMac(), isRemote())).filter(Boolean).join(" / ");
 	const blindModel = chosenModel && !chosenModel.images ? chosenModel.name : null;
 	const payload = () => ({
 		...(images.length ? { images: images.map(({ data, mimeType }) => ({ data, mimeType })) } : {}),
@@ -1259,7 +1260,11 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		};
 	});
 
+	/** The key now held already did its work here: its repeats must not send the draft that comes back, nor move the focus. */
+	const pressSpent = useRef(false);
 	const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+		if (!e.repeat) pressSpent.current = false;
+		else if (pressSpent.current) return e.preventDefault();
 		if (suggesting && !e.nativeEvent.isComposing) {
 			// Shift+arrows select text here as in any field, the open menu included.
 			if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !e.shiftKey) {
@@ -1273,6 +1278,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 				// A command typed in full runs on Enter instead of being offered again.
 				if (!(e.key === "Enter" && chosen.insert.trim() === text.trim() && command)) {
 					e.preventDefault();
+					if (e.key === "Tab") pressSpent.current = true;
 					accept(chosen);
 					return;
 				}
@@ -1294,11 +1300,18 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			stashOrRestore();
 			return;
 		}
-		// Tab with a draft while the agent works: the message waits for after this run. An empty box keeps Tab for focus.
-		if (steering && !e.nativeEvent.isComposing && matchesShortcut(e.nativeEvent, "harness-queue", { typing: false })) {
-			e.preventDefault();
-			void enqueue();
-			return;
+		// Tab with a draft queues it for after the run, or sends it as Enter does when no run works. Nothing to send: Tab
+		// moves the focus. 229: WebKit's keydown that ends a composition. A Tab held since another control only passes by.
+		const composing = e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229;
+		if (!composing && !e.repeat && matchesShortcut(e.nativeEvent, "harness-queue", { typing: false })) {
+			const sendable = !running && (command ? canRun : canSend);
+			if (steering || sendable || (sending && hasDraft)) {
+				e.preventDefault();
+				pressSpent.current = true;
+				if (steering) void enqueue();
+				else if (sendable) void send();
+				return;
+			}
 		}
 		// typing: false — this box is the field; its own ↑ is meant for it, not left to typing.
 		const pullable = !editing && text === "" && images.length === 0 && pastes.length === 0 && !browses.has(taskId) ? newestQueued : undefined;
@@ -1468,6 +1481,9 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 						}}
 						onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
 						onKeyDown={onKeyDown}
+						onBlur={() => {
+							pressSpent.current = false;
+						}}
 						onPaste={onPaste}
 						aria-label={t("harness.composerLabel")}
 						aria-describedby={[hibernated ? sleepNoteId : "", editing ? "harness-editing-note" : "", error ? "harness-send-error" : ""].filter(Boolean).join(" ") || undefined}
@@ -1608,6 +1624,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 								type="button"
 								onClick={() => void send()}
 								disabled={!canSend && !canRun}
+								title={sendKeys}
 								className={`primary flex h-8 shrink-0 items-center gap-1.5 !rounded-full !px-3 !py-0 text-sm ${PILL_HIT_TARGET}`}
 								data-testid="harness-send"
 							>
@@ -1620,7 +1637,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 								onClick={() => void send()}
 								disabled={!canSend && !canRun}
 								aria-label={t("harness.send")}
-								title={t("harness.send")}
+								title={`${t("harness.send")} (${sendKeys})`}
 								className={`primary flex size-8 shrink-0 items-center justify-center !rounded-full !p-0 ${ROUND_HIT_TARGET}`}
 								data-testid="harness-send"
 							>

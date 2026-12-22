@@ -64,7 +64,7 @@ const keymap = {
 	"keymap.shortcut.harnessQueuePreview": "Preview a queued message's images and pasted text (dev3 Agent \"Up next\" tray)",
 	"keymap.shortcut.harnessQueueFlushRow": "Steer or send a queued message now (dev3 Agent \"Up next\" tray)",
 	"keymap.shortcut.harnessQueueMoveUp": "Move a queued message up (dev3 Agent \"Up next\" tray)",
-	"keymap.shortcut.harnessQueue": "Queue your message for after the agent's run (dev3 Agent chat, while it works)",
+	"keymap.shortcut.harnessQueue": "Send your message, or queue it for after the run while the agent works (dev3 Agent chat)",
 	"keymap.shortcut.harnessSteer": "Steer the working agent: it reads your message after its current step (dev3 Agent chat)",
 	"keymap.shortcut.reviewCommentSend": "Send the review comment to the agent",
 	"keymap.shortcut.mediaFrameBack": "Media viewer: step one frame back",

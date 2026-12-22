@@ -61,7 +61,7 @@ const keymap = {
 	"keymap.shortcut.harnessQueuePreview": "Просмотреть картинки и вставленный текст сообщения в очереди (лоток «Дальше» в dev3 Agent)",
 	"keymap.shortcut.harnessQueueFlushRow": "Направить или отправить сообщение из очереди сейчас (лоток «Дальше» в dev3 Agent)",
 	"keymap.shortcut.harnessQueueMoveUp": "Поднять сообщение в очереди (лоток «Дальше» в dev3 Agent)",
-	"keymap.shortcut.harnessQueue": "Поставить сообщение в очередь на после хода агента (чат dev3 Agent, пока он работает)",
+	"keymap.shortcut.harnessQueue": "Отправить сообщение, а пока агент работает — поставить в очередь на после хода (чат dev3 Agent)",
 	"keymap.shortcut.harnessSteer": "Подсказать работающему агенту: он прочтёт сообщение после текущего шага (чат dev3 Agent)",
 	"keymap.shortcut.reviewCommentSend": "Отправить комментарий из ревью агенту",
 	"keymap.shortcut.mediaFrameBack": "Просмотр медиа: кадр назад",
