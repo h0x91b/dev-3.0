@@ -51,7 +51,7 @@ import { codexModelCatalogArgs, modelRolesForAgent, orphanedRoleBindings, resolv
 import { writeCodexModelCatalog } from "./codex-model-catalog";
 import { loadModelCatalog } from "./model-catalog-store";
 import { ensureModelSidecar, preflightModelRoles } from "./model-sidecar";
-import { trustedAgyBinary } from "./agy-workspace-trust";
+import { isAgyWorkspaceTrusted } from "./agy-workspace-trust";
 import { CLAUDE_SKILL_NAMES } from "../shared/dev3-skill-names";
 import { CLAUDE_SKILL_BODY, CODEX_SKILL_BODY, GENERIC_SKILL_BODY, installClaudeConfigDir } from "./agent-skills";
 import { claudeLoginGitState, excludeClaudeRuntimeState, excludeDev3CreatedClaudeSettings, isGitTracked, noticeClaudeFolderFallback, type ClaudeFolderFallbackTarget } from "./claude-config-git";
@@ -753,9 +753,9 @@ export async function resolveAgentCommandDetails(
 	const launchCtx = !options?.skipSystemPrompt && !adapter.skillFamily && options?.protocolMode === "shared-folder"
 		? { ...described, taskDescription: withSharedFolderNotice(described.taskDescription) }
 		: described;
-	const trustedBinary = adapter.command === "agy" && options?.foreignCode && !options.setupPending && !options.reconnect
-		? await trustedAgyBinary(ctx.worktreePath, baseCmd)
-		: undefined;
+	const workspaceTrusted = adapter.command === "agy" && options?.foreignCode && !options.setupPending && !options.reconnect
+		? await isAgyWorkspaceTrusted(ctx.worktreePath)
+		: false;
 	const adapterOptions: AdapterLaunchOptions = {
 		opencodeProtocol: agent.opencodeProtocol,
 		resume: options?.resume,
@@ -777,7 +777,7 @@ export async function resolveAgentCommandDetails(
 				worktreeRealPath: await realWorktreePath(ctx.worktreePath),
 				accountHome: resolveAccountHome(),
 				trackRateLimits: options?.rateLimitTracking,
-				requireTrustPrompt: options?.foreignCode && !trustedBinary,
+				requireTrustPrompt: options?.foreignCode && !workspaceTrusted,
 			}
 			: undefined,
 		// The protocol reaches Claude as a file on every platform: Windows cannot
@@ -792,7 +792,7 @@ export async function resolveAgentCommandDetails(
 	// The adapter returns argv with the binary first; only the boundary knows the
 	// command line is about to be re-parsed by a wrapper script, so the binary is
 	// spelled as a command here rather than in six adapters.
-	const [binary, ...args] = adapter.launchArgs(trustedBinary ?? baseCmd, config, launchCtx, adapterOptions);
+	const [binary, ...args] = adapter.launchArgs(baseCmd, config, launchCtx, adapterOptions);
 	const command = [commandToken(binary ?? baseCmd), ...args].join(" ");
 	return adapter.command === "opencode" && agent.opencodeProtocol === "v2"
 		? { command, openCodeLaunch: buildOpenCodeLaunchSpec(config, launchCtx, adapterOptions) }

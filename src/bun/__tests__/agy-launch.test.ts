@@ -11,7 +11,6 @@ import { resolveAccountHome } from "../../shared/user-home";
 import { setSpawnOverride, spawnedCommands } from "./git-test-helpers";
 
 vi.mock("../spawn", async () => (await import("./git-test-helpers")).createSpawnMock());
-vi.mock("../which", () => ({ whichSync: () => "/bin/agy" }));
 
 // agy trusts a workspace only by its resolved path: `/tmp/x` is a miss, `/private/tmp/x` a hit.
 
@@ -79,25 +78,16 @@ describe("resolveAgentCommand for agy", () => {
 		expect(trusted(command)).toBeUndefined();
 	});
 
-	it("launches the resolved executable with trust whatever its version, never asking it", async () => {
+	it("trusts a clean foreign workspace without ever invoking the CLI", async () => {
 		git("init", "-q");
 		git("commit", "--allow-empty", "-qm", "base");
 		setOriginHead();
-		const agent = { ...AGY, agentFamily: "agy" as const, baseCommand: "/opt/tools/reviewer" };
-		const probed = vi.fn();
-		setSpawnOverride(cmd => {
-			if (cmd[0] === agent.baseCommand) probed(cmd);
-			return undefined;
-		});
 		const start = spawnedCommands.length;
-		const verified = await resolveAgentCommand(agent, undefined, ctx(real), { foreignCode: true });
-		expect(verified).toContain(agent.baseCommand);
-		expect(trusted(verified)).toEqual([realpathSync(real)]);
-		expect(probed).not.toHaveBeenCalled();
-		expect(spawnedCommands.slice(start).flat()).not.toContain("--version");
-
-		const relative = { ...agent, baseCommand: "dev3-missing-agy-binary" };
-		expect(trusted(await resolveAgentCommand(relative, undefined, ctx(real), { foreignCode: true }))).toBeUndefined();
+		const command = await resolveAgentCommand(AGY, undefined, ctx(real), { foreignCode: true });
+		expect(trusted(command)).toEqual([realpathSync(real)]);
+		const spawned = spawnedCommands.slice(start);
+		expect(new Set(spawned.map(cmd => cmd[0]))).toEqual(new Set(["git"]));
+		expect(spawned.flat()).not.toContain("--version");
 	});
 
 	it("checks the project base again on each foreign launch, including ignored workspace files", async () => {

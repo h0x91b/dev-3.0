@@ -1,6 +1,6 @@
 # Check Antigravity workspace trust at launch
 
-Superseded on 2026-12-22 by `decisions/2026/12/22/agy-review-trust-any-cli-version.md`: the grant no longer depends on the CLI version.
+Superseded on 2026-12-22 by `decisions/2026/12/22/agy-review-trust-any-cli-version.md`: the grant no longer depends on the CLI version, and the launch no longer swaps in a resolved executable.
 
 ## Context
 

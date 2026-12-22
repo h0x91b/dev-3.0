@@ -6,7 +6,7 @@
 
 ## Decision
 
-`trustedAgyBinary` in `src/bun/agy-workspace-trust.ts` no longer runs `--version`. It still resolves the absolute executable that is launched, and it keeps every workspace check: configuration paths compared to `origin/HEAD`, root instructions compared to the merge base, local and ignored files, generated agy files, and pending setup. The grant stays session-only and applies only to foreign-code launches.
+`isAgyWorkspaceTrusted` in `src/bun/agy-workspace-trust.ts` only verifies the workspace: it no longer runs `--version`, resolves the executable or swaps it, so the launch uses the configured command as any other launch does. It keeps every workspace check: configuration paths compared to `origin/HEAD`, root instructions compared to the merge base, local and ignored files, and generated agy files. The session-only `trustedWorkspaces` grant applies to every agy launch and only this verification gate is specific to foreign-code launches, where the caller, `resolveAgentCommandDetails` in `src/bun/agents.ts`, also withholds the grant on pending setup and on reconnect.
 
 ## Risks
 

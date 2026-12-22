@@ -1,9 +1,8 @@
 import { lstat, readFile } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import { agyHookDialect, mergeAgyHooks, serializeHookSettings } from "../shared/agent-hooks";
 import { resolveAccountHome } from "../shared/user-home";
 import { spawn } from "./spawn";
-import { whichSync } from "./which";
 import { buildAgySkillContent } from "./agent-skills";
 
 const workspaceDirs = [".agents", ".agent", "_agents", "_agent", ".gemini", ".antigravity"];
@@ -15,8 +14,8 @@ const instructions = [":(icase,literal)AGENTS.md", ":(icase,literal)GEMINI.md"];
 const configPaths = [...executablePaths, ...instructions];
 const rootPaths = [...directories, ...files, "AGENTS.md", "GEMINI.md"].map(path => `:(icase,literal)${path}`);
 
-async function probe(command: string[], cwd: string): Promise<string> {
-	const process = spawn(command, { cwd, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 5000 });
+async function git(cwd: string, ...args: string[]): Promise<string> {
+	const process = spawn(["git", ...args], { cwd, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 5000 });
 	const reader = (process.stdout as ReadableStream<Uint8Array>).getReader();
 	const decoder = new TextDecoder("utf-8", { fatal: true });
 	let output = "";
@@ -35,50 +34,46 @@ async function probe(command: string[], cwd: string): Promise<string> {
 	}
 }
 
-// Return the exact executable to launch so the pane's PATH cannot select a different executable.
-export async function trustedAgyBinary(worktreePath: string, command: string): Promise<string | undefined> {
-	if (!worktreePath) return;
-	const git = (...args: string[]) => probe(["git", ...args], worktreePath);
+export async function isAgyWorkspaceTrusted(worktreePath: string): Promise<boolean> {
+	if (!worktreePath) return false;
 	try {
-		const binary = command === "agy" ? whichSync(command) : command;
-		if (!binary || !isAbsolute(binary)) return;
 		// The task base can name the reviewed head, and the worktree can override project settings.
-		await git("remote", "get-url", "origin");
+		await git(worktreePath, "remote", "get-url", "origin");
 		const base = "refs/remotes/origin/HEAD";
-		const target = await git("symbolic-ref", base);
-		if (!target.startsWith("refs/remotes/origin/")) return;
-		if ((await git("rev-parse", "--show-prefix")).trim()) return;
+		const target = await git(worktreePath, "symbolic-ref", base);
+		if (!target.startsWith("refs/remotes/origin/")) return false;
+		if ((await git(worktreePath, "rev-parse", "--show-prefix")).trim()) return false;
 		const diff = ["diff", "--quiet", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none"];
-		await git(...diff, base, "HEAD", "--", ...executablePaths);
+		await git(worktreePath, ...diff, base, "HEAD", "--", ...executablePaths);
 		// Upstream-only edits to prose do not change the instructions supplied by the reviewed branch.
-		await git(...diff, `${base}...HEAD`, "--", ...instructions);
-		await git(...diff, "HEAD", "--", ...configPaths);
+		await git(worktreePath, ...diff, `${base}...HEAD`, "--", ...instructions);
+		await git(worktreePath, ...diff, "HEAD", "--", ...configPaths);
 
 		// Include ignored files. A clean diff cannot vouch for a symlink target or a nested repo.
-		const listed = await git("ls-files", "-z", "-v", "--stage", "--others", "--exclude-standard", "--", ...configPaths);
-		const ignored = await git("ls-files", "-z", "-v", "--others", "--ignored", "--exclude-standard", "--", ...rootPaths);
+		const listed = await git(worktreePath, "ls-files", "-z", "-v", "--stage", "--others", "--exclude-standard", "--", ...configPaths);
+		const ignored = await git(worktreePath, "ls-files", "-z", "-v", "--others", "--ignored", "--exclude-standard", "--", ...rootPaths);
 		for (const row of (listed + ignored).split("\0")) {
 			if (!row) continue;
 			if (/^H 100(644|755) [a-f0-9]+ 0\t/.test(row)) {
 				// Even an unchanged hook or plugin can invoke a script changed elsewhere in the PR.
 				const parts = row.slice(row.indexOf("\t") + 1).toLowerCase().split("/");
-				if (parts.some(part => workspaceDirs.includes(part) || part === ".mcp.json")) return;
+				if (parts.some(part => workspaceDirs.includes(part) || part === ".mcp.json")) return false;
 				continue;
 			}
-			if (!row.startsWith("? ")) return;
+			if (!row.startsWith("? ")) return false;
 			const entry = row.slice(2);
 			// Other harnesses write their own local hooks. agy does not load either file.
 			if (entry === ".codex/hooks.json" || entry === ".claude/settings.local.json") continue;
-			if (entry !== ".agents/hooks.json" && entry !== ".agents/skills/dev3/SKILL.md") return;
+			if (entry !== ".agents/hooks.json" && entry !== ".agents/skills/dev3/SKILL.md") return false;
 			const file = join(worktreePath, entry);
-			if (!(await lstat(file)).isFile()) return;
+			if (!(await lstat(file)).isFile()) return false;
 			const expected = entry === ".agents/hooks.json"
 				? serializeHookSettings(mergeAgyHooks({}, { dialect: agyHookDialect(resolveAccountHome()) }))
 				: buildAgySkillContent();
-			if (await readFile(file, "utf8") !== expected) return;
+			if (await readFile(file, "utf8") !== expected) return false;
 		}
-		return binary;
+		return true;
 	} catch {
-		return;
+		return false;
 	}
 }
