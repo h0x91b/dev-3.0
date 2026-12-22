@@ -1158,6 +1158,60 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	/**
+	 * A coordinator's day on a 120k window (soft 80 %, target 40 %): work fills it to about 82 %, then one batch per user
+	 * message clears it, with a new worker in the middle and an ordinary chat at about 55 % beside it.
+	 */
+	async "context-cleanup"() {
+		const WINDOW = 120_000;
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.cleanup = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: [{ id: "fake-coordinator", contextWindow: WINDOW }] };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		const model = { provider: "cleanup", id: "fake-coordinator" };
+		let worker = spawnWorker();
+		const turn = (sessionId: string, prompt: string) => observe(worker, request({ sessionId, prompt, model }));
+		const calibration = await turn("calibrate", "hello");
+		const base = Number(calibration.requests[0].raw.join("").length) / 4;
+		const newest = (observed: TurnObservation) => observed.requests.map((r) => r.meters[r.meters.length - 1]);
+		const lines: Record<string, string[][]> = { coordinator: [], ordinary: [] };
+		const sent: string[][] = [];
+		const say = async (sessionId: "coordinator" | "ordinary", prompt: string) => {
+			const observed = await turn(sessionId, prompt);
+			lines[sessionId].push(newest(observed));
+			if (sessionId === "coordinator") sent.push(...observed.requests.map((r) => r.meters));
+			return observed;
+		};
+		// Evidence that must stay, then four handled topics of about 18, 15, 8 and 6 % of the window.
+		await say("coordinator", `fill keep-1 ${Math.round(WINDOW * 0.325 - base)}`);
+		for (const [topic, share] of [[2, 0.18], [3, 0.15], [4, 0.08], [1, 0.06]]) await say("coordinator", `fill stale-${topic} ${Math.round(WINDOW * share)}`);
+		await say("ordinary", `fill keep-1 ${Math.round(WINDOW * 0.55 - base)}`);
+		const cleanup: TurnObservation[] = [];
+		for (let index = 0; index < 5; index++) {
+			if (index === 2) {
+				await worker.terminate();
+				worker = spawnWorker();
+			}
+			cleanup.push(await say("coordinator", "coordinate 1"));
+			await say("ordinary", "coordinate 1");
+		}
+		await worker.terminate();
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+		const entries = readFileSync(findHarnessSessionFile(sessionDir, "coordinator") as string, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { type: string; message?: { role?: string; content?: unknown } });
+		const shown = JSON.stringify((await readHarnessTranscript(sessionDir, "coordinator")).messages);
+		return {
+			lines,
+			sent,
+			toolResults: cleanup.map((observed) => observed.toolResults.map((result) => result.slice(0, 160))),
+			outcomes: cleanup.map((observed) => observed.result.outcome),
+			compactions: entries.filter((entry) => entry.type === "compaction").length,
+			// The tool output the session still holds word for word, and the cleared topics whose output the user still sees.
+			keptChars: entries.filter((entry) => entry.message?.role === "toolResult").reduce((sum, entry) => sum + JSON.stringify(entry.message?.content).length, 0),
+			shownTopics: [1, 2, 3, 4].filter((topic) => shown.includes(`stale-${topic}\\n0000`)),
+			home: process.env.HOME,
+			dev3Home: DEV3_HOME,
+		};
+	},
+
 	/** Request 1: a ~150 KB pasted log is folded in the model's context, read back by line ranges, and kept in the history. */
 	async "context-fold-block"() {
 		const worker = spawnWorker();

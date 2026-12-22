@@ -643,7 +643,7 @@ export function contextExtension(queue?: (queued: () => boolean) => void): Exten
 				pending = [...pending.filter((draft) => !(draft.type === "context_edit" && refolded.has(draft.targetId))), ...plan.drafts];
 				// A fold counts once, by its record: its message's edit is bookkeeping.
 				const count = plan.drafts.filter((draft) => draft.type === "custom" || !refolded.has(draft.targetId)).length;
-				const text = `Queued ${count} edit${count === 1 ? "" : "s"} (~${plan.freedTokens} tokens freed). They take effect from your next call, whose meter shows your usage.`;
+				const text = `Queued ${count} edit${count === 1 ? "" : "s"} (~${plan.freedTokens} tokens freed). They take effect from your next call; the meter counts them once that call has replied.`;
 				return { content: [{ type: "text" as const, text }], details: plan as ContextEditPlan };
 			},
 		});
@@ -673,7 +673,7 @@ export function contextExtension(queue?: (queued: () => boolean) => void): Exten
 				if ("refused" in plan) return { content: [{ type: "text" as const, text: `Nothing was folded:\n${plan.refused.join("\n")}` }], details: plan as ContextEditPlan };
 				pending = [...pending, ...plan.drafts];
 				const folded = plan.drafts.filter((draft) => draft.type === "context_edit").length;
-				const text = `Queued the fold of ${folded} messages (~${plan.freedTokens} tokens freed). It takes effect from your next call, whose meter shows your usage.`;
+				const text = `Queued the fold of ${folded} messages (~${plan.freedTokens} tokens freed). It takes effect from your next call; the meter counts it once that call has replied.`;
 				return { content: [{ type: "text" as const, text }], details: plan as ContextEditPlan };
 			},
 		});

@@ -125,6 +125,7 @@ export const FAKE_MODELS = [
 	"fake-subagent",
 	"fake-reasoning",
 	"fake-context",
+	"fake-coordinator",
 	"fake-fold",
 	"fake-topic",
 	"fake-compact",
@@ -210,6 +211,8 @@ export const FAKE_ABORT_SIBLINGS = ["sleep 1.5; echo sibling-a-ok", "sleep 2.5; 
 
 /** What `fake-context`'s loop step runs before it edits its own output. */
 export const FAKE_CONTEXT_LOOP_COMMAND = "echo loop-output-in-this-turn";
+/** `fake-coordinator`: about `size` tokens of output, at 4 characters each, naming its topic. */
+export const fakeFillCommand = (label: string, size: number) => `echo ${label}; for i in $(seq 1 ${Math.max(1, Math.round((size * 4) / 101))}); do printf '%0100d\\n' 0; done`;
 /** `fake-fold`'s summary of the block it folds. */
 export const FAKE_FOLD_SUMMARY = "build log: 3,400 GET lines, all 200; nothing failing in it";
 /** `fake-topic`: the summary it folds turns 1-2 into, and the command each `topic-work <n>` turn runs. */
@@ -353,7 +356,9 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			// `fake-afold` asks to compact with 100k of its 128k window filled, as an agent near the limit does: dev3's compact
 			// guard lets that request run, while pi itself compacts only past 111.6k.
 			const nearFull = body.model === "fake-afold" && (body.tools ?? []).length > 0 && messageText([...messages].reverse().find((m) => m.role === "user")).startsWith("afold-compact");
-			const usage = (prompt: number) => (nearFull ? { prompt_tokens: 100_000, completion_tokens: 5, total_tokens: 100_005 } : { prompt_tokens: prompt, completion_tokens: 5, total_tokens: prompt + 5 });
+			// `fake-coordinator` reports what it was really sent, at 4 characters a token, so an edit shows only once it left the request.
+			const sent = body.model === "fake-coordinator" ? Math.round(requests[requests.length - 1].raw.join("").length / 4) : null;
+			const usage = (prompt: number) => (sent !== null ? { prompt_tokens: sent, completion_tokens: 5, total_tokens: sent + 5 } : nearFull ? { prompt_tokens: 100_000, completion_tokens: 5, total_tokens: 100_005 } : { prompt_tokens: prompt, completion_tokens: 5, total_tokens: prompt + 5 });
 			const toolCalls = (calls: { name: string; args: unknown }[], finish = "tool_calls") => [
 				sse({
 					...base,
@@ -451,6 +456,31 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 							: step === 1
 								? toolCalls([{ name: "context_edit", args: { edits: [{ id, action, ...(replacement ? { text: replacement } : {}) }] } }, ...beside])
 								: text(`edited: ${messageText(tools[tools.length - 1])}`);
+			} else if (body.model === "fake-coordinator") {
+				// A compliant agent: it cleans only while the newest meter line asks, one topic per batch, then works on. What it
+				// does is scripted; what the meter asks, what an edit frees and what the usage reads are the real host's.
+				// `fill <label> <tokens>` runs bash output of that size; `coordinate <n>` takes at most n batches, then two steps.
+				const prompt = messageText(messages[promptIndex]);
+				const after = messages.slice(promptIndex + 1);
+				const tools = after.filter((m) => m.role === "tool");
+				const newest = messageText(tools[tools.length - 1]);
+				const [, label = "", size = "0"] = prompt.match(/^fill (\S+) (\d+)/) ?? [];
+				const batches = Number(prompt.match(/^coordinate (\d+)/)?.[1] ?? 0);
+				const count = (pattern: RegExp) => tools.filter((m) => pattern.test(messageText(m))).length;
+				const asked = (meters[meters.length - 1] ?? "").includes("context_edit/context_fold");
+				const stale = [...newest.matchAll(/^\[([^\]]+)\] tool result .*\b(stale-\d+)/gm)];
+				const topic = stale.map((match) => match[2]).sort()[0];
+				parts = label
+					? tools.length === 0
+						? toolCalls(Array.from({ length: Math.ceil(Number(size) / 11_000) }, (_, at) => ({ name: "bash", args: { command: fakeFillCommand(label, Math.min(11_000, Number(size) - at * 11_000)) } })))
+						: text("filled")
+					: topic
+						? toolCalls([{ name: "context_edit", args: { edits: stale.filter((match) => match[2] === topic).map((match) => ({ id: match[1], action: "replace", text: "handled" })) } }])
+						: asked && count(/^Queued /) < batches
+							? toolCalls([{ name: "context_list", args: { limit: 8 } }])
+							: count(/^working/) < 2
+								? toolCalls([{ name: "bash", args: { command: "echo working" } }])
+								: text("reported");
 			} else if (body.model === "fake-fold") {
 				// Request 1: lists the context, folds the first block of a user message it lists, then reads the original
 				// back by lines twice, and answers.
