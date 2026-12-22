@@ -466,6 +466,16 @@ describe("HarnessConversationView", () => {
 		expect(screen.getByTestId("harness-transcript").textContent).not.toContain("force-push");
 	});
 
+	it("shows the agent's own reminder as its own, not as another agent or the user", async () => {
+		renderView();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		push({ kind: "turn-started", runId: "r1", prompt: "x", at: "", parts: [{ kind: "agent-message", from: { kind: "reminder", label: "Own reminder" }, subject: "Check workers", body: "look at the board" }] });
+		const card = await screen.findByTestId("harness-traffic-message");
+		expect(within(card).getByRole("heading")).toHaveTextContent(/^Agent's reminder$/);
+		expect(card).toHaveAttribute("data-speaker", "agent");
+		expect(screen.queryByTestId("harness-user-message")).toBeNull();
+	});
+
 	it("sends on Enter, keeps Shift+Enter for a newline, and streams the reply", async () => {
 		renderView();
 		await screen.findByRole("heading", { name: "Start the conversation" });
@@ -4914,6 +4924,17 @@ describe("steering a running turn and queueing for after it", () => {
 		expect(screen.queryByTestId("harness-queue-flush")).toBeNull();
 		expect(screen.queryByTestId("harness-queue-together")).toBeNull();
 		expect(screen.getAllByTestId("harness-queue-steer-pending")).toHaveLength(2);
+	});
+
+	it("names the agent's own reminders handed to the run, each by its subject, beside the Tab that waits", async () => {
+		const reminder = (id: string, subject: string) => queueItem(id, "Check task_watch changes, questions and blockers", { kind: "agent", from: { kind: "reminder", label: "Own reminder" }, subject, steering: true });
+		request.getHarnessConversation.mockResolvedValue(running({ queue: { ...NO_QUEUE, items: [queueItem("q1", "after: mine"), reminder("r1", "Check reviews"), reminder("r2", "Check releases")] } }));
+		renderView();
+		const rows = await screen.findAllByTestId("harness-queue-item");
+		expect(rows[0]).toHaveAccessibleName("Pending steer: Agent's reminder: Check reviews");
+		expect(rows[1]).toHaveAccessibleName("Pending steer: Agent's reminder: Check releases");
+		expect(within(rows[0]).getByTestId("harness-row-glyph")).toHaveAttribute("data-glyph", "agent");
+		expect(screen.getByTestId("harness-queue-toggle")).toHaveTextContent("Up next1");
 	});
 
 	it("says the queue waits for an approval while a turn runs, and still lets the user steer their own row", async () => {

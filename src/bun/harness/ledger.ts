@@ -167,6 +167,8 @@ export type LedgerRecord =
 	 * taken unless that run's `run-end` names it undelivered. `prompt` splits it like a `run-start`'s.
 	 */
 	| { type: "steer"; runId: string; at: string; inbox: string; prompt?: PromptPiece[] }
+	/** dev3 died in run `runId`, and pi never stored these steers (`lost-steers.ts`): they wait in the queue again. */
+	| { type: "steers-returned"; runId: string; at: string; inbox: string[] }
 	/** The user opened a discussion beside a reply (`discussions.ts`). `notice` is its first message's id and how it is sent. */
 	| { type: "discussion-opened"; at: string; id: string; anchor: HarnessDiscussionAnchor; anchorAt: string; text: string; notice: string }
 	| { type: "discussion-message"; at: string; id: string; text: string; notice: string }
@@ -450,7 +452,8 @@ export function latestRun(records: LedgerRecord[]) {
 		const marked = (state: typeof marks[number]["state"]) => marks.some((m) => m.state === state);
 		const last = marks[marks.length - 1];
 		const retries = marks.reduce((used, m) => Math.max(used, m.attempt ?? 0), start.retries ?? 0);
-		const steers = following.flatMap(r => r.type === "steer" && r.runId === start.runId ? [r.inbox] : []);
+		const returned = returnedSteers(following, start.runId);
+		const steers = following.flatMap(r => r.type === "steer" && r.runId === start.runId && !returned.includes(r.inbox) ? [r.inbox] : []);
 		let boundary: Extract<LedgerRecord, { type: "continuation-point" }> | undefined;
 		let planned: Extract<LedgerRecord, { type: "planned-restart" }> | undefined;
 		let pulse: string | undefined;
@@ -479,6 +482,11 @@ export function runMcpProblems(records: LedgerRecord[], shown = newestRuns(recor
 		if (record.type === "run-end" && record.mcp?.length && shown.has(record.runId)) problems[record.runId] = record.mcp;
 	}
 	return problems;
+}
+
+/** The steers of `runId` that went back to the queue after dev3 died in it. */
+export function returnedSteers(records: readonly LedgerRecord[], runId: string): string[] {
+	return records.flatMap((record) => (record.type === "steers-returned" && record.runId === runId ? record.inbox : []));
 }
 
 /** Turns that started and never ended: they died with the dev3 that ran them. */

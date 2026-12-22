@@ -115,7 +115,9 @@ export type HarnessMessageSender =
 	/** `ref` is the sender's `<seq:N>` (or id) as the receiver resolves it; `role` its task type, when not standard. */
 	| { kind: "task"; ref: string; title?: string; role?: string }
 	/** An external sender (`dev3 message --as-sender`): self-asserted, it attributes and does not prove. */
-	| { kind: "external"; id: string; label: string };
+	| { kind: "external"; id: string; label: string }
+	/** A reminder this task's own agent set earlier (`dev3 message --in`, `--remind-me-in`). `label` is what an older dev3 shows. */
+	| { kind: "reminder"; label: string };
 
 /** A message another agent sent, as dev3 delivered it: sender, subject and body from the delivery's own record. */
 export interface HarnessAgentMessagePart {

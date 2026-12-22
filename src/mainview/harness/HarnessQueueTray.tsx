@@ -45,8 +45,9 @@ const ICON_BUTTON = "ghost flex size-7 shrink-0 items-center justify-center !rou
 /** Rows the user can move: steers (another agent's too) are already pi's, it takes them at the next step, so they lead the tray. */
 const movable = (item: HarnessQueueItem) => item.kind !== "steer" && !item.steering;
 
-function senderName(item: HarnessQueueItem): string | null {
+function senderName(item: HarnessQueueItem, t: TFunction): string | null {
 	if (!item.from) return null;
+	if (item.from.kind === "reminder") return t("harness.ownReminder");
 	return item.from.kind === "task" ? item.from.ref : item.from.label;
 }
 
@@ -60,7 +61,7 @@ function Glyph({ item, position }: { item: HarnessQueueItem; position: number })
 	}
 	if (item.kind === "agent") {
 		const coordinator = item.from?.kind === "task" && item.from.role === "coordinator";
-		return <SpeakerBadge kind={coordinator ? "coordinator" : "peer"} />;
+		return <SpeakerBadge kind={coordinator ? "coordinator" : item.from?.kind === "reminder" ? "agent" : "peer"} />;
 	}
 	return (
 		<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-md bg-edge/30 text-dense font-semibold tabular-nums text-fg-2">
@@ -405,7 +406,7 @@ function HarnessQueueTray({ projectId, taskId, queue, running, asleep = false, o
 						const mine = item.kind === "you";
 						const isEditing = editing?.id === item.id;
 						const position = ordered.indexOf(item) + 1;
-						const name = senderName(item);
+						const name = senderName(item, t);
 						return (
 							<li
 								key={item.id}
@@ -482,7 +483,7 @@ function HarnessQueueTray({ projectId, taskId, queue, running, asleep = false, o
 								) : (
 									<>
 										<span className="flex min-w-0 items-center">
-											{name && <span className={`me-1.5 shrink-0 text-xs font-semibold ${item.from?.kind === "task" && item.from.role === "coordinator" ? "text-role-coordinator" : "text-agent"}`}>{name}</span>}
+											{name && <span className={`me-1.5 shrink-0 text-xs font-semibold ${item.from?.kind === "task" && item.from.role === "coordinator" ? "text-role-coordinator" : item.from?.kind === "reminder" ? "text-role-agent" : "text-agent"}`}>{name}</span>}
 											{mine ? (
 												<button
 													type="button"

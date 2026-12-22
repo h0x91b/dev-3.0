@@ -368,7 +368,7 @@ function reviewsFooterEnd(lines: string[], close: number): number | null {
 	return end;
 }
 
-const HEADER_TAGS = ["from-task", "from-title", "from-role", "subject", "reply-with", "reply-unavailable", "message-id"] as const;
+const HEADER_TAGS = ["from-task", "from-title", "from-role", "from-reminder", "subject", "reply-with", "reply-unavailable", "message-id"] as const;
 type HeaderTag = (typeof HEADER_TAGS)[number];
 const HEADER_LINE = new RegExp(String.raw`^<(${HEADER_TAGS.join("|")})>(.*)</\1>$`);
 const SENDER_LINE = /^<from-sender id="([^"]*)">(.*)<\/from-sender>$/;

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { wrapReminderMessage } from "../../../shared/agent-message-envelope";
 import { type HarnessComposerAccount, type HarnessConversationEvent, MAX_MESSAGE_CHARS, MAX_PROMPT_PASTES } from "../../../shared/harness-conversation";
 import { harnessConversationKey } from "../../../shared/harness-chats";
 import { harnessTaskDataDir } from "../../../shared/project-storage";
@@ -3723,11 +3724,12 @@ describe("steering a running turn and queueing for after it", () => {
 
 });
 
-describe("another agent's message steers a running turn", () => {
+describe.each(["another agent's message", "the agent's own reminder"])("%s steers a running turn", (kind) => {
+	const own = kind === "the agent's own reminder";
 	const ledger = () => readLedger(taskDir());
 	const ended = (count: number) => vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(count));
-	const peer = (n: number, body = `result ${n}`) => ({ kind: "agent-message" as const, from: { kind: "task" as const, ref: `<seq:${n}>`, title: `Peer ${n}` }, subject: `subject ${n}`, body });
-	const envelope = (n: number, body = `result ${n}`) => `<dev3-ai-message>\n<from-task><seq:${n}></from-task>\n<message>\n${body}\n</message>\n</dev3-ai-message>`;
+	const peer = (n: number, body = `result ${n}`) => ({ kind: "agent-message" as const, from: own ? { kind: "reminder" as const, label: "Own reminder" } : { kind: "task" as const, ref: `<seq:${n}>`, title: `Peer ${n}` }, subject: `subject ${n}`, body });
+	const envelope = (n: number, body = `result ${n}`) => own ? wrapReminderMessage(body, `subject ${n}`) : `<dev3-ai-message>\n<from-task><seq:${n}></from-task>\n<message>\n${body}\n</message>\n</dev3-ai-message>`;
 	const send = (conversations: HarnessConversations, n: number, body?: string) => conversations.enqueue(project, task, envelope(n, body), { origin: peer(n, body) });
 	const lastQueue = () => [...pushes].reverse().find((push) => push.kind === "queued") as Extract<HarnessConversationEvent, { kind: "queued" }>;
 	const runStartInbox = () => ledger().flatMap((record) => (record.type === "run-start" ? [record.inbox ?? []] : []));
@@ -3890,6 +3892,51 @@ describe("another agent's message steers a running turn", () => {
 		expect(steered.map((steer) => steer.id)).toEqual([first, second]);
 		takeSteer(second);
 		expect(steered.map((steer) => steer.id)).toEqual([first, second, third]);
+		release();
+		await ended(1);
+	});
+
+	it("waits for a compaction to end, then goes once as the next turn", async () => {
+		const { conversations } = service();
+		await conversations.compact(project, task, "");
+		const { id } = send(conversations, 5);
+		expect(steered).toEqual([]);
+		release();
+		await ended(1);
+		await vi.waitFor(() => expect(requests).toHaveLength(2));
+		expect(runStartInbox()[1]).toEqual([id]);
+		release();
+		await ended(2);
+	});
+
+	it("files a delivery repeated under its own id once: while it waits, after pi took it, and after a restart", async () => {
+		const { conversations } = service();
+		await conversations.send(project, task, "work");
+		const deliver = (to: HarnessConversations) => to.enqueue(project, task, envelope(6), { origin: peer(6), id: "scheduled-6" });
+		expect([deliver(conversations).id, deliver(conversations).id]).toEqual(["scheduled-6", "scheduled-6"]);
+		expect(steered.map((steer) => steer.id)).toEqual(["scheduled-6"]);
+		takeSteer("scheduled-6");
+		deliver(conversations);
+		release();
+		await ended(1);
+		// The app died before it took the message off the task's queue: its next start fires it again.
+		const restarted = service().conversations;
+		deliver(restarted);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect(steered).toHaveLength(1);
+		expect(requests).toHaveLength(1);
+		expect((await restarted.conversation(project, task)).queue.items).toEqual([]);
+		// A second record would replace the one the stored message is matched against, and its sender card with it.
+		expect(readFileSync(join(taskDir(), "messages.jsonl"), "utf8").match(/"scheduled-6"/g)).toHaveLength(1);
+	});
+
+	it("notices a message another dev3 process filed while this one runs the turn, and leaves an unsigned one queued", async () => {
+		const { conversations } = service();
+		const { runId } = await conversations.send(project, task, "work");
+		const unsigned = enqueueInbox(taskDir(), "a hand-off").id;
+		const { id } = enqueueInbox(taskDir(), envelope(3), { origin: peer(3) });
+		await vi.waitFor(() => expect(steered).toEqual([{ runId, id, text: envelope(3), from: "agent" }]), { timeout: 3_000 });
+		expect(lastQueue().queue.items.map((item) => [item.id, item.steering ?? false])).toEqual([[unsigned, false], [id, true]]);
 		release();
 		await ended(1);
 	});

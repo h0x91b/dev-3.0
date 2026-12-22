@@ -1,5 +1,7 @@
 # Other agents' messages steer a running harness turn
 
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/own-reminders-steer-a-running-turn.md`: the agent's own reminders now have a recorded sender and steer too, and a steer pi never stored before a hard crash goes back to the queue.
+
 Superseded in part on 2026-12-22 by `decisions/2026/12/22/ask-user-async-by-default.md`: a run that asked goes on, so it takes agent steers like any other run.
 
 Superseded in part on 2026-12-21 by `decisions/2026/12/21/harness-agent-messages-beside-waiting-question.md`: a run beside a waiting question now takes agent steers (`TaskTurn.beside` is gone), and an idle task sends them beside the question instead of holding them for its answer.
@@ -43,7 +45,7 @@ minutes late. The user wanted them to land like their own Enter: at the run's ne
 ## Risks
 
 - An agent steer and the user's steers land in one step together; their order is arrival order, not the tray's.
-- A hard dev3 crash mid-run loses an agent steer pi never took, as it loses a user steer or a run's prompt (at most once).
+- A hard dev3 crash mid-run can lose a steer when the stored history leaves a doubt (at most once).
 
 ## Alternatives considered
 

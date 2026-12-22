@@ -68,6 +68,7 @@ const harness = {
 	"harness.timelineAnswer": "Resposta",
 	"harness.you": "Você",
 	"harness.peerAgent": "Outro agente",
+	"harness.ownReminder": "Lembrete do agente",
 	"harness.trafficFrom": "De",
 	"harness.questionHeading": "O agente pergunta",
 	"harness.decisionMarker_one": "Aguardando você · {count} decisão, acima da caixa de mensagem",

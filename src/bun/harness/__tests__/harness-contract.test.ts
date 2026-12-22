@@ -3167,7 +3167,9 @@ describe("steering a running turn and queueing for after it", () => {
 	});
 });
 
-describe("another agent's messages steer a running turn", () => {
+describe("another agent's messages and the agent's own reminders steer a running turn", () => {
+	// The scenario sends 0, 2, 4, 6 and 7 as reminders the agent set, the others as peers.
+	const sender = (n: number) => ([0, 2, 4, 6, 7].includes(n) ? "Own reminder" : `<seq:90${n}>`);
 	interface Trace {
 		runs: number;
 		requestsPerRun: number[];
@@ -3184,6 +3186,8 @@ describe("another agent's messages steer a running turn", () => {
 		stored: { text: string; steered: boolean; parts: string[] }[];
 	}
 	interface AgentSteerOut {
+		approval: { whileParked: { waitsFor: string | null; items: [string, boolean][]; approval: boolean; told: number; runs: number }; denied: boolean; stored: number };
+		shared: Trace & { exitCode: number; stderr: string; steers: string[]; queueAfter: number };
 		together: Burst;
 		oneByOne: Burst;
 		ask: Trace & { undelivered: number; questions: string[]; waitsFor: string | null; items: number };
@@ -3199,7 +3203,7 @@ describe("another agent's messages steer a running turn", () => {
 		const burst = out()[mode];
 		expect(burst.pending).toEqual([
 			{ kind: "you", steering: false, from: null },
-			...[1, 2, 3, 4, 5].map((n) => ({ kind: "agent", steering: true, from: `<seq:90${n}>` })),
+			...[1, 2, 3, 4, 5].map((n) => ({ kind: "agent", steering: true, from: sender(n) })),
 		]);
 		// The run's second request, after its bash call, carries all five; the Tab alone is the turn after it.
 		expect(burst.requestsPerRun).toEqual([2, 1]);
@@ -3214,7 +3218,7 @@ describe("another agent's messages steer a running turn", () => {
 
 	it("stores each in order with its sender, steered, the long file-backed one included", () => {
 		const stored = out().together.stored;
-		expect(stored.map((message) => message.parts)).toEqual([[], ...[1, 2, 3, 4, 5].map((n) => [`agent:<seq:90${n}>`]), ["text"]]);
+		expect(stored.map((message) => message.parts)).toEqual([[], ...[1, 2, 3, 4, 5].map((n) => [`agent:${sender(n)}`]), ["text"]]);
 		expect(stored.map((message) => message.steered)).toEqual([false, true, true, true, true, true, false]);
 	});
 
@@ -3243,9 +3247,9 @@ describe("another agent's messages steer a running turn", () => {
 		expect(answer.steers).toBe(3);
 		expect(answer.stored.map((message) => [message.text.slice(0, 12), message.parts])).toEqual([
 			["ask me somet", []],
-			[expect.any(String), ["agent:<seq:906>"]],
+			[expect.any(String), [`agent:${sender(6)}`]],
 			["unrelated: l", []],
-			...[8, 9].map((n) => [expect.any(String), [`agent:<seq:90${n}>`]]),
+			...[8, 9].map((n) => [expect.any(String), [`agent:${sender(n)}`]]),
 			["[dev3] The u", ["question"]],
 		]);
 	});
@@ -3257,7 +3261,25 @@ describe("another agent's messages steer a running turn", () => {
 		expect(stop.held.firstSeenInRun).toEqual({ 7: 0 });
 		expect(stop.after.firstSeenInRun).toEqual({ 7: 2 });
 		expect(stop.after.inLastRequest).toEqual({ 7: 1 });
-		expect(stop.stored.map((message) => message.parts)).toEqual([[], ["agent:<seq:907>"]]);
+		expect(stop.stored.map((message) => message.parts)).toEqual([[], [`agent:${sender(7)}`]]);
+	});
+
+	it("keeps a reminder behind a parked approval: the model never sees it first, and it decides nothing", () => {
+		const { approval } = out();
+		expect(approval.whileParked).toEqual({ waitsFor: "approval", items: [["agent", false]], approval: true, told: 0, runs: 1 });
+		expect(approval.denied).toBe(true);
+		expect(approval.stored).toBe(1);
+	});
+
+	it("steers what another dev3 process delivered into this one's run, a repeated delivery once", () => {
+		const { shared } = out();
+		expect(shared.stderr).toBe("");
+		expect(shared.exitCode).toBe(0);
+		expect(shared.steers).toEqual(["scheduled-2", "scheduled-1"]);
+		expect(shared.firstSeenInRun).toEqual({ 1: 1, 2: 1 });
+		expect(shared.inLastRequest).toEqual({ 1: 1, 2: 1 });
+		expect(shared.runs).toBe(1);
+		expect(shared.queueAfter).toBe(0);
 	});
 });
 

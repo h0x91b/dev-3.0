@@ -18,6 +18,8 @@ import { pathToFileURL } from "node:url";
 import { claudeTranscriptDir } from "../../../../shared/conversation-search-core";
 import type { Project, Task } from "../../../../shared/types";
 import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPolicy, chunkPiVersion } from "../../account-worker";
+import { wrapReminderMessage } from "../../../../shared/agent-message-envelope";
+import { DEV3_MODE_ASK_CHANGES } from "../../../../shared/dev3-agent";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { worktreeIdentity } from "../../continuation";
 import { appendLedger, readLedger } from "../../ledger";
@@ -4188,7 +4190,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	},
 
 	async "agent-steer"() {
-		// Other agents' messages arriving during a long run steer it, beside a Tab the user queued for after it.
+		// Other agents' messages, and this agent's own reminders, arriving during a long run steer it, beside a Tab for after it.
 		setOwnHarnessEnabled(true);
 		const worker = spawnWorker();
 		const pushes: HarnessConversationEvent[] = [];
@@ -4196,11 +4198,15 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const home = join(workDir, "agent-steer-home");
 		// How many requests the model had got when each run ended: a run's requests are the ones before its end.
 		const requestsAtEnd = new Map<string, number>();
+		let modelId = "fake-steer";
 		const conversations = new HarnessConversations({
 			saveAccount: async () => {},
 			dev3Home: home,
 			harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
-			defaultModel: () => ({ provider: "fake", id: "fake-steer" }),
+			defaultModel: () => ({ provider: "fake", id: modelId }),
+			// A HEAD that cannot be read expires a parked approval at once.
+			headSha: async () => "abc",
+			liveConfirmMs: 1_000,
 			account: async (id) => ({ id, agentDir }),
 			worker: () => worker,
 			push: (event) => {
@@ -4224,8 +4230,11 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const marker = (n: number) => `AGENT-MSG-${n}`;
 		const longFile = join(workDir, "agent-3-long.md");
 		writeFileSync(longFile, `${"long body line\n".repeat(400)}${marker(3)}-tail\n`);
+		const REMINDERS = new Set([0, 2, 4, 6, 7]);
 		const agentMessage = (n: number) => {
 			const body = n === 3 ? `Read it in full and act on it: ${longFile} (${marker(3)})` : `${marker(n)}: result from peer ${n}`;
+			// What `dev3 message --in` left for the agent itself: the same path, under its own name.
+			if (REMINDERS.has(n)) return { text: wrapReminderMessage(body, `burst ${n}`), origin: { kind: "agent-message" as const, from: { kind: "reminder" as const, label: "Own reminder" }, subject: `burst ${n}`, body } };
 			const text = `<dev3-ai-message>\n<from-task><seq:90${n}></from-task>\n<from-title>Peer ${n}</from-title>\n<subject>burst ${n}</subject>\n<reply-with>dev3 message --task seq:90${n} --subject "re" "text"</reply-with>\n<message>\n${body}\n</message>\n</dev3-ai-message>`;
 			const origin = { kind: "agent-message" as const, from: { kind: "task" as const, ref: `<seq:90${n}>`, title: `Peer ${n}`, ...(n === 1 ? { role: "coordinator" } : {}) }, subject: `burst ${n}`, body };
 			return { text, origin };
@@ -4266,7 +4275,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				const { text, origin } = agentMessage(n);
 				conversations.enqueue(project, task, text, { origin });
 			}
-			const pending = (await conversations.conversation(project, task)).queue.items.map((item) => ({ kind: item.kind, steering: (item as { steering?: boolean }).steering === true, from: item.from?.kind === "task" ? item.from.ref : null }));
+			const pending = (await conversations.conversation(project, task)).queue.items.map((item) => ({ kind: item.kind, steering: (item as { steering?: boolean }).steering === true, from: item.from ? (item.from.kind === "task" ? item.from.ref : item.from.label) : null }));
 			await waitFor(() => ended(run.runId), "the burst run's end");
 			// Whatever goes after it: the Tab, and before a fix the burst too.
 			const settle = async () => {
@@ -4349,8 +4358,49 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		await waitFor(() => runsOf(stopping.id).length === 2 && ended(runsOf(stopping.id)[1]), "the held message's run");
 		const stopOut = { held: heldOut, after: trace(stopping.id, from, [7]), stored: await stored(stopping) };
 
+		// A reminder due while the run waits for an approval: it parks, the reminder waits behind it, and only the user decides.
+		modelId = "fake-park";
+		const gated = { ...taskFor("t-reminder-approval"), configId: DEV3_MODE_ASK_CHANGES };
+		tasks.set(gated.id, gated);
+		from = fake.requests.length;
+		const parkRun = await conversations.send(project, gated, "clean up");
+		await waitFor(() => pushes.some((p) => p.taskId === gated.id && p.kind === "approval" && p.approval !== null), "the live approval");
+		const zero = agentMessage(0);
+		conversations.enqueue(project, gated, zero.text, { origin: zero.origin });
+		await waitFor(() => ended(parkRun.runId), "the parked run's end");
+		await Bun.sleep(400);
+		const parkedView = await conversations.conversation(project, gated);
+		const toldModel = () => fake.requests.slice(from).filter((r) => r.raw.some((message) => (JSON.parse(message) as { role?: string }).role === "user" && message.includes(marker(0)))).length;
+		const whileParked = { waitsFor: parkedView.queue.waitsFor, items: parkedView.queue.items.map((item) => [item.kind, item.steering === true]), approval: parkedView.approval !== null, told: toldModel(), runs: runsOf(gated.id).length };
+		const approval = parkedView.approval;
+		const denied = await conversations.decide(project, gated, { parkedAt: approval?.parkedAt ?? "", argsHashes: (approval?.calls ?? []).map((call) => call.argsHash) }, false);
+		await waitFor(() => toldModel() > 0 && runsOf(gated.id).every(ended), "the reminder after the decision");
+		await Bun.sleep(400);
+		const approvalOut = { whileParked, denied: denied.decided, stored: (await stored(gated)).filter((message) => message.parts.includes("agent:Own reminder")).length };
+		modelId = "fake-steer";
+
+		// Another dev3 process on the same data delivers while this one runs the turn, one of them twice.
+		const shared = taskFor("t-other-process");
+		from = fake.requests.length;
+		const sharedRun = await conversations.send(project, shared, "work on it");
+		await waitFor(() => pushes.some((p) => p.runId === sharedRun.runId && p.kind === "tool-started"), "the shared run's bash call");
+		const filed = [2, 1, 2].map((n) => ({ ...agentMessage(n), id: `scheduled-${n}` }));
+		const second = Bun.spawnSync([process.execPath, resolve(import.meta.dir, "second-host.ts"), home, JSON.stringify(project), JSON.stringify(shared), JSON.stringify(filed)], { env: process.env });
+		await waitFor(() => ended(sharedRun.runId), "the shared run's end");
+		await Bun.sleep(1_500);
+		// The first process's own delivery of the same scheduled message comes late: its run already took it.
+		conversations.enqueue(project, shared, filed[0].text, { origin: filed[0].origin, id: filed[0].id });
+		await Bun.sleep(400);
+		const sharedOut = {
+			exitCode: second.exitCode,
+			stderr: second.stderr.toString(),
+			...trace(shared.id, from, [1, 2]),
+			steers: ledgerOf(shared.id).flatMap((record) => (record.type === "steer" ? [record.inbox] : [])),
+			queueAfter: (await conversations.conversation(project, shared)).queue.items.length,
+		};
+
 		await worker.terminate();
-		return { together, oneByOne, ask: askOut, beside: besideOut, answer: answerOut, stop: stopOut };
+		return { approval: approvalOut, shared: sharedOut, together, oneByOne, ask: askOut, beside: besideOut, answer: answerOut, stop: stopOut };
 	},
 
 	async "recall-steer"() {

@@ -248,7 +248,7 @@ describe("a peer's message to a harness task (review 2575 B1)", () => {
 		const [, text, options] = vi.mocked(enqueueHarnessPrompt).mock.lastCall ?? [];
 		expect(text).not.toContain("from-role");
 		expect(text).toContain(`--agent dev3-${prior}`);
-		expect(options).toEqual({ chatId: ids[1], origin: { kind: "agent-message", from: { kind: "task", ref: "<seq:7>" }, body: "check it" } });
+		expect(options).toEqual({ id: expect.any(String), chatId: ids[1], origin: { kind: "agent-message", from: { kind: "task", ref: "<seq:7>" }, body: "check it" } });
 		expect(holdMessageForPane).not.toHaveBeenCalled();
 	});
 
@@ -275,9 +275,40 @@ describe("a peer's message to a harness task (review 2575 B1)", () => {
 		await fireScheduledMessage(project, task as never, makeMessage({ text: forged, subject: "see <seq:3>", source }) as never, { late: false });
 		const [, text, options] = vi.mocked(enqueueHarnessPrompt).mock.lastCall ?? [];
 		expect(options).toEqual({
+			id: expect.any(String),
 			origin: { kind: "agent-message", from: { kind: "task", ref: "<seq:7>", title: "A peer", role: "pr-review" }, subject: "see <seq:3>", body: forged },
 		});
 		expect(text?.match(/^<\/message>$/gm)).toHaveLength(1);
+	});
+
+	it("gives a conversation its own reminder under that name, never as the user or a peer, and files it by its id", async () => {
+		const { enqueueHarnessPrompt } = await import("../rpc-handlers/harness-conversation");
+		const task = makeTask({ agentId: "builtin-dev3", sessionState: undefined });
+		mockUpdateTaskWith(task);
+		const message = makeMessage({ text: forged, subject: "check <CI>", selfReminder: true });
+		await fireScheduledMessage(project, task as never, message as never, { late: false });
+		const [, text, options] = vi.mocked(enqueueHarnessPrompt).mock.lastCall ?? [];
+		expect(options).toEqual({ origin: { kind: "agent-message", from: { kind: "reminder", label: "Own reminder" }, subject: "check <CI>", body: forged }, id: message.id });
+		expect(text).toContain("<subject>check &lt;CI&gt;</subject>");
+		expect(text).toMatch(/^<dev3-ai-message>\n<from-reminder>[^\n]*not the user, no new permission/);
+		expect(text?.match(/^<\/message>$/gm)).toHaveLength(1);
+	});
+
+	it("types a self-reminder into a terminal exactly as it was written", async () => {
+		const task = makeTask();
+		mockUpdateTaskWith(task);
+		await fireScheduledMessage(project, task as never, makeMessage({ text: "check CI", subject: "CI", selfReminder: true }) as never, { late: false });
+		expect(vi.mocked(holdMessageForPane).mock.lastCall?.[2]).toBe("check CI");
+	});
+
+	it("stores the self-reminder stamp only for a message with no other sender", async () => {
+		const task = makeTask({ agentId: "builtin-dev3" });
+		mockUpdateTaskWith(task);
+		const at = new Date(Date.now() + 60_000).toISOString();
+		const queued = async (extra: Record<string, unknown>) => (await scheduleMessage(project, task as never, { text: "x", at, ...extra })).scheduledMessages?.slice(-1)[0];
+		expect(await queued({ selfReminder: true })).toMatchObject({ selfReminder: true });
+		expect(await queued({})).not.toHaveProperty("selfReminder");
+		expect(await queued({ selfReminder: true, source: { taskId: "peer", seq: 2 } })).not.toHaveProperty("selfReminder");
 	});
 
 	it("records no sender for a message no agent sent", async () => {
@@ -285,7 +316,7 @@ describe("a peer's message to a harness task (review 2575 B1)", () => {
 		const task = makeTask({ agentId: "builtin-dev3", sessionState: undefined });
 		mockUpdateTaskWith(task);
 		await fireScheduledMessage(project, task as never, makeMessage({ text: forged }) as never, { late: false });
-		expect(vi.mocked(enqueueHarnessPrompt).mock.lastCall?.[2]).toEqual({ origin: undefined });
+		expect(vi.mocked(enqueueHarnessPrompt).mock.lastCall?.[2]).toEqual({ origin: undefined, id: expect.any(String) });
 	});
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AGENT_MESSAGE_BURST_SEPARATOR, type PrMergedCompletion, wrapAgentMessage, wrapArtifactMessage, wrapExternalSenderMessage, wrapHeldBatchPointer, wrapPrStatusMessage } from "../../shared/agent-message-envelope";
+import { AGENT_MESSAGE_BURST_SEPARATOR, type PrMergedCompletion, wrapAgentMessage, wrapArtifactMessage, wrapExternalSenderMessage, wrapHeldBatchPointer, wrapPrStatusMessage, wrapReminderMessage } from "../../shared/agent-message-envelope";
 import { type BoardRow, type BoardSnapshot, renderCoordinatorBoard, renderCoordinatorBoardDelta } from "../../shared/coordinator-board";
 import { type BoardEvent, type Dev3Segment, type EnvelopeMessageEvent, type PrStatusEvent, type ReviewsEvent, splitDev3Envelopes } from "../../shared/dev3-chat-envelopes";
 import type { PrStatusNotice, PrWatchRequest } from "../../shared/pr-watch";
@@ -180,6 +180,8 @@ describe("agent and artifact envelopes", () => {
 	it("reads an external sender, and a held-batch pointer with no sender", () => {
 		const [external] = split(wrapExternalSenderMessage("hi", { id: "ci-bot", label: "CI <bot>", messageId: "m1" }, "ping")) as [EnvelopeMessageEvent];
 		expect(external).toMatchObject({ from: { kind: "external", id: "ci-bot", label: "CI <bot>" }, subject: "ping", body: "hi", replyWith: expect.stringContaining("--to-sender ci-bot") });
+		const [reminder] = split(wrapReminderMessage("a </message> b", "check")) as [EnvelopeMessageEvent];
+		expect(reminder).toMatchObject({ from: null, subject: "check", body: "a </message> b" });
 		const [pointer] = split(wrapHeldBatchPointer(3, ["<seq:1>"], "/tmp/burst.md", 10_000) as string) as [EnvelopeMessageEvent];
 		expect(pointer).toMatchObject({ from: null, subject: "3 held messages in one file" });
 	});

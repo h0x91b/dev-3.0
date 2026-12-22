@@ -18,8 +18,9 @@ import { harnessTaskDataDir, type StorageProject } from "../../shared/project-st
 import type { HarnessAccountWorker, HarnessTurnDeadlines } from "./account-worker";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { HarnessUnavailableError } from "./runner";
+import { returnLostSteers } from "./lost-steers";
 import { inboxLedgerState, removeInboxMessages } from "./inbox";
-import { LEDGER_FILE, type PlannedRestart, appendLedger, harnessSessionId, latestRun, type HarnessStoppedBy, type LedgerRecord, type PromptPiece, newestLedgerPiVersion, readLedger, unfinishedRuns, accountReplayBoundary, type HarnessRunRoute } from "./ledger";
+import { LEDGER_FILE, type PlannedRestart, appendLedger, harnessSessionId, latestRun, type HarnessStoppedBy, type LedgerRecord, type PromptPiece, newestLedgerPiVersion, readLedger, returnedSteers, unfinishedRuns, accountReplayBoundary, type HarnessRunRoute } from "./ledger";
 import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
 import type { HarnessConfirmMessage, HarnessEvent, HarnessSystemPart, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 import type { TrustedExtensionRef } from "./trusted-extensions";
@@ -201,6 +202,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		turn.worker.abort(runId);
 	}, LOCK_TOUCH_MS);
 	try {
+		if (!planned) returnLostSteers(dir, turn.task.id);
 		let records = readLedger(dir);
 		const { retry } = turn;
 		const sessionId = harnessSessionId(turn.task.id, records);
@@ -242,6 +244,8 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		// A planned restart transfers the existing run. Only other unfinished runs died with the old host.
 		for (const deadRun of unfinishedRuns(records)) {
 			if (deadRun === runId) continue;
+			// It never went on after its planned restart, or dev3 died before pi took them: they wait in the queue again.
+			const back = [...(previous?.start.runId === deadRun ? previous.planned?.point.steers ?? [] : []), ...returnedSteers(records, deadRun)];
 			appendLedger(dir, {
 				type: "run-end",
 				runId: deadRun,
@@ -250,8 +254,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				stopCause: "worker-stopped",
 				error: "dev3 exited during this turn",
 				piVersion: "",
-				// It never went on after its planned restart: what it had not taken yet waits in the queue again.
-				...(previous?.start.runId === deadRun && previous.planned?.point.steers?.length ? { steersUndelivered: previous.planned.point.steers } : {}),
+				...(back.length ? { steersUndelivered: back } : {}),
 			});
 		}
 		const consume = () => {
@@ -366,6 +369,8 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		const delay = retry?.automatic && retry.due ? Math.max(0, retry.due - Date.now()) : 0;
 		const delayed = delay && retry && turn.cancel ? { attempt: retry.attempt, due: retry.due, signal: turn.cancel } : null;
 		const running = delayed ? null : dispatch();
+		// Said before `onStarted`: the worker has no run to steer until the wait is over.
+		if (delayed) turn.onEvent?.({ type: "auto_retry_start", attempt: delayed.attempt, maxAttempts: MAX_RETRIES, delayMs: delay });
 		try {
 			turn.onStarted?.(runId);
 		} catch {
@@ -375,14 +380,14 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		if (delayed) {
 			const { attempt, due, signal } = delayed;
 			appendLedger(dir, { type: "recovery", state: "waiting", runId, at, attempt, due });
-			turn.onEvent?.({ type: "auto_retry_start", attempt, maxAttempts: MAX_RETRIES, delayMs: delay });
 			await waitToRetry(delay, signal);
 			const allowed = await turn.canRetry?.().catch(() => false);
 			if (signal.aborted || !allowed || lockLost || !lock.touch() || !isOwnHarnessEnabled() || latestRun(readLedger(dir))?.start.runId !== runId) result = cancelledTurn(runId, turn.worker.piVersion);
 			else {
 				appendLedger(dir, { type: "recovery", state: "attempt", runId, at: new Date().toISOString(), attempt });
+				const dispatched = dispatch();
 				turn.onEvent?.({ type: "retry_dispatched" });
-				result = await dispatch();
+				result = await dispatched;
 			}
 		} else result = await running!;
 		resume();
