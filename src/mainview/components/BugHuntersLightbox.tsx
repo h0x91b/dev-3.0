@@ -9,6 +9,7 @@ import HelpSpot from "./HelpSpot";
 import { trackAgentLaunched, trackEvent } from "../analytics";
 import { leaveLaunchForAccountSettings } from "./AgentAccountIndicator";
 import AgentConfigPicker from "./AgentConfigPicker";
+import { isTopmostTrap } from "../utils/useFocusTrap";
 
 interface BugHuntersLightboxProps {
 	task: Task;
@@ -67,6 +68,9 @@ function BugHuntersLightbox({ task, project, onClose }: BugHuntersLightboxProps)
 	useEffect(() => {
 		function handleKey(e: KeyboardEvent) {
 			if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+				// A control already handled it (a Select picking a row that opens a dialog),
+				// or a dialog opened over this one (Connect a provider) owns the key.
+				if (e.defaultPrevented || !isTopmostTrap(null)) return;
 				const tag = (document.activeElement as HTMLElement | null)?.tagName;
 				if (tag === "INPUT" || tag === "TEXTAREA") return;
 				if (!launching && globalSettings) handleLaunch();

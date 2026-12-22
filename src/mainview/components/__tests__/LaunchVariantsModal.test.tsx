@@ -173,6 +173,14 @@ function getButtonsById(prefix: string): HTMLButtonElement[] {
 }
 const getHarnessButtons = () => getButtonsById("harness");
 const getModelButtons = () => getButtonsById("model");
+
+function pressHandledEnter() {
+	// What a Select's Enter looks like once it picked a row: already handled, and the
+	// dialog it opened has pulled focus onto a plain container.
+	const ev = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+	ev.preventDefault();
+	document.body.dispatchEvent(ev);
+}
 const getModeButtons = () => getButtonsById("mode");
 
 function getSelectedText(button: HTMLButtonElement): string {
@@ -697,6 +705,26 @@ describe("LaunchVariantsModal", () => {
 			expect(document.activeElement?.tagName).toBe("BUTTON");
 
 			await userEvent.keyboard("{Enter}");
+			expect(mockedApi.request.spawnVariants).not.toHaveBeenCalled();
+		});
+
+		it("an Enter a control already handled does not also launch", async () => {
+			mockedApi.request.spawnVariants.mockResolvedValue([]);
+			renderModal(makeProject());
+			(document.activeElement as HTMLElement | null)?.blur();
+			pressHandledEnter();
+			await userEvent.keyboard("{Enter}");
+			await vi.waitFor(() => expect(mockedApi.request.spawnVariants).toHaveBeenCalledTimes(1));
+		});
+
+		it("Enter while Connect a provider is open over it does not launch", async () => {
+			const user = userEvent.setup();
+			mockedApi.request.spawnVariants.mockResolvedValue([]);
+			renderModal(makeProject());
+			await user.click(getModelButtons()[0]);
+			await user.click(screen.getByRole("option", { name: "+ Connect a provider…" }));
+			await screen.findByRole("heading", { name: "Connect a provider" });
+			await user.keyboard("{Enter}");
 			expect(mockedApi.request.spawnVariants).not.toHaveBeenCalled();
 		});
 

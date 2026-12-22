@@ -209,6 +209,56 @@ describe("Select — searchable + creatable", () => {
 		expect(filterField()).toHaveValue("xhi");
 	});
 
+	it("keeps the filter focused and the list open when Enter finds nothing to pick, so ArrowDown still reaches an alwaysShow row", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		const withAction: SelectOption[] = [
+			{ value: "alpha", label: "Alpha" },
+			{ value: "__action__", label: "+ Connect", alwaysShow: true },
+		];
+		render(<Select value="alpha" options={withAction} searchable searchPlaceholder="Filter models" onChange={onChange} />);
+		await user.click(openBtn());
+		const field = screen.getByRole("combobox", { name: "Filter models" });
+		await user.keyboard("zzz{Enter}");
+		expect(onChange).not.toHaveBeenCalled();
+		expect(field).toHaveFocus();
+		expect(screen.getByRole("listbox")).toBeInTheDocument();
+
+		await user.keyboard("{ArrowDown}{Enter}");
+		expect(onChange).toHaveBeenLastCalledWith("__action__");
+	});
+
+	it("still picks an alwaysShow row on Enter when the query names it", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		const withAction: SelectOption[] = [
+			{ value: "alpha", label: "Alpha" },
+			{ value: "__action__", label: "+ Connect", alwaysShow: true },
+		];
+		render(<Select value="alpha" options={withAction} searchable searchPlaceholder="Filter models" onChange={onChange} />);
+		await user.click(openBtn());
+		await user.keyboard("connect{Enter}");
+		expect(onChange).toHaveBeenLastCalledWith("__action__");
+	});
+
+	it("highlights no alwaysShow row when a key typed on the closed trigger matches nothing else", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		const withAction: SelectOption[] = [
+			{ value: "alpha", label: "Alpha" },
+			{ value: "__action__", label: "+ Connect", alwaysShow: true },
+		];
+		render(<Select value="alpha" options={withAction} searchable searchPlaceholder="Filter models" onChange={onChange} />);
+		openBtn().focus();
+		await user.keyboard("z{Enter}");
+		expect(onChange).not.toHaveBeenCalled();
+
+		await user.keyboard("{Escape}");
+		openBtn().focus();
+		await user.keyboard("a{Enter}");
+		expect(onChange).toHaveBeenLastCalledWith("alpha");
+	});
+
 	it("blurs the user's own values in streamer mode: listed, typed and off-list ones, and the filter text", async () => {
 		const user = userEvent.setup();
 		render(<Select value="off-list" options={modes} allowCustom privateValues onChange={() => {}} />);
@@ -385,6 +435,68 @@ describe("Select — inline search field", () => {
 		await user.keyboard("de");
 
 		expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["design-system"]);
+	});
+
+	it("matches an option's searchText as well as its label, but never its value under matchOn label", async () => {
+		const user = userEvent.setup();
+		const captioned: SelectOption[] = [
+			{ value: "__sentinel-a__", label: "acme-web", searchText: "OpenRouter" },
+			{ value: "__sentinel-b__", label: "mobile-app" },
+		];
+		render(<InlineHarness initial={captioned[0].value} opts={captioned} matchOn="label" />);
+		await user.clear(inlineField());
+		await user.keyboard("openrouter");
+		expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["acme-web"]);
+
+		await user.clear(inlineField());
+		await user.keyboard("sentinel");
+		expect(screen.queryAllByRole("option")).toHaveLength(0);
+		expect(screen.getByText("Nothing matches")).toBeInTheDocument();
+	});
+
+	it("matches label and searchText each on its own, never across the seam between them", async () => {
+		const user = userEvent.setup();
+		const captioned: SelectOption[] = [{ value: "opus", label: "Opus", searchText: "OpenRouter" }];
+		render(<InlineHarness initial="opus" opts={captioned} matchOn="label" />);
+		await user.clear(inlineField());
+		await user.keyboard("sope");
+		expect(screen.queryAllByRole("option")).toHaveLength(0);
+	});
+
+	it("does not commit an alwaysShow row on Enter when the query matches nothing else", async () => {
+		const user = userEvent.setup();
+		const onChange = vi.fn();
+		const withAction: SelectOption[] = [
+			{ value: "alpha", label: "Alpha" },
+			{ value: "__action__", label: "+ Connect", alwaysShow: true },
+		];
+		render(<InlineHarness opts={withAction} onChange={onChange} />);
+		await user.clear(inlineField());
+		await user.keyboard("zzz{Enter}");
+		expect(onChange).not.toHaveBeenCalledWith("__action__");
+
+		await user.clear(inlineField());
+		await user.keyboard("alp{Enter}");
+		expect(onChange).toHaveBeenLastCalledWith("alpha");
+	});
+
+	it("keeps an alwaysShow option listed under a query nothing matches, with the empty label above it", async () => {
+		const user = userEvent.setup();
+		const withAction: SelectOption[] = [
+			{ value: "alpha", label: "Alpha" },
+			{ value: "beta", label: "Beta" },
+			{ value: "__action__", label: "+ Connect", alwaysShow: true },
+		];
+		render(<InlineHarness opts={withAction} />);
+		await user.clear(inlineField());
+		await user.keyboard("zzz");
+		expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["+ Connect"]);
+		expect(screen.getByText("Nothing matches")).toBeInTheDocument();
+
+		await user.clear(inlineField());
+		await user.keyboard("alp");
+		expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Alpha", "+ Connect"]);
+		expect(screen.queryByText("Nothing matches")).toBeNull();
 	});
 });
 

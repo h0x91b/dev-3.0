@@ -471,6 +471,18 @@ function AgentConfigPicker({
 	// capability they have never heard of.
 	const lockedGroups = lockedModelGroups(selectedAgent, catalog);
 	const lockedByLabel = new Map(lockedGroups.map((group) => [group.label, group.locked as RecommendedModel]));
+	// What a Model row shows beside its name: a price or availability note wins over the provider.
+	const modelCaption = (label: string): string | null | undefined => {
+		const offered = lockedByLabel.get(label);
+		const unavailableReason = unavailableByLabel.get(label);
+		if (offered) return lockedCaption(offered, t);
+		if (unavailableReason) return unavailableModelCaption(unavailableReason, t);
+		return providerCaptions.get(label);
+	};
+	// The filter matches the provider a row shows, not a price note: "vs Fable 5" on
+	// every open-source row would make "fable" list them all.
+	const searchableProvider = (label: string): string | undefined =>
+		lockedByLabel.has(label) || unavailableByLabel.has(label) ? undefined : providerCaptions.get(label) ?? undefined;
 	// Headings only earn their space when there are two kinds of row to tell
 	// apart; one heading over an undivided list is decoration.
 	const builtinSection = lockedGroups.length > 0 ? t("launch.modelSectionBuiltin") : undefined;
@@ -656,6 +668,7 @@ function AgentConfigPicker({
 								label: g.label,
 								disabled: (groupRequiresPxpipeProxy(g) && !pxpipeProxyEnabled) || !!g.unavailable,
 								section: builtinSection,
+								searchText: searchableProvider(g.label),
 							})),
 							...lockedGroups.map((g) => ({
 								value: g.label,
@@ -665,19 +678,18 @@ function AgentConfigPicker({
 							})),
 							// `custom` so it renders as its own plain row: it is an action,
 							// and captioning it with a provider or a price would be a lie.
-							{ value: CONNECT_PROVIDER_VALUE, label: t("launch.connectProvider"), custom: true, section: openSourceSection },
+							// `alwaysShow`: a model the filter cannot find is what it connects.
+							{ value: CONNECT_PROVIDER_VALUE, label: t("launch.connectProvider"), custom: true, alwaysShow: true, section: openSourceSection },
 						]}
 						onChange={handleModelChange}
 						onOptionDisabledClick={handleGatedConfigClick}
 						growList
+						searchable
+						matchOn="label"
+						searchPlaceholder={t("launch.searchModels")}
+						emptyLabel={t("launch.modelNoMatch")}
 						renderOption={(option) => {
-							const offered = lockedByLabel.get(option.value);
-							const unavailableReason = unavailableByLabel.get(option.value);
-							const caption = offered
-									? lockedCaption(offered, t)
-									: unavailableReason
-										? unavailableModelCaption(unavailableReason, t)
-										: providerCaptions.get(option.value);
+							const caption = modelCaption(option.value);
 							return (
 								<span className="flex items-baseline gap-1.5 min-w-0">
 									<span className="truncate">{option.label}</span>

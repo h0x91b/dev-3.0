@@ -90,6 +90,15 @@ function owningTrap(): HTMLElement | undefined {
 }
 
 /**
+ * True when no other trapped dialog sits over `container`: it owns focus, or is the
+ * newest. A dialog without a trap of its own passes null. For window-level key handlers.
+ */
+export function isTopmostTrap(container: HTMLElement | null): boolean {
+	const owner = owningTrap();
+	return !owner || owner === container;
+}
+
+/**
  * A dialog that replaced another in the same commit captured an element inside
  * the old, now-detached dialog. Follow the chain back to the first element still
  * in the document — the trigger the replaced dialog would have restored to.

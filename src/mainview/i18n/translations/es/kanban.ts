@@ -430,6 +430,8 @@ const kanban = {
 	"launch.lockedCaption": "{price}/M vs {builtin}",
 	"launch.editModels": "Cambiar los modelos de este preset",
 	"launch.connectProvider": "+ Conectar un proveedor…",
+	"launch.searchModels": "Buscar modelos…",
+	"launch.modelNoMatch": "Ningún modelo coincide",
 	"launch.modelUnavailable": "No disponible",
 	"launch.modelUnavailableToast": "El CLI instalado no incluye este modelo para la cuenta actual. Puede necesitar una versión más reciente del CLI u otra cuenta, o el modelo puede haberse retirado.",
 	"launch.modelNeedsCliUpdate": "Actualiza Codex",
