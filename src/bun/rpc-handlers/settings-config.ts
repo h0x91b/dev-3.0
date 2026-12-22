@@ -7,6 +7,7 @@ import { mkdir } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { PATHS } from "../electrobun-platform";
 import type { AgentCheckResult, AgentModelAvailability, CodingAgent, ConfigSourceEntry, Dev3RepoConfig, GitHubCliStatus, GlobalSettings, HarnessReadinessReport, Project, ProjectSettingsUpdate, RequirementCheckResult, RosettaWarningInfo, ShellAvailability, TelemetryProfile, TmuxRestartImpact, TmuxServerNotice } from "../../shared/types";
+import type { HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { SHELL_FALLBACK_ORDER, type ShellFlavor, shellCandidatePaths } from "../../shared/posix-shell";
 import { getUserShell, resolveUserShell, setShellPreference } from "../shell-env";
 import * as data from "../data";
@@ -572,10 +573,10 @@ async function setLogRetentionNow(params: LogRetentionRequest): Promise<GlobalSe
 /** Add or remove an (agentId, configId) pair in the global favorites list,
  *  applying the cap + LFU-then-LRU eviction server-side (single source of truth),
  *  then persist. Returns the updated settings so the renderer can sync. */
-async function toggleFavoriteAgent(params: { agentId: string; configId: string }): Promise<GlobalSettings> {
-	log.info("→ toggleFavoriteAgent", { agentId: params.agentId, configId: params.configId });
+async function toggleFavoriteAgent(params: { agentId: string; configId: string; harnessThinkingLevel?: HarnessThinkingLevel | null }): Promise<GlobalSettings> {
+	log.info("→ toggleFavoriteAgent", { agentId: params.agentId, configId: params.configId, effort: params.harnessThinkingLevel ?? null });
 	const settings = await loadSettings();
-	const favorites = toggleFavorite(settings.favorites ?? [], params.agentId, params.configId, Date.now());
+	const favorites = toggleFavorite(settings.favorites ?? [], params.agentId, params.configId, Date.now(), params.harnessThinkingLevel);
 	const next: GlobalSettings = { ...settings, favorites };
 	await saveSettings(next);
 	// Every other surface keeps its own copy of the settings — the Settings
