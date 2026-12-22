@@ -351,7 +351,7 @@ function BranchItem() {
 		<div
 			ref={menuRef}
 			role="menu"
-			className="fixed bg-overlay border border-edge-active rounded-lg shadow-2xl shadow-black/40 py-1 min-w-[13rem] max-w-[calc(100vw-1rem)]"
+			className="fixed glass-float border border-edge-active rounded-lg shadow-2xl shadow-black/40 py-1 min-w-[13rem] max-w-[calc(100vw-1rem)]"
 			style={{ top: clamped.top, left: clamped.left, zIndex: 9999, visibility: visible ? "visible" : "hidden" }}
 			onClick={(event) => event.stopPropagation()}
 		>

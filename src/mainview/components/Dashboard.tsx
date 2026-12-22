@@ -203,7 +203,7 @@ function Dashboard({
 				) : (
 					<div className="h-full overflow-y-auto p-3 md:p-7">
 						<div className="flex flex-col items-center justify-center h-full">
-							<div className="w-20 h-20 rounded-2xl bg-raised flex items-center justify-center mb-5">
+							<div className="w-20 h-20 rounded-2xl bg-glass-card flex items-center justify-center mb-5">
 								<svg
 									aria-hidden="true"
 									focusable="false"

@@ -354,7 +354,7 @@ export default function TaskScripts({ task, project, isTaskActive }: TaskScripts
 			/>
 			<div
 				data-task-scripts-popover
-				className="fixed z-50 bg-overlay rounded-xl shadow-2xl shadow-black/40 border border-edge-active flex flex-col"
+				className="fixed z-50 glass-float rounded-xl shadow-2xl shadow-black/40 border border-edge-active flex flex-col"
 				style={{
 					top: pos.top,
 					left: pos.left,
@@ -553,7 +553,7 @@ function RunnerChip({ runner, pkg, onSelect }: { runner: ScriptRunner; pkg: Work
 				</button>
 			</Tooltip>
 			{open && (
-				<div className="absolute right-0 top-full mt-1 bg-overlay border border-edge-active rounded-lg shadow-xl py-1 min-w-[5rem] z-10">
+				<div className="absolute right-0 top-full mt-1 glass-float border border-edge-active rounded-lg shadow-xl py-1 min-w-[5rem] z-10">
 					{(["bun", "pnpm", "yarn", "npm"] as ScriptRunner[]).map((r) => (
 						<button
 							key={r}

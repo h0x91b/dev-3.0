@@ -67,7 +67,7 @@ const text = (b: HTMLButtonElement) => b?.textContent?.trim() ?? "";
 
 async function openOptions(user: ReturnType<typeof userEvent.setup>, button: HTMLButtonElement): Promise<HTMLButtonElement[]> {
 	await user.click(button);
-	const overlays = document.querySelectorAll(".bg-overlay.border");
+	const overlays = document.querySelectorAll(".glass-float.border");
 	return Array.from(overlays[overlays.length - 1]?.querySelectorAll("button") ?? []);
 }
 

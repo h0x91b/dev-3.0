@@ -220,7 +220,7 @@ export default function HelpOverlay({ onExit, onRunTour }: HelpOverlayProps) {
 				/>
 			) : null}
 
-			<div className="absolute bottom-6 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-full border border-edge-active bg-overlay px-4 py-2 text-sm text-fg-2 shadow-2xl shadow-black/50 max-w-[calc(100vw-2rem)]">
+			<div className="absolute bottom-6 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-full border border-edge-active glass-float px-4 py-2 text-sm text-fg-2 shadow-2xl shadow-black/50 max-w-[calc(100vw-2rem)]">
 				<span className="min-w-0 truncate">{t("help.ui.modeBanner")}</span>
 				<span className="text-fg-muted">·</span>
 				<span className="flex items-center gap-1.5 flex-shrink-0">

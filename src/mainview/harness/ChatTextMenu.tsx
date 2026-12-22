@@ -400,7 +400,7 @@ export function useChatTextMenu({ taskId, scrollRef, onComment, onDiscuss }: Use
 						if (!menuRef.current?.contains(event.relatedTarget as Node | null) && state.origin === "selection" && window.getSelection()?.isCollapsed !== false) setState(null);
 					}}
 					style={{ top: state.below, left: state.x }}
-					className="absolute z-10 flex w-max min-w-[13.5rem] max-w-[22rem] flex-col gap-0.5 rounded-lg border border-edge bg-overlay p-1 shadow-lg"
+					className="absolute z-10 flex w-max min-w-[13.5rem] max-w-[22rem] flex-col gap-0.5 rounded-lg border border-edge glass-float p-1 shadow-lg"
 				>
 					<button type="button" role="menuitem" tabIndex={0} data-testid="chat-text-copy" onClick={() => copy("copy")} className={item}>
 						{glyph("clipboard", state.done === "copy")}

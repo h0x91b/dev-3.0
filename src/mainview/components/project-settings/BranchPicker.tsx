@@ -99,7 +99,7 @@ export function BranchPicker({
 				className="w-full px-4 py-3 bg-raised border border-edge rounded-xl text-fg text-sm placeholder-fg-muted outline-none focus:border-accent/40 transition-colors"
 			/>
 			{dropdownOpen && (
-				<div className="absolute z-10 mt-1 w-full max-h-56 overflow-y-auto bg-overlay border border-edge rounded-xl shadow-lg">
+				<div className="absolute z-10 mt-1 w-full max-h-56 overflow-y-auto glass-float border border-edge rounded-xl shadow-lg">
 					{localBranches.length > 0 && (
 						<>
 							<div className="px-3 py-1 text-dense font-semibold text-fg-muted uppercase tracking-wider">

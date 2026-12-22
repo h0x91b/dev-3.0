@@ -141,7 +141,7 @@ function EditTable({
 	children,
 }: { columns: string[]; actionsLabel: string; children: React.ReactNode }) {
 	return (
-		<div data-wheel-x className="overflow-x-auto rounded-xl border border-edge bg-raised">
+		<div data-wheel-x className="overflow-x-auto rounded-xl border border-edge bg-glass-card">
 			<table className="w-full text-sm border-collapse">
 				<thead>
 					<tr className="border-b border-edge">
@@ -450,7 +450,7 @@ export default function ModelCatalogSection({ t }: { t: TFunction }) {
 		status?.binaryAvailable && savedProviderCount === 0 && status.running ? t("catalog.listNeedsProvider") : null;
 
 	const proxyPanel = (
-		<div className="space-y-3 rounded-xl border border-edge bg-raised p-4">
+		<div className="space-y-3 rounded-xl border border-edge bg-glass-card p-4">
 					{!status?.binaryAvailable ? (
 						<StatusRow tone="danger">{t("catalog.binaryMissing")}</StatusRow>
 					) : status?.running ? (

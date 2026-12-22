@@ -100,7 +100,7 @@ export function DevServersEditor({ devScript, devServers, placeholder, onChange 
 
 	function row(name: string, server: DevServerConfig, isDefault: boolean) {
 		return (
-			<div key={isDefault ? "__dev" : name} data-testid={`dev-server-row-${name}`} className="rounded-xl border border-edge bg-raised p-3 space-y-2">
+			<div key={isDefault ? "__dev" : name} data-testid={`dev-server-row-${name}`} className="rounded-xl border border-edge bg-glass-card p-3 space-y-2">
 				<div className="flex items-center gap-2">
 					<DevServerNameInput
 						name={name}

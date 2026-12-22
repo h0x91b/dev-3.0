@@ -10,7 +10,7 @@ Playwright WebKit matched neither `(prefers-reduced-transparency: reduce)` nor i
 
 ## Decision
 
-In `src/mainview/harness/conversation.css`, apply the gradient to the dark conversation and tint its children without backdrop filters. A positive reduce query removes the gradient and supplies a solid raised fill. The Inspector dock beside the chat is translucent too; see `decisions/2026/12/21/inspector-dock-glass.md`.
+In `src/mainview/harness/conversation.css`, apply the gradient to the dark conversation and tint its children without backdrop filters. A positive reduce query removes the gradient and supplies a solid raised fill. The Inspector dock beside the chat is translucent too; see `decisions/2026/12/22/glass-surfaces-by-role.md`.
 
 ## Risks
 

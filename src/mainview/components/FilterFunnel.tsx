@@ -163,7 +163,7 @@ export default function FilterFunnel({ query, onChange, groups, size = "sm", ope
 			{open && !narrow && (
 				<div
 					id={panelId}
-					className="absolute right-0 mt-1 z-50 min-w-[13rem] max-w-[18rem] max-h-[70vh] overflow-y-auto rounded-lg border border-edge bg-elevated shadow-lg"
+					className="absolute right-0 mt-1 z-50 min-w-[13rem] max-w-[18rem] max-h-[70vh] overflow-y-auto rounded-lg border border-edge glass-float shadow-lg"
 					data-testid="filter-funnel-dropdown"
 				>
 					{groupList}

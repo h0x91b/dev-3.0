@@ -199,14 +199,14 @@ export default function KeyboardShortcutsModal({ open, tab, onTabChange, onClose
 
 	const overlay = (
 		<div
-			className="fixed inset-0 z-[1000] bg-black/60 backdrop-blur-sm flex items-center justify-center p-6"
+			className="fixed inset-0 z-[1000] bg-black/60 glass-scrim flex items-center justify-center p-6"
 			onClick={onClose}
 			data-testid="keyboard-shortcuts-overlay"
 		>
 			<div
 				ref={trapRef}
 				tabIndex={-1}
-				className="bg-overlay border border-edge-active rounded-2xl shadow-2xl shadow-black/50 w-full max-w-5xl max-h-[88vh] overflow-hidden flex flex-col outline-none"
+				className="glass-dialog border border-edge-active rounded-2xl shadow-2xl shadow-black/50 w-full max-w-5xl max-h-[88vh] overflow-hidden flex flex-col outline-none"
 				onClick={(e) => e.stopPropagation()}
 				role="dialog"
 				aria-modal="true"

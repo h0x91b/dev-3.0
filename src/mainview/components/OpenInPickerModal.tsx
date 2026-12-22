@@ -91,7 +91,7 @@ export default function OpenInPickerModal({ path, taskId, onClose }: OpenInPicke
 	return createPortal(
 		<div
 			role="presentation"
-			className="fixed inset-0 z-[1000] flex items-start justify-center bg-black/50 backdrop-blur-sm pt-[12vh] px-4"
+			className="fixed inset-0 z-[1000] flex items-start justify-center bg-black/50 glass-scrim pt-[12vh] px-4"
 			onMouseDown={(event) => {
 				if (event.target === event.currentTarget) onClose();
 			}}
@@ -102,7 +102,7 @@ export default function OpenInPickerModal({ path, taskId, onClose }: OpenInPicke
 				role="dialog"
 				aria-modal="true"
 				aria-labelledby="open-in-picker-title"
-				className="bg-overlay rounded-2xl border border-edge-active shadow-2xl shadow-black/40 w-full max-w-[27rem] outline-none flex flex-col"
+				className="glass-dialog rounded-2xl border border-edge-active shadow-2xl shadow-black/40 w-full max-w-[27rem] outline-none flex flex-col"
 				onMouseDown={(event) => event.stopPropagation()}
 				onKeyDown={handleKeyDown}
 			>

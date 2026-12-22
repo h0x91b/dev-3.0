@@ -76,7 +76,7 @@ export function PanelCrashed({ onClose, floating = false }: { onClose: () => voi
 		</div>
 	);
 	if (!floating) return notice;
-	return createPortal(<div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60">{notice}</div>, document.body);
+	return createPortal(<div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 glass-scrim">{notice}</div>, document.body);
 }
 
 /** A crashed extension panel vanishes from the dock: its tab closes. */

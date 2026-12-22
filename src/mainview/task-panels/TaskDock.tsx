@@ -359,7 +359,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 					setTaskDockDrawerOpen(taskId, false, { moveFocus: !back });
 					back?.focus();
 				}}
-				className="harness-dock absolute right-0 top-0 bottom-0 z-30 flex min-h-0 flex-col overflow-hidden bg-raised shadow-[-1px_0_0_rgb(var(--border-default)),-16px_0_32px_-16px_rgb(0_0_0/0.45)]"
+				className="glass-bar absolute right-0 top-0 bottom-0 z-30 flex min-h-0 flex-col overflow-hidden shadow-[-1px_0_0_rgb(var(--border-default)),-16px_0_32px_-16px_rgb(0_0_0/0.45)]"
 				style={{ width: "min(520px, 62%)" }}
 			>
 				{strip}
@@ -401,12 +401,12 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 				ref={columnRef}
 				data-testid="task-dock"
 				{...{ [DOCK_REGION_ATTR]: "" }}
-				className={`min-h-0 min-w-0 flex-shrink-0 overflow-hidden flex ${dev3 ? "harness-dock bg-raised" : ""}`}
+				className={`min-h-0 min-w-0 flex-shrink-0 overflow-hidden flex bg-glass-panel`}
 				style={{ width: shown }}
 			>
 				{pinnedTab && (
 					<div data-testid="task-dock-pinned" role="region" aria-label={panelTitle(pinnedTab.def, t)} className="flex min-h-0 flex-shrink-0 flex-col border-r border-edge" style={{ width: PINNED_WIDTH }}>
-						<div className="harness-dock-bar flex flex-shrink-0 items-center border-b border-edge bg-raised px-1.5 py-1">
+						<div className="flex flex-shrink-0 items-center border-b border-edge px-1.5 py-1">
 							<span className="flex h-7 min-w-0 items-center px-2.5 text-xs font-medium text-fg">
 								<PanelTitle def={pinnedTab.def} taskId={taskId} title={panelTitle(pinnedTab.def, t)} />
 							</span>
@@ -447,7 +447,7 @@ function DockTabs({ dev3, taskId, tabs, active, addable }: { dev3: boolean; task
 		next.click();
 	}
 	return (
-		<div className="harness-dock-bar flex flex-shrink-0 items-center gap-0.5 border-b border-edge bg-raised px-1.5 py-1">
+		<div className="flex flex-shrink-0 items-center gap-0.5 border-b border-edge px-1.5 py-1">
 			<div ref={stripRef} role="tablist" aria-label={t("taskDock.tabs")} onKeyDown={onKeyDown} className="flex min-w-0 flex-1 items-center gap-0.5">
 				{visible.map((tab) => {
 					const selected = tab.def.id === active;
@@ -723,7 +723,7 @@ function PanelMenu({ items, triggerRef, onDismiss, onPick }: {
 		items[next].focus();
 	}
 	return (
-		<div ref={menuRef} role="menu" onKeyDown={onKeyDown} className="absolute right-0 top-full z-50 mt-1 min-w-44 rounded-xl border border-edge bg-overlay py-1 shadow-2xl">
+		<div ref={menuRef} role="menu" onKeyDown={onKeyDown} className="absolute right-0 top-full z-50 mt-1 min-w-44 rounded-xl border border-edge glass-float py-1 shadow-2xl">
 			{items.map((tab, index) => (
 				<button
 					key={tab.def.id}

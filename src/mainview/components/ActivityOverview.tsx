@@ -401,13 +401,13 @@ function ActivityOverview({ projects, dispatch, navigate, bellCounts, onRemovePr
 		return (
 			<div className="h-full overflow-hidden p-3 md:p-7" aria-busy="true">
 				<div className="max-w-5xl mx-auto space-y-4 animate-pulse">
-					<div className="h-[4.75rem] rounded-2xl border border-edge bg-raised" />
+					<div className="h-[4.75rem] rounded-2xl border border-edge bg-glass-card" />
 					<div className="flex items-center justify-between gap-4">
 						<div className="h-4 w-24 rounded bg-raised" />
 						<div className="h-11 md:h-8 w-28 rounded-xl bg-raised" />
 					</div>
 					{[0, 1, 2].map((i) => (
-						<div key={i} className="h-[5.5rem] rounded-2xl border border-edge bg-raised" />
+						<div key={i} className="h-[5.5rem] rounded-2xl border border-edge bg-glass-card" />
 					))}
 				</div>
 			</div>
@@ -630,7 +630,7 @@ function ActivityOverview({ projects, dispatch, navigate, bellCounts, onRemovePr
 				key={project.id}
 				data-help-id={isBuiltinOps ? "dashboard.ops-board" : "dashboard.project-row"}
 				ref={reorderDrag.rowRef(scope.key, project.id)}
-				className={`relative bg-raised border border-edge overflow-hidden ${compact ? "rounded-xl" : "rounded-2xl"}`}
+				className={`relative bg-glass-card border border-edge overflow-hidden ${compact ? "rounded-xl" : "rounded-2xl"}`}
 				data-compact={compact || undefined}
 				data-reorder-placeholder={isDragged || undefined}
 			>
@@ -1034,7 +1034,7 @@ function ActivityOverview({ projects, dispatch, navigate, bellCounts, onRemovePr
 					<div
 						data-help-id="dashboard.first-run"
 						data-testid="dashboard-first-run"
-						className="rounded-2xl border border-edge bg-raised px-4 md:px-5 py-3.5"
+						className="rounded-2xl border border-edge bg-glass-card px-4 md:px-5 py-3.5"
 					>
 						<h2 className="text-fg text-sm font-semibold text-pretty">{t("dashboard.firstRun.title")}</h2>
 						<p className="text-fg-3 text-sm leading-relaxed text-pretty max-w-3xl mt-0.5">{t("dashboard.firstRun.body")}</p>
@@ -1071,7 +1071,7 @@ function ActivityOverview({ projects, dispatch, navigate, bellCounts, onRemovePr
 					data-hint-id="dashboard-stats"
 					data-help-id="dashboard.stats-entry"
 					onClick={() => navigate({ screen: "stats" })}
-					className="header-anim group w-full flex items-center gap-4 rounded-2xl border border-edge bg-raised hover:bg-raised-hover hover:border-edge-active px-3 md:px-5 py-4 transition-[background-color,border-color] text-left"
+					className="header-anim group w-full flex items-center gap-4 rounded-2xl border border-edge bg-glass-card hover:bg-glass-card-hover hover:border-edge-active px-3 md:px-5 py-4 transition-[background-color,border-color] text-left"
 				>
 					<StatsIcon className="w-[1.875rem] h-[1.875rem] text-accent shrink-0" />
 					<div className="flex-1 min-w-0">

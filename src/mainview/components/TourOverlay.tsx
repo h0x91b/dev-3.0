@@ -281,7 +281,7 @@ export default function TourOverlay({ tour, stepIndex, onStepChange, onExit }: T
 				role="dialog"
 				aria-modal="true"
 				aria-label={t(tour.titleKey)}
-				className="absolute pointer-events-auto rounded-2xl border border-edge-active bg-overlay p-4 shadow-2xl shadow-black/50"
+				className="absolute pointer-events-auto rounded-2xl border border-edge-active glass-float p-4 shadow-2xl shadow-black/50"
 				style={{ top: position.top, left: position.left, width: CARD_WIDTH }}
 			>
 				<div className="flex items-baseline justify-between gap-3">

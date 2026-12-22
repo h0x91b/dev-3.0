@@ -57,7 +57,7 @@ export default function DiagnosticsPanel({ onClose }: { onClose: () => void }) {
 
 	return (
 		<div
-			className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/50 p-0 sm:p-4"
+			className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/50 glass-scrim p-0 sm:p-4"
 			onMouseDown={(e) => {
 				if (e.target === e.currentTarget) onClose();
 			}}
@@ -68,7 +68,7 @@ export default function DiagnosticsPanel({ onClose }: { onClose: () => void }) {
 				aria-modal="true"
 				aria-label={t("diagnostics.title")}
 				tabIndex={-1}
-				className="bg-overlay border border-edge sm:rounded-2xl rounded-t-2xl shadow-2xl w-full sm:w-[34rem] max-w-full sm:max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-2rem)] flex flex-col outline-none"
+				className="glass-dialog border border-edge sm:rounded-2xl rounded-t-2xl shadow-2xl w-full sm:w-[34rem] max-w-full sm:max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-1rem)] sm:max-h-[calc(100dvh-2rem)] flex flex-col outline-none"
 			>
 				{/* Header */}
 				<div className="flex items-start gap-3 p-4 border-b border-edge">

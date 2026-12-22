@@ -184,7 +184,7 @@ async function openPreset(user: ReturnType<typeof userEvent.setup>, label: RegEx
 async function pickFromSelect(user: ReturnType<typeof userEvent.setup>, triggerId: string, label: string) {
 	const trigger = document.getElementById(triggerId) as HTMLButtonElement;
 	await user.click(trigger);
-	const overlays = document.querySelectorAll(".bg-overlay.border");
+	const overlays = document.querySelectorAll(".glass-float.border");
 	const dropdown = overlays[overlays.length - 1];
 	const option = Array.from(dropdown?.querySelectorAll("button") ?? []).find((b) => b.textContent?.trim() === label);
 	if (!option) throw new Error(`Option "${label}" not found in dropdown`);

@@ -498,7 +498,7 @@ export default function FilePreviewModal({ path, line, note, taskId, projectId, 
 
 	return (
 		<div
-			className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4"
+			className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 glass-scrim p-4"
 			onMouseDown={(e) => {
 				if (e.target === e.currentTarget) onClose();
 			}}
@@ -513,7 +513,7 @@ export default function FilePreviewModal({ path, line, note, taskId, projectId, 
 				data-size={size}
 				// `min-height` outranks `max-height`, so the floor is capped to the screen itself.
 				style={fitHeight ? { minHeight: `min(${fitHeight}px, calc(100dvh - 4rem))` } : undefined}
-				className={`bg-overlay border border-edge rounded-2xl shadow-2xl ${sizeClass} flex flex-col outline-none`}
+				className={`glass-dialog border border-edge rounded-2xl shadow-2xl ${sizeClass} flex flex-col outline-none`}
 			>
 				<div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 border-b border-edge">
 					<div className="min-w-0 flex-1">

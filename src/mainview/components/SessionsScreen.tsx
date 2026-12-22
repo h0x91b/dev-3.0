@@ -260,7 +260,7 @@ export default function SessionsScreen({ projectId, projectName, onOpenTask }: S
 				{!empty && (
 					<div className="grid grid-cols-2 gap-3 md:grid-cols-4">
 						{kpis.map((kpi) => (
-							<div key={kpi.label} className="rounded-2xl border border-edge bg-raised px-4 py-3">
+							<div key={kpi.label} className="rounded-2xl border border-edge bg-glass-card px-4 py-3">
 								<div className="text-xs text-fg-3">{kpi.label}</div>
 								<div className={`mt-1 text-2xl font-semibold leading-tight tabular-nums ${kpi.tone ?? "text-fg"}`}>{kpi.value}</div>
 								<div className={`mt-0.5 text-xs text-fg-muted ${narrow ? "text-pretty" : "truncate"}`}>{kpi.hint}</div>
@@ -308,7 +308,7 @@ export default function SessionsScreen({ projectId, projectName, onOpenTask }: S
 				</div>
 
 				{empty && (scope !== ALL_PROJECTS || account !== ALL_ACCOUNTS) && sessions.length > 0 ? (
-					<div className="rounded-2xl border border-edge border-dashed bg-raised px-4 py-8 text-center">
+					<div className="rounded-2xl border border-edge border-dashed bg-glass-card px-4 py-8 text-center">
 						<p className="text-fg-2 text-sm font-semibold">{t("sessions.emptyScope")}</p>
 						<button
 							type="button"
@@ -322,7 +322,7 @@ export default function SessionsScreen({ projectId, projectName, onOpenTask }: S
 						</button>
 					</div>
 				) : empty ? (
-					<div className="rounded-2xl border border-edge border-dashed bg-raised px-4 py-8 text-center">
+					<div className="rounded-2xl border border-edge border-dashed bg-glass-card px-4 py-8 text-center">
 						<p className="text-fg-2 text-sm font-semibold">{t("sessions.empty")}</p>
 						<p className="mt-1 text-fg-muted text-xs">{t("sessions.emptyHint")}</p>
 					</div>
@@ -331,7 +331,7 @@ export default function SessionsScreen({ projectId, projectName, onOpenTask }: S
 				) : narrow ? (
 					<ul className="space-y-2">
 						{rows.map((s) => (
-							<li key={s.taskId} className="space-y-2 rounded-2xl border border-edge bg-raised px-3 py-2.5 text-sm">
+							<li key={s.taskId} className="space-y-2 rounded-2xl border border-edge bg-glass-card px-3 py-2.5 text-sm">
 								<div className="flex items-center gap-2">
 									{attentionMark(s)}
 									<div className="min-w-0 flex-1">{taskLink(s)}</div>
@@ -357,7 +357,7 @@ export default function SessionsScreen({ projectId, projectName, onOpenTask }: S
 						))}
 					</ul>
 				) : (
-					<div className="overflow-x-auto rounded-2xl border border-edge bg-raised">
+					<div className="overflow-x-auto rounded-2xl border border-edge bg-glass-card">
 						<table className="w-full text-sm">
 							<thead>
 								<tr className="border-b border-edge text-left text-xs text-fg-muted">

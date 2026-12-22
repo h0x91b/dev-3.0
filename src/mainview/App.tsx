@@ -3771,12 +3771,12 @@ function App() {
 			)}
 			{pendingNavigation && (
 				<div
-					className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+					className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 glass-scrim"
 					onMouseDown={(e) => {
 						if (e.target === e.currentTarget) setPendingNavigation(null);
 					}}
 				>
-					<div className="bg-overlay border border-edge rounded-2xl shadow-2xl w-[26.25rem] p-6 space-y-4">
+					<div className="glass-dialog border border-edge rounded-2xl shadow-2xl w-[26.25rem] p-6 space-y-4">
 						<h2 className="text-fg text-lg font-semibold">{t("unsavedChanges.title")}</h2>
 						<p className="text-fg-2 text-sm leading-relaxed">{t("unsavedChanges.message")}</p>
 						<div className="flex justify-end gap-2 pt-1">
@@ -3817,12 +3817,12 @@ function App() {
 			)}
 			{showQuitDialog && (
 				<div
-					className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+					className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 glass-scrim"
 					onMouseDown={(e) => {
 						if (e.target === e.currentTarget) setShowQuitDialog(false);
 					}}
 				>
-					<div className="bg-overlay border border-edge rounded-2xl shadow-2xl w-[26.25rem] p-6 space-y-4">
+					<div className="glass-dialog border border-edge rounded-2xl shadow-2xl w-[26.25rem] p-6 space-y-4">
 						<h2 className="text-fg text-lg font-semibold">{t("quit.dialogTitle")}</h2>
 						<p className="text-fg-2 text-sm leading-relaxed">{t("quit.dialogMessage")}</p>
 						<label className="flex items-center gap-2.5 cursor-pointer select-none">

@@ -13,7 +13,7 @@ interface SeriesTooltipProps {
 export function SeriesTooltip({ active, payload, label, formatValue = (n) => String(n) }: SeriesTooltipProps) {
 	if (!active || !payload || payload.length === 0) return null;
 	return (
-		<div className="rounded-lg border border-edge bg-overlay px-2.5 py-1.5 shadow-xl pointer-events-none">
+		<div className="rounded-lg border border-edge glass-float px-2.5 py-1.5 shadow-xl pointer-events-none">
 			{label != null && <div className="text-fg-3 text-dense mb-0.5">{label}</div>}
 			<div className="text-fg text-xs font-semibold tabular-nums">{formatValue(payload[0].value)}</div>
 		</div>
@@ -32,7 +32,7 @@ export function PieTooltip({ active, payload, unitLabel = "", linesLabel = "" }:
 	if (!active || !payload || payload.length === 0) return null;
 	const d = payload[0].payload;
 	return (
-		<div className="rounded-lg border border-edge bg-overlay px-2.5 py-1.5 shadow-xl pointer-events-none">
+		<div className="rounded-lg border border-edge glass-float px-2.5 py-1.5 shadow-xl pointer-events-none">
 			<div className="text-fg text-xs font-semibold">{d.name}</div>
 			<div className="text-fg-3 text-micro tabular-nums">
 				{d.value} {unitLabel} · {d.sharePct}%

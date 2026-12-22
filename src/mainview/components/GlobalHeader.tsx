@@ -1053,7 +1053,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 								{/* A project may sit in several spaces — the button never guesses
 								    which one was meant, it asks. */}
 								{showSpacePicker && zoomOutSpaces.length > 1 && (
-									<div role="menu" className="absolute left-0 top-full mt-1.5 w-72 bg-overlay border border-edge rounded-xl shadow-2xl z-50 py-1">
+									<div role="menu" className="absolute left-0 top-full mt-1.5 w-72 glass-float border border-edge rounded-xl shadow-2xl z-50 py-1">
 										<div className="px-3 py-1 text-nano font-semibold uppercase tracking-wider text-fg-3">
 											{t("spaces.zoomOutPick")}
 										</div>
@@ -1084,7 +1084,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 									// `pb-1`, not `py-1`: the sticky search row below is flush with the
 									// scrollport's top edge, and any top padding would leave a strip for
 									// scrolled-away rows to show through above it.
-									<div role="menu" className="absolute left-0 top-full mt-1.5 w-96 max-md:fixed max-md:inset-x-3 max-md:top-14 max-md:mt-0 max-md:w-auto bg-overlay border border-edge rounded-xl shadow-2xl z-50 pb-1 max-h-80 overflow-y-auto">
+									<div role="menu" className="absolute left-0 top-full mt-1.5 w-96 max-md:fixed max-md:inset-x-3 max-md:top-14 max-md:mt-0 max-md:w-auto glass-float border border-edge rounded-xl shadow-2xl z-50 pb-1 max-h-80 overflow-y-auto">
 										{/* Search, pinned to the top of the scroller: past a dozen projects
 										    the eye stopped finding the row, and the ⇧⌘K palette next to it is
 										    how the same job is done without opening this menu at all. */}
@@ -1375,7 +1375,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 							</button>
 					</Tooltip>
 						{showOverflowMenu && (
-							<div className="absolute right-0 top-full mt-1.5 w-52 bg-overlay border border-edge rounded-xl shadow-2xl z-50 py-1" role="menu">
+							<div className="absolute right-0 top-full mt-1.5 w-52 glass-float border border-edge rounded-xl shadow-2xl z-50 py-1" role="menu">
 								{/* Stateful rows: they keep the menu open on click, because the row
 								    itself (icon state, session count, memory number) is the answer. */}
 								<PreventSleepToggle variant="row" />
@@ -1642,7 +1642,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 						<div
 							role="note"
 							data-testid="help-attractor-callout"
-							className="absolute right-0 top-full mt-2 z-50 w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-accent/40 bg-elevated shadow-popover px-3.5 py-3 text-left"
+							className="absolute right-0 top-full mt-2 z-50 w-72 max-w-[calc(100vw-2rem)] rounded-xl border border-accent/40 glass-float shadow-popover px-3.5 py-3 text-left"
 						>
 							<button
 								type="button"
@@ -1772,7 +1772,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 		    trailing edge. */}
 		{showToast && updateVersion && pinnedToastSlot && createPortal(
 			<div className="animate-slide-in-right pointer-events-auto" data-testid="update-prompt-pinned">
-				<div className="bg-overlay border border-accent/30 rounded-xl shadow-2xl p-4 w-[26rem] max-w-[calc(100vw-2rem)] flex items-start gap-3">
+				<div className="glass-float border border-accent/30 rounded-xl shadow-2xl p-4 w-[26rem] max-w-[calc(100vw-2rem)] flex items-start gap-3">
 					<UpdateReadyIcon className="w-5 h-5 text-accent mt-0.5 flex-shrink-0" />
 					<div className="flex-1 min-w-0">
 						<div className="text-fg text-sm font-semibold">

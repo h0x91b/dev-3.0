@@ -29,3 +29,9 @@
 [data-theme="light"] .dev3-ui {
 	--dev3-shadow: 15 23 42;
 }
+/* App-only: artifacts keep the kit's opaque popover. The usage panel brings its own glass. */
+.dev3-ui .popover:not(.usage-popover) {
+	background: var(--glass-float);
+	-webkit-backdrop-filter: var(--glass-blur-float);
+	backdrop-filter: var(--glass-blur-float);
+}

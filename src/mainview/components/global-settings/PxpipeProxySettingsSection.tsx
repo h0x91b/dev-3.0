@@ -145,7 +145,7 @@ export default function PxpipeProxySettingsSection({
 
 				{/* Live status — only while enabled. */}
 				{enabled && (
-					<div className="space-y-3 rounded-xl border border-edge bg-raised p-4">
+					<div className="space-y-3 rounded-xl border border-edge bg-glass-card p-4">
 						{/* npx availability */}
 						{status?.npxAvailable ? (
 							<StatusRow dot="success">{t("pxpipe.npxAvailable")}</StatusRow>
@@ -184,7 +184,7 @@ export default function PxpipeProxySettingsSection({
 									type="button"
 									onClick={handleStop}
 									disabled={busy}
-									className="text-sm px-3 py-1.5 rounded-lg border border-edge bg-raised text-fg hover:border-edge-active transition-colors disabled:opacity-50"
+									className="text-sm px-3 py-1.5 rounded-lg border border-edge bg-glass-card text-fg hover:border-edge-active transition-colors disabled:opacity-50"
 								>
 									{t("pxpipe.stop")}
 								</button>
@@ -193,7 +193,7 @@ export default function PxpipeProxySettingsSection({
 									type="button"
 									onClick={handleStart}
 									disabled={busy || !status?.npxAvailable || status?.foreignConflict}
-									className="text-sm px-3 py-1.5 rounded-lg border border-edge bg-raised text-fg hover:border-edge-active transition-colors disabled:opacity-50"
+									className="text-sm px-3 py-1.5 rounded-lg border border-edge bg-glass-card text-fg hover:border-edge-active transition-colors disabled:opacity-50"
 								>
 									{t("pxpipe.start")}
 								</button>

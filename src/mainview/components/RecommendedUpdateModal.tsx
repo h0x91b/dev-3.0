@@ -84,7 +84,7 @@ export default function RecommendedUpdateModal({
 	}
 
 	return createPortal(
-		<div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50" onClick={onClose}>
+		<div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 glass-scrim" onClick={onClose}>
 			{/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
 			<div
 				ref={trapRef}
@@ -93,7 +93,7 @@ export default function RecommendedUpdateModal({
 				aria-labelledby="recommended-update-title"
 				data-testid="recommended-update-modal"
 				tabIndex={-1}
-				className="relative bg-overlay border border-edge rounded-2xl shadow-2xl w-[34rem] max-w-[92vw] max-h-[85vh] flex flex-col outline-none"
+				className="relative glass-dialog border border-edge rounded-2xl shadow-2xl w-[34rem] max-w-[92vw] max-h-[85vh] flex flex-col outline-none"
 				onClick={(e) => e.stopPropagation()}
 			>
 				<div className="px-6 pt-6 pb-4 border-b border-edge">

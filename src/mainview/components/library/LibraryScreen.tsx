@@ -327,7 +327,7 @@ export default function LibraryScreen({ projectId, onOpenTask }: LibraryScreenPr
 				{state.phase === "loading" && <p className="px-1 text-fg-muted text-sm" role="status">{t("library.loading")}</p>}
 
 				{state.phase === "error" && (
-					<div className="rounded-2xl border border-edge border-dashed bg-raised px-4 py-8 text-center" role="alert">
+					<div className="rounded-2xl border border-edge border-dashed bg-glass-card px-4 py-8 text-center" role="alert">
 						<p className="text-fg-2 text-sm font-semibold">{t("library.error")}</p>
 						<button type="button" onClick={reload} className="mt-1 rounded text-accent text-xs hover:text-accent-emphasis hover:underline">
 							{t("library.retry")}
@@ -336,7 +336,7 @@ export default function LibraryScreen({ projectId, onOpenTask }: LibraryScreenPr
 				)}
 
 				{state.phase === "ready" && items.length === 0 && (
-					<div className="rounded-2xl border border-edge border-dashed bg-raised px-4 py-8 text-center" data-testid="library-empty">
+					<div className="rounded-2xl border border-edge border-dashed bg-glass-card px-4 py-8 text-center" data-testid="library-empty">
 						<p className="text-fg-2 text-sm font-semibold">{t("library.empty")}</p>
 						<p className="mt-1 text-fg-muted text-xs">{t("library.emptyHint")}</p>
 					</div>
@@ -345,12 +345,12 @@ export default function LibraryScreen({ projectId, onOpenTask }: LibraryScreenPr
 				{state.phase === "ready" && items.length > 0 && (
 					<>
 						<div className="grid grid-cols-3 gap-2 sm:gap-3">
-							<div className="min-w-0 rounded-2xl border border-edge bg-raised px-3 py-2.5 sm:px-4 sm:py-3">
+							<div className="min-w-0 rounded-2xl border border-edge bg-glass-card px-3 py-2.5 sm:px-4 sm:py-3">
 								<div className="text-xs text-fg-3">{t("library.kpi.items")}</div>
 								<div className="mt-1 text-2xl font-semibold leading-tight tabular-nums text-fg">{summary.count}</div>
 								<div className="mt-0.5 hidden truncate text-xs text-fg-muted sm:block">{t.plural("library.kpi.projects", projectCount)}</div>
 							</div>
-							<div className="min-w-0 rounded-2xl border border-edge bg-raised px-3 py-2.5 sm:px-4 sm:py-3">
+							<div className="min-w-0 rounded-2xl border border-edge bg-glass-card px-3 py-2.5 sm:px-4 sm:py-3">
 								<div className="text-xs text-fg-3">{t("library.kpi.size")}</div>
 								<div className="mt-1 text-2xl font-semibold leading-tight tabular-nums text-fg" data-testid="library-total-bytes">{formatBytes(summary.bytes)}</div>
 								{/* What is already gone is not counted above, and the reader must learn that on a phone too. */}
@@ -368,7 +368,7 @@ export default function LibraryScreen({ projectId, onOpenTask }: LibraryScreenPr
 								disabled={summary.unseen === 0 && !unseenOnly}
 								onClick={() => setUnseenOnly((v) => !v)}
 								data-testid="library-unseen-toggle"
-								className={`min-w-0 rounded-2xl border px-3 py-2.5 text-left sm:px-4 sm:py-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-default ${unseenOnly ? "border-accent/50 bg-accent/10" : "border-edge bg-raised enabled:hover:bg-raised-hover enabled:hover:border-edge-active"}`}
+								className={`min-w-0 rounded-2xl border px-3 py-2.5 text-left sm:px-4 sm:py-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-default ${unseenOnly ? "border-accent/50 bg-accent/10" : "border-edge bg-glass-card enabled:hover:bg-glass-card-hover enabled:hover:border-edge-active"}`}
 							>
 								<div className="text-xs text-fg-3">{t("library.kpi.unseen")}</div>
 								<div className={`mt-1 text-2xl font-semibold leading-tight tabular-nums ${summary.unseen > 0 ? "text-accent" : "text-fg"}`}>{summary.unseen}</div>
@@ -377,7 +377,7 @@ export default function LibraryScreen({ projectId, onOpenTask }: LibraryScreenPr
 						</div>
 
 						{diskGroups.length > 1 && (
-							<section aria-labelledby="library-disk-heading" className="rounded-2xl border border-edge bg-raised px-4 py-3">
+							<section aria-labelledby="library-disk-heading" className="rounded-2xl border border-edge bg-glass-card px-4 py-3">
 								<h2 id="library-disk-heading" className="text-xs text-fg-3">{t(diskBy === "project" ? "library.disk.byProject" : "library.disk.byTask")}</h2>
 								<ul className="mt-2 space-y-1.5">
 									{diskGroups.map((group) => {
@@ -448,7 +448,7 @@ export default function LibraryScreen({ projectId, onOpenTask }: LibraryScreenPr
 								role="toolbar"
 								aria-label={t.plural("library.selected", selectedItems.length)}
 								data-testid="library-selection-bar"
-								className="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-accent/40 bg-raised px-3 py-2 shadow-lg shadow-black/20"
+								className="sticky top-0 z-10 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-accent/40 glass-bar px-3 py-2 shadow-lg shadow-black/20"
 							>
 								<span className="text-sm font-medium text-fg" aria-live="polite">{t.plural("library.selected", selectedItems.length)}</span>
 								<span className="text-xs tabular-nums text-fg-muted">{formatBytes(selectedBytes)}</span>
@@ -473,7 +473,7 @@ export default function LibraryScreen({ projectId, onOpenTask }: LibraryScreenPr
 						)}
 
 						{rows.length === 0 ? (
-							<div className="rounded-2xl border border-edge border-dashed bg-raised px-4 py-8 text-center">
+							<div className="rounded-2xl border border-edge border-dashed bg-glass-card px-4 py-8 text-center">
 								<p className="text-fg-2 text-sm font-semibold">{t("library.noMatch")}</p>
 								{(filtered || projectScope) && (
 									<button type="button" onClick={clearFilters} className="mt-1 rounded text-accent text-xs hover:text-accent-emphasis hover:underline">

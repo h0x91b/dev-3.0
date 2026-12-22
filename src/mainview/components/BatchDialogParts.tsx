@@ -30,7 +30,7 @@ export function BatchDialogFrame({ tone, labelledBy, describedBy, testId, attrs,
 	useDialogKeyboardGuard(trapRef, { quietMs: UNSOLICITED_DIALOG_QUIET_MS, onEscape, onKeyActivity: onActivity });
 	return (
 		<div
-			className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50"
+			className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 glass-scrim"
 			onMouseDown={(e) => { if (e.target === e.currentTarget) e.preventDefault(); }}
 			onPointerDownCapture={onActivity}
 		>
@@ -43,7 +43,7 @@ export function BatchDialogFrame({ tone, labelledBy, describedBy, testId, attrs,
 				tabIndex={-1}
 				data-testid={testId}
 				{...attrs}
-				className={`bg-overlay rounded-2xl shadow-2xl border w-[34rem] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-2rem)] flex flex-col overflow-hidden outline-none ${FRAME_TONE[tone]}`}
+				className={`glass-dialog rounded-2xl shadow-2xl border w-[34rem] max-w-[calc(100vw-2rem)] max-h-[calc(100vh-2rem)] flex flex-col overflow-hidden outline-none ${FRAME_TONE[tone]}`}
 			>
 				{children}
 			</div>
@@ -64,7 +64,7 @@ export function BatchAsideBar({ label, regionLabel, resumeLabel, dot, testId, re
 	const dotClass = dot === "danger" ? "bg-danger" : dot === "success" ? "bg-success" : "bg-accent";
 	return (
 		<div
-			className="fixed inset-x-0 bottom-4 z-[90] mx-auto flex w-fit max-w-[calc(100vw-2rem)] items-center gap-3 rounded-xl bg-overlay py-2 pl-4 pr-2 shadow-2xl"
+			className="fixed inset-x-0 bottom-4 z-[90] mx-auto flex w-fit max-w-[calc(100vw-2rem)] items-center gap-3 rounded-xl glass-float py-2 pl-4 pr-2 shadow-2xl"
 			role="region"
 			aria-label={regionLabel}
 			data-testid={testId}

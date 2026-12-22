@@ -122,7 +122,7 @@ export function TaskAgentTabs({ task, chats, selected, primary: chatPrimary, ter
 	}
 
 	return (
-		<div className="flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-1 border-b border-edge bg-base px-2">
+		<div className="flex min-w-0 shrink-0 flex-wrap items-center justify-end gap-1 border-b border-edge bg-glass-panel px-2">
 			<div ref={list} className="flex min-w-28 flex-1 gap-1 overflow-x-auto px-1" role="tablist" aria-label={t("harness.agentTabs")}>
 				{tabs.map(({ id, name }, index) => (
 					<button

@@ -203,7 +203,7 @@ function WindowTabs({
 	};
 
 	return (
-		<div data-window-nav="" className="flex-shrink-0 flex items-center gap-1 px-2 py-1 overflow-x-auto overflow-y-hidden bg-raised border-b border-edge window-nav-scroll">
+		<div data-window-nav="" className="flex-shrink-0 flex items-center gap-1 px-2 py-1 overflow-x-auto overflow-y-hidden bg-glass-panel border-b border-edge window-nav-scroll">
 		<div
 			ref={listRef}
 			role="tablist"
@@ -381,7 +381,7 @@ function WindowMenu({
 				role="menu"
 				aria-label={windowName(w, t)}
 				onKeyDown={onKeyDown}
-				className="fixed z-[10001] min-w-[10rem] rounded-lg border border-edge bg-overlay py-1 shadow-2xl"
+				className="fixed z-[10001] min-w-[10rem] rounded-lg border border-edge glass-float py-1 shadow-2xl"
 				style={{ top: state.y, left: state.x }}
 			>
 				{groupMenuRows("terminalWindowMenu", entries, scope, TERMINAL_WINDOW_MENU_GROUPS).map((group, groupIndex) => (

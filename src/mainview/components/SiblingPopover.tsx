@@ -92,7 +92,7 @@ function SiblingPopover({ variants, currentTaskId, agents, navigate, onClose, an
 			ref={popoverRef}
 			role="dialog"
 			aria-label={t("task.siblings")}
-			className="fixed z-50 overflow-hidden rounded-xl border border-edge-active bg-overlay shadow-2xl shadow-black/40"
+			className="fixed z-50 overflow-hidden rounded-xl border border-edge-active glass-float shadow-2xl shadow-black/40"
 			style={{
 				top: pos.top,
 				left: pos.left,

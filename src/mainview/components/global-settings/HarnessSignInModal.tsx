@@ -407,14 +407,14 @@ export default function HarnessSignInModal({
 	const [titleBefore, titleAfter] = accountLabel ? t("harnessSignIn.titleExisting", { label: "\u0000" }).split("\u0000") : [t("harnessSignIn.titleNew"), ""];
 
 	return createPortal(
-		<div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4" data-testid="harness-sign-in-modal">
+		<div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 glass-scrim p-4" data-testid="harness-sign-in-modal">
 			<div
 				ref={trapRef}
 				role="dialog"
 				aria-modal="true"
 				aria-labelledby="harness-sign-in-title"
 				tabIndex={-1}
-				className="dev3-ui bg-overlay border border-edge rounded-2xl shadow-2xl w-[36rem] max-w-full max-h-full flex flex-col outline-none"
+				className="dev3-ui glass-dialog border border-edge rounded-2xl shadow-2xl w-[36rem] max-w-full max-h-full flex flex-col outline-none"
 			>
 				<div className="flex items-start justify-between gap-4 px-6 pt-5 pb-4">
 					<h2 id="harness-sign-in-title" className="text-fg text-base font-semibold text-balance min-w-0">

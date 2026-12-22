@@ -18,17 +18,14 @@ function GitPullErrorModal({ branch, error, retrying, onRetry, onClose }: GitPul
 
 	useEscapeKey(onClose);
 
-	// Render through a portal into document.body — the kanban GlobalHeader uses
-	// `backdrop-filter`, which establishes a containing block for `position:
-	// fixed` descendants. Without the portal, `fixed inset-0` would be relative
-	// to the (~50px tall) header bar, pushing the modal off the top of the
-	// viewport. See decisions/-stacking-context-fixed-positioning.md.
+	// Portal: rendered from the header, whose z-30 stacking context would keep the
+	// modal under later layers. See decisions/-stacking-context-fixed-positioning.md.
 	return createPortal(
 		<div
 			data-git-pull-error-modal="true"
 			// z-[80] so the error modal layers above the narrow header bottom sheet
 			// (z-[70]) when Git Pull is folded into it on mobile.
-			className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50"
+			className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 glass-scrim"
 			onClick={onClose}
 		>
 			{/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
@@ -38,7 +35,7 @@ function GitPullErrorModal({ branch, error, retrying, onRetry, onClose }: GitPul
 				aria-modal="true"
 				aria-labelledby="git-pull-error-title"
 				tabIndex={-1}
-				className="relative bg-overlay border border-edge rounded-2xl shadow-2xl w-[42rem] max-w-[90vw] max-h-[80vh] flex flex-col outline-none"
+				className="relative glass-dialog border border-edge rounded-2xl shadow-2xl w-[42rem] max-w-[90vw] max-h-[80vh] flex flex-col outline-none"
 				onClick={(e) => e.stopPropagation()}
 			>
 				<div className="flex items-center justify-between px-6 pt-6 pb-4 border-b border-edge">

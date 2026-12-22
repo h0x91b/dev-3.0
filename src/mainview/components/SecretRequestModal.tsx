@@ -46,11 +46,11 @@ export default function SecretRequestModal({ request, onDone }: { request: Secre
 	useDialogKeyboardGuard(trapRef, { quietMs: UNSOLICITED_DIALOG_QUIET_MS, onEscape: () => { void respond(false); } });
 
 	return (
-		<div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50" onMouseDown={(event) => {
+		<div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 glass-scrim" onMouseDown={(event) => {
 			if (event.target === event.currentTarget) event.preventDefault();
 		}}>
 			<div ref={trapRef} role="dialog" aria-modal="true" aria-labelledby="secret-title" aria-describedby="secret-privacy"
-				tabIndex={-1} className="bg-overlay rounded-2xl shadow-2xl shadow-black/50 border border-accent/40 w-full max-w-xl mx-4 max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden outline-none ph-no-capture">
+				tabIndex={-1} className="glass-dialog rounded-2xl shadow-2xl shadow-black/50 border border-accent/40 w-full max-w-xl mx-4 max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden outline-none ph-no-capture">
 				<form autoComplete="off" className="flex flex-col min-h-0" onSubmit={(event) => { event.preventDefault(); void respond(true); }}>
 					<div className="p-6 space-y-4 overflow-y-auto min-h-0">
 						<span className="inline-flex rounded-full px-2.5 py-1 bg-accent/15 text-accent text-xs font-medium">{t("confirmDialog.agentBadge")}</span>

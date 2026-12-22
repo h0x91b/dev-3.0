@@ -32,7 +32,7 @@ export default function RosettaWarningModal({ command, kind, onClose }: RosettaW
 
 	return (
 		<div
-			className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50"
+			className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 glass-scrim"
 			onMouseDown={(e) => {
 				if (e.target === e.currentTarget) onClose();
 			}}
@@ -43,7 +43,7 @@ export default function RosettaWarningModal({ command, kind, onClose }: RosettaW
 				aria-modal="true"
 				aria-labelledby="rosetta-warning-title"
 				tabIndex={-1}
-				className="bg-overlay border border-edge rounded-2xl shadow-2xl w-[34rem] max-w-[calc(100vw-2rem)] p-6 space-y-3 outline-none"
+				className="glass-dialog border border-edge rounded-2xl shadow-2xl w-[34rem] max-w-[calc(100vw-2rem)] p-6 space-y-3 outline-none"
 			>
 				<div className="flex items-center gap-3">
 					<span

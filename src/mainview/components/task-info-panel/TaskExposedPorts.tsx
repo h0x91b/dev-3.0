@@ -286,7 +286,7 @@ function ExposedPortsMenu({ taskId, allocatedPorts, exposed, position, onClose, 
 			<div className={`fixed inset-0 ${elevated ? "z-[1150]" : "z-40"}`} onClick={onClose} />
 			<div
 				ref={menuRef}
-				className={`fixed ${elevated ? "z-[1200]" : "z-50"} bg-overlay rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-1 w-[22rem] max-h-[28rem] overflow-y-auto`}
+				className={`fixed ${elevated ? "z-[1200]" : "z-50"} glass-float rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-1 w-[22rem] max-h-[28rem] overflow-y-auto`}
 				style={{ top: menuPos.top, left: menuPos.left, visibility: visible ? "visible" : "hidden" }}
 				onClick={(event) => event.stopPropagation()}
 			>
@@ -385,7 +385,7 @@ function ExposedPortsMenu({ taskId, allocatedPorts, exposed, position, onClose, 
 			</div>
 
 			{toast && (
-				<div className="absolute -bottom-8 left-1/2 -translate-x-1/2 px-3 py-1 bg-elevated border border-edge text-fg text-xs rounded shadow-lg whitespace-nowrap">
+				<div className="absolute -bottom-8 left-1/2 -translate-x-1/2 px-3 py-1 glass-float border border-edge text-fg text-xs rounded shadow-lg whitespace-nowrap">
 					{toast}
 				</div>
 			)}

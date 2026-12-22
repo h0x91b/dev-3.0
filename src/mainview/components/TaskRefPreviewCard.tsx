@@ -29,7 +29,7 @@ import { isTaskAgentless } from "../../shared/types";
 const OPEN_DELAY_MS = 220;
 const HIDE_DELAY_MS = 160;
 /** A board card floats on the column's surface; the preview brings that surface along. */
-const CARD_CLASS = "fixed z-[1200] w-[20rem] max-w-[90vw] rounded-xl bg-base text-xs shadow-popover";
+const CARD_CLASS = "fixed z-[1200] w-[20rem] max-w-[90vw] rounded-xl glass-float text-xs shadow-popover";
 const CARD_FACE_CLASS = "glass-card flex flex-col overflow-hidden rounded-xl border";
 /** The card's own action-strip button (`+ Variant`). */
 const CARD_ACTION_CLASS = "inline-flex flex-shrink-0 items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-accent transition-[color,background-color,transform] duration-150 ease-out hover:bg-accent/15 motion-safe:active:scale-[0.96]";

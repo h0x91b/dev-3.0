@@ -437,7 +437,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 
 	return (
 		<div
-			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 glass-scrim"
 			onClick={onClose}
 		>
 			<div
@@ -446,7 +446,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 				aria-modal="true"
 				aria-labelledby="spawn-agent-title"
 				tabIndex={-1}
-				className="bg-overlay rounded-2xl shadow-2xl shadow-black/50 border border-edge-active w-full max-w-2xl mx-4 max-h-[95dvh] overflow-y-auto outline-none"
+				className="glass-dialog rounded-2xl shadow-2xl shadow-black/50 border border-edge-active w-full max-w-2xl mx-4 max-h-[95dvh] overflow-y-auto outline-none"
 				onClick={(e) => e.stopPropagation()}
 			>
 				{/* Header */}
