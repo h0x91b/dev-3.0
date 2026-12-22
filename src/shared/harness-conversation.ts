@@ -519,6 +519,8 @@ export interface HarnessComposerChoice {
 	accountId: string;
 	/** Null: pi starts on the account's own default. */
 	model: HarnessModelRef | null;
+	/** `model` is the one the chat already runs on Default, not a pick. */
+	heldModel?: true;
 	/** Null: the account's default effort (its settings), else pi's. */
 	thinkingLevel: HarnessThinkingLevel | null;
 	/** What Default runs as on this account, from its settings.json; absent when dev3 cannot read them. */

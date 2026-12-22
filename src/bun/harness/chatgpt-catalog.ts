@@ -86,10 +86,10 @@ export const CHATGPT_CATALOG_SOURCES: readonly ChatgptCatalogSource[] = [
  */
 export function catalogFailureReason(error: unknown): string {
 	const message = error instanceof Error ? error.message : "";
-	const status = message.match(/^ChatGPT model list: (HTTP \d{3})$/);
+	const status = message.match(/^(?:ChatGPT|Anthropic) model list: (HTTP \d{3})$/);
 	if (status) return status[1];
-	if (message === "ChatGPT model list: no models array") return "unexpected answer";
-	if (message === "ChatGPT model list: the account has no usable sign-in") return "no usable sign-in";
+	if (message === "ChatGPT model list: no models array" || message === "Anthropic model list: no data array") return "unexpected answer";
+	if (/^(?:ChatGPT|Anthropic) model list: the account has no usable sign-in$/.test(message)) return "no usable sign-in";
 	return error instanceof Error ? error.name : typeof error;
 }
 

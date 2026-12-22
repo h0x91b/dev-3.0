@@ -121,6 +121,8 @@ export type LedgerRecord =
 			dismissalTold?: string;
 			/** The account, model and effort it was sent on; a run from before accounts could change has none. */
 			route?: HarnessRunRoute;
+			/** The route's model was named by the user or the account settings; without it a Claude chat keeps that model. */
+			modelPicked?: true;
 	  }
 	| {
 			type: "run-end";

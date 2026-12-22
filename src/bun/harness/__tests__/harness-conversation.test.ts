@@ -241,6 +241,82 @@ describe("harness conversations", () => {
 		expect(requests[0].model).toEqual({ provider: "openai-codex", id: "gpt-6.3-astra" });
 	});
 
+	describe("Opus 5.6 as the Claude default", () => {
+		const fable = { provider: "anthropic", id: "claude-fable-5-2" };
+		const opus56 = { provider: "anthropic", id: "claude-opus-5-6" };
+		const listed = [{ ...fable, name: "Claude Fable 5.2" }, { ...opus56, name: "Claude Opus 5.6" }];
+		const runs = () => readLedger(taskDir()).filter((record) => record.type === "run-start");
+		const oldRun = (model: { provider: string; id: string }) => {
+			mkdirSync(taskDir(), { recursive: true });
+			const at = new Date(Date.now() - 60_000).toISOString();
+			appendLedger(taskDir(), { type: "run-start", runId: "old", at, pid: 1, instance: "x", route: { accountId: "acc-1", model, thinkingLevel: null } });
+			appendLedger(taskDir(), { type: "run-end", runId: "old", at, outcome: "settled", piVersion: "1.7.0" });
+		};
+		const turn = async (over: Partial<ConversationDeps> = {}, on: Parameters<HarnessConversations["send"]>[1] = task) => {
+			const built = service({ defaultModel: () => null, ...over }, undefined, null, { models: () => listed });
+			await built.conversations.send(project, on, "hi");
+			release();
+			await settledPushes();
+			return built.conversations;
+		};
+
+		it("starts a new chat with no model on Opus 5.6 and keeps it there", async () => {
+			const conversations = await turn();
+			expect(requests[0].model).toEqual(opus56);
+			expect(runs()[0]).not.toHaveProperty("modelPicked");
+			expect((await conversations.composer(project, task)).choice).toMatchObject({ model: opus56, heldModel: true });
+		});
+
+		it("keeps a chat begun on the old default on its model, turn after turn, and shows that model", async () => {
+			oldRun(fable);
+			const conversations = await turn();
+			expect(requests[0].model).toEqual(fable);
+			expect((await conversations.composer(project, task)).choice).toMatchObject({ model: fable, heldModel: true });
+		});
+
+		it("keeps a chat on its model when Opus 5.6 enters or leaves the account's list", async () => {
+			for (const [offered, ran] of [[[listed[0]], fable], [listed, opus56]] as const) {
+				rmSync(taskDir(), { recursive: true, force: true });
+				let now: readonly { provider: string; id: string; name: string }[] = offered;
+				const { conversations } = service({ defaultModel: () => null }, undefined, null, { models: () => [...now] });
+				requests = [];
+				for (const next of [offered, offered === listed ? [listed[0]] : listed]) {
+					now = next;
+					pushes = [];
+					await conversations.send(project, task, "hi");
+					release();
+					await settledPushes();
+				}
+				expect(requests.map((request) => request.model)).toEqual([ran, ran]);
+			}
+		});
+
+		it("takes today's default after a picked run goes back to Default", async () => {
+			await turn({}, { ...task, configId: dev3ConfigId(DEV3_MODE_NEVER_ASK, fable) });
+			expect(runs()[0]).toMatchObject({ modelPicked: true });
+			pushes = [];
+			await turn();
+			expect(requests.map((request) => request.model)).toEqual([fable, opus56]);
+		});
+
+		it("ends the hold when the user picks Default", async () => {
+			oldRun(fable);
+			const saved: (string | null | undefined)[] = [];
+			const { conversations } = service({ defaultModel: () => null, saveConfigId: async (_ids, next) => { const configId = next(task); saved.push(configId); return { ...task, configId }; } }, undefined, null, { models: () => listed });
+			expect((await conversations.setModel(project, task, null)).choice).toEqual({ accountId: "acc-1", model: opus56, thinkingLevel: null });
+			expect(saved).toEqual([expect.stringContaining("anthropic/claude-opus-5-6")]);
+		});
+
+		it("never overrides a picked model or the account's own startup model, and holds no other provider's", async () => {
+			const picked = service({ defaultModel: () => null }).conversations;
+			expect((await picked.composer(project, { ...task, configId: dev3ConfigId(DEV3_MODE_NEVER_ASK, fable) })).choice).toEqual({ accountId: "acc-1", model: fable, thinkingLevel: null });
+			await turn({ defaultModel: () => fable });
+			expect(requests[0].model).toEqual(fable);
+			oldRun({ provider: "openai-codex", id: "gpt-6.3-astra" });
+			expect((await picked.composer(project, task)).choice?.model).toBeNull();
+		});
+	});
+
 	it("sends the turn's account's context limits, read as the turn starts (H10c)", async () => {
 		const setting = { soft: 0.5, models: { "default/model-of-acc-1": { hard: 0.7 } } };
 		const asked: string[] = [];
@@ -421,7 +497,7 @@ describe("harness conversations", () => {
 			return { ...variant, configId };
 		} }, accounts, "acc-1");
 		const variant = { ...task, accountId: "acc-2", configId: "dev3-ask-changes" };
-		expect(await conversations.composer(variant)).toMatchObject({
+		expect(await conversations.composer(project, variant)).toMatchObject({
 			mode: "dev3-ask-changes",
 			account: { id: "acc-2", label: "Two", email: null, signedIn: true, status: "ready" },
 			choice: { accountId: "acc-2", model: { provider: "default", id: "model-of-acc-2" }, thinkingLevel: null },
@@ -444,7 +520,7 @@ describe("harness conversations", () => {
 			{ id: "acc-1", label: "ChatGPT", email: "me@example.com", signedIn: true, signIns: [{ provider: "openai", type: "oauth" }] },
 		];
 		const { conversations } = service({}, accounts, "acc-1");
-		const { account } = await conversations.composer({ ...task, accountId: "acc-1" });
+		const { account } = await conversations.composer(project, { ...task, accountId: "acc-1" });
 		expect(account?.signIns).toEqual([{ provider: "openai", type: "oauth" }]);
 		expect(JSON.stringify(account?.signIns)).not.toContain("me@example.com");
 	});
@@ -455,8 +531,8 @@ describe("harness conversations", () => {
 		const { conversations } = service({ saveThinkingLevel: async (_ids, level) => void saved.push(level) }, accounts, "acc-2");
 		// A task written before the field existed, or by an older dev3, has no effort: the account's default.
 		const old = { ...task, accountId: "acc-2", configId: "dev3-ask-changes" };
-		expect((await conversations.composer(old)).choice?.thinkingLevel).toBeNull();
-		expect((await conversations.composer({ ...old, harnessThinkingLevel: "bogus" })).choice?.thinkingLevel).toBeNull();
+		expect((await conversations.composer(project, old)).choice?.thinkingLevel).toBeNull();
+		expect((await conversations.composer(project, { ...old, harnessThinkingLevel: "bogus" })).choice?.thinkingLevel).toBeNull();
 		expect((await conversations.setThinkingLevel(project, old, "high")).choice?.thinkingLevel).toBe("high");
 		await conversations.setThinkingLevel(project, old, null);
 		expect(saved).toEqual(["high", null]);
@@ -479,30 +555,30 @@ describe("harness conversations", () => {
 			{ id: "acc-2", label: "Two", email: null, signedIn: true },
 		];
 		const launchedOnDefault = { ...task, accountId: null };
-		expect((await service({}, accounts, "acc-2").conversations.composer(launchedOnDefault)).choice).toEqual({
+		expect((await service({}, accounts, "acc-2").conversations.composer(project, launchedOnDefault)).choice).toEqual({
 			accountId: "acc-2",
 			model: { provider: "default", id: "model-of-acc-2" },
 			thinkingLevel: null,
 		});
 		const signedOut = service({}, accounts, "acc-1").conversations;
-		expect(await signedOut.composer({ ...task, accountId: "signed-out" })).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: { id: "signed-out", label: "Out", email: null, signedIn: false, status: "signed-out" }, choice: null });
+		expect(await signedOut.composer(project, { ...task, accountId: "signed-out" })).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: { id: "signed-out", label: "Out", email: null, signedIn: false, status: "signed-out" }, choice: null });
 		await expect(signedOut.send(project, { ...task, accountId: "signed-out" }, "hi")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
 		// No default: the first signed-in account, as `dev3FallbackAccount` picks at launch (review 2582 N5).
-		expect((await service({}, accounts, null).conversations.composer(launchedOnDefault)).account).toMatchObject({ id: "acc-1", status: "ready" });
-		expect(await service({}, [accounts[0]], null).conversations.composer(launchedOnDefault)).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: null, choice: null });
-		expect(await service({}, [], null).conversations.composer(launchedOnDefault)).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: null, choice: null });
+		expect((await service({}, accounts, null).conversations.composer(project, launchedOnDefault)).account).toMatchObject({ id: "acc-1", status: "ready" });
+		expect(await service({}, [accounts[0]], null).conversations.composer(project, launchedOnDefault)).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: null, choice: null });
+		expect(await service({}, [], null).conversations.composer(project, launchedOnDefault)).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: null, choice: null });
 		expect(requests).toEqual([]);
 		expect(savedAccounts).toEqual([]);
 	});
 
 	it("names a removed account by the label stored with it, and calls an id dev3 never fixed a terminal agent's", async () => {
 		const { conversations } = service({}, [{ id: "acc-1", label: "One", email: null, signedIn: true }], "acc-1");
-		expect(await conversations.composer({ ...task, accountId: "gone", accountLabel: "Old work" })).toMatchObject({
+		expect(await conversations.composer(project, { ...task, accountId: "gone", accountLabel: "Old work" })).toMatchObject({
 			mode: DEV3_MODE_NEVER_ASK,
 			account: { id: "gone", label: "Old work", email: null, signedIn: false, status: "removed" },
 			choice: null,
 		});
-		expect(await conversations.composer({ ...task, accountId: "pi-account" })).toMatchObject({
+		expect(await conversations.composer(project, { ...task, accountId: "pi-account" })).toMatchObject({
 			mode: DEV3_MODE_NEVER_ASK,
 			account: { id: "pi-account", label: null, email: null, signedIn: false, status: "not-harness" },
 			choice: null,
@@ -531,14 +607,14 @@ describe("harness conversations", () => {
 		// What the board now holds for it: the default moves, the variant does not.
 		const fixed = { ...task, accountId: "acc-1", accountLabel: "One" };
 		activeId = "acc-2";
-		expect((await conversations.composer(fixed)).account).toMatchObject({ id: "acc-1", status: "ready" });
+		expect((await conversations.composer(project, fixed)).account).toMatchObject({ id: "acc-1", status: "ready" });
 		await conversations.send(project, fixed, "second");
 		expect(ranOn).toEqual(["acc-1", "acc-1"]);
 		release();
 		await settledPushes();
 		expect(savedAccounts).toHaveLength(1);
 		accounts.splice(0, 1);
-		expect(await conversations.composer(fixed)).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: { id: "acc-1", label: "One", email: null, signedIn: false, status: "removed" }, choice: null });
+		expect(await conversations.composer(project, fixed)).toMatchObject({ mode: DEV3_MODE_NEVER_ASK, account: { id: "acc-1", label: "One", email: null, signedIn: false, status: "removed" }, choice: null });
 		await expect(conversations.send(project, fixed, "third")).rejects.toMatchObject({ name: "HarnessNoAccountError" });
 		expect(requests).toHaveLength(2);
 	});
@@ -3841,12 +3917,12 @@ describe("switching a conversation's account", () => {
 
 	it("carries what Default runs as on the chat's account, so the composer steps from the real level", async () => {
 		const built = service({ effortDefaults: (accountId) => ({ global: accountId === "acc-1" ? "low" : "high", models: { "openai/gpt-a": "off" } }) }, accounts, "acc-1", { models });
-		expect((await built.conversations.composer(task)).choice?.effortDefaults).toEqual({ global: "low", models: { "openai/gpt-a": "off" } });
+		expect((await built.conversations.composer(project, task)).choice?.effortDefaults).toEqual({ global: "low", models: { "openai/gpt-a": "off" } });
 	});
 
 	it("lists every account and stores the account, model and effort in one write, recording the switch", async () => {
 		const conversations = switching();
-		expect((await conversations.composer(task)).accounts?.map((account) => account.id)).toEqual(["acc-1", "acc-2", "acc-3"]);
+		expect((await conversations.composer(project, task)).accounts?.map((account) => account.id)).toEqual(["acc-1", "acc-2", "acc-3"]);
 		const next = await conversations.setAccount(project, { ...task, configId: "dev3-ask-changes" }, "acc-2", { provider: "openai", id: "gpt-a" }, "high");
 		expect(saved).toEqual([{ accountId: "acc-2", accountLabel: "Personal", configId: dev3ConfigId("dev3-ask-changes", { provider: "openai", id: "gpt-a" }), harnessThinkingLevel: "high" }]);
 		expect(next.choice).toEqual({ accountId: "acc-2", model: { provider: "openai", id: "gpt-a" }, thinkingLevel: "high" });

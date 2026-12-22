@@ -85,6 +85,7 @@ export interface HarnessTaskTurn {
 	thinkingLevel?: HarnessTurnRequest["thinkingLevel"];
 	/** The account, model and effort recorded in `run-start`; replies from another account lose their replay-only data. */
 	route?: HarnessRunRoute;
+	modelPicked?: true;
 	/** The account's context limits, read as the turn starts (H10c). */
 	contextLimits?: HarnessTurnRequest["contextLimits"];
 	projectTrusted?: boolean;
@@ -267,6 +268,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(question.told?.length ? { told: question.told } : {}),
 			...(question.dropped?.length ? { droppedQuestions: question.dropped } : {}),
 			...(turn.route ? { route: turn.route } : {}),
+			...(turn.modelPicked ? { modelPicked: true as const } : {}),
 		});
 		const replayBefore = turn.route ? accountReplayBoundary(records, turn.route.accountId, Date.parse(at)) : null;
 		activeRuns.set(runId, dir);

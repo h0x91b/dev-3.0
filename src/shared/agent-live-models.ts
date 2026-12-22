@@ -109,14 +109,21 @@ function compareVersionsDesc(a: number[], b: number[]): number {
 	return 0;
 }
 
+const isDirectOpus56 = (model: LiveModel) => model.provider === "anthropic" && model.id === "claude-opus-5-6";
+
 /**
  * The order a dev3 account's models are offered in: its own startup model first, then newest first. The Launch
  * dialog preselects the head and a turn with no model runs it, so the two never disagree (review 2661 S3).
+ * Opus 5.6 takes the head only from another Claude model of the same sign-in: an account that also holds a ChatGPT or
+ * Bedrock sign-in keeps the default it had (`decisions/2026/12/22/dev3-agent-opus-5-6-default.md`).
  */
 export function dev3ModelOrder<T extends LiveModel>(models: readonly T[], startup: { provider: string; id: string } | null): T[] {
 	const lead = startup ? models.find((model) => model.provider === startup.provider && model.id === startup.id) : undefined;
 	const rest = sortLiveModelsNewestFirst(models.filter((model) => model !== lead)) as T[];
-	return lead ? [lead, ...rest] : rest;
+	if (lead) return [lead, ...rest];
+	if (!rest[0] || !isDirectOpus56(rest[0])) return rest;
+	const without = (sortLiveModelsNewestFirst(models.filter((model) => !isDirectOpus56(model))) as T[])[0];
+	return without && without.provider !== "anthropic" ? [without, ...rest.filter((model) => model !== without)] : rest;
 }
 
 /** Newest first. Models group into families by their id up to the first digit

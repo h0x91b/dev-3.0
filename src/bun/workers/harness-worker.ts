@@ -10,6 +10,7 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
 import { AccountFilesRefused, configCommandRefusal, createAccountRuntime, signedInModels, signOutWithoutRuntime } from "../harness/account-dir";
+import { type AnthropicCatalogState, applyAnthropicCatalog, applyAnthropicFloor } from "../harness/anthropic-catalog";
 import { applyBedrockFloor } from "../harness/bedrock-catalog";
 import { applyChatgptCatalogs, catalogFailureReason, type ChatgptCatalogState } from "../harness/chatgpt-catalog";
 import {
@@ -46,6 +47,7 @@ let piModule: Promise<PiModule> | null = null;
 let turnsServed = 0;
 /** This account's ChatGPT model lists, shared by its listings and turns (`chatgpt-catalog.ts`). */
 const chatgptCatalog: ChatgptCatalogState = {};
+const anthropicCatalog: AnthropicCatalogState = {};
 const onCatalogError = (error: unknown) => post({ type: "catalog-error", reason: catalogFailureReason(error) });
 let sessionsCreated = 0;
 let sessionsCollected = 0;
@@ -113,7 +115,10 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 	}
 	try {
 		const runtime = await createAccountRuntime(pi.ModelRuntime, config.agentDir);
-		await applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: true, onError: onCatalogError });
+		await Promise.all([
+			applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: true, onError: onCatalogError }),
+			applyAnthropicCatalog(runtime, anthropicCatalog, { onError: onCatalogError }),
+		]);
 		applyBedrockFloor(runtime);
 		const available = await runtime.getAvailable();
 		const subscriptions = await subscriptionProviders(() => runtime.listCredentials());
@@ -342,6 +347,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 			...(request.request.messageOffers ? { callOffer: (call: HarnessOfferCall) => offerCalls.call(runId, call) } : {}),
 			prepareRuntime: async (runtime) => {
 				await applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: false, onError: onCatalogError });
+				applyAnthropicFloor(runtime);
 				applyBedrockFloor(runtime);
 			},
 		},
