@@ -1,6 +1,6 @@
 # Shared user profile
 
-Status: design interview in progress. Only the rows under "Decision" are settled; the app does not use a profile yet.
+Status: agreed with the user on 2026-12-22, being implemented.
 
 ## Context
 
@@ -33,7 +33,7 @@ prototype in `src/bun/prototypes/user-profile/` shows two synthetic agents shari
 | Form of the preferences | A few ready switches (answer length, comparisons as a table) and a short free-text note. Only the person edits them | The note covers what nobody foresaw |
 | How we learn whether it works | Release to the canary channel, on for all its users, and judge by their feedback | Real, heavy use says more than a test set |
 
-### Proposed defaults, not confirmed yet
+### Confirmed defaults
 
 - Turning the profile off stops reading, writing and notifications at once; the records stay. Erasing is a separate action.
 - When the profile outgrows the prompt limit, the preferences and the most recently changed topics go in first.
