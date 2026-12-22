@@ -34,6 +34,12 @@ export class TurnRetries {
 		this.after = retryAfterMs(Object.entries(headers).find(([key]) => key.toLowerCase() === "retry-after")?.[1]);
 	}
 
+	/** A refusal dev3 answers itself (an image left out) must not block the retries of the call that follows it. */
+	forgive(): void {
+		this.denied = false;
+		this.after = 0;
+	}
+
 	get blocked(): boolean {
 		return this.denied || this.after > 2_147_483_647;
 	}

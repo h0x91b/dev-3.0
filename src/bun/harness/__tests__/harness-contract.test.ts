@@ -59,6 +59,7 @@ const SCENARIOS = [
 	"codemode",
 	"image",
 	"prompt-images",
+	"image-refusal",
 	"foreign-trust",
 	"global-agents",
 	"trusted-tier",
@@ -1602,6 +1603,27 @@ describe("features the chunk must carry", () => {
 	it("resizes a large image with the shipped photon wasm", () => {
 		const turn = output<Turn>("image");
 		expect(turn.toolResults[0]).toContain("original 2600x2600, displayed at 2000x2000");
+	});
+
+	it("goes on without an image the provider refused, for that model only, and unsticks a chat an older build left on the refusal", () => {
+		type Sent = { image: boolean; leftOut: boolean }[];
+		const out = output<Record<"fresh" | "next" | "attached" | "stuck" | "other", { outcome: string; sent: Sent; states?: string[] }> & { stored: boolean }>("image-refusal");
+		const none = { image: false, leftOut: false };
+		const leftOut = { image: false, leftOut: true };
+		// The read, the refused call with the image, then one retry with a note in the image's place (the fake reads again).
+		expect(out.fresh).toMatchObject({ outcome: "settled", sent: [none, { image: true, leftOut: false }, leftOut, leftOut] });
+		// The refusal dev3 answers itself never marks the run blocked, which would stop its automatic recovery later.
+		expect(out.fresh.states).toContain("attempt");
+		expect(out.fresh.states).not.toContain("blocked");
+		expect(out.fresh.states).not.toContain("failed");
+		// From then on the model never gets an image in this chat: no second refusal.
+		expect(out.next).toEqual({ outcome: "settled", sent: [leftOut, leftOut] });
+		// A refused attachment, before anything ran: first the attempt, never a partial mark that would stop recovery.
+		expect(out.attached).toEqual({ outcome: "settled", sent: [{ image: true, leftOut: false }, leftOut, leftOut], states: ["attempt", "partial", "completed"] });
+		expect(out.stuck).toEqual({ outcome: "settled", sent: [leftOut, leftOut] });
+		expect(out.other).toEqual({ outcome: "settled", sent: [{ image: true, leftOut: false }] });
+		// The user's history keeps the image.
+		expect(out.stored).toBe(true);
 	});
 
 	it("sends a user's attached image to a model that reads images, and pi's note in its place to one that does not (A1)", () => {

@@ -120,6 +120,9 @@ export interface FakeOpenAIOptions {
 	bashReply?: (requestNumber: number, messages: { role: string; text: string }[]) => Promise<string | string[] | { calls: { name: string; args: unknown }[] } | { text: string } | null>;
 }
 
+/** Bedrock's words when GPT-6.3 Astra gets an image inside a tool result (measured 2026-12-22). */
+export const FAKE_IMAGE_REFUSAL = "This model doesn't support the image field for user messages. Remove image and try again.";
+
 export const FAKE_MODELS = [
 	"fake-bash",
 	"fake-text",
@@ -129,6 +132,7 @@ export const FAKE_MODELS = [
 	"fake-codemode",
 	"fake-image",
 	"fake-vision",
+	"fake-refuse-image",
 	"fake-slow",
 	"fake-batch",
 	"fake-env",
@@ -165,7 +169,7 @@ export const FAKE_MODELS = [
 /** The account's `models.json` for this endpoint. */
 export function fakeModelsJson(baseUrl: string, apiKey = "fake"): string {
 	const models = FAKE_MODELS.map((id) =>
-		id === "fake-image" || id === "fake-vision" || id === "fake-measured"
+		id === "fake-image" || id === "fake-vision" || id === "fake-measured" || id === "fake-refuse-image"
 			? { id, contextWindow: 128_000, input: ["text", "image"] }
 			: id === "fake-flaky"
 				? // Priced, so the attempt pi retries carries a cost (review 2662 D1): $1000 per million tokens.
@@ -358,6 +362,10 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				}
 				requests[requests.length - 1].measured = measureRequest(body, control.count);
 				answered = control.count(JSON.stringify(skillScript[0] ?? "skills done"));
+			}
+			// Listed as taking images, refused by the provider as Bedrock refuses a tool result's image for GPT-6.3 Astra.
+			if (body.model === "fake-refuse-image" && requests[requests.length - 1].raw.some((message) => message.includes('"image_url"'))) {
+				return Response.json({ error: { message: FAKE_IMAGE_REFUSAL } }, { status: 400 });
 			}
 			const base = { id: "fake", object: "chat.completion.chunk", created: 0, model: body.model };
 			const sse = (payload: unknown) => encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
@@ -674,7 +682,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				parts = toolCalls([{ name: "contract_echo", args: { text: "hi" } }]);
 			} else if (body.model === "fake-codemode") {
 				parts = toolCalls([{ name: "codemode", args: { code: "return 6 * 7;" } }]);
-			} else if (body.model === "fake-image") {
+			} else if (body.model === "fake-image" || body.model === "fake-refuse-image") {
 				parts = toolCalls([{ name: "read", args: { path: options.imagePath ?? "missing.png" } }]);
 			} else if (body.model === "fake-abort-batch") {
 				parts = afterTool

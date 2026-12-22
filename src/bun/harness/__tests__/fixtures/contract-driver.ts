@@ -39,9 +39,10 @@ import { handClock } from "./hand-clock";
 import { HarnessSignIns } from "../../sign-in";
 import { harnessAccountDir, listHarnessAccounts } from "../../accounts";
 import type { HarnessSignInState } from "../../../../shared/harness-accounts";
-import { BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_ASK_QUESTION, FAKE_BIG_FILE, FAKE_CHUNKS_FILE, FAKE_COMPACT_SLOW_INSTRUCTIONS, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_ASK_QUESTION, FAKE_BIG_FILE, FAKE_CHUNKS_FILE, FAKE_COMPACT_SLOW_INSTRUCTIONS, FAKE_IMAGE_REFUSAL, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import { JUMP_FILE, startFakeChatgpt } from "./fake-chatgpt";
 import { composePrompt } from "../../prompt-pastes";
+import { IMAGE_LEFT_OUT } from "../../image-refusal";
 import { FOLD_ENTRY_TYPE } from "../../context-fold";
 import type { HostWorkerInput, HostWorkerOutput } from "./host-worker";
 import { McpStore } from "../../mcp-store";
@@ -2224,6 +2225,49 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const result = { data: images[0].data, vision: vision.result.outcome, visionRaw: vision.requests[0]?.raw ?? [], blind: blind.result.outcome, blindRaw: blind.requests[0]?.raw ?? [], users: await users("pics"), blindUsers: await users("pics-blind"), stored };
 		await worker.terminate();
 		return result;
+	},
+
+	/** A model listed as taking images whose provider refuses a tool result's image: the turn goes on without it, and so does a chat stuck on one. */
+	async "image-refusal"() {
+		writePng(join(workDir, "big.png"), 8);
+		const data = readFileSync(join(workDir, "big.png")).toString("base64");
+		const refusing = { provider: "fake", id: "fake-refuse-image" };
+		const worker = spawnWorker();
+		const sent = (turn: TurnObservation) => turn.requests.map((req) => ({ image: req.raw.join("").includes('"image_url"'), leftOut: req.raw.join("").includes(IMAGE_LEFT_OUT) }));
+		const freshRequest = request({ sessionId: "refused", model: refusing, prompt: "look at the screenshot", checkpoint: true });
+		const fresh = await observe(worker, freshRequest);
+		const states = readLedger(sessionDir).flatMap((record) => (record.type === "recovery" && record.runId === freshRequest.runId ? [record.state] : []));
+		const next = await observe(worker, request({ sessionId: "refused", model: refusing, prompt: "and now?" }));
+		// An image the user attached, refused before anything ran or streamed: the run is not marked partial for it.
+		const attachedRequest = request({ sessionId: "attached", model: refusing, prompt: "what is this", images: [{ data, mimeType: "image/png" }], checkpoint: true });
+		const attached = await observe(worker, attachedRequest);
+		const attachedStates = readLedger(sessionDir).flatMap((record) => (record.type === "recovery" && record.runId === attachedRequest.runId ? [record.state] : []));
+		// A chat an older dev3 left stuck: the read's image in a tool result, then the provider's refusal.
+		const at = Date.now();
+		const iso = (offset: number) => new Date(at + offset).toISOString();
+		const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+		const reply = { api: "openai-completions", provider: "fake", model: "fake-refuse-image", usage };
+		const entries = [
+			{ type: "session", version: 3, cwd: worktree, id: "stuck", timestamp: iso(0) },
+			{ type: "message", id: "u1", parentId: null, timestamp: iso(1), message: { role: "user", content: [{ type: "text", text: "read the png" }], timestamp: at + 1 } },
+			{ type: "message", id: "a1", parentId: "u1", timestamp: iso(2), message: { role: "assistant", content: [{ type: "toolCall", id: "call_read_1", name: "read", arguments: { path: "big.png" } }], ...reply, stopReason: "toolUse", timestamp: at + 2 } },
+			{ type: "message", id: "t1", parentId: "a1", timestamp: iso(3), message: { role: "toolResult", toolCallId: "call_read_1", toolName: "read", content: [{ type: "text", text: "Read image file [image/png]" }, { type: "image", data, mimeType: "image/png" }], isError: false, timestamp: at + 3 } },
+			{ type: "message", id: "a2", parentId: "t1", timestamp: iso(4), message: { role: "assistant", content: [], ...reply, stopReason: "error", errorMessage: `400 ${FAKE_IMAGE_REFUSAL}`, timestamp: at + 4 } },
+		];
+		writeFileSync(join(sessionDir, "fixture_stuck.jsonl"), entries.map((entry) => JSON.stringify(entry)).join("\n") + "\n");
+		const stuck = await observe(worker, request({ sessionId: "stuck", model: refusing, prompt: "continue" }));
+		// Another model of the same chat that takes images still gets them.
+		const other = await observe(worker, request({ sessionId: "stuck", model: { provider: "fake", id: "fake-vision" }, prompt: "what do you see" }));
+		const stored = readFileSync(findHarnessSessionFile(sessionDir, "refused") as string, "utf8").includes(data);
+		await worker.terminate();
+		return {
+			fresh: { outcome: fresh.result.outcome, sent: sent(fresh), states },
+			next: { outcome: next.result.outcome, sent: sent(next) },
+			attached: { outcome: attached.result.outcome, sent: sent(attached), states: attachedStates },
+			stuck: { outcome: stuck.result.outcome, sent: sent(stuck) },
+			other: { outcome: other.result.outcome, sent: sent(other) },
+			stored,
+		};
 	},
 
 	async "foreign-trust"() {
