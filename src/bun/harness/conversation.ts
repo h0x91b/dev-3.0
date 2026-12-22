@@ -53,6 +53,7 @@ import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
 import { CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, type HarnessConfirmMessage, type HarnessEvent, type HarnessStopCause, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnOutcome, STEER_DELIVERED, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
 import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, readLedger, newestLedgerPiVersion, runMcpProblems, runStartsBetween, runStarts, runStats, lastRunInterrupted, unsentRun, runStartOf, runAccounts, runRoute } from "./ledger";
+import { ANTHROPIC_PROVIDER } from "./anthropic-catalog";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { acquireRunLock, runLockLive } from "./lock";
@@ -147,6 +148,8 @@ function approvalDetail(call: StoredToolCall): string | null {
 }
 
 interface TaskTurn {
+	/** The user or the account settings named the model, rather than dev3's default. */
+	modelPicked?: boolean;
 	approvals: Int32Array;
 	foreignCode: boolean;
 	cancel: AbortController;
@@ -637,7 +640,7 @@ export class HarnessConversations {
 	 * signed-in one (`dev3FallbackAccount`), stamped by the first turn (`send`); only the user moves it (`setAccount`).
 	 * Never another account on its own: a removed, signed-out or foreign one disables sending and is named there.
 	 */
-	async composer(task: ConversationTask): Promise<HarnessComposerState> {
+	async composer(project: StorageProject, task: ConversationTask): Promise<HarnessComposerState> {
 		const { accounts, activeId } = await this.deps.harnessAccounts();
 		const locked = task.foreignCode || this.turns.get(task.id)?.foreignCode;
 		const permissions: Pick<HarnessComposerState, "mode" | "modeLocked"> = { mode: locked ? DEV3_MODE_ASK_CHANGES : this.mode(task), ...(locked ? { modeLocked: true } : {}) };
@@ -650,10 +653,22 @@ export class HarnessConversations {
 		const status = found ? (found.signedIn ? "ready" : "signed-out") : task.accountLabel ? "removed" : "not-harness";
 		const account = { id: accountId, label, email: found?.email ?? null, signedIn: found?.signedIn === true, status, signIns: found?.signIns } as const;
 		if (status !== "ready") return { ...permissions, account, choice: null, accounts };
-		const model = parseDev3ConfigId(task.configId)?.model ?? this.deps.defaultModel(accountId);
+		const chosen = parseDev3ConfigId(task.configId)?.model ?? this.deps.defaultModel(accountId);
+		const held = chosen ? null : this.heldModel(project, task, accountId);
+		const model = chosen ?? held;
 		const thinkingLevel = isHarnessThinkingLevel(task.harnessThinkingLevel) ? task.harnessThinkingLevel : null;
 		const effortDefaults = this.deps.effortDefaults?.(accountId);
-		return { ...permissions, account, choice: { accountId, model, thinkingLevel, ...(effortDefaults ? { effortDefaults } : {}) }, accounts };
+		return { ...permissions, account, choice: { accountId, model, thinkingLevel, ...(held ? { heldModel: true as const } : {}), ...(effortDefaults ? { effortDefaults } : {}) }, accounts };
+	}
+
+	/**
+	 * A chat on Default keeps the Claude model its last run took, shown as its model: a new model, or a list that could
+	 * not be read this time, never moves a conversation under way.
+	 */
+	private heldModel(project: StorageProject, task: ConversationTask, accountId: string): HarnessModelRef | null {
+		const start = latestRun(readLedger(this.dir(project, task.id)))?.start;
+		const model = start?.route?.accountId === accountId && !start.modelPicked ? start.route.model : null;
+		return model?.provider === ANTHROPIC_PROVIDER ? model : null;
 	}
 
 	/** The first turn fixes an unfixed variant on the account it runs on: a later default change never moves it. */
@@ -683,7 +698,7 @@ export class HarnessConversations {
 		const account = accounts.find((entry) => entry.id === route.accountId);
 		if (!account) throw new HarnessAccountUnavailableError("The account this reply ran on is no longer in Settings → Accounts: send it again instead");
 		if (!account.signedIn) throw new HarnessAccountUnavailableError("The account this reply ran on is signed out: sign in again, or send it again instead");
-		return { accountId: route.accountId, model: route.model, thinkingLevel: isHarnessThinkingLevel(route.thinkingLevel) ? route.thinkingLevel : null };
+		return { accountId: route.accountId, model: route.model, thinkingLevel: isHarnessThinkingLevel(route.thinkingLevel) ? route.thinkingLevel : null, ...(current?.heldModel ? { heldModel: true as const } : {}) };
 	}
 
 	private approvalsOn(task: ConversationTask): boolean {
@@ -702,7 +717,7 @@ export class HarnessConversations {
 			// Whatever kept the queue waiting (no account, the setting off, another dev3's lock) may be gone now.
 			void this.drain(project, task, { quiet: true });
 		}
-		const composer = await this.composer(task);
+		const composer = await this.composer(project, task);
 		// The transcript and `reply` must describe one moment: a message that ended during the read is in neither.
 		for (let attempt = 1; ; attempt++) {
 			const turn = this.turns.get(task.id);
@@ -853,8 +868,11 @@ export class HarnessConversations {
 			throw new Error("A model needs a provider and an id, or null for the account's default");
 		}
 		if (!this.deps.saveConfigId) throw new Error("This dev3 cannot store a harness task's model");
-		const saved = await this.deps.saveConfigId({ projectId: project.id, taskId: task.id }, (current) => dev3ConfigId(this.mode(current), model));
-		return this.composer(saved);
+		// Default on a chat that holds its model means today's default, stored by name so the hold ends.
+		const { choice } = model ? { choice: null } : await this.composer(project, task);
+		const next = choice?.heldModel ? ((await this.models(choice.accountId)).map(({ provider, id }) => ({ provider, id }))[0] ?? null) : model;
+		const saved = await this.deps.saveConfigId({ projectId: project.id, taskId: task.id }, (current) => dev3ConfigId(this.mode(current), next));
+		return this.composer(project, saved);
 	}
 
 	async setMode(project: StorageProject & { id: string }, task: ConversationTask, mode: Dev3Mode): Promise<HarnessComposerState> {
@@ -871,7 +889,7 @@ export class HarnessConversations {
 		const entry = this.turns.get(task.id);
 		if (entry) Atomics.store(entry.approvals, 0, Number(this.approvalsOn(saved)));
 		this.deps.push({ projectId: project.id, taskId: task.id, runId: entry?.runId ?? "", kind: "mode-changed", mode: this.mode(saved) });
-		return this.composer(saved);
+		return this.composer(project, saved);
 	}
 
 	/** The effort for the variant's next turns, like the model: pi clamps it to what the model offers. */
@@ -880,7 +898,7 @@ export class HarnessConversations {
 		if (level !== null && !isHarnessThinkingLevel(level)) throw new Error("Unknown effort level");
 		if (!this.deps.saveThinkingLevel) throw new Error("This dev3 cannot store a harness task's effort");
 		await this.deps.saveThinkingLevel({ projectId: project.id, taskId: task.id }, level);
-		return this.composer({ ...task, harnessThinkingLevel: level });
+		return this.composer(project, { ...task, harnessThinkingLevel: level });
 	}
 
 	/**
@@ -911,7 +929,7 @@ export class HarnessConversations {
 			mkdirSync(dir, { recursive: true });
 			appendLedger(dir, { type: "account", at: new Date().toISOString(), accountId, previous });
 		}
-		return this.composer({ ...task, accountId, accountLabel: target.label, configId, harnessThinkingLevel: level });
+		return this.composer(project, { ...task, accountId, accountLabel: target.label, configId, harnessThinkingLevel: level });
 	}
 
 	/** The messages waiting in the task's inbox, oldest first; a file that can never be sent is dropped on the way. */
@@ -1991,12 +2009,13 @@ export class HarnessConversations {
 			settle();
 		};
 		try {
-			const composed = await this.composer(task);
+			const composed = await this.composer(project, task);
 			const { account } = composed;
 			// A retry or planned resume goes where its run went, whatever the composer says by then; a newer pick waits for the next turn.
 			const routeRun = options.retry?.runId ?? options.planned?.runId;
 			const choice = routeRun ? await this.retryRoute(project, task, routeRun, composed.choice) : composed.choice;
 			if (!choice) throw new HarnessNoAccountError();
+			entry.modelPicked = choice.model !== null && !choice.heldModel;
 			// A planned resume acts unasked: once the chat moved to another account it waits for the user.
 			if (options.planned && composed.choice?.accountId !== choice.accountId) throw new HarnessNoAccountError();
 			if (!options.retry && !options.planned) await this.fixAccount(project, task, account);
@@ -2246,7 +2265,7 @@ export class HarnessConversations {
 				const current = await this.deps.liveTask(ids);
 				// A crash continuation or a planned resume acts unasked, so it pauses once account, model or approvals moved on.
 				if (current && (entry.retry?.continuation || entry.planned)) {
-					const { choice: fresh } = await this.composer(current);
+					const { choice: fresh } = await this.composer(project, current);
 					if (!fresh || fresh.accountId !== choice.accountId || this.approvalsOn(current) !== this.approvalsOn(task)) return false;
 					const { model } = await this.turnModel(worker, fresh.accountId, fresh.model);
 					if (!model || model.provider !== choice.model?.provider || model.id !== choice.model.id) return false;
@@ -2275,6 +2294,7 @@ export class HarnessConversations {
 			model: choice.model ?? undefined,
 			...(choice.thinkingLevel ? { thinkingLevel: choice.thinkingLevel } : {}),
 			route: runRoute(choice),
+			...(entry.modelPicked ? { modelPicked: true as const } : {}),
 			contextLimits: this.deps.contextLimits?.(choice.accountId) ?? undefined,
 			approvals: entry.approvals,
 			liveConfirmMs: this.deps.liveConfirmMs ?? HARNESS_LIVE_CONFIRM_MS,

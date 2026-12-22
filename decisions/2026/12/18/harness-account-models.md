@@ -2,6 +2,8 @@
 
 Superseded in part on 2026-12-22 by `decisions/2026/12/22/chatgpt-astra-token-window.md`: GPT-6.3 Astra no longer takes the window the ChatGPT list suggests; it runs 600k, or the list's `max_context_window` when that is lower.
 
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/dev3-agent-opus-5-6-default.md`: Claude Opus 5.6 leads only an account whose default was already a Claude model, and a chat begun before it keeps its model.
+
 ## Context
 
 The first real run of the dev3 harness on a ChatGPT sign-in offered Gemini and API-key GPT models and preselected
