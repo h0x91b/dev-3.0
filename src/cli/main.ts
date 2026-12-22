@@ -318,7 +318,9 @@ async function main(): Promise<void> {
 		// Internal: Claude Code statusLine wrapper (see commands/statusline.ts); works without the app.
 		// Runs before context detection, which parses the whole task store and is never needed here.
 		if (instanceValue !== null) resolveRequestedInstance(instanceValue);
-		return await handleStatusLine({ account: args.flags.account === "true" });
+		return await handleStatusLine(
+			args.flags["capture-only"] === "true" ? "hidden" : args.flags.account === "true" ? "account" : "usage",
+		);
 	}
 
 	const context = detectContext();
