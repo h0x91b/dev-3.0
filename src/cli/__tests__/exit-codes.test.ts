@@ -59,6 +59,11 @@ describe("CLI exit code registry", () => {
 		expect(exitCodes.CLI_EXIT_CODE_AGENT_PROMOTE_REFUSED).toBe(57);
 	});
 
+	it("tells a broken extension from one nobody has looked at", () => {
+		expect(exitCodes.CLI_EXIT_CODE_EXTENSION_PROBLEM).toBe(58);
+		expect(exitCodes.CLI_EXIT_CODE_EXTENSION_WAIT_TIMEOUT).toBe(59);
+	});
+
 	it("documents every registered exit code in docs/cli-exit-codes.md", () => {
 		const doc = readFileSync(DOC_PATH, "utf-8");
 

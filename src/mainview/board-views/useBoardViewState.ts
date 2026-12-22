@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { api } from "../rpc";
+import { boardUrlView, clearBoardUrlView, subscribeBoardUrl } from "../board-url";
 import {
 	activeSavedView,
 	defaultBoardViewState,
@@ -254,11 +255,20 @@ export function useBoardViewState(
 		(viewId: string, value: unknown) => update((state) => withLayout(state, formFactor, viewId, value)),
 		[update, formFactor],
 	);
+	const urlView = useSyncExternalStore(subscribeBoardUrl, () => boardUrlView(board));
 	const setViewType = useCallback(
-		(viewType: string) => update((state) =>
-			activeSavedView(state, formFactor).viewType === viewType ? state : withViewType(state, formFactor, viewType)),
+		(viewType: string) => {
+			clearBoardUrlView();
+			update((state) =>
+				activeSavedView(state, formFactor).viewType === viewType ? state : withViewType(state, formFactor, viewType));
+		},
 		[update, formFactor],
 	);
+	// A named view stores what is on screen, so the URL's view becomes the working one first.
+	const adoptUrlView = useCallback(() => {
+		const shown = boardUrlView({ kind: boardKind, id: boardId });
+		if (shown) setViewType(shown);
+	}, [boardKind, boardId, setViewType]);
 	const appliedKey = `${key}:${formFactor}`;
 	const namedViews = useMemo(() => namedSavedViews(state), [state]);
 	const appliedId = useSyncExternalStore(subscribe, () => appliedNamed.get(appliedKey));
@@ -277,21 +287,26 @@ export function useBoardViewState(
 		[state, formFactor, appliedNamedId],
 	);
 	const saveNamed = useCallback((name: string, query: string) => {
+		adoptUrlView();
 		const change = namedViewAddChange(stateRef.current, formFactor, name, query);
 		const saved = changeNamed(change);
 		setApplied(change.view.id);
 		return saved;
-	}, [changeNamed, formFactor, setApplied]);
+	}, [changeNamed, formFactor, setApplied, adoptUrlView]);
 	const applyNamed = useCallback((id: string) => {
 		const named = namedSavedViews(stateRef.current).find((candidate) => candidate.id === id);
 		if (!named) return null;
+		clearBoardUrlView();
 		update((current) => withNamedViewApplied(current, formFactor, id));
 		setApplied(id);
 		return named.query;
 	}, [update, formFactor, setApplied]);
 	const updateNamed = useCallback(
-		(id: string, query: string) => changeNamed(namedViewUpdateChange(stateRef.current, formFactor, id, query)),
-		[changeNamed, formFactor],
+		(id: string, query: string) => {
+			adoptUrlView();
+			return changeNamed(namedViewUpdateChange(stateRef.current, formFactor, id, query));
+		},
+		[changeNamed, formFactor, adoptUrlView],
 	);
 	const renameNamed = useCallback((id: string, name: string) => changeNamed({ kind: "rename", id, name }), [changeNamed]);
 	const deleteNamed = useCallback((id: string) => {
@@ -305,7 +320,7 @@ export function useBoardViewState(
 	}, [changeNamed, key]);
 
 	return {
-		viewType: view.viewType, layout, setLayout, setViewType,
+		viewType: urlView ?? view.viewType, layout, setLayout, setViewType,
 		namedViews, appliedNamedId, appliedNamedModified, saveNamed, applyNamed, updateNamed, renameNamed, deleteNamed,
 		clearApplied, refresh,
 	};

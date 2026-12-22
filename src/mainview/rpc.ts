@@ -102,6 +102,7 @@ const pushMessageHandlers: Record<string, (payload: any) => void> = {
 	projectUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:projectUpdated", { detail: payload })),
 	projectAdded: (payload) => window.dispatchEvent(new CustomEvent("rpc:projectAdded", { detail: payload })),
 	spacesUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:spacesUpdated", { detail: payload })),
+	reloadWindow: () => reloadPage(),
 	extensionFailuresChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:extensionFailuresChanged", { detail: payload })),
 	epicsUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:epicsUpdated", { detail: payload })),
 	taskSound: (payload) => window.dispatchEvent(new CustomEvent("rpc:taskSound", { detail: payload })),

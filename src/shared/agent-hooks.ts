@@ -859,7 +859,7 @@ function isDev3Entry(group: MatcherGroup | HookEntry): boolean {
 export const DEV3_AUTO_APPROVED_SUBCOMMANDS = [
 	"current", "task", "tasks", "note", "overview", "label", "review", "spaces", "space",
 	"projects list", "project list", "keep-alive", "events", "message", "notify", "attention",
-	"peek", "show-image", "show-media", "show-artifact", "artifact-template", "conversations",
+	"peek", "show-image", "show-media", "show-artifact", "artifact-template", "conversations", "extension status", "extension types",
 	"vents", "pr", "config show", "config export", "automations list", "automations show",
 	"automations templates", "agent list", "agent resume", "agent exit", "agent promote", "dev-server status", "dev-server logs",
 	"dev-server stop", "pane list", "pane logs", "pane close", "ui state",

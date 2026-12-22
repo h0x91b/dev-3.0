@@ -2,6 +2,7 @@ import AutoHibernateSuggestions from "./components/AutoHibernateSuggestions";
 import InterfaceOnboarding from "./components/InterfaceOnboarding";
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { useAppState, canGoBack, routeTaskId, routeShowsTaskWorkspace, projectIdForRoute, routeSpaceId, routeAfterTaskClosed, routeIsTaskView, taskOpenRoute, getTaskOpenMode, OPEN_SETTINGS_SECTION_EVENT, type OpenSettingsSectionDetail, type NavigateOptions, type Route } from "./state";
+import { isPageReload, leaveBoardUrl, takeBoardUrlProject } from "./board-url";
 import { lastProjectForSpace, rememberProjectForSpace } from "./utils/spaceBoardMemory";
 import { digitTargets, isDigitTargetOnScreen, mixedEntryId, type MixedEntry } from "./utils/digitOrder";
 import { digitCoordinator, hasListedActiveTask } from "./utils/coordinatorFinder";
@@ -1882,6 +1883,16 @@ function App() {
 			dispatch({ type: "setProjects", projects });
 			setProjectsFetched(true);
 
+			// A board named in the URL wins over the last route, except on a reload of a task opened from that board.
+			const urlProjectId = takeBoardUrlProject();
+			const urlProject = urlProjectId ? projects.find((p) => p.id === urlProjectId && !p.deleted) : undefined;
+			if (urlProjectId && !urlProject) console.warn(`[board-url] no project ${urlProjectId}`);
+			if (urlProject && !isPageReload()) {
+				dispatch({ type: "navigate", route: { screen: "project", projectId: urlProject.id } });
+				return;
+			}
+			let restored = false;
+
 			// Restore the last route the user was on (persisted across quit,
 			// reboot, and update restarts). Guard against a stale project route
 			// whose project no longer exists — fall back to the dashboard.
@@ -1892,22 +1903,26 @@ function App() {
 					const projectId = projectIdForRoute(route);
 					const projectExists =
 						!projectId || projects.some((p) => p.id === projectId && !p.deleted);
-					if (projectExists && route.screen !== "dashboard") {
+					if (projectExists && route.screen !== "dashboard" && (!urlProject || projectId === urlProject.id)) {
 						dispatch({ type: "navigate", route });
+						restored = true;
 					}
 				}
 			} catch {
 				// Ignore — file may not exist or be malformed.
 			}
+			if (urlProject && !restored) dispatch({ type: "navigate", route: { screen: "project", projectId: urlProject.id } });
 		} catch (err) {
 			console.error("Failed to load projects:", err);
 		} finally {
 			// Enable route persistence now that the restore attempt is done,
 			// so subsequent navigations (and the restored route) are saved.
 			routePersistEnabledRef.current = true;
+			dispatch({ type: "setLoading", loading: false });
 		}
-		dispatch({ type: "setLoading", loading: false });
 	}, [dispatch]);
+
+	useEffect(() => leaveBoardUrl(projectIdForRoute(state.route) ?? null), [state.route]);
 
 	// Load projects on mount — gated on requirements passing
 	useEffect(() => {

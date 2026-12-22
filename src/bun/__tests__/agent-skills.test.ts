@@ -1039,8 +1039,8 @@ describe("dev3-extensions skill content", () => {
 		const skill = getExtensionsSkillContent();
 
 		expect(skill).toContain("**Never write trust into the user's real `~/.dev3.0/extensions-state.json` yourself**");
-		expect(skill).toContain("scoped home ONLY");
-		expect(skill).toContain("**Streamer mode (`&streamer=on`) is mandatory**");
+		expect(skill).not.toContain("consentedAt");
+		expect(skill).toContain("streamer mode is mandatory");
 
 		// stays out of the capped dev3 protocol body
 		// The protocol body is capped by the Windows command line; this skill must stay out of it.
@@ -1068,9 +1068,17 @@ describe("dev3-extensions skill content", () => {
 		expect(docs).not.toContain("Known gap");
 		expect(platform).toContain("Done (2026-12-09): a plugin whose `apply()` throws after load");
 
-		// names the missing tooling plainly, in one replaceable section
+		// teaches only commands that exist, and names what is missing in one replaceable section
 		expect(skill).toContain("## What is not there yet (be honest with the user)");
-		expect(skill).toContain("`dev3 extension` CLI");
+		const taught = new Set([...skill.matchAll(/dev3 extension ([a-z]+)/g)].map((match) => match[1]));
+		expect([...taught].sort()).toEqual(["dev", "status", "types"]);
+	});
+
+	it("carries a whole agent part: a tool with parameters, what works, and what the user asks for that does not", () => {
+		const skill = getExtensionsSkillContent();
+		for (const text of ["pi.registerTool({", "required: [\"key\"]", "async execute(toolCallId, params, signal, onUpdate, ctx)", "before_agent_start", "## What an extension cannot do", "dev3 Automations"]) expect(skill, text).toContain(text);
+		// The description is all an agent sees before it opens the skill.
+		expect(/description: "(.*)"/.exec(skill)?.[1]).toContain("a new tool");
 	});
 
 });
@@ -1206,7 +1214,7 @@ describe("ask-dev3 skill routing", () => {
 
 		// routes writing a custom board view to the extensions skill
 		expect(skill).toContain("**None of the views fits → write your own board view as an extension.**");
-		expect(skill).toContain("`/dev3-extensions`** — write, install, screenshot and debug an extension:");
+		expect(skill).toContain("`/dev3-extensions`** — write, run, check and debug an extension:");
 	});
 
 	const section = (heading: string): string => {
@@ -1253,9 +1261,9 @@ describe("ask-dev3 skill routing", () => {
 		] as const) expect(text, key).toContain(en[key]);
 	});
 
-	it("does not advertise extension CLI commands or claim a fixed state for the beta switch", () => {
+	it("names only the extension commands that exist, and claims no fixed state for the beta switch", () => {
 		const skill = getAskDev3SkillContent();
-		expect(skill).not.toMatch(/`dev3 extension\b/);
+		expect(new Set([...skill.matchAll(/`dev3 extension (\w+)/g)].map((match) => match[1]))).toEqual(new Set(["dev", "status"]));
 		expect(section("dev3 Agent: a chat instead of a terminal (beta)")).not.toMatch(/(off|on) by default\b(?!\))/);
 	});
 
