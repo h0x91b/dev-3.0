@@ -831,8 +831,11 @@ function reduceBoard(state: AppState, action: AppAction): AppState {
 			const active = new Map(action.activeTasks.map((task) => [task.id, task]));
 			const { restored } = action;
 			return [...restored.bellCounts.keys()].reduce((next, taskId) => {
-				// A badge cleared or raised since the restore is newer than this answer.
-				const untouched = next.bellCounts.get(taskId) === restored.bellCounts.get(taskId)
+				// Cleared or raised since the restore: newer than this answer. A reasonless entry has no
+				// reference of its own, so any change to the counts skips it (`state`: before these drops).
+				const bare = !restored.bellReasons.has(taskId) && !restored.questionBells.has(taskId) && !restored.offerBells.has(taskId);
+				const untouched = (!bare || state.bellCounts === restored.bellCounts)
+					&& next.bellCounts.get(taskId) === restored.bellCounts.get(taskId)
 					&& next.bellReasons.get(taskId) === restored.bellReasons.get(taskId)
 					&& next.questionBells.get(taskId) === restored.questionBells.get(taskId)
 					&& next.offerBells.get(taskId) === restored.offerBells.get(taskId);

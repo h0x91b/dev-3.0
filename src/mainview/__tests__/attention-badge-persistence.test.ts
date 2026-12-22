@@ -161,6 +161,23 @@ describe("attention badges across restarts", () => {
 		expect(state.questionBells.size).toBe(1);
 	});
 
+	it("reconcile drops every untouched reasonless badge of an inactive task", () => {
+		run(({ result }) => act(() => {
+			result.current[1]({ type: "addBell", taskId: "t2" });
+			result.current[1]({ type: "addBell", taskId: "t3" });
+		}));
+		expect(reconcile([]).bellCounts.size).toBe(0);
+	});
+
+	it("reconcile leaves a reasonless badge raised after the restore", () => {
+		run(({ result }) => act(() => result.current[1]({ type: "addBell", taskId: "t2" })));
+		const state = reconcile([], (dispatch) => {
+			dispatch({ type: "clearBell", taskId: "t2" });
+			dispatch({ type: "addBell", taskId: "t2" });
+		});
+		expect(state.bellCounts.get("t2")).toBe(1);
+	});
+
 	it("removeTask keeps the badge, so a task moved to another project stays unread", () => {
 		const state = run(({ result }) => {
 			act(() => result.current[1]({ type: "navigate", route: { screen: "project", projectId: "p2" } }));
