@@ -748,7 +748,7 @@ async function prepareTask(
 			"runCowClones",
 			() => runCowClones(resolved, task, worktree.worktreePath),
 		);
-		if (harness) await preparationStep(task, effect.runId, "running-setup", "runDev3Setup", () => (
+		if (harness && !worktree.adopted) await preparationStep(task, effect.runId, "running-setup", "runDev3Setup", () => (
 			runDev3Setup(project, resolved, task, worktree.worktreePath, effect.runId, worktree.branchName)
 		));
 		if (!harness) await preparationStep(

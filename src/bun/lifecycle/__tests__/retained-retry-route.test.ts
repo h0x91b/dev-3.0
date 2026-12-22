@@ -80,6 +80,8 @@ vi.mock("../../rpc-handlers/settings-config", () => ({
 	})),
 }));
 const pushMessage = vi.hoisted(() => vi.fn());
+const runDev3Setup = vi.hoisted(() => vi.fn(async () => null));
+vi.mock("../dev3-setup", () => ({ runDev3Setup }));
 const queueHarnessLaunchPrompt = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("../../harness-launch-prompt", () => ({ queueHarnessLaunchPrompt }));
 vi.mock("../../rpc-handlers/shared", () => ({
@@ -389,6 +391,24 @@ describe("saving a task whose agent already started", () => {
 });
 
 describe("a dev3 Agent start over a taken-back folder", () => {
+	it("runs the project setup on the first start and not when the Cancel's folder is taken back", async () => {
+		const dev3Start = (runId: string) => {
+			const event = singleVariantStart(runId) as unknown as { taskPatch: Record<string, unknown>; preparation: { launch: Record<string, unknown> } };
+			event.taskPatch.agentId = DEV3_AGENT_ID;
+			event.preparation.launch.agentId = DEV3_AGENT_ID;
+			return event as unknown as LifecycleEvent;
+		};
+		const first = await run(state(), dev3Start("run-1"));
+		const wt = (first.outcome as { worktreePath: string }).worktreePath;
+		expect(runDev3Setup).toHaveBeenCalledTimes(1);
+		agentWorked(wt);
+		await run(state(), { type: "preparationCancelled", runId: "run-1" });
+
+		const retry = await run(state(), dev3Start("run-2"));
+		expect(retry.outcome).toMatchObject({ type: "preparationSucceeded", worktreePath: wt, branchName: RENAMED });
+		expect(runDev3Setup).toHaveBeenCalledTimes(1);
+	});
+
 	it("queues the recovery note as its first prompt, never the brief", async () => {
 		board.set(TASK_ID, { ...boardTask(), agentId: DEV3_AGENT_ID, status: "in-progress" });
 		const ctx = { project: project(), sourceTask: boardTask(), task: boardTask(), stateTask: boardTask(), hooks: {} } as unknown as LifecycleExecutionContext;

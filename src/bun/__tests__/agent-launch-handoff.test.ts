@@ -797,8 +797,7 @@ describe("deliverLaunchHandoff — a dev3 variant", () => {
 			markRecoveredLaunch("child-1234", false);
 		}
 		expect(enqueueHarnessPrompt).toHaveBeenCalledTimes(1);
-		expect(JSON.stringify(enqueueHarnessPrompt.mock.calls[0])).toContain(RECOVERED_LAUNCH_NOTE);
-		expect(JSON.stringify(enqueueHarnessPrompt.mock.calls[0])).not.toContain("Do it");
+		expect(enqueueHarnessPrompt).toHaveBeenCalledWith(expect.objectContaining({ description: RECOVERED_LAUNCH_NOTE }), RECOVERED_LAUNCH_NOTE, { first: true });
 		expect(handoffCalls()).toHaveLength(0);
 		expect(pushCliToast).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("interrupted run") }));
 	});
