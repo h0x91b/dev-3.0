@@ -10,7 +10,7 @@ import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import { binaryFingerprint } from "./binary-fingerprint";
 import { createLogger } from "./logger";
-import { spawn } from "./spawn";
+import { spawn, spawnSync } from "./spawn";
 
 const log = createLogger("claude-mod");
 const PREFLIGHT_TIMEOUT_MS = 3_000;
@@ -37,11 +37,21 @@ export function claudePolicyFiles(configDir: string, platform: NodeJS.Platform =
 	return files;
 }
 
-/** Any mention counts: without the flag Claude works as before, with it a forbidden one does not start. */
-export function policyMentionsSideloading(files: readonly string[]): boolean {
+const EXPLICITLY_ALLOWED = new RegExp(`"${POLICY_KEY}"\\s*:\\s*false\\b|<key>${POLICY_KEY}</key>\\s*<false\\s*/>`, "g");
+
+/** A device manager's file is a binary plist: only macOS's own tool turns its values into text. */
+function policyText(file: string): string {
+	const raw = readFileSync(file);
+	if (!raw.includes(POLICY_KEY) || !raw.subarray(0, 6).equals(Buffer.from("bplist"))) return raw.toString("utf8");
+	const xml = spawnSync(["/usr/bin/plutil", "-convert", "xml1", "-o", "-", file], { stdout: "pipe", stderr: "ignore", timeout: PREFLIGHT_TIMEOUT_MS });
+	return xml.exitCode === 0 ? String(xml.stdout) : raw.toString("latin1");
+}
+
+/** Any mention but an explicit `false` counts: without the flag Claude works as before, with it a forbidden one does not start. */
+export function policyForbidsSideloading(files: readonly string[]): boolean {
 	return files.some((file) => {
 		try {
-			return readFileSync(file).includes(POLICY_KEY);
+			return policyText(file).replace(EXPLICITLY_ALLOWED, "").includes(POLICY_KEY);
 		} catch {
 			return false;
 		}
@@ -60,7 +70,7 @@ type Env = Record<string, string | undefined>;
 /** Null: the launch may carry the mod. */
 export async function claudeModRefusal(binary: string, modDir: string, env: Env = {}): Promise<ClaudeModRefusal | null> {
 	const configDir = env.CLAUDE_CONFIG_DIR || process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
-	const refusal = policyMentionsSideloading(claudePolicyFiles(configDir)) ? "policy" : (await refusedFlag(binary, modDir, env)) ?? (await refusedCode(binary, modDir, env));
+	const refusal = policyForbidsSideloading(claudePolicyFiles(configDir)) ? "policy" : (await refusedFlag(binary, modDir, env)) ?? (await refusedCode(binary, modDir, env));
 	if (refusal) log.info("Claude starts without dev3's mod", { refusal });
 	return refusal;
 }

@@ -13,11 +13,11 @@ vi.mock("../spawn", () => ({ spawn: vi.fn(), spawnSync: vi.fn(() => ({ exitCode:
 
 import { readClaudeInboxLink, writeClaudeInboxLink } from "../../shared/claude-inbox";
 import { setupAgentHooks } from "../agent-hooks";
-import { claudePolicyFiles, policyMentionsSideloading, resetClaudeModValidationForTests } from "../claude-mod-preflight";
+import { claudePolicyFiles, policyForbidsSideloading, resetClaudeModValidationForTests } from "../claude-mod-preflight";
 import { detectClaudeVersion } from "../claude-version";
 import { hookCliSupports } from "../hook-cli-capability";
 import { applyAgentHooksToCommand } from "../rpc-handlers/tmux-pty/task-launch";
-import { spawn } from "../spawn";
+import { spawn, spawnSync } from "../spawn";
 
 let home = "";
 let folder = "";
@@ -106,7 +106,24 @@ it("finds the key in any policy file, a drop-in and a binary one included", () =
 	const managed = join(home, "managed");
 	mkdirSync(join(managed, "managed-settings.d"), { recursive: true });
 	const files = () => claudePolicyFiles(config, "linux", managed);
-	expect(policyMentionsSideloading(files())).toBe(false);
+	expect(policyForbidsSideloading(files())).toBe(false);
 	writeFileSync(join(managed, "managed-settings.d", "10-corp.json"), Buffer.concat([Buffer.from([0, 255, 1]), Buffer.from("disableSideloadFlags")]));
-	expect(policyMentionsSideloading(files())).toBe(true);
+	expect(policyForbidsSideloading(files())).toBe(true);
+});
+
+it("reads an explicit false as permission, in JSON and in a device manager's plist, and nothing else", () => {
+	const file = join(home, "policy");
+	const forbids = (content: string) => {
+		writeFileSync(file, content);
+		return policyForbidsSideloading([file]);
+	};
+	expect(forbids('{"disableSideloadFlags": false}')).toBe(false);
+	expect(forbids("<key>disableSideloadFlags</key>\n\t<false/>")).toBe(false);
+	expect(forbids('{"disableSideloadFlags": true}')).toBe(true);
+	expect(forbids('{"disableSideloadFlags": "false"}')).toBe(true);
+	expect(forbids('{"a":{"disableSideloadFlags":false},"b":{"disableSideloadFlags":true}}')).toBe(true);
+	expect(forbids("<key>disableSideloadFlags</key><true/>")).toBe(true);
+	expect(forbids("bplist00 disableSideloadFlags"), "a plist nobody could read").toBe(true);
+	vi.mocked(spawnSync).mockReturnValueOnce({ exitCode: 0, stdout: "<key>disableSideloadFlags</key><false/>" } as never);
+	expect(forbids("bplist00 disableSideloadFlags")).toBe(false);
 });
