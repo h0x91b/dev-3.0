@@ -1,0 +1,1 @@
+Cut the root `AGENTS.md` to the rules that always apply and moved area details into guides under `docs/agents/`, so coding agents start with about a fifth of the previous project instructions. Outdated facts about storage keys, tmux, and RPC are corrected along the way.
