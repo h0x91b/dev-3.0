@@ -656,6 +656,25 @@ function makeTask(overrides?: Partial<Task>): Task {
 		await user.click(screen.getByText("Привет! как сам?"));
 		expect(navigate).not.toHaveBeenCalled();
 		expect(editor).toHaveFocus();
+		expect(terminalPreview.close).toHaveBeenCalledTimes(1);
+	});
+
+	it("closes an open status menu on a non-navigating current row press", async () => {
+		const { user } = renderFocusedTask(false);
+		const rail = screen.getByTestId("sidebar-status-rail-t1");
+		await user.click(within(rail).getByRole("button", { name: /Stage 2 of 7\. Move to/i }));
+		expect(screen.getByText("Your Review")).toBeInTheDocument();
+		await user.click(screen.getByText("Привет! как сам?"));
+		expect(screen.queryByText("Your Review")).not.toBeInTheDocument();
+	});
+
+	it("skips the non-navigating current row in tab order but keeps its controls and context menu", async () => {
+		const { user } = renderFocusedTask(false);
+		const row = screen.getByRole("group", { name: /Привет! как сам/ });
+		expect(row.tabIndex).toBe(-1);
+		expect(within(row).getByRole("button", { name: /Stage 2 of 7\. Move to/i })).toBeEnabled();
+		await user.pointer({ target: row, keys: "[MouseRight]" });
+		expect(await screen.findByTestId("sidebar-task-menu-t1")).toBeInTheDocument();
 	});
 
 	it("lets nested buttons take focus even when returning to the board is disabled", async () => {

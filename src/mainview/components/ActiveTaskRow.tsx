@@ -43,7 +43,7 @@ interface ActiveTaskRowProps {
 	/** The task's OWN project — custom columns and labels resolve against it. */
 	taskProject: Project;
 	isActive: boolean;
-	ignoreRowActivation: boolean;
+	canNavigate: boolean;
 	/** This task's completion ask is the dialog on screen, so the row lights up. "lifted" also
 	 *  draws it above the backdrop, which it does only when it clears the dialog panel sideways. */
 	completionAskOnScreen?: "lit" | "lifted";
@@ -88,7 +88,7 @@ function ActiveTaskRow({
 	task,
 	taskProject,
 	isActive,
-	ignoreRowActivation,
+	canNavigate,
 	completionAskOnScreen,
 	bellCount,
 	agent,
@@ -245,8 +245,8 @@ function ActiveTaskRow({
 			onPointerDownCapture={swallowQuietly}
 			onTouchStartCapture={swallowQuietly}
 			onKeyDownCapture={swallowQuietly}
-			role="button"
-			tabIndex={task.shuttingDown || lifted ? -1 : 0}
+			role={canNavigate ? "button" : "group"}
+			tabIndex={!canNavigate || task.shuttingDown || lifted ? -1 : 0}
 			aria-disabled={task.shuttingDown || undefined}
 			aria-describedby={usageLimit ? limitId : undefined}
 			// The row's explicit name overrides its descendants, so the role and
@@ -257,17 +257,15 @@ function ActiveTaskRow({
 					.join(" — ")
 			}
 			onMouseDown={(e) => {
-				if (!ignoreRowActivation || e.button !== 0 || !(e.target instanceof Element)) return;
+				if (canNavigate || e.button !== 0) return;
 				// Keep the editor focused unless the press belongs to a nested control.
-				if (e.target.closest('button, a, input, select, textarea, [tabindex], [role="button"]') === e.currentTarget) {
+				if ((e.target as Element).closest('button, a, input, select, textarea, [tabindex], [role="button"]') === e.currentTarget) {
 					e.preventDefault();
-					// InlineRename also commits on document mousedown, independently of blur.
-					e.stopPropagation();
 				}
 			}}
 			onClick={(e) => {
 				// A long press or a macOS Ctrl+click opened the menu; the click that follows it is not a tap.
-				if (contextMenu.swallowClick(e) || ignoreRowActivation) return;
+				if (contextMenu.swallowClick(e)) return;
 				openTask();
 			}}
 			{...contextMenu.handlers}
@@ -287,7 +285,7 @@ function ActiveTaskRow({
 				}
 				if (e.key === "Enter" || e.key === " ") {
 					e.preventDefault();
-					if (!ignoreRowActivation) openTask();
+					openTask();
 				}
 			}}
 			onMouseEnter={(e) => {
@@ -295,7 +293,7 @@ function ActiveTaskRow({
 			}}
 			onMouseLeave={onMouseLeave}
 			data-completion-ask-on-screen={completionAskOnScreen}
-			className={`group relative flex w-full items-stretch text-left transition-[color,background-color,opacity,transform] duration-200 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none cursor-pointer focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60 ${
+			className={`group relative flex w-full items-stretch text-left transition-[color,background-color,opacity,transform] duration-200 ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:transition-none ${canNavigate ? "cursor-pointer" : "cursor-default"} focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/60 ${
 				task.shuttingDown
 					? "grayscale opacity-40 pointer-events-none"
 					: completionAskOnScreen

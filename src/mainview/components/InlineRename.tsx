@@ -69,6 +69,7 @@ export default function InlineRename({
 	useEffect(() => {
 		if (!editing) return;
 		function handleMouseDown(e: MouseEvent) {
+			if (e.defaultPrevented && document.activeElement === inputRef.current) return;
 			if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
 				save(value);
 			}

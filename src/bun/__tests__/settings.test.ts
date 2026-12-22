@@ -161,13 +161,13 @@ describe("saveSettings", () => {
 			["importShellEnv", undefined, false, undefined],
 			["prOriginTaskLink", undefined, false, undefined],
 			["confirmExtraAgentClose", undefined, false, undefined],
+			["returnToBoardOnActiveTaskClick", undefined, false, undefined],
 			// Legacy key of the removed low-battery feature: `true` is the proof startup needs
 			// to delete dev3's files, and the `false` it stores afterwards must survive.
 			["lowBatteryEnabled", undefined, false, true],
 			// Default-on, but both explicit choices survive (absent reads as "on").
 			["experimentalAgentTraffic", undefined, false, true],
 			["experimentalTerminalBidi", undefined, false, true],
-			["returnToBoardOnActiveTaskClick", undefined, false, true],
 			// Default-off: only an explicit true is a stored opt-in.
 			["freezeDiagnosticsEnabled", undefined, undefined, true],
 			// Absent = the docked panel; an explicit false is a choice and must survive a restart.
