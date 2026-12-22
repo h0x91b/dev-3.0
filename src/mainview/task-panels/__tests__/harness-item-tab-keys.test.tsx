@@ -79,7 +79,7 @@ beforeEach(async () => {
 	localStorage.setItem("dev3-locale", "en");
 	request.getHarnessConversation.mockReset().mockResolvedValue(conversation());
 	request.listHarnessModels.mockResolvedValue([]);
-	request.listHarnessSkills.mockResolvedValue([]);
+	request.listHarnessSkills.mockResolvedValue({ scope: "shared", skills: [] });
 	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [] });
 	request.getHarnessUsage.mockResolvedValue({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0 });
 	await installTaskPanelBuiltins();

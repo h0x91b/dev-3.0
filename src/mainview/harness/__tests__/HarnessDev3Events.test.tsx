@@ -17,7 +17,7 @@ const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
 	listHarnessModels: vi.fn(async () => []),
 	listExtensions: vi.fn(async () => ({ enabled: true, extensions: [] })),
-	listHarnessSkills: vi.fn(async () => []),
+	listHarnessSkills: vi.fn(async () => ({ scope: "shared", skills: [] })),
 	getHarnessUsage: vi.fn(async () => ({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0, freedTokens: 0, contextFreed: 0 })),
 	resolveTaskPrRef: vi.fn(),
 	previewTaskPrRef: vi.fn(async () => null),

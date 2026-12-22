@@ -69,7 +69,7 @@ import type { ExposedPort, PortInfo, ResourceUsage, SystemLoadSnapshot, SystemMe
 import type { ProjectPtyAttach, ProjectTerminalState, PtyThroughputStats, TmuxLayout, TmuxSessionInfo, TmuxWindowEntry } from "./tmux";
 import type { DevServerStatus, DevServerSummary } from "./dev-server";
 import type { RemoteAccessStatus, RemoteNetInterface } from "./remote";
-import type { AgentCheckResult, AgentSkillInfo, HarnessReadinessReport, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, RuntimeVersions, TmuxRestartImpact, TmuxServerNotice } from "./environment";
+import type { AgentCheckResult, AgentSkillInfo, HarnessReadinessReport, HarnessSkillList, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, RuntimeVersions, TmuxRestartImpact, TmuxServerNotice } from "./environment";
 import type { ExplorerListing, FolderListing, ProjectFolder } from "./file-explorer";
 import type { AgentUsageReport, ProductivityStats } from "./usage-stats";
 import type { ClaudeFolderNotice, ClaudeFolderSwitchImpact } from "../claude-folder-notice";
@@ -1158,8 +1158,8 @@ export type AppRPCSchema = {
 			};
 			/** The skills a dev3 turn loads, offered after `/skill:` in the composer. */
 			listHarnessSkills: {
-				params: Record<string, never>;
-				response: AgentSkillInfo[];
+				params: { taskId: string; projectId: string };
+				response: HarnessSkillList;
 			};
 			retryHarnessTurn: {
 				params: { taskId: string; projectId: string; runId: string };

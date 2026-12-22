@@ -2,7 +2,6 @@ import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { takeHandoffInstruction } from "./chat-selection";
 import { type ClipboardEvent, type DragEvent, type MutableRefObject, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { defaultEffortOf, HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerAccount, type HarnessComposerState, type HarnessMessageImage, type HarnessModelOption, type HarnessPastedPart, type HarnessModelRef, type HarnessQueue, type HarnessQueuedMessage, type HarnessQueueItem, type HarnessThinkingLevel, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES, MAX_PROMPT_PASTES } from "../../shared/harness-conversation";
-import type { AgentSkillInfo } from "../../shared/types";
 import { useT, type TranslationKey } from "../i18n";
 import { api, getRpcConnectionState } from "../rpc";
 import { RPC_STATUS_EVENT } from "../diagnostics";
@@ -34,6 +33,7 @@ import HarnessStashStrip from "./HarnessStashStrip";
 import { HarnessIcon } from "./HarnessIcon";
 import { caretOnFirstLine, caretOnLastLine, type HistoryPrompt } from "./composer-keys";
 import { _resetComposerStash, MAX_STASHED_DRAFTS, popStashedDraft, stashDraft, stashedDrafts } from "./composer-stash";
+import { _resetSkillList, reloadHarnessSkills, type SkillReload, useHarnessSkills } from "./skill-list";
 import { CHAT_DRAFT_STORAGE_PREFIX, noteDraftProject, registerUnsentDraftSource, unsentDraftsChanged } from "./unsent-drafts";
 
 const NO_ACCOUNTS: readonly HarnessComposerAccount[] = [];
@@ -263,18 +263,12 @@ export function _resetComposerMemory(): void {
 	unsettledRecalls.clear();
 	pickUps.clear();
 	_resetHarnessModels();
-	skillList = null;
+	_resetSkillList();
 	_resetUsageLive();
 }
-/** The skills a turn loads, listed once per app: they change only when the user installs one. */
-let skillList: Promise<AgentSkillInfo[]> | null = null;
-function harnessSkills(): Promise<AgentSkillInfo[]> {
-	skillList ??= Promise.resolve().then(() => api.request.listHarnessSkills({})).catch(() => {
-		skillList = null;
-		return [];
-	});
-	return skillList;
-}
+/** Names a reload's answer spells out per kind; the rest become an ellipsis. */
+const MAX_NAMED_SKILLS = 3;
+const skillNames = (names: string[]) => names.slice(0, MAX_NAMED_SKILLS).join(", ") + (names.length > MAX_NAMED_SKILLS ? "…" : "");
 
 const MAX_INPUT_HEIGHT_PX = 200;
 /** Queue and Steer give up their key caps, then their words, before their row wraps: a draft must not move the chat. */
@@ -365,7 +359,9 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const [error, setError] = useState<string | null>(null);
 	const [models, setModels] = useState<HarnessModelOption[] | null>(null);
 	const [modelsFailed, setModelsFailed] = useState(false);
-	const [skills, setSkills] = useState<AgentSkillInfo[]>([]);
+	const skills = useHarnessSkills(projectId, taskId);
+	/** What `/reload-skills` found, under the box until the user types or leaves the chat. */
+	const [skillsNote, setSkillsNote] = useState<string | null>(null);
 	const [caret, setCaret] = useState(0);
 	const [stashed, setStashed] = useState(() => stashedDrafts(taskId));
 	/** Said to a screen reader when ⌃S sets a draft aside or brings one back. */
@@ -400,6 +396,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		const notice = recallNotices.get(taskId);
 		recallNotices.delete(taskId);
 		setError(notice ? recallMessage(notice) : null);
+		setSkillsNote(null);
 	}, [taskId]);
 
 	// Editing borrows the box: the draft waits and comes back when the edit is sent or cancelled.
@@ -494,14 +491,6 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	editingId.current = editing?.entryId ?? null;
 
 	useEffect(() => {
-		let live = true;
-		void harnessSkills().then((list) => live && setSkills(list));
-		return () => {
-			live = false;
-		};
-	}, []);
-
-	useEffect(() => {
 		setModels(choice ? cachedHarnessModels(choice.accountId) : null);
 		setModelsFailed(false);
 	}, [choice?.accountId]);
@@ -574,6 +563,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		else if (!editing) rememberText(taskId, value);
 		if (copy || editing) unsentDraftsChanged();
 		if (error) setError(null);
+		if (skillsNote) setSkillsNote(null);
 	};
 
 	/** Puts a whole snapshot in the box without touching the draft memory, the caret where it was. */
@@ -821,7 +811,9 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const overAttachments = overAttachmentLimits({ images, pastes });
 	const canSend = !handoffPending && writable && !running && !sending && !loadingAttachments && !overLimit && !tooBig && overAttachments.length === 0 && (text.trim().length > 0 || images.length > 0 || pastes.length > 0);
 	// An edit is a message, and so is anything with attachments: `/compact` and the other commands are not offered in its place.
-	const command = editing || images.length > 0 || pastes.length > 0 ? null : parseComposerCommand(text);
+	const typedCommand = editing ? null : parseComposerCommand(text);
+	// `/reload-skills` never becomes a message: what is attached stays in the tray for the next one.
+	const command = typedCommand?.name === "reload-skills" || (images.length === 0 && pastes.length === 0) ? typedCommand : null;
 	const hasDraft = text.trim().length > 0 || images.length > 0 || pastes.length > 0;
 	// While the agent works a message steers it (Enter) or waits for after this run (Tab).
 	const steering = running && !editing && !command && hasDraft;
@@ -846,6 +838,15 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		if (suggesting) document.getElementById(`${listId}-${active}`)?.scrollIntoView?.({ block: "nearest" });
 	}, [suggesting, active, listId]);
 
+	// A refresh can land while the list is open: the highlighted row stays the one the user was on, wherever it moved.
+	const highlighted = useRef<{ skills: typeof skills; key?: string }>({ skills });
+	useLayoutEffect(() => {
+		const { skills: before, key } = highlighted.current;
+		const at = before !== skills && key ? suggestions.findIndex((suggestion) => suggestion.key === key) : -1;
+		if (at >= 0 && at !== active) setActiveIndex(at);
+		else highlighted.current = { skills, key: suggestions[active]?.key };
+	});
+
 	const accept = (suggestion: ComposerSuggestion) => {
 		if (!token) return;
 		const input = inputRef.current;
@@ -861,7 +862,32 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		});
 	};
 
+	// What changed comes first: a narrow pane cuts the line's end.
+	const reloadNote = (reload: Extract<SkillReload, { outcome: "done" }>) => {
+		const parts = [
+			reload.added.length ? t("harness.skillsAdded", { names: skillNames(reload.added) }) : "",
+			reload.removed.length ? t("harness.skillsRemoved", { names: skillNames(reload.removed) }) : "",
+			reload.changed.length ? t("harness.skillsChanged", { names: skillNames(reload.changed) }) : "",
+		].filter(Boolean);
+		return [...(parts.length ? parts : [t("harness.skillsSame")]), t.plural("harness.skillsReloaded", reload.count)].join(" ");
+	};
+	/** Touches no turn and holds nothing up: the box is free at once, and words typed after the command stay in it. */
+	const reloadSkills = async (rest: string) => {
+		const from = taskId;
+		updateText(rest);
+		setCaret(rest.length);
+		setError(null);
+		setSkillsNote(t("harness.skillsReloading"));
+		const reload = await reloadHarnessSkills(projectId, from);
+		if (shownTask.current !== from || reload.outcome === "superseded") return;
+		if (reload.outcome === "failed") {
+			setSkillsNote(null);
+			setError(t("harness.skillsReloadFailed", { error: reload.error }));
+		} else setSkillsNote(reloadNote(reload));
+	};
+
 	const runCommand = async (name: ComposerCommandName, args: string) => {
+		if (name === "reload-skills") return reloadSkills(args);
 		setSending(true);
 		setError(null);
 		try {
@@ -1553,7 +1579,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 					</div>
 				</div>
 				{/* Lies in the composer's own bottom padding, one line, so its coming and going moves nothing. */}
-				{steering && choice && !error && (
+				{steering && choice && !error && !skillsNote && (
 					<p className="absolute inset-x-0 top-full mt-1 flex h-4 flex-wrap gap-x-3.5 overflow-hidden whitespace-nowrap px-3 text-micro leading-4 text-fg-3 max-sm:hidden [@media(pointer:coarse)]:hidden" data-testid="harness-steer-hints">
 						<span aria-hidden="true"><kbd className={HINT_KEY}>↵</kbd>{t("harness.hintSteer")}</span>
 						<span aria-hidden="true"><kbd className={HINT_KEY}>⇥</kbd>{t("harness.hintQueue")}</span>
@@ -1561,6 +1587,15 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 						<span aria-hidden="true"><kbd className={HINT_KEY}>Esc</kbd>{t("harness.hintStop")}</span>
 					</p>
 				)}
+				{/* The hints' place, on a phone too: it goes with the first letter typed, which must not move the chat. */}
+				<p
+					aria-live="polite"
+					title={skillsNote ?? undefined}
+					className="absolute inset-x-0 top-full mt-1 h-4 truncate px-3 text-micro leading-4 text-fg-2 empty:h-0 max-sm:mt-0 max-sm:h-3 max-sm:leading-3 [@media(pointer:coarse)]:mt-0 [@media(pointer:coarse)]:h-3 [@media(pointer:coarse)]:leading-3"
+					data-testid="harness-skills-note"
+				>
+					{skillsNote}
+				</p>
 				</div>
 				<p className="sr-only" aria-live="polite">
 					{stashNotice}

@@ -52,6 +52,13 @@ describe("composer commands", () => {
 		expect(composerSuggestions("compact", skills)[0]).toMatchObject({ insert: "/compact " });
 	});
 
+	it("offers /reload-skills by its name or by what it reloads, and parses its hyphen", () => {
+		expect(composerSuggestions("reload", skills)[0]).toMatchObject({ insert: "/reload-skills" });
+		expect(composerSuggestions("skills", skills)[0]).toMatchObject({ insert: "/reload-skills" });
+		expect(parseComposerCommand("/reload-skills")).toEqual({ name: "reload-skills", args: "" });
+		expect(parseComposerCommand("/reload-skillset")).toBeNull();
+	});
+
 	it("offers only skills inside a message: the composer's own commands run only as a whole message", () => {
 		expect(composerSuggestions("comp", skills, { commands: false }).map((item) => item.label)).toEqual(["/skill:compact-notes"]);
 		expect(composerSuggestions("", skills, { commands: false }).map((item) => item.label)).toEqual(["/skill:tdd", "/skill:compact-notes"]);

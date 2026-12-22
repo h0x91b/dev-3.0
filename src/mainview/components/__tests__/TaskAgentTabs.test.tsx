@@ -24,7 +24,7 @@ const request = vi.hoisted(() => ({
 	taskPaneState: vi.fn(),
 	getHarnessConversation: vi.fn(),
 	getTaskReview: vi.fn().mockResolvedValue(null),
-	listHarnessSkills: vi.fn().mockResolvedValue([]),
+	listHarnessSkills: vi.fn().mockResolvedValue({ scope: "shared", skills: [] }),
 	listHarnessModels: vi.fn().mockResolvedValue([]),
 	listRecalledHarnessSteers: vi.fn().mockResolvedValue([]),
 	getHarnessUsage: vi.fn(() => new Promise(() => {})),

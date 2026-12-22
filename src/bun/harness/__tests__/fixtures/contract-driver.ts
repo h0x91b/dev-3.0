@@ -22,6 +22,7 @@ import { appendLedger, readLedger } from "../../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../../lock";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, type HarnessWorkerStats, CONTEXT_MANIFEST_EVENT, SUBAGENT_CONFIRM_WAIT } from "../../protocol";
 import { runHarnessTaskTurn } from "../../run-turn";
+import { listHarnessSkills } from "../../skills";
 import { harnessSessionId } from "../../ledger";
 import { argsHash } from "../../approvals";
 import { findHarnessSessionFile, readHarnessTranscript, readHarnessUsage } from "../../transcript";
@@ -619,11 +620,31 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const compact = await turn({ prompt: "/compact", compact: { instructions: "keep the plan" } });
 		const compactRequests = fake.requests.slice(mark);
 		const after = await turn({ prompt: "third" });
+		// The next turn reads the skill folder the composer lists, and an unchanged folder leaves the sent prefix alone.
+		const put = (name: string, description: string) => {
+			const dir = join(process.env.HOME as string, ".agents", "skills", name);
+			mkdirSync(dir, { recursive: true });
+			writeFileSync(join(dir, "SKILL.md"), `---\nname: ${name}\ndescription: ${description}\n---\n\nbody\n`);
+		};
+		const refresh = async (prompt: string) => {
+			const from = fake.requests.length;
+			await turn({ sessionId: "skill-refresh", prompt });
+			const { system, raw } = fake.requests[from];
+			return { system, raw, listed: listHarnessSkills().map((skill) => skill.name) };
+		};
+		const first = await refresh("first");
+		const unchanged = await refresh("unchanged");
+		put("late-skill", "Added between turns.");
+		put("demo-skill", "Edited probe.");
+		const added = await refresh("added");
+		rmSync(join(process.env.HOME as string, ".agents", "skills", "late-skill"), { recursive: true });
+		const removed = await refresh("removed");
 		await worker.terminate();
 		const { messages } = await readHarnessTranscript(sessionDir, "commands");
 		return {
 			skillOutcome: skill.result.outcome,
 			skillExpanded: skillText.includes("DEMO-SKILL-BODY") && skillText.endsWith("fix it"),
+			skillRefresh: { first, unchanged, added, removed },
 			compactOutcome: compact.result.outcome,
 			compactError: compact.result.error,
 			compactAskedWith: compactRequests.map((entry) => entry.lastText.includes("keep the plan")),

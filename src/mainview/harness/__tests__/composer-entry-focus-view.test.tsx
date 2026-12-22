@@ -47,7 +47,7 @@ beforeEach(() => {
 	request.getHarnessUsage.mockResolvedValue(NO_USAGE);
 	request.listHarnessModels.mockResolvedValue([]);
 	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [] });
-	request.listHarnessSkills.mockResolvedValue([]);
+	request.listHarnessSkills.mockResolvedValue({ scope: "shared", skills: [] });
 	request.listRecalledHarnessSteers.mockResolvedValue([]);
 });
 

@@ -87,7 +87,7 @@ beforeEach(() => {
 	_resetComposerPastes();
 	request.getHarnessConversation.mockResolvedValue(conversation());
 	request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-vision", name: "Fake Vision", images: true }]);
-	request.listHarnessSkills.mockResolvedValue([]);
+	request.listHarnessSkills.mockResolvedValue({ scope: "shared", skills: [] });
 	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [] });
 	request.getHarnessUsage.mockResolvedValue({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0 });
 	request.readHarnessMessageImage.mockImplementation(async ({ entryId, index }: { entryId: string; index: number }) => ({ dataUrl: index === 2 ? null : `data:image/png;base64,${entryId}${index}` }));

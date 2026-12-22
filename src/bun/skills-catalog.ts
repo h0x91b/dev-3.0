@@ -47,13 +47,21 @@ export function parseSkillFrontmatter(content: string): { name: string | null; d
 	return result;
 }
 
-/** Scan one `<root>/<skill>/SKILL.md` tree into `byName` (first name wins). */
-function scanSkillRoot(root: string, source: AgentSkillInfo["source"], byName: Map<string, AgentSkillInfo>): void {
-	if (!existsSync(root)) return;
+/** Failures that pass on their own: the skill is still there, this read just could not see it. */
+const PASSING_READ_ERRORS = new Set(["EMFILE", "ENFILE", "EIO", "EAGAIN", "EBUSY", "EINTR", "ETIMEDOUT"]);
+const errorCode = (error: unknown): string | undefined => (error as NodeJS.ErrnoException)?.code;
+
+/**
+ * Scan one `<root>/<skill>/SKILL.md` tree into `byName` (first name wins). `strict` throws when the root cannot be
+ * listed or a read fails in passing, so a caller never takes a half-read tree for skills that were removed.
+ */
+function scanSkillRoot(root: string, source: AgentSkillInfo["source"], byName: Map<string, AgentSkillInfo>, strict = false): void {
+	if (!strict && !existsSync(root)) return;
 	let entries: string[];
 	try {
 		entries = readdirSync(root);
-	} catch {
+	} catch (error) {
+		if (strict && !["ENOENT", "ENOTDIR"].includes(errorCode(error) ?? "")) throw error;
 		return;
 	}
 	for (const entry of entries) {
@@ -66,7 +74,8 @@ function scanSkillRoot(root: string, source: AgentSkillInfo["source"], byName: M
 			const name = parsed.name ?? entry;
 			if (byName.has(name)) continue;
 			byName.set(name, { name, description: parsed.description ?? "", source });
-		} catch {
+		} catch (error) {
+			if (strict && PASSING_READ_ERRORS.has(errorCode(error) ?? "")) throw error;
 			// Unreadable skill dir/file (permissions, broken symlink) — skip it.
 			continue;
 		}
@@ -74,9 +83,9 @@ function scanSkillRoot(root: string, source: AgentSkillInfo["source"], byName: M
 }
 
 /** The skills of one `<root>/<skill>/SKILL.md` tree, sorted by name. */
-export function listSkillsIn(root: string, source: AgentSkillInfo["source"]): AgentSkillInfo[] {
+export function listSkillsIn(root: string, source: AgentSkillInfo["source"], { strict = false } = {}): AgentSkillInfo[] {
 	const byName = new Map<string, AgentSkillInfo>();
-	scanSkillRoot(root, source, byName);
+	scanSkillRoot(root, source, byName, strict);
 	return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
 }
 
