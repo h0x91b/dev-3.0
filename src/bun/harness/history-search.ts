@@ -64,7 +64,7 @@ function settle(id: number, act: (waiting: Pending) => void): void {
 }
 
 function startWorker(path: string): Worker {
-	const started = new Worker(path, { name: "dev3-chat-search" });
+	const started = new Worker(path, { name: "dev3-chatfind" });
 	started.on("message", (reply: HistorySearchReply) => {
 		settle(reply.id, (waiting) => ("result" in reply ? waiting.resolve(reply.result) : waiting.reject(new Error(reply.error))));
 	});
