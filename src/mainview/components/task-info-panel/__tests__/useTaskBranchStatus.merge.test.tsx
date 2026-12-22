@@ -15,7 +15,7 @@ function wrapper({ children }: { children: ReactNode }) {
 function render(project: Project) {
 	// `enabled: false` keeps the poll inert: no branch status, so no live PR either.
 	return renderHook(
-		() => useTaskBranchStatus({ task, project, dispatch: vi.fn(), navigate: vi.fn(), isTaskActive: true, enabled: false }),
+		() => useTaskBranchStatus({ task, project, dispatch: vi.fn(), isTaskActive: true, enabled: false }),
 		{ wrapper },
 	).result.current;
 }

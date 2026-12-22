@@ -22,7 +22,7 @@ vi.mock("../../task-sounds", () => {
 	};
 });
 
-import { moveTaskToStatus } from "../moveTaskToStatus";
+import { moveTaskToStatus, TASK_CLOSED_EVENT } from "../moveTaskToStatus";
 import { api } from "../../rpc";
 import { toast } from "../../toast";
 import { confirmTaskCompletion } from "../confirmTaskCompletion";
@@ -65,6 +65,27 @@ describe("moveTaskToStatus", () => {
 		// otherwise a second connected renderer (remote browser on the same
 		// machine) would play it again.
 		expect(mockedMoveTask).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", newStatus: "completed", clientPlayedSound: true });
+	});
+
+	describe("tells the app to leave the closed task's screen", () => {
+		const closed = vi.fn((e: Event) => (e as CustomEvent).detail);
+		beforeEach(() => window.addEventListener(TASK_CLOSED_EVENT, closed));
+		afterEach(() => window.removeEventListener(TASK_CLOSED_EVENT, closed));
+
+		it.each(["completed", "cancelled"] as const)("%s: before the server starts the teardown", async (newStatus) => {
+			mockedMoveTask.mockReturnValue(new Promise(() => {}) as never);
+			void moveTaskToStatus({ task, project, newStatus, dispatch: vi.fn(), t });
+			await vi.waitFor(() => expect(mockedMoveTask).toHaveBeenCalled());
+			expect(closed).toHaveReturnedWith({ taskId: "t1" });
+			expect(closed.mock.invocationCallOrder[0]).toBeLessThan(mockedMoveTask.mock.invocationCallOrder[0]);
+		});
+
+		it("stays when the user declines or the task keeps running", async () => {
+			mockedConfirm.mockResolvedValueOnce(false);
+			await moveTaskToStatus({ task, project, newStatus: "completed", dispatch: vi.fn(), t });
+			await moveTaskToStatus({ task, project, newStatus: "review-by-user", dispatch: vi.fn(), t });
+			expect(closed).not.toHaveBeenCalled();
+		});
 	});
 
 	it("hands the server the attached repo its unsaved-work dialog checked, on the retry too", async () => {

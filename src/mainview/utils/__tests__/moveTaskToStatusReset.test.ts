@@ -11,7 +11,7 @@ vi.mock("../confirmTaskCompletion", () => ({ confirmTaskCompletion: vi.fn().mock
 vi.mock("../confirmTaskReset", () => ({ confirmTaskReset: vi.fn() }));
 vi.mock("../../task-sounds", () => ({ claimTaskCompletionSound: vi.fn(() => ({ clientPlayedSound: true })) }));
 
-import { LAUNCH_REQUESTED_EVENT, moveTaskToStatus, requestTaskLaunch } from "../moveTaskToStatus";
+import { LAUNCH_REQUESTED_EVENT, TASK_CLOSED_EVENT, moveTaskToStatus, requestTaskLaunch } from "../moveTaskToStatus";
 import { api } from "../../rpc";
 import { toast } from "../../toast";
 import { confirmTaskReset } from "../confirmTaskReset";
@@ -56,16 +56,31 @@ describe("moveTaskToStatus → To Do on a task with a run (T16)", () => {
 		expect(toast.error).toHaveBeenCalledWith("task.resetFailed", { taskId: "t1" });
 	});
 
+	it("leaves the task's screen only once the reset went through", async () => {
+		const closed = vi.fn();
+		window.addEventListener(TASK_CLOSED_EVENT, closed);
+		vi.mocked(api.request.resetTaskToTodo).mockRejectedValueOnce(new Error("stale"));
+		await moveTaskToStatus({ task: running, project, newStatus: "todo", dispatch: vi.fn(), t });
+		expect(closed).not.toHaveBeenCalled();
+		await moveTaskToStatus({ task: running, project, newStatus: "todo", dispatch: vi.fn(), t });
+		expect(closed).toHaveBeenCalledTimes(1);
+		window.removeEventListener(TASK_CLOSED_EVENT, closed);
+	});
+
 	it("a legacy To Do card that still owns a worktree asks too", async () => {
 		const legacy = { ...running, status: "todo", customColumnId: "col" } as Task;
 		await moveTaskToStatus({ task: legacy, project, newStatus: "todo", dispatch: vi.fn(), t });
 		expect(confirmTaskReset).toHaveBeenCalled();
 	});
 
-	it("a clean card (completed → To Do) stays a plain move with no dialog", async () => {
+	it("a clean card (completed → To Do) stays a plain move with no dialog, and leaves its screen", async () => {
 		const done = { ...running, status: "completed", worktreePath: null } as Task;
 		vi.mocked(api.request.moveTask).mockResolvedValue({ ...done, status: "todo" } as Task);
+		const closed = vi.fn();
+		window.addEventListener(TASK_CLOSED_EVENT, closed);
 		await moveTaskToStatus({ task: done, project, newStatus: "todo", dispatch: vi.fn(), t });
+		window.removeEventListener(TASK_CLOSED_EVENT, closed);
+		expect(closed).toHaveBeenCalledTimes(1);
 		expect(confirmTaskReset).not.toHaveBeenCalled();
 		expect(api.request.moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "todo" }));
 	});
