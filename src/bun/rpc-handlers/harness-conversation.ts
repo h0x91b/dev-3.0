@@ -19,7 +19,7 @@ import type { ChatOfferContext } from "../harness/offer-context";
 import { chunkPiVersion } from "../harness/account-worker";
 import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns, withAstraLimits } from "../harness/accounts";
 import { harnessSkillCatalog, harnessSkillRows, harnessSkillsDir, skillScope } from "../harness/skill-catalog";
-import { dev3ModelOrder, type AgentLiveModels, type LiveModel } from "../../shared/agent-live-models";
+import { type AgentLiveModels, type LiveModel } from "../../shared/agent-live-models";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
 import { readWorktreeImage } from "../harness/worktree-image";
 import { DEV3_HOME } from "../paths";
@@ -165,8 +165,7 @@ export async function dev3LaunchAccount(pickedId: string | null | undefined): Pr
 }
 
 /**
- * The Launch dialog's Model column for dev3: the account's models as its worker lists them, the account's own startup
- * model first, as the pi and omp rows lead with theirs. Anything that goes wrong is `unknown`, never "no models".
+ * The Launch dialog's Model column for dev3: the account's models as the composer lists them, its default marked. Anything that goes wrong is `unknown`, never "no models".
  */
 export async function dev3LaunchModels(accountId: string | null | undefined): Promise<AgentLiveModels> {
 	if (!isOwnHarnessEnabled()) return { status: "unknown" };
@@ -179,8 +178,9 @@ export async function dev3LaunchModels(accountId: string | null | undefined): Pr
 			id: model.id,
 			name: model.name,
 			...(model.thinkingLevels ? { thinkingLevels: model.thinkingLevels } : {}),
+			...(model.isDefault ? { isDefault: true as const } : {}),
 		}));
-		return { status: "resolved", models: dev3ModelOrder(listed, deps.defaultModel(id)) };
+		return { status: "resolved", models: listed };
 	} catch (error) {
 		log.warn("Could not list a dev3 harness account's models", { error: String(error) });
 		return { status: "unknown" };

@@ -701,7 +701,7 @@ describe("HarnessConversationView", () => {
 		it("moves to the new account's default when it lacks the model, clamps the effort, and says both", async () => {
 			request.getHarnessConversation.mockResolvedValue(conversation({ composer: composerOn("acc-1", choice.model, "high") }));
 			request.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) =>
-				accountId === "acc-1" ? workModels : [{ provider: "other", id: "o1", name: "Other One", thinkingLevels: ["minimal", "low"] }],
+				accountId === "acc-1" ? workModels : [{ provider: "other", id: "o1", name: "Other One", isDefault: true, thinkingLevels: ["minimal", "low"] }],
 			);
 			request.setHarnessAccount.mockResolvedValue(composerOn("acc-2", null, "low"));
 			renderView();
@@ -3577,7 +3577,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 
 		it("offers the levels of the launch default when the task picked no model (review 2678 S2)", async () => {
 			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { ...conversation().composer, choice: { ...choice, model: null } } }));
-			request.listHarnessModels.mockResolvedValue([{ ...reasoning, id: "fake-newest" }, { provider: "fake", id: "fake-old", name: "Old" }]);
+			request.listHarnessModels.mockResolvedValue([{ ...reasoning, id: "fake-newest", isDefault: true }, { provider: "fake", id: "fake-old", name: "Old" }]);
 			renderView();
 			await screen.findByTestId("harness-composer");
 			fireEvent.click(screen.getByTestId("harness-settings-chip"));
@@ -3585,6 +3585,20 @@ describe("composer commands and skills (H8 item 6)", () => {
 			// The default names the model the % and the levels belong to (review 2678 D2).
 			expect(within(screen.getByTestId("harness-model-shortlist")).getByRole("radio", { checked: true })).toHaveTextContent("Account default · Fake");
 			expect(screen.getByTestId("harness-settings-chip")).toHaveTextContent("Account default · Fake");
+		});
+
+		it("asks for a model, with none checked, when the account has no default", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { ...conversation().composer, choice: { ...choice, model: null } } }));
+			request.listHarnessModels.mockResolvedValue([{ provider: "anthropic", id: "claude-fable-5-2", name: "Claude Fable 5.2" }]);
+			renderView();
+			const notice = await screen.findByTestId("harness-pick-model");
+			expect(notice).toHaveTextContent("neither Opus 5.6 nor Opus 5.5");
+			expect(screen.getByTestId("harness-settings-chip")).toHaveTextContent("Choose a model");
+			await userEvent.click(within(notice).getByRole("button", { name: "Choose a model" }));
+			const menu = await screen.findByTestId("harness-model-menu");
+			expect(within(menu).queryByRole("option", { name: "Account default" })).toBeNull();
+			await userEvent.click(within(menu).getByRole("option", { name: /Claude Fable 5.2/ }));
+			expect(request.setHarnessModel).toHaveBeenCalledWith(expect.objectContaining({ model: { provider: "anthropic", id: "claude-fable-5-2" } }));
 		});
 
 		it("shows no effort for a model without reasoning levels", async () => {

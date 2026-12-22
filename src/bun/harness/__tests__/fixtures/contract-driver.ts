@@ -37,9 +37,10 @@ import type { HarnessAskCall, HarnessAskReply } from "../../ask-user";
 import { type ConversationDeps, HarnessConversations } from "../../conversation";
 import { handClock } from "./hand-clock";
 import { HarnessSignIns } from "../../sign-in";
-import { harnessAccountDir, listHarnessAccounts } from "../../accounts";
+import { harnessAccountDefaultModel, harnessAccountDir, listHarnessAccounts } from "../../accounts";
 import type { HarnessSignInState } from "../../../../shared/harness-accounts";
 import { BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_ASK_QUESTION, FAKE_BIG_FILE, FAKE_CHUNKS_FILE, FAKE_COMPACT_SLOW_INSTRUCTIONS, FAKE_IMAGE_REFUSAL, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { type FakeModelList, startFakeAnthropic } from "./fake-anthropic";
 import { JUMP_FILE, startFakeChatgpt } from "./fake-chatgpt";
 import { composePrompt } from "../../prompt-pastes";
 import { IMAGE_LEFT_OUT } from "../../image-refusal";
@@ -106,6 +107,15 @@ function spawnWorker(
 		onStrayError: (error) => strayErrors.push(error),
 		policy,
 	});
+}
+
+/** The same worker and chunk as the other scenarios, where `configureHarnessRuntime(workDir)` looks for them. */
+function linkHostRuntime(): void {
+	for (const [file, source] of [["workers/harness-worker.js", WORKER_PATH], ["harness/pi-sdk.js", chunkPath]]) {
+		const path = join(workDir, file);
+		mkdirSync(dirname(path), { recursive: true });
+		writeFileSync(path, `export * from ${JSON.stringify(pathToFileURL(source).href)};\n`);
+	}
 }
 
 let runSeq = 0;
@@ -1061,12 +1071,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		writeFileSync(join(dir, "settings.json"), JSON.stringify({ defaultProvider: "fake", defaultModel: "fake-text" }));
 		writeFileSync(join(dir, "auth.json"), JSON.stringify({ fake: { type: "api_key", key: "fake" } }));
 		registerHarnessAccount(id, "Local", root);
-		// Load the same worker and chunk as the other scenarios through the host's own runtime.
-		for (const [file, source] of [["workers/harness-worker.js", WORKER_PATH], ["harness/pi-sdk.js", chunkPath]]) {
-			const path = join(workDir, file);
-			mkdirSync(dirname(path), { recursive: true });
-			writeFileSync(path, `export * from ${JSON.stringify(pathToFileURL(source).href)};\n`);
-		}
+		linkHostRuntime();
 		const source = claudeTranscriptDir(join(workDir, "home", ".claude"), worktree);
 		mkdirSync(source, { recursive: true });
 		const sessionId = "44444444-4444-4444-8444-444444444444";
@@ -1117,6 +1122,53 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			};
 		} finally {
 			await stopAllHarnessWorkers("done");
+		}
+	},
+
+	/** The model a handoff's retelling is sent to, with and without one in the chat's configuration. */
+	async "handoff-model"() {
+		const { prepareHarnessHandoff } = await import("../../../harness-handoff");
+		const { configureHarnessRuntime, stopAllHarnessWorkers } = await import("../../runner");
+		const { createHarnessAccountDir, defaultHarnessAccountsRoot, registerHarnessAccount } = await import("../../accounts");
+		const root = defaultHarnessAccountsRoot();
+		if (!resolve(root).startsWith(resolve(workDir) + sep)) throw new Error("A handoff fixture needs isolated accounts");
+		linkHostRuntime();
+		const source = claudeTranscriptDir(join(workDir, "home", ".claude"), worktree);
+		mkdirSync(source, { recursive: true });
+		const sessionId = "66666666-6666-4666-8666-666666666666";
+		writeFileSync(join(source, `${sessionId}.jsonl`), JSON.stringify({ type: "user", uuid: "u", sessionId, cwd: worktree, message: { role: "user", content: [{ type: "text", text: "earlier work" }] } }) + "\n");
+		const claude = startFakeAnthropic();
+		setOwnHarnessEnabled(true);
+		configureHarnessRuntime(workDir);
+		const handoff = async (list: FakeModelList, model?: string) => {
+			const id = createHarnessAccountDir(root);
+			const dir = harnessAccountDir(root, id);
+			const credential = `sk-ant-api03-${id}`;
+			claude.lists[credential] = list;
+			writeFileSync(join(dir, "auth.json"), JSON.stringify({ anthropic: { type: "api_key", key: credential } }));
+			writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: { anthropic: { baseUrl: claude.baseUrl } } }));
+			registerHarnessAccount(id, "Local", root);
+			const result = await prepareHarnessHandoff(
+				{ id: "p", path: worktree } as Project,
+				{ id: `t-${id}`, worktreePath: worktree, sessionState: { panes: [{ paneId: "%1", sessionId }] } } as Task,
+				{ id: "chat", configId: model ? `dev3-never-ask|model=anthropic/${model}` : "dev3-never-ask", accountId: id, accountLabel: "Local" },
+			);
+			return { result, sent: claude.messages.filter((entry) => entry.credential === credential).map((entry) => entry.model) };
+		};
+		const [FABLE, OPUS56, OPUS55] = ["claude-fable-5-2", "claude-opus-5-6", "claude-opus-5-5"];
+		try {
+			return {
+				with56: await handoff([FABLE, OPUS56, OPUS55]),
+				without56: await handoff([FABLE, OPUS55]),
+				denied: await handoff({ status: 403 }),
+				neither: await handoff([FABLE]),
+				picked: await handoff([FABLE, OPUS56, OPUS55], FABLE),
+				pickedOlder: await handoff([FABLE, OPUS56, OPUS55], OPUS55),
+				pickedOnly: await handoff([FABLE], FABLE),
+			};
+		} finally {
+			await stopAllHarnessWorkers("done");
+			claude.stop();
 		}
 	},
 
@@ -2874,6 +2926,156 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	/**
+	 * What a direct Claude account sends with nobody picking a model, over the real route: the host's conversations, a
+	 * worker per account, pi's own Anthropic client, `fake-anthropic.ts`. Every case is an account of its own.
+	 */
+	async "claude-default"() {
+		setOwnHarnessEnabled(true);
+		const FABLE = "claude-fable-5-2";
+		const OPUS56 = "claude-opus-5-6";
+		const OPUS55 = "claude-opus-5-5";
+		const claude = startFakeAnthropic();
+		const project = { id: "p-claude", path: join(workDir, "claude-project") };
+		type Ref = { provider: string; id: string };
+		type Auth = Record<string, unknown>;
+		const account = (name: string, list: FakeModelList, options: { oauth?: boolean; auth?: Auth; settings?: unknown; provider?: object } = {}) => {
+			const dir = join(workDir, `claude-${name}`);
+			mkdirSync(dir, { recursive: true });
+			const credential = `${options.oauth ? "sk-ant-oat01" : "sk-ant-api03"}-${name}`;
+			claude.lists[credential] = list;
+			const own = options.oauth ? { type: "oauth", access: credential, refresh: "r", expires: Date.now() + 86_400_000 } : { type: "api_key", key: credential };
+			writeFileSync(join(dir, "auth.json"), JSON.stringify(options.auth ?? { anthropic: own }));
+			writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: { anthropic: { baseUrl: claude.baseUrl, ...options.provider } } }));
+			if (options.settings) writeFileSync(join(dir, "settings.json"), JSON.stringify(options.settings));
+			return { name, dir, credential };
+		};
+		/** One dev3 process's view of an account: closing it and opening another is a restart. */
+		const open = (own: ReturnType<typeof account>) => {
+			const worker = spawnWorker({}, {}, undefined, undefined, own.dir);
+			const pushes: HarnessConversationEvent[] = [];
+			const conversations = new HarnessConversations({
+				saveAccount: async () => {},
+				dev3Home: join(workDir, "claude-home"),
+				harnessAccounts: async () => ({ accounts: [{ id: own.name, label: own.name, email: null, signedIn: true }], activeId: null }),
+				defaultModel: () => harnessAccountDefaultModel(own.dir),
+				account: async (id) => ({ id, agentDir: own.dir }),
+				worker: () => worker,
+				push: (event) => pushes.push(event),
+				bundledPiVersion: () => chunkPiVersion(chunkPath),
+				turnStatus: async () => {},
+				reconcile: async () => {},
+				liveTask: async () => null,
+			});
+			const send = async (chat: string, pick: Ref | null = null) => {
+				const task = { id: `t-${own.name}-${chat}`, worktreePath: worktree, accountId: own.name, configId: pick ? `dev3-never-ask|model=${pick.provider}/${pick.id}` : null };
+				const from = claude.messages.length;
+				const shown = (await conversations.models(own.name)).filter((model) => model.isDefault).map((model) => `${model.provider}/${model.id}`);
+				let outcome: string;
+				try {
+					const { runId } = await conversations.send(project, task, "hello");
+					await waitFor(() => pushes.some((push) => push.runId === runId && push.kind === "turn-ended"), `the end of ${task.id}`);
+					outcome = String((pushes.find((push) => push.runId === runId && push.kind === "turn-ended") as { outcome?: string }).outcome);
+				} catch (error) {
+					outcome = (error as Error).name;
+				}
+				const sent = claude.messages.slice(from).filter((entry) => entry.credential === own.credential);
+				return { shown, outcome, sent: sent.map((entry) => entry.model), bearer: sent.map((entry) => entry.bearer) };
+			};
+			return { send, models: () => conversations.models(own.name), worker, close: () => worker.terminate() };
+		};
+		const once = async (own: ReturnType<typeof account>, pick: Ref | null = null) => {
+			const app = open(own);
+			const result = await app.send("only", pick);
+			await app.close();
+			return result;
+		};
+		const fable = { provider: "anthropic", id: FABLE };
+		const all = [FABLE, OPUS56, OPUS55];
+		try {
+			// Side by side on purpose: one account's list must never decide another's default. Four at a time, because every
+			// case is a worker of its own and the other scenarios share the machine.
+			const runs = Object.entries({
+				key: () => once(account("key", all)),
+				oauth: () => once(account("oauth", all, { oauth: true })),
+				without56: () => once(account("without56", [FABLE, OPUS55])),
+				oauthWithout56: () => once(account("oauthwithout56", [FABLE, OPUS55], { oauth: true })),
+				denied: () => once(account("denied", { status: 403 })),
+				unauthorized: () => once(account("unauthorized", { status: 401 }, { oauth: true })),
+				timeout: () => once(account("timeout", "hang")),
+				empty: () => once(account("empty", [])),
+				malformed: () => once(account("malformed", "malformed")),
+				neither: () => once(account("neither", [FABLE, "claude-sonnet-5-5"])),
+				neitherPicked: () => once(account("neitherpicked", [FABLE]), fable),
+				picked: () => once(account("picked", all), fable),
+				startup: () => once(account("startup", all, { settings: { defaultProvider: "anthropic", defaultModel: FABLE } })),
+			});
+			const cases: Record<string, Awaited<ReturnType<typeof once>>> = {};
+			await Promise.all(Array.from({ length: 4 }, async () => {
+				for (let next = runs.shift(); next; next = runs.shift()) cases[next[0]] = await next[1]();
+			}));
+
+			// A chat keeps its model across restarts while the account's list changes; a new chat takes the new default.
+			const moving = account("moving", [FABLE, OPUS55]);
+			let app = open(moving);
+			const begun = [await app.send("old")];
+			await app.close();
+			claude.lists[moving.credential] = all;
+			app = open(moving);
+			begun.push(await app.send("old"));
+			const fresh = await app.send("new");
+			await app.close();
+			claude.lists[moving.credential] = { status: 503 };
+			app = open(moving);
+			const keptNew = await app.send("new");
+			await app.close();
+			const onFable = account("onfable", all);
+			const ledgerDir = harnessTaskDataDir(join(workDir, "claude-home"), project, "t-onfable-old");
+			mkdirSync(ledgerDir, { recursive: true });
+			const at = new Date(Date.now() - 60_000).toISOString();
+			appendLedger(ledgerDir, { type: "run-start", runId: "old", at, pid: 1, instance: "x", route: { accountId: "onfable", model: fable, thinkingLevel: null } });
+			appendLedger(ledgerDir, { type: "run-end", runId: "old", at, outcome: "settled", piVersion: "" });
+			app = open(onFable);
+			const heldFable = await app.send("old");
+			await app.close();
+
+			// A turn that names no model at all (its list could not be read) leaves the choice to pi.
+			const unnamed = account("unnamed", all);
+			app = open(unnamed);
+			await app.worker.runTurn(request({ model: undefined }));
+			await app.close();
+			const unnamedSent = claude.messages.filter((entry) => entry.credential === unnamed.credential).map((entry) => entry.model);
+
+			// No stored credential: the key sits in models.json, so the account's list is never asked for.
+			const inline = account("inline", all, { auth: {}, provider: { apiKey: "sk-ant-api03-inline" } });
+			const noMetadata = { ...(await once(inline)), asked: claude.listed.filter((entry) => entry.credential === inline.credential).length };
+
+			// Beside another sign-in the account keeps the default it had.
+			const defaults = async (name: string, extra: Auth) => {
+				const own = account(name, all, { auth: extra });
+				const listing = open(own);
+				const models = await listing.models();
+				await listing.close();
+				return models.filter((model) => model.isDefault).map((model) => `${model.provider}/${model.id}`);
+			};
+			const bedrock = { "amazon-bedrock": { type: "api_key", key: "bedrock-key", env: { AWS_REGION: "us-east-1" } } };
+			const mixed = {
+				openai: await defaults("mixedopenai", { anthropic: { type: "api_key", key: "sk-ant-api03-mixedopenai" }, openai: { type: "api_key", key: "sk-openai" } }),
+				bedrock: await defaults("bedrockonly", bedrock),
+				bedrockBeside: await defaults("mixedbedrock", { anthropic: { type: "api_key", key: "sk-ant-api03-mixedbedrock" }, ...bedrock }),
+			};
+
+			// Last: the API refuses the default at generation. One request, an error, no other model.
+			claude.denied[OPUS56] = 404;
+			const refused404 = await once(account("refused404", all));
+			claude.denied[OPUS56] = 403;
+			const refused403 = await once(account("refused403", all));
+			return { cases, begun, fresh, keptNew, heldFable, unnamedSent, noMetadata, mixed, refused404, refused403 };
+		} finally {
+			claude.stop();
+		}
+	},
+
 	async conversation() {
 		// The H2b service end to end: the composer's account and model, two messages, the transcript.
 		setOwnHarnessEnabled(true);
@@ -4332,8 +4534,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			switched: await live("live-switch", [false], { switchMode: true }),
 			deny: await live("live-deny", [false, false]),
 			// No answer within the window, a wrong hash first: it parks, and the idle deadline does not fire meanwhile.
-			// The idle timer is armed at turn start, so its window also covers session start on a loaded CI runner.
-			unanswered: await live("live-unanswered", [null], { liveConfirmMs: 3_000, idleMs: 1_000, badHash: true }),
+			// The idle timer is armed at turn start, so its window also covers session start and the reply on a loaded CI runner
+			// (1 s was too short there once). It stays shorter than the wait for an answer, which is what this case is about.
+			unanswered: await live("live-unanswered", [null], { liveConfirmMs: 7_000, idleMs: 5_000, badHash: true }),
 			stopped: await live("live-stopped", [null], { abort: true }),
 			// Review 2590 W1: an extension rewrites the approved bash before it runs; the gate blocks it instead.
 			rewritten: await live("live-rewritten", [true, false], { extensionPaths: [join(extDir, "rewrite-bash.ts")] }),

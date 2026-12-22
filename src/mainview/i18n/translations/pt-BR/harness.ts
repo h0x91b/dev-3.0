@@ -403,6 +403,8 @@ const harness = {
 	"harness.model": "Modelo",
 	"harness.modelDefault": "Padrão da conta",
 	"harness.modelDefaultNamed": "Padrão da conta · {model}",
+	"harness.modelChoose": "Escolha um modelo",
+	"harness.modelMustPick": "A API do Claude desta conta não lista o Opus 5.6 nem o Opus 5.5, então não há modelo padrão. Escolha um modelo para continuar.",
 	"harness.searchModels": "Buscar modelos",
 	"harness.modelsLoading": "Carregando modelos…",
 	"harness.modelsFailed": "Não foi possível listar os modelos desta conta",

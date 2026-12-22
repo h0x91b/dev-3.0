@@ -396,6 +396,8 @@ const harness = {
 	"harness.model": "Model",
 	"harness.modelDefault": "Account default",
 	"harness.modelDefaultNamed": "Account default · {model}",
+	"harness.modelChoose": "Choose a model",
+	"harness.modelMustPick": "This account's Claude API lists neither Opus 5.6 nor Opus 5.5, so there is no default. Pick a model to continue.",
 	"harness.searchModels": "Search models",
 	"harness.modelsLoading": "Loading models…",
 	"harness.modelsFailed": "Could not list this account's models",

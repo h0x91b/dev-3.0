@@ -41,8 +41,10 @@ function HarnessModelList({ model, models, failed, onChange, onCancel }: Harness
 	// The list arrives after the panel opened: the kit sized the panel to what it held then.
 	useEffect(() => overlayKit().scheduleReposition(), [models, failed, query]);
 
+	// An account whose models are known but hold no default has nothing to go back to.
+	const hasDefault = !models?.length || models.some((option) => option.isDefault);
 	const listed: Row[] = [
-		{ value: "", model: null, label: t("harness.modelDefault") },
+		...(hasDefault ? [{ value: "", model: null, label: t("harness.modelDefault") }] : []),
 		...(models ?? []).map((option) => ({ value: modelValue(option), model: { provider: option.provider, id: option.id }, label: modelValue(option), name: option.name, section: option.provider })),
 	];
 	const trimmed = query.trim().toLowerCase();

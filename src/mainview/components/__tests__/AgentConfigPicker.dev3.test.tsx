@@ -118,6 +118,23 @@ describe("AgentConfigPicker — dev3", () => {
 		await waitFor(() => expect(getAgentLiveModels).toHaveBeenCalledWith({ agentId: DEV3_AGENT.id, accountId: "acct-work" }));
 	});
 
+	it("picks the model marked as the account's default, wherever it is listed, and names none when there is none", async () => {
+		const model = (id: string, name: string) => ({ selector: `anthropic/${id}`, provider: "anthropic", id, name });
+		const fable = model("claude-fable-5-2", "Claude Fable 5.2");
+		const onChange = vi.fn();
+		getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [fable, { ...model("claude-opus-5-5", "Claude Opus 5.5"), isDefault: true }] });
+		const { unmount } = render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} accountId="acct-work" onChange={onChange} />);
+		await waitFor(() => expect(onChange).toHaveBeenCalledWith({ agentId: DEV3_AGENT.id, configId: "dev3-never-ask|model=anthropic/claude-opus-5-5" }));
+		expect(screen.queryByText(/neither Opus 5.6 nor Opus 5.5/)).toBeNull();
+		unmount();
+		onChange.mockClear();
+		getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [fable] });
+		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} accountId="acct-work" onChange={onChange} />);
+		expect(await screen.findByText(/neither Opus 5.6 nor Opus 5.5/)).toBeInTheDocument();
+		expect(screen.getByLabelText("Model")).toHaveTextContent("Choose a model");
+		expect(onChange).not.toHaveBeenCalled();
+	});
+
 	it("signs the in-use account in to another provider instead of connecting a terminal provider", async () => {
 		const user = userEvent.setup();
 		const onChange = vi.fn();

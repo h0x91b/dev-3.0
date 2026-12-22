@@ -10,7 +10,7 @@ import { type HarnessContextManifest, parseHarnessContextManifest } from "../../
 import { clearContextManifest, readContextManifest, writeContextManifest } from "./context-store";
 import { dev3FallbackAccount, type HarnessSignIn, isSubscriptionSignIn } from "../../shared/harness-accounts";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
-import { dev3ModelOrder } from "../../shared/agent-live-models";
+import { dev3DefaultModel, dev3ModelOrder } from "../../shared/agent-live-models";
 import type {
 	HarnessComposerAccount,
 	HarnessComposerChoice,
@@ -583,6 +583,14 @@ export class HarnessNoAccountError extends Error {
 	}
 }
 
+/** A Claude account that lists neither Opus dev3 may default to: the user picks, dev3 never picks another model. */
+export class HarnessModelChoiceError extends Error {
+	constructor() {
+		super("This account's Claude API lists neither Opus 5.6 nor Opus 5.5, so there is no default: pick a model for this chat");
+		this.name = "HarnessModelChoiceError";
+	}
+}
+
 /** The account a switch or a retry names cannot run a turn now; nothing falls back to another one. */
 export class HarnessAccountUnavailableError extends Error {
 	constructor(message: string) {
@@ -864,23 +872,29 @@ export class HarnessConversations {
 		this.assertEnabled();
 		// Listing models loads no extension: the plain worker answers, and the extension store stays off this read path.
 		const models = await this.deps.worker({ ...(await this.deps.account(accountId)), extensionSet: "" }).models();
-		// In launch order, so the head is what a task with no model runs (`turnModel`), and the chip can say so.
-		const ordered = dev3ModelOrder(models.map((model) => ({ ...model, selector: `${model.provider}/${model.id}` })), this.deps.defaultModel(accountId));
-		return ordered.map(({ thinkingLevels, selector: _selector, ...model }) => {
+		const listed = models.map((model) => ({ ...model, selector: `${model.provider}/${model.id}` }));
+		const startup = this.deps.defaultModel(accountId);
+		// Marked as `turnModel` resolves it, so the chip and the Launch dialog name what a turn runs.
+		const lead = dev3DefaultModel(listed, startup);
+		return dev3ModelOrder(listed, startup).map((entry) => {
+			const { thinkingLevels, selector: _selector, unlisted: _unlisted, ...model } = entry;
 			const levels = (thinkingLevels ?? []).filter(isHarnessThinkingLevel);
-			return levels.length > 1 ? { ...model, thinkingLevels: levels } : model;
+			return { ...model, ...(levels.length > 1 ? { thinkingLevels: levels } : {}), ...(entry === lead ? { isDefault: true as const } : {}) };
 		});
 	}
 
 	/**
-	 * The model a turn runs and its context window. With none picked, the head of the list the Launch dialog preselects
-	 * from, never pi's per-provider default, which may be an older model (review 2661 S3). A list that cannot be read
-	 * leaves the default null and the window unknown.
+	 * The model a turn runs and its context window. With none picked, the default the Launch dialog preselects, never
+	 * pi's per-provider one, which may be an older model (review 2661 S3); `mustPick` when the account has models but no
+	 * default. A list that cannot be read leaves the default null and the window unknown.
 	 */
-	private async turnModel(worker: HarnessAccountWorker, accountId: string, picked: HarnessModelRef | null): Promise<{ model: HarnessModelRef | null; contextWindow: number | null; name: string | null }> {
+	private async turnModel(worker: HarnessAccountWorker, extensionSet: string, accountId: string, picked: HarnessModelRef | null): Promise<{ model: HarnessModelRef | null; contextWindow: number | null; name: string | null; mustPick?: true }> {
 		try {
-			const listed = (await worker.models()).map((model) => ({ ...model, selector: `${model.provider}/${model.id}` }));
-			const head = dev3ModelOrder(listed, this.deps.defaultModel(accountId))[0];
+			// The default comes from the worker the composer lists with: a worker of another extension set may know another list.
+			const source = picked || !extensionSet ? worker : this.deps.worker({ ...(await this.deps.account(accountId)), extensionSet: "" });
+			const listed = (await source.models()).map((model) => ({ ...model, selector: `${model.provider}/${model.id}` }));
+			const head = picked ? null : dev3DefaultModel(listed, this.deps.defaultModel(accountId));
+			if (!picked && !head && listed.length > 0) return { model: null, contextWindow: null, name: null, mustPick: true };
 			// A pick stored under another provider key of the same model runs as this account keys it; one it lacks goes as stored.
 			const keyed = picked ? sameModelOn(listed, picked) : head;
 			const model = keyed ? { provider: keyed.provider, id: keyed.id } : picked;
@@ -889,6 +903,13 @@ export class HarnessConversations {
 		} catch {
 			return { model: picked, contextWindow: null, name: null };
 		}
+	}
+
+	/** The account's default by name; refused when there is none, since the chat would only stay on the model it holds. */
+	private async namedDefault(accountId: string): Promise<HarnessModelRef> {
+		const lead = (await this.models(accountId)).find((model) => model.isDefault);
+		if (!lead) throw new HarnessModelChoiceError();
+		return { provider: lead.provider, id: lead.id };
 	}
 
 	/** The model for the variant's next turns, like `/model`: the account stays, and the mode is kept. */
@@ -900,8 +921,10 @@ export class HarnessConversations {
 		if (!this.deps.saveConfigId) throw new Error("This dev3 cannot store a harness task's model");
 		// Default on a chat that holds its model means today's default, stored by name so the hold ends.
 		const { choice } = model ? { choice: null } : await this.composer(project, task);
-		const next = choice?.heldModel ? ((await this.models(choice.accountId)).map(({ provider, id }) => ({ provider, id }))[0] ?? null) : model;
+		const next = choice?.heldModel ? await this.namedDefault(choice.accountId) : model;
 		const saved = await this.deps.saveConfigId({ projectId: project.id, taskId: task.id }, (current) => dev3ConfigId(this.mode(current), next));
+		// A first message refused for want of a model waits in the queue: the pick is what it waited for.
+		if (next) void this.drain(project, saved, { quiet: true }).catch(() => {});
 		return this.composer(project, saved);
 	}
 
@@ -2205,7 +2228,8 @@ export class HarnessConversations {
 			// A broken list never blocks the chat: the turn runs without MCP.
 			entry.mcp = await this.deps.mcpServers?.({ foreignCode: task.foreignCode === true, compact: entry.compact !== undefined }).catch(() => undefined);
 			entry.worker = this.deps.worker({ ...(await this.deps.account(choice.accountId)), extensionSet: entry.extensions.set });
-			const { model, contextWindow, name } = options.retry && !choice.model ? { model: null, contextWindow: null, name: null } : await this.turnModel(entry.worker, choice.accountId, choice.model);
+			const { model, contextWindow, name, mustPick } = options.retry && !choice.model ? { model: null, contextWindow: null, name: null, mustPick: undefined } : await this.turnModel(entry.worker, entry.extensions.set, choice.accountId, choice.model);
+			if (mustPick) throw new HarnessModelChoiceError();
 			entry.window = contextWindow !== null ? { contextWindow, name: name ?? "this model" } : null;
 			// The composer says so before Send; this is the same refusal for a caller that did not ask first.
 			if (contextWindow !== null && overContextWindow(prompt.length, contextWindow)) {
@@ -2454,7 +2478,7 @@ export class HarnessConversations {
 				if (current && (entry.retry?.continuation || entry.planned)) {
 					const { choice: fresh } = await this.composer(project, current);
 					if (!fresh || fresh.accountId !== choice.accountId || this.approvalsOn(current) !== this.approvalsOn(task)) return false;
-					const { model } = await this.turnModel(worker, fresh.accountId, fresh.model);
+					const { model } = await this.turnModel(worker, entry.extensions.set, fresh.accountId, fresh.model);
 					if (!model || model.provider !== choice.model?.provider || model.id !== choice.model.id) return false;
 				}
 				// A newer account, model or effort waits for the next turn: the retry keeps this run's route (`retryRoute`).

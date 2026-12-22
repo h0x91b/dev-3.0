@@ -420,6 +420,8 @@ const harness = {
 	"harness.model": "Модель",
 	"harness.modelDefault": "Модель аккаунта по умолчанию",
 	"harness.modelDefaultNamed": "По умолчанию · {model}",
+	"harness.modelChoose": "Выберите модель",
+	"harness.modelMustPick": "Claude API этого аккаунта не показывает ни Opus 5.6, ни Opus 5.5, поэтому модели по умолчанию нет. Чтобы продолжить, выберите модель.",
 	"harness.searchModels": "Найти модель",
 	"harness.modelsLoading": "Загружаю модели…",
 	"harness.modelsFailed": "Не удалось получить модели этого аккаунта",

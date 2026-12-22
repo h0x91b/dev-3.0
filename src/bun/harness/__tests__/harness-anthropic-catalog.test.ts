@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { type AnthropicCatalogState, applyAnthropicCatalog, applyAnthropicFloor } from "../anthropic-catalog";
+import { type AnthropicCatalogState, anthropicUnlisted, applyAnthropicCatalog, applyAnthropicFloor } from "../anthropic-catalog";
 import { CHATGPT_CATALOG_RETRY_MS, CHATGPT_CATALOG_TTL_MS } from "../chatgpt-catalog";
 
 const builtin = [
@@ -30,7 +30,7 @@ describe("applyAnthropicCatalog", () => {
 	});
 
 	it("sends a subscription token as a bearer, never as a key", async () => {
-		const fetch = answers();
+		const fetch = answers("claude-opus-5-5");
 		await applyAnthropicCatalog(runtime({ token: "sk-ant-oat01-x" }), {}, { fetch });
 		const { headers } = fetch.mock.calls[0][1];
 		expect(headers).toMatchObject({ Authorization: "Bearer sk-ant-oat01-x", "anthropic-beta": "oauth-2025-04-20" });
@@ -43,11 +43,34 @@ describe("applyAnthropicCatalog", () => {
 		expect(rt.registerProvider).not.toHaveBeenCalled();
 	});
 
-	it("asks nothing without a Claude sign-in, or once pi ships the model", async () => {
+	it("asks nothing without a Claude sign-in", async () => {
 		const fetch = answers("claude-opus-5-6");
 		await applyAnthropicCatalog(runtime({ credentials: ["amazon-bedrock"] }), {}, { fetch });
-		await applyAnthropicCatalog(runtime({ models: [...builtin, { id: "claude-opus-5-6", name: "x" }] }), {}, { fetch });
 		expect(fetch).not.toHaveBeenCalled();
+	});
+
+	it("tells which Claude models the account's list lacks, a dated id counting as the model", async () => {
+		const state: AnthropicCatalogState = {};
+		const rt = runtime();
+		await applyAnthropicCatalog(rt, state, { fetch: answers("claude-fable-5-2", "claude-opus-5-6-20261221", "claude-opus-5-5-fast") });
+		expect(added(rt)).toContain("claude-opus-5-6");
+		const unlisted = (id: string, provider = "anthropic") => anthropicUnlisted(state, { provider, id });
+		expect([unlisted("claude-opus-5-6"), unlisted("claude-fable-5-2"), unlisted("claude-opus-5-5"), unlisted("claude-opus-5-5", "amazon-bedrock")]).toEqual([false, false, true, false]);
+	});
+
+	it.each([
+		["a denial", async () => new Response("", { status: 403 })],
+		["an empty list", async () => Response.json({ data: [] })],
+		["a body that is no list", async () => Response.json({ error: "x" })],
+		["a timeout", async () => Promise.reject(new DOMException("timed out", "TimeoutError"))],
+	])("knows nothing after %s, so no model counts as missing", async (_name, answer) => {
+		const state: AnthropicCatalogState = {};
+		const onError = vi.fn();
+		const rt = runtime();
+		await applyAnthropicCatalog(rt, state, { fetch: answer as unknown as typeof fetch, onError });
+		expect(onError).toHaveBeenCalledTimes(1);
+		expect(rt.registerProvider).not.toHaveBeenCalled();
+		expect(anthropicUnlisted(state, { provider: "anthropic", id: "claude-opus-5-5" })).toBe(false);
 	});
 
 	it("adds nothing on a failure, backs off, and keeps a list it already read", async () => {
