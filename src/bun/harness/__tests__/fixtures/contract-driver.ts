@@ -1094,6 +1094,57 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	/**
+	 * The style reminder on the meter of every call: first and follow-up calls, a changed level, a new worker, a chat
+	 * from before the reminder, two chats at once, a topic fold, pi's compactions, and a subagent, which gets none.
+	 */
+	async "style-meter"() {
+		let worker = spawnWorker();
+		type Call = { raw: string[]; meters: string[] };
+		const chats: Record<string, Call[][]> = {};
+		const turn = async (sessionId: string, prompt: string, responseStyle?: HarnessTurnRequest["responseStyle"], extra: Partial<HarnessTurnRequest> = {}) => {
+			const observed = await observe(worker, request({ sessionId, prompt, ...(responseStyle ? { responseStyle } : {}), ...extra }));
+			if (observed.result.outcome !== "settled") throw new Error(`${sessionId} "${prompt}": ${observed.result.outcome} ${observed.result.error ?? ""}`);
+			(chats[sessionId] ??= []).push(observed.requests.filter((r) => r.meters.length > 0).map((r) => ({ raw: r.raw, meters: r.meters })));
+			return observed;
+		};
+		await turn("main", "one", "balanced");
+		await turn("main", "two", "balanced");
+		await turn("main", "three", "rich");
+		await turn("main", "four", "minimal");
+		await worker.terminate();
+		worker = spawnWorker();
+		await turn("main", "five", "minimal");
+		// A chat from a build without the reminder: the same session file, no entry of ours in it.
+		await turn("old", "one");
+		await turn("old", "two", "balanced");
+		// Two chats of one worker at the same time, told apart by the prompt each request carries.
+		const from = fake.requests.length;
+		const pair = await Promise.all((["rich", "minimal"] as const).map((level) => observe(worker, request({ sessionId: `pair-${level}`, prompt: `pair ${level}`, responseStyle: level }))));
+		const parallel = Object.fromEntries((["rich", "minimal"] as const).map((level) => [level, fake.requests.slice(from).filter((r) => r.raw.some((line) => line.includes(`pair ${level}`))).map((r) => r.meters)]));
+		const topic = { model: { provider: "fake", id: "fake-topic" } };
+		for (const prompt of ["topic-work 1", "topic-work 2", "topic-fold", "topic-after"]) await turn("fold", prompt, "rich", topic);
+		const beforeChild = fake.requests.length;
+		await observe(worker, request({ sessionId: "parent", prompt: "spawn fake-text", model: { provider: "fake", id: "fake-subagent" }, responseStyle: "rich" }));
+		const spawned = fake.requests.slice(beforeChild).map((r) => ({ model: r.model, meters: r.meters }));
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		await turn("main", "/compact", "rich", { compact: { instructions: "keep the plan" }, model: { provider: "fake", id: "fake-text" } });
+		await turn("main", "six", "rich");
+		await worker.terminate();
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		const entries = (sessionId: string) => readFileSync(findHarnessSessionFile(sessionDir, sessionId) as string, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { type: string; customType?: string; data?: { text?: string }; details?: { level?: string } });
+		return {
+			chats,
+			parallel,
+			parallelOutcomes: pair.map((observed) => observed.result.outcome),
+			spawned,
+			compactions: entries("main").filter((entry) => entry.type === "compaction").length,
+			pinned: entries("main").flatMap((entry) => (entry.customType === "dev3-meter-style" ? [entry.data?.text ?? "?"] : [])),
+			fullStyles: entries("main").flatMap((entry) => (entry.type === "custom_message" && entry.customType === "dev3.response-style" ? [entry.details?.level ?? "?"] : [])),
+			shown: JSON.stringify((await readHarnessTranscript(sessionDir, "main")).messages),
+		};
+	},
+
 	/** H10a: the model lists its context, replaces an old tool result, is refused a stacked edit, then drops a whole exchange. */
 	async "context-edit"() {
 		const worker = spawnWorker();
@@ -1157,7 +1208,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
 		const model = { provider: "cleanup", id: "fake-coordinator" };
 		let worker = spawnWorker();
-		const turn = (sessionId: string, prompt: string) => observe(worker, request({ sessionId, prompt, model }));
+		const turn = (sessionId: string, prompt: string) => observe(worker, request({ sessionId, prompt, model, responseStyle: "balanced" }));
 		const calibration = await turn("calibrate", "hello");
 		const base = Number(calibration.requests[0].raw.join("").length) / 4;
 		const newest = (observed: TurnObservation) => observed.requests.map((r) => r.meters[r.meters.length - 1]);

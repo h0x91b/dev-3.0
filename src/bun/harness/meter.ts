@@ -22,6 +22,9 @@ export const METER_CUSTOM_TYPE = "dev3-meter";
 /** A custom entry with the soft limit the meter used from there on; the model never sees it. */
 export const LIMITS_ENTRY_TYPE = "dev3-context-limits";
 
+/** A custom entry with the response-style reminder the meter carries from there on; the model never sees the entry. */
+export const STYLE_ENTRY_TYPE = "dev3-meter-style";
+
 export interface Meter {
 	/** The user's messages so far in the session, compacted ones included. */
 	message: number;
@@ -134,6 +137,23 @@ export function recordMeterLimits(
 	return true;
 }
 
+const styleOf = (entry: BranchEntry): string | null => {
+	if (entry.type !== "custom" || entry.customType !== STYLE_ENTRY_TYPE) return null;
+	const text = (entry.data as { text?: unknown } | undefined)?.text;
+	return typeof text === "string" ? text : null;
+};
+
+/**
+ * Pins the style reminder for the lines from here on, as its exact text: a changed setting, or new words in a later
+ * build, never rewrites a line already sent. Its own entry, because a limits entry restarts a running cleanup.
+ */
+export function recordMeterStyle(manager: { getBranch(): unknown[]; appendCustomEntry(customType: string, data?: unknown): string }, text: string): boolean {
+	const pinned = (manager.getBranch() as BranchEntry[]).flatMap((entry) => styleOf(entry) ?? []);
+	if (pinned[pinned.length - 1] === text) return false;
+	manager.appendCustomEntry(STYLE_ENTRY_TYPE, { text });
+	return true;
+}
+
 const cleanupLimits = (limits: SoftLimit, words: MeterWords, window: number): CleanupLimits => ({ window, soft: limits.soft, target: cleanupTargetTokens(limits.soft, window, words) });
 
 /** What a branch entry means for the cleanup; null for one that means nothing to it. */
@@ -174,29 +194,42 @@ function cleanupAtLines(branch: readonly BranchEntry[], context: readonly MeterM
 	return (end) => (end < context.length ? (before.get(key(context[end])) ?? NO_CLEANUP) : state);
 }
 
-/**
- * The limits of the line that ends just before `context[end]`: the newest limits entry before it, else `fallback`.
- * Lines before the first entry were written by an older build, so they name only the crossing.
- */
-export function limitsAtLines(branch: readonly BranchEntry[], context: readonly MeterMessage[], fallback: SoftLimit, contextWindow: number | null): (end: number) => LineLimits {
+/** The branch's entries `read` accepts, each at the index of the first shown message after it: it holds for lines from there on. */
+function placedEntries<T>(branch: readonly BranchEntry[], context: readonly MeterMessage[], read: (entry: BranchEntry) => T | null): { at: number; value: T }[] {
 	const shownAt = new Map<string, number>();
 	context.forEach((message, index) => {
 		if (!shownAt.has(key(message))) shownAt.set(key(message), index);
 	});
-	const placed: { at: number; limits: LineLimits }[] = [];
-	let first: LimitsRecord | null = null;
+	const placed: { at: number; value: T }[] = [];
 	let next = context.length;
 	for (let index = branch.length - 1; index >= 0; index--) {
 		const entry = branch[index];
 		const shown = entry.type === "message" && entry.message ? shownAt.get(key(entry.message)) : undefined;
 		if (shown !== undefined) next = Math.min(next, shown);
-		const record = limitsRecordOf(entry);
-		if (record) {
-			placed.unshift({ at: next, limits: { soft: record.soft, compactsAt: record.compactsAt, repeat: record.repeat === true, words: record.words ?? 1 } });
-			first = record;
-		}
+		const value = read(entry);
+		if (value !== null) placed.unshift({ at: next, value });
 	}
-	const legacy = first?.before ?? fallback;
+	return placed;
+}
+
+/** The style reminder of the line that ends just before `context[end]`; null for one sent before the first was pinned. */
+export function styleAtLines(branch: readonly BranchEntry[], context: readonly MeterMessage[]): (end: number) => string | null {
+	const placed = placedEntries(branch, context, styleOf);
+	return (end) => {
+		let style: string | null = null;
+		for (const each of placed) if (each.at <= end) style = each.value;
+		return style;
+	};
+}
+
+/**
+ * The limits of the line that ends just before `context[end]`: the newest limits entry before it, else `fallback`.
+ * Lines before the first entry were written by an older build, so they name only the crossing.
+ */
+export function limitsAtLines(branch: readonly BranchEntry[], context: readonly MeterMessage[], fallback: SoftLimit, contextWindow: number | null): (end: number) => LineLimits {
+	const records = placedEntries(branch, context, limitsRecordOf);
+	const placed = records.map(({ at, value }) => ({ at, limits: { soft: value.soft, compactsAt: value.compactsAt, repeat: value.repeat === true, words: value.words ?? 1 } as LineLimits }));
+	const legacy = records[0]?.value.before ?? fallback;
 	const start: LineLimits = { soft: legacy.soft, compactsAt: legacy.compactsAt, repeat: false, words: 1 };
 	const cleanupAt = contextWindow === null ? null : cleanupAtLines(branch, context, legacy, contextWindow);
 	return (end) => {
@@ -425,7 +458,7 @@ export function softLimitWords(limits: LineLimits, contextWindow: number | null 
 }
 
 /** One line, in the same words every time, so the model can rely on it. */
-export function formatMeter(meter: Meter, softLimit: LineLimits | null = null): string {
+export function formatMeter(meter: Meter, softLimit: LineLimits | null = null, style: string | null = null): string {
 	const parts = [`message ${meter.message}`, `call ${meter.call}`];
 	if (meter.contextWindow !== null) {
 		parts.push(
@@ -437,6 +470,7 @@ export function formatMeter(meter: Meter, softLimit: LineLimits | null = null): 
 	if (meter.costUsd !== null) parts.push(`cost so far $${meter.costUsd.toFixed(meter.costUsd < 1 ? 3 : 2)}`);
 	const words = softLimit && (softLimit.repeat && softLimit.words >= 5 ? cleanupWords(softLimit, meter.contextWindow) : softLimitWords(softLimit, meter.contextWindow));
 	if (words) parts.push(words);
+	if (style) parts.push(style);
 	return `[dev3 meter] ${parts.join(" · ")}`;
 }
 
@@ -454,6 +488,7 @@ export interface MeterLine {
  * line whose known fill is at or above the soft limit says so, with the limits pinned for that line, so the words too
  * depend only on what precedes them; a line of words 5 and later says it from the cleanup's state instead, on below that limit too. A line pinned by an older build (`repeat: false`) names only the crossing, read
  * from the line before; limits changed since that line count as crossed when the fill is already past (review 2697).
+ * Each line ends with the style reminder pinned for it, if any.
  */
 export function withMeters<M extends MeterMessage>(
 	context: readonly M[],
@@ -461,6 +496,7 @@ export function withMeters<M extends MeterMessage>(
 	contextWindow: number | null,
 	pricing: MeterPricing,
 	limitsAt: LineLimits | null | ((end: number) => LineLimits | null) = null,
+	styleAt: (end: number) => string | null = () => null,
 ): (M | MeterLine)[] {
 	let before: number | null = null;
 	let beforeLimits: SoftLimit | null = null;
@@ -472,7 +508,7 @@ export function withMeters<M extends MeterMessage>(
 		const says = limits !== null && limits.repeat && limits.words >= 5 ? true : past && (limits.repeat || !(before !== null && before >= limits.soft && beforeLimits !== null && sameLimits(beforeLimits, limits)));
 		before = now;
 		beforeLimits = limits;
-		return { role: "custom", customType: METER_CUSTOM_TYPE, content: formatMeter(meter, says ? limits : null), display: false, timestamp: context[end - 1]?.timestamp ?? 0 };
+		return { role: "custom", customType: METER_CUSTOM_TYPE, content: formatMeter(meter, says ? limits : null, styleAt(end)), display: false, timestamp: context[end - 1]?.timestamp ?? 0 };
 	};
 	const out: (M | MeterLine)[] = [];
 	context.forEach((message, index) => {
@@ -526,7 +562,7 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 			const modelKey = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : null;
 			const current = options.limits?.(modelKey, window) ?? null;
 			const limitsAt = current && limitsAtLines(branch, context, options.before?.(modelKey, window) ?? current, window);
-			return { messages: withMeters(context, hidden, window, pricing, limitsAt) as unknown as typeof event.messages };
+			return { messages: withMeters(context, hidden, window, pricing, limitsAt, styleAtLines(branch, context)) as unknown as typeof event.messages };
 		});
 	};
 }

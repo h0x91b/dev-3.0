@@ -17,7 +17,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { lunaCompaction } from "./luna-compaction";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
-import { METER_CUSTOM_TYPE, meterExtension, recordMeterLimits, subscriptionProviders } from "./meter";
+import { METER_CUSTOM_TYPE, meterExtension, recordMeterLimits, recordMeterStyle, subscriptionProviders } from "./meter";
 import { QUESTION_NOTE_EXTENSION, questionNoteExtension, WITHDRAW_QUESTION_TOOL } from "./question-note";
 import { handoffContext } from "./handoff-context";
 import { accountReplayContext } from "./account-replay";
@@ -35,7 +35,7 @@ import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SUBAGENT_ROLES, SubagentPool, subagent
 import { ToolCallAborts } from "./tool-abort";
 import type { HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 import { contextManifest } from "./context-manifest";
-import { responseStyleInstruction } from "../../shared/harness-response-style";
+import { responseStyleInstruction, responseStyleReminder } from "../../shared/harness-response-style";
 import { branchForEdit, undoUnsentEdit } from "./edit";
 import { TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
 import { type HarnessContextLimits, limitsForModel, limitsOnWindow, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
@@ -1061,6 +1061,8 @@ export function startHarnessTurn(
 			const window = turnModel.contextWindow > 0 ? turnModel.contextWindow : null;
 			recordMeterLimits(session.sessionManager, meterNow(modelKey, window), meterBefore(modelKey, window));
 		}
+		// A subagent answers its parent, never the user: its meter names no style.
+		if (request.responseStyle && !request.subagent) recordMeterStyle(session.sessionManager, responseStyleReminder(request.responseStyle));
 		promptSent = true;
 		if (!request.compact && early.length) {
 			for (const steer of early.splice(0)) queueSteer(session, steer);

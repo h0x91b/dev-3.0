@@ -7,6 +7,7 @@
  * (`fixtures/contract-driver.ts`) against a fake OpenAI endpoint on 127.0.0.1. A pi upgrade
  * that changes any of these behaviours fails here, not in a user's task.
  */
+import { HARNESS_RESPONSE_STYLES, type HarnessResponseStyle, responseStyleReminder } from "../../../shared/harness-response-style";
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -89,6 +90,7 @@ const SCENARIOS = [
 	"meter-edges",
 	"retry-policy",
 	"response-style",
+	"style-meter",
 	"meter-subscription",
 	"context-edit",
 	"context-cleanup",
@@ -311,6 +313,48 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(out.users).toEqual(["one", "two", "three", "four"]);
 		// It says it is a preference, not a request to answer.
 		expect(styleMessages(callOf(out.first))[0]).toContain("not a request");
+	});
+
+	it("ends the meter of every call with the picked style, and re-sends every line already sent byte for byte", () => {
+		type Call = { raw: string[]; meters: string[] };
+		const out = output<{
+			chats: Record<string, Call[][]>;
+			parallel: Record<"rich" | "minimal", string[][]>;
+			parallelOutcomes: string[];
+			spawned: { model: string; meters: string[] }[];
+			compactions: number;
+			pinned: string[];
+			fullStyles: string[];
+			shown: string;
+		}>("style-meter");
+		const { minimal, balanced, rich } = Object.fromEntries(HARNESS_RESPONSE_STYLES.map((level) => [level, responseStyleReminder(level)])) as Record<HarnessResponseStyle, string>;
+		const styleOf = (line: string) => [minimal, balanced, rich].find((words) => line.endsWith(` · ${words}`)) ?? null;
+		const fresh = (turns: Call[][]) => turns.map((calls) => calls.map((call) => styleOf(call.meters[call.meters.length - 1])));
+		// The first call and the one after the tool result alike; the setting of each turn, a new worker included.
+		expect(fresh(out.chats.main).slice(0, 5)).toEqual([[balanced, balanced], [balanced, balanced], [rich, rich], [minimal, minimal], [minimal, minimal]]);
+		expect(out.chats.main[4][1].meters.map(styleOf)).toEqual([balanced, balanced, balanced, balanced, rich, rich, minimal, minimal, minimal, minimal]);
+		// Until the compaction each call is the whole one before it plus more, its fresh meter included, so the cache holds.
+		const extended = (calls: Call[]) => calls.slice(1).map((call, index) => calls[index].raw.every((message, at) => call.raw[at] === message));
+		expect(extended(out.chats.main.slice(0, 5).flat())).toEqual(Array(9).fill(true));
+		// Pinned once per change, beside the full message, which is not repeated.
+		expect(out.compactions).toBe(1);
+		expect(out.pinned).toEqual([balanced, rich, minimal, rich]);
+		expect(out.fullStyles).toEqual(["balanced", "rich", "minimal", "rich"]);
+		expect(fresh(out.chats.main).slice(-1)).toEqual([[rich, rich]]);
+		// A chat from before the reminder: its lines stay as they were sent, only new ones carry it.
+		expect(out.chats.old[1][1].meters.map(styleOf)).toEqual([null, null, balanced, balanced]);
+		expect(extended(out.chats.old.flat())).toEqual([true, true, true]);
+		expect(out.parallelOutcomes).toEqual(["settled", "settled"]);
+		expect(out.parallel.rich.map((meters) => meters.map(styleOf))).toEqual([[rich], [rich, rich]]);
+		expect(out.parallel.minimal.map((meters) => meters.map(styleOf))).toEqual([[minimal], [minimal, minimal]]);
+		// A fold cuts the prefix once, where it takes messages out; every other call extends the one before it.
+		const fold = out.chats.fold.flat();
+		expect(extended(fold).filter((held) => !held)).toHaveLength(1);
+		expect(new Set(fold.flatMap((call) => call.meters.map(styleOf)))).toEqual(new Set([rich]));
+		// The parent has it, its subagent does not.
+		expect(new Set(out.spawned.filter((call) => call.model === "fake-subagent").flatMap((call) => call.meters.map(styleOf)))).toEqual(new Set([rich]));
+		expect(out.spawned.filter((call) => call.model === "fake-text").flatMap((call) => call.meters.map(styleOf))).toEqual([null]);
+		expect(out.shown).not.toContain("reply style");
 	});
 
 	it("steers the response style back after pi's own compaction inside a run, before the next reply and with no extra call", () => {
@@ -633,7 +677,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			const cleanup = out().lines.coordinator.slice(5);
 			expect(percentOf(cleanup[0][0])).toBeGreaterThanOrEqual(80);
 			const all = cleanup.flat();
-			const done = all.findIndex((line) => line.endsWith("cleanup done, target 40% (48.0k) reached"));
+			const done = all.findIndex((line) => line.includes("cleanup done, target 40% (48.0k) reached"));
 			expect(done).toBeGreaterThan(0);
 			expect(percentOf(all[done])).toBeLessThanOrEqual(40);
 			expect(all.slice(0, done).every((line) => line.includes("cleanup on until the context reads 40% (48.0k) or less"))).toBe(true);
@@ -1009,7 +1053,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(removed).toEqual(["compact"]);
 			expect(shownCompactCall).toBe(true);
 			// Its cleanup words go on, without the compact they used to name.
-			expect(resumed.requests[0].meters[3]).toMatch(/ · over the 20% soft limit, pi compacts at 75%: cleanup on until .* finished topics$/);
+			expect(resumed.requests[0].meters[3]).toMatch(/ · over the 20% soft limit, pi compacts at 75%: cleanup on until .* finished topics · reply style Rich: /);
 		});
 
 		it("keeps the sent prefix byte for byte where a model takes the new prompt in place, and tells it the new tool list after it", () => {

@@ -41,13 +41,14 @@ makes pi fold mid-conversation system patches (task notes) into a rebuilt head.
   tool result, compaction or branch summary by the reply before it, a `usage` entry by its own. A model switch
   between a subscription and an API key therefore changes no past line, and `/usage` agrees.
 - `meterAt` is the seam H10 reads soft and hard limits from.
+- The line ends with a one-clause response-style reminder, pinned per line; see `decisions/2026/12/20/harness-response-style-as-conversation-message.md`.
 
 ## Risks
 
 - The window is the current model's for every line. Switching models changes past lines, but a model switch starts a
   fresh cache anyway. A catalog refresh that changes a window mid-session breaks the cache once.
 - pi sends a custom message as a user message, so a short user message follows each tool result.
-- The lines accumulate: about 30 tokens per model call stay in every later request, some 15k over 500 calls. They are
+- The lines accumulate: about 30 tokens per model call, plus about 25 for the style reminder, stay in every later request, some 27k over 500 calls. They are
   cached and cheap but count toward the window; H10 is where they can be thinned.
 - Anything that rewrites a message must keep its timestamp or branch the session (H8 E): a replacement with a new
   timestamp reads as an omission plus a new message, and shifts every line after it.

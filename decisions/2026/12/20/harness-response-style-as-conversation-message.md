@@ -10,6 +10,7 @@ The user's Response style (Minimal / Balanced / Rich, `GlobalSettings.harnessRes
 - pi also compacts by itself inside a run (threshold in `prepareNextTurn`, overflow retry), where no `before_agent_start` fires. A `session_compact` handler then steers the message back when the run asks the model again (`runAsksAgain`: a retry, or the branch does not end on an assistant reply). pi polls steering right after that preparation, so it reaches the very next reply. After a finished reply it sends nothing: a steer would make pi continue the run for a call that answers only the style; the next run's `before_agent_start` covers it.
 - The text says it is a standing formatting preference, not a request, because the provider sees it as a user message after the prompt.
 - That is the `recordMeterLimits` principle (pin what was sent, change only what comes after) at a smaller cost: the message itself is the record, so no separate custom entry is needed.
+- **A reminder on every call** (added 2026-12-22): `responseStyleReminder` is one clause per level at the end of the meter line, so it costs no message of its own. `recordMeterStyle` (`meter.ts`) pins its exact text in a `dev3-meter-style` entry when it changes, and each line keeps the text pinned for it: a changed level or later wording never rewrites a sent line. It is not a field of the `dev3-context-limits` entry, because a new limits entry restarts a running or paused cleanup.
 - Subagents get no style: their answer goes to the parent, not to the user. The transcript shows custom messages only for approvals, so the user never sees it as something they typed.
 
 ## Risks
@@ -17,7 +18,7 @@ The user's Response style (Minimal / Balanced / Rich, `GlobalSettings.harnessRes
 - The recent-notes block still rewrites the system prompt whenever a note is added. This design does not fix that; it only avoids adding a second source of churn.
 - Changing the words re-sends the style once in every live conversation (the old text no longer matches): one appended message, no cache break.
 - A user steer that coincides with a mid-run compaction can push the style steer to a turn of its own (pi delivers steering one at a time), which costs one extra call.
-- An unchanged level sends nothing, so a model that drifts over a very long conversation is not reminded until the level changes or a compaction occurs.
+- An unchanged level sends its full text once, and a model drifts from it over a long conversation. The meter line of every model call therefore ends with one clause naming the level and what it asks (see below).
 
 ## Alternatives considered
 - **Level text in `appendSystemPrompt`, read each turn:** simplest, but every change costs one uncached prefix for the whole conversation, and it rewrites what the model already saw.
