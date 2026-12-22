@@ -47,6 +47,9 @@ export interface ChatView extends TranscriptScroll {
 	jumpToLatest: () => void;
 }
 
+const endOf = ({ messages }: ChatWindow, side: HistorySide) => (side === "older" ? messages[0] : messages[messages.length - 1])?.id;
+const blockedBy = (side: HistorySide, seen: InView | null) => `${side} ${seen?.first} ${seen?.last}`;
+
 const COARSE = "(pointer: coarse)";
 
 /**
@@ -89,6 +92,8 @@ export function useChatWindow({ projectId, taskId, conversation, liveRows, refre
 	/** Raised by whatever replaces the window: a page asked for before it is dropped. */
 	const epoch = useRef(0);
 	const loading = useRef(false);
+	/** What was on screen when a page found no room: asking again waits until something else is. */
+	const blocked = useRef<string | null>(null);
 	const mounted = useRef(true);
 	useEffect(() => {
 		mounted.current = true;
@@ -103,6 +108,7 @@ export function useChatWindow({ projectId, taskId, conversation, liveRows, refre
 		epoch.current++;
 		loading.current = false;
 		heading.current = null;
+		blocked.current = null;
 		setEdges({ older: "idle", newer: "idle" });
 		setHeld((now) => (now ? { ...now, window: next(now) } : now));
 	}, []);
@@ -138,15 +144,15 @@ export function useChatWindow({ projectId, taskId, conversation, liveRows, refre
 		const now = current.current;
 		if (!now || loading.current) return;
 		const { window: from } = now;
-		const edge = side === "older" ? from.messages[0] : from.messages[from.messages.length - 1];
-		if (!edge) return;
+		const edge = endOf(from, side);
+		if (edge === undefined) return;
 		loading.current = true;
 		settleEdge(side, "loading");
 		const mine = epoch.current;
 		try {
 			// A folded step of hundreds of calls is one row: pages grow with it, so passing it takes few of them.
 			const perRow = Math.ceil(from.messages.length / Math.max(1, rowCount(from)));
-			const got = await page(from.sessionId, side === "older" ? { before: edge.id } : { after: edge.id }, Math.min(MAX_WINDOW_MESSAGES / 2, HISTORY_PAGE_MESSAGES * perRow));
+			const got = await page(from.sessionId, side === "older" ? { before: edge } : { after: edge }, Math.min(MAX_WINDOW_MESSAGES / 2, HISTORY_PAGE_MESSAGES * perRow));
 			await scrollRest(view.current?.scroller() ?? null);
 			if (mine !== epoch.current || !mounted.current) return;
 			loading.current = false;
@@ -158,17 +164,25 @@ export function useChatWindow({ projectId, taskId, conversation, liveRows, refre
 				return;
 			}
 			const seen = inView();
+			blocked.current = null;
 			setHeld((held) => {
 				const at = held?.window.messages;
-				if (!held || !at || held.window.sessionId !== from.sessionId || (side === "older" ? at[0] : at[at.length - 1])?.id !== edge.id) return held;
+				if (!held || !at || held.window.sessionId !== from.sessionId || endOf(held.window, side) !== edge) return held;
 				const next = withPage(held.window, side, got, held.tail);
+				const loaded = next.messages.length - at.length;
 				const taken = next.hasNewer ? 0 : held.taken;
 				// Before the reader moves, a page only fills the screen: nothing goes for it.
-				const keep = heading.current === null ? { first: at[0].id, last: at[at.length - 1].id } : seen;
-				return { ...held, window: fitWindow(next, taken, keep, side === "older" ? "newer" : "older") };
+				const filling = heading.current === null;
+				const keep = filling ? { first: at[0].id, last: at[at.length - 1].id } : seen;
+				const fitted = fitWindow(next, taken, keep, side === "older" ? "newer" : "older", filling ? 0 : loaded);
+				if (loaded > 0 && endOf(fitted, side) === edge) {
+					blocked.current = blockedBy(side, seen);
+					return held;
+				}
+				return { ...held, window: fitted };
 			});
 			// Stored past the newest messages this view knows: read those, and the running turn moves on after them.
-			const newest = got.messages[got.messages.length - 1]?.id ?? edge.id;
+			const newest = got.messages[got.messages.length - 1]?.id ?? edge;
 			if (side === "newer" && !got.hasNewer && !now.tail.messages.some((message) => message.id === newest)) {
 				if (stranded.current === newest) return toLatest(true);
 				stranded.current = newest;
@@ -194,9 +208,10 @@ export function useChatWindow({ projectId, taskId, conversation, liveRows, refre
 		const below = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
 		const to = heading.current;
 		if (to === null && !hasRoom(at, at.hasNewer ? 0 : now.taken)) return;
+		if (blocked.current !== null && to !== null && blocked.current === blockedBy(to, inView())) return;
 		if (to !== "newer" && at.hasOlder && above < ahead && status.current.older === "idle") void load("older");
 		else if (to !== "older" && at.hasNewer && below < ahead && status.current.newer === "idle") void load("newer");
-	}, [load, view]);
+	}, [inView, load, view]);
 
 	const window = shown?.window ?? null;
 	// After the scroll position settled on the new rows; a page that added nothing changes no window, and ends here.

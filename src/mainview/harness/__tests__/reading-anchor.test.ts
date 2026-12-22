@@ -74,6 +74,41 @@ describe("reading place", () => {
 		expect(y("unique")).toBe(150);
 	});
 
+	it("takes a repeated line from its own message, not the same text a page brought closer", () => {
+		const { scroller, content, row, y } = chat([["ok", 500]], 50);
+		content.children[0].setAttribute("data-entry-id", "m9");
+		const place = captureReadingPlace(scroller, content);
+		const [copy, own] = [row("ok", 500), row("ok", 500)];
+		copy.setAttribute("data-entry-id", "m8");
+		own.setAttribute("data-entry-id", "m9");
+		// The row itself carries the id here, so its text is looked for inside it first and the row stands for it.
+		content.replaceChildren(copy, own);
+		restoreReadingPlace(scroller, content, place);
+		expect(own.getBoundingClientRect().top - VIEW.top).toBe(-50);
+		expect(y("ok")).toBe(-550);
+	});
+
+	it("holds a step's row by its messages when its label changed with the calls it stands for", () => {
+		const { scroller, content, row, y } = chat([["200 tool calls", 40], ["after", 900]], 0);
+		content.children[0].setAttribute("data-entry-id", "m5 m6 m7");
+		scroller.scrollTop = -10;
+		const place = captureReadingPlace(scroller, content);
+		const step = row("166 tool calls", 40);
+		step.setAttribute("data-entry-id", "m4 m5 m6");
+		content.replaceChildren(row("before", 700), step);
+		restoreReadingPlace(scroller, content, place);
+		expect(y("166 tool calls")).toBe(10);
+	});
+
+	it("never holds the row that loads more messages", () => {
+		const { scroller, content, row, y } = chat([["Load earlier", 40], ["reading", 900]], 0);
+		content.children[0].setAttribute("data-page-edge", "older");
+		const place = captureReadingPlace(scroller, content);
+		content.children[0].after(row("before", 700));
+		restoreReadingPlace(scroller, content, place);
+		expect(y("reading")).toBe(40);
+	});
+
 	it("keeps the reader's own scrolling since the line was held", () => {
 		const { scroller, content, heights, find, y } = chat(ROWS, 550);
 		const place = captureReadingPlace(scroller, content);

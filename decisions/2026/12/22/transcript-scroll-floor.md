@@ -22,7 +22,7 @@ Tool folding alone was tested with the same stream and is not the main cause: wi
 
 ## Risks
 - Holding a line measures the rows in view on each content change while the reader is up in the history.
-- A held block replaced by one with different text is lost; the next block in view is used.
+- A held block replaced by one with different text is lost; the next block in view is used, then its row, found by the stored messages it shows (`page-dev3-agent-chat-history`).
 - Text that changes height inside the view still moves what is below it: closing a streamed Markdown block changes its spacing by 10-20 px.
 
 ## Alternatives considered

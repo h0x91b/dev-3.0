@@ -215,3 +215,8 @@
 		transform: translateX(1px);
 	}
 }
+
+/* Streamdown draws a code block off screen as a 200px box and grows it once it comes into view, moving the line below. */
+.harness-chat .dev3-reply-md [data-streamdown="code-block"] {
+	content-visibility: visible !important;
+}

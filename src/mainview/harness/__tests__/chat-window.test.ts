@@ -73,6 +73,30 @@ describe("chat window", () => {
 		expect(edge(window, "newer")).toBe("m3060");
 	});
 
+	it("slides along a folded step too long for it even with the text beside that step on screen", () => {
+		const chat = host([...Array.from({ length: 5 }, (_, n) => say(n)), ...Array.from({ length: 600 }, (_, n) => call(n + 5)), ...Array.from({ length: 5 }, (_, n) => say(n + 605))]);
+		let window: ChatWindow = { ...openWindow(chat.tail(205)) };
+		// The step's row and all the text after it are on screen.
+		for (let pages = 0; window.hasOlder; pages++) {
+			if (pages > 20) throw new Error("stuck");
+			const at = edge(window, "older");
+			const page = chat.before(at, 100);
+			const lastCall = window.messages.filter((message) => message.role === "assistant").pop()!.id;
+			window = fitWindow(withPage(window, "older", page, chat.tail()), 0, { first: lastCall, last: edge(window, "newer") }, "newer", page.messages.length);
+			expect(edge(window, "older")).not.toBe(at);
+			expect(window.messages.length).toBeLessThanOrEqual(MAX_WINDOW_MESSAGES);
+			expect(isContiguous(window)).toBe(true);
+		}
+		expect(edge(window, "older")).toBe("m0");
+	});
+
+	it("lets one more message in beside a single one too long for the text limit, and keeps it", () => {
+		const chat = host([say(0), say(1), say(2, "x".repeat(MAX_WINDOW_CHARS + 1))]);
+		const window = openWindow(chat.tail(1));
+		const fitted = fitWindow(withPage(window, "older", chat.before("m2", 20), chat.tail()), 0, { first: "m2", last: "m2" }, "newer", 2);
+		expect(ids(fitted)).toEqual(["m1", "m2"]);
+	});
+
 	it("gives the running turn's rows their place out of the same limit", () => {
 		const window = openWindow(host(Array.from({ length: 80 }, (_, n) => say(n))).tail(50));
 		const fitted = fitWindow(window, 12, null, "older");

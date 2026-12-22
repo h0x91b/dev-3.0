@@ -110,9 +110,10 @@ export function hasRoom(window: ChatWindow, taken: number): boolean {
 
 /**
  * The window within its limits. It lets go of `farther`'s end first, up to what is on screen, then of the other;
- * only the row limit may cut into the screen itself. `taken`: rows the running turn takes.
+ * only the row limit may cut into the screen itself. `taken`: rows the running turn takes. `loaded`: how many
+ * messages a page just brought to the other end; a row on screen that reaches them must not keep them all out.
  */
-export function fitWindow(window: ChatWindow, taken: number, inView: InView | null, farther: HistorySide): ChatWindow {
+export function fitWindow(window: ChatWindow, taken: number, inView: InView | null, farther: HistorySide, loaded = 0): ChatWindow {
 	const { messages } = window;
 	if (messages.length === 0) return window;
 	const rows = rowNumbers(window);
@@ -134,7 +135,20 @@ export function fitWindow(window: ChatWindow, taken: number, inView: InView | nu
 		else while (end > bound && more()) chars -= sizes[end--];
 	};
 	const nearer: HistorySide = farther === "older" ? "newer" : "older";
-	for (const side of [farther, nearer]) drop(side, over, side === "older" ? first : last);
+	drop(farther, over, farther === "older" ? first : last);
+	let kept = farther === "older" ? last : first;
+	if (loaded > 0 && over()) {
+		const row = rows[kept];
+		const rowStart = rows.indexOf(row);
+		const rowEnd = rows.lastIndexOf(row);
+		if (farther === "newer" ? rowStart <= loaded : rowEnd >= messages.length - 1 - loaded) {
+			// A folded step of more calls than fit reaches the page: the window slides along it, and what is on screen
+			// past it goes. A single message too long for the limit stays, and lets one more in.
+			drop(farther, over, farther === "older" ? rowEnd : rowStart);
+			kept = farther === "newer" ? Math.min(kept, Math.max(0, loaded - 1)) : Math.max(kept, messages.length - loaded);
+		}
+	}
+	drop(nearer, over, kept);
 	drop(farther, overRows, farther === "older" ? end : start);
 	if (start === 0 && end === messages.length - 1) return pruneRuns(window);
 	return pruneRuns({ ...window, messages: messages.slice(start, end + 1), hasOlder: window.hasOlder || start > 0, hasNewer: window.hasNewer || end < messages.length - 1 });

@@ -46,7 +46,10 @@ export async function copyTextToClipboard(source: string | Promise<string>): Pro
 async function copyLoadingText(loading: Promise<string>): Promise<boolean> {
 	try {
 		if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
-			await navigator.clipboard.write([new ClipboardItem({ "text/plain": loading.then((text) => new Blob([text], { type: "text/plain" })) })]);
+			const blob = loading.then((text) => new Blob([text], { type: "text/plain" }));
+			// A refused write never looks at it: a failed read is answered below.
+			blob.catch(() => {});
+			await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
 			return true;
 		}
 	} catch {

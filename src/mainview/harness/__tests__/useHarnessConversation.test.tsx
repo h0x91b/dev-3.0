@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { HarnessConversation, HarnessConversationEvent } from "../../../shared/harness-conversation";
-import { HARNESS_EVENT, addSteer, useHarnessConversation } from "../useHarnessConversation";
+import { HARNESS_EVENT, REBASE_AFTER_MESSAGES, addSteer, useHarnessConversation } from "../useHarnessConversation";
 
 const request = vi.hoisted(() => ({ getHarnessConversation: vi.fn() }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
@@ -109,5 +109,47 @@ describe("addSteer", () => {
 		expect(once.steers).toEqual([{ id: "s1", prompt: "left", at: "", after: 1 }]);
 		expect(once.open).toBe(false);
 		expect(addSteer(once, { id: "s1", prompt: "left", at: "" })).toBe(once);
+	});
+});
+
+describe("useHarnessConversation: a bounded view of a long turn", () => {
+	const text = (n: number) => ({ id: `m${n}`, role: "assistant" as const, blocks: [{ kind: "text" as const, text: `reply ${n}` }], at: "t2" });
+	const tail = { from: () => "m0" };
+
+	it("asks only for the newest messages, from the one its window starts at", async () => {
+		request.getHarnessConversation.mockReset().mockResolvedValue(running);
+		renderHook(() => useHarnessConversation(ids.projectId, ids.taskId, tail));
+		await waitFor(() => expect(request.getHarnessConversation).toHaveBeenCalledWith({ ...ids, limit: 50, from: "m0" }));
+	});
+
+	it("swaps finished messages for their stored rows once, and keeps what streams meanwhile", async () => {
+		request.getHarnessConversation.mockReset().mockResolvedValueOnce({ ...running, runningRunId: null, runningMessage: null });
+		const { result } = renderHook(() => useHarnessConversation(ids.projectId, ids.taskId, tail));
+		await waitFor(() => expect(result.current.state.status).toBe("ready"));
+		let answer!: (value: HarnessConversation) => void;
+		request.getHarnessConversation.mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+		push({ kind: "turn-started", prompt: "go", at: "2026-12-22T10:00:00.000Z" });
+		for (let n = 0; n < REBASE_AFTER_MESSAGES; n++) {
+			push({ kind: "assistant-delta", delta: `reply ${n}` });
+			push({ kind: "assistant-done" });
+		}
+		expect(request.getHarnessConversation).toHaveBeenCalledTimes(2);
+		// Finished after the host answered, before the answer got here.
+		push({ kind: "assistant-delta", delta: "later" });
+		push({ kind: "assistant-done" });
+		push({ kind: "assistant-delta", delta: "still wri" });
+		const messages = [{ id: "u", role: "user" as const, text: "go", at: "2026-12-22T10:00:00.000Z" }, ...Array.from({ length: REBASE_AFTER_MESSAGES }, (_, n) => text(n))];
+		await act(async () => answer({ ...running, messages, runningMessage: [], runningEnded: REBASE_AFTER_MESSAGES }));
+		push({ kind: "assistant-delta", delta: "ting" });
+		expect(result.current.live).toMatchObject({ prompt: "", base: REBASE_AFTER_MESSAGES, blocks: [{ kind: "text", text: "later" }, { kind: "text", text: "still writing" }] });
+	});
+
+	it("keeps the streamed turn whole while the host has stored none of it", async () => {
+		request.getHarnessConversation.mockReset().mockResolvedValue({ ...running, runningEnded: 0 });
+		const { result } = renderHook(() => useHarnessConversation(ids.projectId, ids.taskId, tail));
+		await waitFor(() => expect(result.current.live?.runId).toBe("run-1"));
+		push({ kind: "assistant-delta", delta: "first" });
+		await act(async () => result.current.reload());
+		expect(result.current.live?.blocks).toEqual([{ kind: "text", text: "first" }]);
 	});
 });

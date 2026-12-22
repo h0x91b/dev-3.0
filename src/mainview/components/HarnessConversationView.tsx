@@ -859,8 +859,9 @@ function PageEdge({ side, status, onLoad }: { side: HistorySide; status: EdgeSta
 	const t = useT();
 	const loading = status === "loading";
 	const older = side === "older";
+	// The margin keeps the newer edge clear of the Jump to latest pill.
 	return (
-		<div {...{ [PAGE_EDGE_ATTR]: side }} className="dev3-ui flex min-h-9 items-center justify-center gap-3 text-xs text-fg-muted" data-testid={`harness-${side}-edge`} data-status={status}>
+		<div {...{ [PAGE_EDGE_ATTR]: side }} className={`dev3-ui flex min-h-9 items-center justify-center gap-3 text-xs text-fg-muted ${older ? "" : "mb-10"}`} data-testid={`harness-${side}-edge`} data-status={status}>
 			{status === "failed" && <span role="alert" className="text-danger-strong">{t(older ? "harness.olderFailed" : "harness.newerFailed")}</span>}
 			<button type="button" aria-disabled={loading} aria-busy={loading} onClick={() => !loading && onLoad(side)} className={`ghost px-2 py-1 text-xs ${TOUCH_TARGET}`}>
 				{t(status === "failed" ? "harness.retry" : loading ? (older ? "harness.olderLoading" : "harness.newerLoading") : older ? "harness.loadOlder" : "harness.loadNewer")}
