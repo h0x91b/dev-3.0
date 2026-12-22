@@ -89,6 +89,49 @@ describe("secret dialog", () => {
 		unmount();
 		expect(input).toHaveValue("");
 	});
+	it("shows no transport warning on a protected connection", () => {
+		mount();
+		expect(screen.queryByRole("checkbox")).toBeNull();
+		expect(screen.getByLabelText("Secret for TOKEN")).toBeEnabled();
+	});
+	describe("over plain HTTP from another machine", () => {
+		const acceptLabel = "Send this secret over unencrypted HTTP anyway";
+		beforeEach(() => { vi.stubGlobal("location", { protocol: "http:", hostname: "10.0.0.5" }); });
+		afterEach(() => vi.unstubAllGlobals());
+
+		it("keeps the field locked and says why until the user accepts", async () => {
+			mount();
+			expect(screen.getByRole("alert")).toHaveTextContent("plain HTTP");
+			const input = screen.getByLabelText("Secret for TOKEN");
+			expect(input).toBeDisabled();
+			expect(screen.getByRole("button", { name: "Use secret and run" })).toBeDisabled();
+			fireEvent.submit(input.closest("form")!);
+			expect(respond).not.toHaveBeenCalled();
+		});
+		it("focuses the field on acceptance and takes typing and paste", async () => {
+			mount();
+			const user = userEvent.setup();
+			await user.click(screen.getByLabelText(acceptLabel));
+			const input = screen.getByLabelText("Secret for TOKEN");
+			expect(input).toHaveFocus();
+			let submitted: unknown;
+			respond.mockImplementation(async (params) => { submitted = { ...params }; return true; });
+			await user.keyboard("typed-");
+			await user.paste("pasted");
+			await user.click(screen.getByRole("button", { name: "Use secret and run" }));
+			expect(submitted).toEqual({ requestId: "r", secret: "typed-pasted" });
+		});
+		it("clears and locks the field when the acceptance is withdrawn", async () => {
+			mount();
+			const user = userEvent.setup();
+			await user.click(screen.getByLabelText(acceptLabel));
+			await user.keyboard("test-value");
+			await user.click(screen.getByLabelText(acceptLabel));
+			const input = screen.getByLabelText("Secret for TOKEN");
+			expect(input).toHaveValue("");
+			expect(input).toBeDisabled();
+		});
+	});
 	it("displays only a generic error if the RPC fails", async () => {
 		respond.mockRejectedValue(new Error("test-private-value"));
 		mount();

@@ -1,5 +1,7 @@
 # One command receives the secret; its output is discarded
 
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/secret-over-plain-http-is-an-opt-in.md`: remote entry over plain HTTP is no longer refused, the user can accept it for one request.
+
 ## Context
 An agent may need a token for a command while the user wants its value kept out of agent conversations, terminal input and dev3's persisted state. Exporting into an existing terminal would expose it through shell history, terminal capture or agent tools.
 

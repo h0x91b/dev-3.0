@@ -82,6 +82,8 @@ const COMMANDS: CommandHelp[] = [
 				"The command runs directly (no implicit shell) in the task worktree, for up to five minutes.",
 				"The request expires after ten minutes; closing the CLI cancels it. Never auto-approved.",
 				"The approved command and its descendants can read, store or transmit the secret. Review them first.",
+				"Works from any shell with --task <id>. A hibernated task must be woken first: dev3 task wake --task <id> --shell.",
+				"Over plain HTTP from another machine, the dialog asks the user to accept an unencrypted connection first.",
 				"Example: dev3 secret run --env API_TOKEN -- node scripts/upload.mjs",
 			],
 		}],
