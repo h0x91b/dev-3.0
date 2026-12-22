@@ -399,6 +399,11 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 
 const BY_ID = new Map(APP_SHORTCUTS.map((s) => [s.id, s]));
 
+/** How many shortcuts the user changed. A saved override whose shortcut dev3 has since removed stays on disk, uncounted. */
+export function overrideCount(): number {
+	return APP_SHORTCUTS.filter((spec) => hasOverride(spec.id)).length;
+}
+
 export function shortcutById(id: string): ShortcutSpec | undefined {
 	return BY_ID.get(id);
 }

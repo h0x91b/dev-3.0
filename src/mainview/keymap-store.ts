@@ -57,10 +57,6 @@ export function hasOverride(id: string): boolean {
 	return !!stored && ("primary" in stored || "alias" in stored);
 }
 
-export function overrideCount(): number {
-	return Object.keys(overrides).filter(hasOverride).length;
-}
-
 /**
  * Build the next override set with one slot rebound. `null` empties the slot
  * (deliberately unbound), which is different from restoring its default.
