@@ -287,6 +287,27 @@ describe("marks on the transcript", () => {
 		expect(chatSearchTarget(row, "needle")?.toString()).toBe("needle");
 	});
 
+	it("lays out the code block a jump lands in, which is skipped while off screen", () => {
+		const row = element(`<div data-chat-text=""><div data-streamdown="code-block" style="content-visibility: auto"><code>needle</code></div></div>`);
+		chatSearchTarget(row, "needle");
+		expect(row.querySelector<HTMLElement>("[data-streamdown]")?.style.contentVisibility).toBe("visible");
+	});
+
+	it("moves the panel to the other edge when it covers the match", async () => {
+		const user = userEvent.setup();
+		const at = (top: number) => new DOMRect(0, top, 100, 50);
+		vi.spyOn(Range.prototype, "getBoundingClientRect").mockReturnValue(at(10));
+		vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+			return at(this.getAttribute("data-side") === "bottom" ? 500 : 0);
+		});
+		render(<Chat />);
+		await openAndType(user, "needle");
+		expect(screen.getByTestId("chat-search").getAttribute("data-side")).toBe("top");
+		await user.keyboard("{Enter}{Enter}");
+		await waitFor(() => expect(count()).toBe("4/5"));
+		await waitFor(() => expect(screen.getByTestId("chat-search").getAttribute("data-side")).toBe("bottom"));
+	});
+
 	it("names no place in a row without a visible match", () => {
 		expect(chatSearchTarget(element(`<p data-chat-text="">a pasted chip</p>`), "needle")).toBeNull();
 	});

@@ -27,6 +27,8 @@ export interface ChatSearch {
 	/** The rank picked, and the message once the chat shows it. */
 	selected: number | null;
 	shownEntryId: string | null;
+	/** Counts the jumps that ended: the same message can be jumped to again. */
+	jumps: number;
 	/** -1: the older match, 1: the newer one; round the ends. The first step takes the newest, or the oldest. */
 	step: (delta: 1 | -1) => void;
 	pick: (rank: number) => void;
@@ -55,6 +57,7 @@ export function useChatSearch({ projectId, taskId, query: typed, revision, nav }
 	const [problem, setProblem] = useState<ChatSearchProblem | null>(null);
 	const [selected, setSelectedState] = useState<number | null>(null);
 	const [shownEntryId, setShown] = useState<string | null>(null);
+	const [jumps, setJumps] = useState(0);
 	// The refs are what async work reads: a held-down key steps faster than React renders.
 	const foundRef = useRef(found);
 	const selectedRef = useRef(selected);
@@ -160,8 +163,10 @@ export function useChatSearch({ projectId, taskId, query: typed, revision, nav }
 			const mine = () => selectedRef.current === rank && foundRef.current?.query === current.query;
 			const result = await navRef.current.reveal({ sessionId: current.sessionId, entryId: hit.entryId }, { target: (row) => chatSearchTarget(row, current.query) }).catch(() => "failed" as const);
 			if (!mine() || result === "superseded") return;
-			if (result === "shown") setShown(hit.entryId);
-			else {
+			if (result === "shown") {
+				setShown(hit.entryId);
+				setJumps((count) => count + 1);
+			} else {
 				setProblem(result === "gone" ? "gone" : "reveal");
 				if (result === "gone") void search(current.query, wanted.current);
 			}
@@ -239,5 +244,5 @@ export function useChatSearch({ projectId, taskId, query: typed, revision, nav }
 		else if (queryRef.current) void search(queryRef.current);
 	}, [pick, search]);
 
-	return { found, busy, problem, selected, shownEntryId, step, pick, want, retry };
+	return { found, busy, problem, selected, shownEntryId, jumps, step, pick, want, retry };
 }

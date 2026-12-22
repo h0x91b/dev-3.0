@@ -5,7 +5,7 @@ import Tooltip from "../components/Tooltip";
 import { useEscapeClaim } from "../hooks/useEscapeClaim";
 import { useLocale, useT } from "../i18n";
 import { matchesShortcut } from "../keymap";
-import { useChatSearchHighlight } from "./chat-search-highlight";
+import { coversFound, useChatSearchHighlight } from "./chat-search-highlight";
 import { HarnessIcon } from "./HarnessIcon";
 import { clockMinute } from "./StreamRow";
 import { type ChatSearch, useChatSearch } from "./useChatSearch";
@@ -101,6 +101,13 @@ function ChatSearchPanel({ projectId, taskId, scrollRef, revision, nav, initialQ
 	const { found, selected, step, problem } = search;
 	useEscapeClaim();
 	useChatSearchHighlight(scrollRef, found?.query ?? "", search.shownEntryId);
+	const panelRef = useRef<HTMLElement>(null);
+	const [atBottom, setAtBottom] = useState(false);
+	// The chat's first message cannot scroll out from under the panel, nor its last: the panel steps aside instead.
+	useLayoutEffect(() => {
+		const root = scrollRef.current;
+		if (panelRef.current && root && found && search.shownEntryId && coversFound(panelRef.current, root, found.query, search.shownEntryId)) setAtBottom((bottom) => !bottom);
+	}, [search.jumps]);
 	useEffect(() => setQuery(initialQuery), [initialQuery, focus]);
 	useEffect(() => {
 		inputRef.current?.focus({ preventScroll: true });
@@ -124,7 +131,9 @@ function ChatSearchPanel({ projectId, taskId, scrollRef, revision, nav, initialQ
 	const listed = found !== null && total > 0;
 	return (
 		<search
-			className="absolute end-2 top-2 z-30 flex max-h-[45%] w-[26rem] max-w-[calc(100%-1rem)] flex-col overflow-hidden rounded-lg bg-elevated/95 shadow-[0_0_0_1px_rgb(var(--border-default)/0.7),0_8px_24px_-6px_rgb(0_0_0/0.35)] backdrop-blur-sm has-[input:focus-visible]:shadow-[0_0_0_1.5px_rgb(var(--accent)),0_8px_24px_-6px_rgb(0_0_0/0.35)]"
+			ref={panelRef}
+			data-side={atBottom ? "bottom" : "top"}
+			className="absolute end-2 z-30 data-[side=bottom]:bottom-12 data-[side=top]:top-2 flex max-h-[45%] w-[26rem] max-w-[calc(100%-1rem)] flex-col overflow-hidden rounded-lg bg-elevated/95 shadow-[0_0_0_1px_rgb(var(--border-default)/0.7),0_8px_24px_-6px_rgb(0_0_0/0.35)] backdrop-blur-sm has-[input:focus-visible]:shadow-[0_0_0_1.5px_rgb(var(--accent)),0_8px_24px_-6px_rgb(0_0_0/0.35)]"
 			aria-label={t("chatSearch.label")}
 			data-testid="chat-search"
 		>
