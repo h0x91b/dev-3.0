@@ -139,7 +139,7 @@ describe("OfferCard", () => {
 	});
 
 	describe("for a terminal agent", () => {
-		const inTerminal = (terminal: "direct" | "manual", state?: MessageOfferState, over: Partial<MessageOfferView> = {}) => {
+		const inTerminal = (terminal: "direct" | "typed" | "manual", state?: MessageOfferState, over: Partial<MessageOfferView> = {}) => {
 			const base = view(state, over);
 			return { ...base, recipient: { ...base.recipient, agent: "Claude", terminal } };
 		};
@@ -158,6 +158,54 @@ describe("OfferCard", () => {
 			expect(screen.queryByTestId("offer-send")).toBeNull();
 			expect(copyText).not.toHaveBeenCalled();
 			expect(openTask).not.toHaveBeenCalled();
+		});
+
+		it("sends to a terminal with no direct connection with the same one button, and does not call it accepted", async () => {
+			request.getMessageOffer.mockResolvedValue(inTerminal("typed"));
+			request.sendMessageOffer.mockResolvedValue(inTerminal("typed", { kind: "typed", at: "" }));
+			render(card());
+			const button = await ready();
+			expect(button).toHaveClass("primary");
+			expect(button).toHaveTextContent("Send to task #7");
+			expect(button).toHaveAccessibleDescription(/types it into the terminal and presses Enter/);
+			expect(screen.queryByTestId("offer-copy")).toBeNull();
+			fireEvent.click(button);
+			fireEvent.click(button);
+			await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("The agent has not confirmed it yet."));
+			expect(request.sendMessageOffer).toHaveBeenCalledOnce();
+			expect(screen.getByTestId("offer-status")).not.toHaveClass("text-success-strong");
+			expect(screen.queryByTestId("offer-send")).toBeNull();
+			expect(screen.queryByTestId("offer-copy")).toBeNull();
+			expect(copyText).not.toHaveBeenCalled();
+			expect(openTask).not.toHaveBeenCalled();
+		});
+
+		it.each([
+			["no-agent", "is not running in that terminal"],
+			["prompt", "asking something only you can answer"],
+			["draft", "unsent text"],
+			["scrolled", "scrolled back"],
+			["terminal", "could not type"],
+		] as const)("says why nothing was typed (%s), with another try and a copy", async (reason, words) => {
+			request.getMessageOffer.mockResolvedValue(inTerminal("typed", { kind: "ready" }, { notSent: { reason } }));
+			render(card());
+			await ready();
+			expect(screen.getByTestId("offer-failure")).toHaveTextContent(words);
+			fireEvent.click(screen.getByTestId("offer-copy"));
+			await waitFor(() => expect(copyText).toHaveBeenCalledExactlyOnceWith(TEXT));
+		});
+
+		it("offers no second send when it cannot tell, and a copy only if the text is not already sitting there", async () => {
+			request.getMessageOffer.mockResolvedValue(inTerminal("typed", { kind: "unknown" }));
+			const { unmount } = render(card());
+			expect(await screen.findByTestId("offer-copy")).toBeInTheDocument();
+			expect(screen.queryByTestId("offer-send")).toBeNull();
+			unmount();
+			request.getMessageOffer.mockResolvedValue(inTerminal("typed", { kind: "unknown", unsubmitted: true }));
+			render(card());
+			await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Typed into its terminal but not submitted"));
+			expect(screen.queryByTestId("offer-send")).toBeNull();
+			expect(screen.queryByTestId("offer-copy")).toBeNull();
 		});
 
 		it("offers copying beside another try when the session never picked it up, and keeps the reason once the task moved on", async () => {

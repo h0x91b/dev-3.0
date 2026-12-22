@@ -1,5 +1,7 @@
 # Messages reach a Claude Code terminal through a mod, never through keys
 
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/type-offers-into-unconnected-terminals.md`: the mod stays the first route, but where it is absent or provably never took the text, the user's click types it. "Never through keys" and the copy button for other sessions no longer hold.
+
 ## Context
 
 The inline task button (`inline-task-message-button`) could not send to a task whose agent runs in a terminal: typed keys may answer a permission dialog, land in a menu or mix with a draft. It offered "Copy and open" instead, which users found confusing and which one user saw copy nothing.

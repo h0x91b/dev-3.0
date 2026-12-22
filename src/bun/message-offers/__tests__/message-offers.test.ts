@@ -13,6 +13,8 @@ vi.mock("../../harness-visibility", () => ({ isOwnHarnessEnabled: vi.fn(() => tr
 vi.mock("../../agents", () => ({ getAllAgents: vi.fn(async () => [{ id: "cc", name: "Claude", baseCommand: "claude" }]) }));
 vi.mock("../../rpc-handlers/harness-conversation", () => ({ harnessOfferTarget: vi.fn(), deliverHarnessOffer: vi.fn() }));
 vi.mock("../../rpc-handlers/shared-pure", () => ({ getPushMessage: () => push }));
+const typing = vi.hoisted(() => ({ possible: true }));
+vi.mock("../terminal", () => ({ canTypeIntoTerminals: () => typing.possible, mainTerminalAgent: vi.fn(async () => author), typeIntoTerminal: vi.fn() }));
 vi.mock("../../cli-socket/task-resolution", async () => {
 	const { parseTaskHandle } = await import("../../../shared/task-refs");
 	return {
@@ -45,6 +47,7 @@ import { claimAttempt, lastAttempt } from "../store";
 import { writeClaudeInboxLink } from "../../../shared/claude-inbox";
 import { ACK_TIMEOUT_MS, ackFromClaude, resetClaudeInboxForTests, setClaudeInboxEndpoint, TAKE_TIMEOUT_MS, takeForClaude } from "../../claude-inbox";
 import { agentPromptLedger } from "../../agent-prompt-ledger";
+import { typeIntoTerminal } from "../terminal";
 
 const CHAT = "11111111-1111-4111-8111-111111111111";
 const source = { projectId: "p1", taskId: "src" };
@@ -77,6 +80,8 @@ const terminal = (over: Partial<Task> = {}) => {
 
 beforeEach(() => {
 	vi.clearAllMocks();
+	typing.possible = true;
+	vi.mocked(typeIntoTerminal).mockReset().mockResolvedValue({ kind: "typed" });
 	home.dir = mkdtempSync(join(tmpdir(), "message-offers-"));
 	projects = [{ id: "p1", name: "Shop", path: "/repo" }, { id: "p2", name: "Billing", path: "/billing" }] as Project[];
 	tasks = [makeTask({ id: "src", seq: 1, title: "Coordinator" }), makeTask({})];
@@ -328,13 +333,29 @@ describe("a live Claude Code terminal", () => {
 		expect((await viewOffer(source, id)).state).toEqual({ kind: "unknown" });
 	});
 
-	it("was not sent when the session never asks, and may be clicked again", async () => {
+	it("has the text typed, in the same click, when its mod provably never asked for it", async () => {
+		connected();
+		const id = await offer();
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const click = sendOffer(source, id);
+		await vi.advanceTimersByTimeAsync(TAKE_TIMEOUT_MS - 1_000);
+		expect(typeIntoTerminal).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(2_000);
+		expect((await click).state.kind).toBe("typed");
+		expect(typeIntoTerminal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text, bound: author }));
+		// The mod wakes up late: nothing is left for it.
+		expect(await takeForClaude(claudeAt)).toBeNull();
+	});
+
+	it("was not sent when the session never asks where dev3 cannot type, and may be clicked again", async () => {
+		typing.possible = false;
 		connected();
 		const id = await offer();
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 		const click = sendOffer(source, id);
 		await vi.advanceTimersByTimeAsync(TAKE_TIMEOUT_MS + 1_000);
 		expect(await click).toMatchObject({ state: { kind: "ready" }, notSent: { reason: "unreached" } });
+		expect(typeIntoTerminal).not.toHaveBeenCalled();
 	});
 
 	it("is unknown when the session has the text and falls silent, and never goes twice", async () => {
@@ -355,6 +376,7 @@ describe("a live Claude Code terminal", () => {
 		expect((await click).state).toEqual({ kind: "unknown" });
 		expect((await sendOffer(source, id)).state).toEqual({ kind: "unknown" });
 		expect(await takeForClaude(claudeAt)).toBeNull();
+		expect(typeIntoTerminal).not.toHaveBeenCalled();
 	});
 
 	it("gets nothing when the task moves on between the click and the hand-over", async () => {
@@ -368,6 +390,7 @@ describe("a live Claude Code terminal", () => {
 			expect(files()).toContain(`${id}.1.result.json`);
 		});
 		expect(await click).toMatchObject({ state: { kind: "changed", reason: "status" }, notSent: { reason: "changed" } });
+		expect(typeIntoTerminal).not.toHaveBeenCalled();
 	});
 
 	it("is refused while a prompt is open there: a message must not look like its answer", async () => {
@@ -387,17 +410,19 @@ describe("a live Claude Code terminal", () => {
 		expect((await sendOffer(source, id)).state).toEqual({ kind: "changed", reason: "conversation" });
 	});
 
-	it("falls back to copying once its pane runs something else, and names the other project's task by its own id", async () => {
+	it("falls back to typing once its pane has no mod, and names the other project's task by its own id", async () => {
 		connected({ projectId: "p2" });
 		const id = await offer({ task: "dst" });
 		expect((await viewOffer(source, id)).recipient).toMatchObject({ projectName: "Billing", terminal: "direct" });
 		target().sessionState = pane({ paneId: "%2" });
-		expect(await sendOffer(source, id)).toMatchObject({ state: { kind: "ready" }, recipient: { terminal: "manual" } });
-		expect(files()).toEqual([`${id}.json`]);
+		expect(await viewOffer(source, id)).toMatchObject({ state: { kind: "ready" }, recipient: { terminal: "typed" } });
+		expect((await sendOffer(source, id)).state.kind).toBe("typed");
 	});
 });
 
-describe("a terminal dev3 cannot reach", () => {
+describe("a terminal dev3 may not type into (Windows)", () => {
+	beforeEach(() => void (typing.possible = false));
+
 	it("gets a card to copy from, and never a send, whoever asks for one", async () => {
 		terminal();
 		const reply = await offerHost(source).call({ task: "seq:2", message: text });
@@ -408,6 +433,7 @@ describe("a terminal dev3 cannot reach", () => {
 		expect(files()).toEqual([`${id}.json`]);
 		expect(deliverHarnessOffer).not.toHaveBeenCalled();
 		expect(push).not.toHaveBeenCalled();
+		expect(typeIntoTerminal).not.toHaveBeenCalled();
 	});
 
 	it("is offered whatever its terminal shows and whichever agent runs there", async () => {

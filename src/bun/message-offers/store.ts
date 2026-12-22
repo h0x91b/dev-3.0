@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { OfferNotSentReason, OfferSentMode } from "../../shared/message-offers";
-import type { TaskStatus } from "../../shared/types";
+import type { ScheduledMessageAuthor, TaskStatus } from "../../shared/types";
 import { atomicWriteFile } from "../atomic-write";
 import type { ChatOfferContext } from "../harness/offer-context";
 import { pidAlive } from "../harness/lock";
@@ -21,12 +21,14 @@ export interface TerminalOfferContext {
 	agentId: string | null;
 	/** The main agent's own session: a message for one conversation never reaches the next one. */
 	sessionId?: string | null;
+	/** The exact agent process, when dev3 could prove one: keys go to it and to no successor. */
+	agent?: ScheduledMessageAuthor;
 }
 
 /** What the offer is bound to. `pinned`: the agent was named, so the task's main one may change. */
 export type OfferTarget = { projectId: string; taskId: string; pinned: boolean } & (
 	| { kind: "chat"; conversationId: string; context: ChatOfferContext }
-	/** Sent through dev3's mod when the session has it; otherwise the user pastes it there. */
+	/** Sent through dev3's mod when the session has it; otherwise typed. */
 	| { kind: "terminal"; agent: string | null; context: TerminalOfferContext }
 );
 
@@ -45,8 +47,9 @@ export interface StoredOffer {
 export type AttemptResult =
 	| { kind: "sent"; mode: OfferSentMode; at: string }
 	| { kind: "queued"; at: string }
+	| { kind: "typed"; at: string }
 	| { kind: "not-sent"; reason: OfferNotSentReason; detail?: string }
-	| { kind: "unknown" };
+	| { kind: "unknown"; unsubmitted?: true };
 
 export interface Attempt {
 	n: number;

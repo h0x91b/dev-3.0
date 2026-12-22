@@ -1,7 +1,6 @@
 /**
  * Whom an inline task button names, and whether that recipient is still what the user was shown: a dev3 conversation,
- * which gets the text from dev3, or a task whose agent runs in a terminal: a Claude session with dev3's mod gets it from
- * dev3 too, any other only from the user.
+ * or a task whose agent runs in a terminal: a Claude session with dev3's mod takes it directly, any other has it typed.
  */
 import { chatIdFromHandle, decodeAgentHandle } from "../../shared/agent-handle";
 import { isDev3Variant } from "../../shared/dev3-agent";
@@ -17,6 +16,7 @@ import { isOwnHarnessEnabled } from "../harness-visibility";
 import { chatContextChange } from "../harness/offer-context";
 import { harnessOfferTarget } from "../rpc-handlers/harness-conversation";
 import type { OfferTarget, TerminalOfferContext } from "./store";
+import { canTypeIntoTerminals, mainTerminalAgent } from "./terminal";
 
 export interface OfferCheck {
 	verdict: { kind: "ready" } | { kind: "changed"; reason: OfferChangeReason } | { kind: "blocked"; reason: OfferBlockReason };
@@ -59,7 +59,8 @@ export async function bindTarget(projectId: string, task: Task, handle: string |
 	if (handle !== undefined) {
 		throw new Error(decodeAgentHandle(handle) ? "A terminal agent cannot be named: omit `agent` for the task's main one" : "`agent` is not a handle from `dev3 pane list`");
 	}
-	return { ...common, kind: "terminal", agent: await terminalAgent(task), context: terminalContext(task) };
+	const agent = canTypeIntoTerminals() ? await mainTerminalAgent(task) : null;
+	return { ...common, kind: "terminal", agent: await terminalAgent(task), context: { ...terminalContext(task), ...(agent ? { agent } : {}) } };
 }
 
 export async function checkTarget(task: Task, target: OfferTarget): Promise<OfferCheck> {
@@ -83,15 +84,26 @@ async function checkChat(task: Task, target: Extract<OfferTarget, { kind: "chat"
 	return { ...facts, verdict: now.approvalOpen ? { kind: "blocked", reason: "approval-open" } : { kind: "ready" } };
 }
 
+/** How a message gets into the task's terminal agent now. */
+export function terminalRoute(task: Task): "direct" | "typed" | "manual" {
+	return claudeInboxTarget(task) ? "direct" : canTypeIntoTerminals() ? "typed" : "manual";
+}
+
 /** Where nothing is sent, what the terminal shows does not matter: only whether the task moved on. */
 function checkTerminal(task: Task, target: Extract<OfferTarget, { kind: "terminal" }>): OfferCheck {
 	const now = terminalContext(task);
 	if (now.agentId !== target.context.agentId) return changed("agent");
 	if (now.status !== target.context.status || now.since !== target.context.since) return changed("status");
 	if ((now.sessionId ?? null) !== (target.context.sessionId ?? null)) return changed("conversation");
-	const direct = claudeInboxTarget(task);
-	if (direct && agentPromptLedger.isPromptOpen(task.id, direct.paneId ?? "")) return blocked("approval-open");
-	return { verdict: { kind: "ready" }, questions: [], working: direct !== null && task.status === "in-progress" };
+	const sends = terminalRoute(task) !== "manual";
+	if (sends && promptShown(task, target.context.agent?.paneId)) return blocked("approval-open");
+	return { verdict: { kind: "ready" }, questions: [], working: sends && task.status === "in-progress" };
+}
+
+/** With no pane known for the main agent, any prompt of the task may be its own. */
+function promptShown(task: Task, boundPane: string | undefined): boolean {
+	const paneId = claudeInboxTarget(task)?.paneId ?? boundPane ?? mainPaneEntry(task.sessionState?.panes ?? [])?.paneId;
+	return paneId ? agentPromptLedger.isPromptOpen(task.id, paneId) : agentPromptLedger.promptPanes(task.id).size > 0;
 }
 
 function terminalContext(task: Task): TerminalOfferContext {
