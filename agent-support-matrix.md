@@ -44,7 +44,7 @@ With the dev3 Agent beta enabled, **+ Agent → dev3 Agent** opens a separate co
 
 **Margin discussions** (**Discuss inline** on a reply's text, `reply_in_discussion`) are dev3 Agent only: a terminal agent's replies are screen text without stable message ids, and it has no tool to answer into a thread.
 
-**The user profile** reaches a custom agent the way it reaches Gemini, after a non-empty description, and dev3 Agent on every turn, so only dev3 Agent sees a change without a restart; the others run `dev3 user-profile`. On Windows the profile is left out of a launch whose command line would not fit. See [`shared-user-profile`](decisions/2026/12/22/shared-user-profile.md).
+**The user profile** reaches a custom agent the way it reaches Gemini, after a non-empty description, and dev3 Agent on every turn, so only dev3 Agent sees a change without a restart; the others run `dev3 user-profile`. Every agent is told to check each reply against it; dev3 Agent is reminded on every model call too. On Windows the profile is left out of a launch whose command line would not fit. See [`shared-user-profile`](decisions/2026/12/22/shared-user-profile.md).
 
 The **"No agent" mark** for an agent that exited to a shell is tmux-only: the native terminal backend (and so every Windows task) never gets it, because its main agent is recorded without a pane id and the exit probe reads that as `unknown`. A task whose terminal is gone is marked on every backend. See [`no-agent-mark-agent-exited-probe`](decisions/2026/11/13/no-agent-mark-agent-exited-probe.md).
 

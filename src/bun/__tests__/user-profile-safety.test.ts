@@ -56,6 +56,7 @@ describe.skipIf(process.platform === "win32")("a note with shell syntax in it", 
 		// Codex takes the block as a TOML string, so quotes and backslashes arrive escaped once more.
 		const received = baseCommand === "codex" ? stdout.replace(/\\(["\\])/g, "$1") : stdout;
 		expect(received + file).toContain(note.replaceAll('"', "'"));
+		expect((received + file).split("Before every reply to the user, silently check it against this profile.")).toHaveLength(2);
 	});
 });
 

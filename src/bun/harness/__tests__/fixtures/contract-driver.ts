@@ -31,6 +31,7 @@ import { findHarnessSessionFile, readHarnessTranscript, readHarnessUsage } from 
 import { readSessionHeaderVersion } from "../../versions";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
 import { DEV3_HOME } from "../../../paths";
+import { editUserProfile, loadProfileSection, loadUserProfile } from "../../../user-profile-store";
 import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
 import type { HarnessTurnChange } from "../../board";
 import type { HarnessAskCall, HarnessAskReply } from "../../ask-user";
@@ -1317,6 +1318,71 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			compactions: entries("main").filter((entry) => entry.type === "compaction").length,
 			pinned: entries("main").flatMap((entry) => (entry.customType === "dev3-meter-style" ? [entry.data?.text ?? "?"] : [])),
 			fullStyles: entries("main").flatMap((entry) => (entry.type === "custom_message" && entry.customType === "dev3.response-style" ? [entry.details?.level ?? "?"] : [])),
+			shown: JSON.stringify((await readHarnessTranscript(sessionDir, "main")).messages),
+		};
+	},
+
+	/**
+	 * The user profile check on real requests, the profile read from this scratch HOME before each turn as the host does:
+	 * empty, filled, a tool call, an override, a changed level, turned off, a new worker, a compaction, a topic fold,
+	 * someone else's code, a subagent, and a model that takes system updates in place.
+	 */
+	async "profile-check"() {
+		if (!DEV3_HOME.startsWith(workDir)) throw new Error(`this scenario writes a user profile, and ${DEV3_HOME} is not its own`);
+		let worker = spawnWorker();
+		type Call = { model: string; raw: string[]; meters: string[] };
+		const chats: Record<string, { profile: string; calls: Call[] }[]> = {};
+		const turn = async (sessionId: string, prompt: string, responseStyle: HarnessTurnRequest["responseStyle"], extra: Partial<HarnessTurnRequest> = {}) => {
+			const profile = await loadProfileSection(extra.foreignCode === true);
+			const from = fake.requests.length;
+			const observed = await observe(worker, request({
+				sessionId, prompt, responseStyle,
+				appendSystemPrompt: [{ part: "protocol", text: PROTOCOL_SENTINEL }, ...(profile ? [{ part: "profile" as const, text: profile }] : []), { part: "notes", text: "CONTRACT-NOTES" }],
+				...extra,
+			}));
+			if (observed.result.outcome !== "settled") throw new Error(`${sessionId} "${prompt}": ${observed.result.outcome} ${observed.result.error ?? ""}`);
+			(chats[sessionId] ??= []).push({ profile, calls: fake.requests.slice(from).filter((r) => r.meters.length > 0).map((r) => ({ model: r.model, raw: r.raw, meters: r.meters })) });
+		};
+		const level = async (value: "newcomer" | "expert") => {
+			const id = (await loadUserProfile()).topics[0]?.id;
+			await editUserProfile(id ? { type: "setLevel", id, level: value } : { type: "addTopic", name: "databases", level: value });
+		};
+		await turn("main", "empty", "balanced");
+		await editUserProfile({ type: "preferences", preferences: { tables: true, note: "PRIVATE-NOTE" } });
+		await level("expert");
+		await turn("main", "filled", "balanced");
+		await turn("main", "Draw the comparison as a bar chart this time.", "rich");
+		await level("newcomer");
+		await turn("main", "changed", "rich");
+		await editUserProfile({ type: "enable", enabled: false });
+		await turn("main", "off", "rich");
+		await editUserProfile({ type: "enable", enabled: true });
+		await worker.terminate();
+		worker = spawnWorker();
+		await turn("main", "on again", "rich");
+		await turn("foreign", "review", "balanced", { foreignCode: true });
+		for (const prompt of ["topic-work 1", "topic-work 2", "topic-fold", "topic-after"]) await turn("fold", prompt, "balanced", { model: { provider: "fake", id: "fake-topic" } });
+		await turn("parent", "spawn fake-text", "balanced", { model: { provider: "fake", id: "fake-subagent" } });
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		await turn("main", "/compact", "rich", { compact: { instructions: "keep the plan" }, model: { provider: "fake", id: "fake-text" } });
+		await turn("main", "compacted", "rich");
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		// The same provider behind a model that takes a changed system prompt as a later message, as new Claude and GPT models do.
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.inplace = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: [{ id: "fake-bash", contextWindow: 128_000, compat: { supportsMidConvoSystemMessages: true } }] };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		const inPlace = { model: { provider: "inplace", id: "fake-bash" } };
+		await turn("inplace", "newcomer", "balanced", inPlace);
+		await level("expert");
+		await turn("inplace", "expert", "balanced", inPlace);
+		await editUserProfile({ type: "enable", enabled: false });
+		await turn("inplace", "off", "balanced", inPlace);
+		await worker.terminate();
+		const entries = readFileSync(findHarnessSessionFile(sessionDir, "main") as string, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { type: string; customType?: string; data?: { text?: string } });
+		return {
+			chats,
+			compactions: entries.filter((entry) => entry.type === "compaction").length,
+			pinned: entries.flatMap((entry) => (entry.customType === "dev3-meter-style" ? [entry.data?.text ?? "?"] : [])),
 			shown: JSON.stringify((await readHarnessTranscript(sessionDir, "main")).messages),
 		};
 	},

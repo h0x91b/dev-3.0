@@ -7,6 +7,7 @@
  * (`fixtures/contract-driver.ts`) against a fake OpenAI endpoint on 127.0.0.1. A pi upgrade
  * that changes any of these behaviours fails here, not in a user's task.
  */
+import { PROFILE_CHECK_REMINDER, PROFILE_GONE_REMINDER } from "../../../shared/user-profile";
 import { HARNESS_RESPONSE_STYLES, type HarnessResponseStyle, responseStyleInstruction, responseStyleReminder } from "../../../shared/harness-response-style";
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -96,6 +97,7 @@ const SCENARIOS = [
 	"retry-policy",
 	"response-style",
 	"style-meter",
+	"profile-check",
 	"meter-clock",
 	"meter-subscription",
 	"context-edit",
@@ -383,6 +385,69 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(new Set(out.spawned.filter((call) => call.model === "fake-subagent").flatMap((call) => call.meters.map(styleOf)))).toEqual(new Set([rich]));
 		expect(out.spawned.filter((call) => call.model === "fake-text").flatMap((call) => call.meters.map(styleOf))).toEqual([null]);
 		expect(out.shown).not.toContain("reply style");
+	});
+
+	it("asks for the user profile check on every call while there is a profile, beside the style and with the current profile in the system prompt", () => {
+		type Call = { model: string; raw: string[]; meters: string[] };
+		const out = output<{ chats: Record<string, { profile: string; calls: Call[] }[]>; compactions: number; pinned: string[]; shown: string }>("profile-check");
+		const { balanced, rich } = Object.fromEntries(HARNESS_RESPONSE_STYLES.map((level) => [level, responseStyleReminder(level)])) as Record<HarnessResponseStyle, string>;
+		const said = (line: string) => (line.endsWith(` · ${PROFILE_CHECK_REMINDER}`) ? "check" : line.endsWith(` · ${PROFILE_GONE_REMINDER}`) ? "gone" : null);
+		const fresh = (chat: string) => out.chats[chat].map(({ calls }) => calls.map((call) => said(call.meters[call.meters.length - 1])));
+		const system = (call: Call) => call.raw.map((raw) => JSON.parse(raw) as { role: string; content: string }).filter(({ role }) => role === "system" || role === "developer").map(({ content }) => content);
+		// Empty; filled; an override in the prompt; a changed level; off; on again in a new worker; a compaction; the turn after it.
+		// The second call of each turn follows a tool result.
+		expect(fresh("main")).toEqual([[null, null], ["check", "check"], ["check", "check"], ["check", "check"], ["gone", "gone"], ["check", "check"], [], ["check", "check"]]);
+		expect(out.compactions).toBe(1);
+		// Pinned beside the style, and only when the words change: a changed level pins nothing.
+		expect(out.pinned).toEqual([balanced, `${balanced} · ${PROFILE_CHECK_REMINDER}`, `${rich} · ${PROFILE_CHECK_REMINDER}`, `${rich} · ${PROFILE_GONE_REMINDER}`, `${rich} · ${PROFILE_CHECK_REMINDER}`]);
+		// The system prompt holds that turn's profile once and no older one; the meter holds none of it.
+		for (const chat of ["main", "foreign", "fold"]) {
+			for (const { profile, calls } of out.chats[chat]) {
+				for (const call of calls) {
+					expect(system(call)).toHaveLength(1);
+					expect(system(call)[0].split("(dev3 user profile)")).toHaveLength(profile ? 2 : 1);
+					if (profile) expect(system(call)[0]).toContain(profile);
+					expect(call.meters.join("\n")).not.toMatch(/databases|PRIVATE-NOTE|newcomer|expert/);
+				}
+			}
+		}
+		const [empty, filled, overridden, changed, off] = out.chats.main.map(({ calls }) => system(calls[0] ?? { model: "", raw: [], meters: [] })[0]);
+		expect(empty).toContain("Nothing recorded yet.");
+		expect(empty).not.toContain("silently check it");
+		expect(filled).toContain("Comparisons: as a table, even where another rule suggests a chart.\nTheir own note: PRIVATE-NOTE\nexpert: databases");
+		// A new style or an override leaves the system prompt's bytes alone; the user's words arrive as typed.
+		expect(overridden).toBe(filled);
+		expect(out.chats.main[2].calls[0].raw.some((raw) => JSON.parse(raw).role === "user" && raw.includes("Draw the comparison as a bar chart this time."))).toBe(true);
+		expect(changed).toContain("newcomer: databases");
+		expect(off).not.toMatch(/databases|PRIVATE-NOTE|silently check it/);
+		// Without system messages, every call up to the compaction is the whole one before it plus more: no line is rewritten.
+		const talk = (call: Call) => call.raw.filter((raw) => !["system", "developer"].includes(JSON.parse(raw).role));
+		const extended = (calls: Call[], read: (call: Call) => string[]) => calls.slice(1).map((call, index) => read(calls[index]).every((message, at) => read(call)[at] === message));
+		expect(extended(out.chats.main.slice(0, 6).flatMap(({ calls }) => calls), talk)).toEqual(Array(11).fill(true));
+		// A topic fold cuts the prefix once, where it takes messages out, and the next line still asks.
+		const fold = out.chats.fold.flatMap(({ calls }) => calls);
+		expect(extended(fold, (call) => call.raw).filter((held) => !held)).toHaveLength(1);
+		expect(new Set(fold.flatMap((call) => call.meters.map(said)))).toEqual(new Set(["check"]));
+		// Someone else's code: the check, without the private note. A subagent answers its parent: neither.
+		expect(fresh("foreign")).toEqual([["check", "check"]]);
+		expect(system(out.chats.foreign[0].calls[0])[0]).not.toContain("PRIVATE-NOTE");
+		const child = out.chats.parent[0].calls.filter((call) => call.model === "fake-text");
+		expect(child.flatMap((call) => call.meters.map(said))).toEqual([null]);
+		expect(system(child[0])[0]).not.toContain("silently check it");
+		expect(out.shown).not.toContain("check the current user profile");
+	});
+
+	it("appends a changed profile where the model takes system updates in place, and says so when it is gone", () => {
+		type Call = { raw: string[]; meters: string[] };
+		const turns = output<{ chats: Record<string, { calls: Call[] }[]> }>("profile-check").chats.inplace;
+		const calls = turns.flatMap((turn) => turn.calls);
+		// Nothing already sent changes, the system prompt included: the cache holds, and so the old profile stays above.
+		calls.slice(1).forEach((call, index) => expect(call.raw.slice(0, calls[index].raw.length)).toEqual(calls[index].raw));
+		const updates = turns.map(({ calls: [call] }) => call.raw.filter((raw) => JSON.parse(raw).role === "system").slice(1));
+		expect(updates.map((each) => each.length)).toEqual([0, 1, 2]);
+		expect(updates[2][0]).toContain("expert: databases");
+		expect(updates[2][1]).not.toContain("databases");
+		expect(turns.map(({ calls: [call] }) => call.meters[call.meters.length - 1].split(" · ").pop())).toEqual([PROFILE_CHECK_REMINDER, PROFILE_CHECK_REMINDER, PROFILE_GONE_REMINDER]);
 	});
 
 	it("tells the time of every call, the date once a day, the turn's length and when a coordinator's user was last there", () => {

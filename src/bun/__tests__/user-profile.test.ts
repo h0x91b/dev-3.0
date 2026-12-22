@@ -6,7 +6,10 @@ import {
 	emptyUserProfile,
 	parseTopicName,
 	parseUserProfile,
+	PROFILE_CHECK_REMINDER,
+	PROFILE_GONE_REMINDER,
 	PROFILE_SECTION_LIMIT,
+	profileReminder,
 	profilePromptSection,
 	userProfileView,
 	withoutProfileSection,
@@ -111,7 +114,7 @@ describe("the block in a starting prompt", () => {
 	it("carries levels and preferences but never another agent's reason", () => {
 		const text = profilePromptSection(profile, { foreignCode: false });
 		expect(text).toContain("expert: databases");
-		expect(text).toContain("Answers: short.\nComparisons: as a table.\nTheir own note: risk first");
+		expect(text).toContain("Answers: short.\nComparisons: as a table, even where another rule suggests a chart.\nTheir own note: risk first");
 		expect(text).not.toContain("isolation levels");
 	});
 
@@ -125,9 +128,31 @@ describe("the block in a starting prompt", () => {
 		expect(JSON.stringify(view)).not.toMatch(/risk first|isolation levels/);
 	});
 
+	it("asks for a check before every reply only when there is something to check", () => {
+		const own = profilePromptSection(profile, { foreignCode: false });
+		for (const text of [own, profilePromptSection(profile, { foreignCode: true }), profilePromptSection(recorded(), { foreignCode: false })]) {
+			expect(text.match(/Before every reply to the user, silently check it/g)).toHaveLength(1);
+			expect(profileReminder(text, [])).toBe(PROFILE_CHECK_REMINDER);
+		}
+		expect(own).toContain("The user's explicit current instructions beat the profile; its preferences beat general style and format rules; the chosen reply style decides the rest.");
+		expect(own).toContain("never facts, warnings or permissions");
+		const empty = profilePromptSection(emptyUserProfile(), { foreignCode: false });
+		expect(empty).toContain("Nothing recorded yet.");
+		expect(empty).not.toContain("silently check it");
+		for (const text of [empty, undefined]) {
+			expect(profileReminder(text, ["reply style Rich"])).toBeNull();
+			expect(profileReminder(text, [`reply style Rich · ${PROFILE_CHECK_REMINDER}`, "reply style Rich"])).toBe(PROFILE_GONE_REMINDER);
+		}
+	});
+
 	it("is empty when the profile is off", () => {
 		expect(profilePromptSection({ ...profile, enabled: false }, { foreignCode: false })).toBe("");
 		expect(userProfileView({ ...profile, enabled: false }, { foreignCode: false })).toEqual({ enabled: false, topics: [] });
+	});
+
+	it("keeps room for topics beside the longest preferences", () => {
+		const set = applyProfileEdit(recorded(), { type: "preferences", preferences: { length: "detailed", tables: true, note: "n".repeat(500) } }, 0, "");
+		expect(PROFILE_SECTION_LIMIT - profilePromptSection(set, { foreignCode: false }).length).toBeGreaterThan(450);
 	});
 
 	it("stays under its cap by leaving out the oldest topics, and says how many", () => {
