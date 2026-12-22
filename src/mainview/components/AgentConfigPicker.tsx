@@ -379,6 +379,12 @@ function AgentConfigPicker({
 	useEffect(() => cancelFavoriteSwitch, []);
 	const launchingNow = useRef(launching);
 	launchingNow.current = launching;
+	const answerAfterLaunch = useRef<(() => void) | null>(null);
+	useEffect(() => {
+		if (launching) return;
+		answerAfterLaunch.current?.();
+		answerAfterLaunch.current = null;
+	}, [launching]);
 	// Favorites on other harnesses' live models need those harnesses' lists too: for their names, and to check on apply.
 	const otherLiveModels = useLiveModelsByAgent(
 		showFavorites && favMenuOpen
@@ -624,8 +630,7 @@ function AgentConfigPicker({
 		const known = targetIn(harnessAccounts);
 		if (harnessAccounts && !known) return false;
 		const ticket = ++switchingFavorite.current;
-		// A launch already sent the old selection: changing it now would announce a switch that launch never used.
-		const stale = () => ticket !== switchingFavorite.current || launchingNow.current;
+		const stale = () => ticket !== switchingFavorite.current;
 		const resolveSwitch = async () => {
 			// Accounts still loading, or their read failed: that is not "no account serves it", so ask again.
 			const target = known ?? targetIn(await api.request.listHarnessAccounts({}));
@@ -642,9 +647,14 @@ function AgentConfigPicker({
 				return null;
 			})
 			.then((found) => {
-				if (stale()) return;
-				if (found) applySwitched.current(fav, found.target, found.listed);
-				else toast.info(t("launch.favoriteModelUnavailable", { model: selectorModelName(fav.selector) }));
+				const settle = () => {
+					if (stale()) return;
+					if (found) applySwitched.current(fav, found.target, found.listed);
+					else toast.info(t("launch.favoriteModelUnavailable", { model: selectorModelName(fav.selector) }));
+				};
+				// A launch being sent has the old selection: the answer waits, and counts only if that launch fails.
+				if (launchingNow.current) answerAfterLaunch.current = settle;
+				else settle();
 			});
 		return true;
 	}
@@ -653,6 +663,12 @@ function AgentConfigPicker({
 	// A ref, so the answer acts on the props of the render it arrives in.
 	const applySwitched = useRef<(fav: SwitchingFavorite, target: { id: string; label: string }, listed: { selector: string; name?: string }) => void>(() => {});
 	applySwitched.current = (fav, target, listed) => {
+		// The account can be removed or signed out while its list was loading.
+		const provider = liveSelectorRef(fav.selector)?.provider;
+		if (harnessAccounts && !harnessAccounts.accounts.some((a) => a.id === target.id && a.signIns.some((s) => s.provider === provider))) {
+			toast.info(t("launch.favoriteModelUnavailable", { model: selectorModelName(fav.selector) }));
+			return;
+		}
 		modelPickedByHand.current = true;
 		appliedFavorite.current = { agentId: fav.agentId, selector: listed.selector, replaced: null };
 		emitSelection(fav.agentId, liveModelConfigId(fav.presetId, listed.selector));

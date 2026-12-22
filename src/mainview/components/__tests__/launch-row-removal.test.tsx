@@ -188,11 +188,23 @@ describe.each(dialogs)("$name - a favorite waiting on another account, and remov
 		expect(mocks.toastInfo).not.toHaveBeenCalled();
 	});
 
+	it("does not apply an account removed while its list was loading", async () => {
+		const { user, sent } = await openWithRows(1);
+		await applyFavoriteInOnlyRow(user);
+		const { accounts } = await mocks.listHarnessAccounts();
+		mocks.listHarnessAccounts.mockResolvedValue({ accounts: [accounts[0]], defaultId: "acct-bedrock" });
+		await act(async () => void window.dispatchEvent(new CustomEvent("rpc:harnessAccountsChanged")));
+		await releaseOpusList();
+		await waitFor(() => expect(mocks.toastInfo).toHaveBeenCalledWith(expect.stringContaining("not available on this account")));
+		await user.click(screen.getByRole("button", { name: launch }));
+		expect(sent()[0].configId).toBe(astraConfig);
+	});
+
 	it.each(["still loading", "failed"])("applies a favorite clicked while the account list is %s", async (state) => {
 		const accounts = await mocks.listHarnessAccounts();
 		mocks.listHarnessAccounts.mockReset().mockResolvedValue(accounts);
 		// Both the picker and the dialog's launch gate read the list on open.
-		for (let i = 0; i < 2; i++) mocks.listHarnessAccounts.mockReturnValueOnce(state === "failed" ? Promise.reject(new Error("offline")) : new Promise(() => {}));
+		for (let i = 0; i < 2; i++) mocks.listHarnessAccounts.mockImplementationOnce(() => (state === "failed" ? Promise.reject(new Error("offline")) : new Promise(() => {})));
 		const { user, sent } = await openWithRows(1);
 		await applyFavoriteInOnlyRow(user);
 		await releaseOpusList();
@@ -209,4 +221,21 @@ describe.each(dialogs)("$name - a favorite waiting on another account, and remov
 		await user.click(screen.getByRole("button", { name: launch }));
 		expect(sent()[0].configId).toBe(astraConfig);
 	});
+});
+
+it("applies a favorite whose list answered during a launch that then failed", async () => {
+	let fail: (error: Error) => void = () => {};
+	mocks.spawnVariants.mockReturnValue(new Promise((_, reject) => (fail = reject)));
+	const user = userEvent.setup();
+	dialogs[0].open();
+	await screen.findByLabelText("Effort");
+	await user.click(screen.getByRole("button", { name: "Favorites" }));
+	await user.click(await screen.findByRole("menuitemradio", { name: /opus/i }));
+	await user.click(screen.getByRole("button", { name: "Launch" }));
+	await releaseOpusList();
+	expect(mocks.toastInfo).not.toHaveBeenCalled();
+	await act(async () => fail(new Error("boom")));
+	await waitFor(() => expect(mocks.toastInfo).toHaveBeenCalledWith(expect.stringContaining("Switched to the Claude Max"), expect.anything()));
+	await user.click(screen.getByRole("button", { name: "Launch" }));
+	expect(mocks.spawnVariants.mock.calls[1][0].variants[0]).toMatchObject({ configId: opusConfig, accountId: "acct-max", harnessThinkingLevel: "medium" });
 });
