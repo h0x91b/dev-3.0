@@ -26,6 +26,9 @@ prototype in `src/bun/prototypes/user-profile/` shows two synthetic agents shari
 | Default state | On for everyone. The first notification explains what the profile is and where to turn it off | More people see the benefit |
 | Ageing | None. A record lives until someone changes or deletes it | Simplest rule |
 | Notifications when many records change | One per change, never merged | Full transparency |
+| Scale | Three levels. Newcomer: background and terms explained. Working: a normal answer. Expert: only the point | Each level clearly changes the answer |
+| Topics | Agents name them, reusing an existing topic when one fits. The person can merge topics in Settings | Fits any profession without a pile of near-duplicates |
+| Place in Settings | Its own category, "Profile", with a user icon | It is on for everyone and changes by itself, so it must be easy to find |
 
 ## Risks
 
@@ -67,3 +70,6 @@ prototype in `src/bun/prototypes/user-profile/` shows two synthetic agents shari
 - **Off until the person agrees (recommended, not chosen):** no surprise, fewer users.
 - **Agent records expire after half a year (recommended, not chosen):** self-cleaning, one more rule to explain.
 - **Merge notifications within a few minutes (recommended, not chosen), or a daily summary:** calmer, less direct.
+- **Two or five levels:** two leave no middle; agents cannot tell five apart reliably.
+- **A fixed topic list, or topics only the person creates:** cannot foresee other professions, or stays empty.
+- **A section inside Agents or Accounts:** easy to miss; accounts already means model subscriptions.
