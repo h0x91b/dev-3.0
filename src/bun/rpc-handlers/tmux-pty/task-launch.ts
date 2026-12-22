@@ -22,9 +22,10 @@ import { loadSettings } from "../../settings";
 import { getUserShell } from "../../shell-env";
 import { agentInstallCommand } from "../../../shared/agent-install";
 import { AgentNotInstalledError, launchBinaryFor, resolveAgentLaunchBinary } from "../../agent-launch-availability";
-import { setupAgentHooks } from "../../agent-hooks";
+import { claudeModFlag, setupAgentHooks } from "../../agent-hooks";
 import { dropClaudeInboxLinkOf } from "../../../shared/claude-inbox";
 import { CLAUDE_STATUSLINE_SETTINGS_PATH } from "../../rate-limit-monitor";
+import { noteClaudeModLaunch } from "../../claude-mod-launch";
 import { quoteIfUnsafe } from "../../../shared/agent-adapters/shell";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
 import { tmux, DEFAULT_TMUX_SOCKET, TmuxError, taskSessionName } from "../../tmux";
@@ -330,15 +331,23 @@ export async function applyAgentHooksToCommand(
 			next = next.replace(managedArg, () => swapped);
 		}
 		const hookFlag = launch?.flag;
-		if (!hookFlag) return next;
+		if (!hookFlag) {
+			noteClaudeModLaunch(next, launch?.modRefused);
+			return next;
+		}
 		// Codex gets a bare flag by design: its hook definitions live in the user's
 		// config.toml, because the payload that used to travel here as
 		// `-c hooks={...}` never survived the Windows command line. omp gets
 		// `--hook <path>` — one short path to the generated extension.
 		const firstSeparator = next.search(/\s/);
-		if (firstSeparator < 0) return `${next} ${hookFlag}`;
-		return `${next.slice(0, firstSeparator)} ${hookFlag}${next.slice(firstSeparator)}`;
+		const flagged = firstSeparator < 0 ? `${next} ${hookFlag}` : `${next.slice(0, firstSeparator)} ${hookFlag}${next.slice(firstSeparator)}`;
+		noteClaudeModLaunch(flagged);
+		return flagged;
 	} catch (err) {
+		if (agentKey(baseCommand, options?.family) === "claude") {
+			const mod = await claudeModFlag(command.split(/\s/, 1)[0]!, options?.env);
+			noteClaudeModLaunch(command, "modRefused" in mod ? mod.modRefused : "unknown");
+		}
 		log.warn("setupAgentHooks failed (non-fatal)", {
 			worktreePath,
 			error: String(err),
@@ -1288,6 +1297,8 @@ export async function launchColumnAgent(
 		// the default, which routes when the default is Auto.
 		const resolved = await agents.resolveCommandForAgent(agentId, configId, ctx, {
 			skipSystemPrompt: true,
+			// Names the session, so that how it was launched can be looked up when a message is addressed to it.
+			sessionId: crypto.randomUUID(),
 			projectEnv,
 			foreignCode: task.foreignCode,
 			setupPending: task.foreignCode && isSetupPending(task.id),

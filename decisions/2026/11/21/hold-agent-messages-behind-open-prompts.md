@@ -1,5 +1,7 @@
 # Hold agent messages behind open prompts
 
+> Superseded in part on 2026-12-22 by `decisions/2026/12/22/peer-messages-through-the-claude-mod.md`: a Claude session launched with dev3's mod gets peer messages through it, not by this path. Other sessions are unchanged.
+
 ## Context
 
 `dev3 message` typed its text and an Enter into the agent pane after a quiet window, whatever the pane showed. In a Claude permission menu a digit picks a row with no Enter and the Enter approves the highlighted one; in an AskUserQuestion picker the whole message became the user's answer (issue #2342, reproduced live). Agreed design and rejected options: the #2342 spec (prompt-safe delivery, Option A — hook-fed ledger only).

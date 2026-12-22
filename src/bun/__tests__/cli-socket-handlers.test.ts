@@ -232,6 +232,7 @@ vi.mock("../scheduled-message-scheduler", () => ({
 }));
 
 vi.mock("../scheduled-message-author", () => ({
+	paneAgentProcess: vi.fn(async () => null),
 	AGENT_IDENTITY_UNSUPPORTED_DETAIL: "agent identity cannot be verified on Windows yet",
 	captureScheduledMessageAuthor: vi.fn(async (_task: unknown, paneId: string | null) =>
 		paneId ? { paneId, sessionId: "conv-a", paneToken: "gen-1", agentProcess: "101@x" } : null),

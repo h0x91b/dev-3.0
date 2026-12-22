@@ -60,10 +60,10 @@ export function policyForbidsSideloading(files: readonly string[]): boolean {
 
 /**
  * Why a Claude launch goes without the mod. `policy`: the organization forbids it, and nothing may work around that.
- * `unsupported`: not a plain `claude`, a version too old, or a hook CLI of another dev3. `broken`: this Claude refuses the
- * mod's code. `unknown`: it could not be checked.
+ * `unsupported`: not a plain `claude`, or a version too old. `cli`: the `dev3` command the mod calls is missing or another
+ * dev3's. `broken`: this Claude refuses the mod's code. `unknown`: it could not be checked.
  */
-export type ClaudeModRefusal = "policy" | "unsupported" | "broken" | "unknown";
+export type ClaudeModRefusal = "policy" | "unsupported" | "cli" | "broken" | "unknown";
 
 type Env = Record<string, string | undefined>;
 

@@ -139,7 +139,9 @@ function appendLogLine(project: Project, line: string, now: Date): void {
 function withReceipt(row: AgentMessageLogRow, receipts: ReadonlyMap<string, AgentMessageLogReceipt>): AgentMessageLogRow {
 	const receipt = row.messageId ? receipts.get(row.messageId) : undefined;
 	if (!receipt) return row;
-	return { ...row, status: receipt.status, deliveredVia: receipt.deliveredVia, deliveredAt: receipt.at };
+	const { detail: _waiting, reason: _why, ...settled } = row;
+	const kept = receipt.deliveredVia === "hook" ? row : settled;
+	return { ...kept, status: receipt.status, deliveredVia: receipt.deliveredVia, deliveredAt: receipt.at, ...(receipt.detail ? { detail: receipt.detail } : {}) };
 }
 
 /**

@@ -25,6 +25,8 @@ vi.mock("../data", () => ({
 		return { task: makeTask(), result: undefined };
 	}),
 }));
+// The real one asks tmux which process runs in the pane.
+vi.mock("../scheduled-message-author", async (original) => ({ ...(await original<object>()), paneAgentProcess: vi.fn(async () => null) }));
 vi.mock("../agent-message-target", () => ({
 	resolveMainAgentTarget: vi.fn(async () => ({ ok: true, paneId: "%1", author: null })),
 	addressedAgentRefusal: vi.fn(async () => null),

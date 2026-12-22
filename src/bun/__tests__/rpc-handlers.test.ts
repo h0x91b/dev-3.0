@@ -14532,6 +14532,16 @@ describe("column agents and the AWS profile", () => {
 	});
 });
 
+it("launchColumnAgent names every agent's session, so a message to it can find how it was launched", async () => {
+	vi.clearAllMocks();
+	vi.mocked(agents.resolveCommandForAgent).mockResolvedValue({ command: "claude", extraEnv: {} } as never);
+	const task = makeTask({ status: "review-by-ai", worktreePath: "/tmp" });
+	for (let i = 0; i < 2; i++) await launchColumnAgent(makeProject(), task, { agentId: "builtin-claude", configId: "c", prompt: "review" } as never, { paneTitle: "AI Review" }).catch(() => undefined);
+	const ids = vi.mocked(agents.resolveCommandForAgent).mock.calls.map((call) => call[3]?.sessionId);
+	expect(ids).toEqual([expect.stringMatching(/^[0-9a-f-]{36}$/), expect.stringMatching(/^[0-9a-f-]{36}$/)]);
+	expect(new Set(ids).size).toBe(2);
+});
+
 describe("resume reuses the AWS profile a pane launched with", () => {
 	beforeEach(() => vi.clearAllMocks());
 

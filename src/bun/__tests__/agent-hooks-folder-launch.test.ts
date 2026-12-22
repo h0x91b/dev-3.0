@@ -11,6 +11,7 @@ vi.mock("../codex-config", () => ({
 vi.mock("../cursor-hooks", () => ({
 	writeCursorHooks: vi.fn(async () => ({ status: "installed", path: "/unused/hooks.json" })),
 }));
+vi.mock("../claude-version", () => ({ detectClaudeVersion: vi.fn(async () => ({ major: 2, minor: 1, patch: 0 })) }));
 vi.mock("../logger", () => ({
 	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));

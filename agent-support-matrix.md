@@ -2,7 +2,7 @@
 
 Feature compatibility across supported AI coding agents.
 
-Last updated: 2026-11-03
+Last updated: 2026-12-22
 
 > **This matrix is now an interface, not prose.** The per-agent launch/trust/
 > hooks/skill differences live behind one `AgentAdapter` per agent
@@ -79,6 +79,7 @@ The **"No agent" mark** for an agent that exited to a shell is tmux-only: the na
 | **Extra agent exit** (`dev3 agent exit`, `src/bun/extra-agent-exit.ts`) — waits for the pane's turn-end hook (`Stop`), types the quit command, closes the pane; no turn-end hook within 5 min or no quit command → hard close without typing; a pane resumed with no prompt counts as idle when its agent has turn hooks, and `--now` skips the wait for an agent with no reported turn (types the quit command; a reported turn still runs to its end); on Windows nothing can be typed, so the pane closes right after `Stop` | `/exit` after `Stop` | `/exit` after `Stop` | `/quit` after `Stop` | Hard close after 5 min — no turn-end hook | Hard close after 5 min — no turn-end hook | `/exit` after `Stop` | Hard close after `Stop` — no quit command | `/quit` after `Stop` | `/quit` after `Stop` (agy's own quit command) |
 | **Agent exit report** (launch wrapper → `dev3 hook agent-exited`) | Yes — keyed by the pre-assigned session id: exit before `SessionStart` (any code) or a non-zero exit moves an in-progress card to Has Questions with an attention badge | Yes — exit-only, keyed by a per-launch id: a non-zero exit moves the card | Yes — exit-only (same) | Yes — exit-only (same) | Yes — exit-only (same) | Yes — exit-only (same) | Yes — exit-only (same) | Yes — exit-only (same) | Yes — exit-only (same) |
 | **Recent task notes at session start** (5 newest, ≤6000 chars, `dev3 note recent`) | Automatic — `SessionStart` hook on `startup`/`clear`/`compact` + `!` injection on every `/dev3` load | — | Automatic on `startup` only (existing `SessionStart` hook answers `additionalContext`); after `/clear` or resume the skill only *instructs* `dev3 note recent` | — | — | — (follow-up: its `sessionStart` already returns `additionalContext`) | — | — | — |
+| **Peer `dev3 message` without typing** (`src/bun/claude-peer-delivery.ts`) | Yes, 2.1.352+, sessions launched with dev3's mod: the mod submits it, scheduled messages included, and it is never typed; refused with the reason where a policy or a failed launch check kept the mod out. Older Claude sessions keep the two rows on held messages. See [peer-messages-through-the-claude-mod](decisions/2026/12/22/peer-messages-through-the-claude-mod.md) | No | No | No | No | No | No | No | No |
 | **Held `dev3 message` at the next tool call** (hook mailbox) | Yes, tmux backend: `PostToolUse` drains it as `additionalContext` | No hook (its `additional_context` rides the tool output and is ignored). A second Enter steers the queued message into the running turn — see [steer queued follow-ups](decisions/2026/11/19/cursor-steer-queued-follow-ups.md) | No (follow-up if its `PostToolUse` accepts `additionalContext`) | No | No | No | No (follow-up through the status extension) | No (follow-up through the extension) | No |
 | **dev3 artifact starter** | Yes (`DEV3_ARTIFACT_TEMPLATE_DIR`, restored by `dev3 artifact-template`) | Yes | Yes | Yes | Yes | Yes | Yes | Yes |
 

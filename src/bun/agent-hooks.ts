@@ -228,12 +228,15 @@ export async function setupAgentHooks(
  * Lets dev3 hand messages to this Claude session. With any doubt the session runs as it always did, and `modRefused` says
  * why messages cannot get there.
  */
-async function claudeModFlag(command: string, env?: Record<string, string>): Promise<{ flag: string } | { modRefused: ClaudeModRefusal }> {
+export async function claudeModFlag(command: string, env?: Record<string, string>): Promise<{ flag: string } | { modRefused: ClaudeModRefusal }> {
 	const binary = command.trim().split(/\s+/)[0] ?? "";
 	if (!/(^|[\\/])claude(\.exe)?$/.test(binary)) return { modRefused: "unsupported" };
 	try {
-		if (!(await hookCliSupports(CLAUDE_INBOX_TAKE))) return { modRefused: "unsupported" };
-		if (!isCliVersionAtLeast(await detectClaudeVersion(binary), parseCliVersion(CLAUDE_MOD_MIN_VERSION)!)) return { modRefused: "unsupported" };
+		// A probe that timed out does not make a Claude old, and one timeout must not cost the session its messages.
+		const version = (await detectClaudeVersion(binary)) ?? (await detectClaudeVersion(binary));
+		if (!version) return { modRefused: "unknown" };
+		if (!isCliVersionAtLeast(version, parseCliVersion(CLAUDE_MOD_MIN_VERSION)!)) return { modRefused: "unsupported" };
+		if (!(await hookCliSupports(CLAUDE_INBOX_TAKE))) return { modRefused: "cli" };
 		const lifecycleShadow = (await loadSettings()).claudeLifecycleShadow === true && (await hookCliSupports(CLAUDE_LIFECYCLE_REPORT));
 		// The launch prompt's own hook comes before the session's first report.
 		if (lifecycleShadow) setClaudeLifecycleShadow(true);

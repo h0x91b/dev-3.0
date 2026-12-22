@@ -31,6 +31,8 @@ vi.mock("../data", () => ({
 		return { task: board.parent, result: undefined };
 	}),
 }));
+// The real one asks tmux which process runs in the pane.
+vi.mock("../scheduled-message-author", async (original) => ({ ...(await original<object>()), paneAgentProcess: vi.fn(async () => null) }));
 vi.mock("../agent-message-target", () => ({
 	resolveMainAgentTarget: vi.fn(async () => ({ ok: true, paneId: "%1", author: null })),
 	addressedAgentRefusal: vi.fn(async () => null),
@@ -194,7 +196,9 @@ describe("a held terminal wake is checked again when it is released", () => {
 	const author = { paneId: "%1", sessionId: "s1", paneToken: "tok", agentProcess: { pid: 42, startedAt: "x" } };
 	/** Deliver into the hold, then return the release check the hold would run before typing. */
 	async function heldVerify(): Promise<() => Promise<string | null>> {
-		vi.mocked(resolveMainAgentTarget).mockResolvedValueOnce({ ok: true, paneId: "%1", author } as never);
+		// Read twice: to choose the way (terminal or Claude's mod), then to hold it.
+		const target = { ok: true, paneId: "%1", author } as never;
+		vi.mocked(resolveMainAgentTarget).mockResolvedValueOnce(target).mockResolvedValueOnce(target);
 		board.parent = coordinator(terminal);
 		await boardSaveAndSettle();
 		expect(holdMessageForPane).toHaveBeenCalledTimes(1);

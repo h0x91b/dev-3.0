@@ -21,7 +21,7 @@ import { lastRunHeld, pendingApproval, readLedger } from "./harness/ledger";
 import { paneTurnReport } from "./extra-agent-exit-state";
 import { isCoordinatorTask } from "../shared/types";
 import { isDev3Variant } from "../shared/dev3-agent";
-import { AGENT_PROMPT_QUEUED_FOR_HARNESS } from "../shared/agent-prompt-delivery";
+import { heldOutsideDev3 } from "../shared/agent-prompt-delivery";
 import type { WakeParentState } from "../shared/task-watch-wake";
 import * as data from "./data";
 import { primaryChat } from "./harness-sender";
@@ -132,8 +132,8 @@ export async function deliverWake(
 		releaseCheck: { verify: () => wakeReleaseRefusal(ref), onRefused: attempt.onDropped },
 	});
 	const status = delivery.status === "not-delivered" ? "unconfirmed" : delivery.status;
-	// A conversation's inbox is on disk; a held terminal message lives in memory until the pane goes quiet.
-	const durable = delivery.status !== "held" || delivery.reason === AGENT_PROMPT_QUEUED_FOR_HARNESS;
+	// A conversation's inbox is on disk, and Claude keeps its own queue; a held terminal message lives in memory until the pane goes quiet.
+	const durable = delivery.status !== "held" || heldOutsideDev3(delivery);
 	return { status, messageId: delivery.messageId, durable };
 }
 

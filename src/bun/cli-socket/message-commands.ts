@@ -1,4 +1,4 @@
-import { AGENT_PROMPT_HELD_BEHIND_PROMPT, AGENT_PROMPT_QUEUED_FOR_HARNESS } from "../../shared/agent-prompt-delivery";
+import { AGENT_PROMPT_CLAUDE_MOD, AGENT_PROMPT_HELD_BEHIND_PROMPT, AGENT_PROMPT_QUEUED_FOR_HARNESS, AGENT_PROMPT_QUEUED_IN_CLAUDE } from "../../shared/agent-prompt-delivery";
 import { requireMessageSubject } from "../../shared/agent-message-subject";
 import { cancelScheduledMessageByRef, scheduleMessage as scheduleMessageCore, sendMessageImmediately } from "../scheduled-message-scheduler";
 import {
@@ -142,6 +142,7 @@ export const messageHandlers: Record<string, Handler> = {
 			subject,
 			author,
 			externalSender,
+			fromCli: true,
 			...(from ? { from } : {}),
 			...(reminder ? { reminder } : {}),
 		});
@@ -152,6 +153,8 @@ export const messageHandlers: Record<string, Handler> = {
 			...(delivery.detail === undefined ? {} : { detail: delivery.detail }),
 			...(delivery.reason === AGENT_PROMPT_HELD_BEHIND_PROMPT ? { heldBehindPrompt: true } : {}),
 			...(delivery.reason === AGENT_PROMPT_QUEUED_FOR_HARNESS ? { queuedForHarness: true } : {}),
+			...(delivery.reason === AGENT_PROMPT_QUEUED_IN_CLAUDE ? { queuedInClaude: true } : {}),
+			...(delivery.reason === AGENT_PROMPT_CLAUDE_MOD && delivery.status === "delivered" ? { takenByClaude: true } : {}),
 			...(delivery.paneId ? { paneId: delivery.paneId } : {}),
 			...(delivery.agentRole ? { agentRole: delivery.agentRole } : {}),
 			...(delivery.reminder ? { reminder: delivery.reminder } : {}),

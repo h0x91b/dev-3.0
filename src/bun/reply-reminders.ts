@@ -285,8 +285,10 @@ async function reachedSender(sender: Task, message: ScheduledMessage, to: Messag
 /**
  * A message from `from` was accepted for `target`: every running reminder of that exact
  * pair of agents ends. Never throws — the message is already on its way.
+ * `unread`: the message's id while it waits in Claude's own queue, which may still drop it. The reminders are then only
+ * marked, and {@link settleAnsweredReminders} ends or releases them.
  */
-export async function endRemindersAnsweredBy(from: ReplySender, target: Task, to: MessageDestination): Promise<void> {
+export async function endRemindersAnsweredBy(from: ReplySender, target: Task, to: MessageDestination, unread?: string): Promise<void> {
 	try {
 		const project = await data.getProject(target.projectId);
 		const sender = await data.getTask(project, target.id);
@@ -299,9 +301,34 @@ export async function endRemindersAnsweredBy(from: ReplySender, target: Task, to
 			if (await isAwaitedAgent(recipientTask, message.replyReminder!.recipient, from) && await reachedSender(sender, message, to)) answered.add(message.id);
 		}
 		if (answered.size === 0) return;
+		if (unread) return await markAnswered(project, target.id, (m) => answered.has(m.id), unread);
 		const ended = await takeQueued(project, target.id, (m) => answered.has(m.id));
 		log.info("Reply reminders ended by a message back", { taskId: target.id.slice(0, 8), recipient: from.taskId.slice(0, 8), ended: String(ended.length) });
 	} catch (err) {
 		log.warn("Could not match a message against reply reminders", { taskId: target.id.slice(0, 8), error: String(err) });
 	}
+}
+
+async function markAnswered(project: Project, taskId: string, matches: (message: ScheduledMessage) => boolean, by: string | null): Promise<void> {
+	await data.updateTaskWith<void>(project, taskId, (current) => ({
+		updates: {
+			scheduledMessages: (current.scheduledMessages ?? []).map((m) => {
+				if (!m.replyReminder || !matches(m)) return m;
+				const { answeredBy: _before, ...reminder } = m.replyReminder;
+				return { ...m, replyReminder: { ...reminder, ...(by ? { answeredBy: by } : {}) } };
+			}),
+		},
+		result: undefined,
+	}));
+}
+
+/** What became of a reply that waited in Claude's queue: read, it ends the reminders it answered; lost, they count on. */
+export async function settleAnsweredReminders(projectId: string, taskId: string, messageId: string, read: boolean): Promise<void> {
+	await withReminderLock([taskId], async () => {
+		const project = await data.getProject(projectId);
+		const answered = (m: ScheduledMessage) => m.replyReminder?.answeredBy === messageId;
+		if (!(await data.getTask(project, taskId)).scheduledMessages?.some(answered)) return;
+		if (read) await takeQueued(project, taskId, answered);
+		else await markAnswered(project, taskId, answered, null);
+	});
 }
