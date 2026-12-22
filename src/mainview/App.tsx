@@ -245,15 +245,22 @@ function launchBatchRow(request: AgentLaunchRequest, batch: ApprovalBatch): Omit
 
 function App() {
 	const [state, dispatch] = useAppState();
-	// Tasks can change while the app is closed: a restored badge of a task no longer active
-	// (finished, deleted, back in To Do) goes, as a restart dropped it before.
-	const restoredBellCounts = useRef(state.bellCounts);
+	// Tasks can change while the app is closed: a restored badge of a task that is no longer
+	// active (finished, deleted, back in To Do) is dropped once at startup.
+	const restoredBells = useRef(state);
 	useEffect(() => {
-		const taskIds = [...restoredBellCounts.current.keys()];
-		if (taskIds.length === 0) return;
-		api.request.getAllProjectTasks()
-			.then((results) => dispatch({ type: "reconcileRestoredBells", taskIds, activeTasks: results.flatMap((r) => r.tasks) }))
-			.catch((err) => console.error("Failed to reconcile restored attention badges:", err));
+		const restored = restoredBells.current;
+		if (restored.bellCounts.size === 0) return;
+		let cancelled = false;
+		startupRead("tasks behind attention badges", () => api.request.getAllProjectTasks(), { isCancelled: () => cancelled })
+			.then((results) => {
+				if (cancelled) return;
+				dispatch({ type: "reconcileRestoredBells", restored, activeTasks: results.flatMap((result) => result.tasks) });
+			})
+			.catch(ignoreStartupReadFailure);
+		return () => {
+			cancelled = true;
+		};
 	}, [dispatch]);
 	const handleToastOverflow = useCallback((entry: ToastEntry) => {
 		if (!entry.taskId) return;

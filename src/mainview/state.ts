@@ -399,7 +399,7 @@ export type AppAction =
 	| { type: "addBell"; taskId: string; reason?: string; force?: boolean; source?: "question" | "offer" }
 	| { type: "clearBell"; taskId: string }
 	| { type: "removeBellReason"; taskId: string; reason: string }
-	| { type: "reconcileRestoredBells"; taskIds: string[]; activeTasks: Task[] }
+	| { type: "reconcileRestoredBells"; restored: BellMaps; activeTasks: Task[] }
 	| { type: "setPorts"; taskId: string; ports: PortInfo[] }
 	| { type: "clearPorts"; taskId: string }
 	| { type: "setDevServer"; summary: DevServerSummary }
@@ -829,7 +829,14 @@ function reduceBoard(state: AppState, action: AppAction): AppState {
 		}
 		case "reconcileRestoredBells": {
 			const active = new Map(action.activeTasks.map((task) => [task.id, task]));
-			return action.taskIds.reduce((next, taskId) => {
+			const { restored } = action;
+			return [...restored.bellCounts.keys()].reduce((next, taskId) => {
+				// A badge cleared or raised since the restore is newer than this answer.
+				const untouched = next.bellCounts.get(taskId) === restored.bellCounts.get(taskId)
+					&& next.bellReasons.get(taskId) === restored.bellReasons.get(taskId)
+					&& next.questionBells.get(taskId) === restored.questionBells.get(taskId)
+					&& next.offerBells.get(taskId) === restored.offerBells.get(taskId);
+				if (!untouched) return next;
 				const task = active.get(taskId);
 				return task ? dropQuestionBell(next, task) : dropBell(next, taskId);
 			}, state);
@@ -885,13 +892,12 @@ export function canGoForward(state: AppState): boolean {
 export function useAppState() {
 	const store = useReducer(reducer, initialState, (state) => ({ ...state, ...readAttentionBadges(MAX_ATTENTION_REASONS) }));
 	const { bellCounts, bellReasons, questionBells, offerBells } = store[0];
-	// An unchanged mount writes nothing, so a value from another version is not wiped.
-	const skipMountWrite = useRef(true);
+	// The first render's maps are never written back, so a value from another version survives.
+	// Compared by reference: StrictMode runs the effect twice.
+	const mounted = useRef(store[0]);
 	useEffect(() => {
-		if (skipMountWrite.current) {
-			skipMountWrite.current = false;
-			return;
-		}
+		const first = mounted.current;
+		if (bellCounts === first.bellCounts && bellReasons === first.bellReasons && questionBells === first.questionBells && offerBells === first.offerBells) return;
 		writeAttentionBadges({ bellCounts, bellReasons, questionBells, offerBells });
 	}, [bellCounts, bellReasons, questionBells, offerBells]);
 	return store;

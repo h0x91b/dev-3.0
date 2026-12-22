@@ -1,4 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
+import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task, TaskStatus } from "../../shared/types";
 import { ATTENTION_BADGES_KEY, readAttentionBadges, writeAttentionBadges } from "../attention-badge-storage";
@@ -104,18 +105,27 @@ describe("attention badges across restarts", () => {
 		expect(run().bellCounts.get("t1")).toBe(3);
 	});
 
-	it("writes nothing on mount, so another version's value survives an unchanged run", () => {
+	it("writes nothing on a StrictMode mount, and still writes a real change", () => {
 		const newer = JSON.stringify({ version: 2 });
 		store(newer);
-		run();
+		const app = renderHook(() => useAppState(), { wrapper: StrictMode });
 		expect(localStorage.getItem(ATTENTION_BADGES_KEY)).toBe(newer);
+
+		act(() => app.result.current[1]({ type: "addBell", taskId: "t1" }));
+		expect(read().bellCounts.get("t1")).toBe(1);
+		app.unmount();
 	});
 
-	const reconcile = (taskIds: string[], activeTasks: Task[]) =>
-		run(({ result }) => act(() => result.current[1]({ type: "reconcileRestoredBells", taskIds, activeTasks })));
+	/** A run whose startup answer arrives after `before` happened. */
+	const reconcile = (activeTasks: Task[], before: (dispatch: ReturnType<typeof useAppState>[1]) => void = () => {}) =>
+		run(({ result }) => {
+			const restored = result.current[0];
+			act(() => before(result.current[1]));
+			act(() => result.current[1]({ type: "reconcileRestoredBells", restored, activeTasks }));
+		});
 
 	it("reconcile drops the badge of a task that is no longer active", () => {
-		const state = reconcile(["t1"], [task("t2", "in-progress")]);
+		const state = reconcile([task("t2", "in-progress")]);
 		expect(state.bellCounts.size).toBe(0);
 		expect(state.bellReasons.size).toBe(0);
 		expect(state.questionBells.size).toBe(0);
@@ -123,7 +133,7 @@ describe("attention badges across restarts", () => {
 	});
 
 	it("reconcile takes only the questions share off a task that stopped waiting", () => {
-		const state = reconcile(["t1"], [task("t1", "in-progress")]);
+		const state = reconcile([task("t1", "in-progress")]);
 		expect(state.bellCounts.get("t1")).toBe(1);
 		expect(state.bellReasons.get("t1")).toEqual(["Need DB credentials"]);
 		expect(state.questionBells.size).toBe(0);
@@ -133,13 +143,22 @@ describe("attention badges across restarts", () => {
 	it("reconcile keeps the maps of a task still waiting", () => {
 		run(({ result }) => {
 			const before = result.current[0];
-			act(() => result.current[1]({ type: "reconcileRestoredBells", taskIds: ["t1"], activeTasks: [task("t1", "user-questions")] }));
+			act(() => result.current[1]({ type: "reconcileRestoredBells", restored: before, activeTasks: [task("t1", "user-questions")] }));
 			expect(result.current[0]).toBe(before);
 		});
 	});
 
-	it("reconcile leaves a badge it was not asked about", () => {
-		expect(reconcile(["t9"], []).bellCounts.get("t1")).toBe(2);
+	it.each([
+		["inactive", []],
+		["no longer waiting", [task("t1", "in-progress")]],
+	])("reconcile leaves a badge raised after the restore, task %s", (_label, activeTasks) => {
+		const state = reconcile(activeTasks, (dispatch) => {
+			dispatch({ type: "clearBell", taskId: "t1" });
+			dispatch({ type: "addBell", taskId: "t1", reason: WAITING, source: "question" });
+		});
+		expect(state.bellCounts.get("t1")).toBe(1);
+		expect(state.bellReasons.get("t1")).toEqual([WAITING]);
+		expect(state.questionBells.size).toBe(1);
 	});
 
 	it("removeTask keeps the badge, so a task moved to another project stays unread", () => {
