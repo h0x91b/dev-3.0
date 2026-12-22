@@ -1161,6 +1161,19 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(out.usage.replies).toBe(3);
 	});
 
+	it("gives the next turn the skills the composer lists, and resends an unchanged folder's prefix byte for byte", () => {
+		type Sent = { system: string; raw: string[]; listed: string[] };
+		const { first, unchanged, added, removed } = output<{ skillRefresh: Record<"first" | "unchanged" | "added" | "removed", Sent> }>("composer-commands").skillRefresh;
+		const inPrompt = (sent: Sent) => [...sent.system.matchAll(/<name>(.*?)<\/name>/g)].map((match) => match[1]).sort();
+		for (const sent of [first, unchanged, added, removed]) expect(inPrompt(sent)).toEqual([...sent.listed].sort());
+		expect(added.listed).toEqual(["demo-skill", "late-skill"]);
+		expect(added.system).toContain("Edited probe.");
+		expect(removed.listed).toEqual(["demo-skill"]);
+		expect(unchanged.raw.slice(0, first.raw.length)).toEqual(first.raw);
+		// A real change costs the system message alone: the conversation after it is the same.
+		expect(added.raw.slice(1, unchanged.raw.length)).toEqual(unchanged.raw.slice(1));
+	});
+
 	it("lists a reasoning model's effort levels and sends the task's effort, else the account's default even on a resumed session (H8 item 4)", () => {
 		type Effort = { outcome: string; efforts: (string | null)[] };
 		const out = output<{ levels: Record<string, string[] | null>; high: Effort; resumed: Effort; plain: Effort }>("thinking-level");

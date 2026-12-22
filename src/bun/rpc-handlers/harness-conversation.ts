@@ -6,7 +6,7 @@ import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../..
 import { afterChoices, inChoiceOrder } from "../harness/choice-order";
 import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
 import type { HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessThinkingLevel } from "../../shared/harness-conversation";
-import { ACTIVE_STATUSES, type Project, type Task } from "../../shared/types";
+import { ACTIVE_STATUSES, type HarnessSkillList, type Project, type Task } from "../../shared/types";
 import * as data from "../data";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { type Dev3Mode, isDev3Variant } from "../../shared/dev3-agent";
@@ -14,7 +14,7 @@ import { dev3FallbackAccount } from "../../shared/harness-accounts";
 import { type ConversationDeps, HarnessConversations } from "../harness/conversation";
 import { chunkPiVersion } from "../harness/account-worker";
 import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns } from "../harness/accounts";
-import { listHarnessSkills } from "../harness/skills";
+import { readHarnessSkillList } from "../harness/skills";
 import { dev3ModelOrder, type AgentLiveModels, type LiveModel } from "../../shared/agent-live-models";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
 import { readWorktreeImage } from "../harness/worktree-image";
@@ -443,9 +443,9 @@ export const harnessConversationHandlers = {
 		if (!plainId(params.subagentId) || (params.entryId !== undefined && !plainId(params.entryId))) return null;
 		return conversations.subagentTranscript(project, task, params.subagentId, params.entryId);
 	},
-	async listHarnessSkills() {
-		if (!isOwnHarnessEnabled()) return [];
-		return listHarnessSkills(undefined, DEV3_HOME);
+	async listHarnessSkills(): Promise<HarnessSkillList> {
+		if (!isOwnHarnessEnabled()) return { scope: "off", skills: [] };
+		return readHarnessSkillList(DEV3_HOME);
 	},
 	async retryHarnessTurn(params: { projectId: string; taskId: string; runId: string }) {
 		const { project, task } = await harnessTask(params);

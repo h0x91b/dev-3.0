@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { harnessSkillsDir, listHarnessSkills } from "../skills";
+import { harnessSkillsDir, listHarnessSkills, readHarnessSkillList, SHARED_SKILL_SCOPE } from "../skills";
 import { harnessLoaderSources } from "../turn";
 import { installHarnessSkills, MANAGED_SKILL_FILES } from "../../agent-skills";
 import { HARNESS_UI_BLOCKS_SKILL_CONTENT } from "../../../shared/harness-ui-blocks-skill";
@@ -31,6 +31,40 @@ describe("listHarnessSkills", () => {
 
 	it("is empty with no skills dir", () => {
 		expect(listHarnessSkills(mkdtempSync(join(tmpdir(), "harness-skills-")))).toEqual([]);
+	});
+});
+
+describe("readHarnessSkillList", () => {
+	const none = () => mkdtempSync(join(tmpdir(), "harness-dev3-home-"));
+
+	it("reads the folder afresh each time: an added, edited and deleted skill shows at once", () => {
+		const dir = home({ tdd: "name: tdd\ndescription: Test first" });
+		const names = () => readHarnessSkillList(none(), dir).skills?.map((skill) => `${skill.name}: ${skill.description}`);
+		expect(names()).toEqual(["tdd: Test first"]);
+		mkdirSync(join(dir, ".agents", "skills", "late"));
+		writeFileSync(join(dir, ".agents", "skills", "late", "SKILL.md"), "---\nname: late\ndescription: New\n---\n");
+		writeFileSync(join(dir, ".agents", "skills", "tdd", "SKILL.md"), "---\nname: tdd\ndescription: Edited\n---\n");
+		expect(names()).toEqual(["late: New", "tdd: Edited"]);
+		rmSync(join(dir, ".agents", "skills", "tdd"), { recursive: true });
+		expect(names()).toEqual(["late: New"]);
+	});
+
+	it("skips a broken link, as pi does, and calls a missing folder empty rather than failed", () => {
+		const dir = home({ tdd: "name: tdd\ndescription: Test first" });
+		symlinkSync(join(dir, "gone"), join(dir, ".agents", "skills", "broken"));
+		expect(readHarnessSkillList(none(), dir).skills?.map((skill) => skill.name)).toEqual(["tdd"]);
+		expect(readHarnessSkillList(none(), none())).toEqual({ scope: SHARED_SKILL_SCOPE, skills: [] });
+	});
+
+	it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("reports a folder it cannot list as failed, with its scope and no path", () => {
+		const dir = home({ tdd: "name: tdd\ndescription: Test first" });
+		const root = join(dir, ".agents", "skills");
+		chmodSync(root, 0o000);
+		try {
+			expect(readHarnessSkillList(none(), dir)).toEqual({ scope: SHARED_SKILL_SCOPE, skills: null, error: "EACCES" });
+		} finally {
+			chmodSync(root, 0o755);
+		}
 	});
 });
 

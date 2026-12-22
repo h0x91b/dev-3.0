@@ -9,6 +9,7 @@ export const COMPOSER_COMMANDS = [
 	{ name: "usage", takesArgs: false, description: "harness.cmdUsage" },
 	{ name: "model", takesArgs: true, description: "harness.cmdModel" },
 	{ name: "thinking", takesArgs: true, description: "harness.cmdThinking" },
+	{ name: "reload-skills", takesArgs: false, description: "harness.cmdReloadSkills" },
 ] as const satisfies readonly { name: string; takesArgs: boolean; description: TranslationKey }[];
 
 export type ComposerCommandName = (typeof COMPOSER_COMMANDS)[number]["name"];
@@ -79,7 +80,7 @@ export function composerSuggestions(query: string, skills: readonly AgentSkillIn
 
 /** A message that is one of the composer's commands, with what follows it. */
 export function parseComposerCommand(text: string): { name: ComposerCommandName; args: string } | null {
-	const match = /^\/([a-z]+)(?:\s+([\s\S]*))?$/.exec(text.trim());
+	const match = /^\/([a-z-]+)(?:\s+([\s\S]*))?$/.exec(text.trim());
 	const command = match && COMPOSER_COMMANDS.find((entry) => entry.name === match[1]);
 	return command ? { name: command.name, args: (match[2] ?? "").trim() } : null;
 }

@@ -10,6 +10,7 @@ import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta, endThinking } from "../useHarnessConversation";
 import { _resetComposerMemory } from "../HarnessComposer";
+import { reloadHarnessSkills } from "../skill-list";
 import { overlayKit } from "../../ui-kit/usePopover";
 import { markSeen, readLastSeen, resetLastSeenForTests, useVisit } from "../last-seen";
 import { APPROVAL_DECISION, questionDecision, showDecision } from "../DecisionDock";
@@ -134,7 +135,7 @@ beforeEach(() => {
 	request.dismissHarnessQuestion.mockResolvedValue({ dismissed: true });
 	request.decideHarnessApproval.mockResolvedValue({ decided: true });
 	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [{ id: "probe", status: "active" }] });
-	request.listHarnessSkills.mockResolvedValue([{ name: "tdd", description: "Test first", source: "agents" }]);
+	request.listHarnessSkills.mockResolvedValue({ scope: "shared", skills: [{ name: "tdd", description: "Test first", source: "agents" }] });
 	request.compactHarnessConversation.mockResolvedValue({ runId: "run-c" });
 	request.listHarnessModels.mockResolvedValue([]);
 	request.getHarnessUsage.mockResolvedValue(NO_USAGE);
@@ -2842,6 +2843,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 			expect.stringMatching(/^\/usage/),
 			expect.stringMatching(/^\/model/),
 			expect.stringMatching(/^\/thinking/),
+			expect.stringMatching(/^\/reload-skills/),
 			expect.stringMatching(/^\/skill:tddTest first/),
 		]);
 		type("/skill:t");
@@ -2873,7 +2875,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 	];
 
 	it("completes a skill at the caret inside a message with the keyboard, keeping the rest of the draft and sending nothing", async () => {
-		request.listHarnessSkills.mockResolvedValue(SKILLS);
+		request.listHarnessSkills.mockResolvedValue({ scope: "shared", skills: SKILLS });
 		renderView();
 		await screen.findByTestId("harness-composer");
 		await waitFor(() => expect(request.listHarnessSkills).toHaveBeenCalled());
@@ -2894,7 +2896,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 	});
 
 	it("completes the mention under the caret with the pointer or Tab in a multiline draft with several mentions", async () => {
-		request.listHarnessSkills.mockResolvedValue(SKILLS);
+		request.listHarnessSkills.mockResolvedValue({ scope: "shared", skills: SKILLS });
 		renderView();
 		await screen.findByTestId("harness-composer");
 		await waitFor(() => expect(request.listHarnessSkills).toHaveBeenCalled());
@@ -2917,7 +2919,7 @@ describe("composer commands and skills (H8 item 6)", () => {
 	});
 
 	it("opens nothing on a slash inside a URL or a path, and Escape still dismisses a mention", async () => {
-		request.listHarnessSkills.mockResolvedValue(SKILLS);
+		request.listHarnessSkills.mockResolvedValue({ scope: "shared", skills: SKILLS });
 		renderView();
 		await screen.findByTestId("harness-composer");
 		await waitFor(() => expect(request.listHarnessSkills).toHaveBeenCalled());
@@ -2945,6 +2947,75 @@ describe("composer commands and skills (H8 item 6)", () => {
 		await waitFor(() => expect(request.compactHarnessConversation).toHaveBeenCalledWith({ ...ids, instructions: "keep the plan" }));
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 		await waitFor(() => expect(input().value).toBe(""));
+	});
+
+	const neverSent = () => {
+		for (const call of ["sendHarnessMessage", "steerHarnessMessage", "queueHarnessMessage", "abortHarnessTurn", "compactHarnessConversation"] as const) expect(request[call]).not.toHaveBeenCalled();
+	};
+	const skillList = (...names: string[]) => ({ scope: "shared", skills: names.map((name) => ({ name, description: name, source: "agents" })) });
+
+	it("runs /reload-skills while the agent works: a warm list is read again and nothing is sent, steered, queued or stopped", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-9" }));
+		renderView();
+		await screen.findByTestId("harness-stop");
+		await waitFor(() => expect(request.listHarnessSkills).toHaveBeenCalledTimes(1));
+		request.listHarnessSkills.mockResolvedValue(skillList("ideation", "tdd-2"));
+		type("/reload-skills");
+		fireEvent.keyDown(input(), { key: "Enter" });
+		await waitFor(() => expect(screen.getByTestId("harness-skills-note")).toHaveTextContent("New: ideation, tdd-2. Removed: tdd. 2 skills available."));
+		expect(input().value).toBe("");
+		expect(screen.getByTestId("harness-stop")).toBeInTheDocument();
+		neverSent();
+		expect(toastInfo).not.toHaveBeenCalled();
+		type("/idea");
+		expect(options()).toEqual([expect.stringMatching(/^\/skill:ideation/)]);
+		expect(screen.getByTestId("harness-skills-note")).toBeEmptyDOMElement();
+	});
+
+	it("says so when a reload finds the same list, or cannot read it and keeps the old one", async () => {
+		renderView();
+		await screen.findByTestId("harness-composer");
+		await waitFor(() => expect(request.listHarnessSkills).toHaveBeenCalledTimes(1));
+		type("/reload-skills");
+		fireEvent.keyDown(input(), { key: "Enter" });
+		await waitFor(() => expect(screen.getByTestId("harness-skills-note")).toHaveTextContent("The list hasn't changed. 1 skill available."));
+		request.listHarnessSkills.mockResolvedValue({ scope: "shared", skills: null, error: "EMFILE" });
+		type("/reload-skills");
+		fireEvent.keyDown(input(), { key: "Enter" });
+		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Couldn't check the skills, so the list may be out of date: EMFILE");
+		type("/tdd");
+		expect(options()).toEqual([expect.stringMatching(/^\/skill:tdd/)]);
+		neverSent();
+	});
+
+	it("keeps words typed after /reload-skills and what is attached, and never turns either into a message", async () => {
+		renderView();
+		await screen.findByTestId("harness-composer");
+		const paste = Array.from({ length: 30 }, (_, line) => `line ${line}`).join("\n");
+		fireEvent.paste(input(), { clipboardData: { files: [], types: ["text/plain"], getData: () => paste } });
+		const chip = await screen.findByTestId("harness-tray-paste");
+		type("/reload-skills then fix it");
+		fireEvent.keyDown(input(), { key: "Enter" });
+		await waitFor(() => expect(screen.getByTestId("harness-skills-note")).toHaveTextContent("1 skill available."));
+		expect(input().value).toBe("then fix it");
+		expect(chip).toBeInTheDocument();
+		// Out of flow, so its going with the first letter does not move the chat.
+		expect(screen.getByTestId("harness-skills-note")).toHaveClass("absolute");
+		neverSent();
+	});
+
+	it("keeps the highlighted row when a refresh lands above it, so Enter picks what the user was on", async () => {
+		renderView();
+		await screen.findByTestId("harness-composer");
+		await waitFor(() => expect(request.listHarnessSkills).toHaveBeenCalledTimes(1));
+		type("/skill:");
+		await waitFor(() => expect(options()).toHaveLength(1));
+		request.listHarnessSkills.mockResolvedValue(skillList("alpha", "tdd"));
+		await act(async () => void (await reloadHarnessSkills(ids.projectId, ids.taskId)));
+		await waitFor(() => expect(options()).toHaveLength(2));
+		expect(within(listbox() as HTMLElement).getByRole("option", { selected: true })).toHaveTextContent("/skill:tdd");
+		fireEvent.keyDown(input(), { key: "Enter" });
+		expect(input().value).toBe("/skill:tdd ");
 	});
 
 	it("keeps /compact in the box and says why when the host refuses it", async () => {
@@ -4463,7 +4534,7 @@ describe("steering a running turn and queueing for after it", () => {
 	});
 
 	it("lets Tab complete an open mention while the agent works, and queues the draft once the picker is closed", async () => {
-		request.listHarnessSkills.mockResolvedValue([{ name: "better-ui", description: "Polish the interface", source: "agents" }]);
+		request.listHarnessSkills.mockResolvedValue({ scope: "shared", skills: [{ name: "better-ui", description: "Polish the interface", source: "agents" }] });
 		request.getHarnessConversation.mockResolvedValue(running());
 		renderView();
 		await screen.findByTestId("harness-stop");
