@@ -54,7 +54,8 @@ const request = vi.hoisted(() => ({
 	releaseRecalledHarnessSteer: vi.fn(),
 }));
 const toastError = vi.hoisted(() => vi.fn());
-vi.mock("../../toast", () => ({ toast: { error: toastError, info: vi.fn(), success: vi.fn() } }));
+const toastInfo = vi.hoisted(() => vi.fn());
+vi.mock("../../toast", () => ({ toast: { error: toastError, info: toastInfo, success: vi.fn() } }));
 
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false, getRpcConnectionState: () => "connected" }));
 
