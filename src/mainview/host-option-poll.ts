@@ -26,10 +26,6 @@ export function hostOptionAnswerPending(): boolean {
 	return awaitingFirstAnswer;
 }
 
-function settleFirstAnswer(): void {
-	awaitingFirstAnswer = false;
-}
-
 function clearAbandonTimer(): void {
 	if (abandonTimer !== null) clearTimeout(abandonTimer);
 	abandonTimer = null;
@@ -45,19 +41,20 @@ function poll(): void {
 		if (asked !== callId) return;
 		callId += 1;
 		inFlight = false;
-		settleFirstAnswer();
+		awaitingFirstAnswer = false;
+		logHostOptionProbeFailure(new Error("probe timed out"));
 	}, PROBE_TIMEOUT_MS);
 	const settle = (down: boolean | null, error?: unknown) => {
 		if (asked !== callId) return;
 		clearAbandonTimer();
 		inFlight = false;
-		settleFirstAnswer();
+		awaitingFirstAnswer = false;
 		// A failed probe says nothing about the key: the hold stays as it was.
 		if (down === null) logHostOptionProbeFailure(error);
 		else noteHostOptionDown(down);
 	};
 	try {
-		probe().then((down) => settle(down === true), (error) => settle(null, error));
+		probe().then((down) => settle(down), (error) => settle(null, error));
 	} catch (error) {
 		settle(null, error);
 	}
@@ -79,7 +76,7 @@ export function setHostOptionPolling(active: boolean): void {
 	clearInterval(timer);
 	timer = null;
 	inFlight = false;
-	settleFirstAnswer();
+	awaitingFirstAnswer = false;
 	dropHostOptionHold();
 }
 

@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HOST_OPTION_POLL_MS, resetHostOptionPoll, setHostOptionProbe } from "../host-option-poll";
-import { HELD_KEY_MAX_MS, isWorkKeyHeld, resetUserInputActivity, userInput } from "../user-input-activity";
+import { HELD_KEY_MAX_MS, isWorkKeyHeld, resetUserInputActivity, setHeldKeyLog, userInput } from "../user-input-activity";
 import { LAUNCH_DIALOG_MAX_WAIT_MS, LAUNCH_DIALOG_SHORT_PAUSE_MS, UNSOLICITED_DIALOG_IDLE_MS, resetUnsolicitedDialogTurn, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
 import { resetArtifactActivity } from "../artifact-activity";
 
@@ -25,9 +25,9 @@ function hostOption(initial: boolean) {
 }
 
 function setDesktopMac(on: boolean) {
-	const win = window as WebviewWindow;
-	if (on) win.__electrobunWebviewId = 1;
-	else Reflect.deleteProperty(win, "__electrobunWebviewId");
+	const webviewWindow = window as WebviewWindow;
+	if (on) webviewWindow.__electrobunWebviewId = 1;
+	else Reflect.deleteProperty(webviewWindow, "__electrobunWebviewId");
 	Object.defineProperty(navigator, "platform", { value: on ? "MacIntel" : "Linux x86_64", configurable: true });
 }
 
@@ -78,7 +78,7 @@ describe("a host that says Option is down", () => {
 		const host = hostOption(false);
 		click();
 		render(<Probe id="launch" boundedWait />);
-		for (let t = 0; t < 20_000; t += 1_000) { await advance(1_000); click(); }
+		for (let elapsed = 0; elapsed < 20_000; elapsed += 1_000) { await advance(1_000); click(); }
 		host.down = true;
 		await advance(HOST_OPTION_POLL_MS);
 		host.down = false;
@@ -185,6 +185,16 @@ describe("when the host is asked", () => {
 		await advance(1_000);
 		expect(calls).toBeGreaterThan(1);
 		expect(isWorkKeyHeld(Date.now())).toBe(true);
+	});
+
+	it("says once in the log that a call timed out", async () => {
+		const lines: string[] = [];
+		setHeldKeyLog((message) => lines.push(message));
+		setHostOptionProbe(() => new Promise<boolean>(() => {}));
+		click();
+		render(<Probe id="secret" />);
+		await advance(5_000);
+		expect(lines).toEqual(["host probe failed"]);
 	});
 
 	it("ignores the late answer of an abandoned call", async () => {

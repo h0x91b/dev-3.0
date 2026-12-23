@@ -12,7 +12,7 @@ vi.mock("../rpc", () => ({
 
 import { heartbeatClientId } from "../heartbeat-client";
 import { api } from "../rpc";
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { onScreen, startRendererHeartbeat } from "../renderer-heartbeat";
 import { resetUserInputActivity } from "../user-input-activity";
 import { queuedAgentRequests, resetUnsolicitedDialogTurn, UNSOLICITED_DIALOG_IDLE_MS, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
@@ -293,11 +293,11 @@ describe("startRendererHeartbeat", () => {
 			window.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltLeft", altKey: true }));
 			const launch = renderHook(() => useUnsolicitedDialogTurn("req-1", true, false, { boundedWait: true }));
 			stop = startRendererHeartbeat("win-a");
-			vi.advanceTimersByTime(30_000);
+			act(() => { vi.advanceTimersByTime(30_000); });
 			window.dispatchEvent(new KeyboardEvent("keyup", { key: "Alt", code: "AltLeft" }));
-			vi.advanceTimersByTime(10_000);
+			act(() => { vi.advanceTimersByTime(10_000); });
 			expect(lastHeld()).toEqual(["req-1"]);
-			vi.advanceTimersByTime(UNSOLICITED_DIALOG_IDLE_MS);
+			act(() => { vi.advanceTimersByTime(UNSOLICITED_DIALOG_IDLE_MS); });
 			expect(lastHeld()).toEqual([]);
 			launch.unmount();
 		});

@@ -1,5 +1,5 @@
 Short: Dialogs wait while Option is held
 
-Agent dialogs no longer open under your hands while you hold Option to dictate, even when the window missed the key press: on macOS the app now asks the system whether Option is physically down while a dialog waits. A Cmd release also no longer forgets a modifier that is still held, and a launch dialog waits the full 15 seconds after a key held for a second or more is released, so dictated text lands first.
+Agent dialogs now wait while the app sees Option held, including when the window missed the key press (on macOS it asks the system while a dialog waits), and for 15 seconds after Option or another long-held key is released, so dictated text lands first. A Cmd release also no longer forgets a modifier that is still held.
 
 Contributed by @diverru (h0x91b/dev-3.0#2856)

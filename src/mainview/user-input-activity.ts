@@ -120,10 +120,10 @@ function stampRelease(now: number): void {
 
 /** A tap or a typed letter is shorter; a dictation hold lasts seconds. */
 const HOLD_RELEASE_MIN_MS = 1_000;
-/** When a key held at least {@link HOLD_RELEASE_MIN_MS} was last let go: dictation pastes its text a few seconds later. 0 = none since load. */
+/** When a key held {@link HOLD_RELEASE_MIN_MS} or more, or the host's Option, was last let go. 0 = none since load. */
 let lastHoldReleaseAt = 0;
 
-/** A release of a hold; `opensWindow` only for one that lasted, so typing never keeps a launch dialog off. */
+/** A release of a hold; `opensWindow` for one that lasted or came from the host, so typing never keeps a launch dialog off. */
 function stampHoldRelease(now: number, opensWindow: boolean): void {
 	if (opensWindow) lastHoldReleaseAt = now;
 	stampRelease(now);
@@ -156,12 +156,8 @@ function releaseKey(e: KeyboardEvent): void {
 		}, "cmd-up", now);
 		return;
 	}
-	const since = heldKeys.get(e.code);
-	if (since === undefined) return;
-	heldKeys.delete(e.code);
-	logHoldEnd(e.code, since, now, "keyup");
 	// An expired hold was already given up on: its late release is not activity.
-	if (now - since < HELD_KEY_MAX_MS) stampHoldRelease(now, now - since >= HOLD_RELEASE_MIN_MS);
+	dropHolds((code) => code === e.code, "keyup", now);
 }
 
 /** An event whose modifier flag is off proves that modifier is up, whatever happened to its `keyup`: that is a release too. */
@@ -212,10 +208,8 @@ function holdKey(e: KeyboardEvent, now: number): void {
 }
 
 /**
- * The OS says whether Option is physically down, which the page may not know. Down adds a
- * hold that keeps its first press time, so the cap counts from there; up drops it and, like a
- * real `keyup`, restarts the quiet window. Sampling jitter hides how long it was held, so any
- * release opens the post-release window.
+ * The OS says whether Option is physically down. Down adds a hold that keeps its first press time
+ * for the cap; up drops it and always opens the post-release window, the held time being unreliable.
  */
 export function noteHostOptionDown(down: boolean): void {
 	const now = Date.now();
@@ -229,7 +223,7 @@ export function noteHostOptionDown(down: boolean): void {
 	if (since === undefined) return;
 	heldKeys.delete(HOST_OPTION);
 	logHoldEnd(HOST_OPTION, since, now, "host-release");
-	if (now - since < HELD_KEY_MAX_MS) stampHoldRelease(now, true);
+	stampHoldRelease(now, true);
 }
 
 /** Nobody is asking the host any more, so its hold means nothing: not a release, the quiet window is not restarted. */

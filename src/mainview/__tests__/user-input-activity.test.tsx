@@ -390,7 +390,8 @@ describe("the host's word that Option is down", () => {
 		expect(isWorkKeyHeld(Date.now())).toBe(false);
 
 		noteHostOptionDown(false);
-		expect(userInput.lastWorkInputAt).toBe(0);
+		expect(userInput.lastWorkInputAt).toBe(Date.now());
+		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(15_000);
 	});
 
 	it("opens the post-release window on any host release, however short the sampled hold, unlike a page key", () => {
@@ -451,7 +452,7 @@ describe("held-key diagnostics", () => {
 
 	it("names why a hold ended: cmd-up, flag-off, blur, cap, host-release", () => {
 		const lines = collect();
-		const endReasons = () => lines.filter((l) => l.message === "hold ended").map((l) => l.extra.reason);
+		const endReasons = () => lines.filter((line) => line.message === "hold ended").map((line) => line.extra.reason);
 
 		down("AltLeft", { altKey: true });
 		up("MetaLeft", { altKey: false });
@@ -465,7 +466,7 @@ describe("held-key diagnostics", () => {
 		noteHostOptionDown(true);
 		noteHostOptionDown(false);
 		expect(endReasons()).toEqual(["cmd-up", "flag-off", "blur", "cap", "host-release"]);
-		expect(lines.some((l) => l.extra.code === "HostOption")).toBe(true);
+		expect(lines.some((line) => line.extra.code === "HostOption")).toBe(true);
 	});
 
 	it("says once that the host probe failed", () => {
@@ -483,7 +484,7 @@ describe("held-key diagnostics", () => {
 		const event = trusted(new KeyboardEvent("keydown", { code: "AltLeft", key: "Alt", altKey: true, bubbles: true }));
 		act(() => { outside.dispatchEvent(event); });
 		act(() => { noteAgentRequestInput(event); });
-		expect(lines.map((l) => l.extra.reason).filter(Boolean)).toEqual(["agent-dialog-reclaim"]);
+		expect(lines.map((line) => line.extra.reason).filter(Boolean)).toEqual(["agent-dialog-reclaim"]);
 		outside.remove();
 	});
 });

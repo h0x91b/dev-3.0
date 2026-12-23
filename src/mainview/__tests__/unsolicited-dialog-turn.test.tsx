@@ -591,7 +591,7 @@ describe("a launch request while the user keeps working in the app", () => {
 });
 
 /**
- * 2026-12-22: dictation pastes its text a few seconds after Option is let go, so a launch dialog
+ * Dictation pastes its text a few seconds after Option is let go, so a launch dialog
  * that opened on the 2 s step (or at the 45 s cap) right after the release swallowed the text.
  */
 describe("a launch request after a held key is released", () => {
@@ -658,7 +658,7 @@ describe("a launch request after a held key is released", () => {
 		advance(2_000);
 		releaseOption();
 		// Clicking every second keeps the 15 s window from ever completing; the release window ends at 17 s.
-		for (let t = 0; t < 22_000; t += 1_000) { click(); advance(1_000); }
+		for (let elapsed = 0; elapsed < 22_000; elapsed += 1_000) { click(); advance(1_000); }
 		expect(screen.queryByRole("dialog")).toBeNull();
 		advance(LAUNCH_DIALOG_SHORT_PAUSE_MS);
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
@@ -673,9 +673,9 @@ describe("a launch request after a held key is released", () => {
 		};
 		typeLetter();
 		render(<Probe id="launch" boundedWait />);
-		for (let t = 0; t < LAUNCH_DIALOG_MAX_WAIT_MS - 400; t += 200) typeLetter();
+		for (let elapsed = 0; elapsed < LAUNCH_DIALOG_MAX_WAIT_MS - 400; elapsed += 200) typeLetter();
 		expect(screen.queryByRole("dialog")).toBeNull();
-		for (let t = 0; t < 1_000; t += 200) typeLetter();
+		for (let elapsed = 0; elapsed < 1_000; elapsed += 200) typeLetter();
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
@@ -683,7 +683,7 @@ describe("a launch request after a held key is released", () => {
 	function clickThenHoldKey(heldMs: number) {
 		click();
 		render(<Probe id="launch" boundedWait />);
-		for (let t = 0; t < 20_000; t += 1_000) { advance(1_000); click(); }
+		for (let elapsed = 0; elapsed < 20_000; elapsed += 1_000) { advance(1_000); click(); }
 		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", bubbles: true })); });
 		advance(heldMs);
 		act(() => { document.body.dispatchEvent(new KeyboardEvent("keyup", { key: "a", code: "KeyA", bubbles: true })); });
