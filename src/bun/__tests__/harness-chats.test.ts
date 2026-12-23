@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
 import { harnessTaskDataDir } from "../../shared/project-storage";
 import { DEV3_MODE_ASK_CHANGES } from "../../shared/dev3-agent";
@@ -36,6 +36,9 @@ const key = (id: string) => harnessConversationKey(task.id, id);
 const dir = (id: string) => harnessTaskDataDir(DEV3_HOME, project, key(id));
 const stored = () => data.getTask(project, task.id);
 const request = (id: string) => ({ projectId: project.id, taskId: key(id) });
+
+// Sending loads the subagent routing without waiting for it: a file that ends first tears that import down half way.
+afterAll(() => vi.dynamicImportSettled());
 
 beforeEach(async () => {
 	setOwnHarnessEnabled(true);
