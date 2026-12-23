@@ -1182,10 +1182,10 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; together: boolean };
 				response: { ok: true };
 			};
-			/** Send now: steers the user's queued messages (or just `id`) into the running turn; idle, sends the queue, a held one included. */
+			/** Send now: steers the user's queued messages (or just `id`) into the running turn; idle, sends the queue, a held one included. `steered`: the ids the running turn took. */
 			flushHarnessQueue: {
 				params: { taskId: string; projectId: string; id?: string };
-				response: { ok: true };
+				response: { steered: string[] };
 			};
 			/**
 			 * Answers the open `ask_user` question `questionId`: its option `option`, taken from the host's record, or the

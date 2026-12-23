@@ -1273,11 +1273,12 @@ export class HarnessConversations {
 	 * Hands a filed message to the running turn. Recorded in the ledger before the worker hears of it, synchronously after
 	 * the checks, so no `run-end` can land in between and settle a steer it never knew. One it cannot take stays queued.
 	 */
-	private steerFiled(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, message: InboxMessage): void {
+	private steerFiled(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, message: InboxMessage): boolean {
 		const own = ownMessage(message);
 		const parts = message.pieces ? splitComposedPrompt(message.text, message.pieces)?.parts : undefined;
-		this.handSteer(project, task, entry, message, { delivered: false, typed: own.text, ...(parts ? { parts } : {}), images: own.images.length, pastes: own.pastes.length });
+		const taken = this.handSteer(project, task, entry, message, { delivered: false, typed: own.text, ...(parts ? { parts } : {}), images: own.images.length, pastes: own.pastes.length });
 		this.pushQueued(project, task);
+		return taken;
 	}
 
 	/** The run takes steers now: started, and not compacting, stopping or ending. */
@@ -1459,21 +1460,23 @@ export class HarnessConversations {
 
 	/**
 	 * Send now: while a turn runs, the user's own queued messages (or just `id`) are steered into it; agent messages stay
-	 * for after. Idle, the queue goes now, a held one included: the user asked.
+	 * for after. Idle, the queue goes now, a held one included: the user asked. Returns the ids the running turn took.
 	 */
-	async flushQueue(project: StorageProject & { id: string }, task: ConversationTask, id?: string): Promise<void> {
+	async flushQueue(project: StorageProject & { id: string }, task: ConversationTask, id?: string): Promise<string[]> {
 		this.assertEnabled();
 		const entry = this.turns.get(task.id);
 		if (!entry) {
 			const ledger = readLedger(this.dir(project, task.id));
 			if (await this.approvalWaits(ledger, task)) throw new HarnessQueueWaitsError();
 			await this.drain(project, task, id ? { only: id } : {});
-			return;
+			return [];
 		}
+		const steered: string[] = [];
 		for (const message of this.ordered(project, task)) {
 			if (message.from !== "user" || (id && message.id !== id)) continue;
-			this.steerFiled(project, task, entry, message);
+			if (this.steerFiled(project, task, entry, message)) steered.push(message.id);
 		}
+		return steered;
 	}
 
 	/**

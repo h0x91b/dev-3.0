@@ -4043,6 +4043,7 @@ describe("the user's Escape with a steer pending", () => {
 	interface Out {
 		streaming: Summary & { before: string[]; escape: Escape; repeated: string; users: string[][]; images: number[]; after: string[]; story: string[] };
 		batch: Summary & { escape: Escape; alive: boolean[]; results: string[]; last: { role: string; text: string }; story: string[] };
+		tray: Summary & { steered: number[]; escape: Escape; lateFlush: string[]; oldRun: string; nextRuns: boolean; users: string[]; left: string[] };
 		stale: Summary & { twice: string[]; late: string; otherRun: string; queueOnly: string; stillRunning: boolean };
 		approval: Summary & { escape: string; undecided: { open: boolean; ran: boolean; requests: number; delivered: number }; decided: boolean; ran: string; users: string[] };
 		question: Summary & { escape: string; stillOpen: number };
@@ -4055,6 +4056,14 @@ describe("the user's Escape with a steer pending", () => {
 		crash: Summary & { outcome: string; items: string[] };
 	}
 	const out = () => output<Out>("steer-interrupt");
+
+	it("cuts in for a queued message steered from the tray, once, and leaves the turn that follows alone", () => {
+		const { tray } = out();
+		expect(tray).toMatchObject({ steered: [0], lateFlush: [], oldRun: "not-running", nextRuns: true, left: [], runs: 2, requests: 4, outcomes: ["settled", "settled"], delivered: ["TAB one"] });
+		expect(tray.escape.outcome).toBe("interrupting");
+		expect(tray.escape.requestMs).toBeLessThan(2_000);
+		expect(tray.users).toEqual(["work", "TAB one", "TAB two"]);
+	});
 
 	it("cuts a streaming reply short and answers every steer of the user's in the same run, in order, once", () => {
 		const { streaming } = out();

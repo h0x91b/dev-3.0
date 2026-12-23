@@ -5695,6 +5695,24 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		await settle(stale, 2);
 		const staleOut = { twice, late, otherRun, queueOnly, stillRunning, requests: count(stale), ...summary(stale) };
 
+		// "Steer now" on a Tab row: Escape cuts in for what the turn took. One that comes after the run starts the next turn,
+		// which an Escape meant for the old run leaves alone.
+		script.next = (n) => (n === 1 ? { text: "going", hang: true } : n === 3 ? holdFor("tray-go") : { text: `reply ${n}` });
+		const tray = await begin("t-tray");
+		await waitFor(() => of(tray, "assistant-delta").length > 0, "the tray reply");
+		const trayRun = running(tray);
+		const trayIds = [(await conversations.queue(project, tray, "TAB one")).id, (await conversations.queue(project, tray, "TAB two")).id];
+		const steered = await conversations.flushQueue(project, tray, trayIds[0]);
+		const trayEscape = await escape(tray, steered);
+		await waitFor(() => startsOf(tray.id) === 2, "the turn of the other row");
+		await tool(tray);
+		const lateFlush = await conversations.flushQueue(project, tray, trayIds[0]);
+		const oldRun = await conversations.interruptForSteer(project, tray, trayRun, trayIds);
+		const nextRuns = of(tray, "tool-ended").length === 0;
+		writeFileSync(join(cwd, "tray-go"), "");
+		await settle(tray, 2);
+		const trayOut = { steered: steered.map((id) => trayIds.indexOf(id)), escape: trayEscape, lateFlush, oldRun, nextRuns, users: users(3, tray), left: await queue(tray), requests: count(tray), ...summary(tray) };
+
 		// A live approval waits: Escape decides nothing. The user's Run then goes ahead, and the steer after it.
 		script.next = (n) => (n === 1 ? "echo ran >> approved.txt" : { text: `reply ${n}` });
 		const gated = await begin("t-gated", "work", { configId: DEV3_MODE_ASK_CHANGES });
@@ -5836,7 +5854,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const crash = { outcome: crashedOutcome, items: await queue(crashed), requests: count(crashed), ...summary(crashed) };
 
 		await world.stop();
-		return { streaming, batch, stale: staleOut, approval: approvalOut, question, backoff: backoffOut, deaf: deafOut, stop: stopOut, races, children, early: earlyOut, crash };
+		return { streaming, batch, tray: trayOut, stale: staleOut, approval: approvalOut, question, backoff: backoffOut, deaf: deafOut, stop: stopOut, races, children, early: earlyOut, crash };
 	},
 
 	async "recall-steer"() {

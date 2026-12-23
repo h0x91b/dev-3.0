@@ -24,6 +24,8 @@ interface HarnessQueueTrayProps {
 	onRecall?: (item: HarnessQueueItem) => Promise<SteerRecallOutcome>;
 	/** The running turn waits for a decision of the user's: a steer goes after it, and Escape does not cut in. */
 	decisionOpen?: boolean;
+	/** Told of a "Steer now" as it leaves, with the ids the running turn will have taken: Escape waits for them. */
+	onSteering?: (steered: Promise<string[]>) => void;
 	/** Steers whose recall is on its way. */
 	recalling?: ReadonlySet<string>;
 }
@@ -142,7 +144,7 @@ function Attachments({ item, projectId, taskId }: { item: HarnessQueueItem; proj
  * The composer's "Up next" tray: what the agent gets after this run (or now, steered). The user's own rows can be
  * edited in place, steered or sent now, and removed; every row but a steer can be moved, by its handle or Alt+↑/↓.
  */
-function HarnessQueueTray({ projectId, taskId, queue, running, asleep = false, onError, onRestore, onRecall, decisionOpen = false, recalling = NO_RECALLS }: HarnessQueueTrayProps) {
+function HarnessQueueTray({ projectId, taskId, queue, running, asleep = false, onError, onRestore, onRecall, decisionOpen = false, onSteering, recalling = NO_RECALLS }: HarnessQueueTrayProps) {
 	const t = useT();
 	const [order, setOrder] = useState<string[] | null>(null);
 	const [collapsed, setCollapsed] = useState(() => collapsedTasks.has(taskId));
@@ -263,7 +265,11 @@ function HarnessQueueTray({ projectId, taskId, queue, running, asleep = false, o
 		setAnnouncement(t("harness.steerRecalling"));
 		void onRecall(item).then((outcome) => setAnnouncement(t(RECALL_ANNOUNCEMENT[outcome])));
 	};
-	const flush = (id?: string) => api.request.flushHarnessQueue({ ...params, ...(id ? { id } : {}) }).catch(fail("harness.queueUpdateFailed"));
+	const flush = (id?: string) => {
+		const request = api.request.flushHarnessQueue({ ...params, ...(id ? { id } : {}) });
+		if (running) onSteering?.(request.then((result) => result.steered));
+		request.catch(fail("harness.queueUpdateFailed"));
+	};
 	const setTogether = (together: boolean) => api.request.setHarnessQueueTogether({ ...params, together }).catch(fail("harness.queueUpdateFailed"));
 	const toggleCollapsed = () => {
 		const next = !collapsed;
@@ -307,7 +313,7 @@ function HarnessQueueTray({ projectId, taskId, queue, running, asleep = false, o
 		if (matchesShortcut(e.nativeEvent, "harness-queue-flush-row", { typing: false })) {
 			e.preventDefault();
 			// A running turn still takes the user's own steer, even beside a parked approval.
-			if (!asleep && (running || !queue.waitsFor)) void flush(item.id);
+			if (!asleep && (running || !queue.waitsFor)) flush(item.id);
 			return;
 		}
 		if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
@@ -405,7 +411,7 @@ function HarnessQueueTray({ projectId, taskId, queue, running, asleep = false, o
 				{flushLabel && (
 					<button
 						type="button"
-						onClick={() => void flush()}
+						onClick={() => flush()}
 						className={`shrink-0 !rounded-full !border-transparent !px-2.5 !py-0.5 text-xs font-semibold hover:!translate-y-0 ${queue.held ? "!bg-warning/15 text-warning-strong hover:!bg-warning/25" : "!bg-accent/15 text-accent-emphasis hover:!bg-accent/25"}`}
 						data-testid="harness-queue-flush"
 					>
@@ -540,7 +546,7 @@ function HarnessQueueTray({ projectId, taskId, queue, running, asleep = false, o
 										) : mine ? (
 											<span className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 max-sm:opacity-100 [@media(pointer:coarse)]:opacity-100">
 												{(running || !queue.waitsFor) && (
-													<button type="button" tabIndex={-1} onClick={() => void flush(item.id)} aria-label={t(running ? "harness.steerNow" : "harness.sendNow")} title={t(running ? "harness.steerNow" : "harness.sendNow")} className={`${ICON_BUTTON} !text-accent-emphasis`} data-testid="harness-queue-item-flush">
+													<button type="button" tabIndex={-1} onClick={() => flush(item.id)} aria-label={t(running ? "harness.steerNow" : "harness.sendNow")} title={t(running ? "harness.steerNow" : "harness.sendNow")} className={`${ICON_BUTTON} !text-accent-emphasis`} data-testid="harness-queue-item-flush">
 														<HarnessIcon name={running ? "corner-up-right" : "send-horizontal"} className="size-3.5" />
 													</button>
 												)}

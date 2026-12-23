@@ -522,8 +522,7 @@ export const harnessConversationHandlers = {
 		const { project, task } = await harnessTask(params);
 		assertAwake(task);
 		conversations.reopen(task.id);
-		await conversations.flushQueue(project, task, typeof params.id === "string" ? params.id : undefined);
-		return { ok: true as const };
+		return { steered: await conversations.flushQueue(project, task, typeof params.id === "string" ? params.id : undefined) };
 	},
 	async editHarnessMessage(params: { projectId: string; taskId: string; entryId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] }) {
 		const { project, task } = await harnessTask(params);

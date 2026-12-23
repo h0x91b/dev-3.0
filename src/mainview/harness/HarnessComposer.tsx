@@ -1063,8 +1063,19 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		});
 	};
 
-	/** The steer on its way to dev3: its id once the running turn has it, null when it was queued or sent instead. */
-	const steerOnWay = useRef<Promise<string | null> | null>(null);
+	/** Steers on their way to dev3, from the box or the tray: each settles with the ids the running turn took. */
+	const steersOnWay = useRef(new Set<{ taskId: string; ids: Promise<string[]> }>());
+	/** dev3's last answer: the turn, or a new one, may have the steer before this view ever sees it wait. */
+	const steersAnswered = useRef<{ taskId: string; runId: string | null; taken: boolean; at: number } | null>(null);
+	const trackSteers = (request: Promise<string[]>) => {
+		const ids = request.then((steered) => {
+			steersAnswered.current = { taskId, runId: runningRunId ?? null, taken: steered.length > 0, at: performance.now() };
+			return steered;
+		}).catch(() => []);
+		const onWay = { taskId, ids };
+		steersOnWay.current.add(onWay);
+		void ids.then(() => steersOnWay.current.delete(onWay));
+	};
 	// The host steers it into the running turn, queues it when the turn cannot take it, or sends it when the turn ended.
 	const steer = async () => {
 		if (!canSteer) return;
@@ -1073,8 +1084,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		setError(null);
 		sent.set(taskId, { text, images, pastes, runId: null });
 		const request = api.request.steerHarnessMessage({ projectId, taskId, text, ...payload() });
-		const onWay = request.then((result) => (result.mode === "steered" ? result.id : null), () => null);
-		steerOnWay.current = onWay;
+		trackSteers(request.then((result) => (result.mode === "steered" ? [result.id] : [])));
 		try {
 			const result = await request;
 			clearDraft();
@@ -1089,7 +1099,6 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			sent.delete(taskId);
 			setError(t("harness.steerFailed", { error: String((err as Error)?.message ?? err) }));
 		} finally {
-			if (steerOnWay.current === onWay) steerOnWay.current = null;
 			setSending(false);
 			inputRef.current?.focus();
 		}
@@ -1295,13 +1304,27 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	}, [pendingKey, taskId]);
 	const interruptFor = (runId: string, steerIds: string[]) =>
 		api.request.interruptHarnessForSteer({ projectId, taskId, runId, steerIds }).catch((err) => setError(t("harness.steerNowFailed", { error: String((err as Error)?.message ?? err) })));
-	// The box is untouched either way. A steer still on its way to dev3 is waited for: Escape right after Enter means that one.
+	/** One Escape waits at a time: a second press while dev3 answers means the same steers. */
+	const escapeWaits = useRef<string | null>(null);
+	// The box is untouched either way. A steer still on its way to dev3 is waited for: Escape right after Enter or "Steer now"
+	// means that one. Refused, or answered by a turn of its own, it leaves nothing to interrupt, and nothing is stopped.
 	const escape = () => {
 		if (!runningRunId) return;
 		const runId = runningRunId;
-		if (steerOnWay.current) return void steerOnWay.current.then((id) => (id ? interruptFor(runId, [id]) : undefined));
+		const onWay = [...steersOnWay.current].filter((each) => each.taskId === taskId);
+		if (onWay.length > 0) {
+			if (escapeWaits.current === runId) return;
+			escapeWaits.current = runId;
+			return void Promise.all(onWay.map((each) => each.ids)).then((taken) => {
+				if (escapeWaits.current === runId) escapeWaits.current = null;
+				const steerIds = [...new Set([...pendingSteers, ...taken.flat()])];
+				if (steerIds.length > 0) void interruptFor(runId, steerIds);
+			});
+		}
 		if (pendingSteers.length > 0) return void interruptFor(runId, pendingSteers);
 		if (steersSeen.current.landedAt && performance.now() - steersSeen.current.landedAt < STEER_LANDED_GRACE_MS) return;
+		const answered = steersAnswered.current;
+		if (answered?.taskId === taskId && (answered.taken || answered.runId !== runId) && performance.now() - answered.at < STEER_LANDED_GRACE_MS) return;
 		stop();
 	};
 	useEffect(() => {
@@ -1476,7 +1499,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 					</div>
 				)}
 				<div className="relative flex flex-col">
-				<HarnessQueueTray projectId={projectId} taskId={taskId} queue={queue} running={running} asleep={hibernated} onError={setError} onRestore={restoreEdit} onRecall={recall} decisionOpen={decisionOpen} recalling={recallingOf(taskId)} />
+				<HarnessQueueTray projectId={projectId} taskId={taskId} queue={queue} running={running} asleep={hibernated} onError={setError} onRestore={restoreEdit} onRecall={recall} decisionOpen={decisionOpen} onSteering={trackSteers} recalling={recallingOf(taskId)} />
 				<div
 					className={`relative flex flex-col gap-1 rounded-[22px] border border-edge bg-raised p-1.5 shadow-[0_10px_30px_rgb(var(--dev3-shadow)/0.14)] transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-[3px] focus-within:ring-accent/15 ${dragging ? "ring-2 ring-accent/60" : ""}`}
 					data-testid="harness-composer-box"
