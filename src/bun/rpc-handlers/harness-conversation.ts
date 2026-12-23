@@ -700,6 +700,11 @@ export const harnessConversationHandlers = {
 		const { task } = await harnessTask(params);
 		return { aborted: conversations.abort(task.id, "user", params.runId) };
 	},
+	async interruptHarnessForSteer(params: { projectId: string; taskId: string; runId: string; steerIds: string[] }) {
+		const { project, task } = await harnessTask(params);
+		if (!Array.isArray(params.steerIds) || !params.steerIds.every((id) => typeof id === "string")) throw new Error("Name the pending steers");
+		return { outcome: await conversations.interruptForSteer(project, task, params.runId, params.steerIds) };
+	},
 	async abortHarnessToolCall(params: { projectId: string; taskId: string; runId: string; toolCallId: string; subagentId?: string }) {
 		const { task } = await harnessTask(params);
 		return { outcome: await conversations.abortToolCall(task.id, params.runId, params.toolCallId, params.subagentId) };

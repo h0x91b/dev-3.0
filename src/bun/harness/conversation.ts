@@ -47,6 +47,7 @@ import type {
 	HarnessQuestions,
 	HarnessTranscriptMessage,
 	FailedAgentExtension,
+	HarnessSteerInterruptOutcome,
 	HarnessToolAbortOutcome,
 	HarnessToolResult,
 } from "../../shared/harness-conversation";
@@ -214,6 +215,8 @@ interface TaskTurn {
 	 * agent's message (its queue row), which the user can neither take back nor edit; `notice` is about a question, a discussion or a subagent.
 	 */
 	steers: Map<string, TurnSteer>;
+	/** The user's Escape made room for their pending steers; until pi takes them. */
+	interrupting?: true;
 	/** Set as the run's `run-end` is being written: a steer from then on is queued, never recorded against this run. */
 	closed?: true;
 	/** The model's context window, for the steer's refusal past it; null when unknown. */
@@ -225,6 +228,9 @@ interface TaskTurn {
 }
 
 type TurnSteer = { delivered: boolean; recalled?: true; typed: string; parts?: HarnessUserPart[]; images: number; pastes: number; agent?: HarnessQueueItem; notice?: true; spend?: HarnessSpend[] };
+
+/** The user's own steers pi has not taken yet, in the order they were sent. */
+const pendingUserSteers = (turn: TaskTurn) => [...turn.steers].flatMap(([id, steer]) => (steer.delivered || steer.recalled || steer.agent || steer.notice ? [] : [id]));
 
 /** The user's message as the host checked and built it: what goes to the model and what the row shows. */
 interface UserMessage {
@@ -1083,7 +1089,7 @@ export class HarnessConversations {
 		const items = this.ordered(project, task).map((message) => queueItem(message, log.get(message.id)));
 		for (const [id, steer] of entry?.steers ?? []) {
 			if (steer.delivered || steer.recalled || steer.notice) continue;
-			items.push(steer.agent ?? { id, kind: "steer", text: clip(steer.typed, QUEUE_ROW_CHARS), images: steer.images, pastes: steer.pastes });
+			items.push(steer.agent ?? { id, kind: "steer", text: clip(steer.typed, QUEUE_ROW_CHARS), images: steer.images, pastes: steer.pastes, ...(entry?.interrupting ? { interrupting: true as const } : {}) });
 		}
 		const view: HarnessQueue = { items, together: readQueueSettings(dir).together, held: idle && !latestRun(ledger)?.planned && !runLockElsewhere(dir) && lastRunHeld(ledger, dir), waitsFor: null };
 		if (!idle) return view;
@@ -2737,6 +2743,7 @@ export class HarnessConversations {
 				// What streamed before it is one message; what follows answers the steer.
 				stream.flush();
 				steer.delivered = true;
+				if (!pendingUserSteers(entry).length) delete entry.interrupting;
 				if (!steer.parts?.length || steer.parts.some((part) => part.kind !== "discussion")) entry.replied = false;
 				this.deps.push({ ...ids, runId, kind: "steer-delivered", steerId, prompt: clipPrompt(steer.typed), at: new Date().toISOString(), ...(steer.parts ? { parts: steer.parts.map(clipPart) } : {}), ...(steer.images ? { images: steer.images } : {}) });
 				// pi took one: what another agent sent past this step's share goes at the next.
@@ -2966,6 +2973,27 @@ export class HarnessConversations {
 		if (entry.runId && entry.worker) entry.worker.abort(entry.runId);
 		this.subagents.stop(taskId, "cancelled", { quiet: true });
 		return true;
+	}
+
+	/**
+	 * The user's Escape with a steer pending: stops the foreground step, and the same run goes on with their steers. Bound
+	 * to the run and the steers the view saw, so an Escape that comes late stops nothing. Never a Stop: the queue, other
+	 * agents' messages and an open decision stay as they are.
+	 */
+	async interruptForSteer(project: StorageProject & { id: string }, task: ConversationTask, runId: string, steerIds: readonly string[]): Promise<HarnessSteerInterruptOutcome> {
+		const entry = this.turns.get(task.id);
+		if (!entry?.worker || !runId || entry.runId !== runId || entry.stoppedBy || entry.closed) return "not-running";
+		const pending = () => pendingUserSteers(entry).filter((id) => steerIds.includes(id));
+		const ids = pending();
+		if (ids.length === 0) return "taken";
+		if ((entry.live && !entry.live.answered) || this.desk.waiting(task.id, runId)) return "waits-for-user";
+		// A dead worker's turn ends as interrupted: its run-end puts the steers back in the queue.
+		const outcome = await entry.worker.interruptForSteer(runId, ids).catch(() => "not-running" as const);
+		if ((outcome === "interrupting" || outcome === "next") && pending().length > 0) {
+			entry.interrupting = true;
+			this.pushQueued(project, task);
+		}
+		return outcome;
 	}
 
 	/**

@@ -35,7 +35,7 @@ import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeS
 import { holdToSubscription } from "./account-model";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall } from "../../shared/harness-conversation";
-import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
+import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, APPROVED_INTERRUPTED_TEXT, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
 import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSpend, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
 import { UsageMeter } from "./usage-meter";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
@@ -50,7 +50,7 @@ import { systemSections, systemSectionsExtension, withdrawnProfileExtension } fr
 import { PROFILE_SECTION } from "./system-cut";
 import { loadProfileSection } from "../user-profile-store";
 import { CANCELLED_TOOL_REASON, ToolCallAborts } from "./tool-abort";
-import type { HarnessToolAbortOutcome } from "../../shared/harness-conversation";
+import type { HarnessSteerInterruptOutcome, HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 import { contextManifest, contextSkillItems } from "./context-manifest";
 import { responseStyleInstruction, responseStyleReminder } from "../../shared/harness-response-style";
 import { holdsProfileRecords, profileReminder } from "../../shared/user-profile";
@@ -86,6 +86,11 @@ export interface HarnessTurnHandle {
 	showConfirm(confirmId: string, shown: boolean): void;
 	/** Queues a steer for the run's next step; false when the turn cannot take one (ended, compacting, a subagent). */
 	steer(steer: HarnessSteer): boolean;
+	/**
+	 * The user's Escape for their pending steers `ids`: stops what the turn does in the foreground, and the same run goes on
+	 * with every steer of theirs. Does nothing once pi took them all, or while the user has a decision to make.
+	 */
+	interruptForSteer(ids: string[]): Promise<HarnessSteerInterruptOutcome>;
 	/** Takes steer `id` back unless pi already drained it; synchronous, so pi's own drain can never land halfway. */
 	cancelSteer(id: string): "cancelled" | "taken";
 	/** The user's Abort of one running call; the turn goes on. */
@@ -438,6 +443,16 @@ export function startHarnessTurn(
 	/** Steers the user did not type, and whether a batch parked for the user: from then on none of them reaches pi. */
 	const agentSteers = new Set<string>();
 	let waitsForUser = false;
+	/** The user's steers cut in: from here until pi takes them, nothing else of the turn may start. */
+	let interrupting = false;
+	/** A model request or its tool batch is under way: what an interrupt aborts. Between two, pi polls the steers itself. */
+	let stepping = false;
+	/** What an interrupt keeps out of pi's queue: only the user's own steers may cut in, these take the next step. */
+	const heldAgentSteers: Parameters<AgentSession["agent"]["steer"]>[0][] = [];
+	/** Questions the turn blocks on until the user answers. */
+	const openQuestions = new Set<string>();
+	/** The approved batch dev3 runs ahead of the first request. */
+	let approvedStep: AbortController | null = null;
 	const cancel = new AbortController();
 	const retries = new TurnRetries(request.retries);
 	let partial = false;
@@ -514,7 +529,7 @@ export function startHarnessTurn(
 	};
 
 	// The live confirm (H4b-2b): one at a time, settled exactly once, by the user's matching answer or else as `park`.
-	let waiting: { confirmId: string; argsHashes: string[]; settle: (answer: LiveConfirmAnswer) => void; show: (shown: boolean) => void } | null = null;
+	let waiting: { confirmId: string; argsHashes: string[]; settle: (answer: Exclude<LiveConfirmAnswer, "interrupted">) => void; show: (shown: boolean) => void } | null = null;
 	const liveConfirmMs = request.liveConfirmMs ?? 0;
 	const confirm: LiveConfirm | undefined =
 		onConfirm && liveConfirmMs > 0
@@ -525,9 +540,10 @@ export function startHarnessTurn(
 					if (request.subagent) onEvent({ type: SUBAGENT_CONFIRM_WAIT, waiting: true });
 					const asked = confirmQueue.run(cancel.signal, "park" as LiveConfirmAnswer, () => new Promise<LiveConfirmAnswer>((resolve) => {
 						if (cancel.signal.aborted || waiting) return resolve("park");
+						if (interrupting) return resolve("interrupted");
 						const confirmId = randomUUID();
 						let timer: ReturnType<typeof setTimeout> | undefined;
-						const settle = (answer: LiveConfirmAnswer) => {
+						const settle = (answer: Exclude<LiveConfirmAnswer, "interrupted">) => {
 							if (waiting?.confirmId !== confirmId) return;
 							waiting = null;
 							clearTimeout(timer);
@@ -584,12 +600,14 @@ export function startHarnessTurn(
 		const matched = matchParkedCalls(live.agent.state.messages, decision.calls);
 		if (!matched) return { decision: "changed", parked: parkedIds, ran: [] };
 		const ran: ApprovalDetails["ran"] = [];
+		const step = new AbortController();
+		approvedStep = step;
 		// An MCP call runs only on the approval it parked under, never on a server switched off or replaced since.
 		const launches = mcp?.launches ?? [];
 		const stale = new Set(decision.calls.filter((record) => staleMcpCall(record, launches)).map((record) => record.toolCallId));
 		// This runs before MCP's own startup wait: an approved MCP call waits for its server's tools to register.
 		const mcpNames = matched.calls.filter((call) => call.name.startsWith("mcp__") && !stale.has(call.id)).map((call) => call.name);
-		if (mcp && mcpNames.length) await waitForTools(() => live.agent.state.tools.map((tool) => tool.name), mcpNames, MCP_STARTUP_WAIT_MS, cancel.signal);
+		if (mcp && mcpNames.length) await waitForTools(() => live.agent.state.tools.map((tool) => tool.name), mcpNames, MCP_STARTUP_WAIT_MS, AbortSignal.any([cancel.signal, step.signal]));
 		const sources = new Map(live.getAllTools().map((tool) => [tool.name, tool.sourceInfo?.path]));
 		const records = new Map(decision.calls.map((record) => [record.toolCallId, record]));
 		// Each call is bound before the first one runs.
@@ -597,6 +615,10 @@ export function startHarnessTurn(
 		for (const { call, hash } of approved) {
 			if (cancel.signal.aborted) break;
 			const id = `${call.id}:approved`;
+			if (step.signal.aborted) {
+				ran.push({ id, name: call.name, args: call.arguments, result: { content: [{ type: "text", text: APPROVED_INTERRUPTED_TEXT }] }, isError: true });
+				continue;
+			}
 			if (stale.has(call.id)) {
 				ran.push({ id, name: call.name, args: call.arguments, result: { content: [{ type: "text", text: STALE_MCP_CALL_TEXT }] }, isError: true });
 				continue;
@@ -621,7 +643,7 @@ export function startHarnessTurn(
 				// The session's own hooks, as for a call the model makes: `approvedTool` holds it to what was approved.
 				beforeToolCall: live.agent.beforeToolCall,
 				afterToolCall: live.agent.afterToolCall,
-				signal: cancel.signal,
+				signal: AbortSignal.any([cancel.signal, step.signal]),
 				onUpdate: (partialResult: unknown) => emit({ type: "tool_execution_update", toolCallId: id, toolName: call.name, partialResult }),
 			} as never);
 			const timed = typeof outcome.durationMs === "number" ? { durationMs: outcome.durationMs } : {};
@@ -847,7 +869,12 @@ export function startHarnessTurn(
 					if (!askUser) return Promise.resolve({ ok: false, error: "Nobody can be asked in this turn" });
 					// Held before the question leaves: the answer can come before this thread runs again.
 					const answered = quiet.hold();
-					return askUser(call).finally(answered);
+					const blocks = call.action === "ask" && call.wait ? call.toolCallId : null;
+					if (blocks) openQuestions.add(blocks);
+					return askUser(call).finally(() => {
+						if (blocks) openQuestions.delete(blocks);
+						answered();
+					});
 				}) }]),
 				...(launch
 					? [
@@ -864,7 +891,7 @@ export function startHarnessTurn(
 							parked = bindParkedMcp(calls, mcp?.launches ?? []);
 							holdAgentSteers();
 						}, confirm, validateArgs, request.approvals, approvedCalls) }] : []),
-				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),
+				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision).finally(() => (approvedStep = null))) }] : []),
 				// A subagent answers its parent, never the user: it gets no style.
 				...(request.dropReplayBefore !== undefined && !request.subagent ? [{ name: "dev3-account-replay", factory: accountReplayContext(request.dropReplayBefore) }] : []),
 				...(launch ? [{ name: "dev3-chat-images", factory: chatImageNames() }] : []),
@@ -944,6 +971,7 @@ export function startHarnessTurn(
 		// What dev3 steers back after a compaction (the style, the skills) goes with one reply, not one reply each.
 		session.agent.steeringMode = "all";
 		if (request.approvals) guardTools(session);
+		watchSteps(session);
 		if (session.model) session.agent.state.model = onWindow(session.model);
 		guardRequestSize(pi, session, runsOwnWindow);
 		/** Pins the limits the meter's next lines are written with: the turn's model on its window. */
@@ -1112,6 +1140,7 @@ export function startHarnessTurn(
 		};
 		unsubscribe = session.subscribe((event) => {
 			if (event.type === "agent_start" && session) sendManifest(session);
+			if (event.type === "agent_end") stepping = false;
 			// pi announces a call before it runs its execute: an Abort in between must still reach it.
 			if (event.type === "tool_execution_start") aborts.started(event.toolCallId, event.toolName);
 			else if (event.type === "tool_execution_end") aborts.ended(event.toolCallId);
@@ -1125,6 +1154,7 @@ export function startHarnessTurn(
 				delivered.push(steerId);
 				steerPendingPoint = true;
 				onEvent({ type: STEER_DELIVERED, steerId });
+				if (!agentSteers.has(steerId)) steersLanded();
 			}
 			// pi stores the message right after this returns, in the same step: the spend is kept exactly when the results are.
 			if (event.type === "message_end" && message?.role === "user" && session) keepSpend(session, message);
@@ -1284,6 +1314,8 @@ export function startHarnessTurn(
 		const buffered = early.findIndex((each) => each.id === id);
 		if (buffered >= 0) early.splice(buffered, 1);
 		const message = steerMessages.get(id);
+		const held = message ? heldAgentSteers.indexOf(message as (typeof heldAgentSteers)[number]) : -1;
+		if (held >= 0) heldAgentSteers.splice(held, 1);
 		// Never in pi's queue (still loading, on its way in, refused, or never handed here): it can no longer go.
 		if (!message || !session || !enqueue) {
 			recalled.add(id);
@@ -1293,7 +1325,7 @@ export function startHarnessTurn(
 		const agent = session.agent;
 		agent.steeringMode = "all";
 		const waiting = agent.peekQueuedMessages();
-		if (!waiting.includes(message as (typeof waiting)[number])) return false;
+		if (held < 0 && !waiting.includes(message as (typeof waiting)[number])) return false;
 		agent.clearSteeringQueue();
 		for (const other of waiting) if (other !== message) enqueue(other);
 		steerMessages.delete(id);
@@ -1321,9 +1353,46 @@ export function startHarnessTurn(
 				if (recalled.has(tagging)) return;
 				steerIds.set(message, tagging);
 				steerMessages.set(tagging, message);
+				if (interrupting && agentSteers.has(tagging)) return void heldAgentSteers.push(message);
 			}
 			queue(message);
 		};
+	}
+
+	/** Whether pi still has any of the user's own steers (of `ids`, when given) to take. */
+	function userSteersWait(ids?: readonly string[]): boolean {
+		if (!session) return false;
+		session.agent.steeringMode = "all";
+		return session.agent.peekQueuedMessages().some((message) => {
+			const id = steerIds.get(message);
+			return id !== undefined && !agentSteers.has(id) && (!ids || ids.includes(id));
+		});
+	}
+
+	/**
+	 * Where an interrupt may abort, and where the aborted step ends. Left to itself pi would take the steers after an
+	 * aborted tool batch and then cut the request that answers them; ended here, the session continues with a fresh signal.
+	 */
+	function watchSteps(live: AgentSession): void {
+		const { prepareRequest, finishTurn } = live.agent;
+		live.agent.prepareRequest = async (next, signal) => {
+			stepping = true;
+			// Asked for between two steps, and pi took nothing there: this request must not go out ahead of the steers.
+			if (interrupting && userSteersWait()) live.agent.abort();
+			return (await prepareRequest?.(next, signal)) ?? undefined;
+		};
+		live.agent.finishTurn = async (turn, signal) => {
+			const decision = await finishTurn?.(turn, signal);
+			stepping = false;
+			return interrupting && userSteersWait() ? { action: "end" } : (decision ?? undefined);
+		};
+	}
+
+	/** pi took the user's steers: the turn is an ordinary one again, and what waited behind them takes the next step. */
+	function steersLanded(): void {
+		if (!interrupting) return;
+		interrupting = false;
+		for (const message of heldAgentSteers.splice(0)) enqueue?.(message);
 	}
 
 	run().catch((error) => finish(aborted ? "aborted" : "error", describe(error)));
@@ -1364,7 +1433,31 @@ export function startHarnessTurn(
 			else queueSteer(session, steer);
 			return true;
 		},
+		async interruptForSteer(ids) {
+			// A steer handed over just before Escape may still be on its way into pi.
+			await steering;
+			if (finished || aborted) return "not-running";
+			if (waiting || parked || waitsForUser || openQuestions.size > 0) return "waits-for-user";
+			if (early.some((steer) => ids.includes(steer.id))) return "next";
+			if (!session || !userSteersWait(ids)) return "taken";
+			if (!interrupting) {
+				interrupting = true;
+				for (const message of session.agent.peekQueuedMessages()) {
+					if (agentSteers.has(steerIds.get(message) ?? "")) heldAgentSteers.push(message);
+				}
+				const kept = session.agent.peekQueuedMessages().filter((message) => !heldAgentSteers.includes(message));
+				session.agent.clearSteeringQueue();
+				for (const message of kept) enqueue?.(message);
+			}
+			if (approvedStep) approvedStep.abort();
+			else if (session.isRetrying) session.abortRetry();
+			else if (stepping) session.agent.abort();
+			else return "next";
+			return "interrupting";
+		},
 		cancelSteer(id) {
+			// Its interrupt is under way: taken back now, the work it stopped would have stopped for nothing.
+			if (interrupting && !agentSteers.has(id) && userSteersWait([id])) return "taken";
 			return unqueueSteer(id) ? "cancelled" : "taken";
 		},
 		abortToolCall(toolCallId) {

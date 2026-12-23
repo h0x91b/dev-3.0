@@ -133,6 +133,7 @@ const SCENARIOS = [
 	"context-budget",
 	"luna-compact",
 	"steer",
+	"steer-interrupt",
 	"recall-steer",
 	"agent-steer",
 	"mcp",
@@ -4033,6 +4034,96 @@ describe("dev3 harness Bedrock AWS profile sign-in", () => {
 		expect(out.stored).toEqual({ type: "api_key", env: { AWS_PROFILE: "contract-profile", AWS_REGION: "us-west-2", AWS_CONFIG_FILE: "/fake/contract/aws-config" } });
 		expect(out.workerEnv).toEqual({ AWS_CONFIG_FILE: "/fake/contract/aws-config" });
 		expect(out.label).toBe("Amazon Bedrock · contract-profile");
+	});
+});
+
+describe("the user's Escape with a steer pending", () => {
+	interface Escape { outcome: string; requestMs: number; shown: string[] }
+	interface Summary { runs: number; outcomes: string[]; delivered: string[]; requests: number }
+	interface Out {
+		streaming: Summary & { before: string[]; escape: Escape; repeated: string; users: string[][]; images: number[]; after: string[]; story: string[] };
+		batch: Summary & { escape: Escape; alive: boolean[]; results: string[]; last: { role: string; text: string }; story: string[] };
+		stale: Summary & { twice: string[]; late: string; otherRun: string; queueOnly: string; stillRunning: boolean };
+		approval: Summary & { escape: string; undecided: { open: boolean; ran: boolean; requests: number; delivered: number }; decided: boolean; ran: string; users: string[] };
+		question: Summary & { escape: string; stillOpen: number };
+		backoff: Summary & { escape: Escape };
+		deaf: Summary & { escape: Escape; overlap: boolean };
+		stop: { outcome: string; whileHeld: Summary & { held: boolean; items: string[] }; users: string[]; after: Summary };
+		races: { outcome: string; delivered: number; answered: boolean; outcomes: string[] }[];
+		children: Record<"beside" | "asking", { outcome: string; childStillAsks: boolean; survived: boolean; results: number; steers: number; runs: number; outcomes: string[]; ended: string[] }>;
+		early: Summary & { outcome: string; last: string[] };
+		crash: Summary & { outcome: string; items: string[] };
+	}
+	const out = () => output<Out>("steer-interrupt");
+
+	it("cuts a streaming reply short and answers every steer of the user's in the same run, in order, once", () => {
+		const { streaming } = out();
+		expect(streaming.before).toEqual(["you:TAB words", "agent:PEER words~", "steer:STEER one", "steer:STEER two"]);
+		expect(streaming.escape).toMatchObject({ outcome: "interrupting", shown: ["you:TAB words", "agent:PEER words~", "steer:STEER one!", "steer:STEER two!"] });
+		expect(streaming.repeated).toBe("taken");
+		const [first, second, third, fourth] = streaming.users;
+		expect(first).toEqual(["first"]);
+		expect(second).toEqual(["first", "STEER one", expect.stringMatching(/^STEER two\n\nPasted text[\s\S]*pasted text/)]);
+		// The peer's message takes the next natural step, the Tab row the next run: neither was let in early.
+		expect(third).toEqual([...second, "PEER words"]);
+		expect(fourth).toEqual([...third, "TAB words"]);
+		expect(streaming).toMatchObject({ requests: 4, runs: 2, outcomes: ["settled", "settled"], images: [0, 1, 0], after: [] });
+		expect(streaming.story.slice(0, 5)).toEqual(["user:first", "agent:half a reply!", "user:STEER one~", "user:STEER two~", "agent:tool"]);
+	});
+
+	it("kills a long command with its children, keeps finished results, and gives every call one", () => {
+		const { batch } = out();
+		expect(batch.escape.outcome).toBe("interrupting");
+		expect(batch.alive).toEqual([false, false]);
+		expect(batch.results).toEqual(["quick\n", expect.stringContaining("Command aborted"), expect.stringContaining("Command aborted")]);
+		expect(batch.last).toEqual({ role: "user", text: "STEER bash" });
+		expect(batch).toMatchObject({ requests: 2, runs: 1, outcomes: ["settled"], delivered: ["STEER bash"] });
+	});
+
+	it("never stops the answer: a repeated, late, foreign or queue-only Escape does nothing", () => {
+		const { stale } = out();
+		expect(stale.twice[0]).toBe("interrupting");
+		expect(["interrupting", "taken"]).toContain(stale.twice[1]);
+		expect(stale).toMatchObject({ late: "taken", otherRun: "not-running", queueOnly: "taken", stillRunning: true, runs: 2, outcomes: ["settled", "settled"], delivered: ["STEER stale"] });
+	});
+
+	it("leaves an approval and a blocking question to the user, and is neither", () => {
+		const { approval, question } = out();
+		expect(approval).toMatchObject({ escape: "waits-for-user", undecided: { open: true, ran: false, requests: 1, delivered: 0 }, decided: true, ran: "ran\n", users: ["work", "STEER gated"], runs: 1, outcomes: ["settled"] });
+		expect(question).toMatchObject({ escape: "waits-for-user", stillOpen: 1, requests: 2, runs: 1, outcomes: ["settled"], delivered: ["STEER asking"] });
+	});
+
+	it("cuts a retry's backoff short, and waits for a tool that takes no notice", () => {
+		const { backoff, deaf } = out();
+		expect(backoff).toMatchObject({ escape: { outcome: "interrupting" }, requests: 2, runs: 1, outcomes: ["settled"], delivered: ["STEER backoff"] });
+		expect(deaf).toMatchObject({ escape: { outcome: "interrupting" }, overlap: false, requests: 2, runs: 1, outcomes: ["settled"], delivered: ["STEER deaf"] });
+	});
+
+	it("yields to the Stop button, which hands the steer back to the held queue", () => {
+		const { stop } = out();
+		expect(stop.outcome).toBe("interrupting");
+		expect(stop.whileHeld).toMatchObject({ held: true, items: ["you:STEER stopped"], requests: 1, outcomes: ["aborted"], delivered: [] });
+		expect(stop.users).toEqual(["work", "STEER stopped"]);
+		expect(stop.after.outcomes).toEqual(["aborted", "settled"]);
+	});
+
+	it("delivers once and gets an answer whatever step boundary it races", () => {
+		const { races } = out();
+		expect(races).toHaveLength(36);
+		for (const race of races) expect(race).toMatchObject({ delivered: 1, answered: true });
+		expect(races.flatMap((race) => race.outcomes).filter((outcome) => outcome !== "settled")).toEqual([]);
+	});
+
+	it("leaves subagents at work, one that asks the user included", () => {
+		const { beside, asking } = out().children;
+		for (const child of [beside, asking]) expect(child).toMatchObject({ outcome: "interrupting", survived: true, results: 1, steers: 1, runs: 2, outcomes: ["settled", "settled"], ended: ["settled"] });
+		expect(asking.childStillAsks).toBe(true);
+	});
+
+	it("goes with the first request of a run still starting, and back to the queue once when the worker dies", () => {
+		const { early, crash } = out();
+		expect(early).toMatchObject({ last: ["work", "STEER early"], runs: 1, outcomes: ["settled"], delivered: ["STEER early"] });
+		expect(crash).toMatchObject({ outcome: "interrupting", items: ["you:STEER crashed"], requests: 1, outcomes: ["interrupted"], delivered: [] });
 	});
 });
 

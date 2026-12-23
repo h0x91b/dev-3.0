@@ -100,6 +100,10 @@ export function runsOnlyInItsTurn(name: string, sourcePath: string | undefined):
 	return OWN_TURN_TOOLS.has(name) && sourcePath === UNGATED_TOOLS.get(name);
 }
 
+/** A call the user's message overtook before it ran; the user decided nothing about it. */
+export const INTERRUPTED_REASON = "Not run: the user interrupted with a new message first. That is neither approval nor refusal of this call.";
+/** An approved call dev3 had not started when the user's next message cut in. */
+export const APPROVED_INTERRUPTED_TEXT = "Not run: the user interrupted with a new message before this approved call started. Ask again if it is still needed.";
 /** What dev3 reports for a parked call it did not run on approval. */
 export const CALL_AGAIN_TEXT = "Not run: this tool only works inside your own turn. Call it again if you still need it.";
 
@@ -158,8 +162,11 @@ function toolCalls(message: { content?: unknown }): ToolCallBlock[] {
 	return content.filter((block): block is ToolCallBlock => block?.type === "toolCall" && typeof block.id === "string" && typeof block.name === "string");
 }
 
-/** The user's answer to a live confirm; any failure to get one (a timeout, an abort, an error) is `park`. */
-export type LiveConfirmAnswer = "run" | "deny" | "park";
+/**
+ * The user's answer to a live confirm; any failure to get one (a timeout, an abort, an error) is `park`. `interrupted`:
+ * the user's own message cut in before they were asked, so nothing runs and nothing waits for them.
+ */
+export type LiveConfirmAnswer = "run" | "deny" | "park" | "interrupted";
 
 /**
  * One live confirm open at a time across a turn and its subagents (H9): the host shows one card per task. The rest
@@ -218,6 +225,7 @@ export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confi
 	return (pi) => {
 		const parked = new Map<string, boolean>();
 		const denied = new Map<string, boolean>();
+		const interrupted = new Set<string>();
 		pi.on("turn_start", (_event, ctx) => {
 			if (parked.size > 0) ctx.abort();
 		});
@@ -243,11 +251,16 @@ export function approvalGate(onPark: (calls: HarnessParkedCall[]) => void, confi
 				approved.approve(bound);
 				return;
 			}
+			if (answer === "interrupted") {
+				for (const call of calls) interrupted.add(call.id);
+				return;
+			}
 			const held = answer === "deny" ? denied : parked;
 			calls.forEach((call, index) => held.set(call.id, gated[index]));
 			if (answer === "park") onPark(batch);
 		});
 		pi.on("tool_call", (event) => {
+			if (interrupted.has(event.toolCallId)) return { block: true, reason: INTERRUPTED_REASON };
 			const deniedGated = denied.get(event.toolCallId);
 			if (deniedGated !== undefined) return { block: true, reason: deniedGated ? DENIED_REASON : DENIED_BATCH_REASON };
 			const gated = parked.get(event.toolCallId);
