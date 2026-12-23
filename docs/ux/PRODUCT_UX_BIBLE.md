@@ -468,7 +468,7 @@ Tokens are CSS custom properties in `src/mainview/index.css`, mapped to Tailwind
 | Semantic role | Token class | Use for | Do not use for |
 |---|---|---|---|
 | primary | `bg-accent-fill` / `hover:bg-accent-fill-hover` (white text) | the one main safe action | competing CTAs, destructive actions |
-| secondary | `bg-raised`/`bg-elevated` + `border-edge`, or `text-accent bg-accent/10` | supporting visible action | the irreversible main action |
+| secondary | `bg-raised`/`bg-elevated` + `border-edge`, or `text-accent bg-accent/10`; `secondary-lift` on panels and dialogs | supporting visible action | the irreversible main action |
 | ghost | transparent + `hover:bg-raised-hover`/`hover:bg-elevated-hover` | dense-toolbar icon/utility buttons | critical-path primary |
 | destructive | `text-danger`, `hover:bg-danger/10..15`, `border-danger/30` (or solid `bg-danger`) | delete, remove, cancel, reset | safe routine actions |
 | link | `text-accent hover:text-accent-hover` | inline navigation / open-in | form submit primary |
