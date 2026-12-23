@@ -26,6 +26,8 @@
 - The same holds when another dev3 process owns the recipient's native pane: it takes the text but reports no landing.
 - A restart loses a message held in memory, as before. Its reminder stays and fires.
 - A crash after a digest is claimed and before it is typed loses that digest for good: a claimed digest is never sent twice. A crash between its text and Enter leaves it typed but not submitted.
+- A dev3 Agent chat has the same gap between the claim and its inbox file. Once filed, the digest survives any crash.
+- A planned restart does not wait for a delivery that has begun, so it can cut one at the same steps.
 - A crash while a final reply is typed keeps the reminder even if the reply got through, so it may fire once too often. `reply-reminders-restart.test.ts` kills a real process at each of these steps.
 - An agent can still send `--resolve` too early. Only the prompts prevent that.
 - An older dev3 on the same data ends reminders on any message back. An older app under a newer CLI ignores `--resolve`, and the CLI says so.

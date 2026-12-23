@@ -85,7 +85,7 @@ export async function discardMessageBody(path: string): Promise<void> {
 /** The pointer the agent receives in place of a body that cannot be typed whole. */
 function spillPointerText(path: string, bytes: number): string {
 	return [
-		`Too long to type (${bytes} bytes).`,
+		`Too long to type: ${bytes} bytes`,
 		`Read it in full and act on it: ${path}`,
 	].join("\n");
 }

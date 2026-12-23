@@ -23,12 +23,33 @@ const boss = { task: COORD, pane: "%1" };
 const second = { task: COORD, pane: "%8" };
 const worker = { task: WORKER, pane: "%2" };
 const other = { task: OTHER, pane: "%3" };
+// A dev3 Agent coordinator with a second chat, and a terminal coordinator whose primary is a chat.
+const NATIVE = "d0000000-0000-4000-8000-0000000000d1";
+const MIXED = "e0000000-0000-4000-8000-0000000000e1";
+const DEV3_WORKER = "f0000000-0000-4000-8000-0000000000f1";
+const SIDE = "11111111-1111-4111-8111-111111111111";
+const MAIN = "22222222-2222-4222-8222-222222222222";
+const native = { task: NATIVE, chat: "own" };
+const nativeSide = { task: NATIVE, chat: SIDE };
+const mixedMain = { task: MIXED, chat: MAIN };
+const mixedSide = { task: MIXED, chat: SIDE };
+const dev3Worker = { task: DEV3_WORKER, chat: "own" };
+/** Each chat, the address its reminders are answered to, and the conversation its own messages land in. */
+const chats = [
+	{ from: native, reply: ["seq:4"], key: NATIVE },
+	{ from: nativeSide, reply: ["seq:4", "--agent", `dev3-${SIDE}`], key: `${NATIVE}_chat_${SIDE}` },
+	{ from: mixedSide, reply: ["seq:5", "--agent", `dev3-${SIDE}`], key: `${MIXED}_chat_${SIDE}` },
+	{ from: mixedMain, reply: ["seq:5"], key: `${MIXED}_chat_${MAIN}` },
+];
 const at = (time: string) => `2026-12-22T${time}Z`;
 
 let root: string;
 let tasksFile: string;
 let running: App[];
 
+type Step = "before-text" | "after-text" | "after-enter" | "before-file" | "after-file";
+/** `chat`: an added chat, or "own" for a dev3 task's own conversation. */
+type From = { task: string; pane?: string; chat?: string };
 type Reply = Record<string, unknown> & { ok: boolean; error?: string; code: number; out: string; err: string; held: number; toasts: string[] };
 
 class App {
@@ -67,14 +88,14 @@ class App {
 	}
 	quiet = () => this.do({ op: "quiet" });
 	/** Set a one-hour reminder at `time`, so its deadline is that time an hour later. */
-	async ask(time: string, subject: string, from = boss, note?: string): Promise<void> {
+	async ask(time: string, subject: string, from: From = boss, note?: string, to = "seq:2"): Promise<void> {
 		await this.do({ op: "clock", at: at(time) });
-		const sent = await this.do({ op: "cli", from, argv: ["--task", "seq:2", "--subject", subject, "--remind-me-in", "1h", ...(note ? ["--remind-me-text", note] : []), "please"] });
+		const sent = await this.do({ op: "cli", from, argv: ["--task", to, "--subject", subject, "--remind-me-in", "1h", ...(note ? ["--remind-me-text", note] : []), "please"] });
 		expect(sent).toMatchObject({ code: 0 });
 		await this.quiet();
 	}
-	cli = (from: { task: string; pane: string }, argv: string[]) => this.do({ op: "cli", from, argv });
-	resolveReminder = (id: string) => this.cli(worker, ["--task", "seq:1", "--subject", "done", "--resolve", id, "the result"]);
+	cli = (from: From, argv: string[]) => this.do({ op: "cli", from, argv });
+	resolveReminder = (id: string, to = "seq:1", from: From = worker) => this.cli(from, ["--task", to, "--subject", "done", "--resolve", id, "the result"]);
 	/** The app is closed for an update. */
 	async quit(): Promise<void> {
 		await this.do({ op: "quit" });
@@ -86,8 +107,8 @@ class App {
 		await this.exited;
 	}
 	/** Go quiet and die at the given step of typing the text that contains `text`. */
-	async crashWhileTyping(step: "before-text" | "after-text" | "after-enter", text: string): Promise<void> {
-		await this.do({ op: "crash", at: step, text });
+	async crashWhileTyping(step: Step, text: string): Promise<void> {
+		await this.do({ op: "cut", how: "crash", at: step, text });
 		await expect(this.quiet()).rejects.toThrow("SIGKILL");
 		await this.exited;
 	}
@@ -98,9 +119,9 @@ const reminders = () => (JSON.parse(disk()) as Task[]).flatMap((t) => t.schedule
 const idOf = (subject: string) => reminders().find((m) => m.replyReminder!.subject === subject)!.id;
 /** What must survive: which reminder, when, set by whom, waiting for whom, with which note. */
 const identity = (m: ScheduledMessage) => ({ id: m.id, at: m.at, author: m.author, recipient: m.replyReminder!.recipient, sentAt: m.replyReminder!.sentAt, subject: m.replyReminder!.subject, note: m.replyReminder!.note });
-const typedRows = () => (existsSync(join(root, "panes.jsonl")) ? readFileSync(join(root, "panes.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as { pane: string; text?: string; enter?: boolean }) : []);
+const typedRows = () => (existsSync(join(root, "panes.jsonl")) ? readFileSync(join(root, "panes.jsonl"), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l) as { pane?: string; chat?: string; text?: string; enter?: boolean }) : []);
 /** Every reminder message that ever reached a pane, by any process. */
-const digests = () => typedRows().filter((r) => r.text?.includes("[dev3 reply reminder]")).map((r) => ({ pane: r.pane, asked: [...r.text!.matchAll(/"(ask \w+)"/g)].map((m) => m[1]), notes: [...r.text!.matchAll(/private note: (.*)/g)].map((m) => m[1]) }));
+const digests = () => typedRows().filter((r) => r.text?.includes("[dev3 reply reminder]")).map((r) => ({ pane: r.pane ?? r.chat!, asked: [...r.text!.matchAll(/"(ask \w+)"/g)].map((m) => m[1]), notes: [...r.text!.matchAll(/private note: (.*)/g)].map((m) => m[1]) }));
 
 beforeEach(() => {
 	root = mkdtempSync(join(tmpdir(), "reminder-restart-"));
@@ -111,10 +132,13 @@ beforeEach(() => {
 		id, seq, projectId: project.id, title: `Task ${seq}`, description: "", status: "in-progress", baseBranch: "main", worktreePath: `/tmp/wt-${seq}`,
 		branchName: null, groupId: null, variantIndex: null, agentId: null, configId: null, createdAt: at("08:00:00"), updatedAt: at("08:00:00"), notes: [], ...extra,
 	});
+	const dev3 = { agentId: "builtin-dev3", configId: "dev3-never-ask", accountId: "acc", accountLabel: "Test" };
+	const chat = (id: string) => ({ id, configId: "dev3-never-ask", accountId: "acc", accountLabel: "Test" });
 	tasksFile = join(dev3Home, "data", "tmp-reminder-restart", "tasks.json");
 	mkdirSync(join(tasksFile, ".."), { recursive: true });
 	writeFileSync(join(dev3Home, "projects.json"), JSON.stringify([project]));
-	writeFileSync(tasksFile, JSON.stringify([task(COORD, 1, { taskType: "coordinator" }), task(WORKER, 2), task(OTHER, 3)]));
+	writeFileSync(tasksFile, JSON.stringify([task(COORD, 1, { taskType: "coordinator" }), task(WORKER, 2), task(OTHER, 3),
+		task(NATIVE, 4, { taskType: "coordinator", ...dev3, harnessChats: [chat(SIDE)] }), task(MIXED, 5, { taskType: "coordinator", harnessChats: [chat(MAIN), chat(SIDE)], primaryChatId: MAIN }), task(DEV3_WORKER, 6, dev3)]));
 	writeFileSync(join(root, "world.json"), JSON.stringify([
 		{ ...boss, role: "main" }, { ...second, role: "agent" }, { ...worker, role: "main" }, { ...other, role: "main" },
 	].map((a) => ({ ...a, proc: `${a.pane.slice(1)}@t`, session: `s${a.pane}` }))));
@@ -303,5 +327,104 @@ describe("a crash between the start of a delivery and its confirmation", { timeo
 		await next.tick("11:00:00");
 		await next.quiet();
 		expect(digests()).toHaveLength(1);
+	});
+});
+
+describe("reminders set in dev3 Agent chats, across a real restart", { timeout: 60_000 }, () => {
+	const boot = (app: App) => app.do({ op: "boot", chats: [...chats.map((c) => c.from), dev3Worker] });
+	/** One reminder of every chat per time given, `ask 0a` being chat 0's first. */
+	const askAll = async (app: App, times: string[], letters = "abc") => {
+		for (const [n, time] of times.entries()) for (const [i, c] of chats.entries()) await app.ask(time, `ask ${i}${letters[n]}`, c.from, `note ${i}${letters[n]}`);
+	};
+	const perChat = (letters: string) => chats.map(({ key }, i) => ({ pane: key, asked: [...letters].map((l) => `ask ${i}${l}`), notes: [...letters].map((l) => `note ${i}${l}`) }));
+
+	it.each(["quit", "kill"] as const)("each chat gets its own full digest once after a restart at :03 (%s)", async (how) => {
+		const before = new App();
+		await askAll(before, ["09:00:10", "09:02:30"]);
+		for (const time of ["10:00:30", "10:03:00"]) await before.tick(time);
+		await before.quiet();
+		expect(digests()).toEqual([]);
+		const saved = disk();
+		const kept = reminders().map(identity);
+		expect(kept).toHaveLength(8);
+		await before[how]();
+		expect(disk()).toBe(saved);
+
+		const after = new App();
+		await boot(after);
+		await after.tick("10:03:10");
+		await askAll(after, ["09:04:00"], "c");
+		expect(reminders().map(identity)).toEqual(expect.arrayContaining(kept));
+		await after.tick("10:04:59");
+		await after.quiet();
+		expect(digests()).toEqual([]);
+		await after.tick("10:05:00");
+		await after.quiet();
+		expect(digests().sort((a, b) => a.pane.localeCompare(b.pane))).toEqual(perChat("abc"));
+		await after.kill();
+		const third = new App();
+		await boot(third);
+		await third.tick("10:10:00");
+		await third.quiet();
+		expect(digests()).toHaveLength(4);
+		expect(reminders()).toEqual([]);
+	});
+
+	it("each chat gets one digest at once when the mark passed while dev3 was down, and none after another restart", async () => {
+		const before = new App();
+		await askAll(before, ["09:01:00", "09:02:00"]);
+		await before.kill();
+		for (const time of ["10:07:13", "10:07:20"]) {
+			const next = new App();
+			await boot(next);
+			await next.tick(time);
+			await next.quiet();
+			await next.kill();
+			expect(digests().sort((a, b) => a.pane.localeCompare(b.pane))).toEqual(perChat("ab"));
+		}
+		expect(reminders()).toEqual([]);
+	});
+
+	it.each([["terminal", "seq:2", worker], ["dev3 Agent", "seq:6", dev3Worker]] as const)("respects --cancel and a %s worker's --resolve from both sides of the restart", async (_who, to, by) => {
+		const before = new App();
+		for (const l of "abcde") for (const [i, c] of chats.entries()) await before.ask("09:01:00", `ask ${i}${l}`, c.from, undefined, to);
+		const settle = async (app: App, cancelled: string, resolved: string) => {
+			for (const [i, c] of chats.entries()) {
+				expect(await app.cli(c.from, ["--cancel", idOf(`ask ${i}${cancelled}`)])).toMatchObject({ code: 0, err: "" });
+				const [address, ...agent] = c.reply;
+				expect(await app.cli(by, ["--task", address!, ...agent, "--subject", "done", "--resolve", idOf(`ask ${i}${resolved}`), `result ${i}${resolved}`])).toMatchObject({ code: 0, err: "" });
+			}
+			await app.quiet();
+		};
+		await before.do({ op: "clock", at: at("10:01:00") });
+		await settle(before, "a", "b");
+		await before.kill();
+		const after = new App();
+		await boot(after);
+		await after.do({ op: "clock", at: at("10:03:00") });
+		await settle(after, "c", "d");
+		await after.tick("10:05:00");
+		await after.quiet();
+		expect(digests().sort((a, b) => a.pane.localeCompare(b.pane))).toMatchObject(chats.map(({ key }, i) => ({ pane: key, asked: [`ask ${i}e`] })));
+		// Every final reply reached the chat that asked, once.
+		for (const [i, { key }] of chats.entries()) for (const l of "bd") expect(typedRows().filter((r) => r.text?.includes(`result ${i}${l}`)).map((r) => r.chat)).toEqual([key]);
+	});
+
+	// A filed digest is safe on disk; one claimed and not yet filed is lost, never repeated.
+	it.each([["before-file", 0], ["after-file", 1]] as const)("a crash %s: the chat gets the digest %i time(s)", async (step, times) => {
+		const before = new App();
+		await before.ask("09:01:00", "ask 0", native);
+		await before.do({ op: "clock", at: at("10:05:00") });
+		await before.do({ op: "cut", how: "crash", at: step, text: "[dev3 reply reminder]" });
+		await expect(before.do({ op: "tick" })).rejects.toThrow("SIGKILL");
+		expect(reminders()).toEqual([]);
+		for (const time of ["10:05:30", "10:10:00"]) {
+			const next = new App();
+			await boot(next);
+			await next.tick(time);
+			await next.quiet();
+			await next.kill();
+			expect(digests()).toHaveLength(times);
+		}
 	});
 });

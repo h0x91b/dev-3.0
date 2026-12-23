@@ -1,7 +1,8 @@
 /**
  * One dev3 app process for reply-reminders-restart.test.ts: the real CLI, handlers, scheduler, message hold and
- * tasks.json, driven by one JSON command per line on stdin. Only the terminal and the agents in it are synthetic:
- * a "pane" is a file that outlives this process, as a real pane outlives the app.
+ * tasks.json, driven by one JSON command per line on stdin. A dev3 conversation has its real inbox, ledger, run lock
+ * and turn start. Only the terminal and the agents are synthetic: what a pane or a chat's agent got is a line in a
+ * file that outlives this process, as a real pane outlives the app.
  *
  * SOURCE_REV loads the app's code from that commit instead of the working tree, for a manual update check.
  */
@@ -32,9 +33,15 @@ const identity = async (task: { id: string }, pane: string | null) => {
 };
 const same = (a: Agent, author: { agentProcess: string; sessionId: string | null }) => a.proc === author.agentProcess || a.session === author.sessionId;
 const toasts: string[] = [];
-/** Dies as a power cut would, when text containing this reaches the named step. */
-let crash: { at: "before-text" | "after-text" | "after-enter"; text: string } | null = null;
-const crashIf = (at: string, text: string) => { if (crash?.at === at && text.includes(crash.text)) process.kill(process.pid, "SIGKILL"); };
+type Step = "before-text" | "after-text" | "after-enter" | "before-file" | "after-file";
+/** When text containing this reaches the named step: a power cut, or a planned restart asked for at that moment. */
+let cut: { at: Step; text: string; how: "crash" | "restart" } | null = null;
+const cutIf = (at: Step, text: string) => {
+	if (cut?.at !== at || !text.includes(cut.text)) return;
+	if (cut.how === "crash") process.kill(process.pid, "SIGKILL");
+	cut = null;
+	plannedRestart();
+};
 const pane = (row: object) => appendFileSync(PANES, `${JSON.stringify(row)}\n`);
 
 type Stub = Record<string, unknown>;
@@ -45,14 +52,14 @@ const stubs: Record<string, Stub> = {
 			holdAgentMessage(agentMessageHoldKey("tmux", task.id, paneId), {
 				text, bytes: 1, verify,
 				deliver: () => {
-					crashIf("before-text", text);
+					cutIf("before-text", text);
 					pane({ pane: paneId, text });
-					crashIf("after-text", text);
+					cutIf("after-text", text);
 					return "landed";
 				},
 				submit: () => {
 					pane({ pane: paneId, enter: true });
-					crashIf("after-enter", text);
+					cutIf("after-enter", text);
 					return "landed";
 				},
 				...(landed ? { landed } : {}),
@@ -103,7 +110,7 @@ const stubs: Record<string, Stub> = {
 		},
 	},
 };
-(globalThis as unknown as { __stubs: typeof stubs }).__stubs = stubs;
+Object.assign(globalThis, { __stubs: stubs, __cutIf: cutIf });
 
 function sourceOf(path: string): string {
 	// Generated files are not in git.
@@ -118,12 +125,20 @@ function exportedNames(source: string): string[] {
 	const listed = [...source.matchAll(/^export \{([^}]*)\}/gm)].flatMap((m) => m[1]!.replace(/\/\/.*$/gm, "").split(",")).map((n) => n.trim()).filter((n) => n && !n.startsWith("type ")).map((n) => n.split(" as ").pop()!.trim());
 	return [...new Set([...declared, ...listed])];
 }
+const ENQUEUE_WITH_CUTS = `export function enqueueInbox(...args: Parameters<typeof fileMessage>) {
+	(globalThis as any).__cutIf("before-file", args[1]);
+	const filed = fileMessage(...args);
+	(globalThis as any).__cutIf("after-file", args[1]);
+	return filed;
+}
+function fileMessage(`;
 Bun.plugin({
 	name: "reminder-process",
 	setup(build) {
 		build.onLoad({ filter: /\/src\/(bun|cli|shared)\/.*\.tsx?$/ }, ({ path }) => {
 			const source = sourceOf(path);
 			const name = path.slice(SRC.length + 1);
+			if (name === "bun/harness/inbox.ts") return { contents: source.replace("export function enqueueInbox(", ENQUEUE_WITH_CUTS), loader: "ts" };
 			if (!stubs[name]) return { contents: source, loader: "ts" };
 			return { contents: exportedNames(source).map((n) => `export const ${n} = globalThis.__stubs[${JSON.stringify(name)}].${n} ?? (() => undefined);`).join("\n"), loader: "ts" };
 		});
@@ -137,10 +152,49 @@ process.stdout.write = ((chunk: unknown) => { out += String(chunk); return true;
 process.stderr.write = ((chunk: unknown) => { err += String(chunk); return true; }) as typeof process.stderr.write;
 const leave = process.exit.bind(process);
 
-async function cli(from: { task: string; pane: string }, argv: string[]) {
+const { restartGate, restartWhenIdle } = await import("../../restart-gate");
+const { setOwnHarnessEnabled } = await import("../../harness-visibility");
+const { harnessSenderEnv, dev3AgentProofEnv } = await import("../../harness-sender");
+const { harnessConversationKey } = await import("../../../shared/harness-chats");
+const conversations = await import("../../rpc-handlers/harness-conversation");
+(await import("../../harness/lock")).markDev3HostThread();
+setOwnHarnessEnabled(true);
+/** The chat's agent: it notes what it was given and ends its turn. */
+const chatAgent = {
+	piVersion: "1.7.0",
+	models: async () => [{ provider: "fake", id: "fake-text", name: "Fake text" }],
+	answerConfirm: () => {}, steer: () => false, cancelSteer: async () => "not-running", abort: () => true,
+	runTurn: async (request: { runId: string; taskId: string; prompt: string }, onEvent?: (event: object) => void) => {
+		pane({ chat: request.taskId, text: request.prompt });
+		onEvent?.({ type: "agent_start" });
+		onEvent?.({ type: "message_end", message: { role: "assistant" } });
+		return { runId: request.runId, outcome: "settled", piVersion: "1.7.0", extensionErrors: [], contextMessages: 0, lastText: "ok", durationMs: 1, activeTools: [] };
+	},
+};
+conversations._setHarnessConversationDeps({
+	harnessAccounts: async () => ({ accounts: [{ id: "acc", label: "Test", email: null, signedIn: true }], activeId: "acc" }),
+	defaultModel: () => ({ provider: "fake", id: "fake-text" }),
+	account: async (id: string) => ({ id, agentDir: "/none" }),
+	worker: () => chatAgent,
+	push: () => {}, bundledPiVersion: () => "1.7.0", turnStatus: async () => {}, reconcile: async () => {}, saveAccount: async () => {},
+	contextLimits: undefined, contextBudget: undefined, effortDefaults: undefined, signIns: undefined, agentExtensions: undefined, mcpServers: undefined, turnContext: undefined, headSha: undefined, userIdleSeconds: undefined,
+} as unknown as Parameters<typeof conversations._setHarnessConversationDeps>[0]);
+
+/** An update restart through the app's own gate; the process is replaced as soon as the gate lets it. */
+function plannedRestart() {
+	void restartWhenIdle("update", async () => leave(0));
+}
+
+/** `chat`: the id of an added chat, or "own" for a dev3 task's own conversation. */
+type From = { task: string; pane?: string; chat?: string };
+function identify(from: From) {
+	for (const name of ["TMUX_PANE", "DEV3_CHAT_ID", "DEV3_CHAT_PROOF", "DEV3_AGENT_PROOF"]) delete process.env[name];
+	Object.assign(process.env, { DEV3_TASK_ID: from.task }, from.chat === "own" ? dev3AgentProofEnv(from.task) : from.chat ? harnessSenderEnv(from.task, from.chat) : { TMUX_PANE: from.pane });
+}
+async function cli(from: From, argv: string[]) {
 	const { handleMessage } = await import("../../../cli/commands/message");
 	const { parseArgs } = await import("../../../cli/args");
-	Object.assign(process.env, { TMUX_PANE: from.pane, DEV3_TASK_ID: from.task });
+	identify(from);
 	out = err = "";
 	let code = 0;
 	process.exit = ((status?: number) => { throw new Error(`EXIT_${status ?? 0}`); }) as typeof process.exit;
@@ -156,16 +210,17 @@ async function cli(from: { task: string; pane: string }, argv: string[]) {
 
 /** The panes go quiet until nothing waits any more: the real hold checks, types and submits. */
 async function quiet() {
-	const { flushHeldAgentMessagesForTask, pendingAgentMessageHoldCount } = await import("../../agent-message-hold");
+	const { agentMessageHoldKey, flushHeldAgentMessagesForTask, pendingAgentMessageHoldCount, withPaneToType } = await import("../../agent-message-hold");
+	const typing = async () => (await Promise.all(agents().map((a) => withPaneToType(agentMessageHoldKey("tmux", a.task, a.pane), async () => true)))).includes(null);
 	for (let still = 0; still < 6; ) {
 		for (const task of new Set(agents().map((a) => a.task))) flushHeldAgentMessagesForTask(task);
 		await Bun.sleep(15);
-		still = pendingAgentMessageHoldCount() === 0 ? still + 1 : 0;
+		still = pendingAgentMessageHoldCount() === 0 && restartGate.working() === 0 && !(await typing()) ? still + 1 : 0;
 	}
 	return {};
 }
 
-type Command = { op: "cli"; from: { task: string; pane: string }; argv: string[] } | { op: "clock"; at: string } | { op: "tick" | "quiet" | "held" } | { op: "crash"; at: "before-text"; text: string } | { op: "quit" };
+type Command = { op: "cli"; from: From; argv: string[] } | { op: "clock"; at: string } | { op: "tick" | "quiet" | "held" | "quit" | "installing" } | { op: "boot"; chats: From[] } | { op: "cut"; at: Step; text: string; how: "crash" | "restart" };
 async function perform(command: Command): Promise<object> {
 	switch (command.op) {
 		case "clock": setClock(command.at); return {};
@@ -173,7 +228,13 @@ async function perform(command: Command): Promise<object> {
 		case "tick": await (await import("../../scheduled-message-scheduler")).runScheduledMessageTick(); return { toasts };
 		case "held": return { held: (await import("../../agent-message-hold")).pendingAgentMessageHoldCount() };
 		case "quiet": return quiet();
-		case "crash": crash = command; return {};
+		// The gate is shut and the update is being put in place: the process still runs.
+		case "installing": void restartWhenIdle("update", () => new Promise<never>(() => {})); return {};
+		case "cut": cut = command; return {};
+		// As rehydration does for every conversation at start.
+		case "boot":
+			for (const { task, chat } of command.chats) await conversations.drainHarnessInbox({ projectId: "proj-restart", taskId: harnessConversationKey(task, chat === "own" ? null : chat) }, true);
+			return {};
 		case "quit": answer(`${JSON.stringify({ ok: true })}\n`); return leave(0);
 	}
 }
