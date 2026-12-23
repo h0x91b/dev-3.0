@@ -5590,8 +5590,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const pushes: HarnessConversationEvent[] = [];
 		/** Called for every push as the host makes it: an Escape sent from here races the worker's very next step. */
 		let onPush: ((event: HarnessConversationEvent) => void) | null = null;
-		const world = askWorld("interrupt", {
+		const world: ReturnType<typeof askWorld> = askWorld("interrupt", {
 			liveConfirmMs: 60_000,
+			subagentRoutes: { chat: () => fixedRoutes(async () => world.worker, {}, { model: { provider: "fake", id: "fake-abort-child" } }), userSpoke: () => {} },
 			headSha: async () => "abc",
 			turnContext: async () => ({ extensionPaths: [deafPath] }) as never,
 			push: (event) => {
@@ -5810,7 +5811,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		// Subagents are not the foreground: one started beside the call Escape stops, and one that waits for the user.
 		const child = async (id: string, asks: boolean) => {
 			for (const file of ["sub-shell.pid", "sub-child.pid"]) rmSync(join(cwd, file), { force: true });
-			const launch = { name: "subagent", args: { task: "run the slow child command", label: "slow child", model: "fake/fake-abort-child" } };
+			const launch = { name: "subagent", args: { task: "run the slow child command", label: "slow child", role: "worker" } };
 			let parents = 0;
 			script.next = (_n, messages) => {
 				parents++;
