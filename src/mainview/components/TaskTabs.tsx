@@ -269,7 +269,7 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 							if (!closableSingle || (event.key !== "Delete" && event.key !== "Backspace")) return;
 							event.preventDefault();
 							dropResumeOffer();
-							if (primary) document.getElementById(agentTabId(task.id, chatId ?? primary.id))?.focus();
+							document.getElementById(agentTabId(task.id, chatId ?? primary?.id))?.focus();
 						}}
 					>
 						{singleName}
