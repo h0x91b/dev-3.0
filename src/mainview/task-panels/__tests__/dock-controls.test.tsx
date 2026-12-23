@@ -359,6 +359,24 @@ describe("dev3 dock across pane widths", () => {
 		});
 	});
 
+	it("is a drawer on a wide pane too when a pinned Explorer leaves no room for both columns", () => {
+		act(() => openTaskPanel("t1", "ext:open"));
+		const { rerender } = render(<Screen dev3 paneWidth={1180} explorerWidth={560} />);
+		expect(screen.queryByTestId("task-dock")).toBeNull();
+		fireEvent.click(screen.getByTestId("task-dock-show"));
+		expect(screen.getByTestId("task-dock").hasAttribute("data-drawer")).toBe(true);
+
+		// The default Explorer leaves exactly the 920 px both columns need; one pixel more does not.
+		rerender(<Screen dev3 paneWidth={1180} explorerWidth={260} />);
+		expect(screen.getByTestId("task-dock").hasAttribute("data-drawer")).toBe(false);
+		expect(screen.getByTestId("task-dock").style.width).toBe("360px");
+		rerender(<Screen dev3 paneWidth={1180} explorerWidth={261} />);
+		expect(screen.queryByTestId("task-dock")).toBeNull();
+
+		rerender(<Screen paneWidth={1180} explorerWidth={560} />);
+		expect(screen.getByTestId("task-dock").hasAttribute("data-drawer")).toBe(false);
+	});
+
 	it("starts compact on every pane width, a 2560 px monitor included", () => {
 		for (const pane of [1440, 1920, 2560, 3840]) {
 			withWindowWidth(pane, () => {

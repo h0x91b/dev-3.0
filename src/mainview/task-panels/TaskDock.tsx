@@ -22,6 +22,8 @@ export const DEV3_AUTO_WIDTH = 400;
 export const DEV3_CHAT_MIN = 560;
 /** A dev3 pane narrower than this shows its dock as a drawer over the chat. */
 export const DEV3_DRAWER_BELOW = 1180;
+/** So does a wider pane when a pinned Explorer leaves less than this: a minimal dock beside a minimal chat. */
+export const DEV3_DRAWER_BELOW_FREE = MIN_WIDTH + DEV3_CHAT_MIN;
 /** A pinned panel's column, and the dock width from which it gets one (its column plus room for the tab in front). */
 const PINNED_WIDTH = 380;
 export const PIN_FROM_WIDTH = 900;
@@ -84,7 +86,7 @@ interface TaskDockProps {
 	/** The task's record, for the panels "+" may open; a dev3 task also gets the wider default. */
 	task?: Task;
 	dev3?: boolean;
-	/** The workspace pane's width, 0 before it is measured. A dev3 dock turns into a drawer below 1180 px. */
+	/** The workspace pane's width, 0 before it is measured. Picks a dev3 dock's column or drawer, together with `explorerWidth`. */
 	paneWidth?: number;
 	/** The part of the pane a pinned Explorer on screen takes: a dev3 dock shares only the rest with the chat. */
 	explorerWidth?: number;
@@ -114,7 +116,8 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 	const t = useT();
 	const dock = useTaskDock(taskId);
 	const hidden = useTaskDockHidden();
-	const drawer = dev3 && paneWidth > 0 && paneWidth < DEV3_DRAWER_BELOW;
+	const taken = dev3 ? explorerWidth : 0;
+	const drawer = dev3 && paneWidth > 0 && (paneWidth < DEV3_DRAWER_BELOW || paneWidth - taken < DEV3_DRAWER_BELOW_FREE);
 	const drawerOpen = useSyncExternalStore(subscribeTaskDocks, () => isTaskDockDrawerOpen(taskId));
 	const away = drawer ? !drawerOpen : hidden;
 	const registry = getTaskPanelsRegistry();
@@ -128,7 +131,6 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 	const [width, setWidth] = useState(() => storedWidth(widthKey) ?? DEFAULT_WIDTH);
 	const userSized = useRef(false);
 	// A terminal task's dock keeps `width` fitted to the pane; a dev3 one fits it here and keeps the user's choice.
-	const taken = dev3 ? explorerWidth : 0;
 	const paneTotal = (paneWidth || window.innerWidth) - taken;
 	const shown = dev3 ? dev3DockWidth(userSized.current || storedWidth(DEV3_WIDTH_KEY) !== null ? width : null, paneTotal) : width;
 
