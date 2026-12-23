@@ -856,7 +856,7 @@ export default function HarnessConversationView(props: HarnessConversationViewPr
 	return <TaskConversation key={props.taskId} {...props} />;
 }
 
-function TaskConversation({ projectId, taskId, chat, navigate, hibernated = false, onWake, terminalAgents = false, review, handoffSource = null, shown = true }: HarnessConversationViewProps) {
+function TaskConversation({ projectId, taskId, chat, navigate, hibernated = false, onWake, terminalAgents = false, review, handoffSource = null, shown }: HarnessConversationViewProps) {
 	const t = useT();
 	// The first message on screen's page, set by the window below: what is read again starts there.
 	const readFrom = useRef<() => string | undefined>(() => undefined);
