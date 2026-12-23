@@ -407,6 +407,24 @@ describe("the host's word that Option is down", () => {
 		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(15_000);
 	});
 
+	it("measures a host hold between the samples' ask times, not between their replies", () => {
+		const start = Date.now();
+		advance(20);
+		noteHostOptionDown(true, start);
+		advance(985);
+		noteHostOptionDown(false, start + 1_000);
+		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(15_000);
+	});
+
+	it("gives no window to a short host hold whose release reply came late", () => {
+		const start = Date.now();
+		noteHostOptionDown(true, start);
+		advance(1_100);
+		noteHostOptionDown(false, start + 500);
+		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(0);
+		expect(userInput.lastWorkInputAt).toBe(Date.now());
+	});
+
 	it("opens nothing on a host release with no hold behind it", () => {
 		noteHostOptionDown(false, Date.now());
 		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(0);

@@ -216,16 +216,16 @@ function holdKey(e: KeyboardEvent, now: number): void {
 }
 
 /**
- * The OS says whether Option was down when the probe was asked (`askedAt`). Down adds a hold. Up drops
- * the HostOption hold and page Option holds pressed before the ask; a hold of 1 s or more opens the
- * 15 s window, like a page key.
+ * The OS says whether Option was down when the probe was asked (`askedAt`). Down adds a hold that starts
+ * then. Up drops it and page Option holds pressed before the ask; a hold of 1 s or more between the two
+ * samples opens the 15 s window, like a page key.
  */
 export function noteHostOptionDown(down: boolean, askedAt: number): void {
 	const now = Date.now();
 	const since = heldKeys.get(HOST_OPTION);
 	if (down) {
 		if (since !== undefined) return;
-		heldKeys.set(HOST_OPTION, now);
+		heldKeys.set(HOST_OPTION, askedAt);
 		logHoldStart(HOST_OPTION);
 		return;
 	}
@@ -233,7 +233,7 @@ export function noteHostOptionDown(down: boolean, askedAt: number): void {
 	if (since === undefined) return;
 	heldKeys.delete(HOST_OPTION);
 	logHoldEnd(HOST_OPTION, since, now, "host-release");
-	stampHoldRelease(now, now - since >= HOLD_RELEASE_MIN_MS);
+	stampHoldRelease(now, askedAt - since >= HOLD_RELEASE_MIN_MS);
 }
 
 /** Nobody is asking the host any more, so its hold means nothing: not a release, the quiet window is not restarted. */

@@ -112,6 +112,20 @@ describe("a host that says Option is down", () => {
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
+	it("keeps a launch closed while the one down sample is the one at the cap, then opens it with no window", async () => {
+		const host = hostOption(false);
+		click();
+		render(<Probe id="launch" boundedWait />);
+		for (let elapsed = 0; elapsed < 44_000; elapsed += 1_000) { await advance(1_000); click(); }
+		await advance(800);
+		host.down = true;
+		await advance(400);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		host.down = false;
+		await advance(1_000);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
 	it("is not held off past the cap by host Option samples that are down for one and up for two, repeated", async () => {
 		const host = hostOption(false);
 		click();
