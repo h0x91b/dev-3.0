@@ -4,6 +4,7 @@ import { agentReplyCommand, seqIsShared } from "../../shared/agent-message-envel
 import { type ExternalSenderRequester, isExternalSenderRequester } from "../../shared/external-senders";
 import { ACTIVE_STATUSES, DEFAULT_PRIORITY, agentLaunchAutoApproveMs, getPrimaryStopTarget, buildTaskDialogSubject, getTaskTitle, isAttachedRepoInTaskFolder, isCoordinatorTask, isOpsWorktreeTask, taskNeedsReset, taskResetConsent, taskUsesWorktree } from "../../shared/types";
 import { coordinatorDialogDefault, coordinatorLaunchDefault } from "../../shared/coordinator-launch";
+import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, dev3ConfigId, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "../../shared/dev3-agent";
 import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { getAllAgents } from "../agents";
 import { agentLaunchDialog, createAgentRequest, endDeclineSettling, getAgentRequestState, joinAgentRequest, setAgentLaunchDialog, setAgentRequestLaunchChoice, voidAgentRequest } from "../agent-requests";
@@ -419,7 +420,7 @@ export async function requestAgentLaunchApproval(opts: {
 	const skipDialog = opts.preApproved === true && getAgentRequestState("launch", task.id).state !== "pending";
 	// A coordinator's own preset is what a start nobody watches launches; the dialog preselects dev3 while it is offered.
 	const coordinatorPreset = !opts.suggested && isCoordinatorTask(task) ? await coordinatorPresets(task) : null;
-	const suggested = opts.suggested ?? coordinatorPreset?.unattended ?? null;
+	const suggested = (opts.suggested ? await heldToForeignMode(task, opts.suggested) : coordinatorPreset?.unattended) ?? storedForeignChoice(task);
 	if (isExternalSenderRequester(requester) && opts.launcherNote) {
 		throw new Error("--handoff-file does not apply with --as-sender: a sender's launch gets no handoff note.");
 	}
@@ -436,6 +437,20 @@ export async function requestAgentLaunchApproval(opts: {
 		choice = answer.launch ?? { variants: [{ agentId: null, configId: null }] };
 	}
 	return performApprovedLaunch(opts, choice, defaultPriority);
+}
+
+/** The dev3 choice a task on someone else's code already holds: a chat being reopened is shown, and restarted, in its real mode. */
+function storedForeignChoice(task: Task): LaunchVariant | null {
+	const configId = task.foreignCode ? storedDev3Config(task) : null;
+	return configId ? { agentId: DEV3_AGENT_ID, configId } : null;
+}
+
+/** An agent's suggestion never loosens permissions on someone else's code past what the task, or the Settings default, runs in. */
+async function heldToForeignMode(task: Task, suggested: LaunchVariant): Promise<LaunchVariant> {
+	const wanted = task.foreignCode && suggested.agentId === DEV3_AGENT_ID ? parseDev3ConfigId(suggested.configId) : null;
+	if (wanted?.mode !== DEV3_MODE_NEVER_ASK) return suggested;
+	const held = parseDev3ConfigId(storedDev3Config(task) ?? savedDev3Config(await loadSettings()));
+	return held ? { ...suggested, configId: dev3ConfigId(held.mode, wanted.model) } : suggested;
 }
 
 async function coordinatorPresets(task: Task): Promise<{ unattended: LaunchVariant | null; dialog: LaunchVariant | null }> {

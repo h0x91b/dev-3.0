@@ -1558,7 +1558,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 								disabled={choice ? !writable : newerVersion}
 								onOpen={refreshLists}
 								mode={composer.mode}
-								modeLocked={composer.modeLocked}
+								foreignCode={composer.foreignCode}
 								onMode={onMode}
 								onThinkingLevel={chooseThinkingLevel}
 								contextBudgets={choice ? composer.contextBudgets : undefined}

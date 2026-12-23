@@ -2748,15 +2748,17 @@ describe("HarnessConversationView approvals (H4b-2a)", () => {
 		expect(request.abortHarnessTurn).not.toHaveBeenCalled();
 	});
 
-	it("shows the enforced mode and prevents bypass for foreign code", async () => {
-		const composer = { ...conversation().composer, mode: "dev3-ask-changes" as const, modeLocked: true };
+	it("lets the person turn bypass on for foreign code, and says whose code it is", async () => {
+		const composer = { ...conversation().composer, mode: "dev3-ask-changes" as const, foreignCode: true };
 		request.getHarnessConversation.mockResolvedValue(conversation({ composer }));
 		renderView();
 		fireEvent.click(await screen.findByTestId("harness-settings-chip"));
 		const bypass = screen.getByRole("button", { name: "Bypass permissions" });
-		expect(bypass).toHaveAttribute("aria-disabled", "true");
+		expect(screen.getByRole("group", { name: "Permissions" })).toHaveTextContent("This chat works on someone else’s code.");
+		request.setHarnessMode.mockResolvedValueOnce({ ...composer, mode: "dev3-never-ask" });
 		fireEvent.click(bypass);
-		expect(request.setHarnessMode).not.toHaveBeenCalled();
+		await waitFor(() => expect(bypass).toHaveAttribute("aria-pressed", "true"));
+		expect(request.setHarnessMode).toHaveBeenCalledExactlyOnceWith({ ...ids, mode: "dev3-never-ask" });
 	});
 
 	it("reads the conversation again when the batch was already decided", async () => {

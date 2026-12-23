@@ -215,7 +215,7 @@ const harness = {
 	"harness.permissionsAsk": "Perguntar antes de alterar",
 	"harness.permissionsBypass": "Ignorar permissões",
 	"harness.permissionsHint": "Vale para o próximo grupo de chamadas neste chat. As solicitações pendentes e as confirmações do dev3 ainda exigem sua decisão.",
-	"harness.permissionsLocked": "Alterações em código externo exigem aprovação.",
+	"harness.permissionsForeign": "Este chat trabalha com código de outra pessoa. Ao ignorar permissões, ele altera arquivos e executa comandos sem perguntar.",
 	"harness.permissionsFailed": "Não foi possível atualizar as permissões. Reabra o chat para conferir o modo.",
 	"harness.limits": "Limites de contexto",
 	"harness.limitsRowCompacts": "compacta em {tokens}",

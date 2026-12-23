@@ -51,7 +51,7 @@ function useSteadyRows(rows: readonly ModelEntry[], known: readonly ModelEntry[]
 
 interface HarnessSettingsChipProps {
 	mode?: Dev3Mode;
-	modeLocked?: boolean;
+	foreignCode?: boolean;
 	onMode: (mode: Dev3Mode) => Promise<void>;
 	account: { id: string; label: string | null; email: string | null; status?: HarnessAccountStatus; signIns?: HarnessSignIn[] } | null;
 	/** Null while the conversation's account cannot run a turn: the panel then offers only another account. */
@@ -82,7 +82,7 @@ interface HarnessSettingsChipProps {
  * every account, the accounts that serve the current one (`chat-model-first-picker` decision), the effort slider, the
  * permissions and the chat's text size. The usage has its own meter.
  */
-function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, lists, onRoute, onDefaultModel, running, disabled, onOpen, onThinkingLevel, contextBudgets, contextTokens = null, onContextBudget, open, triggerClassName = "" }: HarnessSettingsChipProps) {
+function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists, onRoute, onDefaultModel, running, disabled, onOpen, onThinkingLevel, contextBudgets, contextTokens = null, onContextBudget, open, triggerClassName = "" }: HarnessSettingsChipProps) {
 	const t = useT();
 	const [view, setView] = useState<SettingsChipOpen["view"]>("main");
 	const viewRef = useRef(view);
@@ -134,7 +134,7 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, lists,
 		}
 	}, [open?.n]);
 	// The kit caps the panel at the height it measured when placing it: anything that grows the content places it again.
-	useEffect(() => overlayKit().scheduleReposition(), [view, lists, choice, running, mode, modeLocked, switched]);
+	useEffect(() => overlayKit().scheduleReposition(), [view, lists, choice, running, mode, foreignCode, switched]);
 
 	const own = lists.find((list) => list.account.id === account?.id);
 	const models = own?.models ?? null;
@@ -455,7 +455,7 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, lists,
 						{running && <p className="px-2.5 pb-1 text-xs leading-normal text-fg-2 text-pretty">{t("harness.settingsNextMessage")}</p>}
 						{mode && <>
 							<hr />
-							<HarnessPermissions mode={mode} locked={modeLocked} onMode={onMode} />
+							<HarnessPermissions mode={mode} foreignCode={foreignCode} onMode={onMode} />
 						</>}
 						<hr />
 					<McpSettingsRow opens={opens} />

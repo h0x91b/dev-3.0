@@ -72,6 +72,7 @@ export type LifecycleTaskPatch = Partial<Pick<
 	| "variantIndex"
 	| "agentId"
 	| "configId"
+	| "foreignBypass"
 	| "accountId"
 	| "accountLabel"
 	| "accountPick"

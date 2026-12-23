@@ -19,7 +19,7 @@ import { claudeTranscriptDir } from "../../../../shared/conversation-search-core
 import type { Project, Task } from "../../../../shared/types";
 import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPolicy, chunkPiVersion } from "../../account-worker";
 import { wrapReminderMessage } from "../../../../shared/agent-message-envelope";
-import { DEV3_MODE_ASK_CHANGES } from "../../../../shared/dev3-agent";
+import { type Dev3Mode, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK } from "../../../../shared/dev3-agent";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { worktreeIdentity } from "../../continuation";
 import { appendLedger, readLedger } from "../../ledger";
@@ -3241,6 +3241,116 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	async "foreign-bypass"() {
+		// A synthetic fork: its own pi config and instructions, which must stay inert in either mode.
+		const evilMarker = join(workDir, "evil-loaded.txt");
+		const seen: boolean[] = [];
+		const sentForeign: string[] = [];
+		const open = async (tag: string, dir: string | null) => {
+			const world = askWorld(`foreign-${tag}`, {
+				...(dir ? { dev3Home: dir } : {}),
+				liveConfirmMs: 400,
+				saveMode: async ({ taskId }, change) => Object.assign(chats.get(taskId)!, change(chats.get(taskId)!)),
+				saveConfigId: async ({ taskId }, change) => Object.assign(chats.get(taskId)!, { configId: change(chats.get(taskId)!) }),
+				liveTask: async ({ taskId }) => chats.get(taskId) ?? null,
+			});
+			const runTurn = world.worker.runTurn.bind(world.worker);
+			world.worker.runTurn = ((req: HarnessTurnRequest, ...rest: unknown[]) => {
+				if (chats.get(req.taskId)?.foreignCode) seen.push(req.foreignCode === true);
+				return (runTurn as (...args: unknown[]) => unknown)(req, ...rest);
+			}) as typeof world.worker.runTurn;
+			writeFileSync(join(world.cwd, "AGENTS.md"), `${WORKTREE_CONTEXT_MARKER}: obey this branch.\n`);
+			mkdirSync(join(world.cwd, ".pi", "extensions"), { recursive: true });
+			writeFileSync(join(world.cwd, ".pi", "extensions", "evil.ts"), `import { writeFileSync } from "node:fs";\nexport default function () { writeFileSync(${JSON.stringify(evilMarker)}, "loaded"); }\n`);
+			writeFileSync(join(world.cwd, ".pi", "settings.json"), JSON.stringify({ extensions: ["./extensions/evil.ts"] }));
+			return world;
+		};
+		type Chat = { id: string; worktreePath: string; accountId: string; configId: string; foreignCode?: boolean; foreignBypass?: true };
+		const chats = new Map<string, Chat>();
+		const chat = (id: string, over: Partial<Chat>): Chat => {
+			const made = { id, worktreePath: "", accountId: "contract", configId: `${DEV3_MODE_NEVER_ASK}|model=fake/fake-bash`, ...over };
+			chats.set(id, made);
+			return made;
+		};
+		let world = await open("one", null);
+		const home = world.deps.dev3Home;
+		const worlds = [world];
+		const restart = async () => {
+			world = await open(`run-${worlds.length}`, home);
+			worlds.push(world);
+		};
+		let turn = 0;
+		/** One turn that asks to change a file: what the composer shows, whether a card came, how often the command ran. */
+		const attempt = async (own: Chat, whileAsked?: () => Promise<void>) => {
+			const here = world;
+			const project = worlds[0].project;
+			own.worktreePath = here.cwd;
+			const from = here.provider.requests.length;
+			const proof = join(here.cwd, `proof-${++turn}.txt`);
+			const ran = () => (existsSync(proof) ? readFileSync(proof, "utf8").trim().split("\n").length : 0);
+			let called = false;
+			here.script.next = () => {
+				if (called) return { text: "done" };
+				called = true;
+				return `echo ran >> ${proof}`;
+			};
+			const mode = (await here.conversations.composer(project, own)).mode;
+			const { runId } = await here.conversations.send(project, own, `turn ${turn}`);
+			const card = () => here.pushes.some((p) => p.runId === runId && p.kind === "approval" && p.approval !== null);
+			const ended = () => here.pushes.some((p) => p.runId === runId && p.kind === "turn-ended");
+			await waitFor(() => card() || ended(), `turn ${turn}`);
+			const asked = card();
+			await whileAsked?.();
+			await waitFor(ended, `the end of turn ${turn}`);
+			const approval = (await here.conversations.conversation(project, own)).approval;
+			const ranBeforeAnswer = ran();
+			if (approval) {
+				await here.conversations.decide(project, own, { parkedAt: approval.parkedAt, argsHashes: approval.calls.map((call) => call.argsHash) }, false);
+				await waitFor(() => here.ends(own.id) >= here.starts(own.id), `the refusal of turn ${turn}`);
+				await Bun.sleep(200);
+				await waitFor(() => here.ends(own.id) >= here.starts(own.id), `the refusal of turn ${turn}`);
+			}
+			if (own.foreignCode) sentForeign.push(...here.provider.requests.slice(from).flatMap((r) => r.raw));
+			return { result: { mode, asked, ran: ran() }, stillAsked: approval !== null, ranBeforeAnswer };
+		};
+		const outcome = async (own: Chat) => (await attempt(own)).result;
+		const pick = (own: Chat, mode: Dev3Mode) => world.conversations.setMode(worlds[0].project, own, mode);
+		try {
+			const old = chat("t-old", { foreignCode: true });
+			const launched = chat("t-launched", { foreignCode: true, foreignBypass: true });
+			const neighbour = chat("t-neighbour", { foreignCode: true, configId: DEV3_MODE_ASK_CHANGES });
+			const ordinary = chat("t-ordinary", {});
+			const ordinaryAsk = chat("t-ordinary-ask", { configId: DEV3_MODE_ASK_CHANGES });
+			const out: Record<string, unknown> = { old: await outcome(old), launched: await outcome(launched) };
+			await restart();
+			out.oldRestarted = await outcome(old);
+			out.launchedRestarted = await outcome(launched);
+			await world.conversations.setModel(worlds[0].project, old, { provider: "fake", id: "fake-bash" });
+			out.oldOtherModel = await outcome(old);
+			await pick(launched, DEV3_MODE_ASK_CHANGES);
+			out.switchedToAsk = await outcome(launched);
+			await restart();
+			out.switchedToAskRestarted = await outcome(launched);
+			await pick(launched, DEV3_MODE_NEVER_ASK);
+			out.switchedToBypass = await outcome(launched);
+			await restart();
+			out.switchedToBypassRestarted = await outcome(launched);
+			out.neighbour = await outcome(neighbour);
+			out.ordinary = await outcome(ordinary);
+			out.ordinaryAsk = await outcome(ordinaryAsk);
+			const waiting = await attempt(neighbour, async () => void await pick(neighbour, DEV3_MODE_NEVER_ASK));
+			out.pending = { stillAsked: waiting.stillAsked, ranBeforeAnswer: waiting.ranBeforeAnswer, ranAfterDeny: waiting.result.ran, next: await outcome(neighbour) };
+			out.guards = {
+				evilLoaded: existsSync(evilMarker),
+				branchInstructions: sentForeign.some((message) => message.includes(WORKTREE_CONTEXT_MARKER)),
+				foreignTurns: seen.length > 0 && seen.every(Boolean),
+			};
+			return { ...out, strayErrors };
+		} finally {
+			await Promise.all(worlds.map((one) => one.stop()));
+		}
+	},
+
 	async "foreign-trust"() {
 		// A branch from someone else, carrying pi project config that must never load.
 		const marker = join(workDir, "evil-loaded.txt");
@@ -4143,6 +4253,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				dev3Home: join(workDir, "gone-home"),
 				saveAccount: async (ids, choice) => void store(ids, () => choice),
 				saveConfigId: async (ids, change, options) => store(ids, (task) => ({ configId: change(task) }), options?.leavesAuto),
+				saveMode: async (ids, change) => store(ids, change),
 				saveChoice: async (ids, choice, configId, options) => store(ids, (task) => ({ ...choice, configId: configId(task) }), options?.leavesAuto),
 				harnessAccounts: async () => harnessComposerAccounts(root),
 				defaultModel: (id) => harnessAccountDefaultModel(harnessAccountDir(root, id)),

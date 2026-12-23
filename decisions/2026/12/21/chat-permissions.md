@@ -1,5 +1,7 @@
 # Change dev3 Agent permissions between tool batches
 
+> Superseded in part on 2026-12-23 by `decisions/2026/12/23/foreign-review-bypass-default.md`: foreign code no longer enforces Ask. New launches on it start in Bypass, and a person can switch either way.
+
 ## Context
 
 Creating or migrating a coordinator should propose Bypass permissions when no mode was chosen. A user also needs to correct a running chat without sending a message, losing the draft or answering a pending approval.

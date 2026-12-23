@@ -67,6 +67,7 @@ const SCENARIOS = [
 	"prompt-images",
 	"image-refusal",
 	"foreign-trust",
+	"foreign-bypass",
 	"global-agents",
 	"trusted-tier",
 	"project-skills",
@@ -190,6 +191,36 @@ beforeAll(async () => {
 
 afterAll(() => {
 	if (root) rmSync(root, { recursive: true, force: true });
+});
+
+describe("permissions on someone else's code", () => {
+	it("runs bypass only where a launch or the person put it, through a restart, and never on an old chat's hidden one", () => {
+		const result = output<Record<string, unknown>>("foreign-bypass");
+		const asked = { mode: "dev3-ask-changes", asked: true, ran: 0 };
+		const free = { mode: "dev3-never-ask", asked: false, ran: 1 };
+		expect(result).toEqual({
+			// A chat from before the mark: Never ask stored, Ask enforced, also after a restart.
+			old: asked,
+			oldRestarted: asked,
+			// Another model picked by hand does not turn it on.
+			oldOtherModel: asked,
+			launched: free,
+			launchedRestarted: free,
+			// Off, on, and off again by hand, each kept over a restart.
+			switchedToAsk: asked,
+			switchedToAskRestarted: asked,
+			switchedToBypass: free,
+			switchedToBypassRestarted: free,
+			neighbour: asked,
+			ordinary: free,
+			ordinaryAsk: asked,
+			// Switched while a card waits: that batch stays the person's to answer, the next one runs freely.
+			pending: { stillAsked: true, ranBeforeAnswer: 0, ranAfterDeny: 0, next: free },
+			// The rest of the foreign-code rules do not read the mode.
+			guards: { evilLoaded: false, branchInstructions: false, foreignTurns: true },
+			strayErrors: [],
+		});
+	});
 });
 
 describe("the built chunk", () => {
@@ -3078,6 +3109,7 @@ describe("subagents beside their parent (H13a)", () => {
 		crash: { stored: string[] };
 		afterCrash: { recovered: boolean; stored: string[]; childCalls: number; active: number };
 		liveSessions: number;
+		foreign: unknown;
 	}
 	const out = () => output<Out>("async-subagents");
 	const order = ["e:settled", "b:settled", "d:error", "a:settled", "c:settled"];
@@ -3136,6 +3168,15 @@ describe("subagents beside their parent (H13a)", () => {
 		expect(one.stored[0]).toBe("b:aborted");
 		expect([...one.stored].sort()).toEqual(["a:settled", "b:aborted", "c:settled"]);
 		expect(one.causes).toEqual(["user-aborted", null, null]);
+	});
+
+	it("holds a child on someone else's code to its chat's effective mode, and lets the user's switch reach it", () => {
+		expect(out().foreign).toEqual({
+			// The open card stays the user's to answer: the denied call never ran, the one after it did.
+			switched: { open: true, ran: "" },
+			old: { cards: 1, ran: "1\n" },
+			launched: { cards: 0, ran: "0\n1\n" },
+		});
 	});
 
 	it("ends each child once and tells of it once when a Stop meets its finish", () => {

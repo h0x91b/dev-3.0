@@ -160,6 +160,9 @@ export interface Task {
 	/** A dev3 task's reasoning effort (`HarnessThinkingLevel`); absent = the account's default. Its own field, never in
 	 *  `configId`, which an older dev3 would then fail to parse and lose the approval mode with it. */
 	harnessThinkingLevel?: string | null;
+	/** This task's first chat started in Bypass, or its person picked it, on someone else's code. Host-written, read only beside
+	 *  `foreignCode`: without it such a chat runs in Ask whatever `configId` says. An older dev3 ignores it and stays in Ask. */
+	foreignBypass?: boolean;
 	/** A dev3 task's own token limits for its first chat, over the ones every chat shares (`harness-context-budget.json`). */
 	harnessContextBudget?: import("../harness-context-budget").HarnessContextBudget | null;
 	/** AWS profile entry picked for a Bedrock agent (see LaunchVariant). Persisted so
