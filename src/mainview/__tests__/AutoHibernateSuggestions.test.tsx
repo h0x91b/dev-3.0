@@ -57,6 +57,32 @@ it("waits behind other dialogs and holds an already-running timer when blocked",
 	await waitFor(() => expect(api.request.respondAutoHibernateSuggestion).toHaveBeenCalledWith({ id: "offer", action: "hold", taskIds: [] }));
 });
 
+it("ignores a closed kit popover that stays mounted with a dialog role", async () => {
+	render(<>
+		<div className="popover" role="dialog">closed panel</div>
+		<div className="popover"><div role="alertdialog">nested in a closed panel</div></div>
+		<AutoHibernateSuggestions />
+	</>);
+	push(suggestion);
+	expect(await screen.findByText("offer")).toBeInTheDocument();
+});
+
+it("waits behind an open kit popover and appears once it closes", async () => {
+	const panel = document.body.appendChild(document.createElement("div"));
+	panel.className = "popover";
+	panel.setAttribute("role", "dialog");
+	panel.setAttribute("data-open", "");
+	try {
+		render(<AutoHibernateSuggestions />);
+		push(suggestion);
+		expect(screen.queryByText("offer")).toBeNull();
+		act(() => { panel.removeAttribute("data-open"); });
+		expect(await screen.findByText("offer")).toBeInTheDocument();
+	} finally {
+		panel.remove();
+	}
+});
+
 it("does not resurrect a resolved suggestion from a stale reconnect read", async () => {
 	let resolve!: (value: AutoHibernateSuggestion | null) => void;
 	vi.mocked(api.request.getAutoHibernateSuggestion).mockReturnValue(new Promise(done => { resolve = done; }));

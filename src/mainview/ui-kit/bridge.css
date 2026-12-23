@@ -18,7 +18,8 @@
 	--dev3-warning: var(--warning-strong);
 	--dev3-danger: var(--danger-strong);
 	--dev3-shadow: 0 0 0;
-	--dev3-z-overlay: 900;
+	/* In-page kit overlays stay under dialogs (z-50+) and above in-page chat layers (z-30 at most). */
+	--dev3-z-overlay: 40;
 	--dev3-viz-1: var(--viz-1);
 	--dev3-viz-2: var(--viz-2);
 	--dev3-viz-3: var(--viz-3);

@@ -33,11 +33,12 @@ export default function AutoHibernateSuggestions({ blocked = false }: { blocked?
 		};
 	}, []);
 	useEffect(() => {
+		// Closed UI-kit popovers stay mounted with role="dialog", so they must not count as open dialogs.
 		const check = () => setOtherDialog([...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')]
-			.some(element => !element.closest("[data-auto-hibernate-dialog]")));
+			.some(element => !element.closest("[data-auto-hibernate-dialog], .popover:not([data-open])")));
 		check();
 		const observer = new MutationObserver(check);
-		observer.observe(document.body, { childList: true, subtree: true });
+		observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-open"] });
 		return () => observer.disconnect();
 	}, []);
 	useEffect(() => {
