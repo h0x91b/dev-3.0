@@ -7,7 +7,7 @@
  * drafts there were at that moment (`discardDrafts`); it never shortens the wait for agents.
  */
 import { createLogger } from "./logger";
-import { IDLE_RESTART_WAIT, type RestartConsent, type RestartSource, type RestartWaitState } from "../shared/restart-wait";
+import { chatOfWorkKey, IDLE_RESTART_WAIT, type RestartChat, type RestartConsent, type RestartSource, type RestartWaitState } from "../shared/restart-wait";
 
 const log = createLogger("restart-gate");
 
@@ -51,6 +51,7 @@ export interface RestartRequest<T extends { restarting: boolean }> {
 	perform: () => Promise<T>;
 }
 
+/** `working`: conversations it waits for; dev3's own jobs hold it without being counted. */
 export type RestartDecision<T> =
 	| { state: "now"; result: Promise<T> }
 	| { state: "deferred"; working: number }
@@ -144,9 +145,14 @@ export class RestartGate {
 		for (const pause of [...this.pauses]) pause.thaw();
 	}
 
-	/** Conversations working now. */
+	/** Everything the gate waits for now: conversations and dev3's own short jobs. */
 	working(): number {
 		return this.leases.size;
+	}
+
+	/** The conversations among it, longest at work first. */
+	chats(): RestartChat[] {
+		return [...this.leases.keys()].flatMap((key) => chatOfWorkKey(key) ?? []);
 	}
 
 	/** Runs `run` once the gate opens again after a failed restart; one per key, the newest wins. */
@@ -155,10 +161,12 @@ export class RestartGate {
 	}
 
 	state(): RestartWaitState {
-		if (!this.pending) return { ...IDLE_RESTART_WAIT, working: this.leases.size, failure: this.failure };
+		const chats = this.chats();
+		const work = { working: chats.length, chats, other: this.leases.size - chats.length };
+		if (!this.pending) return { ...IDLE_RESTART_WAIT, ...work, failure: this.failure };
 		return {
 			phase: this.sealed || (this.holdBy === "settle" && this.leases.size === 0) ? "restarting" : "waiting",
-			working: this.leases.size,
+			...work,
 			typing: !this.sealed && this.holdBy === "typing" && this.leases.size === 0,
 			drafts: !this.sealed && this.holdBy === "drafts" && this.leases.size === 0 ? this.heldDrafts : 0,
 			source: this.pending.source,
@@ -177,7 +185,7 @@ export class RestartGate {
 		if (this.pending) {
 			log.info("Restart asked again: joined the pending one", { source: request.source, pending: this.pending.source, working: this.leases.size });
 			if (request.discardDrafts) this.discardDrafts();
-			return { state: "joined", working: this.leases.size, phase: this.sealed ? "restarting" : "waiting" };
+			return { state: "joined", working: this.chats().length, phase: this.sealed ? "restarting" : "waiting" };
 		}
 		const now = this.clock.now();
 		this.pending = { source: request.source, since: now, perform: request.perform, attended: !UNATTENDED_SOURCES.has(request.source), consent: request.discardDrafts ? { at: now, by: null } : null };
@@ -190,7 +198,7 @@ export class RestartGate {
 			log.info("Restart waits for dev3 Agent work", { source: request.source, working: this.leases.size });
 			this.notify();
 		}
-		return { state: "deferred", working: this.leases.size };
+		return { state: "deferred", working: this.chats().length };
 	}
 
 	/**

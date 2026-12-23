@@ -5,7 +5,7 @@ import type { InterfaceOnboardingRequest, InterfaceOnboardingResponse } from "..
 import type { RPCSchema } from "electrobun/bun";
 import type { HarnessMcpDiscovery, HarnessMcpImportListing, HarnessMcpOverview, HarnessMcpServerInput, HarnessMcpServerView, HarnessMcpTestResult } from "../harness-mcp";
 import type { PageMemoryCounters } from "../page-memory";
-import type { RestartWaitState } from "../restart-wait";
+import type { RestartChat, RestartWaitState } from "../restart-wait";
 import type { ConversationMatch } from "../conversation-search-core";
 import type { ImportConversationsResult, ImportableConversationView } from "../conversation-import-model";
 import type { SpawnAgentResult, TaskHandoffOptions } from "../conversation-handoff-model";
@@ -1655,8 +1655,8 @@ export type AppRPCSchema = {
 			};
 			getUpdateRestartContext: {
 				params: void;
-				/** `agentsWorking`: dev3 Agent conversations a restart would wait for. */
-				response: { headless: boolean; remoteActive: boolean; workingTasks: number; agentsWorking?: number };
+				/** `workingTasks`: terminal agents, which a restart does not wait for. `chats`: the dev3 Agent chats it would. */
+				response: { headless: boolean; remoteActive: boolean; workingTasks: number; chats?: RestartChat[] };
 			};
 			/** Whether an app restart waits for dev3 Agent work, as `restartWaitChanged` pushes it. */
 			getRestartWait: {

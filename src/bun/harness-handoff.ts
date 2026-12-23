@@ -3,6 +3,7 @@ import { dev3DefaultModel } from "../shared/agent-live-models";
 import { parseDev3ConfigId } from "../shared/dev3-agent";
 import { harnessConversationKey, type HarnessChat } from "../shared/harness-chats";
 import { harnessTaskDataDir } from "../shared/project-storage";
+import { chatWorkKey } from "../shared/restart-wait";
 import type { Project, Task } from "../shared/types";
 import { prepareTaskHandoff } from "./conversation-handoff";
 import { handoffSourceEntry } from "./handoff-takeover";
@@ -29,7 +30,7 @@ export async function prepareHarnessHandoff(
 	signal?: AbortSignal,
 	gate: RestartGate = restartGate,
 ): Promise<HandoffResult> {
-	const lease = gate.admit(`harness:${project.id}:${harnessConversationKey(task.id, chat.id)}`);
+	const lease = gate.admit(chatWorkKey(project.id, harnessConversationKey(task.id, chat.id)));
 	if (!lease) return { state: "failed", error: "summary" };
 	try {
 		return await prepareHeld(project, task, chat, sourcePaneId, signal);
