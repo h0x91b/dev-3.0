@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { handleMessage } from "../commands/message";
 import { handleEpic } from "../commands/epic";
 import { handleProjects } from "../commands/projects";
+import { handleSettings } from "../commands/settings";
 import type { CliContext } from "../context";
 import type { ParsedArgs } from "../args";
 import type { CliResponse } from "../../shared/types";
@@ -21,6 +22,7 @@ const COMMANDS: Array<[string, () => Promise<void>]> = [
 	["message.schedule", () => handleMessage(args(["later"], { subject: "go", task: "seq:9", in: "30m" }), SOCKET, CTX)],
 	["epic.create", () => handleEpic("create", args([], { name: "Payments" }), SOCKET, CTX)],
 	["projects.settings.set", () => handleProjects("set", args(["gitWorkflow", "off"]), SOCKET, CTX)],
+	["settings.set", () => handleSettings("set", args(["statusLineHideUsage", "on"]), SOCKET, CTX)],
 ];
 
 let output: string;

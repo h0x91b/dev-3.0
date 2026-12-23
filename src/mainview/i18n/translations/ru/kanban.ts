@@ -477,6 +477,7 @@ const kanban = {
 	"launch.addFavorite": "В избранное",
 	"launch.removeFavorite": "Убрать из избранного",
 	"launch.favoriteModelUnavailable": "{model} недоступна в этой учётной записи, поэтому избранное не применено.",
+	"launch.favoriteSwitchedAccount": "Переключено на учётную запись {account}, чтобы применить {model}.",
 	"launch.accountActiveTitle": "Аккаунт по умолчанию",
 	"launch.accountGlobalSubtitle": "Преселект для новых запусков — каждый запуск может переопределить его для своей сессии.",
 	"launch.accountSwitcherTooltip": "Аккаунт по умолчанию для новых запусков (каждый запуск может переопределить). Нажмите, чтобы сменить.",

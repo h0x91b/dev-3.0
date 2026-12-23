@@ -9,6 +9,7 @@ import type { ScheduleMode } from "../../shared/schedule";
 import { launchFailureHintKey } from "../../shared/launch-failure";
 import { isAgentNotInstalledError } from "../../shared/agent-install";
 import { useEscapeKey } from "../hooks/useEscapeKey";
+import { moveFocusOffRemoved, useRowKeys } from "../hooks/useRowKeys";
 import { useToggleFavorite } from "../hooks/useToggleFavorite";
 import type { AppAction } from "../state";
 import { api } from "../rpc";
@@ -138,6 +139,7 @@ function LaunchVariantsModal({
 	}
 
 	const [variants, setVariants] = useState<VariantRow[]>(() => [makeDefaultVariant()]);
+	const { keys: rowKeys, dropKey } = useRowKeys(variants.length);
 	const [launching, setLaunching] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [agentAvailability, setAgentAvailability] = useState<AgentCheckResult[]>([]);
@@ -247,7 +249,9 @@ function LaunchVariantsModal({
 		setVariants((prev) => [...prev, makeDefaultVariant()]);
 	}
 
-	function removeVariant(index: number) {
+	function removeVariant(index: number, button: HTMLElement) {
+		moveFocusOffRemoved(button);
+		dropKey(index);
 		setVariants((prev) => prev.filter((_, i) => i !== index));
 	}
 
@@ -514,7 +518,7 @@ function LaunchVariantsModal({
 					<div className="space-y-3">
 						{variants.map((variant, index) => (
 							<div
-								key={index}
+								key={rowKeys[index]}
 								role="group"
 								aria-label={t("launch.variantGroup", { n: String(index + 1) })}
 								className="grid grid-cols-[1.75rem_minmax(0,1fr)_1.5rem] items-start gap-3 p-3 bg-raised rounded-[1.25rem] border border-edge"
@@ -529,6 +533,7 @@ function LaunchVariantsModal({
 								{/* Provider → Model → Mode (stacks in a narrow dialog) */}
 								<AgentConfigPicker
 									idPrefix={`variant-${index}`}
+									launching={launching}
 									projectId={project.id}
 									agents={agents}
 									agentId={variant.agentId}
@@ -555,7 +560,8 @@ function LaunchVariantsModal({
 								    so the rows and the header never shift. */}
 								{variants.length > 1 && (
 									<button
-										onClick={() => removeVariant(index)}
+										data-row-remove
+										onClick={(e) => removeVariant(index, e.currentTarget)}
 										className={`flex h-[34px] w-6 items-center justify-center text-fg-muted hover:text-danger ${pressClass}`}
 										title={t("launch.removeVariant")}
 									>
@@ -635,6 +641,7 @@ function LaunchVariantsModal({
 					    the task id. A gitless project would run them all in its one folder. */}
 					{project.kind === "virtual" || hasGitWorkflow(project) ? (
 						<button
+							data-row-add
 							onClick={addVariant}
 							className={`text-accent hover:text-accent-emphasis text-sm font-medium whitespace-nowrap ${pressClass}`}
 						>

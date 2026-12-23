@@ -181,6 +181,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 		<>
 							<AgentConfigPicker
 								idPrefix="spawn"
+								launching={spawning}
 								projectId={project.id}
 								agents={migrate ? availableAgents.filter((agent) => agent.id === DEV3_AGENT_ID) : availableAgents}
 								agentId={agentId}

@@ -455,6 +455,7 @@ describe("saveSettings", () => {
 			focusMode: true,
 			agentRateLimitTracking: false,
 			statusLineShowAccount: true,
+			statusLineHideUsage: true,
 			autoAccountDefault: { claude: true, agy: true },
 			autoAccountExclusions: ["system:claude"],
 			watchByDefault: true,

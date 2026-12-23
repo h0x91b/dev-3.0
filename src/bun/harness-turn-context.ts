@@ -10,6 +10,7 @@ import { isDev3Variant } from "../shared/dev3-agent";
 import { harnessTaskWatchHost } from "./harness-task-watch";
 import { harnessTaskWatchBackend } from "./harness-task-watch-backend";
 import { harnessSkillBodyFor } from "../shared/agent-skill-content";
+import { harnessProgressCadence } from "../shared/harness-progress";
 import { harnessResponseStyle } from "../shared/harness-response-style";
 import { renderRecentNotesContext } from "../shared/recent-notes-context";
 import { taskProtocolMode } from "../shared/types";
@@ -53,7 +54,9 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 		liveSpeaksForTask: (live) => speaksForTask(live, ownAgent),
 		userIdleSeconds: getUserIdleSeconds,
 	});
+	const progress = harnessProgressCadence(task);
 	return {
+		...(progress ? { progress } : {}),
 		...(taskWatch ? { taskWatch } : {}),
 		...(task.foreignCode ? {} : { messageOffers: messageOffers(ids) }),
 		responseStyle: harnessResponseStyle(settings.harnessResponseStyle),

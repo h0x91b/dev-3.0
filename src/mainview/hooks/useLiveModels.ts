@@ -12,9 +12,9 @@ import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
  */
 export function useLiveModels(agent: CodingAgent | undefined | null, accountId?: string | null): LiveModel[] | null {
 	const agentId = agent?.id ?? null;
-	// Keyed by agent: right after a switch the previous agent's list would otherwise be offered for one render,
-	// long enough for the picker to auto-pick a model the new agent does not have.
-	const [answer, setAnswer] = useState<{ agentId: string; models: LiveModel[] | null } | null>(null);
+	// Keyed by agent and account: right after a switch the previous list would otherwise be offered for one render,
+	// long enough for the picker to auto-pick (or apply a favorite against) a model the new pick does not have.
+	const [answer, setAnswer] = useState<{ agentId: string; accountId: string | null; models: LiveModel[] | null } | null>(null);
 	// A dev3 harness sign-in changes which models its account serves, with the dialog still open.
 	const [signIns, setSignIns] = useState(0);
 	useEffect(() => {
@@ -32,7 +32,7 @@ export function useLiveModels(agent: CodingAgent | undefined | null, accountId?:
 		Promise.resolve()
 			.then(() => api.request.getAgentLiveModels({ agentId, accountId }))
 			.then((result) => {
-				if (!cancelled) setAnswer({ agentId, models: result?.status === "resolved" ? result.models : null });
+				if (!cancelled) setAnswer({ agentId, accountId: accountId ?? null, models: result?.status === "resolved" ? result.models : null });
 			})
 			.catch(() => {
 				if (!cancelled) setAnswer(null);
@@ -41,7 +41,7 @@ export function useLiveModels(agent: CodingAgent | undefined | null, accountId?:
 			cancelled = true;
 		};
 	}, [agentId, accountId, signIns]);
-	return answer && answer.agentId === agentId ? answer.models : null;
+	return answer && answer.agentId === agentId && answer.accountId === (accountId ?? null) ? answer.models : null;
 }
 
 /** The default account's lists for several agents at once, keyed by agent id. An agent is absent while loading or unknown. */

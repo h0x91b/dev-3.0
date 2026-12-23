@@ -1,5 +1,7 @@
 # 106 — Claude rate limits via delegating statusLine injection
 
+Amended on 2026-12-22: the appended segment is now optional. With `statusLineHideUsage` on, the injected command is `dev3 statusline --capture-only`, which still records usage but appends nothing.
+
 ## Context
 
 We needed live Claude rate-limit data (5h/7d windows, % used, reset time) with zero API calls. The only local source is the statusLine stdin JSON (`rate_limits` present since Claude Code v1.2.80; verified on v2.1.112 by a smoke test). It is NOT written to transcript JSONL files, and `userRateLimitTier` is not reliably present in `~/.claude.json`.

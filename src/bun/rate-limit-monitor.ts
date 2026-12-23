@@ -24,7 +24,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, openSync, readSync, closeSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
-import type { AgentRateLimitSnapshot, AgentRateLimitsReport } from "../shared/rate-limits";
+import type { AgentRateLimitSnapshot, AgentRateLimitsReport, StatusLineSegmentMode } from "../shared/rate-limits";
 import {
 	RATE_LIMIT_ACTIVITY_WINDOW_MS,
 	extractCodexSnapshotFromRolloutLines,
@@ -99,6 +99,8 @@ const kimiConfigStamps = new Map<string, string>();
 /** `<providerId>:<failure kind>` pairs already logged, so a dead endpoint warns once. */
 const kimiWarned = new Set<string>();
 
+const SEGMENT_FLAGS: Record<StatusLineSegmentMode, string> = { usage: "", account: " --account", hidden: " --capture-only" };
+
 /**
  * Build the dev3-managed Claude settings object injected via `claude --settings`.
  * `skipDangerousModePermissionPrompt` is ALWAYS present: dev3 launches every
@@ -107,17 +109,17 @@ const kimiWarned = new Set<string>();
  * otherwise trigger a one-time confirmation prompt on startup. When rate-limit
  * tracking is on, statusLine is also routed through `dev3 statusline`. With
  * `awsSsoRefresh`, an expired AWS SSO session opens the browser login itself;
- * `showAccount` makes the wrapper prefix its segment with the account label.
+ * `segment` picks what the wrapper adds after the user's own statusLine.
  */
 export function buildClaudeManagedSettings(
 	dev3Bin: string,
 	includeStatusLine: boolean,
 	awsSsoRefresh = false,
-	showAccount = false,
+	segment: StatusLineSegmentMode = "usage",
 ): Record<string, unknown> {
 	const settings: Record<string, unknown> = { skipDangerousModePermissionPrompt: true };
 	if (includeStatusLine) {
-		settings.statusLine = { type: "command", command: `"${dev3Bin}" statusline${showAccount ? " --account" : ""}` };
+		settings.statusLine = { type: "command", command: `"${dev3Bin}" statusline${SEGMENT_FLAGS[segment]}` };
 	}
 	if (awsSsoRefresh) settings.awsAuthRefresh = AWS_SSO_REFRESH_COMMAND;
 	return settings;
@@ -130,12 +132,12 @@ export function buildClaudeManagedSettings(
  * `awsSsoRefresh`. Returns null when writing fails — callers then simply skip
  * `--settings` injection.
  */
-export function ensureClaudeStatusLineSettings(includeStatusLine = true, awsSsoRefresh = false, showAccount = false): string | null {
+export function ensureClaudeStatusLineSettings(includeStatusLine = true, awsSsoRefresh = false, segment: StatusLineSegmentMode = "usage"): string | null {
 	const path = awsSsoRefresh ? CLAUDE_BEDROCK_SSO_SETTINGS_PATH : CLAUDE_STATUSLINE_SETTINGS_PATH;
 	try {
 		mkdirSync(RATE_LIMITS_DIR, { recursive: true });
 		const dev3Bin = join(homedir(), ".dev3.0", "bin", "dev3");
-		const desired = JSON.stringify(buildClaudeManagedSettings(dev3Bin, includeStatusLine, awsSsoRefresh, showAccount));
+		const desired = JSON.stringify(buildClaudeManagedSettings(dev3Bin, includeStatusLine, awsSsoRefresh, segment));
 		let current = "";
 		try {
 			current = readFileSync(path, "utf-8");

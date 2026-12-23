@@ -834,6 +834,13 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		[persistSettingChange],
 	);
 
+	const handleStatusLineHideUsageToggle = useCallback(
+		(enabled: boolean) => {
+			persistSettingChange({ statusLineHideUsage: enabled });
+		},
+		[persistSettingChange],
+	);
+
 	const handleLeanProtocolToggle = useCallback(
 		(enabled: boolean) => {
 			persistSettingChange({ leanAgentProtocol: enabled });
@@ -1164,6 +1171,7 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		handleQuestionsSoundToggle,
 		handleRateLimitTrackingToggle,
 		handleStatusLineShowAccountToggle,
+		handleStatusLineHideUsageToggle,
 		handleRemotePortChange,
 		handleRemoteAutoFullscreenToggle,
 		handleRemoteConfirmTabCloseToggle,

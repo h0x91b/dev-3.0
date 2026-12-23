@@ -4,6 +4,8 @@ Amended 2026-12-22 by `decisions/2026/12/22/harness-context-projection-after-edi
 
 Superseded in part on 2026-12-22 by `decisions/2026/12/22/harness-meter-lines-leave-with-an-edit.md`: a context edit takes the old lines after it out of the request, so they no longer pile up past one, and the date is said again when its line goes.
 
+Amended 2026-12-22 by `decisions/2026/12/22/harness-working-updates.md`: a line can end with a reminder to update the user, its words stored in that call's stamp.
+
 Amended 2026-12-22: a new line tells the time instead of the cost, from a stamp stored per call; see "The stamp".
 
 ## Context

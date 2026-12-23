@@ -189,6 +189,7 @@ function BuiltinAgentRateLimitSection() {
 			globalSettings={s.globalSettings}
 			onToggle={s.handleRateLimitTrackingToggle}
 			onShowAccountToggle={s.handleStatusLineShowAccountToggle}
+			onHideUsageToggle={s.handleStatusLineHideUsageToggle}
 		/>
 	);
 }

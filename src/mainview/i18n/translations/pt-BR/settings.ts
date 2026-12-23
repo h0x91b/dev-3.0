@@ -441,6 +441,8 @@ const settings = {
 	"settings.rateLimitTrackingDesc": "Mostra no cabeçalho o uso ao vivo dos limites do Claude/Codex. Os dados do Claude são capturados roteando a statusLine da sessão pelo dev3 — a sua própria statusLine continua funcionando, o dev3 só acrescenta o segmento de uso dele.",
 	"settings.statusLineShowAccount": "Mostrar a conta na statusline",
 	"settings.statusLineShowAccountDesc": "Começa o segmento de statusline do dev3 com a conta do Claude em que a sessão roda, por exemplo work · 7d 30%. Usa a etiqueta da conta, ou o e-mail quando ela não tem. Exige o acompanhamento de limites de uso.",
+	"settings.statusLineHideUsage": "Ocultar o segmento do dev3 na statusline",
+	"settings.statusLineHideUsageDesc": "Mostra só a sua própria statusline do Claude, sem os limites nem a conta que o dev3 acrescenta depois. O uso no cabeçalho continua sendo atualizado. Vale para os agentes iniciados a partir de agora. Exige o acompanhamento de limites de uso.",
 	"settings.leanAgentProtocol": "Protocolo enxuto do agente",
 	"settings.leanAgentProtocolDesc": "Injeta um protocolo curto ao iniciar o agente; o texto completo fica em disco para o agente ler.",
 	"settings.leanAgentProtocolEnvHint": "Forçado por DEV3_LEAN_PROTOCOL=1 no ambiente.",

@@ -71,7 +71,8 @@ same change, with a `UX_DECISIONS.md` entry.
   `taskClosedHomeRoute` returns a bare board route, which does not inherit. Split mode
   (the default) returns `{ taskView: true }` and keeps it. Passing the space explicitly
   would need a new prop on three components that only hold `navigate`; not worth it for a
-  destination reached only when a worktree is destroyed.
+  destination reached only when a worktree is destroyed. (Update 2026-12-22: App now does this
+  navigation for `moveTaskToStatus` closes, so keeping the space no longer needs those props.)
 
 ## Alternatives considered
 

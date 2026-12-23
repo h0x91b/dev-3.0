@@ -46,7 +46,7 @@ import AddProjectModal from "./components/AddProjectModal";
 import ImportConversationsModal from "./components/ImportConversationsModal";
 import CreateTaskModal from "./components/CreateTaskModal";
 import LaunchVariantsModal from "./components/LaunchVariantsModal";
-import { LAUNCH_REQUESTED_EVENT, type LaunchRequestedDetail } from "./utils/moveTaskToStatus";
+import { LAUNCH_REQUESTED_EVENT, TASK_CLOSED_EVENT, type LaunchRequestedDetail, type TaskClosedDetail } from "./utils/moveTaskToStatus";
 import ProjectView from "./components/ProjectView";
 import TaskWorkspaceView from "./components/TaskWorkspaceView";
 import ProjectTerminal from "./components/ProjectTerminal";
@@ -1040,6 +1040,17 @@ function App() {
 		});
 		return back ?? home;
 	}, []);
+
+	// Every `moveTaskToStatus` close is announced here, so no surface has to navigate itself.
+	useEffect(() => {
+		const onTaskClosed = (e: Event) => {
+			const { taskId } = (e as CustomEvent<TaskClosedDetail>).detail;
+			const dest = routeAfterTaskClosed(routeRef.current, taskId, getTaskOpenMode());
+			if (dest) navigate(dest);
+		};
+		window.addEventListener(TASK_CLOSED_EVENT, onTaskClosed);
+		return () => window.removeEventListener(TASK_CLOSED_EVENT, onTaskClosed);
+	}, [navigate]);
 
 	/** True when finishing this task keeps its folder: it has no worktree of its own to destroy. */
 	const keepsTaskFolder = useCallback((projectId: string | undefined, subject: TaskDialogSubject | undefined) => {
