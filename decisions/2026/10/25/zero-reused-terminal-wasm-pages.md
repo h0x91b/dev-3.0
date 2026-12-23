@@ -1,6 +1,6 @@
 # Zero reused terminal WASM pages
 
-Superseded in part on 2026-12-23 by `decisions/2026/12/23/terminal-page-cell-count-overflow.md`: the package is now `0.4.0-dev3.2` with a second source patch, and the loaders require that version.
+Superseded in part on 2026-12-23 by `decisions/2026/12/23/terminal-page-cell-count-overflow.md`: the package is now `0.4.0-dev3.2` with two more source patches, and the loaders require that version.
 
 ## Context
 

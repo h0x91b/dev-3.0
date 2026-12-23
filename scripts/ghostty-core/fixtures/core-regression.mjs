@@ -250,6 +250,44 @@ async function cellCountReflow() {
 	free(term);
 }
 
+// Uneven colour and link counts across scrollback pages make reflow grow the page it is filling.
+// If that page does not grow, rows vanish and a later write can hang. tmux links carry an ID,
+// stored apart from the address, so the second workload fills the string space exactly.
+async function capacityReflow() {
+	const rows = 40;
+	const allText = (term) => {
+		let text = "";
+		for (let row = 0; row < term.getScrollbackLength(); row++) text += rowText(term, row, true);
+		for (let row = 0; row < rows; row++) text += rowText(term, row);
+		return text;
+	};
+	for (const { letters, perLine, colours, links, start, widths } of [
+		{ letters: 2048, perLine: 6, colours: true, links: false, start: 190, widths: [167, 190, 150] },
+		{ letters: 700, perLine: 1, colours: false, links: true, start: 150, widths: [100, 81, 135, 115, 143, 90, 74] },
+	]) {
+		const term = create(await load(), start, rows);
+		let plain = "", wire = "";
+		for (let i = 0; i < letters; i++) {
+			const letter = String.fromCharCode(97 + i % 26);
+			plain += letter;
+			if (colours) wire += `${ESC}[38;2;${i & 255};${i >> 8};1m`;
+			if (links) wire += `${ESC}]8;id=tmux${i};https://e.test/some/longer/path/to/a/file/${i}${ESC}\\`;
+			wire += letter + (i % perLine === perLine - 1 ? "\r\n" : "");
+		}
+		wire += `${ESC}]8;;${ESC}\\${ESC}[0m`;
+		let written = "";
+		for (const cols of widths) {
+			write(term, wire);
+			written += plain;
+			resize(term, cols, rows);
+			const text = allText(term);
+			assert.ok(text.length > 0 && written.endsWith(text), `text survives the resize to ${cols} columns`);
+			draw(term);
+		}
+		free(term);
+	}
+}
+
 const cases = {
 	semantics,
 	"grapheme-reuse": () => lifetime(false),
@@ -258,6 +296,7 @@ const cases = {
 	"scroll-growth": scrollGrowth,
 	"style-reflow": styleReflow,
 	"cell-count-reflow": cellCountReflow,
+	"capacity-reflow": capacityReflow,
 };
 
 try {

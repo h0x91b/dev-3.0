@@ -1,3 +1,3 @@
 Short: No terminal freeze on resize
 
-Resizing a terminal that shows many colours or links, for example by dragging the Active Tasks pane, no longer freezes the window, crashes the page or leaves garbled text. The bundled terminal core miscounted very large text pages and wrote over its own memory.
+Resizing a terminal that shows many colours or links, for example by dragging the Active Tasks pane, no longer hits two faults in the bundled terminal core that could freeze the window, crash the page, garble text or drop lines.
