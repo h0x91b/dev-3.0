@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AutoHibernateSuggestion } from "../../shared/auto-hibernate";
 import { api } from "../rpc";
@@ -24,7 +24,7 @@ beforeEach(() => {
 	vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
 	vi.mocked(api.request.getAutoHibernateSuggestion).mockResolvedValue(null);
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
 it("replays pending suggestions and acknowledges the visible dialog", async () => {
 	vi.mocked(api.request.getAutoHibernateSuggestion).mockResolvedValue(suggestion);
@@ -155,6 +155,77 @@ it("appears when a tab switch hides a dialog by class and inert alone", async ()
 	} finally {
 		tab.remove();
 	}
+});
+
+// The observer reports in a microtask; a release is handled in the next task, on fake timers.
+const step = (run: () => void) => act(async () => { run(); });
+const nextTask = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+it("waits for the whole click that closed a popover before appearing", async () => {
+	vi.useFakeTimers();
+	render(<>
+		{kitStyle}
+		<div className="popover" role="dialog" data-open="true">panel</div>
+		<button>Tools</button>
+		<textarea />
+		<AutoHibernateSuggestions />
+	</>);
+	push(suggestion);
+	screen.getByRole("button").focus();
+	const panel = screen.getByText("panel");
+	const composer = screen.getByRole("textbox");
+	// As the kit does: it closes from a capture listener on the document.
+	document.addEventListener("pointerdown", () => panel.removeAttribute("data-open"), { capture: true, once: true });
+	await step(() => { fireEvent.pointerDown(composer); });
+	expect(screen.queryByText("offer")).toBeNull();
+	await step(() => { fireEvent.mouseDown(composer); composer.focus(); });
+	await nextTask(); // the button is still held
+	expect(screen.queryByText("offer")).toBeNull();
+	await step(() => { fireEvent.pointerUp(composer); composer.after(document.createElement("span")); });
+	expect(screen.queryByText("offer")).toBeNull();
+	await step(() => { fireEvent.mouseUp(composer); fireEvent.click(composer); });
+	expect(screen.queryByText("offer")).toBeNull();
+	expect(api.request.presentAutoHibernateSuggestion).not.toHaveBeenCalled();
+	await nextTask();
+	expect(screen.getByText("offer")).toBeInTheDocument();
+	expect(api.request.presentAutoHibernateSuggestion).toHaveBeenCalledWith({ id: "offer" });
+});
+
+it.each([
+	["pointerup", () => fireEvent.pointerUp(document.body)],
+	["pointercancel", () => fireEvent.pointerCancel(document.body)],
+	["contextmenu", () => fireEvent.contextMenu(document.body)],
+	["window blur", () => fireEvent.blur(window)],
+])("keeps a suggestion that arrives during a press until %s", async (_, release) => {
+	vi.useFakeTimers();
+	render(<AutoHibernateSuggestions />);
+	fireEvent.pointerDown(document.body);
+	push(suggestion);
+	await nextTask();
+	expect(screen.queryByText("offer")).toBeNull();
+	release();
+	await nextTask();
+	expect(screen.getByText("offer")).toBeInTheDocument();
+});
+
+it("does not wait for a right-button press", () => {
+	render(<AutoHibernateSuggestions />);
+	fireEvent.pointerDown(document.body, { button: 2 });
+	push(suggestion);
+	expect(screen.getByText("offer")).toBeInTheDocument();
+});
+
+it("keeps a visible suggestion mounted through a press on it", async () => {
+	vi.useFakeTimers();
+	render(<AutoHibernateSuggestions />);
+	push(suggestion);
+	const dialog = screen.getByText("offer");
+	await step(() => { fireEvent.pointerDown(dialog); dialog.after(document.createElement("span")); });
+	expect(screen.getByText("offer")).toBe(dialog);
+	fireEvent.pointerUp(dialog);
+	await nextTask();
+	expect(screen.getByText("offer")).toBe(dialog);
+	expect(api.request.presentAutoHibernateSuggestion).toHaveBeenCalledTimes(1);
 });
 
 it("does not resurrect a resolved suggestion from a stale reconnect read", async () => {
