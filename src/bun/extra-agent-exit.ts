@@ -399,7 +399,7 @@ async function runExit(exit: PendingExit, trigger: ExitTrigger): Promise<"finish
 	try {
 		const project = await data.getProject(exit.projectId);
 		// Read under the write lock: a role change still being saved is seen, and a later one is refused while this pends.
-		const { task } = await data.updateTaskWith(project, exit.taskId, () => ({ updates: {}, result: null }));
+		const task = await data.withTasksLock(project, () => data.getTask(project, exit.taskId));
 		const target = (await resolveAgentExitTargets(task)).find((candidate) => candidate.paneId === exit.paneId);
 		if (!target || stopped(exit, "at the start")) {
 			if (!target) log.info("extra agent pane is already gone", { taskId, paneId: exit.paneId, trigger });

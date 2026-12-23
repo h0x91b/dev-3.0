@@ -438,8 +438,9 @@ describe("SpawnAgentModal", () => {
 			await user.click(screen.getByTestId("spawn-agent-submit"));
 
 			await vi.waitFor(() => {
-				expect(mockedApi.request.spawnAgentInTask).toHaveBeenCalledWith(expect.objectContaining({ handoffFromPaneId: "%1", asMain: true, closeSource: true }));
+				expect(mockedApi.request.spawnAgentInTask).toHaveBeenCalledWith(expect.objectContaining({ handoffFromPaneId: "%1", closeSource: true }));
 			});
+			expect(mockedApi.request.spawnAgentInTask.mock.calls[0][0]).not.toHaveProperty("asMain");
 		});
 
 		async function openDev3Handoff(task?: Partial<Task>, activePane: string | null = null, served: typeof options = options) {
@@ -496,7 +497,9 @@ describe("SpawnAgentModal", () => {
 			await user.click(screen.getByTestId("spawn-agent-close-source"));
 			expect(screen.getByTestId("spawn-agent-as-main")).toBeChecked();
 			expect(screen.getByTestId("spawn-agent-as-main")).toBeDisabled();
-			expect(await submitChat(user)).toMatchObject({ handoffFromPaneId: "%1", asMain: true, closeSource: true });
+			const sent = await submitChat(user);
+			expect(sent).toMatchObject({ handoffFromPaneId: "%1", closeSource: true });
+			expect(sent).not.toHaveProperty("asMain");
 		});
 
 		it.each(["Claude", "dev3 Agent"])("does not force the role while a chat is primary, for %s", async (harness) => {
@@ -529,6 +532,18 @@ describe("SpawnAgentModal", () => {
 			await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce());
 			expect(launch.mock.calls[0][0]).toMatchObject({ asMain: true });
 			expect(launch.mock.calls[0][0]).not.toHaveProperty("closeSource");
+		});
+
+		it.each(["Claude", "dev3 Agent"])("sends both choices when the user ticked both, for %s", async (harness) => {
+			const user = await openDev3Handoff(undefined, "%1");
+			await pickHarness(user, harness);
+			await user.click(screen.getByTestId("spawn-agent-as-main"));
+			await user.click(screen.getByTestId("spawn-agent-close-source"));
+			expect(screen.getByTestId("spawn-agent-as-main")).toBeDisabled();
+			await user.click(screen.getByTestId("spawn-agent-submit"));
+			const launch = harness === "Claude" ? mockedApi.request.spawnAgentInTask : mockedApi.request.addHarnessChat;
+			await vi.waitFor(() => expect(launch).toHaveBeenCalledOnce());
+			expect(launch.mock.calls[0][0]).toMatchObject({ handoffFromPaneId: "%1", asMain: true, closeSource: true });
 		});
 
 		it("offers no takeover controls on the native terminal backend", async () => {

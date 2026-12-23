@@ -371,8 +371,9 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 			return;
 		}
 		const nextInstruction = handoff ? instruction.trim() : "";
+		// Only the user's own tick: the host infers the takeover from who is main then, not from this preview.
 		const choices = handoff && takeoverSupported
-			? { ...(takesMain ? { asMain: true } : {}), ...(closing ? { closeSource: true } : {}) }
+			? { ...(asMain ? { asMain: true } : {}), ...(closing ? { closeSource: true } : {}) }
 			: {};
 		const takeover = handoff && takeoverSupported
 			? { ...(sourcePaneId && sources.length > 1 ? { handoffFromPaneId: sourcePaneId } : {}), ...choices }
