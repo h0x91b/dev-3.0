@@ -36,6 +36,7 @@ function poll(): void {
 	inFlight = true;
 	callId += 1;
 	const asked = callId;
+	const askedAt = Date.now();
 	// A call that hangs is given up on, so the next tick asks again; the hold stays as it was.
 	abandonTimer = setTimeout(() => {
 		if (asked !== callId) return;
@@ -51,7 +52,7 @@ function poll(): void {
 		awaitingFirstAnswer = false;
 		// A failed probe says nothing about the key: the hold stays as it was.
 		if (down === null) logHostOptionProbeFailure(error);
-		else noteHostOptionDown(down);
+		else noteHostOptionDown(down, askedAt);
 	};
 	try {
 		probe().then((down) => settle(down), (error) => settle(null, error));

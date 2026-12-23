@@ -706,7 +706,7 @@ describe("a launch request after a held key is released", () => {
 	});
 
 	it("is kept off past the 45 s cap while Option is held, and opens 15 s after its release", () => {
-		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { ...OPTION, altKey: true })); });
+		holdOption();
 		queuedAgentRequests.ids = ["launch"];
 		render(<Probe id="launch" boundedWait />);
 		advance(70_000);
@@ -719,15 +719,15 @@ describe("a launch request after a held key is released", () => {
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
-	it("does not keep a launch off past the cap for an ordinary held key", () => {
-		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", bubbles: true })); });
+	it("keeps a launch off past the cap while the right Option key is held too", () => {
+		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltRight", altKey: true, bubbles: true })); });
 		render(<Probe id="launch" boundedWait />);
-		advance(LAUNCH_DIALOG_MAX_WAIT_MS + 600);
-		expect(screen.getByRole("dialog")).toBeInTheDocument();
+		advance(LAUNCH_DIALOG_MAX_WAIT_MS + 5_000);
+		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
 	it("gives up on a stuck Option at the 3 minute hold cap", () => {
-		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { ...OPTION, altKey: true })); });
+		holdOption();
 		render(<Probe id="launch" boundedWait />);
 		advance(HELD_KEY_MAX_MS - 1_000);
 		expect(screen.queryByRole("dialog")).toBeNull();

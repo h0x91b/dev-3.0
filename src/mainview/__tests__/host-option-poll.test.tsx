@@ -104,6 +104,55 @@ describe("a host that says Option is down", () => {
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
+	it("drops a page Option hold whose keyup was lost once the host says up, so the launch is not kept off for 3 minutes", async () => {
+		hostOption(false);
+		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltLeft", altKey: true, bubbles: true })); });
+		render(<Probe id="launch" boundedWait />);
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
+		await advance(100);
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
+		await advance(UNSOLICITED_DIALOG_IDLE_MS - 1_000);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		await advance(1_500);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("with page and host both down at 30 s, host up at 60 s and the page keyup lost, opens the launch about 15 s later", async () => {
+		const host = hostOption(false);
+		click();
+		render(<Probe id="launch" boundedWait />);
+		for (let elapsed = 0; elapsed < 30_000; elapsed += 1_000) { await advance(1_000); click(); }
+		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltLeft", altKey: true, bubbles: true })); });
+		host.down = true;
+		await advance(30_000);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		host.down = false;
+		await advance(UNSOLICITED_DIALOG_IDLE_MS - 500);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		await advance(1_500);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("keeps a page Option press made after the probe was asked, though that reply says up", async () => {
+		let reply: (down: boolean) => void = () => {};
+		setHostOptionProbe(() => new Promise<boolean>((resolve) => { reply = resolve; }));
+		click();
+		render(<Probe id="launch" boundedWait />);
+		await advance(100);
+		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltLeft", altKey: true, bubbles: true })); });
+		await act(async () => { reply(false); });
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
+	});
+
+	it("keeps a page Option hold while the host says Option is down", async () => {
+		hostOption(true);
+		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltLeft", altKey: true, bubbles: true })); });
+		render(<Probe id="launch" boundedWait />);
+		await advance(LAUNCH_DIALOG_MAX_WAIT_MS + 5_000);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
+	});
+
 	it("lets a launch dialog through only at the 3 minute hold cap when the release is lost and the host keeps saying down", async () => {
 		hostOption(true);
 		render(<Probe id="launch" boundedWait />);

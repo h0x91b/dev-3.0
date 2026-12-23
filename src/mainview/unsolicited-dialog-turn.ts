@@ -74,16 +74,13 @@ export function msUntilTurn(since: number, bounded: boolean, now: number = clock
 	const waited = now - since;
 	// Dictation pastes its text a few seconds after the key is let go: the full window, short step and cap included.
 	const afterRelease = msUntilReleaseQuiet(idleMs, now);
-	// A dictation of 15-30 s must not be cut by the cap; looking again soon makes the release start its window promptly.
-	if (waited >= LAUNCH_DIALOG_MAX_WAIT_MS) return isOptionHeld(now) ? OPTION_HELD_RECHECK_MS : afterRelease;
+	// A dictation of 15-30 s must not be cut by the cap; asking again every 500 ms (the host poll) starts the release window promptly.
+	if (waited >= LAUNCH_DIALOG_MAX_WAIT_MS) return isOptionHeld(now) ? 500 : afterRelease;
 	const shortStep = waited >= idleMs;
 	const untilQuiet = Math.max(afterRelease, msUntilQuiet(shortStep ? Math.min(idleMs, LAUNCH_DIALOG_SHORT_PAUSE_MS) : idleMs, now, { includeAnswers: false }));
 	if (untilQuiet === 0) return 0;
 	return Math.min(untilQuiet, Math.max(1, (shortStep ? LAUNCH_DIALOG_MAX_WAIT_MS : idleMs) - waited));
 }
-
-/** While Option is held past the cap there is nothing to count down to: ask again about as often as the host is polled. */
-const OPTION_HELD_RECHECK_MS = 500;
 
 /** The soonest any dialog waiting now may take a free turn; with none waiting, the plain quiet window. */
 function msUntilAnyTurn(now: number): number {

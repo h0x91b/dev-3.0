@@ -1,4 +1,4 @@
-> Extended on 2026-12-22 by `decisions/2026/12/22/host-option-probe-holds-agent-dialogs.md`: the host's Option state now also holds dialogs (and survives blur), and a Cmd release keeps a modifier whose flag is still down.
+> Extended on 2026-12-22 by `decisions/2026/12/22/host-option-probe-holds-agent-dialogs.md`: the host's Option state now also holds dialogs (and survives blur), a Cmd release keeps a modifier whose flag is still down, and a launch dialog stays closed past its 45 s cap while Option is held (up to the 3 min cap).
 
 # A key held down counts as user activity
 
@@ -13,7 +13,7 @@ A lost `keyup` must never hold dialogs for good, so a hold is dropped on window 
 `msUntilQuiet` is the one idle rule: `msUntilUserIdle` calls it with the 15 s window, the bounded launch wait (`msUntilTurn`, `decisions/2026/12/20/bound-launch-dialog-quiet-wait.md`) with its 15 s and 2 s steps, and the update auto-restart countdown (`GlobalHeader.tsx`) with 30 s, counting answers to agent dialogs as activity. Each tick sets a running countdown to `max(prev - 1, quiet seconds)`; one that reached 0 stays there, since a headless or unknown restart context never restarts on its own and the button only waits. At 0 the quiet window is checked once more before restarting (the restart context can resolve late). A floor rather than a pause keeps the number on screen the real time left, and the automatic restart starts only after 30 s without input.
 
 ## Risks
-A key held for a long time (a game, a stuck key) holds dialogs up to 3 min, a launch dialog only up to its 45 s cap; the CLI's own wait (10 min) still outlasts that. A `keyup` lost after focus leaves the page is covered by the blur clear. Input inside an artifact frame arrives as a throttled generic signal with no `keyup`, so a key held in an artifact frame is not tracked (deferred).
+A key held for a long time (a game, a stuck key) holds dialogs up to 3 min, a launch dialog only up to its 45 s cap, except under Option, which holds it up to the 3 min cap; the CLI's own wait (10 min) still outlasts that. A `keyup` lost after focus leaves the page is covered by the blur clear. Input inside an artifact frame arrives as a throttled generic signal with no `keyup`, so a key held in an artifact frame is not tracked (deferred).
 
 ## Alternatives considered
 Option only: any key is covered at no extra cost. A host probe of the modifier state (`CGEventSourceFlagsState`): first judged not needed, then added for a hold the page did not see (`decisions/2026/12/22/host-option-probe-holds-agent-dialogs.md`).

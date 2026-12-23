@@ -46,7 +46,7 @@ const MODIFIER_FLAG_OF_CODE: Record<string, "shiftKey" | "ctrlKey" | "altKey" | 
 /** The OS's word that Option is down, kept among the holds under a name no `KeyboardEvent.code` has. */
 const HOST_OPTION = "HostOption";
 
-type HoldEndReason = "keyup" | "cmd-up" | "flag-off" | "blur" | "hidden" | "cap" | "host-release" | "poll-stop" | "agent-dialog-reclaim";
+type HoldEndReason = "keyup" | "cmd-up" | "flag-off" | "blur" | "hidden" | "cap" | "host-release" | "host-up" | "poll-stop" | "agent-dialog-reclaim";
 type HeldKeyLog = (message: string, extra: Record<string, string | number>) => void;
 let heldKeyLog: HeldKeyLog | null = null;
 
@@ -209,10 +209,11 @@ function holdKey(e: KeyboardEvent, now: number): void {
 }
 
 /**
- * The OS says whether Option is physically down. Down adds a hold that keeps its first press time
- * for the cap; up drops it and always opens the post-release window, the held time being unreliable.
+ * The OS says whether Option was physically down when the probe was asked (`askedAt`). Down adds
+ * a hold that keeps its first press time; up drops it, and the page's Option holds pressed before
+ * the ask (a lost `keyup`), and always opens the post-release window.
  */
-export function noteHostOptionDown(down: boolean): void {
+export function noteHostOptionDown(down: boolean, askedAt: number = Date.now()): void {
 	const now = Date.now();
 	const since = heldKeys.get(HOST_OPTION);
 	if (down) {
@@ -221,6 +222,7 @@ export function noteHostOptionDown(down: boolean): void {
 		logHoldStart(HOST_OPTION);
 		return;
 	}
+	dropHolds((code) => code !== HOST_OPTION && isOptionHold(code) && heldKeys.get(code)! <= askedAt, "host-up", now);
 	if (since === undefined) return;
 	heldKeys.delete(HOST_OPTION);
 	logHoldEnd(HOST_OPTION, since, now, "host-release");
