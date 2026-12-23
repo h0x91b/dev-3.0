@@ -207,7 +207,7 @@ export const SEARCH_STATE_FORMAT = tmuxFormat()
 
 /**
  * Window overview for the layout snapshot (`getTmuxLayout`). `window_layout`
- * never contains a tab (its grammar is digits/`,x{}[]`), so only the
+ * never contains a tab (classic string or tmux 3.8 JSON), so only the
  * free-text window name needs the tail slot.
  */
 export const WINDOW_OVERVIEW_FORMAT = tmuxFormat()
@@ -345,7 +345,7 @@ export const WINDOW_SWITCHER_FORMAT = tmuxFormat()
 	.string("hostShort", "host_short")
 	.string("name", "window_name")
 	.string("customName", "@dev3_window_name")
-	// The zoom-independent layout; its grammar (digits and `,x{}[]`) holds no tab.
+	// The zoom-independent layout; neither the classic string nor the JSON of tmux 3.8 holds a tab.
 	.string("layout", "window_layout")
 	.tail("title", "pane_title")
 	.build();

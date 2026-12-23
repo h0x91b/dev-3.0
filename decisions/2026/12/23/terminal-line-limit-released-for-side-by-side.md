@@ -14,7 +14,7 @@ On a very wide screen the task terminal ran past 300 columns. The fix narrows th
 
 ## Risks
 
-- A side-by-side tab opened before its first window list, with nothing remembered, is sized to 130 columns once and then widened.
+- A side-by-side tab opened before its first window list, with nothing remembered, is sized to 130 columns once and then widened. Nested columns may not recover from that.
 - A single-pane tab is also full width while another tab of the task has panes side by side.
 
 ## Alternatives considered
