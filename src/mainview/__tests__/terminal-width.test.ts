@@ -44,6 +44,11 @@ describe("terminalWidthState", () => {
 	it("limits from the 131st column on", () => {
 		expect(terminalWidthState({ ...base, areaWidth: 1048 }).toggleable).toBe(true);
 	});
+
+	it("counts columns from the whole-pixel width the fit measures", () => {
+		// 1053 px leaves a native tile 1047.84 px, which clientWidth reads as 1048: 131 columns.
+		expect(terminalWidthState({ ...base, areaWidth: 1053, chrome: { gap: 0.003, paneBorder: 2 } }).toggleable).toBe(true);
+	});
 });
 
 describe("limitedSheetWidth", () => {

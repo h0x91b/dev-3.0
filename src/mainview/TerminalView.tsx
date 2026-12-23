@@ -839,7 +839,8 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 		tmuxStreamRef.current = false;
 		let fitAddon: FitAddon | null = null;
 		let reportedFit = "";
-		function reportFit(foreignGrid: boolean) {
+		function reportFit() {
+			const foreignGrid = (!!ptyGeometryRef.current && nativeRoleRef.current === "observer") || sharedSizeRef.current?.sizing === false;
 			const cellWidth = termRef.current?.renderer?.getMetrics?.()?.width;
 			if (!cellWidth || `${cellWidth}:${foreignGrid}` === reportedFit) return;
 			reportedFit = `${cellWidth}:${foreignGrid}`;
@@ -1352,9 +1353,9 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 					trail.note("dpr", `${lastDpr}->${window.devicePixelRatio}`);
 					lastDpr = window.devicePixelRatio;
 				}
+				reportFit();
 				const pty = ptyGeometryRef.current;
 				if (pty && nativeRoleRef.current === "observer") {
-					reportFit(true);
 					try {
 						term.resize(pty.cols, pty.rows);
 						trail.note("resize-observer", `${pty.cols}x${pty.rows}`);
@@ -1370,7 +1371,6 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 				// keep reporting our own viewport so taking over applies it at once.
 				const shared = sharedSizeRef.current;
 				if (shared && !shared.sizing) {
-					reportFit(true);
 					let own: { cols: number; rows: number } | undefined;
 					try { own = fitAddon?.proposeDimensions(); } catch { /* disposed */ }
 					try {
@@ -1387,7 +1387,6 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 					return;
 				}
 				if (!fitAddon) return;
-				reportFit(false);
 				let dims: { cols: number; rows: number } | undefined;
 				// A throw here on a LIVE terminal leaves the canvas frozen with no trace —
 				// exactly the blind spot behind the "terminal shows nothing after a
@@ -1427,7 +1426,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 			refitAfterLayoutRef.current = () => {
 				if (disposed) return;
 				// Reported first, so the owner has resized the box by the time it is measured.
-				reportFit((!!ptyGeometryRef.current && nativeRoleRef.current === "observer") || sharedSizeRef.current?.sizing === false);
+				reportFit();
 				requestAnimationFrame(() => {
 					if (disposed) return;
 					requestAnimationFrame(() => refitToContainer());
@@ -1473,7 +1472,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 						if (disposed) return;
 						try {
 							fitAddon!.fit();
-							reportFit(false);
+							reportFit();
 							// Touch compose mode: never grab focus on entry — opening a
 							// task must not summon the on-screen keyboard. The composer
 							// (or the ⌨ raw toggle) asks for the keyboard explicitly.

@@ -261,7 +261,6 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 	/** Whether ANY process holds the lease; undefined until the host reports it. */
 	const [focusedPaneWriterAttached, setFocusedPaneWriterAttached] = useState<boolean | undefined>(undefined);
 
-	// ── Line-length limit ──────────────────────────────────────────────────────
 	const parsedTree = isNative && nativePaneState?.layout ? restoreSplitTree(nativePaneState.layout) : null;
 	const nativePanes = nativePaneState?.panes ?? [];
 	// Zoom lives in the shared tree so the toolbar button, the keyboard path and a
@@ -1342,7 +1341,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 						onTakeControl={() => paneHandlesRef.current.get(focusPaneId)?.claimWriter()}
 					/>
 				)}
-				<TerminalWidthFrame areaRef={width.areaRef} sheetWidth={width.sheetWidth} onDropFiles={(files) => focusedPaneHandle?.dropFiles(files)}>
+				<TerminalWidthFrame areaRef={width.areaRef} sheetWidth={width.sheetWidth} onDropFiles={(files) => paneHandlesRef.current.get(zoomedPane ?? focusPaneId ?? "")?.dropFiles(files)}>
 					{zoomedPane ? (
 						// Zoom mode: render only the focused pane.
 						<div className="relative isolate flex-1 min-h-0 overflow-hidden">

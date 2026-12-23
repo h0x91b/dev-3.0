@@ -35,7 +35,8 @@ export function terminalWidthState({ fullWidth, sideBySide, foreignGrid, cellWid
 	chrome: TerminalAreaChrome;
 }): { toggleable: boolean; sheetWidth: number | null } {
 	if (sideBySide || foreignGrid || cellWidth === null || areaWidth === null) return { toggleable: false, sheetWidth: null };
-	const fullColumns = Math.floor((areaWidth * (1 - chrome.gap) - chrome.paneBorder) / cellWidth);
+	// Rounded like the clientWidth the fit measures.
+	const fullColumns = Math.floor(Math.round(areaWidth * (1 - chrome.gap) - chrome.paneBorder) / cellWidth);
 	if (fullColumns <= TERMINAL_LINE_LIMIT) return { toggleable: false, sheetWidth: null };
 	return { toggleable: true, sheetWidth: fullWidth ? null : limitedSheetWidth(cellWidth, chrome) };
 }
