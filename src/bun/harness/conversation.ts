@@ -81,6 +81,7 @@ import { checkedAnchor, checkedDiscussionText, checkedMessageId, discussionNotic
 import { createLogger } from "../logger";
 import { enqueueInbox, fileNotice, type HarnessNoticePart, type InboxDrop, type InboxLogRecord, type InboxMessage, inboxBatch, inboxFileIds, inboxLedgerState, inboxPrompt, inQueueOrder, MAX_INBOX_MESSAGE_CHARS, noticePartOf, readInbox, readInboxLog, readInboxMessage, readQueueSettings, removeInboxMessages, rewriteInboxMessage, writeQueueSettings } from "./inbox";
 import { returnLostSteers } from "./lost-steers";
+import { requeueUnsentInput } from "./unsent-prompt";
 import { batchParts, pastedTextOf, splitComposedPrompt, withUserParts } from "./user-parts";
 import { checkPromptPastes, composePrompt } from "./prompt-pastes";
 import { HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn, type HarnessTaskTurn } from "./run-turn";
@@ -162,6 +163,8 @@ interface TaskTurn {
 	foreignCode: boolean;
 	cancel: AbortController;
 	input?: RetryInput;
+	/** The message it carries, as every view shows it until the session holds it. */
+	shown?: NonNullable<HarnessConversation["runningPrompt"]>;
 	retry?: RetryPlan;
 	planned?: PlannedRestart;
 	/** Started by what waited outside the composer alone: the user's words in cards, or subagents' results. */
@@ -827,12 +830,13 @@ export class HarnessConversations {
 			const resumingRunId = now?.planned?.runId ?? (latest?.planned ? latest.start.runId : undefined);
 			const target = !now && !state.newerVersion && !runLockLive(dir) ? recoveryFor(dir, ledger, transcript.messages) : null;
 			const recovery = target?.view;
-			if (recovery?.action === "retry" && target?.input && target.plan.checkpoint && !target.plan.entryId) {
-				const { typed, images, parts } = userMessage(target.input.text, target.input.images, target.input.pastes);
-				// A run of discussion messages alone shows in their threads, never as a prompt of the main conversation.
-				if (!this.discussionsOnly(dir, ledger, recovery.runId)) recovery.preview = { text: clipPrompt(typed), at: target.plan.checkpoint.origin, images: images.length, parts: parts?.map(clipPart) };
+			if (recovery && target?.unsentInput && target.plan.checkpoint) {
+				const { typed, images, parts } = userMessage(target.unsentInput.text, target.unsentInput.images, target.unsentInput.pastes);
+				recovery.preview = { text: clipPrompt(typed), at: target.plan.checkpoint.origin, images: images.length, parts: parts?.map(clipPart) };
 			}
-			return { sessionId, messages, ...(earlierPrompts ? { earlierPrompts } : {}), questions: this.questionsView(task.id, dir, ledger), discussions: this.discussionsView(task.id, dir, ledger), subagents: this.subagentsView(task.id, dir, ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...(runningEnded ? { runningEnded } : {}), ...(runningToolResults ? { runningToolResults } : {}), runStarts: runStarts(ledger), runAccounts: this.runAccountLabels(ledger, task, composer.accounts), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), ...(resumingRunId ? { resumingRunId } : {}), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
+			const since = now?.runId ? runStartOf(ledger, now.runId)?.at : undefined;
+			const runningPrompt = now?.shown && !(since && transcript.messages.some((message) => message.role === "user" && message.at >= since)) ? now.shown : undefined;
+			return { sessionId, messages, ...(runningPrompt ? { runningPrompt } : {}), ...(earlierPrompts ? { earlierPrompts } : {}), questions: this.questionsView(task.id, dir, ledger), discussions: this.discussionsView(task.id, dir, ledger), subagents: this.subagentsView(task.id, dir, ledger), approval, extensionFailure: runningRunId ? null : failedExtensionRun(ledger), unsentTurn: runningRunId ? null : unsentRun(ledger), truncated, runningRunId, runningMessage, ...(runningEnded ? { runningEnded } : {}), ...(runningToolResults ? { runningToolResults } : {}), runStarts: runStarts(ledger), runAccounts: this.runAccountLabels(ledger, task, composer.accounts), runStats: runStats(ledger), runMcp: runMcpProblems(ledger), ...(resumingRunId ? { resumingRunId } : {}), ...(runningRunId && now?.stats ? { runningStats: now.stats.tracker.snapshot() } : {}), ...(runningRunId && now?.compact ? { runningCompact: true as const } : {}), ...state, interrupted: state.interrupted && !!recovery, ...(recovery ? { recovery } : {}), queued: this.waiting(project, task).length, queue: await this.queueView(project, task), composer };
 		}
 	}
 
@@ -1246,7 +1250,7 @@ export class HarnessConversations {
 	 */
 	async sendOrQueue(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: { images?: unknown; pastes?: unknown } = {}): Promise<{ runId: string } | { queued: string } | { busy: true }> {
 		try {
-			return await this.send(project, task, text, options);
+			return (await this.sendBehindKept(project, task, text, options)) ?? (await this.send(project, task, text, options));
 		} catch (error) {
 			if (error instanceof HarnessTaskBusyError) {
 				const entry = this.turns.get(task.id);
@@ -1257,6 +1261,29 @@ export class HarnessConversations {
 			if (!(error instanceof RestartSealedError)) throw error;
 			return { queued: this.queueForRestart(project, task, userMessage(text, options.images, options.pastes)).id };
 		}
+	}
+
+	/**
+	 * The last turn failed before the conversation had its message: that one goes first, and this one behind it. Null when
+	 * there is none, or the queue may not go now; the message is then sent as usual.
+	 */
+	private async sendBehindKept(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: { images?: unknown; pastes?: unknown }): Promise<{ queued: string } | null> {
+		const dir = this.dir(project, task.id);
+		const free = () => !this.turns.has(task.id) && !runLockLive(dir);
+		if (!latestRun(readLedger(dir)) || !free() || this.runState(project, task).newerVersion) return null;
+		const message = userMessage(text, options.images, options.pastes);
+		const records = readLedger(dir);
+		const { messages, broken } = await readHarnessTranscript(dir, harnessSessionId(task.id, records));
+		const target = broken ? null : recoveryFor(dir, records, messages);
+		if (!target?.unsentInput && !target?.view.kept) return null;
+		await this.assertSendable(project, task, text, options);
+		if (await this.approvalWaits(readLedger(dir), task) || !free()) return null;
+		const next = { text: message.typed, images: message.images, pastes: message.pastes };
+		if (target.unsentInput && !(await requeueUnsentInput(dir, task.id, next))) return null;
+		if (!free()) return null;
+		const filed = this.file(project, task, message);
+		await this.drain(project, task);
+		return { queued: filed.id };
 	}
 
 	/** Files the user's message in the queue; `push` tells every open view. */
@@ -2474,7 +2501,7 @@ export class HarnessConversations {
 				return false;
 			}
 		}
-		if (latest && !latest.end && latest.steers.length && !this.turns.has(task.id)) {
+		if (latest && !latest.end && (latest.steers.length || latest.start.inbox?.length) && !this.turns.has(task.id)) {
 			const acquired = acquireRunLock(dir, randomUUID());
 			if (!acquired.ok) return false;
 			let returned: string[];
@@ -2520,6 +2547,9 @@ export class HarnessConversations {
 		entry.retry = options.retry;
 		entry.planned = options.planned;
 		if (!approval && !compact && !edit && !options.retry && !options.planned) entry.input = { text: typed, images, pastes };
+		if (!compact && !options.planned && !options.retry?.entryId && !options.retry?.continuation) {
+			entry.shown = { text: clipPrompt(pieces ? typed : prompt), at: new Date().toISOString(), ...(parts ? { parts: parts.map(clipPart) } : {}), ...(images.length ? { images: images.length } : {}), ...(edit ? { replaces: edit.entryId } : {}) };
+		}
 		this.turns.set(task.id, entry);
 		const release = () => {
 			if (this.turns.get(task.id) === entry) this.turns.delete(task.id);
@@ -2791,6 +2821,7 @@ export class HarnessConversations {
 			...extra,
 			dev3Home: this.deps.dev3Home,
 			input: entry.input,
+			...(entry.edit ? { unsentEdit: { text: entry.typed ?? prompt, images: entry.images ?? [], pastes: entry.pastes ?? [] } } : {}),
 			binding: checkpointBinding(project.id, task.id, task.worktreePath, !!task.foreignCode, this.approvalsOn(task), runRoute(choice), entry.extensions.set, extra.handoffSummary),
 			retry: entry.retry,
 			planned: entry.planned,
@@ -2886,12 +2917,14 @@ export class HarnessConversations {
 				);
 				entry.stats = { tracker, usage, push, before };
 				this.board(ids, (target) => this.deps.turnStatus(target, { kind: "started", ...openNow(), ...(this.subagentAsks(task.id) ? { waits: true as const } : {}) }));
+				const at = new Date().toISOString();
+				if (entry.shown) entry.shown = { ...entry.shown, at };
 				this.deps.push({
 					...ids,
 					runId,
 					kind: "turn-started",
 					prompt: entry.compact || entry.retry?.entryId ? "" : clipPrompt(entry.typed ?? prompt),
-					at: new Date().toISOString(),
+					at,
 					...(!entry.retry?.entryId && parts ? { parts: parts.map(clipPart) } : {}),
 					...(!entry.retry?.entryId && entry.images ? { images: entry.images.length } : {}),
 					...(entry.compact ? { compact: true as const } : {}),

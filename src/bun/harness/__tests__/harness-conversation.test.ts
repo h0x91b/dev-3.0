@@ -1417,6 +1417,128 @@ describe("harness conversations", () => {
 			expect((await next.conversation(project, task)).recovery).toBeUndefined();
 		});
 
+		describe("a message the session never got", () => {
+			const dead = { outcome: "interrupted", stopCause: "unresponsive-worker" } as const;
+			const origin = { kind: "agent-message", from: { kind: "reminder", label: "Own reminder" }, body: "from a peer" } as const;
+			const failing = (script: FakeScript = {}, deps: Partial<ConversationDeps> = {}) => service(deps, undefined, null, { deltas: [], result: { outcome: "error", error: "400 validation failed" }, ...script }).conversations;
+			const queued = async (conversations: HarnessConversations) => (await conversations.conversation(project, task)).queue;
+			const stored = (prompt: string) => writeFileSync(join(taskDir(), "fixture_dev3-t1.jsonl"), `${JSON.stringify({ type: "message", id: "u", parentId: null, timestamp: new Date().toISOString(), message: { role: "user", content: [{ type: "text", text: prompt }] } })}\n`);
+
+			/** The session file is read for real, which fake timers do not wait for. */
+			const over = () => vi.waitFor(() => expect(pushes.some((push) => push.kind === "turn-ended")).toBe(true));
+
+			it("sends the failed message ahead of the next one, whole", async () => {
+				const conversations = failing();
+				await conversations.sendOrQueue(project, task, "first", { images, pastes });
+				release();
+				await tick();
+				expect((await conversations.conversation(project, task)).recovery?.preview?.text).toBe("first");
+				expect(await conversations.sendOrQueue(project, task, "second")).toHaveProperty("queued");
+				expect(requests).toHaveLength(2);
+				expect(requests[1]).toMatchObject({ prompt: `${requests[0].prompt}\n\nsecond`, images });
+				// That turn fails too: both wait, held, and the card says they are kept.
+				release();
+				await tick();
+				expect(await queued(conversations)).toMatchObject({ held: true, items: [{ text: "first" }, { text: "second" }] });
+				expect((await conversations.conversation(project, task)).recovery).toMatchObject({ action: "review", kept: true });
+				await conversations.sendOrQueue(project, task, "third");
+				expect(requests[2].prompt).toBe(`${requests[1].prompt}\n\nthird`);
+				release();
+				await tick();
+			});
+
+			it("does not send the same message twice when the user sends it again by hand", async () => {
+				const conversations = failing();
+				for (const _ of [1, 2]) {
+					await conversations.sendOrQueue(project, task, "again");
+					release();
+					await tick();
+				}
+				expect(requests.map((request) => request.prompt)).toEqual(["again", "again"]);
+				expect((await queued(conversations)).items).toEqual([]);
+			});
+
+			it("moves it to the queue when a turn of another kind replaces it", async () => {
+				const conversations = failing();
+				await conversations.send(project, task, "first");
+				release();
+				await tick();
+				await conversations.compact(project, task, "");
+				expect((await queued(conversations)).items).toMatchObject([{ text: "first" }]);
+				release();
+				await tick();
+			});
+
+			it("puts queued messages back when the worker dies before pi stored them", async () => {
+				const conversations = failing({ result: dead });
+				enqueueInbox(taskDir(), "mine", { user: {} });
+				enqueueInbox(taskDir(), "from a peer", { origin });
+				await conversations.drain(project, task);
+				expect((await queued(conversations)).items).toEqual([]);
+				release();
+				await tick(30_000);
+				expect(requests).toHaveLength(1);
+				const view = await conversations.conversation(project, task);
+				expect(view.queue).toMatchObject({ held: true, items: [{ text: "mine" }, {}] });
+				expect(view.recovery).toMatchObject({ action: "review", kept: true });
+			});
+
+			it.each(["direct", "queued"])("never sends a stored one again: %s", async (how) => {
+				const conversations = failing({ result: dead });
+				if (how === "direct") await conversations.send(project, task, "stored");
+				else {
+					enqueueInbox(taskDir(), "stored", { user: {} });
+					await conversations.drain(project, task);
+				}
+				stored("stored");
+				appendLedger(taskDir(), { type: "recovery", runId: requests[0].runId, at: new Date().toISOString(), state: "partial" });
+				release();
+				await over();
+				expect((await conversations.conversation(project, task)).recovery).not.toHaveProperty("kept");
+				await conversations.sendOrQueue(project, task, "next");
+				expect(requests[1].prompt).toBe("next");
+				expect((await queued(conversations)).items).toEqual([]);
+				release();
+				await tick();
+			});
+
+			it("hands a message stopped before pi stored it back to the composer", async () => {
+				const conversations = failing({ abortEnds: true, result: { outcome: "aborted" } });
+				await conversations.send(project, task, "stopped");
+				conversations.abort(task.id);
+				await tick();
+				expect(pushes.filter((push) => push.kind === "turn-ended")).toMatchObject([{ notRun: true }]);
+			});
+
+			it("queues an edit's new text when the worker dies on it", async () => {
+				const conversations = failing({ result: dead });
+				mkdirSync(taskDir(), { recursive: true });
+				stored("before");
+				await tick(1000);
+				await conversations.edit(project, task, "u", "after");
+				release();
+				await over();
+				expect((await queued(conversations)).items).toMatchObject([{ text: "after" }]);
+			});
+
+			it("shows it to a view opened while the turn starts or waits, until the session holds it", async () => {
+				let open!: () => void;
+				const ready = new Promise<void>((resolve) => { open = resolve; });
+				const conversations = failing({}, { account: async (id) => { await ready; return { id, agentDir: "/a" }; } });
+				const sending = conversations.send(project, task, "hello", { images, pastes });
+				await tick();
+				const shown = { text: "hello", images: 1, parts: [{ kind: "text", text: "hello" }, { kind: "pasted" }] };
+				expect(await conversations.conversation(project, task)).toMatchObject({ runningRunId: null, runningPrompt: shown });
+				open();
+				const { runId } = await sending;
+				expect(await conversations.conversation(project, task)).toMatchObject({ runningRunId: runId, runningPrompt: shown });
+				stored("hello");
+				expect(await conversations.conversation(project, task)).not.toHaveProperty("runningPrompt");
+				release();
+				await tick();
+			});
+		});
+
 		it.each([["401 timeout", "auth"], ["400 validation failed", "rejected"], ["insufficient_quota", "rejected"]])("does not restart a permanent failure (%s)", async (error, reason) => {
 			const { conversations } = service({}, undefined, null, { deltas: [], result: { outcome: "error", error } });
 			await conversations.send(project, task, "test");

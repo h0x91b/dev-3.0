@@ -176,7 +176,7 @@ export type LedgerRecord =
 	 * taken unless that run's `run-end` names it undelivered. `prompt` splits it like a `run-start`'s.
 	 */
 	| { type: "steer"; runId: string; at: string; inbox: string; prompt?: PromptPiece[] }
-	/** dev3 died in run `runId`, and pi never stored these steers (`lost-steers.ts`): they wait in the queue again. */
+	/** dev3 died in run `runId`, and pi never stored these steers or its own inbox messages (`lost-steers.ts`): they wait in the queue again. */
 	| { type: "steers-returned"; runId: string; at: string; inbox: string[] }
 	/** The user opened a discussion beside a reply (`discussions.ts`). `notice` is its first message's id and how it is sent. */
 	| { type: "discussion-opened"; at: string; id: string; anchor: HarnessDiscussionAnchor; anchorAt: string; text: string; notice: string }
@@ -505,7 +505,7 @@ export function runMcpProblems(records: LedgerRecord[], shown = newestRuns(recor
 	return problems;
 }
 
-/** The steers of `runId` that went back to the queue after dev3 died in it. */
+/** The steers, and messages it began with, of `runId` that went back to the queue after dev3 died in it. */
 export function returnedSteers(records: readonly LedgerRecord[], runId: string): string[] {
 	return records.flatMap((record) => (record.type === "steers-returned" && record.runId === runId ? record.inbox : []));
 }
