@@ -4,7 +4,7 @@ import codexQuestionHookTrace from "./fixtures/codex-0.154-question-hooks.json";
 import { agentPromptLedger } from "../agent-prompt-ledger";
 import { removeAgyPending } from "../agy-session-state";
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from "vitest";
-import { BOARD_CLEANUP_PROMPT, COORDINATOR_PROMPT, GITLESS_COORDINATOR_PROMPT, DEFAULT_PR_REVIEW_PROMPT, TASK_REF_UNRESOLVED_PREFIX, getAllowedTransitions, withPresetPrompt, type Project, type Task, type CliRequest, type TaskNote, type TaskMovement, type SharedArtifact, type SharedImage } from "../../shared/types";
+import { BOARD_CLEANUP_PROMPT, COORDINATOR_PRIORITY_RULES, COORDINATOR_PROMPT, GITLESS_COORDINATOR_PROMPT, DEFAULT_PR_REVIEW_PROMPT, TASK_REF_UNRESOLVED_PREFIX, getAllowedTransitions, withPresetPrompt, type Project, type Task, type CliRequest, type TaskNote, type TaskMovement, type SharedArtifact, type SharedImage } from "../../shared/types";
 
 // ---- Mocks ----
 
@@ -3638,7 +3638,7 @@ describe("task.update", () => {
 			// The mid-conversation channel carries the same defaults as a coordinator
 			// that started as one — including create-and-launch.
 			expect(body.rolePrompt).toContain("CREATE AND REQUEST LAUNCH TOGETHER");
-			expect(body.rolePrompt).toContain("Timeout can still auto-approve. Wait.");
+			expect(body.rolePrompt).toContain(COORDINATOR_PRIORITY_RULES);
 			expect(deliverAgentPrompt).not.toHaveBeenCalled();
 			const updates = vi.mocked(data.updateTask).mock.calls[0]![2] as Partial<Task>;
 			expect(updates.taskType).toBe("coordinator");

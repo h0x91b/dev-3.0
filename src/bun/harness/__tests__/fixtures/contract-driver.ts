@@ -4634,7 +4634,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			task(migrated, 3, { taskType: "coordinator", worktreePath: worktree, harnessChats: [chat("primary"), chat("side")], primaryChatId: "primary" }),
 			task(migratedChild, 4, { ...childOf(migrated), status: "user-questions", statusEnteredAt: T1 }),
 			task(plain, 5, { worktreePath: worktree }),
-			task(plainChild, 6, { ...childOf(plain), status: "user-questions", statusEnteredAt: T1 }),
+			task(plainChild, 6, { ...childOf(plain), status: "user-questions", statusEnteredAt: T1, priority: "P0" }),
 		] as unknown as Task[];
 		mkdirSync(join(DEV3_HOME, "data", projectSlug(projectPath)), { recursive: true });
 		writeFileSync(join(DEV3_HOME, "projects.json"), JSON.stringify([project]));
@@ -4666,6 +4666,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const textOf = (m: { content: unknown }) => (typeof m.content === "string" ? m.content : Array.isArray(m.content) ? (m.content as { text?: string }[]).map((c) => c.text ?? "").join("") : "");
 			return {
 				outcome: ended?.outcome ?? "none",
+				system: messages.filter((m) => m.role === "system" || m.role === "developer").map(textOf).join("\n"),
 				digests: messages.map(textOf).filter((t) => t.startsWith("[dev3 task watch]")),
 				boards: messages.filter((m) => m.role === "user").map(textOf).join("\n").split("<dev3-board").length - 1,
 				userText: messages.filter((m) => m.role === "user").map(textOf).join("\n"),

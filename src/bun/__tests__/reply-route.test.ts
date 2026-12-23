@@ -143,7 +143,7 @@ const taken = (): Landed => {
 };
 const commandIn = (text: string) => /<reply-with>(.*)<\/reply-with>/.exec(text)?.[1];
 /** The command as a shell splits it, with the reminder slot filled in. */
-const shellArgs = (command: string) => [...command.replace("<1h|never>", "never").matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]!).slice(2);
+const shellArgs = (command: string) => [...command.replace("<duration|never>", "never").matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]!).slice(2);
 
 async function answer(from: Speaker, received: Landed): Promise<Landed> {
 	const command = commandIn(received.text);
@@ -189,7 +189,7 @@ describe("replies between native coordinators", () => {
 		const atB = taken();
 		expect(atB).toMatchObject({ task: COORD_B, at: "own conversation" });
 		expect(atB.text).toContain("<from-role>coordinator</from-role>");
-		expect(commandIn(atB.text)).toBe('dev3 message --task seq:116 --project aaaaaaaa --remind-me-in "<1h|never>" --subject "what your reply is about" "your reply"');
+		expect(commandIn(atB.text)).toBe('dev3 message --task seq:116 --project aaaaaaaa --remind-me-in "<duration|never>" --subject "what your reply is about" "your reply"');
 
 		const atA = await answer({ task: COORD_B, own: true }, atB);
 		expect(atA).toMatchObject({ task: COORD_A, at: "own conversation" });

@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { BOARD_CLEANUP_PROMPT, presetPromptForTaskType, presetPromptSourceForTaskType, COORDINATOR_PROMPT, DEFAULT_PR_REVIEW_PROMPT, GITLESS_COORDINATOR_PROMPT, resolvePresetPrompt, reviewTaskTitle, reviewTitleTopic } from "../../shared/types";
+import { BOARD_CLEANUP_PROMPT, presetPromptForTaskType, presetPromptSourceForTaskType, COORDINATOR_PRIORITY_RULES, COORDINATOR_PROMPT, DEFAULT_PR_REVIEW_PROMPT, GITLESS_COORDINATOR_PROMPT, resolvePresetPrompt, reviewTaskTitle, reviewTitleTopic } from "../../shared/types";
 import { CLI_EXIT_CODE_LAUNCH_DECLINED } from "../../shared/cli-exit-codes";
 import { COORDINATOR_PROMPT_LIMIT } from "../../shared/agent-command-line-budget";
+import { harnessSkillBodyFor, skillBodyFor } from "../../shared/agent-skill-content";
 
 const BUILTIN = "Review the code changes on this branch.";
 
@@ -31,7 +32,7 @@ describe("COORDINATOR_PROMPT", () => {
 		expect(COORDINATOR_PROMPT).toMatch(/Not allowed[\s\S]*engineering judgement/);
 
 		expect(COORDINATOR_PROMPT).toMatch(/manager who owns an outcome, delegates, trusts the implementers/);
-		expect(COORDINATOR_PROMPT).toMatch(/Not allowed: an engineering judgement from reading source or diffs/);
+		expect(COORDINATOR_PROMPT).toMatch(/Not allowed: engineering judgement from reading source or diffs/);
 		expect(COORDINATOR_PROMPT).toMatch(/no design review, bug hunt, rewriting, finishing or micromanaging/);
 		expect(COORDINATOR_PROMPT).toMatch(/Needed review is a delegated task, never automatic/);
 	});
@@ -43,18 +44,17 @@ describe("COORDINATOR_PROMPT", () => {
 	// The other half: a decline is a choice, and silence is not a decline.
 	it("defaults to creating AND launching; a decline parks the task and a timeout is neither", () => {
 		expect(COORDINATOR_PROMPT).toContain("CREATE AND REQUEST LAUNCH TOGETHER");
-		expect(COORDINATOR_PROMPT).toContain("The dialog asks approval. Never skip or pre-ask");
+		expect(COORDINATOR_PROMPT).toContain("The dialog asks: never skip or pre-ask");
 		expect(COORDINATOR_PROMPT).toContain("To Do only by user choice");
 		// The standing preference is asked once, kept durably, and never outranks a per-task word.
 		expect(COORDINATOR_PROMPT).toContain("No preference at first delegation: ask once — start at once (recommended) or To Do");
 		expect(COORDINATOR_PROMPT).toContain("and `dev3 note` it");
-		expect(COORDINATOR_PROMPT).toContain("Per-task orders apply immediately to that task alone");
+		expect(COORDINATOR_PROMPT).toContain("Per-task orders apply to that task alone");
 		expect(COORDINATOR_PROMPT).toContain("Never start unrelated backlog or duplicate running tasks");
 		// A launch is not a licence for anything downstream of it.
 		expect(COORDINATOR_PROMPT).toContain("A launch approval grants nothing");
 
 		expect(COORDINATOR_PROMPT).toContain(`Exit ${CLI_EXIT_CODE_LAUNCH_DECLINED}: report parked in To Do once, no retry or questions`);
-		expect(COORDINATOR_PROMPT).toContain("Timeout can still auto-approve. Wait. Same flow if asked later");
 	});
 
 	// Seq 1801 read the role as pure traffic control and policed process instead of
@@ -63,7 +63,7 @@ describe("COORDINATOR_PROMPT", () => {
 	// accepted results, and a check that has to end in a decision, not a re-scheduled timer.
 	it("names a checkable outcome, its size and stopping point, and makes every check end in a decision", () => {
 		expect(COORDINATOR_PROMPT).toMatch(/smallest sufficient change/);
-		expect(COORDINATOR_PROMPT).toMatch(/put extra work in a separate task before implementing it/);
+		expect(COORDINATOR_PROMPT).toMatch(/put extra work in a separate task\./);
 		expect(COORDINATOR_PROMPT).toContain("SIZE IT TO ONE SMALL, INDEPENDENTLY REVIEWABLE OUTCOME");
 		expect(COORDINATOR_PROMPT).toMatch(/Verify agreed acceptance checks, finished work/);
 
@@ -76,8 +76,7 @@ describe("COORDINATOR_PROMPT", () => {
 
 	// Seq 2070's ruling (2026-10-03): a coordinator that forwards other tasks' news
 	// and briefs children to report to each other defocuses every task on the board.
-	// A description is the first prompt only; terminology spreads through the source.
-	it("messages a child only to change or unblock its own work, never to align wording", () => {
+	it("messages a child only to change or unblock its own work", () => {
 		expect(COORDINATOR_PROMPT).toContain("MESSAGE A CHILD ONLY TO CHANGE OR UNBLOCK ITS OWN WORK");
 		expect(COORDINATOR_PROMPT).toMatch(/Never news of other tasks, FYI, acks or progress requests/);
 		expect(COORDINATOR_PROMPT).toMatch(/read status from the board, `dev3 events`, `dev3 peek`/);
@@ -87,8 +86,6 @@ describe("COORDINATOR_PROMPT", () => {
 		// The old rules that produced exactly that traffic.
 		expect(COORDINATOR_PROMPT).not.toMatch(/which tasks work nearby/);
 		expect(COORDINATOR_PROMPT).not.toMatch(/file contention/);
-
-		expect(COORDINATOR_PROMPT).toMatch(/A description edit never reaches a running child; shared wording lands in source, picked up on sync/);
 	});
 
 	// The brief ships to every install: gitflow, MRs, merge commits, no CI. The repo's own flow decides.
@@ -103,17 +100,11 @@ describe("COORDINATOR_PROMPT", () => {
 		expect(COORDINATOR_PROMPT).not.toMatch(/rebase|merged PR|CI green/);
 	});
 
-	// The seq alone is the name, because the board block now supplies it on every
-	// turn. Only a task whose seq a live variant sibling still shares needs the id
-	// — that is the one case where `--task seq:N` does not resolve.
-	it("requires self-contained, non-repeating status replies with canonical task and PR tokens", () => {
+	it("requires self-contained, non-repeating status replies", () => {
 		expect(COORDINATOR_PROMPT).toContain("SELF-CONTAINED STATUS");
 		expect(COORDINATOR_PROMPT).toContain("does not see or read your conversations");
 		expect(COORDINATOR_PROMPT).toMatch(/no whole-board recap unless asked/);
 		expect(COORDINATOR_PROMPT).not.toMatch(/End every message with the board/);
-
-		expect(COORDINATOR_PROMPT).toContain("NAME TASKS AS <seq:N> (<seq:proj/N> off-board), PRs as <pr:N> (other repos: owner/repo#N)");
-		expect(COORDINATOR_PROMPT).toContain("Shared seq: <seq:N> v<i> (id): use that id.");
 
 		expect(COORDINATOR_PROMPT).toContain("NEVER REPEAT A STATUS THE USER ALREADY HAS");
 		expect(COORDINATOR_PROMPT).toMatch(/a short acknowledgement included/);
@@ -143,13 +134,11 @@ describe("COORDINATOR_PROMPT", () => {
 		expect(COORDINATOR_PROMPT).toMatch(/no invitation to inspect or work with one/);
 
 		expect(COORDINATOR_PROMPT).toMatch(/never to or between variants of one task/);
-		expect(COORDINATOR_PROMPT).toContain("CHILD-TO-CHILD FACTS AND OVERLAP WORK ARE FOR INDEPENDENT TASKS ONLY");
-		expect(COORDINATOR_PROMPT).toMatch(/Address a variant privately by `--variant <i>` or its task id/);
-		expect(COORDINATOR_PROMPT).toMatch(/never fan one summary into variant inboxes/);
+		expect(COORDINATOR_PROMPT).toContain("MESSAGE EACH VARIANT PRIVATELY, never one summary to several");
 
 		expect(COORDINATOR_PROMPT).toContain("COMPARE THEIR RESULTS FOR THE USER");
 		expect(COORDINATOR_PROMPT).toMatch(/never back into a running variant/);
-		expect(COORDINATOR_PROMPT).toMatch(/with no sibling named as their source/);
+		expect(COORDINATOR_PROMPT).toMatch(/no sibling named as source/);
 		expect(COORDINATOR_PROMPT).toMatch(/consolidate only on the user's word/);
 	});
 
@@ -176,7 +165,7 @@ describe("COORDINATOR_PROMPT", () => {
 		expect(prompt).not.toMatch(/acceptance checks, then stop|act only on a move or question\/result not yet handled/);
 		expect(prompt).toContain("Use a full `<dev3-board>`; `since=`: changed rows only");
 		expect(prompt).toContain("`since=`: changed rows only. Missing, capped, unknown since, resume/compaction, user typing after silence/long turn: page `dev3 tasks list --open`");
-		expect(prompt).toContain("Each sweep, including startup, `dev3 peek` every Has Questions / Your Review row, notified or not");
+		expect(prompt).toContain("Each sweep, startup too, `dev3 peek` every Has Questions / Your Review row, notified or not");
 		expect(prompt).toContain("Answer new questions once within scope, else escalate");
 		expect(prompt).toContain("Free text: `dev3 message`, then peek");
 		expect(prompt).toContain("Picker or unreadable: ask user. Never send keys or grant user-only approval");
@@ -186,8 +175,7 @@ describe("COORDINATOR_PROMPT", () => {
 	// children then refuse to ask (decisions/2026/12/22/children-request-their-own-completion.md).
 	it.each([COORDINATOR_PROMPT, GITLESS_COORDINATOR_PROMPT])("leaves the completion request to the child and never models a blanket hold", (prompt) => {
 		expect(prompt).toContain("CHILDREN REQUEST THEIR OWN COMPLETION once reported and preserved; without --force it only asks the user");
-		expect(prompt).toContain("Never tell one not to close, to stay open or to wait for you: name the check or report still due");
-		expect(prompt).toContain("Withdraw such holds; relay a user's as theirs");
+		expect(prompt).toContain("Never hold one yourself; relay a user's hold as theirs");
 		expect(prompt).not.toMatch(/no-self-close|Request one approval dialog yourself|all accepted, ready children/);
 	});
 
@@ -199,7 +187,7 @@ describe("COORDINATOR_PROMPT", () => {
 		expect(prompt).toContain('dev3 task move --task seq:A,seq:B --status completed --reason "<evidence>"');
 		expect(prompt).toContain("Skip any still working or whose request or merge offer is pending, declined, timed out or unclear");
 		expect(prompt).toContain("Never --force or cancel instead");
-		expect(prompt).toContain("manual disposition, blocker, resume condition");
+		expect(prompt).toContain("disposition, blocker, resume condition");
 		// What outlives an ack is recorded where dev3 can bring it back, not in a note nobody re-reads.
 		expect(prompt).toContain("RECORD EVERY WAIT AT ONCE");
 		expect(prompt).toContain("`dev3 task watch set <task> --hold/--depends-on/--next-check/--next`");
@@ -219,12 +207,11 @@ describe("COORDINATOR_PROMPT", () => {
 
 		expect(COORDINATOR_PROMPT).toContain("START AT YOUR SAVED CURSOR");
 		expect(COORDINATOR_PROMPT).toContain("dev3 events --from <cursor>");
-		expect(COORDINATOR_PROMPT).toContain("ADVANCE THE CURSOR ONLY AFTER CONSUMING WHAT CAME BACK");
-		expect(COORDINATOR_PROMPT).toMatch(/store the one returned, not one you composed/);
+		expect(COORDINATOR_PROMPT).toContain("ADVANCE IT ONLY AFTER CONSUMING WHAT CAME BACK: note the returned `Cursor:` line");
 
 		expect(COORDINATOR_PROMPT).toMatch(/NO CURSOR YET\?/);
 		expect(COORDINATOR_PROMPT).toMatch(/bounded WINDOW, not a position/);
-		expect(COORDINATOR_PROMPT).toMatch(/its footer counts what it cut off, say so/);
+		expect(COORDINATOR_PROMPT).toMatch(/say what its footer cut off/);
 		expect(COORDINATOR_PROMPT).toContain("A LOST CURSOR IS NEVER REPLACED BY `--from 2h`");
 	});
 
@@ -271,6 +258,51 @@ describe("COORDINATOR_PROMPT", () => {
 		expect(COORDINATOR_PROMPT).not.toMatch(/\b(he|him|his|she|her|hers)\b/i);
 
 		expect(COORDINATOR_PROMPT).not.toMatch(/[Ѐ-ӿ]/);
+	});
+});
+
+// The user's order (2026-12-23): coordinators work by task priority. One text, in both built-in briefs and in the
+// system prompt of a dev3 Agent coordinator (`harness-turn-context.test.ts`).
+describe("COORDINATOR_PRIORITY_RULES", () => {
+	it("is in both built-in briefs, once, and in no other role's brief or shared protocol", () => {
+		for (const prompt of [COORDINATOR_PROMPT, GITLESS_COORDINATOR_PROMPT]) expect(prompt.split(COORDINATOR_PRIORITY_RULES)).toHaveLength(2);
+		const others = [BOARD_CLEANUP_PROMPT, DEFAULT_PR_REVIEW_PROMPT];
+		for (const mode of ["worktree", "shared-folder"] as const) others.push(skillBodyFor("claude", mode), skillBodyFor("codex", mode), harnessSkillBodyFor(mode));
+		for (const text of others) expect(text).not.toContain("== PRIORITY ==");
+	});
+
+	it("ranks every level, a missing one as P3, and puts an urgent task's blockers first without starving the rest", () => {
+		expect(COORDINATOR_PRIORITY_RULES).toContain("P0 highest, P1, P2 important, P3 normal or unset, P4 lowest: re-read each pass");
+		expect(COORDINATOR_PRIORITY_RULES).toContain("Highest actionable first, its blockers included: unblock, verify, deliver as authorized through production");
+		expect(COORDINATOR_PRIORITY_RULES).toContain("Merged is not released: say which");
+		expect(COORDINATOR_PRIORITY_RULES).toContain("Keep unrelated work parallel; starve no lower task");
+	});
+
+	it("shortens follow-up with priority, and a raise moves the one existing check", () => {
+		expect(COORDINATOR_PRIORITY_RULES).toContain("`--remind-me-in` and `--next-check` P0 5m, P1 10m, P2 15m, P3 30m, P4 60m");
+		expect(COORDINATOR_PRIORITY_RULES).toContain("Raised: pull its one check forward, keep an earlier deadline, no second timer");
+		expect(COORDINATOR_PRIORITY_RULES).toContain("Never poll CI. Waiting on a person: `--hold`, no recurring check");
+		// Reminder endings belong to the reminder rule; a fixed 1h would contradict the table.
+		expect(COORDINATOR_PRIORITY_RULES).not.toMatch(/cancel|resolve/i);
+		expect(COORDINATOR_PROMPT).not.toContain("<1h|never>");
+	});
+
+	it("grants nothing", () => {
+		expect(COORDINATOR_PRIORITY_RULES).toContain("Priority and task type are the user's call. Priority permits no start, push, merge, deploy or skipped gate or hold");
+	});
+
+	// The room came from sentences every coordinator's protocol already says. If one leaves the protocol, it is owed here.
+	it("relies on the shared protocol for what the brief no longer repeats", () => {
+		const bodies = (["worktree", "shared-folder"] as const).flatMap((mode) => [skillBodyFor("claude", mode), skillBodyFor("codex", mode), skillBodyFor("generic", mode), harnessSkillBodyFor(mode)]);
+		for (const body of bodies) {
+			expect(body).toContain("a task is `<seq:N>` (`<seq:proj/N>` off-board");
+			expect(body).toContain("a PR `<pr:N>` (this repo; other repos: `owner/repo#N`)");
+			expect(body).toContain("Never tell one not to close, to stay open or to wait for you: name the check or report still due. Withdraw such holds, never a user's");
+			expect(body).toContain("## Editing a description never reaches a running agent");
+			expect(body).toContain("**Timeout** → approval may still arrive later. An unanswered dialog **approves itself**");
+			expect(body).toContain("name the member with `--variant <i>`");
+			expect(body).toContain("arm auto-merge at once");
+		}
 	});
 });
 
