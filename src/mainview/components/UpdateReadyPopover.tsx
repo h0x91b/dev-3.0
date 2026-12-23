@@ -198,7 +198,7 @@ export default function UpdateReadyPopover({
 						type="button"
 						onClick={onCancelRestart}
 						data-testid="update-cancel-restart"
-						className="flex-1 whitespace-nowrap px-3 py-2 text-sm font-medium rounded-lg bg-raised text-fg border border-edge hover:bg-raised-hover transition-colors"
+						className="flex-1 whitespace-nowrap px-3 py-2 text-sm font-medium secondary-lift rounded-lg text-fg border transition-colors"
 					>
 						{t("update.cancelRestart")}
 					</button>
