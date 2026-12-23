@@ -65,8 +65,8 @@ export function msUntilUserIdle(now: number = clock(), { includeAnswers = false 
  * Milliseconds until a dialog that started asking at `since` may take a free turn; 0 = now.
  * Unbounded: the full quiet window. Bounded: the full window first, then a short pause once
  * it has waited that long, then nothing at all past {@link LAUNCH_DIALOG_MAX_WAIT_MS} — except
- * that Option held keeps it off, and after a key held for 1 s or more (or any host-reported Option
- * release) the full window applies from the release, whatever step or cap.
+ * that Option held keeps it off, and after a key held for 1 s or more is released (Option as the
+ * host reports it too) the full window applies from the release, whatever step or cap.
  * A non-zero answer is also when to look again: the next step can come before the quiet.
  */
 export function msUntilTurn(since: number, bounded: boolean, now: number = clock()): number {

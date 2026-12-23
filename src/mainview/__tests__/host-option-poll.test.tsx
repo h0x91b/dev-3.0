@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HOST_OPTION_POLL_MS, resetHostOptionPoll, setHostOptionProbe } from "../host-option-poll";
-import { HELD_KEY_MAX_MS, isWorkKeyHeld, resetUserInputActivity, setHeldKeyLog, userInput } from "../user-input-activity";
+import { OPTION_HOLD_MAX_MS, isWorkKeyHeld, resetUserInputActivity, setHeldKeyLog, userInput } from "../user-input-activity";
 import { LAUNCH_DIALOG_MAX_WAIT_MS, LAUNCH_DIALOG_SHORT_PAUSE_MS, UNSOLICITED_DIALOG_IDLE_MS, resetUnsolicitedDialogTurn, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
 import { resetArtifactActivity } from "../artifact-activity";
 
@@ -34,6 +34,13 @@ function setDesktopMac(on: boolean) {
 /** A click: the page is busy, so a waiting dialog stays waiting while the probe is probed. */
 function click() {
 	act(() => { document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); });
+}
+
+/** The page's own Option key, as a keyboard shows it. */
+function pageOption(down: boolean) {
+	act(() => {
+		document.body.dispatchEvent(new KeyboardEvent(down ? "keydown" : "keyup", { key: "Alt", code: "AltLeft", altKey: down, bubbles: true }));
+	});
 }
 
 function blur() {
@@ -74,18 +81,70 @@ describe("a host that says Option is down", () => {
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
-	it("waits the full 15 s after a host release even when the sampled hold was shorter than a second", async () => {
+	it("waits the full 15 s after a host Option hold of 2 s is released past the cap", async () => {
 		const host = hostOption(false);
 		click();
 		render(<Probe id="launch" boundedWait />);
-		for (let elapsed = 0; elapsed < 20_000; elapsed += 1_000) { await advance(1_000); click(); }
+		for (let elapsed = 0; elapsed < 44_000; elapsed += 1_000) { await advance(1_000); click(); }
+		await advance(200);
 		host.down = true;
-		await advance(HOST_OPTION_POLL_MS);
+		await advance(2_000);
 		host.down = false;
 		await advance(HOST_OPTION_POLL_MS);
 		await advance(LAUNCH_DIALOG_SHORT_PAUSE_MS + 1_000);
 		expect(screen.queryByRole("dialog")).toBeNull();
-		await advance(UNSOLICITED_DIALOG_IDLE_MS);
+		await advance(UNSOLICITED_DIALOG_IDLE_MS - LAUNCH_DIALOG_SHORT_PAUSE_MS - 3_000);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		await advance(4_000);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("opens no window for a one-sample host hold past the cap", async () => {
+		const host = hostOption(false);
+		click();
+		render(<Probe id="launch" boundedWait />);
+		for (let elapsed = 0; elapsed < 44_000; elapsed += 1_000) { await advance(1_000); click(); }
+		await advance(200);
+		host.down = true;
+		await advance(500);
+		host.down = false;
+		await advance(3_000);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("is not held off past the cap by host Option samples that are down for one and up for two, repeated", async () => {
+		const host = hostOption(false);
+		click();
+		render(<Probe id="launch" boundedWait />);
+		await advance(250);
+		let elapsed = 250;
+		while (elapsed < 10 * 60_000 && !screen.queryByRole("dialog")) {
+			host.down = true;
+			await advance(HOST_OPTION_POLL_MS);
+			host.down = false;
+			await advance(2 * HOST_OPTION_POLL_MS);
+			elapsed += 3 * HOST_OPTION_POLL_MS;
+		}
+		expect(elapsed).toBeGreaterThanOrEqual(LAUNCH_DIALOG_MAX_WAIT_MS - 1_500);
+		expect(elapsed).toBeLessThan(50_000);
+	});
+
+	it("keeps a launch closed through a 5 minute Option hold, page and host together, and opens it 15 s after the release", async () => {
+		const host = hostOption(true);
+		pageOption(true);
+		render(<Probe id="launch" boundedWait />);
+		await advance(LAUNCH_DIALOG_MAX_WAIT_MS + 1_000);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		await advance(3 * 60_000 - LAUNCH_DIALOG_MAX_WAIT_MS);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		await advance(2 * 60_000 - 1_000);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		await advance(1_000);
+		pageOption(false);
+		host.down = false;
+		await advance(UNSOLICITED_DIALOG_IDLE_MS - 1_000);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		await advance(2_000);
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
@@ -104,7 +163,7 @@ describe("a host that says Option is down", () => {
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
-	it("drops a page Option hold whose keyup was lost once the host says up, so the launch is not kept off for 3 minutes", async () => {
+	it("drops a page Option hold whose keyup was lost once the host says up, so the launch is not kept off for 10 minutes", async () => {
 		hostOption(false);
 		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltLeft", altKey: true, bubbles: true })); });
 		await advance(1);
@@ -175,19 +234,19 @@ describe("a host that says Option is down", () => {
 		expect(isWorkKeyHeld(Date.now())).toBe(true);
 	});
 
-	it("lets a launch dialog through only at the 3 minute hold cap when the release is lost and the host keeps saying down", async () => {
+	it("lets a launch dialog through only at the 10 minute Option cap when the release is lost and the host keeps saying down", async () => {
 		hostOption(true);
 		render(<Probe id="launch" boundedWait />);
-		await advance(HELD_KEY_MAX_MS - 1_000);
+		await advance(OPTION_HOLD_MAX_MS - 1_000);
 		expect(screen.queryByRole("dialog")).toBeNull();
 		await advance(1_000 + 1_000);
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
-	it("lets an ordinary dialog through at the 3 minute cap when the host never says up", async () => {
+	it("lets an ordinary dialog through at the 10 minute Option cap when the host never says up", async () => {
 		hostOption(true);
 		render(<Probe id="secret" />);
-		await advance(HELD_KEY_MAX_MS - 1_000);
+		await advance(OPTION_HOLD_MAX_MS - 1_000);
 		expect(screen.queryByRole("dialog")).toBeNull();
 		await advance(1_000 + UNSOLICITED_DIALOG_IDLE_MS);
 		expect(screen.getByRole("dialog")).toBeInTheDocument();

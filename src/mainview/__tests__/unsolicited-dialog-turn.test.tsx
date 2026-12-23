@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmHost, confirm } from "../confirm";
 import { I18nProvider } from "../i18n";
-import { HELD_KEY_MAX_MS, resetUserInputActivity, userInput } from "../user-input-activity";
+import { OPTION_HOLD_MAX_MS, resetUserInputActivity, userInput } from "../user-input-activity";
 import { useEscapeKey } from "../hooks/useEscapeKey";
 import { useOverlayLayer } from "../utils/useOverlayLayer";
 import AgentRequestDialogScope from "../components/AgentRequestDialogScope";
@@ -726,13 +726,43 @@ describe("a launch request after a held key is released", () => {
 		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
-	it("gives up on a stuck Option at the 3 minute hold cap", () => {
+	it("gives up on a stuck Option at the 10 minute Option cap", () => {
 		holdOption();
 		render(<Probe id="launch" boundedWait />);
-		advance(HELD_KEY_MAX_MS - 1_000);
+		advance(OPTION_HOLD_MAX_MS - 1_000);
 		expect(screen.queryByRole("dialog")).toBeNull();
 		advance(1_000 + 600);
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("keeps a launch closed through a 5 minute Option hold and opens it 15 s after the release", () => {
+		holdOption();
+		render(<Probe id="launch" boundedWait />);
+		advance(3 * 60_000);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(2 * 60_000 - 1_000);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(1_000);
+		releaseOption();
+		advance(UNSOLICITED_DIALOG_IDLE_MS - 500);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(1_000);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("is not held off past the cap by short Option taps repeated every 1.5 s", () => {
+		click();
+		render(<Probe id="launch" boundedWait />);
+		let elapsed = 0;
+		while (elapsed < 10 * 60_000 && !screen.queryByRole("dialog")) {
+			holdOption();
+			advance(300);
+			releaseOption();
+			advance(1_200);
+			elapsed += 1_500;
+		}
+		expect(elapsed).toBeGreaterThanOrEqual(LAUNCH_DIALOG_MAX_WAIT_MS - 1_500);
+		expect(elapsed).toBeLessThan(50_000);
 	});
 
 	it("does not change a launch that no key was held for: the 2 s step and the 45 s cap stay", () => {

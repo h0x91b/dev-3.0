@@ -10,7 +10,7 @@ import { artifactActivity } from "./artifact-activity";
  * A key held down counts as work until it is released (dictation by holding Option
  * sends one `keydown` and no repeat), and release restarts the quiet window. Holds
  * are dropped when the page loses focus, a modifier flag says the key is up, or after
- * {@link HELD_KEY_MAX_MS}, so a lost `keyup` cannot hold dialogs back for good.
+ * their cap ({@link holdCapMs}), so a lost `keyup` cannot hold dialogs back for good.
  * The host's own view of Option ({@link noteHostOptionDown}) joins the same holds, for when
  * the page misses the key. See `decisions/2026/12/18/held-key-counts-as-activity.md` and
  * `decisions/2026/12/22/host-option-probe-holds-agent-dialogs.md`.
@@ -34,6 +34,8 @@ export const AGENT_REQUEST_DIALOG_ATTR = "data-agent-request-dialog";
 
 /** A hold older than this no longer counts: its `keyup` was lost. */
 export const HELD_KEY_MAX_MS = 3 * 60_000;
+/** Option's own cap: a dictation of several minutes must not be cut. */
+export const OPTION_HOLD_MAX_MS = 10 * 60_000;
 /** WebKit reports a lock key's keydown/keyup as the toggle turning on/off, not as held. */
 const LOCK_KEY_CODES = new Set(["CapsLock", "NumLock", "ScrollLock"]);
 const MODIFIER_FLAG_OF_CODE: Record<string, "shiftKey" | "ctrlKey" | "altKey" | "metaKey"> = {
@@ -60,6 +62,11 @@ function isOptionHold(code: string): boolean {
 	return code === HOST_OPTION || code === "AltLeft" || code === "AltRight";
 }
 
+/** How long a hold of `code` counts before it is taken for a lost release. */
+function holdCapMs(code: string): number {
+	return isOptionHold(code) ? OPTION_HOLD_MAX_MS : HELD_KEY_MAX_MS;
+}
+
 let probeFailureLogged = false;
 
 /** The host probe failed: said once, in the same log, so a dead probe is not mistaken for "Option is up". */
@@ -76,7 +83,7 @@ function logHoldStart(code: string): void {
 /** Past the cap the hold was already given up on, whatever ends it now. */
 function logHoldEnd(code: string, since: number, now: number, reason: HoldEndReason): void {
 	if (!isOptionHold(code)) return;
-	heldKeyLog?.("hold ended", { code, reason: now - since >= HELD_KEY_MAX_MS ? "cap" : reason, heldMs: now - since });
+	heldKeyLog?.("hold ended", { code, reason: now - since >= holdCapMs(code) ? "cap" : reason, heldMs: now - since });
 }
 
 /** The OS's word on Option outlives the page losing focus; only the host's release ends it. */
@@ -121,10 +128,10 @@ function stampRelease(now: number): void {
 
 /** A tap or a typed letter is shorter; a dictation hold lasts seconds. */
 const HOLD_RELEASE_MIN_MS = 1_000;
-/** When a key held {@link HOLD_RELEASE_MIN_MS} or more, or the host's Option, was last let go. 0 = none since load. */
+/** When a key (or the host's Option) held {@link HOLD_RELEASE_MIN_MS} or more was last let go. 0 = none since load. */
 let lastHoldReleaseAt = 0;
 
-/** A release of a hold; `opensWindow` for one that lasted or came from the host, so typing never keeps a launch dialog off. */
+/** A release of a hold; `opensWindow` only for one that lasted, so short Option or letter taps never keep a launch dialog off. */
 function stampHoldRelease(now: number, opensWindow: boolean): void {
 	if (opensWindow) lastHoldReleaseAt = now;
 	stampRelease(now);
@@ -137,7 +144,7 @@ function dropHolds(shouldDrop: (code: string, since: number) => boolean, reason:
 		if (!shouldDrop(code, since)) continue;
 		heldKeys.delete(code);
 		logHoldEnd(code, since, now, reason);
-		if (now - since < HELD_KEY_MAX_MS) oldestLive = Math.min(oldestLive ?? since, since);
+		if (now - since < holdCapMs(code)) oldestLive = Math.min(oldestLive ?? since, since);
 	}
 	if (oldestLive !== null) stampHoldRelease(now, now - oldestLive >= HOLD_RELEASE_MIN_MS);
 }
@@ -210,8 +217,8 @@ function holdKey(e: KeyboardEvent, now: number): void {
 
 /**
  * The OS says whether Option was down when the probe was asked (`askedAt`). Down adds a hold. Up drops
- * the HostOption hold (always opening the 15 s window) and page Option holds pressed before the ask,
- * which follow the normal release rules (1 s minimum, 3 min cap).
+ * the HostOption hold and page Option holds pressed before the ask; a hold of 1 s or more opens the
+ * 15 s window, like a page key.
  */
 export function noteHostOptionDown(down: boolean, askedAt: number): void {
 	const now = Date.now();
@@ -226,7 +233,7 @@ export function noteHostOptionDown(down: boolean, askedAt: number): void {
 	if (since === undefined) return;
 	heldKeys.delete(HOST_OPTION);
 	logHoldEnd(HOST_OPTION, since, now, "host-release");
-	stampHoldRelease(now, true);
+	stampHoldRelease(now, now - since >= HOLD_RELEASE_MIN_MS);
 }
 
 /** Nobody is asking the host any more, so its hold means nothing: not a release, the quiet window is not restarted. */
@@ -237,15 +244,15 @@ export function dropHostOptionHold(): void {
 	logHoldEnd(HOST_OPTION, since, Date.now(), "poll-stop");
 }
 
-/** Whether Option is down now, by the page's word or the host's; a stuck one stops counting at {@link HELD_KEY_MAX_MS}. */
+/** Whether Option is down now, by the page's word or the host's; a stuck one stops counting at {@link OPTION_HOLD_MAX_MS}. */
 export function isOptionHeld(now: number): boolean {
-	for (const [code, since] of heldKeys) if (isOptionHold(code) && now - since < HELD_KEY_MAX_MS) return true;
+	for (const [code, since] of heldKeys) if (isOptionHold(code) && now - since < holdCapMs(code)) return true;
 	return false;
 }
 
 /** Whether a key pressed as work is still down, so the user is typing, dictating or shortcutting right now. */
 export function isWorkKeyHeld(now: number): boolean {
-	for (const since of heldKeys.values()) if (now - since < HELD_KEY_MAX_MS) return true;
+	for (const [code, since] of heldKeys) if (now - since < holdCapMs(code)) return true;
 	return false;
 }
 

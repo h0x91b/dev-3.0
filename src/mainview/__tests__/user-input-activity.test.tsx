@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AgentRequestDialogScope from "../components/AgentRequestDialogScope";
-import { HELD_KEY_MAX_MS, isWorkKeyHeld, msUntilQuiet, msUntilReleaseQuiet, logHostOptionProbeFailure, noteAgentRequestInput, noteHostOptionDown, resetUserInputActivity, setHeldKeyLog, userInput } from "../user-input-activity";
+import { HELD_KEY_MAX_MS, OPTION_HOLD_MAX_MS, isWorkKeyHeld, msUntilQuiet, msUntilReleaseQuiet, logHostOptionProbeFailure, noteAgentRequestInput, noteHostOptionDown, resetUserInputActivity, setHeldKeyLog, userInput } from "../user-input-activity";
 import { artifactActivity, resetArtifactActivity } from "../artifact-activity";
 import { UNSOLICITED_DIALOG_IDLE_MS, agentRequestsHeldForInput, queuedAgentRequests, resetUnsolicitedDialogTurn, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
 
@@ -291,7 +291,7 @@ describe("late and spurious releases", () => {
 	it("does not count a moving pointer that only drops an expired modifier hold", () => {
 		down("AltLeft", { altKey: true });
 		const pressedAt = userInput.lastWorkInputAt;
-		advance(HELD_KEY_MAX_MS + 1_000);
+		advance(OPTION_HOLD_MAX_MS + 1_000);
 		act(() => { window.dispatchEvent(trusted(new MouseEvent("pointermove", { screenX: 11, screenY: 11, altKey: false }))); });
 		expect(userInput.lastWorkInputAt).toBe(pressedAt);
 		expect(msUntilQuiet(15_000, Date.now(), { includeAnswers: false })).toBe(0);
@@ -382,7 +382,7 @@ describe("Cmd keyup and the modifiers still down", () => {
 describe("the host's word that Option is down", () => {
 	it("holds like a key, keeps the first press time for the cap, and restarts the quiet window on release", () => {
 		noteHostOptionDown(true, Date.now());
-		advance(HELD_KEY_MAX_MS - 1_000);
+		advance(OPTION_HOLD_MAX_MS - 1_000);
 		noteHostOptionDown(true, Date.now());
 		expect(isWorkKeyHeld(Date.now())).toBe(true);
 		advance(1_000);
@@ -394,16 +394,41 @@ describe("the host's word that Option is down", () => {
 		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(15_000);
 	});
 
-	it("opens the post-release window on any host release, however short the sampled hold, unlike a page key", () => {
-		down("KeyA");
-		advance(300);
-		up("KeyA");
+	it("opens the post-release window only for a host hold of 1 s or more, like a page key", () => {
+		noteHostOptionDown(true, Date.now());
+		advance(500);
+		noteHostOptionDown(false, Date.now());
 		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(0);
+		expect(userInput.lastWorkInputAt).toBe(Date.now());
 
 		noteHostOptionDown(true, Date.now());
-		advance(300);
+		advance(1_500);
 		noteHostOptionDown(false, Date.now());
 		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(15_000);
+	});
+
+	it("opens nothing on a host release with no hold behind it", () => {
+		noteHostOptionDown(false, Date.now());
+		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(0);
+		expect(userInput.lastWorkInputAt).toBe(0);
+	});
+
+	it("lets an Option hold count for 10 minutes and any other key for 3", () => {
+		down("AltLeft", { altKey: true });
+		down("KeyA");
+		advance(HELD_KEY_MAX_MS - 1_000);
+		up("AltLeft", { altKey: true });
+		down("AltLeft", { altKey: true });
+		advance(2_000);
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
+		up("AltLeft", { altKey: true });
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
+
+		down("AltRight", { altKey: true });
+		advance(OPTION_HOLD_MAX_MS - 1_000);
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
+		advance(2_000);
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
 	});
 
 	it("counts a release of a live hold as input", () => {
@@ -461,7 +486,7 @@ describe("held-key diagnostics", () => {
 		down("AltRight", { altKey: true });
 		act(() => { window.dispatchEvent(new Event("blur")); });
 		down("AltRight", { altKey: true });
-		advance(HELD_KEY_MAX_MS + 1_000);
+		advance(OPTION_HOLD_MAX_MS + 1_000);
 		up("AltRight");
 		noteHostOptionDown(true, Date.now());
 		noteHostOptionDown(false, Date.now());
