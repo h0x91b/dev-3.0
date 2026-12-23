@@ -25,6 +25,7 @@ import ScrollToLatestButton from "./ScrollToLatestButton";
 const TMUX_VIEW = "tmux-view";
 import MobileWindowCarousel from "./MobileWindowCarousel";
 import TerminalWindowNav from "./TerminalWindowNav";
+import { subscribeTmuxWindowsChanged } from "../terminal-window-nav";
 import PaneZoomBadge from "./PaneZoomBadge";
 import ClosePanePicker from "./ClosePanePicker";
 import NativeViewerBar from "./NativeViewerBar";
@@ -62,6 +63,8 @@ interface TaskTerminalProps {
 	/** The user asked for this terminal back: a missing session shows the resume offer instead of `onEnded`. */
 	reopened?: boolean;
 	onEnded?: () => void;
+	/** The workspace's tab row lists this terminal's windows: draw no window bar here. */
+	workspaceTabs?: boolean;
 }
 
 const PTY_CONNECT_TIMEOUT_MS = 10_000;
@@ -94,7 +97,7 @@ function LaunchFailureBlock({ failure, showTitle = true }: { failure: NonNullabl
 	);
 }
 
-function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, hideInfoPanel, background = false, secondary = false, reopened = false, onEnded }: TaskTerminalProps) {
+function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, hideInfoPanel, background = false, secondary = false, reopened = false, onEnded, workspaceTabs = false }: TaskTerminalProps) {
 	const t = useT();
 	const touchInput = !isElectrobun && isTouchPrimary();
 	// Which pane is scrolled into history, by pane id (the single tmux view uses
@@ -121,6 +124,10 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 	const composerApiRef = useRef<TerminalComposerApi | null>(null);
 	const narrow = useNarrowViewport(CAROUSEL_MAX_WIDTH);
 	const [windowEpoch, setWindowEpoch] = useState(0);
+	// Windows the workspace's row switches: the pane carousel must re-read the new window's panes.
+	useEffect(() => {
+		if (workspaceTabs) return subscribeTmuxWindowsChanged(taskId, () => setWindowEpoch((e) => e + 1));
+	}, [taskId, workspaceTabs]);
 
 	const task = tasks.find((t) => t.id === taskId);
 	const project = projects.find((p) => p.id === projectId);
@@ -1458,14 +1465,14 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 				// Narrow: a window switcher (outer) wraps the pane carousel (inner).
 				<div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
 					{completionOverlay}
-					<MobileWindowCarousel taskId={taskId} taskTitle={task ? getTaskTitle(task) : undefined} onSwitch={() => setWindowEpoch((e) => e + 1)}>
+					<MobileWindowCarousel taskId={taskId} taskTitle={task ? getTaskTitle(task) : undefined} onSwitch={() => setWindowEpoch((e) => e + 1)} workspaceTabs={workspaceTabs}>
 						<MobilePaneCarousel taskId={taskId} refreshKey={windowEpoch}>{terminalArea}</MobilePaneCarousel>
 					</MobileWindowCarousel>
 					{scrollToLatestFor(TMUX_VIEW, termHandle)}
 					{setupFailedNotice}
 				</div>
 			) : (
-				<TerminalWindowNav taskId={taskId} agentWorking={task ? isTaskWorking(task) : false} agentWaiting={task ? task.status === "user-questions" && !isTaskAgentless(task) : false} taskTitle={task ? getTaskTitle(task) : undefined} enabled={!!ptyUrl}>
+				<TerminalWindowNav taskId={taskId} agentWorking={task ? isTaskWorking(task) : false} agentWaiting={task ? task.status === "user-questions" && !isTaskAgentless(task) : false} taskTitle={task ? getTaskTitle(task) : undefined} enabled={!!ptyUrl} workspaceTabs={workspaceTabs}>
 					<div className="relative isolate flex-1 min-h-0 overflow-hidden">
 						{completionOverlay}
 						{terminalArea}

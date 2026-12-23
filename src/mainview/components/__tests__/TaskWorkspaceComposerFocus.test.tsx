@@ -102,6 +102,9 @@ describe("chat tabs and the composer", () => {
 		tab("Terminal").focus();
 		_noteGestureForTests();
 		fireEvent.keyDown(tab("Terminal"), { key: "ArrowRight" });
+		expect(tab("dev3 Agent 1")).toHaveFocus();
+		// Enter on the focused tab: a click with no pointer behind it.
+		fireEvent.click(tab("dev3 Agent 1"), { detail: 0 });
 		await screen.findByTestId("harness-composer");
 		await act(async () => {});
 		expect(tab("dev3 Agent 1")).toHaveFocus();

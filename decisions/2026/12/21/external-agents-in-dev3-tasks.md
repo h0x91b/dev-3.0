@@ -1,5 +1,7 @@
 # Terminal agents that join a dev3 task
 
+> Superseded in part on 2026-12-23 by `decisions/2026/12/23/one-tab-row-for-chats-and-terminals.md`: the single Terminal tab is now the session's window tabs, in the same row as the conversation.
+
 ## Context
 
 A dev3 Agent task (`agentId: builtin-dev3`) runs in dev3's own harness and never had a terminal, so `+ Agent` and `dev3 agent spawn` refused it. Users want Claude or Codex beside it without giving up the native conversation, its status or its card. A coordinator that migrated to a dev3 chat already has the reverse shape (a primary chat over an optional terminal, `fix-migrated-terminal-optional`), and this reuses that seam.

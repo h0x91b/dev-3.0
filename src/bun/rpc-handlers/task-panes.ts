@@ -25,6 +25,7 @@ import {
 } from "../tmux";
 import { normalizeWindowName } from "../../shared/window-name";
 import { taskTerminalBackendIdentity } from "../task-terminal-backend";
+import { terminalIsSecondary } from "../harness-sender";
 import { buildTaskLifecycleEnv } from "./shared-pure";
 import { auxPaneTitle, auxPurposeOfCommand } from "../task-aux-panes";
 import { sameSplitShape } from "../../shared/main-half-layout";
@@ -608,8 +609,8 @@ async function tmuxNewWindow(params: { taskId: string }): Promise<void> {
 
 /**
  * Close one window of the task session — `windowId` (`@N`), else the active one.
- * The last window is never closed (that would end the task's terminal), and a
- * window holding an agent pane is only closed with `force`, after the user agreed.
+ * The last window ends the task's terminal, so it closes only when that terminal is secondary.
+ * A window holding an agent pane is only closed with `force`, after the user agreed.
  */
 async function tmuxCloseWindow(params: { taskId: string; windowId?: string; force?: boolean }): Promise<TmuxCloseWindowResult> {
 	const notFound: TmuxCloseWindowResult = { closed: false, reason: "notFound" };
@@ -629,7 +630,7 @@ async function tmuxCloseWindow(params: { taskId: string; windowId?: string; forc
 	const windowIds = new Set(rows.map((row) => row.windowId));
 	const target = params.windowId ?? rows.find((row) => row.windowActive)?.windowId;
 	if (!target || !windowIds.has(target)) return notFound;
-	if (windowIds.size <= 1) return { closed: false, reason: "lastWindow" };
+	if (windowIds.size <= 1 && !(task && terminalIsSecondary(task))) return { closed: false, reason: "lastWindow" };
 	const panes = rows.filter((row) => row.windowId === target);
 	if (!params.force && panes.some((row) => row.agent)) return { closed: false, reason: "agentWindow", windowId: target };
 

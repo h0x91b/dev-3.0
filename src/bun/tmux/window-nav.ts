@@ -16,7 +16,9 @@ const STATUS_GLYPH_PREFIX = /^[^\p{L}\p{N}\s]\s+/u;
 export function windowLabel(row: Pick<WindowRow, "title" | "hostShort" | "name">): string {
 	const title = row.title.trim().replace(STATUS_GLYPH_PREFIX, "").trim();
 	const host = row.hostShort.trim();
-	if (title && title !== host) return title;
+	// macOS hands tmux the full name ("mac.local"), which `host_short` cuts at the dot.
+	const isHost = title === host || (!!host && title.startsWith(`${host}.`) && !/\s/.test(title));
+	if (title && !isHost) return title;
 	return row.name.trim();
 }
 

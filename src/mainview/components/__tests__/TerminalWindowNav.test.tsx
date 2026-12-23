@@ -77,6 +77,27 @@ describe("TerminalWindowNav", () => {
 		expect(api.request.tmuxCloseWindow).not.toHaveBeenCalled();
 	});
 
+	it("draws no row and reads nothing when the workspace owns the tabs, without remounting the terminal", async () => {
+		respond([win(1, "Fix auth", { active: true, home: true })]);
+		const nav = (workspaceTabs: boolean) => (
+			<I18nProvider>
+				<TerminalWindowNav taskId="task-1" workspaceTabs={workspaceTabs}>
+					<Terminal />
+				</TerminalWindowNav>
+			</I18nProvider>
+		);
+		const view = render(nav(true));
+		await reread();
+		expect(screen.queryByRole("tablist")).toBeNull();
+		expect(screen.queryByRole("status")).toBeNull();
+		expect(navigate()).not.toHaveBeenCalled();
+		view.rerender(nav(false));
+		await screen.findByRole("tablist");
+		view.rerender(nav(true));
+		expect(screen.queryByRole("tablist")).toBeNull();
+		expect(mounts.count).toBe(1);
+	});
+
 	it("shows a tab row above the terminal, the agent's home window first, the active one marked", async () => {
 		respond([win(1, "zsh", { active: true }), win(2, "Fix auth", { home: true })]);
 		renderNav();

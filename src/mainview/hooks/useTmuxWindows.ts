@@ -12,8 +12,10 @@ export interface TmuxWindowsState {
 	windows: TmuxWindowEntry[];
 	active: TmuxWindowEntry | null;
 	home: TmuxWindowEntry | null;
-	/** Background windows that printed something since the user last looked at them. */
+	/** Windows that printed something since the user last looked at them. */
 	unseen: ReadonlySet<string>;
+	/** The host has answered at least once: an empty `windows` now means no session. */
+	loaded: boolean;
 	/** The latest window that appeared on its own — for a polite screen-reader announcement. */
 	arrived: TmuxWindowEntry | null;
 	navigate: (opts: { step?: "next" | "prev"; windowId?: string }) => Promise<void>;
@@ -24,33 +26,58 @@ export function orderWindows(windows: readonly TmuxWindowEntry[]): TmuxWindowEnt
 	return [...home, ...windows.filter((w) => !w.home)];
 }
 
-export function useTmuxWindows(taskId: string, enabled = true): TmuxWindowsState {
-	const [windows, setWindows] = useState<TmuxWindowEntry[]>([]);
+const NOT_READ: TmuxWindowEntry[] = [];
+
+export function useTmuxWindows(
+	taskId: string,
+	enabled = true,
+	{
+		viewing = true,
+		homeLeads = true,
+	}: {
+		/** The terminal is on screen, so its active window counts as seen. */
+		viewing?: boolean;
+		/** The home window's agent leads the task. */
+		homeLeads?: boolean;
+	} = {},
+): TmuxWindowsState {
+	const [read, setRead] = useState<TmuxWindowEntry[] | null>(null);
+	const windows = read ?? NOT_READ;
 	const [unseen, setUnseen] = useState<ReadonlySet<string>>(new Set());
 	const [arrived, setArrived] = useState<TmuxWindowEntry | null>(null);
 	const seenActivityRef = useRef(new Map<string, number>());
 	const knownIdsRef = useRef<Set<string> | null>(null);
 	const busyRef = useRef(false);
 	const seqRef = useRef(0);
+	const viewingRef = useRef(viewing);
+	viewingRef.current = viewing;
+	const viewedRef = useRef(viewing);
+	const homeLeadsRef = useRef(homeLeads);
+	homeLeadsRef.current = homeLeads;
 
 	const apply = useCallback((next: TmuxWindowEntry[]) => {
 		const seen = seenActivityRef.current;
 		const known = knownIdsRef.current;
 		let newcomer: TmuxWindowEntry | null = null;
+		const viewing = viewingRef.current;
+		// The first read after leaving the terminal still covers what was on screen.
+		const looked = viewing || viewedRef.current;
+		viewedRef.current = viewing;
 		for (const w of next) {
 			// A window counts as "seen" up to its activity while it is active, and on
 			// first sight — the arrival itself is the news, not its first prompt.
-			if (w.active || !seen.has(w.windowId)) seen.set(w.windowId, w.activity);
+			if ((w.active && looked) || !seen.has(w.windowId)) seen.set(w.windowId, w.activity);
 			if (known && !known.has(w.windowId)) newcomer = w;
 		}
 		const ids = new Set(next.map((w) => w.windowId));
 		for (const id of [...seen.keys()]) if (!ids.has(id)) seen.delete(id);
 		knownIdsRef.current = ids;
-		// The agent's own window repaints constantly (spinners, timers, a redraw on
+		// A leading agent's window repaints constantly (spinners, timers, a redraw on
 		// every resize), so "printed since you looked" would be permanent noise there.
-		setUnseen(new Set(next.filter((w) => !w.active && !w.home && w.activity > (seen.get(w.windowId) ?? 0)).map((w) => w.windowId)));
+		const quiet = (w: TmuxWindowEntry) => (w.active && viewing) || (w.home && homeLeadsRef.current);
+		setUnseen(new Set(next.filter((w) => !quiet(w) && w.activity > (seen.get(w.windowId) ?? 0)).map((w) => w.windowId)));
 		if (newcomer) setArrived(newcomer);
-		setWindows(orderWindows(next));
+		setRead(orderWindows(next));
 	}, []);
 
 	const request = useCallback(
@@ -76,7 +103,7 @@ export function useTmuxWindows(taskId: string, enabled = true): TmuxWindowsState
 	useEffect(() => {
 		knownIdsRef.current = null;
 		seenActivityRef.current.clear();
-		setWindows([]);
+		setRead(null);
 		setArrived(null);
 	}, [taskId]);
 
@@ -92,13 +119,14 @@ export function useTmuxWindows(taskId: string, enabled = true): TmuxWindowsState
 			clearInterval(id);
 			unsubscribe();
 		};
-	}, [taskId, enabled, request]);
+	}, [taskId, enabled, request, viewing]);
 
 	return {
 		windows,
 		active: windows.find((w) => w.active) ?? null,
 		home: windows.find((w) => w.home) ?? null,
 		unseen,
+		loaded: read !== null,
 		arrived,
 		navigate: request,
 	};

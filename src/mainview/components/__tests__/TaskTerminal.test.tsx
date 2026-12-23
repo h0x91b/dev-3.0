@@ -1,6 +1,7 @@
 import { render, screen, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import TaskTerminal from "../TaskTerminal";
+import { notifyTmuxWindowsChanged } from "../../terminal-window-nav";
 import { I18nProvider } from "../../i18n";
 import { TASK_CLOSED_EVENT } from "../../utils/moveTaskToStatus";
 import type { Task, Project } from "../../../shared/types";
@@ -22,6 +23,9 @@ vi.mock("../../rpc", () => ({
 			getResolvedProject: vi.fn().mockResolvedValue({}),
 			getBranchStatus: vi.fn().mockResolvedValue({}),
 			getPortAllocations: vi.fn().mockResolvedValue([]),
+			taskPaneState: vi.fn(),
+			taskPaneAction: vi.fn(),
+			tmuxWindowNavigate: vi.fn(),
 			getGlobalSettings: vi.fn().mockResolvedValue({}),
 		},
 	},
@@ -1609,5 +1613,30 @@ describe("TaskTerminal", () => {
 			expect(screen.queryByTestId("terminal-clone-failed-strip")).not.toBeInTheDocument();
 			expect(mockedApi.request.dismissCloneFailures).toHaveBeenCalledWith({ taskId: "t1" });
 		});
+	});
+
+	it("leaves the window bar to the workspace on a narrow screen and re-reads panes when it switches", async () => {
+		const width = window.innerWidth;
+		Object.defineProperty(window, "innerWidth", { value: 400, configurable: true });
+		window.matchMedia = ((query: string) => ({ matches: query.includes("max-width"), media: query, addEventListener: () => {}, removeEventListener: () => {} })) as unknown as typeof window.matchMedia;
+		mockedApi.request.getPtyUrl.mockResolvedValue({ url: "ws://example" });
+		const panes = { taskId: "t1", backend: "tmux", panes: [] } as never;
+		mockedApi.request.taskPaneState.mockResolvedValue(panes);
+		mockedApi.request.taskPaneAction.mockResolvedValue(panes);
+		try {
+			render(
+				<I18nProvider>
+					<TaskTerminal projectId="p1" taskId="t1" tasks={[makeTask()]} projects={[project]} navigate={vi.fn()} dispatch={vi.fn()} workspaceTabs />
+				</I18nProvider>,
+			);
+			await waitFor(() => expect(mockedApi.request.taskPaneState).toHaveBeenCalled());
+			await act(async () => {});
+			const reads = mockedApi.request.taskPaneState.mock.calls.length;
+			await act(async () => notifyTmuxWindowsChanged("t1"));
+			expect(mockedApi.request.taskPaneState.mock.calls.length).toBeGreaterThan(reads);
+			expect(mockedApi.request.tmuxWindowNavigate).not.toHaveBeenCalled();
+		} finally {
+			Object.defineProperty(window, "innerWidth", { value: width, configurable: true });
+		}
 	});
 });

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "../i18n";
 import { useTmuxWindows } from "../hooks/useTmuxWindows";
-import { windowName } from "./TerminalWindowNav";
+import { windowName } from "./window-tabs";
 
 /**
  * Narrow-viewport tmux WINDOW switcher — the sibling of {@link MobilePaneCarousel}.
@@ -21,16 +21,19 @@ function MobileWindowCarousel({
 	taskId,
 	taskTitle,
 	onSwitch,
+	workspaceTabs = false,
 	children,
 }: {
 	taskId: string;
 	/** Names the agent's home window, matching the tmux bar. */
 	taskTitle?: string;
 	onSwitch?: () => void;
+	/** The workspace's tab row lists the windows: draw no switcher and read nothing. */
+	workspaceTabs?: boolean;
 	children: ReactNode;
 }) {
 	const t = useT();
-	const { windows, active, home, navigate: request } = useTmuxWindows(taskId);
+	const { windows, active, home, navigate: request } = useTmuxWindows(taskId, !workspaceTabs);
 	const [menuOpen, setMenuOpen] = useState(false);
 	const menuRef = useRef<HTMLDivElement>(null);
 
@@ -72,7 +75,7 @@ function MobileWindowCarousel({
 		}
 	}
 
-	const multi = windows.length > 1;
+	const multi = !workspaceTabs && windows.length > 1;
 	const showHome = !!home && !home.active;
 
 	// Touch-sized, in lockstep with the pane bar right below it.

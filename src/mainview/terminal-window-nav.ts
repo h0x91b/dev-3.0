@@ -38,8 +38,8 @@ export async function renameTmuxWindow(taskId: string, windowId: string, name: s
 
 /**
  * Close one tmux window — `windowId`, or the active one when omitted. The agent's
- * window only goes after the user agreed, to that same window; the backend never
- * closes the last window. The one close path for the header button and the tabs.
+ * window only goes after the user agreed, to that same window; the backend keeps a
+ * primary terminal's last window. The one close path for the header button and the tabs.
  */
 export async function closeTmuxWindow(taskId: string, windowId: string | undefined, t: TFunction): Promise<void> {
 	try {
