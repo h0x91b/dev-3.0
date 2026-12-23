@@ -1,9 +1,9 @@
 /**
- * What the pushes said about each running subagent (H9), for its card: a store of its own, fed by one window
- * listener installed at import, so a child that starts before its card mounts is not missed.
+ * What the pushes said about each subagent (H9), for its details: a store of its own, fed by one window
+ * listener installed at import, so a child that starts before anything shows it is not missed.
  */
 import { useSyncExternalStore } from "react";
-import type { HarnessConversationEvent, HarnessSubagentUsage, HarnessToolResult, HarnessTurnOutcome } from "../../shared/harness-conversation";
+import type { HarnessActiveSubagent, HarnessConversationEvent, HarnessSubagentUsage, HarnessToolResult, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import { HARNESS_EVENT } from "./useHarnessConversation";
 
 export interface SubagentLiveTool {
@@ -16,7 +16,6 @@ export interface SubagentLiveTool {
 
 export interface SubagentLive {
 	subagentId: string;
-	toolCallId: string;
 	runId: string;
 	label: string;
 	role: "worker" | "scout";
@@ -24,11 +23,15 @@ export interface SubagentLive {
 	modelLabel: string | null;
 	task: string;
 	tools: SubagentLiveTool[];
+	/** This view opened after it began: its earlier steps are only in its session file. */
+	joined?: true;
 	end?: { outcome: HarnessTurnOutcome; usage?: HarnessSubagentUsage; durationMs?: number };
 }
 
-/** Tasks whose subagents are kept; the oldest goes first. A task keeps only its newest turn's. */
+/** Tasks whose subagents are kept; the oldest goes first. */
 const MAX_TASKS = 20;
+/** Finished subagents kept per task: past it the oldest read their steps from their session file. */
+export const MAX_ENDED = 24;
 /** Tool calls kept per subagent; the newest are kept. */
 export const MAX_LIVE_TOOLS = 200;
 
@@ -52,35 +55,36 @@ function changeTool(current: SubagentLive, toolCallId: string, change: (tool: Su
 	return { ...current, tools: current.tools.map((tool) => (tool.id === toolCallId ? change(tool) : tool)) };
 }
 
+/** The task's children, the task now the newest one kept. */
+function childrenOf(key: string): Map<string, SubagentLive> {
+	const children = tasks.get(key) ?? new Map<string, SubagentLive>();
+	tasks.delete(key);
+	tasks.set(key, children);
+	while (tasks.size > MAX_TASKS) tasks.delete(tasks.keys().next().value as string);
+	const ended = [...children.values()].filter((child) => child.end);
+	for (const child of ended.slice(0, Math.max(0, ended.length - MAX_ENDED))) children.delete(child.subagentId);
+	return children;
+}
+
+/** The children a read of the conversation says are at work: one whose start this window missed is followed from here on. */
+export function joinSubagents(projectId: string, taskId: string, active: readonly HarnessActiveSubagent[]): void {
+	const known = tasks.get(taskKey(projectId, taskId));
+	const missed = active.filter((child) => child.state !== "queued" && !known?.has(child.subagentId));
+	if (missed.length === 0) return;
+	const children = childrenOf(taskKey(projectId, taskId));
+	for (const { subagentId, label, role, model, modelLabel, task } of missed) children.set(subagentId, { subagentId, runId: "", label, role, model, modelLabel, task, tools: [], joined: true });
+	notify();
+}
+
 /** One conversation push into the store; exported for tests, the listener below is the only other caller. */
 export function applySubagentEvent(event: HarnessConversationEvent): void {
 	const key = taskKey(event.projectId, event.taskId);
-	if (event.kind === "turn-started") {
-		const children = tasks.get(key);
-		if (!children) return;
-		for (const [id, child] of children) if (child.runId !== event.runId) children.delete(id);
-		notify();
-		return;
-	}
 	if (event.kind === "restarted") {
 		if (tasks.delete(key)) notify();
 		return;
 	}
-	if (event.kind === "turn-ended") {
-		const children = tasks.get(key);
-		if (!children) return;
-		// A child that never reported its end ended with its turn: no card stays running after it (review 2676 N2).
-		const outcome: HarnessTurnOutcome = event.outcome === "settled" ? "interrupted" : ((["aborted", "interrupted", "error", "refused"] as const).find((value) => value === event.outcome) ?? "error");
-		for (const [id, child] of children) if (child.runId === event.runId && !child.end) children.set(id, { ...child, end: { outcome } });
-		notify();
-		return;
-	}
 	if (event.kind === "subagent-started") {
-		const children = tasks.get(key) ?? new Map<string, SubagentLive>();
-		tasks.delete(key);
-		tasks.set(key, children);
-		while (tasks.size > MAX_TASKS) tasks.delete(tasks.keys().next().value as string);
-		children.set(event.subagentId, { subagentId: event.subagentId, toolCallId: event.toolCallId, runId: event.runId, label: event.label, role: event.role, model: event.model, modelLabel: event.modelLabel, task: event.task, tools: [] });
+		childrenOf(key).set(event.subagentId, { subagentId: event.subagentId, runId: event.runId, label: event.label, role: event.role, model: event.model, modelLabel: event.modelLabel, task: event.task, tools: [] });
 		notify();
 		return;
 	}
@@ -97,18 +101,8 @@ export function applySubagentEvent(event: HarnessConversationEvent): void {
 	}
 }
 
-/**
- * The child a `subagent` call started: by its id once the stored result names it, else the newest one started
- * for that call id, which only the running turn's children can match.
- */
-export function subagentFor(projectId: string, taskId: string, toolCallId: string | null, subagentId?: string): SubagentLive | null {
-	const children = tasks.get(taskKey(projectId, taskId));
-	if (!children) return null;
-	if (subagentId) return children.get(subagentId) ?? null;
-	if (toolCallId === null) return null;
-	let found: SubagentLive | null = null;
-	for (const child of children.values()) if (child.toolCallId === toolCallId) found = child;
-	return found;
+export function subagentFor(projectId: string, taskId: string, subagentId: string | undefined): SubagentLive | null {
+	return (subagentId !== undefined && tasks.get(taskKey(projectId, taskId))?.get(subagentId)) || null;
 }
 
 export function subscribeSubagents(listener: () => void): () => void {
@@ -116,8 +110,8 @@ export function subscribeSubagents(listener: () => void): () => void {
 	return () => listeners.delete(listener);
 }
 
-export function useSubagentLive(projectId: string, taskId: string, toolCallId: string | null, subagentId?: string): SubagentLive | null {
-	return useSyncExternalStore(subscribeSubagents, () => subagentFor(projectId, taskId, toolCallId, subagentId));
+export function useSubagentLive(projectId: string, taskId: string, subagentId: string | undefined): SubagentLive | null {
+	return useSyncExternalStore(subscribeSubagents, () => subagentFor(projectId, taskId, subagentId));
 }
 
 /** Tests start from an empty store. */
@@ -126,7 +120,7 @@ export function _resetSubagentLive(): void {
 	notify();
 }
 
-const SUBAGENT_KINDS: ReadonlySet<string> = new Set(["turn-started", "turn-ended", "restarted", "subagent-started", "subagent-tool-started", "subagent-tool-progress", "subagent-tool-ended", "subagent-ended"]);
+const SUBAGENT_KINDS: ReadonlySet<string> = new Set(["restarted", "subagent-started", "subagent-tool-started", "subagent-tool-progress", "subagent-tool-ended", "subagent-ended"]);
 
 if (typeof window !== "undefined") {
 	window.addEventListener(HARNESS_EVENT, (e) => {

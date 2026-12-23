@@ -1,7 +1,7 @@
 // dev3-test: real-locales (reads non-English dictionaries; see src/mainview/i18n/test-dictionaries.ts)
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { changedPictureNote, type HarnessBlock, type HarnessComposerState, type HarnessConversation, type HarnessConversationEvent, type HarnessQuestion, type HarnessSettledQuestion, type HarnessThinkingLevel, type HarnessTurnStats, type HarnessUsage, SUBAGENT_TOOL } from "../../../shared/harness-conversation";
+import { changedPictureNote, type HarnessBlock, type HarnessComposerState, type HarnessConversation, type HarnessActiveSubagent, type HarnessConversationEvent, type HarnessSubagentPart, type HarnessQuestion, type HarnessSettledQuestion, type HarnessThinkingLevel, type HarnessTurnStats, type HarnessUsage, SUBAGENT_TOOL } from "../../../shared/harness-conversation";
 import { harnessConversationKey } from "../../../shared/harness-chats";
 import HarnessConversationView, { type AgentMessageProps, _resetAnswerDrafts, sameOwnTools } from "../../components/HarnessConversationView";
 import { mergedToolSteps } from "../transcript-rows";
@@ -29,6 +29,8 @@ const request = vi.hoisted(() => ({
 	decideHarnessApproval: vi.fn(),
 	abortHarnessTurn: vi.fn(),
 	abortHarnessToolCall: vi.fn(),
+	stopHarnessSubagent: vi.fn(),
+	getHarnessSubagentTranscript: vi.fn(async () => ({ messages: [], truncated: false })),
 	retryHarnessTurn: vi.fn(),
 	listHarnessModels: vi.fn(),
 	listHarnessMcpServers: vi.fn(async (): Promise<unknown> => ({ servers: [], baseEnv: [] })),
@@ -5915,5 +5917,60 @@ describe("composer keyboard: Escape stops, ↑/↓ recall, ⌃S stashes", () => 
 			ctrlS();
 			expect(input().value).toBe("survives");
 		});
+	});
+});
+
+describe("subagents beside the turn", () => {
+	const active = (n: number, over: Partial<HarnessActiveSubagent> = {}): HarnessActiveSubagent => ({ handle: `s${n}`, subagentId: `run-1:sub:${n}`, label: `task ${n}`, role: "worker", toolCallId: `c${n}`, state: "running", model: null, modelLabel: null, task: `full text ${n}`, startedAt: "2026-12-23T10:00:00.000Z", ...over });
+	const ended = (n: number, over: Partial<HarnessSubagentPart> = {}, outcome: HarnessSubagentPart["subagent"]["outcome"] = "settled"): HarnessSubagentPart => ({
+		kind: "subagent", handle: `s${n}`, toolCallId: `c${n}`, answer: `answer ${n}`,
+		subagent: { subagentId: `run-1:sub:${n}`, cardId: `run-1:sub:${n}`, label: `task ${n}`, role: "worker", model: null, modelLabel: null, outcome, usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: 0, priced: true, billing: "api" }, durationMs: 1000, notRun: 0 },
+		...over,
+	});
+	const update = (actives: number[], results: HarnessSubagentPart[] = []) => push({ kind: "subagents", subagents: { active: actives.map((n) => active(n)), results } } as unknown as EventBody);
+	const strip = () => screen.queryAllByTestId("harness-active-label").map((node) => node.textContent);
+	const cards = () => screen.queryAllByTestId("harness-subagent").map((node) => [node.dataset.subagentId, node.dataset.state]);
+
+	it("moves each child from the strip to one card, in the order they end, with the draft and focus kept", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-1", subagents: { active: [1, 2, 3, 4, 5].map((n) => active(n)), results: [] } }));
+		renderView();
+		await waitFor(() => expect(strip()).toHaveLength(5));
+		fireEvent.change(input(), { target: { value: "half written" } });
+		input().focus();
+		update([1, 2, 4, 5], [ended(3)]);
+		expect(strip()).toEqual(["task 1", "task 2", "task 4", "task 5"]);
+		expect(cards()).toEqual([["run-1:sub:3", "done"]]);
+		update([5], [ended(3), ended(1, { error: "overloaded" }, "error"), ended(4), ended(2, { stopCause: "wall-deadline" }, "aborted")]);
+		expect(strip()).toEqual(["task 5"]);
+		expect(cards()).toEqual([["run-1:sub:3", "done"], ["run-1:sub:1", "failed"], ["run-1:sub:4", "done"], ["run-1:sub:2", "timed-out"]]);
+		update([], [ended(3), ended(1, { error: "overloaded" }, "error"), ended(4), ended(2, { stopCause: "wall-deadline" }, "aborted"), ended(5)]);
+		expect(screen.queryByTestId("harness-subagent-strip")).toBeNull();
+		expect(cards()).toHaveLength(5);
+		expect(input().value).toBe("half written");
+		expect(document.activeElement).toBe(input());
+	});
+
+	it("shows a result once whether the running turn, the wake prompt or a stored message tells it", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({
+			messages: [{ id: "u1", at: "2026-12-23T10:00:00.000Z", role: "user", text: "", parts: [ended(1)] }],
+			subagents: { active: [], results: [ended(1), ended(2)] },
+		}));
+		renderView();
+		await waitFor(() => expect(cards()).toEqual([["run-1:sub:1", "done"], ["run-1:sub:2", "done"]]));
+		push({ kind: "turn-started", runId: "run-2", prompt: "", parts: [ended(2)] } as unknown as EventBody);
+		expect(cards()).toEqual([["run-1:sub:1", "done"], ["run-1:sub:2", "done"]]);
+		update([], []);
+		expect(cards()).toEqual([["run-1:sub:1", "done"], ["run-1:sub:2", "done"]]);
+	});
+
+	it("keeps the strip when the parent's turn ends, and docks a child's approval with no turn running", async () => {
+		const approval = { id: "ap1", at: "2026-12-23T10:00:00.000Z", expired: false, live: { until: "2026-12-23T10:05:00.000Z" }, subagent: { id: "run-1:sub:1", label: "task 1" }, calls: [{ toolCallId: "x1", toolName: "bash", title: "bash", detail: "rm -rf build", truncated: false }] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-1", subagents: { active: [active(1, { state: "approval" })], results: [] } }));
+		renderView();
+		await waitFor(() => expect(strip()).toEqual(["task 1"]));
+		request.getHarnessConversation.mockResolvedValue(conversation({ approval: approval as unknown as HarnessConversation["approval"], subagents: { active: [active(1, { state: "approval" })], results: [] } }));
+		push({ kind: "turn-ended", runId: "run-1", outcome: "settled" } as unknown as EventBody);
+		expect(await screen.findByTestId("harness-approval-subagent")).toHaveTextContent("task 1");
+		expect(strip()).toEqual(["task 1"]);
 	});
 });

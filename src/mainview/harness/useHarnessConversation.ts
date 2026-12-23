@@ -322,6 +322,14 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, discussions } } : current));
 				return;
 			}
+			// And subagents: they outlive the turn that started them.
+			if (event.kind === "subagents") {
+				const { subagents } = event;
+				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, subagents } } : current));
+				return;
+			}
+			// What one of them does feeds `subagent-live.ts`: it names the run that started it, which may be long over.
+			if (event.kind.startsWith("subagent-")) return;
 			if (event.kind !== "queued" && event.kind !== "restarted" && retired.current.has(event.runId)) return;
 			if (event.kind === "turn-started") {
 				const at = Date.parse(event.at);
@@ -383,7 +391,6 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 				setTools((current) => ({ ...current, [event.toolCallId]: { ...current[event.toolCallId], ...update } }));
 				return;
 			}
-			// A subagent's events (H9) feed its card through `subagent-live.ts`, not this turn's blocks.
 			if (event.kind !== "assistant-delta" && event.kind !== "thinking-delta" && event.kind !== "thinking-done" && event.kind !== "assistant-done" && event.kind !== "tool-started") return;
 			if (event.kind === "assistant-done" && tailRead.current && ++finished.current >= REBASE_AFTER_MESSAGES) {
 				finished.current = 0;
