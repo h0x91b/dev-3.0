@@ -371,7 +371,7 @@ describe("Cmd keyup and the modifiers still down", () => {
 	});
 
 	it("never drops the host's Option hold on a Cmd keyup or a flag-off event", () => {
-		noteHostOptionDown(true);
+		noteHostOptionDown(true, Date.now());
 		down("KeyA", { metaKey: true });
 		up("MetaLeft", { altKey: false });
 		act(() => { window.dispatchEvent(trusted(new MouseEvent("pointerdown", { altKey: false }))); });
@@ -381,15 +381,15 @@ describe("Cmd keyup and the modifiers still down", () => {
 
 describe("the host's word that Option is down", () => {
 	it("holds like a key, keeps the first press time for the cap, and restarts the quiet window on release", () => {
-		noteHostOptionDown(true);
+		noteHostOptionDown(true, Date.now());
 		advance(HELD_KEY_MAX_MS - 1_000);
-		noteHostOptionDown(true);
+		noteHostOptionDown(true, Date.now());
 		expect(isWorkKeyHeld(Date.now())).toBe(true);
 		advance(1_000);
-		noteHostOptionDown(true);
+		noteHostOptionDown(true, Date.now());
 		expect(isWorkKeyHeld(Date.now())).toBe(false);
 
-		noteHostOptionDown(false);
+		noteHostOptionDown(false, Date.now());
 		expect(userInput.lastWorkInputAt).toBe(Date.now());
 		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(15_000);
 	});
@@ -400,30 +400,30 @@ describe("the host's word that Option is down", () => {
 		up("KeyA");
 		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(0);
 
-		noteHostOptionDown(true);
+		noteHostOptionDown(true, Date.now());
 		advance(300);
-		noteHostOptionDown(false);
+		noteHostOptionDown(false, Date.now());
 		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(15_000);
 	});
 
 	it("counts a release of a live hold as input", () => {
-		noteHostOptionDown(true);
+		noteHostOptionDown(true, Date.now());
 		advance(5_000);
-		noteHostOptionDown(false);
+		noteHostOptionDown(false, Date.now());
 		expect(isWorkKeyHeld(Date.now())).toBe(false);
 		expect(userInput.lastWorkInputAt).toBe(Date.now());
 		expect(msUntilQuiet(15_000, Date.now(), { includeAnswers: false })).toBe(15_000);
 	});
 
 	it("survives a blur and a hidden page, which clear only the page's own holds", () => {
-		noteHostOptionDown(true);
+		noteHostOptionDown(true, Date.now());
 		down("KeyA");
 		act(() => { window.dispatchEvent(new Event("blur")); });
 		setVisibility("hidden");
 		act(() => { document.dispatchEvent(new Event("visibilitychange")); });
 		expect(isWorkKeyHeld(Date.now())).toBe(true);
 		advance(HELD_KEY_MAX_MS - 100);
-		noteHostOptionDown(false);
+		noteHostOptionDown(false, Date.now());
 		expect(userInput.lastWorkInputAt).toBe(Date.now());
 	});
 });
@@ -463,8 +463,8 @@ describe("held-key diagnostics", () => {
 		down("AltRight", { altKey: true });
 		advance(HELD_KEY_MAX_MS + 1_000);
 		up("AltRight");
-		noteHostOptionDown(true);
-		noteHostOptionDown(false);
+		noteHostOptionDown(true, Date.now());
+		noteHostOptionDown(false, Date.now());
 		expect(endReasons()).toEqual(["cmd-up", "flag-off", "blur", "cap", "host-release"]);
 		expect(lines.some((line) => line.extra.code === "HostOption")).toBe(true);
 	});

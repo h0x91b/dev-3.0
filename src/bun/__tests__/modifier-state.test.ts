@@ -50,11 +50,11 @@ describe("isOptionKeyDown", () => {
 		expect(dlopen).not.toHaveBeenCalled();
 	});
 
-	it("tries to load the framework once when loading fails", async () => {
+	it("throws when the framework cannot load, trying to load it only once", async () => {
 		dlopen.mockImplementation(() => { throw new Error("no CoreGraphics"); });
 		const { isOptionKeyDown } = await import("../modifier-state");
-		expect(isOptionKeyDown()).toBe(false);
-		expect(isOptionKeyDown()).toBe(false);
+		expect(() => isOptionKeyDown()).toThrow("no CoreGraphics");
+		expect(() => isOptionKeyDown()).toThrow("no CoreGraphics");
 		expect(dlopen).toHaveBeenCalledTimes(1);
 	});
 

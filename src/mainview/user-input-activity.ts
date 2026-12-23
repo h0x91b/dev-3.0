@@ -213,7 +213,7 @@ function holdKey(e: KeyboardEvent, now: number): void {
  * a hold that keeps its first press time; up drops it, and the page's Option holds pressed before
  * the ask (a lost `keyup`), and always opens the post-release window.
  */
-export function noteHostOptionDown(down: boolean, askedAt: number = Date.now()): void {
+export function noteHostOptionDown(down: boolean, askedAt: number): void {
 	const now = Date.now();
 	const since = heldKeys.get(HOST_OPTION);
 	if (down) {
@@ -222,7 +222,7 @@ export function noteHostOptionDown(down: boolean, askedAt: number = Date.now()):
 		logHoldStart(HOST_OPTION);
 		return;
 	}
-	dropHolds((code) => code !== HOST_OPTION && isOptionHold(code) && heldKeys.get(code)! <= askedAt, "host-up", now);
+	dropHolds((code) => code !== HOST_OPTION && isOptionHold(code) && heldKeys.get(code)! < askedAt, "host-up", now);
 	if (since === undefined) return;
 	heldKeys.delete(HOST_OPTION);
 	logHoldEnd(HOST_OPTION, since, now, "host-release");

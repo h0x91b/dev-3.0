@@ -13,12 +13,12 @@ const HID_SYSTEM_STATE = 1;
 const OPTION_FLAG_MASK = 0x80000n;
 
 let flagsState: ((stateId: number) => bigint) | null = null;
-let loadFailed = false;
+let loadError: Error | null = null;
 let readFailureLogged = false;
 
-function loadFlagsState(): typeof flagsState {
+function loadFlagsState(): NonNullable<typeof flagsState> {
 	if (flagsState) return flagsState;
-	if (loadFailed) return null;
+	if (loadError) throw loadError;
 	try {
 		const library = dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", {
 			CGEventSourceFlagsState: { args: [FFIType.i32], returns: FFIType.u64 },
@@ -26,20 +26,19 @@ function loadFlagsState(): typeof flagsState {
 		flagsState = library.symbols.CGEventSourceFlagsState;
 		return flagsState;
 	} catch (err) {
-		loadFailed = true;
-		log.warn("CGEventSourceFlagsState unavailable — host Option probe disabled", { error: String(err) });
-		return null;
+		loadError = err instanceof Error ? err : new Error(String(err));
+		log.warn("CGEventSourceFlagsState unavailable — host Option probe failing", { error: String(err) });
+		throw loadError;
 	}
 }
 
 /**
- * False off macOS, for a remote tab (the host keyboard is not its user's) and when the framework
- * cannot load. A failed read throws: the caller must not take "unknown" for "Option is up".
+ * False off macOS and for a remote tab (the host keyboard is not its user's). A framework that
+ * cannot load or a failed read throws: the caller must not take "unknown" for "Option is up".
  */
 export function isOptionKeyDown(): boolean {
 	if (process.platform !== "darwin" || isRemoteRpcCall()) return false;
 	const read = loadFlagsState();
-	if (!read) return false;
 	try {
 		return (read(HID_SYSTEM_STATE) & OPTION_FLAG_MASK) !== 0n;
 	} catch (err) {

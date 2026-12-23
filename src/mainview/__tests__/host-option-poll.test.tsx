@@ -107,6 +107,7 @@ describe("a host that says Option is down", () => {
 	it("drops a page Option hold whose keyup was lost once the host says up, so the launch is not kept off for 3 minutes", async () => {
 		hostOption(false);
 		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltLeft", altKey: true, bubbles: true })); });
+		await advance(1);
 		render(<Probe id="launch" boundedWait />);
 		expect(isWorkKeyHeld(Date.now())).toBe(true);
 		await advance(100);
@@ -142,6 +143,27 @@ describe("a host that says Option is down", () => {
 		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltLeft", altKey: true, bubbles: true })); });
 		await act(async () => { reply(false); });
 		expect(isWorkKeyHeld(Date.now())).toBe(true);
+	});
+
+	it("keeps a page Option press made in the same millisecond as the ask, though that reply says up", async () => {
+		let reply: (down: boolean) => void = () => {};
+		setHostOptionProbe(() => new Promise<boolean>((resolve) => { reply = resolve; }));
+		click();
+		render(<Probe id="launch" boundedWait />);
+		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltRight", altKey: true, bubbles: true })); });
+		await act(async () => { reply(false); });
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
+	});
+
+	it("keeps a page Option hold when the host probe fails, as a framework that cannot load does", async () => {
+		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltLeft", altKey: true, bubbles: true })); });
+		await advance(1);
+		setHostOptionProbe(async () => { throw new Error("no CoreGraphics"); });
+		click();
+		render(<Probe id="launch" boundedWait />);
+		await advance(2_000);
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
+		expect(screen.queryByRole("dialog")).toBeNull();
 	});
 
 	it("keeps a page Option hold while the host says Option is down", async () => {
