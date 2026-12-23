@@ -61,6 +61,7 @@ import {
 // module ↔ barrel import cycle is resolved safely at call time.
 import { getPushMessage, pushAgentMessage, pushCliAttention, pushCliToast } from "./rpc-handlers";
 import { createLogger } from "./logger";
+import { restartGate } from "./restart-gate";
 
 const log = createLogger("scheduled-message-scheduler");
 
@@ -291,8 +292,13 @@ async function deliverInTurn(
 		}
 		: undefined;
 	const landed = message.resolves
-		? () => void settleResolvedReminders(task.projectId, task.id, message.id)
-			.catch((err) => log.warn("Could not end the reminder a message resolves", { taskId: task.id.slice(0, 8), error: String(err) }))
+		? () => {
+			// Taken while the turn still holds the restart, so none slips in before the reminder ends on disk.
+			const lease = restartGate.hold(`reply-reminder:${message.id}`);
+			void settleResolvedReminders(task.projectId, task.id, message.id)
+				.catch((err) => log.warn("Could not end the reminder a message resolves", { taskId: task.id.slice(0, 8), error: String(err) }))
+				.finally(() => lease.release());
+		}
 		: undefined;
 	const harnessOrigin = harness ? harnessMessageOrigin(task, message, sender) : undefined;
 	const bodyPath = mod ? sized.stored ?? await saveMessageBody(task, message.text) : sized.stored;
@@ -535,7 +541,18 @@ async function fireReplyReminders(project: Project, task: Task, expired: readonl
  * moment of typing: a final reply that lands or a cancel during the hold takes its own line
  * out, two processes cannot both type one, and nothing retries it afterwards.
  */
-async function fireReminderDigest(project: Project, before: Task, addressee: string, due: ReadonlySet<string>, logged: ReadonlySet<string> = new Set()): Promise<{ delivery: AgentPromptDelivery; task: Task }> {
+async function fireReminderDigest(...args: Parameters<typeof fireReminderDigestNow>): ReturnType<typeof fireReminderDigestNow> {
+	const lease = restartGate.admit(`reply-reminders:${args[1].id}`);
+	// Nothing is claimed yet, so the reminders wait on disk for the next start.
+	if (!lease) return { delivery: { status: "not-delivered", detail: "dev3 is restarting" }, task: args[1] };
+	try {
+		return await fireReminderDigestNow(...args);
+	} finally {
+		lease.release();
+	}
+}
+
+async function fireReminderDigestNow(project: Project, before: Task, addressee: string, due: ReadonlySet<string>, logged: ReadonlySet<string> = new Set()): Promise<{ delivery: AgentPromptDelivery; task: Task }> {
 	// Read again: a tick's own copy is as old as everything it delivered before this.
 	const task = await data.getTask(project, before.id);
 	const nothing = (detail: string) => ({ delivery: { status: "not-delivered", detail } as AgentPromptDelivery, task });
@@ -606,6 +623,11 @@ async function fireReminderDigest(project: Project, before: Task, addressee: str
 		verify: async () => {
 			if (claimed) return null;
 			if (heldDigests.get(key) !== digest) return HELD_MESSAGE_WITHDRAWN;
+			// The restart is under way and may cut this short: the next start sends it.
+			if (restartGate.isSealed()) {
+				settled();
+				return HELD_MESSAGE_WITHDRAWN;
+			}
 			const claim = await claimWholeDigest(project, task.id, digest.ids);
 			claimed = claim.claimed;
 			settled();

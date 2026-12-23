@@ -84,6 +84,7 @@ import {
 } from "../shared/agent-message-hold-timing";
 import { agentPromptLedger } from "./agent-prompt-ledger";
 import { createLogger } from "./logger";
+import { restartGate } from "./restart-gate";
 
 const log = createLogger("agent-message-hold");
 
@@ -796,9 +797,12 @@ async function release(key: string, hold: Hold): Promise<void> {
 	}
 	holds.delete(key);
 	releasing.set(key, hold);
+	// A planned restart lets a turn that has begun get its text and its Enter.
+	const lease = restartGate.hold(`pane-turn:${key}`);
 	try {
 		await typeTurn(key, hold);
 	} finally {
+		lease.release();
 		if (releasing.get(key) === hold) releasing.delete(key);
 	}
 }

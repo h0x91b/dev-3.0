@@ -9,6 +9,7 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
+import type { HeldDeliveryResult } from "../../agent-message-hold";
 
 const SRC = resolve(import.meta.dir, "../../..");
 const { WORLD, PANES, SOURCE_REV, HOME } = process.env as Record<string, string>;
@@ -34,11 +35,18 @@ const identity = async (task: { id: string }, pane: string | null) => {
 const same = (a: Agent, author: { agentProcess: string; sessionId: string | null }) => a.proc === author.agentProcess || a.session === author.sessionId;
 const toasts: string[] = [];
 type Step = "before-text" | "after-text" | "after-enter" | "before-file" | "after-file";
-/** When text containing this reaches the named step: a power cut, or a planned restart asked for at that moment. */
-let cut: { at: Step; text: string; how: "crash" | "restart" } | null = null;
+/** When text containing this reaches the named step: a power cut, a planned restart asked for then, or a pane that stops answering. */
+let cut: { at: Step; text: string; how: "crash" | "restart" | "stall" } | null = null;
+let stalled: { text: string; over: Promise<void>; end: () => void } | null = null;
 const cutIf = (at: Step, text: string) => {
 	if (cut?.at !== at || !text.includes(cut.text)) return;
 	if (cut.how === "crash") process.kill(process.pid, "SIGKILL");
+	if (cut.how === "stall") {
+		const { promise: over, resolve: end } = Promise.withResolvers<void>();
+		stalled = { text: cut.text, over, end };
+		cut = null;
+		return;
+	}
 	cut = null;
 	plannedRestart();
 };
@@ -51,8 +59,9 @@ const stubs: Record<string, Stub> = {
 			const { agentMessageHoldKey, holdAgentMessage } = await import("../../agent-message-hold");
 			holdAgentMessage(agentMessageHoldKey("tmux", task.id, paneId), {
 				text, bytes: 1, verify,
-				deliver: () => {
+				deliver: async (): Promise<HeldDeliveryResult> => {
 					cutIf("before-text", text);
+					if (stalled && text.includes(stalled.text)) await stalled.over;
 					pane({ pane: paneId, text });
 					cutIf("after-text", text);
 					return "landed";
@@ -184,6 +193,7 @@ conversations._setHarnessConversationDeps({
 function plannedRestart() {
 	void restartWhenIdle("update", async () => leave(0));
 }
+let failInstall = () => {};
 
 /** `chat`: the id of an added chat, or "own" for a dev3 task's own conversation. */
 type From = { task: string; pane?: string; chat?: string };
@@ -220,7 +230,7 @@ async function quiet() {
 	return {};
 }
 
-type Command = { op: "cli"; from: From; argv: string[] } | { op: "clock"; at: string } | { op: "tick" | "quiet" | "held" | "quit" | "installing" } | { op: "boot"; chats: From[] } | { op: "cut"; at: Step; text: string; how: "crash" | "restart" };
+type Command = { op: "cli"; from: From; argv: string[] } | { op: "clock"; at: string } | { op: "tick" | "quiet" | "held" | "quit" | "installing" | "install-fails" | "restart" | "cancel-restart" | "pane-answers" | "flush" } | { op: "boot"; chats: From[] } | { op: "cut"; at: Step; text: string; how: "crash" | "restart" | "stall" };
 async function perform(command: Command): Promise<object> {
 	switch (command.op) {
 		case "clock": setClock(command.at); return {};
@@ -228,8 +238,23 @@ async function perform(command: Command): Promise<object> {
 		case "tick": await (await import("../../scheduled-message-scheduler")).runScheduledMessageTick(); return { toasts };
 		case "held": return { held: (await import("../../agent-message-hold")).pendingAgentMessageHoldCount() };
 		case "quiet": return quiet();
+		// Quiet for a moment: what waits starts to be typed, and nobody waits for it to end.
+		case "flush": {
+			const { flushHeldAgentMessagesForTask } = await import("../../agent-message-hold");
+			for (const task of new Set(agents().map((a) => a.task))) flushHeldAgentMessagesForTask(task);
+			return {};
+		}
 		// The gate is shut and the update is being put in place: the process still runs.
-		case "installing": void restartWhenIdle("update", () => new Promise<never>(() => {})); return {};
+		case "installing":
+			restartWhenIdle("update", () => new Promise<never>((_, reject) => { failInstall = () => reject(new Error("no space")); })).catch(() => {});
+			return { gate: restartGate.state() };
+		case "install-fails":
+			failInstall();
+			await Bun.sleep(0);
+			return { gate: restartGate.state() };
+		case "restart": plannedRestart(); return { gate: restartGate.state() };
+		case "cancel-restart": return { cancelled: restartGate.cancel(), gate: restartGate.state() };
+		case "pane-answers": stalled?.end(); stalled = null; return {};
 		case "cut": cut = command; return {};
 		// As rehydration does for every conversation at start.
 		case "boot":

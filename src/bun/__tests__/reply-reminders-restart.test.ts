@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ScheduledMessage, Task } from "../../shared/types";
 
 /**
@@ -105,6 +105,19 @@ class App {
 	async kill(): Promise<void> {
 		this.child.kill("SIGKILL");
 		await this.exited;
+	}
+	/** dev3 asks to restart for an update at that step of a delivery `during` makes, and does it as soon as its gate allows. */
+	async updateDuring(during: object[], step: Step, text: string): Promise<void> {
+		await this.do({ op: "cut", how: "restart", at: step, text });
+		for (const command of during) void this.do(command).catch(() => {});
+		await this.exited;
+		expect(this.child.exitCode).toBe(0);
+	}
+	/** An update restart asked for now, with nothing to wait for. */
+	async updateNow(): Promise<void> {
+		void this.do({ op: "restart" }).catch(() => {});
+		await this.exited;
+		expect(this.child.exitCode).toBe(0);
 	}
 	/** Go quiet and die at the given step of typing the text that contains `text`. */
 	async crashWhileTyping(step: Step, text: string): Promise<void> {
@@ -426,5 +439,132 @@ describe("reminders set in dev3 Agent chats, across a real restart", { timeout: 
 			await next.kill();
 			expect(digests()).toHaveLength(times);
 		}
+	});
+});
+
+describe("a planned restart asked for in the middle of a delivery", { timeout: 60_000 }, () => {
+	const nextStart = async () => {
+		const next = new App();
+		await next.do({ op: "boot", chats: [native] });
+		await next.tick("10:10:00");
+		await next.quiet();
+	};
+	const typedWhole = (text: string) => {
+		const rows = typedRows();
+		const i = rows.findIndex((r) => r.text?.includes(text));
+		return i >= 0 && rows[i]!.pane === rows[i + 1]?.pane && rows[i + 1]?.enter === true;
+	};
+
+	it.each(["before-text", "after-text", "after-enter"] as const)("%s: a terminal agent still gets the whole digest, once", async (step) => {
+		const before = new App();
+		await before.ask("09:01:00", "ask 0");
+		await before.tick("10:05:00");
+		await before.updateDuring([{ op: "quiet" }], step, "[dev3 reply reminder]");
+		await nextStart();
+		expect(digests()).toMatchObject([{ pane: "%1", asked: ["ask 0"] }]);
+		expect(typedWhole("[dev3 reply reminder]")).toBe(true);
+	});
+
+	it.each(["before-file", "after-file"] as const)("%s: a dev3 Agent chat still gets the digest, once", async (step) => {
+		const before = new App();
+		await before.ask("09:01:00", "ask 0", native);
+		await before.do({ op: "clock", at: at("10:05:00") });
+		await before.updateDuring([{ op: "tick" }], step, "[dev3 reply reminder]");
+		await nextStart();
+		expect(digests()).toMatchObject([{ pane: NATIVE, asked: ["ask 0"] }]);
+	});
+
+	it.each(["before-text", "after-text", "after-enter"] as const)("%s: a final reply lands whole and ends its reminder", async (step) => {
+		const before = new App();
+		await before.ask("09:01:00", "ask 0");
+		await before.do({ op: "clock", at: at("10:03:00") });
+		await before.resolveReminder(idOf("ask 0"));
+		await before.updateDuring([{ op: "quiet" }], step, "the result");
+		expect(typedWhole("the result")).toBe(true);
+		expect(reminders()).toEqual([]);
+		await nextStart();
+		expect(digests()).toEqual([]);
+	});
+
+	it.each([["terminal", boss, "%1"], ["dev3 Agent", native, NATIVE]] as const)("a restart already under way starts no digest to a %s: the next start sends it", async (_who, from, pane) => {
+		const before = new App();
+		await before.ask("09:01:00", "ask 0", from);
+		await before.do({ op: "installing" });
+		await before.tick("10:05:00");
+		await before.quiet();
+		expect(digests()).toEqual([]);
+		expect(reminders()).toHaveLength(1);
+		await before.kill();
+		await nextStart();
+		expect(digests()).toMatchObject([{ pane, asked: ["ask 0"] }]);
+	});
+
+	it("does not wait for a digest that only waits for a quiet pane: the next start sends it once", async () => {
+		const before = new App();
+		await before.ask("09:01:00", "ask 0");
+		await before.tick("10:05:00");
+		expect((await before.do({ op: "held" })).held).toBe(1);
+		await before.updateNow();
+		expect(digests()).toEqual([]);
+		expect(reminders()).toHaveLength(1);
+		await nextStart();
+		await nextStart();
+		expect(digests()).toMatchObject([{ asked: ["ask 0"] }]);
+	});
+
+	it("cancelling the restart frees it from a pane that stopped answering, and the digest still lands once", async () => {
+		const app = new App();
+		await app.ask("09:01:00", "ask 0");
+		await app.ask("09:01:10", "ask 1", other);
+		await app.ask("09:06:00", "ask 2");
+		await app.tick("10:05:00");
+		await app.do({ op: "cut", how: "stall", at: "before-text", text: "ask 0" });
+		await app.do({ op: "flush" });
+		await vi.waitFor(() => expect([reminders().length, digests().length]).toEqual([1, 1]), 5_000);
+		expect(await app.do({ op: "restart" })).toMatchObject({ gate: { phase: "waiting" } });
+		expect(await app.do({ op: "cancel-restart" })).toMatchObject({ cancelled: true, gate: { phase: "idle" } });
+		await app.tick("10:05:30");
+		expect(digests()).toMatchObject([{ pane: "%3", asked: ["ask 1"] }]);
+		await app.do({ op: "pane-answers" });
+		await app.quiet();
+		// The cancelled restart does not come back once the pane answers.
+		await app.tick("10:10:00");
+		await app.quiet();
+		expect(digests()).toMatchObject([{ pane: "%3", asked: ["ask 1"] }, { pane: "%1", asked: ["ask 0"] }, { pane: "%1", asked: ["ask 2"] }]);
+		expect(typedRows().filter((r) => r.pane === "%1").map((r) => !!r.enter)).toEqual([false, true, false, true]);
+		await app.updateNow();
+		await nextStart();
+		expect(digests()).toHaveLength(3);
+	});
+
+	it.each([
+		["a terminal, due during the install", boss, "%1", false],
+		["a terminal, already waiting for quiet", boss, "%1", true],
+		["a dev3 Agent chat", native, NATIVE, false],
+	] as const)("an update that fails gives the digest back, once: %s", async (_case, from, pane, heldBefore) => {
+		const app = new App();
+		await app.ask("09:01:00", "ask 0", from);
+		await app.ask("09:31:00", "ask 1");
+		if (heldBefore) await app.tick("10:05:00");
+		expect(await app.do({ op: "installing" })).toMatchObject({ gate: { phase: "restarting" } });
+		if (!heldBefore) await app.tick("10:05:00");
+		// A final reply sent meanwhile still lands and ends its reminder.
+		await app.resolveReminder(idOf("ask 1"));
+		await app.quiet();
+		expect(digests()).toEqual([]);
+		expect(typedWhole("the result")).toBe(true);
+		expect(reminders().map((m) => m.replyReminder!.subject)).toEqual(["ask 0"]);
+		expect(await app.do({ op: "cancel-restart" })).toMatchObject({ cancelled: false });
+
+		expect(await app.do({ op: "install-fails" })).toMatchObject({ gate: { phase: "idle" } });
+		await app.tick("10:05:30");
+		await app.quiet();
+		expect(digests()).toMatchObject([{ pane, asked: ["ask 0"] }]);
+		await app.tick("10:10:00");
+		await app.quiet();
+		await app.kill();
+		await nextStart();
+		expect(digests()).toHaveLength(1);
+		expect(reminders()).toEqual([]);
 	});
 });
