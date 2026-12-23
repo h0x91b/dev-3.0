@@ -33,12 +33,13 @@ export default function AutoHibernateSuggestions({ blocked = false }: { blocked?
 		};
 	}, []);
 	useEffect(() => {
-		// Closed UI-kit popovers stay mounted with role="dialog", so they must not count as open dialogs.
+		// Only a rendered dialog counts: closed popovers and hidden tabs keep theirs mounted.
+		// Older WebKit has no checkVisibility, so there every mounted dialog counts.
 		const check = () => setOtherDialog([...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')]
-			.some(element => !element.closest("[data-auto-hibernate-dialog], .popover:not([data-open])")));
+			.some(element => !element.closest("[data-auto-hibernate-dialog]") && (element.checkVisibility?.() ?? true)));
 		check();
 		const observer = new MutationObserver(check);
-		observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-open"] });
+		observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-open", "inert"] });
 		return () => observer.disconnect();
 	}, []);
 	useEffect(() => {

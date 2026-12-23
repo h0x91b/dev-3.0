@@ -57,8 +57,12 @@ it("waits behind other dialogs and holds an already-running timer when blocked",
 	await waitFor(() => expect(api.request.respondAutoHibernateSuggestion).toHaveBeenCalledWith({ id: "offer", action: "hold", taskIds: [] }));
 });
 
+// The kit's own rule for a closed panel.
+const kitStyle = <style>{".popover:not([data-open]) { display: none; }"}</style>;
+
 it("ignores a closed kit popover that stays mounted with a dialog role", async () => {
 	render(<>
+		{kitStyle}
 		<div className="popover" role="dialog">closed panel</div>
 		<div className="popover"><div role="alertdialog">nested in a closed panel</div></div>
 		<AutoHibernateSuggestions />
@@ -73,13 +77,36 @@ it("waits behind an open kit popover and appears once it closes", async () => {
 	panel.setAttribute("role", "dialog");
 	panel.setAttribute("data-open", "");
 	try {
-		render(<AutoHibernateSuggestions />);
+		render(<>{kitStyle}<AutoHibernateSuggestions /></>);
 		push(suggestion);
 		expect(screen.queryByText("offer")).toBeNull();
 		act(() => { panel.removeAttribute("data-open"); });
 		expect(await screen.findByText("offer")).toBeInTheDocument();
 	} finally {
 		panel.remove();
+	}
+});
+
+it("ignores a dialog inside a display:none parent", async () => {
+	render(<>
+		<div style={{ display: "none" }}><div role="alertdialog">setup failed</div></div>
+		<AutoHibernateSuggestions />
+	</>);
+	push(suggestion);
+	expect(await screen.findByText("offer")).toBeInTheDocument();
+});
+
+it("appears when a tab switch hides a dialog by class and inert alone", async () => {
+	const tab = document.body.appendChild(document.createElement("div"));
+	tab.innerHTML = '<div role="alertdialog">setup failed</div>';
+	try {
+		render(<><style>{".hidden { display: none; }"}</style><AutoHibernateSuggestions /></>);
+		push(suggestion);
+		expect(screen.queryByText("offer")).toBeNull();
+		act(() => { tab.className = "hidden"; tab.setAttribute("inert", ""); });
+		expect(await screen.findByText("offer")).toBeInTheDocument();
+	} finally {
+		tab.remove();
 	}
 });
 
