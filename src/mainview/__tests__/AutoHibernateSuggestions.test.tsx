@@ -107,6 +107,9 @@ it("observes the page only while there is a suggestion", () => {
 	push(suggestion);
 	push({ ...suggestion, held: true });
 	expect(onBody()).toHaveLength(1);
+	const disconnect = vi.spyOn(MutationObserver.prototype, "disconnect");
+	push(null);
+	expect(disconnect).toHaveBeenCalledOnce();
 });
 
 it("falls back to client rects where checkVisibility is missing", async () => {
