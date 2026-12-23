@@ -436,7 +436,7 @@ const settings = {
 	"settings.logRetentionSaveFailed": "No se pudo confirmar el cambio del periodo de conservación. Revisa el valor mostrado.",
 	"settings.logRetentionChangedElsewhere": "El periodo de conservación cambió en otro lugar. Elige de nuevo.",
 	"settings.rateLimitTracking": "Seguimiento de límites de agentes",
-	"settings.rateLimitTrackingDesc": "Muestra en la cabecera el uso en vivo de los límites de Claude/Codex. Los datos de Claude se capturan enrutando el statusLine de la sesión a través de dev3 — tu propio statusLine sigue funcionando, dev3 solo añade su segmento.",
+	"settings.rateLimitTrackingDesc": "Muestra en la cabecera el uso en vivo de los límites de Claude/Codex, y en los chats de dev3 Agent los de una suscripción de Claude. Los datos de Claude se capturan enrutando el statusLine de la sesión a través de dev3; tu propio statusLine sigue funcionando, dev3 solo añade su segmento.",
 	"settings.statusLineShowAccount": "Mostrar la cuenta en el statusline",
 	"settings.statusLineShowAccountDesc": "Empieza el segmento de dev3 en el statusline con la cuenta de Claude de la sesión, p. ej. work · 7d 30%. Usa la etiqueta de la cuenta, o su email si no tiene. Requiere el seguimiento de límites.",
 	"settings.statusLineHideUsage": "Ocultar el segmento de dev3 en el statusline",

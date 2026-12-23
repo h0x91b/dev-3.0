@@ -23,6 +23,7 @@ import userEvent from "@testing-library/user-event";
 import { _resetChatTextScale, CHAT_TEXT_SCALE_KEY } from "../chat-text-size";
 
 const request = vi.hoisted(() => ({
+	getAgentRateLimits: async () => null,
 	getHarnessConversation: vi.fn(),
 	sendHarnessMessage: vi.fn(),
 	answerHarnessQuestion: vi.fn(),

@@ -16,6 +16,7 @@ vi.mock("../../rpc", () => ({
 		readArtifactContent: vi.fn(() => Promise.resolve({ html: "<p>hi</p>", assets: [], downloadKind: "html" })),
 		getTaskReview: vi.fn(() => Promise.resolve(null)),
 		wakeDev3Task: vi.fn(() => Promise.resolve({ id: "t1", hibernated: false })),
+		getAgentRateLimits: async () => null,
 		getHarnessConversation: vi.fn(() => new Promise(() => {})),
 		getBranchStatus: vi.fn(() => new Promise(() => {})),
 	} },

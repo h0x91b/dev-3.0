@@ -12,6 +12,7 @@ import { CHAT_DRAFT_STORAGE_PREFIX, hasUnsentDraft, onUnsentDraftsChanged, unsen
 import { msSinceTyping, resetUserInputActivity } from "../../user-input-activity";
 
 const request = vi.hoisted(() => ({
+	getAgentRateLimits: async () => null,
 	getHarnessConversation: vi.fn(),
 	sendHarnessMessage: vi.fn(),
 	editHarnessMessage: vi.fn(),

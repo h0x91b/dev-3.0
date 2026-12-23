@@ -12,6 +12,7 @@ vi.mock("../../rpc", () => ({
 	api: { request: {
 		exitCopyModeAllPanes: vi.fn(() => Promise.resolve()),
 		getTaskReview: vi.fn(() => Promise.resolve(null)),
+		getAgentRateLimits: async () => null,
 		getHarnessConversation: vi.fn(() => new Promise(() => {})),
 		getBranchStatus: vi.fn(() => new Promise(() => {})),
 	} },

@@ -216,6 +216,7 @@ const harness = {
 	"harness.sessionFreed": "Освобождено правками агента",
 	"harness.sessionCost": "Стоимость (оценка)",
 	"harness.sessionCostSubscription": "Входит в подписку",
+	"harness.accountLimits": "Лимиты аккаунта",
 	"harness.sessionCostPartial": "{cost}, без ответов по подписке",
 	"harness.settingsBack": "Назад",
 	"harness.permissions": "Разрешения",

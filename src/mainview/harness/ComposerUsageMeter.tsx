@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef } from "react";
 import type { HarnessModelOption, HarnessUsage, HarnessUsageLimits } from "../../shared/harness-conversation";
+import { type AgentRateLimitSnapshot, headerPillWindows, RATE_LIMIT_WARN_PERCENT, worstSnapshotWindow } from "../../shared/rate-limits";
+import { CapturedAgeSuffix, LimitMiniBars, severityText, useWindowLabel, WindowBarRow } from "../components/rate-limit-ui";
 import { type TFunction, useT } from "../i18n";
 import { overlayKit, usePopover } from "../ui-kit/usePopover";
 import { formatTokens, formatUsd } from "./composer-commands";
@@ -64,6 +66,12 @@ const NARROW_SR = "sr-only whitespace-nowrap [@container(min-width:19.5rem)]:not
 const WIDE_ONLY = "hidden [@container(min-width:19.5rem)]:inline";
 /** The share left: beside the pie wherever it fits; the pie alone in the tightest row, never words over the next button. */
 const ROOMY_SR = "sr-only whitespace-nowrap [@container(min-width:8.5rem)]:not-sr-only [@container(min-width:8.5rem)]:!whitespace-nowrap";
+/** The same two steps with the account's limits in the line: later by the room their bars and warning figure take. */
+const NARROW_SR_LIMITS = "sr-only whitespace-nowrap [@container(min-width:27.5rem)]:not-sr-only [@container(min-width:27.5rem)]:!whitespace-nowrap";
+const WIDE_ONLY_LIMITS = "hidden [@container(min-width:27.5rem)]:inline";
+const ROOMY_SR_LIMITS = "sr-only whitespace-nowrap [@container(min-width:11rem)]:not-sr-only [@container(min-width:11rem)]:!whitespace-nowrap";
+const STEPS = { narrow: NARROW_SR, wideOnly: WIDE_ONLY, roomy: ROOMY_SR };
+const STEPS_WITH_LIMITS = { narrow: NARROW_SR_LIMITS, wideOnly: WIDE_ONLY_LIMITS, roomy: ROOMY_SR_LIMITS };
 
 /** Session totals can pass a billion tokens: the panel reads "11.8B" there instead of "11762.4M". */
 const usageTokens = (count: number) => (count >= 999_950_000 ? `${(count / 1_000_000_000).toFixed(1)}B` : formatTokens(count));
@@ -102,22 +110,22 @@ function ContextPie({ percent, danger }: { percent: number | null; danger: boole
 }
 
 /** "{percent}%[ context] left": the bracketed words show only where the full line fits, and are always read out. */
-function LeftWords({ text }: { text: string }) {
+function LeftWords({ text, narrow }: { text: string; narrow: string }) {
 	const [before, inner = "", after = ""] = text.split(/\[(.*?)\]/);
 	return (
 		<>
 			{before}
-			{inner && <span className={NARROW_SR}>{inner}</span>}
+			{inner && <span className={narrow}>{inner}</span>}
 			{after}
 		</>
 	);
 }
 
 /** A dot between the meter's figures where they show; a comma for a screen reader always. */
-function Separator() {
+function Separator({ wideOnly }: { wideOnly: string }) {
 	return (
 		<>
-			<span aria-hidden className={`${WIDE_ONLY} text-fg-muted`}>·</span>
+			<span aria-hidden className={`${wideOnly} text-fg-muted`}>·</span>
 			<span className="sr-only">, </span>
 		</>
 	);
@@ -193,6 +201,58 @@ function TokenSplit({ t, usage }: { t: TFunction; usage: HarnessUsage }) {
 	);
 }
 
+/** The account's limit windows beside the context: bars wherever they fit, figures in a wide row, the fullest one's from the warning point. */
+function LimitsGlance({ t, limits }: { t: TFunction; limits: AgentRateLimitSnapshot }) {
+	const labelOf = useWindowLabel();
+	const windows = headerPillWindows(limits);
+	const worst = worstSnapshotWindow({ ...limits, windows });
+	if (!worst) return null;
+	const percentOf = (usedPercent: number) => Math.round(usedPercent);
+	const warned = percentOf(worst.usedPercent) >= RATE_LIMIT_WARN_PERCENT;
+	return (
+		<span className="contents" data-testid="harness-meter-limits">
+			<span className="sr-only">
+				{t("harness.accountLimits")}: {windows.map((w) => `${labelOf(w)} ${t("rateLimits.percentUsed", { percent: percentOf(w.usedPercent) })}`).join(", ")},{" "}
+			</span>
+			<span className="hidden [@container(min-width:7rem)]:block">
+				<LimitMiniBars windows={windows} />
+			</span>
+			<span aria-hidden="true" className="hidden whitespace-nowrap [@container(min-width:35rem)]:inline">
+				{windows.map((w, i) => (
+					<span key={w.id}>
+						{i > 0 && <span className="mx-1 text-fg-muted">·</span>}
+						<span className="text-fg-3">{labelOf(w)}</span> <span className={severityText(percentOf(w.usedPercent))}>{percentOf(w.usedPercent)}%</span>
+					</span>
+				))}{" "}
+				<span className="text-fg-3">{t("rateLimits.used")}</span>
+			</span>
+			{warned && (
+				<span aria-hidden="true" className={`hidden whitespace-nowrap [@container(min-width:16rem)]:inline [@container(min-width:35rem)]:!hidden ${severityText(percentOf(worst.usedPercent))}`}>
+					{labelOf(worst)} {percentOf(worst.usedPercent)}%
+				</span>
+			)}
+			<span aria-hidden="true" className="hidden h-3 w-px bg-edge [@container(min-width:7rem)]:block" />
+		</span>
+	);
+}
+
+/** The account's limit windows with their resets; they cover every chat and app on the subscription, not this session. */
+function LimitsSection({ t, limits }: { t: TFunction; limits: AgentRateLimitSnapshot }) {
+	const labelOf = useWindowLabel();
+	const now = Date.now();
+	return (
+		<section className="usage-popover-section flex flex-col gap-1.5 px-4 pb-3.5 pt-3 text-xs" aria-label={t("harness.accountLimits")} data-testid="harness-usage-account-limits">
+			<h3 className="font-normal text-fg-2">
+				{t("harness.accountLimits")}
+				<CapturedAgeSuffix capturedAt={limits.capturedAt} now={now} />
+			</h3>
+			{headerPillWindows(limits).map((w) => (
+				<WindowBarRow key={w.id} label={labelOf(w)} usedPercent={w.usedPercent} resetsAt={w.resetsAt} now={now} />
+			))}
+		</section>
+	);
+}
+
 function FootRow({ label, value }: { label: string; value: string }) {
 	return (
 		<div className="flex items-baseline justify-between gap-3">
@@ -208,6 +268,8 @@ interface ComposerUsageMeterProps {
 	usageError: string | null;
 	/** The model the next turn runs. */
 	model: MeterModel | undefined;
+	/** The subscription limits of the account the next turn runs on; null while none is known. */
+	accountLimits?: AgentRateLimitSnapshot | null;
 	/** Each open reads the usage again. */
 	onOpen: () => void;
 	/** Changes on every `/usage`: the panel opens. */
@@ -219,7 +281,7 @@ interface ComposerUsageMeterProps {
  * its pie fills with what is used, as a progress ring does, while its words say what is left;
  * its panel breaks the session down. Read-only: it changes nothing.
  */
-export function ComposerUsageMeter({ usage, usageError, model, onOpen, openSignal }: ComposerUsageMeterProps) {
+export function ComposerUsageMeter({ usage, usageError, model, accountLimits = null, onOpen, openSignal }: ComposerUsageMeterProps) {
 	const t = useT();
 	const panelId = useId();
 	const { triggerRef, panelRef } = usePopover({ haspopup: "dialog", onOpen });
@@ -232,7 +294,7 @@ export function ComposerUsageMeter({ usage, usageError, model, onOpen, openSigna
 		requestAnimationFrame(() => panelRef.current?.focus());
 	}, [openSignal]);
 	// The kit caps the panel at the height it measured when placing it: new numbers may grow it.
-	useEffect(() => overlayKit().scheduleReposition(), [usage, usageError, model]);
+	useEffect(() => overlayKit().scheduleReposition(), [usage, usageError, model, accountLimits]);
 
 	const percent = contextPercent(usage, model);
 	const full = fullAt(model);
@@ -246,6 +308,7 @@ export function ComposerUsageMeter({ usage, usageError, model, onOpen, openSigna
 	const limits = limitsOf(model);
 	const danger = percent !== null && percent >= CONTEXT_DANGER_PERCENT;
 	const failed = usage === null && usageError !== null;
+	const steps = accountLimits ? STEPS_WITH_LIMITS : STEPS;
 	const spent = usage !== null && usage.replies > 0;
 
 	return (
@@ -263,20 +326,21 @@ export function ComposerUsageMeter({ usage, usageError, model, onOpen, openSigna
 			>
 				{/* Says what the button is; "Usage unavailable" already does. */}
 				{!failed && <span className="sr-only">{t("harness.meterName")} </span>}
+				{accountLimits && <LimitsGlance t={t} limits={accountLimits} />}
 				<ContextPie percent={percent} danger={danger} />
 				{usage === null && !failed && <span className="sr-only">{t("harness.usageLoading")}</span>}
 				{failed && <span className="whitespace-nowrap">{t("harness.meterFailed")}</span>}
 				{usage !== null && !spent && <span className="sr-only">{t("harness.usageNone")}</span>}
-				{spent && tokens !== null && <span className={left === null ? "whitespace-nowrap" : NARROW_SR}>{t("harness.meterTokens", { tokens })}</span>}
-				{spent && tokens !== null && left !== null && <Separator />}
+				{spent && tokens !== null && <span className={left === null ? "whitespace-nowrap" : steps.narrow}>{t("harness.meterTokens", { tokens })}</span>}
+				{spent && tokens !== null && left !== null && <Separator wideOnly={steps.wideOnly} />}
 				{left !== null && (
-					<span className={`${ROOMY_SR} ${danger ? "text-danger" : ""}`}>
-						<LeftWords text={t(full?.compaction ? "harness.meterToCompaction" : "harness.meterLeft", { percent: approx(estimated, String(left)) })} />
+					<span className={`${steps.roomy} ${danger ? "text-danger" : ""}`}>
+						<LeftWords narrow={steps.narrow} text={t(full?.compaction ? "harness.meterToCompaction" : "harness.meterLeft", { percent: approx(estimated, String(left)) })} />
 					</span>
 				)}
 				{estimated && <span className="sr-only">{t("harness.meterEstimated")}</span>}
-				{cost !== null && spent && (tokens !== null || left !== null) && <Separator />}
-				{cost !== null && spent && <span className={NARROW_SR}>{cost}</span>}
+				{cost !== null && spent && (tokens !== null || left !== null) && <Separator wideOnly={steps.wideOnly} />}
+				{cost !== null && spent && <span className={steps.narrow}>{cost}</span>}
 			</button>
 			</span>
 			<div
@@ -290,9 +354,12 @@ export function ComposerUsageMeter({ usage, usageError, model, onOpen, openSigna
 			>
 				<div className="popover-title !px-4 !pb-1 !pt-3">{t("harness.meterTitle")}</div>
 				{usage === null || usage.replies === 0 ? (
-					<p className={`px-4 pb-3.5 pt-1 text-sm-plus ${usage === null && usageError ? "text-danger" : "text-fg-2"}`}>
-						{usage !== null ? t("harness.usageNone") : usageError ? t("harness.usageFailed", { error: usageError }) : t("harness.usageLoading")}
-					</p>
+					<>
+						<p className={`px-4 pb-3.5 pt-1 text-sm-plus ${usage === null && usageError ? "text-danger" : "text-fg-2"}`}>
+							{usage !== null ? t("harness.usageNone") : usageError ? t("harness.usageFailed", { error: usageError }) : t("harness.usageLoading")}
+						</p>
+						{accountLimits && <LimitsSection t={t} limits={accountLimits} />}
+					</>
 				) : (
 					<>
 						<section className="flex items-center gap-4 px-4 pb-3.5 pt-2" aria-label={t("harness.sessionContext")} data-testid="harness-usage-context">
@@ -329,6 +396,7 @@ export function ComposerUsageMeter({ usage, usageError, model, onOpen, openSigna
 								{estimated && <p className="mt-1 text-xs text-fg-3 text-pretty">{t("harness.sessionContextEstimated")}</p>}
 							</div>
 						</section>
+						{accountLimits && <LimitsSection t={t} limits={accountLimits} />}
 						<section className="usage-popover-section px-4 pb-3.5 pt-3" aria-label={t("harness.sessionTokens")} data-testid="harness-usage-tokens">
 							<div className="flex items-baseline justify-between gap-3">
 								<h3 className="text-xs font-normal text-fg-2">{t("harness.sessionTokens")}</h3>

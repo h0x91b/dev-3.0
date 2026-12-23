@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { HarnessUsage } from "../../../shared/harness-conversation";
+import type { AgentRateLimitSnapshot } from "../../../shared/rate-limits";
 import { I18nProvider } from "../../i18n";
 import ComposerUsageMeter, { type MeterModel } from "../ComposerUsageMeter";
 
@@ -16,12 +17,12 @@ const usage = (contextTokens: number | null, extra: Partial<HarnessUsage> = {}):
 	...extra,
 });
 
-function renderMeter(value: HarnessUsage | null, on: number | MeterModel | undefined) {
+function renderMeter(value: HarnessUsage | null, on: number | MeterModel | undefined, accountLimits: AgentRateLimitSnapshot | null = null) {
 	const model = typeof on === "number" ? { contextWindow: on } : on;
 	render(
 		<I18nProvider>
 			<div className="dev3-ui" data-composer-card>
-				<ComposerUsageMeter usage={value} usageError={null} model={model} onOpen={() => {}} openSignal={0} />
+				<ComposerUsageMeter usage={value} usageError={null} model={model} accountLimits={accountLimits} onOpen={() => {}} openSignal={0} />
 			</div>
 		</I18nProvider>,
 	);
@@ -159,5 +160,49 @@ describe("ComposerUsageMeter context fill", () => {
 		const meter = renderMeter(value, contextWindow);
 		expect(meter.querySelector('[data-ring="unknown"]')).not.toBeNull();
 		expect(pie(meter)).toBeNull();
+	});
+});
+
+describe("ComposerUsageMeter account limits", () => {
+	const limits = (fiveHour: number, sevenDay: number): AgentRateLimitSnapshot => ({
+		source: "claude",
+		accountId: "acc-1",
+		capturedAt: Date.now(),
+		windows: [
+			{ id: "seven_day", usedPercent: sevenDay, resetsAt: Date.now() + 3 * 86_400_000, windowMinutes: 10_080 },
+			{ id: "five_hour", usedPercent: fiveHour, resetsAt: Date.now() + 2 * 3_600_000, windowMinutes: 300 },
+		],
+		creditsBalance: null,
+		monthlyCredits: null,
+		planType: null,
+	});
+
+	it("names both windows on the meter and lists them with their resets in the panel", async () => {
+		const meter = renderMeter(usage(20_000), WINDOW, limits(42, 18));
+		expect(meter).toHaveAccessibleName(/Account limits: 5h 42% used, 7d 18% used/);
+		await openPanel(meter);
+		const section = screen.getByTestId("harness-usage-account-limits");
+		expect(section).toHaveTextContent(/5h42% used · resets in 2h/);
+		expect(section).toHaveTextContent(/7d18% used · resets in 3d/);
+	});
+
+	it("shows them before the first reply too: they belong to the account, not the session", () => {
+		renderMeter(usage(null, { replies: 0 }), WINDOW, limits(42, 18));
+		expect(screen.getByTestId("harness-usage")).toHaveTextContent("No replies yet");
+		expect(screen.getByTestId("harness-usage-account-limits")).toBeInTheDocument();
+	});
+
+	it("spells out the fullest window in a narrow row only from the warning point", () => {
+		renderMeter(usage(20_000), WINDOW, limits(79, 18));
+		expect(screen.getByTestId("harness-meter-limits").querySelector(".text-warning-strong")).toBeNull();
+		cleanup();
+		renderMeter(usage(20_000), WINDOW, limits(18, 80));
+		expect(screen.getByTestId("harness-meter-limits").querySelector(":scope > .text-warning-strong")).toHaveTextContent("7d 80%");
+	});
+
+	it("shows nothing for an account with no known limits", () => {
+		renderMeter(usage(20_000), WINDOW);
+		expect(screen.queryByTestId("harness-meter-limits")).toBeNull();
+		expect(screen.queryByTestId("harness-usage-account-limits")).toBeNull();
 	});
 });

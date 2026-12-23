@@ -25,8 +25,9 @@ import {
 	type ConversationDeps,
 } from "../conversation";
 import { APPROVAL_DETAIL_LIMIT } from "../approval-view";
-import { type SubagentDetails, subagentHandle } from "../subagents";
+import { type HarnessSubagentHost, type SubagentDetails, subagentHandle } from "../subagents";
 import { TOOL_PROGRESS_MS } from "../tool-progress";
+import { fixedRoutes } from "./fixtures/fixed-routes";
 import { argsHash } from "../approvals";
 import { visibleApprovalText } from "../../../shared/visible-text";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
@@ -52,7 +53,7 @@ vi.mock("../transcript", async (importOriginal) => {
 });
 
 markDev3HostThread();
-import { CONTEXT_MANIFEST_EVENT, CONTEXT_SKILLS_EVENT, type HarnessConfirmMessage, type HarnessEvent, type HarnessSpend, type HarnessTurnRequest, type HarnessTurnResult } from "../protocol";
+import { CONTEXT_MANIFEST_EVENT, CONTEXT_SKILLS_EVENT, type HarnessConfirmMessage, type HarnessEvent, type HarnessSpend, type HarnessTurnRequest, type HarnessTurnResult, USAGE_LIMITS_EVENT } from "../protocol";
 
 let dev3Home: string;
 let pushes: HarnessConversationEvent[];
@@ -108,6 +109,8 @@ interface FakeScript {
 let confirmTo: ((message: HarnessConfirmMessage) => void) | undefined;
 /** The running turn's `ask_user` and `withdraw_question`, as the worker calls the host for them. */
 let askTo: (call: HarnessAskCall) => Promise<HarnessAskReply>;
+/** The running turn's `subagent` call. */
+let subagentTo: HarnessSubagentHost;
 
 /** Like the real worker: holds the turn from `runTurn`, answers through events that arrive later. */
 function fakeWorker(script: FakeScript = {}) {
@@ -136,10 +139,11 @@ function fakeWorker(script: FakeScript = {}) {
 			piQueue.delete(id);
 			return "cancelled";
 		})),
-		runTurn: async (request: HarnessTurnRequest, onEvent?: (event: HarnessEvent) => void, _deadlines?: unknown, onConfirm?: (message: HarnessConfirmMessage) => void, _onTaskWatch?: unknown, _onBatch?: unknown, onAskUser?: (call: HarnessAskCall) => Promise<HarnessAskReply>) => {
+		runTurn: async (request: HarnessTurnRequest, onEvent?: (event: HarnessEvent) => void, _deadlines?: unknown, onConfirm?: (message: HarnessConfirmMessage) => void, _onTaskWatch?: unknown, _onBatch?: unknown, onAskUser?: (call: HarnessAskCall) => Promise<HarnessAskReply>, _onOffer?: unknown, _onDiscussion?: unknown, onSubagent?: HarnessSubagentHost) => {
 			requests.push(request);
 			confirmTo = onConfirm;
 			askTo = onAskUser!;
+			if (onSubagent) subagentTo = onSubagent;
 			emit = (event) => onEvent?.(event);
 			live.add(request.runId);
 			const released = new Promise<void>((resolve) => {
@@ -656,6 +660,40 @@ describe("harness conversations", () => {
 		expect(requests.map((request) => request.prompt)).toEqual(["again"]);
 		release();
 		await settledPushes();
+	});
+
+	it("hands the limits a reply reported to the turn's own account, and keeps them out of the chat", async () => {
+		const noted = vi.fn();
+		const usageSink = vi.fn(() => noted);
+		const usage = { type: USAGE_LIMITS_EVENT, provider: "anthropic", windows: [{ id: "five_hour", usedPercent: 42, resetsAt: null, windowMinutes: 300 }] };
+		const { conversations } = service({ usageSink }, undefined, null, { events: [usage] });
+		await conversations.send(project, task, "hi");
+		release();
+		await settledPushes();
+		expect(usageSink.mock.calls).toEqual([["acc-1"]]);
+		expect(noted.mock.calls).toEqual([[usage]]);
+		expect(streamPushes().map((push) => push.kind)).toEqual(["turn-started", "assistant-delta", "assistant-done", "turn-ended"]);
+	});
+
+	it("hands on the limits a subagent's reply reported, also after its parent's turn ended", async () => {
+		const noted = vi.fn();
+		const child = fakeWorker().worker;
+		const { conversations } = service({ usageSink: () => noted, subagentRoutes: { chat: () => fixedRoutes(async () => child), userSpoke: () => {} } });
+		await conversations.send(project, task, "hi");
+		const endParent = release;
+		expect(await subagentTo({ toolCallId: "call_s", params: { task: "look", role: "worker" } })).toMatchObject({ ok: true });
+		await vi.waitFor(() => expect(requests).toHaveLength(2));
+		const [emitChild, endChild] = [emit, release];
+		endParent();
+		await vi.waitFor(() => expect(pushes.some((push) => push.kind === "turn-ended")).toBe(true));
+		const usage = { type: USAGE_LIMITS_EVENT, provider: "anthropic", windows: [{ id: "five_hour", usedPercent: 42, resetsAt: null, windowMinutes: 300 }] };
+		emitChild(usage);
+		expect(noted.mock.calls).toEqual([[usage]]);
+		endChild();
+		// Its result wakes the parent.
+		await vi.waitFor(() => expect(requests).toHaveLength(3));
+		release();
+		await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(2));
 	});
 
 	it("sends one turn and pushes its start, text, message end and end in order", async () => {

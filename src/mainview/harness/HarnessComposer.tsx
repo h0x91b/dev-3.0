@@ -14,6 +14,7 @@ import { matchesShortcut, paletteShortcutKeys } from "../keymap";
 import { type ComposerCommandName, completeSuggestion, composerSuggestions, matchModel, matchThinkingLevel, parseComposerCommand, suggestionToken, type ComposerSuggestion } from "./composer-commands";
 import { HARNESS_COLUMN } from "./column";
 import { COMPOSER_ROW_GAP, HIT_ICON, PILL_HIT_TARGET, ROUND_HIT_TARGET, TOUCH_TARGET } from "./touch-target";
+import { useAgentRateLimitsReport } from "../hooks/useAgentRateLimitsReport";
 import ComposerUsageMeter, { liveContext } from "./ComposerUsageMeter";
 import { withBudget } from "./context-limits";
 import type { SaveContextLimits } from "./HarnessContextLimits";
@@ -825,6 +826,9 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	// Text typed after a paste can still pass the limit: Send waits, and the tray says why (review 2701 W1).
 	const overLimit = pastes.length > 0 && overMessageLimit(text, pastes);
 	const nextModel = nextModelOf(choice, models, composer.accounts);
+	const limitsReport = useAgentRateLimitsReport();
+	/** Only Claude's are shown here, so a chat whose next turn runs another provider shows none. */
+	const accountLimits = (choice?.model ?? nextModel)?.provider === "anthropic" ? (limitsReport?.dev3Agent?.find((entry) => entry.accountId === choice?.accountId) ?? null) : null;
 	const chosenModel = useMemo(() => withBudget(nextModel, composer.contextBudgets), [nextModel, composer.contextBudgets]);
 	// A turn that found its provider takes less than the listed window: the list says so from then on, so it is read again.
 	const ranWindow = chosenModel?.chatgptAstra && usage?.model?.id === chosenModel.id ? usage.limits?.window : undefined;
@@ -1569,7 +1573,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 								triggerClassName={PILL_HIT_TARGET}
 							/>
 						)}
-						{choice && <ComposerUsageMeter usage={usage} usageError={usageError} model={chosenModel} onOpen={() => void refreshHarnessUsage(projectId, taskId)} openSignal={usageOpen} />}
+						{choice && <ComposerUsageMeter usage={usage} usageError={usageError} model={chosenModel} accountLimits={accountLimits} onOpen={() => void refreshHarnessUsage(projectId, taskId)} openSignal={usageOpen} />}
 						{!choice && <span className="flex-1" />}
 						{steering ? (
 							<div className={`ms-auto flex shrink-0 items-center gap-1.5 ${COMPOSER_ROW_GAP}`}>

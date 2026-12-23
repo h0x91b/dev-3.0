@@ -19,6 +19,7 @@ import type { TaskPanelPresentation } from "../registry";
 
 const { request } = vi.hoisted(() => ({
 	request: {
+		getAgentRateLimits: async () => null,
 		getHarnessConversation: vi.fn(),
 		getBranchStatus: vi.fn(),
 		getHarnessUsage: vi.fn(),

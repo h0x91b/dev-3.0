@@ -204,6 +204,7 @@ const harness = {
 	"harness.sessionFreed": "Freed by the agent's edits",
 	"harness.sessionCost": "Cost (estimated)",
 	"harness.sessionCostSubscription": "Included in your subscription",
+	"harness.accountLimits": "Account limits",
 	"harness.sessionCostPartial": "{cost}, not counting replies on your subscription",
 	"harness.settingsBack": "Back",
 	"harness.permissions": "Permissions",

@@ -24,6 +24,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, openSync, readSync, closeSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { readAllAccountLimits } from "./harness/account-limits";
 import type { AgentRateLimitSnapshot, AgentRateLimitsReport, StatusLineSegmentMode } from "../shared/rate-limits";
 import {
 	RATE_LIMIT_ACTIVITY_WINDOW_MS,
@@ -588,6 +589,7 @@ const SOURCE_ORDER: Record<AgentRateLimitSnapshot["source"], number> = { claude:
 export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport> {
 	const now = Date.now();
 	if (!(await trackingEnabled())) {
+		cachedReport = null;
 		return { snapshots: [], generatedAt: now };
 	}
 	const byAccount = new Map<string, AgentRateLimitSnapshot>();
@@ -654,15 +656,33 @@ export async function getAgentRateLimitsReport(): Promise<AgentRateLimitsReport>
 			source: "kimi-code",
 			...(keys[p.id]?.trim() ? {} : { missingKey: true }),
 		})),
+		dev3Agent: dev3AgentSnapshots(now),
 		generatedAt: now,
 	};
 	cachedReport = report;
 	return report;
 }
 
+function dev3AgentSnapshots(now: number): AgentRateLimitSnapshot[] {
+	return readAllAccountLimits()
+		.filter((snapshot) => isRateLimitSnapshotRecent(snapshot, now))
+		.map((snapshot) => withElapsedResets(snapshot, now));
+}
+
+/** Shows a change in the dev3 Agent accounts' stored limits now, not at the next poll. */
+export function pushDev3AgentLimits(): void {
+	if (!cachedReport || !pushMessageFn) return;
+	const report = { ...cachedReport, dev3Agent: dev3AgentSnapshots(Date.now()) };
+	const key = reportKey(report);
+	if (key === reportKey(cachedReport)) return;
+	cachedReport = report;
+	lastPushedKey = key;
+	pushMessageFn("agentRateLimitsUpdated", cachedReport);
+}
+
 /** Change-detection key: pushes happen only when the meaningful bits move. */
 function reportKey(report: AgentRateLimitsReport): string {
-	return report.snapshots
+	return [...report.snapshots, ...(report.dev3Agent ?? [])]
 		.map(
 			(s) =>
 				`${rateLimitLoginKey(s)}:${s.capturedAt}:${s.activeAt ?? ""}:${s.windows.map((w) => `${w.id}=${w.usedPercent}@${w.resetsAt}`).join(",")}:${s.creditsBalance}:${s.monthlyCredits ? `${s.monthlyCredits.used}/${s.monthlyCredits.limit}@${s.monthlyCredits.resetsAt}` : ""}:${s.spendLimit ? `${s.spendLimit.usedUsd}/${s.spendLimit.limitUsd}/${s.spendLimit.period}` : ""}`,

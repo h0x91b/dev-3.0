@@ -34,6 +34,7 @@ import { previewHarnessAutoAccount } from "../harness/auto-account";
 import { usageSink } from "../harness/usage-readings";
 import { loadSettingsSync } from "../settings";
 import { DEV3_HOME } from "../paths";
+import { pushDev3AgentLimits } from "../rate-limit-monitor";
 import { liveStorage } from "../project-storage-live";
 import { getPushMessage } from "./shared";
 import { log } from "./shared-pure";
@@ -146,7 +147,13 @@ const defaultDeps: ConversationDeps = {
 	effortDefaults: (accountId) => harnessAccountEffortDefaults(harnessAccountDir(defaultHarnessAccountsRoot(), accountId)),
 	account: (accountId) => harnessAccount(accountId),
 	signIns: (accountId) => readHarnessSignIns(defaultHarnessAccountsRoot(), accountId),
-	usageSink: (accountId) => usageSink(accountId, { tracking: () => loadSettingsSync().agentRateLimitTracking !== false, changed: () => getPushMessage()?.("harnessUsageChanged", { accountId }) }),
+	usageSink: (accountId) => usageSink(accountId, {
+		tracking: () => loadSettingsSync().agentRateLimitTracking !== false,
+		changed: () => {
+			getPushMessage()?.("harnessUsageChanged", { accountId });
+			pushDev3AgentLimits();
+		},
+	}),
 	// Lazy: that module reads this one's accounts and models.
 	subagentRoutes: {
 		chat: (ids, extensionSet, asked) => {

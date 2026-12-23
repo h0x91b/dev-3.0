@@ -24,6 +24,7 @@ import {
 	type HostToWorker,
 	SUBAGENT_ACTIVITY,
 	SUBAGENT_CONFIRM_WAIT,
+	USAGE_LIMITS_EVENT,
 	type WorkerToHost,
 } from "../harness/protocol";
 import { cappedModel, forgetContextCaps, readContextCaps } from "../harness/context-cap";
@@ -258,11 +259,11 @@ setInterval(() => post({ type: "heartbeat", at: Date.now() }), HEARTBEAT_INTERVA
 
 const SUBAGENT_ACTIVITY_MS = 1_000;
 
-/** What the host gets of a subagent's run: its tool calls, its waits for the user, and now and then that it is alive. */
+/** What the host gets of a subagent's run: its tool calls, its waits for the user, its account's limits, and now and then that it is alive. */
 function subagentEvents(forward: (event: HarnessEvent) => void): (event: HarnessEvent) => void {
 	let saidAt = 0;
 	return (event) => {
-		if (event.type.startsWith("tool_execution_") || event.type === SUBAGENT_CONFIRM_WAIT) return forward(event);
+		if (event.type.startsWith("tool_execution_") || event.type === SUBAGENT_CONFIRM_WAIT || event.type === USAGE_LIMITS_EVENT) return forward(event);
 		const now = Date.now();
 		if (now - saidAt < SUBAGENT_ACTIVITY_MS) return;
 		saidAt = now;

@@ -9,6 +9,7 @@ import { _hasAttachmentDraft, _resetComposerMemory, MAX_DRAFT_ATTACHMENT_BYTES, 
 import { _cachedImageChars, _hasSentImages, _resetComposerImages, admitImages, base64Bytes, MAX_CACHED_IMAGE_CHARS, messageImageUrl, type TrayImage } from "../composer-images";
 
 const request = vi.hoisted(() => ({
+	getAgentRateLimits: async () => null,
 	getHarnessConversation: vi.fn(),
 	sendHarnessMessage: vi.fn(),
 	editHarnessMessage: vi.fn(),

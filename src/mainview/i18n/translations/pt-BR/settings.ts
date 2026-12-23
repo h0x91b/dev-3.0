@@ -436,7 +436,7 @@ const settings = {
 	"settings.logRetentionSaveFailed": "Não foi possível confirmar a mudança de retenção. Verifique o valor mostrado.",
 	"settings.logRetentionChangedElsewhere": "A retenção mudou em outro lugar. Escolha de novo.",
 	"settings.rateLimitTracking": "Acompanhamento de limites de uso dos agentes",
-	"settings.rateLimitTrackingDesc": "Mostra no cabeçalho o uso ao vivo dos limites do Claude/Codex. Os dados do Claude são capturados roteando a statusLine da sessão pelo dev3 — a sua própria statusLine continua funcionando, o dev3 só acrescenta o segmento de uso dele.",
+	"settings.rateLimitTrackingDesc": "Mostra no cabeçalho o uso ao vivo dos limites do Claude/Codex, e nos chats do dev3 Agent os de uma assinatura do Claude. Os dados do Claude são capturados roteando a statusLine da sessão pelo dev3; a sua própria statusLine continua funcionando, o dev3 só acrescenta o segmento de uso dele.",
 	"settings.statusLineShowAccount": "Mostrar a conta na statusline",
 	"settings.statusLineShowAccountDesc": "Começa o segmento de statusline do dev3 com a conta do Claude em que a sessão roda, por exemplo work · 7d 30%. Usa a etiqueta da conta, ou o e-mail quando ela não tem. Exige o acompanhamento de limites de uso.",
 	"settings.statusLineHideUsage": "Ocultar o segmento do dev3 na statusline",

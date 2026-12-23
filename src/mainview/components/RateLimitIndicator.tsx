@@ -21,7 +21,7 @@ import {
 } from "../../shared/rate-limits";
 import type { AgentAccountsState } from "../../shared/agent-accounts";
 import { AGENT_ACCOUNTS_CHANGED_EVENT, useClaudeLoginScope, usePinnedClaudeLogins } from "./AgentAccountIndicator";
-import { SOURCE_NAMES, severityFill, useWindowLabel } from "./rate-limit-ui";
+import { LimitMiniBars, SOURCE_NAMES, useWindowLabel } from "./rate-limit-ui";
 import AgentUsagePanel from "./AgentUsagePanel";
 
 /** Panel width in px — wide enough for a "label · bar · % · reset" line. */
@@ -164,23 +164,7 @@ function RateLimitIndicator({
 				    each filled to its own usage. An unlimited account renders one full
 				    success bar (matching the ∞ chip) instead of a fake 0%. In compact
 				    mode the bars ARE the whole pill. */}
-				<span aria-hidden="true" className="flex w-7 shrink-0 flex-col gap-[0.0625rem]">
-					{(unlimited ? [null] : pillWindows).map((w) => {
-						const barPercent = w ? Math.round(w.usedPercent) : 100;
-						const clamped = Math.max(0, Math.min(100, barPercent));
-						return (
-							<span
-								key={w?.id ?? "unlimited"}
-								className={`relative block w-full overflow-hidden rounded-full bg-fg/15 ${pillWindows.length > 1 && !unlimited ? "h-[0.125rem]" : "h-[0.1875rem]"}`}
-							>
-								<span
-									className={`absolute inset-y-0 left-0 rounded-full transition-[width] duration-500 ${w ? severityFill(barPercent) : "bg-success"}`}
-									style={{ width: `${clamped}%`, minWidth: clamped > 0 ? "0.125rem" : undefined }}
-								/>
-							</span>
-						);
-					})}
-				</span>
+				<LimitMiniBars windows={unlimited ? [null] : pillWindows} />
 				{!compact && !noReading && (
 					<span className="text-micro font-medium tabular-nums">
 						{unlimited ? (

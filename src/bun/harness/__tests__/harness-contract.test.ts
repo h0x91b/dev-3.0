@@ -84,6 +84,7 @@ const SCENARIOS = [
 	"account-auto",
 	"account-provider-gone",
 	"claude-default",
+	"account-limits",
 	"host-in-worker",
 	"conversation-tools",
 	"conversation-newer",
@@ -221,6 +222,29 @@ describe("permissions on someone else's code", () => {
 			guards: { evilLoaded: false, branchInstructions: false, foreignTurns: true },
 			strayErrors: [],
 		});
+	});
+});
+
+describe("the account limits a turn passes on", () => {
+	type Reported = { outcome: string; asked: boolean; windows: unknown[] };
+	const out = () => output<Record<"without" | "subscription" | "custom" | "refused", Reported> & { subagent: { outcome: string; windows: unknown[] } }>("account-limits");
+	const windows = [
+		{ id: "five_hour", usedPercent: 42, resetsAt: 1_900_000_000_000, windowMinutes: 300 },
+		{ id: "seven_day", usedPercent: 18, resetsAt: 1_900_500_000_000, windowMinutes: 10_080 },
+	];
+
+	it("are those of Claude's reply headers, also on a refused request", () => {
+		expect(out().subscription).toEqual({ outcome: "settled", asked: true, windows: [windows] });
+		expect(out().refused).toMatchObject({ asked: true, windows: [windows] });
+	});
+
+	it("are also those of a subagent's replies", () => {
+		expect(out().subagent).toEqual({ outcome: "settled", windows: [windows] });
+	});
+
+	it("are none without the headers, or from a custom provider, whose account is not this one", () => {
+		expect(out().without).toEqual({ outcome: "settled", asked: true, windows: [] });
+		expect(out().custom).toEqual({ outcome: "settled", asked: true, windows: [] });
 	});
 });
 

@@ -209,6 +209,7 @@ const harness = {
 	"harness.sessionFreed": "Liberado pelas edições do agente",
 	"harness.sessionCost": "Custo (estimado)",
 	"harness.sessionCostSubscription": "Incluído na sua assinatura",
+	"harness.accountLimits": "Limites da conta",
 	"harness.sessionCostPartial": "{cost}, sem contar respostas da assinatura",
 	"harness.settingsBack": "Voltar",
 	"harness.permissions": "Permissões",

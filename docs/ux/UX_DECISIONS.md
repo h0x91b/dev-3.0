@@ -404,8 +404,8 @@ Folded: one toast anatomy, origin resolved once at emit by `ToastHost` — owned
 
 ## 2026-07-05 — Agent rate-limit indicator is ambient header status, not a cockpit metric
 
-- **Rule:** account-wide agent rate-limit usage renders as a passive icon+percent indicator in the global header's stateful-indicators zone (next to prevent-sleep); hidden until data exists, `warning` token ≥80%, `danger` ≥95%; its enable toggle lives in Global Settings → Agents (`rate-limit-tracking` entry, `settings-registry.ts`).
-- **Why:** it is a diagnostic "battery gauge" the user must see before hitting a limit — not a motivational countable signal (cockpit rejected) and not task-scoped (task surfaces rejected).
+- **Rule:** account-wide rate-limit usage renders as a passive icon+percent indicator in the global header (next to prevent-sleep); hidden until data exists, `warning` token ≥80%, `danger` ≥95%; its enable toggle lives in Global Settings → Agents (`rate-limit-tracking` entry, `settings-registry.ts`).
+- **Why:** a "battery gauge" to see before hitting a limit, not a countable signal (cockpit rejected) and not task-scoped. Exception (2026-12-22): a dev3 Agent chat runs on its own account, so its usage meter shows that account's limits.
 - **Status:** Implemented. Evidence: `GlobalHeader.tsx`, `ux-architecture.yaml` global_header.allowed.
 ## 2026-07-03 — Inline help: one registry, three layers (Tooltip / HelpSpot / help mode)
 

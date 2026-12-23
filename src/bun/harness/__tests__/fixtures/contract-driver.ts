@@ -24,12 +24,12 @@ import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { worktreeIdentity } from "../../continuation";
 import { appendLedger, readLedger } from "../../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../../lock";
-import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, type HarnessWorkerStats, CONTEXT_MANIFEST_EVENT, CONTEXT_SKILLS_EVENT } from "../../protocol";
+import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, type HarnessWorkerStats, CONTEXT_MANIFEST_EVENT, CONTEXT_SKILLS_EVENT, USAGE_LIMITS_EVENT } from "../../protocol";
 import type { HarnessContextManifest } from "../../../../shared/harness-context";
 import { type HarnessContextChange, type HarnessContextChoices, type HarnessSkillChoice, NO_CONTEXT_CHOICES, pendingContextChoices, pendingCount } from "../../../../shared/harness-context-choices";
 import { runHarnessTaskTurn } from "../../run-turn";
 import { harnessSessionId } from "../../ledger";
-import { type SubagentChat, SubagentDesk } from "../../subagent-desk";
+import { type SubagentChat, SubagentDesk, type SubagentDeskDeps } from "../../subagent-desk";
 import { AUTO_ACCOUNT_ID, type SubagentRoleChoices, type SubagentRoute } from "../../../../shared/harness-subagent-roles";
 import { SubagentRouting } from "../../subagent-routing";
 import { FIXED_ROUTE, fixedRoutes } from "./fixed-routes";
@@ -214,9 +214,9 @@ async function hostPhases(script: string, phases: string[]): Promise<Record<stri
 }
 
 /** The host's part of a turn's `subagent` calls: the children run beside it, and nobody tells the parent how they ended. */
-function childHost(worker: HarnessAccountWorker, req: HarnessTurnRequest) {
+function childHost(worker: HarnessAccountWorker, req: HarnessTurnRequest, usageSink?: SubagentDeskDeps["usageSink"]) {
 	const events: HarnessConversationEvent[] = [];
-	const desk = new SubagentDesk({ push: (event) => events.push(event), now: Date.now, liveConfirmMs: () => req.liveConfirmMs ?? 0 });
+	const desk = new SubagentDesk({ push: (event) => events.push(event), now: Date.now, liveConfirmMs: () => req.liveConfirmMs ?? 0, usageSink });
 	const chat: SubagentChat = {
 		projectId: "project", key: req.runId, dir: req.sessionDir, lease: () => ({ release: () => {} }),
 		changed: () => {}, confirm: () => {}, ended: async () => {}, subscription: () => false,
@@ -4073,6 +4073,45 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		} finally {
 			await Promise.all(Object.values(workers).map((worker) => worker.terminate()));
 			chatgpt.stop();
+			claude.stop();
+		}
+	},
+
+	/** The limit windows a turn passes on from Claude's reply headers, over pi's own Anthropic client. */
+	async "account-limits"() {
+		const claude = startFakeAnthropic();
+		const MODEL = "claude-opus-5-5";
+		const CREDENTIAL = "sk-ant-oat01-limits";
+		writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ anthropic: { type: "oauth", access: CREDENTIAL, refresh: "r", expires: Date.now() + 86_400_000 } }));
+		const proxy = { baseUrl: claude.baseUrl, api: "anthropic-messages", apiKey: "fake", models: [{ id: "proxied", contextWindow: 200_000 }] };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { anthropic: { baseUrl: claude.baseUrl }, proxy } }));
+		const worker = spawnWorker();
+		const windowsInto = (windows: unknown[]) => (event: HarnessEvent) => {
+			if (event.type === USAGE_LIMITS_EVENT && (event.windows as unknown[]).length) windows.push(event.windows);
+		};
+		const reported = async (provider: string, id: string) => {
+			const windows: unknown[] = [];
+			const from = claude.messages.length;
+			const result = await worker.runTurn(request({ model: { provider, id } }), windowsInto(windows));
+			return { outcome: result.outcome, asked: claude.messages.length > from, windows };
+		};
+		try {
+			const without = await reported("anthropic", MODEL);
+			const headers = { "anthropic-ratelimit-unified-5h-utilization": "0.42", "anthropic-ratelimit-unified-5h-reset": "1900000000", "anthropic-ratelimit-unified-7d-utilization": "0.18", "anthropic-ratelimit-unified-7d-reset": "1900500000" };
+			claude.answers = { [CREDENTIAL]: { headers }, fake: { headers } };
+			const subscription = await reported("anthropic", MODEL);
+			const custom = await reported("proxy", "proxied");
+			const windows: unknown[] = [];
+			const parent = request({ prompt: `spawn anthropic/${MODEL}`, model: { provider: "anthropic", id: MODEL } });
+			const children = childHost(worker, parent, () => windowsInto(windows));
+			await children.launch({ toolCallId: "call_limits", params: { task: "look", label: "child 0", role: "worker" } });
+			await children.desk.settled(parent.runId);
+			const subagent = { outcome: children.ended()[0]?.outcome, windows };
+			claude.answers = { [CREDENTIAL]: { status: 403, headers } };
+			const refused = await reported("anthropic", MODEL);
+			return { without, subscription, custom, subagent, refused };
+		} finally {
+			await worker.terminate();
 			claude.stop();
 		}
 	},

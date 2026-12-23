@@ -22,6 +22,7 @@ import {
 	writeHarnessContextLimits,
 } from "../harness/accounts";
 import { forgetUsageReadings } from "../harness/usage-readings";
+import { pushDev3AgentLimits } from "../rate-limit-monitor";
 import { harnessSignInWorker, retireHarnessAccountWorker, stopHarnessAccountWorker } from "../harness/runner";
 import { HarnessSignIns, type SignInDeps } from "../harness/sign-in";
 import { getPushMessage } from "./shared";
@@ -34,6 +35,7 @@ function defaultDeps(): SignInDeps {
 		accountsChanged: (accountId) => {
 			retireHarnessAccountWorker(accountId, "a sign-in was added to its dev3 harness account");
 			forgetUsageReadings(accountId, deps.root);
+			pushDev3AgentLimits();
 			getPushMessage()?.("harnessAccountsChanged", {});
 			relookUpEmails(accountId);
 		},
@@ -154,6 +156,7 @@ export const harnessAccountsHandlers = {
 			// A turn worker on the account still holds the signed-out credential in memory.
 			retireHarnessAccountWorker(params.accountId, "a provider was signed out of its dev3 harness account");
 			forgetUsageReadings(params.accountId, deps.root);
+			pushDev3AgentLimits();
 			changed();
 		}
 		return listHarnessAccounts(deps.root);
