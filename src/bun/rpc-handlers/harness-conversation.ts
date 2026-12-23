@@ -23,7 +23,6 @@ import { primaryChat } from "../harness-sender";
 import { chunkPiVersion } from "../harness/account-worker";
 import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns, withContextLimits } from "../harness/accounts";
 import { harnessSkillCatalog, harnessSkillRows, harnessSkillsDir, skillScope } from "../harness/skill-catalog";
-import { type AgentLiveModels, type LiveModel } from "../../shared/agent-live-models";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
 import { readWorktreeImage, worktreeMediaPath } from "../harness/worktree-image";
 import { mintFileLink } from "../file-links";
@@ -207,29 +206,6 @@ export async function dev3LaunchAccount(pickedId: string | null | undefined): Pr
 	const id = pickedId ?? await defaultDev3LaunchAccountId();
 	if (!id) return null;
 	return { id, label: accounts.find((account) => account.id === id)?.label ?? null };
-}
-
-/**
- * The Launch dialog's Model column for dev3: the account's models as the composer lists them, its default marked. Anything that goes wrong is `unknown`, never "no models".
- */
-export async function dev3LaunchModels(accountId: string | null | undefined): Promise<AgentLiveModels> {
-	if (!isOwnHarnessEnabled()) return { status: "unknown" };
-	try {
-		const id = accountId ?? await defaultDev3LaunchAccountId();
-		if (!id) return { status: "resolved", models: [] };
-		const listed: LiveModel[] = (await conversations.models(id)).map((model) => ({
-			selector: `${model.provider}/${model.id}`,
-			provider: model.provider,
-			id: model.id,
-			name: model.name,
-			...(model.thinkingLevels ? { thinkingLevels: model.thinkingLevels } : {}),
-			...(model.isDefault ? { isDefault: true as const } : {}),
-		}));
-		return { status: "resolved", models: listed };
-	} catch (error) {
-		log.warn("Could not list a dev3 harness account's models", { error: String(error) });
-		return { status: "unknown" };
-	}
 }
 
 async function harnessTask(params: { projectId: string; taskId: string }): Promise<{ project: Project; task: Task }> {

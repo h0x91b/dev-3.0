@@ -3985,6 +3985,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			...more,
 		});
 		const workers = Object.fromEntries([one, two, paid].map((id) => [id, spawnWorker({}, {}, undefined, undefined, harnessAccountDir(root, id))]));
+		let tracking = true;
 		const project = { id: "p-auto", path: join(workDir, "auto-project") };
 		const pushes: HarnessConversationEvent[] = [];
 		const conversations = new HarnessConversations({
@@ -3993,7 +3994,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			harnessAccounts: async () => harnessComposerAccounts(root),
 			defaultModel: () => null,
 			account: async (id) => ({ id, agentDir: harnessAccountDir(root, id) }),
-			usageSink: (id) => usageSink(id, { tracking: () => true, changed: () => {} }),
+			usageSink: (id) => usageSink(id, { tracking: () => tracking, changed: () => {} }),
 			worker: ({ id }) => workers[id],
 			push: (event) => pushes.push(event),
 			bundledPiVersion: () => chunkPiVersion(chunkPath),
@@ -4021,6 +4022,32 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const pins = [await launch([variant(one), variant(two), variant(paid)]), wire()];
 			const readings = [one, two, paid].map((id) => readUsageReadings(id).anthropic?.windows.map(({ id: window, usedPercent }) => `${window} ${usedPercent}`) ?? null);
 			const lowest = [await launch([variant("auto")]), wire()];
+			// Usage it cannot rely on: six hours old, every window reset since, then none kept at all.
+			const rewrite = (change: (reading: { capturedAt: number; windows: { resetsAt: number | null }[] }) => void) => {
+				for (const id of [one, two]) {
+					const file = join(harnessAccountDir(root, id), "dev3-limits.json");
+					const reading = JSON.parse(readFileSync(file, "utf8"));
+					change(reading);
+					writeFileSync(file, JSON.stringify(reading));
+				}
+			};
+			const HOUR = 3_600_000;
+			rewrite((reading) => void (reading.capturedAt = Date.now() - 6 * HOUR));
+			const old = [await launch([variant("auto")]), wire()];
+			rewrite((reading) => {
+				reading.capturedAt = Date.now() - HOUR;
+				for (const window of reading.windows) window.resetsAt = Date.now() - 1000;
+			});
+			const reset = [await launch([variant("auto")]), wire()];
+			for (const id of [one, two]) forgetUsageReadings(id);
+			tracking = false;
+			await launch([variant(one), variant(two)]);
+			wire();
+			const untracked = [await launch([variant("auto")]), wire()];
+			// A pinned account needs no reading.
+			const pinnedUnmeasured = [await launch([variant(two)]), wire()];
+			tracking = true;
+			await launch([variant(two)]);
 			// Close together: three variants at once spread by what each one before reserved.
 			claude.answers["sk-ant-oat01-one"] = { headers: limits(0.14) };
 			await launch([variant(one)]);
@@ -4042,7 +4069,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			removeHarnessAccount(two, root);
 			const removed = await launch([variant(two)]);
 			const files = readFileSync(join(harnessAccountDir(root, one), "dev3-limits.json"), "utf8");
-			return { unread, pins, readings, lowest, burst, mixed, spent, none, signedInAgain, removed, stored: Object.keys(JSON.parse(files)).sort() };
+			return { unread, pins, readings, lowest, unreliable: { old, reset, untracked, pinnedUnmeasured }, burst, mixed, spent, none, signedInAgain, removed, stored: Object.keys(JSON.parse(files)).sort() };
 		} finally {
 			await Promise.all(Object.values(workers).map((worker) => worker.terminate()));
 			chatgpt.stop();

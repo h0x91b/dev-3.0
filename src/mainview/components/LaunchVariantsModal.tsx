@@ -21,7 +21,8 @@ import { isTopmostTrap, useFocusTrap } from "../utils/useFocusTrap";
 import { useReducedMotion } from "../utils/useReducedMotion";
 import HelpSpot from "./HelpSpot";
 import Tooltip from "./Tooltip";
-import { leaveLaunchForAccountSettings, useDev3LaunchBlocked } from "./AgentAccountIndicator";
+import { leaveLaunchForAccountSettings } from "./AgentAccountIndicator";
+import { useDev3LaunchBlocked } from "../harness/use-dev3-launch";
 import AgentConfigPicker, {
 	PICKER_HEADER_CONTAINER_CLASS,
 	pickerLabelsHeaderClass,

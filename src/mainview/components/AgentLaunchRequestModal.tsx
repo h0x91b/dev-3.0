@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { renderTaskLinks, taskLinkSlot, taskTitleSlot } from "./TaskSeqLink";
 import { findAgentConfig } from "../../shared/agent-live-models";
 import { DEV3_AGENT_ID, applyLaunchRestrictions, launchDefault, parseDev3ConfigId, withoutDev3Agent } from "../../shared/dev3-agent";
-import { useDev3LaunchBlocked } from "./AgentAccountIndicator";
+import { useDev3LaunchBlocked } from "../harness/use-dev3-launch";
 import type { AgentCheckResult, AgentLaunchChoice, AgentLaunchRequest, CodingAgent, GlobalSettings, LaunchVariant, TaskPriority } from "../../shared/types";
 import { api } from "../rpc";
 import { RPC_STATUS_EVENT } from "../diagnostics";

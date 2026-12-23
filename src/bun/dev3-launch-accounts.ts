@@ -3,7 +3,7 @@
  * and an account that is gone or signed out refuses the launch instead of failing its first turn.
  */
 import { randomUUID } from "node:crypto";
-import { isAutoAccountId } from "../shared/agent-accounts";
+import { isAutoAccountId, UNPICKED_ACCOUNT_ID } from "../shared/agent-accounts";
 import { isDev3Variant, parseDev3ConfigId } from "../shared/dev3-agent";
 import type { HarnessComposerAccount } from "../shared/harness-conversation";
 import type { LaunchVariant, Task } from "../shared/types";
@@ -55,6 +55,7 @@ export async function routeDev3Launch(variants: readonly RoutedVariant[], task: 
 				routed.push(variant);
 				continue;
 			}
+			if (variant.accountId === UNPICKED_ACCOUNT_ID) throw new Dev3LaunchAccountError("Pick a dev3 account for this launch first.");
 			if (!isAutoAccountId(variant.accountId)) {
 				if (accounts) assertPinUsable(variant.accountId, accounts);
 				routed.push(variant);

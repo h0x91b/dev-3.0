@@ -56,6 +56,10 @@ describe("a dev3 launch's accounts", () => {
 		await expect(routeDev3Launch([dev3(accountId)], {})).rejects.toThrow(message);
 	});
 
+	it("refuses a row whose account nobody picked yet, also when it launches on its own", async () => {
+		await expect(routeDev3Launch([dev3("unpicked")], {})).rejects.toThrow("Pick a dev3 account");
+	});
+
 	it("does not take an unreadable registry for a removed account", async () => {
 		host.unreadable = true;
 		expect((await routeDev3Launch([dev3("a")], {})).variants).toEqual([dev3("a")]);

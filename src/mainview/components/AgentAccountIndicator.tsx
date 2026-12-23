@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type {
 	AgentAccount,
@@ -17,8 +17,9 @@ import { autoCandidateTotal, autoReasonText, useAutoAccountPreview } from "./aut
 import type { CodingAgent } from "../../shared/types";
 import { findAgentConfig } from "../../shared/agent-live-models";
 import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
-import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignInState, dev3FallbackAccount, harnessAccountEmail } from "../../shared/harness-accounts";
+import { type HarnessAccountInfo, type HarnessSignInState, dev3FallbackAccount, harnessAccountEmail } from "../../shared/harness-accounts";
 import { HarnessIcon } from "../harness/HarnessIcon";
+import { useHarnessAccounts } from "../harness/use-harness-accounts";
 import HarnessAccountName, { harnessSignInKindText } from "../harness/HarnessAccountName";
 import HarnessSignInModal from "./global-settings/HarnessSignInModal";
 import type {
@@ -40,6 +41,7 @@ import { api } from "../rpc";
 import { toast } from "../toast";
 import { useT, type TranslationKey } from "../i18n";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
+import { useDialogPanelPosition } from "../utils/useDialogPanelPosition";
 import { useOverlayLayer } from "../utils/useOverlayLayer";
 import { useStreamerMode } from "../streamer-mode";
 import { CapturedAgeSuffix, LimitsNotReported, UsageBar, severityText, useSpendLimitDetail, useWindowLabel, windowCaptureTimes } from "./rate-limit-ui";
@@ -400,8 +402,7 @@ function SwitcherPopover({
 	// A native tooltip is not blurred: in streamer mode a row's email must not sit in one.
 	const streamer = useStreamerMode();
 	const menuRef = useRef<HTMLDivElement>(null);
-	const [pos, setPos] = useState({ top: anchor.top, left: anchor.left });
-	const [visible, setVisible] = useState(false);
+	const position = useDialogPanelPosition(menuRef, anchor, triggerRef);
 	const now = Date.now();
 
 	// Registers the panel as an overlay layer: Tab reaches it, Escape closes it
@@ -415,44 +416,6 @@ function SwitcherPopover({
 		return () => document.removeEventListener("mousedown", handleClick);
 	}, [onClose]);
 
-	const reposition = useCallback(() => {
-		if (!menuRef.current) return;
-		const menu = menuRef.current.getBoundingClientRect();
-		const pad = 8;
-		const gap = 6;
-		// Clamp inside the anchoring dialog when there is one: opening upward covered
-		// the dialog's own title and picker fields, opening past its edge hid the
-		// panel behind the modal's own chrome.
-		const dialog = triggerRef.current?.closest("[role=dialog]")?.getBoundingClientRect() ?? null;
-		const minTop = Math.max(pad, dialog ? dialog.top + pad : pad);
-		const maxBottom = Math.min(window.innerHeight - pad, dialog ? dialog.bottom - pad : window.innerHeight - pad);
-		const below = anchor.bottom + gap;
-		const above = anchor.top - menu.height - gap;
-		// Prefer BELOW; flip above only when below does not fit the dialog. The final
-		// clamp is against the viewport — a panel taller than its dialog must stay
-		// fully visible rather than be cut off at the screen edge.
-		let top = below;
-		if (below + menu.height > maxBottom && above >= minTop) top = above;
-		top = Math.max(pad, Math.min(top, window.innerHeight - pad - menu.height));
-		const minLeft = Math.max(pad, dialog ? dialog.left + pad : pad);
-		const maxRight = Math.min(window.innerWidth - pad, dialog ? dialog.right - pad : window.innerWidth - pad);
-		let left = anchor.left;
-		if (left + menu.width > maxRight) left = Math.max(minLeft, maxRight - menu.width);
-		setPos({ top, left });
-		setVisible(true);
-	}, [anchor, triggerRef]);
-
-	// The panel grows after mount (usage readings arrive async, rows expand), so
-	// measure-once would leave it hanging off the screen.
-	useLayoutEffect(() => {
-		reposition();
-		const panel = menuRef.current;
-		if (!panel || typeof ResizeObserver === "undefined") return;
-		const observer = new ResizeObserver(reposition);
-		observer.observe(panel);
-		return () => observer.disconnect();
-	}, [reposition]);
-
 	const autoFocusKey = (rows.find((row) => row.isActive) ?? rows[0])?.key ?? null;
 
 	return createPortal(
@@ -461,10 +424,7 @@ function SwitcherPopover({
 			role="menu"
 			aria-label={title}
 			className="fixed z-[10000] glass-float rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-1.5 w-[25rem] max-w-[calc(100vw-1rem)]"
-			// Opacity, not `visibility`, hides the pre-measure frame: a
-			// visibility-hidden element cannot take focus, so autofocusing the
-			// active row silently did nothing.
-			style={{ top: pos.top, left: pos.left, opacity: visible ? 1 : 0 }}
+			style={position}
 			onClick={(e) => e.stopPropagation()}
 		>
 			<div className="px-3 pt-2 pb-2 mb-1 border-b border-edge">
@@ -594,54 +554,11 @@ function SwitcherPopover({
 	);
 }
 
-/** The dev3 harness accounts, kept current while `enabled`; null until read or when the read fails. */
-export function useHarnessAccounts(enabled: boolean): HarnessAccountsState | null {
-	const [state, setState] = useState<HarnessAccountsState | null>(null);
-	useEffect(() => {
-		if (!enabled) return;
-		let alive = true;
-		const load = () => {
-			Promise.resolve()
-				.then(() => api.request.listHarnessAccounts({}))
-				.then((next) => alive && setState(next), () => {});
-		};
-		load();
-		window.addEventListener("rpc:harnessAccountsChanged", load);
-		return () => {
-			alive = false;
-			window.removeEventListener("rpc:harnessAccountsChanged", load);
-		};
-	}, [enabled]);
-	return enabled ? state : null;
-}
-
-/** The account a dev3 launch with no pick runs on, as the host resolves it: the default, else the first signed in. */
-export function dev3LaunchAccount(state: HarnessAccountsState | null, value: string | null | undefined): HarnessAccountInfo | null {
-	if (!state) return null;
-	if (value) return state.accounts.find((account) => account.id === value) ?? null;
-	return dev3FallbackAccount(state.accounts, state.defaultId, (account) => account.signIns.length > 0);
-}
-
-/** An account a dev3 launch can run on: resolved as the host does, and signed in to at least one provider. */
-export function dev3AccountUsable(state: HarnessAccountsState | null, value: string | null | undefined): boolean {
-	return (dev3LaunchAccount(state, value)?.signIns.length ?? 0) > 0;
-}
-
-/**
- * True once the accounts are read and some dev3 row has none it could run on: launching it would only fail at its
- * first turn, so the dialog blocks it and the row's account line says why (review-2583 W5).
- */
-export function useDev3LaunchBlocked(rows: ReadonlyArray<{ agentId: string | null; accountId?: string | null }>): boolean {
-	const dev3Rows = rows.filter((row) => row.agentId === DEV3_AGENT_ID);
-	const state = useHarnessAccounts(dev3Rows.length > 0);
-	return state !== null && dev3Rows.some((row) => !dev3AccountUsable(state, row.accountId));
-}
-
 /** Opens the dev3 harness sign-in in place: no trip to Settings, so nothing in the dialog is lost. */
-export function useHarnessSignIn(): { open: (account: HarnessAccountInfo | null) => void; modal: ReactNode } {
+export function useHarnessSignIn(): { open: (account: Pick<HarnessAccountInfo, "id" | "label"> | null) => void; modal: ReactNode } {
 	const t = useT();
 	const [session, setSession] = useState<{ state: HarnessSignInState; accountLabel: string | null } | null>(null);
-	const open = useCallback((account: HarnessAccountInfo | null) => {
+	const open = useCallback((account: Pick<HarnessAccountInfo, "id" | "label"> | null) => {
 		api.request.openHarnessSignIn({ accountId: account?.id ?? null }).then(
 			(state) => setSession({ state, accountLabel: account?.label ?? null }),
 			(err) => toast.error(err instanceof Error ? err.message : String(err), { source: "settings" }),
@@ -653,30 +570,22 @@ export function useHarnessSignIn(): { open: (account: HarnessAccountInfo | null)
 	return { open, modal };
 }
 
-/**
- * dev3's own harness draws from its own accounts (Settings → Accounts → dev3 harness), never a terminal agent's. One
- * account per variant for its whole life, so there is no Auto; adding one signs in right here.
- */
-function Dev3AccountIndicator({ value, onSelect }: { value?: string | null; onSelect?: (accountId: string | null | undefined) => void }) {
+/** The dev3 account new launches start on, for the settings surfaces. A launch picks its own in `Dev3AccountField`. */
+function Dev3DefaultAccount() {
 	const t = useT();
 	const state = useHarnessAccounts(true);
 	const signIn = useHarnessSignIn();
 	const [anchor, setAnchor] = useState<DOMRect | null>(null);
 	const [busy, setBusy] = useState(false);
 	const buttonRef = useRef<HTMLButtonElement>(null);
-	const isLocal = !!onSelect;
 	const closePopover = useCallback(() => {
 		setAnchor(null);
 		buttonRef.current?.focus();
 	}, []);
-	const active = isLocal ? dev3LaunchAccount(state, value) : dev3LaunchAccount(state, undefined);
+	const active = state && dev3FallbackAccount(state.accounts, state.defaultId, (account) => account.signIns.length > 0);
 
 	async function select(account: HarnessAccountInfo) {
 		closePopover();
-		if (isLocal) {
-			onSelect?.(account.id);
-			return;
-		}
 		setBusy(true);
 		try {
 			await api.request.setDefaultHarnessAccount({ accountId: account.id });
@@ -714,7 +623,7 @@ function Dev3AccountIndicator({ value, onSelect }: { value?: string | null; onSe
 				aria-expanded={anchor !== null}
 				onClick={() => setAnchor(buttonRef.current?.getBoundingClientRect() ?? null)}
 				className="mt-1 flex items-center gap-1 max-w-full text-micro text-fg-3 hover:text-fg transition-colors"
-				title={t("launch.dev3AccountTooltip")}
+				title={t("launch.accountSwitcherTooltip")}
 			>
 				<HarnessIcon name="circle-user-round" className="size-3 shrink-0" />
 				<span title={email ? undefined : label} className={`truncate ${active ? "streamer-private" : ""}`} data-testid="dev3-account-label">
@@ -722,14 +631,6 @@ function Dev3AccountIndicator({ value, onSelect }: { value?: string | null; onSe
 				</span>
 				<HarnessIcon name="smallDown" className="size-[0.6875rem] shrink-0 text-fg-muted" />
 			</button>
-			{isLocal && state && !dev3AccountUsable(state, value) ? (
-				<p className="mt-0.5 text-micro text-danger" data-testid="dev3-account-needed">
-					{t("launch.dev3NeedsAccount")}{" "}
-					<button type="button" onClick={() => signIn.open(active)} className="underline underline-offset-2 hover:text-fg transition-colors">
-						{active ? t("launch.dev3SignIn") : t("settings.accountsAdd")}
-					</button>
-				</p>
-			) : null}
 			{anchor ? (
 				<SwitcherPopover
 					dev3
@@ -737,8 +638,8 @@ function Dev3AccountIndicator({ value, onSelect }: { value?: string | null; onSe
 					rows={rows}
 					busy={busy}
 					hint={t("launch.dev3AccountHint")}
-					title={isLocal ? t("launch.accountForLaunchTitle") : t("launch.accountActiveTitle")}
-					subtitle={isLocal ? t("launch.dev3AccountForLaunchSubtitle") : t("launch.accountGlobalSubtitle")}
+					title={t("launch.accountActiveTitle")}
+					subtitle={t("launch.accountGlobalSubtitle")}
 					onAddAccount={() => signIn.open(null)}
 					onClose={closePopover}
 					triggerRef={buttonRef}
@@ -750,12 +651,12 @@ function Dev3AccountIndicator({ value, onSelect }: { value?: string | null; onSe
 }
 
 /**
- * The account line under a launch picker, for every agent with accounts of its own: dev3's harness accounts, or the
- * claude/codex/omp/pi registries, keyed on the base command.
+ * The account line under a launch picker, for every agent with accounts of its own: dev3's default account (a dev3
+ * launch shows `Dev3AccountField` instead), or the claude/codex/omp/pi registries, keyed on the base command.
  */
 export default function AgentAccountIndicator(props: Parameters<typeof TerminalAgentAccountIndicator>[0]) {
 	return props.agent?.id === DEV3_AGENT_ID
-		? <Dev3AccountIndicator value={props.value} onSelect={props.onSelect} />
+		? <Dev3DefaultAccount />
 		: <TerminalAgentAccountIndicator {...props} />;
 }
 

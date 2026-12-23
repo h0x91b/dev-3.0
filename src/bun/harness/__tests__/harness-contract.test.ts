@@ -2617,7 +2617,7 @@ describe("a model picked together with its account", () => {
 
 describe("Auto, from a launch to the wire", () => {
 	type Launch = [string[] | string, string[]];
-	const auto = () => output<{ unread: string; pins: Launch; readings: (string[] | null)[]; lowest: Launch; burst: Launch; mixed: Launch; spent: Launch; none: Launch; signedInAgain: object; removed: string; stored: string[] }>("account-auto");
+	const auto = () => output<{ unread: string; pins: Launch; readings: (string[] | null)[]; lowest: Launch; unreliable: Record<"old" | "reset" | "untracked" | "pinnedUnmeasured", Launch>; burst: Launch; mixed: Launch; spent: Launch; none: Launch; signedInAgain: object; removed: string; stored: string[] }>("account-auto");
 	const [ONE, TWO] = ["sk-ant-oat01-one claude-opus-5-6", "sk-ant-oat01-two claude-opus-5-6"];
 
 	it("guesses nothing while no compatible subscription has a reading", () => {
@@ -2633,6 +2633,12 @@ describe("Auto, from a launch to the wire", () => {
 
 	it("starts on the subscription with the most room, whatever the accounts are called", () => {
 		expect(auto().lowest).toEqual([["two"], [TWO]]);
+	});
+
+	it("sends nothing on usage that is old, reset since or not kept, while a pinned account still runs", () => {
+		const { old, reset, untracked, pinnedUnmeasured } = auto().unreliable;
+		for (const refused of [old, reset, untracked]) expect(refused).toEqual([expect.stringMatching(/no recent usage.*does not guess/), []]);
+		expect(pinnedUnmeasured).toEqual([["two"], [TWO]]);
 	});
 
 	it("spreads variants that start together", () => {
