@@ -441,6 +441,11 @@ describe("SubagentCard: Restart", () => {
 		expect(screen.queryByText(/No worker could run/)).toBeNull();
 	});
 
+	it("names a refusal in the user's words, with the time its provider gave", () => {
+		render(resultCard(failed({ error: "429 {\"type\":\"usage_limit_reached\"}" }, { failure: { kind: "usage-limit", provider: "anthropic", credential: "oauth", phase: "before-reply", retryAt: "2099-01-05T10:00:00.000Z" } })));
+		expect(screen.getByTestId("harness-subagent-error")).toHaveTextContent(/^Claude usage limit reached\. Try again after .+\.$/);
+	});
+
 	it("sends one request for two quick clicks, and stays spent once the host has it", async () => {
 		const { rerender } = render(withRestarted([], failed()));
 		fireEvent.click(button());

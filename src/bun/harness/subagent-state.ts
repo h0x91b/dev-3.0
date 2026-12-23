@@ -6,6 +6,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HarnessSubagentPart } from "../../shared/harness-conversation";
+import { readProviderFailure } from "../../shared/harness-provider-failure";
 import { inboxLedgerState } from "./inbox";
 import { currentConversation, type LedgerRecord, returnedSteers } from "./ledger";
 import { DEV3_INSTANCE, pidAlive } from "./lock";
@@ -176,12 +177,13 @@ export function subagentPart(dir: string, child: SubagentNotice["child"]): Harne
 	const { details } = child.end;
 	const subagent = subagentSummary(details, undefined);
 	if (!subagent) return null;
+	const failure = readProviderFailure(details.failure);
 	return {
 		kind: "subagent",
 		handle: child.handle,
 		toolCallId: child.toolCallId,
 		// From the ledger alone: a stored session cannot name an account.
-		subagent: { ...subagent, ...(details.route ? { route: details.route } : {}), ...(details.problem ? { problem: details.problem } : {}) },
+		subagent: { ...subagent, ...(details.route ? { route: details.route } : {}), ...(details.problem ? { problem: details.problem } : {}), ...(failure ? { failure } : {}) },
 		answer: visibleClip(readSubagentAnswer(dir, child.sessionId), TOOL_TEXT_LIMIT),
 		...(details.stopCause ? { stopCause: details.stopCause } : {}),
 		...(details.error ? { error: visibleClip(details.error, 500) } : {}),

@@ -50,7 +50,7 @@ export const subagentRoutesOf = (ids: ChatIds, extensionSet: string, asked: (rol
 		prepare: (spawn, signal) => subagentRouting.prepare(chat, spawn, signal),
 		open: (route, role) => subagentRouting.open(route, role, extensionSet),
 		unused: (childId) => subagentRouting.unused(childId),
-		failed: (route, error) => subagentRouting.failed(route, error),
+		failed: (route, end) => subagentRouting.failed(route, end),
 	};
 };
 

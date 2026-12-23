@@ -16,6 +16,7 @@ import { SubagentStateMark } from "./SubagentStateMark";
 import { effortLabelKey } from "./effort-labels";
 import { RestartSubagentButton } from "./RestartSubagentButton";
 import { StopSubagentButton } from "./StopSubagentButton";
+import { failureText, providerFailureHint } from "./provider-failure";
 import { ROLE_NAME, RouteProblemText } from "./subagent-roles";
 import { isSubagentRole, type SubagentRoute } from "../../shared/harness-subagent-roles";
 import { useSubagentLive, type SubagentLiveTool } from "./subagent-live";
@@ -155,7 +156,9 @@ function joinedTools(stored: StoredTool[] | null, live: SubagentLiveTool[]): (St
 /** Everything the card and its details show about one child, live or stored; `wantSteps` reads its stored steps. */
 function useSubagentView({ id, args, result, state, projectId, taskId, subagentId: childId, phase, elsewhere, route, part }: SubagentCardProps, wantSteps: (cardKey: string) => boolean) {
 	const t = useT();
+	const [locale] = useLocale();
 	const summary = part?.subagent ?? result?.subagent;
+	const failure = summary?.failure;
 	const subagentId = summary?.subagentId ?? childId;
 	const live = useSubagentLive(projectId, taskId, subagentId);
 	// One name for the card from its first render on. A call id repeats only across messages, which the item scope tells apart (review 2684 delta W1).
@@ -197,7 +200,8 @@ function useSubagentView({ id, args, result, state, projectId, taskId, subagentI
 		answer: part ? part.answer.trim() : result?.text ? subagentAnswer(result.text) : "",
 		// What a stopped one says is for its agent.
 		problem: verdict === "stopped" ? undefined : summary?.problem,
-		error: verdict === "stopped" ? undefined : part?.error,
+		// The other hints speak of the chat's own message; when to try again holds for a subagent too.
+		error: verdict === "stopped" ? undefined : [failureText(t, { failure, error: part?.error }), failure?.retryAt && providerFailureHint(t, locale, failure)].filter(Boolean).join(". "),
 	};
 }
 
@@ -272,7 +276,7 @@ function SubagentFacts({ view }: { view: SubagentView }) {
 	);
 }
 
-/** Why it ended without its answer: in the user's language when no account could run it, else the provider's own words. */
+/** Why it ended without its answer: in the user's language where dev3 knows, else the provider's own words. */
 function SubagentFailure({ view: { problem, error } }: { view: SubagentView }) {
 	if (!problem && !error) return null;
 	return <p className="min-w-0 whitespace-pre-wrap break-words text-xs text-danger-strong" data-testid="harness-subagent-error">{problem ? <RouteProblemText problem={problem} /> : error}</p>;

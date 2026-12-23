@@ -16,6 +16,7 @@ import { API_KEY_SPEND_PROVIDER, SUBSCRIPTION_SPEND_PROVIDER } from "./edit";
 import { NO_CONTEXT_CHOICES } from "../../shared/harness-context-choices";
 import { CHAT_IMAGE_REF } from "../../shared/harness-chat-images";
 import { type HarnessPromptImage, MAX_PROMPT_IMAGES } from "../../shared/harness-conversation";
+import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
 import { isSubagentRole, type RouteProblem, SUBAGENT_ROLES, type SubagentRoute } from "../../shared/harness-subagent-roles";
 
 export const READ_ONLY_ROLES: ReadonlySet<HarnessSubagentRole> = new Set(["scout", "vision"]);
@@ -101,6 +102,8 @@ export interface SubagentDetails {
 	/** Why it stopped early, when it did. `user-aborted`: the user stopped this one; `cancelled`: everything was stopped. */
 	stopCause?: "wall-deadline" | "idle-deadline" | "cancelled" | "user-aborted";
 	error?: string;
+	/** Why the provider did not answer, when that is what `error` is about. */
+	failure?: HarnessProviderFailure;
 	usage: HarnessTurnUsage;
 	/** From the moment the child got its slot. */
 	durationMs: number;

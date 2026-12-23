@@ -29,7 +29,7 @@ The strip shows a subagent as "Getting ready" while its route is being settled. 
 ## Risks
 
 - Every choice is one more thing that can go stale: a removed account or a withdrawn model shows up as a failed subagent, not earlier.
-- A refusal of the account is recognised from the provider's error text, so an unusual wording is treated as an ordinary failure.
+- Whether a provider refused the account comes from dev3's own record of the failure (`provider-auth-recovery`): a rejected sign-in, denied access or a used-up limit. A rate limit or a failed renewal passes, so the same account is tried again. Only an end without that record is judged by its text, where an unusual wording counts as an ordinary failure.
 
 ## Alternatives considered
 

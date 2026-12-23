@@ -235,15 +235,17 @@ describe("SubagentDesk routes", () => {
 	});
 
 	it("reports a provider's refusal of the route, and what the provider says of the account's limits", async () => {
-		const { launch, tick, turns, limitsSeen } = setup();
+		const { launch, tick, turns, limitsSeen, ends } = setup();
 		const failed = vi.fn();
 		launch("spent", {}, { routes: { prepare: async () => ({ ok: true, route: RED, images: [] }), failed } });
 		await tick();
 		turns[0].emit({ type: USAGE_LIMITS_EVENT });
-		turns[0].finish({ outcome: "error", error: "429 quota exceeded" });
+		const failure = { kind: "usage-limit", provider: "fake", credential: "oauth", phase: "before-reply" } as const;
+		turns[0].finish({ outcome: "error", error: "429 quota exceeded", failure });
 		await tick();
 		expect(limitsSeen).toEqual([`red ${USAGE_LIMITS_EVENT}`]);
-		expect(failed).toHaveBeenCalledWith(RED, "429 quota exceeded");
+		expect(failed).toHaveBeenCalledWith(RED, expect.objectContaining({ error: "429 quota exceeded", failure }));
+		expect(ends()[0].details.failure).toEqual(failure);
 	});
 });
 

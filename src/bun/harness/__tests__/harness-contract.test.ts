@@ -3110,7 +3110,7 @@ describe("subagents by role, each on the account the user chose (H13b)", () => {
 			afterCancel: { ended: string[]; waiting: string[]; sheets: number }; told: string; problems: object[]; queued: string[]; ranOn: Ran; scouts: number; leaks: number; parentOn: string[]; routes: string[]; toldAccount: boolean;
 		};
 		directions: { own: Ran; other: Ran; from: string[] };
-		unavailable: { gone: Record<string, { outcome: string; problem: object | null }>; goneOn: Ran; spent: Record<string, string>; spentOn: string[]; wasRefused: string[] };
+		unavailable: { gone: Record<string, { outcome: string; problem: object | null }>; goneOn: Ran; spent: Record<string, string>; spentOn: string[]; wasRefused: string[]; spentFailure: string[] };
 		vision: { on: Ran; seen: boolean; hidden: boolean; leaks: boolean; tools: Record<string, string[]>; wrote: string[]; ended: Record<string, string> };
 		asks: { first: string; second: string; decided: boolean; ran: string; notRun: string[]; on: Ran };
 		restart: { clicks: boolean[]; sheet: object[]; work: string; on: Ran; routes: string[]; defaults: (string | null)[]; stale: boolean; second: boolean; started: number; restarted: number; rows: string[] };
@@ -3167,7 +3167,7 @@ describe("subagents by role, each on the account the user chose (H13b)", () => {
 	});
 
 	it("reports a spent quota as that job's own failure, with no try on another account", () => {
-		expect(out().unavailable).toMatchObject({ spent: { "job broke": "error", "job fine": "settled" }, spentOn: ["blue"], wasRefused: ["blue"] });
+		expect(out().unavailable).toMatchObject({ spent: { "job broke": "error", "job fine": "settled" }, spentOn: ["blue"], wasRefused: ["blue"], spentFailure: ["job broke: usage-limit 402 before-reply"] });
 	});
 
 	it("gives vision on another account the image its parent named, and nothing else of the chat", () => {

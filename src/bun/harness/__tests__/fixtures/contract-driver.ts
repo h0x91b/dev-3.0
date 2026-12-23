@@ -4286,7 +4286,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 						const chat = { id: taskId, choices: async () => ({}), saveChoices: async () => {}, images: async () => ({ images: [] }), setupChanged: () => {} };
 						return {
 							prepare: (spawn, signal) => routing.prepare(chat, spawn, signal), open: (route, role) => routing.open(route, role, extensionSet),
-							unused: (childId) => routing.unused(childId), failed: (route, error) => routing.failed(route, error),
+							unused: (childId) => routing.unused(childId), failed: (route, end) => routing.failed(route, end),
 						};
 					},
 					userSpoke: (chatId) => routing.userSpoke(chatId),

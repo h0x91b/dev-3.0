@@ -131,7 +131,7 @@ function chat(scenario: string, on: AccountId, script: Script, limits: Partial<S
 				};
 				return {
 					prepare: (job, signal) => routing.prepare(routed, job, signal), open: (route, role) => routing.open(route, role, extensionSet),
-					unused: (id) => routing.unused(id), failed: (route, error) => routing.failed(route, error),
+					unused: (id) => routing.unused(id), failed: (route, end) => routing.failed(route, end),
 				};
 			},
 			userSpoke: (id) => routing.userSpoke(id),
@@ -268,6 +268,7 @@ const live: Record<string, () => Promise<unknown>> = {
 		return {
 			gone: Object.fromEntries((await it.results()).map((part) => [part.subagent.label, { outcome: part.subagent.outcome, problem: part.subagent.problem ?? null }])), goneOn: ranOn("gone"),
 			spent: Object.fromEntries((await spent.results()).map((part) => [part.subagent.label, part.subagent.outcome])), spentOn: [...new Set(childRequests("spent").filter(({ name }) => name === "broke").map(({ account }) => account))], wasRefused,
+			spentFailure: (await spent.results()).flatMap((part) => (part.subagent.failure ? [`${part.subagent.label}: ${part.subagent.failure.kind} ${part.subagent.failure.status} ${part.subagent.failure.phase}`] : [])),
 		};
 	},
 

@@ -22,11 +22,15 @@ import {
 	type SubagentSetupItem,
 } from "../../shared/harness-subagent-roles";
 import { createLogger } from "../logger";
+import type { HarnessProviderFailureKind } from "../../shared/harness-provider-failure";
 import type { HarnessAccountWorker } from "./account-worker";
+import type { HarnessTurnResult } from "./protocol";
 
 const log = createLogger("subagent-routing");
 
 /** The provider refused the account itself, not this request: another try on it now fails the same way. */
+const ACCOUNT_REFUSALS: ReadonlySet<HarnessProviderFailureKind> = new Set(["sign-in", "access", "usage-limit"]);
+/** The same, for an end dev3 could not classify. */
 const ACCOUNT_REFUSED = /\b(?:usage limit|quota exceeded|insufficient[_ ]quota|out of budget|billing|40[123]|unauthorized|forbidden|not signed in)\b/i;
 
 /** What Auto must find an account for. */
@@ -43,7 +47,8 @@ export interface AutoAccounts {
 	/** Never an account that pays by API key. */
 	pick: (request: AutoRequest) => Promise<{ ok: true; accountId: string } | { ok: false; why: "no-account" | "limits" | "no-reading" | "unread-models"; earliestResetAt: number | null }>;
 	release: (reservationKey: string) => void;
-	noteRefused: (accountId: string, provider: string) => void;
+	/** `untilMs`: when the provider said it may be asked again. */
+	noteRefused: (accountId: string, provider: string, untilMs?: number | null) => void;
 	isRefused: (accountId: string, provider: string) => boolean;
 }
 
@@ -78,6 +83,7 @@ export interface SubagentSpawn {
 	replaces?: { id: string; route?: SubagentRoute };
 }
 
+export type SubagentFailedEnd = Pick<HarnessTurnResult, "error" | "failure">;
 export type RouteFailure = "cancelled" | "unavailable" | "images";
 export type PreparedSubagent = { ok: true; route: SubagentRoute; images: HarnessPromptImage[] } | { ok: false; code: RouteFailure; message: string; problem?: RouteProblem };
 export type OpenedRoute = { ok: true; worker: HarnessAccountWorker } | { ok: false; code: "unavailable"; message: string; problem: RouteProblem };
@@ -176,8 +182,8 @@ export class SubagentRouting {
 	}
 
 	/** A subagent failed: a refusal of the account itself keeps Auto and a restart away from it for a while. */
-	failed(route: SubagentRoute, error: string): void {
-		if (ACCOUNT_REFUSED.test(error)) this.deps.auto.noteRefused(route.accountId, route.model.provider);
+	failed(route: SubagentRoute, { failure, error }: SubagentFailedEnd): void {
+		if (failure ? ACCOUNT_REFUSALS.has(failure.kind) : ACCOUNT_REFUSED.test(error ?? "")) this.deps.auto.noteRefused(route.accountId, route.model.provider, failure?.retryAt ? Date.parse(failure.retryAt) : null);
 	}
 
 	/** A subagent with a route that never started: Auto may give its account to another. */

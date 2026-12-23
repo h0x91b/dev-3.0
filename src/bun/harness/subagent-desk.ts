@@ -20,7 +20,7 @@ import { DEV3_INSTANCE } from "./lock";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT, SUBAGENT_DIR, SUBAGENT_EVENT_TASK_CHARS, USAGE_LIMITS_EVENT } from "./protocol";
 import { lostSubagentResults, subagentAlive, subagentAnswerFile, type SubagentRecord, subagentState } from "./subagent-state";
 import type { HarnessSubagentRole, RouteProblem, SubagentRoute } from "../../shared/harness-subagent-roles";
-import type { OpenedRoute, PreparedSubagent, SubagentSpawn } from "./subagent-routing";
+import type { OpenedRoute, PreparedSubagent, SubagentFailedEnd, SubagentSpawn } from "./subagent-routing";
 import { DEFAULT_SUBAGENT_LIMITS, type HarnessSubagentCall, type HarnessSubagentReply, MAX_OUTSTANDING_SUBAGENTS, MAX_RUNNING_SUBAGENTS, NO_USAGE, type SubagentDetails, routedRequest, subagentHandle, subagentLabel, type SubagentLimits, subagentRequest, subagentSessionId, subagentWallMs } from "./subagents";
 import { clipToolArgs, subagentUsage, toolProgressTail, toolResultView } from "./tool-view";
 import { ToolProgress } from "./tool-progress";
@@ -48,7 +48,8 @@ export interface SubagentRoutes {
 	open: (route: SubagentRoute, role: HarnessSubagentRole) => Promise<OpenedRoute>;
 	/** A child that never started gives back what Auto kept for it. */
 	unused: (childId: string) => void;
-	failed: (route: SubagentRoute, error: string) => void;
+	/** Its provider turned a child away, or its turn failed otherwise. */
+	failed: (route: SubagentRoute, end: SubagentFailedEnd) => void;
 	/** The user's context limits of the account a child runs on. */
 	contextLimits: (accountId: string) => HarnessTurnRequest["contextLimits"];
 }
@@ -361,7 +362,7 @@ export class SubagentDesk {
 		const beganAt = child.beganAt ?? now;
 		const deadline = result.stopCause === "wall-deadline" || result.stopCause === "idle-deadline" ? result.stopCause : undefined;
 		const settled = result.outcome === "settled";
-		if (child.route && result.outcome === "error" && result.error && !child.problem) child.routes.failed(child.route, result.error);
+		if (child.route && result.outcome === "error" && !child.problem) child.routes.failed(child.route, result);
 		const details: SubagentDetails = {
 			subagentId: child.id, toolCallId: child.toolCallId, label: child.label, role: child.role,
 			...(child.route ? { ...routeNames(child.route), route: child.route } : {}), ...(child.problem ? { problem: child.problem } : {}),
@@ -370,7 +371,7 @@ export class SubagentDesk {
 			outcome: result.outcome,
 			// It finished before the stop reached it: that is what happened.
 			...(settled ? {} : child.stop ? { stopCause: child.stop.cause } : deadline ? { stopCause: deadline } : {}),
-			...(result.error && !settled ? { error: clip(result.error, 2_000) } : {}),
+			...(result.error && !settled ? { error: clip(result.error, 2_000) } : {}), ...(result.failure && !settled ? { failure: result.failure } : {}),
 			usage: result.usage ?? NO_USAGE,
 			durationMs: Math.round(now - beganAt),
 			queuedMs: Math.round(beganAt - child.queuedAt),

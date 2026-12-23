@@ -1,3 +1,4 @@
+import type { HarnessProviderFailure } from "../../../shared/harness-provider-failure";
 import { describe, expect, it } from "vitest";
 import type { HarnessComposerAccount, HarnessModelOption } from "../../../shared/harness-conversation";
 import type { SubagentRoleChoices, SubagentRoute, SubagentSetupItem } from "../../../shared/harness-subagent-roles";
@@ -20,6 +21,7 @@ function setup(options: { shared?: SubagentRoleChoices; chat?: SubagentRoleChoic
 		models: { claude: [opusOption], gpt: [terraOption] } as Record<string, HarnessModelOption[]>,
 		shared: options.shared ?? {},
 		refused: new Set<string>(),
+		until: [] as (number | null | undefined)[],
 		released: [] as string[],
 		opened: [] as [string, string][],
 	};
@@ -35,7 +37,10 @@ function setup(options: { shared?: SubagentRoleChoices; chat?: SubagentRoleChoic
 		auto: {
 			pick: options.auto ?? (async () => ({ ok: false, why: "no-account", earliestResetAt: null })),
 			release: (key) => state.released.push(key),
-			noteRefused: (id, provider) => state.refused.add(`${id}:${provider}`),
+			noteRefused: (id, provider, untilMs) => {
+				state.refused.add(`${id}:${provider}`);
+				state.until.push(untilMs);
+			},
 			isRefused: (id, provider) => state.refused.has(`${id}:${provider}`),
 		},
 	});
@@ -256,7 +261,7 @@ describe("a restarted subagent", () => {
 
 	it("asks for a one-time replacement when the provider refused the account, and changes no setting", async () => {
 		const { routing, routed, state, chat } = setup({ shared: { worker: gpt } });
-		routing.failed(failed, "You have hit your usage limit");
+		routing.failed(failed, { error: "You have hit your usage limit" });
 		const waiting = routing.prepare(routed, spawn("2", "worker", { replaces: { id: "1", route: failed } }));
 		await settle();
 		expect(routing.setup("chat-a")).toMatchObject([{ key: "attempt:1", replaces: { problem: { code: "refused" }, current: { accountId: "gpt" } } }]);
@@ -265,9 +270,26 @@ describe("a restarted subagent", () => {
 		expect([state.shared.worker?.accountId, chat.choices]).toEqual(["gpt", {}]);
 	});
 
+	const refusal = (kind: HarnessProviderFailure["kind"], rest = {}): HarnessProviderFailure => ({ kind, provider: "openai-codex", credential: "oauth", phase: "before-reply", ...rest });
+
+	it.each(["sign-in", "access", "usage-limit"] as const)("asks for a replacement after dev3 classified the end as %s, whatever its words", async (kind) => {
+		const { routing, routed, state } = setup();
+		routing.failed(failed, { error: "try something else", failure: refusal(kind, { retryAt: "2026-12-23T19:00:00.000Z" }) });
+		void routing.prepare(routed, spawn("2", "worker", { replaces: { id: "1", route: failed } }));
+		await settle();
+		expect(routing.setup("chat-a")).toMatchObject([{ replaces: { problem: { code: "refused" } } }]);
+		expect(state.until).toEqual([Date.parse("2026-12-23T19:00:00.000Z")]);
+	});
+
+	it.each(["rate-limit", "renewal", "account-changed"] as const)("tries the same account after %s, which passes, even when the words sound final", async (kind) => {
+		const { routing, routed } = setup();
+		routing.failed(failed, { error: "401 unauthorized", failure: refusal(kind) });
+		expect(await routing.prepare(routed, spawn("2", "worker", { replaces: { id: "1", route: failed } }))).toMatchObject({ ok: true, route: { accountId: "gpt" } });
+	});
+
 	it("runs on its own route again after a failure that says nothing about the account", async () => {
 		const { routing, routed } = setup();
-		routing.failed(failed, "the connection was reset");
+		routing.failed(failed, { error: "the connection was reset" });
 		expect(await routing.prepare(routed, spawn("2", "worker", { replaces: { id: "1", route: failed } }))).toMatchObject({ ok: true });
 	});
 });

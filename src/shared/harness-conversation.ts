@@ -132,6 +132,8 @@ export interface HarnessSubagentSummary {
 	route?: SubagentRoute;
 	/** Why nobody could run it. */
 	problem?: RouteProblem;
+	/** Why its provider did not answer. */
+	failure?: HarnessProviderFailure;
 	outcome: HarnessTurnOutcome;
 	usage: HarnessSubagentUsage;
 	durationMs: number;
