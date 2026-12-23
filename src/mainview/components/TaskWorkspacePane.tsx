@@ -219,6 +219,7 @@ function TaskWorkspacePane({
 									hibernated={asleep}
 									review={task?.review}
 									onWake={wake}
+									shown={!joined.selected}
 								/>
 							</TerminalCompanion>
 						)}

@@ -634,7 +634,9 @@ async function tmuxCloseWindow(params: { taskId: string; windowId?: string; forc
 	if (!target || !windowIds.has(target)) return notFound;
 	if (windowIds.size <= 1 && !(task && terminalIsSecondary(task))) return { closed: false, reason: "lastWindow" };
 	const panes = rows.filter((row) => row.windowId === target);
-	if (!params.force && panes.some((row) => row.agent)) return { closed: false, reason: "agentWindow", windowId: target };
+	// The record too: a wrapper-launched pane carries no agent tag until its first message.
+	const recorded = new Set(task?.sessionState?.panes.flatMap((pane) => (pane.paneId && !pane.parked ? [pane.paneId] : [])));
+	if (!params.force && panes.some((row) => row.agent || recorded.has(row.paneId))) return { closed: false, reason: "agentWindow", windowId: target };
 
 	try {
 		await tmux.killWindow(target, { socket });

@@ -84,12 +84,14 @@ function attempt(box: HTMLTextAreaElement | null, from: Element | null): Attempt
 /**
  * Called by the chat's view, keyed by its conversation: `ready` once its conversation is read. Waits for the box
  * when it is not there yet, and gives the entry up the moment the user clicks anywhere or focus moves elsewhere.
+ * `shown` false means mounted out of sight; showing it again is an entry under the same rules.
  */
-export function useComposerEntryFocus(conversationKey: string, input: RefObject<HTMLTextAreaElement | null>, ready: boolean): void {
+export function useComposerEntryFocus(conversationKey: string, input: RefObject<HTMLTextAreaElement | null>, ready: boolean, shown = true): void {
 	const entry = useRef<{ from: Element | null; until: number; settle: () => void } | null>(null);
 	const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
 	useLayoutEffect(() => {
+		if (!shown) return;
 		const now = performance.now();
 		const asked = (requested.get(conversationKey) ?? Number.NEGATIVE_INFINITY) >= now;
 		const opened = now - lastGesture.at <= ENTRY_GESTURE_MS && lastGesture.within !== harnessOwnerTaskId(conversationKey);
@@ -118,7 +120,7 @@ export function useComposerEntryFocus(conversationKey: string, input: RefObject<
 		document.addEventListener("pointerdown", onPointer, true);
 		document.addEventListener("focusin", onFocus, true);
 		return stop;
-	}, [conversationKey]);
+	}, [conversationKey, shown]);
 
 	useEffect(() => {
 		if (!ready || !entry.current || timer.current) return;

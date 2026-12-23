@@ -145,6 +145,18 @@ describe("chat tabs and the composer", () => {
 		expect(document.activeElement).toBe(document.body);
 	});
 
+	it("focuses a dev3 task's conversation on the first click back from its terminal tab", async () => {
+		render(workspace({ ...task, agentId: DEV3_AGENT_ID, harnessChats: undefined, sessionState: { panes: [{ ...task.sessionState!.panes[0], paneId: "%5", main: false }] } }));
+		await screen.findByRole("tab", { name: /^dev3 Agent/ });
+		// Mounted behind the terminal, as it stays while the user works there.
+		await waitFor(() => expect(composer()).not.toBeNull());
+		clickTab("Terminal");
+		expect(composer()).not.toHaveFocus();
+
+		clickTab("dev3 Agent");
+		await waitFor(() => expect(composer()).toHaveFocus());
+	});
+
 	it("still focuses a chat the user launches, even right after working in another chat of the task", async () => {
 		mount();
 		await screen.findByRole("tab", { name: /^dev3 Agent 1/ });

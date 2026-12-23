@@ -284,9 +284,9 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 	const divider = <span key="divider" aria-hidden="true" data-tab-divider="" className="mx-1 h-4 w-px shrink-0 bg-edge" />;
 
 	return (
-		<div className="flex min-w-0 shrink-0 items-center gap-1 border-b border-edge bg-glass-panel px-2 py-1">
+		<div className="flex min-w-0 shrink-0 flex-wrap items-center gap-1 border-b border-edge bg-glass-panel px-2 py-1">
 			{/* The strip's own padding keeps focus outlines clear of its scroll clip. */}
-			<div className="-m-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden p-1 window-nav-scroll">
+			<div className="-m-1 flex min-w-0 grow shrink basis-60 items-center gap-1 overflow-x-auto overflow-y-hidden p-1 window-nav-scroll">
 				<div
 					ref={strip.listRef}
 					role="tablist"
@@ -301,7 +301,7 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 				{canOpenWindow && <NewWindowButton onClick={openWindow} className={ROUND_TOUCH_TARGET} />}
 			</div>
 			{(canStop || canPromote) && (
-				<div className="flex shrink-0 items-center gap-1">
+				<div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
 					{canStop && (
 						<button type="button" disabled={pending || stopSent} className={`${ACTION} text-danger hover:bg-danger/10`} onClick={() => void stop()}>
 							{t("harness.stopFormer")}

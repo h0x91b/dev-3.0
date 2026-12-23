@@ -6,9 +6,9 @@ import { ENTRY_GESTURE_MS, ENTRY_TTL_MS, _noteGestureForTests, _resetComposerEnt
 const touch = vi.hoisted(() => ({ primary: false }));
 vi.mock("../../utils/platform", async (importOriginal) => ({ ...(await importOriginal<object>()), isTouchPrimary: () => touch.primary }));
 
-function Chat({ id = "t1", ready, disabled = false, question = false }: { id?: string; ready: boolean; disabled?: boolean; question?: boolean }) {
+function Chat({ id = "t1", ready, disabled = false, question = false, shown }: { id?: string; ready: boolean; disabled?: boolean; question?: boolean; shown?: boolean }) {
 	const input = useRef<HTMLTextAreaElement>(null);
-	useComposerEntryFocus(id, input, ready);
+	useComposerEntryFocus(id, input, ready, shown);
 	return (
 		<div data-task-workspace="t1">
 			<p data-testid="transcript">An earlier reply</p>
@@ -155,6 +155,33 @@ describe("composer focus on entering a dev3 chat", () => {
 		enter(<Chat id="t2" ready />);
 		expect(box()).not.toHaveFocus();
 		menu.remove();
+	});
+
+	it("counts a chat kept mounted out of sight as entered when it is shown again, under the same rules", () => {
+		const page = (shown: boolean) => <Page chat={<Chat ready shown={shown} />} />;
+		_noteGestureForTests();
+		const view = render(page(false));
+		expect(document.activeElement).toBe(document.body);
+		_noteGestureForTests();
+		view.rerender(page(true));
+		expect(box()).toHaveFocus();
+		box().blur();
+		view.rerender(page(true));
+		expect(document.activeElement).toBe(document.body);
+
+		view.rerender(page(false));
+		const dialog = document.createElement("div");
+		dialog.setAttribute("aria-modal", "true");
+		document.body.append(dialog);
+		_noteGestureForTests();
+		view.rerender(page(true));
+		expect(document.activeElement).toBe(document.body);
+		dialog.remove();
+
+		view.rerender(page(false));
+		_noteGestureForTests(performance.now() - ENTRY_GESTURE_MS - 50);
+		view.rerender(page(true));
+		expect(document.activeElement).toBe(document.body);
 	});
 
 	it("leaves a waiting question to the user instead of typing beside it", () => {

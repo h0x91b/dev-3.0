@@ -6,7 +6,7 @@ A task with dev3 chats and a terminal, or a dev3 task that terminal agents joine
 
 ## Decision
 
-`TaskTabs` is the one row: chats and tmux windows are siblings, the group that leads the task first. The window tab, `+`, menu and rename live in `window-tabs.tsx`, shared with `TerminalWindowNav`. The row owns `useTmuxWindows`, so a poll re-renders only the row; `TaskTerminal workspaceTabs` draws its children with no window bar and no poll, at the same tree position. Arrows move focus and Enter activates, for chats too.
+`TaskTabs` is the one row: chats and tmux windows are siblings, the group that leads the task first. The window tab, `+`, menu and rename live in `window-tabs.tsx`, shared with `TerminalWindowNav`. The row owns `useTmuxWindows`, so a poll re-renders only the row; `TaskTerminal workspaceTabs` draws its children with no window bar and no poll, at the same tree position. Arrows move focus and Enter activates, for chats too. On a narrow row the terminal's actions wrap to a second line, so the tabs keep the full width.
 
 The terminal's actions, its Primary badge, ✦ and the window names follow the main pane (`TmuxWindowEntry.paneIds`), not the home window: home follows the agent pane last focused, so Stop agent could sit on another agent's tab.
 
