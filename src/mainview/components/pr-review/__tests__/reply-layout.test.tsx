@@ -24,10 +24,11 @@ function cells(container: HTMLElement) {
 // It gets `:is()` with combinators wrong, so the nested `&` is expanded to one selector per parent.
 const css = readFileSync(join(__dirname, "../reply-layout.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 function tableFloorSelector() {
-	const blocks = /([^{}]+)\{\s*& > \* \{/.exec(css);
-	const floor = /(& >[^{}]+)\{\s*min-width:\s*min\(100%,\s*48rem\);\s*\}/.exec(css);
-	if (!blocks || !floor) throw new Error("no 48rem table floor in reply-layout.css");
-	return blocks[1].split(",").map((parent) => floor[1].trim().replace("&", parent.trim())).join(", ");
+	// Only whole rules are skipped, so the match leaves neither the container nor the block that holds `& > *`.
+	const rule = /@container harness-chat \(min-width: 100rem\) \{(?:[^{}]*\{(?:[^{}]|\{[^{}]*\})*\})*?([^{}]+)\{\s*& > \* \{[^{}]*\}(?:\s*&[^{}]*\{[^{}]*\})*?\s*(& >[^{}]+)\{\s*min-width:\s*min\(100%,\s*48rem\);\s*\}/.exec(css);
+	if (!rule) throw new Error("no 48rem table floor in reply-layout.css");
+	const [, parents, floor] = rule;
+	return parents.split(",").map((parent) => floor.trim().replace("&", parent.trim())).join(", ");
 }
 
 describe("wide harness reply layout", () => {

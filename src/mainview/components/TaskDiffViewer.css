@@ -257,8 +257,8 @@
 .dev3-reply-md li + li {
 	margin-top: 0.1875rem;
 }
-/* The column spans a wide pane (harness/column.ts): prose keeps a readable measure, a frame starts at that
-   measure and grows to the column only when its code or columns need it, then scrolls inside.
+/* The column spans a wide pane (harness/column.ts): prose keeps a readable measure, a frame starts there and grows
+   only as its code or columns need, then scrolls inside; on a wide pane a short-value table hugs (reply-layout.css).
    While a reply streams, Streamdown wraps each block in a bare div, one level deeper. */
 .dev3-reply-md > * > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6),
 .dev3-reply-md > * > div:not([class]) > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) {
@@ -411,7 +411,7 @@
 	border-radius: 0.625rem;
 	box-shadow: 0 0 0 1px rgb(var(--border-default) / 0.55);
 }
-/* The child selector outranks the task description rule that squares this box. */
+/* The frame's class is here for specificity: a task description rule squares this box otherwise. */
 .dev3-reply-md .dev3-reply-table > .dev3-reply-table-scroll {
 	overflow-x: auto;
 	border-radius: inherit;
