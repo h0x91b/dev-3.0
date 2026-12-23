@@ -92,6 +92,7 @@ import { findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFil
 import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../../shared/harness-history-search";
 import { cancelHistorySearch, searchHistory } from "./history-search";
 import { BUNDLED_PI_SESSION_VERSION, readSessionHeaderVersion, versionRefusal } from "./versions";
+import type { HarnessProgressCadence } from "../../shared/harness-progress";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { clipBoardsWhole } from "../../shared/clip-boards-whole";
@@ -175,6 +176,8 @@ interface TaskTurn {
 	planned?: PlannedRestart;
 	/** Started by the user's words in discussion or question cards alone. */
 	fromCards?: boolean;
+	/** Started by messages in discussions alone: its answers go to their cards, so nothing in the chat itself is due. */
+	discussing?: boolean;
 	/** The agent ended a step with its reply in the main conversation, and nothing but discussions came after it. */
 	replied?: boolean;
 	backoff?: boolean;
@@ -595,6 +598,8 @@ export interface HarnessTurnContext {
 	appendSystemPrompt?: HarnessSystemPart[];
 	handoffSummary?: string;
 	responseStyle?: HarnessResponseStyle;
+	/** Only an ordinary task's chats: how often a long turn updates the user. */
+	progress?: HarnessProgressCadence;
 	/** Only a coordinator's primary conversation: the `task_watch` tool and its attention digest. */
 	taskWatch?: HarnessTaskWatchHost;
 	/** Stores the inline task buttons the turn's `offer_task_message` proposes. */
@@ -2338,6 +2343,9 @@ export class HarnessConversations {
 		const newMessage = !compact && !approval && !options.retry && !options.planned;
 		const entry: TaskTurn = { context: { sent: newMessage ? choices.chosen : choices.applied, before: choices.applied, changes: newMessage && JSON.stringify(choices.chosen) !== JSON.stringify(choices.applied) }, lease, approvals, foreignCode: !!task.foreignCode, cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed } : {}), subagents: new Map(), running: new Map(), ended: new Map(), steers: new Map() };
 		entry.fromCards = !!inboxIds && !!parts?.length && parts.every((part) => part.kind === "discussion" || part.kind === "question");
+		const resumed = options.retry?.runId ?? options.planned?.runId;
+		const dir = this.dir(project, task.id);
+		entry.discussing = resumed ? this.discussionsOnly(dir, readLedger(dir), resumed) : !!inboxIds && !!parts?.length && parts.every((part) => part.kind === "discussion");
 		entry.retry = options.retry;
 		entry.planned = options.planned;
 		if (!approval && !compact && !edit && !options.retry && !options.planned) entry.input = { text: typed, images, pastes };
@@ -2666,6 +2674,7 @@ export class HarnessConversations {
 			...(entry.images ? { images: entry.images } : {}),
 			...(entry.pieces ? { promptPieces: entry.pieces } : {}),
 			...(entry.compact ? { compact: entry.compact } : {}),
+			...(entry.discussing ? { progressReminders: false as const } : {}),
 			...(entry.edit ? { edit: entry.edit } : {}),
 			inboxIds,
 			stoppedBy: () => entry.stoppedBy,

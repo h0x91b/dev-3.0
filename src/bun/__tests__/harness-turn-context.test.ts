@@ -10,7 +10,9 @@ import * as data from "../data";
 import { loadProfileSection } from "../user-profile-store";
 import { dev3TaskEnv } from "../harness-task-env";
 import { harnessTurnContext } from "../harness-turn-context";
+import { BALANCED_PROGRESS } from "../../shared/harness-progress";
 import { harnessSkillBodyFor } from "../../shared/agent-skill-content";
+import { harnessConversationKey } from "../../shared/harness-chats";
 import { loadSettings } from "../settings";
 import { primarySender } from "../harness-sender";
 import type { GlobalSettings } from "../../shared/types";
@@ -71,6 +73,16 @@ describe("a dev3 harness turn's context", () => {
 		expect(await primarySender(dev3, { sourceDev3Proof: proof })).toBe(true);
 		vi.mocked(data.getTask).mockResolvedValue(task);
 		expect((await harnessTurnContext(ids)).taskEnv).not.toHaveProperty("DEV3_AGENT_PROOF");
+	});
+
+	it("asks for working updates in an ordinary task's chats, extra ones too, and in no coordinator, review, audit or foreign code", async () => {
+		expect((await harnessTurnContext(ids)).progress).toEqual(BALANCED_PROGRESS);
+		vi.mocked(data.getTask).mockResolvedValue({ ...task, harnessChats: [{ id: "c1" }] } as unknown as Task);
+		expect((await harnessTurnContext({ ...ids, taskId: harnessConversationKey("t1", "c1") })).progress).toEqual(BALANCED_PROGRESS);
+		for (const over of [{ taskType: "coordinator" }, { taskType: "pr-review" }, { taskType: "board-cleanup" }, { foreignCode: true }]) {
+			vi.mocked(data.getTask).mockResolvedValue({ ...task, ...over } as unknown as Task);
+			expect(await harnessTurnContext(ids)).not.toHaveProperty("progress");
+		}
 	});
 
 	it("lets a turn offer messages to other tasks, never one on somebody else's code", async () => {

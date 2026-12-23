@@ -195,9 +195,11 @@ export interface MeterStamp extends Partial<CallCount> {
 	day: string;
 	/** When the turn began, epoch ms: a turn resumed by a new worker counts on from it. */
 	turnAt: number;
+	/** The reminder to update the user this call's line ends with, word for word (`progress.ts`). */
+	progress?: string;
 }
 
-function stampOf(entry: BranchEntry): MeterStamp | null {
+export function stampOf(entry: { type: string; customType?: string; data?: unknown }): MeterStamp | null {
 	if (entry.type !== "custom" || entry.customType !== STAMP_ENTRY_TYPE) return null;
 	const data = entry.data as Partial<MeterStamp> | undefined;
 	return typeof data?.text === "string" && typeof data.day === "string" && typeof data.turnAt === "number" ? (data as MeterStamp) : null;
@@ -654,6 +656,7 @@ export function formatMeter(meter: Meter, softLimit: LineLimits | null = null, s
 	const words = softLimit && (softLimit.repeat && softLimit.words >= 5 ? cleanupWords(softLimit, meter.contextWindow, now) : softLimitWords(softLimit, meter.contextWindow));
 	if (words) parts.push(words);
 	if (style) parts.push(style);
+	if (stamp?.progress) parts.push(stamp.progress);
 	return `[dev3 meter] ${parts.join(" · ")}`;
 }
 
@@ -745,8 +748,8 @@ export interface MeterOptions {
 	limits?: ((modelKey: string | null, contextWindow: number | null) => SoftLimit) | null;
 	/** What lines before a session's first limits entry were written with ({@link PRE_RECORD_CONTEXT_LIMITS}). */
 	before?: ((modelKey: string | null, contextWindow: number | null) => SoftLimit) | null;
-	/** Writes the stamp of the call being made into the session, before its line is built from it. */
-	stamp?: (branch: readonly unknown[], call?: CallCount) => Promise<void>;
+	/** Writes the stamp of the call being made into the session, before its line is built from it. `cleaning`: that line has words about the context's size. */
+	stamp?: (branch: readonly unknown[], call?: CallCount, cleaning?: boolean) => Promise<void>;
 	/** Where the request just counted is left for `context_list`. */
 	ledger?: RequestLedger;
 }
@@ -785,6 +788,7 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 				return { branch, shown, out, limits: limitsAt?.(context.length) ?? null, messages: cutSystem(withMeters(context, meterHidden(branch, context, pricing), window, pricing, limitsAt, styleAtLines(branch, context), stampAtLines(branch, context), isCut)) };
 			};
 			let call: CallCount | undefined;
+			let cleaning = false;
 			if (options.limits) {
 				// Only a chat that stamps its calls can pin a cut; one that cannot keeps every line.
 				const cutFrom = options.stamp ? editedSinceRequest(ctx.sessionManager.getBranch() as unknown as CutEntry[], (entry) => stampOf(entry as BranchEntry) !== null) : null;
@@ -807,9 +811,10 @@ export function meterExtension(options: MeterOptions): ExtensionFactory {
 				const size = (line: MeterLine) => sumOf(messageParts(line, model));
 				const newlyOut = cutFrom === null ? [] : linesOutSince(branch, branch.length - 1, out).lines;
 				call = { ...counted.call, ...(system ? { system } : {}), ...(unreachable ? { fixed } : {}), ...(cutFrom === null ? {} : { cut: { from: cutFrom, tokens: newlyOut.reduce((sum, line) => sum + size(line as MeterLine), 0) } }) };
+				cleaning = limits !== null && cleanupWords(limits, limits.shown ?? window, call.now) !== null;
 				if (options.ledger) options.ledger.last = { ...counted.request, scales: counted.scales, lines: new Map([...shown].map(([reply, line]) => [reply, size(line)])), sections: sectionUse(sent, model), model, modelKey, window, target };
 			}
-			await options.stamp?.(ctx.sessionManager.getBranch(), call);
+			await options.stamp?.(ctx.sessionManager.getBranch(), call, cleaning);
 			return { messages: lines().messages as unknown as typeof event.messages };
 		});
 	};

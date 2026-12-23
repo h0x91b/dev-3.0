@@ -121,8 +121,8 @@ export interface FakeOpenAIOptions {
 	markdownChunkMs?: number;
 	/** Override fake-bash per request. Await a barrier to hold a call; null finishes the turn. */
 	streamBarrier?: Promise<void>;
-	/** Bash commands to run, other tool calls (`{ calls }`, e.g. an `ask_user`), a text (`{ text }`), or null to finish with text. */
-	bashReply?: (requestNumber: number, messages: { role: string; text: string }[]) => Promise<string | string[] | { calls: { name: string; args: unknown }[] } | { text: string } | null>;
+	/** Bash commands to run, other tool calls (`{ calls }`, e.g. an `ask_user`, with what is thought and `say`d before them), a text (`{ text }`), a refusal (`{ status }`), or null to finish with text. */
+	bashReply?: (requestNumber: number, messages: { role: string; text: string }[]) => Promise<string | string[] | { calls: { name: string; args: unknown }[]; think?: string; say?: string } | { text: string } | { status: number } | null>;
 }
 
 /** Bedrock's words when GPT-6.3 Astra gets an image inside a tool result (measured 2026-12-22). */
@@ -446,10 +446,13 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			let parts: Uint8Array[];
 			if (body.model === "fake-bash" && options.bashReply) {
 				const command = await options.bashReply(requests.length, messages.map((m) => ({ role: m.role, text: messageText(m) })));
+				if (command && typeof command === "object" && "status" in command) return new Response("refused by the script", { status: command.status });
+				const before: { think?: string; say?: string } = command && typeof command === "object" && "calls" in command ? command : {};
 				parts = command === null ? text("finished without replay")
 					: typeof command === "object" && "text" in command ? text(command.text)
 					: typeof command === "object" && !Array.isArray(command) ? toolCalls(command.calls)
 					: toolCalls([command].flat().map(cmd => ({ name: "bash", args: { command: cmd } })));
+				parts = [...(before.think ? reasoning(before.think) : []), ...(before.say ? text(before.say).slice(0, 1) : []), ...parts];
 			} else if (body.model === "fake-flaky") {
 				const calls = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
 				parts =

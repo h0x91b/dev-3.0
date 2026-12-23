@@ -5070,6 +5070,43 @@ describe("steering a running turn and queueing for after it", () => {
 	});
 });
 
+describe("an update in the middle of the work", () => {
+	const update = 'Reproduced it.\n\n```dev3\n<ul class="checklist"><li class="done">Reproduce</li><li class="active">Fix</li></ul>\n```';
+	const expectCard = async () => {
+		const card = await screen.findByTestId("harness-ui-block");
+		expect(within(card).getAllByRole("listitem")).toHaveLength(2);
+		expect(screen.getByText("Reproduced it.")).toBeVisible();
+		expect(document.body.textContent).not.toContain("```");
+		return card;
+	};
+
+	it("draws the card of a stored message that went on to a tool, not only a final reply's", async () => {
+		request.getHarnessConversation.mockResolvedValue(
+			conversation({
+				messages: [
+					{ id: "u1", role: "user", text: "fix it", at: "" },
+					{ id: "a1", role: "assistant", at: "", blocks: [{ kind: "text", text: update }, { kind: "tool", id: "c1", name: "bash", args: { command: "make" }, result: { text: "ok", isError: false } }] },
+					{ id: "a2", role: "assistant", at: "", blocks: [{ kind: "text", text: "Fixed." }] },
+				],
+			}),
+		);
+		renderView();
+		const card = await expectCard();
+		expect(card.compareDocumentPosition(screen.getByText("Fixed.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it("shows it while the command it announced is still running", async () => {
+		renderView();
+		await screen.findByRole("textbox", { name: "Message" });
+		push({ runId: "run-1", kind: "turn-started", prompt: "fix it", at: "" });
+		push({ runId: "run-1", kind: "assistant-delta", delta: update });
+		push({ runId: "run-1", kind: "assistant-done" });
+		push({ runId: "run-1", kind: "tool-started", toolCallId: "c1", name: "bash", args: { command: "make" } });
+		await expectCard();
+		expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+	});
+});
+
 describe("an opened thought reads as a reply", () => {
 	const card = '```dev3\n<div class="card fixed"><span class="pill success">checked</span><script>alert(1)</script></div>\n```';
 	const thought = (text: string, over: object = {}) =>
