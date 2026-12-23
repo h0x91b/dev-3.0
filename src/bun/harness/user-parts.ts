@@ -47,28 +47,43 @@ function envelopeTrailer(piece: string): HarnessUserPart[] {
 	return trailer ? [{ kind: "text", text: trailer }] : [];
 }
 
+/** `records` without the wordless (image-only) messages at either end: `send` trims the joined prompt, so they left nothing in it. */
+function withWords(records: readonly InboxLogRecord[]): readonly InboxLogRecord[] {
+	const worded = records.flatMap((record, index) => (record.chars > 0 ? [index] : []));
+	return worded.length ? records.slice(worded[0], worded[worded.length - 1] + 1) : [];
+}
+
+/** The user's own parts, with their message's images on its words; nothing for a wordless message whose images nobody recorded. */
+function withImages(parts: HarnessUserPart[], images: number | undefined): HarnessUserPart[] {
+	if (!images) return parts.filter((part) => part.kind !== "text" || part.text);
+	const at = parts.findIndex((part) => part.kind === "text");
+	return at < 0 ? [{ kind: "text", text: "", images }, ...parts] : parts.map((part, index) => (index === at ? { ...part, images } : part));
+}
+
 /** The pieces of `text` when it is exactly these recorded messages, in order; null when any piece differs. */
 export function splitRecordedPrompt(text: string, records: readonly InboxLogRecord[]): HarnessUserPart[] | null {
-	const pieces = splitPieces(text, records, INBOX_SEPARATOR);
-	if (!pieces) return null;
+	const worded = withWords(records);
+	const texts = worded.length ? splitPieces(text, worded, INBOX_SEPARATOR) : text ? null : [];
+	if (!texts) return null;
+	const first = records.indexOf(worded[0]);
 	let pasted = 0;
-	return pieces.flatMap((piece, index): HarnessUserPart[] => {
-		const record = records[index];
+	return records.flatMap((record, index): HarnessUserPart[] => {
+		const piece = texts[index - first] ?? "";
 		if (record.origin) return [record.origin, ...envelopeTrailer(piece)];
 		const notice = noticePartOf(record);
 		if (notice) return [notice];
 		const split = record.pieces ? splitComposedPrompt(piece, record.pieces) : null;
-		if (!split) return [{ kind: "text", text: piece }];
+		if (!split) return withImages([{ kind: "text", text: piece }], record.images);
 		// A queued message of the user's own keeps its chips; their indexes count across the whole joined turn.
 		const parts = split.parts.map((part) => (part.kind === "pasted" ? { ...part, index: part.index + pasted } : part));
 		pasted += split.pastes.length;
-		return parts;
+		return withImages(parts, record.images);
 	});
 }
 
 /** A joined turn's pieces as one composed prompt: the inbox and the composer join with the same separator. */
 function joinedPieces(records: readonly InboxLogRecord[]): PromptPiece[] {
-	return records.flatMap((record) => record.pieces ?? [{ kind: "text" as const, chars: record.chars, sha256: record.sha256 }]);
+	return withWords(records).flatMap((record) => record.pieces ?? [{ kind: "text" as const, chars: record.chars, sha256: record.sha256 }]);
 }
 
 /** A prompt dev3 built from typed and pasted text, split back: the typed text, and each paste as a chip and its text. */
@@ -115,7 +130,7 @@ export function pastedFolds(folds: readonly HarnessBlockFold[], pieces: readonly
 export function batchParts(batch: readonly { id: string; text: string }[], log: ReadonlyMap<string, InboxLogRecord>): HarnessUserPart[] {
 	const records = batch.map((message) => log.get(message.id));
 	if (records.every((record): record is InboxLogRecord => record !== undefined)) {
-		const parts = splitRecordedPrompt(batch.map((message) => message.text.trim()).join(INBOX_SEPARATOR), records);
+		const parts = splitRecordedPrompt(batch.map((message) => message.text.trim()).join(INBOX_SEPARATOR).trim(), records);
 		if (parts) return parts;
 	}
 	return batch.map((message) => log.get(message.id)?.origin ?? noticePartOf(log.get(message.id)) ?? { kind: "text", text: message.text.trim() });

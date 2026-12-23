@@ -9,6 +9,7 @@ import type { HarnessInboxOrigin, HarnessModelRef, HarnessPendingSource, Harness
 import { type HarnessContextBudget, type HarnessContextBudgets, parseContextBudget, sameBudget } from "../../shared/harness-context-budget";
 import { changeSharedBudget, readSharedBudget } from "../harness/context-budget-store";
 import type { HarnessContextChange } from "../../shared/harness-context-choices";
+import { parseRoleChoices, type SubagentRoleChoices } from "../../shared/harness-subagent-roles";
 import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
 import { HISTORY_PAGE_MESSAGES, type HarnessHistoryPage, type HistoryAnchor, MAX_WINDOW_MESSAGES } from "../../shared/harness-history";
 import { type HarnessHistorySearchParams, MAX_HISTORY_QUERY_CHARS } from "../../shared/harness-history-search";
@@ -23,9 +24,15 @@ import { primaryChat } from "../harness-sender";
 import { chunkPiVersion } from "../harness/account-worker";
 import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns, withContextLimits } from "../harness/accounts";
 import { harnessSkillCatalog, harnessSkillRows, harnessSkillsDir, skillScope } from "../harness/skill-catalog";
-import { type AgentLiveModels, type LiveModel } from "../../shared/agent-live-models";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
-import { readWorktreeImage } from "../harness/worktree-image";
+import { readWorktreeImage, worktreeMediaPath } from "../harness/worktree-image";
+import { mintFileLink } from "../file-links";
+import { getPtyPort } from "../pty-server";
+import { ptyHttpUrl } from "../pty-server-access";
+import type { HarnessAutoPreview, HarnessAutoRequest } from "../../shared/harness-usage";
+import { previewHarnessAutoAccount } from "../harness/auto-account";
+import { usageSink } from "../harness/usage-readings";
+import { loadSettingsSync } from "../settings";
 import { DEV3_HOME } from "../paths";
 import { liveStorage } from "../project-storage-live";
 import { getPushMessage } from "./shared";
@@ -53,7 +60,7 @@ function assertAwake(task: Task): void {
 
 export const HARNESS_TASK_HIBERNATED_ERROR = "This dev3 task is hibernated: wake it first";
 
-async function loadHarnessTask(ids: { projectId: string; taskId: string }): Promise<{ project: Project; task: Task }> {
+export async function loadHarnessTask(ids: { projectId: string; taskId: string }): Promise<{ project: Project; task: Task }> {
 	const project = liveStorage(await data.getProject(ids.projectId));
 	const owner = await data.getTask(project, harnessOwnerTaskId(ids.taskId));
 	const chatId = harnessChatId(ids.taskId);
@@ -61,7 +68,7 @@ async function loadHarnessTask(ids: { projectId: string; taskId: string }): Prom
 }
 
 /** One write of a task's or chat's choice. A chat keeps every field it is given: an account without its model is a route pi cannot run. */
-async function saveChoice(ids: { projectId: string; taskId: string }, patch: Partial<Pick<Task, "harnessThinkingLevel" | "accountId" | "accountLabel" | "configId">>) {
+async function saveChoice(ids: { projectId: string; taskId: string }, patch: Partial<Pick<Task, "harnessThinkingLevel" | "accountId" | "accountLabel">>) {
 	const { project } = await loadHarnessTask(ids);
 	if (!harnessChatId(ids.taskId)) {
 		await data.updateTask(project, ids.taskId, patch);
@@ -70,9 +77,26 @@ async function saveChoice(ids: { projectId: string; taskId: string }, patch: Par
 	await updateChat(project, ids.taskId, (chat) => ({
 		...chat, accountId: patch.accountId ?? chat.accountId,
 		accountLabel: patch.accountLabel ?? chat.accountLabel,
-		configId: patch.configId ?? chat.configId,
 		...("harnessThinkingLevel" in patch ? { harnessThinkingLevel: patch.harnessThinkingLevel } : {}),
 	}));
+}
+
+/** One write of a task's or chat's choice, worked out from the record as it is stored; every window hears it. */
+async function changeChoice(ids: { projectId: string; taskId: string }, change: (current: Task) => { configId: string; foreignBypass?: true; accountId?: string; accountLabel?: string; harnessThinkingLevel?: HarnessThinkingLevel | null }, { leavesAuto = false }: { leavesAuto?: boolean } = {}): Promise<Task> {
+	const { project } = await loadHarnessTask(ids);
+	const chatId = harnessChatId(ids.taskId);
+	if (chatId) {
+		const owner = await updateChat(project, ids.taskId, (chat, task) => ({ ...chat, ...change(conversationTask(task, chatId)) }));
+		return conversationTask(owner, chatId);
+	}
+	const { task } = await data.updateTaskWith(project, ids.taskId, (current) => {
+		if (!isDev3Variant(current)) throw new Error("Only a harness task has a conversation");
+		const next = change(current);
+		// Auto chose the old account, and never an API key: neither is its choice any more.
+		return { updates: { ...next, ...(leavesAuto || (next.accountId !== undefined && next.accountId !== current.accountId) ? { accountPick: null } : {}) }, result: null };
+	});
+	getPushMessage()?.("taskUpdated", { projectId: project.id, task });
+	return task;
 }
 
 /** Stores a chat's own token limits when they are still `expected`; null when another window changed them first. */
@@ -122,6 +146,20 @@ const defaultDeps: ConversationDeps = {
 	effortDefaults: (accountId) => harnessAccountEffortDefaults(harnessAccountDir(defaultHarnessAccountsRoot(), accountId)),
 	account: (accountId) => harnessAccount(accountId),
 	signIns: (accountId) => readHarnessSignIns(defaultHarnessAccountsRoot(), accountId),
+	usageSink: (accountId) => usageSink(accountId, { tracking: () => loadSettingsSync().agentRateLimitTracking !== false, changed: () => getPushMessage()?.("harnessUsageChanged", { accountId }) }),
+	// Lazy: that module reads this one's accounts and models.
+	subagentRoutes: {
+		chat: (ids, extensionSet, asked) => {
+			const routes = import("./harness-subagent-roles").then((m) => m.subagentRoutesOf(ids, extensionSet, asked));
+			return {
+				prepare: async (...args) => (await routes).prepare(...args),
+				open: async (...args) => (await routes).open(...args),
+				unused: (...args) => void routes.then((each) => each.unused(...args)),
+				failed: (...args) => void routes.then((each) => each.failed(...args)),
+			};
+		},
+		userSpoke: (chatId) => void import("./harness-subagent-roles").then((m) => m.subagentRouting.userSpoke(chatId)),
+	},
 	worker: harnessAccountWorker,
 	agentExtensions: async (turn) => (await import("../extensions")).activeAgentExtensions(turn),
 	mcpServers: async (turn) => (await import("../harness/mcp-store")).harnessMcpStore().forTurn(turn),
@@ -142,23 +180,11 @@ const defaultDeps: ConversationDeps = {
 	},
 	dropped: (ids, drop) => log.warn("Dropped a harness inbox file that can never be sent", { taskId: ids.taskId.slice(0, 8), ...drop }),
 	// Lazy, like the board moves: tests mock these modules partially, and a top-level import breaks them.
-	async saveConfigId(ids, change) {
-		const { project } = await loadHarnessTask(ids);
-		const chatId = harnessChatId(ids.taskId);
-		if (chatId) {
-			const owner = await updateChat(project, ids.taskId, (chat, task) => ({ ...chat, configId: change(conversationTask(task, chatId)) }));
-			return conversationTask(owner, chatId);
-		}
-		const { task } = await data.updateTaskWith(project, ids.taskId, (current) => {
-			if (!isDev3Variant(current)) throw new Error("Only a harness task has a conversation");
-			return { updates: { configId: change(current) }, result: null };
-		});
-		getPushMessage()?.("taskUpdated", { projectId: project.id, task });
-		return task;
-	},
+	saveConfigId: (ids, change, options) => changeChoice(ids, (current) => ({ configId: change(current) }), options),
+	saveMode: (ids, change) => changeChoice(ids, change),
 	saveThinkingLevel: (ids, level) => saveChoice(ids, { harnessThinkingLevel: level }),
 	saveAccount: (ids, account) => saveChoice(ids, account),
-	saveChoice: (ids, choice) => saveChoice(ids, choice),
+	saveChoice: (ids, choice, configId, options) => changeChoice(ids, (current) => ({ ...choice, configId: configId(current) }), options),
 	userIdleSeconds: async () => (await import("../user-activity")).getUserIdleSeconds(),
 	headSha: async (worktreePath) => (await import("../git")).getHeadSha(worktreePath),
 };
@@ -197,30 +223,24 @@ export async function dev3LaunchAccount(pickedId: string | null | undefined): Pr
 	return { id, label: accounts.find((account) => account.id === id)?.label ?? null };
 }
 
-/**
- * The Launch dialog's Model column for dev3: the account's models as the composer lists them, its default marked. Anything that goes wrong is `unknown`, never "no models".
- */
-export async function dev3LaunchModels(accountId: string | null | undefined): Promise<AgentLiveModels> {
-	if (!isOwnHarnessEnabled()) return { status: "unknown" };
-	try {
-		const id = accountId ?? await defaultDev3LaunchAccountId();
-		if (!id) return { status: "resolved", models: [] };
-		const listed: LiveModel[] = (await conversations.models(id)).map((model) => ({
-			selector: `${model.provider}/${model.id}`,
-			provider: model.provider,
-			id: model.id,
-			name: model.name,
-			...(model.thinkingLevels ? { thinkingLevels: model.thinkingLevels } : {}),
-			...(model.isDefault ? { isDefault: true as const } : {}),
-		}));
-		return { status: "resolved", models: listed };
-	} catch (error) {
-		log.warn("Could not list a dev3 harness account's models", { error: String(error) });
-		return { status: "unknown" };
+/** The accounts and models subagent roles choose from: the composer's own. */
+export const roleAccounts = async () => (await deps.harnessAccounts()).accounts;
+export const roleModels = (accountId: string) => conversations.models(accountId);
+export const roleWorker = async (accountId: string, extensionSet: string) => deps.worker({ ...(await deps.account(accountId)), extensionSet });
+
+/** Changes who does a role in one chat, and leaves its other roles as they are stored now. */
+export async function saveChatRoles(ids: { projectId: string; taskId: string }, change: (current: SubagentRoleChoices) => SubagentRoleChoices): Promise<void> {
+	const { project } = await loadHarnessTask(ids);
+	const next = (holder: { harnessSubagentRoles?: unknown }) => change(parseRoleChoices(holder.harnessSubagentRoles));
+	if (harnessChatId(ids.taskId)) {
+		await updateChat(project, ids.taskId, (chat) => ({ ...chat, harnessSubagentRoles: next(chat) }));
+		return;
 	}
+	const { task } = await data.updateTaskWith(project, ids.taskId, (current) => ({ updates: { harnessSubagentRoles: next(current) }, result: null }));
+	getPushMessage()?.("taskUpdated", { projectId: project.id, task });
 }
 
-async function harnessTask(params: { projectId: string; taskId: string }): Promise<{ project: Project; task: Task }> {
+export async function harnessTask(params: { projectId: string; taskId: string }): Promise<{ project: Project; task: Task }> {
 	const loaded = await loadHarnessTask(params);
 	if (!isDev3Variant(loaded.task)) throw new Error("Only a harness task has a conversation");
 	return loaded;
@@ -406,6 +426,10 @@ export const harnessConversationHandlers = {
 	async listHarnessModels(params: { accountId: string }) {
 		return withContextLimits(await conversations.models(params.accountId), params.accountId);
 	},
+	async previewHarnessAutoAccount(params: HarnessAutoRequest): Promise<HarnessAutoPreview> {
+		if (!isOwnHarnessEnabled()) throw new Error("dev3 Agent is off (Settings → Advanced Experience)");
+		return previewHarnessAutoAccount(params);
+	},
 	async setHarnessModel(params: { projectId: string; taskId: string; model: HarnessModelRef | null }) {
 		return inChoiceOrder(params, async () => {
 			const { project, task } = await harnessTask(params);
@@ -564,6 +588,15 @@ export const harnessConversationHandlers = {
 		const { task } = await harnessTask(params);
 		return { dataUrl: task.worktreePath ? await readWorktreeImage(task.worktreePath, params.src) : null };
 	},
+	async getHarnessMediaUrl(params: { projectId: string; taskId: string; src: string }) {
+		if (!isOwnHarnessEnabled() || typeof params.src !== "string") return null;
+		const { task } = await harnessTask(params);
+		const file = task.worktreePath ? await worktreeMediaPath(task.worktreePath, params.src) : null;
+		if (!file) return null;
+		// Pinned to the path just checked: a symlink swapped in later serves nothing.
+		const path = mintFileLink({ kind: "file", path: file }, { resolved: true });
+		return { url: ptyHttpUrl(getPtyPort(), path), path };
+	},
 	async readHarnessQuestionPicture(params: { projectId: string; taskId: string; questionId: string; index: number }) {
 		const { project, task } = await harnessTask(params);
 		return { dataUrl: await conversations.questionPicture(project, task, params.questionId, params.index) };
@@ -670,5 +703,16 @@ export const harnessConversationHandlers = {
 	async abortHarnessToolCall(params: { projectId: string; taskId: string; runId: string; toolCallId: string; subagentId?: string }) {
 		const { task } = await harnessTask(params);
 		return { outcome: await conversations.abortToolCall(task.id, params.runId, params.toolCallId, params.subagentId) };
+	},
+	async stopHarnessSubagent(params: { projectId: string; taskId: string; subagentId?: string }) {
+		const { task } = await harnessTask(params);
+		if (params.subagentId !== undefined && typeof params.subagentId !== "string") throw new Error("A subagent is named by its id");
+		return conversations.stopSubagents(task, params.subagentId);
+	},
+	async restartHarnessSubagent(params: { projectId: string; taskId: string; subagentId: string }) {
+		const { project, task } = await harnessTask(params);
+		if (typeof params.subagentId !== "string") throw new Error("A subagent is named by its id");
+		if (!harnessTaskTakesMessages(task)) return { restarted: false };
+		return conversations.restartSubagent(project, task, params.subagentId);
 	},
 };

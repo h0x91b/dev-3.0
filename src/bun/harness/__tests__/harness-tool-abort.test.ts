@@ -19,7 +19,8 @@ describe("ToolCallAborts", () => {
 		const aborts = new ToolCallAborts();
 		const read = tool("read", async () => ({ content: [] }));
 		expect(aborts.wrap(read)).toBe(read);
-		expect([...ABORTABLE_TOOLS].sort()).toEqual(["bash", "subagent"]);
+		// A subagent call ends as it starts the child: the child has a stop of its own.
+		expect([...ABORTABLE_TOOLS]).toEqual(["bash"]);
 	});
 
 	it("settles an aborted call once, with its partial output and the note, flagged for the view", async () => {

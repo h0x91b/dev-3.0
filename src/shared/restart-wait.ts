@@ -3,16 +3,44 @@
  * how many conversations it waits for, and the last deferred restart that failed.
  */
 
+import { harnessChatId, harnessOwnerTaskId } from "./harness-chats";
+
 /** Who asked for the restart. Every value is a restart of the dev3 process itself, never a plain quit. */
 export type RestartSource = "update" | "update-auto" | "update-cli" | "update-silent" | "move-to-applications";
 
 /** `waiting`: work holds it. `restarting`: it runs, or runs in a moment after the user agreed to lose their drafts. */
 export type RestartPhase = "idle" | "waiting" | "restarting";
 
+/** A dev3 Agent conversation a restart waits for. Ids only: no title or text goes out with the gate's state. */
+export interface RestartChat {
+	projectId: string;
+	taskId: string;
+	/** A chat added to the task; null for a dev3 Agent task's own conversation. */
+	chatId: string | null;
+}
+
+const CHAT_WORK = /^harness:(.+):([^:]+)$/;
+
+/** The gate's key for one conversation's work. Any other key is dev3's own work: it holds a restart but names no chat. */
+export function chatWorkKey(projectId: string, conversationKey: string): string {
+	return `harness:${projectId}:${conversationKey}`;
+}
+
+/** The conversation behind a work key, or null for dev3's own work (a message being delivered, say). */
+export function chatOfWorkKey(key: string): RestartChat | null {
+	const match = CHAT_WORK.exec(key);
+	if (!match) return null;
+	return { projectId: match[1], taskId: harnessOwnerTaskId(match[2]), chatId: harnessChatId(match[2]) ?? null };
+}
+
 export interface RestartWaitState {
 	phase: RestartPhase;
 	/** dev3 Agent conversations working right now, in every project; a background chat counts as its own. */
 	working: number;
+	/** Those conversations, longest at work first; as many as `working`. */
+	chats: RestartChat[];
+	/** Short jobs of dev3's own that hold the restart too, such as a message being delivered; never a task. */
+	other: number;
 	/** No dev3 Agent work is left, and the restart now waits for the user to stop typing for 30 seconds. */
 	typing: boolean;
 	/** No work is left and nobody types, and unsent dev3 Agent chat input in this many windows or tabs holds the restart. */
@@ -24,7 +52,7 @@ export interface RestartWaitState {
 	failure: { message: string; at: number } | null;
 }
 
-export const IDLE_RESTART_WAIT: RestartWaitState = { phase: "idle", working: 0, typing: false, drafts: 0, source: null, since: null, failure: null };
+export const IDLE_RESTART_WAIT: RestartWaitState = { phase: "idle", working: 0, chats: [], other: 0, typing: false, drafts: 0, source: null, since: null, failure: null };
 
 /** The user agreed, at `at`, to lose the unsent drafts there were; `by` is the page that agreed (its heartbeat client id). */
 export interface RestartConsent {

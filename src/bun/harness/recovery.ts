@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { readProviderFailure } from "../../shared/harness-provider-failure";
 import type { HarnessPromptImage, HarnessRecovery, HarnessTranscriptMessage } from "../../shared/harness-conversation";
-import { readInboxLog } from "./inbox";
+import { type InboxLogRecord, readInboxLog } from "./inbox";
 import { splitRecordedPrompt } from "./user-parts";
 import { pidAlive } from "./lock";
 import { sessionStamp } from "./continuation";
@@ -19,6 +20,8 @@ export interface RetryInput {
 export interface RetryPlan {
 	runId: string;
 	automatic: boolean;
+	/** Only the user may send it again, and only as the message the session already holds. */
+	untouched?: boolean;
 	entryId?: string;
 	continuation?: ContinuationPoint;
 	attempt: number;
@@ -63,24 +66,33 @@ function failureReason(end: Extract<LedgerRecord, { type: "run-end" }> | undefin
 	if (!end) return "interrupted";
 	if (end.stopCause || end.outcome === "interrupted") return "worker";
 	const error = end.error ?? "";
+	if (end.failure && !end.failure.kind.endsWith("-limit")) return "auth";
 	if (/\b(?:401|403|unauthorized|forbidden|authentication|invalid[_ ]api[_ ]?key|not signed in)\b/i.test(error)) return "auth";
 	if (permanentFailure(error)) return "rejected";
 	return transientFailure(error) ? "provider" : "failed";
 }
+
+type UserMessage = Extract<HarnessTranscriptMessage, { role: "user" }>;
+
+/** The prompt word for word as pi stored it: one pi noted a resized image in is not the saved input, and waits for the user. */
+const storedText = (user: UserMessage) => user.text + (user.imageNotes ?? "");
+
+/** `send` trimmed a wordless message off the batch's start or end: the stored prompt does not prove it was there. */
+const trimmedBatch = (records: readonly InboxLogRecord[]) => records.length > 1 && (!records[0].chars || !records[records.length - 1].chars);
 
 /** A mixed batch can continue only as stored history. Never infer authorship from prompt text. */
 function humanTurn(dir: string, inbox: string[], steers: string[], point: ContinuationPoint, recent: HarnessTranscriptMessage[]): boolean {
 	const delivered = point.steers ?? [];
 	if (delivered.length !== steers.length || delivered.some((id, i) => id !== steers[i])) return false;
 	if (!inbox.length && !steers.length) return true;
-	const users = recent.filter(m => m.role === "user");
+	const users = recent.filter((m): m is UserMessage => m.role === "user");
 	if (users.length !== steers.length + 1 || users[0].id !== point.entryId) return false;
 	const log = readInboxLog(dir);
 	let human = !inbox.length;
 	for (const [index, ids] of [inbox, ...steers.map(id => [id])].entries()) {
 		if (!ids.length) continue;
 		const records = ids.flatMap(id => log.get(id) ?? []);
-		if (records.length !== ids.length || !splitRecordedPrompt(users[index].text, records)) return false;
+		if (records.length !== ids.length || trimmedBatch(records) || !splitRecordedPrompt(storedText(users[index]), records)) return false;
 		if (records.some(r => !r.origin && (r.user === true || r.human === true))) human = true;
 	}
 	return human;
@@ -97,21 +109,27 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 	if (!end && checkpoint && pidAlive(start.pid)) return null;
 	const since = Date.parse(checkpoint?.origin ?? start.at);
 	const recent = messages.filter((m) => Date.parse(m.at) >= since);
-	const user = recent.find((m) => m.role === "user");
+	const user = recent.find((m): m is UserMessage => m.role === "user");
 	const tail = recent[recent.length - 1];
 	// A crash between the final answer and run-end must never repeat the request.
 	if (tail?.role === "assistant" && !tail.error && !tail.stopped && !tail.blocks.some((b) => b.kind === "tool")) return null;
 	const input = checkpoint && readInput(dir, checkpoint);
 	const mismatched = checkpoint && (!input || (user && (
-		user.text !== (input.pastes.length ? composePrompt(input.text, input.pastes).prompt : input.text) ||
+		storedText(user) !== (input.pastes.length ? composePrompt(input.text, input.pastes).prompt : input.text) ||
 		(user.images?.length ?? 0) !== input.images.length
 	)));
 	const needsUser = start.continuation || start.reviewOnly || mismatched || start.question || pendingApproval(records);
-	const ambiguous = needsUser || steers.length || start.inbox?.length || marked("partial") ||
-		recent.some((m) => m !== user && m.role !== "images-left-out" && (m.role !== "assistant" || !m.error || m.blocks.length > 0));
-	const action = !ambiguous && (user || input) ? "retry" : "review";
+	const answered = marked("partial") || recent.some((m) => m !== user && m.role !== "images-left-out" && (m.role !== "assistant" || !m.error || m.blocks.length > 0));
+	const ambiguous = needsUser || steers.length || start.inbox?.length || answered;
 	const reason = failureReason(end, marked("shutdown"));
-	const view: HarnessRecovery = { runId, action, reason, retries };
+	const failure = readProviderFailure(end?.failure);
+	// Only a run that ended in order can say so.
+	const nothingRan = end?.outcome === "error" && !end.stopCause && !answered && !start.continuation;
+	// A provider that refused before it said anything: the stored message can go again, however it was sent or pi stored it.
+	const untouched = nothingRan && failure?.phase === "before-reply" && !!user && !steers.length && !start.reviewOnly && !start.question && !pendingApproval(records);
+	const repeatable = !ambiguous && !!(user || input);
+	const action = repeatable || untouched ? "retry" : "review";
+	const view: HarnessRecovery = { runId, action, reason, retries, ...(failure ? { failure } : {}), ...(nothingRan ? { nothingRan: true as const } : {}) };
 	const age = Date.now() - since;
 	const waitingUntil = last?.state === "waiting" ? last.due : undefined;
 	const attempt = waitingUntil !== undefined ? retries : retries + 1;
@@ -125,10 +143,10 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 	const continuation = bootFile && orphan && !needsUser && marked("partial") && !marked("failed") &&
 		point?.file && sessionStamp(bootFile) === point.file && (!user || user.id === point.entryId) &&
 		humanTurn(dir, start.inbox ?? [], steers, point, recent) ? point : undefined;
-	const automatic = (!!continuation || action === "retry") && idle >= 0 && idle <= RECOVERY_WINDOW_MS && !!input && !marked("blocked") && reason !== "shutdown" && (orphan || workerLost || reason === "provider") &&
+	const automatic = (!!continuation || repeatable) && idle >= 0 && idle <= RECOVERY_WINDOW_MS && !!input && !marked("blocked") && reason !== "shutdown" && (orphan || workerLost || reason === "provider") &&
 		Number.isSafeInteger(due) && due - Date.now() <= 2_147_483_647 && age >= 0 && Number.isInteger(attempt) && attempt >= 1 && attempt <= MAX_RETRIES;
 	const plan: RetryPlan = {
-		runId, automatic, entryId: continuation?.entryId ?? user?.id, checkpoint, attempt, continuation,
+		runId, automatic, untouched, entryId: continuation?.entryId ?? user?.id, checkpoint, attempt, continuation,
 		due,
 	};
 	return { view, plan, input };

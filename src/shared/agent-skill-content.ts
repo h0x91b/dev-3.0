@@ -389,12 +389,13 @@ const SKILL_LONG_MESSAGE_TERMINAL = "- **A long message arrives as a file path, 
 
 const askToLaunchMessaging = (lands: string, delivery: string, longMessage = ""): string => `**Naming tasks and PRs** — a task is \`<seq:N>\` (\`<seq:proj/N>\` off-board, proj = its project id's first 8 chars), a PR \`<pr:N>\` (this repo; other repos: \`owner/repo#N\`), in messages, notes, overviews and reports; never \`#N\` or "seq N".
 
-**Talking to another task's agent** — \`dev3 message --task seq:<N> --subject "<about 6 words>" "text"\` types into any live task's agent; it arrives labeled as agent traffic, with the command to answer you. \`--in 30m\` / \`--at 14:00\` queues it (aim it at yourself for a wake-up). \`--remind-me-in <1h|never>\` (coordinators: mandatory): one reminder if nothing comes back.
+**Talking to another task's agent** — \`dev3 message --task seq:<N> --subject "<about 6 words>" "text"\` types into any live task's agent; it arrives labeled as agent traffic, with the command to answer you. \`--in 30m\` / \`--at 14:00\` queues it (aim it at yourself for a wake-up). \`--remind-me-in <1h|never>\` (coordinators: mandatory): one reminder unless its final reply lands first.
 
 - **\`--subject\` is mandatory** — the row's line in the agent-traffic view (\`⇧⌘M\`); missing → exit 17. About 6 words, 80 characters max, never who is talking. Example: \`"<pr:1577> merged, main green"\`.
 - For real dependencies only: hand over, ask for a result, report back. Never nag.
+- \`<final-reply-with>\` ends the sender's reminder: use it once, only to deliver the result asked for. Progress, questions, acks: \`<reply-with>\`.
 ${lands}
-- A peer on ANOTHER project needs \`--project <id>\`, else a bare \`--task seq:<N>\` is looked up on your own board and reported as "task not found". An incoming message's reply command already includes it when needed.
+- A peer on ANOTHER project needs \`--project <id>\`, else \`seq:<N>\` is looked up on your own board ("task not found"). Printed reply commands include it.
 - A live variant group shares one seq — name the member with \`--variant <i>\` (the card's \`N-i\` suffix).
 ${longMessage}${delivery}
 `;
@@ -544,7 +545,7 @@ A command that waits for the user's approval can block 13+ minutes: run it with 
 export const SKILL_INLINE_UI_BLOCKS_HARNESS = `
 ## Inline UI blocks
 
-You respond inside a graphical application, not a terminal: a fenced block tagged \`dev3\` holding static HTML with kit classes renders as dev3's own UI inline. No script, style, images or handlers: anything off the allowlist is stripped. Classes: \`card\`, \`callout info|success|warning|danger\`, \`pill success|warning|danger|accent\`, \`stats\` > \`stat\` (\`stat-label\`, \`stat-value\`, \`stat-delta up|down\`), \`dl.kv\`, \`ul.checklist\`/\`ol.steps\` (\`li.done|active|failed\`), \`row\`, \`group\` (2–3 related sections side by side, fitted to the pane), \`muted\`; a plain \`<table>\` scrolls. Read the \`dev3-ui-blocks\` skill before your first block in a conversation, then reuse it. A long HTML report is still an artifact, not a block.
+You respond inside a graphical application, not a terminal: a fenced block tagged \`dev3\` holding static HTML with kit classes renders as dev3's own UI inline. No script, style or handlers: anything off the allowlist is stripped. To show a picture, video or sound inline, write \`<media src="…" alt="what it shows" />\`: an \`https:\` link (the user clicks to load it) or a path in the worktree (shown at once); neighbours form a gallery. Classes: \`card\`, \`callout info|success|warning|danger\`, \`pill success|warning|danger|accent\`, \`stats\` > \`stat\` (\`stat-label\`, \`stat-value\`, \`stat-delta up|down\`), \`dl.kv\`, \`ul.checklist\`/\`ol.steps\` (\`li.done|active|failed\`), \`row\`, \`group\` (2–3 related sections side by side, fitted to the pane), \`muted\`; a plain \`<table>\` scrolls. Read the \`dev3-ui-blocks\` skill before your first block in a conversation, then reuse it. A long HTML report is still an artifact, not a block.
 
 How much to use blocks is the user's response style: a \`[dev3] Response style\` message in the conversation, the newest one applies. Until one arrives, prefer blocks for structured information and keep prose for explanations.
 `;

@@ -7,7 +7,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type HarnessAgentMessagePart, type HarnessQuestionPart, type HarnessInboxOrigin, type HarnessPromptImage, MAX_MESSAGE_CHARS, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES } from "../../shared/harness-conversation";
+import { type HarnessAgentMessagePart, type HarnessQuestionPart, type HarnessInboxOrigin, type HarnessPromptImage, type HarnessSubagentPart, type HarnessSubagentRestartPart, MAX_MESSAGE_CHARS, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES } from "../../shared/harness-conversation";
 import type { HarnessDiscussionPart } from "../../shared/harness-discussions";
 import type { LedgerRecord, PromptPiece } from "./ledger";
 
@@ -60,15 +60,28 @@ export interface InboxLogRecord {
 	question?: HarnessQuestionPart;
 	/** The user's message in a discussion beside a reply (`discussions.ts`): never a row of the queue either. */
 	discussion?: HarnessDiscussionPart;
+	/** A finished subagent's result (`subagent-state.ts`): never a row of the queue either. */
+	subagent?: HarnessSubagentPart;
+	/** The user's Restart of a failed one: never a row of the queue either. */
+	subagentRestart?: HarnessSubagentRestartPart;
 	/** Explicit human delivery (e.g. a review), separate from the editable composer queue. */
 	human?: true;
 	pieces?: PromptPiece[];
+	/** How many images the user's own message carries; an older dev3 recorded none. */
+	images?: number;
 }
 
-/** What dev3 tells the agent for the user, outside the queue. */
-export type HarnessNoticePart = HarnessQuestionPart | HarnessDiscussionPart;
+/** What dev3 tells the agent outside the queue: for the user, or about a subagent. */
+export type HarnessNoticePart = HarnessQuestionPart | HarnessDiscussionPart | HarnessSubagentPart | HarnessSubagentRestartPart;
 
-export const noticePartOf = (record: InboxLogRecord | undefined): HarnessNoticePart | undefined => record?.question ?? record?.discussion;
+export const noticePartOf = (record: InboxLogRecord | undefined): HarnessNoticePart | undefined => record?.question ?? record?.discussion ?? record?.subagent ?? record?.subagentRestart;
+
+function noticeRecord(part: HarnessNoticePart): Partial<InboxLogRecord> {
+	if (part.kind === "subagent") return { subagent: part };
+	if (part.kind === "subagent-restart") return { subagentRestart: part, human: true };
+	if (part.kind === "discussion") return { discussion: part, human: true };
+	return { question: part, ...(part.event === "answered" ? { human: true as const } : {}) };
+}
 
 export function inboxTextHash(text: string): string {
 	return createHash("sha256").update(text).digest("hex");
@@ -105,7 +118,7 @@ function logRecord(message: InboxMessage, origin?: HarnessInboxOrigin): InboxLog
 		chars: sent.length,
 		sha256: inboxTextHash(sent),
 		...(origin === "user" ? { human: true as const } : origin ? { origin } : {}),
-		...(message.from === "user" ? { user: true as const, ...(message.pieces?.length ? { pieces: message.pieces } : {}) } : {}),
+		...(message.from === "user" ? { user: true as const, ...(message.pieces?.length ? { pieces: message.pieces } : {}), ...(message.images?.length ? { images: message.images.length } : {}) } : {}),
 	};
 }
 
@@ -188,7 +201,7 @@ export function fileNotice(dir: string, id: string, text: string, part: HarnessN
 	if (filed) return filed;
 	const message: InboxMessage = { id, at: now.toISOString(), text };
 	mkdirSync(inboxPath(dir), { recursive: true });
-	const record: InboxLogRecord = { ...logRecord(message), ...(part.kind === "question" ? { question: part } : { discussion: part }), ...(part.kind === "discussion" || part.event === "answered" ? { human: true as const } : {}) };
+	const record: InboxLogRecord = { ...logRecord(message), ...noticeRecord(part) };
 	appendFileSync(join(dir, INBOX_LOG_FILE), `${JSON.stringify(record)}\n`);
 	const stamp = (lastStamp = Math.max(now.getTime(), lastStamp + 1));
 	writeFileSync(join(inboxPath(dir), inboxFileName(stamp, id)), JSON.stringify(message), { flag: "wx" });
