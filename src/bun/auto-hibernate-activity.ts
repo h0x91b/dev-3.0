@@ -6,6 +6,9 @@ import { nativeTaskPanesState } from "./native-task-panes";
 import { discoverPeerSockets } from "./instance-broadcast";
 import { readLiveDevServerNames } from "./rpc-handlers/tmux-pty/dev-servers";
 import { liveAgentPaneIds } from "./scheduled-message-author";
+import { createLogger } from "./logger";
+
+const log = createLogger("auto-hibernate-activity");
 
 export async function readAutoHibernateOutputAt(task: Task): Promise<number | null> {
 	// Instance-local clocks cannot prove idleness while another app is running.
@@ -36,5 +39,8 @@ export async function readAutoHibernateOutputAt(task: Task): Promise<number | nu
 export async function hasSoleLiveAgent(task: Task): Promise<boolean> {
 	try {
 		return (await liveAgentPaneIds(task))?.length === 1;
-	} catch { return false; }
+	} catch (error) {
+		log.warn("Agent liveness check failed", { taskId: task.id.slice(0, 8), error: String(error) });
+		return false;
+	}
 }

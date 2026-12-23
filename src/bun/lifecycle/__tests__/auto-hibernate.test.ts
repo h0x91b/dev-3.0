@@ -62,6 +62,18 @@ describe("automatic hibernation actor recheck", () => {
 		expect(executeLifecycleEffect).not.toHaveBeenCalled();
 	});
 
+	it("cancels teardown if a pane is opened while the agent process is being checked", async () => {
+		vi.mocked(readAutoHibernateOutputAt).mockResolvedValue(lastActivityAt);
+		vi.mocked(hasSoleLiveAgent).mockImplementation(async () => {
+			vi.mocked(readAutoHibernateOutputAt).mockResolvedValue(null);
+			return true;
+		});
+		await dispatchGuardedLifecycleEvent("project", task.id,
+			{ type: "hibernateRequested", inactivity: { lastActivityAt, timeoutMinutes: 10 } },
+			current => confirmAutoHibernate(current, { lastActivityAt, timeoutMinutes: 10 }));
+		expect(executeLifecycleEffect).not.toHaveBeenCalled();
+	});
+
 	it("executes ordinary hibernation after confirming the terminal is still inactive", async () => {
 		vi.mocked(readAutoHibernateOutputAt).mockResolvedValue(lastActivityAt);
 		await dispatchGuardedLifecycleEvent("project", task.id,

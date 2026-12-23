@@ -196,6 +196,31 @@ describe("liveAgentPaneIds — which panes really run an agent", () => {
 		expect(await liveAgentPaneIds(native())).toEqual(["pane-1"]);
 	});
 
+	/** Native pane-1 as dev3 launches it: `run.sh` at the root, then each of `chain` as the child of the one before. */
+	const script = (name: string) => `/bin/bash ${dev3TaskTempPath("task-1", name)}`;
+	const launchedTree = (...chain: string[]) => {
+		procs.push(...[script("run.sh"), ...chain].map((args, i) => ({ pid: 600 + i, ppid: i ? 599 + i : 50, args })));
+		nativePanes(["pane-1", 600, true]);
+	};
+
+	it.each([
+		["the setup hand-over", ["cmd.sh"]],
+		["the missing-binary retry", ["cmd.sh", "original-cmd.sh"]],
+	])("native: finds the agent under dev3's nested launch scripts (%s)", async (_case, scripts) => {
+		launchedTree(...scripts.map(script), "claude");
+		expect(await liveAgentPaneIds(native())).toEqual(["pane-1"]);
+		expect(await taskMainAgentLiveness(native())).toBe("alive");
+	});
+
+	it.each([
+		["the shell an exited agent left, running a program", () => ["/bin/zsh -i", "vim notes.txt"]],
+		["a setup script", () => [script("startup.sh"), script("setup.sh"), "bun install"]],
+	])("native: does not look through %s", async (_case, chain) => {
+		launchedTree(...chain());
+		expect(await liveAgentPaneIds(native())).toEqual([]);
+		expect(await taskMainAgentLiveness(native())).toBe("unknown");
+	});
+
 	it("tmux: the agent started again by hand in the leftover shell counts", async () => {
 		agentRelaunchedByHand(100, "claude");
 		expect(await liveAgentPaneIds(task([pane("%1", "conv-a")]))).toEqual(["%1"]);

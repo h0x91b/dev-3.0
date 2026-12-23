@@ -29,7 +29,7 @@ beforeEach(() => {
 		minutes: async () => minutes,
 		tasks: async () => [{ project, task }],
 		outputAt: vi.fn(async () => output),
-		agentAlive: vi.fn(async () => true),
+		hasSoleLiveAgent: vi.fn(async () => true),
 		hibernate: vi.fn(async () => {}),
 		loadSnoozes: async () => new Map(storedSnoozes),
 		saveSnoozes: async snoozes => { storedSnoozes = new Map(snoozes); },
@@ -469,10 +469,10 @@ describe("automatic hibernation", () => {
 
 	describe("agent liveness", () => {
 		it("does not suggest an idle task whose agent has exited", async () => {
-			vi.mocked(deps.agentAlive).mockResolvedValue(false);
+			vi.mocked(deps.hasSoleLiveAgent).mockResolvedValue(false);
 			now += 10 * MINUTE;
 			await scheduler.tick();
-			expect(deps.agentAlive).toHaveBeenCalledWith(task);
+			expect(deps.hasSoleLiveAgent).toHaveBeenCalledWith(task);
 			expect(scheduler.getSuggestion()).toBeNull();
 		});
 
@@ -480,11 +480,11 @@ describe("automatic hibernation", () => {
 			await scheduler.tick();
 			now += 9 * MINUTE - 1;
 			await scheduler.tick();
-			expect(deps.agentAlive).not.toHaveBeenCalled();
+			expect(deps.hasSoleLiveAgent).not.toHaveBeenCalled();
 		});
 
 		it("keeps the idle clock across a transient negative answer", async () => {
-			vi.mocked(deps.agentAlive).mockResolvedValueOnce(false);
+			vi.mocked(deps.hasSoleLiveAgent).mockResolvedValueOnce(false);
 			now += 10 * MINUTE;
 			await scheduler.tick();
 			expect(scheduler.getSuggestion()).toBeNull();
@@ -497,7 +497,7 @@ describe("automatic hibernation", () => {
 			now += 10 * MINUTE;
 			await scheduler.tick();
 			expect(scheduler.getSuggestion()?.tasks).toHaveLength(1);
-			vi.mocked(deps.agentAlive).mockResolvedValue(false);
+			vi.mocked(deps.hasSoleLiveAgent).mockResolvedValue(false);
 			await scheduler.tick();
 			expect(scheduler.getSuggestion()).toBeNull();
 			expect(deps.hibernate).not.toHaveBeenCalled();
@@ -507,7 +507,7 @@ describe("automatic hibernation", () => {
 			now += 10 * MINUTE;
 			await scheduler.tick();
 			const id = scheduler.getSuggestion()!.id;
-			vi.mocked(deps.agentAlive).mockResolvedValue(false);
+			vi.mocked(deps.hasSoleLiveAgent).mockResolvedValue(false);
 			await scheduler.respond({ id, action: "hibernate", taskIds: [task.id] });
 			expect(deps.hibernate).not.toHaveBeenCalled();
 			expect(scheduler.getSuggestion()).toBeNull();

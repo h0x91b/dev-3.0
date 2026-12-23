@@ -26,7 +26,7 @@ export function startAutoHibernate(): void {
 			))).flat();
 		},
 		outputAt: readAutoHibernateOutputAt,
-		agentAlive: hasSoleLiveAgent,
+		hasSoleLiveAgent,
 		hibernate: async (project, task, inactivity, timed, authorized) => {
 			const updated = await dispatchGuardedLifecycleEvent(project.id, task.id,
 				{ type: "hibernateRequested", inactivity }, async current => authorized() && await confirmAutoHibernate(current, inactivity) && authorized());

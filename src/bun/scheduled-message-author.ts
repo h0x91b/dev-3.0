@@ -412,12 +412,17 @@ function agentBehind(table: ProcessTable, pid: number): number | null {
 /**
  * The agent process under a pane's running launch script: its non-shell child, or, when the agent
  * command is a shell script that does not `exec`, the first non-shell process below that script.
- * A shell child running anything else (a setup script) is never looked through.
+ * A shell child running anything else (a setup script) is never looked through, except
+ * dev3's own nested launch scripts (`cmd`, `original-cmd`): the native root runs `run`, not them.
  */
 function launchedAgentPid(task: Task, paneId: string, table: ProcessTable, rootPid: number): number | null {
 	const children = table.childrenOf.get(rootPid) ?? [];
 	const direct = children.find((pid) => !isShell(table, pid));
 	if (direct !== undefined) return direct;
+	const ext = launchDialect().scriptExtension;
+	const nested = [dev3TaskTempPath(task.id, `cmd${ext}`), dev3TaskTempPath(task.id, `original-cmd${ext}`)];
+	const script = children.find((pid) => table.cmdlines.get(pid)?.split(/\s+/).some((word) => nested.includes(word)));
+	if (script !== undefined) return launchedAgentPid(task, paneId, table, script);
 	const launched = launchedCommand(task, paneId);
 	const wrapper = launched ? children.find((pid) => runsLaunched(table, pid, launched)) : undefined;
 	return wrapper === undefined ? null : agentBehind(table, wrapper);
