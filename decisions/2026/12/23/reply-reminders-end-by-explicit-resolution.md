@@ -25,6 +25,8 @@
 - On Windows no terminal agent can be proven, so `--resolve` from one ends nothing. A dev3 conversation can be proven there.
 - The same holds when another dev3 process owns the recipient's native pane: it takes the text but reports no landing.
 - A restart loses a message held in memory, as before. Its reminder stays and fires.
+- A crash after a digest is claimed and before it is typed loses that digest for good: a claimed digest is never sent twice. A crash between its text and Enter leaves it typed but not submitted.
+- A crash while a final reply is typed keeps the reminder even if the reply got through, so it may fire once too often. `reply-reminders-restart.test.ts` kills a real process at each of these steps.
 - An agent can still send `--resolve` too early. Only the prompts prevent that.
 - An older dev3 on the same data ends reminders on any message back. An older app under a newer CLI ignores `--resolve`, and the CLI says so.
 - Reminders stored before this change have no printed command: they fire or are cancelled. An old `answeredBy` mark is ignored.
