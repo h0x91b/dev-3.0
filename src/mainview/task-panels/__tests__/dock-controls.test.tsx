@@ -6,7 +6,6 @@ import TaskDock, { DEV3_AUTO_WIDTH, DEV3_CHAT_MIN, dev3DockWidth, maxDockWidth }
 import TaskPanelInstances from "../TaskPanelInstances";
 import { getTaskDock, isTaskDockDrawerOpen, isTaskDockHidden, openTaskPanel, setTaskDockHidden, toggleTaskDockHiddenFor } from "../dock-store";
 import { handleSidePanelsShortcut } from "../side-panels-shortcut";
-import { setFileExplorerMode, setFileExplorerWidth } from "../../file-explorer-prefs";
 import type { TaskPanelProps } from "../registry";
 import { installTaskPanelBuiltins } from "./install-builtins";
 import { decisionCount, publishDecisionCount, resetDecisionCounts, subscribeDecisionCounts } from "../../harness/decision-count";
@@ -19,14 +18,17 @@ function PinProbe({ taskId, presentation }: TaskPanelProps) {
 	return <div data-testid={`pin-${taskId}`} data-presentation={presentation} />;
 }
 
+let offerAddable = true;
+
 async function registerPanels() {
 	getAppRoot().plugin({
 		name: "test-dock-controls",
 		inject: ["taskPanels"],
 		apply(ctx: Context) {
 			ctx.taskPanels.register({ id: "ext:open", order: 1, title: () => "Open one", component: Probe });
-			ctx.taskPanels.register({ id: "ext:addable", order: 2, title: () => "Addable", component: Probe, openable: () => true });
+			ctx.taskPanels.register({ id: "ext:addable", order: 2, title: () => "Addable", component: Probe, openable: () => offerAddable });
 			ctx.taskPanels.register({ id: "ext:never", order: 3, title: () => "Never", component: Probe, openable: () => false });
+			ctx.taskPanels.register({ id: "ext:fixed", order: 5, title: () => "Fixed", component: Probe, closable: false });
 			ctx.taskPanels.register({ id: "ext:pin", order: 0, title: () => "Pinned", component: PinProbe, pinned: true });
 			ctx.taskPanels.register({ id: "ext:badged", order: 4, title: () => "Badged", component: Probe, badge: { count: decisionCount, subscribe: subscribeDecisionCounts, label: (_t, count) => `${count} waiting on you` } });
 		},
@@ -34,13 +36,13 @@ async function registerPanels() {
 	for (let tick = 0; tick < 50 && !getAppRoot().taskPanels.get("ext:never"); tick++) await Promise.resolve();
 }
 
-function Screen({ dev3 = false, chatTab = false, paneWidth }: { dev3?: boolean; chatTab?: boolean; paneWidth?: number }) {
+function Screen({ dev3 = false, paneWidth, explorerWidth }: { dev3?: boolean; paneWidth?: number; explorerWidth?: number }) {
 	return (
 		<I18nProvider>
 			<TaskPanelInstances tasks={[]} />
 			<div data-task-workspace="t1" className="relative flex">
 				<div data-testid="chat" tabIndex={-1} />
-				<TaskDock taskId="t1" covered={false} canDock dev3={dev3} chatTab={chatTab} paneWidth={paneWidth} />
+				<TaskDock taskId="t1" covered={false} canDock dev3={dev3} paneWidth={paneWidth} explorerWidth={explorerWidth} />
 			</div>
 		</I18nProvider>
 	);
@@ -58,6 +60,7 @@ function withWindowWidth(width: number, run: () => void) {
 
 beforeEach(async () => {
 	localStorage.clear();
+	offerAddable = true;
 	resetDecisionCounts();
 	await installTaskPanelBuiltins();
 	await registerPanels();
@@ -320,9 +323,9 @@ describe("dev3 dock across pane widths", () => {
 		expect(screen.getByRole("separator")).toBeTruthy();
 	});
 
-	it("keeps a chat tab's panels beside it on a wide pane while the user works in the chat, until Hide", () => {
+	it("keeps the panels beside the chat on a wide pane while the user works in the chat, until Hide", () => {
 		act(() => openTaskPanel("t1", "ext:open"));
-		render(<Screen dev3 chatTab paneWidth={1400} />);
+		render(<Screen dev3 paneWidth={1400} />);
 		expect(screen.getByTestId("task-dock").hasAttribute("data-drawer")).toBe(false);
 
 		fireEvent.pointerDown(screen.getByTestId("chat"));
@@ -331,30 +334,34 @@ describe("dev3 dock across pane widths", () => {
 
 		fireEvent.click(screen.getByTestId("task-dock-hide"));
 		expect(screen.queryByTestId("task-dock")).toBeNull();
-		act(() => setTaskDockHidden(false));
 	});
 
-	it("keeps a chat tab's panels in a drawer under 1180 px, which closes once the user works in the chat", () => {
-		act(() => openTaskPanel("t1", "ext:open"));
-		render(<Screen dev3 chatTab paneWidth={1000} />);
-		fireEvent.click(screen.getByTestId("task-dock-show"));
-		expect(screen.getByTestId("task-dock").hasAttribute("data-drawer")).toBe(true);
-		fireEvent.pointerDown(screen.getByTestId("chat"));
-		expect(isTaskDockDrawerOpen("t1")).toBe(false);
+	it("keeps Hide on a dev3 dock with one fixed panel and nothing to add; a terminal task's shows no strip", () => {
+		offerAddable = false;
+		act(() => openTaskPanel("t1", "ext:fixed"));
+		const { rerender } = render(<Screen dev3 paneWidth={1400} />);
+		expect(screen.getByTestId("task-dock-hide")).toBeTruthy();
+		rerender(<Screen paneWidth={1400} />);
+		expect(screen.getByTestId("task-dock")).toBeTruthy();
+		expect(screen.queryByRole("tablist")).toBeNull();
 	});
 
-	it("fits a wide saved dock to what a pinned Explorer leaves, so the chat keeps its room", () => {
-		localStorage.setItem("dev3-conversation-dock-width", "900");
-		act(() => {
-			setFileExplorerMode("pinned");
-			setFileExplorerWidth(500);
-			openTaskPanel("t1", "ext:open");
+	it("fits and resizes a dev3 dock within what a pinned Explorer leaves, keeping the saved width", () => {
+		withWindowWidth(1600, () => {
+			localStorage.setItem("dev3-conversation-dock-width", "900");
+			act(() => openTaskPanel("t1", "ext:open"));
+			const { rerender } = render(<Screen dev3 paneWidth={1600} explorerWidth={500} />);
+			const width = () => parseFloat(screen.getByTestId("task-dock").style.width);
+			const most = 1600 - 500 - DEV3_CHAT_MIN;
+			expect(width()).toBe(most);
+			expect(screen.getByRole("separator").getAttribute("aria-valuemax")).toBe(String(most));
+			rerender(<Screen dev3 paneWidth={1600} />);
+			expect(width()).toBe(900);
+
+			rerender(<Screen dev3 paneWidth={1600} explorerWidth={500} />);
+			fireEvent.keyDown(screen.getByRole("separator"), { key: "ArrowLeft" });
+			expect(localStorage.getItem("dev3-conversation-dock-width")).toBe(String(most));
 		});
-		const { unmount } = render(<Screen dev3 chatTab paneWidth={1600} />);
-		expect(parseFloat(screen.getByTestId("task-dock").style.width)).toBe(1600 - 500 - DEV3_CHAT_MIN);
-		act(() => setFileExplorerMode("hidden"));
-		expect(parseFloat(screen.getByTestId("task-dock").style.width)).toBe(900);
-		unmount();
 	});
 
 	it("starts compact on every pane width, a 2560 px monitor included", () => {

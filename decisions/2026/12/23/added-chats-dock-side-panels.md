@@ -9,10 +9,11 @@ Session panel the user had just opened. A standalone dev3 task kept the same pan
 ## Decision
 
 `TaskDock` picks the drawer by pane width alone (`DEV3_DRAWER_BELOW`, 1180 px) for every dev3 conversation. On a wide
-pane an added chat therefore starts with its panels shown unless the app-wide Hide flag is set. `chatTab` now only keeps
-the tab strip visible: an added chat has nothing for `+` to open, and without the strip there would be no Hide button.
+pane an added chat therefore starts with its panels shown unless the app-wide Hide flag is set. The dock no longer
+knows an added chat from a standalone one: every dev3 dock keeps its tab strip, because the strip carries Hide.
 
-The pinned Explorer sits inside the measured pane, so every dev3 dock is now fitted to the pane minus the Explorer.
+The pinned Explorer sits inside the measured pane, so every dev3 dock is now fitted to the pane minus the Explorer
+(`explorerWidth`, zero while the Explorer is not on screen).
 Before, a wide saved dock beside a wide Explorer could leave the chat no width at all.
 
 ## Risks

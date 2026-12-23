@@ -1,5 +1,7 @@
 > Partially superseded on 2026-12-21 by `decisions/2026/12/21/adaptive-chat-timeline.md`. The transcript and composer now have wide-screen limits. Dock sizing is unchanged.
 
+> Also on 2026-12-23 by `decisions/2026/12/23/added-chats-dock-side-panels.md`: the dock is fitted to the pane minus a pinned Explorer.
+
 # A dev3 conversation spans its pane; its dock starts compact
 
 ## Context

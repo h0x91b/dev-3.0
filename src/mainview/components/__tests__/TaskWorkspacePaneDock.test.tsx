@@ -7,7 +7,7 @@ import TaskPanelInstances from "../../task-panels/TaskPanelInstances";
 import { installTaskPanelBuiltins } from "../../task-panels/__tests__/install-builtins";
 import { getTaskDock } from "../../task-panels/dock-store";
 import { SESSION_PANEL_ID } from "../../task-panels/session-panel";
-import { setFileExplorerMode } from "../../file-explorer-prefs";
+import { _resetFileExplorerPrefs, setFileExplorerMode, setFileExplorerWidth } from "../../file-explorer-prefs";
 import { CONTEXT_PANEL_ID } from "../../task-panels/context-panel";
 
 vi.mock("../../rpc", () => ({
@@ -254,6 +254,26 @@ describe("TaskWorkspacePane — harness task", () => {
 		} finally {
 			spy.mockRestore();
 			vi.unstubAllGlobals();
+		}
+	});
+
+	it("takes a pinned Explorer's width from the dock only while the Explorer is on screen", () => {
+		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1400, 800));
+		localStorage.setItem("dev3-conversation-dock-width", "800");
+		act(() => { setFileExplorerMode("pinned"); setFileExplorerWidth(400); });
+		const dockWidth = () => screen.getByTestId("task-dock").style.width;
+		try {
+			const dev3Task = { ...task, agentId: "builtin-dev3" };
+			const { unmount } = renderPane({ tasks: [dev3Task] });
+			expect(dockWidth()).toBe("440px");
+			unmount();
+			renderPane({ tasks: [{ ...dev3Task, preparing: true }], projects: [project] });
+			expect(screen.getByTestId("preparing-view")).toBeInTheDocument();
+			expect(dockWidth()).toBe("800px");
+		} finally {
+			vi.restoreAllMocks();
+			localStorage.removeItem("dev3-conversation-dock-width");
+			act(() => _resetFileExplorerPrefs());
 		}
 	});
 

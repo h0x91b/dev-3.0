@@ -12,12 +12,12 @@ function Probe({ taskId }: TaskPanelProps) {
 	return <div data-testid={`probe-${taskId}`} />;
 }
 
-function Screen({ dev3, paneWidth, chatTab }: { dev3?: boolean; paneWidth?: number; chatTab?: boolean }) {
+function Screen({ dev3, paneWidth }: { dev3?: boolean; paneWidth?: number }) {
 	return (
 		<I18nProvider>
 			<TaskPanelInstances tasks={[]} />
 			<div data-task-workspace="t1" className="relative flex">
-				<TaskDock taskId="t1" covered={false} canDock dev3={dev3} paneWidth={paneWidth} chatTab={chatTab} />
+				<TaskDock taskId="t1" covered={false} canDock dev3={dev3} paneWidth={paneWidth} />
 			</div>
 		</I18nProvider>
 	);
