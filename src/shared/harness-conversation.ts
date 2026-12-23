@@ -22,8 +22,10 @@ export interface HarnessToolResult {
 	notRun?: true;
 	/** The question an `ask_user` call asked, as its result names it. */
 	questionId?: string;
-	/** A `subagent` call's child, as its stored result recorded it (H9). */
+	/** A `subagent` call's child, as a dev3 that ran it inside the call stored it (H9). */
 	subagent?: HarnessSubagentSummary;
+	/** A `subagent` call started this child and returned: its answer arrives later as a `HarnessSubagentPart`. */
+	subagentStarted?: HarnessSubagentStart;
 	/** The agent shortened this result in its own context (H10a): it reads this instead of the text here. */
 	contextReplacement?: string;
 	/** Tool start to result, as pi timed it; absent when the call never ran or pi recorded no time (results before pi 1.7). */
@@ -52,12 +54,55 @@ export type HarnessToolAbortOutcome = "aborting" | "not-running" | "stale" | "un
 /** dev3's own tool that starts a subagent: the host and the renderer name it from here. */
 export const SUBAGENT_TOOL = "subagent";
 
-/** The tools a user may abort one call of while the turn goes on: both are dev3's own and stop on their signal. */
-export const ABORTABLE_TOOLS: ReadonlySet<string> = new Set(["bash", SUBAGENT_TOOL]);
+/** The tools a user may abort one call of while the turn goes on. A subagent is not a call: `stopHarnessSubagent` stops it. */
+export const ABORTABLE_TOOLS: ReadonlySet<string> = new Set(["bash"]);
 
-/** One subagent as its parent's stored result describes it: what its card shows once the turn is over. */
+/** What a `subagent` call returned at once: the child it started, which goes on without it. */
+export interface HarnessSubagentStart {
+	subagentId: string;
+	/** The short name the agent and the user call it by (`sub-1a2b3c4d`). */
+	handle: string;
+	label: string;
+	role: "worker" | "scout";
+}
+
+/** `approval`: it runs, and one of its calls waits for the user. */
+export type HarnessSubagentState = "queued" | "running" | "approval" | "stopping";
+
+/** A subagent that has not finished, as the area above the composer lists it. */
+export interface HarnessActiveSubagent extends HarnessSubagentStart {
+	toolCallId: string;
+	state: HarnessSubagentState;
+	model: string | null;
+	modelLabel: string | null;
+	/** Clipped; the transcript has it whole. */
+	task: string;
+	startedAt: string;
+	/** Another dev3 process runs it: only that one can stop it. */
+	elsewhere?: true;
+}
+
+/** The conversation's subagents: those at work in launch order, and finished ones the agent has not read yet, in the order they finished. */
+export interface HarnessSubagents {
+	active: HarnessActiveSubagent[];
+	results: HarnessSubagentPart[];
+}
+
+/** A finished subagent's result, delivered to the agent as a message dev3 wrote. */
+export interface HarnessSubagentPart {
+	kind: "subagent";
+	handle: string;
+	toolCallId: string;
+	subagent: HarnessSubagentSummary;
+	/** Its answer, clipped and made visible; the agent got more of it. */
+	answer: string;
+	stopCause?: "wall-deadline" | "idle-deadline" | "cancelled" | "user-aborted";
+	error?: string;
+}
+
+/** One subagent as its result describes it: what its card shows once it is over. */
 export interface HarnessSubagentSummary {
-	/** `<parent run>:sub:<spawn>` (`<entry>.<spawn>` after a planned restart): the transcript RPC's key and the inspector's tab id. Results stored before v1.67 may repeat theirs. */
+	/** `<parent run>:sub:<spawn>`: the transcript RPC's key and the inspector's tab id. Results stored before v1.67 may repeat theirs. */
 	subagentId: string;
 	/** The stored result's pi entry id; absent on a result pushed before it was stored. Names that one result even when an old id repeats. */
 	entryId?: string;
@@ -142,7 +187,7 @@ export interface HarnessTextPart {
  * One piece of a user-role turn. Only the host makes an `agent-message` part, from what it recorded when it
  * delivered that message; text that merely looks like an envelope stays `text`.
  */
-export type HarnessUserPart = HarnessTextPart | HarnessAgentMessagePart | HarnessPastedPart | HarnessQuestionPart | HarnessDiscussionPart;
+export type HarnessUserPart = HarnessTextPart | HarnessAgentMessagePart | HarnessPastedPart | HarnessQuestionPart | HarnessDiscussionPart | HarnessSubagentPart;
 
 /**
  * Text the user pasted as a chip (A2): it went to the model inside the prompt, and the host matched it against its own
@@ -381,7 +426,7 @@ export interface HarnessApproval {
 	reviewable: boolean;
 	/** Asked inside the running turn (H4b-2b): answered there, or parked once `until` passes unanswered. */
 	live?: { until: string };
-	/** Asked by one of the turn's subagents (H9): unanswered, its calls do not run and the subagent stops; Don't run lets it go on. */
+	/** Asked by a subagent (H9), whether or not its parent's turn still runs: unanswered, its calls do not run and the subagent stops; Don't run lets it go on. */
 	subagent?: { id: string; label: string };
 }
 
@@ -768,6 +813,8 @@ export interface HarnessConversation {
 	questions: HarnessQuestions;
 	/** The discussions beside its replies; absent from an older host. */
 	discussions?: HarnessDiscussion[];
+	/** Absent from an older host. */
+	subagents?: HarnessSubagents;
 	/** The batch the last turn parked for the user's approval, while no turn has decided it. */
 	approval: HarnessApproval | null;
 	/** The newest turn failed to load this agent extension and never ran, until a later turn starts. */
@@ -854,9 +901,11 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "discussions"; discussions: HarnessDiscussion[] }
 		/** The running turn asks before a call that can change things (`approval.live`), or stopped asking (null). */
 		| { kind: "approval"; approval: HarnessApproval | null }
+		/** The subagents changed: this replaces what the view has. `runId` is the running turn's, or empty. */
+		| { kind: "subagents"; subagents: HarnessSubagents }
 		/**
-		 * One of the turn's subagents (H9) started, as the parent's `subagent` call `toolCallId`. `subagentId` names it
-		 * in the events below and in `getHarnessSubagentTranscript`; `task` is clipped, the transcript has it whole.
+		 * A subagent (H9) began to work, as the `subagent` call `toolCallId` of run `runId`, which may have ended by then.
+		 * `subagentId` names it in the events below and in `getHarnessSubagentTranscript`; `task` is clipped.
 		 */
 		| { kind: "subagent-started"; subagentId: string; toolCallId: string; label: string; role: "worker" | "scout"; model: string | null; modelLabel: string | null; task: string; startedAt: string }
 		/** A subagent's own tool calls, shaped like the turn's own `tool-*` events. */
@@ -875,7 +924,7 @@ export function editableMessageId(messages: readonly HarnessTranscriptMessage[])
 		const message = messages[index];
 		if (message.role === "compaction") return null;
 		if (message.role !== "user") continue;
-		return message.parts?.some((part) => part.kind === "agent-message" || part.kind === "question" || part.kind === "discussion") ? null : message.id;
+		return message.parts?.some((part) => part.kind === "agent-message" || part.kind === "question" || part.kind === "discussion" || part.kind === "subagent") ? null : message.id;
 	}
 	return null;
 }

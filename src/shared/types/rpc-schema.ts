@@ -1273,10 +1273,15 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; runId?: string };
 				response: { aborted: boolean };
 			};
-			/** Aborts one running call of that turn (bash, subagent; a child's step by `subagentId`); the rest of the turn goes on. */
+			/** Aborts one running call of that turn, or of its subagent `subagentId`; the rest goes on. */
 			abortHarnessToolCall: {
 				params: { taskId: string; projectId: string; runId: string; toolCallId: string; subagentId?: string };
 				response: { outcome: HarnessToolAbortOutcome };
+			};
+			/** Stops one subagent of this chat, or every one; how many it reached (0 when they had ended). */
+			stopHarnessSubagent: {
+				params: { taskId: string; projectId: string; subagentId?: string };
+				response: { stopped: number };
 			};
 			moveTask: {
 				// `clientPlayedSound`: the initiating renderer owns this move's sound — it

@@ -6,7 +6,7 @@ import { CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, NEVE
 import { OFFER_TOOL } from "../../shared/message-offers";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { SUBAGENT_TOOL } from "./protocol";
-import type { HarnessBlock, HarnessSubagentSummary, HarnessSubagentUsage, HarnessToolResult, HarnessTranscriptMessage, HarnessTurnOutcome } from "../../shared/harness-conversation";
+import type { HarnessBlock, HarnessSubagentStart, HarnessSubagentSummary, HarnessSubagentUsage, HarnessToolResult, HarnessTranscriptMessage, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import { ASK_USER_TOOL, LEGACY_ASK_USER_BATCH_REASON } from "./ask-user";
 import { CANCELLED_TOOL_REASON } from "./turn";
 import { USER_ABORTED_DETAIL } from "./tool-abort";
@@ -126,9 +126,8 @@ function contentText(content: unknown): string {
 		.join("\n");
 }
 
-/** A tool's result as a card shows it, from `tool_execution_end` or a stored `toolResult` message. */
 /** Clipped, made visible, and clipped again: each invisible character grows about tenfold once shown. */
-function visibleClip(text: string, limit: number): string {
+export function visibleClip(text: string, limit: number): string {
 	return clipMiddle(visibleApprovalText(clipMiddle(text, limit)), limit);
 }
 
@@ -158,6 +157,7 @@ function timing(value: unknown): number | undefined {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 }
 
+/** A tool's result as a card shows it, from `tool_execution_end` or a stored `toolResult` message. */
 export function toolResultView(result: unknown, isError: boolean, source: ToolResultSource = {}): HarnessToolResult {
 	const { toolName, entryId } = source;
 	const { content, details } = (result ?? {}) as { content?: unknown; details?: { patch?: unknown; questionId?: unknown; offerId?: unknown; [USER_ABORTED_DETAIL]?: unknown } };
@@ -167,6 +167,7 @@ export function toolResultView(result: unknown, isError: boolean, source: ToolRe
 	const notRun = isError && NOT_RUN_REASONS.has(text);
 	const isSubagent = toolName === SUBAGENT_TOOL;
 	const subagent = isSubagent ? subagentSummary(details, entryId) : undefined;
+	const subagentStarted = isSubagent && !isError ? subagentStart(details) : undefined;
 	const durationMs = notRun ? undefined : timing(source.durationMs);
 	const exitCode = toolName === "bash" && !notRun ? bashExitCode(text, isError) : undefined;
 	return {
@@ -175,6 +176,7 @@ export function toolResultView(result: unknown, isError: boolean, source: ToolRe
 		...(patch ? { patch } : {}),
 		...(notRun ? { notRun: true as const } : {}),
 		...(subagent ? { subagent } : {}),
+		...(subagentStarted ? { subagentStarted } : {}),
 		...(toolName === ASK_USER_TOOL && typeof details?.questionId === "string" ? { questionId: details.questionId } : {}),
 		...(durationMs !== undefined ? { durationMs } : {}),
 		...(exitCode !== undefined ? { exitCode } : {}),
@@ -216,8 +218,16 @@ export function subagentUsage(value: unknown): HarnessSubagentUsage {
 	};
 }
 
-/** A stored `subagent` result's details as its card shows them, or nothing when they name no subagent. */
-function subagentSummary(value: unknown, entryId: string | undefined): HarnessSubagentSummary | undefined {
+/** What a `subagent` call returned at once, or nothing when the result names no child it started. */
+function subagentStart(value: unknown): HarnessSubagentStart | undefined {
+	const started = (value as { started?: Partial<Record<keyof HarnessSubagentStart, unknown>> } | undefined)?.started;
+	const { subagentId, handle, label } = started ?? {};
+	if (typeof subagentId !== "string" || !subagentId || subagentId.length > 200 || typeof handle !== "string" || !/^sub-[0-9a-f]{8}$/.test(handle)) return undefined;
+	return { subagentId, handle, label: clipMiddle(visibleSummary(clipMiddle(typeof label === "string" && label ? label : "subagent", 80)), 200), role: subagentRole(started?.role) };
+}
+
+/** A finished subagent's details as its card shows them, or nothing when they name no subagent. */
+export function subagentSummary(value: unknown, entryId: string | undefined): HarnessSubagentSummary | undefined {
 	const details = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
 	const { subagentId, label, model, modelLabel } = details;
 	if (typeof subagentId !== "string" || subagentId === "" || subagentId.length > 200) return undefined;

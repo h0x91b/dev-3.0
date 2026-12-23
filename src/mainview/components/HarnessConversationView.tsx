@@ -178,7 +178,7 @@ const TURN_ACTION_REVEAL = "opacity-0 transition-opacity duration-150 focus-visi
 function messageRows(parts: readonly HarnessUserPart[]): MessageRow[] {
 	return parts.flatMap((part): MessageRow[] => {
 		// A discussion shows beside the text it is about (Discussions.tsx).
-		if (part.kind === "pasted" || part.kind === "discussion") return [];
+		if (part.kind === "pasted" || part.kind === "discussion" || part.kind === "subagent") return [];
 		if (part.kind !== "text") return [part];
 		const segments = splitDev3Envelopes(part.text);
 		if (segments.every((segment) => segment.kind === "text")) return [part];

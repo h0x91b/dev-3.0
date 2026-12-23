@@ -1,0 +1,479 @@
+/**
+ * One dev3 host process of the `async-subagents` contract scenario: `bun subagent-async-host.ts <chunk> <workDir> <phase>`.
+ * The real worker and conversations against the scripted provider: a prompt `P:<scenario>` is a parent, `C:<scenario>:<name>`
+ * a child, and both play the script the scenario gave. `live` runs in one process; `crash` dies with children at work
+ * and `after-crash` is the next dev3.
+ */
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { dev3ConfigId, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK } from "../../../../shared/dev3-agent";
+import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
+import { harnessConversationKey } from "../../../../shared/harness-chats";
+import { harnessTaskDataDir } from "../../../../shared/project-storage";
+import { RestartGate } from "../../../restart-gate";
+import { setOwnHarnessEnabled } from "../../../harness-visibility";
+import { chunkPiVersion, HarnessAccountWorker } from "../../account-worker";
+import { harnessIdleState, type HarnessTurnChange } from "../../board";
+import { type ConversationDeps, HarnessConversations } from "../../conversation";
+import { harnessSessionId, readLedger } from "../../ledger";
+import { markDev3HostThread } from "../../lock";
+import type { SubagentDeskLimits } from "../../subagent-desk";
+import { findHarnessSessionFile } from "../../transcript";
+import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+
+const [chunkPath, workDir, phase] = process.argv.slice(2);
+const dev3Home = join(workDir, "home", ".dev3.0");
+if (process.env.DEV3_HOME !== dev3Home || process.env.HOME !== join(workDir, "home")) throw new Error("run with the scenario's own HOME and DEV3_HOME");
+markDev3HostThread();
+setOwnHarnessEnabled(true);
+
+type Message = { role: string; text: string };
+type Reply = string | { calls: { name: string; args: unknown }[] } | { text: string } | { status: number } | null;
+interface Script {
+	/** `step`: the parent's replies so far in the whole chat. */
+	parent: (step: number, messages: Message[]) => Reply | Promise<Reply>;
+	child: (name: string, step: number) => Reply | Promise<Reply>;
+}
+
+const scripts = new Map<string, Script>();
+const began = performance.now();
+const since = () => Math.round(performance.now() - began);
+/** Every request's scenario, who asked, and when. */
+const calls: { scenario: string; who: string; at: number }[] = [];
+
+const fake = startFakeOpenAI({
+	bashReply: async (_, messages) => {
+		const first = messages.map((message) => (message.role === "user" ? /\b([PC]):([\w-]+)(?::([\w-]+))?/.exec(message.text) : null)).find(Boolean);
+		const script = first && scripts.get(first[2]);
+		if (!first || !script) return { text: "no script" };
+		const step = messages.filter((message) => message.role === "assistant").length;
+		calls.push({ scenario: first[2], who: first[1] === "P" ? "parent" : first[3], at: since() });
+		return first[1] === "P" ? script.parent(step, messages) : script.child(first[3], step);
+	},
+});
+
+const agentDir = join(workDir, "agent");
+const worktree = join(workDir, "worktree");
+mkdirSync(agentDir, { recursive: true });
+mkdirSync(worktree, { recursive: true });
+writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
+writeFileSync(join(agentDir, "auth.json"), "{}");
+
+const worker = new HarnessAccountWorker({
+	accountId: "contract", agentDir, chunkPath,
+	quickjsWasmPath: join(dirname(chunkPath), "quickjs.wasm"),
+	workerPath: resolve(import.meta.dir, "../../../workers/harness-worker.ts"),
+});
+const project = { id: "project", path: join(workDir, "project"), projectTrusted: true };
+const model = { provider: "fake", id: "fake-bash" };
+
+const spawn = (scenario: string, names: string[]): Reply => ({ calls: names.map((name) => ({ name: "subagent", args: { task: `C:${scenario}:${name}`, label: `child ${name}` } })) });
+/** The children whose results the request holds, in the order they came. */
+const heard = (messages: Message[]) => messages.flatMap((message) => (message.role === "user" ? [...message.text.matchAll(/\[dev3\] Subagent sub-\w+ ended \((\w+)\): "child ([\w-]+)"/g)].map((match) => `${match[2]}:${match[1]}`) : []));
+
+async function until(what: string, test: () => boolean, ms = 30_000): Promise<void> {
+	const end = performance.now() + ms;
+	while (!test()) {
+		if (performance.now() > end) throw new Error(`never happened: ${what}`);
+		await Bun.sleep(15);
+	}
+}
+
+interface Options {
+	ask?: true;
+	limits?: Partial<SubagentDeskLimits>;
+	liveConfirmMs?: number;
+	/** The same task's second conversation. */
+	id?: string;
+}
+
+function chat(scenario: string, script: Script, options: Options = {}) {
+	scripts.set(scenario, script);
+	const id = options.id ?? scenario;
+	const task = {
+		id, worktreePath: worktree, foreignCode: false, projectTrusted: true, accountId: "contract", accountLabel: "Contract",
+		configId: dev3ConfigId(options.ask ? DEV3_MODE_ASK_CHANGES : DEV3_MODE_NEVER_ASK, model),
+	};
+	const gate = new RestartGate();
+	const events: { at: number; event: HarnessConversationEvent }[] = [];
+	const board: HarnessTurnChange[] = [];
+	const dir = harnessTaskDataDir(dev3Home, project, id);
+	const deps: ConversationDeps = {
+		restartGate: gate, dev3Home,
+		harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
+		defaultModel: () => model,
+		account: async (accountId) => ({ id: accountId, agentDir }),
+		worker: () => worker,
+		push: (event) => { events.push({ at: since(), event }); },
+		bundledPiVersion: () => chunkPiVersion(chunkPath),
+		turnStatus: async (_, change) => { board.push(change); },
+		reconcile: async () => {
+			const idle = harnessIdleState(dir);
+			if (idle) board.push(idle);
+		},
+		liveTask: async ({ taskId }) => (taskId === id ? task : null),
+		...(options.limits ? { subagentLimits: options.limits } : {}),
+		...(options.liveConfirmMs ? { liveConfirmMs: options.liveConfirmMs } : {}),
+	};
+	const conversations = new HarnessConversations(deps);
+	const kinds = (kind: HarnessConversationEvent["kind"]) => events.filter(({ event }) => event.kind === kind);
+	const records = () => (existsSync(dir) ? readLedger(dir) : []);
+	const ends = () => records().filter((record) => record.type === "run-end").length;
+	return {
+		conversations, task, gate, events, dir, kinds, records, ends,
+		card: () => board[board.length - 1],
+		send: (text = `P:${scenario}`) => conversations.send(project, task, text),
+		view: () => conversations.conversation(project, task),
+		usage: () => conversations.usage(project, task),
+		stop: (name?: string) => conversations.stopSubagents(task, name === undefined ? undefined : records().flatMap((record) => (record.type === "subagent-started" && record.label === `child ${name}` ? [record.id] : []))[0]),
+		/** What the session stores, in order: who spoke and which results it holds. */
+		stored: () => {
+			const file = findHarnessSessionFile(dir, harnessSessionId(id, records()));
+			return !file ? [] : readFileSync(file, "utf8").split("\n").filter(Boolean)
+				.map((line) => JSON.parse(line) as { type: string; message?: { role: string; content?: unknown } })
+				.filter((entry) => entry.type === "message" && entry.message?.role === "user")
+				.flatMap((entry) => heard([{ role: "user", text: typeof entry.message?.content === "string" ? entry.message.content : ((entry.message?.content ?? []) as { text?: string }[]).map((part) => part.text ?? "").join("\n") }]));
+		},
+		idle: (runs: number) => until(`${scenario}: ${runs} runs ended`, () => ends() >= runs && gate.working() === 0),
+	};
+}
+
+const wait = (ms: number, reply: Reply) => async () => { await Bun.sleep(ms); return reply; };
+const nap = (seconds: number) => `sleep ${seconds}`;
+
+const live: Record<string, () => Promise<unknown>> = {
+	/** Five children of different lengths and one that fails; the parent works on beside them, ends, and is woken for the rest. */
+	async five() {
+		const requests: { at: number; heard: string[] }[] = [];
+		const plan: Record<string, [number, Reply]> = { a: [3_000, { text: "answer a" }], b: [900, { text: "answer b" }], c: [6_500, { text: "answer c" }], d: [1_900, { status: 400 }], e: [200, { text: "answer e" }] };
+		const looked = Promise.withResolvers<void>();
+		const byLength = Object.keys(plan).sort((one, other) => plan[one][0] - plan[other][0]);
+		const it = chat("five", {
+			parent: (step, messages) => {
+				const got = heard(messages);
+				requests.push({ at: since(), heard: got });
+				if (step === 0) return spawn("five", ["a", "b", "c", "d", "e"]);
+				if (step === 1) return "echo independent > independent.txt";
+				if (got.length < 3) return nap(0.25);
+				return { text: `have ${got.length}` };
+			},
+			child: async (name) => {
+				const [ms, reply] = plan[name];
+				await Bun.sleep(ms);
+				// A loaded machine may not swap the order: each answers once the parent has read the one before it, the last two once it was seen idle.
+				await until(`the results before ${name}`, () => requests.some((request) => request.heard.length >= byLength.indexOf(name)));
+				if (name === "a" || name === "c") await looked.promise;
+				return reply;
+			},
+		});
+		await it.send();
+		await until("five children listed", () => it.kinds("subagents").some(({ event }) => event.kind === "subagents" && event.subagents.active.length === 5));
+		await until("independent work", () => existsSync(join(worktree, "independent.txt")));
+		const independentAt = since();
+		await until("parent idle beside children", () => it.ends() >= 1);
+		const beside = await it.view();
+		const cardBeside = it.card();
+		looked.resolve();
+		await until("all heard", () => it.stored().length === 5);
+		await it.idle(1);
+		const view = await it.view();
+		return {
+			independentAt, requests, stored: it.stored(),
+			endedAt: it.kinds("subagent-ended").map(({ at, event }) => ({ at, id: event.kind === "subagent-ended" ? event.subagentId : "" })),
+			names: Object.fromEntries(it.records().flatMap((record) => (record.type === "subagent-started" ? [[record.id, record.label]] : []))),
+			sizes: it.kinds("subagents").flatMap(({ event }) => (event.kind === "subagents" ? [event.subagents.active.length] : [])),
+			beside: { active: beside.subagents?.active.map((child) => child.label), running: beside.runningRunId, card: cardBeside },
+			after: { active: view.subagents?.active.length ?? 0, results: view.subagents?.results.length ?? 0, card: it.card() },
+			parts: view.messages.flatMap((message) => (message.role === "user" ? (message.parts ?? []).flatMap((part) => (part.kind === "subagent" ? [part.subagent.label] : [])) : [])),
+			runs: it.ends(), childCalls: calls.filter((call) => call.scenario === "five" && call.who !== "parent").map((call) => call.who).sort(),
+			usage: await it.usage(),
+		};
+	},
+
+	/** A child as fast as its launch's answer, and three that end together. */
+	async instant() {
+		const it = chat("instant", {
+			parent: (step, messages) => (step === 0 ? spawn("instant", ["a", "b", "c"]) : { text: `have ${heard(messages).length}` }),
+			child: () => ({ text: "done" }),
+		});
+		await it.send();
+		await until("all heard", () => it.stored().length === 3);
+		await it.idle(1);
+		return { stored: it.stored().sort(), runs: it.ends() };
+	},
+
+	/** Two slots for four children. */
+	async queue() {
+		let running = 0;
+		let most = 0;
+		const it = chat("queue", {
+			parent: (step) => (step === 0 ? spawn("queue", ["a", "b", "c", "d", "over"]) : { text: "waiting" }),
+			child: async () => {
+				most = Math.max(most, ++running);
+				await Bun.sleep(700);
+				running--;
+				return { text: "done" };
+			},
+		}, { limits: { running: 2, outstanding: 4 } });
+		await it.send();
+		await until("queued shown", () => it.kinds("subagents").some(({ event }) => event.kind === "subagents" && event.subagents.active.filter((child) => child.state === "queued").length === 2));
+		await until("all heard", () => it.stored().length === 4);
+		await it.idle(1);
+		return { most, stored: it.stored(), started: it.records().filter((record) => record.type === "subagent-started").length };
+	},
+
+	/** The user's Stop of the turn takes the children with it and wakes nobody; the next message brings what they left. */
+	async stop() {
+		const it = chat("stop", {
+			parent: (step, messages) => (step === 0 ? spawn("stop", ["a", "b"]) : heard(messages).length ? { text: "heard" } : nap(30)),
+			child: () => nap(30),
+		});
+		await it.send();
+		await until("children work", () => it.kinds("subagent-tool-started").length === 2);
+		const at = since();
+		it.conversations.abort(it.task.id);
+		await it.idle(1);
+		const stoppedInMs = since() - at;
+		await Bun.sleep(600);
+		const quiet = { card: it.card(), runs: it.ends(), stored: it.stored(), active: (await it.view()).subagents?.active.length ?? 0 };
+		await it.send("go on");
+		await it.idle(2);
+		return { stoppedInMs, quiet, runs: it.ends(), stored: it.stored(), outcomes: it.records().flatMap((record) => (record.type === "run-end" ? [record.outcome] : [])), causes: it.records().flatMap((record) => (record.type === "subagent-ended" ? [record.details.stopCause ?? null] : [])) };
+	},
+
+	/** One of three stopped while the parent is idle: the agent hears of it, the others go on. */
+	async one() {
+		const release = Promise.withResolvers<void>();
+		const it = chat("one", {
+			parent: (step) => (step === 0 ? spawn("one", ["a", "b", "c"]) : { text: "waiting" }),
+			child: async (name) => (name === "b" ? nap(30) : (await release.promise, { text: "done" })),
+		});
+		await it.send();
+		await until("idle", () => it.ends() === 1 && it.kinds("subagent-tool-started").length === 1);
+		it.stop("b");
+		await until("heard of the stop", () => it.stored().length === 1);
+		await until("woken turn ended", () => it.ends() === 2);
+		const left = (await it.view()).subagents?.active.map((child) => child.label);
+		release.resolve();
+		await until("all heard", () => it.stored().length === 3);
+		await it.idle(3);
+		return { left, stored: it.stored(), causes: it.records().flatMap((record) => (record.type === "subagent-ended" ? [record.details.stopCause ?? null] : [])) };
+	},
+
+	/** Everything stopped with the parent idle: nothing wakes it. */
+	async "stop-idle"() {
+		const it = chat("stop-idle", {
+			parent: (step) => (step === 0 ? spawn("stop-idle", ["a", "b"]) : { text: "waiting" }),
+			child: () => nap(30),
+		});
+		await it.send();
+		await until("idle", () => it.ends() === 1 && it.kinds("subagent-tool-started").length === 2);
+		const stopped = it.stop();
+		await it.idle(1);
+		await Bun.sleep(600);
+		return { stopped, runs: it.ends(), stored: it.stored(), card: it.card() };
+	},
+
+	/** Stops thrown at the moment children finish: each ends once, whoever won, and its result is told at most once. */
+	async race() {
+		const rounds: { ended: number; stored: string[]; outcomes: string[] }[] = [];
+		for (const [round, delay] of [0, 60, 110, 125, 140, 155, 200].entries()) {
+			const name = `race-${round}`;
+			const it = chat(name, {
+				parent: (step) => (step === 0 ? spawn(name, ["a", "b", "c"]) : { text: "waiting" }),
+				child: async (each) => (await Bun.sleep({ a: 100, b: 150, c: 200 }[each] ?? 0), { text: "done" }),
+			});
+			await it.send();
+			await until("idle", () => it.ends() >= 1);
+			await Bun.sleep(delay);
+			it.stop("a");
+			it.stop();
+			it.conversations.abort(it.task.id);
+			await it.idle(1);
+			await it.send("go on");
+			await it.idle(it.ends() + 1);
+			await until("told", () => it.stored().length === 3);
+			rounds.push({
+				ended: it.records().filter((record) => record.type === "subagent-ended").length, stored: it.stored().map((each) => each.slice(0, 1)).sort(),
+				outcomes: it.records().flatMap((record) => (record.type === "subagent-ended" ? [record.details.outcome] : [])),
+			});
+		}
+		return rounds;
+	},
+
+	/** Two chats of one task: neither hears the other's children, and stopping one leaves the other's at work. */
+	async isolation() {
+		const script = (name: string): Script => ({ parent: (step) => (step === 0 ? spawn(name, ["a"]) : { text: "waiting" }), child: () => (name === "main" ? nap(30) : wait(1_500, { text: "done" })()) });
+		const main = chat("main", script("main"), { id: "isolated" });
+		const extra = chat("extra", script("extra"), { id: harnessConversationKey("isolated", "second") });
+		await Promise.all([main.send(), extra.send()]);
+		await until("both at work", () => main.kinds("subagent-tool-started").length === 1 && extra.ends() === 1);
+		main.stop();
+		await main.idle(1);
+		const left = (await extra.view()).subagents?.active.length;
+		await until("extra heard", () => extra.stored().length === 1);
+		await extra.idle(2);
+		return { left, main: main.stored(), extra: extra.stored(), dirs: main.dir !== extra.dir };
+	},
+
+	/** An app update asked for while an idle parent's child waits for the user, and one hangs: both are bounded. */
+	async update() {
+		const it = chat("update", {
+			parent: (step) => (step === 0 ? spawn("update", ["asks", "hangs"]) : { text: "waiting" }),
+			child: async (name, step) => {
+				if (name === "asks") return step === 0 ? "echo never >> asked.txt" : { text: "told" };
+				await Bun.sleep(60_000);
+				return null;
+			},
+		}, { ask: true, liveConfirmMs: 1_500, limits: { idleMs: 2_500, abortGraceMs: 500 } });
+		await it.send();
+		await until("the child asks", () => it.kinds("approval").some(({ event }) => event.kind === "approval" && event.approval !== null) && it.ends() === 1);
+		const asked = { card: it.card(), active: (await it.view()).subagents?.active.map((child) => `${child.label}:${child.state}`) };
+		const at = since();
+		const performed = Promise.withResolvers<number>();
+		const decision = it.gate.requestRestart({ source: "update", async perform() { performed.resolve(since() - at); return { restarting: true }; } });
+		const restartedAfterMs = await performed.promise;
+		return {
+			asked, decision: decision.state, restartedAfterMs, stored: it.stored(), ran: existsSync(join(worktree, "asked.txt")),
+			causes: it.records().flatMap((record) => (record.type === "subagent-ended" ? [`${record.details.label}:${record.details.outcome}:${record.details.stopCause ?? "-"}:${record.details.notRun.length}`] : [])),
+		};
+	},
+
+	/** The user approves a child's call after its parent's turn has ended. */
+	async approve() {
+		const it = chat("approve", {
+			parent: (step) => (step === 0 ? spawn("approve", ["asks"]) : { text: "waiting" }),
+			child: (_, step) => (step === 0 ? "echo approved >> approved.txt" : { text: "told" }),
+		}, { ask: true });
+		await it.send();
+		await until("the child asks", () => it.ends() === 1 && it.kinds("approval").some(({ event }) => event.kind === "approval" && event.approval !== null));
+		const { approval } = await it.view();
+		const binding = { parkedAt: approval!.parkedAt, argsHashes: approval!.calls.map((call) => call.argsHash) };
+		const wrong = await it.conversations.decide(project, it.task, { ...binding, argsHashes: ["stale"] }, true).catch(() => ({ decided: false }));
+		const right = await it.conversations.decide(project, it.task, binding, true);
+		await until("heard", () => it.stored().length === 1);
+		await it.idle(2);
+		return { who: approval?.subagent?.label, wrong, right, ran: readFileSync(join(worktree, "approved.txt"), "utf8"), stored: it.stored() };
+	},
+
+	/** Two children ask at once: one card at a time, each named, and only what the user approved runs. */
+	async confirms() {
+		const file = join(worktree, "confirmed.txt");
+		const it = chat("confirms", {
+			parent: (step) => (step === 0 ? spawn("confirms", ["a", "b"]) : { text: "waiting" }),
+			child: (name, step) => (step < 2 ? `echo ${name}${step} >> confirmed.txt` : { text: "told" }),
+		}, { ask: true });
+		await it.send();
+		const asked: string[] = [];
+		for (let card = 0; card < 4; card++) {
+			const shown = () => { const last = it.kinds("approval").pop()?.event; return last?.kind === "approval" ? last.approval : null; };
+			await until(`card ${card}`, () => shown() !== null && !asked.includes(`${shown()?.subagent?.label} ${shown()?.calls[0]?.summary}`));
+			const approval = shown()!;
+			const name = `${approval.subagent?.label} ${approval.calls[0]?.summary}`;
+			asked.push(name);
+			await it.conversations.decide(project, it.task, { parkedAt: approval.parkedAt, argsHashes: approval.calls.map((call) => call.argsHash) }, name.includes("a0"));
+		}
+		await until("heard", () => it.stored().length === 2);
+		await it.idle(2);
+		return { asked: asked.sort(), ran: readFileSync(file, "utf8"), stored: it.stored().sort() };
+	},
+
+	/** Stop with one child asking and one waiting behind it: the second card never shows, and nothing runs. */
+	async "confirms-stop"() {
+		const it = chat("confirms-stop", {
+			parent: (step) => (step === 0 ? spawn("confirms-stop", ["a", "b"]) : { text: "waiting" }),
+			child: () => "echo never >> never.txt",
+		}, { ask: true });
+		await it.send();
+		const cards = () => it.kinds("approval").flatMap(({ event }) => (event.kind === "approval" && event.approval ? [event.approval.subagent?.label] : []));
+		await until("the first card", () => cards().length > 0 && it.ends() === 1);
+		await Bun.sleep(300);
+		it.stop();
+		await it.idle(1);
+		await Bun.sleep(300);
+		return { cards: new Set(cards()).size, ran: existsSync(join(worktree, "never.txt")), open: (await it.view()).approval ?? null };
+	},
+
+	/** A failed request loses no result: what the turn took and pi never sent again comes with the next message. */
+	async lost() {
+		let fail = true;
+		const it = chat("lost", {
+			parent: (step, messages) => {
+				if (step === 0) return spawn("lost", ["a"]);
+				if (heard(messages).length && fail) return (fail = false, { status: 400 });
+				return { text: `have ${heard(messages).length}` };
+			},
+			child: wait(300, { text: "done" }),
+		});
+		await it.send();
+		await until("the woken turn failed", () => it.ends() === 2);
+		await it.idle(2);
+		await Bun.sleep(400);
+		const waited = it.ends();
+		await it.send("go on");
+		await it.idle(3);
+		return { waited, runs: it.ends(), stored: it.stored(), lastHeard: heard(fakeTail("lost")) };
+	},
+
+	/** The user's edit of the message that started them stops its children, and the new branch never hears of them. */
+	async edit() {
+		const it = chat("edit", {
+			parent: (step, messages) => (messages.some((message) => message.text.includes("edited")) ? { text: "new branch" } : step === 0 ? spawn("edit", ["a", "b"]) : { text: "waiting" }),
+			child: () => nap(30),
+		});
+		await it.send();
+		await until("idle", () => it.ends() === 1 && it.kinds("subagent-tool-started").length === 2);
+		const { messages } = await it.view();
+		await it.conversations.edit(project, it.task, messages.find((message) => message.role === "user")!.id, "P:edit edited");
+		await it.idle(2);
+		const view = await it.view();
+		return { stored: it.stored(), active: view.subagents?.active.length ?? 0, results: view.subagents?.results.length ?? 0, runs: it.ends() };
+	},
+};
+
+function fakeTail(scenario: string): Message[] {
+	const last = fake.requests.filter((request) => request.raw.some((raw) => raw.includes(`P:${scenario}`))).pop();
+	return (last?.raw ?? []).map((raw) => JSON.parse(raw) as { role: string; content: unknown }).map(({ role, content }) => ({ role, text: typeof content === "string" ? content : ((content ?? []) as { text?: string }[]).map((part) => part.text ?? "").join("\n") }));
+}
+
+const timeout = setTimeout(() => {
+	console.error(`timed out in ${phase}: ${JSON.stringify(calls.slice(-20))}`);
+	process.exit(1);
+}, 120_000);
+const done = (result: unknown) => writeFileSync(join(workDir, `${phase}.json`), JSON.stringify(result));
+
+const crashed: Script = {
+	parent: (step, messages) => (step === 0 ? spawn("crash", ["quick", "slow"]) : { text: `have ${heard(messages).length}` }),
+	child: (name) => (name === "quick" ? { text: "quick answer" } : phase === "crash" ? nap(30) : { text: "must not run again" }),
+};
+if (phase === "crash") {
+	const it = chat("crash", crashed);
+	await it.send();
+	await until("one told, one at work", () => it.stored().length === 1 && it.kinds("subagent-tool-started").length === 1);
+	await until("idle", () => it.ends() >= 2);
+	done({ stored: it.stored() });
+	process.exit(0);
+}
+if (phase === "after-crash") {
+	const it = chat("crash", crashed);
+	const recovered = await it.conversations.recoverAtBoot(project, it.task);
+	await it.conversations.drain(project, it.task, { quiet: true });
+	await until("told", () => it.stored().length === 2);
+	await it.idle(1);
+	await it.conversations.drain(project, it.task, { quiet: true });
+	done({ recovered, stored: it.stored(), childCalls: calls.filter((call) => call.who !== "parent").length, active: (await it.view()).subagents?.active.length ?? 0 });
+} else {
+	const only = process.argv[5];
+	const results: Record<string, unknown> = {};
+	for (const [name, run] of Object.entries(live)) if (!only || name === only) results[name] = await run().catch((error) => { throw new Error(`${name}: ${String((error as Error)?.stack ?? error)}`); });
+	let stats = await worker.stats();
+	for (let attempt = 0; attempt < 20 && stats.liveSessions > 0; attempt++) {
+		await Bun.sleep(200);
+		stats = await worker.stats();
+	}
+	done({ ...results, liveSessions: stats.liveSessions });
+}
+clearTimeout(timeout);
+fake.stop();
+await worker.terminate();
+process.exit(0);

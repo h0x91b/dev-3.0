@@ -1,7 +1,6 @@
 /**
  * The user's Abort of one running tool call, inside its turn's worker: the call gets its own AbortController, linked
- * to the turn's, so aborting it cancels only its own work (pi's bash kills its process group, a subagent stops its
- * child turn) while its siblings and the turn go on. Only tools whose `execute` honours its signal are offered.
+ * to the turn's, so aborting it cancels only its own work (pi's bash kills its process group) while its siblings and the turn go on. Only tools whose `execute` honours its signal are offered.
  * Design: `decisions/2026/12/21/abort-one-tool-call.md`. The pi module is never imported here.
  */
 import { ABORTABLE_TOOLS, type HarnessToolAbortOutcome } from "../../shared/harness-conversation";
