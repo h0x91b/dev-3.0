@@ -3569,6 +3569,23 @@ describe("composer commands and skills (H8 item 6)", () => {
 		await waitFor(() => expect(meter).toHaveTextContent("68% context left"));
 	});
 
+	it.each([
+		{ picked: "anthropic", shown: true },
+		{ picked: "claude-proxy", shown: false },
+	])("shows Claude's account limits by the provider the next turn runs on, whoever else lists the model: $picked", async ({ picked, shown }) => {
+		const id = "claude-opus-5-5";
+		request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: { id: "acc-1", label: "Work", email: null, signedIn: true, status: "ready" }, choice: { ...choice, accountId: "acc-1", model: { provider: picked, id } } } }));
+		request.listHarnessModels.mockResolvedValue(["claude-proxy", "anthropic"].map((provider) => ({ provider, id, name: "Claude Opus 5.5", contextWindow: 200_000 })));
+		request.getHarnessUsage.mockResolvedValue({ ...NO_USAGE, contextTokens: 20_000, replies: 1 });
+		renderView();
+		// The share left needs the listed model: the provider is known from here on.
+		await waitFor(() => expect(screen.getByTestId("harness-usage-meter")).toHaveTextContent("90% context left"));
+		const limits = { source: "claude", accountId: "acc-1", capturedAt: Date.now(), creditsBalance: null, monthlyCredits: null, planType: null, windows: [{ id: "five_hour", usedPercent: 42, resetsAt: Date.now() + 3_600_000, windowMinutes: 300 }] };
+		act(() => void window.dispatchEvent(new CustomEvent("rpc:agentRateLimitsUpdated", { detail: { snapshots: [], generatedAt: Date.now(), dev3Agent: [limits] } })));
+		if (shown) expect(screen.getByTestId("harness-meter-limits")).toHaveTextContent("42%");
+		else expect(screen.queryByTestId("harness-meter-limits")).toBeNull();
+	});
+
 	it("drops a read that a push overtook: the push is the newer of the two", async () => {
 		request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-markdown", name: "Fake", contextWindow: 200_000 }]);
 		let answer: (value: HarnessUsage) => void = () => {};
