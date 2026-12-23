@@ -63,6 +63,8 @@ export interface InboxLogRecord {
 	/** Explicit human delivery (e.g. a review), separate from the editable composer queue. */
 	human?: true;
 	pieces?: PromptPiece[];
+	/** How many images the user's own message carries; an older dev3 recorded none. */
+	images?: number;
 }
 
 /** What dev3 tells the agent for the user, outside the queue. */
@@ -105,7 +107,7 @@ function logRecord(message: InboxMessage, origin?: HarnessInboxOrigin): InboxLog
 		chars: sent.length,
 		sha256: inboxTextHash(sent),
 		...(origin === "user" ? { human: true as const } : origin ? { origin } : {}),
-		...(message.from === "user" ? { user: true as const, ...(message.pieces?.length ? { pieces: message.pieces } : {}) } : {}),
+		...(message.from === "user" ? { user: true as const, ...(message.pieces?.length ? { pieces: message.pieces } : {}), ...(message.images?.length ? { images: message.images.length } : {}) } : {}),
 	};
 }
 

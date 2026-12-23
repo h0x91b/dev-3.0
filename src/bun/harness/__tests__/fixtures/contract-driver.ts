@@ -58,6 +58,7 @@ import type { HarnessMcpLaunch } from "../../mcp-servers";
 import { McpStore } from "../../mcp-store";
 import { OPENAI_CODEX_MODELS } from "@earendil-works/pi-ai/providers/openai-codex.models";
 import { type CatalogTool, startHttpMcpFixture, startMcpCatalog } from "./mcp-http-server";
+import { writePng } from "./png";
 import type { HarnessMcpServerInput } from "../../../../shared/harness-mcp";
 import type { HarnessTaskWatchCall, HarnessTaskWatchHostCall, HarnessTaskWatchReply } from "../../task-watch-tool";
 import { answerTaskWatchCall, type HarnessWatchOp, type TaskWatchBackend } from "../../../harness-task-watch";
@@ -234,35 +235,6 @@ async function observe(
 		settledAfterMs: Math.round(settledAt - r.receivedAt),
 	}));
 	return { result, hostElapsedMs, events, firstEventAtMs, toolResults, subagentEvents, manifests, skills, requests };
-}
-
-function writePng(path: string, size: number): void {
-	// A valid grayscale PNG, size × size, built without a dependency.
-	const { deflateSync, crc32 } = require("node:zlib") as typeof import("node:zlib");
-	const chunk = (type: string, data: Buffer) => {
-		const len = Buffer.alloc(4);
-		len.writeUInt32BE(data.length);
-		const body = Buffer.concat([Buffer.from(type), data]);
-		const crc = Buffer.alloc(4);
-		crc.writeUInt32BE(crc32(body) >>> 0);
-		return Buffer.concat([len, body, crc]);
-	};
-	const ihdr = Buffer.alloc(13);
-	ihdr.writeUInt32BE(size, 0);
-	ihdr.writeUInt32BE(size, 4);
-	ihdr[8] = 8;
-	ihdr[9] = 0;
-	const rows = Buffer.alloc((size + 1) * size, 0x80);
-	for (let y = 0; y < size; y++) rows[y * (size + 1)] = 0;
-	writeFileSync(
-		path,
-		Buffer.concat([
-			Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-			chunk("IHDR", ihdr),
-			chunk("IDAT", deflateSync(rows)),
-			chunk("IEND", Buffer.alloc(0)),
-		]),
-	);
 }
 
 /** An installed agent part as the host hands it to a turn: its bytes in a file named by their hash (H5b-2). */
@@ -3115,7 +3087,12 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const users = async (sessionId: string) =>
 			(await readHarnessTranscript(sessionDir, sessionId)).messages.flatMap((m) => (m.role === "user" ? [{ text: m.text, images: m.images ?? [] }] : []));
 		const stored = readFileSync(findHarnessSessionFile(sessionDir, "pics") as string, "utf8").includes(images[0].data);
-		const result = { data: images[0].data, vision: vision.result.outcome, visionRaw: vision.requests[0]?.raw ?? [], blind: blind.result.outcome, blindRaw: blind.requests[0]?.raw ?? [], users: await users("pics"), blindUsers: await users("pics-blind"), stored };
+		writePng(join(workDir, "tall.png"), 2_600);
+		const tall = { data: readFileSync(join(workDir, "tall.png")).toString("base64"), mimeType: "image/png" };
+		await observe(worker, request({ sessionId: "pics-tall", model: { provider: "fake", id: "fake-vision" }, prompt: "a tall one", images: [tall, images[0]] }));
+		const tallNoted = readFileSync(findHarnessSessionFile(sessionDir, "pics-tall") as string, "utf8").includes("[Image: original 2600x2600, displayed at 2000x2000.");
+		const tallUsers = (await users("pics-tall")).map(({ text, images: shown }) => ({ text, sizes: shown.map((image) => image.width) }));
+		const result = { data: images[0].data, vision: vision.result.outcome, visionRaw: vision.requests[0]?.raw ?? [], blind: blind.result.outcome, blindRaw: blind.requests[0]?.raw ?? [], users: await users("pics"), blindUsers: await users("pics-blind"), stored, tallNoted, tallUsers };
 		await worker.terminate();
 		return result;
 	},

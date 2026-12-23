@@ -131,11 +131,18 @@ export interface HarnessAgentMessagePart {
 /** Known sender of a delivered prompt. Absence is never evidence of a human sender. */
 export type HarnessInboxOrigin = "user" | HarnessAgentMessagePart;
 
+/** `images`: how many of the turn's images, in order, came with these words, when several messages went as one turn. */
+export interface HarnessTextPart {
+	kind: "text";
+	text: string;
+	images?: number;
+}
+
 /**
  * One piece of a user-role turn. Only the host makes an `agent-message` part, from what it recorded when it
  * delivered that message; text that merely looks like an envelope stays `text`.
  */
-export type HarnessUserPart = { kind: "text"; text: string } | HarnessAgentMessagePart | HarnessPastedPart | HarnessQuestionPart | HarnessDiscussionPart;
+export type HarnessUserPart = HarnessTextPart | HarnessAgentMessagePart | HarnessPastedPart | HarnessQuestionPart | HarnessDiscussionPart;
 
 /**
  * Text the user pasted as a chip (A2): it went to the model inside the prompt, and the host matched it against its own
@@ -269,8 +276,10 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 	(
 		| {
 				role: "user";
-				/** As pi stored it. */
+				/** As pi stored it, without {@link imageNotes}. */
 				text: string;
+				/** What pi added after the text about images it resized: recovery compares the stored prompt with it, no view shows it. */
+				imageNotes?: string;
 				/** Set when dev3 delivered this turn from its inbox and every piece matches what it recorded. */
 				parts?: HarnessUserPart[];
 				/** Images the user attached, as metadata: never their bytes. */
