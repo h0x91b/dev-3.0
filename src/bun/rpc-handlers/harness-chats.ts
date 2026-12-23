@@ -18,6 +18,7 @@ import { recordFavoriteUsages } from "../settings";
 import { taskTerminalBackendIdentity } from "../task-terminal-backend";
 import { assertTaskWorkspacePresent } from "../task-workspace-guard";
 import { drainHarnessInbox, enqueueHarnessPrompt, requireChatAccount } from "./harness-conversation";
+import { pushCliToast } from "./shared";
 import { getPushMessage, log } from "./shared-pure";
 
 type Ids = { projectId: string; taskId: string };
@@ -85,17 +86,12 @@ async function settleHandoff(project: Project, taskId: string, chatId: string, h
 }
 
 /** The close the user asked for did not happen: say so, as the dialog does for a terminal successor. */
-async function announceSourceLeftRunning(project: Project, task: Task): Promise<void> {
-	try {
-		const { pushCliToast } = await import("./shared");
-		pushCliToast({
-			taskId: task.id, projectId: project.id, level: "info",
-			messageKey: "spawnAgent.sourceLeftRunning", message: "The agent you handed off from is still running: it could not be closed.",
-			taskSeq: task.seq, taskTitle: getTaskTitle(task), projectName: project.name,
-		});
-	} catch (error) {
-		log.warn("Could not say the handoff source is still running", { error: String(error) });
-	}
+function announceSourceNotClosed(project: Project, task: Task): void {
+	pushCliToast({
+		taskId: task.id, projectId: project.id, level: "info",
+		messageKey: "spawnAgent.sourceNotClosed", message: "dev3 did not close the agent you handed off from. It may still be running.",
+		taskSeq: task.seq, taskTitle: getTaskTitle(task), projectName: project.name,
+	});
 }
 
 async function finishHandoff(project: Project, task: Task, chat: HarnessChat, params: AddChat, signal: AbortSignal, closeTarget: SourceExitTarget | null) {
@@ -119,7 +115,7 @@ async function finishHandoff(project: Project, task: Task, chat: HarnessChat, pa
 		if (closeTarget && handoff.state !== "failed") {
 			const closing = await closeHandoffSource(project, task.id, closeTarget)
 				.catch((error) => { log.warn("Could not close the handoff source", { error: String(error) }); return null; });
-			if (!closing) await announceSourceLeftRunning(project, fresh);
+			if (!closing) announceSourceNotClosed(project, fresh);
 		}
 		const instruction = params.prompt?.trim();
 		const shouldContinue = !!instruction || fresh.primaryChatId === chat.id;

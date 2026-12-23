@@ -416,7 +416,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 			} else if (result?.handoff) {
 				toast.success(t("spawnAgent.handoffSent"));
 			}
-			if (closing && result && !result.closingSource) toast.info(t("spawnAgent.sourceLeftRunning"));
+			if (closing && result && !result.closingSource) toast.info(t("spawnAgent.sourceNotClosed"));
 			trackEvent("spawn_extra_agent", { project_id: project.id, agent_id: agentId ?? "default", handoff, as_main: !!result?.main, close_source: !!result?.closingSource });
 			trackAgentLaunched(agents, agentId, configId);
 			spawnedRef.current = true;

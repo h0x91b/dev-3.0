@@ -576,7 +576,7 @@ const kanban = {
 	"spawnAgent.asMainLocked": "Obrigatório: o agente que você fecha é o principal, e toda tarefa precisa de um.",
 	"spawnAgent.closeSourceNamed": "Fechar {agent} após a troca",
 	"spawnAgent.closeSourceDesc": "Ele termina o turno atual e depois sai. A conversa dele continua salva.",
-	"spawnAgent.sourceLeftRunning": "O agente de origem continua rodando: não foi possível fechá-lo.",
+	"spawnAgent.sourceNotClosed": "O dev3 não fechou o agente de origem. Ele pode ainda estar rodando.",
 
 	// Watch
 	"task.devStarting": "iniciando",

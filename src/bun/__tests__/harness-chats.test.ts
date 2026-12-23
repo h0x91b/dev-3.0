@@ -545,20 +545,20 @@ describe("make main and close source on a dev3 Agent handoff", () => {
 			outcomes.push(outcome);
 			return outcome;
 		});
-		const finishA = deferHandoff();
-		const a = await handoffAdd({ closeSource: true, handoffFromPaneId: "%1" });
-		const finishB = deferHandoff();
-		const b = await handoffAdd({ asMain: true, handoffFromPaneId: "%1" });
-		finishA({ state: "ready", summary: "s" });
+		const finishClosingChat = deferHandoff();
+		const closingChat = await handoffAdd({ closeSource: true, handoffFromPaneId: "%1" });
+		const finishMainChat = deferHandoff();
+		const mainChat = await handoffAdd({ asMain: true, handoffFromPaneId: "%1" });
+		finishClosingChat({ state: "ready", summary: "s" });
 		await vi.waitFor(() => expect(pushCliToast).toHaveBeenCalled());
 		expect(outcomes).toEqual([null]);
-		await settled(a.chatId);
-		finishB({ state: "ready", summary: "s" });
-		await vi.waitFor(async () => expect((await stored()).primaryChatId).toBe(b.chatId));
+		await settled(closingChat.chatId);
+		finishMainChat({ state: "ready", summary: "s" });
+		await vi.waitFor(async () => expect((await stored()).primaryChatId).toBe(mainChat.chatId));
 		expect(pushCliToast).toHaveBeenCalledOnce();
 		expect(pushCliToast).toHaveBeenCalledWith({
 			taskId: task.id, projectId: project.id, level: "info",
-			messageKey: "spawnAgent.sourceLeftRunning", message: "The agent you handed off from is still running: it could not be closed.",
+			messageKey: "spawnAgent.sourceNotClosed", message: "dev3 did not close the agent you handed off from. It may still be running.",
 			taskSeq: task.seq, taskTitle: "Shared worktree", projectName: project.name,
 		});
 	});
@@ -569,14 +569,6 @@ describe("make main and close source on a dev3 Agent handoff", () => {
 		const { chatId } = await handoffAdd({ closeSource: true, handoffFromPaneId: "%4", prompt: "go on" });
 		await vi.waitFor(async () => expect(readInboxLog(dir(chatId)).size).toBe(1));
 		expect(pushCliToast).not.toHaveBeenCalled();
-	});
-
-	it("still continues when the notice cannot be shown", async () => {
-		vi.mocked(pushCliToast).mockImplementationOnce(() => { throw new Error("no window"); });
-		vi.mocked(prepareHarnessHandoff).mockResolvedValueOnce({ state: "ready", summary: "s" } as never);
-		const { chatId } = await handoffAdd({ closeSource: true, handoffFromPaneId: "%1" });
-		await vi.waitFor(async () => expect(readInboxLog(dir(chatId)).size).toBe(1));
-		expect(pushCliToast).toHaveBeenCalledOnce();
 	});
 
 	it("refuses the choices without a handoff, and close without a source pane", async () => {
