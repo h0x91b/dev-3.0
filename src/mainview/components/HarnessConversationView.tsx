@@ -1,7 +1,7 @@
 import "../harness/conversation.css";
 import "../harness/timeline.css";
 import { Fragment, type KeyboardEvent, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { answerWithoutNote, editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessQuestion, type HarnessQuestionPart, type HarnessSettledQuestion, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
+import { answerWithoutNote, editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessPastedPart, type HarnessQuestion, type HarnessQuestionPart, type HarnessSettledQuestion, type HarnessTextPart, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { CopyButton, type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
@@ -158,7 +158,7 @@ function QuestionNoticeCard({ part, projectId, taskId }: { part: HarnessQuestion
 	);
 }
 
-type MessageRow = { kind: "text"; text: string } | HarnessAgentMessagePart | HarnessQuestionPart | Dev3Event;
+type MessageRow = HarnessTextPart | HarnessAgentMessagePart | HarnessQuestionPart | Dev3Event;
 
 function rowGlyph(part: MessageRow): RowGlyph {
 	if (part.kind === "agent-message") return trafficSpeaker(part);
@@ -182,12 +182,27 @@ function messageRows(parts: readonly HarnessUserPart[]): MessageRow[] {
 		if (part.kind !== "text") return [part];
 		const segments = splitDev3Envelopes(part.text);
 		if (segments.every((segment) => segment.kind === "text")) return [part];
-		return segments.flatMap((segment): MessageRow[] => {
+		const rows = segments.flatMap((segment): MessageRow[] => {
 			if (segment.kind !== "text") return [segment];
 			const text = segment.text.replace(/^\s*\n|\n\s*$/g, "");
 			return text.trim() ? [{ kind: "text", text }] : [];
 		});
+		const words = rows.find((row) => row.kind === "text") as HarnessTextPart | undefined;
+		if (part.images && words) words.images = part.images;
+		return part.images && !words ? [...rows, { kind: "text", text: "", images: part.images }] : rows;
 	});
+}
+
+/**
+ * Which of a turn's `total` images each row shows: those that came with its words, or all of them under the last
+ * words when nothing says so or the counts do not add up. A row with neither words nor images is not one.
+ */
+function withImageRows(rows: readonly MessageRow[], total: number): { rows: MessageRow[]; images: ReadonlyMap<MessageRow, readonly [number, number]> | null } {
+	const images = new Map<MessageRow, readonly [number, number]>();
+	let next = 0;
+	for (const row of rows) if (row.kind === "text" && row.images) images.set(row, [next, (next += row.images)]);
+	const known = next > 0 && next === total;
+	return { rows: rows.filter((row) => row.kind !== "text" || row.text || (known && row.images)), images: known ? images : null };
 }
 
 interface UserMessageProps {
@@ -220,19 +235,23 @@ interface UserMessageProps {
 	steered?: boolean;
 }
 
+const NO_PASTES: readonly HarnessPastedPart[] = [];
+const NO_IMAGES = [0, 0] as const;
+
 // Memoized, as are the agent's blocks: a streamed delta re-renders the view, and only the live block has changed.
 const UserMessage = memo(function UserMessage({ text, parts, at = null, day = false, projectId, taskId, onEdit, edited, editing, entryId, images, sentImages, imageCount, pendingInbox, pendingRun, folds, steered = false }: UserMessageProps) {
 	const t = useT();
 	const foldedPastes = useMemo(() => new Set(folds?.flatMap((fold) => (fold.paste === undefined ? [] : [fold.paste])) ?? []), [folds]);
 	// Pasted chips sit under the typed text, with the images; a message of pastes alone still has its row.
 	const pasted = parts?.filter(isPastedPart) ?? [];
-	const rows = useMemo(() => messageRows(parts ?? [{ kind: "text", text }]), [parts, text]);
+	const total = images?.length || sentImages?.length || imageCount || 0;
+	const { rows, images: imagesOf } = useMemo(() => withImageRows(messageRows(parts ?? [{ kind: "text", text }]), total), [parts, text, total]);
 	const pending = useMemo(() => (pendingInbox ? { inbox: pendingInbox } : pendingRun ? { run: pendingRun } : undefined), [pendingInbox, pendingRun]);
-	const attached = pasted.length > 0 || !!images?.length || !!sentImages?.length || !!imageCount || !!folds?.length;
+	const attached = pasted.length > 0 || total > 0 || !!folds?.length;
 	const shown: MessageRow[] = rows.length === 0 || (attached && !rows.some((row) => row.kind === "text")) ? [...rows, { kind: "text", text: "" }] : rows;
-	const imagesAt = shown.map((part) => part.kind).lastIndexOf("text");
+	const lastWords = shown.map((part) => part.kind).lastIndexOf("text");
 	// "Edited" trails the user's own last words, as the mockup's " · edited".
-	const editedHere = (index: number) => !!edited && index === imagesAt;
+	const editedHere = (index: number) => !!edited && index === lastWords;
 	return (
 		<>
 			{shown.map((part, index) => (
@@ -259,13 +278,13 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 										)}
 									</p>
 								)}
-								{index === imagesAt && (
+								{(index === lastWords || imagesOf?.has(part)) && (
 									// Pastes and images share one wrapping row of cards; it collapses when the message has neither.
 									<div className={`flex flex-wrap gap-2 empty:hidden ${part.text || editedHere(index) ? "pt-2.5" : ""}`} data-testid="harness-message-attachments">
-										<MessageAttachments projectId={projectId} taskId={taskId} entryId={entryId} pending={pending} pasted={pasted} folded={foldedPastes} images={images} sent={sentImages} count={imageCount} />
+										<MessageAttachments projectId={projectId} taskId={taskId} entryId={entryId} pending={pending} pasted={index === lastWords ? pasted : NO_PASTES} folded={foldedPastes} images={images} sent={sentImages} count={imageCount} range={imagesOf ? (imagesOf.get(part) ?? NO_IMAGES) : undefined} />
 									</div>
 								)}
-								{index === imagesAt && <MessageFolds folds={folds} />}
+								{index === lastWords && <MessageFolds folds={folds} />}
 							</div>
 							{(part.text.trim() || (onEdit && !editing)) && (
 								<div className="flex shrink-0 items-center">

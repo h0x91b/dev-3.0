@@ -1653,6 +1653,68 @@ describe("harness conversations", () => {
 			} else expect(requests).toHaveLength(1);
 		});
 
+		// pi writes this into the stored prompt for an image over 2000 px, so the prompt is not word for word what dev3 sent.
+		const sizeNote = "\n\n[Image: original 2600x2600, displayed at 2000x2000. Multiply coordinates by 1.30 to map to original image.]";
+		const peer = { kind: "agent-message", from: { kind: "task", ref: "<seq:12>" }, body: "peer context" } as const;
+		const storeUser = (file: string, prompt: string) => {
+			const content = [{ type: "text", text: prompt }, { type: "image", ...images[0] }];
+			writeFileSync(file, JSON.stringify({ type: "message", id: "u", parentId: null, timestamp: new Date().toISOString(), message: { role: "user", content } }) + "\n");
+		};
+
+		it.each([["small", "retry", ""], ["large", "review", sizeNote]] as const)("offers for a prompt with a %s screenshot stored before the crash: %s", async (_size, action, note) => {
+			const runId = await orphan();
+			storeUser(join(taskDir(), "fixture_dev3-t1.jsonl"), requests[0].prompt + note);
+			const { conversations } = service();
+			const view = await conversations.conversation(project, task);
+			expect(view.recovery?.action).toBe(action);
+			expect(view.messages.filter((m) => m.role === "user")).toMatchObject([{ id: "u", images: [{ index: 0 }] }]);
+			expect(view.messages.flatMap((m) => (m.role === "user" ? [m.text] : []))).toEqual([expect.not.stringContaining("Multiply coordinates")]);
+			if (action === "review") expect(await conversations.retry(project, task, runId)).toBe(false);
+			expect(await conversations.recoverAtBoot(project, task)).toBe(action === "retry");
+			await tick(8000);
+			expect(requests).toHaveLength(action === "retry" ? 2 : 1);
+			release();
+			await tick();
+		});
+
+		it.each([
+			["a small screenshot goes on once", "own words", "", true],
+			["a large screenshot waits for the user", "own words", sizeNote, false],
+			["an image-only message, trimmed from the end, waits for the user", "", "", false],
+		] as const)("an agent's message beside the user's in one interrupted turn: %s", async (_case, own, note, goesOn) => {
+			const inboxIds = [
+				enqueueInbox(taskDir(), "peer context", { origin: peer }).id,
+				enqueueInbox(taskDir(), own, { user: { images } }).id,
+			];
+			const target = { ...task, worktreePath: dev3Home };
+			liveTask = target;
+			const prompt = `peer context\n\n${own}`.trim();
+			const { conversations: first } = service({ turnContext: async () => ({}) }, undefined, null, { deltas: [] });
+			const { runId } = await first.send(project, target, prompt, { images, inboxIds });
+			const [input, records] = ["retry-input.json", "runs.jsonl"].map((name) => readFileSync(join(taskDir(), name), "utf8"));
+			release();
+			await tick();
+			writeFileSync(join(taskDir(), "retry-input.json"), input);
+			writeFileSync(join(taskDir(), "runs.jsonl"), records.replace(`"pid":${process.pid}`, '"pid":2147483640'));
+			const file = join(taskDir(), "mixed_dev3-t1.jsonl");
+			storeUser(file, requests[0].prompt + note);
+			const at = new Date().toISOString();
+			appendLedger(taskDir(), { type: "recovery", runId, at, state: "partial" });
+			appendLedger(taskDir(), { type: "continuation-point", runId, at, point: { entryId: "u", leaf: "u", file: sessionStamp(file)!, worktree: worktreeIdentity(dev3Home)! } });
+			const { conversations } = service();
+			const view = await conversations.conversation(project, target);
+			expect(view.recovery?.action).toBe("review");
+			// Whatever recovery decides, the view keeps both senders and the image under the user's own message.
+			expect(view.messages.filter((m) => m.role === "user")).toMatchObject([{ parts: [peer, { kind: "text", text: own, images: 1 }], images: [{ index: 0 }] }]);
+			expect(await conversations.retry(project, target, runId)).toBe(false);
+			expect(await conversations.recoverAtBoot(project, target)).toBe(goesOn);
+			await tick(8000);
+			expect(requests).toHaveLength(goesOn ? 2 : 1);
+			if (goesOn) expect(requests[1]).toMatchObject({ prompt: "", continuation: { entryId: "u" } });
+			release();
+			await tick();
+		});
+
 		it("does not retry an inbox command before a verified boundary", async () => {
 			const { id } = enqueueInbox(taskDir(), "/run", { origin: "user" });
 			const runId = await orphan(task, "/run", undefined, [id]);
@@ -1999,6 +2061,73 @@ describe("harness conversations", () => {
 			expect(requests[1].prompt).toBe(["мой вопрос", review, "short peer"].join("\n\n"));
 			release();
 			await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(2));
+		});
+
+		describe("the running prompt's attachments", () => {
+			const ONE_PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+			/** Three images told apart by their bytes: a reader may ignore what follows a PNG's end. */
+			const shots = ["one", "two", "three"].map((name) => ({ mimeType: "image/png", data: Buffer.concat([Buffer.from(ONE_PIXEL, "base64"), Buffer.from(name)]).toString("base64") }));
+			const urls = shots.map((shot) => `data:image/png;base64,${shot.data}`);
+			const origin = { kind: "agent-message" as const, from: { kind: "task" as const, ref: "<seq:2>" }, subject: "review ready", body: "review ready" };
+			const read = (conversations: HarnessConversations, run: string, kind: "image" | "pasted" = "image", target = task) => [0, 1, 2, 3].map((index) => conversations.pendingAttachment(project, target, { run }, kind, index));
+			const batch = async (file: (conversations: HarnessConversations) => void) => {
+				const { conversations } = service();
+				await conversations.send(project, task, "work");
+				file(conversations);
+				release();
+				await vi.waitFor(() => expect(requests).toHaveLength(2));
+				return { conversations, runId: requests[1].runId, started: pushes.filter((push) => push.kind === "turn-started")[1] };
+			};
+			const finish = async () => {
+				release();
+				await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "turn-ended")).toHaveLength(2));
+			};
+
+			it.each([["after", false], ["before", true]])("are read while the turn runs with another agent's message %s the user's", async (_place, peerFirst) => {
+				const { conversations, runId } = await batch((conversations) => {
+					if (peerFirst) conversations.enqueue(project, task, "review ready", { origin });
+					conversations.queue(project, task, "look at these", { images: shots, pastes: ["pasted words"] });
+					if (!peerFirst) conversations.enqueue(project, task, "review ready", { origin });
+				});
+				expect(requests[1].images).toEqual(shots);
+				expect(read(conversations, runId)).toEqual([...urls, null]);
+				expect(read(conversations, runId, "pasted")).toEqual(["pasted words", null, null, null]);
+				// Only this chat's own run names them, and the peer's text is no attachment.
+				expect(read(conversations, runId, "image", { ...task, id: "t2" })).toEqual([null, null, null, null]);
+				expect(read(conversations, "another-run")).toEqual([null, null, null, null]);
+				await finish();
+			});
+
+			it("are read with no other agent's message, one image or three", async () => {
+				const { conversations, runId } = await batch((conversations) => {
+					conversations.queue(project, task, "one", { images: [shots[0]] });
+					conversations.queue(project, task, "two more", { images: shots.slice(1) });
+				});
+				expect(read(conversations, runId)).toEqual([...urls, null]);
+				await finish();
+			});
+
+			it("are read on an edited message's turn, which the queue never held", async () => {
+				mkdirSync(taskDir(), { recursive: true });
+				const entries = [{ type: "session", version: 3, id: "s" }, { type: "message", id: "u1", parentId: null, timestamp: new Date().toISOString(), message: { role: "user", content: [{ type: "text", text: "one" }] } }];
+				writeFileSync(join(taskDir(), `2026-12-12T00-00-00-000Z_${harnessSessionId(task.id)}.jsonl`), `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
+				const { conversations } = service();
+				const { runId } = await conversations.edit(project, task, "u1", "one, edited", shots, ["pasted words"]);
+				expect(read(conversations, runId)).toEqual([...urls, null]);
+				expect(read(conversations, runId, "pasted")).toEqual(["pasted words", null, null, null]);
+				release();
+				await settledPushes();
+			});
+
+			it("stay with the message they came on when an image-only one goes in the same turn", async () => {
+				const { started } = await batch((conversations) => {
+					conversations.queue(project, task, "", { images: [shots[0]] });
+					conversations.queue(project, task, "and these", { images: shots.slice(1) });
+					conversations.enqueue(project, task, "review ready", { origin });
+				});
+				expect(started).toMatchObject({ images: 3, parts: [{ kind: "text", text: "", images: 1 }, { kind: "text", text: "and these", images: 2 }, origin] });
+				await finish();
+			});
 		});
 
 		it("sends the queue one message per turn with Send together off, each after the turn before it ends", async () => {

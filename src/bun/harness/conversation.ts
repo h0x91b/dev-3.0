@@ -207,6 +207,8 @@ interface TaskTurn {
 	edit?: { entryId: string };
 	/** Images the user attached to this turn's prompt, checked. */
 	images?: HarnessPromptImage[];
+	/** Text pasted on it, unless queued messages brought it: then their files hold it. */
+	pastes?: string[];
 	/** The prompt's pieces when it carries pasted text, and the typed text its live row shows instead of the whole prompt. */
 	pieces?: PromptPiece[];
 	typed?: string;
@@ -1698,7 +1700,7 @@ export class HarnessConversations {
 		this.assertEnabled();
 		if (!Number.isInteger(index) || index < 0 || (kind !== "image" && kind !== "pasted")) return null;
 		const dir = this.dir(project, task.id);
-		const messages = this.pendingMessages(dir, task.id, source);
+		const messages = this.pendingMessages(dir, task.id, source, kind);
 		if (!messages) return null;
 		if (kind === "image") {
 			const image = messages.flatMap((message) => message.images)[index];
@@ -1707,11 +1709,15 @@ export class HarnessConversations {
 		return messages.flatMap((message) => message.pastes)[index] ?? null;
 	}
 
-	/** The pending messages `source` names, each with its images and pasted texts, in the order the row counts them. */
-	private pendingMessages(dir: string, taskId: string, source: HarnessPendingSource): { images: HarnessPromptImage[]; pastes: string[] }[] | null {
+	/**
+	 * The pending messages `source` names, each with its images and pasted texts, in the order the row counts them. Another
+	 * agent's message carries neither, and must not hide those of the user's own in the same turn.
+	 */
+	private pendingMessages(dir: string, taskId: string, source: HarnessPendingSource, kind: "image" | "pasted"): { images: HarnessPromptImage[]; pastes: string[] }[] | null {
 		const ofInbox = (id: string) => {
 			const filed = readInboxMessage(dir, id);
-			if (!filed || filed.from !== "user") return null;
+			if (!filed) return null;
+			if (filed.from !== "user") return { images: [], pastes: [] };
 			const pastes = filed.pieces ? (splitComposedPrompt(filed.text, filed.pieces)?.pastes ?? []) : [];
 			return { images: filed.images ?? [], pastes };
 		};
@@ -1720,15 +1726,14 @@ export class HarnessConversations {
 			return message && [message];
 		}
 		if (!("run" in source) || typeof source.run !== "string") return null;
-		const start = readLedger(dir).find((record): record is Extract<LedgerRecord, { type: "run-start" }> => record.type === "run-start" && record.runId === source.run);
-		if (!start) return null;
-		if (start.inbox?.length) {
-			const batch = start.inbox.map(ofInbox);
-			return batch.every((message) => message !== null) ? (batch as { images: HarnessPromptImage[]; pastes: string[] }[]) : null;
-		}
-		// A message sent straight from the composer lives only in the turn this host runs.
+		// The turn this host runs holds what it sent: a direct send, an edit or a retry is in no inbox file.
 		const entry = this.turns.get(taskId);
-		return entry?.runId === source.run && entry.input ? [{ images: entry.input.images, pastes: entry.input.pastes }] : null;
+		const held = entry?.runId === source.run ? entry : undefined;
+		if (held && (kind === "image" || held.pastes)) return [{ images: held.images ?? [], pastes: held.pastes ?? [] }];
+		const start = readLedger(dir).find((record): record is Extract<LedgerRecord, { type: "run-start" }> => record.type === "run-start" && record.runId === source.run);
+		if (!start?.inbox?.length) return null;
+		const batch = start.inbox.map(ofInbox);
+		return batch.every((message) => message !== null) ? batch : null;
 	}
 
 	/** The conversation's totals for `/usage`, read from its session file; a running turn's reply counts once it ends. */
@@ -2344,7 +2349,7 @@ export class HarnessConversations {
 		Atomics.store(approvals, 0, options.planned ? Number(this.approvalsOn(task)) : -1);
 		const choices = readContextChoices(this.dir(project, task.id));
 		const newMessage = !compact && !approval && !options.retry && !options.planned;
-		const entry: TaskTurn = { context: { sent: newMessage ? choices.chosen : choices.applied, before: choices.applied, changes: newMessage && JSON.stringify(choices.chosen) !== JSON.stringify(choices.applied) }, lease, approvals, foreignCode: !!task.foreignCode, cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed } : {}), subagents: new Map(), running: new Map(), ended: new Map(), steers: new Map() };
+		const entry: TaskTurn = { context: { sent: newMessage ? choices.chosen : choices.applied, before: choices.applied, changes: newMessage && JSON.stringify(choices.chosen) !== JSON.stringify(choices.applied) }, lease, approvals, foreignCode: !!task.foreignCode, cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed, pastes } : {}), subagents: new Map(), running: new Map(), ended: new Map(), steers: new Map() };
 		entry.fromCards = !!inboxIds && !!parts?.length && parts.every((part) => part.kind === "discussion" || part.kind === "question");
 		const resumed = options.retry?.runId ?? options.planned?.runId;
 		const dir = this.dir(project, task.id);

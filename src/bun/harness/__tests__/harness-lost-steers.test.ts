@@ -11,7 +11,7 @@ const at = (second: number) => new Date(Date.UTC(2026, 11, 22, 12, 0, second)).t
 const origin = { kind: "agent-message", from: { kind: "reminder", label: "Own reminder" }, body: "b" } as const;
 
 /** A run that began at second 10, took `steers`, and died with dev3. */
-function crashed(steers: { id: string; text: string; user?: true }[], options: { pid?: number; stored?: (string | null)[]; raw?: string } = {}) {
+function crashed(steers: { id: string; text: string; user?: true }[], options: { pid?: number; stored?: (string | null)[]; raw?: string; image?: boolean } = {}) {
 	const dir = mkdtempSync(join(tmpdir(), "harness-lost-steers-"));
 	appendLedger(dir, { type: "run-start", runId: "run", at: at(10), pid: options.pid ?? DEAD_PID, instance: "gone" });
 	for (const { id, text, user } of steers) {
@@ -19,7 +19,7 @@ function crashed(steers: { id: string; text: string; user?: true }[], options: {
 		appendLedger(dir, { type: "steer", runId: "run", at: at(11), inbox: id });
 	}
 	if (options.stored) {
-		const line = (text: string, second: number) => JSON.stringify({ type: "message", id: `m${second}`, timestamp: at(second), message: { role: "user", content: [{ type: "text", text }] } });
+		const line = (text: string, second: number) => JSON.stringify({ type: "message", id: `m${second}`, timestamp: at(second), message: { role: "user", content: [{ type: "text", text }, ...(options.image ? [{ type: "image", data: "aGk=", mimeType: "image/png" }] : [])] } });
 		// An earlier turn said the same words: they prove nothing about this run.
 		const rows = [line("reminder one", 1), ...options.stored.flatMap((text, index) => (text === null ? [] : [line(text, 12 + index)]))];
 		writeFileSync(join(dir, "2026_dev3-task.jsonl"), `${rows.join("\n")}\n${options.raw ?? ""}`);
@@ -64,6 +64,12 @@ describe("steers of a run dev3 died in", () => {
 		const dir = crashed([{ id: "a", text: "reminder one" }], options);
 		expect(returnLostSteers(dir, "task")).toEqual([]);
 		expect(waiting(dir)).toEqual([]);
+	});
+
+	it("leaves them taken when pi noted a large screenshot in one it stored: that text is no record's", () => {
+		const noted = "look at this\n\n[Image: original 2600x2600, displayed at 2000x2000. Multiply coordinates by 1.30 to map to original image.]";
+		const dir = crashed([{ id: "mine", text: "look at this", user: true }, { id: "a", text: "reminder one" }], { stored: ["the prompt", noted], image: true });
+		expect(returnLostSteers(dir, "task")).toEqual([]);
 	});
 
 	it("leaves a run that ended, or that the user stopped, alone", () => {
