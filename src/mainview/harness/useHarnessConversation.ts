@@ -27,7 +27,7 @@ export type HarnessLiveBlock = Exclude<HarnessBlock, { kind: "tool" }> | Omit<Ex
 /** The turn this view is watching: the prompt it sent and the blocks streamed so far, in pi's order. */
 export interface HarnessLiveTurn {
 	runId: string;
-	/** Empty when the view opened onto a turn already running: its prompt is in the transcript. */
+	/** Empty when the view opened onto a turn whose prompt is in the transcript already. */
 	prompt: string;
 	/** The host's split of a turn it delivered from the inbox: who sent each piece. */
 	parts?: HarnessUserPart[];
@@ -39,7 +39,7 @@ export interface HarnessLiveTurn {
 	ends?: number[];
 	/** The last text or thinking block is still arriving; a delta of its kind continues it. */
 	open: boolean;
-	/** When the host started it (`turn-started.at`); absent when the view opened onto it mid-run (the ledger says then). */
+	/** When the host started it (`turn-started.at`); absent when the view opened onto it with its prompt stored (the ledger says then). */
 	startedAt?: string;
 	/** A `/compact` turn: it summarizes the conversation, it answers no message. */
 	compact?: boolean;
@@ -123,6 +123,9 @@ export function runningRunIdOf(conversation: Pick<HarnessConversation, "runningR
 
 /** A running turn's finished messages this view streams before it reads them back as stored ones. */
 export const REBASE_AFTER_MESSAGES = 12;
+
+/** How soon a view that shows a send still starting asks what became of it. */
+export const STARTING_REREAD_MS = 1_000;
 
 /** How a chat view reads the conversation: only its newest messages, from the one its window starts at. */
 export interface TailRead {
@@ -258,9 +261,17 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 			}
 			setState({ status: "ready", conversation });
 			setLive((current) => {
-				const { runningRunId, runningMessage, runningCompact } = conversation;
+				const { runningRunId, runningMessage, runningCompact, runningPrompt } = conversation;
 				// Opened mid-message: start from what was streamed so far; the pushes that follow continue it.
-				if (runningRunId) return !missed && current?.runId === runningRunId ? (tailRead.current ? rebaseLive(current, conversation) : current) : { runId: runningRunId, prompt: "", blocks: runningMessage ?? [], open: true, base: conversation.runningEnded ?? 0, ...(runningCompact ? { compact: true } : {}) };
+				if (runningRunId) return !missed && current?.runId === runningRunId ? (tailRead.current ? rebaseLive(current, conversation) : current) : {
+					runId: runningRunId,
+					prompt: runningPrompt?.text ?? "",
+					...(runningPrompt ? { startedAt: runningPrompt.at, parts: runningPrompt.parts, images: runningPrompt.images, replaces: runningPrompt.replaces } : {}),
+					blocks: runningMessage ?? [],
+					open: true,
+					base: conversation.runningEnded ?? 0,
+					...(runningCompact ? { compact: true } : {}),
+				};
 				return null;
 			});
 			// Results are in the transcript now; only a running turn's tools still need the overlay, seeded with the
@@ -411,6 +422,14 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 		window.addEventListener(HARNESS_EVENT, onEvent);
 		return () => window.removeEventListener(HARNESS_EVENT, onEvent);
 	}, [projectId, taskId, reload, applyMode]);
+
+	// Opened while a send was still starting: its start is pushed, but a refusal is not.
+	const starting = state.status === "ready" && !live && !state.conversation.runningRunId && state.conversation.runningPrompt;
+	useEffect(() => {
+		if (!starting) return;
+		const timer = setTimeout(() => void reload(), STARTING_REREAD_MS);
+		return () => clearTimeout(timer);
+	}, [starting, reload]);
 
 	// Pushes sent while the connection was down never arrive: a turn may have started, gone on or ended meanwhile.
 	useEffect(() => {

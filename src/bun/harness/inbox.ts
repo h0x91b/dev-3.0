@@ -293,6 +293,7 @@ export function inboxLedgerState(records: LedgerRecord[]): { taken: Set<string>;
 		const end = ends.get(record.runId);
 		if (end?.promptSent === false) continue;
 		for (const id of record.inbox) {
+			if (returned.has(`${record.runId} ${id}`)) continue;
 			taken.add(id);
 			if (end) settled.add(id);
 		}

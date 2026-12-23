@@ -1333,8 +1333,10 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const lastMessage = messages[messages.length - 1];
 	// A discussion that stopped is asked again from its own card.
 	const recovery = idle && !newerVersion && !hasNewer && !discussed.quietEnd ? state.conversation.recovery : undefined;
-	const preview = recovery?.preview;
-	const empty = messages.length === 0 && !live && !recovery && !handoff && !chat?.continuationError;
+	// A send still starting has no run to show live yet.
+	const starting = !live && !hasNewer && running === null ? state.conversation.runningPrompt : undefined;
+	const preview = recovery?.preview ?? (starting && !onlyDiscussions(starting.parts) ? starting : undefined);
+	const empty = messages.length === 0 && !live && !recovery && !preview && !handoff && !chat?.continuationError;
 	// A chat with nothing in it yet shows its summary's wait or failure where the conversation will be, not in a corner.
 	const handoffAlone = !!handoff && messages.length === 0 && !live && !recovery && (handoff.state === "preparing" || handoff.state === "failed" || !handoff.summary);
 	if (handoff?.state === "preparing" && chat?.promoteOnHandoff) migratedChats.add(taskId);

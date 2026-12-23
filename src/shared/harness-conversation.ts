@@ -808,6 +808,8 @@ export interface HarnessRecovery {
 	failure?: HarnessProviderFailure;
 	/** No part of a reply arrived and no tool started, so there is nothing to check. Absent when dev3 cannot tell. */
 	nothingRan?: true;
+	/** The message never reached the conversation: dev3 holds it, and it goes with the user's next one. */
+	kept?: true;
 }
 
 export interface HarnessConversation {
@@ -826,6 +828,11 @@ export interface HarnessConversation {
 	earlierPrompts?: HarnessTranscriptMessage[];
 	/** The turn running in this dev3, if any. */
 	runningRunId: string | null;
+	/**
+	 * The message of the turn at work here, while the session does not hold it yet. With no `runningRunId` the turn is
+	 * still starting. `replaces`: the stored message it edits.
+	 */
+	runningPrompt?: { text: string; at: string; parts?: HarnessUserPart[]; images?: number; replaces?: string };
 	/** The newest run waits to go on after an app restart, under this same id: it did not end, and its events are still to come. */
 	resumingRunId?: string;
 	/** How many assistant messages the running turn had finished, all of them in `messages`' session, at this read. */

@@ -1799,6 +1799,17 @@ describe("HarnessConversationView run states", () => {
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 	});
 
+	it("shows a message whose turn is still starting, or failed before the chat had it", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ runningPrompt: { text: "Still starting", at: "" } }));
+		renderView();
+		expect(await screen.findByText("Still starting")).toBeVisible();
+		cleanup();
+		request.getHarnessConversation.mockResolvedValue(conversation({ recovery: { reason: "worker", runId: "old", action: "review", retries: 0, kept: true, preview: { text: "Never stored", at: "", images: 0 } } }));
+		renderView();
+		expect(await screen.findByText("Never stored")).toBeVisible();
+		expect(screen.getByTestId("harness-interrupted")).toHaveTextContent("The last message is kept. It goes with your next one.");
+	});
+
 	describe("a provider that refused", () => {
 		const refused = { kind: "sign-in", provider: "openai-codex", credential: "oauth", status: 401, phase: "before-reply", transport: "websocket, then sse", renewal: "refused" } as const;
 		const failed = (failure: HarnessProviderFailure, over: Partial<NonNullable<HarnessConversation["recovery"]>> = {}) => conversation({
@@ -5220,7 +5231,7 @@ describe("steering a running turn and queueing for after it", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, queue: { ...NO_QUEUE, items, held: true } }));
 		renderView();
 		expect(await screen.findByTestId("harness-queue-tray")).toHaveAttribute("data-held", "true");
-		expect(screen.getByTestId("harness-queue-hint")).toHaveTextContent("Stop paused the queue");
+		expect(screen.getByTestId("harness-queue-hint")).toHaveTextContent("The queue is paused");
 		expect(screen.getByTestId("harness-queue-flush")).toHaveTextContent("Send now");
 		push({ runId: "", kind: "queued", count: 1, queue: { ...NO_QUEUE, items, waitsFor: "approval" } });
 		expect(screen.getByTestId("harness-queue-hint")).toHaveTextContent("Waits for the approval");

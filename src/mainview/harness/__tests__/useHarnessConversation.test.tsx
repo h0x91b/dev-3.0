@@ -78,6 +78,21 @@ it("keeps the latest rows and live stream when earlier turns finish out of order
 	expect(result.current.ended).toBeNull();
 });
 
+it("shows the message of a turn it opened onto before the session holds it", async () => {
+	request.getHarnessConversation.mockResolvedValue({ ...running, runningPrompt: { text: "hello", at: "2026-12-23T20:00:00.000Z", images: 1 } });
+	const { result } = renderHook(() => useHarnessConversation(ids.projectId, ids.taskId));
+	await waitFor(() => expect(result.current.live).toMatchObject({ runId: "run-1", prompt: "hello", images: 1, startedAt: "2026-12-23T20:00:00.000Z" }));
+});
+
+it("asks again what became of a send it saw starting", async () => {
+	const idle = { ...running, runningRunId: null, runningMessage: null };
+	request.getHarnessConversation.mockReset().mockResolvedValueOnce({ ...idle, runningPrompt: { text: "hello", at: "" } }).mockResolvedValue(idle);
+	const { result } = renderHook(() => useHarnessConversation(ids.projectId, ids.taskId));
+	await waitFor(() => expect(result.current.state).toMatchObject({ conversation: { runningPrompt: { text: "hello" } } }));
+	await waitFor(() => expect(result.current.state).not.toHaveProperty("conversation.runningPrompt"), { timeout: 3_000 });
+	expect(request.getHarnessConversation).toHaveBeenCalledTimes(2);
+});
+
 describe("useHarnessConversation: thinking times (parity slice 6)", () => {
 	it("puts a pushed thinking time on the live thinking block, and ignores one for another run", async () => {
 		request.getHarnessConversation.mockResolvedValue(running);
