@@ -18,17 +18,14 @@ function PinProbe({ taskId, presentation }: TaskPanelProps) {
 	return <div data-testid={`pin-${taskId}`} data-presentation={presentation} />;
 }
 
-let offerAddable = true;
-
 async function registerPanels() {
 	getAppRoot().plugin({
 		name: "test-dock-controls",
 		inject: ["taskPanels"],
 		apply(ctx: Context) {
 			ctx.taskPanels.register({ id: "ext:open", order: 1, title: () => "Open one", component: Probe });
-			ctx.taskPanels.register({ id: "ext:addable", order: 2, title: () => "Addable", component: Probe, openable: () => offerAddable });
+			ctx.taskPanels.register({ id: "ext:addable", order: 2, title: () => "Addable", component: Probe, openable: () => true, closable: false });
 			ctx.taskPanels.register({ id: "ext:never", order: 3, title: () => "Never", component: Probe, openable: () => false });
-			ctx.taskPanels.register({ id: "ext:fixed", order: 5, title: () => "Fixed", component: Probe, closable: false });
 			ctx.taskPanels.register({ id: "ext:pin", order: 0, title: () => "Pinned", component: PinProbe, pinned: true });
 			ctx.taskPanels.register({ id: "ext:badged", order: 4, title: () => "Badged", component: Probe, badge: { count: decisionCount, subscribe: subscribeDecisionCounts, label: (_t, count) => `${count} waiting on you` } });
 		},
@@ -60,7 +57,6 @@ function withWindowWidth(width: number, run: () => void) {
 
 beforeEach(async () => {
 	localStorage.clear();
-	offerAddable = true;
 	resetDecisionCounts();
 	await installTaskPanelBuiltins();
 	await registerPanels();
@@ -337,8 +333,7 @@ describe("dev3 dock across pane widths", () => {
 	});
 
 	it("keeps Hide on a dev3 dock with one fixed panel and nothing to add; a terminal task's shows no strip", () => {
-		offerAddable = false;
-		act(() => openTaskPanel("t1", "ext:fixed"));
+		act(() => openTaskPanel("t1", "ext:addable"));
 		const { rerender } = render(<Screen dev3 paneWidth={1400} />);
 		expect(screen.getByTestId("task-dock-hide")).toBeTruthy();
 		rerender(<Screen paneWidth={1400} />);

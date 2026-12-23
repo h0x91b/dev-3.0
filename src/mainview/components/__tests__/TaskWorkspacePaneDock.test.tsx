@@ -1,4 +1,4 @@
-import { act, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Project, Task } from "../../../shared/types";
 import { I18nProvider } from "../../i18n";
 import TaskWorkspacePane from "../TaskWorkspacePane";
@@ -270,9 +270,16 @@ describe("TaskWorkspacePane — harness task", () => {
 			renderPane({ tasks: [{ ...dev3Task, preparing: true }], projects: [project] });
 			expect(screen.getByTestId("preparing-view")).toBeInTheDocument();
 			expect(dockWidth()).toBe("800px");
+			cleanup();
+			// A joined terminal on screen hides the conversation with its Explorer.
+			const pane = { paneId: "%5", main: false, agentCmd: "claude", sessionId: null, agentId: "builtin-claude", configId: null };
+			renderPane({ tasks: [{ ...dev3Task, sessionState: { panes: [pane] } }] });
+			expect(dockWidth()).toBe("440px");
+			fireEvent.click(screen.getByRole("tab", { name: "Terminal" }));
+			expect(dockWidth()).toBe("800px");
 		} finally {
 			vi.restoreAllMocks();
-			localStorage.removeItem("dev3-conversation-dock-width");
+			localStorage.clear();
 			act(() => _resetFileExplorerPrefs());
 		}
 	});

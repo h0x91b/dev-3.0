@@ -15,7 +15,7 @@ import { SESSION_PANEL_ID } from "../../task-panels/session-panel";
 import TaskPanelInstances from "../../task-panels/TaskPanelInstances";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import TaskWorkspacePane from "../TaskWorkspacePane";
-import { setFileExplorerMode } from "../../file-explorer-prefs";
+import { FILE_EXPLORER_DEFAULT_WIDTH, setFileExplorerMode, setFileExplorerWidth } from "../../file-explorer-prefs";
 import { pasteTargetKind, requestTerminalPaste } from "../../terminal-paste-request";
 
 const request = vi.hoisted(() => ({
@@ -483,6 +483,25 @@ describe("the file explorer beside the terminal and its chats", () => {
 		expect(screen.getByTestId("explorer-tree").dataset.yazi).toBe("true");
 		expect(pasteTargetKind(task.id)).toBe("terminal");
 		expect(screen.getAllByTestId("explorer-tree")).toHaveLength(1);
+	});
+
+	it("leaves a chat tab its room beside a wide saved dock", async () => {
+		const measured = HTMLElement.prototype.getBoundingClientRect;
+		const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			return this.hasAttribute("data-task-workspace") ? new DOMRect(0, 0, 1400, 800) : measured.call(this);
+		});
+		localStorage.setItem("dev3-conversation-dock-width", "800");
+		act(() => setFileExplorerWidth(400));
+		try {
+			mount();
+			await userEvent.setup().click(await screen.findByRole("tab", { name: "dev3 Agent 1" }));
+			await composer();
+			expect(screen.getByTestId("task-dock").style.width).toBe("440px");
+		} finally {
+			rect.mockRestore();
+			localStorage.removeItem("dev3-conversation-dock-width");
+			act(() => setFileExplorerWidth(FILE_EXPLORER_DEFAULT_WIDTH));
+		}
 	});
 
 	it("keeps the explorer, without yazi, once the terminal of a migrated task ended", async () => {
