@@ -992,12 +992,12 @@ export function startHarnessTurn(
 			onEvent({ type: "entry_appended", entry: { type: "context_edit" } });
 		};
 		let skillsSent = "";
-		const skillsText = (live: AgentSession) => JSON.stringify(contextSkillItems(skills.list(skillContext(live)), fileSize));
+		const skillsText = (listed: ReturnType<typeof skills.list>) => JSON.stringify(contextSkillItems(listed, fileSize));
 		/** The skills' state again, once a step or a cleanup may have changed it. */
 		const sendSkills = (live: AgentSession) => {
 			if (request.subagent) return;
 			try {
-				const text = skillsText(live);
+				const text = skillsText(skills.list(skillContext(live)));
 				if (text === skillsSent) return;
 				skillsSent = text;
 				onEvent({ type: CONTEXT_SKILLS_EVENT, items: JSON.parse(text) });
@@ -1019,7 +1019,8 @@ export function startHarnessTurn(
 			manifestSent = true;
 			tools.changed = false;
 			try {
-				skillsSent = skillsText(session);
+				const listed = skills.list(skillContext(session));
+				skillsSent = skillsText(listed);
 				onEvent({
 					type: CONTEXT_MANIFEST_EVENT,
 					manifest: contextManifest({
@@ -1037,7 +1038,7 @@ export function startHarnessTurn(
 						systemPrompt: session.systemPrompt,
 						appended: systemParts,
 						contextFiles: resourceLoader.getAgentsFiles().agentsFiles,
-						skills: skills.list(skillContext(session)),
+						skills: listed,
 						tools: session.getAllTools(),
 						activeTools: session.getActiveToolNames(),
 						mcpServers: mcp?.launches.map((launch) => launch.name) ?? [],
