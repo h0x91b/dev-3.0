@@ -22,14 +22,14 @@ export function tabClass(selected: boolean): string {
 	}`;
 }
 
-/** The name a user gave the window wins; else the home window takes `homeTitle`. */
-export function windowName(w: TmuxWindowEntry, t: TFunction, homeTitle?: string): string {
-	return w.customName || automaticWindowName(w, t, homeTitle);
+/** The name a user gave the window wins; else the caller's `title` for it, else its own label. */
+export function windowName(w: TmuxWindowEntry, t: TFunction, title?: string): string {
+	return w.customName || automaticWindowName(w, t, title);
 }
 
 /** What the window is called when nobody named it — what clearing a rename brings back. */
-function automaticWindowName(w: TmuxWindowEntry, t: TFunction, homeTitle?: string): string {
-	return (w.home && homeTitle) || w.label || t("windowPager.window", { index: String(w.index) });
+function automaticWindowName(w: TmuxWindowEntry, t: TFunction, title?: string): string {
+	return title || w.label || t("windowPager.window", { index: String(w.index) });
 }
 
 /** The decorations' labels sit where their glyphs do: after the home state, before the pane count. */
@@ -82,10 +82,11 @@ export function useWindowTabStrip({ taskId, windows, closable, selected }: { tas
 		const width = tabOf(w.windowId)?.getBoundingClientRect().width ?? 0;
 		setEditing({ windowId: w.windowId, width });
 	};
-	const finishRename = (w: TmuxWindowEntry, name: string | null) => {
+	const finishRename = (w: TmuxWindowEntry, name: string | null, refocus: boolean) => {
 		setEditing(null);
 		if (name !== null) void renameTmuxWindow(taskId, w.windowId, name).catch(failed);
-		requestAnimationFrame(() => tabOf(w.windowId)?.focus());
+		// A blur means the user already put focus somewhere else.
+		if (refocus) requestAnimationFrame(() => tabOf(w.windowId)?.focus());
 	};
 
 	// Roving focus: arrows move between tabs, Enter/Space switches (manual
@@ -142,7 +143,7 @@ export function WindowTab({
 	strip,
 	window: w,
 	unseen,
-	homeTitle,
+	title,
 	home,
 	agentWorking = false,
 	agentWaiting = false,
@@ -155,7 +156,8 @@ export function WindowTab({
 	strip: WindowTabStrip;
 	window: TmuxWindowEntry;
 	unseen: boolean;
-	homeTitle?: string;
+	/** What the window is called while nobody named it, ahead of its own label. */
+	title?: string;
 	/** Draw the agent's mark and state: this is the home window of an agent that leads the task. */
 	home: boolean;
 	agentWorking?: boolean;
@@ -170,17 +172,18 @@ export function WindowTab({
 	const { closable } = strip;
 	const scope = { window: w, unseen };
 	const decorations = placeTerminalTabDecorations(strip.decorationEntries, t, scope);
-	const name = windowName(w, t, homeTitle);
+	const name = windowName(w, t, title);
 	const state = windowStateText(w, decorations.map((d) => d.label), t, home, agentWorking, agentWaiting);
 	const accessibleName = [name, badge, state].filter(Boolean).join(", ");
 
 	if (strip.editing?.windowId === w.windowId) {
 		return (
 			<WindowRenameField
+				id={id}
 				window={w}
 				width={strip.editing.width}
-				automaticName={automaticWindowName(w, t, homeTitle)}
-				onDone={(value) => strip.finishRename(w, value)}
+				automaticName={automaticWindowName(w, t, title)}
+				onDone={(value, refocus) => strip.finishRename(w, value, refocus)}
 				t={t}
 			/>
 		);
@@ -197,6 +200,7 @@ export function WindowTab({
 					aria-label={accessibleName}
 					tabIndex={w.active ? 0 : -1}
 					data-window-id={w.windowId}
+					data-window-name={name}
 					onClick={() => onSelect(w)}
 					onDoubleClick={() => strip.startRename(w)}
 					onMouseDown={(e) => { if (e.button === 1) e.preventDefault(); }}
@@ -205,7 +209,7 @@ export function WindowTab({
 					className={`${tabClass(w.active)} max-w-[14rem] pl-2 ${closable ? "pr-6" : "pr-2"} ${className}`}
 				>
 					{/* The leading glyph steps aside for the rename pencil, which takes its slot — the tab never changes width. */}
-					<span aria-hidden="true" className="flex-shrink-0 transition-opacity duration-150 ease-out group-hover:opacity-0 group-focus-within:opacity-0">
+					<span aria-hidden="true" className="flex-shrink-0 transition-opacity duration-150 ease-out group-hover:opacity-0 group-focus-within:opacity-0 [@media(hover:none)]:!opacity-100">
 						{home ? <HomeGlyph working={agentWorking} /> : <span className={`tabular-nums ${w.active ? "text-accent" : "text-fg-muted"}`}>{w.index}</span>}
 					</span>
 					<span aria-hidden="true" className="truncate">{name}</span>
@@ -221,7 +225,7 @@ export function WindowTab({
 				title={t("windowNav.rename", { name })}
 				data-window-rename-button={w.windowId}
 				onClick={() => strip.startRename(w)}
-				className={`absolute left-1 top-1/2 -translate-y-1/2 w-4 h-4 rounded-md flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-[opacity,background-color,color,scale] duration-150 ease-out active:scale-[0.96] ${
+				className={`absolute left-1 top-1/2 -translate-y-1/2 w-4 h-4 rounded-md flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-[opacity,background-color,color,scale] duration-150 ease-out active:scale-[0.96] [@media(hover:none)]:hidden ${
 					w.active ? "text-accent hover:bg-accent/20" : "text-fg-muted hover:text-fg hover:bg-elevated-hover"
 				}`}
 			>
@@ -259,7 +263,7 @@ export function TabCloseButton({ label, selected, tabIndex, onClick, "data-windo
 			data-window-close={windowId}
 			onClick={onClick}
 			className={`absolute right-1 top-1/2 -translate-y-1/2 w-4 h-4 rounded-md flex items-center justify-center transition-[opacity,background-color,color,scale] duration-150 ease-out active:scale-[0.96] ${
-				selected ? "opacity-100 text-accent hover:bg-accent/20" : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 text-fg-muted hover:text-fg hover:bg-elevated-hover"
+				selected ? "opacity-100 text-accent hover:bg-accent/20" : "[@media(hover:none)]:hidden opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 text-fg-muted hover:text-fg hover:bg-elevated-hover"
 			}`}
 		>
 			<svg aria-hidden="true" viewBox="0 0 12 12" className="w-2.5 h-2.5" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round"><path d="M3 3l6 6M9 3l-6 6" /></svg>
@@ -338,7 +342,7 @@ function WindowMenu({ state, strip, onSelect }: { state: WindowMenuState; strip:
 			<div
 				ref={menuRef}
 				role="menu"
-				aria-label={windowName(w, t)}
+				aria-label={state.opener.dataset.windowName}
 				onKeyDown={onKeyDown}
 				className="fixed z-[10001] min-w-[10rem] rounded-lg border border-edge glass-float py-1 shadow-2xl"
 				style={{ top: state.y, left: state.x }}
@@ -371,25 +375,28 @@ function WindowMenu({ state, strip, onSelect }: { state: WindowMenuState; strip:
  * which the placeholder shows.
  */
 function WindowRenameField({
+	id,
 	window: w,
 	width,
 	automaticName,
 	onDone,
 	t,
 }: {
+	/** The tab's id, kept while the field stands in for it: a panel may be labelled by it. */
+	id?: string;
 	window: TmuxWindowEntry;
 	width: number;
 	automaticName: string;
-	onDone: (name: string | null) => void;
+	onDone: (name: string | null, refocus: boolean) => void;
 	t: TFunction;
 }) {
 	const inputRef = useRef<HTMLInputElement>(null);
 	const doneRef = useRef(false);
-	const finish = (name: string | null) => {
+	const finish = (name: string | null, refocus: boolean) => {
 		if (doneRef.current) return;
 		doneRef.current = true;
 		// Confirming the name it already had must not pin an automatic name in place.
-		onDone(name !== null && name.trim() === (w.customName ?? automaticName) ? null : name);
+		onDone(name !== null && name.trim() === (w.customName ?? automaticName) ? null : name, refocus);
 	};
 
 	useEffect(() => {
@@ -398,7 +405,7 @@ function WindowRenameField({
 	}, []);
 
 	return (
-		<div data-window-rename={w.windowId} className="flex-shrink-0 flex" style={{ width: Math.max(width, 128) }}>
+		<div id={id} data-window-rename={w.windowId} className="flex-shrink-0 flex" style={{ width: Math.max(width, 128) }}>
 			<input
 				ref={inputRef}
 				type="text"
@@ -412,13 +419,13 @@ function WindowRenameField({
 					e.stopPropagation();
 					if (e.key === "Enter") {
 						e.preventDefault();
-						finish(e.currentTarget.value);
+						finish(e.currentTarget.value, true);
 					} else if (e.key === "Escape") {
 						e.preventDefault();
-						finish(null);
+						finish(null, true);
 					}
 				}}
-				onBlur={(e) => finish(e.currentTarget.value)}
+				onBlur={(e) => finish(e.currentTarget.value, false)}
 				className="w-full h-6 px-2 rounded-lg bg-base text-fg text-xs font-medium placeholder:text-fg-muted"
 			/>
 		</div>

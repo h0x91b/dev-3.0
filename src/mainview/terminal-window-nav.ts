@@ -17,14 +17,17 @@ export function subscribeTmuxWindowsChanged(taskId: string, onChange: () => void
 	return () => window.removeEventListener(WINDOWS_CHANGED_EVENT, listener);
 }
 
-/** Open a new tmux window in the task's session and refresh its navigators at once. */
-export async function openTmuxWindow(taskId: string): Promise<void> {
+/** Open a new tmux window in the task's session and refresh its navigators at once. False when none was created. */
+export async function openTmuxWindow(taskId: string): Promise<boolean> {
+	let opened = true;
 	try {
 		await api.request.tmuxNewWindow({ taskId });
 	} catch {
-		// Same contract as before: a failed new-window is silent; the poll stays truthful.
+		// A failed new-window is silent; the poll stays truthful.
+		opened = false;
 	}
 	notifyTmuxWindowsChanged(taskId);
+	return opened;
 }
 
 /** Give a window a sticky name; "" hands it back to automatic naming. Refreshes its navigators. */

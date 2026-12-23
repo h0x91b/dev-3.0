@@ -76,7 +76,7 @@ describe("terminal agents joining a dev3 task", () => {
 
 		act(() => { fireEvent.click(screen.getByRole("button", { name: "end terminal" })); });
 		expect(screen.queryByTestId("terminal-view")).toBeNull();
-		expect(screen.queryByRole("tablist", { name: "Task conversations" })).toBeNull();
+		expect(screen.queryByRole("tablist", { name: "Agents and terminals" })).toBeNull();
 		expect(screen.getByLabelText("draft")).toHaveValue("half-written reply");
 		expect(mounts.conversation).toBe(1);
 	});

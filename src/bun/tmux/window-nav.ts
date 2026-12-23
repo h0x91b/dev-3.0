@@ -13,12 +13,10 @@ const STATUS_GLYPH_PREFIX = /^[^\p{L}\p{N}\s]\s+/u;
  * it (tmux defaults it to the hostname, which names nothing), else the window
  * name (tmux auto-renames it after the running command), else "".
  */
-export function windowLabel(row: Pick<WindowRow, "title" | "hostShort" | "name">): string {
+export function windowLabel(row: Pick<WindowRow, "title" | "hostShort" | "host" | "name">): string {
 	const title = row.title.trim().replace(STATUS_GLYPH_PREFIX, "").trim();
-	const host = row.hostShort.trim();
-	// macOS hands tmux the full name ("mac.local"), which `host_short` cuts at the dot.
-	const isHost = title === host || (!!host && title.startsWith(`${host}.`) && !/\s/.test(title));
-	if (title && !isHost) return title;
+	// macOS hands tmux the full name ("mac.local") as the default title, Linux often the short one.
+	if (title && title !== row.hostShort.trim() && title !== row.host.trim()) return title;
 	return row.name.trim();
 }
 
@@ -45,6 +43,7 @@ export function buildWindowEntries(
 		...(row.customName.trim() ? { customName: row.customName.trim() } : {}),
 		active: row.active,
 		home: row.windowId === home,
+		agentPaneIds: agentPanes.filter((p) => p.agent && p.windowId === row.windowId).map((p) => p.paneId),
 		panes: row.panes,
 		activity: row.activity,
 		bell: row.bell,

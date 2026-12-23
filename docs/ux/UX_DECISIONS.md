@@ -16,7 +16,7 @@ else, so never compact them by deleting it.
 
 2026-12-21 — Built-in harness = "dev3 Agent"; own Agents section. Record `dev3-agent-user-facing-name`.
 
-2026-12-21 — Chat tabs share a task, with explicit primary selection so browsing cannot redirect messages. Bible §5, yaml `harness_conversation`, record `same-task-harness-chats`.
+2026-12-21 — Chat tabs share a task, with explicit primary selection so browsing cannot redirect messages. `same-task-harness-chats`.
 
 2026-12-16 - A task's priority badge is its picker everywhere but the `#ref` preview (yaml `priority_badge_picker`). Why: decisions/2026/12/16/priority-badge-is-a-picker-everywhere.md.
 
@@ -772,3 +772,4 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-22 — `Discuss inline` on a reply's text: a margin card (under the block when narrow), answers only there, Resolve folds it to a marker. Rejected: in the stream, a side panel. `margin-discussions`.
 2026-12-22 — Docked questions: also a sheet or picture choice, ≤65%. `question-sheets-and-pictures`.
 2026-12-22 — User profile: own Settings category; each agent change is one toast opening it. Rejected: a confirm queue. `profile-notice-level-scale`.
+2026-12-23 — Chats + tmux windows: one tab row. Rejected: two rows. `one-tab-row-for-chats-and-terminals`.

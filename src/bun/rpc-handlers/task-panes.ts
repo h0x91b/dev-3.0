@@ -4,7 +4,7 @@
  * `taskPaneState`  — read current pane geometry for any backend.
  * `taskPaneAction` — execute a split/focus/zoom/close/layout/resize action.
  * `tmuxNewWindow`  — tmux-only: open a new window in the task session.
- * `tmuxCloseWindow` — tmux-only: close one window, never the last, agent windows on confirm.
+ * `tmuxCloseWindow` — tmux-only: close one window (the last only of a secondary terminal), agent windows on confirm.
  * `tmuxRenameWindow` — tmux-only: give a window a sticky name, or hand it back to automatic naming.
  * `getPanePtyUrl`  — native-only: return the WS URL for one native pane's viewer.
  * `peekTaskTerminal` — read-only text snapshot of one task's terminal (`dev3 peek`).
@@ -158,10 +158,12 @@ async function tmuxTaskPaneState(taskId: string, task: Task | null): Promise<Tas
 	];
 	if (count > 1) {
 		capabilities.push("focus", "focusDirection", "swap", "close", "closePick", "layoutPreset", "layoutCycle");
-	} else if (count === 1) {
+	} else if (count === 1 && tmuxLayout.panes.length > 1) {
+		// The host refuses the session's last pane, so a lone one closes only while others exist.
 		capabilities.push("close");
 	}
-	if (tmuxLayout.windows.length > 1) capabilities.push("closeWindow");
+	const lastWindowCloses = tmuxLayout.windows.length === 1 && !!task && terminalIsSecondary(task);
+	if (tmuxLayout.windows.length > 1 || lastWindowCloses) capabilities.push("closeWindow");
 
 	return {
 		backend: "tmux",

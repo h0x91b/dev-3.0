@@ -6,13 +6,15 @@ A task with dev3 chats and a terminal, or a dev3 task that terminal agents joine
 
 ## Decision
 
-`TaskTabs` is the one row: chats and tmux windows are siblings, the group that leads the task first. The window tab, `+`, menu and rename live in `window-tabs.tsx`, shared with `TerminalWindowNav`. The row owns `useTmuxWindows`, so a poll re-renders only the row; `TaskTerminal workspaceTabs` draws its children with no window bar and no poll, at the same tree position.
+`TaskTabs` is the one row: chats and tmux windows are siblings, the group that leads the task first. The window tab, `+`, menu and rename live in `window-tabs.tsx`, shared with `TerminalWindowNav`. The row owns `useTmuxWindows`, so a poll re-renders only the row; `TaskTerminal workspaceTabs` draws its children with no window bar and no poll, at the same tree position. Arrows move focus and Enter activates, for chats too.
 
-Hide terminal and Show terminal are gone: the row no longer spends a tab on the terminal as a whole. An ended terminal of a chat-led task leaves `+`, which asks for it back and shows the resume offer on one "Terminal" tab, dismissed with its ×. The ended mark clears when a window the previous read did not have appears. The host closes the last window when `terminalIsSecondary`, after the same agent confirm.
+The terminal's actions, its Primary badge, ✦ and the window names follow the main pane (`TmuxWindowEntry.agentPaneIds`), not the home window: home follows the agent pane last focused, so Stop agent could sit on another agent's tab.
+
+Hide terminal and Show terminal are gone: the row no longer spends a tab on the terminal as a whole. An ended terminal of a chat-led task leaves `+`, which asks for it back and shows the resume offer on one "Terminal" tab, dismissed with its ×. The ended mark clears when a window the previous read did not have appears. The host closes the last window when `terminalIsSecondary`, after the same agent confirm, and so offers the header's close-window button on it.
 
 ## Risks
 
-An ended mark is per window of the app and is not stored. The header's close-window button now closes a chat-led task's last window too. A task with a terminal agent in the lead keeps its last window.
+An ended mark is per window of the app and is not stored. A task with a terminal agent in the lead keeps its last window.
 
 ## Alternatives considered
 

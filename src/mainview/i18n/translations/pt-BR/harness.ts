@@ -1,5 +1,5 @@
 const harness = {
-	"harness.agentTabs": "Conversas da tarefa",
+	"harness.agentTabs": "Agentes e terminais",
 	"harness.chatTab": "dev3 Agent {number}",
 	"harness.terminalTab": "Terminal",
 	"harness.dev3Tab": "dev3 Agent",

@@ -66,7 +66,7 @@ export const tooltips = {
 	"ttip.infoPanel.spawnAgent":
 		"Los agentes comparten el árbol de trabajo. Los agentes de terminal se abren en un panel. Con la beta de dev3 Agent activada, elige dev3 Agent para abrir un chat en otra pestaña.",
 	"ttip.infoPanel.spawnAgentDev3":
-		"Los agentes comparten el árbol de trabajo. Los agentes de terminal se abren en una pestaña Terminal junto a dev3 Agent, que sigue siendo el principal.",
+		"Los agentes comparten el árbol de trabajo. Los agentes de terminal se abren en una pestaña de terminal junto a dev3 Agent, que sigue siendo el principal.",
 	"ttip.infoPanel.bugHunters":
 		"Lanza varios agentes de solo lectura que peinan este worktree en paralelo buscando bugs y reportan lo que encuentran. No pueden modificar archivos.",
 	"ttip.infoPanel.worktreeConfig": "Ajustes específicos de cómo se prepara el worktree de esta tarea.",

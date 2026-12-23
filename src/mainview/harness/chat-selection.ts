@@ -63,7 +63,9 @@ export function reopenTaskTerminal(taskId: string, primary: string): void {
 /** An ended terminal's session is back on its own: offer it again, keeping `chatId` on screen. */
 export function clearTaskTerminalEnded(taskId: string, chatId: string): void {
 	terminalViews.delete(taskId);
-	focusHarnessChat(taskId, chatId);
+	// Only an explicit terminal choice would now jump to the terminal; any other already shows the chat.
+	if (selected(taskId) === null) focusHarnessChat(taskId, chatId);
+	else notify();
 }
 
 /** Keep an optional follow-up only until the chat receives it or the handoff fails. */

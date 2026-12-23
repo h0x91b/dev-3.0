@@ -216,9 +216,9 @@ describe.skipIf(!TMUX_VERSION)("TmuxClient against a live tmux server", () => {
 		expect(windows.length).toBe(2);
 		expect(windows.map((w) => w.name)).toContain("live2");
 		// A fresh pane's title is the hostname — the window navigator relies on
-		// host_short naming it so that it can fall back to the window name.
+		// host_short or host naming it exactly so that it can fall back to the window name.
 		const live2 = windows.find((w) => w.name === "live2")!;
-		expect(live2.title.startsWith(live2.hostShort)).toBe(true);
+		expect([live2.hostShort, live2.host]).toContain(live2.title);
 		expect(live2.index).toBeGreaterThanOrEqual(0);
 
 		// The agent marker is a pane user option; the format reads it per pane.

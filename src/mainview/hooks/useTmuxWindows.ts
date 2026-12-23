@@ -18,7 +18,8 @@ export interface TmuxWindowsState {
 	loaded: boolean;
 	/** The latest window that appeared on its own — for a polite screen-reader announcement. */
 	arrived: TmuxWindowEntry | null;
-	navigate: (opts: { step?: "next" | "prev"; windowId?: string }) => Promise<void>;
+	/** Resolves true when the answer shows the requested `windowId` active. */
+	navigate: (opts: { step?: "next" | "prev"; windowId?: string }) => Promise<boolean>;
 }
 
 export function orderWindows(windows: readonly TmuxWindowEntry[]): TmuxWindowEntry[] {
@@ -33,12 +34,12 @@ export function useTmuxWindows(
 	enabled = true,
 	{
 		viewing = true,
-		homeLeads = true,
+		quietHome = true,
 	}: {
 		/** The terminal is on screen, so its active window counts as seen. */
 		viewing?: boolean;
-		/** The home window's agent leads the task. */
-		homeLeads?: boolean;
+		/** Never count the home window as unseen. Off where the caller knows which agent leads. */
+		quietHome?: boolean;
 	} = {},
 ): TmuxWindowsState {
 	const [read, setRead] = useState<TmuxWindowEntry[] | null>(null);
@@ -52,8 +53,6 @@ export function useTmuxWindows(
 	const viewingRef = useRef(viewing);
 	viewingRef.current = viewing;
 	const viewedRef = useRef(viewing);
-	const homeLeadsRef = useRef(homeLeads);
-	homeLeadsRef.current = homeLeads;
 
 	const apply = useCallback((next: TmuxWindowEntry[]) => {
 		const seen = seenActivityRef.current;
@@ -74,25 +73,27 @@ export function useTmuxWindows(
 		knownIdsRef.current = ids;
 		// A leading agent's window repaints constantly (spinners, timers, a redraw on
 		// every resize), so "printed since you looked" would be permanent noise there.
-		const quiet = (w: TmuxWindowEntry) => (w.active && viewing) || (w.home && homeLeadsRef.current);
+		const quiet = (w: TmuxWindowEntry) => (w.active && viewing) || (w.home && quietHome);
 		setUnseen(new Set(next.filter((w) => !quiet(w) && w.activity > (seen.get(w.windowId) ?? 0)).map((w) => w.windowId)));
 		if (newcomer) setArrived(newcomer);
 		setRead(orderWindows(next));
-	}, []);
+	}, [quietHome]);
 
 	const request = useCallback(
-		async (opts?: { step?: "next" | "prev"; windowId?: string }) => {
+		async (opts?: { step?: "next" | "prev"; windowId?: string }): Promise<boolean> => {
 			const moves = !!(opts?.step || opts?.windowId);
 			// A poll never stacks on another poll; a click always goes through.
-			if (busyRef.current && !moves) return;
+			if (busyRef.current && !moves) return false;
 			busyRef.current = true;
 			const seq = ++seqRef.current;
 			try {
 				const res = await api.request.tmuxWindowNavigate({ taskId, ...opts });
 				// A poll that started before a click must not paint the pre-click state.
 				if (seq === seqRef.current) apply(res.windows);
+				return res.windows.some((w) => w.active && w.windowId === opts?.windowId);
 			} catch {
 				// A gone session or a dropped RPC: keep the last known list until the next poll.
+				return false;
 			} finally {
 				if (seq === seqRef.current) busyRef.current = false;
 			}
@@ -100,12 +101,19 @@ export function useTmuxWindows(
 		[taskId, apply],
 	);
 
-	useEffect(() => {
-		knownIdsRef.current = null;
-		seenActivityRef.current.clear();
-		setRead(null);
-		setArrived(null);
-	}, [taskId]);
+	// Nothing read survives another task or a disabled spell: a woken task must not flash its dead windows.
+	useEffect(
+		() => () => {
+			seqRef.current++;
+			busyRef.current = false;
+			knownIdsRef.current = null;
+			seenActivityRef.current.clear();
+			setRead(null);
+			setUnseen(new Set());
+			setArrived(null);
+		},
+		[taskId, enabled],
+	);
 
 	useEffect(() => {
 		if (!enabled) return;

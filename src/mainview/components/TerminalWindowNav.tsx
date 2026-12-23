@@ -63,7 +63,7 @@ export default function TerminalWindowNav({
 			<div className="relative flex-1 min-h-0 min-w-0 flex flex-col">{children}</div>
 			{!workspaceTabs && (
 				<div role="status" aria-live="polite" className="sr-only">
-					{visible && arrived ? t("windowNav.arrived", { name: windowName(arrived, t, taskTitle) }) : ""}
+					{visible && arrived ? t("windowNav.arrived", { name: windowName(arrived, t, arrived.home ? taskTitle : undefined) }) : ""}
 				</div>
 			)}
 		</div>
@@ -109,7 +109,7 @@ function WindowTabs({
 						strip={strip}
 						window={w}
 						unseen={unseen.has(w.windowId)}
-						homeTitle={homeTitle}
+						title={w.home ? homeTitle : undefined}
 						home={w.home}
 						agentWorking={agentWorking}
 						agentWaiting={agentWaiting}

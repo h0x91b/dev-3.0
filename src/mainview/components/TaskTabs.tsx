@@ -33,9 +33,9 @@ interface TaskTabsProps {
 	/** The chat that took over from the terminal. */
 	primary?: HarnessChat;
 	/** The terminal that chat replaced has ended. */
-	ended?: boolean;
+	ended: boolean;
 	/** The user asked for that terminal back. */
-	reopened?: boolean;
+	reopened: boolean;
 	dispatch: Dispatch<AppAction>;
 }
 
@@ -51,7 +51,7 @@ export function agentTabId(taskId: string, id?: string): string {
  * The one tab row of a task that has dev3 chats and a terminal: chats and tmux windows as siblings,
  * the group that leads the task first. It owns the window poll, so a poll re-renders only the row.
  */
-export function TaskTabs({ task, chats = [], chatId, primary, ended = false, reopened = false, dispatch }: TaskTabsProps) {
+export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, dispatch }: TaskTabsProps) {
 	const t = useT();
 	const agents = useAgents();
 	const [pending, setPending] = useState(false);
@@ -63,8 +63,9 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended = false, reo
 	const hasWindows = task.terminalBackend !== "native" && !asleep;
 	const terminalOnScreen = chatId === null;
 
-	const tmux = useTmuxWindows(task.id, hasWindows, { viewing: terminalOnScreen, homeLeads: !chatLeads });
-	const windows = ended || asleep ? [] : tmux.windows.map((w) => ({ ...w, active: terminalOnScreen && w.active }));
+	const tmux = useTmuxWindows(task.id, hasWindows, { viewing: terminalOnScreen, quietHome: false });
+	// tmux order: the hook leads with `home`, which moves with the agent pane last focused.
+	const windows = ended || asleep ? [] : tmux.windows.map((w) => ({ ...w, active: terminalOnScreen && w.active })).sort((a, b) => a.index - b.index);
 	// The host found no session: a resume offer stands where the windows were.
 	const sessionGone = hasWindows && tmux.loaded && tmux.windows.length === 0;
 	// The one "Terminal" tab: no windows to list, and not an ended terminal that only `+` can bring back.
@@ -72,18 +73,20 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended = false, reo
 	const canOpenWindow = hasWindows && (ended || !sessionGone);
 
 	const panes = task.sessionState?.panes ?? [];
-	const homeAgents = new Set(panes.filter((pane) => !pane.window && !pane.parked).flatMap((pane) => agents.find((agent) => agent.id === pane.agentId)?.name ?? []));
-	const homeTitle = [...homeAgents].join(" + ");
+	const agentNames = (held: typeof panes) => [...new Set(held.flatMap((pane) => agents.find((agent) => agent.id === pane.agentId)?.name ?? []))].join(" + ");
+	const windowTitle = (w: TmuxWindowEntry) => agentNames(panes.filter((pane) => !pane.parked && !!pane.paneId && w.agentPaneIds.includes(pane.paneId)));
 	// Before the first read the single tab already carries the name its window will have.
-	const singleName = (hasWindows && !reopened && !tmux.loaded && homeTitle) || t("harness.terminalTab");
+	const singleName = (hasWindows && !reopened && !tmux.loaded && agentNames(panes.filter((pane) => !pane.window && !pane.parked))) || t("harness.terminalTab");
 
 	const main = mainPaneEntry(panes);
+	// Not `home`, which follows the agent pane last focused: the terminal's actions act on the main pane.
+	const isMainWindow = (w: TmuxWindowEntry) => !!main?.paneId && !main.parked && w.agentPaneIds.includes(main.paneId);
 	const agentPanes = useTaskPaneState(task.id)?.agentPanes;
 	const primaryId = task.primaryChatId ?? null;
 	const paneId = !dev3 && !asleep && !main?.parked && (!primaryId || agentPanes?.some((pane) => pane.paneId === main?.paneId)) ? main?.paneId : null;
 	const terminalBadge = !primaryId && paneId ? t("harness.primaryChat") : undefined;
-	// The terminal's actions work on its main pane, so they need the home window (or the single tab) on screen.
-	const mainOnScreen = terminalOnScreen && (singleTab || windows.some((w) => w.active && w.home));
+	// The terminal's actions work on its main pane, so they need its window (or the single tab) on screen.
+	const mainOnScreen = terminalOnScreen && (singleTab || windows.some((w) => w.active && isMainWindow(w)));
 	const canStop = mainOnScreen && !!primaryId && !!paneId;
 	// Nothing to promote or stop in a sleeping task: the host refuses both.
 	const canPromote = !dev3 && !asleep && (terminalOnScreen ? canStop : chatId !== primaryId);
@@ -119,7 +122,10 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended = false, reo
 	// An ended session that is back on its own: a window the previous read did not have.
 	const readRef = useRef<Set<string> | null>(null);
 	useEffect(() => {
-		if (!tmux.loaded) return;
+		if (!tmux.loaded) {
+			readRef.current = null;
+			return;
+		}
 		const before = readRef.current;
 		readRef.current = new Set(tmux.windows.map((w) => w.windowId));
 		if (ended && chatId && tmux.windows.some((w) => !before?.has(w.windowId))) clearTaskTerminalEnded(task.id, chatId);
@@ -127,14 +133,17 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended = false, reo
 
 	// Only the newest click may move the view once tmux answers.
 	const clickRef = useRef(0);
-	async function whenTmuxAnswers(move: Promise<void>, show: () => void) {
+	async function whenTmuxAnswers(move: Promise<boolean>, show: () => void) {
 		const click = ++clickRef.current;
-		await move;
-		if (click === clickRef.current) show();
+		const moved = await move;
+		if (moved && click === clickRef.current) show();
 	}
 
 	function selectWindow(w: TmuxWindowEntry) {
-		const moved = tmux.navigate({ windowId: w.windowId }).then(() => notifyTmuxWindowsChanged(task.id));
+		const moved = tmux.navigate({ windowId: w.windowId }).then((switched) => {
+			notifyTmuxWindowsChanged(task.id);
+			return switched;
+		});
 		void whenTmuxAnswers(moved, () => {
 			focusHarnessChat(task.id, null);
 			// The first click of a double-click switches; its late focus must not steal the rename field.
@@ -169,7 +178,6 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended = false, reo
 		if (!primary) return;
 		clickRef.current++;
 		markTaskTerminalEnded(task.id, primary.id);
-		focusHarnessChat(task.id, primary.id);
 	}
 
 	async function promote() {
@@ -203,7 +211,7 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended = false, reo
 	}
 
 	const terminalId = agentTabId(task.id);
-	const closableSingle = !!primary && reopened && sessionGone;
+	const closableSingle = !!primary && sessionGone;
 
 	const chatGroup = (
 		<Fragment key="chats">
@@ -234,12 +242,13 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended = false, reo
 					key={w.windowId}
 					strip={strip}
 					window={w}
-					unseen={tmux.unseen.has(w.windowId)}
-					homeTitle={homeTitle}
-					home={w.home && !chatLeads}
+					// A leading agent repaints all the time, so its own window shows no output dot.
+					unseen={tmux.unseen.has(w.windowId) && (chatLeads || !isMainWindow(w))}
+					title={windowTitle(w)}
+					home={!chatLeads && isMainWindow(w)}
 					agentWorking={isTaskWorking(task)}
 					agentWaiting={task.status === "user-questions" && !isTaskAgentless(task)}
-					badge={w.home ? terminalBadge : undefined}
+					badge={isMainWindow(w) ? terminalBadge : undefined}
 					id={w.windowId === activeWindowId ? terminalId : undefined}
 					controls={`${terminalId}-panel`}
 					className={TOUCH_TARGET}
@@ -257,14 +266,18 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended = false, reo
 						tabIndex={terminalOnScreen ? 0 : -1}
 						className={`${tabClass(terminalOnScreen)} pl-2 ${closableSingle ? "pr-6" : "pr-2"} ${TOUCH_TARGET}`}
 						onClick={selectTerminal}
+						onKeyDown={(event) => {
+							if (!closableSingle || (event.key !== "Delete" && event.key !== "Backspace")) return;
+							event.preventDefault();
+							dropResumeOffer();
+						}}
 					>
 						{singleName}
 						{terminalBadge && <span className={TAB_BADGE}>{terminalBadge}</span>}
 					</button>
-					{closableSingle && <TabCloseButton label={t("windowNav.close", { name: singleName })} selected={terminalOnScreen} onClick={dropResumeOffer} />}
+					{closableSingle && <TabCloseButton label={t("windowNav.close", { name: singleName })} selected={terminalOnScreen} tabIndex={-1} onClick={dropResumeOffer} />}
 				</div>
 			)}
-			{canOpenWindow && <NewWindowButton onClick={openWindow} className={ROUND_TOUCH_TARGET} />}
 		</Fragment>
 	);
 
@@ -273,16 +286,19 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended = false, reo
 	return (
 		<div className="flex min-w-0 shrink-0 items-center gap-1 border-b border-edge bg-glass-panel px-2 py-1">
 			{/* The strip's own padding keeps focus outlines clear of its scroll clip. */}
-			<div
-				ref={strip.listRef}
-				role="tablist"
-				aria-label={t("harness.agentTabs")}
-				aria-orientation="horizontal"
-				onKeyDown={strip.onKeyDown}
-				className="-m-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden p-1 window-nav-scroll"
-			>
-				{chatLeads ? [chatGroup, divider, terminalGroup] : [terminalGroup, divider, chatGroup]}
-				<WindowTabMenu strip={strip} onSelect={selectWindow} />
+			<div className="-m-1 flex min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden p-1 window-nav-scroll">
+				<div
+					ref={strip.listRef}
+					role="tablist"
+					aria-label={t("harness.agentTabs")}
+					aria-orientation="horizontal"
+					onKeyDown={strip.onKeyDown}
+					className="flex shrink-0 items-center gap-1"
+				>
+					{chatLeads ? [chatGroup, divider, terminalGroup] : [terminalGroup, divider, chatGroup]}
+					<WindowTabMenu strip={strip} onSelect={selectWindow} />
+				</div>
+				{canOpenWindow && <NewWindowButton onClick={openWindow} className={ROUND_TOUCH_TARGET} />}
 			</div>
 			{(canStop || canPromote) && (
 				<div className="flex shrink-0 items-center gap-1">
@@ -301,7 +317,7 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended = false, reo
 				</div>
 			)}
 			<div role="status" aria-live="polite" className="sr-only">
-				{windows.length > 0 && tmux.arrived ? t("windowNav.arrived", { name: windowName(tmux.arrived, t, homeTitle) }) : ""}
+				{windows.length > 0 && tmux.arrived ? t("windowNav.arrived", { name: windowName(tmux.arrived, t, windowTitle(tmux.arrived)) }) : ""}
 			</div>
 		</div>
 	);

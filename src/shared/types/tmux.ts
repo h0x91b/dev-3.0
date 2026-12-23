@@ -43,6 +43,8 @@ export interface TmuxWindowEntry {
 	customName?: string;
 	active: boolean;
 	home: boolean;
+	/** The agent panes this window holds (`@dev3_agent`). */
+	agentPaneIds: string[];
 	panes: number;
 	/** Epoch seconds of the window's last output. */
 	activity: number;

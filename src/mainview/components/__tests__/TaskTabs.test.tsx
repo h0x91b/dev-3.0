@@ -368,14 +368,13 @@ describe("a chat that took over from the terminal", () => {
 		await screen.findByRole("tab", { name: "Terminal Primary", selected: true });
 		expect(tabNames()).toEqual(["TerminalPrimary", "dev3 Agent 1", "dev3 Agent 2"]);
 		expect(terminal.props).toMatchObject({ secondary: false });
-		expect(screen.queryByRole("button", { name: "Hide terminal" })).toBeNull();
+		expect(screen.queryByRole("button", { name: /^Close / })).toBeNull();
 	});
 
 	it("drops an ended terminal for the primary chat without lifecycle offers; + asks for it back and × lets it go", async () => {
 		const user = userEvent.setup();
 		mount(migrated);
 		await screen.findByRole("tab", { name: "Terminal", selected: true });
-		expect(screen.queryByRole("button", { name: "Close Terminal" })).toBeNull();
 		act(() => terminal.props?.onEnded?.());
 		await screen.findByRole("tab", { name: "dev3 Agent 2 Primary", selected: true });
 		expect(screen.queryByRole("tab", { name: "Terminal" })).toBeNull();
@@ -441,7 +440,7 @@ describe("a hibernated task", () => {
 		expect(dispatch).toHaveBeenCalledWith({ type: "updateTask", task: expect.objectContaining({ hibernated: false }) });
 	});
 
-	it("keeps the terminal's own wake screen one tab away, even after that terminal ended or was hidden", async () => {
+	it("keeps the terminal's own wake screen one tab away, even after that terminal ended", async () => {
 		const user = userEvent.setup();
 		follow();
 		const view = mount({ ...asleep, hibernated: false });
@@ -525,7 +524,8 @@ describe("the file explorer beside the terminal and its chats", () => {
 });
 
 function win(index: number, label: string, extra: Partial<TmuxWindowEntry> = {}): TmuxWindowEntry {
-	return { windowId: `@${index}`, index, label, active: false, home: false, panes: 1, activity: 100, bell: false, ...extra };
+	// The home window holds the task's main pane unless a case says otherwise.
+	return { windowId: `@${index}`, index, label, active: false, home: false, agentPaneIds: extra.home ? ["%3"] : [], panes: 1, activity: 100, bell: false, ...extra };
 }
 
 /** The tmux session as the host answers for it: a switch moves the active mark, later reads keep it. */
@@ -541,9 +541,9 @@ const reread = () => act(async () => { notifyTmuxWindowsChanged(task.id); });
 const tabLabels = () => screen.getAllByRole("tab").map((tab) => tab.getAttribute("aria-label") ?? tab.textContent);
 const windowTab = (name: string | RegExp) => screen.getByRole("tab", { name });
 /** The one row, never a task panel's tab list. */
-const row = () => screen.queryByRole("tablist", { name: "Task conversations" });
+const row = () => screen.queryByRole("tablist", { name: "Agents and terminals" });
 /** The row's controls in document order: tab labels, "|" for the divider, "+". */
-const rowOrder = () => [...row()!.querySelectorAll('[role="tab"], [data-tab-divider], [data-window-new]')]
+const rowOrder = () => [...row()!.parentElement!.querySelectorAll('[role="tab"], [data-tab-divider], [data-window-new]')]
 	.map((el) => el.hasAttribute("data-tab-divider") ? "|" : el.hasAttribute("data-window-new") ? "+" : el.getAttribute("aria-label") ?? el.textContent);
 
 describe("one row for chats and tmux windows", () => {
@@ -567,7 +567,7 @@ describe("one row for chats and tmux windows", () => {
 		windowsAre(two());
 		mount();
 		await screen.findByRole("tab", { name: "Carbon" });
-		expect(rowOrder()).toEqual(["zsh, Primary, agent, working", "Carbon", "+", "|", "dev3 Agent 1", "dev3 Agent 2"]);
+		expect(rowOrder()).toEqual(["zsh, Primary, agent, working", "Carbon", "|", "dev3 Agent 1", "dev3 Agent 2", "+"]);
 		expect(windowTab("zsh, Primary, agent, working")).toHaveTextContent("✦");
 		expect(screen.queryByRole("button", { name: "Make primary" })).toBeNull();
 	});
@@ -625,7 +625,8 @@ describe("one row for chats and tmux windows", () => {
 		mount(migrated);
 		await screen.findByRole("tab", { name: "Carbon" });
 		let answer!: () => void;
-		request.tmuxWindowNavigate.mockImplementation(() => new Promise((resolve) => { answer = () => resolve({ windows: two() }); }));
+		const switched = [win(1, "zsh", { home: true }), win(2, "Carbon", { active: true })];
+		request.tmuxWindowNavigate.mockImplementation(() => new Promise((resolve) => { answer = () => resolve({ windows: switched }); }));
 		fireEvent.click(windowTab("Carbon"));
 		fireEvent.click(windowTab("dev3 Agent 1"));
 		await act(async () => answer());
@@ -739,7 +740,7 @@ describe("one row for chats and tmux windows", () => {
 		await waitFor(() => expect(windowTab("zsh")).toHaveAttribute("aria-selected", "true"));
 	});
 
-	it("names the home window after the agents in it, before and after the first read", async () => {
+	it("names every window after the agents in it, before and after the first read", async () => {
 		const agents = [{ id: DEV3_AGENT_ID }, { id: "synthetic", name: "Neon" }, { id: "other", name: "Carbon" }, { id: "third", name: "Opus" }];
 		request.getAgents.mockResolvedValue(agents);
 		const pane = (paneId: string, agentId: string, extra: object = {}) => ({ paneId, agentId, agentCmd: agentId, configId: null, sessionId: null, ...extra });
@@ -754,22 +755,33 @@ describe("one row for chats and tmux windows", () => {
 			] },
 		};
 		let answer!: () => void;
-		request.tmuxWindowNavigate.mockImplementation(() => new Promise((resolve) => { answer = () => resolve({ windows: [win(1, "zsh", { home: true, active: true })] }); }));
+		const windows = [
+			win(1, "zsh", { home: true, active: true, agentPaneIds: ["%3", "%4", "%5"] }),
+			win(2, "node", { agentPaneIds: ["%6"] }),
+		];
+		request.tmuxWindowNavigate.mockImplementation(() => new Promise((resolve) => { answer = () => resolve({ windows }); }));
 		mount(crowded);
 		await screen.findByRole("tab", { name: "Neon + Carbon Primary" });
 		await act(async () => answer());
 		expect(windowTab("Neon + Carbon, Primary, agent, working")).toBeInTheDocument();
+		await userEvent.setup().pointer({ keys: "[MouseRight]", target: windowTab("Opus") });
+		expect(screen.getByRole("menu", { name: "Opus" })).toBeInTheDocument();
+		await userEvent.setup().keyboard("{Escape}");
 		await userEvent.setup().dblClick(windowTab("Neon + Carbon, Primary, agent, working"));
 		expect(screen.getByRole("textbox", { name: /Window name/ })).toHaveValue("Neon + Carbon");
 	});
 
 	it("says Terminal once the session is known to be gone", async () => {
 		request.getAgents.mockResolvedValue([{ id: DEV3_AGENT_ID }, { id: "synthetic", name: "Neon" }]);
+		let answer!: () => void;
+		request.tmuxWindowNavigate.mockImplementation(() => new Promise((resolve) => { answer = () => resolve({ windows: [] }); }));
 		mount();
-		await screen.findByRole("tab", { name: "Terminal Primary" });
+		await screen.findByRole("tab", { name: "Neon Primary" });
+		await act(async () => answer());
+		expect(screen.getByRole("tab", { name: "Terminal Primary" })).toBeInTheDocument();
 	});
 
-	it("shows the terminal's actions only with the home window selected", async () => {
+	it("shows the terminal's actions only with the main window selected", async () => {
 		follow();
 		focusHarnessChat(task.id, null);
 		windowsAre(two());
@@ -779,6 +791,131 @@ describe("one row for chats and tmux windows", () => {
 		await userEvent.setup().click(windowTab("Carbon"));
 		await waitFor(() => expect(screen.queryByRole("button", { name: "Stop agent" })).toBeNull());
 		expect(screen.queryByRole("button", { name: "Make primary" })).toBeNull();
+	});
+
+	it("puts the terminal's actions, badge and agent mark on the main window, not the home one", async () => {
+		const user = userEvent.setup();
+		const apart = [win(1, "other", { home: true, active: true, agentPaneIds: ["%4"] }), win(2, "main", { agentPaneIds: ["%3"] })];
+		windowsAre(apart);
+		const view = mount();
+		await screen.findByRole("tab", { name: "main, Primary, agent, working" });
+		expect(windowTab("other")).not.toHaveTextContent("✦");
+		view.unmount();
+
+		follow();
+		focusHarnessChat(task.id, null);
+		windowsAre(apart);
+		mount(migrated);
+		await screen.findByRole("tab", { name: "other" });
+		await act(async () => { await fetchPaneState(task.id); });
+		expect(screen.queryByRole("button", { name: "Stop agent" })).toBeNull();
+		await user.click(windowTab("main"));
+		expect(await screen.findByRole("button", { name: "Stop agent" })).toBeInTheDocument();
+	});
+
+	it("keeps tmux order and mutes only the leading agent's window when home sits on another agent", async () => {
+		focusHarnessChat(task.id, "first");
+		const apart = () => [win(1, "main", { active: true, agentPaneIds: ["%3"] }), win(2, "other", { home: true, agentPaneIds: ["%4"] })];
+		windowsAre(apart());
+		mount();
+		await screen.findByRole("tab", { name: "other" });
+		windowsAre(apart().map((w) => ({ ...w, activity: 200 })));
+		await reread();
+		expect(rowOrder().slice(0, 2)).toEqual(["main, Primary, agent, working", "other, new output"]);
+	});
+
+	it("stays on the chat when the window switch or the new window fails", async () => {
+		const user = userEvent.setup();
+		follow();
+		windowsAre(two());
+		mount(migrated);
+		await screen.findByRole("tab", { name: "Carbon" });
+		request.tmuxWindowNavigate.mockImplementation(async ({ windowId }: { windowId?: string }) => {
+			if (windowId) throw new Error("gone");
+			return { windows: two() };
+		});
+		await user.click(windowTab("Carbon"));
+		expect(windowTab("dev3 Agent 2 Primary")).toHaveAttribute("aria-selected", "true");
+		request.tmuxNewWindow.mockRejectedValue(new Error("no server"));
+		await user.click(screen.getByRole("button", { name: "New window" }));
+		expect(windowTab("dev3 Agent 2 Primary")).toHaveAttribute("aria-selected", "true");
+	});
+
+	it("offers × on a dead terminal nobody reopened, and dismissing it leaves the chat on screen", async () => {
+		follow();
+		focusHarnessChat(task.id, "first");
+		mount(migrated);
+		await screen.findByRole("tab", { name: "Terminal" });
+		await userEvent.setup().click(await screen.findByRole("button", { name: "Close Terminal" }));
+		expect(screen.queryByRole("tab", { name: "Terminal" })).toBeNull();
+		expect(windowTab("dev3 Agent 1")).toHaveAttribute("aria-selected", "true");
+	});
+
+	it("dismisses the resume tab with Delete", async () => {
+		follow();
+		focusHarnessChat(task.id, null);
+		mount(migrated);
+		const close = await screen.findByRole("button", { name: "Close Terminal" });
+		expect(close).toHaveAttribute("tabindex", "-1");
+		windowTab("Terminal").focus();
+		await userEvent.setup().keyboard("{Delete}");
+		expect(screen.queryByRole("tab", { name: "Terminal" })).toBeNull();
+		expect(windowTab("dev3 Agent 2 Primary")).toHaveAttribute("aria-selected", "true");
+	});
+
+	it("keeps an implicit choice implicit when the session comes back", async () => {
+		follow();
+		windowsAre(two());
+		mount(migrated);
+		await screen.findByRole("tab", { name: "Carbon" });
+		act(() => terminal.props?.onEnded?.());
+		windowsAre([]);
+		await reread();
+		windowsAre(two());
+		await reread();
+		expect(windowTab("Carbon")).toBeInTheDocument();
+		expect(windowTab("dev3 Agent 2 Primary")).toHaveAttribute("aria-selected", "true");
+		expect(sessionStorage.getItem(`dev3-chat-tab:${task.id}`)).toBeNull();
+	});
+
+	it("keeps the terminal panel labelled while its tab is the rename field", async () => {
+		follow();
+		focusHarnessChat(task.id, null);
+		windowsAre(two());
+		mount(migrated);
+		(await screen.findByRole("tab", { name: "zsh" })).focus();
+		await userEvent.setup().keyboard("{F2}");
+		expect(screen.getByRole("textbox", { name: /Window name/ })).toBeInTheDocument();
+		const panel = screen.getByTestId("tmux").closest('[role="tabpanel"]')!;
+		expect(document.getElementById(panel.getAttribute("aria-labelledby")!)).not.toBeNull();
+	});
+
+	it("flashes no dead window when a sleeping task wakes", async () => {
+		follow();
+		windowsAre(two());
+		const view = mount(migrated);
+		await screen.findByRole("tab", { name: "Carbon" });
+		const shown = (record: Task) => view.rerender(
+			<I18nProvider>
+				<TaskPanelInstances tasks={[record]} />
+				<TaskWorkspacePane {...ids} tasks={[record]} projects={[]} navigate={vi.fn()} dispatch={view.dispatch} inlineDiffRequest={null} onCloseInlineDiff={vi.fn()} />
+			</I18nProvider>,
+		);
+		shown({ ...migrated, hibernated: true });
+		request.tmuxWindowNavigate.mockImplementation(() => new Promise(() => {}));
+		shown(migrated);
+		expect(screen.queryByRole("tab", { name: "Carbon" })).toBeNull();
+		expect(windowTab("Terminal")).toBeInTheDocument();
+	});
+
+	it("closes the last window of a chat-led task from its context menu", async () => {
+		const user = userEvent.setup();
+		follow();
+		windowsAre([win(1, "zsh", { home: true, active: true })]);
+		mount(migrated);
+		await user.pointer({ keys: "[MouseRight]", target: await screen.findByRole("tab", { name: "zsh" }) });
+		await user.click(screen.getByRole("menuitem", { name: "Close window" }));
+		expect(request.tmuxCloseWindow).toHaveBeenCalledWith({ taskId: task.id, windowId: "@1" });
 	});
 
 	it("moves focus over every tab with the arrows and acts on window tabs only", async () => {
@@ -851,6 +988,19 @@ describe("a dev3 task's terminal tabs", () => {
 		expect(row()).toBeNull();
 		view.rerender(element(dev3([joined("%9")])));
 		expect(screen.getByRole("tab", { name: "dev3 Agent Primary", selected: true })).toBeInTheDocument();
+	});
+
+	it("goes to the terminal and back to the conversation", async () => {
+		const user = userEvent.setup();
+		_resetHarnessChatSelectionForTests();
+		sessionStorage.clear();
+		mount(dev3([joined("%5")]));
+		await user.click(await screen.findByRole("tab", { name: "Terminal" }));
+		expect(screen.getByRole("tab", { name: "Terminal" })).toHaveAttribute("aria-selected", "true");
+		expect(screen.getByTestId("tmux").closest("[inert]")).toBeNull();
+		await user.click(screen.getByRole("tab", { name: "dev3 Agent Primary" }));
+		expect(screen.getByRole("tab", { name: "dev3 Agent Primary" })).toHaveAttribute("aria-selected", "true");
+		expect(screen.getByTestId("tmux").closest("[inert]")).not.toBeNull();
 	});
 
 	it("closes its last window from the row", async () => {

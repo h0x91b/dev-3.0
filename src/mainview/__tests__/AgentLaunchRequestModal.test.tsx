@@ -172,7 +172,7 @@ describe("AgentLaunchRequestModal", () => {
 	it("says a terminal agent joining a dev3 task opens beside dev3 Agent, which stays primary", async () => {
 		const choice = { agentId: "builtin-claude", configId: "claude-plan", accountId: null };
 		renderModal(makeRequest({ spawn: { choice, prompt: "Review this task", handoff: false, joinsDev3: true } }));
-		expect(await screen.findByText("Opens in a Terminal tab beside dev3 Agent, which stays primary.")).toBeInTheDocument();
+		expect(await screen.findByText("Opens in a terminal tab beside dev3 Agent, which stays primary.")).toBeInTheDocument();
 	});
 
 	it("shows no tab line for a plain split", async () => {

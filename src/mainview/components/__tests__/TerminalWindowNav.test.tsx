@@ -21,7 +21,7 @@ vi.mock("../../confirm", () => ({ confirm: vi.fn() }));
 import { confirm } from "../../confirm";
 
 function win(index: number, label: string, extra: Partial<TmuxWindowEntry> = {}): TmuxWindowEntry {
-	return { windowId: `@${index}`, index, label, active: false, home: false, panes: 1, activity: 100, bell: false, ...extra };
+	return { windowId: `@${index}`, index, label, active: false, home: false, agentPaneIds: [], panes: 1, activity: 100, bell: false, ...extra };
 }
 
 const mounts = { count: 0 };
@@ -343,6 +343,25 @@ describe("TerminalWindowNav", () => {
 		await userEvent.keyboard("{Enter}");
 		expect(screen.queryByRole("textbox")).toBeNull();
 		expect(api.request.tmuxRenameWindow).not.toHaveBeenCalled();
+	});
+
+	it("leaves focus where it went when the field blurs, and keeps the tab's id on the field meanwhile", async () => {
+		respond([win(1, "Fix auth", { home: true, active: true }), win(2, "vite")]);
+		renderNav();
+		(await screen.findByRole("tab", { name: "vite" })).focus();
+		await userEvent.keyboard("{F2}");
+		await act(async () => screen.getByRole("textbox").blur());
+		await act(() => new Promise<void>((resolve) => { requestAnimationFrame(() => resolve()); }));
+		expect(screen.getByRole("tab", { name: "vite" })).not.toHaveFocus();
+	});
+
+	it("draws no pencil target without hover, and a × only on the selected tab", async () => {
+		respond([win(1, "Fix auth", { home: true, active: true }), win(2, "vite")]);
+		renderNav();
+		await screen.findByRole("tab", { name: "vite" });
+		const hidden = "[@media(hover:none)]:hidden";
+		for (const name of ["Rename Fix auth", "Rename vite", "Close vite"]) expect(screen.getByRole("button", { name }).className).toContain(hidden);
+		expect(screen.getByRole("button", { name: "Close Fix auth" }).className).not.toContain(hidden);
 	});
 
 	it("the menu's Rename opens the field; leaving the field keeps what was typed", async () => {

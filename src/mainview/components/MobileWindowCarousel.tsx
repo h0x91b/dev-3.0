@@ -122,12 +122,12 @@ function MobileWindowCarousel({
 							onClick={() => setMenuOpen((o) => !o)}
 							aria-haspopup="listbox"
 							aria-expanded={menuOpen}
-							aria-label={active ? `${t("windowPager.switchWindow")}: ${active.index}. ${windowName(active, t, taskTitle)}` : t("windowPager.switchWindow")}
+							aria-label={active ? `${t("windowPager.switchWindow")}: ${active.index}. ${windowName(active, t, active.home ? taskTitle : undefined)}` : t("windowPager.switchWindow")}
 							className="w-full h-11 flex items-center justify-center gap-1.5 rounded-lg px-2 text-fg-2 hover:bg-raised-hover transition-colors min-w-0"
 						>
 							<span aria-hidden="true" className="text-base-lg leading-none flex-shrink-0 text-fg-muted" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>{active?.home ? "✦" : "\u{F05C2}"}</span>
 							<span className="truncate text-sm font-medium">
-								{active ? `${active.index}. ${windowName(active, t, taskTitle)}` : ""}
+								{active ? `${active.index}. ${windowName(active, t, active.home ? taskTitle : undefined)}` : ""}
 							</span>
 							<span aria-hidden="true" className="text-micro leading-none flex-shrink-0 text-fg-muted" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>{"\u{F078}"}</span>
 						</button>
@@ -153,7 +153,7 @@ function MobileWindowCarousel({
 										}`}
 									>
 										<span aria-hidden="true" className="text-fg-muted tabular-nums w-4 flex-shrink-0">{w.home ? "✦" : w.index}</span>
-										<span className="truncate flex-1">{windowName(w, t, taskTitle)}{w.home ? ` · ${t("windowNav.home")}` : ""}</span>
+										<span className="truncate flex-1">{windowName(w, t, w.home ? taskTitle : undefined)}{w.home ? ` · ${t("windowNav.home")}` : ""}</span>
 										{w.active && (
 											<span aria-hidden="true" className="flex-shrink-0" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>{"\u{F00C}"}</span>
 										)}

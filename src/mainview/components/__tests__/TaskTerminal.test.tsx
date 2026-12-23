@@ -1,7 +1,7 @@
 import { render, screen, waitFor, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import TaskTerminal from "../TaskTerminal";
-import { notifyTmuxWindowsChanged } from "../../terminal-window-nav";
+import { notifyTmuxWindowsChanged, subscribeTmuxWindowsChanged } from "../../terminal-window-nav";
 import { I18nProvider } from "../../i18n";
 import { TASK_CLOSED_EVENT } from "../../utils/moveTaskToStatus";
 import type { Task, Project } from "../../../shared/types";
@@ -1054,6 +1054,26 @@ describe("TaskTerminal", () => {
 			);
 			expect(onEnded).toHaveBeenCalledTimes(1);
 			expect(mockedApi.request.getPtyUrl).toHaveBeenCalledTimes(1);
+		});
+
+		it("forgets the missing session once it is relaunched, so a later promotion keeps the live terminal", async () => {
+			const user = userEvent.setup();
+			const onEnded = vi.fn();
+			const changed = vi.fn();
+			const unsubscribe = subscribeTmuxWindowsChanged("t1", changed);
+			mockedApi.request.getPtyUrl.mockResolvedValue({ ended: true });
+			mockedApi.request.restartTask.mockResolvedValue("ws://localhost/pty?session=t1");
+			const view = await act(async () => renderTerminal({ secondary: { reopened: true, onEnded } }));
+			await user.click(await screen.findByRole("button", { name: "Start Fresh" }));
+			await screen.findByTestId("terminal-view");
+			expect(changed).toHaveBeenCalled();
+			unsubscribe();
+			view.rerender(
+				<I18nProvider>
+					<TaskTerminal projectId="p1" taskId="t1" tasks={[makeTask()]} projects={[project]} navigate={vi.fn()} dispatch={vi.fn()} secondary onEnded={onEnded} />
+				</I18nProvider>,
+			);
+			expect(onEnded).not.toHaveBeenCalled();
 		});
 
 		it("offers only a fresh start when a reopened terminal has no stored conversation", async () => {

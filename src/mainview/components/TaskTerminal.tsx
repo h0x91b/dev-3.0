@@ -25,7 +25,7 @@ import ScrollToLatestButton from "./ScrollToLatestButton";
 const TMUX_VIEW = "tmux-view";
 import MobileWindowCarousel from "./MobileWindowCarousel";
 import TerminalWindowNav from "./TerminalWindowNav";
-import { subscribeTmuxWindowsChanged } from "../terminal-window-nav";
+import { notifyTmuxWindowsChanged, subscribeTmuxWindowsChanged } from "../terminal-window-nav";
 import PaneZoomBadge from "./PaneZoomBadge";
 import ClosePanePicker from "./ClosePanePicker";
 import NativeViewerBar from "./NativeViewerBar";
@@ -513,6 +513,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 		function onResumed(e: Event) {
 			if ((e as CustomEvent<{ taskId: string }>).detail?.taskId !== taskId) return;
 			setRecoverable(null);
+			setSessionAbsent(false);
 			setHibernated(false);
 			setError(null);
 			setTerminalGeneration((generation) => generation + 1);
@@ -556,7 +557,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 	}, [sessionAbsent, yieldsToChat]);
 
 	// A replaced terminal that ends hands the view back to the chat: no native "host gone" screen either.
-	const nativeEnded = secondary && isNative && absentReads >= NATIVE_ABSENT_READS;
+	const nativeEnded = yieldsToChat && isNative && absentReads >= NATIVE_ABSENT_READS;
 	useEffect(() => {
 		if (nativeEnded) endedRef.current?.();
 	}, [nativeEnded]);
@@ -695,6 +696,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 		setRestarting(true);
 		setError(null);
 		setRecoverable(null);
+		setSessionAbsent(false);
 		setHibernated(false);
 		if (!isNative) setPtyUrl(null);
 	}
@@ -707,6 +709,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 			setResumeAccount(undefined);
 			if (isNative) await fetchPaneState(taskId);
 			else setPtyUrl(url);
+			notifyTmuxWindowsChanged(taskId);
 			trackEvent("session_recovered", { action: "resume" });
 		} catch (err) {
 			console.error("[TaskTerminal] Resume session failed:", err);
@@ -728,6 +731,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 			const url = await api.request.wakeTaskShell({ taskId });
 			if (isNative) await fetchPaneState(taskId);
 			else setPtyUrl(url);
+			notifyTmuxWindowsChanged(taskId);
 			trackEvent("session_recovered", { action: "wake_shell" });
 		} catch (err) {
 			console.error("[TaskTerminal] Wake with a plain shell failed:", err);
@@ -744,6 +748,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 			const url = await api.request.restartTask({ taskId });
 			if (isNative) await fetchPaneState(taskId);
 			else setPtyUrl(url);
+			notifyTmuxWindowsChanged(taskId);
 			trackEvent("session_recovered", { action: "fresh" });
 		} catch (err) {
 			console.error("[TaskTerminal] Start fresh failed:", err);

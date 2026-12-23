@@ -915,6 +915,15 @@ describe("taskPaneState closeWindow capability", () => {
 		const two = await taskPanesHandlers.taskPaneState({ taskId: TASK_ID });
 		expect(two.capabilities).toContain("closeWindow");
 	});
+
+	it("is offered on the only window of a secondary terminal, whose lone pane still does not close", async () => {
+		mocks.getTask.mockResolvedValue({ ...tmuxTask, agentId: "builtin-dev3" });
+		mocks.getTmuxLayout.mockResolvedValue({ ...twoPane80TmuxLayout, panes: [twoPane80TmuxLayout.panes[0]] });
+		mocks.readPaneLayout.mockResolvedValue({ count: 1, activeIndex: 0, zoomed: false, paneIds: ["%1"], labels: ["Agent"] });
+		const state = await taskPanesHandlers.taskPaneState({ taskId: TASK_ID });
+		expect(state.capabilities).toContain("closeWindow");
+		expect(state.capabilities).not.toContain("close");
+	});
 });
 
 // ── Redundant work on the action path (seq 1382) ──────────────────────────────

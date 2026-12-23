@@ -103,6 +103,13 @@ describe("closeFocusedPane", () => {
 		expect(mockedAction).not.toHaveBeenCalled();
 	});
 
+	it("does not ask about the lone pane of a secondary terminal's only window", async () => {
+		settings(true);
+		mockedState.mockResolvedValue(paneState("tmux", ["%4"], "%4", ["closeWindow"]));
+		await closeFocusedPane("t1");
+		expect(mockedConfirm).not.toHaveBeenCalled();
+	});
+
 	it("closes nothing when the setting is on and the panes cannot be read", async () => {
 		settings(true);
 		mockedState.mockRejectedValue(new Error("no session"));

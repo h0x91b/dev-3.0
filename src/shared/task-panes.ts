@@ -75,7 +75,7 @@ export type TaskPaneCapability =
 	| "layoutPreset"
 	| "layoutCycle"
 	| "newWindow"
-	/** tmux only, and only while the session has a window to spare. */
+	/** tmux only: the session has a window to spare, or its terminal is secondary. */
 	| "closeWindow";
 
 /**

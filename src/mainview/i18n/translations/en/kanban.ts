@@ -555,7 +555,7 @@ const kanban = {
 
 	// SpawnAgentModal
 	"spawnAgent.title": "Add agent to this task",
-	"spawnAgent.joinsDev3": "It opens in a Terminal tab beside dev3 Agent, which stays primary. The tab closes once everything running in it has exited, including any shell left behind, and the task stays open.",
+	"spawnAgent.joinsDev3": "It opens in a terminal tab beside dev3 Agent, which stays primary. The tab closes once everything running in it has exited, including any shell left behind, and the task stays open.",
 	"spawnAgent.spawn": "Add agent",
 	"spawnAgent.spawning": "Adding…",
 	"spawnAgent.failed": "Unable to add the agent. {error}",
