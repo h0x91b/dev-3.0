@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "../i18n";
-import { useTmuxWindows } from "../hooks/useTmuxWindows";
+import { orderWindows, useTmuxWindows } from "../hooks/useTmuxWindows";
 import { windowName } from "./window-tabs";
 
 /**
@@ -33,7 +33,8 @@ function MobileWindowCarousel({
 	children: ReactNode;
 }) {
 	const t = useT();
-	const { windows, active, home, navigate: request } = useTmuxWindows(taskId, !workspaceTabs);
+	const { windows: listed, active, home, navigate: request } = useTmuxWindows(taskId, !workspaceTabs);
+	const windows = orderWindows(listed);
 	const [menuOpen, setMenuOpen] = useState(false);
 	const menuRef = useRef<HTMLDivElement>(null);
 

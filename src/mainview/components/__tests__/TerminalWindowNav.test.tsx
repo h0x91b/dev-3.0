@@ -21,7 +21,7 @@ vi.mock("../../confirm", () => ({ confirm: vi.fn() }));
 import { confirm } from "../../confirm";
 
 function win(index: number, label: string, extra: Partial<TmuxWindowEntry> = {}): TmuxWindowEntry {
-	return { windowId: `@${index}`, index, label, active: false, home: false, agentPaneIds: [], panes: 1, activity: 100, bell: false, ...extra };
+	return { windowId: `@${index}`, index, label, active: false, home: false, paneIds: [], panes: 1, activity: 100, bell: false, ...extra };
 }
 
 const mounts = { count: 0 };
@@ -345,7 +345,7 @@ describe("TerminalWindowNav", () => {
 		expect(api.request.tmuxRenameWindow).not.toHaveBeenCalled();
 	});
 
-	it("leaves focus where it went when the field blurs, and keeps the tab's id on the field meanwhile", async () => {
+	it("leaves focus where it went when the field blurs", async () => {
 		respond([win(1, "Fix auth", { home: true, active: true }), win(2, "vite")]);
 		renderNav();
 		(await screen.findByRole("tab", { name: "vite" })).focus();

@@ -15,7 +15,7 @@ vi.mock("../../rpc", () => ({
 import type { TmuxWindowEntry } from "../../../shared/types";
 
 function win(index: number, label: string, extra: Partial<TmuxWindowEntry> = {}): TmuxWindowEntry {
-	return { windowId: `@${index}`, index, label, active: false, home: false, agentPaneIds: [], panes: 1, activity: 0, bell: false, ...extra };
+	return { windowId: `@${index}`, index, label, active: false, home: false, paneIds: [], panes: 1, activity: 0, bell: false, ...extra };
 }
 const ONE_WINDOW = { windows: [win(1, "claude", { active: true, home: true })] };
 const THREE_WINDOWS = { windows: [win(1, "claude", { active: true, home: true }), win(2, "shell"), win(3, "logs")] };

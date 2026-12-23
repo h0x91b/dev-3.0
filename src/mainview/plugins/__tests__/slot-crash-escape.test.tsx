@@ -547,7 +547,7 @@ const CASES: CrashCase[] = [
 		},
 		render() {
 			resetDecorationFailuresForTests();
-			const win = (index: number, extra: Partial<TmuxWindowEntry>): TmuxWindowEntry => ({ windowId: `@${index}`, index, label: `w${index}`, active: false, home: false, agentPaneIds: [], panes: 1, activity: 100, bell: false, ...extra });
+			const win = (index: number, extra: Partial<TmuxWindowEntry>): TmuxWindowEntry => ({ windowId: `@${index}`, index, label: `w${index}`, active: false, home: false, paneIds: [], panes: 1, activity: 100, bell: false, ...extra });
 			vi.mocked(api.request.tmuxWindowNavigate).mockResolvedValue({ windows: [win(1, { active: true, home: true }), win(2, { bell: true }), win(3, { bell: true })] } as never);
 			mount(
 				<TerminalWindowNav taskId="t1">
@@ -623,7 +623,7 @@ const CASES: CrashCase[] = [
 			});
 		},
 		render() {
-			const win = (index: number, extra: Partial<TmuxWindowEntry>): TmuxWindowEntry => ({ windowId: `@${index}`, index, label: `w${index}`, active: false, home: false, agentPaneIds: [], panes: 1, activity: 100, bell: false, ...extra });
+			const win = (index: number, extra: Partial<TmuxWindowEntry>): TmuxWindowEntry => ({ windowId: `@${index}`, index, label: `w${index}`, active: false, home: false, paneIds: [], panes: 1, activity: 100, bell: false, ...extra });
 			vi.mocked(api.request.tmuxWindowNavigate).mockResolvedValue({ windows: [win(1, { active: true, home: true }), win(2, {})] } as never);
 			mount(
 				<TerminalWindowNav taskId="t1">

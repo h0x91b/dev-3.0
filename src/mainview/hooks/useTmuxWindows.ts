@@ -8,7 +8,6 @@ import { subscribeTmuxWindowsChanged } from "../terminal-window-nav";
 const WINDOW_POLL_MS = 3000;
 
 export interface TmuxWindowsState {
-	/** Home window first, then tmux order. */
 	windows: TmuxWindowEntry[];
 	active: TmuxWindowEntry | null;
 	home: TmuxWindowEntry | null;
@@ -22,6 +21,7 @@ export interface TmuxWindowsState {
 	navigate: (opts: { step?: "next" | "prev"; windowId?: string }) => Promise<boolean>;
 }
 
+/** Home window first, then tmux order. */
 export function orderWindows(windows: readonly TmuxWindowEntry[]): TmuxWindowEntry[] {
 	const home = windows.filter((w) => w.home);
 	return [...home, ...windows.filter((w) => !w.home)];
@@ -76,7 +76,7 @@ export function useTmuxWindows(
 		const quiet = (w: TmuxWindowEntry) => (w.active && viewing) || (w.home && quietHome);
 		setUnseen(new Set(next.filter((w) => !quiet(w) && w.activity > (seen.get(w.windowId) ?? 0)).map((w) => w.windowId)));
 		if (newcomer) setArrived(newcomer);
-		setRead(orderWindows(next));
+		setRead(next);
 	}, [quietHome]);
 
 	const request = useCallback(

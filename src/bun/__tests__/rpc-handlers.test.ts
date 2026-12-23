@@ -21082,7 +21082,7 @@ describe("handlers.tmuxWindowNavigate", () => {
 		);
 		const res = await handlers.tmuxWindowNavigate({ taskId: TASK_ID });
 		expect(res.windows.filter((w) => w.home).map((w) => w.windowId)).toEqual(["@3"]);
-		expect(res.windows.map((w) => w.agentPaneIds)).toEqual([["%1"], [], ["%3"]]);
+		expect(res.windows.map((w) => w.paneIds)).toEqual([["%1"], ["%2"], ["%3"]]);
 	});
 
 	it("passes background signals through (panes, activity, bell)", async () => {

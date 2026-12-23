@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { TmuxWindowEntry } from "../../shared/types";
 import { useT } from "../i18n";
-import { useTmuxWindows } from "../hooks/useTmuxWindows";
+import { orderWindows, useTmuxWindows } from "../hooks/useTmuxWindows";
 import { requestTaskTerminalFocus } from "../terminal-focus-request";
 import { openTmuxWindow } from "../terminal-window-nav";
 import { NewWindowButton, useWindowTabStrip, windowName, WindowTab, WindowTabMenu } from "./window-tabs";
@@ -36,7 +36,8 @@ export default function TerminalWindowNav({
 	children: ReactNode;
 }) {
 	const t = useT();
-	const { windows, unseen, arrived, navigate } = useTmuxWindows(taskId, enabled && !workspaceTabs);
+	const { windows: listed, unseen, arrived, navigate } = useTmuxWindows(taskId, enabled && !workspaceTabs);
+	const windows = orderWindows(listed);
 	const visible = !workspaceTabs && windows.length > 0;
 
 	const select = (w: TmuxWindowEntry) => {

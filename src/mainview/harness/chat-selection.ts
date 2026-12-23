@@ -45,12 +45,19 @@ export function focusHarnessChat(taskId: string, chatId: string | null, instruct
 	notify();
 }
 
+function forgetChoice(taskId: string) {
+	selection.delete(taskId);
+	try { sessionStorage.removeItem(key(taskId)); } catch { /* Keep the choice in this window. */ }
+}
+
 function setTerminalView(taskId: string, view: TerminalView) {
 	terminalViews.set(taskId, view);
 	notify();
 }
 
+/** Forgets an explicit terminal choice: a reload or a session that comes back must not jump to the terminal. */
 export function markTaskTerminalEnded(taskId: string, primary: string): void {
+	if (selected(taskId) === null) forgetChoice(taskId);
 	setTerminalView(taskId, { state: "ended", primary });
 }
 
@@ -60,12 +67,10 @@ export function reopenTaskTerminal(taskId: string, primary: string): void {
 	focusHarnessChat(taskId, null);
 }
 
-/** An ended terminal's session is back on its own: offer it again, keeping `chatId` on screen. */
-export function clearTaskTerminalEnded(taskId: string, chatId: string): void {
+/** An ended terminal's session is back on its own: offer it again. The chat on screen stays. */
+export function clearTaskTerminalEnded(taskId: string): void {
 	terminalViews.delete(taskId);
-	// Only an explicit terminal choice would now jump to the terminal; any other already shows the chat.
-	if (selected(taskId) === null) focusHarnessChat(taskId, chatId);
-	else notify();
+	notify();
 }
 
 /** Keep an optional follow-up only until the chat receives it or the handoff fails. */
@@ -115,8 +120,7 @@ function dev3TerminalPanes(task: Task): string {
 /** The view saw a dev3 task's terminal end: back to its conversation until another agent joins. */
 export function markDev3TerminalEnded(task: Task): void {
 	endedDev3Terminals.set(task.id, dev3TerminalPanes(task));
-	selection.delete(task.id);
-	try { sessionStorage.removeItem(key(task.id)); } catch { /* Keep the choice in this window. */ }
+	forgetChoice(task.id);
 	notify();
 }
 

@@ -525,7 +525,7 @@ describe("the file explorer beside the terminal and its chats", () => {
 
 function win(index: number, label: string, extra: Partial<TmuxWindowEntry> = {}): TmuxWindowEntry {
 	// The home window holds the task's main pane unless a case says otherwise.
-	return { windowId: `@${index}`, index, label, active: false, home: false, agentPaneIds: extra.home ? ["%3"] : [], panes: 1, activity: 100, bell: false, ...extra };
+	return { windowId: `@${index}`, index, label, active: false, home: false, paneIds: extra.home ? ["%3"] : [], panes: 1, activity: 100, bell: false, ...extra };
 }
 
 /** The tmux session as the host answers for it: a switch moves the active mark, later reads keep it. */
@@ -756,8 +756,8 @@ describe("one row for chats and tmux windows", () => {
 		};
 		let answer!: () => void;
 		const windows = [
-			win(1, "zsh", { home: true, active: true, agentPaneIds: ["%3", "%4", "%5"] }),
-			win(2, "node", { agentPaneIds: ["%6"] }),
+			win(1, "zsh", { home: true, active: true, paneIds: ["%3", "%4", "%5"] }),
+			win(2, "node", { paneIds: ["%6"] }),
 		];
 		request.tmuxWindowNavigate.mockImplementation(() => new Promise((resolve) => { answer = () => resolve({ windows }); }));
 		mount(crowded);
@@ -795,7 +795,7 @@ describe("one row for chats and tmux windows", () => {
 
 	it("puts the terminal's actions, badge and agent mark on the main window, not the home one", async () => {
 		const user = userEvent.setup();
-		const apart = [win(1, "other", { home: true, active: true, agentPaneIds: ["%4"] }), win(2, "main", { agentPaneIds: ["%3"] })];
+		const apart = [win(1, "other", { home: true, active: true, paneIds: ["%4"] }), win(2, "main", { paneIds: ["%3"] })];
 		windowsAre(apart);
 		const view = mount();
 		await screen.findByRole("tab", { name: "main, Primary, agent, working" });
@@ -815,7 +815,7 @@ describe("one row for chats and tmux windows", () => {
 
 	it("keeps tmux order and mutes only the leading agent's window when home sits on another agent", async () => {
 		focusHarnessChat(task.id, "first");
-		const apart = () => [win(1, "main", { active: true, agentPaneIds: ["%3"] }), win(2, "other", { home: true, agentPaneIds: ["%4"] })];
+		const apart = () => [win(1, "main", { active: true, paneIds: ["%3"] }), win(2, "other", { home: true, paneIds: ["%4"] })];
 		windowsAre(apart());
 		mount();
 		await screen.findByRole("tab", { name: "other" });
@@ -861,6 +861,7 @@ describe("one row for chats and tmux windows", () => {
 		await userEvent.setup().keyboard("{Delete}");
 		expect(screen.queryByRole("tab", { name: "Terminal" })).toBeNull();
 		expect(windowTab("dev3 Agent 2 Primary")).toHaveAttribute("aria-selected", "true");
+		expect(windowTab("dev3 Agent 2 Primary")).toHaveFocus();
 	});
 
 	it("keeps an implicit choice implicit when the session comes back", async () => {
@@ -887,7 +888,7 @@ describe("one row for chats and tmux windows", () => {
 		await userEvent.setup().keyboard("{F2}");
 		expect(screen.getByRole("textbox", { name: /Window name/ })).toBeInTheDocument();
 		const panel = screen.getByTestId("tmux").closest('[role="tabpanel"]')!;
-		expect(document.getElementById(panel.getAttribute("aria-labelledby")!)).not.toBeNull();
+		expect(document.getElementById(panel.getAttribute("aria-labelledby")!)).toHaveTextContent("zsh");
 	});
 
 	it("flashes no dead window when a sleeping task wakes", async () => {

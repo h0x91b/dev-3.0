@@ -32,10 +32,10 @@ export function homeWindowId(agentPanes: readonly AgentPaneRow[], lastAgentPaneI
 
 export function buildWindowEntries(
 	rows: readonly WindowRow[],
-	agentPanes: readonly AgentPaneRow[],
+	panes: readonly AgentPaneRow[],
 	lastAgentPaneId: string | null,
 ): TmuxWindowEntry[] {
-	const home = homeWindowId(agentPanes, lastAgentPaneId);
+	const home = homeWindowId(panes, lastAgentPaneId);
 	return rows.map((row) => ({
 		windowId: row.windowId,
 		index: row.index,
@@ -43,7 +43,7 @@ export function buildWindowEntries(
 		...(row.customName.trim() ? { customName: row.customName.trim() } : {}),
 		active: row.active,
 		home: row.windowId === home,
-		agentPaneIds: agentPanes.filter((p) => p.agent && p.windowId === row.windowId).map((p) => p.paneId),
+		paneIds: panes.filter((p) => p.windowId === row.windowId).map((p) => p.paneId),
 		panes: row.panes,
 		activity: row.activity,
 		bell: row.bell,

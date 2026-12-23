@@ -16,6 +16,9 @@ import { TerminalTabDecorations } from "../terminal-tab-decorations/TerminalTabD
 import { groupMenuRows, runMenuItem, useMenuSlotEntries } from "../plugins/menu-rows";
 import { getTerminalWindowMenuRegistry, TERMINAL_WINDOW_MENU_GROUPS, type TerminalWindowMenuItem, type TerminalWindowMenuScope } from "../terminal-window-menu/registry";
 
+/** A control over the tab's edge. Invisible, it must take no tap: without hover it would close or rename blindly. */
+const REVEALED_ON_HOVER = "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100 [@media(hover:none)]:hidden";
+
 export function tabClass(selected: boolean): string {
 	return `relative flex-shrink-0 h-6 min-w-0 rounded-lg flex items-center gap-1.5 text-xs font-medium transition-[background-color,color,box-shadow] duration-150 ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-accent ${
 		selected ? "bg-accent/15 text-fg shadow-[inset_0_0_0_1px_rgb(var(--accent)/0.3)]" : "text-fg-3 hover:text-fg-2 hover:bg-elevated"
@@ -225,7 +228,7 @@ export function WindowTab({
 				title={t("windowNav.rename", { name })}
 				data-window-rename-button={w.windowId}
 				onClick={() => strip.startRename(w)}
-				className={`absolute left-1 top-1/2 -translate-y-1/2 w-4 h-4 rounded-md flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-[opacity,background-color,color,scale] duration-150 ease-out active:scale-[0.96] [@media(hover:none)]:hidden ${
+				className={`absolute left-1 top-1/2 -translate-y-1/2 w-4 h-4 rounded-md flex items-center justify-center ${REVEALED_ON_HOVER} transition-[opacity,background-color,color,scale] duration-150 ease-out active:scale-[0.96] ${
 					w.active ? "text-accent hover:bg-accent/20" : "text-fg-muted hover:text-fg hover:bg-elevated-hover"
 				}`}
 			>
@@ -263,7 +266,7 @@ export function TabCloseButton({ label, selected, tabIndex, onClick, "data-windo
 			data-window-close={windowId}
 			onClick={onClick}
 			className={`absolute right-1 top-1/2 -translate-y-1/2 w-4 h-4 rounded-md flex items-center justify-center transition-[opacity,background-color,color,scale] duration-150 ease-out active:scale-[0.96] ${
-				selected ? "opacity-100 text-accent hover:bg-accent/20" : "[@media(hover:none)]:hidden opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 text-fg-muted hover:text-fg hover:bg-elevated-hover"
+				selected ? "opacity-100 text-accent hover:bg-accent/20" : `${REVEALED_ON_HOVER} text-fg-muted hover:text-fg hover:bg-elevated-hover`
 			}`}
 		>
 			<svg aria-hidden="true" viewBox="0 0 12 12" className="w-2.5 h-2.5" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round"><path d="M3 3l6 6M9 3l-6 6" /></svg>
@@ -382,7 +385,7 @@ function WindowRenameField({
 	onDone,
 	t,
 }: {
-	/** The tab's id, kept while the field stands in for it: a panel may be labelled by it. */
+	/** The tab's id, kept on its current name while the field stands in: a panel may be labelled by it. */
 	id?: string;
 	window: TmuxWindowEntry;
 	width: number;
@@ -405,7 +408,8 @@ function WindowRenameField({
 	}, []);
 
 	return (
-		<div id={id} data-window-rename={w.windowId} className="flex-shrink-0 flex" style={{ width: Math.max(width, 128) }}>
+		<div data-window-rename={w.windowId} className="relative flex-shrink-0 flex" style={{ width: Math.max(width, 128) }}>
+			<span id={id} className="sr-only">{w.customName ?? automaticName}</span>
 			<input
 				ref={inputRef}
 				type="text"

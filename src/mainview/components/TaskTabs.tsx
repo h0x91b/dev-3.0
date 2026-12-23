@@ -64,8 +64,7 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 	const terminalOnScreen = chatId === null;
 
 	const tmux = useTmuxWindows(task.id, hasWindows, { viewing: terminalOnScreen, quietHome: false });
-	// tmux order: the hook leads with `home`, which moves with the agent pane last focused.
-	const windows = ended || asleep ? [] : tmux.windows.map((w) => ({ ...w, active: terminalOnScreen && w.active })).sort((a, b) => a.index - b.index);
+	const windows = ended || asleep ? [] : tmux.windows.map((w) => ({ ...w, active: terminalOnScreen && w.active }));
 	// The host found no session: a resume offer stands where the windows were.
 	const sessionGone = hasWindows && tmux.loaded && tmux.windows.length === 0;
 	// The one "Terminal" tab: no windows to list, and not an ended terminal that only `+` can bring back.
@@ -74,13 +73,13 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 
 	const panes = task.sessionState?.panes ?? [];
 	const agentNames = (held: typeof panes) => [...new Set(held.flatMap((pane) => agents.find((agent) => agent.id === pane.agentId)?.name ?? []))].join(" + ");
-	const windowTitle = (w: TmuxWindowEntry) => agentNames(panes.filter((pane) => !pane.parked && !!pane.paneId && w.agentPaneIds.includes(pane.paneId)));
+	const windowTitle = (w: TmuxWindowEntry) => agentNames(panes.filter((pane) => !pane.parked && !!pane.paneId && w.paneIds.includes(pane.paneId)));
 	// Before the first read the single tab already carries the name its window will have.
 	const singleName = (hasWindows && !reopened && !tmux.loaded && agentNames(panes.filter((pane) => !pane.window && !pane.parked))) || t("harness.terminalTab");
 
 	const main = mainPaneEntry(panes);
 	// Not `home`, which follows the agent pane last focused: the terminal's actions act on the main pane.
-	const isMainWindow = (w: TmuxWindowEntry) => !!main?.paneId && !main.parked && w.agentPaneIds.includes(main.paneId);
+	const isMainWindow = (w: TmuxWindowEntry) => !!main?.paneId && !main.parked && w.paneIds.includes(main.paneId);
 	const agentPanes = useTaskPaneState(task.id)?.agentPanes;
 	const primaryId = task.primaryChatId ?? null;
 	const paneId = !dev3 && !asleep && !main?.parked && (!primaryId || agentPanes?.some((pane) => pane.paneId === main?.paneId)) ? main?.paneId : null;
@@ -128,8 +127,8 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 		}
 		const before = readRef.current;
 		readRef.current = new Set(tmux.windows.map((w) => w.windowId));
-		if (ended && chatId && tmux.windows.some((w) => !before?.has(w.windowId))) clearTaskTerminalEnded(task.id, chatId);
-	}, [task.id, tmux.loaded, tmux.windows, ended, chatId]);
+		if (ended && tmux.windows.some((w) => !before?.has(w.windowId))) clearTaskTerminalEnded(task.id);
+	}, [task.id, tmux.loaded, tmux.windows, ended]);
 
 	// Only the newest click may move the view once tmux answers.
 	const clickRef = useRef(0);
@@ -270,6 +269,7 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 							if (!closableSingle || (event.key !== "Delete" && event.key !== "Backspace")) return;
 							event.preventDefault();
 							dropResumeOffer();
+							if (primary) document.getElementById(agentTabId(task.id, chatId ?? primary.id))?.focus();
 						}}
 					>
 						{singleName}
