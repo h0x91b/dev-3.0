@@ -1249,7 +1249,8 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const empty = messages.length === 0 && !live && !recovery && !handoff && !chat?.continuationError;
 	// A chat with nothing in it yet shows its summary's wait or failure where the conversation will be, not in a corner.
 	const handoffAlone = !!handoff && messages.length === 0 && !live && !recovery && (handoff.state === "preparing" || handoff.state === "failed" || !handoff.summary);
-	if (handoff?.state === "preparing" && chat?.promoteOnHandoff) migratedChats.add(taskId);
+	// From another chat the role only changes hands: that is no migration off the terminal.
+	if (handoff?.state === "preparing" && chat?.promoteOnHandoff?.from === null) migratedChats.add(taskId);
 	const migrating = migratedChats.has(taskId);
 	const model = composer.choice?.model ? `${composer.choice.model.provider}/${composer.choice.model.id}` : t("harness.modelDefault");
 	// Only while idle, nothing waits for a decision, and the message is shown as its own bubble.

@@ -12,6 +12,7 @@ import * as data from "./data";
 import { captureExitBinding, exitBindingRefusal, extraAgentLabel, scheduleExtraAgentExit } from "./extra-agent-exit";
 import type { ExitBinding } from "./extra-agent-exit-state";
 import { createLogger } from "./logger";
+import { primaryChat } from "./harness-sender";
 import { canBeMainAgent } from "./main-agent";
 
 const log = createLogger("handoff-takeover");
@@ -40,11 +41,12 @@ export async function sourceExitTarget(task: Task, entry: PaneSessionEntry): Pro
 /**
  * Schedule the handed-off agent's exit, the same way `dev3 agent exit` does: it quits once its
  * current turn is over and its conversation stays on disk. Never the main agent, which would leave
- * the task without one; that happens only when the new pane could not take the role over.
+ * the task without one; that happens only when the new one did not take the role over.
  */
 export async function closeHandoffSource(project: Project, taskId: string, target: SourceExitTarget): Promise<SpawnAgentResult["closingSource"]> {
 	const current = await data.getTask(project, taskId);
-	if (mainPaneEntry(current.sessionState?.panes ?? [])?.paneId === target.paneId) {
+	// With a chat primary the terminal's main pane is a former main agent, not the main one.
+	if (!primaryChat(current) && mainPaneEntry(current.sessionState?.panes ?? [])?.paneId === target.paneId) {
 		log.warn("The handoff source is still the main agent; it is left running", { taskId: taskId.slice(0, 8), paneId: target.paneId });
 		return null;
 	}

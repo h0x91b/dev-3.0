@@ -2176,7 +2176,7 @@ export type AppRPCSchema = {
 				response: { ok: boolean; tool: string | null };
 			};
 			addHarnessChat: {
-				params: { taskId: string; projectId: string; configId: string | null; accountId?: string | null; thinkingLevel?: HarnessThinkingLevel | null; handoff: boolean; handoffFromPaneId?: string; prompt?: string; migrate?: boolean };
+				params: { taskId: string; projectId: string; configId: string | null; accountId?: string | null; thinkingLevel?: HarnessThinkingLevel | null; handoff: boolean; handoffFromPaneId?: string; prompt?: string; migrate?: boolean; asMain?: boolean; closeSource?: boolean };
 				response: { chatId: string; existing?: boolean };
 			};
 			setPrimaryChat: {

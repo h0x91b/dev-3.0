@@ -111,7 +111,8 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 	// Migrating continues a conversation: with none to read there is nothing to migrate.
 	const nothingToMigrate = migrate && handoffScanned && !handoffPreview;
 	// Closing the main agent hands its role to the new one, or the task would have no main agent.
-	const closingMain = closeSource && selectedSource?.main === true;
+	// A dev3 chat that is primary already holds the role: the terminal's main pane is then not the main agent.
+	const closingMain = closeSource && selectedSource?.main === true && !(nativeChat && task.primaryChatId);
 	const takesMain = asMain || closingMain;
 
 	useEffect(() => {
@@ -187,11 +188,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 								foreignCode={task.foreignCode}
 								agentAvailability={agentAvailability}
 								onChange={(next) => {
-									if (next.agentId !== agentId) {
-										setThinkingLevel(undefined);
-										setAsMain(false);
-										setCloseSource(false);
-									}
+									if (next.agentId !== agentId) setThinkingLevel(undefined);
 									setAgentId(next.agentId);
 									setConfigId(next.configId);
 								}}
@@ -263,7 +260,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 											</div>
 										</div>
 									)}
-									{handoff && takeoverSupported && !nativeChat && (
+									{handoff && takeoverSupported && !migrate && (
 										<div className="ml-[1.625rem] mt-2.5 space-y-1.5">
 											<label className={`flex items-start gap-2.5 ${closingMain ? "cursor-default" : "cursor-pointer"}`}>
 												<input
@@ -278,7 +275,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 												<span>
 													<span className="text-fg text-xs font-medium block">{t("spawnAgent.asMain")}</span>
 													<span id="spawn-agent-as-main-locked" className="text-fg-3 text-xs block mt-0.5">
-														{t(closingMain ? "spawnAgent.asMainLocked" : "spawnAgent.asMainDesc")}
+														{t(closingMain ? "spawnAgent.asMainLocked" : nativeChat ? "harness.asMainDesc" : "spawnAgent.asMainDesc")}
 													</span>
 												</span>
 											</label>
@@ -296,7 +293,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 															? t("spawnAgent.closeSourceNamed", { agent: selectedSource.agent })
 															: t("spawnAgent.closeSource")}
 													</span>
-													<span className="text-fg-3 text-xs block mt-0.5">{t("spawnAgent.closeSourceDesc")}</span>
+													<span className="text-fg-3 text-xs block mt-0.5">{t(nativeChat ? "harness.closeSourceDesc" : "spawnAgent.closeSourceDesc")}</span>
 												</span>
 											</label>
 										</div>
@@ -317,7 +314,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 												data-testid="spawn-agent-instruction"
 											/>
 											<p id="spawn-agent-instruction-hint" className="text-fg-3 text-xs mt-1">
-												{t(migrate ? "harness.migrateInstructionHint" : nativeChat ? "harness.instructionHint" : "spawnAgent.instructionHint")}
+												{t(migrate || (nativeChat && takeoverSupported && takesMain) ? "harness.migrateInstructionHint" : nativeChat ? "harness.instructionHint" : "spawnAgent.instructionHint")}
 											</p>
 										</div>
 									)}
@@ -368,18 +365,20 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 			return;
 		}
 		const nextInstruction = handoff ? instruction.trim() : "";
+		const choices = handoff && takeoverSupported
+			? { ...(takesMain ? { asMain: true } : {}), ...(closeSource ? { closeSource: true } : {}) }
+			: {};
 		const takeover = handoff && takeoverSupported
-			? {
-				...(sourcePaneId && sources.length > 1 ? { handoffFromPaneId: sourcePaneId } : {}),
-				...(takesMain ? { asMain: true } : {}),
-				...(closeSource ? { closeSource: true } : {}),
-			}
+			? { ...(sourcePaneId && sources.length > 1 ? { handoffFromPaneId: sourcePaneId } : {}), ...choices }
 			: {};
 		try {
 			if (nativeChat) {
+				// Closing needs a named pane, even when the user never picked a source.
+				const chatSource = handoff ? sourcePaneId ?? ("closeSource" in choices ? selectedSource?.paneId : undefined) : undefined;
 				const { chatId } = await api.request.addHarnessChat({
 					taskId: task.id, projectId: project.id, configId, accountId, thinkingLevel, handoff,
-					...(handoff && sourcePaneId ? { handoffFromPaneId: sourcePaneId } : {}),
+					...(chatSource ? { handoffFromPaneId: chatSource } : {}),
+					...choices,
 					...(nextInstruction ? { prompt: nextInstruction } : {}),
 				});
 				spawnedRef.current = true;

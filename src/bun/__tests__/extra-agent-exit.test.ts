@@ -19,6 +19,8 @@ vi.mock("../task-terminal-backend", () => ({ taskTerminalBackendIdentity: vi.fn(
 vi.mock("../rpc-handlers/tmux-pty/task-launch", () => ({ handlePaneExited: vi.fn(async () => {}) }));
 vi.mock("../main-half-layout", () => ({ reapplyMainHalfLayout: vi.fn(async () => {}) }));
 vi.mock("../rpc-handlers/task-panes", () => ({ taskPanesHandlers: { taskPaneAction: vi.fn() } }));
+vi.mock("../main-agent", () => ({ invalidateMainAgentChoices: vi.fn() }));
+vi.mock("../stop-former-primary", () => ({ stopFormerPrimary: vi.fn(async () => {}) }));
 
 import {
 	EXTRA_AGENT_EXIT_DEADLINE_MS,
@@ -46,6 +48,9 @@ import { taskPanesHandlers } from "../rpc-handlers/task-panes";
 import { handlePaneExited } from "../rpc-handlers/tmux-pty/task-launch";
 import { reapplyMainHalfLayout } from "../main-half-layout";
 import { taskTerminalBackendIdentity } from "../task-terminal-backend";
+import { stopFormerPrimary } from "../stop-former-primary";
+import { invalidateMainAgentChoices } from "../main-agent";
+import { setOwnHarnessEnabled } from "../harness-visibility";
 
 const task = { id: "task-1", projectId: "project-1", sessionState: { panes: [{ paneId: "%5", sessionId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee" }] } } as Task;
 const PANE = "%5";
@@ -819,5 +824,106 @@ describe("extraAgentLabel", () => {
 		await expect(extraAgentLabel({ ...entry, agentId: null, agentCmd: "/usr/local/bin/codex" })).resolves.toBe("codex");
 		vi.mocked(getAllAgents).mockRejectedValue(new Error("unreadable"));
 		await expect(extraAgentLabel(entry)).resolves.toBe("claude");
+	});
+});
+
+describe("a former main agent keeps its pane", () => {
+	const former = { ...task, primaryChatId: "chat-1", sessionState: { panes: [{ paneId: PANE, main: true, sessionId: SESSION }] } } as unknown as Task;
+	const returned = { ...former, primaryChatId: null } as unknown as Task;
+	const note = () => vi.mocked(addNote).mock.calls.map((call) => call[3]).join("\n");
+
+	beforeEach(() => {
+		setOwnHarnessEnabled(true);
+		vi.mocked(data.getTask).mockResolvedValue(former);
+		vi.mocked(stopFormerPrimary).mockResolvedValue(undefined);
+	});
+	afterEach(() => setOwnHarnessEnabled(false));
+
+	async function finishTurn() {
+		schedule(PANE, false);
+		await report("Stop");
+		await advance(EXTRA_AGENT_EXIT_SETTLE_MS);
+	}
+
+	const expectPaneKept = () => expect(taskPanesHandlers.taskPaneAction).not.toHaveBeenCalled();
+
+	it("types the quit command and stops there once the agent left", async () => {
+		await finishTurn();
+		expect(deliverPaneInput).toHaveBeenCalledTimes(1);
+		expect(stopFormerPrimary).not.toHaveBeenCalled();
+		expectPaneKept();
+		expect(note()).toContain("did not close the pane");
+		expect(invalidateMainAgentChoices).toHaveBeenCalledWith(task.id);
+		expect(scheduledExtraAgentExitWait(task.id, PANE)).toBeNull();
+	});
+
+	it("stops the process when it did not leave on request", async () => {
+		vi.mocked(waitForPanesToEmpty).mockResolvedValue({ kind: "timed-out", elapsedMs: 1, stillRunning: [PANE], evidence: "read" });
+		await finishTurn();
+		expect(stopFormerPrimary).toHaveBeenCalledWith(project.id, task.id, PANE);
+		expectPaneKept();
+	});
+
+	it("stops the process when the quit command could not be typed", async () => {
+		vi.mocked(deliverPaneInput).mockResolvedValue({ status: "refused" } as never);
+		await finishTurn();
+		expect(stopFormerPrimary).toHaveBeenCalledTimes(1);
+		expectPaneKept();
+	});
+
+	it("stops the process without typing at the deadline", async () => {
+		schedule(PANE, false);
+		await advance(EXTRA_AGENT_EXIT_DEADLINE_MS);
+		expect(deliverPaneInput).not.toHaveBeenCalled();
+		expect(stopFormerPrimary).toHaveBeenCalledTimes(1);
+		expectPaneKept();
+	});
+
+	it("reports a stop, not a failed close, when the pane went away with the agent", async () => {
+		vi.mocked(waitForPanesToEmpty).mockImplementation(async () => {
+			vi.mocked(data.getTask).mockResolvedValue({ ...former, sessionState: { panes: [{ paneId: null, parked: true, main: true, sessionId: SESSION }] } } as unknown as Task);
+			return { kind: "exited", elapsedMs: 1 } as never;
+		});
+		await finishTurn();
+		expectPaneKept();
+		expect(note()).toContain("Stopped the former main agent");
+		expect(note()).not.toContain("Could not close");
+	});
+
+	it("does nothing more when the agent already left", async () => {
+		vi.mocked(agentPidsUnder).mockReturnValue([]);
+		await finishTurn();
+		expect(stopFormerPrimary).not.toHaveBeenCalled();
+		expectPaneKept();
+		expect(note()).toContain("did not close the pane");
+	});
+
+	it("says so when the process cannot be stopped", async () => {
+		vi.mocked(deliverPaneInput).mockResolvedValue({ status: "refused" } as never);
+		vi.mocked(stopFormerPrimary).mockRejectedValue(new Error("Could not verify the terminal agent process."));
+		await finishTurn();
+		expectPaneKept();
+		expect(note()).toContain("Stop it by hand");
+	});
+
+	it("is refused once the user gave the role back to the terminal", async () => {
+		schedule(PANE, false);
+		vi.mocked(data.getTask).mockResolvedValue(returned);
+		await report("Stop");
+		await advance(EXTRA_AGENT_EXIT_SETTLE_MS);
+		expect(deliverPaneInput).not.toHaveBeenCalled();
+		expect(stopFormerPrimary).not.toHaveBeenCalled();
+		expectPaneKept();
+		expect(note()).toContain("main agent now");
+	});
+
+	it("is refused when the role returns while the quit is awaited", async () => {
+		vi.mocked(waitForPanesToEmpty).mockImplementation(async () => {
+			vi.mocked(data.getTask).mockResolvedValue(returned);
+			return { kind: "timed-out", elapsedMs: 1, stillRunning: [PANE], evidence: "read" };
+		});
+		await finishTurn();
+		expect(stopFormerPrimary).not.toHaveBeenCalled();
+		expectPaneKept();
 	});
 });

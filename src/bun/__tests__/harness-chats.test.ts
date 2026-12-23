@@ -9,6 +9,7 @@ import type { Project, Task } from "../../shared/types";
 
 vi.mock("electrobun/bun", () => ({ Utils: {}, PATHS: {}, Updater: {}, BrowserWindow: class {}, default: {} }));
 vi.mock("../harness-handoff", () => ({ prepareHarnessHandoff: vi.fn() }));
+vi.mock("../handoff-takeover", () => ({ handoffSourceEntry: vi.fn(), sourceExitTarget: vi.fn(), closeHandoffSource: vi.fn(async () => null) }));
 vi.mock("../rpc-handlers/shared", () => ({ getPushMessage: () => null }));
 vi.mock("../harness-turn-status", () => ({ applyHarnessTurnChange: vi.fn(async () => {}), reconcileHarnessTask: vi.fn(async () => {}), recoverHarnessTask: vi.fn(async () => {}) }));
 
@@ -17,8 +18,9 @@ import { DEV3_HOME } from "../paths";
 import { readInboxLog } from "../harness/inbox";
 import { markDev3HostThread } from "../harness/lock";
 import { prepareHarnessHandoff } from "../harness-handoff";
+import { closeHandoffSource, handoffSourceEntry, sourceExitTarget } from "../handoff-takeover";
 import { setOwnHarnessEnabled } from "../harness-visibility";
-import { harnessChatHandlers, recoverAddedChats } from "../rpc-handlers/harness-chats";
+import { cancelChatHandoff, harnessChatHandlers, recoverAddedChats } from "../rpc-handlers/harness-chats";
 import { _setHarnessConversationDeps, enqueueHarnessPrompt, harnessConversationHandlers } from "../rpc-handlers/harness-conversation";
 import { chatHandoff } from "../harness-chat-store";
 
@@ -386,5 +388,168 @@ describe("Migrate to dev3", () => {
 
 	it("refuses a migration without a handoff", async () => {
 		await expect(harnessChatHandlers.addHarnessChat({ projectId: project.id, taskId: task.id, configId: DEV3_MODE_ASK_CHANGES, handoff: false, migrate: true })).rejects.toThrow(/continues/);
+	});
+});
+
+describe("make main and close source on a dev3 Agent handoff", () => {
+	const source = (paneId: string) => ({ paneId, entry: {}, binding: {} });
+	const handoffAdd = (extra: { asMain?: boolean; closeSource?: boolean; handoffFromPaneId?: string; prompt?: string }) =>
+		harnessChatHandlers.addHarnessChat({ projectId: project.id, taskId: task.id, configId: DEV3_MODE_ASK_CHANGES, handoff: true, ...extra });
+	const settled = (id: string) => vi.waitFor(async () => expect((await stored()).harnessChats?.find((chat) => chat.id === id)?.handoff?.state).not.toBe("preparing"));
+
+	beforeEach(async () => {
+		vi.mocked(closeHandoffSource).mockClear();
+		vi.mocked(prepareHarnessHandoff).mockReset();
+		vi.mocked(handoffSourceEntry).mockReset().mockImplementation((panes, paneId) => panes.find((pane) => pane.paneId === paneId)!);
+		vi.mocked(sourceExitTarget).mockReset().mockImplementation(async (_task, entry) => source(entry.paneId!) as never);
+		task = await data.updateTask(project, task.id, {
+			sessionState: { panes: [...task.sessionState!.panes, { paneId: "%4", main: false, agentCmd: "codex", agentId: null, configId: null, sessionId: "extra" }] },
+		});
+	});
+
+	it("both choices: the chat becomes primary once summarized, continues, and only then the source is closed", async () => {
+		const finish = deferHandoff();
+		const { chatId } = await handoffAdd({ asMain: true, closeSource: true, handoffFromPaneId: "%1" });
+		expect((await stored()).primaryChatId).toBeUndefined();
+		expect(closeHandoffSource).not.toHaveBeenCalled();
+		vi.mocked(closeHandoffSource).mockImplementationOnce(async () => {
+			expect((await stored()).primaryChatId).toBe(chatId);
+			return null;
+		});
+		finish({ state: "ready", summary: "Goal: ship it" });
+		await vi.waitFor(() => expect(closeHandoffSource).toHaveBeenCalledWith(expect.objectContaining({ id: project.id }), task.id, source("%1")));
+		await settled(chatId);
+		await vi.waitFor(async () => expect(readInboxLog(dir(chatId)).size).toBe(1));
+		expect((await stored()).primaryChatId).toBe(chatId);
+	});
+
+	it("only make main: the source keeps running", async () => {
+		const finish = deferHandoff();
+		const { chatId } = await handoffAdd({ asMain: true, handoffFromPaneId: "%1" });
+		finish({ state: "ready", summary: "s" });
+		await vi.waitFor(async () => expect((await stored()).primaryChatId).toBe(chatId));
+		expect(closeHandoffSource).not.toHaveBeenCalled();
+		expect(sourceExitTarget).not.toHaveBeenCalled();
+	});
+
+	it("only close of the current main agent makes the chat main", async () => {
+		const finish = deferHandoff();
+		const { chatId } = await handoffAdd({ closeSource: true, handoffFromPaneId: "%1" });
+		expect((await stored()).harnessChats?.[0].promoteOnHandoff).toEqual({ from: null });
+		finish({ state: "ready", summary: "s" });
+		await vi.waitFor(() => expect(closeHandoffSource).toHaveBeenCalled());
+		expect((await stored()).primaryChatId).toBe(chatId);
+	});
+
+	it("only close of an extra agent closes it and leaves the primary alone", async () => {
+		const finish = deferHandoff();
+		const { chatId } = await handoffAdd({ closeSource: true, handoffFromPaneId: "%4" });
+		finish({ state: "ready", summary: "s" });
+		await vi.waitFor(() => expect(closeHandoffSource).toHaveBeenCalledWith(expect.anything(), task.id, source("%4")));
+		await settled(chatId);
+		expect((await stored()).primaryChatId).toBeUndefined();
+	});
+
+	it("only close of the terminal's main pane while a chat is primary does not take the role", async () => {
+		const first = await add();
+		await promote(first.chatId);
+		const finish = deferHandoff();
+		const { chatId } = await handoffAdd({ closeSource: true, handoffFromPaneId: "%1" });
+		finish({ state: "ready", summary: "s" });
+		await vi.waitFor(() => expect(closeHandoffSource).toHaveBeenCalled());
+		await settled(chatId);
+		expect((await stored()).primaryChatId).toBe(first.chatId);
+	});
+
+	it("make main from a primary chat moves the role from that chat", async () => {
+		const first = await add();
+		await promote(first.chatId);
+		const finish = deferHandoff();
+		const { chatId } = await handoffAdd({ asMain: true });
+		finish({ state: "ready", summary: "s" });
+		await vi.waitFor(async () => expect((await stored()).primaryChatId).toBe(chatId));
+	});
+
+	it("neither choice changes nothing but the new chat", async () => {
+		const finish = deferHandoff();
+		const { chatId } = await handoffAdd({ handoffFromPaneId: "%1" });
+		finish({ state: "ready", summary: "s" });
+		await settled(chatId);
+		expect((await stored()).primaryChatId).toBeUndefined();
+		expect(closeHandoffSource).not.toHaveBeenCalled();
+	});
+
+	it("a failed summary changes no primary and closes nothing", async () => {
+		const finish = deferHandoff();
+		const { chatId } = await handoffAdd({ asMain: true, closeSource: true, handoffFromPaneId: "%1" });
+		finish({ state: "failed", error: "model" });
+		await settled(chatId);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect((await stored()).primaryChatId).toBeUndefined();
+		expect(closeHandoffSource).not.toHaveBeenCalled();
+	});
+
+	it("a cancelled summary closes nothing", async () => {
+		const finish = deferHandoff();
+		const { chatId } = await handoffAdd({ asMain: true, closeSource: true, handoffFromPaneId: "%1" });
+		cancelChatHandoff(key(chatId));
+		finish({ state: "ready", summary: "s" });
+		await settled(chatId);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		expect((await stored()).primaryChatId).toBeUndefined();
+		expect(closeHandoffSource).not.toHaveBeenCalled();
+	});
+
+	it("a partial summary counts as success", async () => {
+		vi.mocked(prepareHarnessHandoff).mockResolvedValueOnce({ state: "partial", summary: "s" } as never);
+		const { chatId } = await handoffAdd({ asMain: true, closeSource: true, handoffFromPaneId: "%1" });
+		await vi.waitFor(() => expect(closeHandoffSource).toHaveBeenCalled());
+		expect((await stored()).primaryChatId).toBe(chatId);
+	});
+
+	it("an explicit choice made meanwhile wins over the promotion", async () => {
+		const other = await add();
+		const finish = deferHandoff();
+		const { chatId } = await handoffAdd({ asMain: true, closeSource: true, handoffFromPaneId: "%4" });
+		await promote(other.chatId);
+		finish({ state: "ready", summary: "s" });
+		await vi.waitFor(() => expect(closeHandoffSource).toHaveBeenCalled());
+		await settled(chatId);
+		expect((await stored()).primaryChatId).toBe(other.chatId);
+	});
+
+	it("a close that fails leaves the handoff ready and still continues", async () => {
+		vi.mocked(closeHandoffSource).mockRejectedValueOnce(new Error("tmux gone"));
+		vi.mocked(prepareHarnessHandoff).mockResolvedValueOnce({ state: "ready", summary: "s" } as never);
+		const { chatId } = await handoffAdd({ closeSource: true, handoffFromPaneId: "%1" });
+		await vi.waitFor(async () => expect(readInboxLog(dir(chatId)).size).toBe(1));
+		expect((await stored()).harnessChats?.[0]).toMatchObject({ handoff: { state: "ready" } });
+		expect((await stored()).harnessChats?.[0].continuationError).toBeUndefined();
+	});
+
+	it("refuses the choices without a handoff, and close without a source pane", async () => {
+		const base = { projectId: project.id, taskId: task.id, configId: DEV3_MODE_ASK_CHANGES };
+		await expect(harnessChatHandlers.addHarnessChat({ ...base, handoff: false, asMain: true })).rejects.toThrow();
+		await expect(harnessChatHandlers.addHarnessChat({ ...base, handoff: false, closeSource: true })).rejects.toThrow();
+		await expect(handoffAdd({ closeSource: true })).rejects.toThrow();
+		expect((await stored()).harnessChats).toBeUndefined();
+	});
+
+	it("starts nothing when the source cannot be closed", async () => {
+		vi.mocked(sourceExitTarget).mockRejectedValueOnce(new Error("no longer running"));
+		await expect(handoffAdd({ closeSource: true, handoffFromPaneId: "%1" })).rejects.toThrow(/no longer running/);
+		expect((await stored()).harnessChats).toBeUndefined();
+		expect(prepareHarnessHandoff).not.toHaveBeenCalled();
+	});
+
+	it("a restart during the summary drops the promotion and never closes", async () => {
+		deferHandoff();
+		await handoffAdd({ asMain: true, closeSource: true, handoffFromPaneId: "%1" });
+		const record = await stored();
+		await data.updateTask(project, task.id, { harnessChats: record.harnessChats!.map((chat) => ({ ...chat, handoff: { state: "preparing" as const } })) });
+		await recoverAddedChats(project, await stored());
+		expect((await stored()).harnessChats?.[0].promoteOnHandoff).toBeUndefined();
+		expect((await stored()).primaryChatId).toBeUndefined();
+		expect(closeHandoffSource).not.toHaveBeenCalled();
 	});
 });

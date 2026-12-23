@@ -12696,6 +12696,22 @@ describe("handlers.spawnAgentInTask", () => {
 		expect(write[2].sessionState.panes.map((p: any) => [p.paneId, p.main])).toEqual([["%7", true], ["%1", false]]);
 	});
 
+	it("drops a chat's pending promotion when the new pane takes over", async () => {
+		const project = makeProject();
+		const main = { paneId: "%1", main: true, agentCmd: "claude", sessionId: "s1", agentId: "builtin-claude", configId: "claude-default" };
+		const chat = { id: "c", configId: "x", accountId: "a", accountLabel: "A", promoteOnHandoff: { from: null } };
+		const task = makeTask({ id: "abcd1234-full-id", worktreePath: "/tmp/wt", sessionState: { panes: [main] } as never, harnessChats: [chat] } as never);
+		(data.getProject as any).mockResolvedValue(project);
+		(data.getTask as any).mockResolvedValue(task);
+		(agents.resolveCommandForAgent as any).mockResolvedValue({ command: "codex", extraEnv: {} });
+		mockSpawn.mockReturnValue({ stderr: new Response(""), stdout: "%7\n", exited: Promise.resolve(0) });
+
+		await handlers.spawnAgentInTask({ taskId: task.id, projectId: "proj-1", agentId: "builtin-codex", configId: null, asMain: true });
+
+		const write = (data.updateTask as any).mock.calls.find((c: any[]) => c[2]?.sessionState);
+		expect(write[2].harnessChats).toEqual([{ id: "c", configId: "x", accountId: "a", accountLabel: "A" }]);
+	});
+
 	it("refuses a handoff source or a close without a handoff, before any pane opens", async () => {
 		const task = makeTask({ id: "abcd1234-full-id", worktreePath: "/tmp/wt" });
 		(data.getProject as any).mockResolvedValue(makeProject());

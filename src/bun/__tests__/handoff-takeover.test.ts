@@ -12,6 +12,7 @@ vi.mock("../extra-agent-exit", () => ({
 vi.mock("../main-agent", () => ({ canBeMainAgent: (entry: PaneSessionEntry) => !!entry.paneId && !entry.hunter && !entry.columnAgent && !entry.parked }));
 
 import { getTask } from "../data";
+import { setOwnHarnessEnabled } from "../harness-visibility";
 import { resolveAgentExitTargets } from "../agent-graceful-exit";
 import { exitBindingRefusal, scheduleExtraAgentExit } from "../extra-agent-exit";
 import { closeHandoffSource, handoffSourceEntry, sourceExitTarget } from "../handoff-takeover";
@@ -57,6 +58,14 @@ describe("closing the agent a handoff came from", () => {
 		vi.mocked(getTask).mockResolvedValue(withPanes([{ ...source, main: true }, pane("%7", { main: false })]));
 		await expect(closeHandoffSource(project, "task-1", { paneId: "%1", entry: source, binding })).resolves.toBeNull();
 		expect(scheduleExtraAgentExit).not.toHaveBeenCalled();
+	});
+
+	it("closes a former main agent once a chat holds the main role", async () => {
+		setOwnHarnessEnabled(true);
+		vi.mocked(getTask).mockResolvedValue({ ...withPanes([{ ...source, main: true }]), primaryChatId: "chat-1" } as Task);
+		await expect(closeHandoffSource(project, "task-1", { paneId: "%1", entry: source, binding })).resolves.toEqual({ paneId: "%1", agent: "Claude / Default" });
+		expect(scheduleExtraAgentExit).toHaveBeenCalledWith(expect.anything(), "%1", { self: false, binding });
+		setOwnHarnessEnabled(false);
 	});
 
 	it("leaves a source that changed agents running", async () => {

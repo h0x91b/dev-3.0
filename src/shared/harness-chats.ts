@@ -18,10 +18,16 @@ export interface HarnessChat {
 	handoff?: ChatHandoff;
 	continuationError?: string;
 	/**
-	 * Migrate to dev3: become primary once the summary is ready, if the primary is still `from` (null = the terminal).
-	 * Cleared when the handoff settles and by any explicit Make primary, so a late summary never overrides a newer choice.
+	 * Migrate to dev3 or "make main": become primary once the summary is ready, if the primary is still `from` (null = the terminal).
+	 * Cleared when the handoff settles and by any newer choice of main agent, so a late summary never overrides it.
 	 */
 	promoteOnHandoff?: { from: string | null };
+}
+
+export function withoutPromotion(chat: HarnessChat): HarnessChat {
+	if (!chat.promoteOnHandoff) return chat;
+	const { promoteOnHandoff: _cleared, ...rest } = chat;
+	return rest;
 }
 
 const separator = "_chat_";

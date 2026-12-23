@@ -9,6 +9,7 @@
 
 import { primaryChat } from "./harness-sender";
 import { isDev3Variant } from "../shared/dev3-agent";
+import { withoutPromotion } from "../shared/harness-chats";
 import type { PaneSessionEntry, Project, Task } from "../shared/types";
 import { DEV3_STAYS_PRIMARY_REFUSAL, MAIN_AGENT_NATIVE_REFUSAL, type MainAgentOutcome } from "../shared/main-agent";
 import type { TaskAgentPane } from "../shared/task-panes";
@@ -107,22 +108,24 @@ export async function setMainAgentPane(project: Project, task: Task, paneId: str
 		const target = panes.find((pane) => pane.paneId === paneId);
 		if (!target || !canBeMainAgent(target)) return { updates: {}, result: null };
 		const previous = mainPaneEntry(panes);
+		// This choice outranks a chat still waiting on its summary to take the role.
+		const cleared = current.harnessChats?.some((chat) => chat.promoteOnHandoff)
+			? { harnessChats: current.harnessChats.map(withoutPromotion) }
+			: null;
 		if (previous?.paneId === paneId) {
-			if (primaryChat(current)) return { updates: { primaryChatId: null }, result: { previousPaneId: null, already: false, entry: previous } };
-			return { updates: {}, result: { previousPaneId: paneId, already: true, entry: previous } };
+			if (primaryChat(current)) return { updates: { ...cleared, primaryChatId: null }, result: { previousPaneId: null, already: false, cleared, entry: previous } };
+			return { updates: { ...cleared }, result: { previousPaneId: paneId, already: true, cleared, entry: previous } };
 		}
 		const next = withMainPane(panes, paneId);
 		if (!next) return { updates: {}, result: null };
 		return {
-			updates: { ...(primaryChat(current) ? { primaryChatId: null } : {}), sessionState: { panes: next }, agentId: next[0].agentId, configId: next[0].configId },
-			result: { previousPaneId: primaryChat(current) ? null : previous?.paneId ?? null, already: false, entry: next[0] },
+			updates: { ...cleared, ...(primaryChat(current) ? { primaryChatId: null } : {}), sessionState: { panes: next }, agentId: next[0].agentId, configId: next[0].configId },
+			result: { previousPaneId: primaryChat(current) ? null : previous?.paneId ?? null, already: false, cleared, entry: next[0] },
 		};
 	});
 	if (!result) return { outcome: "refused", message: `Pane ${paneId} can no longer be the main agent: it changed while it was being chosen.` };
-	if (!result.already) {
-		getPushMessage()?.("taskUpdated", { projectId: project.id, task: updated });
-		log.info("main agent moved", { taskId: task.id.slice(0, 8), from: result.previousPaneId, to: paneId });
-	}
+	if (!result.already || result.cleared) getPushMessage()?.("taskUpdated", { projectId: project.id, task: updated });
+	if (!result.already) log.info("main agent moved", { taskId: task.id.slice(0, 8), from: result.previousPaneId, to: paneId });
 	return {
 		outcome: "made-main",
 		taskId: task.id,

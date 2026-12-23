@@ -25,6 +25,7 @@ import type { HandoffSourceOption, SpawnAgentResult, TaskHandoffOptions } from "
 import { mainPaneEntry, withMainPane, withSoleAgentAsMain } from "../../../shared/main-pane-entry";
 import type { AgentFamily, Task } from "../../../shared/types";
 import { canBeMainAgent, liveTmuxPaneIds } from "../../main-agent";
+import { withoutPromotion } from "../../../shared/harness-chats";
 import { agentLabelFrom } from "../../extra-agent-exit";
 import { closeHandoffSource, handoffSourceEntry, sourceExitTarget } from "../../handoff-takeover";
 import { hasStablePaneIdentity, openTaskPaneInNamedWindow, AuxPaneUnavailableError, type AuxPaneHandle } from "../../task-aux-panes";
@@ -343,12 +344,19 @@ async function spawnAgentInTaskOnce(params: {
 		const appended = [...existingPanes, paneEntry];
 		const promoted = asMain && newPaneId && handle.backend === "tmux" ? withMainPane(appended, newPaneId) : null;
 		tookMain = !!promoted;
-		const updated = await data.updateTask(project, task.id, {
+		const updates = {
 			// The task-level agent is the one Start Fresh relaunches; a dev3 task's stays dev3.
 			...(dev3 ? {} : { agentId: launchedAgentId, configId: launchedConfigId }),
 			...(promoted && task.primaryChatId ? { primaryChatId: null } : {}),
 			...(handle.backend === "tmux" ? { sessionState: { panes: promoted ?? appended } } : {}),
-		});
+		};
+		// A new main agent also outranks a chat still waiting on its summary to take the role.
+		const updated = !promoted
+			? await data.updateTask(project, task.id, updates)
+			: (await data.updateTaskWith(project, task.id, (current) => ({
+				updates: { ...updates, ...(current.harnessChats?.some((chat) => chat.promoteOnHandoff) ? { harnessChats: current.harnessChats.map(withoutPromotion) } : {}) },
+				result: null,
+			}))).task;
 		if (asMain && !tookMain) log.warn("The new agent could not take over as main: its pane has no id", { taskId: params.taskId.slice(0, 8) });
 		getPushMessage()?.("taskUpdated", { projectId: project.id, task: updated });
 		if (openCodeSessionId && openCodeLaunch?.prompt) await startOpenCodePrompt(task.id, openCodeSessionId, openCodeLaunch.prompt);
