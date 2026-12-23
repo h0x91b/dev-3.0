@@ -129,6 +129,7 @@ export const CI_ONLY_TESTS: Record<TestSuite, Record<string, CiOnlyEntry>> = {
 	cli: {
 		"src/cli/__tests__/epipe.test.ts": { basis: "ci", why: "2.6 s, 5 tests at 515 ms (CI)" },
 		"src/cli/__tests__/message-unreachable.test.ts": { basis: "ci", why: "1.3 s, 2 tests at 634 ms (CI)" },
+		"src/cli/__tests__/pr-stdin.test.ts": { basis: "macos-spawn", why: "1.9 s, 4 tests at 479 ms (macOS)" },
 		"src/cli/__tests__/project-scope.test.ts": { basis: "ci", why: "1.6 s, 6 tests at 274 ms (CI)" },
 	},
 };
