@@ -186,11 +186,12 @@ describe("a tmux task's native conversations", () => {
 				});
 			}
 
-			it(`stores ${toProvider} on ${to} for an ordinary dev3 Agent task too`, async () => {
+			it(`stores ${toProvider} on ${to} for an ordinary dev3 Agent task too, without Auto's reason for ${from}`, async () => {
 				const own = await data.addTask(project, "Native task", "in-progress", { agentId: "builtin-dev3", configId: `dev3-never-ask|model=${fromProvider}/gpt-6.3-astra` });
-				await data.updateTask(project, own.id, { accountId: from, accountLabel: "x", harnessThinkingLevel: "medium" });
+				await data.updateTask(project, own.id, { accountId: from, accountLabel: "x", harnessThinkingLevel: "medium", accountPick: { reason: { code: "only", short: null }, at: "2026-12-07T10:00:00.000Z" } });
 				const ids = { projectId: project.id, taskId: own.id };
 				await harnessConversationHandlers.setHarnessAccount({ ...ids, accountId: to, model: astra(toProvider), level: "medium" });
+				expect((await data.getTask(project, own.id)).accountPick ?? null).toBeNull();
 				expect(await data.getTask(project, own.id)).toMatchObject({ accountId: to, configId: `dev3-never-ask|model=${toProvider}/gpt-6.3-astra`, harnessThinkingLevel: "medium" });
 				expect((await harnessConversationHandlers.getHarnessConversation(ids)).composer.choice).toMatchObject({ accountId: to, model: astra(toProvider), thinkingLevel: "medium" });
 			});

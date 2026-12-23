@@ -16,7 +16,7 @@ import { settingsConfigHandlers } from "./rpc-handlers/settings-config";
 import { taskTerminalAlive, tmuxPtyHandlers } from "./rpc-handlers/tmux-pty";
 import type { ApprovalReason } from "../shared/approval-reason";
 import { assertCanAddTerminalAgent, DEV3_JOIN_TAKEOVER_REFUSAL } from "./dev3-task-terminal";
-import { isDev3Variant } from "../shared/dev3-agent";
+import { DEV3_AGENT_ID, isDev3Variant } from "../shared/dev3-agent";
 
 interface SpawnOptions {
 	project: Project;
@@ -59,7 +59,8 @@ export async function validateLaunchVariant(choice: LaunchVariant): Promise<Laun
 	const globalConfigId = !choice.agentId && agent.configurations.some((c) => c.id === settings.defaultConfigId) ? settings.defaultConfigId : undefined;
 	const configId = choice.configId ?? globalConfigId ?? agent.defaultConfigId ?? agent.configurations[0]?.id ?? null;
 	if (configId && !findAgentConfig(agent, configId)) throw new Error(`Unknown config "${configId}" for agent "${id}".`);
-	if (choice.accountId !== undefined) {
+	// A dev3 account is checked as the launch starts (`routeDev3Launch`).
+	if (choice.accountId !== undefined && id !== DEV3_AGENT_ID) {
 		const config = findAgentConfig(agent, configId);
 		const agentWithPath = applyBinaryPathOverride(agent, settings.agentBinaryPaths, enforcedCustomBinaryPaths(settings));
 		const family = agentAccountKind(config?.baseCommandOverride || agentWithPath.baseCommand, agentWithPath.agentFamily);

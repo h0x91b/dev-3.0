@@ -80,6 +80,7 @@ const SCENARIOS = [
 	"task-turn",
 	"conversation",
 	"account-routing",
+	"account-auto",
 	"claude-default",
 	"host-in-worker",
 	"conversation-tools",
@@ -2611,6 +2612,45 @@ describe("a model picked together with its account", () => {
 			[{ credential: "token-a", model: "gpt-6.3-astra" }],
 			[{ credential: "token-b", model: "gpt-6.3-astra" }],
 		]);
+	});
+});
+
+describe("Auto, from a launch to the wire", () => {
+	type Launch = [string[] | string, string[]];
+	const auto = () => output<{ unread: string; pins: Launch; readings: (string[] | null)[]; lowest: Launch; burst: Launch; mixed: Launch; spent: Launch; none: Launch; signedInAgain: object; removed: string; stored: string[] }>("account-auto");
+	const [ONE, TWO] = ["sk-ant-oat01-one claude-opus-5-6", "sk-ant-oat01-two claude-opus-5-6"];
+
+	it("guesses nothing while no compatible subscription has a reading", () => {
+		expect(auto().unread).toMatch(/no recent usage/);
+	});
+
+	it("sends a picked account's turn on that account, an API key included, and keeps only a subscription's numbers", () => {
+		const { pins, readings, stored } = auto();
+		expect(pins).toEqual([["one", "two", "paid"], ["sk-ant-api03-paid claude-opus-5-6", ONE, TWO]]);
+		expect(readings).toEqual([["five_hour 80"], ["five_hour 10"], null]);
+		expect(stored).toEqual(["capturedAt", "windows"]);
+	});
+
+	it("starts on the subscription with the most room, whatever the accounts are called", () => {
+		expect(auto().lowest).toEqual([["two"], [TWO]]);
+	});
+
+	it("spreads variants that start together", () => {
+		expect(auto().burst).toEqual([["two", "one", "two"], [ONE, TWO, TWO]]);
+	});
+
+	it("runs a GPT model on the ChatGPT sign-in of an account that also holds a Claude one", () => {
+		expect(auto().mixed).toEqual([["one"], ["chatgpt-one gpt-6.3-astra"]]);
+	});
+
+	it("leaves an account its provider refused, and refuses the launch rather than take the API key", () => {
+		expect(auto().spent).toEqual([["one"], [ONE]]);
+		expect(auto().none).toEqual([expect.stringMatching(/at its limit until/), []]);
+	});
+
+	it("drops the readings of changed sign-ins, and refuses a launch on a removed account", () => {
+		expect(auto().signedInAgain).toEqual({});
+		expect(auto().removed).toMatch(/was removed/);
 	});
 });
 

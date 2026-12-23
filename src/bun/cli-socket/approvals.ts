@@ -6,7 +6,7 @@ import { ACTIVE_STATUSES, DEFAULT_PRIORITY, agentLaunchAutoApproveMs, getPrimary
 import { coordinatorDialogDefault, coordinatorLaunchDefault } from "../../shared/coordinator-launch";
 import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { getAllAgents } from "../agents";
-import { createAgentRequest, endDeclineSettling, getAgentRequestState, joinAgentRequest, setAgentRequestLaunchChoice, voidAgentRequest } from "../agent-requests";
+import { agentLaunchDialog, createAgentRequest, endDeclineSettling, getAgentRequestState, joinAgentRequest, setAgentLaunchDialog, setAgentRequestLaunchChoice, voidAgentRequest } from "../agent-requests";
 import * as data from "../data";
 import { DESTRUCTIVE_APPROVAL_TARGET, type AgentApprovalNotAttached, type AgentApprovalStatus, type DestructiveApprovalKind } from "../../shared/agent-approval";
 import type { AgentLaunchChoice, LaunchVariant } from "../../shared/types";
@@ -489,7 +489,7 @@ async function askLaunchApproval(opts: {
 	// Pushed on EVERY attempt, joined retries included — see the note on
 	// `task.requestCancellation`. Clients dedup by `requestId`, so a dialog that
 	// is already on screen is untouched and nothing here re-arms the countdown.
-	if (isPendingRequest("launch", task.id, requestId)) push("agentLaunchRequested", {
+	setAgentLaunchDialog({
 		requestId,
 		taskId: task.id,
 		projectId: project.id,
@@ -499,7 +499,7 @@ async function askLaunchApproval(opts: {
 		...(task.foreignCode ? { foreignCode: true } : {}),
 		...(isExternalSenderRequester(requester)
 			? { requesterSeq: 0, requesterTitle: requester.label, requesterSender: requester }
-			: { requesterSeq: requester.seq, requesterTitle: requester.title, requesterTaskId: requester.taskId, requesterProjectId: askerProjectId }),
+			: { requesterSeq: requester.seq, requesterTitle: requester.title ?? "", requesterTaskId: requester.taskId, requesterProjectId: askerProjectId }),
 		// Same read-only context card as the completion dialog, so the user
 		// recognizes which task an agent wants to set running.
 		subject,
@@ -507,11 +507,13 @@ async function askLaunchApproval(opts: {
 		...(isHarnessThinkingLevel(task.harnessThinkingLevel) ? { taskThinkingLevel: task.harnessThinkingLevel } : {}),
 		canAddVariants: canSpawnAsVariants(task),
 		autoApproveAt,
-		...(opts.preselect ?? suggested ? { suggested: opts.preselect ?? suggested } : {}),
+		...(opts.preselect || suggested ? { suggested: (opts.preselect ?? suggested)! } : {}),
 		...(opts.reason ? { reason: opts.reason } : {}),
 		...(opts.openDependencies?.length ? { openDependencies: opts.openDependencies.map((d) => d.seq) } : {}),
 		...(opts.queuePosition ? { queuePosition: opts.queuePosition } : {}),
 	});
+	const dialog = isPendingRequest("launch", task.id, requestId) ? agentLaunchDialog(requestId) : null;
+	if (dialog) push("agentLaunchRequested", dialog);
 
 	return decision;
 }

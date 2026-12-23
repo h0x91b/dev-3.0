@@ -1,6 +1,6 @@
 import type { AgentMessageSource, LaunchAfter, LaunchAfterUntil, LaunchVariant, Project, Task } from "../shared/types";
 import { AUTO_ACCOUNT_ID } from "../shared/agent-accounts";
-import { DEV3_AGENT_ID } from "../shared/dev3-agent";
+import { DEV3_AGENT_ID, isDev3Variant } from "../shared/dev3-agent";
 import { isHarnessThinkingLevel } from "../shared/harness-conversation";
 import { isCoordinatorTask } from "../shared/types/task-type";
 import { startAfterAbandonedMessage, type StartAfterAbandonReason } from "../shared/preparation-failure";
@@ -88,7 +88,7 @@ function firstCompleted(members: Task[]): Task | undefined {
 /** The agent, config and login `prereq` ran on, as a launch variant; null when it ran on plain defaults. A run Auto routed inherits Auto, not its pick. */
 export function prerequisiteVariant(prereq: Task, withLogin = true): LaunchVariant | null {
 	// Same test as resume: the pick still counts only while the main pane runs on the account Auto chose.
-	const ranOnAuto = !!prereq.accountPick && prereq.accountId != null && prereq.sessionState?.panes[0]?.accountId === prereq.accountId;
+	const ranOnAuto = !!prereq.accountPick && prereq.accountId != null && (isDev3Variant(prereq) || prereq.sessionState?.panes[0]?.accountId === prereq.accountId);
 	const accountId = !withLogin ? undefined : ranOnAuto ? AUTO_ACCOUNT_ID : prereq.accountId;
 	const bedrockProfile = withLogin ? prereq.bedrockProfile : undefined;
 	if (prereq.agentId == null && prereq.configId == null && accountId === undefined && bedrockProfile === undefined) return null;

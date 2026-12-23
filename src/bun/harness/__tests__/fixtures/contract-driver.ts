@@ -46,7 +46,10 @@ import type { HarnessAskCall, HarnessAskReply } from "../../ask-user";
 import { type ConversationDeps, HarnessConversations } from "../../conversation";
 import { handClock } from "./hand-clock";
 import { HarnessSignIns } from "../../sign-in";
-import { harnessAccountDefaultModel, harnessAccountDir, listHarnessAccounts } from "../../accounts";
+import { createHarnessAccountDir, defaultHarnessAccountsRoot, harnessAccountDefaultModel, harnessAccountDir, harnessComposerAccounts, listHarnessAccounts, registerHarnessAccount, removeHarnessAccount } from "../../accounts";
+import { _setHarnessAutoDeps } from "../../auto-account";
+import { forgetUsageReadings, readUsageReadings, usageSink } from "../../usage-readings";
+import { routeDev3Launch } from "../../../dev3-launch-accounts";
 import type { HarnessSignInState } from "../../../../shared/harness-accounts";
 import { BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_ASK_QUESTION, FAKE_BIG_FILE, FAKE_CHUNKS_FILE, FAKE_COMPACT_SLOW_INSTRUCTIONS, FAKE_IMAGE_REFUSAL, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import { type FakeModelList, startFakeAnthropic } from "./fake-anthropic";
@@ -3942,6 +3945,104 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			await move("b", "openai", ASTRA);
 			steps.push(await send("five"));
 			return { refused, steps };
+		} finally {
+			await Promise.all(Object.values(workers).map((worker) => worker.terminate()));
+			chatgpt.stop();
+			claude.stop();
+		}
+	},
+
+	/**
+	 * Auto from the launch to the wire: a dev3 launch is settled on an account by what that account's own replies said of
+	 * its limits, and the turn goes out on that account's credential. The real registry, readings file, router and worker.
+	 */
+	async "account-auto"() {
+		setOwnHarnessEnabled(true);
+		const claude = startFakeAnthropic();
+		const chatgpt = startFakeChatgpt();
+		const [ASTRA, OPUS] = ["gpt-6.3-astra", "claude-opus-5-6"];
+		chatgpt.lists = { "chatgpt-one": [ASTRA] };
+		const root = defaultHarnessAccountsRoot();
+		const add = (label: string, auth: Record<string, unknown>, baseUrls: Record<string, string>) => {
+			const id = createHarnessAccountDir(root);
+			const dir = harnessAccountDir(root, id);
+			writeFileSync(join(dir, "auth.json"), JSON.stringify(auth));
+			writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: Object.fromEntries(Object.entries(baseUrls).map(([provider, baseUrl]) => [provider, { baseUrl }])) }));
+			registerHarnessAccount(id, label, root);
+			return id;
+		};
+		const oauth = (access: string) => ({ type: "oauth", access, refresh: "r", expires: Date.now() + 86_400_000 });
+		for (const credential of ["sk-ant-oat01-one", "sk-ant-oat01-two", "sk-ant-api03-paid"]) claude.lists[credential] = [OPUS];
+		// The same label twice, and the first one also signed in to ChatGPT: a label never says who pays.
+		const one = add("ChatGPT", { openai: oauth("chatgpt-one"), anthropic: oauth("sk-ant-oat01-one") }, { openai: chatgpt.baseUrl, anthropic: claude.baseUrl });
+		const two = add("ChatGPT", { anthropic: oauth("sk-ant-oat01-two") }, { anthropic: claude.baseUrl });
+		const paid = add("Paid key", { anthropic: { type: "api_key", key: "sk-ant-api03-paid" } }, { anthropic: claude.baseUrl });
+		const names: Record<string, string> = { [one]: "one", [two]: "two", [paid]: "paid" };
+		const limits = (fiveHours: number, more: Record<string, string> = {}) => ({
+			"anthropic-ratelimit-unified-status": "allowed",
+			"anthropic-ratelimit-unified-5h-utilization": String(fiveHours),
+			"anthropic-ratelimit-unified-5h-reset": String(Math.floor(Date.now() / 1000) + 3600),
+			...more,
+		});
+		const workers = Object.fromEntries([one, two, paid].map((id) => [id, spawnWorker({}, {}, undefined, undefined, harnessAccountDir(root, id))]));
+		const project = { id: "p-auto", path: join(workDir, "auto-project") };
+		const pushes: HarnessConversationEvent[] = [];
+		const conversations = new HarnessConversations({
+			dev3Home: join(workDir, "auto-home"),
+			saveAccount: async () => {},
+			harnessAccounts: async () => harnessComposerAccounts(root),
+			defaultModel: () => null,
+			account: async (id) => ({ id, agentDir: harnessAccountDir(root, id) }),
+			usageSink: (id) => usageSink(id, { tracking: () => true, changed: () => {} }),
+			worker: ({ id }) => workers[id],
+			push: (event) => pushes.push(event),
+			bundledPiVersion: () => chunkPiVersion(chunkPath),
+			turnStatus: async () => {},
+			reconcile: async () => {},
+			liveTask: async () => null,
+		});
+		_setHarnessAutoDeps({ models: (id) => conversations.models(id) });
+		let tasks = 0;
+		const variant = (accountId: string, model = `anthropic/${OPUS}`) => ({ agentId: "builtin-dev3", configId: `dev3-never-ask|model=${model}`, accountId });
+		const launch = async (variants: ReturnType<typeof variant>[]) => {
+			const routed = await routeDev3Launch(variants, {}).catch((error: Error) => error.message);
+			if (typeof routed === "string") return routed;
+			return Promise.all(routed.variants.map(async ({ accountId, configId }) => {
+				const task = { id: `t-auto-${++tasks}`, worktreePath: worktree, accountId, configId };
+				const { runId } = await conversations.send(project, task, `launch ${task.id}`);
+				await waitFor(() => pushes.some((push) => push.runId === runId && push.kind === "turn-ended"), `the end of ${task.id}`);
+				return names[accountId as string];
+			}));
+		};
+		const wire = () => [...claude.messages.splice(0), ...chatgpt.requests.splice(0)].map(({ credential, model }) => `${credential} ${model}`).sort();
+		try {
+			const unread = await launch([variant("auto")]);
+			claude.answers = { "sk-ant-oat01-one": { headers: limits(0.8) }, "sk-ant-oat01-two": { headers: limits(0.1) } };
+			const pins = [await launch([variant(one), variant(two), variant(paid)]), wire()];
+			const readings = [one, two, paid].map((id) => readUsageReadings(id).anthropic?.windows.map(({ id: window, usedPercent }) => `${window} ${usedPercent}`) ?? null);
+			const lowest = [await launch([variant("auto")]), wire()];
+			// Close together: three variants at once spread by what each one before reserved.
+			claude.answers["sk-ant-oat01-one"] = { headers: limits(0.14) };
+			await launch([variant(one)]);
+			_setHarnessAutoDeps({ models: (id) => conversations.models(id) });
+			wire();
+			const burst = [await launch([variant("auto"), variant("auto"), variant("auto")]), wire()];
+			// Its own ChatGPT sign-in is another quota: one candidate, no reading needed.
+			const mixed = [await launch([variant("auto", `openai/${ASTRA}`)]), wire()];
+			claude.answers["sk-ant-oat01-two"] = { status: 429, headers: limits(1, { "anthropic-ratelimit-unified-status": "rejected", "anthropic-ratelimit-unified-reset": String(Math.floor(Date.now() / 1000) + 3600) }) };
+			await launch([variant(two)]);
+			wire();
+			const spent = [await launch([variant("auto")]), wire()];
+			claude.answers["sk-ant-oat01-one"] = { headers: limits(1) };
+			await launch([variant(one)]);
+			wire();
+			const none = [await launch([variant("auto")]), wire()];
+			forgetUsageReadings(two);
+			const signedInAgain = readUsageReadings(two);
+			removeHarnessAccount(two, root);
+			const removed = await launch([variant(two)]);
+			const files = readFileSync(join(harnessAccountDir(root, one), "dev3-limits.json"), "utf8");
+			return { unread, pins, readings, lowest, burst, mixed, spent, none, signedInAgain, removed, stored: Object.keys(JSON.parse(files)).sort() };
 		} finally {
 			await Promise.all(Object.values(workers).map((worker) => worker.terminate()));
 			chatgpt.stop();

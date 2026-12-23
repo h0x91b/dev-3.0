@@ -6,7 +6,7 @@ import type { HarnessApproval, HarnessConversationEvent } from "../../../shared/
 import type { HarnessAccountWorker } from "../account-worker";
 import { argsHash } from "../approvals";
 import { appendLedger, readLedger, type LedgerRecord } from "../ledger";
-import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_EVENT_TASK_CHARS } from "../protocol";
+import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_EVENT_TASK_CHARS, USAGE_LIMITS_EVENT } from "../protocol";
 import { type SubagentChat, SubagentDesk, type SubagentDeskLimits } from "../subagent-desk";
 import { liveSubagents, lostSubagentResults, subagentAlive, subagentNoticesOf, subagentPart, subagentsStartedAfter, subagentState } from "../subagent-state";
 import { NO_USAGE, subagentHandle, subagentOpening, type SubagentDetails, type SubagentParams } from "../subagents";
@@ -58,8 +58,8 @@ function setup(limits: Partial<SubagentDeskLimits> = {}) {
 		},
 		changed: () => {}, confirm: (approval) => approvals.push(approval), ended, subscription: () => false,
 	});
-	const launch = (label: string, params: Partial<SubagentParams> = {}, options: { from?: HarnessTurnRequest; chat?: SubagentChat; open?: () => Promise<HarnessAccountWorker> } = {}) =>
-		desk.launch(options.chat ?? chat(), options.from ?? parent(), { toolCallId: "call_1", params: { task: `do ${label}`, label, ...params } }, options.open ?? (async () => worker));
+	const launch = (label: string, params: Partial<SubagentParams> = {}, options: { from?: HarnessTurnRequest; chat?: SubagentChat; open?: () => Promise<HarnessAccountWorker>; noteUsage?: (event: HarnessEvent) => void } = {}) =>
+		desk.launch(options.chat ?? chat(), options.from ?? parent(), { toolCallId: "call_1", params: { task: `do ${label}`, label, ...params } }, options.open ?? (async () => worker), options.noteUsage);
 	const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 	return { desk, turns, aborted, toolAborts, answered, events, approvals, leases, ended, chat, launch, tick, worker, ends: () => readLedger(dir).flatMap((record) => (record.type === "subagent-ended" ? [record] : [])), states: () => desk.active("task-1", dir).map((child) => `${child.label}:${child.state}`) };
 }
@@ -222,6 +222,18 @@ describe("SubagentDesk ends", () => {
 		expect(events.every((event) => event.runId === "run-1" && event.taskId === "task-1")).toBe(true);
 		expect(JSON.stringify(events)).not.toContain("secret thoughts");
 		expect(ends()[0].details.toolCalls).toBe(1);
+	});
+
+	it("hands on what the provider says of the account's limits, as no call of the child's", async () => {
+		const { launch, turns, tick, events } = setup();
+		const noteUsage = vi.fn();
+		launch("a", {}, { noteUsage });
+		await tick();
+		const pushed = events.length;
+		const usage = { type: USAGE_LIMITS_EVENT, provider: "anthropic", windows: [], answered: true };
+		turns[0].emit(usage);
+		expect(noteUsage).toHaveBeenCalledExactlyOnceWith(usage);
+		expect(events).toHaveLength(pushed);
 	});
 });
 

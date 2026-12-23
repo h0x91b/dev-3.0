@@ -29,6 +29,10 @@ import { readWorktreeImage, worktreeMediaPath } from "../harness/worktree-image"
 import { mintFileLink } from "../file-links";
 import { getPtyPort } from "../pty-server";
 import { ptyHttpUrl } from "../pty-server-access";
+import type { HarnessAutoPreview, HarnessAutoRequest } from "../../shared/harness-usage";
+import { previewHarnessAutoAccount } from "../harness/auto-account";
+import { usageSink } from "../harness/usage-readings";
+import { loadSettingsSync } from "../settings";
 import { DEV3_HOME } from "../paths";
 import { liveStorage } from "../project-storage-live";
 import { getPushMessage } from "./shared";
@@ -87,7 +91,9 @@ async function changeChoice(ids: { projectId: string; taskId: string }, change: 
 	}
 	const { task } = await data.updateTaskWith(project, ids.taskId, (current) => {
 		if (!isDev3Variant(current)) throw new Error("Only a harness task has a conversation");
-		return { updates: change(current), result: null };
+		const next = change(current);
+		// Auto chose the old account, not this one.
+		return { updates: { ...next, ...(next.accountId !== undefined && next.accountId !== current.accountId ? { accountPick: null } : {}) }, result: null };
 	});
 	getPushMessage()?.("taskUpdated", { projectId: project.id, task });
 	return task;
@@ -140,6 +146,7 @@ const defaultDeps: ConversationDeps = {
 	effortDefaults: (accountId) => harnessAccountEffortDefaults(harnessAccountDir(defaultHarnessAccountsRoot(), accountId)),
 	account: (accountId) => harnessAccount(accountId),
 	signIns: (accountId) => readHarnessSignIns(defaultHarnessAccountsRoot(), accountId),
+	usageSink: (accountId) => usageSink(accountId, { tracking: () => loadSettingsSync().agentRateLimitTracking !== false, changed: () => getPushMessage()?.("harnessUsageChanged", { accountId }) }),
 	worker: harnessAccountWorker,
 	agentExtensions: async (turn) => (await import("../extensions")).activeAgentExtensions(turn),
 	mcpServers: async (turn) => (await import("../harness/mcp-store")).harnessMcpStore().forTurn(turn),
@@ -410,6 +417,10 @@ export const harnessConversationHandlers = {
 	},
 	async listHarnessModels(params: { accountId: string }) {
 		return withContextLimits(await conversations.models(params.accountId), params.accountId);
+	},
+	async previewHarnessAutoAccount(params: HarnessAutoRequest): Promise<HarnessAutoPreview> {
+		if (!isOwnHarnessEnabled()) throw new Error("dev3 Agent is off (Settings → Advanced Experience)");
+		return previewHarnessAutoAccount(params);
 	},
 	async setHarnessModel(params: { projectId: string; taskId: string; model: HarnessModelRef | null }) {
 		return inChoiceOrder(params, async () => {

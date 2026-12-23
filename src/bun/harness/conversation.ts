@@ -57,7 +57,7 @@ import { type Dev3Mode, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
-import { CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, type HarnessConfirmMessage, type HarnessEvent, type HarnessModelInfo, type HarnessSpend, type HarnessStopCause, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnOutcome, type HarnessTurnRequest, METER_CUT, STEER_DELIVERED } from "./protocol";
+import { CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, type HarnessConfirmMessage, type HarnessEvent, type HarnessModelInfo, type HarnessSpend, type HarnessStopCause, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnOutcome, type HarnessTurnRequest, METER_CUT, STEER_DELIVERED, USAGE_LIMITS_EVENT } from "./protocol";
 import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, readLedger, newestLedgerPiVersion, runMcpProblems, runStartsBetween, runStarts, runStats, lastRunInterrupted, unsentRun, runStartOf, runAccounts, runRoute } from "./ledger";
 import { ANTHROPIC_PROVIDER } from "./anthropic-catalog";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
@@ -167,6 +167,8 @@ interface TaskTurn {
 	backoff?: boolean;
 	runId: string | null;
 	worker: HarnessAccountWorker | null;
+	/** Set with `worker`: takes what the provider says of that account's limits. */
+	noteUsage?: (event: HarnessEvent) => void;
 	/** The agent extensions this turn loads: its worker is the one for this set. */
 	extensions: TurnAgentExtensions;
 	/** The approved MCP servers it connects, resolved as it starts; none for a `/compact` or someone else's code. */
@@ -486,6 +488,8 @@ export interface ConversationDeps {
 	account: (accountId: string) => Promise<HarnessAccount>;
 	/** The account's sign-ins (provider and type only), to leave a subscription's list-price cost out of `/usage`. */
 	signIns?: (accountId: string) => HarnessSignIn[];
+	/** Takes what a turn's provider says of the account's own limits (`usage-readings.ts`), from the turn's start on. */
+	usageSink?: (accountId: string) => (event: HarnessEvent) => void;
 	worker: (account: HarnessAccount) => HarnessAccountWorker;
 	/** The installed agent extensions a turn of that kind may load; absent means none. Only `turnAgentExtensions` reads it. */
 	agentExtensions?: (turn: { foreignCode: boolean }) => Promise<ActiveAgentExtension[]>;
@@ -1789,7 +1793,7 @@ export class HarnessConversations {
 	/** The running turn's `subagent` call: the child is a run of its own from here, on the account and extensions this turn runs on. */
 	private async onSubagent(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, accountId: string, request: HarnessTurnRequest, call: HarnessSubagentCall): Promise<HarnessSubagentReply> {
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry || this.closing.has(task.id)) return { ok: false, error: "not started: the turn is ending" };
-		return this.subagents.launch(this.subagentChat(project, task), request, call, async () => this.deps.worker({ ...(await this.deps.account(accountId)), extensionSet: entry.extensions.set }));
+		return this.subagents.launch(this.subagentChat(project, task), request, call, async () => this.deps.worker({ ...(await this.deps.account(accountId)), extensionSet: entry.extensions.set }), this.deps.usageSink?.(accountId));
 	}
 
 	/**
@@ -2439,6 +2443,7 @@ export class HarnessConversations {
 				const off = new Set(entry.context.sent.serversOff);
 				entry.mcp = { ...entry.mcp, servers: entry.mcp.servers.filter((server) => !off.has(server.name)), problems: entry.mcp.problems.filter((problem) => !off.has(problem.name)) };
 			}
+			entry.noteUsage = this.deps.usageSink?.(choice.accountId);
 			entry.worker = this.deps.worker({ ...(await this.deps.account(choice.accountId)), extensionSet: entry.extensions.set });
 			const { model, contextWindow, name, mustPick } = options.retry && !choice.model ? { model: null, contextWindow: null, name: null, mustPick: undefined } : await this.turnModel(entry.worker, entry.extensions.set, choice.accountId, choice.model, entry.contextBudget);
 			if (mustPick) throw new HarnessModelChoiceError();
@@ -2553,6 +2558,10 @@ export class HarnessConversations {
 						return manifest && withContextSkills(manifest, skills);
 					}).then((manifest) => manifest && shown(manifest));
 				}
+				return;
+			}
+			if (event.type === USAGE_LIMITS_EVENT) {
+				entry.noteUsage?.(event);
 				return;
 			}
 			if (event.type === CONTEXT_MANIFEST_FAILED_EVENT) {

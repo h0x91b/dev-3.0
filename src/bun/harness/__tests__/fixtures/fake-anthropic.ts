@@ -13,6 +13,8 @@ export interface FakeAnthropic {
 	lists: Record<string, FakeModelList>;
 	/** Models a generation is refused for, with the HTTP status. */
 	denied: Record<string, number>;
+	/** By credential: the headers its generations answer with, and a status that refuses them. */
+	answers: Record<string, { status?: number; headers: Record<string, string> }>;
 	messages: { credential: string; bearer: boolean; model: string }[];
 	/** Per generation, every system text it carried, in order: the `system` field, then each `system` message. */
 	system: string[][];
@@ -35,7 +37,7 @@ const SSE = (model: string) =>
 const textOf = (content: unknown): string => (typeof content === "string" ? content : Array.isArray(content) ? content.map((part: { text?: string }) => part.text ?? "").join("") : "");
 
 export function startFakeAnthropic(): FakeAnthropic {
-	const fake: Omit<FakeAnthropic, "baseUrl" | "stop"> = { lists: {}, denied: {}, messages: [], system: [], listed: [] };
+	const fake: Omit<FakeAnthropic, "baseUrl" | "stop"> = { lists: {}, denied: {}, answers: {}, messages: [], system: [], listed: [] };
 	const server = Bun.serve({
 		port: 0,
 		hostname: "127.0.0.1",
@@ -56,9 +58,11 @@ export function startFakeAnthropic(): FakeAnthropic {
 			const { model, system, messages } = (await req.json()) as { model: string; system?: unknown; messages?: { role: string; content?: unknown }[] };
 			fake.messages.push({ ...from, model });
 			fake.system.push([textOf(system), ...(messages ?? []).filter(({ role }) => role === "system").map(({ content }) => textOf(content))].filter(Boolean));
+			const own = fake.answers[from.credential];
+			if (own?.status) return Response.json({ type: "error", error: { type: "rate_limit_error", message: "This request would exceed your account's rate limit." } }, { status: own.status, headers: own.headers });
 			const status = fake.denied[model];
 			if (status) return Response.json({ type: "error", error: { type: status === 404 ? "not_found_error" : "permission_error", message: `model: ${model}` } }, { status });
-			return new Response(SSE(model), { headers: { "content-type": "text/event-stream" } });
+			return new Response(SSE(model), { headers: { ...own?.headers, "content-type": "text/event-stream" } });
 		},
 	});
 	return Object.assign(fake, { baseUrl: `http://127.0.0.1:${server.port}`, stop: () => void server.stop(true) });

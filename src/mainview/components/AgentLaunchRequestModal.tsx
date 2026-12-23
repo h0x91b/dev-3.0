@@ -114,7 +114,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 	// Seeded from the request: the target's own priority, or the requesting task's
 	// when it never had one (issue #1496). Editable — this launch is the moment to
 	// decide how urgent the new task is.
-	const [priority, setPriority] = useState<TaskPriority>(request.defaultPriority);
+	const [priority, setPriority] = useState<TaskPriority>(request.draft?.priority ?? request.defaultPriority);
 	const [launching, setLaunching] = useState(false);
 	const [agentAvailability, setAgentAvailability] = useState<AgentCheckResult[]>([]);
 
@@ -152,7 +152,8 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 				// A requester's suggestion only preselects; one naming an agent that has
 				// since disappeared falls back to the default rather than an empty picker.
 				const suggested = request.suggested && a.some((agent) => agent.id === request.suggested?.agentId) ? request.suggested : null;
-				const initial = [applyLaunchRestrictions(request.spawn?.choice ?? suggested ?? defaultVariant(a, gs), request.foreignCode)];
+				const draft = request.draft?.variants.filter((variant) => a.some((agent) => agent.id === variant.agentId)) ?? [];
+				const initial = (draft.length ? draft : [request.spawn?.choice ?? suggested ?? defaultVariant(a, gs)]).map((variant) => applyLaunchRestrictions(variant, request.foreignCode));
 				variantsRef.current = initial;
 				setVariants(initial);
 			}).catch(() => {
@@ -244,12 +245,9 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 		return () => clearInterval(id);
 	}, [autoApproveAt]);
 
-	// Mirror every pick back to the pending request, so an auto-approval that
-	// fires while the user is away launches with what they last selected.
+	// Mirror every pick back to the pending request: an auto-approval that fires while the user
+	// is away launches it, and a dialog drawn again after a reload starts from it.
 	function reportChoice(next: AgentLaunchChoice) {
-		// `held` keeps this alive for the interaction that did the holding: its own
-		// click races the hold reaching the bun side, and the timer may still fire.
-		if (!autoApproveAt && !held) return;
 		api.request.updateAgentLaunchChoice({ requestId: request.requestId, launch: next }).catch(() => {});
 	}
 

@@ -1054,6 +1054,11 @@ export type AppRPCSchema = {
 				params: { accountId: string };
 				response: HarnessModelOption[];
 			};
+			/** What Auto would choose for a dev3 model right now, and what each subscription's own replies said of its limits. */
+			previewHarnessAutoAccount: {
+				params: import("../harness-usage").HarnessAutoRequest;
+				response: import("../harness-usage").HarnessAutoPreview;
+			};
 			/** The model for the variant's next turns (null: the account's default); stored in `Task.configId`. */
 			setHarnessModel: {
 				params: { taskId: string; projectId: string; model: HarnessModelRef | null };
@@ -2846,6 +2851,8 @@ export type AppRPCSchema = {
 			messageOfferChanged: { taskId: string; projectId: string; offerId: string };
 			harnessSignInChanged: HarnessSignInState;
 			harnessAccountsChanged: Record<string, never>;
+			/** A dev3 account's own limits were read, or it was turned away over them. */
+			harnessUsageChanged: { accountId: string };
 			/** Token limits of dev3 chats were saved: open chats follow at once. */
 			harnessContextBudgetChanged: HarnessContextBudgetChange;
 			taskUpdated: { projectId: string; task: Task };
