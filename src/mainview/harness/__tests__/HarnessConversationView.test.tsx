@@ -5785,6 +5785,19 @@ describe("composer keyboard: Escape stops, ↑/↓ recall, ⌃S stashes", () => 
 				expect(interrupt).not.toHaveBeenCalled();
 			});
 
+			it("keeps what was typed while the steer travelled", async () => {
+				request.getHarnessConversation.mockResolvedValue(running());
+				renderView();
+				await screen.findByTestId("harness-stop");
+				const sending = Promise.withResolvers<{ mode: "steered"; id: string }>();
+				request.steerHarnessMessage.mockReturnValueOnce(sending.promise);
+				type("go left");
+				key("Enter");
+				type("go left and then");
+				await act(async () => sending.resolve({ mode: "steered", id: "s9" }));
+				expect(input().value).toBe(" and then");
+			});
+
 			it("waits for a steer still on its way: steered cuts in, queued leaves the run alone", async () => {
 				request.getHarnessConversation.mockResolvedValue(running());
 				renderView();

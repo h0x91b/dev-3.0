@@ -1013,9 +1013,11 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	/** After a message went out: the pre-browse draft comes back, else the box empties and takes back a stashed draft. */
 	const clearDraft = () => {
 		if (!endBrowse()) {
-			updateText("");
-			updateImages([]);
-			updatePastes([]);
+			// Added while the message travelled: `text`, `images` and `pastes` are what this render sent, so the rest stays.
+			const now = textRef.current;
+			updateText(now.startsWith(text) ? now.slice(text.length) : now);
+			updateImages(imagesRef.current.filter((image) => !images.includes(image)));
+			updatePastes(pastesRef.current.filter((paste) => !pastes.includes(paste)));
 			setRefused([]);
 		}
 		if (!textRef.current && !imagesRef.current.length && !pastesRef.current.length && stashedDrafts(taskId).length) restoreStashed();

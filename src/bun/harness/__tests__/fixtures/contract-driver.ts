@@ -43,7 +43,7 @@ import { readSessionHeaderVersion } from "../../versions";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
 import { DEV3_HOME } from "../../../paths";
 import { editUserProfile, loadProfileSection, loadUserProfile } from "../../../user-profile-store";
-import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
+import type { HarnessConversation, HarnessConversationEvent } from "../../../../shared/harness-conversation";
 import type { HarnessTurnChange } from "../../board";
 import type { HarnessAskCall, HarnessAskReply } from "../../ask-user";
 import { type ConversationDeps, HarnessConversations } from "../../conversation";
