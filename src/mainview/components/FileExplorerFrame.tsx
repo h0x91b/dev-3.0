@@ -263,7 +263,7 @@ export default function FileExplorerFrame({ projectId, taskId, rootLabel, enable
 				{mode === "autohide" && revealed && (
 					<div
 						ref={overlayRef}
-						className="absolute top-0 bottom-0 left-0 z-40 max-w-[90%] border-r border-edge shadow-2xl shadow-black/40"
+						className="glass-bar absolute top-0 bottom-0 left-0 z-40 max-w-[90%] border-r border-edge shadow-2xl shadow-black/40"
 						style={{ width }}
 						onMouseEnter={onHoverEnter}
 						onMouseLeave={onHoverLeave}

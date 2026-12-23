@@ -147,6 +147,15 @@ describe("FileExplorerFrame", () => {
 		expect(await screen.findByRole("treeitem", { name: /README\.md/ })).toBeInTheDocument();
 	});
 
+	it("covers the terminal with drawer glass when it slides over, and stays docked glass when pinned", async () => {
+		setFileExplorerMode("autohide");
+		renderFrame();
+		await userEvent.click(screen.getByRole("button", { name: "Show files" }));
+		expect(await screen.findByTestId("file-explorer-overlay")).toHaveClass("glass-bar", "absolute");
+		act(() => setFileExplorerMode("pinned"));
+		expect(await screen.findByTestId("file-explorer-pinned")).not.toHaveClass("glass-bar");
+	});
+
 	it("lists the root with ignored entries dimmed and loads a folder on expand", async () => {
 		setFileExplorerMode("pinned");
 		renderFrame();
