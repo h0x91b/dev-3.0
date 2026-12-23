@@ -91,7 +91,6 @@ beforeEach(async () => {
 
 afterEach(() => {
 	vi.restoreAllMocks();
-	vi.unstubAllGlobals();
 	document.querySelectorAll("body > aside, body > [data-overlay]").forEach((node) => node.remove());
 });
 
@@ -143,7 +142,6 @@ describe("a file dropped off the conversation in a task with two chats", () => {
 	});
 
 	it("does not attach a file dropped on the side panels' drawer over the chat, and says where to drop it", async () => {
-		vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 		const measured = HTMLElement.prototype.getBoundingClientRect;
 		vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
 			return this.hasAttribute("data-task-workspace") ? new DOMRect(0, 0, 1000, 800) : measured.call(this);

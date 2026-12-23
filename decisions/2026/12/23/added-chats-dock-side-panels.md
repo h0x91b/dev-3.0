@@ -12,9 +12,13 @@ Session panel the user had just opened. A standalone dev3 task kept the same pan
 pane an added chat therefore starts with its panels shown unless the app-wide Hide flag is set. `chatTab` now only keeps
 the tab strip visible: an added chat has nothing for `+` to open, and without the strip there would be no Hide button.
 
+The pinned Explorer sits inside the measured pane, so every dev3 dock is now fitted to the pane minus the Explorer.
+Before, a wide saved dock beside a wide Explorer could leave the chat no width at all.
+
 ## Risks
 
-An added chat opens narrower than before on a wide pane until the user hides the panels.
+An added chat opens narrower than before on a wide pane until the user hides the panels. With the Explorer at its
+560 px maximum on a pane just over 1180 px, both columns are at their limits and the chat gets about 250 px.
 
 ## Alternatives considered
 

@@ -6,6 +6,7 @@ import TaskDock, { DEV3_AUTO_WIDTH, DEV3_CHAT_MIN, dev3DockWidth, maxDockWidth }
 import TaskPanelInstances from "../TaskPanelInstances";
 import { getTaskDock, isTaskDockDrawerOpen, isTaskDockHidden, openTaskPanel, setTaskDockHidden, toggleTaskDockHiddenFor } from "../dock-store";
 import { handleSidePanelsShortcut } from "../side-panels-shortcut";
+import { setFileExplorerMode, setFileExplorerWidth } from "../../file-explorer-prefs";
 import type { TaskPanelProps } from "../registry";
 import { installTaskPanelBuiltins } from "./install-builtins";
 import { decisionCount, publishDecisionCount, resetDecisionCounts, subscribeDecisionCounts } from "../../harness/decision-count";
@@ -340,6 +341,20 @@ describe("dev3 dock across pane widths", () => {
 		expect(screen.getByTestId("task-dock").hasAttribute("data-drawer")).toBe(true);
 		fireEvent.pointerDown(screen.getByTestId("chat"));
 		expect(isTaskDockDrawerOpen("t1")).toBe(false);
+	});
+
+	it("fits a wide saved dock to what a pinned Explorer leaves, so the chat keeps its room", () => {
+		localStorage.setItem("dev3-conversation-dock-width", "900");
+		act(() => {
+			setFileExplorerMode("pinned");
+			setFileExplorerWidth(500);
+			openTaskPanel("t1", "ext:open");
+		});
+		const { unmount } = render(<Screen dev3 chatTab paneWidth={1600} />);
+		expect(parseFloat(screen.getByTestId("task-dock").style.width)).toBe(1600 - 500 - DEV3_CHAT_MIN);
+		act(() => setFileExplorerMode("hidden"));
+		expect(parseFloat(screen.getByTestId("task-dock").style.width)).toBe(900);
+		unmount();
 	});
 
 	it("starts compact on every pane width, a 2560 px monitor included", () => {

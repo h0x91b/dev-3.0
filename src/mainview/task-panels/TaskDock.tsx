@@ -8,6 +8,7 @@ import { OverflowDotsIcon } from "../components/HeaderIcons";
 import { PanelRightIcon } from "../components/TaskIcons";
 import { paletteShortcutKeys } from "../keymap";
 import { useKeymapVersion } from "../keymap-store";
+import { useFileExplorerPrefs } from "../file-explorer-prefs";
 import { isMac, isRemote } from "../utils/platform";
 import { isBuiltinItem, type SlotEntry } from "../plugins/slot-registry";
 import { activateTaskPanel, clearTaskDockFocus, closeTaskPanel, DOCK_BODY_ATTR, DOCK_REGION_ATTR, dockedPanelIds, isTaskDockDrawerOpen, isTaskDockDrawerUnseen, openTaskPanel, peekTaskDockFocus, requestTaskDockTabFocus, resolveActiveTab, setTaskDockDrawerOpen, setTaskDockSeat, setTaskDockShown, subscribeTaskDocks, tabDomId, takeTaskDockDrawerReturn, useTaskDock, useTaskDockHidden } from "./dock-store";
@@ -128,7 +129,10 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 	const [width, setWidth] = useState(() => storedWidth(widthKey) ?? DEFAULT_WIDTH);
 	const userSized = useRef(false);
 	// A terminal task's dock keeps `width` fitted to the pane; a dev3 one fits it here and keeps the user's choice.
-	const paneTotal = paneWidth || window.innerWidth;
+	// The pinned Explorer sits inside the pane: a dev3 dock shares only what it leaves with the chat.
+	const explorer = useFileExplorerPrefs();
+	const explorerWidth = dev3 && explorer.mode === "pinned" ? explorer.width : 0;
+	const paneTotal = (paneWidth || window.innerWidth) - explorerWidth;
 	const shown = dev3 ? dev3DockWidth(userSized.current || storedWidth(DEV3_WIDTH_KEY) !== null ? width : null, paneTotal) : width;
 
 	// A wide dev3 dock gives its pinned panel (Session) a column of its own; the strip carries the rest.
@@ -171,9 +175,9 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 	}, [width, widthKey, dev3]);
 
 	const clampWidth = useCallback((next: number) => {
-		const total = columnRef.current?.parentElement?.clientWidth || window.innerWidth;
+		const total = (columnRef.current?.parentElement?.clientWidth || window.innerWidth) - explorerWidth;
 		return Math.min(maxDockWidth(total, dev3), Math.max(MIN_WIDTH, next));
-	}, [dev3]);
+	}, [dev3, explorerWidth]);
 
 	/** Double-click on the handle: the default width back, and for a dev3 task the auto width. */
 	const resetWidth = useCallback(() => {
@@ -392,7 +396,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 				aria-orientation="vertical"
 				aria-label={t("taskDock.resize")}
 				aria-valuemin={MIN_WIDTH}
-				aria-valuemax={Math.round(maxDockWidth(columnRef.current?.parentElement?.clientWidth || window.innerWidth, dev3))}
+				aria-valuemax={Math.round(maxDockWidth((columnRef.current?.parentElement?.clientWidth || window.innerWidth) - explorerWidth, dev3))}
 				aria-valuenow={Math.round(shown)}
 			>
 				<div className={`h-8 w-[3px] rounded-full transition-colors group-hover:bg-accent group-focus-visible:bg-accent ${resizing ? "bg-accent" : "bg-fg-muted/60"}`} />

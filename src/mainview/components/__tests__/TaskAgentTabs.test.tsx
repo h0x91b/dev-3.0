@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DEV3_AGENT_ID } from "../../../shared/dev3-agent";
 import { harnessConversationKey } from "../../../shared/harness-chats";
@@ -122,11 +122,8 @@ it("keeps tmux mounted and restores separate drafts and Session docks, independe
 	expect(terminal.closest("[inert]")).toBeTruthy();
 	expect(activeDockKey(task.id)).toBe(first);
 	expect(getTaskDock(first).open).toContain(SESSION_PANEL_ID);
-	expect(screen.queryByTestId("session-panel")).toBeNull();
-	await user.click(screen.getByTestId("task-dock-show"));
-	expect(screen.getByTestId("task-dock")).toHaveAttribute("data-drawer");
+	expect(screen.getByTestId("task-dock")).not.toHaveAttribute("data-drawer");
 	expect(screen.getByTestId("session-panel")).toBeInTheDocument();
-	await user.click(screen.getByTestId("task-dock-hide"));
 	await user.click(screen.getByRole("tab", { name: "dev3 Agent 2" }));
 	expect(await composer()).toHaveValue("");
 	await user.type(await composer(), "second draft");
@@ -329,7 +326,7 @@ it("ignores a removed chat and falls back to the original terminal when the harn
 	expect(screen.getByTestId("tmux").closest("[inert]")).toBeNull();
 });
 
-const tabNames = () => screen.getAllByRole("tab").map((tab) => tab.textContent);
+const tabNames = () => within(screen.getByRole("tablist", { name: "Task conversations" })).getAllByRole("tab").map((tab) => tab.textContent);
 
 describe("a chat that took over from the terminal", () => {
 	const migrated = { ...task, primaryChatId: "second" };
