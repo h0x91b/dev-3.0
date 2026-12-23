@@ -279,6 +279,24 @@ it("shows the ordinary handoff wait for a chat that only asked to become main", 
 	expect(panel).not.toHaveTextContent("Migrating");
 });
 
+it("stops calling it a migration once a newer choice dropped the mark", async () => {
+	const startedAt = new Date().toISOString();
+	const chat = { ...task.harnessChats![0], id: "fourth", handoff: { state: "preparing" as const, startedAt } };
+	focusHarnessChat(task.id, "fourth");
+	request.getHarnessConversation.mockResolvedValue(conversation({ handoff: { state: "preparing", startedAt } }));
+	const view = mount({ ...task, harnessChats: [{ ...chat, promoteOnHandoff: { from: null, migrate: true as const } }] });
+	expect(await screen.findByTestId("harness-handoff-progress")).toHaveTextContent("Migrating to dev3 Agent");
+	const dropped = { ...task, harnessChats: [chat] };
+	view.rerender(
+		<I18nProvider>
+			<TaskPanelInstances tasks={[dropped]} />
+			<TaskWorkspacePane {...ids} tasks={[dropped]} projects={[]} navigate={vi.fn()} dispatch={view.dispatch} inlineDiffRequest={null} onCloseInlineDiff={vi.fn()} />
+		</I18nProvider>,
+	);
+	await waitFor(() => expect(screen.getByTestId("harness-handoff-progress")).toHaveTextContent("Summarizing the earlier conversation"));
+	expect(screen.getByTestId("harness-handoff-progress")).not.toHaveTextContent("Migrating");
+});
+
 it("names no source it cannot be sure of, starts the clock quietly and announces a ready summary", async () => {
 	const mixed = {
 		...task,

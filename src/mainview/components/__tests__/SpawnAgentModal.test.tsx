@@ -81,6 +81,7 @@ vi.mock("../../rpc", () => ({
 			getAgentLiveModels: vi.fn().mockResolvedValue({ status: "unknown" }),
 			spawnAgentInTask: vi.fn().mockResolvedValue({ handoff: null, main: false, closingSource: null }),
 			previewTaskHandoff: vi.fn().mockResolvedValue(null),
+			taskPaneState: vi.fn().mockRejectedValue(new Error("no terminal")),
 			getProjectClaudeLogin: vi.fn().mockResolvedValue({ configDir: null, identity: null }),
 			listAgentAccounts: vi.fn().mockResolvedValue({
 				claude: { accounts: [], activeId: null, systemConfigDir: "/home/me/.claude", systemIdentity: null },
@@ -367,6 +368,15 @@ describe("SpawnAgentModal", () => {
 				{ paneId: "%4", main: false, agent: "Codex / Default", preview: extraPreview },
 			],
 		};
+
+		it("asks for the pane state itself, so the choices show with no terminal control on screen", async () => {
+			mockedApi.request.previewTaskHandoff.mockResolvedValue(options);
+			mockedApi.request.taskPaneState.mockResolvedValueOnce({ backend: "tmux", panes: [], activePaneId: null, zoomedPaneId: null, layout: null, layoutPreset: null, capabilities: [] });
+			renderModal();
+			await userEvent.setup().click(await screen.findByTestId("spawn-agent-handoff"));
+			expect(await screen.findByTestId("spawn-agent-as-main")).toBeInTheDocument();
+			expect(screen.getByTestId("spawn-agent-close-source")).toBeInTheDocument();
+		});
 
 		it("defaults the source to the agent the user is looking at and sends it", async () => {
 			const user = userEvent.setup();

@@ -5,14 +5,12 @@
  */
 
 import type { SpawnAgentResult } from "../shared/conversation-handoff-model";
-import { mainPaneEntry } from "../shared/main-pane-entry";
 import type { PaneSessionEntry, Project, Task } from "../shared/types";
 import { resolveAgentExitTargets } from "./agent-graceful-exit";
 import * as data from "./data";
 import { captureExitBinding, exitBindingRefusal, extraAgentLabel, scheduleExtraAgentExit } from "./extra-agent-exit";
 import type { ExitBinding } from "./extra-agent-exit-state";
 import { createLogger } from "./logger";
-import { primaryChat } from "./harness-sender";
 import { canBeMainAgent } from "./main-agent";
 
 const log = createLogger("handoff-takeover");
@@ -45,14 +43,9 @@ export async function sourceExitTarget(task: Task, entry: PaneSessionEntry): Pro
  */
 export async function closeHandoffSource(project: Project, taskId: string, target: SourceExitTarget): Promise<SpawnAgentResult["closingSource"]> {
 	const current = await data.getTask(project, taskId);
-	// With a chat primary the terminal's main pane is a former main agent, not the main one.
-	if (!primaryChat(current) && mainPaneEntry(current.sessionState?.panes ?? [])?.paneId === target.paneId) {
-		log.warn("The handoff source is still the main agent; it is left running", { taskId: taskId.slice(0, 8), paneId: target.paneId });
-		return null;
-	}
 	const refusal = await exitBindingRefusal(current, target.paneId, target.binding);
 	if (refusal) {
-		log.warn("The handoff source changed before it could be closed; it is left running", { taskId: taskId.slice(0, 8), paneId: target.paneId, refusal });
+		log.warn("The handoff source cannot be closed; it is left running", { taskId: taskId.slice(0, 8), paneId: target.paneId, refusal });
 		return null;
 	}
 	scheduleExtraAgentExit(current, target.paneId, { self: false, binding: target.binding });

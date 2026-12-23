@@ -84,7 +84,7 @@ interface HarnessConversationViewProps {
 	handoffSource?: string | null;
 }
 
-/** Chats this window saw migrating: the host clears the mark once the summary settles, and a failure still says what it was. */
+/** Chats this window last saw migrating: the host clears the mark once the summary settles, and a failure still says what it was. */
 const migratedChats = new Set<string>();
 
 const ROLE_LABEL_KEYS: Record<string, TranslationKey> = {
@@ -1249,7 +1249,11 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const empty = messages.length === 0 && !live && !recovery && !handoff && !chat?.continuationError;
 	// A chat with nothing in it yet shows its summary's wait or failure where the conversation will be, not in a corner.
 	const handoffAlone = !!handoff && messages.length === 0 && !live && !recovery && (handoff.state === "preparing" || handoff.state === "failed" || !handoff.summary);
-	if (handoff?.state === "preparing" && chat?.promoteOnHandoff?.migrate) migratedChats.add(taskId);
+	// The record says whether a preparing chat still migrates: a newer choice drops the mark. Settling keeps the answer.
+	if (chat?.handoff?.state === "preparing") {
+		if (chat.promoteOnHandoff?.migrate) migratedChats.add(taskId);
+		else migratedChats.delete(taskId);
+	}
 	const migrating = migratedChats.has(taskId);
 	const model = composer.choice?.model ? `${composer.choice.model.provider}/${composer.choice.model.id}` : t("harness.modelDefault");
 	// Only while idle, nothing waits for a decision, and the message is shown as its own bubble.

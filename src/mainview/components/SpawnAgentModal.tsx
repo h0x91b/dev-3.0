@@ -27,6 +27,7 @@ import { isTopmostTrap, useFocusTrap } from "../utils/useFocusTrap";
 import { requestTaskTerminalFocus } from "../terminal-focus-request";
 import { useReducedMotion } from "../utils/useReducedMotion";
 import { useTaskPaneState } from "../hooks/useTaskPaneState";
+import { fetchPaneState } from "../pane-state-bus";
 import Select from "./Select";
 
 const NOT_INSTALLED_ID = "spawn-agent-not-installed";
@@ -78,6 +79,10 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 	const [asMain, setAsMain] = useState(false);
 	const [closeSource, setCloseSource] = useState(false);
 	const paneState = useTaskPaneState(task.id);
+	// Asked here too: with a chat open no terminal control is mounted to poll it.
+	useEffect(() => {
+		void fetchPaneState(task.id).catch(() => {});
+	}, [task.id]);
 	// Taking over and closing the source rewrite the tmux pane registry; the native backend has none.
 	const takeoverSupported = paneState?.backend === "tmux";
 	// A dev3 task keeps its own conversation: only a terminal agent joins it, with no handoff.

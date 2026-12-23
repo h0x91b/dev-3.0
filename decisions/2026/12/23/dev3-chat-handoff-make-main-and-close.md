@@ -11,6 +11,7 @@ One rule decides every race: the newest choice of main agent wins, and an agent 
 - A newer choice drops the pending marks in the same update that records it: a later "make main" chat, Make primary on a chat, a new main pane, or a successful return of the role to the terminal. A refused return keeps them.
 - The exit target is held in memory only. A restart drops the summary run, so a stored target would later close an agent whose work was never handed over.
 - "Still main" means no chat is primary and the pane is `mainPaneEntry`, both when the exit is scheduled and right before it runs.
+- The running exit first reads the task under the tasks-file lock, so a role change still being saved is seen. A later one is refused, because `setMainAgentPane` re-checks the pending exit under the same lock.
 - A former main agent (a chat is primary, the pane is `mainPaneEntry`) quits but dev3 does not close its pane: the last pane ends the terminal session. `runExit` types the quit command and falls back to `stopFormerPrimary`, which signals only the verified process.
 - With a chat primary, closing the terminal's main pane hands no role on, for a terminal successor too.
 - With no running source agent the dialog offers no close.

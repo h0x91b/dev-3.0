@@ -3,9 +3,10 @@ import type { PaneSessionEntry, Project, Task } from "../../shared/types";
 
 vi.mock("../data", () => ({ getTask: vi.fn() }));
 vi.mock("../agent-graceful-exit", () => ({ resolveAgentExitTargets: vi.fn() }));
-vi.mock("../extra-agent-exit", () => ({
+vi.mock("../extra-agent-exit", async (importOriginal) => ({
 	captureExitBinding: vi.fn(async () => ({ author: null, sessionId: "s-%1", rootPid: 11 })),
-	exitBindingRefusal: vi.fn(async () => null),
+	// The real one: it alone decides whether the source is still the main agent.
+	exitBindingRefusal: vi.fn((await importOriginal<typeof import("../extra-agent-exit")>()).exitBindingRefusal),
 	extraAgentLabel: vi.fn(async () => "Claude / Default"),
 	scheduleExtraAgentExit: vi.fn(() => ({ scheduled: true, already: false })),
 }));
@@ -25,7 +26,7 @@ afterEach(() => setOwnHarnessEnabled(false));
 
 beforeEach(() => {
 	vi.clearAllMocks();
-	vi.mocked(exitBindingRefusal).mockResolvedValue(null);
+	vi.mocked(resolveAgentExitTargets).mockResolvedValue([]);
 });
 
 describe("handoffSourceEntry", () => {
@@ -71,7 +72,7 @@ describe("closing the agent a handoff came from", () => {
 
 	it("leaves a source that changed agents running", async () => {
 		vi.mocked(getTask).mockResolvedValue(withPanes([pane("%7", { main: true }), { ...source, main: false }]));
-		vi.mocked(exitBindingRefusal).mockResolvedValue("another agent runs there");
+		vi.mocked(exitBindingRefusal).mockResolvedValueOnce("another agent runs there");
 		await expect(closeHandoffSource(project, "task-1", { paneId: "%1", entry: source, binding })).resolves.toBeNull();
 		expect(scheduleExtraAgentExit).not.toHaveBeenCalled();
 	});

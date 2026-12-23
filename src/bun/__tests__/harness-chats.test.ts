@@ -545,7 +545,7 @@ describe("make main and close source on a dev3 Agent handoff", () => {
 		expect(prepareHarnessHandoff).not.toHaveBeenCalled();
 	});
 
-	it("a restart during the summary drops the promotion and never closes", async () => {
+	it("a restart during the summary drops the promotion", async () => {
 		deferHandoff();
 		await handoffAdd({ asMain: true, closeSource: true, handoffFromPaneId: "%1" });
 		const record = await stored();

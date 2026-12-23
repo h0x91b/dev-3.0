@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task } from "../../shared/types";
 
 vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
-vi.mock("../data", () => ({ getProject: vi.fn(), getTask: vi.fn() }));
+vi.mock("../data", () => {
+	const getTask = vi.fn();
+	// The exit's locked first read sees the same row as any other read.
+	const updateTaskWith = vi.fn(async (project: unknown, taskId: unknown) => ({ task: await getTask(project, taskId), result: null }));
+	return { getProject: vi.fn(), getTask, updateTaskWith };
+});
 vi.mock("../agent-graceful-exit", () => ({
 	resolveAgentExitTargets: vi.fn(),
 	readAgentProcessEvidence: vi.fn(),
