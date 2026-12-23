@@ -230,8 +230,8 @@ export async function captureScheduledMessageAuthor(
  * The agent running in `paneId` right now: the non-shell child of its launch
  * script (through a wrapper script, see {@link launchedAgentPid}), or the same
  * agent started again by hand in the shell an exited one left, at the root or below the script.
- * `no-agent` only on proof, that shell running no such agent; a setup script
- * still running or a failed `ps` is `unknown`.
+ * `no-agent` only on proof, that shell being the pane root and running no such agent; the
+ * same below the script, a setup script still running or a failed `ps` is `unknown`.
  */
 export async function readPaneAgentIdentity(task: Task, paneId: string, options: { generation?: boolean } = {}): Promise<AgentIdentity> {
 	if (process.platform === "win32") return unproven("unsupported", AGENT_IDENTITY_UNSUPPORTED_DETAIL);
@@ -249,7 +249,7 @@ export async function paneAgentProcess(task: Task, paneId: string): Promise<{ co
 	if (!table.cmdlines.has(root.rootPid)) return null;
 	const pid = isHandedOverShell(table, root.rootPid)
 		? relaunchedAgentPid(task, paneId, table, root.rootPid)
-		: launchedOrRestartedAgentPid(task, paneId, table, root.rootPid);
+		: launchedAgentPid(task, paneId, table, root.rootPid, "include-relaunched");
 	const command = typeof pid === "number" ? table.cmdlines.get(pid) : undefined;
 	return typeof pid === "number" && command ? { command, pid } : null;
 }
@@ -262,7 +262,7 @@ async function agentInPane(task: Task, paneId: string, root: PaneRoot, table: Pr
 		if (!relaunched) return unproven("no-agent", `the agent in pane ${paneId} has exited`);
 		return identityOf(task, paneId, root, relaunched, withGeneration);
 	}
-	const agentPid = launchedOrRestartedAgentPid(task, paneId, table, root.rootPid);
+	const agentPid = launchedAgentPid(task, paneId, table, root.rootPid, "include-relaunched");
 	if (!agentPid) return unproven("unknown", `no agent process is running in pane ${paneId} yet`);
 	return identityOf(task, paneId, root, agentPid, withGeneration);
 }
@@ -277,7 +277,7 @@ async function paneRunsAgent(task: Task, paneId: string): Promise<PaneRoot | nul
 	if (!root) return null;
 	const table = await processTable();
 	if (!table.cmdlines.has(root.rootPid) || isHandedOverShell(table, root.rootPid)) return null;
-	return launchedAgentPid(task, paneId, table, root.rootPid) ? root : null;
+	return launchedAgentPid(task, paneId, table, root.rootPid, "launch-only") ? root : null;
 }
 
 /** The task's launch scripts (no-setup `run`, setup `cmd`): the start command of its main agent pane names one. */
@@ -347,7 +347,7 @@ export async function liveAgentPaneIds(task: Task): Promise<string[] | null> {
 			if (typeof relaunchedAgentPid(task, paneId, table, root.rootPid) === "number") live.push(paneId);
 			continue;
 		}
-		if (launchedOrRestartedAgentPid(task, paneId, table, root.rootPid)) live.push(paneId);
+		if (launchedAgentPid(task, paneId, table, root.rootPid, "include-relaunched")) live.push(paneId);
 	}
 	return live;
 }
@@ -407,27 +407,27 @@ function agentBehind(table: ProcessTable, pid: number): number | null {
 	return null;
 }
 
-/** The child of `pid` that runs one of dev3's own nested launch scripts (`cmd`, `original-cmd`). */
-function nestedLaunchScriptPid(task: Task, table: ProcessTable, pid: number): number | undefined {
-	const nested = [setupAgentScriptPath(task.id), retryAgentScriptPath(task.id)];
-	return (table.childrenOf.get(pid) ?? []).find((child) => table.cmdlines.get(child)?.split(/\s+/).some((word) => nested.includes(word)));
-}
-
 /**
  * The agent process under a pane's running launch script: its non-shell child, or, when the agent
  * command is a shell script that does not `exec`, the first non-shell process below that script.
  * A shell child running anything else (a setup script) is never looked through, except
  * dev3's own nested launch scripts (`cmd`, `original-cmd`): the native root runs `run`, not them.
+ * `include-relaunched` also finds the agent started again by hand in the bare shell that replaced
+ * the innermost script; `launch-only` is for following a previous author, see {@link paneRunsAgent}.
  */
-function launchedAgentPid(task: Task, paneId: string, table: ProcessTable, rootPid: number): number | null {
+function launchedAgentPid(task: Task, paneId: string, table: ProcessTable, rootPid: number, mode: "launch-only" | "include-relaunched"): number | null {
 	const children = table.childrenOf.get(rootPid) ?? [];
 	const direct = children.find((pid) => !isShell(table, pid));
 	if (direct !== undefined) return direct;
-	const script = nestedLaunchScriptPid(task, table, rootPid);
-	if (script !== undefined) return launchedAgentPid(task, paneId, table, script);
+	const nested = [setupAgentScriptPath(task.id), retryAgentScriptPath(task.id)];
+	const script = children.find((pid) => table.cmdlines.get(pid)?.split(/\s+/).some((word) => nested.includes(word)));
+	if (script !== undefined) return launchedAgentPid(task, paneId, table, script, mode);
 	const launched = launchedCommand(task, paneId);
 	const wrapper = launched ? children.find((pid) => runsLaunched(table, pid, launched)) : undefined;
-	return wrapper === undefined ? null : agentBehind(table, wrapper);
+	if (wrapper !== undefined) return agentBehind(table, wrapper);
+	const shell = mode === "include-relaunched" ? children.find((pid) => isHandedOverShell(table, pid)) : undefined;
+	const relaunched = shell === undefined ? null : relaunchedAgentPid(task, paneId, table, shell);
+	return typeof relaunched === "number" ? relaunched : null;
 }
 
 /**
@@ -441,21 +441,6 @@ function relaunchedAgentPid(task: Task, paneId: string, table: ProcessTable, roo
 	if (!launched) return null;
 	const relaunched = (table.childrenOf.get(rootPid) ?? []).find((pid) => runsLaunched(table, pid, launched));
 	return relaunched === undefined ? null : agentBehind(table, relaunched) ?? "starting";
-}
-
-/**
- * {@link launchedAgentPid}, or the agent started again by hand in the bare shell that replaced the
- * innermost launch script: native `cmd` leaves it under `run`, `original-cmd` under `cmd`.
- * Not for scheduled messages, see {@link paneRunsAgent}.
- */
-function launchedOrRestartedAgentPid(task: Task, paneId: string, table: ProcessTable, rootPid: number): number | null {
-	const launched = launchedAgentPid(task, paneId, table, rootPid);
-	if (launched !== null) return launched;
-	let script = rootPid;
-	for (let next = nestedLaunchScriptPid(task, table, script); next !== undefined; next = nestedLaunchScriptPid(task, table, script)) script = next;
-	const shell = (table.childrenOf.get(script) ?? []).find((pid) => isHandedOverShell(table, pid));
-	const restarted = shell === undefined ? null : relaunchedAgentPid(task, paneId, table, shell);
-	return typeof restarted === "number" ? restarted : null;
 }
 
 /**
@@ -480,7 +465,7 @@ export async function taskMainAgentLiveness(task: Task, sharedTable?: ProcessTab
 		const relaunched = relaunchedAgentPid(task, paneId, table, root.rootPid);
 		return relaunched === null ? "exited" : relaunched === "starting" ? "unknown" : "alive";
 	}
-	return launchedOrRestartedAgentPid(task, paneId, table, root.rootPid) ? "alive" : "unknown";
+	return launchedAgentPid(task, paneId, table, root.rootPid, "include-relaunched") ? "alive" : "unknown";
 }
 
 /**

@@ -6,7 +6,7 @@ The tmux pane option `@dev3_agent` records that a pane was launched for an agent
 
 ## Decision
 
-A task also has to have exactly one pane with a running agent process (`hasSoleLiveAgent`, over `liveAgentPaneIds`). The scheduler asks only for a task past the idle threshold, and the final guard inside the lifecycle actor asks again. The lookup follows dev3's nested launch scripts (`cmd`, `original-cmd`), so an agent behind them counts. So does the same agent started again by hand in the bare shell left under the innermost launch script, which never proves an exit and never receives a scheduled message. An unknown or failed answer means no suggestion, but keeps the idle clock, so one failed `ps` does not cost a new observation window.
+A task also has to have exactly one pane with a running agent process (`hasSoleLiveAgent`, over `liveAgentPaneIds`). The scheduler asks only for a task past the idle threshold, and the final guard inside the lifecycle actor asks again. The lookup follows dev3's nested launch scripts (`cmd`, `original-cmd`), so an agent behind them counts. So does the same agent started again by hand in the bare shell left under the innermost launch script, but that shell alone never proves an exit, and a message scheduled by the agent that exited is never sent to the restarted one. An unknown or failed answer means no suggestion, but keeps the idle clock, so one failed `ps` does not cost a new observation window.
 
 ## Risks
 
