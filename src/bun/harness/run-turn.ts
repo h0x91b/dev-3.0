@@ -425,6 +425,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				outcome: result.outcome,
 				stopCause: result.stopCause,
 				error: result.error?.slice(0, 2_000),
+				...(result.failure ? { failure: result.failure } : {}),
 				// A refused turn ran no pi of ours on this session: recording our version would lower nothing, but say so.
 				piVersion: result.outcome === "refused" ? "" : result.piVersion,
 				sessionHeaderVersion: result.sessionHeaderVersion,

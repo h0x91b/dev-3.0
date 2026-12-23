@@ -1,6 +1,7 @@
 import type { ChatHandoff } from "./harness-chats";
 import type { HarnessDiscussion, HarnessDiscussionPart } from "./harness-discussions";
 import type { HarnessMcpProblem } from "./harness-mcp";
+import type { HarnessProviderFailure } from "./harness-provider-failure";
 import type { HarnessContextManifest } from "./harness-context";
 import type { HarnessContextChoicesState } from "./harness-context-choices";
 import type { HarnessContextBudgets, ModelContext } from "./harness-context-budget";
@@ -347,6 +348,8 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				model?: string;
 				/** Set when it ended in an error. */
 				error?: string;
+				/** Why the provider did not answer, when dev3 could tell. */
+				failure?: HarnessProviderFailure;
 				/** Set when the user stopped it: whatever it has is all it wrote. */
 				stopped?: true;
 				/** The agent dropped this reply, with its tool results, from its own context (H10a); it stays here. */
@@ -761,6 +764,9 @@ export interface HarnessRecovery {
 	/** Only before the actual user entry exists. The renderer never feeds this preview back to the worker. */
 	preview?: { text: string; at: string; parts?: HarnessUserPart[]; images: number };
 	retries: number;
+	failure?: HarnessProviderFailure;
+	/** No part of a reply arrived and no tool started, so there is nothing to check. Absent when dev3 cannot tell. */
+	nothingRan?: true;
 }
 
 export interface HarnessConversation {
@@ -878,7 +884,7 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		 * `extension`: the agent extension whose failed load stopped the turn; the view offers to disable it.
 		 * `notRun`: the turn ended before its prompt reached the model, so the message was never sent.
 		 */
-		| { kind: "turn-ended"; outcome: string; error?: string; extension?: { id: string; name: string }; notRun?: true }
+		| { kind: "turn-ended"; outcome: string; error?: string; failure?: HarnessProviderFailure; extension?: { id: string; name: string }; notRun?: true }
 		/**
 		 * The running turn's numbers so far, each push replacing the last. `usage` is the whole session's after the newest
 		 * model call (its context included), null until the turn's first call ended.

@@ -16,6 +16,7 @@ import { IMAGES_LEFT_OUT_TYPE, type ImagesLeftOut } from "./image-refusal";
 import { LIMITS_ENTRY_TYPE, STAMP_ENTRY_TYPE, STYLE_ENTRY_TYPE } from "./meter";
 import { QUESTION_NOTE_TYPE, storedQuestionNote } from "./question-note";
 import { SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
+import { failureOf } from "./provider-auth";
 import { readThinkingTimes, type ThinkingTimes } from "./thinking-times";
 import { clipMiddle, clipToolArgs, fitTranscriptBudget, THINKING_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "./tool-view";
 
@@ -42,6 +43,7 @@ export interface SessionEntry {
 		model?: string;
 		stopReason?: string;
 		errorMessage?: string;
+		diagnostics?: { type: string; details?: unknown }[];
 		/** A reply's request start, in ms: what names it in the thinking times. A tool result's: when it was made. */
 		timestamp?: number;
 		/** pi's time for a tool call (pi 1.7 on). */
@@ -299,6 +301,7 @@ export function toMessage(entry: SessionEntry, results: Map<string, HarnessToolR
 	const blocks = blocksOf(message.content, results, timed);
 	const failed = message.stopReason === "error";
 	const stopped = message.stopReason === "aborted";
+	const failure = failed ? failureOf(message) : undefined;
 	if (blocks.length === 0 && !failed && !stopped) return null;
 	return {
 		...base,
@@ -306,6 +309,7 @@ export function toMessage(entry: SessionEntry, results: Map<string, HarnessToolR
 		blocks,
 		...(message.provider && message.model ? { model: `${message.provider}/${message.model}` } : {}),
 		...(failed ? { error: message.errorMessage || message.stopReason } : {}),
+		...(failure ? { failure } : {}),
 		...(stopped ? { stopped: true as const } : {}),
 	};
 }

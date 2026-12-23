@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { changedPictureNote, type HarnessBlock, type HarnessComposerState, type HarnessConversation, type HarnessActiveSubagent, type HarnessConversationEvent, type HarnessSubagentPart, type HarnessQuestion, type HarnessSettledQuestion, type HarnessThinkingLevel, type HarnessTurnStats, type HarnessUsage, SUBAGENT_TOOL } from "../../../shared/harness-conversation";
+import type { HarnessProviderFailure } from "../../../shared/harness-provider-failure";
 import { harnessConversationKey } from "../../../shared/harness-chats";
 import HarnessConversationView, { type AgentMessageProps, _resetAnswerDrafts, sameOwnTools } from "../../components/HarnessConversationView";
 import { mergedToolSteps } from "../transcript-rows";
@@ -1794,6 +1795,68 @@ describe("HarnessConversationView run states", () => {
 		expect.soft(note, note.textContent ?? "").toHaveAttribute("role", "alert");
 		expect(within(note).queryByRole("button", { name: "Retry" })).toBeEnabled();
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+	});
+
+	describe("a provider that refused", () => {
+		const refused = { kind: "sign-in", provider: "openai-codex", credential: "oauth", status: 401, phase: "before-reply", transport: "websocket, then sse", renewal: "refused" } as const;
+		const failed = (failure: HarnessProviderFailure, over: Partial<NonNullable<HarnessConversation["recovery"]>> = {}) => conversation({
+			messages: [...stored, { id: "u2", role: "user", text: "Go on", at: "" }, { id: "a2", role: "assistant", blocks: [], at: "", error: "raw provider text", failure }],
+			recovery: { reason: "auth", runId: "old", action: "retry", retries: 0, failure, nothingRan: true, ...over },
+		});
+		const card = () => screen.findByTestId("harness-interrupted");
+
+		it("says the same thing when it happens and in the history, names the account and opens Accounts", async () => {
+			const navigate = renderView();
+			await screen.findByRole("heading", { name: "Start the conversation" });
+			request.getHarnessConversation.mockResolvedValue(failed(refused));
+			push({ runId: "old", kind: "turn-ended", outcome: "error", error: "raw provider text", failure: refused });
+			const note = await card();
+			expect(note).toHaveTextContent("ChatGPT (Codex) didn’t accept this sign-in");
+			expect(note).toHaveTextContent("Account: Work");
+			expect(within(note).getByText("Work")).toHaveClass("streamer-private");
+			expect(screen.queryByText(/raw provider text/)).toBeNull();
+			expect(note).not.toHaveTextContent(/Some steps|denied access|expired/);
+			expect(within(note).getByRole("button", { name: "Retry" })).toBeEnabled();
+			fireEvent.click(within(note).getByRole("button", { name: "Open Settings → Accounts" }));
+			expect(navigate).toHaveBeenCalledWith({ screen: "settings", section: "accounts" });
+		});
+
+		it.each([
+			[{ ...refused, credential: "api_key" }, /didn’t accept this API key/, true],
+			[{ ...refused, kind: "renewal", renewal: "unavailable" }, /Couldn’t renew.*Try again in a few minutes/, false],
+			[{ ...refused, kind: "account-changed" }, /sign-in changed while/, true],
+			[{ ...refused, kind: "access", status: 403 }, /denied this account access.*Signing in again may not help/, false],
+			[{ ...refused, kind: "rate-limit", status: 429 }, /is limiting requests.*Wait a little/, false],
+			[{ ...refused, kind: "usage-limit", status: 429 }, /usage limit reached.*didn’t say when it resets/, false],
+			[{ ...refused, kind: "usage-limit", status: 429, retryAt: "2030-01-05T10:30:00.000Z" }, /usage limit reached.*Try again after Jan 5/, false],
+		] as [HarnessProviderFailure, RegExp, boolean][])("words %o for what it is", async (failure, words, accounts) => {
+			request.getHarnessConversation.mockResolvedValue(failed(failure));
+			renderView();
+			const note = await card();
+			expect(note.textContent).toMatch(words);
+			expect(within(note).queryByRole("button", { name: "Open Settings → Accounts" }) !== null).toBe(accounts);
+		});
+
+		it("does not claim steps ran, or that none did, beyond what is known", async () => {
+			request.getHarnessConversation.mockResolvedValue(failed(refused, { action: "review" }));
+			renderView();
+			expect(await card()).toHaveTextContent("No steps ran. Send your message again.");
+			cleanup();
+			request.getHarnessConversation.mockResolvedValue(failed({ ...refused, phase: "during-reply" }, { action: "review", nothingRan: undefined }));
+			renderView();
+			expect(await card()).toHaveTextContent("Some steps may have run");
+		});
+
+		it("copies the known facts only", async () => {
+			const writeText = vi.fn(async (_text: string) => {});
+			Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+			request.getHarnessConversation.mockResolvedValue(failed(refused));
+			renderView();
+			fireEvent.click(within(await card()).getByRole("button", { name: "Copy details" }));
+			expect(await screen.findByRole("button", { name: "Copied" })).toBeVisible();
+			expect(writeText).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("http status: 401"));
+			expect(writeText.mock.calls[0][0]).not.toMatch(/raw provider text|Work/);
+		});
 	});
 
 	it("displays one pending message when the worker died before the user entry reached the session", async () => {

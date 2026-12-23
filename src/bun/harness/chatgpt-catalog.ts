@@ -12,6 +12,7 @@
  */
 
 import { CHATGPT_ASTRA_ID, CHATGPT_ASTRA_WINDOW } from "../../shared/harness-context-limits";
+import type { CatalogAuth } from "./provider-auth";
 
 export const CODEX_PROVIDER = "openai-codex";
 export const OPENAI_PROVIDER = "openai";
@@ -230,6 +231,8 @@ export interface CatalogRuntime {
 interface ProviderCatalogState {
 	cache: { models: ChatgptModel[]; fetchedAt: number } | null;
 	failedAt?: number;
+	/** The token the failed request went out with: another one is worth asking with at once. */
+	failedToken?: string;
 }
 
 /** One account's fetched lists, by provider id. */
@@ -246,25 +249,43 @@ export const chatgptUnconfirmed = (state: ChatgptCatalogState, model: { provider
 /** The provider's own list was read, so its models are the account's. */
 export const chatgptConfirmed = (state: ChatgptCatalogState, model: { provider: string }): boolean => !!state[model.provider]?.cache;
 
+/** Asks for a list with `token`, and once more with a renewed one when the provider rejects it. */
+export async function askWithRenewal<T>(provider: string, token: string, auth: CatalogAuth | undefined, ask: (token: string) => Promise<T>): Promise<T> {
+	try {
+		return await ask(token);
+	} catch (error) {
+		const renewed = auth && error instanceof Error && / model list: HTTP 401$/.test(error.message) ? await auth.renew(provider, token) : undefined;
+		if (!renewed) throw error;
+		return ask(renewed);
+	}
+}
+
+/** Whether a failed list waits before it is asked for again: not once the account holds another token. */
+export async function listBacksOff(provider: string, state: { failedAt?: number; failedToken?: string }, now: number, auth: CatalogAuth | undefined): Promise<boolean> {
+	if (state.failedAt === undefined || now - state.failedAt >= CHATGPT_CATALOG_RETRY_MS) return false;
+	return !auth || (await auth.stored(provider)) === state.failedToken;
+}
+
 async function applySource(
 	runtime: CatalogRuntime,
 	source: ChatgptCatalogSource,
 	state: ProviderCatalogState,
-	options: { refresh: boolean; fetch?: typeof fetch; now: () => number; onError?: (error: unknown) => void },
+	options: { refresh: boolean; fetch?: typeof fetch; now: () => number; onError?: (error: unknown) => void; auth?: CatalogAuth },
 ): Promise<void> {
 	const builtin = runtime.getModels(source.provider) as CatalogModel[];
-	const { now } = options;
+	const { now, auth } = options;
 	const stale = !state.cache || (options.refresh && now() - state.cache.fetchedAt > CHATGPT_CATALOG_TTL_MS);
-	const backingOff = state.failedAt !== undefined && now() - state.failedAt < CHATGPT_CATALOG_RETRY_MS;
-	if (stale && !backingOff) {
+	if (stale && !(await listBacksOff(source.provider, state, now(), auth))) {
 		try {
+			if (auth && !(await auth.ready(source.provider))) throw new Error("ChatGPT model list: the account has no usable sign-in");
 			const token = (await runtime.getAuth(source.provider))?.auth.apiKey;
 			const baseUrl = runtime.getProvider(source.provider)?.baseUrl;
 			if (!token || !baseUrl) throw new Error("ChatGPT model list: the account has no usable sign-in");
-			state.cache = { models: await fetchChatgptModels({ source, baseUrl, token, fetch: options.fetch }), fetchedAt: now() };
+			state.cache = { models: await askWithRenewal(source.provider, token, auth, (each) => fetchChatgptModels({ source, baseUrl, token: each, fetch: options.fetch })), fetchedAt: now() };
 			state.failedAt = undefined;
 		} catch (error) {
 			state.failedAt = now();
+			state.failedToken = await auth?.stored(source.provider);
 			options.onError?.(error);
 		}
 	}
@@ -280,7 +301,7 @@ async function applySource(
 export async function applyChatgptCatalogs(
 	runtime: CatalogRuntime,
 	state: ChatgptCatalogState,
-	options: { refresh: boolean; fetch?: typeof fetch; now?: () => number; onError?: (error: unknown) => void },
+	options: { refresh: boolean; fetch?: typeof fetch; now?: () => number; onError?: (error: unknown) => void; auth?: CatalogAuth },
 ): Promise<void> {
 	const credentials = await runtime.listCredentials();
 	const now = options.now ?? Date.now;

@@ -7,6 +7,7 @@ import { randomUUID } from "node:crypto";
 import { checkpointBinding, clearInput, matchesInput, recoveryFor, type RetryInput, type RetryPlan } from "./recovery";
 import { mkdirSync } from "node:fs";
 import { type HarnessContextManifest, parseHarnessContextItems, parseHarnessContextManifest, withContextSkills } from "../../shared/harness-context";
+import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
 import type { HarnessContextChange, HarnessContextChoices, HarnessContextChoicesState } from "../../shared/harness-context-choices";
 import { clearContextManifest, readContextManifest, writeContextManifest } from "./context-store";
 import { forgetSessionChoices, markChoicesApplied, readContextChoices, saveContextChange } from "./context-choices";
@@ -2325,7 +2326,7 @@ export class HarnessConversations {
 		if (!target || (!target.plan.continuation && target.view.action !== "retry") || (automatic && !target.plan.automatic)) return false;
 		const { entryId, checkpoint } = target.plan;
 		const { input } = target;
-		if (!input && (!entryId || checkpoint)) return false;
+		if (!input && (!entryId || (checkpoint && !target.plan.untouched))) return false;
 		const live = await this.deps.liveTask({ projectId: project.id, taskId: task.id });
 		if (!live?.worktreePath || live.id !== task.id || (automatic && live.foreignCode) || this.closing.has(task.id) || this.turns.get(task.id) !== previous || previous?.stoppedBy || previous?.steers.size) return false;
 		if (latestRun(readLedger(dir))?.start.runId !== expected) return false;
@@ -2826,7 +2827,7 @@ export class HarnessConversations {
 					const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, entry.extensions.extensions) : null;
 					// A run someone stopped waits no more; one that crashed keeps its question's deadline for the next.
 					if (entry.runId) this.desk.endRun(this.questionChat(project, task), entry.runId, !!entry.stoppedBy || result.outcome === "settled" || result.outcome === "aborted");
-					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failed, stopCause: result.stopCause, ...openNow(), approval: approvalSummary(result.parked) ?? this.subagentAsks(task.id), ...(this.subagents.count(task.id) > 0 ? { children: true as const } : {}) }, release, result.promptSent === false);
+					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failure: result.failure, failed, stopCause: result.stopCause, ...openNow(), approval: approvalSummary(result.parked) ?? this.subagentAsks(task.id), ...(this.subagents.count(task.id) > 0 ? { children: true as const } : {}) }, release, result.promptSent === false);
 					this.pushAnyQuestions(project, task);
 					this.pushDiscussions(project, task);
 					this.pushSubagents(project, task);
@@ -2944,7 +2945,7 @@ export class HarnessConversations {
 		entry: TaskTurn,
 		stream: DeltaStream,
 		progress: ToolProgress,
-		end: { outcome: HarnessTurnOutcome; error?: string; failed?: FailedAgentExtension | null; stopCause?: HarnessStopCause; open?: string[]; approval?: string; children?: true },
+		end: { outcome: HarnessTurnOutcome; error?: string; failure?: HarnessProviderFailure; failed?: FailedAgentExtension | null; stopCause?: HarnessStopCause; open?: string[]; approval?: string; children?: true },
 		release: () => void,
 		notRun = false,
 	): void {
@@ -2967,6 +2968,7 @@ export class HarnessConversations {
 			kind: "turn-ended",
 			outcome,
 			...(error ? { error: clip(error, MAX_PUSHED_ERROR_CHARS) } : {}),
+			...(end.failure ? { failure: end.failure } : {}),
 			...(extension ? { extension } : {}),
 			...(notRun ? { notRun: true as const } : {}),
 		});

@@ -5,6 +5,7 @@
  */
 import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
+import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
 import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type FailedAgentExtension, type HarnessParkedCall, type HarnessQuestionItem, type HarnessQuestionPick, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
@@ -144,6 +145,8 @@ export type LedgerRecord =
 			outcome: HarnessTurnOutcome;
 			stopCause?: HarnessStopCause;
 			error?: string;
+			/** Why the provider did not answer; a run an older dev3 ended has none. */
+			failure?: HarnessProviderFailure;
 			piVersion: string;
 			sessionHeaderVersion?: number;
 			/** False when the turn ended before pi had the prompt (refused, say): its inbox messages are queued again. */

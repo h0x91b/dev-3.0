@@ -7,6 +7,7 @@
  */
 import { completeBatch, dropOldCompactRequest, resumeBatch, validSession } from "./planned-restart";
 import { TurnRetries } from "./retry";
+import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
 import { canContinue, CONTINUATION_MESSAGE, sessionStamp } from "./continuation";
 import { appendLedger } from "./ledger";
 import { randomUUID } from "node:crypto";
@@ -342,6 +343,8 @@ export interface HarnessTurnHooks {
 	onConfirm?: (message: HarnessConfirmMessage) => void;
 	/** Runs on the account's runtime before the model is resolved: the worker puts the live model list in. */
 	prepareRuntime?: (runtime: Awaited<ReturnType<PiModule["ModelRuntime"]["create"]>>) => Promise<void>;
+	/** Renews a rejected sign-in during this turn's requests, and says why the last one failed (`provider-auth.ts`). */
+	guardAuth?: (runtime: Awaited<ReturnType<PiModule["ModelRuntime"]["create"]>>) => { last(): HarnessProviderFailure | undefined };
 	/** The largest window the account's own list names for a model (GPT-6.3 Astra on ChatGPT). */
 	listedMaxWindow?: (provider: string, id: string) => number | undefined;
 	/** Shared by a conversation's runs, its subagents' too: one live confirm open at a time. Absent: the turn makes its own. */
@@ -378,7 +381,7 @@ export function startHarnessTurn(
 	onEvent: (event: HarnessEvent) => void,
 	hooks: HarnessTurnHooks = {},
 ): HarnessTurnHandle {
-	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, callTaskWatch, askUser, callOffer, replyInDiscussion, launchSubagent } = hooks;
+	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, guardAuth, callTaskWatch, askUser, callOffer, replyInDiscussion, launchSubagent } = hooks;
 	const confirmQueue = hooks.confirmQueue ?? new ConfirmQueue();
 	const startedAt = performance.now();
 	/** When the turn began, for the meter: this run, unless it goes on with an earlier one's turn. */
@@ -455,6 +458,7 @@ export function startHarnessTurn(
 		markStopped = resolve;
 	});
 
+	let providerAuth: ReturnType<NonNullable<typeof guardAuth>> | undefined;
 	const finish = (outcome: HarnessTurnResult["outcome"], error?: string, summary?: ReturnType<typeof lastAssistantText>): void => {
 		if (finished) return;
 		finished = true;
@@ -488,6 +492,8 @@ export function startHarnessTurn(
 			...(parked ? { parked } : {}),
 			...(usage ? { usage } : {}),
 		};
+		const failure = outcome === "error" ? providerAuth?.last() : undefined;
+		if (failure) result.failure = failure;
 		const mcpProblems = discovery?.problems();
 		if (mcpProblems?.length) result.mcp = mcpProblems;
 		mcp?.recorder.close();
@@ -635,6 +641,7 @@ export function startHarnessTurn(
 			return;
 		}
 		await prepareRuntime?.(modelRuntime);
+		providerAuth = guardAuth?.(modelRuntime);
 		if (request.summarizeHandoff) {
 			// Never open a session for the retelling. No tool, project code, extension or transcript sees it.
 			if (cancel.signal.aborted) return;

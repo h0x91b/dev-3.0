@@ -17,6 +17,7 @@ import type { HarnessContextLimitsSetting } from "../../shared/harness-context-l
 import type { HarnessProgressCadence } from "../../shared/harness-progress";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 import type { HarnessContextPart } from "../../shared/harness-context";
+import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
 import type { HarnessContextChoices } from "../../shared/harness-context-choices";
 
 export interface HarnessSystemPart {
@@ -206,6 +207,8 @@ export interface HarnessTurnResult {
 	runId: string;
 	outcome: HarnessTurnOutcome;
 	error?: string;
+	/** Why the provider did not answer, when that is what `error` is about. */
+	failure?: HarnessProviderFailure;
 	/** Extensions that failed to load. A non-empty list fails the turn before it prompts. */
 	extensionErrors: string[];
 	piVersion: string;
