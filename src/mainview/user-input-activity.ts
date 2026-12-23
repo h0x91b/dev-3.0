@@ -55,7 +55,8 @@ export function setHeldKeyLog(sink: HeldKeyLog | null): void {
 	heldKeyLog = sink;
 }
 
-function isLoggedHold(code: string): boolean {
+/** The page's Option keys and the host's word: what dictation holds, and the only holds that are logged. */
+function isOptionHold(code: string): boolean {
 	return code === HOST_OPTION || code === "AltLeft" || code === "AltRight";
 }
 
@@ -69,12 +70,12 @@ export function logHostOptionProbeFailure(error: unknown): void {
 }
 
 function logHoldStart(code: string): void {
-	if (isLoggedHold(code)) heldKeyLog?.("hold started", { code });
+	if (isOptionHold(code)) heldKeyLog?.("hold started", { code });
 }
 
 /** Past the cap the hold was already given up on, whatever ends it now. */
 function logHoldEnd(code: string, since: number, now: number, reason: HoldEndReason): void {
-	if (!isLoggedHold(code)) return;
+	if (!isOptionHold(code)) return;
 	heldKeyLog?.("hold ended", { code, reason: now - since >= HELD_KEY_MAX_MS ? "cap" : reason, heldMs: now - since });
 }
 
@@ -232,6 +233,12 @@ export function dropHostOptionHold(): void {
 	if (since === undefined) return;
 	heldKeys.delete(HOST_OPTION);
 	logHoldEnd(HOST_OPTION, since, Date.now(), "poll-stop");
+}
+
+/** Whether Option is down now, by the page's word or the host's; a stuck one stops counting at {@link HELD_KEY_MAX_MS}. */
+export function isOptionHeld(now: number): boolean {
+	for (const [code, since] of heldKeys) if (isOptionHold(code) && now - since < HELD_KEY_MAX_MS) return true;
+	return false;
 }
 
 /** Whether a key pressed as work is still down, so the user is typing, dictating or shortcutting right now. */

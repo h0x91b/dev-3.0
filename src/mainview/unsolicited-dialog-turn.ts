@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { msUntilQuiet, msUntilReleaseQuiet } from "./user-input-activity";
+import { isOptionHeld, msUntilQuiet, msUntilReleaseQuiet } from "./user-input-activity";
 import { hostOptionAnswerPending, setHostOptionPolling } from "./host-option-poll";
 import { LAUNCH_DIALOG_MAX_WAIT_MS, LAUNCH_DIALOG_SHORT_PAUSE_MS, UNSOLICITED_DIALOG_IDLE_MS } from "../shared/agent-approval";
 
@@ -65,7 +65,8 @@ export function msUntilUserIdle(now: number = clock(), { includeAnswers = false 
  * Milliseconds until a dialog that started asking at `since` may take a free turn; 0 = now.
  * Unbounded: the full quiet window. Bounded: the full window first, then a short pause once
  * it has waited that long, then nothing at all past {@link LAUNCH_DIALOG_MAX_WAIT_MS} — except
- * that after a key held for 1 s or more (or any host-reported Option release) the full window applies from the release, whatever step or cap.
+ * that Option held keeps it off, and after a key held for 1 s or more (or any host-reported Option
+ * release) the full window applies from the release, whatever step or cap.
  * A non-zero answer is also when to look again: the next step can come before the quiet.
  */
 export function msUntilTurn(since: number, bounded: boolean, now: number = clock()): number {
@@ -73,12 +74,16 @@ export function msUntilTurn(since: number, bounded: boolean, now: number = clock
 	const waited = now - since;
 	// Dictation pastes its text a few seconds after the key is let go: the full window, short step and cap included.
 	const afterRelease = msUntilReleaseQuiet(idleMs, now);
-	if (waited >= LAUNCH_DIALOG_MAX_WAIT_MS) return afterRelease;
+	// A dictation of 15-30 s must not be cut by the cap; looking again soon makes the release start its window promptly.
+	if (waited >= LAUNCH_DIALOG_MAX_WAIT_MS) return isOptionHeld(now) ? OPTION_HELD_RECHECK_MS : afterRelease;
 	const shortStep = waited >= idleMs;
 	const untilQuiet = Math.max(afterRelease, msUntilQuiet(shortStep ? Math.min(idleMs, LAUNCH_DIALOG_SHORT_PAUSE_MS) : idleMs, now, { includeAnswers: false }));
 	if (untilQuiet === 0) return 0;
 	return Math.min(untilQuiet, Math.max(1, (shortStep ? LAUNCH_DIALOG_MAX_WAIT_MS : idleMs) - waited));
 }
+
+/** While Option is held past the cap there is nothing to count down to: ask again about as often as the host is polled. */
+const OPTION_HELD_RECHECK_MS = 500;
 
 /** The soonest any dialog waiting now may take a free turn; with none waiting, the plain quiet window. */
 function msUntilAnyTurn(now: number): number {

@@ -1,6 +1,6 @@
-Extended on 2026-12-22 by `decisions/2026/12/22/host-option-probe-holds-agent-dialogs.md`: after a key held for 1 s or more is released, and after any host-reported Option release, the full 15 s window applies from the release, whatever the short pause or the cap says.
+Extended on 2026-12-22 by `decisions/2026/12/22/host-option-probe-holds-agent-dialogs.md`: the 45 s cap does not open a launch while Option is held (up to the 3 min hold cap); after a key held for 1 s or more is released, and after any host-reported Option release, the full 15 s window applies from the release, whatever the short pause or the cap says.
 
-Extended on 2026-12-21 by `decisions/2026/12/18/held-key-counts-as-activity.md`: a key held down counts as input in both steps, so a launch opens under a held key only at the 45 s cap.
+Extended on 2026-12-21 by `decisions/2026/12/18/held-key-counts-as-activity.md`: a key held down counts as input in both steps, so a launch opens under a held key only at the 45 s cap (except Option, see the 2026-12-22 note).
 
 # Bound the quiet wait of agent launch dialogs
 

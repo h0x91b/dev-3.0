@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfirmHost, confirm } from "../confirm";
 import { I18nProvider } from "../i18n";
-import { resetUserInputActivity, userInput } from "../user-input-activity";
+import { HELD_KEY_MAX_MS, resetUserInputActivity, userInput } from "../user-input-activity";
 import { useEscapeKey } from "../hooks/useEscapeKey";
 import { useOverlayLayer } from "../utils/useOverlayLayer";
 import AgentRequestDialogScope from "../components/AgentRequestDialogScope";
@@ -571,7 +571,7 @@ describe("a launch request while the user keeps working in the app", () => {
 	});
 
 	it("treats a held key as no pause at all, so it opens under the key only at 45 s", () => {
-		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltLeft", altKey: true, bubbles: true })); });
+		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", bubbles: true })); });
 		render(<Probe id="launch" boundedWait />);
 		advance(LAUNCH_DIALOG_MAX_WAIT_MS - 100);
 		expect(screen.queryByRole("dialog")).toBeNull();
@@ -702,6 +702,36 @@ describe("a launch request after a held key is released", () => {
 		advance(LAUNCH_DIALOG_SHORT_PAUSE_MS - 100);
 		expect(screen.queryByRole("dialog")).toBeNull();
 		advance(200);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("is kept off past the 45 s cap while Option is held, and opens 15 s after its release", () => {
+		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { ...OPTION, altKey: true })); });
+		queuedAgentRequests.ids = ["launch"];
+		render(<Probe id="launch" boundedWait />);
+		advance(70_000);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(agentRequestsHeldForInput()).toEqual(["launch"]);
+		releaseOption();
+		advance(UNSOLICITED_DIALOG_IDLE_MS - 100);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(300);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("does not keep a launch off past the cap for an ordinary held key", () => {
+		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", bubbles: true })); });
+		render(<Probe id="launch" boundedWait />);
+		advance(LAUNCH_DIALOG_MAX_WAIT_MS + 600);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("gives up on a stuck Option at the 3 minute hold cap", () => {
+		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { ...OPTION, altKey: true })); });
+		render(<Probe id="launch" boundedWait />);
+		advance(HELD_KEY_MAX_MS - 1_000);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(1_000 + 600);
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 

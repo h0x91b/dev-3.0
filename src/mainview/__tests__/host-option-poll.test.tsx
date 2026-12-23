@@ -89,12 +89,27 @@ describe("a host that says Option is down", () => {
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
-	it("lets a launch dialog through at the 45 s cap when the release is lost and the host keeps saying down", async () => {
+	it("keeps a launch dialog off past the 45 s cap while the host says Option is down, then opens it 15 s after the release", async () => {
+		const host = hostOption(false);
+		click();
+		render(<Probe id="launch" boundedWait />);
+		for (let elapsed = 0; elapsed < 30_000; elapsed += 1_000) { await advance(1_000); click(); }
+		host.down = true;
+		await advance(40_000);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		host.down = false;
+		await advance(UNSOLICITED_DIALOG_IDLE_MS - 500);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		await advance(1_500);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
+	it("lets a launch dialog through only at the 3 minute hold cap when the release is lost and the host keeps saying down", async () => {
 		hostOption(true);
 		render(<Probe id="launch" boundedWait />);
-		await advance(LAUNCH_DIALOG_MAX_WAIT_MS - 1_000);
+		await advance(HELD_KEY_MAX_MS - 1_000);
 		expect(screen.queryByRole("dialog")).toBeNull();
-		await advance(1_000 + 100);
+		await advance(1_000 + 1_000);
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
@@ -159,9 +174,10 @@ describe("a host that says Option is down", () => {
 describe("when the host is asked", () => {
 	it("stopping the poll lets go of the hold without counting a release", async () => {
 		hostOption(true);
-		render(<Probe id="launch" boundedWait />);
+		const { rerender } = render(<Probe id="launch" boundedWait />);
 		await advance(LAUNCH_DIALOG_MAX_WAIT_MS + 100);
-		expect(screen.getByRole("dialog")).toBeInTheDocument();
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
+		rerender(<Probe id={null} />);
 		expect(isWorkKeyHeld(Date.now())).toBe(false);
 		expect(userInput.lastWorkInputAt).toBe(0);
 		expect(userInput.lastInputAt).toBe(0);

@@ -9,9 +9,9 @@ export const UNSOLICITED_DIALOG_IDLE_MS = 15_000;
 
 /**
  * A launch request's wait is bounded: once it has waited the idle window for a turn,
- * a pause this short is enough, and after {@link LAUNCH_DIALOG_MAX_WAIT_MS} it opens whatever
- * the user is doing, except that a released held key still gets the full window (see
- * `decisions/2026/12/22/host-option-probe-holds-agent-dialogs.md`).
+ * a pause this short is enough, and after {@link LAUNCH_DIALOG_MAX_WAIT_MS} it opens whatever the
+ * user is doing, except while Option is held and for the full window after a held key is released
+ * (`decisions/2026/12/22/host-option-probe-holds-agent-dialogs.md`).
  */
 export const LAUNCH_DIALOG_SHORT_PAUSE_MS = 2_000;
 export const LAUNCH_DIALOG_MAX_WAIT_MS = 45_000;

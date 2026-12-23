@@ -302,6 +302,16 @@ describe("startRendererHeartbeat", () => {
 			launch.unmount();
 		});
 
+		it("keeps naming a launch past its 45 s limit while Option is held", () => {
+			queuedAgentRequests.ids = ["req-1"];
+			window.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltLeft", altKey: true }));
+			const launch = renderHook(() => useUnsolicitedDialogTurn("req-1", true, false, { boundedWait: true }));
+			stop = startRendererHeartbeat("win-a");
+			act(() => { vi.advanceTimersByTime(70_000); });
+			expect(lastHeld()).toEqual(["req-1"]);
+			launch.unmount();
+		});
+
 		it("holds nothing that only waits behind another dialog, so an absent user's launch still approves itself", () => {
 			const onScreenDialog = renderHook(() => useUnsolicitedDialogTurn("confirm:1"));
 			expect(onScreenDialog.result.current).toBe(true);
