@@ -63,4 +63,11 @@ describe("the tool inspector tab (parity slice: inspector)", () => {
 		expect(output.children).toHaveLength(0);
 		expect(output.textContent).toBe("step 1\nstep 2");
 	});
+
+	it("keeps every frame at full height, so a long command scrolls the tab instead of being cut", () => {
+		detail({ name: "bash", args: { command: "cat <<'EOF'\nlong\nEOF" }, result: { text: "ok", isError: false } });
+		for (const name of ["Command", "Output"]) {
+			expect(screen.getByRole("heading", { name }).closest("section")).toHaveClass("shrink-0");
+		}
+	});
 });
