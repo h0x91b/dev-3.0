@@ -670,6 +670,9 @@ const ANSI_WARN = "\x1b[33m";
 const ANSI_DANGER = "\x1b[31m";
 const ANSI_RESET = "\x1b[0m";
 
+/** What `dev3 statusline` adds after the user's own Claude statusLine; `hidden` still records usage. */
+export type StatusLineSegmentMode = "usage" | "account" | "hidden";
+
 /**
  * Render the dev3 statusLine segment for a Claude snapshot, e.g.
  * "5h 12% ↻2h13m · 7d 81% ↻3d2h" — dim below the warn threshold, yellow ≥80%,

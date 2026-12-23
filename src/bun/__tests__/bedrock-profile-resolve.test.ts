@@ -109,6 +109,18 @@ describe("resolveCommandForAgent — AWS profile through the real launch path", 
 		expect(project.command).toContain(`--settings ${CLAUDE_STATUSLINE_SETTINGS_PATH}`);
 	});
 
+	it("the statusline settings pick the wrapper's flag, and hiding the segment wins over the account", async () => {
+		const statusLine = async (settings: Record<string, unknown>) => {
+			Object.assign(state.settings, settings);
+			await resolveCommandForAgent("claude-bedrock", "auto", ctx, { bedrockProfile: null });
+			return JSON.parse(readFileSync(CLAUDE_STATUSLINE_SETTINGS_PATH, "utf-8")).statusLine?.command;
+		};
+		expect(await statusLine({})).toMatch(/ statusline$/);
+		expect(await statusLine({ statusLineShowAccount: true })).toMatch(/ statusline --account$/);
+		expect(await statusLine({ statusLineHideUsage: true })).toMatch(/ statusline --capture-only$/);
+		expect(await statusLine({ agentRateLimitTracking: false })).toBeUndefined();
+	});
+
 	it("the picked profile wins over the preset's own envVars", async () => {
 		const r = await resolveCommandForAgent("claude-bedrock", "preset-env", ctx, { bedrockProfile: "og" });
 		expect(r.extraEnv.AWS_PROFILE).toBe("og-aws-claude-code");

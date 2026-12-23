@@ -14,7 +14,7 @@
  *      settings.json → user settings.json in $CLAUDE_CONFIG_DIR or ~/.claude), so injection never destroys
  *      an existing custom statusLine;
  *   3. append a compact usage segment (% used + time-to-reset per window,
- *      yellow ≥80%, red ≥95%).
+ *      yellow ≥80%, red ≥95%), unless `--capture-only` hides it.
  *
  * Never fails: any error degrades to printing whatever parts still work.
  * Works without the app running (statusLines outlive the app).
@@ -30,6 +30,7 @@ import { claudeConfigLocation, claudeDumpFilePath, claudeLoginDigest, explicitCl
 import { resolveDev3Home } from "../../shared/dev3-home";
 import {
 	type AgentRateLimitSnapshot,
+	type StatusLineSegmentMode,
 	formatStatusLineSegment,
 	hasReportedLimits,
 	isRateLimitSnapshotRecent,
@@ -131,7 +132,7 @@ export function runOriginalStatusLine(
 		}
 		return readCapped(outPath, ORIGINAL_STATUSLINE_MAX_OUTPUT).replace(/\s+$/, "");
 	} catch {
-		// original statusLine crashed/timed out — show only our segment
+		// original statusLine crashed: render without it
 		return "";
 	} finally {
 		// On Windows a leftover background job still holds the file (EBUSY); a stray temp dir is
@@ -286,7 +287,7 @@ async function recordClaudeStatusLine(payload: unknown, identity: AgentAccountId
 	}
 }
 
-export async function handleStatusLine(options: { account?: boolean } = {}): Promise<void> {
+export async function handleStatusLine(mode: StatusLineSegmentMode = "usage"): Promise<void> {
 	if (process.stdin.isTTY) {
 		process.stdout.write("dev3 statusline is an internal Claude Code statusLine wrapper; it expects the statusLine JSON on stdin.\n");
 		return;
@@ -308,8 +309,13 @@ export async function handleStatusLine(options: { account?: boolean } = {}): Pro
 	const original = process.env[STATUSLINE_NESTED_ENV] ? null : resolveOriginalStatusLine(projectDir);
 	const originalOut = original ? runOriginalStatusLine(original, raw, root?.workspace?.current_dir ?? projectDir) : "";
 
+	if (mode === "hidden") {
+		if (originalOut) process.stdout.write(`${originalOut}\n`);
+		return;
+	}
+
 	const usage = formatStatusLineSegment(displayed, Date.now());
-	const account = options.account ? statusLineAccountLabel(process.env, homedir(), process.cwd(), resolveDev3Home(), identity) : null;
+	const account = mode === "account" ? statusLineAccountLabel(process.env, homedir(), process.cwd(), resolveDev3Home(), identity) : null;
 	const segment = [account, usage].filter(Boolean).join(" · ");
 
 	const combined = originalOut && segment ? `${originalOut} ${segment}` : originalOut || segment;

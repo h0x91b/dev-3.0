@@ -1,3 +1,4 @@
+import type { GlobalCliSettingKey } from "../../shared/global-cli-settings";
 import { normalizeSimplifiedInterface } from "../../shared/simplified-interface";
 import { normalizeAutoHibernateMinutes, normalizeAutoHibernateConfirmMinutes } from "../../shared/auto-hibernate";
 import { recordAutoHibernatePolicyChange } from "../task-activity";
@@ -525,6 +526,22 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 	}
 	getPushMessage()?.("globalSettingsUpdated", next);
 	log.info("← saveGlobalSettings done");
+}
+
+/** One `dev3 settings set`: queued with the Settings screen's saves and pushed, so an open Settings screen follows. */
+export function setGlobalCliSetting(key: GlobalCliSettingKey, value: boolean): Promise<{ previous: boolean; value: boolean }> {
+	return serializeSettingsWrite(async () => {
+		// A corrupt settings.json loads as defaults; saving those would erase it.
+		if (!readSettingsFileStrict()) throw new Error("settings.json is unreadable; not overwriting it");
+		const stored = await loadSettings();
+		const previous = stored[key] === true;
+		if (previous !== value) {
+			const next: GlobalSettings = { ...stored, [key]: value };
+			await saveSettings(next);
+			getPushMessage()?.("globalSettingsUpdated", next);
+		}
+		return { previous, value };
+	});
 }
 
 async function allProjectsForLogs(): Promise<Project[]> {

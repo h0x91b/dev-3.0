@@ -33,16 +33,20 @@ export function isProjectCliSettingKey(key: string): key is ProjectCliSettingKey
 const TRUE_WORDS = new Set(["on", "true", "yes", "1"]);
 const FALSE_WORDS = new Set(["off", "false", "no", "0"]);
 
+/** The boolean an on/off word means, or an Error naming what `key` accepts. */
+export function parseOnOff(key: string, raw: string): boolean | Error {
+	const word = raw.trim().toLowerCase();
+	if (TRUE_WORDS.has(word)) return true;
+	if (FALSE_WORDS.has(word)) return false;
+	return new Error(`${key} takes on or off, not "${raw}"`);
+}
+
 /** The typed value for `key`, or an Error naming what the key accepts. */
 export function parseProjectCliSettingValue(key: ProjectCliSettingKey, raw: string): ProjectCliSettingValue | Error {
 	const spec = PROJECT_CLI_SETTINGS[key];
-	const word = raw.trim().toLowerCase();
-	if (spec.kind === "boolean") {
-		if (TRUE_WORDS.has(word)) return true;
-		if (FALSE_WORDS.has(word)) return false;
-		return new Error(`${key} takes on or off, not "${raw}"`);
-	}
+	if (spec.kind === "boolean") return parseOnOff(key, raw);
 	if (spec.kind === "enum") {
+		const word = raw.trim().toLowerCase();
 		const values: readonly string[] = spec.values;
 		return values.includes(word) ? word : new Error(`${key} takes ${values.join(" or ")}, not "${raw}"`);
 	}

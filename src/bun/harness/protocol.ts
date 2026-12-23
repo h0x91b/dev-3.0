@@ -13,6 +13,7 @@ import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, Ha
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import type { HarnessContextBudget, WindowSource } from "../../shared/harness-context-budget";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
+import type { HarnessProgressCadence } from "../../shared/harness-progress";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 import type { HarnessContextPart } from "../../shared/harness-context";
 import type { HarnessContextChoices } from "../../shared/harness-context-choices";
@@ -102,6 +103,10 @@ export interface HarnessTurnRequest {
 	handoffSummary?: string;
 	/** The user's response style: sent as a conversation message when the context lacks it (`responseStyleExtension`). Omitted: none is sent. */
 	responseStyle?: HarnessResponseStyle;
+	/** How often a long turn tells the user what it is doing (`progress.ts`). Omitted: no rules and no reminder. */
+	progress?: HarnessProgressCadence;
+	/** The turn keeps the rules, so its prompt stays the same, but its calls remind the agent of nothing. */
+	progressReminders?: false;
 	/** The agent's open and newly dismissed questions (`questionNoteExtension`). Omitted: no note. */
 	questionNote?: HarnessQuestionNote;
 	/** pi's `defaultTools` setting, e.g. `["+codemode"]`. */
