@@ -35,6 +35,8 @@ which one pays. There was no Auto: usage was measured only for terminal agents' 
 - **Auto promises a subscription at every turn.** `accountPick.subscriptionAccountId` records it, `run-start` keeps it for
   a retry or planned resume, and the worker checks it again, for subagents' models too. The same provider signed in with
   an API key is refused. The promise ends when the user picks a model without a subscription, or another account, by hand.
+- **A subagent is checked as it starts**, which may be after its parent's turn ended (`async-subagents.md`). Refused, it
+  sends nothing; its result waits, and so does the turn it would wake.
 
 ## Risks
 

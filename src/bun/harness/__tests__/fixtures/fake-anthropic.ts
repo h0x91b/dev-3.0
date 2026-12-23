@@ -7,6 +7,8 @@
 /** What `GET /v1/models` answers for one credential. */
 export type FakeModelList = string[] | { status: number } | "hang" | "malformed";
 
+export type FakeReply = string | { name: string; input: object }[];
+
 export interface FakeAnthropic {
 	baseUrl: string;
 	/** By credential (an API key or a bearer token). */
@@ -16,19 +18,29 @@ export interface FakeAnthropic {
 	/** By credential: the headers its generations answer with, and a status that refuses them. */
 	answers: Record<string, { status?: number; headers: Record<string, string> }>;
 	messages: { credential: string; bearer: boolean; model: string }[];
+	/** What a generation answers instead of "answered": tool calls or a text, by the conversation it carries. */
+	script?: (messages: { role: string; text: string }[]) => Promise<FakeReply | undefined>;
 	/** Per generation, every system text it carried, in order: the `system` field, then each `system` message. */
 	system: string[][];
 	listed: { credential: string; bearer: boolean }[];
 	stop(): void;
 }
 
-const SSE = (model: string) =>
+const SSE = (model: string, reply: FakeReply = "answered") =>
 	[
 		{ type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 5, output_tokens: 1 } } },
-		{ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
-		{ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "answered" } },
-		{ type: "content_block_stop", index: 0 },
-		{ type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 2 } },
+		...(typeof reply === "string"
+			? [
+					{ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+					{ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: reply } },
+					{ type: "content_block_stop", index: 0 },
+				]
+			: reply.flatMap(({ name, input }, index) => [
+					{ type: "content_block_start", index, content_block: { type: "tool_use", id: `toolu_${crypto.randomUUID().slice(0, 8)}`, name, input: {} } },
+					{ type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: JSON.stringify(input) } },
+					{ type: "content_block_stop", index },
+				])),
+		{ type: "message_delta", delta: { stop_reason: typeof reply === "string" ? "end_turn" : "tool_use", stop_sequence: null }, usage: { output_tokens: 2 } },
 		{ type: "message_stop" },
 	]
 		.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
@@ -62,7 +74,8 @@ export function startFakeAnthropic(): FakeAnthropic {
 			if (own?.status) return Response.json({ type: "error", error: { type: "rate_limit_error", message: "This request would exceed your account's rate limit." } }, { status: own.status, headers: own.headers });
 			const status = fake.denied[model];
 			if (status) return Response.json({ type: "error", error: { type: status === 404 ? "not_found_error" : "permission_error", message: `model: ${model}` } }, { status });
-			return new Response(SSE(model), { headers: { ...own?.headers, "content-type": "text/event-stream" } });
+			const reply = await fake.script?.((messages ?? []).map(({ role, content }) => ({ role, text: textOf(content) })));
+			return new Response(SSE(model, reply), { headers: { ...own?.headers, "content-type": "text/event-stream" } });
 		},
 	});
 	return Object.assign(fake, { baseUrl: `http://127.0.0.1:${server.port}`, stop: () => void server.stop(true) });

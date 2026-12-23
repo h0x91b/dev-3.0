@@ -2623,6 +2623,7 @@ describe("a model whose provider the account no longer has", () => {
 		defaults: Record<"settingsModel" | "startupModel" | "noModel", Paid>;
 		chats: Record<"first" | "next" | "restarted" | "retried" | "signedInAgain" | "keyOfTheSameProvider", Paid>;
 		auto: { first: Paid; signedOut: Paid; onKey: { send: Paid; retry: Paid; wake: string }; worker: object; modeKeepsAuto: boolean; byHand: object; codex: Paid; codexToOpenai: Paid; codexToKey: Paid };
+		children: Record<string, object>;
 	}>("account-provider-gone");
 	const signedOut = (provider: string) => expect.stringMatching(new RegExp(`^nothing: This account is not signed in to ${provider}`));
 	const needsPlan = expect.stringMatching(/no (Claude|ChatGPT \(Codex\)) subscription signed in now/);
@@ -2652,6 +2653,24 @@ describe("a model whose provider the account no longer has", () => {
 			worker: { outcome: "error", error: expect.stringContaining("on a subscription only"), sent: 0 },
 			modeKeepsAuto: true, byHand: { auto: false, mode: "dev3-ask-changes", send: ["claudeKey"] },
 			codex: ["codex"], codexToOpenai: ["chatgpt"], codexToKey: needsPlan,
+		});
+	});
+
+	it("starts a subagent that waited past its parent's end on the subscription, and still asks for it", () => {
+		expect(gone().children.plan).toEqual({
+			queued: ["first:running", "second:queued"], sent: ["claude"], second: { outcome: "settled" }, question: { from: "second", ranUnasked: false }, ran: true,
+			kept: [], heard: ["first", "second"], mode: "dev3-ask-changes",
+		});
+	});
+
+	it.each([
+		["sameProviderKey", "on a subscription only"],
+		["otherKey", "on a subscription only"],
+		["pinOtherKey", "not signed in for this account"],
+	])("sends nothing for a waiting subagent, nor for the turn its result wakes, once the subscription is gone (%s), and loses no result", (left, error) => {
+		expect(gone().children[left]).toEqual({
+			queued: ["first:running", "second:queued"], sent: [], second: { outcome: "error", error: expect.stringContaining(error) }, question: null, ran: false,
+			kept: ["first", "second"], heard: ["first", "second"], mode: "dev3-ask-changes",
 		});
 	});
 });

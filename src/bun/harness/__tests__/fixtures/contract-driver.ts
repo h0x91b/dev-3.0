@@ -4130,7 +4130,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const pushes: HarnessConversationEvent[] = [];
 		const running: HarnessAccountWorker[] = [];
 		/** dev3 as it starts: its workers read the sign-ins afresh. */
-		const host = () => {
+		const host = (subagentLimits?: ConversationDeps["subagentLimits"]) => {
 			const workers = new Map<string, HarnessAccountWorker>();
 			const store = (ids: { taskId: string }, change: (task: Row) => Partial<Row>, leavesAuto = false) => {
 				const task = tasks.get(ids.taskId) as Row;
@@ -4158,6 +4158,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				turnStatus: async (_ids, change) => void (change.kind === "ended" && change.error && cardErrors.push(change.error)),
 				reconcile: async () => {},
 				liveTask: async (ids) => tasks.get(ids.taskId) ?? null,
+				subagentLimits,
 			});
 		};
 		const cardErrors: string[] = [];
@@ -4259,8 +4260,72 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const codexToOpenai = await send(gptTask);
 			signIn(gpt, ["openaiKey"]);
 			const codexToKey = await send(gptTask);
+
+			/**
+			 * One slot for two children in Ask mode: `second` starts only once its parent's turn is over. `left` is what the
+			 * account is signed in with by then.
+			 */
+			const deferredChild = async (from: "auto" | "pin", left: Kind[]) => {
+				const id = account(["claude", "acmeKey"]);
+				const asks = `dev3-ask-changes|model=anthropic/${OPUS}`;
+				const chatTask = from === "auto" ? await auto(id, "anthropic") : row({ accountId: id });
+				chatTask.configId = asks;
+				const file = join(worktree, `${chatTask.id}.txt`);
+				const release = Promise.withResolvers<void>();
+				claude.script = async (messages) => {
+					const first = messages.find(({ role }) => role === "user")?.text ?? "";
+					const step = messages.filter(({ role }) => role === "assistant").length;
+					if (first.includes("PARENT")) return step === 0 ? ["first", "second"].map((label) => ({ name: "subagent", input: { task: `CHILD ${label}`, label } })) : "noted";
+					if (first.includes("CHILD first")) await release.promise;
+					return first.includes("CHILD second") && step === 0 ? [{ name: "bash", input: { command: `echo ran >> ${file}` } }] : "done";
+				};
+				const on = host({ running: 1 });
+				const records = () => readLedger(harnessTaskDataDir(join(workDir, "gone-home"), project, chatTask.id));
+				const ends = () => records().flatMap((record) => (record.type === "subagent-ended" ? [record.details] : []));
+				const runs = () => records().filter((record) => record.type === "run-end").length;
+				claude.messages.length = 0;
+				await on.send(project, chatTask, "PARENT");
+				await waitFor(() => runs() === 1, "the parent's end beside its children");
+				const queued = (await on.conversation(project, chatTask)).subagents?.active.map((child) => `${child.label}:${child.state}`);
+				const before = claude.messages.length;
+				signIn(id, left);
+				release.resolve();
+				const asked = () => pushes.flatMap((push) => (push.taskId === chatTask.id && push.kind === "approval" && push.approval ? [push.approval] : []));
+				await waitFor(() => ends().length === 2 || asked().length > 0, "the second child's end or question");
+				let question: { from?: string; ranUnasked: boolean } | null = null;
+				if (asked().length) {
+					const [approval] = asked();
+					question = { from: approval.subagent?.label, ranUnasked: existsSync(file) };
+					await on.decide(project, chatTask, { parkedAt: approval.parkedAt, argsHashes: approval.calls.map((call) => call.argsHash) }, true);
+					await waitFor(() => ends().length === 2, "the second child's end");
+				}
+				// The results wake the parent, which pays the same way or not at all.
+				await Bun.sleep(1_000);
+				const sent = claude.messages.slice(before).map(({ credential }) => paidBy(credential));
+				const view = await on.conversation(project, chatTask);
+				const kept = view.subagents?.results.map((part) => part.subagent.label) ?? [];
+				signIn(id, ["claude", "acmeKey"]);
+				const woken = runs();
+				if (kept.length) {
+					await host().send(project, chatTask, "go on");
+					await waitFor(() => runs() > woken, "the turn that brings the results");
+				}
+				const after = await host().conversation(project, chatTask);
+				claude.script = undefined;
+				return {
+					queued, sent: [...new Set(sent)], second: ends().filter((end) => end.label === "second").map((end) => ({ outcome: end.outcome, ...(end.error ? { error: end.error } : {}) }))[0],
+					question, ran: existsSync(file), kept, heard: after.messages.flatMap((message) => (message.role === "user" ? (message.parts ?? []).flatMap((part) => (part.kind === "subagent" ? [part.subagent.label] : [])) : [])).sort(),
+					mode: chatTask.configId?.split("|")[0],
+				};
+			};
+			const children = {
+				plan: await deferredChild("auto", ["claude", "acmeKey"]),
+				sameProviderKey: await deferredChild("auto", ["claudeKey"]),
+				otherKey: await deferredChild("auto", ["acmeKey"]),
+				pinOtherKey: await deferredChild("pin", ["acmeKey"]),
+			};
 			return {
-				pins, defaults, chats,
+				pins, defaults, chats, children,
 				auto: { first: autoFirst, signedOut, onKey, worker: { outcome: direct.outcome, error: direct.error, sent: sentDirect }, modeKeepsAuto, byHand, codex, codexToOpenai, codexToKey },
 			};
 		} finally {

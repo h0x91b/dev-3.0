@@ -2,7 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import type { HarnessAutoPreview } from "../../../shared/harness-usage";
-import type { LaunchVariant } from "../../../shared/types";
+import type { FavoriteAgentConfig, LaunchVariant } from "../../../shared/types";
 import { DEV3_AGENT } from "../../../shared/dev3-agent";
 
 const rpc = vi.hoisted(() => ({
@@ -38,7 +38,7 @@ const usage = (accountId: string, percent: number, state: "room" | "full" = "roo
 const autoPick: HarnessAutoPreview = { ok: true, accountId: "claude", label: "Claude", basis: "usage", reason: { code: "lowest-short", short: 12, nextShort: 70 } as never, accounts: [usage("mixed", 70), usage("claude", 12)] };
 
 let variant: LaunchVariant;
-function Launch({ start, showMode, needsImages }: { start: LaunchVariant; showMode?: boolean; needsImages?: boolean }) {
+function Launch({ start, showMode, needsImages, favorites }: { start: LaunchVariant; showMode?: boolean; needsImages?: boolean; favorites?: FavoriteAgentConfig[] }) {
 	const [row, setRow] = useState(start);
 	variant = row;
 	return (
@@ -55,6 +55,7 @@ function Launch({ start, showMode, needsImages }: { start: LaunchVariant; showMo
 				onThinkingLevelChange={(harnessThinkingLevel) => setRow((prev) => ({ ...prev, harnessThinkingLevel }))}
 				{...(showMode === undefined ? {} : { showMode })}
 				{...(needsImages === undefined ? {} : { needsImages })}
+				{...(favorites ? { showFavorites: true, favorites, onToggleFavorite: () => {} } : {})}
 			/>
 		</I18nProvider>
 	);
@@ -126,6 +127,47 @@ describe("Dev3AccountField", () => {
 		await user.click(within(panel).getByText("other@example.test", { exact: false }));
 		expect(variant).toEqual({ agentId: DEV3_AGENT.id, configId: "dev3-ask-changes|model=openai-codex/gpt-6.2", accountId: "codex", harnessThinkingLevel: "high" });
 		expect(screen.queryByTestId("dev3-account-problem")).toBeNull();
+	});
+
+	describe("a clicked favorite", () => {
+		const GPT_CODEX = { ...GPT, provider: "openai-codex" };
+		const key = { id: "key", label: "Key", createdAt: 5, signIns: [signIn("openai", "api_key")] };
+		const second = { ...codex, id: "codex-2", label: "Second" };
+		const favorite = (configId: string): FavoriteAgentConfig => ({ agentId: DEV3_AGENT.id, configId, uses: 1, lastUsedAt: 1, harnessThinkingLevel: "high" });
+		const click = async (from: Partial<LaunchVariant>, configId: string, accounts: { id: string }[]) => {
+			const user = userEvent.setup();
+			serveAccounts(accounts, accounts[0].id);
+			rpc.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => ({ ...models, key: [GPT], "codex-2": [GPT_CODEX] })[accountId]);
+			render(<Launch start={start(from)} favorites={[favorite(configId)]} />);
+			await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalledTimes(accounts.length));
+			await act(async () => {});
+			await user.click(screen.getByRole("button", { name: "Favorites" }));
+			await user.click(await screen.findByRole("menuitemradio", { name: /GPT-6\.2/ }));
+			return user;
+		};
+
+		it.each(["openai", "openai-codex"])("saved under %s goes to the one subscription that has the model, as that account keys it, with its own Ask", async (provider) => {
+			await click({ accountId: "claude", configId: "dev3-never-ask|model=anthropic/claude-opus-5-6" }, `dev3-ask-changes|model=${provider}/gpt-6.2`, [claude, codex, key]);
+			expect(variant).toEqual({ agentId: DEV3_AGENT.id, configId: "dev3-ask-changes|model=openai-codex/gpt-6.2", accountId: "codex", harnessThinkingLevel: "high" });
+		});
+
+		it("stays on a key the launch already runs on", async () => {
+			await click({ accountId: "key", configId: gptConfig }, "dev3-never-ask|model=openai-codex/gpt-6.2", [codex, key]);
+			expect(variant).toMatchObject({ accountId: "key", configId: "dev3-never-ask|model=openai/gpt-6.2" });
+		});
+
+		it("asks who pays when several subscriptions could", async () => {
+			await click({ accountId: "claude" }, "dev3-ask-changes|model=openai-codex/gpt-6.2", [claude, codex, second, key]);
+			expect(variant).toMatchObject({ accountId: "unpicked", configId: "dev3-ask-changes|model=openai-codex/gpt-6.2" });
+		});
+
+		it("never starts on an API key until the key is picked by hand", async () => {
+			const user = await click({ accountId: "claude" }, "dev3-ask-changes|model=openai-codex/gpt-6.2", [claude, key]);
+			expect(variant.accountId).toBe("unpicked");
+			expect(screen.getByTestId("dev3-account-problem")).toHaveTextContent("Choose who pays for GPT-6.2.");
+			await user.click(within(await openPanel(user)).getByText("Key"));
+			expect(variant).toEqual({ agentId: DEV3_AGENT.id, configId: "dev3-ask-changes|model=openai/gpt-6.2", accountId: "key", harnessThinkingLevel: "high" });
+		});
 	});
 
 	it("never moves onto an API key by itself", async () => {
