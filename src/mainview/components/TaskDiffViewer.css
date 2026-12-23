@@ -411,7 +411,8 @@
 	border-radius: 0.625rem;
 	box-shadow: 0 0 0 1px rgb(var(--border-default) / 0.55);
 }
-.dev3-reply-md .dev3-reply-table-scroll {
+/* The child selector outranks the task description rule that squares this box. */
+.dev3-reply-md .dev3-reply-table > .dev3-reply-table-scroll {
 	overflow-x: auto;
 	border-radius: inherit;
 }
@@ -464,7 +465,7 @@
 }
 .dev3-reply-md .dev3-reply-table td:not([data-short]) {
 	min-width: 20ch;
-	max-width: 36ch;
+	max-width: 72ch;
 }
 /* A lone prose column next to short values gives way further, so an "almost fits" table fits. */
 .dev3-reply-md .dev3-reply-table table[data-prose-columns="1"] td:not([data-short]) {
