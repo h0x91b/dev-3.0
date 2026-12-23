@@ -5,6 +5,7 @@ import { tmux, PEEK_PANE_FORMAT, PANE_SPLIT_LAYOUT_FORMAT, DEFAULT_TMUX_SOCKET }
 import { nativeTaskPanesState } from "./native-task-panes";
 import { discoverPeerSockets } from "./instance-broadcast";
 import { readLiveDevServerNames } from "./rpc-handlers/tmux-pty/dev-servers";
+import { liveAgentPaneIds } from "./scheduled-message-author";
 
 export async function readAutoHibernateOutputAt(task: Task): Promise<number | null> {
 	// Instance-local clocks cannot prove idleness while another app is running.
@@ -28,4 +29,12 @@ export async function readAutoHibernateOutputAt(task: Task): Promise<number | nu
 	});
 	if (panes.length !== 1 || panes[0].paneId !== layout[0].paneId || panes.some(pane => !Number.isFinite(pane.windowActivity) || pane.windowActivity <= 0)) return null;
 	return Math.max(...panes.map(pane => pane.windowActivity * 1000));
+}
+
+// The pane tag and the recorded agent command outlive the agent: its shell stays, silent.
+// Only the process table tells the two apart, so unknown counts as no live agent.
+export async function hasSoleLiveAgent(task: Task): Promise<boolean> {
+	try {
+		return (await liveAgentPaneIds(task))?.length === 1;
+	} catch { return false; }
 }

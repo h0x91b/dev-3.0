@@ -1,5 +1,5 @@
 import type { AutoHibernateSuggestion } from "../shared/auto-hibernate";
-import { readAutoHibernateOutputAt } from "./auto-hibernate-activity";
+import { hasSoleLiveAgent, readAutoHibernateOutputAt } from "./auto-hibernate-activity";
 import { AutoHibernateScheduler } from "./auto-hibernate-scheduler";
 import { loadAutoHibernateSnoozes, saveAutoHibernateSnoozes } from "./auto-hibernate-snoozes";
 import * as data from "./data";
@@ -26,6 +26,7 @@ export function startAutoHibernate(): void {
 			))).flat();
 		},
 		outputAt: readAutoHibernateOutputAt,
+		agentAlive: hasSoleLiveAgent,
 		hibernate: async (project, task, inactivity, timed, authorized) => {
 			const updated = await dispatchGuardedLifecycleEvent(project.id, task.id,
 				{ type: "hibernateRequested", inactivity }, async current => authorized() && await confirmAutoHibernate(current, inactivity) && authorized());

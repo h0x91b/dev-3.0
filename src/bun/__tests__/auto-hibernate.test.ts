@@ -29,6 +29,7 @@ beforeEach(() => {
 		minutes: async () => minutes,
 		tasks: async () => [{ project, task }],
 		outputAt: vi.fn(async () => output),
+		agentAlive: vi.fn(async () => true),
 		hibernate: vi.fn(async () => {}),
 		loadSnoozes: async () => new Map(storedSnoozes),
 		saveSnoozes: async snoozes => { storedSnoozes = new Map(snoozes); },
@@ -464,6 +465,53 @@ describe("automatic hibernation", () => {
 		await tick;
 		expect(authorization).toBe(false);
 		expect(scheduler.getSuggestion()?.held).toBe(true);
+	});
+
+	describe("agent liveness", () => {
+		it("does not suggest an idle task whose agent has exited", async () => {
+			vi.mocked(deps.agentAlive).mockResolvedValue(false);
+			now += 10 * MINUTE;
+			await scheduler.tick();
+			expect(deps.agentAlive).toHaveBeenCalledWith(task);
+			expect(scheduler.getSuggestion()).toBeNull();
+		});
+
+		it("does not probe processes before the idle threshold", async () => {
+			await scheduler.tick();
+			now += 9 * MINUTE - 1;
+			await scheduler.tick();
+			expect(deps.agentAlive).not.toHaveBeenCalled();
+		});
+
+		it("keeps the idle clock across a transient negative answer", async () => {
+			vi.mocked(deps.agentAlive).mockResolvedValueOnce(false);
+			now += 10 * MINUTE;
+			await scheduler.tick();
+			expect(scheduler.getSuggestion()).toBeNull();
+			now++;
+			await scheduler.tick();
+			expect(scheduler.getSuggestion()?.tasks).toHaveLength(1);
+		});
+
+		it("withdraws a pending suggestion when the agent exits", async () => {
+			now += 10 * MINUTE;
+			await scheduler.tick();
+			expect(scheduler.getSuggestion()?.tasks).toHaveLength(1);
+			vi.mocked(deps.agentAlive).mockResolvedValue(false);
+			await scheduler.tick();
+			expect(scheduler.getSuggestion()).toBeNull();
+			expect(deps.hibernate).not.toHaveBeenCalled();
+		});
+
+		it("does not hibernate on confirmation after the agent has exited", async () => {
+			now += 10 * MINUTE;
+			await scheduler.tick();
+			const id = scheduler.getSuggestion()!.id;
+			vi.mocked(deps.agentAlive).mockResolvedValue(false);
+			await scheduler.respond({ id, action: "hibernate", taskIds: [task.id] });
+			expect(deps.hibernate).not.toHaveBeenCalled();
+			expect(scheduler.getSuggestion()).toBeNull();
+		});
 	});
 
 	it("rechecks activity, policy and task state before a queued hibernation", () => {

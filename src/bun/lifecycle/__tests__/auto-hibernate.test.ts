@@ -3,14 +3,14 @@ import type { Project, Task } from "../../../shared/types";
 
 vi.mock("../../data", () => ({ getProject: vi.fn(), getTask: vi.fn() }));
 vi.mock("../../settings", () => ({ loadSettings: vi.fn(async () => ({ autoHibernateMinutes: 10 })) }));
-vi.mock("../../auto-hibernate-activity", () => ({ readAutoHibernateOutputAt: vi.fn() }));
+vi.mock("../../auto-hibernate-activity", () => ({ readAutoHibernateOutputAt: vi.fn(), hasSoleLiveAgent: vi.fn() }));
 vi.mock("../executor", () => ({ executeLifecycleEffect: vi.fn(async () => ({})), launchLifecycleColumnAgent: vi.fn() }));
 vi.mock("../../preparation-runtime", () => ({ forgetTaskPreparation: vi.fn(), markTaskPreparationCancelled: vi.fn() }));
 vi.mock("../../claude-session-watch", () => ({ claudeSessionWatches: { close: vi.fn(), forgetTask: vi.fn() } }));
 vi.mock("../../rpc-handlers/shared", () => ({ log: { warn: vi.fn(), error: vi.fn() } }));
 
 import * as data from "../../data";
-import { readAutoHibernateOutputAt } from "../../auto-hibernate-activity";
+import { hasSoleLiveAgent, readAutoHibernateOutputAt } from "../../auto-hibernate-activity";
 import { executeLifecycleEffect } from "../executor";
 import { dispatchGuardedLifecycleEvent, _resetLifecycleActorsForTest } from "../service";
 import { confirmAutoHibernate } from "../../auto-hibernate-guard";
@@ -25,6 +25,7 @@ beforeEach(() => {
 	vi.spyOn(Date, "now").mockReturnValue(now);
 	vi.mocked(data.getProject).mockResolvedValue({ id: "project" } as Project);
 	vi.mocked(data.getTask).mockResolvedValue(task);
+	vi.mocked(hasSoleLiveAgent).mockResolvedValue(true);
 });
 
 afterEach(async () => {
@@ -48,6 +49,16 @@ describe("automatic hibernation actor recheck", () => {
 		await dispatchGuardedLifecycleEvent("project", task.id,
 			{ type: "hibernateRequested", inactivity: { lastActivityAt, timeoutMinutes: 10 } },
 			current => confirmAutoHibernate(current, { lastActivityAt, timeoutMinutes: 10 }));
+		expect(executeLifecycleEffect).not.toHaveBeenCalled();
+	});
+
+	it("cancels teardown if the agent has exited although its output is still old", async () => {
+		vi.mocked(readAutoHibernateOutputAt).mockResolvedValue(lastActivityAt);
+		vi.mocked(hasSoleLiveAgent).mockResolvedValue(false);
+		await dispatchGuardedLifecycleEvent("project", task.id,
+			{ type: "hibernateRequested", inactivity: { lastActivityAt, timeoutMinutes: 10 } },
+			current => confirmAutoHibernate(current, { lastActivityAt, timeoutMinutes: 10 }));
+		expect(hasSoleLiveAgent).toHaveBeenCalledWith(task);
 		expect(executeLifecycleEffect).not.toHaveBeenCalled();
 	});
 

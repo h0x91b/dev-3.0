@@ -8,6 +8,7 @@ export interface AutoHibernateDependencies {
 	confirmMinutes(): Promise<number | undefined>;
 	tasks(): Promise<Array<{ project: Project; task: Task }>>;
 	outputAt(task: Task): Promise<number | null>;
+	agentAlive(task: Task): Promise<boolean>;
 	hibernate(project: Project, task: Task, inactivity: { lastActivityAt: number; timeoutMinutes: number }, timed: boolean, authorized: () => boolean): Promise<void>;
 	changed(suggestion: AutoHibernateSuggestion | null): void;
 	loadSnoozes(): Promise<AutoHibernateSnoozes>;
@@ -122,7 +123,10 @@ export class AutoHibernateScheduler {
 					this.snoozed.delete(task.id);
 					snoozesChanged = true;
 				} else if (snoozed && now < snoozed.until) continue;
-				if (now - lastActivityAt >= minutes * 60_000) candidates.push({ project, task, lastActivityAt, timeoutMinutes: minutes });
+				// A false answer keeps the idle clock: one failed process probe must not cost a new window.
+				if (now - lastActivityAt >= minutes * 60_000 && await this.deps.agentAlive(task)) {
+					candidates.push({ project, task, lastActivityAt, timeoutMinutes: minutes });
+				}
 			} catch (error) {
 				this.observed.set(task.id, this.deps.now());
 				this.deps.onError(error);
