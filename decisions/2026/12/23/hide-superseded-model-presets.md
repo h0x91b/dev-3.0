@@ -21,11 +21,12 @@ Two exceptions to the filter:
 
 GPT-5.6 Terra is the second newest Terra but is hidden too: OpenAI retired it in Codex in favour of GPT-6.1 Terra, which dev3 now ships. The Codex Plan presets moved from GPT-6 Sol to GPT-6.2 Sol, and the factory AI Review from Opus 5 to Opus 5.6.
 
+On Bedrock, an AI Review nobody configured stays on Opus 5, the previous default: AWS may refuse Opus 5.6 to an account without its data-retention terms, and dev3 cannot see that. Japan never had an Opus 5 profile, so it runs Opus 4.8 (`defaultReviewConfigId` in `src/shared/review-default.ts`). A model the user mapped to their own Bedrock id counts as served, and a saved pick is never replaced. The old stamped default `claude-bypass-sonnet` is now read as an empty id, "never chosen", instead of being rewritten to a fixed preset. Project Settings shows the same default, because saving any setting there stores it.
+
 ## Risks
 
 - A new model does not push the oldest one out by itself: whoever adds it edits `SUPERSEDED_MODELS`. `superseded-models.test.ts` pins the offered list, so the change cannot go unnoticed.
 - A project that saved AI Review on Opus 5 keeps it. A saved pick and a saved default look the same.
-- A project that never configured AI Review now runs it on Opus 5.6, which fails on Bedrock in the EU until another preset is picked.
 
 ## Alternatives considered
 

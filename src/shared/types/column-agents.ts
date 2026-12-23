@@ -5,13 +5,14 @@ import type { TaskType } from "./task-type";
 
 export interface ColumnAgentConfig {
 	agentId: string; // e.g. "builtin-claude"
-	configId: string; // e.g. "claude-auto-opus56-xhigh"
+	configId: string; // e.g. "claude-auto-opus56-xhigh"; empty in AI Review = never chosen, follow the default
 	prompt: string; // prompt sent to the agent
 	/** AWS profile entry for a Bedrock agent; absent → the agent's default, null → none. */
 	bedrockProfile?: string | null;
 }
 
-/** Agent + preset the "AI Review" column runs when a project never configured one. */
+/** Agent + preset the "AI Review" column runs when a project never configured one. Read the preset through
+ *  `defaultReviewConfigId`: Bedrock has its own default. */
 export const DEFAULT_REVIEW_AGENT_ID = "builtin-claude";
 export const DEFAULT_REVIEW_CONFIG_ID = "claude-auto-opus56-xhigh";
 

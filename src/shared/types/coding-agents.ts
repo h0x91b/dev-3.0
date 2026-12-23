@@ -1,4 +1,4 @@
-import { DEFAULT_REVIEW_AGENT_ID, DEFAULT_REVIEW_CONFIG_ID, type ColumnAgentConfig } from "./column-agents";
+import { DEFAULT_REVIEW_AGENT_ID, type ColumnAgentConfig } from "./column-agents";
 import type { LlmProvider, ProviderConfig } from "./model-routing";
 import type { HarnessThinkingLevel } from "../harness-conversation";
 
@@ -761,12 +761,12 @@ export function remapColumnAgents(
 	const out: Record<string, ColumnAgentConfig> = {};
 	for (const [column, config] of Object.entries(agents)) {
 		// "claude-bypass-sonnet" was the hardcoded review default the UI stamped onto
-		// every save, so it marks "never chosen" rather than a preference — it follows
-		// the current default instead of the generic successor mapping.
+		// every save, so it marks "never chosen" rather than a preference. An empty id
+		// says so: readers fill in the current default (`defaultReviewConfigId`).
 		const wasStampedDefault = config.agentId === DEFAULT_REVIEW_AGENT_ID && config.configId === "claude-bypass-sonnet";
-		const mapped = wasStampedDefault ? DEFAULT_REVIEW_CONFIG_ID : DEPRECATED_DEFAULT_CONFIG_REMAP[config.configId];
-		if (mapped) changed = true;
-		out[column] = mapped ? { ...config, configId: mapped } : config;
+		const mapped = wasStampedDefault ? "" : DEPRECATED_DEFAULT_CONFIG_REMAP[config.configId];
+		if (mapped !== undefined) changed = true;
+		out[column] = mapped !== undefined ? { ...config, configId: mapped } : config;
 	}
 	return changed ? out : agents;
 }

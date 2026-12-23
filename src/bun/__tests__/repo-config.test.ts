@@ -978,7 +978,7 @@ describe("saveConfigToWinningLayer", () => {
 });
 
 describe("resolveProjectConfig — removed column-agent presets", () => {
-	it("rewrites the stamped legacy review default to the current default", async () => {
+	it("reads the stamped legacy review default as never chosen", async () => {
 		mkdirSync(join(TEST_DIR, ".dev3"), { recursive: true });
 		writeFileSync(join(TEST_DIR, ".dev3", "config.json"), JSON.stringify({
 			builtinColumnAgents: { "review-by-ai": { agentId: "builtin-claude", configId: "claude-bypass-sonnet", prompt: "" } },
@@ -986,7 +986,7 @@ describe("resolveProjectConfig — removed column-agent presets", () => {
 
 		const resolved = await resolveProjectConfig(makeProject());
 
-		expect(resolved.builtinColumnAgents?.["review-by-ai"].configId).toBe("claude-auto-opus56-xhigh");
+		expect(resolved.builtinColumnAgents?.["review-by-ai"].configId).toBe("");
 	});
 });
 

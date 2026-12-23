@@ -1606,6 +1606,22 @@ describe("AI Review column fields", () => {
 		await vi.waitFor(() => expect(screen.queryByText("You have unsaved changes")).not.toBeInTheDocument());
 	});
 
+	it("shows and saves the regional default on Bedrock EU, not Opus 5.6", async () => {
+		const user = userEvent.setup();
+		const bedrock = { llmProvider: "bedrock" as const, providerConfig: { bedrock: { geo: "eu" as const } } };
+		(api.request.getAgents as ReturnType<typeof vi.fn>).mockResolvedValue(DEFAULT_AGENTS.map((a) => (a.id === "builtin-claude" ? { ...a, ...bedrock } : a)));
+		(api.request.updateProjectSettings as ReturnType<typeof vi.fn>).mockClear();
+		await renderProjectSettings();
+		await goToProjectTab();
+		await vi.waitFor(() => expect(screen.getByLabelText("Configuration")).toHaveValue("claude-auto-opus5-xhigh"));
+		expect(screen.queryByText("You have unsaved changes")).not.toBeInTheDocument();
+		await user.type(screen.getByLabelText("Review Prompt"), " more");
+		await user.click(screen.getByText("Save"));
+		await vi.waitFor(() => expect(api.request.updateProjectSettings).toHaveBeenCalledWith(expect.objectContaining({
+			builtinColumnAgents: { "review-by-ai": expect.objectContaining({ configId: "claude-auto-opus5-xhigh" }) },
+		})));
+	});
+
 	it("offers no superseded preset, except the one already saved", async () => {
 		(api.request.getAgents as ReturnType<typeof vi.fn>).mockResolvedValue(DEFAULT_AGENTS);
 		const saved = { agentId: "builtin-claude", configId: "claude-auto-opus5-xhigh", prompt: "" };
