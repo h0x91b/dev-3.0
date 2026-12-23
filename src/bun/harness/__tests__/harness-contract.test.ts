@@ -8,6 +8,7 @@
  * that changes any of these behaviours fails here, not in a user's task.
  */
 import { PROFILE_CHECK_REMINDER, PROFILE_GONE_REMINDER } from "../../../shared/user-profile";
+import { COORDINATOR_PRIORITY_RULES } from "../../../shared/types/prompts";
 import { HARNESS_PROGRESS_RULES } from "../../../shared/harness-progress";
 import { HARNESS_RESPONSE_STYLES, type HarnessResponseStyle, responseStyleInstruction, responseStyleReminder } from "../../../shared/harness-response-style";
 import { spawn } from "node:child_process";
@@ -4166,6 +4167,7 @@ describe("what a coordinator still owes, in the real model request (real worker,
 
 interface WatchHostStep {
 	outcome: string;
+	system: string;
 	digests: string[];
 	boards: number;
 	userText: string;
@@ -4208,6 +4210,21 @@ describe("a coordinator's task watch through the real host (isolated ~/.dev3.0, 
 		expect(out().migratedSide.digests).toEqual([]);
 		expect(out().plainTask.tools).not.toContain("task_watch");
 		expect(out().plainTask.digests).toEqual([]);
+	});
+
+	it("sends the priority rules in the system text of a fresh and a migrated coordinator on every turn, and of nothing else", () => {
+		for (const step of ["hello", "report", "afterAck", "migratedPrimary"]) expect(out()[step].system.split(COORDINATOR_PRIORITY_RULES), step).toHaveLength(2);
+		for (const step of ["migratedSide", "plainTask"]) {
+			expect(out()[step].system, step).toContain("Task Lifecycle Protocol");
+			expect(out()[step].system, step).not.toContain("== PRIORITY ==");
+		}
+	});
+
+	it("shows the model each task's current priority on the board, P3 where none is set, the most urgent first", () => {
+		const rows = out().report.userText.split("\n").filter((line) => /^<seq:\d+> /.test(line)).map((line) => line.split(/\s+/).slice(0, 2).join(" "));
+		expect(rows).toContain("<seq:2> P3");
+		expect(rows.indexOf("<seq:6> P0")).toBeGreaterThanOrEqual(0);
+		expect(rows.indexOf("<seq:6> P0")).toBeLessThan(rows.indexOf("<seq:2> P3"));
 	});
 
 	it("keeps chatting when the backend cannot be read: no new digest, the tool reports why", () => {

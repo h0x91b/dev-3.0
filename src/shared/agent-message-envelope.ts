@@ -12,7 +12,7 @@ import { formatPrRef, formatTaskRefFor, qualifyRefsFor } from "./task-refs";
 export const REPLY_SUBJECT_PLACEHOLDER = "what your reply is about";
 
 /** A slot like the subject's: pasted unfilled, it is refused with both choices spelled out. */
-export const REMINDER_CHOICE_PLACEHOLDER = "<1h|never>";
+export const REMINDER_CHOICE_PLACEHOLDER = "<duration|never>";
 
 /**
  * What separates two envelopes typed into one input box. A burst is several whole
