@@ -1,0 +1,22 @@
+# A chat added to a terminal task docks its side panels like any dev3 chat
+
+## Context
+
+A chat added beside a terminal agent (`Task.harnessChats`) showed its side panels as a drawer at every pane width. A
+drawer closes on any pointer down or focus outside it, so on a 1920 px window a click in the message field hid the
+Session panel the user had just opened. A standalone dev3 task kept the same panel in a column.
+
+## Decision
+
+`TaskDock` picks the drawer by pane width alone (`DEV3_DRAWER_BELOW`, 1180 px) for every dev3 conversation. On a wide
+pane an added chat therefore starts with its panels shown unless the app-wide Hide flag is set. `chatTab` now only keeps
+the tab strip visible: an added chat has nothing for `+` to open, and without the strip there would be no Hide button.
+
+## Risks
+
+An added chat opens narrower than before on a wide pane until the user hides the panels.
+
+## Alternatives considered
+
+- Keep the drawer open while the user types: it covers the right part of the composer and its Send button.
+- A column that starts closed for added chats only: a second open state beside the Hide flag, for one kind of chat.

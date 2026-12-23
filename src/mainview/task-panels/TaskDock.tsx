@@ -84,7 +84,7 @@ interface TaskDockProps {
 	/** The task's record, for the panels "+" may open; a dev3 task also gets the wider default. */
 	task?: Task;
 	dev3?: boolean;
-	/** A chat sharing a task with a terminal always opens full width, with Session one click away. */
+	/** A chat sharing a task with a terminal: it has nothing for "+" to open, so its strip always shows to keep Hide. */
 	chatTab?: boolean;
 	/** The workspace pane's width, 0 before it is measured. A dev3 dock turns into a drawer below 1180 px. */
 	paneWidth?: number;
@@ -114,7 +114,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 	const t = useT();
 	const dock = useTaskDock(taskId);
 	const hidden = useTaskDockHidden();
-	const drawer = chatTab || (dev3 && paneWidth > 0 && paneWidth < DEV3_DRAWER_BELOW);
+	const drawer = dev3 && paneWidth > 0 && paneWidth < DEV3_DRAWER_BELOW;
 	const drawerOpen = useSyncExternalStore(subscribeTaskDocks, () => isTaskDockDrawerOpen(taskId));
 	const away = drawer ? !drawerOpen : hidden;
 	const registry = getTaskPanelsRegistry();

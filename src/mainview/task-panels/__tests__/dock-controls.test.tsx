@@ -33,13 +33,13 @@ async function registerPanels() {
 	for (let tick = 0; tick < 50 && !getAppRoot().taskPanels.get("ext:never"); tick++) await Promise.resolve();
 }
 
-function Screen({ dev3 = false, paneWidth }: { dev3?: boolean; paneWidth?: number }) {
+function Screen({ dev3 = false, chatTab = false, paneWidth }: { dev3?: boolean; chatTab?: boolean; paneWidth?: number }) {
 	return (
 		<I18nProvider>
 			<TaskPanelInstances tasks={[]} />
 			<div data-task-workspace="t1" className="relative flex">
 				<div data-testid="chat" tabIndex={-1} />
-				<TaskDock taskId="t1" covered={false} canDock dev3={dev3} paneWidth={paneWidth} />
+				<TaskDock taskId="t1" covered={false} canDock dev3={dev3} chatTab={chatTab} paneWidth={paneWidth} />
 			</div>
 		</I18nProvider>
 	);
@@ -317,6 +317,29 @@ describe("dev3 dock across pane widths", () => {
 		render(<Screen paneWidth={1000} />);
 		expect(screen.getByTestId("task-dock").hasAttribute("data-drawer")).toBe(false);
 		expect(screen.getByRole("separator")).toBeTruthy();
+	});
+
+	it("keeps a chat tab's panels beside it on a wide pane while the user works in the chat, until Hide", () => {
+		act(() => openTaskPanel("t1", "ext:open"));
+		render(<Screen dev3 chatTab paneWidth={1400} />);
+		expect(screen.getByTestId("task-dock").hasAttribute("data-drawer")).toBe(false);
+
+		fireEvent.pointerDown(screen.getByTestId("chat"));
+		act(() => screen.getByTestId("chat").focus());
+		expect(screen.getByTestId("probe-t1").dataset.presentation).toBe("docked");
+
+		fireEvent.click(screen.getByTestId("task-dock-hide"));
+		expect(screen.queryByTestId("task-dock")).toBeNull();
+		act(() => setTaskDockHidden(false));
+	});
+
+	it("keeps a chat tab's panels in a drawer under 1180 px, which closes once the user works in the chat", () => {
+		act(() => openTaskPanel("t1", "ext:open"));
+		render(<Screen dev3 chatTab paneWidth={1000} />);
+		fireEvent.click(screen.getByTestId("task-dock-show"));
+		expect(screen.getByTestId("task-dock").hasAttribute("data-drawer")).toBe(true);
+		fireEvent.pointerDown(screen.getByTestId("chat"));
+		expect(isTaskDockDrawerOpen("t1")).toBe(false);
 	});
 
 	it("starts compact on every pane width, a 2560 px monitor included", () => {
