@@ -24,6 +24,20 @@ export interface LaunchRequestedDetail {
 	/** Open with Launch later → After task already picked (the context menu's "Start after…"). */
 	startAfter?: boolean;
 }
+
+/**
+ * `moveTaskToStatus` closed a task (completed, cancelled or back to To Do): App leaves
+ * that task's screen if it is the one open.
+ */
+export const TASK_CLOSED_EVENT = "dev3:taskClosed";
+export interface TaskClosedDetail {
+	taskId: string;
+}
+
+function announceTaskClosed(taskId: string): void {
+	window.dispatchEvent(new CustomEvent<TaskClosedDetail>(TASK_CLOSED_EVENT, { detail: { taskId } }));
+}
+
 import type { AppAction } from "../state";
 import type { TFunction } from "../i18n";
 
@@ -51,7 +65,7 @@ export interface MoveTaskToStatusOptions {
 	anchor?: HTMLElement | null;
 	/** Toggle a per-card "moving" spinner while the background RPC is in flight. */
 	onMovingChange?: (moving: boolean) => void;
-	/** Run right after the optimistic update commits (e.g. navigate away from the task screen). */
+	/** Run right after the optimistic update commits (e.g. close the dialog the move came from). */
 	afterOptimistic?: () => void;
 	/** Run only after the server confirms the move (after both RPC attempts succeed). Not called on failure. */
 	onSuccess?: () => void;
@@ -65,7 +79,7 @@ export interface MoveTaskToStatusOptions {
 	 * On total RPC failure (both the normal and forced attempts), revert the
 	 * optimistic update and surface a toast. Default true.
 	 *
-	 * Set false for "fire-and-forget" surfaces that navigate away from the task
+	 * Set false for "fire-and-forget" surfaces on the task's own screen
 	 * (terminal toolbar, post-merge auto-complete): there the move is already
 	 * committed in the user's mind and bouncing the card back would be jarring,
 	 * so the failure is only logged.
@@ -144,7 +158,7 @@ export async function resetTaskToTodoWithConsent({
 	} catch (err) {
 		onFailure?.(err);
 		if (revertOnFailure) dispatch({ type: "updateTask", task });
-		toast.error(t("task.resetFailed", { error: String(err) }), { taskId: task.id });
+		toast.error(t("task.resetFailed", { error: String(err) }), { taskId: task.id, projectId: project.id });
 		return "failed";
 	} finally {
 		onMovingChange?.(false);
@@ -191,6 +205,7 @@ export async function moveTaskToStatus({
 	// no force retry — `force` must never turn a refused reset into a destructive one.
 	if (newStatus === "todo" && taskNeedsReset(task)) {
 		const outcome = await resetTaskToTodoWithConsent({ task, project, dispatch, t, onOpenTask, onMovingChange, afterOptimistic, onSuccess, onFailure, revertOnFailure });
+		if (outcome === "reset") announceTaskClosed(task.id);
 		return outcome !== "declined";
 	}
 
@@ -242,6 +257,9 @@ export async function moveTaskToStatus({
 		const claimed = claimTaskCompletionSound(task.id, newStatus as "completed" | "cancelled");
 		clientPlayedSound = claimed.clientPlayedSound;
 		if (claimed.soundBatchId) soundBatch = { soundBatchId: claimed.soundBatchId };
+		// Before the RPC: its worktree teardown must not run under an open task screen.
+		// If the move fails and reverts, the error toast links back to the task.
+		announceTaskClosed(task.id);
 	}
 	afterOptimistic?.();
 
@@ -257,12 +275,14 @@ export async function moveTaskToStatus({
 		dispatch({ type: "updateTask", task: updated });
 		trackEvent("task_moved", { from_status: fromStatus, to_status: newStatus, agent_name: agentNameFromId(task.agentId) });
 		posthog.capture("task_moved", { from_status: fromStatus, to_status: newStatus });
+		// A non-terminal move can still be reverted, so it leaves the screen only once confirmed.
+		if (!terminal && !ACTIVE_STATUSES.includes(newStatus)) announceTaskClosed(task.id);
 		onSuccess?.();
 	} catch (err) {
 		onFailure?.(err);
 		if (revertOnFailure) {
 			dispatch({ type: "updateTask", task });
-			toast.error(t("task.failedMove", { error: String(err) }), { taskId: task.id });
+			toast.error(t("task.failedMove", { error: String(err) }), { taskId: task.id, projectId: project.id });
 		} else {
 			console.error("moveTaskToStatus failed:", err);
 		}

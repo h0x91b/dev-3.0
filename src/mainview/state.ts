@@ -218,8 +218,8 @@ export function getTaskOpenMode(): TaskOpenMode {
  * The home surface a user lands on after leaving a closed task's view:
  * fullscreen open-mode → the project's Kanban board; split open-mode → the
  * split task view with no task selected. Call sites that already know the user
- * is on the closing task's surface (info panel, task terminal) use this
- * directly; App-level dialog flows that may fire while the user is elsewhere
+ * is on the closing task's surface (cancelling its preparation) use this
+ * directly; App-level flows that may fire while the user is elsewhere
  * go through routeAfterTaskClosed, which adds the "viewing this task?" gate.
  */
 export function taskClosedHomeRoute(projectId: string, openMode: TaskOpenMode): Route {
