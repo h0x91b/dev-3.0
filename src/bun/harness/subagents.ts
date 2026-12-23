@@ -14,12 +14,13 @@ import { type HarnessSpend, type HarnessSubagentRole, type HarnessTurnUsage, typ
 import type { ExtensionFactory } from "./turn";
 import { API_KEY_SPEND_PROVIDER, SUBSCRIPTION_SPEND_PROVIDER } from "./edit";
 import { NO_CONTEXT_CHOICES } from "../../shared/harness-context-choices";
-import { HARNESS_THINKING_LEVELS } from "../../shared/harness-conversation";
+import { CHAT_IMAGE_REF } from "../../shared/harness-chat-images";
+import { type HarnessPromptImage, MAX_PROMPT_IMAGES } from "../../shared/harness-conversation";
+import { isSubagentRole, type RouteProblem, SUBAGENT_ROLES, type SubagentRoute } from "../../shared/harness-subagent-roles";
 
-/** Children's session files, inside the task's conversation folder: older builds read that folder non-recursively. */
-export const SUBAGENT_ROLES: readonly HarnessSubagentRole[] = ["worker", "scout"];
-/** The scout's whole tool list: it reads, so it never waits for an approval. */
-export const SCOUT_TOOLS: readonly string[] = ["read", "grep", "find", "ls"];
+export const READ_ONLY_ROLES: ReadonlySet<HarnessSubagentRole> = new Set(["scout", "vision"]);
+/** The whole tool list of a role that only reads, so it never waits for an approval. */
+export const READ_ONLY_TOOLS: readonly string[] = ["read", "grep", "find", "ls"];
 /** Children of one chat that run at once; more wait in launch order. */
 export const MAX_RUNNING_SUBAGENTS = 6;
 /** Children of one chat that run or wait: past it a launch is refused. */
@@ -60,10 +61,11 @@ export interface SubagentParams {
 	/** Set by the tool when it cut the task to {@link MAX_TASK_CHARS}. */
 	taskTruncated?: boolean;
 	label?: string;
-	role?: HarnessSubagentRole;
-	model?: string;
-	/** The child's effort, checked against its model's levels; omitted: the task's, else the account's default for the child's model. */
-	thinkingLevel?: string;
+	role: HarnessSubagentRole;
+	/** The chat images a `vision` child gets, by name (`chat-images.ts`): these and no others. */
+	images?: string[];
+	/** The handle of the failed child this one goes on for, once the user pressed Restart on it. */
+	restartOf?: string;
 	timeoutMinutes?: number;
 }
 
@@ -89,6 +91,10 @@ export interface SubagentDetails {
 	model?: string;
 	/** The model's display name ("Haiku 5.5") as the account knows it; absent for a model it does not. */
 	modelLabel?: string;
+	/** Who it ran as; absent when nothing could run it, and on results stored before roles had accounts. */
+	route?: SubagentRoute;
+	/** Why no account could run it, as the view words it: `error` is what its parent reads. */
+	problem?: RouteProblem;
 	/** The child's session file, relative to the task's conversation folder. */
 	sessionFile?: string;
 	outcome: HarnessTurnOutcome;
@@ -111,21 +117,17 @@ export interface SubagentDetails {
 
 export const NO_USAGE: HarnessTurnUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, priced: false, billing: "api" };
 
-/** A model's call as the host receives it, checked by the worker: the tool's schema and the child model's effort levels. */
+/** A model's call as the host receives it, checked by the worker against the tool's schema. */
 export interface HarnessSubagentCall {
 	toolCallId: string;
 	params: SubagentParams;
-	/** The model the child runs on: the call's, else the one the parent runs on now. */
-	model?: { provider: string; id: string };
-	/** Its display name as the account knows it. */
-	modelLabel?: string;
 	/** The parent's session file: the child's header points back at it. */
 	parentSessionFile?: string;
 }
 
-/** Started or queued, never finished: the result comes later, as a message of its own. */
+/** Taken on, never finished: the result comes later, as a message of its own. */
 export type HarnessSubagentReply =
-	| { ok: true; subagentId: string; handle: string; label: string; role: HarnessSubagentRole; state: "running" | "queued" }
+	| { ok: true; subagentId: string; handle: string; label: string; role: HarnessSubagentRole; state: "setup" | "running" | "queued" }
 	| { ok: false; error: string };
 
 export type HarnessSubagentHost = (call: HarnessSubagentCall) => Promise<HarnessSubagentReply>;
@@ -143,43 +145,16 @@ export function subagentSessionId(parentSessionId: string, parentRunId: string, 
 	return `${parentSessionId}-sub-${createHash("sha256").update(`${parentRunId}:${spawn}`).digest("hex").slice(0, 16)}`;
 }
 
-/** `provider/id`, or a bare id on the parent's provider. */
-export function resolveSubagentModel(model: string | undefined, parent: { provider: string; id: string } | undefined): { provider: string; id: string } | undefined {
-	const wanted = model?.trim();
-	if (!wanted) return parent;
-	const slash = wanted.indexOf("/");
-	if (slash > 0 && slash < wanted.length - 1) return { provider: wanted.slice(0, slash), id: wanted.slice(slash + 1) };
-	return parent ? { provider: parent.provider, id: wanted } : undefined;
-}
-
 export function subagentWallMs(timeoutMinutes: number | undefined, limits: SubagentLimits): number {
 	if (timeoutMinutes === undefined || !Number.isFinite(timeoutMinutes) || timeoutMinutes <= 0) return limits.wallMs;
 	return Math.min(timeoutMinutes * 60_000, limits.maxWallMs);
 }
 
-/**
- * Why the call's effort cannot run on the child's model, or null when it can. A model the account does not know is left
- * to the child's turn, which refuses it with its own error.
- */
-export function subagentThinkingLevelError(
-	level: string | undefined,
-	model: { provider: string; id: string } | undefined,
-	levelsOf: ((model: { provider: string; id: string }) => readonly string[] | undefined) | undefined,
-): string | null {
-	if (level === undefined) return null;
-	// pi's schema check already refuses a word outside the enum; a caller that skips it (codemode) still lands here.
-	if (!(HARNESS_THINKING_LEVELS as readonly string[]).includes(level)) return `thinkingLevel must be one of ${HARNESS_THINKING_LEVELS.join(", ")}`;
-	const levels = model && levelsOf?.(model);
-	if (!model || !levels || levels.includes(level)) return null;
-	return `thinkingLevel "${level}" is not available on ${model.provider}/${model.id}; supported levels: ${levels.join(", ")}`;
-}
-
-/** The child's turn: the parent's account, worktree, trust and approvals, with a clean context and its own session. */
+/** The child's turn: the parent's worktree, trust and approvals, with a clean context and its own session. Who runs it comes later (`routedRequest`). */
 export function subagentRequest(
 	parent: HarnessTurnRequest,
 	spawn: string,
 	params: SubagentParams,
-	model: { provider: string; id: string } | undefined,
 	parentSessionFile: string | undefined,
 ): HarnessTurnRequest {
 	const sessionDir = join(parent.sessionDir, SUBAGENT_DIR);
@@ -190,10 +165,6 @@ export function subagentRequest(
 		sessionDir,
 		sessionId: subagentSessionId(parent.sessionId, parent.runId, spawn),
 		prompt: params.task,
-		...(model ? { model } : {}),
-		...(parent.subscriptionOnly ? { subscriptionOnly: true as const } : {}),
-		// The call's effort (already checked), else the task's, which pi clamps to the child's model.
-		...(params.thinkingLevel ? { thinkingLevel: params.thinkingLevel } : parent.thinkingLevel ? { thinkingLevel: parent.thinkingLevel } : {}),
 		foreignCode: parent.foreignCode,
 		...(parent.projectTrusted !== undefined ? { projectTrusted: parent.projectTrusted } : {}),
 		taskEnv: { ...parent.taskEnv, DEV3_SUBAGENT: "1" },
@@ -205,14 +176,26 @@ export function subagentRequest(
 		appendSystemPrompt: [{ part: "subagent-preamble", text: SUBAGENT_PREAMBLE }],
 		...(parent.defaultTools ? { defaultTools: parent.defaultTools } : {}),
 		// The hard limit holds for a child's session too; it gets no soft-limit words, having no context tools.
-		...(parent.contextLimits ? { contextLimits: parent.contextLimits } : {}),
 		...(parent.contextBudget ? { contextBudget: parent.contextBudget } : {}),
 		// A child asks live through the parent's card; unanswered, its batch parks, which for a one-shot child means not run.
 		...(parent.approvals ? { approvals: parent.approvals, ...(parent.liveConfirmMs ? { liveConfirmMs: parent.liveConfirmMs } : {}) } : {}),
 		subagent: {
-			role: params.role ?? "worker",
+			role: params.role,
 			...(parentSessionFile ? { parentSession: relative(sessionDir, parentSessionFile) } : {}),
 		},
+	};
+}
+
+/** The child's turn on its route, whatever its parent runs on: no effort means the model's own default. */
+export function routedRequest(request: HarnessTurnRequest, route: SubagentRoute, images: readonly HarnessPromptImage[], contextLimits: HarnessTurnRequest["contextLimits"]): HarnessTurnRequest {
+	return {
+		...request,
+		model: route.model,
+		// The worker refuses the turn itself when no subscription of the account pays for it any more.
+		...(route.payment === "subscription" ? { subscriptionOnly: true as const } : {}),
+		...(route.thinkingLevel ? { thinkingLevel: route.thinkingLevel } : {}),
+		...(images.length ? { images: [...images] } : {}),
+		...(contextLimits ? { contextLimits } : {}),
 	};
 }
 
@@ -238,6 +221,22 @@ function whyStopped(details: SubagentDetails): string | undefined {
 		case "user-aborted": return "the user stopped this subagent: do not start it again unless they ask";
 		default: return details.error;
 	}
+}
+
+/** How the message of the user's Restart starts: what tells whether pi stored it. */
+export function restartOpening(handle: string): string {
+	return `[dev3] The user pressed Restart on subagent ${handle}`;
+}
+
+/** The user wants a failed child's work done: its parent finds out what is left, as nobody else knows what was done. */
+export function restartNotice(handle: string, details: SubagentDetails): string {
+	const why = whyStopped(details);
+	const touched = details.role === "worker" && details.toolCalls ? `It made ${details.toolCalls} tool calls before it ended, so part of its work may be done already.` : "It changed no files.";
+	return [
+		`${restartOpening(handle)} ("${details.label}", role ${details.role}), which ended as ${details.outcome}${why && details.stopCause !== "user-aborted" ? `: ${why}` : ""}.`,
+		`${touched} Do not just run it again. First check the current state: the files, the other subagents' results, and what you did since.`,
+		`If the work is already done or covered, start nothing and tell the user why. Otherwise start one subagent for what is left only, with role ${details.role} and restartOf "${handle}". dev3 finds who runs it, and asks the user if the first account still cannot.`,
+	].join("\n\n");
 }
 
 /** How a result's message starts: what tells whether pi stored it. */
@@ -296,14 +295,8 @@ export function subagentLabel(params: SubagentParams): string {
 
 export interface SubagentToolHost {
 	launch: HarnessSubagentHost;
-	/** The model the parent was sent on, when its turn's context names none. */
-	parentModel?: { provider: string; id: string };
 	/** The parent's session file once it exists. */
 	parentSessionFile: () => string | undefined;
-	/** A model's effort levels (pi's `getSupportedThinkingLevels`); undefined for a model the account does not know. */
-	thinkingLevels?: (model: { provider: string; id: string }) => readonly string[] | undefined;
-	/** A model's display name; undefined for a model the account does not know. */
-	modelLabel?: (model: { provider: string; id: string }) => string | undefined;
 }
 
 /** The parent's `subagent` tool. Never gated itself: each child's own changing calls are (`UNGATED_TOOLS`). */
@@ -315,12 +308,14 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 			exposure: "model-only",
 			executionMode: "parallel",
 			description:
-				`Start a fresh agent with a clean context on one self-contained piece of work. The call returns at once with the subagent's handle; its final answer comes later in a [dev3] message of its own, as soon as that subagent ends. Up to ${MAX_RUNNING_SUBAGENTS} run at a time, more wait their turn. The subagent works in the same directory with the same tools, cannot ask the user, and cannot start subagents. Role "scout" can only read (read, grep, find, ls).`,
+				`Start a fresh agent with a clean context on one self-contained piece of work. The call returns at once with the subagent's handle; its final answer comes later in a [dev3] message of its own, as soon as that subagent ends. Up to ${MAX_RUNNING_SUBAGENTS} run at a time, more wait their turn. You choose only its role; the user decides which model and account does it. It works in the same directory, cannot ask the user, and cannot start subagents.`,
 			promptSnippet: "Delegate a self-contained task to a subagent with a clean context",
 			promptGuidelines: [
 				"Use subagent for work that is self-contained and would flood your context (a wide search, a review, an independent change); give it everything it needs in the task, since it sees none of this conversation.",
 				"After starting subagents, go on with work that does not depend on them. Use each result as it comes; do not wait for the slowest one first. Never sleep, poll or start a subagent again to learn its state.",
 				"When nothing is left to do until a result comes, tell the user what is still at work and end your turn: dev3 wakes you with the next result.",
+				"A vision subagent sees only the chat images you name in `images`: pass the ones the job needs and no others. Put a worktree image's path in the task.",
+				"When a subagent fails, check what it already changed, and do not start the same work again on your own.",
 				"Parallel subagents share the working directory: give them disjoint files, or use role scout for read-only work.",
 			],
 			parameters: {
@@ -328,35 +323,33 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 				properties: {
 					task: { type: "string", minLength: 1, description: "The complete task, with every fact the subagent needs: it sees nothing else" },
 					label: { type: "string", description: "A few words naming the task, shown to the user" },
-					role: { type: "string", enum: [...SUBAGENT_ROLES], description: "worker (default): all tools; scout: read-only" },
-					model: { type: "string", description: "provider/model id, or a model id on your provider; omit to use your own model" },
-					thinkingLevel: { type: "string", enum: [...HARNESS_THINKING_LEVELS], description: "Reasoning effort for the subagent, one its model supports; omit to use the task's effort, else that model's default (not your own effort)" },
+					role: { type: "string", enum: [...SUBAGENT_ROLES], description: "worker: implements, with your tools and permissions; scout: gathers facts, read-only; vision: inspects images, read-only" },
+					images: { type: "array", items: { type: "string", pattern: CHAT_IMAGE_REF.source }, maxItems: MAX_PROMPT_IMAGES, description: "Vision only: chat images by the name before each, e.g. img-0123456789ab" },
+					restartOf: { type: "string", description: "Only after the user pressed Restart: the failed subagent's handle" },
 					timeoutMinutes: { type: "number", minimum: 1, maximum: DEFAULT_SUBAGENT_LIMITS.maxWallMs / 60_000, description: "Time limit; default 20" },
 				},
-				required: ["task"],
+				required: ["task", "role"],
 				additionalProperties: false,
 			} as never,
-			async execute(toolCallId: string, params: SubagentParams, _signal: AbortSignal | undefined, _onUpdate: unknown, ctx: { model?: { provider: string; id: string } }) {
+			async execute(toolCallId: string, params: SubagentParams, _signal: AbortSignal | undefined, _onUpdate: unknown, _ctx: unknown) {
 				const task = params.task?.trim();
 				if (!task) throw new Error("subagent needs a task: it was empty");
-				const parentModel = ctx?.model ? { provider: ctx.model.provider, id: ctx.model.id } : host.parentModel;
-				const model = resolveSubagentModel(params.model, parentModel);
-				const levelError = subagentThinkingLevelError(params.thinkingLevel, model, host.thinkingLevels);
-				if (levelError) throw new Error(levelError);
+				// pi's schema check already refuses these; a caller that skips it (codemode) still lands here.
+				const { role, label: named, images, restartOf, timeoutMinutes } = params;
+				if (!isSubagentRole(role)) throw new Error(`subagent needs a role: ${SUBAGENT_ROLES.join(", ")}`);
+				if (images?.length && role !== "vision") throw new Error(`Only role "vision" takes chat images: ${role} got ${images.length}`);
 				const taskTruncated = task.length > MAX_TASK_CHARS;
 				const childTask = taskTruncated ? `${task.slice(0, MAX_TASK_CHARS)}\n\n[The task was cut here: it was longer than ${MAX_TASK_CHARS} characters.]` : task;
-				const modelLabel = model ? host.modelLabel?.(model)?.trim() : undefined;
 				const parentSessionFile = host.parentSessionFile();
 				const reply = await host.launch({
 					toolCallId,
-					params: { ...params, task: childTask, ...(taskTruncated ? { taskTruncated } : {}) },
-					...(model ? { model } : {}),
-					...(modelLabel ? { modelLabel } : {}),
+					// Named one by one: nothing else a call carries reaches the host.
+					params: { task: childTask, role, ...(named ? { label: named } : {}), ...(images?.length ? { images } : {}), ...(restartOf ? { restartOf } : {}), ...(timeoutMinutes !== undefined ? { timeoutMinutes } : {}), ...(taskTruncated ? { taskTruncated } : {}) },
 					...(parentSessionFile ? { parentSessionFile } : {}),
 				});
 				if (!reply.ok) throw new Error(`subagent: ${reply.error}`);
-				const { subagentId, handle, label, role, state } = reply;
-				const now = state === "queued" ? `is queued: ${MAX_RUNNING_SUBAGENTS} already run, and it starts when one ends` : "is at work";
+				const { subagentId, handle, label, state } = reply;
+				const now = state === "queued" ? `is queued: ${MAX_RUNNING_SUBAGENTS} already run, and it starts when one ends` : state === "setup" ? `is starting; the user may first be asked who does the ${role} role` : "is at work";
 				return {
 					content: [{ type: "text" as const, text: `Subagent ${handle} ("${label}") ${now}. Its result will come in a [dev3] message of its own: go on with other work, or end your turn if none is left.` }],
 					details: { started: { subagentId, handle, label, role } },

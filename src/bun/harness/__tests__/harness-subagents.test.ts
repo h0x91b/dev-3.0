@@ -2,11 +2,13 @@ import { describe, expect, it } from "vitest";
 import { ConfirmQueue, isGatedTool, SUBAGENT_EXTENSION } from "../approvals";
 import { API_KEY_SPEND_PROVIDER, SUBSCRIPTION_SPEND_PROVIDER } from "../edit";
 import type { HarnessTurnRequest } from "../protocol";
+import { FIXED_ROUTE } from "./fixtures/fixed-routes";
 import {
 	DEFAULT_SUBAGENT_LIMITS,
 	MAX_TASK_CHARS,
 	NO_USAGE,
-	resolveSubagentModel,
+	restartNotice,
+	routedRequest,
 	SUBAGENT_PREAMBLE,
 	SUBAGENT_RESULT_LIMIT,
 	type SubagentDetails,
@@ -16,7 +18,6 @@ import {
 	subagentRequest,
 	subagentSessionId,
 	subagentSpend,
-	subagentThinkingLevelError,
 	subagentWallMs,
 } from "../subagents";
 
@@ -52,9 +53,9 @@ const PARENT: HarnessTurnRequest = {
 };
 
 describe("subagentRequest", () => {
-	const request = subagentRequest(PARENT, "3", { task: "find the bug", role: "scout" }, { provider: "fake", id: "child-model" }, "/data/harness/task-1/2026-12-18T00-00-00-000Z_dev3-task-1.jsonl");
+	const request = subagentRequest(PARENT, "3", { task: "find the bug", role: "scout" }, "/data/harness/task-1/2026-12-18T00-00-00-000Z_dev3-task-1.jsonl");
 
-	it("keeps the parent's account, worktree, trust, extensions and approvals", () => {
+	it("keeps the parent's worktree, trust, extensions and approvals", () => {
 		expect(request).toMatchObject({
 			taskId: "task-1",
 			cwd: "/work/tree",
@@ -98,14 +99,15 @@ describe("subagentRequest", () => {
 		worktreeIdentity: "excluded",
 		retrySince: "excluded",
 		checkpoint: "excluded",
-		// The user's images go with the parent's prompt; a child gets its task in words.
+		// The user's images go with the parent's prompt; a vision child gets the named ones with its route.
 		images: "excluded",
 		// A child runs its task; a compaction is the parent's own turn (H8 item 6).
 		compact: "excluded",
 		// Editing a message is the parent's own turn too (H8 item 8).
 		edit: "excluded",
-		model: "own",
-		thinkingLevel: "copied",
+		// The user's choice for the role brings them (`routedRequest`), never the parent's own.
+		model: "excluded",
+		thinkingLevel: "excluded",
 		// A child starts a fresh session: no earlier reply of another account is in it.
 		dropReplayBefore: "excluded",
 		foreignCode: "copied",
@@ -133,7 +135,8 @@ describe("subagentRequest", () => {
 		// What the parent's own subagents spent is the parent's to count.
 		spend: "excluded",
 		defaultTools: "copied",
-		contextLimits: "copied",
+		// They belong to an account, and a child's is its role's.
+		contextLimits: "excluded",
 		contextBudget: "copied",
 		newestLedgerPiVersion: "excluded",
 		approvals: "copied",
@@ -154,58 +157,40 @@ describe("subagentRequest", () => {
 
 	it("hides from a child only the skills the user took off the parent's list", () => {
 		expect(request.contextChoices).toEqual({ hiddenSkills: ["secret-sauce"], serversOff: [], skills: {}, tools: {} });
-		expect(subagentRequest({ ...PARENT, contextChoices: undefined }, "1", { task: "t" }, undefined, undefined)).not.toHaveProperty("contextChoices");
+		expect(subagentRequest({ ...PARENT, contextChoices: undefined }, "1", { task: "t", role: "worker" }, undefined)).not.toHaveProperty("contextChoices");
 	});
 
 	it("shares a live policy with children already started and those launched after a change", () => {
 		const approvals = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
 		const parent = { ...PARENT, approvals };
-		const child = subagentRequest(parent, "1", { task: "t" }, undefined, undefined);
+		const child = subagentRequest(parent, "1", { task: "t", role: "worker" }, undefined);
 		Atomics.store(approvals, 0, 1);
 		expect(child.approvals).toBe(approvals);
-		expect(subagentRequest(parent, "2", { task: "t" }, undefined, undefined).approvals).toBe(approvals);
+		expect(subagentRequest(parent, "2", { task: "t", role: "worker" }, undefined).approvals).toBe(approvals);
 	});
 
 	it("asks live for as long as the parent does, and not at all when approvals are off", () => {
 		expect(request.liveConfirmMs).toBe(120_000);
-		const off = subagentRequest({ ...PARENT, approvals: false }, "1", { task: "t" }, undefined, undefined);
+		const off = subagentRequest({ ...PARENT, approvals: false }, "1", { task: "t", role: "worker" }, undefined);
 		expect(off.approvals).toBeUndefined();
 		expect(off.liveConfirmMs).toBeUndefined();
 	});
 
-	it("adds DEV3_SUBAGENT to the task env, and uses the model it was given", () => {
+	it("adds DEV3_SUBAGENT to the task env", () => {
 		expect(request.taskEnv).toEqual({ DEV3_TASK_ID: "task-1", DEV3_SUBAGENT: "1" });
-		expect(request.model).toEqual({ provider: "fake", id: "child-model" });
 	});
 
-	it("runs at the effort the call asked for, else at the task's", () => {
-		expect(subagentRequest(PARENT, "1", { task: "t", thinkingLevel: "low" }, undefined, undefined).thinkingLevel).toBe("low");
-		expect(subagentRequest(PARENT, "1", { task: "t" }, undefined, undefined).thinkingLevel).toBe("high");
-		expect(subagentRequest({ ...PARENT, thinkingLevel: undefined }, "1", { task: "t" }, undefined, undefined)).not.toHaveProperty("thinkingLevel");
-	});
-});
-
-describe("subagentThinkingLevelError", () => {
-	const levelsOf = (model: { provider: string; id: string }) => (model.id === "reasoner" ? ["off", "minimal", "low", "medium", "high"] : model.id === "plain" ? ["off"] : undefined);
-	const reasoner = { provider: "fake", id: "reasoner" };
-
-	it("accepts no level, and a level the child's model takes", () => {
-		expect(subagentThinkingLevelError(undefined, reasoner, levelsOf)).toBeNull();
-		expect(subagentThinkingLevelError("low", reasoner, levelsOf)).toBeNull();
+	it("runs on its route alone: no effort in it leaves the model its default, whatever the parent runs at", () => {
+		const image = { data: "aGk=", mimeType: "image/png" };
+		const routed = routedRequest(request, { ...FIXED_ROUTE, thinkingLevel: "low" }, [image], { soft: 0.4, hard: 0.6 } as never);
+		expect(routed).toMatchObject({ model: FIXED_ROUTE.model, thinkingLevel: "low", images: [image], contextLimits: { soft: 0.4, hard: 0.6 } });
+		const plain = routedRequest(request, FIXED_ROUTE, [], undefined);
+		for (const key of ["thinkingLevel", "images", "contextLimits"]) expect(plain).not.toHaveProperty(key);
 	});
 
-	it("refuses a level the child's model does not take, naming the ones it does", () => {
-		expect(subagentThinkingLevelError("max", reasoner, levelsOf)).toBe('thinkingLevel "max" is not available on fake/reasoner; supported levels: off, minimal, low, medium, high');
-		expect(subagentThinkingLevelError("high", { provider: "fake", id: "plain" }, levelsOf)).toBe('thinkingLevel "high" is not available on fake/plain; supported levels: off');
-	});
-
-	it("refuses a word that is no effort at all, even with no model to check against", () => {
-		expect(subagentThinkingLevelError("extreme", undefined, levelsOf)).toBe("thinkingLevel must be one of off, minimal, low, medium, high, xhigh, max");
-	});
-
-	it("leaves a model the account does not know to the child's turn", () => {
-		expect(subagentThinkingLevelError("max", { provider: "fake", id: "unknown" }, levelsOf)).toBeNull();
-		expect(subagentThinkingLevelError("max", undefined, levelsOf)).toBeNull();
+	it("holds the worker to a subscription only where the user chose one", () => {
+		expect(routedRequest(request, { ...FIXED_ROUTE, payment: "subscription" }, [], undefined).subscriptionOnly).toBe(true);
+		expect(routedRequest(request, { ...FIXED_ROUTE, payment: "api" }, [], undefined)).not.toHaveProperty("subscriptionOnly");
 	});
 });
 
@@ -221,14 +206,6 @@ describe("subagentSessionId", () => {
 	it("never reads as one of the task's own conversations (`-<generation>` after the task id)", () => {
 		expect(subagentSessionId("dev3-task-1", "run-1", "1")).toMatch(/^dev3-task-1-sub-[0-9a-f]{16}$/);
 	});
-});
-
-describe("resolveSubagentModel", () => {
-	const parent = { provider: "openai", id: "gpt" };
-	it("defaults to the parent's model", () => expect(resolveSubagentModel(undefined, parent)).toEqual(parent));
-	it("reads provider/id", () => expect(resolveSubagentModel("fake/fast", parent)).toEqual({ provider: "fake", id: "fast" }));
-	it("puts a bare id on the parent's provider", () => expect(resolveSubagentModel("mini", parent)).toEqual({ provider: "openai", id: "mini" }));
-	it("leaves the choice to pi when neither says", () => expect(resolveSubagentModel(undefined, undefined)).toBeUndefined());
 });
 
 describe("subagentWallMs", () => {
@@ -378,5 +355,29 @@ describe("the subagent tool is never gated itself", () => {
 	it("by identity: dev3's own registration only", () => {
 		expect(isGatedTool("subagent", `<inline:${SUBAGENT_EXTENSION}>`)).toBe(false);
 		expect(isGatedTool("subagent", "/some/extension.ts")).toBe(true);
+	});
+});
+
+describe("restartNotice", () => {
+	const failed: SubagentDetails = {
+		subagentId: "run-1:sub:1", toolCallId: "call_1", label: "Move the parser", role: "worker", outcome: "error", error: "quota exceeded",
+		usage: NO_USAGE, durationMs: 1, queuedMs: 0, notRun: [], toolCalls: 3,
+	};
+
+	it("says why it ended and that part may be done, and asks to look first and to delegate only what is left", () => {
+		const notice = restartNotice("sub-1", failed);
+		expect(notice).toContain('[dev3] The user pressed Restart on subagent sub-1 ("Move the parser", role worker), which ended as error: quota exceeded.');
+		expect(notice).toContain("It made 3 tool calls before it ended, so part of its work may be done already.");
+		expect(notice).toContain('role worker and restartOf "sub-1"');
+		expect(notice).toContain("If the work is already done or covered, start nothing");
+	});
+
+	it("says a read-only child, or one that called no tool, changed no files", () => {
+		expect(restartNotice("sub-1", { ...failed, role: "scout" })).toContain("It changed no files.");
+		expect(restartNotice("sub-1", { ...failed, toolCalls: 0 })).toContain("It changed no files.");
+	});
+
+	it("names no account", () => {
+		expect(restartNotice("sub-1", { ...failed, route: { ...FIXED_ROUTE, accountLabel: "me@example.com" } })).not.toContain("me@example.com");
 	});
 });

@@ -6,7 +6,7 @@ import type { HarnessTranscriptMessage } from "../../../shared/harness-conversat
 import { clipToolArgs, fitTranscriptBudget, SHORTENED_LIMIT, TRANSCRIPT_BODY_BUDGET, THINKING_LIMIT, TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "../tool-view";
 import { LEGACY_ASK_USER_BATCH_REASON, LEGACY_ASK_USER_SHOWN } from "../ask-user";
 import { tokensOf } from "../context-tokens";
-import { CANCELLED_TOOL_REASON } from "../turn";
+import { CANCELLED_TOOL_REASON } from "../tool-abort";
 import { QUESTION_NOTE_TYPE } from "../question-note";
 import { APPROVAL_MESSAGE_TYPE, CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, NEVER_ASKED_REASON, PARKED_BATCH_REASON, PARKED_REASON, TOOL_REPLACED_REASON } from "../approvals";
 import { collapseSkillCommand, findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript as readPage, readHarnessTranscriptFile, readHarnessUsage, readUserMessageImage, readUserMessageText, subagentFileIn, withoutQuestionCuts } from "../transcript";

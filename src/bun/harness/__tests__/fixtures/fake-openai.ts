@@ -122,6 +122,8 @@ export interface FakeOpenAIOptions {
 	/** Override fake-bash per request. Await a barrier to hold a call; null finishes the turn. */
 	streamBarrier?: Promise<void>;
 	/** Bash commands to run, other tool calls (`{ calls }`, e.g. an `ask_user`, with what is thought and `say`d before them), a text (`{ text }`), a refusal (`{ status }`), or null to finish with text. */
+	/** More models that follow `bashReply`. */
+	scripted?: readonly string[];
 	bashReply?: (requestNumber: number, messages: { role: string; text: string }[]) => Promise<string | string[] | { calls: { name: string; args: unknown }[]; think?: string; say?: string } | { text: string } | { status: number } | null>;
 }
 
@@ -444,7 +446,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			const reasoning = (...chunks: string[]) =>
 				chunks.map((reasoning_content) => sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", reasoning_content }, finish_reason: null }] }));
 			let parts: Uint8Array[];
-			if (body.model === "fake-bash" && options.bashReply) {
+			if ((body.model === "fake-bash" || options.scripted?.includes(body.model)) && options.bashReply) {
 				const command = await options.bashReply(requests.length, messages.map((m) => ({ role: m.role, text: messageText(m) })));
 				if (command && typeof command === "object" && "status" in command) return new Response("refused by the script", { status: command.status });
 				const before: { think?: string; say?: string } = command && typeof command === "object" && "calls" in command ? command : {};
@@ -466,18 +468,14 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 							: text("done after a retry");
 			} else if (body.model === "fake-subagent") {
 				// H9: the prompt `spawn <model>[:<role>][@<effort>] …` starts one subagent per word in one message; after them it echoes their results.
-				// A word naming its provider (`openai-codex/x`) is passed as is; a bare one is a fake model.
+				// The model and effort are the user's: the host of the scenario reads them from the same words (`childHost`).
 				const spawns = messageText(messages[promptIndex]).replace(/^.*?spawn\s*/s, "").split(/\s+/).filter(Boolean);
 				parts = afterTool
 					? text(`parent got: ${messages.slice(promptIndex + 1).filter((m) => m.role === "tool").map(messageText).join(" || ")}`)
 					: toolCalls(
 							spawns.map((spawn, index) => {
-								const [named, thinkingLevel] = spawn.split("@");
-								const [model, role] = named.split(":");
-								return {
-									name: "subagent",
-									args: { task: `child task ${index}`, label: `child ${index}`, model: model.includes("/") ? model : `fake/${model}`, ...(role ? { role } : {}), ...(thinkingLevel ? { thinkingLevel } : {}) },
-								};
+								const [, role = "worker"] = spawn.split("@")[0].split(":");
+								return { name: "subagent", args: { task: `child task ${index}`, label: `child ${index}`, role } };
 							}),
 						);
 			} else if (body.model === "fake-context") {
@@ -726,7 +724,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 					? text(`parent got: ${messages.slice(promptIndex + 1).filter((m) => m.role === "tool").map(messageText).join(" || ")}`)
 					: toolCalls([
 							{ name: "bash", args: { command: FAKE_ABORT_LONG_COMMAND } },
-							{ name: "subagent", args: { task: "run the slow child command", label: "slow child", model: "fake/fake-abort-child" } },
+							{ name: "subagent", args: { task: "run the slow child command", label: "slow child", role: "worker" } },
 							...FAKE_ABORT_SIBLINGS.map((command) => ({ name: "bash", args: { command } })),
 						]);
 			} else if (body.model === "fake-abort-child") {

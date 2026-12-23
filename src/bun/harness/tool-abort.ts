@@ -12,6 +12,9 @@ export const USER_ABORT_REASON = "dev3-user-aborted-tool-call";
 export const USER_ABORTED_NOTE =
 	"[dev3] The user aborted this tool call while it was running. Its work was cancelled; any output above is partial. Do not run it again unless the user asks.";
 
+/** The result of a call a cancelled turn never ran. */
+export const CANCELLED_TOOL_REASON = "The turn was cancelled.";
+
 /** The `details` key a user-aborted result carries, in the live event and the stored session alike. */
 export const USER_ABORTED_DETAIL = "dev3UserAborted";
 

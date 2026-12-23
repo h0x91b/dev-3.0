@@ -308,6 +308,10 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		live.get(request.runId)?.answerConfirm(request);
 		return;
 	}
+	if (request.op === "confirm-shown") {
+		live.get(request.runId)?.showConfirm(request.confirmId, request.shown);
+		return;
+	}
 	if (request.op === "task-watch-reply") {
 		taskWatchCalls.reply(request.callId, request.reply);
 		return;

@@ -95,6 +95,7 @@ const SCENARIOS = [
 	"live-approvals",
 	"subagents",
 	"async-subagents",
+	"subagent-roles",
 	"subagent-restart",
 	"memory",
 	"memory-leak",
@@ -1712,17 +1713,10 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(out.undone).toBe(1);
 	});
 
-	it("runs a subagent at the effort its call asked for, else at the task's, and refuses one its model does not take (H9)", () => {
-		const { subagents } = output<{ subagents: { outcome: string; childEfforts: string[]; toolResults: string[]; started: string[]; childFiles: number } }>("thinking-level");
+	it("runs a subagent at its route's effort, or its model's default, and never at its parent's (H13b)", () => {
+		const { subagents } = output<{ subagents: { outcome: string; childEfforts: string[]; started: string[]; childFiles: number } }>("thinking-level");
 		expect(subagents.outcome).toBe("settled");
-		// Only the two runnable children reach the provider: the task's "low" by default, "high" when asked.
-		expect(subagents.childEfforts).toEqual(["fake-reasoning:high", "fake-reasoning:low"]);
-		expect(subagents.toolResults.filter((line) => line.startsWith("subagent (error)"))).toEqual([
-			'subagent (error): thinkingLevel "max" is not available on fake/fake-reasoning; supported levels: off, minimal, low, medium, high',
-			'subagent (error): thinkingLevel "high" is not available on fake/fake-text; supported levels: off',
-		]);
-		expect(subagents.toolResults.filter((line) => /^subagent: Subagent sub-[0-9a-f]{8} \("child \d"\) is at work/.test(line))).toHaveLength(2);
-		// A refused call takes no spawn number, starts nothing and writes no session (review 2682 N1).
+		expect(subagents.childEfforts).toEqual(["fake-reasoning:high", "fake-reasoning:medium"]);
 		expect(subagents.started).toEqual([":sub:1", ":sub:2"]);
 		expect(subagents.childFiles).toBe(2);
 	});
@@ -2145,7 +2139,7 @@ describe("the user's ~/.agents/AGENTS.md in every turn's first model request", (
 	it("sends no context list for a subagent's turn, and lists the subagent roles on the parent's", () => {
 		const { subagent } = out();
 		expect(subagent.manifests).toHaveLength(1);
-		expect(subagent.manifests[0].items.filter((item) => item.section === "agents").map((item) => item.name)).toEqual(["worker", "scout"]);
+		expect(subagent.manifests[0].items.filter((item) => item.section === "agents").map((item) => item.name)).toEqual(["worker", "scout", "vision"]);
 	});
 
 	it("marks a foreign-code turn's list, without the branch's own files", () => {
@@ -2934,7 +2928,7 @@ describe("one-shot subagents (H9)", () => {
 	it("answers the call at once with a handle, and records how the child ended with its usage", () => {
 		const { basic } = out();
 		expect(basic.outcome).toBe("settled");
-		expect(basic.lastText).toMatch(/^parent got: Subagent sub-[0-9a-f]{8} \("child 0"\) is at work\. Its result will come in a \[dev3\] message of its own/);
+		expect(basic.lastText).toMatch(/^parent got: Subagent sub-[0-9a-f]{8} \("child 0"\) is starting; the user may first be asked who does the worker role\. Its result will come in a \[dev3\] message of its own/);
 		expect(basic.children).toHaveLength(1);
 		const [child] = basic.children;
 		expect(child).toMatchObject({ label: "child 0", role: "worker", model: "fake/fake-env", outcome: "settled", notRun: [] });
@@ -3086,6 +3080,107 @@ describe("subagents across an app update (issue 2918)", () => {
 	});
 });
 
+describe("subagents by role, each on the account the user chose (H13b)", () => {
+	type Ran = Record<string, string>;
+	interface Out {
+		team: {
+			sheet: { role: string; jobs: string[] }[]; waiting: { states: string[]; card: object; requests: number };
+			afterCancel: { ended: string[]; waiting: string[]; sheets: number }; told: string; problems: object[]; queued: string[]; ranOn: Ran; scouts: number; leaks: number; parentOn: string[]; routes: string[]; toldAccount: boolean;
+		};
+		directions: { own: Ran; other: Ran; from: string[] };
+		unavailable: { gone: Record<string, { outcome: string; problem: object | null }>; goneOn: Ran; spent: Record<string, string>; spentOn: string[]; wasRefused: string[] };
+		vision: { on: Ran; seen: boolean; hidden: boolean; leaks: boolean; tools: Record<string, string[]>; wrote: string[]; ended: Record<string, string> };
+		asks: { first: string; second: string; decided: boolean; ran: string; notRun: string[]; on: Ran };
+		restart: { clicks: boolean[]; sheet: object[]; work: string; on: Ran; routes: string[]; defaults: (string | null)[]; stale: boolean; second: boolean; started: number; restarted: number; rows: string[] };
+	}
+	const out = () => output<Out>("subagent-roles");
+
+	it("asks once for each missing role, however many jobs wait on it, and calls no provider meanwhile", () => {
+		const { sheet, waiting } = out().team;
+		expect(sheet).toEqual([{ role: "worker", jobs: ["job w1", "job w2", "job w3"] }, { role: "scout", jobs: ["job s1", "job s2"] }]);
+		expect(waiting.states).toHaveLength(5);
+		expect(waiting.states.every((state) => state.endsWith(":setup"))).toBe(true);
+		expect(waiting).toMatchObject({ requests: 0, card: { kind: "ended", waits: true } });
+	});
+
+	it("cancels one role's jobs only, tells the parent, and does not ask again when it starts another", () => {
+		const { afterCancel, told, scouts, ranOn } = out().team;
+		expect(afterCancel).toEqual({ ended: ["job s1:aborted", "job s2:aborted", "job s3:aborted"], waiting: ["worker"], sheets: 0 });
+		expect(told).toContain("The user cancelled the scout setup");
+		expect(scouts).toBe(0);
+		expect(Object.keys(ranOn).sort()).toEqual(["w1", "w2", "w3", "w4"]);
+	});
+
+	it("runs each job on the chosen account's own provider and key, with its effort, while the parent stays where it was", () => {
+		const { ranOn, parentOn, leaks, problems } = out().team;
+		for (const name of ["w1", "w2"]) expect(ranOn[name]).toBe("blue blue-hand high Bearer key-of-blue");
+		expect(parentOn).toEqual(["red red-lead"]);
+		expect(problems).toEqual([{}, {}]);
+		expect(leaks).toBe(0);
+	});
+
+	it("keeps a queued job on the choice it was started with, and gives new work the changed one, on its model's own effort", () => {
+		const { queued, ranOn, routes } = out().team;
+		expect(queued).toEqual(["job w1:running", "job w2:running", "job w3:queued"]);
+		expect(ranOn.w3).toBe("blue blue-hand high Bearer key-of-blue");
+		expect(ranOn.w4).toBe("red red-hand medium Bearer key-of-red");
+		expect(routes).toEqual(["blue high shared", "blue high shared", "blue high shared", "red null shared"]);
+	});
+
+	it("never tells an agent the name of an account", () => {
+		expect(out().team.toldAccount).toBe(false);
+	});
+
+	it("works in the other direction too, by a chat's own choice, without touching another chat", () => {
+		expect(out().directions).toEqual({ own: { w: "red red-hand medium Bearer key-of-red" }, other: { w: "blue blue-hand medium Bearer key-of-blue" }, from: ["chat", "shared"] });
+	});
+
+	it("ends only the job whose account signed out while it waited, frees its slot, and moves nothing to the other account", () => {
+		const { gone, goneOn } = out().unavailable;
+		expect(gone).toEqual({
+			"job first": { outcome: "settled", problem: null }, "job third": { outcome: "settled", problem: null },
+			"job second": { outcome: "error", problem: { code: "signed-out", account: "me@example.com", provider: "fake" } },
+		});
+		expect(goneOn).not.toHaveProperty("second");
+	});
+
+	it("reports a spent quota as that job's own failure, with no try on another account", () => {
+		expect(out().unavailable).toMatchObject({ spent: { "job broke": "error", "job fine": "settled" }, spentOn: ["blue"], wasRefused: ["blue"] });
+	});
+
+	it("gives vision on another account the image its parent named, and nothing else of the chat", () => {
+		const { on, seen, hidden, leaks, ended } = out().vision;
+		expect(on.look).toMatch(/^blue /);
+		expect({ seen, hidden, leaks }).toEqual({ seen: true, hidden: false, leaks: false });
+		expect(ended["job alien"]).toBe("error: img-000000000000 is not in this chat");
+	});
+
+	it("lets scout and vision read, and write nothing even when they try", () => {
+		const { tools, wrote } = out().vision;
+		expect(tools).toEqual({ look: ["find", "grep", "ls", "read"], dig: ["find", "grep", "ls", "read"] });
+		expect(wrote).toEqual([]);
+	});
+
+	it("shows one question at a time across accounts, and a hidden one does not run out of time", () => {
+		expect(out().asks).toMatchObject({ first: "job one", second: "job two", decided: true, ran: "two\n", notRun: ["job one:1", "job two:0"], on: { one: expect.stringMatching(/^blue /), two: expect.stringMatching(/^red /) } });
+	});
+
+	it("restarts through the parent, once for two clicks, and does only what is left on a one-time replacement", () => {
+		const { clicks, sheet, work, on, routes, defaults, stale } = out().restart;
+		expect([...clicks].sort()).toEqual([false, true]);
+		expect(sheet).toEqual([{ role: "worker", replaces: true, jobs: ["job rest"] }]);
+		expect(work).toBe("part-one\npart-two\n");
+		expect(on.rest).toMatch(/^red /);
+		expect(routes).toEqual(["job half blue shared", "job rest red attempt"]);
+		expect(defaults).toEqual(["blue", null]);
+		expect(stale).toBe(false);
+	});
+
+	it("starts nothing when the parent finds the work already done, and shows both requests in the chat", () => {
+		expect(out().restart).toMatchObject({ second: true, started: 2, restarted: 2, rows: ["job half", "job rest"] });
+	});
+});
+
 describe("subagents beside their parent (H13a)", () => {
 	interface Out {
 		five: {
@@ -3191,6 +3286,7 @@ describe("subagents beside their parent (H13a)", () => {
 		const { update } = out();
 		expect(update.asked.active).toEqual(["child asks:approval", "child hangs:running"]);
 		// The board names the subagent that asks, so its question never reads as the agent's own (review 2674 N3).
+		// It may ask before or after its parent's turn ends, and the end must not take the question off the card.
 		expect(update.asked.card).toMatchObject({ approval: "subagent “child asks”: bash: echo never >> asked.txt" });
 		expect(update.decision).toBe("deferred");
 		expect(update.restartedAfterMs).toBeLessThan(15_000);

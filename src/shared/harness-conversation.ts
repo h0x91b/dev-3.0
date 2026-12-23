@@ -1,3 +1,4 @@
+import type { HarnessSubagentRole, RouteProblem, SubagentRoute } from "./harness-subagent-roles";
 import type { ChatHandoff } from "./harness-chats";
 import type { HarnessDiscussion, HarnessDiscussionPart } from "./harness-discussions";
 import type { HarnessMcpProblem } from "./harness-mcp";
@@ -64,11 +65,11 @@ export interface HarnessSubagentStart {
 	/** The short name the agent and the user call it by (`sub-1a2b3c4d`). */
 	handle: string;
 	label: string;
-	role: "worker" | "scout";
+	role: HarnessSubagentRole;
 }
 
-/** `approval`: it runs, and one of its calls waits for the user. */
-export type HarnessSubagentState = "queued" | "running" | "approval" | "stopping";
+/** `setup`: dev3 finds who runs it, or the user is asked. `approval`: it runs, and one of its calls waits for the user. */
+export type HarnessSubagentState = "setup" | "queued" | "running" | "approval" | "stopping";
 
 /** A subagent that has not finished, as the area above the composer lists it. */
 export interface HarnessActiveSubagent extends HarnessSubagentStart {
@@ -79,6 +80,8 @@ export interface HarnessActiveSubagent extends HarnessSubagentStart {
 	/** Clipped; the transcript has it whole. */
 	task: string;
 	startedAt: string;
+	/** Who runs it, once that is settled. Holds the account's name: a view masks it. */
+	route?: SubagentRoute;
 	/** Another dev3 process runs it: only that one can stop it. */
 	elsewhere?: true;
 }
@@ -87,6 +90,17 @@ export interface HarnessActiveSubagent extends HarnessSubagentStart {
 export interface HarnessSubagents {
 	active: HarnessActiveSubagent[];
 	results: HarnessSubagentPart[];
+	/** Finished ones the user pressed Restart on, by id: once is enough. */
+	restarted: string[];
+}
+
+/** The user's Restart of a failed subagent, delivered to the agent as a message dev3 wrote. */
+export interface HarnessSubagentRestartPart {
+	kind: "subagent-restart";
+	subagentId: string;
+	handle: string;
+	label: string;
+	role: HarnessSubagentRole;
 }
 
 /** A finished subagent's result, delivered to the agent as a message dev3 wrote. */
@@ -110,10 +124,14 @@ export interface HarnessSubagentSummary {
 	/** The card's identity: `subagentId`, or `entry:<entryId>` for a result stored before ids were unique. */
 	cardId: string;
 	label: string;
-	role: "worker" | "scout";
+	role: HarnessSubagentRole;
 	model: string | null;
 	/** The model's display name, when the account knew it. */
 	modelLabel: string | null;
+	/** Who ran it; absent when nobody could, and on results stored before roles had accounts. */
+	route?: SubagentRoute;
+	/** Why nobody could run it. */
+	problem?: RouteProblem;
 	outcome: HarnessTurnOutcome;
 	usage: HarnessSubagentUsage;
 	durationMs: number;
@@ -188,7 +206,7 @@ export interface HarnessTextPart {
  * One piece of a user-role turn. Only the host makes an `agent-message` part, from what it recorded when it
  * delivered that message; text that merely looks like an envelope stays `text`.
  */
-export type HarnessUserPart = HarnessTextPart | HarnessAgentMessagePart | HarnessPastedPart | HarnessQuestionPart | HarnessDiscussionPart | HarnessSubagentPart;
+export type HarnessUserPart = HarnessTextPart | HarnessAgentMessagePart | HarnessPastedPart | HarnessQuestionPart | HarnessDiscussionPart | HarnessSubagentPart | HarnessSubagentRestartPart;
 
 /**
  * Text the user pasted as a chip (A2): it went to the model inside the prompt, and the host matched it against its own
@@ -925,7 +943,7 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		 * A subagent (H9) began to work, as the `subagent` call `toolCallId` of run `runId`, which may have ended by then.
 		 * `subagentId` names it in the events below and in `getHarnessSubagentTranscript`; `task` is clipped.
 		 */
-		| { kind: "subagent-started"; subagentId: string; toolCallId: string; label: string; role: "worker" | "scout"; model: string | null; modelLabel: string | null; task: string; startedAt: string }
+		| { kind: "subagent-started"; subagentId: string; toolCallId: string; label: string; role: HarnessSubagentRole; model: string | null; modelLabel: string | null; task: string; startedAt: string }
 		/** A subagent's own tool calls, shaped like the turn's own `tool-*` events. */
 		| { kind: "subagent-tool-started"; subagentId: string; toolCallId: string; name: string; args: Record<string, unknown> }
 		| { kind: "subagent-tool-progress"; subagentId: string; toolCallId: string; tail: string }
@@ -942,7 +960,7 @@ export function editableMessageId(messages: readonly HarnessTranscriptMessage[])
 		const message = messages[index];
 		if (message.role === "compaction") return null;
 		if (message.role !== "user") continue;
-		return message.parts?.some((part) => part.kind === "agent-message" || part.kind === "question" || part.kind === "discussion" || part.kind === "subagent") ? null : message.id;
+		return message.parts?.some((part) => part.kind === "agent-message" || part.kind === "question" || part.kind === "discussion" || part.kind === "subagent" || part.kind === "subagent-restart") ? null : message.id;
 	}
 	return null;
 }

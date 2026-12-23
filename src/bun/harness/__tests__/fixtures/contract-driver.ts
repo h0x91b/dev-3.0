@@ -30,6 +30,8 @@ import { type HarnessContextChange, type HarnessContextChoices, type HarnessSkil
 import { runHarnessTaskTurn } from "../../run-turn";
 import { harnessSessionId } from "../../ledger";
 import { type SubagentChat, SubagentDesk } from "../../subagent-desk";
+import type { SubagentRoute } from "../../../../shared/harness-subagent-roles";
+import { FIXED_ROUTE, fixedRoutes } from "./fixed-routes";
 import type { HarnessSubagentCall, SubagentDetails } from "../../subagents";
 import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
 import { harnessSkillCatalog, harnessSkillRows } from "../../skill-catalog";
@@ -218,9 +220,19 @@ function childHost(worker: HarnessAccountWorker, req: HarnessTurnRequest) {
 		projectId: "project", key: req.runId, dir: req.sessionDir, lease: () => ({ release: () => {} }),
 		changed: () => {}, confirm: () => {}, ended: async () => {}, subscription: () => false,
 	};
+	// The user's choice for each `spawn` word of the prompt: `<model>[:<role>][@<effort>]`, a bare model being the fake's.
+	const words = req.prompt.replace(/^.*?spawn\s*/s, "").split(/\s+/);
+	const routeFor = (label: string): SubagentRoute => {
+		const index = /^child (\d+)$/.exec(label)?.[1];
+		const [named, effort] = (index === undefined ? "fake-abort-child" : words[Number(index)]).split("@");
+		const [ref] = named.split(":");
+		const slash = ref.indexOf("/");
+		return { ...FIXED_ROUTE, model: slash > 0 ? { provider: ref.slice(0, slash), id: ref.slice(slash + 1) } : { provider: "fake", id: ref }, thinkingLevel: (effort as SubagentRoute["thinkingLevel"]) ?? null };
+	};
+	const routes = fixedRoutes(async () => worker, { prepare: async (spawn) => ({ ok: true, route: routeFor(spawn.label), images: [] }) });
 	return {
 		desk, events,
-		launch: async (call: HarnessSubagentCall) => desk.launch(chat, req, call, async () => worker),
+		launch: async (call: HarnessSubagentCall) => desk.launch(chat, req, call, routes),
 		/** In launch order. */
 		ended: () => readLedger(req.sessionDir).flatMap((record) => (record.type === "subagent-ended" && record.id.startsWith(`${req.runId}:sub:`) ? [record.details] : [])).sort((a, b) => a.subagentId.localeCompare(b.subagentId)),
 	};
@@ -799,13 +811,13 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const astraLevels = listed.find((model) => model.id === "astra-wire")?.thinkingLevels ?? [];
 		const astraWire: Record<string, string | null> = {};
 		for (const level of astraLevels) astraWire[level] = (await effort({ model: { provider: "fake", id: "astra-wire" }, thinkingLevel: level, sessionId: `astra-${level}` })).efforts[0];
-		// H9: a subagent runs at the effort its call asked for, else at the task's; one its model does not take is refused.
+		// A subagent runs at the effort of its route, or its model's default; never at its parent's.
 		const before = fake.requests.length;
 		const delegatedRequest = request({
 			sessionId: "thinking-sub",
 			model: { provider: "fake", id: "fake-subagent" },
 			thinkingLevel: "low",
-			prompt: "spawn fake-reasoning fake-reasoning@high fake-reasoning@max fake-text@high",
+			prompt: "spawn fake-reasoning fake-reasoning@high",
 		});
 		const delegated = await observe(worker, delegatedRequest);
 		const childEfforts = fake.requests
@@ -813,7 +825,6 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			.filter((r) => r.model !== "fake-subagent")
 			.map((r) => `${r.model}:${r.reasoningEffort ?? "none"}`)
 			.sort();
-		// A refused level takes no spawn number, emits no start and writes no session (review 2682 N1).
 		const started = delegated.childEvents
 			.flatMap((event) => (event.kind === "subagent-started" ? [event.subagentId.replace(delegatedRequest.runId, "")] : []))
 			.sort();
@@ -4709,7 +4720,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				.map((line) => JSON.parse(line) as { type: string; tokensBefore?: number; details?: { dev3Luna?: string } })
 				.filter((entry) => entry.type === "compaction")
 				.map((entry) => ({ tokensBefore: entry.tokensBefore ?? null, luna: entry.details?.dev3Luna ?? null }));
-		const turnTokens = 21_000;
+		// The last turn takes what is left of the fill, and must stay above the 20k pi keeps: a longer tool list eats into it.
+		const turnTokens = 20_900;
 		type Contextlimits = HarnessTurnRequest["contextLimits"];
 		const session = async (sessionId: string, k: number, fill: number, next: string, contextLimits?: Contextlimits) => {
 			const from = fake.requests.length;
@@ -6180,6 +6192,11 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const storage = await observe(worker, request({ ...child, sessionId: "blocked-sub-1", sessionDir: join(blocked, "subagents") }));
 		await worker.terminate();
 		return { ...phases, taken, storage: { outcome: storage.result.outcome, error: storage.result.error, requests: storage.requests.length } };
+	},
+
+	/** Subagents run by role on accounts of their own: `subagent-roles-host.ts` holds the scripts. */
+	async "subagent-roles"() {
+		return (await hostPhases("subagent-roles-host.ts", ["live"])).live;
 	},
 
 	/** Subagents beside their parent, through the conversations: `subagent-async-host.ts` holds the scripts. */

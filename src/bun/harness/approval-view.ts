@@ -13,6 +13,8 @@ export interface LiveApproval {
 	confirmId: string;
 	approval: HarnessApproval;
 	answered: boolean;
+	/** Its card is the one the user sees; another of the chat's holds it back, and its time to answer with it. */
+	shown: boolean;
 }
 
 export function sameBatch(parked: { parkedAt: string; calls: readonly HarnessParkedCall[] }, binding: HarnessApprovalBinding): boolean {
@@ -41,6 +43,7 @@ export function liveApproval(message: Extract<HarnessConfirmMessage, { type: "co
 	return {
 		confirmId: message.confirmId,
 		answered: false,
+		shown: true,
 		approval: {
 			calls,
 			parkedAt: new Date(now).toISOString(),

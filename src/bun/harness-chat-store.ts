@@ -29,6 +29,7 @@ export function conversationTask(task: Task, chatId: string): Task {
 		harnessContextBudget: chat.harnessContextBudget,
 		// Auto placed the task's first chat, not this one.
 		accountPick: null,
+		harnessSubagentRoles: chat.harnessSubagentRoles,
 	};
 }
 

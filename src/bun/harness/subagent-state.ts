@@ -11,21 +11,26 @@ import { currentConversation, type LedgerRecord, returnedSteers } from "./ledger
 import { DEV3_INSTANCE, pidAlive } from "./lock";
 import { SUBAGENT_DIR } from "./protocol";
 import { sessionHolds } from "./questions";
-import { type SubagentDetails, subagentOpening } from "./subagents";
+import type { SubagentRoute } from "../../shared/harness-subagent-roles";
+import { restartOpening, type SubagentDetails, subagentOpening } from "./subagents";
 import { subagentSummary, TOOL_TEXT_LIMIT, visibleClip } from "./tool-view";
 
 type StartedRecord = Extract<LedgerRecord, { type: "subagent-started" }>;
 
 export interface SubagentRecord extends Omit<StartedRecord, "type" | "at"> {
 	startedAt: string;
+	route?: SubagentRoute;
+	/** The user asked its parent to go on with it, by the id of what tells the parent. */
+	restart?: string;
 	end?: { at: string; notice: string; details: SubagentDetails; quiet: boolean };
 }
 
-/** A finished child the agent has not heard of. */
+/** A finished child the agent has not heard of, or a Restart of one. */
 export interface SubagentNotice {
 	notice: string;
 	/** The user stopped everything: it goes with whatever is sent next and wakes nobody. */
 	quiet: boolean;
+	restart?: true;
 	child: SubagentRecord & { end: NonNullable<SubagentRecord["end"]> };
 }
 
@@ -44,6 +49,7 @@ export function subagentState(records: LedgerRecord[]): SubagentState {
 	const heard = new Set<string>();
 	const children = new Map<string, SubagentRecord>();
 	const ended: string[] = [];
+	const restarted: string[] = [];
 	for (const record of current) {
 		if (record.type === "run-start" && !unreached.has(record.runId)) {
 			for (const notice of record.told ?? []) told.add(notice);
@@ -52,6 +58,16 @@ export function subagentState(records: LedgerRecord[]): SubagentState {
 			if (children.has(record.id)) continue;
 			const { type: _type, at, ...child } = record;
 			children.set(record.id, { ...child, startedAt: at });
+		} else if (record.type === "subagent-routed") {
+			const child = children.get(record.id);
+			if (!child || child.route) continue;
+			const { model } = record.route;
+			Object.assign(child, { route: record.route, model: `${model.provider}/${model.id}`, ...(record.route.modelLabel ? { modelLabel: record.route.modelLabel } : {}) });
+		} else if (record.type === "subagent-restart") {
+			const child = children.get(record.id);
+			if (!child?.end) continue;
+			child.restart = record.notice;
+			if (!restarted.includes(record.id)) restarted.push(record.id);
 		} else if (record.type === "subagent-ended") {
 			const child = children.get(record.id);
 			if (!child || child.end) continue;
@@ -64,11 +80,18 @@ export function subagentState(records: LedgerRecord[]): SubagentState {
 	}
 	return {
 		children: [...children.values()].filter((child) => !dropped.has(child.id)),
-		notices: ended.flatMap((id) => {
-			const child = children.get(id);
-			if (!child?.end || dropped.has(id) || heard.has(id) || told.has(child.end.notice)) return [];
-			return [{ notice: child.end.notice, quiet: child.end.quiet, child: child as SubagentNotice["child"] }];
-		}),
+		notices: [
+			...ended.flatMap((id) => {
+				const child = children.get(id);
+				if (!child?.end || dropped.has(id) || heard.has(id) || told.has(child.end.notice)) return [];
+				return [{ notice: child.end.notice, quiet: child.end.quiet, child: child as SubagentNotice["child"] }];
+			}),
+			...restarted.flatMap((id) => {
+				const child = children.get(id);
+				if (!child?.restart || dropped.has(id) || told.has(child.restart)) return [];
+				return [{ notice: child.restart, quiet: false, restart: true as const, child: child as SubagentNotice["child"] }];
+			}),
+		],
 	};
 }
 
@@ -97,17 +120,18 @@ export function subagentsStartedAfter(records: readonly LedgerRecord[], at: stri
 export function subagentNoticesOf(records: LedgerRecord[], runId: string): string[] {
 	const start = records.find((record): record is Extract<LedgerRecord, { type: "run-start" }> => record.type === "run-start" && record.runId === runId);
 	const carried = new Set([...(start?.inbox ?? []), ...(start?.told ?? [])]);
-	return subagentState(records).children.flatMap((child) => (child.end && carried.has(child.end.notice) ? [child.end.notice] : []));
+	return subagentState(records).children.flatMap((child) => [child.end?.notice, child.restart].filter((notice): notice is string => !!notice && carried.has(notice)));
 }
 
 /**
  * Results that only failed runs took. pi stores a message before it asks the model, so one the session lacks was never
  * read and goes `again`; one it holds was, and is `told` for good. Only with no turn running anywhere.
  */
-export function lostSubagentResults(records: LedgerRecord[], sessionFile: string | null): { again: string[]; told: string[] } {
+export function lostSubagentResults(records: LedgerRecord[], sessionFile: string | null): { again: string[]; told: string[]; restarts: string[] } {
 	const current = currentConversation(records);
 	const { children, notices } = subagentState(records);
-	const untold = new Set(notices.map((notice) => notice.child.id));
+	const untold = new Set(notices.flatMap((notice) => (notice.restart ? [] : [notice.child.id])));
+	const untoldRestarts = new Set(notices.flatMap((notice) => (notice.restart ? [notice.child.id] : [])));
 	const settled = new Set(current.flatMap((record) => (record.type === "subagent-told" ? [record.id] : [])));
 	const ends = new Map<string, Extract<LedgerRecord, { type: "run-end" }>>();
 	for (const record of current) if (record.type === "run-end") ends.set(record.runId, record);
@@ -120,17 +144,18 @@ export function lostSubagentResults(records: LedgerRecord[], sessionFile: string
 	}
 	const again: string[] = [];
 	const told: string[] = [];
+	const failed = (runId: string) => {
+		const end = ends.get(runId);
+		return !end || end.outcome === "interrupted" || end.outcome === "error";
+	};
+	const lost = (notice: string) => (takers.get(notice) ?? []).every(failed);
+	const restarts = children.flatMap((child) => (child.restart && !untoldRestarts.has(child.id) && lost(child.restart) && !sessionHolds(sessionFile, restartOpening(child.handle)) ? [child.id] : []));
 	for (const child of children) {
 		if (!child.end || untold.has(child.id) || settled.has(child.id)) continue;
-		const runs = takers.get(child.end.notice) ?? [];
-		const failed = (runId: string) => {
-			const end = ends.get(runId);
-			return !end || end.outcome === "interrupted" || end.outcome === "error";
-		};
-		if (!runs.every(failed)) continue;
+		if (!lost(child.end.notice)) continue;
 		(sessionHolds(sessionFile, subagentOpening(child.handle)) ? told : again).push(child.id);
 	}
-	return { again, told };
+	return { again, told, restarts };
 }
 
 /** A finished child's whole answer, kept beside its session: the ledger is read too often to carry it. */
@@ -155,7 +180,8 @@ export function subagentPart(dir: string, child: SubagentNotice["child"]): Harne
 		kind: "subagent",
 		handle: child.handle,
 		toolCallId: child.toolCallId,
-		subagent,
+		// From the ledger alone: a stored session cannot name an account.
+		subagent: { ...subagent, ...(details.route ? { route: details.route } : {}), ...(details.problem ? { problem: details.problem } : {}) },
 		answer: visibleClip(readSubagentAnswer(dir, child.sessionId), TOOL_TEXT_LIMIT),
 		...(details.stopCause ? { stopCause: details.stopCause } : {}),
 		...(details.error ? { error: visibleClip(details.error, 500) } : {}),
