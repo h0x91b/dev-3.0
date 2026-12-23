@@ -174,7 +174,9 @@ beforeAll(async () => {
 		const workDir = mkdtempSync(join(root, `${scenario}-`));
 		// A Bun Worker takes HOME from the process's OS env, never from its `env` option, so the
 		// scratch HOME that keeps the user's ~/.agents out of every turn has to be set here.
-		const env = { ...process.env, HOME: join(workDir, "home") };
+		// Bun caches a worker's transpiled code with `process.env.HOME` written into it, so a shared cache gives every
+		// scenario the first one's HOME.
+		const env = { ...process.env, HOME: join(workDir, "home"), BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" };
 		const outcome = await run("bun", [DRIVER, scenario, join(chunkDir, "pi-sdk.js"), workDir], REPO, env);
 		if (outcome.code !== 0) throw new Error(`scenario ${scenario} exited ${outcome.code}: ${outcome.stderr}`);
 		results.set(scenario, JSON.parse(readFileSync(join(workDir, "result.json"), "utf8")));
@@ -2955,6 +2957,7 @@ describe("subagents beside their parent (H13a)", () => {
 		race: { ended: number; stored: string[] }[];
 		isolation: { left: number; main: string[]; extra: string[] };
 		update: { asked: { card: unknown; active: string[] }; decision: string; restartedAfterMs: number; stored: string[]; ran: boolean; causes: string[] };
+		"asks-early": { running: boolean; changes: string[] };
 		approve: { who: string; wrong: unknown; right: unknown; ran: string; stored: string[] };
 		confirms: { asked: string[]; ran: string; stored: string[] };
 		"confirms-stop": { cards: number; ran: boolean; open: unknown };
@@ -3035,7 +3038,7 @@ describe("subagents beside their parent (H13a)", () => {
 		const { update } = out();
 		expect(update.asked.active).toEqual(["child asks:approval", "child hangs:running"]);
 		// The board names the subagent that asks, so its question never reads as the agent's own (review 2674 N3).
-		expect(update.asked.card).toEqual({ kind: "confirm", approval: "subagent “child asks”: bash: echo never >> asked.txt" });
+		expect(update.asked.card).toMatchObject({ approval: "subagent “child asks”: bash: echo never >> asked.txt" });
 		expect(update.decision).toBe("deferred");
 		expect(update.restartedAfterMs).toBeLessThan(15_000);
 		expect([...update.stored].sort()).toEqual(["asks:settled", "hangs:aborted"]);
@@ -3048,6 +3051,10 @@ describe("subagents beside their parent (H13a)", () => {
 		expect(out().confirms.asked).toHaveLength(4);
 		expect(out().confirms).toMatchObject({ ran: "a0\n", stored: ["a:settled", "b:settled"] });
 		expect(out()["confirms-stop"]).toEqual({ cards: 1, ran: false, open: null });
+	});
+
+	it("keeps the card on the user while a child asks, through its parent's end and the next turn", () => {
+		expect(out()["asks-early"]).toEqual({ running: true, changes: ["confirm:user-questions", "ended:user-questions", "started:user-questions", "ended:user-questions"] });
 	});
 
 	it("loses no result to a failed request, and repeats none", () => {

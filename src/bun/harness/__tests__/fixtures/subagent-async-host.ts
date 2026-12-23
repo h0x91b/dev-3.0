@@ -13,7 +13,7 @@ import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { RestartGate } from "../../../restart-gate";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
 import { chunkPiVersion, HarnessAccountWorker } from "../../account-worker";
-import { harnessIdleState, type HarnessTurnChange } from "../../board";
+import { harnessBoardMove, harnessIdleState, type HarnessTurnChange } from "../../board";
 import { type ConversationDeps, HarnessConversations } from "../../conversation";
 import { harnessSessionId, readLedger } from "../../ledger";
 import { markDev3HostThread } from "../../lock";
@@ -122,6 +122,7 @@ function chat(scenario: string, script: Script, options: Options = {}) {
 	return {
 		conversations, task, gate, events, dir, kinds, records, ends,
 		card: () => board[board.length - 1],
+		board,
 		send: (text = `P:${scenario}`) => conversations.send(project, task, text),
 		view: () => conversations.conversation(project, task),
 		usage: () => conversations.usage(project, task),
@@ -337,6 +338,28 @@ const live: Record<string, () => Promise<unknown>> = {
 			asked, decision: decision.state, restartedAfterMs, stored: it.stored(), ran: existsSync(join(worktree, "asked.txt")),
 			causes: it.records().flatMap((record) => (record.type === "subagent-ended" ? [`${record.details.label}:${record.details.outcome}:${record.details.stopCause ?? "-"}:${record.details.notRun.length}`] : [])),
 		};
+	},
+
+	/** A child asks while its parent still works; the parent's end, and the turn another child's result wakes, leave the card on the user. */
+	async "asks-early"() {
+		const asked = Promise.withResolvers<void>();
+		const release = Promise.withResolvers<void>();
+		const it = chat("asks-early", {
+			parent: async (step) => (step === 0 ? spawn("asks-early", ["asks", "other"]) : (await asked.promise, { text: "waiting" })),
+			child: async (name, step) => (name === "other" ? (await release.promise, { text: "done" }) : step === 0 ? "echo early >> early.txt" : { text: "told" }),
+		}, { ask: true });
+		await it.send();
+		await until("the child asks", () => it.kinds("approval").some(({ event }) => event.kind === "approval" && event.approval !== null));
+		const from = it.board.length - 1;
+		const running = it.ends() === 0;
+		asked.resolve();
+		await until("the parent ended", () => it.ends() === 1);
+		release.resolve();
+		await until("woken and ended", () => it.ends() === 2 && it.card().kind === "ended");
+		const changes = it.board.slice(from).map((change) => `${change.kind}:${harnessBoardMove(change, "in-progress")?.status ?? "in-progress"}`);
+		it.stop();
+		await it.idle(2);
+		return { running, changes };
 	},
 
 	/** The user approves a child's call after its parent's turn has ended. */

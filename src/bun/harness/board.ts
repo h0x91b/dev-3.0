@@ -18,7 +18,8 @@ import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
  * `children`: the turn ended with subagents at work, so the task still is: their results start its next turn.
  */
 export type HarnessTurnChange =
-	| { kind: "started"; open?: string[] }
+	/** `waits`: a subagent still asks the user, who was told of it. */
+	| { kind: "started"; open?: string[]; waits?: true }
 	/** The running turn asked the user a question; it goes on, or waits for the answer. */
 	| { kind: "asked"; question: string }
 	/** The running turn asks the user before a call that can change things (H4b-2b); `started` again once answered. */
@@ -84,7 +85,7 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 	if (!ACTIVE_STATUSES.includes(status)) return null;
 	if (change.kind === "asked") return { status: "user-questions", attention: questionReason(change.question) };
 	if (change.kind === "started") {
-		if (change.open?.length) return { status: "user-questions" };
+		if (change.open?.length || change.waits) return { status: "user-questions" };
 		const target = getAgentHookTargetStatus("UserPromptSubmit", status, HARNESS_STOP_TARGET);
 		return target ? { status: target } : null;
 	}

@@ -604,6 +604,9 @@ export class HarnessWindowRefusalError extends Error {
 const windowLimit = (model: string, contextWindow: number) =>
 	`${model} takes up to ${thousands(windowMessageTokens(contextWindow))} in one message (80% of its ${thousands(contextWindow)} window, to leave room for the answer)`;
 
+/** A subagent's question as the board says it. */
+const subagentQuestion = ({ subagent, calls }: HarnessApproval) => `subagent “${subagent?.label ?? ""}”: ${approvalSummary(calls) ?? ""}`;
+
 export class HarnessConversations {
 	/** The turn running or starting in this dev3, by task id. */
 	private turns = new Map<string, TaskTurn>();
@@ -1835,9 +1838,14 @@ export class HarnessConversations {
 		this.pushApproval(project, task);
 		if (approval) {
 			// The board names a subagent that asks, so a helper's question never reads as the agent's own (review 2674 N3).
-			const reason = `subagent “${approval.subagent?.label ?? ""}”: ${approvalSummary(approval.calls) ?? ""}`;
-			this.board(ids, (target) => this.deps.turnStatus(target, { kind: "confirm", approval: reason }));
+			this.board(ids, (target) => this.deps.turnStatus(target, { kind: "confirm", approval: subagentQuestion(approval) }));
 		} else this.boardWorks(project, task);
+	}
+
+	/** What a subagent asks the user now, whatever its parent's turn does: the card stays on the user for it. */
+	private subagentAsks(taskId: string): string | undefined {
+		const approval = this.subagents.approval(taskId);
+		return approval ? subagentQuestion(approval) : undefined;
 	}
 
 	/** Back to work once a question closed, unless something else still waits for the user's decision. */
@@ -1947,7 +1955,7 @@ export class HarnessConversations {
 		const dir = this.dir(project, task.id);
 		this.board({ projectId: project.id, taskId: task.id }, (target) => {
 			const entry = this.turns.get(task.id);
-			const approval = entry ? approvalSummary(entry.live?.approval.calls) : approvalSummary(pendingApproval(readLedger(dir))?.calls);
+			const approval = (entry ? approvalSummary(entry.live?.approval.calls) : approvalSummary(pendingApproval(readLedger(dir))?.calls)) ?? this.subagentAsks(task.id);
 			const open = this.openQuestions(dir);
 			return this.deps.turnStatus(target, { kind: "question-closed", question, ...(open.length ? { open } : {}), ...(approval ? { approval } : {}), ...(entry || runLockLive(dir) || this.subagents.count(task.id) > 0 ? { running: true as const } : {}) });
 		});
@@ -2762,7 +2770,7 @@ export class HarnessConversations {
 						}),
 				);
 				entry.stats = { tracker, usage, push, before };
-				this.board(ids, (target) => this.deps.turnStatus(target, { kind: "started", ...openNow() }));
+				this.board(ids, (target) => this.deps.turnStatus(target, { kind: "started", ...openNow(), ...(this.subagentAsks(task.id) ? { waits: true as const } : {}) }));
 				this.deps.push({
 					...ids,
 					runId,
@@ -2818,7 +2826,7 @@ export class HarnessConversations {
 					const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, entry.extensions.extensions) : null;
 					// A run someone stopped waits no more; one that crashed keeps its question's deadline for the next.
 					if (entry.runId) this.desk.endRun(this.questionChat(project, task), entry.runId, !!entry.stoppedBy || result.outcome === "settled" || result.outcome === "aborted");
-					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failed, stopCause: result.stopCause, ...openNow(), approval: approvalSummary(result.parked), ...(this.subagents.count(task.id) > 0 ? { children: true as const } : {}) }, release, result.promptSent === false);
+					this.ended(ids, entry, stream, progress, { outcome: result.outcome, error: failed ? failed.error : result.error, failed, stopCause: result.stopCause, ...openNow(), approval: approvalSummary(result.parked) ?? this.subagentAsks(task.id), ...(this.subagents.count(task.id) > 0 ? { children: true as const } : {}) }, release, result.promptSent === false);
 					this.pushAnyQuestions(project, task);
 					this.pushDiscussions(project, task);
 					this.pushSubagents(project, task);
