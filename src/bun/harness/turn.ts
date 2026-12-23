@@ -46,6 +46,7 @@ import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } fr
 import { READ_ONLY_ROLES, READ_ONLY_TOOLS, SUBAGENT_EXTENSION, type HarnessSubagentHost, subagentExtension } from "./subagents";
 import { SUBAGENT_ROLES } from "../../shared/harness-subagent-roles";
 import { chatImageNames } from "./chat-images";
+import { keepImagesBeside, moveInlineImages } from "./stored-images";
 import { systemSections, systemSectionsExtension, withdrawnProfileExtension } from "./system-sections";
 import { PROFILE_SECTION } from "./system-cut";
 import { loadProfileSection } from "../user-profile-store";
@@ -346,7 +347,7 @@ export interface HarnessTurnHooks {
 	onBatch?: (leaf: string) => void;
 	/** Sees every session the turn creates, so the worker can tell whether it was collected. */
 	onSession?: (session: object) => void;
-	/** Wraps work that loads code and may block the thread for seconds (the heartbeat's load window). */
+	/** Wraps work that loads code or moves a chat's images and may block the thread for seconds (the heartbeat's load window). */
 	whileLoadingCode?: <T>(load: () => Promise<T>) => Promise<T>;
 	/** Shows a gated batch to the user while the turn waits (H4b-2b); without it a gated batch parks at once. */
 	onConfirm?: (message: HarnessConfirmMessage) => void;
@@ -743,6 +744,7 @@ export function startHarnessTurn(
 			finish("error", `could not create the subagent's session file: ${code}${syscall ? ` (${syscall})` : ""}`);
 			return;
 		}
+		keepImagesBeside(sessionManager, request.sessionDir);
 		if (request.planned && (sessionManager.getSessionId() !== request.sessionId || sessionManager.getLeafId() !== request.planned.leaf || !completeBatch(sessionManager))) {
 			finish("error", "The last tool batch could not be verified");
 			return;
@@ -758,6 +760,12 @@ export function startHarnessTurn(
 			!canContinue(sessionManager, request.continuation, request.cwd))) {
 			finish("error", "The interrupted work could not be verified");
 			return;
+		}
+		// A planned restart and a crash continuation are checked against the very file they were written for.
+		if (existing && !request.planned && !request.continuation) {
+			const opened = sessionManager;
+			await whileLoadingCode(() => moveInlineImages(opened, request.sessionDir));
+			if (finished) return;
 		}
 		sessionFile = sessionManager.getSessionFile();
 		sessionHeaderVersion = sessionManager.getHeader()?.version;
