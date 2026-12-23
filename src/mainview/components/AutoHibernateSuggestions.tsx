@@ -7,7 +7,8 @@ import AutoHibernateSuggestionModal from "./AutoHibernateSuggestionModal";
 
 export default function AutoHibernateSuggestions({ blocked = false }: { blocked?: boolean }) {
 	const [suggestion, setSuggestion] = useState<AutoHibernateSuggestion | null>(null);
-	const [otherDialog, setOtherDialog] = useState(false);
+	// True until checked, so nothing is presented over a dialog not yet looked for.
+	const [otherDialog, setOtherDialog] = useState(true);
 	const [visible, setVisible] = useState(() => document.visibilityState === "visible");
 	const revision = useRef(0);
 	const presentedId = useRef<string | null>(null);
@@ -32,16 +33,18 @@ export default function AutoHibernateSuggestions({ blocked = false }: { blocked?
 			window.removeEventListener(RPC_STATUS_EVENT, restore);
 		};
 	}, []);
+	const pending = suggestion !== null;
 	useEffect(() => {
+		if (!pending) return;
 		// Only a rendered dialog counts: closed popovers and hidden tabs keep theirs mounted.
-		// Older WebKit has no checkVisibility, so there every mounted dialog counts.
+		// Older WebKit has no checkVisibility, so client rects stand in for it there.
 		const check = () => setOtherDialog([...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')]
-			.some(element => !element.closest("[data-auto-hibernate-dialog]") && (element.checkVisibility?.() ?? true)));
+			.some(element => !element.closest("[data-auto-hibernate-dialog]") && (element.checkVisibility?.() ?? element.getClientRects().length > 0)));
 		check();
 		const observer = new MutationObserver(check);
-		observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-open", "inert"] });
-		return () => observer.disconnect();
-	}, []);
+		observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-open", "inert", "role"] });
+		return () => { observer.disconnect(); setOtherDialog(true); };
+	}, [pending]);
 	useEffect(() => {
 		const changed = () => setVisible(document.visibilityState === "visible");
 		document.addEventListener("visibilitychange", changed);

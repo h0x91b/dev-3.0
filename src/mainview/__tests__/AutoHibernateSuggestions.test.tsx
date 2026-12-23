@@ -60,18 +60,21 @@ it("waits behind other dialogs and holds an already-running timer when blocked",
 // The kit's own rule for a closed panel.
 const kitStyle = <style>{".popover:not([data-open]) { display: none; }"}</style>;
 
-it("ignores a closed kit popover that stays mounted with a dialog role", async () => {
+it("ignores a closed kit popover, and holds the countdown once it opens", async () => {
 	render(<>
 		{kitStyle}
 		<div className="popover" role="dialog">closed panel</div>
 		<div className="popover"><div role="alertdialog">nested in a closed panel</div></div>
 		<AutoHibernateSuggestions />
 	</>);
-	push(suggestion);
+	push({ ...suggestion, autoConfirmAt: Date.now() + 1000 });
 	expect(await screen.findByText("offer")).toBeInTheDocument();
+	act(() => { screen.getByText("closed panel").setAttribute("data-open", "true"); });
+	await waitFor(() => expect(api.request.respondAutoHibernateSuggestion).toHaveBeenCalledWith({ id: "offer", action: "hold", taskIds: [] }));
+	expect(screen.queryByText("offer")).toBeNull();
 });
 
-it("waits behind an open kit popover and appears once it closes", async () => {
+it("never presents a suggestion behind an open kit popover", async () => {
 	const panel = document.body.appendChild(document.createElement("div"));
 	panel.className = "popover";
 	panel.setAttribute("role", "dialog");
@@ -80,10 +83,51 @@ it("waits behind an open kit popover and appears once it closes", async () => {
 		render(<>{kitStyle}<AutoHibernateSuggestions /></>);
 		push(suggestion);
 		expect(screen.queryByText("offer")).toBeNull();
+		expect(api.request.presentAutoHibernateSuggestion).not.toHaveBeenCalled();
 		act(() => { panel.removeAttribute("data-open"); });
 		expect(await screen.findByText("offer")).toBeInTheDocument();
+		expect(api.request.presentAutoHibernateSuggestion).toHaveBeenCalledWith({ id: "offer" });
+		// The next one arrives behind a popover that opened while nothing was observed.
+		push(null);
+		act(() => { panel.setAttribute("data-open", ""); });
+		push({ ...suggestion, id: "next" });
+		expect(api.request.presentAutoHibernateSuggestion).not.toHaveBeenCalledWith({ id: "next" });
+		act(() => { panel.removeAttribute("data-open"); });
+		expect(await screen.findByText("next")).toBeInTheDocument();
 	} finally {
 		panel.remove();
+	}
+});
+
+it("observes the page only while there is a suggestion", () => {
+	const observe = vi.spyOn(MutationObserver.prototype, "observe");
+	const onBody = () => observe.mock.calls.filter(([target]) => target === document.body);
+	render(<AutoHibernateSuggestions />);
+	expect(onBody()).toHaveLength(0);
+	push(suggestion);
+	push({ ...suggestion, held: true });
+	expect(onBody()).toHaveLength(1);
+});
+
+it("falls back to client rects where checkVisibility is missing", async () => {
+	const { checkVisibility } = Element.prototype;
+	Reflect.deleteProperty(Element.prototype, "checkVisibility");
+	const dialog = document.body.appendChild(document.createElement("div"));
+	dialog.setAttribute("role", "dialog");
+	// happy-dom has no layout, so the rects are stubbed.
+	const rects = vi.spyOn(dialog, "getClientRects").mockReturnValue([] as unknown as DOMRectList);
+	try {
+		expect("checkVisibility" in dialog).toBe(false);
+		render(<AutoHibernateSuggestions />);
+		push(suggestion);
+		expect(await screen.findByText("offer")).toBeInTheDocument();
+		push(null);
+		rects.mockReturnValue([new DOMRect()] as unknown as DOMRectList);
+		push({ ...suggestion, id: "next" });
+		expect(screen.queryByText("next")).toBeNull();
+	} finally {
+		Element.prototype.checkVisibility = checkVisibility;
+		dialog.remove();
 	}
 });
 
