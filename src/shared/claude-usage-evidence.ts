@@ -56,11 +56,11 @@ export function observeClaudeSession(
 		const seen = session.windows[window.id];
 		// Less API time than already seen: an older process of a resumed session.
 		if (spent < 0) return sameReading(window, seen) ? seen?.measuredAt : undefined;
-		// One response reports every window, so any new number dates them all. The request may have
-		// started long before it was drawn, but not before the numbers this session drew last.
-		if (changed) return spent > 0 ? Math.max(now - spent, session.at) : now;
-		// More API time with the same numbers is no proof of a new reading, unless the account agrees.
-		const confirms = spent > 0 && sameReading(window, stored?.windows.find((other) => other.id === window.id));
+		// Each window needs its own proof: a new 5h number says nothing about a weekly one that stood still.
+		// The request may have started long before it was drawn, but not before this session's last event.
+		if (!sameReading(window, seen)) return spent > 0 ? Math.max(now - spent, session.at) : now;
+		// A response that repeats this window's number proves nothing new, unless the account agrees with it.
+		const confirms = (spent > 0 || changed) && sameReading(window, stored?.windows.find((other) => other.id === window.id));
 		return confirms ? Math.max(now - spent, seen?.measuredAt ?? 0) : seen?.measuredAt;
 	};
 	const stamps = new Map(timed.map((window) => [window.id, measuredAt(window)]));
