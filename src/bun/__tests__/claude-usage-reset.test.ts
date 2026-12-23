@@ -1,7 +1,7 @@
 // Statusline events -> account dump -> report -> the menu's selector and Auto, on files, with a fake clock.
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { requireTestSandbox } from "../../../test-isolation";
 import { saveClaudeUsage } from "../../cli/commands/statusline";
 import { buildRoutableAccounts, routeAccount } from "../../shared/account-routing";
@@ -10,6 +10,11 @@ import { claudeDumpFilePath, claudeLoginDigest } from "../../shared/claude-confi
 import { findRateLimitSnapshot, parseClaudeStatusLinePayload } from "../../shared/rate-limits";
 import { DEV3_HOME } from "../paths";
 import { getAgentRateLimitsReport, RATE_LIMITS_DIR, stopRateLimitMonitor } from "../rate-limit-monitor";
+
+// The run's sandbox home is shared by parallel files, and this one deletes stores: take a home of its own.
+vi.hoisted(() => {
+	process.env.DEV3_HOME = `${process.env.DEV3_TEST_ROOT}/claude-usage-${process.pid}-${Math.random().toString(36).slice(2)}`;
+});
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -95,8 +100,12 @@ afterEach(() => {
 	stopRateLimitMonitor();
 	vi.useRealTimers();
 	requireTestSandbox();
-	rmSync(RATE_LIMITS_DIR, { recursive: true, force: true });
-	rmSync(join(DEV3_HOME, "agent-accounts"), { recursive: true, force: true });
+	rmSync(DEV3_HOME, { recursive: true, force: true });
+});
+
+const ownHome = process.env.DEV3_HOME;
+afterAll(() => {
+	if (process.env.DEV3_HOME === ownHome) delete process.env.DEV3_HOME;
 });
 
 const NEW_SHORT_END = SHORT_END + HOUR;
