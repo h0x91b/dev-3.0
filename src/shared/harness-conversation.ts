@@ -693,9 +693,10 @@ export function defaultEffortOf(
 export type HarnessAccountStatus = "ready" | "signed-out" | "removed" | "not-harness";
 
 export interface HarnessComposerState {
-	/** Effective tool policy, including restrictions. */
+	/** Effective tool policy: an old chat on someone else's code runs in Ask whatever it stores. */
 	mode?: import("./dev3-agent").Dev3Mode;
-	modeLocked?: boolean;
+	/** The chat works on someone else's code: the permissions control says so. */
+	foreignCode?: boolean;
 	/**
 	 * The conversation's account: picked at launch, stamped by its first turn, or switched in the composer; the registry
 	 * default until then; null when there is none. `label` is the stored one once removed. `not-harness`: an id dev3

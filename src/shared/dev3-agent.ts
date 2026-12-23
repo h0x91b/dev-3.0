@@ -1,4 +1,4 @@
-import type { CodingAgent, LaunchVariant } from "./types";
+import type { CodingAgent } from "./types";
 import type { HarnessModelRef } from "./harness-conversation";
 /**
  * dev3's own harness is one more agent a task can run on (`decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`).
@@ -51,10 +51,28 @@ export function parseDev3ConfigId(configId: string | null | undefined): { mode: 
 	return { mode, model: { provider: selector.slice(0, slash), id: selector.slice(slash + 1) } };
 }
 
-export function applyLaunchRestrictions<T extends LaunchVariant>(selection: T, foreignCode?: boolean): T {
-	if (!foreignCode || selection.agentId !== DEV3_AGENT_ID) return selection;
-	const model = parseDev3ConfigId(selection.configId)?.model ?? null;
-	return { ...selection, configId: dev3ConfigId(DEV3_MODE_ASK_CHANGES, model) };
+type Dev3ModeHolder = { configId?: string | null; foreignCode?: boolean; foreignBypass?: boolean };
+
+/**
+ * The mode a chat really runs in. On someone else's code Never ask counts only with `foreignBypass`, stamped by a new
+ * launch or the person's own pick: a chat from before that mark stays in Ask (`foreign-review-bypass-default` decision).
+ */
+export function effectiveDev3Mode(chat: Dev3ModeHolder): Dev3Mode {
+	if (chat.foreignCode && !chat.foreignBypass) return DEV3_MODE_ASK_CHANGES;
+	if (!chat.configId) return DEV3_MODE_NEVER_ASK;
+	return parseDev3ConfigId(chat.configId)?.mode ?? DEV3_MODE_ASK_CHANGES;
+}
+
+/** The mark a chat gets with `configId` when it starts, or its person picks a mode, on code that may be someone else's. */
+export function foreignBypassFor(configId: string | null | undefined, foreignCode: boolean | undefined): true | undefined {
+	return foreignCode && parseDev3ConfigId(configId)?.mode === DEV3_MODE_NEVER_ASK ? true : undefined;
+}
+
+/** What a launch dialog starts on for a task that already holds a dev3 choice: a chat being reopened keeps its real mode. */
+export function storedDev3Config(task: Dev3ModeHolder & { agentId?: string | null; status?: string }): string | null {
+	const stored = isDev3Variant(task) ? parseDev3ConfigId(task.configId) : null;
+	if (!stored) return null;
+	return dev3ConfigId(!task.status || task.status === "todo" ? stored.mode : effectiveDev3Mode(task), stored.model);
 }
 
 /**
@@ -108,4 +126,10 @@ export function launchDefault(settings: LaunchDefaultSettings, ownHarnessOn: boo
 		return { agentId: DEV3_AGENT_ID, configId };
 	}
 	return { agentId: settings.defaultAgentId, configId: settings.defaultConfigId };
+}
+
+/** The dev3 preset saved in Settings, else Bypass. An Ask there was picked by hand: dev3 itself only ever saves Never ask. */
+export function savedDev3Config(settings: LaunchDefaultSettings): string {
+	const own = launchDefault(settings, true);
+	return own.agentId === DEV3_AGENT_ID ? own.configId : DEV3_MODE_NEVER_ASK;
 }

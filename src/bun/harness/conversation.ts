@@ -55,7 +55,7 @@ import { discussionNeedsRetry, type HarnessDiscussion, MAX_DISCUSSION_MESSAGES, 
 import { composedPromptLength, editableMessageId, HARNESS_PROMPT_IMAGE_TYPES, isHarnessThinkingLevel, MAX_MESSAGE_CHARS, messageTokens, QUEUE_ROW_CHARS, overContextWindow, windowMessageChars, windowMessageTokens } from "../../shared/harness-conversation";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
 import { assertAutoPays, runnableModel } from "./account-model";
-import { type Dev3Mode, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, onAutoSubscription, parseDev3ConfigId } from "../../shared/dev3-agent";
+import { type Dev3Mode, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, effectiveDev3Mode, foreignBypassFor, onAutoSubscription, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
@@ -461,6 +461,8 @@ export interface ConversationTask {
 	configId?: string | null;
 	/** Why Auto chose the account, when it did. */
 	accountPick?: import("../../shared/types").Task["accountPick"];
+	/** See `Task.foreignBypass`. */
+	foreignBypass?: boolean;
 	/** The effort picked over the account's default. */
 	harnessThinkingLevel?: string | null;
 	/** The chat's own token limits, over the ones every chat shares. */
@@ -516,6 +518,8 @@ export interface ConversationDeps {
 	dropped?: (ids: TaskIds, drop: InboxDrop) => void;
 	/** Merge the requested field with the other half of configId under the task store lock. */
 	saveConfigId?: (ids: TaskIds, change: (current: ConversationTask) => string, options?: { leavesAuto?: boolean }) => Promise<ConversationTask>;
+	/** The mode and its `foreignBypass` mark, in one write. */
+	saveMode?: (ids: TaskIds, change: (current: ConversationTask) => { configId: string; foreignBypass: true | undefined }) => Promise<ConversationTask>;
 	/** Stores the variant's effort (null: back to the account's default). */
 	saveThinkingLevel?: (ids: TaskIds, level: HarnessThinkingLevel | null) => Promise<void>;
 	/** Stamps the account a conversation's first turn ran on, with the label that names it once removed. */
@@ -681,8 +685,7 @@ export class HarnessConversations {
 	 */
 	async composer(project: StorageProject, task: ConversationTask): Promise<HarnessComposerState> {
 		const { accounts, activeId } = await this.deps.harnessAccounts();
-		const locked = task.foreignCode || this.turns.get(task.id)?.foreignCode;
-		const permissions: Pick<HarnessComposerState, "mode" | "modeLocked" | "contextBudgets"> = { ...(this.deps.contextBudget ? { contextBudgets: this.budgets(task) } : {}), mode: locked ? DEV3_MODE_ASK_CHANGES : this.mode(task), ...(locked ? { modeLocked: true } : {}) };
+		const permissions: Pick<HarnessComposerState, "mode" | "foreignCode" | "contextBudgets"> = { ...(this.deps.contextBudget ? { contextBudgets: this.budgets(task) } : {}), mode: this.shownMode(task), ...(task.foreignCode ? { foreignCode: true } : {}) };
 		// Not fixed yet: the account a dev3 launch would pick, so launch, composer and first turn agree (review 2582 N5).
 		const accountId = task.accountId ?? dev3FallbackAccount(accounts, activeId, (account) => account.signedIn)?.id ?? null;
 		if (!accountId) return { ...permissions, account: null, choice: null, accounts };
@@ -742,9 +745,14 @@ export class HarnessConversations {
 	}
 
 	private mode(task: ConversationTask): Dev3Mode {
-		if (task.foreignCode) return DEV3_MODE_ASK_CHANGES;
-		if (!task.configId) return DEV3_MODE_NEVER_ASK;
-		return parseDev3ConfigId(task.configId)?.mode ?? DEV3_MODE_ASK_CHANGES;
+		return effectiveDev3Mode(task);
+	}
+
+	/** What the chat runs under now. A turn whose task changed hands since it began keeps its own gate until it ends. */
+	private shownMode(task: ConversationTask): Dev3Mode {
+		const entry = this.turns.get(task.id);
+		const gate = entry && entry.foreignCode !== !!task.foreignCode ? Atomics.load(entry.approvals, 0) : -1;
+		return gate === -1 ? this.mode(task) : gate === 1 ? DEV3_MODE_ASK_CHANGES : DEV3_MODE_NEVER_ASK;
 	}
 
 	/**
@@ -967,17 +975,18 @@ export class HarnessConversations {
 		return this.composer(project, saved);
 	}
 
+	/** The person's own pick: the only way a chat that already runs in Ask on someone else's code gets Bypass. */
 	async setMode(project: StorageProject & { id: string }, task: ConversationTask, mode: Dev3Mode): Promise<HarnessComposerState> {
 		this.assertEnabled();
 		if (mode !== DEV3_MODE_ASK_CHANGES && mode !== DEV3_MODE_NEVER_ASK) throw new Error("Unknown permission mode");
-		if (!this.deps.saveConfigId) throw new Error("This dev3 cannot store a harness task's permissions");
-		const saved = await this.deps.saveConfigId({ projectId: project.id, taskId: task.id }, (current) => {
-			if ((current.foreignCode || this.turns.get(task.id)?.foreignCode) && mode === DEV3_MODE_NEVER_ASK) throw new Error("Foreign code requires approval");
+		if (!this.deps.saveMode) throw new Error("This dev3 cannot store a harness task's permissions");
+		const saved = await this.deps.saveMode({ projectId: project.id, taskId: task.id }, (current) => {
 			if (!this.turns.has(task.id) && runLockLive(this.dir(project, task.id))) throw new Error("Change permissions in the dev3 running this turn");
 			if (this.subagents.elsewhere(this.dir(project, task.id))) throw new Error("Change permissions in the dev3 running this chat's subagents");
 			const config = parseDev3ConfigId(current.configId);
 			if (!config && current.configId) throw new Error("Unknown chat configuration");
-			return dev3ConfigId(mode, config?.model ?? null);
+			const configId = dev3ConfigId(mode, config?.model ?? null);
+			return { configId, foreignBypass: foreignBypassFor(configId, current.foreignCode) };
 		});
 		const entry = this.turns.get(task.id);
 		if (entry) Atomics.store(entry.approvals, 0, Number(this.approvalsOn(saved)));

@@ -1,7 +1,7 @@
 import { ACTIVE_STATUSES, isCoordinatorTask, type Task } from "../../shared/types";
 import { coordinatorDev3Config } from "../../shared/coordinator-launch";
 import { isAutoAccountId } from "../../shared/agent-accounts";
-import { DEV3_AGENT_ID, isDev3Variant, launchDefault } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, foreignBypassFor, isDev3Variant, launchDefault, savedDev3Config } from "../../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { createLogger } from "../logger";
 import { loadSettingsSync } from "../settings";
@@ -42,14 +42,29 @@ export function adoptDefaultDev3Launch(task: Task, event: LifecycleEvent): Adopt
 	if (agentId) {
 		if (agentId !== DEV3_AGENT_ID || !isCoordinatorTask(task)) return { task, event };
 		const picked = event.taskPatch?.configId ?? (isDev3Variant(task) ? task.configId : null);
-		return withPatch({ task, event }, { configId: coordinatorDev3Config(picked, task.foreignCode) });
+		return withPatch({ task, event }, { configId: coordinatorDev3Config(picked ?? (task.foreignCode ? savedDev3Config(loadSettingsSync()) : null)) });
 	}
 	// An automation's "default" is the terminal default: it predates dev3 and runs unattended.
 	if (event.preparation?.launch.label === "automation") return { task, event };
 	const launch = launchDefault(loadSettingsSync(), isOwnHarnessEnabled());
 	if (launch.agentId !== DEV3_AGENT_ID) return { task, event };
-	if (isCoordinatorTask(task)) launch.configId = coordinatorDev3Config(event.taskPatch?.configId, task.foreignCode, launch.configId);
+	if (isCoordinatorTask(task) && !task.foreignCode) launch.configId = coordinatorDev3Config(event.taskPatch?.configId, launch.configId);
 	return withPatch({ task, event }, launch);
+}
+
+/**
+ * Marks a chat on someone else's code that starts in Bypass: a start from To Do, or a launch dialog's pick for a task being
+ * reopened. A start with no mode at all takes the Settings one, else Bypass. A reopen with no pick keeps the mark it has, so an update or a resume never loosens an old chat.
+ */
+export function stampForeignBypass({ task, event }: Adopted): Adopted {
+	if (event.type !== "moveRequested") return { task, event };
+	const picked = event.taskPatch?.agentId === DEV3_AGENT_ID && event.taskPatch.configId != null;
+	if (!startsFromTodo(task, event) && !picked) return { task, event };
+	const starting = { ...task, ...event.taskPatch };
+	const dev3 = isDev3Variant(starting);
+	const missing = dev3 && task.foreignCode && !starting.configId ? { configId: savedDev3Config(loadSettingsSync()) } : {};
+	const foreignBypass = dev3 ? foreignBypassFor(missing.configId ?? starting.configId, task.foreignCode) : undefined;
+	return foreignBypass === task.foreignBypass && !missing.configId ? { task, event } : withPatch({ task, event }, { ...missing, foreignBypass });
 }
 
 /**
@@ -83,7 +98,7 @@ async function settleDev3Auto(adopted: Adopted): Promise<Adopted> {
 }
 
 export async function adoptDev3Launch(task: Task, event: LifecycleEvent): Promise<Adopted> {
-	const adopted = await settleDev3Auto(adoptDefaultDev3Launch(task, event));
+	const adopted = stampForeignBypass(await settleDev3Auto(adoptDefaultDev3Launch(task, event)));
 	const patchAgent = adopted.event.type === "moveRequested" ? adopted.event.taskPatch?.agentId : undefined;
 	if (!isDev3Variant({ agentId: patchAgent ?? adopted.task.agentId })) return adopted;
 	const { dev3LaunchAccount } = await import("../rpc-handlers/harness-conversation");

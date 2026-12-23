@@ -865,7 +865,7 @@ describe("harness conversations", () => {
 	});
 
 	it("keeps the active gate when storing a mode fails", async () => {
-		const { conversations } = service({ saveConfigId: async () => { throw new Error("board unwritable"); } });
+		const { conversations } = service({ saveMode: async () => { throw new Error("board unwritable"); } });
 		const variant = { ...task, configId: "dev3-ask-changes" };
 		await conversations.send(project, variant, "hi");
 		await expect(conversations.setMode(project, variant, DEV3_MODE_NEVER_ASK)).rejects.toThrow("board unwritable");
@@ -875,12 +875,44 @@ describe("harness conversations", () => {
 		await settledPushes();
 	});
 
-	it("forces approval for a foreign-code turn even with a stored bypass mode", async () => {
+	it("asks on a foreign-code turn with a bypass stored before its mark, and runs the marked one freely", async () => {
 		const { conversations } = service();
-		await conversations.send(project, { ...task, configId: DEV3_MODE_NEVER_ASK, foreignCode: true }, "hi");
+		const foreign = { ...task, configId: DEV3_MODE_NEVER_ASK, foreignCode: true };
+		await conversations.send(project, foreign, "hi");
 		expect(requests[0].approvals).toEqual(new Int32Array([1]));
 		release();
 		await settledPushes();
+		pushes = [];
+		await conversations.send(project, { ...foreign, foreignBypass: true }, "hi");
+		expect(requests[1].approvals).toEqual(new Int32Array([0]));
+		// Only the mode is loosened: the worker still hears whose code it is.
+		expect(requests.map((request) => request.foreignCode)).toEqual([true, true]);
+		release();
+		await settledPushes();
+	});
+
+	it("turns the running gate of a foreign-code turn both ways on the person's pick", async () => {
+		let current: Record<string, unknown> & typeof task = { ...task, configId: DEV3_MODE_NEVER_ASK, foreignCode: true } as never;
+		const { conversations } = service({ saveMode: async (_ids, change) => current = { ...current, ...change(current) } });
+		await conversations.send(project, current, "hi");
+		const gate = requests[0].approvals as Int32Array;
+		expect(Atomics.load(gate, 0)).toBe(1);
+		await expect(conversations.setMode(project, current, DEV3_MODE_NEVER_ASK)).resolves.toMatchObject({ mode: DEV3_MODE_NEVER_ASK, foreignCode: true });
+		expect([Atomics.load(gate, 0), current.foreignBypass]).toEqual([0, true]);
+		await expect(conversations.setMode(project, current, DEV3_MODE_ASK_CHANGES)).resolves.toMatchObject({ mode: DEV3_MODE_ASK_CHANGES });
+		expect([Atomics.load(gate, 0), current.foreignBypass]).toEqual([1, undefined]);
+		release();
+		await settledPushes();
+	});
+
+	it("shows a running turn's own gate when its code turns out to be someone else's meanwhile", async () => {
+		const { conversations } = service();
+		const own = { ...task, configId: DEV3_MODE_NEVER_ASK };
+		await conversations.send(project, own, "hi");
+		expect((await conversations.composer(project, { ...own, foreignCode: true })).mode).toBe(DEV3_MODE_NEVER_ASK);
+		release();
+		await settledPushes();
+		expect((await conversations.composer(project, { ...own, foreignCode: true })).mode).toBe(DEV3_MODE_ASK_CHANGES);
 	});
 
 	it("reads the current mode under the run lock even for a stale send", async () => {
@@ -3006,7 +3038,7 @@ describe("harness conversations", () => {
 				it("changes the active gate in either direction without answering or dismissing the live card", async () => {
 					let current = task;
 					const { conversations, answerConfirm } = service({
-						saveConfigId: async (_ids, change) => current = { ...current, configId: change(current) },
+						saveMode: async (_ids, change) => current = { ...current, ...change(current) },
 					}, undefined, null, { confirm: asked() });
 					await conversations.send(project, task, "clean up");
 					await vi.waitFor(() => expect(approvalPushes()).toHaveLength(1));
@@ -3086,7 +3118,7 @@ describe("harness conversations", () => {
 				let current = task;
 				const saved = service({
 					headSha: async () => head, now: () => clock,
-					saveConfigId: async (_ids, change) => current = { ...current, configId: change(current) },
+					saveMode: async (_ids, change) => current = { ...current, ...change(current) },
 				});
 				await saved.conversations.setMode(project, current, "dev3-never-ask");
 				const boot = service({ headSha: async () => head, now: () => clock });

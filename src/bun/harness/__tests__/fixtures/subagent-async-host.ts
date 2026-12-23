@@ -81,6 +81,8 @@ async function until(what: string, test: () => boolean, ms = 30_000): Promise<vo
 
 interface Options {
 	ask?: true;
+	/** The chat works on someone else's code: `marked` runs its Bypass, `unmarked` is a chat from before the mark. */
+	foreign?: "marked" | "unmarked";
 	limits?: Partial<SubagentDeskLimits>;
 	liveConfirmMs?: number;
 	/** The same task's second conversation. */
@@ -91,7 +93,8 @@ function chat(scenario: string, script: Script, options: Options = {}) {
 	scripts.set(scenario, script);
 	const id = options.id ?? scenario;
 	const task = {
-		id, worktreePath: worktree, foreignCode: false, projectTrusted: true, accountId: "contract", accountLabel: "Contract",
+		id, worktreePath: worktree, foreignCode: options.foreign !== undefined, projectTrusted: true,
+		...(options.foreign === "marked" ? { foreignBypass: true as const } : {}), accountId: "contract", accountLabel: "Contract",
 		configId: dev3ConfigId(options.ask ? DEV3_MODE_ASK_CHANGES : DEV3_MODE_NEVER_ASK, model),
 	};
 	const gate = new RestartGate();
@@ -112,6 +115,7 @@ function chat(scenario: string, script: Script, options: Options = {}) {
 			if (idle) board.push(idle);
 		},
 		liveTask: async ({ taskId }) => (taskId === id ? task : null),
+		saveMode: async (_, change) => Object.assign(task, change(task)),
 		...(options.limits ? { subagentLimits: options.limits } : {}),
 		...(options.liveConfirmMs ? { liveConfirmMs: options.liveConfirmMs } : {}),
 	};
@@ -377,6 +381,31 @@ const live: Record<string, () => Promise<unknown>> = {
 		await until("heard", () => it.stored().length === 1);
 		await it.idle(2);
 		return { who: approval?.subagent?.label, wrong, right, ran: readFileSync(join(worktree, "approved.txt"), "utf8"), stored: it.stored() };
+	},
+
+	/** Someone else's code: a child follows its chat's effective mode, and the user's switch reaches it at its next call. */
+	async foreign() {
+		const run = (name: string, foreign: Options["foreign"]) => chat(name, {
+			parent: (step) => (step === 0 ? spawn(name, ["a"]) : { text: "waiting" }),
+			child: (_, step) => (step < 2 ? `echo ${step} >> ${name}.txt` : { text: "told" }),
+		}, { foreign });
+		const ran = (name: string) => (existsSync(join(worktree, `${name}.txt`)) ? readFileSync(join(worktree, `${name}.txt`), "utf8") : "");
+		const cards = (it: ReturnType<typeof run>) => new Set(it.kinds("approval").flatMap(({ event }) => (event.kind === "approval" && event.approval ? [event.approval.parkedAt] : []))).size;
+		const old = run("foreign-old", "unmarked");
+		await old.send();
+		await until("the old chat's child asks", () => old.ends() === 1 && cards(old) === 1);
+		const { approval } = await old.view();
+		await old.conversations.setMode(project, old.task, DEV3_MODE_NEVER_ASK);
+		await Bun.sleep(300);
+		const switched = { open: (await old.view()).approval?.parkedAt === approval!.parkedAt, ran: ran("foreign-old") };
+		await old.conversations.decide(project, old.task, { parkedAt: approval!.parkedAt, argsHashes: approval!.calls.map((call) => call.argsHash) }, false);
+		await until("the old chat heard", () => old.stored().length === 1);
+		await old.idle(2);
+		const launched = run("foreign-launched", "marked");
+		await launched.send();
+		await until("the launched chat heard", () => launched.stored().length === 1);
+		await launched.idle(1);
+		return { switched, old: { cards: cards(old), ran: ran("foreign-old") }, launched: { cards: cards(launched), ran: ran("foreign-launched") } };
 	},
 
 	/** Two children ask at once: one card at a time, each named, and only what the user approved runs. */

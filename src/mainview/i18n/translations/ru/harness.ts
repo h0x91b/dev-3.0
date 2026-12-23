@@ -222,7 +222,7 @@ const harness = {
 	"harness.permissionsAsk": "Спрашивать перед изменениями",
 	"harness.permissionsBypass": "Пропускать проверки разрешений",
 	"harness.permissionsHint": "Действует со следующей группы вызовов в этом чате. Текущие запросы и подтверждения dev3 по-прежнему требуют вашего решения.",
-	"harness.permissionsLocked": "Изменения в стороннем коде требуют подтверждения.",
+	"harness.permissionsForeign": "Этот чат работает с чужим кодом. Без проверок он меняет файлы и запускает команды, не спрашивая.",
 	"harness.permissionsFailed": "Не удалось изменить разрешения. Откройте чат заново, чтобы проверить режим.",
 	"harness.limits": "Лимиты контекста",
 	"harness.limitsRowCompacts": "сжатие при {tokens}",

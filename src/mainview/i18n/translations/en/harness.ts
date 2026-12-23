@@ -210,7 +210,7 @@ const harness = {
 	"harness.permissionsAsk": "Ask before changes",
 	"harness.permissionsBypass": "Bypass permissions",
 	"harness.permissionsHint": "Starts with the next tool batch in this chat. Pending requests and dev3 confirmations still need your decision.",
-	"harness.permissionsLocked": "Foreign code requires approval before changes.",
+	"harness.permissionsForeign": "This chat works on someone else’s code. In Bypass it changes files and runs commands without asking.",
 	"harness.permissionsFailed": "Couldn’t update permissions. Reopen the chat to check the current mode.",
 	"harness.limits": "Context limits",
 	"harness.limitsRowCompacts": "compacts at {tokens}",

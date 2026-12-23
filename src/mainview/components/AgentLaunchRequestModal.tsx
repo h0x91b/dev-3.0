@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { renderTaskLinks, taskLinkSlot, taskTitleSlot } from "./TaskSeqLink";
 import { findAgentConfig } from "../../shared/agent-live-models";
-import { DEV3_AGENT_ID, applyLaunchRestrictions, launchDefault, parseDev3ConfigId, withoutDev3Agent } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, launchDefault, parseDev3ConfigId, savedDev3Config, withoutDev3Agent } from "../../shared/dev3-agent";
 import { useDev3LaunchBlocked } from "../harness/use-dev3-launch";
 import type { AgentCheckResult, AgentLaunchChoice, AgentLaunchRequest, CodingAgent, GlobalSettings, LaunchVariant, TaskPriority } from "../../shared/types";
 import { api } from "../rpc";
@@ -153,7 +153,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 				// since disappeared falls back to the default rather than an empty picker.
 				const suggested = request.suggested && a.some((agent) => agent.id === request.suggested?.agentId) ? request.suggested : null;
 				const draft = request.draft?.variants.filter((variant) => a.some((agent) => agent.id === variant.agentId)) ?? [];
-				const initial = (draft.length ? draft : [request.spawn?.choice ?? suggested ?? defaultVariant(a, gs)]).map((variant) => applyLaunchRestrictions(variant, request.foreignCode));
+				const initial = draft.length ? draft : [request.spawn?.choice ?? suggested ?? defaultVariant(a, gs)];
 				variantsRef.current = initial;
 				setVariants(initial);
 			}).catch(() => {
@@ -509,7 +509,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 										agents={agents}
 										agentId={variant.agentId}
 										configId={variant.configId}
-										foreignCode={request.foreignCode}
+										dev3StartConfigId={request.foreignCode ? savedDev3Config(globalSettings) : undefined}
 										agentAvailability={agentAvailability}
 										onChange={(next) => updateVariants((prev) =>
 											prev.map((v, i) => (i === index ? { ...v, ...next } : v)),
@@ -569,7 +569,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 									type="button"
 									data-testid="agent-launch-add-variant"
 									data-row-add
-									onClick={() => updateVariants([...variants, applyLaunchRestrictions(defaultVariant(agents, globalSettings), request.foreignCode)])}
+									onClick={() => updateVariants([...variants, defaultVariant(agents, globalSettings)])}
 									disabled={launching}
 									className={`text-accent hover:text-accent-emphasis text-sm font-medium disabled:opacity-50 ${pressFeedback}`}
 								>

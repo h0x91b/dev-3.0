@@ -81,7 +81,7 @@ async function saveChoice(ids: { projectId: string; taskId: string }, patch: Par
 }
 
 /** One write of a task's or chat's choice, worked out from the record as it is stored; every window hears it. */
-async function changeChoice(ids: { projectId: string; taskId: string }, change: (current: Task) => { configId: string; accountId?: string; accountLabel?: string; harnessThinkingLevel?: HarnessThinkingLevel | null }, { leavesAuto = false }: { leavesAuto?: boolean } = {}): Promise<Task> {
+async function changeChoice(ids: { projectId: string; taskId: string }, change: (current: Task) => { configId: string; foreignBypass?: true; accountId?: string; accountLabel?: string; harnessThinkingLevel?: HarnessThinkingLevel | null }, { leavesAuto = false }: { leavesAuto?: boolean } = {}): Promise<Task> {
 	const { project } = await loadHarnessTask(ids);
 	const chatId = harnessChatId(ids.taskId);
 	if (chatId) {
@@ -167,6 +167,7 @@ const defaultDeps: ConversationDeps = {
 	dropped: (ids, drop) => log.warn("Dropped a harness inbox file that can never be sent", { taskId: ids.taskId.slice(0, 8), ...drop }),
 	// Lazy, like the board moves: tests mock these modules partially, and a top-level import breaks them.
 	saveConfigId: (ids, change, options) => changeChoice(ids, (current) => ({ configId: change(current) }), options),
+	saveMode: (ids, change) => changeChoice(ids, change),
 	saveThinkingLevel: (ids, level) => saveChoice(ids, { harnessThinkingLevel: level }),
 	saveAccount: (ids, account) => saveChoice(ids, account),
 	saveChoice: (ids, choice, configId, options) => changeChoice(ids, (current) => ({ ...choice, configId: configId(current) }), options),

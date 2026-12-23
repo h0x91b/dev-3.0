@@ -6,17 +6,18 @@ import { POPOVER_TOUCH_TARGET } from "./touch-target";
 
 interface Props {
 	mode: Dev3Mode;
-	locked?: boolean;
+	/** The chat works on someone else's code: the hint says what Bypass means there. */
+	foreignCode?: boolean;
 	onMode: (mode: Dev3Mode) => Promise<void>;
 }
 
-export function HarnessPermissions({ mode, locked, onMode }: Props) {
+export function HarnessPermissions({ mode, foreignCode, onMode }: Props) {
 	const t = useT();
 	const id = useId();
 	const [saving, setSaving] = useState(false);
 	const [failed, setFailed] = useState(false);
 	const choose = async (next: Dev3Mode) => {
-		if (locked || saving || next === mode) return;
+		if (saving || next === mode) return;
 		setSaving(true);
 		setFailed(false);
 		try {
@@ -41,7 +42,7 @@ export function HarnessPermissions({ mode, locked, onMode }: Props) {
 							type="button"
 							data-popover-keep-open
 							aria-pressed={active}
-							aria-disabled={locked || saving}
+							aria-disabled={saving}
 							className={`!min-h-10 !justify-center !gap-1.5 !rounded-lg !border !border-solid !px-1.5 !py-1.5 !text-center !text-xs font-medium !leading-snug aria-disabled:cursor-default focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent ${POPOVER_TOUCH_TARGET} ${active ? "!border-accent/60 !bg-accent/15 !text-accent" : "!border-edge hover:!border-edge-active hover:!bg-overlay-hover"}`}
 							onClick={() => void choose(value)}
 						>
@@ -57,8 +58,8 @@ export function HarnessPermissions({ mode, locked, onMode }: Props) {
 				})}
 			</div>
 			<p id={`${id}-hint`} className="flex items-start gap-1.5 px-2.5 pb-1 pt-2 text-xs leading-normal text-fg-2 text-pretty">
-				<HarnessIcon name={locked ? "lock-keyhole" : "shield-question"} className="mt-0.5 size-3.5 shrink-0" />
-				{t(locked ? "harness.permissionsLocked" : "harness.permissionsHint")}
+				<HarnessIcon name="shield-question" className="mt-0.5 size-3.5 shrink-0" />
+				<span>{t("harness.permissionsHint")}{foreignCode && ` ${t("harness.permissionsForeign")}`}</span>
 			</p>
 			{failed && <p role="alert" className="px-2.5 py-1 text-xs text-danger">{t("harness.permissionsFailed")}</p>}
 		</div>
