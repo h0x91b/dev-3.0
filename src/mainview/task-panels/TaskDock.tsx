@@ -18,7 +18,7 @@ const DEFAULT_WIDTH = 560;
 const MIN_WIDTH = 360;
 /** A dev3 task's dock until the user sizes it: compact on every monitor, the chat takes the rest. */
 export const DEV3_AUTO_WIDTH = 400;
-/** What a dev3 dock leaves the chat, whatever width was saved. */
+/** What a dev3 dock leaves the chat and the resize handle, whatever width was saved. */
 export const DEV3_CHAT_MIN = 560;
 /** A dev3 pane narrower than this shows its dock as a drawer over the chat. */
 export const DEV3_DRAWER_BELOW = 1180;
