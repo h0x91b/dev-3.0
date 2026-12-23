@@ -14,8 +14,7 @@ import { isSameAgentProcess, readAgentProcessSignature } from "./agent-process-s
 import { NATIVE_FIRST_PANE_ID } from "../shared/split-tree";
 import { nativeTaskPaneCommandsStrict, nativeTaskPanesState } from "./native-task-panes";
 import { DEFAULT_TMUX_SOCKET, PANE_ID_PID_FORMAT, PANE_START_COMMAND_FORMAT, SERVER_IDENTITY_FORMAT, taskSessionName, tmux } from "./tmux";
-import { launchDialect } from "../shared/platform-launch";
-import { dev3TaskTempPath } from "./temp-paths";
+import { launchRunScriptPath, retryAgentScriptPath, setupAgentScriptPath } from "./launch-script-paths";
 import type { SenderEvidence } from "./sender-evidence";
 import { createLogger } from "./logger";
 
@@ -283,8 +282,7 @@ async function paneRunsAgent(task: Task, paneId: string): Promise<PaneRoot | nul
 
 /** The task's launch scripts (no-setup `run`, setup `cmd`): the start command of its main agent pane names one. */
 function mainLaunchScripts(task: Task): string[] {
-	const ext = launchDialect().scriptExtension;
-	return [dev3TaskTempPath(task.id, `run${ext}`), dev3TaskTempPath(task.id, `cmd${ext}`)];
+	return [launchRunScriptPath(task.id), setupAgentScriptPath(task.id)];
 }
 
 /**
@@ -419,8 +417,7 @@ function launchedAgentPid(task: Task, paneId: string, table: ProcessTable, rootP
 	const children = table.childrenOf.get(rootPid) ?? [];
 	const direct = children.find((pid) => !isShell(table, pid));
 	if (direct !== undefined) return direct;
-	const ext = launchDialect().scriptExtension;
-	const nested = [dev3TaskTempPath(task.id, `cmd${ext}`), dev3TaskTempPath(task.id, `original-cmd${ext}`)];
+	const nested = [setupAgentScriptPath(task.id), retryAgentScriptPath(task.id)];
 	const script = children.find((pid) => table.cmdlines.get(pid)?.split(/\s+/).some((word) => nested.includes(word)));
 	if (script !== undefined) return launchedAgentPid(task, paneId, table, script);
 	const launched = launchedCommand(task, paneId);

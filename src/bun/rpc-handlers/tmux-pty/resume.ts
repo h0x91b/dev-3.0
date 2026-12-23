@@ -34,7 +34,8 @@ import { getPushMessage, buildCmdScript, generatedScriptLaunch, log, writeLaunch
 import { agentLiveFlag } from "../../agent-live-flag";
 import { giveWindowRoom, splitExtraAgentPane } from "../../extra-agent-split";
 import { reapplyMainHalfLayout } from "../../main-half-layout";
-import { applyAgentHooksToCommand, ensureAgentTrust, launchTaskPty, notifyBedrockProfileMissing, launchRunScriptPath, notifyStaleAccountDropped, openCodeServerEnv, setupAgentScriptPath } from "./task-launch";
+import { applyAgentHooksToCommand, ensureAgentTrust, launchTaskPty, notifyBedrockProfileMissing, notifyStaleAccountDropped, openCodeServerEnv } from "./task-launch";
+import { launchRunScriptPath, setupAgentScriptPath } from "../../launch-script-paths";
 import { beginSetupRestore, cancelSetupRestore, endSetupRestore, setupRestoreIsCurrent } from "./setup-restore-gate";
 import { findTaskAcrossProjects, markTerminalAttached, wakeIfHibernated } from "./task-state";
 
