@@ -160,9 +160,12 @@ it("appears when a tab switch hides a dialog by class and inert alone", async ()
 // The observer reports in a microtask; a release is handled in the next task, on fake timers.
 const step = (run: () => void) => act(async () => { run(); });
 const nextTask = () => act(async () => { await vi.advanceTimersByTimeAsync(0); });
+// happy-dom defaults isPrimary to false; a real first finger or mouse is primary.
+const press = (target: Element, init?: PointerEventInit) => fireEvent.pointerDown(target, { isPrimary: true, ...init });
+const lift = (target: Element, init?: PointerEventInit) => fireEvent.pointerUp(target, { isPrimary: true, ...init });
 
-it("waits for the whole click that closed a popover before appearing", async () => {
-	vi.useFakeTimers();
+// A pending suggestion behind an open popover, which the next press closes as the kit does.
+function renderBehindOpenPopover() {
 	render(<>
 		{kitStyle}
 		<div className="popover" role="dialog" data-open="true">panel</div>
@@ -173,15 +176,19 @@ it("waits for the whole click that closed a popover before appearing", async () 
 	push(suggestion);
 	screen.getByRole("button").focus();
 	const panel = screen.getByText("panel");
-	const composer = screen.getByRole("textbox");
-	// As the kit does: it closes from a capture listener on the document.
 	document.addEventListener("pointerdown", () => panel.removeAttribute("data-open"), { capture: true, once: true });
-	await step(() => { fireEvent.pointerDown(composer); });
+	return screen.getByRole("textbox");
+}
+
+it("waits for the whole click that closed a popover before appearing", async () => {
+	vi.useFakeTimers();
+	const composer = renderBehindOpenPopover();
+	await step(() => { press(composer); });
 	expect(screen.queryByText("offer")).toBeNull();
 	await step(() => { fireEvent.mouseDown(composer); composer.focus(); });
 	await nextTask(); // the button is still held
 	expect(screen.queryByText("offer")).toBeNull();
-	await step(() => { fireEvent.pointerUp(composer); composer.after(document.createElement("span")); });
+	await step(() => { lift(composer); composer.after(document.createElement("span")); });
 	expect(screen.queryByText("offer")).toBeNull();
 	await step(() => { fireEvent.mouseUp(composer); fireEvent.click(composer); });
 	expect(screen.queryByText("offer")).toBeNull();
@@ -191,16 +198,62 @@ it("waits for the whole click that closed a popover before appearing", async () 
 	expect(api.request.presentAutoHibernateSuggestion).toHaveBeenCalledWith({ id: "offer" });
 });
 
+it("waits for the emulated click that follows a tap", async () => {
+	vi.useFakeTimers();
+	const composer = renderBehindOpenPopover();
+	await step(() => { press(composer, { pointerType: "touch" }); });
+	await step(() => { lift(composer, { pointerType: "touch" }); composer.after(document.createElement("span")); });
+	await nextTask();
+	expect(screen.queryByText("offer")).toBeNull();
+	await step(() => { fireEvent.mouseDown(composer); composer.focus(); fireEvent.mouseUp(composer); fireEvent.click(composer); });
+	expect(screen.queryByText("offer")).toBeNull();
+	await nextTask();
+	expect(screen.getByText("offer")).toBeInTheDocument();
+	expect(api.request.presentAutoHibernateSuggestion).toHaveBeenCalledWith({ id: "offer" });
+});
+
+it.each(["touch", "pen"])("releases a %s press that produces no click after 400 ms", async (pointerType) => {
+	vi.useFakeTimers();
+	render(<AutoHibernateSuggestions />);
+	press(document.body, { pointerType });
+	push(suggestion);
+	lift(document.body, { pointerType });
+	await act(async () => { await vi.advanceTimersByTimeAsync(399); });
+	expect(screen.queryByText("offer")).toBeNull();
+	await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+	expect(screen.getByText("offer")).toBeInTheDocument();
+});
+
+it("keeps a touch press through a second finger and the long-press menu", async () => {
+	vi.useFakeTimers();
+	const wait = () => act(async () => { await vi.advanceTimersByTimeAsync(400); });
+	const second = { pointerType: "touch", pointerId: 2, isPrimary: false };
+	render(<AutoHibernateSuggestions />);
+	press(document.body, { pointerType: "touch" });
+	push(suggestion);
+	press(document.body, second);
+	lift(document.body, second);
+	fireEvent.pointerCancel(document.body, second);
+	fireEvent(document.body, new PointerEvent("contextmenu", { bubbles: true, pointerType: "touch" }));
+	await wait();
+	expect(screen.queryByText("offer")).toBeNull();
+	lift(document.body, { pointerType: "touch" });
+	await wait();
+	expect(screen.getByText("offer")).toBeInTheDocument();
+});
+
 it.each([
-	["pointerup", () => fireEvent.pointerUp(document.body)],
-	["pointercancel", () => fireEvent.pointerCancel(document.body)],
+	["pointerup", () => lift(document.body)],
+	["pointercancel", () => fireEvent.pointerCancel(document.body, { isPrimary: true })],
 	["contextmenu", () => fireEvent.contextMenu(document.body)],
 	["window blur", () => fireEvent.blur(window)],
+	["a move with the button already up", () => fireEvent.pointerMove(document.body, { pointerType: "mouse", buttons: 0 })],
 ])("keeps a suggestion that arrives during a press until %s", async (_, release) => {
 	vi.useFakeTimers();
 	render(<AutoHibernateSuggestions />);
-	fireEvent.pointerDown(document.body);
+	press(document.body);
 	push(suggestion);
+	fireEvent.pointerMove(document.body, { pointerType: "mouse", buttons: 1 });
 	await nextTask();
 	expect(screen.queryByText("offer")).toBeNull();
 	release();
@@ -210,7 +263,7 @@ it.each([
 
 it("does not wait for a right-button press", () => {
 	render(<AutoHibernateSuggestions />);
-	fireEvent.pointerDown(document.body, { button: 2 });
+	press(document.body, { button: 2 });
 	push(suggestion);
 	expect(screen.getByText("offer")).toBeInTheDocument();
 });
@@ -220,12 +273,20 @@ it("keeps a visible suggestion mounted through a press on it", async () => {
 	render(<AutoHibernateSuggestions />);
 	push(suggestion);
 	const dialog = screen.getByText("offer");
-	await step(() => { fireEvent.pointerDown(dialog); dialog.after(document.createElement("span")); });
+	await step(() => { press(dialog); dialog.after(document.createElement("span")); });
 	expect(screen.getByText("offer")).toBe(dialog);
-	fireEvent.pointerUp(dialog);
+	lift(dialog);
 	await nextTask();
 	expect(screen.getByText("offer")).toBe(dialog);
 	expect(api.request.presentAutoHibernateSuggestion).toHaveBeenCalledTimes(1);
+});
+
+it("holds a visible countdown when another dialog opens during a press", async () => {
+	render(<AutoHibernateSuggestions />);
+	push({ ...suggestion, autoConfirmAt: Date.now() + 60_000 });
+	press(document.body);
+	render(<div role="dialog">other</div>);
+	await waitFor(() => expect(api.request.respondAutoHibernateSuggestion).toHaveBeenCalledWith({ id: "offer", action: "hold", taskIds: [] }));
 });
 
 it("does not resurrect a resolved suggestion from a stale reconnect read", async () => {

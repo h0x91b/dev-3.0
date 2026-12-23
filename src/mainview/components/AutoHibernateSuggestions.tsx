@@ -5,6 +5,9 @@ import { RPC_STATUS_EVENT } from "../diagnostics";
 import { toast } from "../toast";
 import AutoHibernateSuggestionModal from "./AutoHibernateSuggestionModal";
 
+// A tap may produce no click, so a touch or pen release ends the press by itself after this long.
+const TAP_CLICK_FALLBACK_MS = 400;
+
 export default function AutoHibernateSuggestions({ blocked = false }: { blocked?: boolean }) {
 	const [suggestion, setSuggestion] = useState<AutoHibernateSuggestion | null>(null);
 	// True until checked, so nothing is presented over a dialog not yet looked for.
@@ -35,30 +38,44 @@ export default function AutoHibernateSuggestions({ blocked = false }: { blocked?
 			window.removeEventListener(RPC_STATUS_EVENT, restore);
 		};
 	}, []);
-	// A press can close a popover at pointerdown, and a dialog mounting then would steal the click's focus.
-	// So a held button keeps it away until the task after the release.
+	// A dialog opening mid-press lets the click move focus behind it or get lost, and a tap can land on it.
+	// So a press keeps it away until the click, or the task after a mouse release.
 	useEffect(() => {
 		let timer: number | undefined;
+		const release = (delay: number) => {
+			if (!pressed.current) return;
+			window.clearTimeout(timer);
+			timer = window.setTimeout(() => { pressed.current = false; recheck.current?.(); }, delay);
+		};
+		const releaseNow = () => release(0);
+		// Only the primary pointer counts: a second finger neither starts nor ends a press.
 		const press = (event: PointerEvent) => {
-			if (event.button !== 0) return;
+			if (!event.isPrimary || event.button !== 0) return;
 			window.clearTimeout(timer);
 			pressed.current = true;
 		};
-		const release = () => {
-			window.clearTimeout(timer);
-			timer = window.setTimeout(() => { pressed.current = false; recheck.current?.(); });
+		// Touch and pen send mousedown, focus and click in a later task than pointerup.
+		const pointerUp = (event: PointerEvent) => {
+			if (event.isPrimary) release(event.pointerType === "touch" || event.pointerType === "pen" ? TAP_CLICK_FALLBACK_MS : 0);
 		};
-		// A native menu may swallow pointerup, so contextmenu and leaving the window release too.
-		const releases = ["pointerup", "pointercancel", "contextmenu"];
-		window.addEventListener("pointerdown", press, true);
-		for (const type of releases) window.addEventListener(type, release, true);
+		// A native drag can swallow pointerup too: the next move shows the button is up.
+		const pointerMove = (event: PointerEvent) => { if (event.pointerType === "mouse" && !(event.buttons & 1)) releaseNow(); };
+		const pointerCancel = (event: PointerEvent) => { if (event.isPrimary) releaseNow(); };
+		// A native menu may swallow pointerup. A long press raises it with the finger still down; WebKit sends no pointerType.
+		const contextMenu = (event: Event) => { if ((event as PointerEvent).pointerType !== "touch") releaseNow(); };
+		const listening = new AbortController();
+		const options = { capture: true, signal: listening.signal };
+		window.addEventListener("pointerdown", press, options);
+		window.addEventListener("pointerup", pointerUp, options);
+		window.addEventListener("pointermove", pointerMove, options);
+		window.addEventListener("pointercancel", pointerCancel, options);
+		window.addEventListener("contextmenu", contextMenu, options);
+		window.addEventListener("click", releaseNow, options);
 		// Not capture: that would also hear every element losing focus.
-		window.addEventListener("blur", release);
+		window.addEventListener("blur", releaseNow, { signal: listening.signal });
 		return () => {
 			window.clearTimeout(timer);
-			window.removeEventListener("pointerdown", press, true);
-			for (const type of releases) window.removeEventListener(type, release, true);
-			window.removeEventListener("blur", release);
+			listening.abort();
 		};
 	}, []);
 	const pending = suggestion !== null;

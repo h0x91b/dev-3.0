@@ -14,6 +14,7 @@ import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta, endThinking } from ".
 import { _resetComposerMemory } from "../HarnessComposer";
 import { reloadHarnessSkills } from "../skill-list";
 import { overlayKit } from "../../ui-kit/usePopover";
+import { useFocusTrap } from "../../utils/useFocusTrap";
 import { markSeen, readLastSeen, resetLastSeenForTests, useVisit } from "../last-seen";
 import { APPROVAL_DECISION, questionDecision, showDecision } from "../DecisionDock";
 import { HARNESS_COLUMN, HARNESS_MEASURE } from "../column";
@@ -116,6 +117,11 @@ function push(event: EventBody) {
 	act(() => {
 		window.dispatchEvent(new CustomEvent(HARNESS_EVENT, { detail: { ...ids, ...event } }));
 	});
+}
+
+function TrappedDialog() {
+	const ref = useFocusTrap<HTMLDivElement>();
+	return <div ref={ref} role="dialog" aria-label="Over the chat" tabIndex={-1} />;
 }
 
 const NO_USAGE = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0, freedTokens: 0, contextFreed: 0 };
@@ -527,6 +533,19 @@ describe("HarnessConversationView", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Send" }));
 		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Not sent: Another turn of this task is running");
 		expect(input().value).toBe("keep me");
+	});
+
+	it.each([false, true])("returns focus to the box after a late send answer unless a dialog opened (dialog: %s)", async (covered) => {
+		let answer!: (value: { runId: string }) => void;
+		request.sendHarnessMessage.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+		renderView();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		fireEvent.change(input(), { target: { value: "hello" } });
+		fireEvent.click(screen.getByRole("button", { name: "Send" }));
+		input().blur();
+		if (covered) render(<TrappedDialog />);
+		await act(async () => answer({ runId: "run-1" }));
+		expect(document.activeElement).toBe(covered ? screen.getByRole("dialog", { name: "Over the chat" }) : input());
 	});
 
 	describe("a turn that ended before its prompt reached the model", () => {

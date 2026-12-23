@@ -98,6 +98,12 @@ export function isTopmostTrap(container: HTMLElement | null): boolean {
 	return !owner || owner === container;
 }
 
+/** True when a mounted trapped dialog does not hold `element`, so focusing it would type behind that dialog. */
+export function trapCovers(element: Element): boolean {
+	for (const container of liveContainers.keys()) if (!container.contains(element)) return true;
+	return false;
+}
+
 /**
  * A dialog that replaced another in the same commit captured an element inside
  * the old, now-detached dialog. Follow the chain back to the first element still
