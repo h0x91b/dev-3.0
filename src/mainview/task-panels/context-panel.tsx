@@ -78,7 +78,7 @@ function ContextBody({ projectId, taskId, worktreePath, foreignTask }: { project
 	const catalog = useHarnessSkills(projectId, taskId);
 	const composer = state.status === "ready" ? state.conversation.composer : null;
 	const { usage } = useHarnessUsage(projectId, taskId, composer?.choice?.accountId ?? null);
-	const model = useNextHarnessModel(composer?.choice ?? null, composer?.contextBudgets);
+	const model = useNextHarnessModel(composer?.choice ?? null, composer?.contextBudgets, composer?.accounts);
 	const [open, setOpen] = useState<ReadonlySet<HarnessContextSection>>(new Set());
 	const toggle = (section: HarnessContextSection) =>
 		setOpen((current) => {

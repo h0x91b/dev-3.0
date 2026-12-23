@@ -1,5 +1,6 @@
 import { ACTIVE_STATUSES, isCoordinatorTask, type Task } from "../../shared/types";
 import { coordinatorDev3Config } from "../../shared/coordinator-launch";
+import { isAutoAccountId } from "../../shared/agent-accounts";
 import { DEV3_AGENT_ID, isDev3Variant, launchDefault } from "../../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { createLogger } from "../logger";
@@ -70,8 +71,19 @@ export async function stampDev3LaunchAccount(
 	return withPatch(adopted, { accountId: account.id, accountLabel: account.label });
 }
 
+/** A start that skipped the launch dialogs' own check still holds "auto": it is settled here, or the start is refused. */
+async function settleDev3Auto(adopted: Adopted): Promise<Adopted> {
+	const { task, event } = adopted;
+	if (!startsFromTodo(task, event)) return adopted;
+	const { agentId, configId, accountId, harnessThinkingLevel } = { ...task, ...event.taskPatch };
+	if (!isDev3Variant({ agentId }) || !isAutoAccountId(accountId)) return adopted;
+	const { routeDev3Launch } = await import("../dev3-launch-accounts");
+	const { variants: [routed] } = await routeDev3Launch([{ agentId, configId, accountId }], { harnessThinkingLevel });
+	return withPatch(adopted, { accountId: routed.accountId, accountPick: routed.accountPick });
+}
+
 export async function adoptDev3Launch(task: Task, event: LifecycleEvent): Promise<Adopted> {
-	const adopted = adoptDefaultDev3Launch(task, event);
+	const adopted = await settleDev3Auto(adoptDefaultDev3Launch(task, event));
 	const patchAgent = adopted.event.type === "moveRequested" ? adopted.event.taskPatch?.agentId : undefined;
 	if (!isDev3Variant({ agentId: patchAgent ?? adopted.task.agentId })) return adopted;
 	const { dev3LaunchAccount } = await import("../rpc-handlers/harness-conversation");

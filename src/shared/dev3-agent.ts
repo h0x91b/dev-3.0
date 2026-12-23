@@ -91,6 +91,14 @@ export function assertTerminalAgent(agentId: string | null | undefined): void {
 	if (agentId === DEV3_AGENT_ID) throw new Error("dev3 Agent runs as a task of its own, never in a terminal pane. Pick another agent.");
 }
 
+/**
+ * Auto placed this dev3 task on the subscription of the account it is still on, so only a subscription may pay for its
+ * turns. An `accountPick` without the account id came from a terminal agent's Auto and promises nothing here.
+ */
+export function onAutoSubscription(task: { accountId?: string | null; accountPick?: { subscriptionAccountId?: string } | null }): boolean {
+	return !!task.accountId && task.accountPick?.subscriptionAccountId === task.accountId;
+}
+
 type LaunchDefaultSettings = { defaultAgentId: string; defaultConfigId: string; defaultLaunchAgentId?: string; defaultLaunchConfigId?: string };
 
 /** The agent and preset a launch starts on when nothing is picked: dev3 only while Own harness is on, else the terminal default. */

@@ -46,7 +46,10 @@ import type { HarnessAskCall, HarnessAskReply } from "../../ask-user";
 import { type ConversationDeps, HarnessConversations } from "../../conversation";
 import { handClock } from "./hand-clock";
 import { HarnessSignIns } from "../../sign-in";
-import { harnessAccountDefaultModel, harnessAccountDir, listHarnessAccounts } from "../../accounts";
+import { createHarnessAccountDir, defaultHarnessAccountsRoot, harnessAccountDefaultModel, harnessAccountDir, harnessComposerAccounts, listHarnessAccounts, registerHarnessAccount, removeHarnessAccount, setDefaultHarnessAccount } from "../../accounts";
+import { _setHarnessAutoDeps } from "../../auto-account";
+import { forgetUsageReadings, readUsageReadings, usageSink } from "../../usage-readings";
+import { routeDev3Launch } from "../../../dev3-launch-accounts";
 import type { HarnessSignInState } from "../../../../shared/harness-accounts";
 import { BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_ASK_QUESTION, FAKE_BIG_FILE, FAKE_CHUNKS_FILE, FAKE_COMPACT_SLOW_INSTRUCTIONS, FAKE_IMAGE_REFUSAL, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import { type FakeModelList, startFakeAnthropic } from "./fake-anthropic";
@@ -3947,6 +3950,414 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			return { refused, steps };
 		} finally {
 			await Promise.all(Object.values(workers).map((worker) => worker.terminate()));
+			chatgpt.stop();
+			claude.stop();
+		}
+	},
+
+	/**
+	 * Auto from the launch to the wire: a dev3 launch is settled on an account by what that account's own replies said of
+	 * its limits, and the turn goes out on that account's credential. The real registry, readings file, router and worker.
+	 */
+	async "account-auto"() {
+		setOwnHarnessEnabled(true);
+		const claude = startFakeAnthropic();
+		const chatgpt = startFakeChatgpt();
+		const [ASTRA, OPUS] = ["gpt-6.3-astra", "claude-opus-5-6"];
+		chatgpt.lists = { "chatgpt-one": [ASTRA] };
+		const root = defaultHarnessAccountsRoot();
+		const add = (label: string, auth: Record<string, unknown>, baseUrls: Record<string, string>) => {
+			const id = createHarnessAccountDir(root);
+			const dir = harnessAccountDir(root, id);
+			writeFileSync(join(dir, "auth.json"), JSON.stringify(auth));
+			writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: Object.fromEntries(Object.entries(baseUrls).map(([provider, baseUrl]) => [provider, { baseUrl }])) }));
+			registerHarnessAccount(id, label, root);
+			return id;
+		};
+		const oauth = (access: string) => ({ type: "oauth", access, refresh: "r", expires: Date.now() + 86_400_000 });
+		for (const credential of ["sk-ant-oat01-one", "sk-ant-oat01-two", "sk-ant-api03-paid"]) claude.lists[credential] = [OPUS];
+		// The same label twice, and the first one also signed in to ChatGPT: a label never says who pays.
+		const one = add("ChatGPT", { openai: oauth("chatgpt-one"), anthropic: oauth("sk-ant-oat01-one") }, { openai: chatgpt.baseUrl, anthropic: claude.baseUrl });
+		const two = add("ChatGPT", { anthropic: oauth("sk-ant-oat01-two") }, { anthropic: claude.baseUrl });
+		const paid = add("Paid key", { anthropic: { type: "api_key", key: "sk-ant-api03-paid" } }, { anthropic: claude.baseUrl });
+		const names: Record<string, string> = { [one]: "one", [two]: "two", [paid]: "paid" };
+		const limits = (fiveHours: number, more: Record<string, string> = {}) => ({
+			"anthropic-ratelimit-unified-status": "allowed",
+			"anthropic-ratelimit-unified-5h-utilization": String(fiveHours),
+			"anthropic-ratelimit-unified-5h-reset": String(Math.floor(Date.now() / 1000) + 3600),
+			...more,
+		});
+		const workers = Object.fromEntries([one, two, paid].map((id) => [id, spawnWorker({}, {}, undefined, undefined, harnessAccountDir(root, id))]));
+		let tracking = true;
+		const project = { id: "p-auto", path: join(workDir, "auto-project") };
+		const pushes: HarnessConversationEvent[] = [];
+		const conversations = new HarnessConversations({
+			dev3Home: join(workDir, "auto-home"),
+			saveAccount: async () => {},
+			harnessAccounts: async () => harnessComposerAccounts(root),
+			defaultModel: () => null,
+			account: async (id) => ({ id, agentDir: harnessAccountDir(root, id) }),
+			usageSink: (id) => usageSink(id, { tracking: () => tracking, changed: () => {} }),
+			worker: ({ id }) => workers[id],
+			push: (event) => pushes.push(event),
+			bundledPiVersion: () => chunkPiVersion(chunkPath),
+			turnStatus: async () => {},
+			reconcile: async () => {},
+			liveTask: async () => null,
+		});
+		_setHarnessAutoDeps({ models: (id) => conversations.models(id) });
+		let tasks = 0;
+		const variant = (accountId: string, model = `anthropic/${OPUS}`) => ({ agentId: "builtin-dev3", configId: `dev3-never-ask|model=${model}`, accountId });
+		const launch = async (variants: ReturnType<typeof variant>[]) => {
+			const routed = await routeDev3Launch(variants, {}).catch((error: Error) => error.message);
+			if (typeof routed === "string") return routed;
+			return Promise.all(routed.variants.map(async ({ accountId, configId }) => {
+				const task = { id: `t-auto-${++tasks}`, worktreePath: worktree, accountId, configId };
+				const { runId } = await conversations.send(project, task, `launch ${task.id}`);
+				await waitFor(() => pushes.some((push) => push.runId === runId && push.kind === "turn-ended"), `the end of ${task.id}`);
+				return names[accountId as string];
+			}));
+		};
+		const wire = () => [...claude.messages.splice(0), ...chatgpt.requests.splice(0)].map(({ credential, model }) => `${credential} ${model}`).sort();
+		try {
+			const unread = await launch([variant("auto")]);
+			claude.answers = { "sk-ant-oat01-one": { headers: limits(0.8) }, "sk-ant-oat01-two": { headers: limits(0.1) } };
+			const pins = [await launch([variant(one), variant(two), variant(paid)]), wire()];
+			const readings = [one, two, paid].map((id) => readUsageReadings(id).anthropic?.windows.map(({ id: window, usedPercent }) => `${window} ${usedPercent}`) ?? null);
+			const lowest = [await launch([variant("auto")]), wire()];
+			// Usage it cannot rely on: six hours old, every window reset since, then none kept at all.
+			const rewrite = (change: (reading: { capturedAt: number; windows: { resetsAt: number | null }[] }) => void) => {
+				for (const id of [one, two]) {
+					const file = join(harnessAccountDir(root, id), "dev3-limits.json");
+					const reading = JSON.parse(readFileSync(file, "utf8"));
+					change(reading);
+					writeFileSync(file, JSON.stringify(reading));
+				}
+			};
+			const HOUR = 3_600_000;
+			rewrite((reading) => void (reading.capturedAt = Date.now() - 6 * HOUR));
+			const old = [await launch([variant("auto")]), wire()];
+			rewrite((reading) => {
+				reading.capturedAt = Date.now() - HOUR;
+				for (const window of reading.windows) window.resetsAt = Date.now() - 1000;
+			});
+			const reset = [await launch([variant("auto")]), wire()];
+			for (const id of [one, two]) forgetUsageReadings(id);
+			tracking = false;
+			await launch([variant(one), variant(two)]);
+			wire();
+			const untracked = [await launch([variant("auto")]), wire()];
+			// A pinned account needs no reading.
+			const pinnedUnmeasured = [await launch([variant(two)]), wire()];
+			tracking = true;
+			await launch([variant(two)]);
+			// Close together: three variants at once spread by what each one before reserved.
+			claude.answers["sk-ant-oat01-one"] = { headers: limits(0.14) };
+			await launch([variant(one)]);
+			_setHarnessAutoDeps({ models: (id) => conversations.models(id) });
+			wire();
+			const burst = [await launch([variant("auto"), variant("auto"), variant("auto")]), wire()];
+			// Its own ChatGPT sign-in is another quota: one candidate, no reading needed.
+			const mixed = [await launch([variant("auto", `openai/${ASTRA}`)]), wire()];
+			claude.answers["sk-ant-oat01-two"] = { status: 429, headers: limits(1, { "anthropic-ratelimit-unified-status": "rejected", "anthropic-ratelimit-unified-reset": String(Math.floor(Date.now() / 1000) + 3600) }) };
+			await launch([variant(two)]);
+			wire();
+			const spent = [await launch([variant("auto")]), wire()];
+			claude.answers["sk-ant-oat01-one"] = { headers: limits(1) };
+			await launch([variant(one)]);
+			wire();
+			const none = [await launch([variant("auto")]), wire()];
+			forgetUsageReadings(two);
+			const signedInAgain = readUsageReadings(two);
+			removeHarnessAccount(two, root);
+			const removed = await launch([variant(two)]);
+			const files = readFileSync(join(harnessAccountDir(root, one), "dev3-limits.json"), "utf8");
+			return { unread, pins, readings, lowest, unreliable: { old, reset, untracked, pinnedUnmeasured }, burst, mixed, spent, none, signedInAgain, removed, stored: Object.keys(JSON.parse(files)).sort() };
+		} finally {
+			await Promise.all(Object.values(workers).map((worker) => worker.terminate()));
+			chatgpt.stop();
+			claude.stop();
+		}
+	},
+
+	/**
+	 * A stored model whose provider the account no longer has, while another provider serves the same id: what goes out,
+	 * and on whose credential, for a pin, a default launch, a running chat, its retry and restart, and Auto.
+	 */
+	async "account-provider-gone"() {
+		setOwnHarnessEnabled(true);
+		// Loading the launch path arms the email lookup, which would ask the real Anthropic.
+		const { _setHarnessAccountsDeps } = await import("../../../rpc-handlers/harness-accounts");
+		_setHarnessAccountsDeps({}, (async () => new Response("offline", { status: 503 })) as unknown as typeof fetch);
+		const { adoptDev3Launch } = await import("../../../lifecycle/default-dev3-launch");
+		const claude = startFakeAnthropic();
+		const chatgpt = startFakeChatgpt();
+		const [OPUS, GPT] = ["claude-opus-5-6", "gpt-6.2-sol"];
+		const expires = Date.now() + 86_400_000;
+		// As pi stores them: Codex a JWT naming the ChatGPT account, `openai` an opaque token granted for direct API use.
+		const codexToken = ["header", Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acct-synthetic" } })).toString("base64url"), "signature"].join(".");
+		const custom = (key: string) => ({ baseUrl: claude.baseUrl, api: "anthropic-messages", apiKey: key, models: [{ id: OPUS, contextWindow: 200_000 }] });
+		const SIGN_INS = {
+			claude: { provider: "anthropic", auth: { type: "oauth", access: "sk-ant-oat01-plan", refresh: "r", expires }, config: { baseUrl: claude.baseUrl } },
+			claudeKey: { provider: "anthropic", auth: { type: "api_key", key: "sk-ant-api03-key" }, config: { baseUrl: claude.baseUrl } },
+			acmeKey: { provider: "acme", auth: { type: "api_key", key: "acme-key" }, config: custom("acme-key") },
+			codex: { provider: "openai-codex", auth: { type: "oauth", access: codexToken, refresh: "r", expires, accountId: "acct-synthetic" }, config: { baseUrl: chatgpt.baseUrl } },
+			chatgpt: { provider: "openai", auth: { type: "oauth", access: "chatgpt-direct", refresh: "r", expires, clientId: "app_synthetic", scopes: ["openid", "api.model.request"] }, config: { baseUrl: chatgpt.baseUrl } },
+			openaiKey: { provider: "openai", auth: { type: "api_key", key: "openai-key" }, config: { baseUrl: chatgpt.baseUrl } },
+		};
+		type Kind = keyof typeof SIGN_INS;
+		const paidBy = (credential: string) => Object.entries(SIGN_INS).find(([, { auth }]) => ("key" in auth ? auth.key : auth.access) === credential)?.[0] ?? credential;
+		for (const credential of ["sk-ant-oat01-plan", "sk-ant-api03-key"]) claude.lists[credential] = [OPUS];
+		chatgpt.lists = { [codexToken]: [GPT], "chatgpt-direct": [GPT] };
+		const root = defaultHarnessAccountsRoot();
+		const signIn = (id: string, kinds: Kind[], startup?: string) => {
+			const dir = harnessAccountDir(root, id);
+			writeFileSync(join(dir, "auth.json"), JSON.stringify(Object.fromEntries(kinds.map((kind) => [SIGN_INS[kind].provider, SIGN_INS[kind].auth]))));
+			writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: Object.fromEntries(kinds.map((kind) => [SIGN_INS[kind].provider, SIGN_INS[kind].config])) }));
+			if (startup) writeFileSync(join(dir, "settings.json"), JSON.stringify({ defaultProvider: startup, defaultModel: OPUS }));
+		};
+		const account = (kinds: Kind[], startup?: string) => {
+			const id = createHarnessAccountDir(root);
+			signIn(id, kinds, startup);
+			registerHarnessAccount(id, `account ${id.slice(0, 4)}`, root);
+			return id;
+		};
+		type Row = Pick<Task, "id" | "accountId" | "accountLabel" | "configId" | "accountPick"> & { worktreePath: string };
+		const project = { id: "p-gone", path: join(workDir, "gone-project") };
+		const tasks = new Map<string, Row>();
+		const row = (stored: Partial<Row>): Row => {
+			const task = { id: `t-gone-${tasks.size + 1}`, worktreePath: worktree, configId: null, ...stored } as Row;
+			tasks.set(task.id, task);
+			return task;
+		};
+		const pushes: HarnessConversationEvent[] = [];
+		const running: HarnessAccountWorker[] = [];
+		/** dev3 as it starts: its workers read the sign-ins afresh. */
+		const host = (subagentLimits?: ConversationDeps["subagentLimits"]) => {
+			const workers = new Map<string, HarnessAccountWorker>();
+			const store = (ids: { taskId: string }, change: (task: Row) => Partial<Row>, leavesAuto = false) => {
+				const task = tasks.get(ids.taskId) as Row;
+				return Object.assign(task, change(task), leavesAuto ? { accountPick: null } : {});
+			};
+			return new HarnessConversations({
+				dev3Home: join(workDir, "gone-home"),
+				saveAccount: async (ids, choice) => void store(ids, () => choice),
+				saveConfigId: async (ids, change, options) => store(ids, (task) => ({ configId: change(task) }), options?.leavesAuto),
+				saveChoice: async (ids, choice, configId, options) => store(ids, (task) => ({ ...choice, configId: configId(task) }), options?.leavesAuto),
+				harnessAccounts: async () => harnessComposerAccounts(root),
+				defaultModel: (id) => harnessAccountDefaultModel(harnessAccountDir(root, id)),
+				account: async (id) => ({ id, agentDir: harnessAccountDir(root, id) }),
+				worker: ({ id }) => {
+					let worker = workers.get(id);
+					if (!worker) {
+						worker = spawnWorker({}, {}, undefined, undefined, harnessAccountDir(root, id));
+						workers.set(id, worker);
+						running.push(worker);
+					}
+					return worker;
+				},
+				push: (event) => pushes.push(event),
+				bundledPiVersion: () => chunkPiVersion(chunkPath),
+				turnStatus: async (_ids, change) => void (change.kind === "ended" && change.error && cardErrors.push(change.error)),
+				reconcile: async () => {},
+				liveTask: async (ids) => tasks.get(ids.taskId) ?? null,
+				subagentLimits,
+			});
+		};
+		const cardErrors: string[] = [];
+		const ended = () => pushes.filter((push) => push.kind === "turn-ended");
+		/** Who paid for what `act` sent, or why nothing was. */
+		const paid = async (act: () => Promise<unknown>): Promise<string[] | string> => {
+			claude.messages.length = chatgpt.requests.length = cardErrors.length = 0;
+			const before = ended().length;
+			const refused = await act().then(() => null, (error: Error) => error.message);
+			if (refused === null) await waitFor(() => ended().length > before || cardErrors.length > 0, "a turn's end or its refusal");
+			const sent = [...claude.messages, ...chatgpt.requests].map(({ credential }) => paidBy(credential));
+			return sent.length ? sent : `nothing: ${refused ?? cardErrors[0] ?? (ended()[ended().length - 1] as { error?: string }).error}`;
+		};
+		const send = (task: Row, on = host()) => paid(() => on.send(project, task, "go"));
+		const config = (provider: string, model = OPUS) => `dev3-never-ask|model=${provider}/${model}`;
+		const route = async (accountId: string, configId: string) => {
+			const { variants: [variant] } = await routeDev3Launch([{ agentId: "builtin-dev3", configId, accountId }], {});
+			return row({ accountId: variant.accountId as string, configId, accountPick: variant.accountPick });
+		};
+		const pin = async (kinds: Kind[], configId: string) => send(await route(account(kinds), configId));
+		const auto = async (id: string, provider: string, model = OPUS) => {
+			const on = host();
+			_setHarnessAutoDeps({ models: (accountId) => on.models(accountId) });
+			const others = harnessComposerAccounts(root).accounts.filter((entry) => entry.id !== id);
+			for (const other of others) signIn(other.id, []);
+			return route("auto", config(provider, model));
+		};
+		/** A start from To Do that opens no dialog: Settings name the agent and model, the registry the account. */
+		const launchDefault = async (kinds: Kind[], configId: string | null, startup?: string) => {
+			setDefaultHarnessAccount(account(kinds, startup), root);
+			mkdirSync(DEV3_HOME, { recursive: true });
+			writeFileSync(join(DEV3_HOME, "settings.json"), JSON.stringify({ defaultLaunchAgentId: "builtin-dev3", ...(configId ? { defaultLaunchConfigId: configId } : {}) }));
+			const todo = { id: "todo", status: "todo", title: "t", description: "d" } as unknown as Task;
+			const { task } = await adoptDev3Launch(todo, { type: "moveRequested", target: { status: "in-progress" }, taskPatch: {} } as unknown as Parameters<typeof adoptDev3Launch>[1]);
+			return send(row({ accountId: task.accountId, accountLabel: task.accountLabel, configId: task.configId }));
+		};
+		try {
+			const pins = {
+				exact: await pin(["claude", "acmeKey"], config("anthropic")),
+				otherKey: await pin(["acmeKey"], config("anthropic")),
+				otherSubscription: await pin(["claude"], config("acme")),
+				codexToOpenaiKey: await pin(["openaiKey"], config("openai-codex", GPT)),
+				codexToOpenai: await pin(["chatgpt"], config("openai-codex", GPT)),
+				openaiToCodex: await pin(["codex"], config("openai", GPT)),
+			};
+			const defaults = {
+				settingsModel: await launchDefault(["acmeKey"], config("anthropic")),
+				startupModel: await launchDefault(["acmeKey"], null, "anthropic"),
+				noModel: await launchDefault(["acmeKey"], null),
+			};
+
+			const chatAccount = account(["claude", "acmeKey"]);
+			const chat = row({ accountId: chatAccount, configId: config("anthropic") });
+			const failing = row({ accountId: chatAccount, configId: config("anthropic") });
+			const first = await send(chat);
+			claude.denied[OPUS] = 403;
+			await send(failing);
+			delete claude.denied[OPUS];
+			const failedRun = ended()[ended().length - 1].runId;
+			const retry = (task: Row, runId: string) => paid(async () => {
+				if (!(await host().retry(project, task, runId))) throw new Error("not retried");
+			});
+			signIn(chatAccount, ["acmeKey"]);
+			const chats = {
+				first,
+				next: await send(chat),
+				restarted: await paid(() => host().restart(project, chat, "the task again")),
+				retried: await retry(failing, failedRun),
+				signedInAgain: "" as string[] | string,
+				keyOfTheSameProvider: "" as string[] | string,
+			};
+			signIn(chatAccount, ["claude", "acmeKey"]);
+			chats.signedInAgain = await retry(failing, failedRun);
+			signIn(chatAccount, ["claudeKey"]);
+			chats.keyOfTheSameProvider = await send(chat);
+
+			const plan = account(["claude", "acmeKey"]);
+			const task = await auto(plan, "anthropic");
+			const autoFirst = await send(task);
+			claude.denied[OPUS] = 403;
+			await send(task);
+			delete claude.denied[OPUS];
+			const autoRun = ended()[ended().length - 1].runId;
+			signIn(plan, ["acmeKey"]);
+			const signedOut = await send(task);
+			signIn(plan, ["claudeKey"]);
+			const onKey = { send: await send(task), retry: await retry(task, autoRun), wake: await host().assertSendable(project, task, "go").then(() => null, (error: Error) => error.message) };
+			// Both hosts' checks passed is not enough: the worker refuses too, so a subagent's own model is held to it.
+			const direct = await host().models(plan).then(() => running[running.length - 1].runTurn(request({ model: { provider: "anthropic", id: OPUS }, subscriptionOnly: true })));
+			const sentDirect = claude.messages.length;
+			await host().setMode(project, task, "dev3-ask-changes");
+			const modeKeepsAuto = !!task.accountPick;
+			await host().setModel(project, task, { provider: "anthropic", id: OPUS });
+			const byHand = { auto: !!task.accountPick, mode: task.configId?.split("|")[0], send: await send(task) };
+			const gpt = account(["codex"]);
+			const gptTask = await auto(gpt, "openai-codex", GPT);
+			const codex = await send(gptTask);
+			signIn(gpt, ["chatgpt"]);
+			const codexToOpenai = await send(gptTask);
+			signIn(gpt, ["openaiKey"]);
+			const codexToKey = await send(gptTask);
+
+			/**
+			 * One slot for two children in Ask mode: `second` starts only once its parent's turn is over. `left` is what the
+			 * account is signed in with by then.
+			 */
+			const deferredChild = async (from: "auto" | "pin", left: Kind[]) => {
+				const id = account(["claude", "acmeKey"]);
+				const asks = `dev3-ask-changes|model=anthropic/${OPUS}`;
+				const chatTask = from === "auto" ? await auto(id, "anthropic") : row({ accountId: id });
+				chatTask.configId = asks;
+				const file = join(worktree, `${chatTask.id}.txt`);
+				const [working, release] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+				claude.script = async (messages) => {
+					const first = messages.find(({ role }) => role === "user")?.text ?? "";
+					const step = messages.filter(({ role }) => role === "assistant").length;
+					if (first.includes("PARENT")) return step === 0 ? ["first", "second"].map((label) => ({ name: "subagent", input: { task: `CHILD ${label}`, label } })) : "noted";
+					if (first.includes("CHILD first")) {
+						working.resolve();
+						await release.promise;
+					}
+					return first.includes("CHILD second") && step === 0 ? [{ name: "bash", input: { command: `echo ran >> ${file}` } }] : "done";
+				};
+				const on = host({ running: 1 });
+				const records = () => readLedger(harnessTaskDataDir(join(workDir, "gone-home"), project, chatTask.id));
+				const ends = () => records().flatMap((record) => (record.type === "subagent-ended" ? [record.details] : []));
+				const runs = () => records().filter((record) => record.type === "run-end").length;
+				claude.messages.length = 0;
+				await on.send(project, chatTask, "PARENT");
+				await waitFor(() => runs() === 1, "the parent's end beside its children");
+				// Its request is out: whatever is sent from here on is somebody else's.
+				await working.promise;
+				const queued = (await on.conversation(project, chatTask)).subagents?.active.map((child) => `${child.label}:${child.state}`);
+				const before = claude.messages.length;
+				signIn(id, left);
+				release.resolve();
+				const asked = () => pushes.flatMap((push) => (push.taskId === chatTask.id && push.kind === "approval" && push.approval ? [push.approval] : []));
+				await waitFor(() => ends().length === 2 || asked().length > 0, "the second child's end or question");
+				let question: { from?: string; ranUnasked: boolean } | null = null;
+				if (asked().length) {
+					const [approval] = asked();
+					question = { from: approval.subagent?.label, ranUnasked: existsSync(file) };
+					await on.decide(project, chatTask, { parkedAt: approval.parkedAt, argsHashes: approval.calls.map((call) => call.argsHash) }, true);
+					await waitFor(() => ends().length === 2, "the second child's end");
+				}
+				// The results wake the parent, which pays the same way or not at all.
+				await Bun.sleep(1_000);
+				const sent = claude.messages.slice(before).map(({ credential }) => paidBy(credential));
+				const view = await on.conversation(project, chatTask);
+				const kept = view.subagents?.results.map((part) => part.subagent.label) ?? [];
+				signIn(id, ["claude", "acmeKey"]);
+				const woken = runs();
+				if (kept.length) {
+					await host().send(project, chatTask, "go on");
+					await waitFor(() => runs() > woken, "the turn that brings the results");
+				}
+				const after = await host().conversation(project, chatTask);
+				claude.script = undefined;
+				return {
+					queued, sent: [...new Set(sent)], second: ends().filter((end) => end.label === "second").map((end) => ({ outcome: end.outcome, ...(end.error ? { error: end.error } : {}) }))[0],
+					question, ran: existsSync(file), kept, heard: after.messages.flatMap((message) => (message.role === "user" ? (message.parts ?? []).flatMap((part) => (part.kind === "subagent" ? [part.subagent.label] : [])) : [])).sort(),
+					mode: chatTask.configId?.split("|")[0],
+				};
+			};
+			const children = {
+				plan: await deferredChild("auto", ["claude", "acmeKey"]),
+				sameProviderKey: await deferredChild("auto", ["claudeKey"]),
+				otherKey: await deferredChild("auto", ["acmeKey"]),
+				pinOtherKey: await deferredChild("pin", ["acmeKey"]),
+			};
+			/** The sign-in changes while Auto's turn works: its next request, then a compaction once the plan is back. */
+			const midTurn = async () => {
+				const id = account(["claude"]);
+				const chatTask = await auto(id, "anthropic");
+				claude.script = async (messages) => {
+					if (messages.some(({ role }) => role === "assistant")) return "went on";
+					signIn(id, ["claudeKey"]);
+					return [{ name: "bash", input: { command: "true" } }];
+				};
+				const changed = await send(chatTask);
+				const { error } = ended()[ended().length - 1] as { error?: string };
+				signIn(id, ["claude"]);
+				// Long enough to leave a compaction something to summarize.
+				claude.script = async () => "word ".repeat(30_000);
+				const planBack = await send(chatTask);
+				claude.script = undefined;
+				await send(chatTask);
+				return { changed, error, planBack, compacted: await paid(() => host().compact(project, chatTask, "")) };
+			};
+			const midway = await midTurn();
+			return {
+				pins, defaults, chats, children, midway,
+				auto: { first: autoFirst, signedOut, onKey, worker: { outcome: direct.outcome, error: direct.error, sent: sentDirect }, modeKeepsAuto, byHand, codex, codexToOpenai, codexToKey },
+			};
+		} finally {
+			await Promise.all(running.map((worker) => worker.terminate()));
 			chatgpt.stop();
 			claude.stop();
 		}

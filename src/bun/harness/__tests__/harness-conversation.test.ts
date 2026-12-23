@@ -8,7 +8,7 @@ import { harnessConversationKey } from "../../../shared/harness-chats";
 import { harnessTaskDataDir } from "../../../shared/project-storage";
 import { composePrompt } from "../prompt-pastes";
 import { sessionStamp, worktreeIdentity } from "../continuation";
-import { DEV3_MODE_NEVER_ASK, dev3ConfigId } from "../../../shared/dev3-agent";
+import { DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId } from "../../../shared/dev3-agent";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
 import type { HarnessAccountWorker } from "../account-worker";
 import type { HarnessTurnChange } from "../board";
@@ -4389,7 +4389,8 @@ describe("switching a conversation's account", () => {
 		it("runs the next message on that account's key for the same model id, and its retry too, never the account's default", async () => {
 			vi.useFakeTimers();
 			try {
-				const conversations = routed(accounts, { models: keyed, deltas: [], result: { outcome: "error", error: "400 validation failed" } });
+				const subscribed = accounts.map((account) => (account.id === "acc-2" ? { ...account, signIns: [{ provider: "openai-codex", type: "oauth" as const }] } : account));
+				const conversations = routed(subscribed, { models: keyed, deltas: [], result: { outcome: "error", error: "400 validation failed" } });
 				const switched = stored("gpt-6.3-astra");
 				liveTask = switched;
 				const { runId } = await conversations.send(project, switched, "next");
@@ -4468,6 +4469,50 @@ describe("switching a conversation's account", () => {
 		await settledPushes();
 		expect(workerAccounts[workerAccounts.length - 1]).toBe("acc-2");
 		expect(readLedger(dir).filter((record) => record.type === "run-start").pop()).toMatchObject({ route: { accountId: "acc-2" } });
+	});
+});
+
+describe("a chat Auto put on a subscription", () => {
+	const OPUS = { provider: "anthropic", id: "claude-opus-5-6" };
+	const models = () => [{ ...OPUS, name: "Opus" }];
+	const onAuto = { ...task, accountId: "acc-1", accountLabel: "Work", configId: dev3ConfigId(DEV3_MODE_ASK_CHANGES, OPUS), accountPick: { reason: { code: "only" as const, short: null }, at: "x", subscriptionAccountId: "acc-1" } };
+	const as = (type: "oauth" | "api_key"): HarnessComposerAccount[] => [{ id: "acc-1", label: "Work", email: null, signedIn: true, signIns: [{ provider: "anthropic", type }] }];
+	const on = (type: "oauth" | "api_key", script: FakeScript = { models, deltas: [] }) => service(undefined, as(type), "acc-1", script).conversations;
+
+	it("tells the worker and the ledger that only a subscription may pay", async () => {
+		await on("oauth").send(project, onAuto, "first");
+		expect(requests[0]).toMatchObject({ model: OPUS, subscriptionOnly: true });
+		expect(readLedger(taskDir()).find((record) => record.type === "run-start")).toMatchObject({ subscriptionOnly: true });
+		release();
+		await settledPushes();
+	});
+
+	it("sends nothing once the same provider is signed in with an API key, while a pinned chat runs", async () => {
+		await expect(on("api_key").send(project, onAuto, "next")).rejects.toThrow(/no Claude subscription signed in/);
+		await expect(on("api_key", { models: () => { throw new Error("no list"); }, deltas: [] }).send(project, onAuto, "next")).rejects.toThrow(/no Claude subscription/);
+		expect(requests).toHaveLength(0);
+		// A pick a terminal agent's Auto left on the task promises nothing here.
+		await on("api_key").send(project, { ...onAuto, accountPick: { ...onAuto.accountPick, subscriptionAccountId: undefined } }, "pinned");
+		expect(requests[0]).not.toHaveProperty("subscriptionOnly");
+		release();
+		await settledPushes();
+	});
+
+	it("neither resumes nor retries its run on the API key, also after the chat was moved to it by hand", async () => {
+		const { runId } = await on("oauth").send(project, onAuto, "first");
+		const dir = taskDir();
+		const records = readFileSync(join(dir, "runs.jsonl"), "utf8").replace(`"pid":${process.pid}`, '"pid":2147483640');
+		release();
+		await settledPushes();
+		writeFileSync(join(dir, "runs.jsonl"), records);
+		const at = new Date().toISOString();
+		appendLedger(dir, { type: "planned-restart", at, runId, point: { format: 1, runId, piVersion: "1.7.0", leaf: "l", binding: "b", worktree: "w", file: "f", steers: [], steerDigest: "" } });
+		writeFileSync(join(dir, LOCK_FILE), JSON.stringify({ runId, pid: 2147483640, instance: "old", startedAt: at }));
+		const byHand = { ...onAuto, accountPick: null };
+		await expect(on("api_key").send(project, byHand, "", { planned: { runId } as never })).rejects.toThrow(/no Claude subscription/);
+		expect(await on("api_key").recoverAtBoot(project, byHand)).toBe(false);
+		expect(requests).toHaveLength(1);
+		expect(readLedger(dir).pop()).toMatchObject({ type: "run-end", runId, outcome: "error" });
 	});
 });
 

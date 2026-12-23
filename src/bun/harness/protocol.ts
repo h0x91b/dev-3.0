@@ -31,6 +31,8 @@ export const CONTEXT_MANIFEST_EVENT = "dev3_context_manifest";
 export const CONTEXT_SKILLS_EVENT = "dev3_context_skills";
 /** The list could not be built; the turn runs on, and the host logs `error`. */
 export const CONTEXT_MANIFEST_FAILED_EVENT = "dev3_context_manifest_failed";
+/** What the provider said of the paying sign-in's limits in one model call (`usage-meter.ts`): numbers only. */
+export const USAGE_LIMITS_EVENT = "dev3_usage_limits";
 import type { HarnessMcpProblem, HarnessMcpTestResult } from "../../shared/harness-mcp";
 import type { HarnessMcpLaunch } from "./mcp-servers";
 
@@ -73,6 +75,8 @@ export interface HarnessTurnRequest {
 	contextBudget?: HarnessContextBudget;
 	/** Omitted: pi's own default from the account's settings. */
 	model?: { provider: string; id: string };
+	/** Auto's turn: refused before anything is sent unless a subscription pays for `model`, its subagents' models included. */
+	subscriptionOnly?: true;
 	/** Reasoning effort for this turn; absent = the account's default, else pi's (never the session's last one). */
 	thinkingLevel?: string;
 	/**

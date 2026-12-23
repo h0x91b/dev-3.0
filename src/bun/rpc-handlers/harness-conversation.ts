@@ -23,12 +23,15 @@ import { primaryChat } from "../harness-sender";
 import { chunkPiVersion } from "../harness/account-worker";
 import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns, withContextLimits } from "../harness/accounts";
 import { harnessSkillCatalog, harnessSkillRows, harnessSkillsDir, skillScope } from "../harness/skill-catalog";
-import { type AgentLiveModels, type LiveModel } from "../../shared/agent-live-models";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
 import { readWorktreeImage, worktreeMediaPath } from "../harness/worktree-image";
 import { mintFileLink } from "../file-links";
 import { getPtyPort } from "../pty-server";
 import { ptyHttpUrl } from "../pty-server-access";
+import type { HarnessAutoPreview, HarnessAutoRequest } from "../../shared/harness-usage";
+import { previewHarnessAutoAccount } from "../harness/auto-account";
+import { usageSink } from "../harness/usage-readings";
+import { loadSettingsSync } from "../settings";
 import { DEV3_HOME } from "../paths";
 import { liveStorage } from "../project-storage-live";
 import { getPushMessage } from "./shared";
@@ -78,7 +81,7 @@ async function saveChoice(ids: { projectId: string; taskId: string }, patch: Par
 }
 
 /** One write of a task's or chat's choice, worked out from the record as it is stored; every window hears it. */
-async function changeChoice(ids: { projectId: string; taskId: string }, change: (current: Task) => { configId: string; accountId?: string; accountLabel?: string; harnessThinkingLevel?: HarnessThinkingLevel | null }): Promise<Task> {
+async function changeChoice(ids: { projectId: string; taskId: string }, change: (current: Task) => { configId: string; accountId?: string; accountLabel?: string; harnessThinkingLevel?: HarnessThinkingLevel | null }, { leavesAuto = false }: { leavesAuto?: boolean } = {}): Promise<Task> {
 	const { project } = await loadHarnessTask(ids);
 	const chatId = harnessChatId(ids.taskId);
 	if (chatId) {
@@ -87,7 +90,9 @@ async function changeChoice(ids: { projectId: string; taskId: string }, change: 
 	}
 	const { task } = await data.updateTaskWith(project, ids.taskId, (current) => {
 		if (!isDev3Variant(current)) throw new Error("Only a harness task has a conversation");
-		return { updates: change(current), result: null };
+		const next = change(current);
+		// Auto chose the old account, and never an API key: neither is its choice any more.
+		return { updates: { ...next, ...(leavesAuto || (next.accountId !== undefined && next.accountId !== current.accountId) ? { accountPick: null } : {}) }, result: null };
 	});
 	getPushMessage()?.("taskUpdated", { projectId: project.id, task });
 	return task;
@@ -140,6 +145,7 @@ const defaultDeps: ConversationDeps = {
 	effortDefaults: (accountId) => harnessAccountEffortDefaults(harnessAccountDir(defaultHarnessAccountsRoot(), accountId)),
 	account: (accountId) => harnessAccount(accountId),
 	signIns: (accountId) => readHarnessSignIns(defaultHarnessAccountsRoot(), accountId),
+	usageSink: (accountId) => usageSink(accountId, { tracking: () => loadSettingsSync().agentRateLimitTracking !== false, changed: () => getPushMessage()?.("harnessUsageChanged", { accountId }) }),
 	worker: harnessAccountWorker,
 	agentExtensions: async (turn) => (await import("../extensions")).activeAgentExtensions(turn),
 	mcpServers: async (turn) => (await import("../harness/mcp-store")).harnessMcpStore().forTurn(turn),
@@ -160,10 +166,10 @@ const defaultDeps: ConversationDeps = {
 	},
 	dropped: (ids, drop) => log.warn("Dropped a harness inbox file that can never be sent", { taskId: ids.taskId.slice(0, 8), ...drop }),
 	// Lazy, like the board moves: tests mock these modules partially, and a top-level import breaks them.
-	saveConfigId: (ids, change) => changeChoice(ids, (current) => ({ configId: change(current) })),
+	saveConfigId: (ids, change, options) => changeChoice(ids, (current) => ({ configId: change(current) }), options),
 	saveThinkingLevel: (ids, level) => saveChoice(ids, { harnessThinkingLevel: level }),
 	saveAccount: (ids, account) => saveChoice(ids, account),
-	saveChoice: (ids, choice, configId) => changeChoice(ids, (current) => ({ ...choice, configId: configId(current) })),
+	saveChoice: (ids, choice, configId, options) => changeChoice(ids, (current) => ({ ...choice, configId: configId(current) }), options),
 	userIdleSeconds: async () => (await import("../user-activity")).getUserIdleSeconds(),
 	headSha: async (worktreePath) => (await import("../git")).getHeadSha(worktreePath),
 };
@@ -200,29 +206,6 @@ export async function dev3LaunchAccount(pickedId: string | null | undefined): Pr
 	const id = pickedId ?? await defaultDev3LaunchAccountId();
 	if (!id) return null;
 	return { id, label: accounts.find((account) => account.id === id)?.label ?? null };
-}
-
-/**
- * The Launch dialog's Model column for dev3: the account's models as the composer lists them, its default marked. Anything that goes wrong is `unknown`, never "no models".
- */
-export async function dev3LaunchModels(accountId: string | null | undefined): Promise<AgentLiveModels> {
-	if (!isOwnHarnessEnabled()) return { status: "unknown" };
-	try {
-		const id = accountId ?? await defaultDev3LaunchAccountId();
-		if (!id) return { status: "resolved", models: [] };
-		const listed: LiveModel[] = (await conversations.models(id)).map((model) => ({
-			selector: `${model.provider}/${model.id}`,
-			provider: model.provider,
-			id: model.id,
-			name: model.name,
-			...(model.thinkingLevels ? { thinkingLevels: model.thinkingLevels } : {}),
-			...(model.isDefault ? { isDefault: true as const } : {}),
-		}));
-		return { status: "resolved", models: listed };
-	} catch (error) {
-		log.warn("Could not list a dev3 harness account's models", { error: String(error) });
-		return { status: "unknown" };
-	}
 }
 
 async function harnessTask(params: { projectId: string; taskId: string }): Promise<{ project: Project; task: Task }> {
@@ -410,6 +393,10 @@ export const harnessConversationHandlers = {
 	},
 	async listHarnessModels(params: { accountId: string }) {
 		return withContextLimits(await conversations.models(params.accountId), params.accountId);
+	},
+	async previewHarnessAutoAccount(params: HarnessAutoRequest): Promise<HarnessAutoPreview> {
+		if (!isOwnHarnessEnabled()) throw new Error("dev3 Agent is off (Settings → Advanced Experience)");
+		return previewHarnessAutoAccount(params);
 	},
 	async setHarnessModel(params: { projectId: string; taskId: string; model: HarnessModelRef | null }) {
 		return inChoiceOrder(params, async () => {

@@ -137,6 +137,8 @@ export type LedgerRecord =
 			route?: HarnessRunRoute;
 			/** The route's model was named by the user or the account settings; without it a Claude chat keeps that model. */
 			modelPicked?: true;
+			/** Auto's run: its retry or planned resume needs a subscription too, whatever the task was moved to since. */
+			subscriptionOnly?: true;
 	  }
 	| {
 			type: "run-end";

@@ -80,6 +80,8 @@ const SCENARIOS = [
 	"task-turn",
 	"conversation",
 	"account-routing",
+	"account-auto",
+	"account-provider-gone",
 	"claude-default",
 	"host-in-worker",
 	"conversation-tools",
@@ -2612,6 +2614,115 @@ describe("a model picked together with its account", () => {
 			[{ credential: "token-a", model: "gpt-6.3-astra" }],
 			[{ credential: "token-b", model: "gpt-6.3-astra" }],
 		]);
+	});
+});
+
+describe("a model whose provider the account no longer has", () => {
+	type Paid = string[] | string;
+	const gone = () => output<{
+		pins: Record<"exact" | "otherKey" | "otherSubscription" | "codexToOpenaiKey" | "codexToOpenai" | "openaiToCodex", Paid>;
+		defaults: Record<"settingsModel" | "startupModel" | "noModel", Paid>;
+		chats: Record<"first" | "next" | "restarted" | "retried" | "signedInAgain" | "keyOfTheSameProvider", Paid>;
+		auto: { first: Paid; signedOut: Paid; onKey: { send: Paid; retry: Paid; wake: string }; worker: object; modeKeepsAuto: boolean; byHand: object; codex: Paid; codexToOpenai: Paid; codexToKey: Paid };
+		children: Record<string, object>;
+		midway: object;
+	}>("account-provider-gone");
+	const signedOut = (provider: string) => expect.stringMatching(new RegExp(`^nothing: This account is not signed in to ${provider}`));
+	const needsPlan = expect.stringMatching(/no (Claude|ChatGPT \(Codex\)) subscription signed in now/);
+
+	it("is never sent on another provider that has the same model id, whether a key or a subscription pays there", () => {
+		const { exact, otherKey, otherSubscription } = gone().pins;
+		expect({ exact, otherKey, otherSubscription }).toEqual({ exact: ["claude"], otherKey: signedOut("Claude"), otherSubscription: signedOut("acme") });
+	});
+
+	it("moves between ChatGPT's two keys onto a subscription, both ways, and never onto an OpenAI API key", () => {
+		const { codexToOpenai, openaiToCodex, codexToOpenaiKey } = gone().pins;
+		expect({ codexToOpenai, openaiToCodex, codexToOpenaiKey }).toEqual({ codexToOpenai: ["chatgpt"], openaiToCodex: ["codex"], codexToOpenaiKey: signedOut("ChatGPT") });
+	});
+
+	it("holds a launch without a dialog to the model that is named; one that names none takes what the account has", () => {
+		expect(gone().defaults).toEqual({ settingsModel: signedOut("Claude"), startupModel: signedOut("Claude"), noModel: ["acmeKey"] });
+	});
+
+	it("stops a running chat, its restart and its retry until the sign-in is back; a pin says nothing of who paid at that provider", () => {
+		expect(gone().chats).toEqual({ first: ["claude"], next: signedOut("Claude"), restarted: signedOut("Claude"), retried: signedOut("Claude"), signedInAgain: ["claude"], keyOfTheSameProvider: ["claudeKey"] });
+	});
+
+	it("keeps Auto on a subscription at every turn, even at the same provider, until the user picks the key by hand", () => {
+		const { auto } = gone();
+		expect(auto).toEqual({
+			first: ["claude"], signedOut: needsPlan, onKey: { send: needsPlan, retry: needsPlan, wake: needsPlan },
+			worker: { outcome: "error", error: expect.stringContaining("on a subscription only"), sent: 0 },
+			modeKeepsAuto: true, byHand: { auto: false, mode: "dev3-ask-changes", send: ["claudeKey"] },
+			codex: ["codex"], codexToOpenai: ["chatgpt"], codexToKey: needsPlan,
+		});
+	});
+
+	it("sends no further request of Auto's running turn once its sign-in becomes a key, and compacts on the plan", () => {
+		expect(gone().midway).toEqual({ changed: ["claude"], error: expect.stringContaining("no longer on one on this account"), planBack: ["claude"], compacted: ["claude", "claude"] });
+	});
+
+	it("starts a subagent that waited past its parent's end on the subscription, and still asks for it", () => {
+		expect(gone().children.plan).toEqual({
+			queued: ["first:running", "second:queued"], sent: ["claude"], second: { outcome: "settled" }, question: { from: "second", ranUnasked: false }, ran: true,
+			kept: [], heard: ["first", "second"], mode: "dev3-ask-changes",
+		});
+	});
+
+	it.each([
+		["sameProviderKey", "on a subscription only"],
+		["otherKey", "on a subscription only"],
+		["pinOtherKey", "not signed in for this account"],
+	])("sends nothing for a waiting subagent, nor for the turn its result wakes, once the subscription is gone (%s), and loses no result", (left, error) => {
+		expect(gone().children[left]).toEqual({
+			queued: ["first:running", "second:queued"], sent: [], second: { outcome: "error", error: expect.stringContaining(error) }, question: null, ran: false,
+			kept: ["first", "second"], heard: ["first", "second"], mode: "dev3-ask-changes",
+		});
+	});
+});
+
+describe("Auto, from a launch to the wire", () => {
+	type Launch = [string[] | string, string[]];
+	const auto = () => output<{ unread: string; pins: Launch; readings: (string[] | null)[]; lowest: Launch; unreliable: Record<"old" | "reset" | "untracked" | "pinnedUnmeasured", Launch>; burst: Launch; mixed: Launch; spent: Launch; none: Launch; signedInAgain: object; removed: string; stored: string[] }>("account-auto");
+	const [ONE, TWO] = ["sk-ant-oat01-one claude-opus-5-6", "sk-ant-oat01-two claude-opus-5-6"];
+
+	it("guesses nothing while no compatible subscription has a reading", () => {
+		expect(auto().unread).toMatch(/no recent usage/);
+	});
+
+	it("sends a picked account's turn on that account, an API key included, and keeps only a subscription's numbers", () => {
+		const { pins, readings, stored } = auto();
+		expect(pins).toEqual([["one", "two", "paid"], ["sk-ant-api03-paid claude-opus-5-6", ONE, TWO]]);
+		expect(readings).toEqual([["five_hour 80"], ["five_hour 10"], null]);
+		expect(stored).toEqual(["capturedAt", "windows"]);
+	});
+
+	it("starts on the subscription with the most room, whatever the accounts are called", () => {
+		expect(auto().lowest).toEqual([["two"], [TWO]]);
+	});
+
+	it("sends nothing on usage that is old, reset since or not kept, while a pinned account still runs", () => {
+		const { old, reset, untracked, pinnedUnmeasured } = auto().unreliable;
+		for (const refused of [old, reset, untracked]) expect(refused).toEqual([expect.stringMatching(/no recent usage.*does not guess/), []]);
+		expect(pinnedUnmeasured).toEqual([["two"], [TWO]]);
+	});
+
+	it("spreads variants that start together", () => {
+		expect(auto().burst).toEqual([["two", "one", "two"], [ONE, TWO, TWO]]);
+	});
+
+	it("runs a GPT model on the ChatGPT sign-in of an account that also holds a Claude one", () => {
+		expect(auto().mixed).toEqual([["one"], ["chatgpt-one gpt-6.3-astra"]]);
+	});
+
+	it("leaves an account its provider refused, and refuses the launch rather than take the API key", () => {
+		expect(auto().spent).toEqual([["one"], [ONE]]);
+		expect(auto().none).toEqual([expect.stringMatching(/at its limit until/), []]);
+	});
+
+	it("drops the readings of changed sign-ins, and refuses a launch on a removed account", () => {
+		expect(auto().signedInAgain).toEqual({});
+		expect(auto().removed).toMatch(/was removed/);
 	});
 });
 

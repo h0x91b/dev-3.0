@@ -17,7 +17,7 @@ import { answers, type LiveApproval, liveApproval } from "./approval-view";
 import { visibleSummary } from "./approvals";
 import { appendLedger, readLedger } from "./ledger";
 import { DEV3_INSTANCE } from "./lock";
-import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT, SUBAGENT_DIR, SUBAGENT_EVENT_TASK_CHARS } from "./protocol";
+import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT, SUBAGENT_DIR, SUBAGENT_EVENT_TASK_CHARS, USAGE_LIMITS_EVENT } from "./protocol";
 import { lostSubagentResults, subagentAlive, subagentAnswerFile, type SubagentRecord, subagentState } from "./subagent-state";
 import { DEFAULT_SUBAGENT_LIMITS, type HarnessSubagentCall, type HarnessSubagentReply, MAX_OUTSTANDING_SUBAGENTS, MAX_RUNNING_SUBAGENTS, NO_USAGE, type SubagentDetails, subagentHandle, subagentLabel, type SubagentLimits, subagentRequest, subagentSessionId, subagentWallMs } from "./subagents";
 import { clipToolArgs, subagentUsage, toolProgressTail, toolResultView } from "./tool-view";
@@ -74,6 +74,8 @@ interface LiveChild {
 	wallMs: number;
 	/** The worker it runs in, asked for as its slot frees: one retired meanwhile is never used. */
 	open: () => Promise<HarnessAccountWorker>;
+	/** Takes what the provider says of that account's limits. */
+	noteUsage?: (event: HarnessEvent) => void;
 	lease: Lease;
 	/** Shared with its worker: the user's change of permissions reaches a running child at once. */
 	approvals: Int32Array;
@@ -116,7 +118,7 @@ export class SubagentDesk {
 	 * Records the child and answers at once. The record is written first, so a child that ends before the agent reads
 	 * this answer already has the id its result names.
 	 */
-	launch(chat: SubagentChat, parent: HarnessTurnRequest, call: HarnessSubagentCall, open: LiveChild["open"]): HarnessSubagentReply {
+	launch(chat: SubagentChat, parent: HarnessTurnRequest, call: HarnessSubagentCall, open: LiveChild["open"], noteUsage?: LiveChild["noteUsage"]): HarnessSubagentReply {
 		const live = this.of(chat.key);
 		if (live.length >= this.limits.outstanding) {
 			return { ok: false, error: `not started: ${live.length} subagents already run or wait. Start more once some have ended` };
@@ -134,7 +136,7 @@ export class SubagentDesk {
 			const child: LiveChild = {
 				chat, id: request.runId, runId: parent.runId, toolCallId: call.toolCallId, handle: subagentHandle(request.runId), label: subagentLabel(params), role: params.role ?? "worker",
 				...(call.model ? { model: `${call.model.provider}/${call.model.id}` } : {}), ...(call.modelLabel ? { modelLabel: call.modelLabel } : {}),
-				task: params.task, taskTruncated: params.taskTruncated === true, startedAt: new Date(this.deps.now()).toISOString(), request, wallMs: subagentWallMs(params.timeoutMinutes, this.limits), open, lease, approvals,
+				task: params.task, taskTruncated: params.taskTruncated === true, startedAt: new Date(this.deps.now()).toISOString(), request, wallMs: subagentWallMs(params.timeoutMinutes, this.limits), open, noteUsage, lease, approvals,
 				state: "queued", live: null, running: new Map(), toolCalls: 0, queuedAt: performance.now(), done, settle,
 				progress: new ToolProgress((toolCallId, tail) => this.push(child, { kind: "subagent-tool-progress", subagentId: child.id, toolCallId, tail })),
 			};
@@ -196,6 +198,7 @@ export class SubagentDesk {
 
 	/** The child's own tool calls, each field checked before it reaches a view. */
 	private onEvent(child: LiveChild, event: HarnessEvent): void {
+		if (event.type === USAGE_LIMITS_EVENT) return child.noteUsage?.(event);
 		// A call codemode makes inside the child's own is not stored with the child either (review 2571 W3).
 		const toolCallId = typeof event.parentToolCallId === "string" ? null : text(event.toolCallId);
 		if (event.type === SUBAGENT_CONFIRM_WAIT || !toolCallId) return;

@@ -5,11 +5,15 @@ import { isFavorite, type FavoriteEffort } from "../../shared/favorites";
 import { useT } from "../i18n";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
 import { toast } from "../toast";
-import AgentAccountIndicator, { agentAccountKindFor, dev3LaunchAccount, useHarnessAccounts, useHarnessSignIn } from "./AgentAccountIndicator";
+import AgentAccountIndicator, { agentAccountKindFor, useHarnessSignIn } from "./AgentAccountIndicator";
+import Dev3AccountField from "./Dev3AccountField";
 import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, applyLaunchRestrictions, parseDev3ConfigId } from "../../shared/dev3-agent";
-import { clampEffort, isHarnessThinkingLevel, sameModelOn, type HarnessThinkingLevel } from "../../shared/harness-conversation";
-import { harnessAccountForProvider } from "../../shared/harness-accounts";
+import { clampEffort, type HarnessModelRef, isHarnessThinkingLevel, sameModelOn, type HarnessThinkingLevel } from "../../shared/harness-conversation";
+import { useAutoPreviews } from "../harness/auto-previews";
 import { effortLabelKey } from "../harness/effort-labels";
+import { launchPick } from "../harness/launch-routes";
+import { modelKey } from "../harness/model-routes";
+import { launchModelOf, useDev3Launch } from "../harness/use-dev3-launch";
 import FavoritesMenu, { StarGlyph } from "./FavoritesMenu";
 import Select, { useAgentRenderOption } from "./Select";
 import {
@@ -72,10 +76,13 @@ const FIELD_COLS_WITH_FAVORITES =
 	"[@container_(min-width:34rem)]:grid-cols-[3.75rem_minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1fr)]";
 const FIELD_COLS = "[@container_(min-width:34rem)]:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1fr)]";
 const FIELD_COLS_WITHOUT_HARNESS = "[@container_(min-width:34rem)]:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]";
+const FIELD_COLS_WITHOUT_MODE = "[@container_(min-width:34rem)]:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]";
+const FIELD_COLS_FAVORITES_WITHOUT_MODE = "[@container_(min-width:34rem)]:grid-cols-[3.75rem_minmax(0,1fr)_minmax(0,1.5fr)]";
 
 /** The picker's own field rails. */
-export function pickerFieldsGridClass(withFavorites: boolean, withHarness = true): string {
-	if (!withHarness) return `grid gap-3 grid-cols-1 ${FIELD_COLS_WITHOUT_HARNESS}`;
+export function pickerFieldsGridClass(withFavorites: boolean, withHarness = true, withMode = true): string {
+	if (!withHarness) return `grid gap-3 grid-cols-1 ${withMode ? FIELD_COLS_WITHOUT_HARNESS : ""}`;
+	if (!withMode) return `grid gap-3 grid-cols-1 ${withFavorites ? FIELD_COLS_FAVORITES_WITHOUT_MODE : FIELD_COLS_WITHOUT_MODE}`;
 	return `grid gap-3 grid-cols-1 ${withFavorites ? FIELD_COLS_WITH_FAVORITES : FIELD_COLS}`;
 }
 
@@ -165,7 +172,7 @@ interface AgentConfigPickerProps {
 	/** Unique prefix for the three control ids (label htmlFor targets):
 	 *  `${idPrefix}-harness` / `-model` / `-mode`. */
 	idPrefix: string;
-	/** The surface is sending its launch: a favorite still waiting on another account's list must not change it. */
+	/** The surface is sending its launch: a dev3 model still waiting for its accounts' lists must not change it. */
 	launching?: boolean;
 	/** Classes for the picker's outer box (sizing inside the parent's own row).
 	 *  The field rails themselves are owned by the picker. */
@@ -190,6 +197,10 @@ interface AgentConfigPickerProps {
 	showFavorites?: boolean;
 	/** Show the Harness field. Off where the surface fixes the agent (Migrate to dev3). */
 	showHarness?: boolean;
+	/** Show the Mode field. Off where the surface has no mode of its own (a subagent role runs under its chat's). */
+	showMode?: boolean;
+	/** dev3 only: offer just the models and accounts that read images. */
+	needsImages?: boolean;
 	/** Current favorites (from GlobalSettings). Only read when `showFavorites`. */
 	favorites?: FavoriteAgentConfig[];
 	/** Toggle a favorite (add or remove) for the given combo; `effort` is dev3's Effort row. The parent
@@ -225,14 +236,6 @@ interface AgentConfigPickerProps {
 	taskThinkingLevel?: HarnessThinkingLevel | null;
 }
 
-/** A favorite another dev3 account may serve (switchAccountFor): what to apply once that account's list confirms it. */
-interface SwitchingFavorite {
-	agentId: string;
-	presetId: string;
-	selector: string;
-	effort: HarnessThinkingLevel | null;
-}
-
 /**
  * The Provider → Model → Mode launch picker — shared by every surface that
  * chooses an agent + configuration (Launch/Retry, Spawn Agent, Bug Hunters, and
@@ -255,6 +258,8 @@ function AgentConfigPicker({
 	pxpipeProxyEnabled = false,
 	showFavorites = false,
 	showHarness = true,
+	showMode = true,
+	needsImages = false,
 	favorites = [],
 	onToggleFavorite,
 	accountId,
@@ -314,13 +319,20 @@ function AgentConfigPicker({
 
 	const storedAgent = agents.find((a) => a.id === agentId);
 	const isDev3 = agentId === DEV3_AGENT_ID;
-	// A dev3 favorite applied from another harness may need an account that serves its model, so the menu reads them too.
-	// Kept once the menu was opened: a switch still waiting after it closes must see an account being removed.
+	// A dev3 favorite applied from another harness is matched against every dev3 account, so the menu reads them too.
 	const favMenuOpened = useRef(false);
 	if (favMenuOpen) favMenuOpened.current = true;
 	const dev3FavoriteInMenu = showFavorites && favMenuOpened.current && favorites.some((f) => f.agentId === DEV3_AGENT_ID);
-	const harnessAccounts = useHarnessAccounts(isDev3 || dev3FavoriteInMenu);
-	const dev3Account = isDev3 ? dev3LaunchAccount(harnessAccounts, accountId) : null;
+	const launch = useDev3Launch(
+		isDev3 || dev3FavoriteInMenu,
+		isDev3 ? { accountId, configId } : { configId: null },
+		{ ownOnly: !onAccountChange, needsImages },
+	);
+	const picksAccount = isDev3 && !!onAccountChange;
+	const [autoPreview] = useAutoPreviews([picksAccount && launch.model ? { model: launch.model, thinkingLevel, needsImages } : null]);
+	// Whether the launch's own account answered yet: until then nothing is decided about its models.
+	const ownList = launch.lists.find((list) => list.account.id === launch.current.account?.id);
+	const ownRead = ownList?.account.signedIn ? ownList.status !== "loading" : launch.settled;
 	const harnessSignIn = useHarnessSignIn();
 	// Same guard as the launcher: a preset's baseCommandOverride decides the CLI.
 	const awsProfiles = onBedrockProfileChange
@@ -370,28 +382,16 @@ function AgentConfigPicker({
 	// "auto" is a launch-time choice, not an account: catalogs are read for the
 	// default until the launch resolves which login it really lands on.
 	const catalogAccountId = isAutoAccountId(accountId) ? undefined : accountId;
-	// Models the CLI reports for this account (omp, pi), offered as Model groups over
+	// Models the CLI reports for this account (omp, pi), or every dev3 account's together, offered as Model groups over
 	// its model-free presets; a pick is a plain configId (see agent-live-models).
-	const liveModels = useLiveModels(storedAgent, catalogAccountId);
-	// A favorite waiting on another account's list (switchAccountFor) leaves the selection alone until that list
-	// answers. Each wait takes a number: a newer one, a pick by hand or unmounting makes the old answer stale.
-	const switchingFavorite = useRef(0);
-	const cancelFavoriteSwitch = () => {
-		switchingFavorite.current += 1;
-	};
-	useEffect(() => cancelFavoriteSwitch, []);
-	const launchingNow = useRef(launching);
-	launchingNow.current = launching;
-	const answerAfterLaunch = useRef<(() => void) | null>(null);
-	useEffect(() => {
-		if (launching) return;
-		answerAfterLaunch.current?.();
-		answerAfterLaunch.current = null;
-	}, [launching]);
+	const cliModels = useLiveModels(isDev3 ? null : storedAgent, catalogAccountId);
+	const liveModels = isDev3 ? launch.models : cliModels;
+	// A dev3 model picked before its accounts were read keeps its account until they are; the user's next pick ends the wait.
+	const [pendingModel, setPendingModel] = useState<HarnessModelRef | null>(null);
 	// Favorites on other harnesses' live models need those harnesses' lists too: for their names, and to check on apply.
 	const otherLiveModels = useLiveModelsByAgent(
 		showFavorites && favMenuOpen
-			? agents.filter((a) => a !== storedAgent && favorites.some((f) => f.agentId === a.id && parseLiveModelConfigId(f.configId))).map((a) => a.id)
+			? agents.filter((a) => a !== storedAgent && a.id !== DEV3_AGENT_ID && favorites.some((f) => f.agentId === a.id && parseLiveModelConfigId(f.configId))).map((a) => a.id)
 			: [],
 	);
 	const selectedAgent = storedAgent
@@ -400,7 +400,8 @@ function AgentConfigPicker({
 	// A model the newly selected account does not serve falls back to the same
 	// mode without a model. Only on a known list: loading/unknown keeps the pick.
 	const livePick = configId ? parseLiveModelConfigId(configId) : null;
-	const livePickGone = !!livePick && !!liveModels && !liveModels.some((m) => m.selector === livePick.selector);
+	// A dev3 launch keeps it: its Account field says who serves the model instead.
+	const livePickGone = !picksAccount && !!livePick && !!liveModels && !liveModels.some((m) => m.selector === livePick.selector);
 	const modelPickedByHand = useRef(false);
 	const appliedFavorite = useRef<AppliedFavorite | null>(null);
 	const pickedFavorite =
@@ -420,6 +421,8 @@ function AgentConfigPicker({
 		if (!onThinkingLevelChange) return thinkingLevel;
 		if (!isDev3) return undefined;
 		if (!livePick || liveModels === null) return thinkingLevel;
+		// Another account's levels say nothing certain about the one this launch ends up on.
+		if (picksAccount && (!launch.entry || (!launch.route && !launch.settled))) return thinkingLevel;
 		// The effect below is about to resolve the favorite: its effort must survive until then.
 		if (livePickGone && pickedFavorite) return thinkingLevel;
 		if (!wantsEffort) return undefined;
@@ -442,23 +445,20 @@ function AgentConfigPicker({
 		}
 		// The list arrived after the favorite was applied: the same rules as applying it on a loaded list.
 		const wanted = liveSelectorRef(livePick.selector);
-		const listed = wanted ? sameModelOn(liveModels, wanted) : undefined;
+		const listed = wanted ? (isDev3 ? liveModels.find((model) => modelKey(model) === modelKey(wanted)) : sameModelOn(liveModels, wanted)) : undefined;
 		if (listed) {
 			appliedFavorite.current = { agentId: pickedFavorite.agentId, selector: listed.selector, replaced: null };
 			onChange({ agentId, configId: liveModelConfigId(livePick.presetId, listed.selector) });
 			return;
 		}
 		const { replaced } = pickedFavorite;
-		const fav = { agentId: pickedFavorite.agentId, presetId: livePick.presetId, selector: livePick.selector, effort: thinkingLevel ?? null };
-		// Only the click's own resolution looks at other accounts: a pick a list already confirmed (nothing to put back) is
-		// not chased. Either way the pick goes back now, so nothing launches an unlisted model while another list loads.
-		if (!(replaced && switchAccountFor(fav))) toast.info(t("launch.favoriteModelUnavailable", { model: selectorModelName(livePick.selector) }));
+		toast.info(t("launch.favoriteModelUnavailable", { model: selectorModelName(livePick.selector) }));
 		restoreReplaced(replaced, { agentId, configId: livePick.presetId }, accountId);
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- fire once per list and pick, not per render
 	}, [liveModels, agentId, configId]);
 	// dev3 marks its account's default; without one the user must pick, so nothing is picked for them.
 	const leadingModel = isDev3 ? liveModels?.find((m) => m.isDefault) : liveModels?.[0];
-	const mustPickModel = isDev3 && !!onAccountChange && !!liveModels?.length && !leadingModel && !livePick;
+	const mustPickModel = picksAccount && ownRead && !!liveModels?.length && !leadingModel && !livePick;
 	// On a launch surface the newest model leads unless the user has picked a
 	// model by hand or applied a favorite; Settings keeps whatever preset it stores.
 	const autoPickPreset =
@@ -473,6 +473,24 @@ function AgentConfigPicker({
 		if (autoPickTarget) onChange({ agentId, configId: autoPickTarget });
 		// eslint-disable-next-line react-hooks/exhaustive-deps -- fire once per target
 	}, [autoPickTarget]);
+	// The account decides the model's provider key: "openai" on an API key, "openai-codex" on ChatGPT.
+	const routedModel = launch.route && launch.model && launch.route.option.provider !== launch.model.provider ? launch.route.option : null;
+	useEffect(() => {
+		if (isDev3 && routedModel && livePick) onChange({ agentId, configId: liveModelConfigId(livePick.presetId, `${routedModel.provider}/${routedModel.id}`) });
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- once per account and model
+	}, [routedModel, configId]);
+	// The model the wait was for, once it can be told who serves it. Never while the launch is being sent.
+	useEffect(() => {
+		if (!pendingModel || launching) return;
+		if (!launch.model || modelKey(launch.model) !== modelKey(pendingModel)) {
+			setPendingModel(null);
+			return;
+		}
+		if (!launch.route && !launch.settled) return;
+		setPendingModel(null);
+		if (launch.entry) applyDev3Model(livePick?.presetId ?? "", launch.entry.option, agentId);
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- settles when the lists answer
+	}, [pendingModel, launch, launching]);
 	// Preset models the signed-in account cannot select (Codex/Cursor probe their
 	// CLI's catalog; every other agent — and any failed probe — resolves to null,
 	// which flags nothing). Passed the picker's account so the probe reads the same
@@ -500,11 +518,18 @@ function AgentConfigPicker({
 	// capability they have never heard of.
 	const lockedGroups = lockedModelGroups(selectedAgent, catalog);
 	const lockedByLabel = new Map(lockedGroups.map((group) => [group.label, group.locked as RecommendedModel]));
+	// dev3 lists every account's models, so each row says whose model it is.
+	const dev3Sections = new Map(isDev3 ? groups.flatMap((group) => {
+		const model = launchModelOf(group.configs[0]?.id);
+		const entry = model && launch.entries.find((candidate) => candidate.key === modelKey(model));
+		return entry ? [[group.label, entry.section] as const] : [];
+	}) : []);
 	// What a Model row shows beside its name: a price or availability note wins over the provider.
 	const modelCaption = (label: string): string | null | undefined => {
 		const offered = lockedByLabel.get(label);
 		const unavailableReason = unavailableByLabel.get(label);
 		if (offered) return lockedCaption(offered, t);
+		if (isDev3) return dev3Sections.get(label);
 		if (unavailableReason) return unavailableModelCaption(unavailableReason, t);
 		return providerCaptions.get(label);
 	};
@@ -555,8 +580,20 @@ function AgentConfigPicker({
 		onChange(applyLaunchRestrictions({ agentId: nextAgentId, configId: nextConfigId }, foreignCode));
 	}
 
+	/** Puts a dev3 model on the account that will run it: this one, the only other subscription, or none until the user picks. */
+	function applyDev3Model(presetId: string, model: HarnessModelRef, nextAgentId: string | null) {
+		const entry = launch.entries.find((candidate) => candidate.key === modelKey(model));
+		const pick = entry && launchPick(entry, launch.current, launch.model);
+		// Another account takes over only when every one of them has answered.
+		const waits = !pick || (pick.accountId !== undefined && !launch.settled);
+		const target = waits ? model : pick.model;
+		emitSelection(nextAgentId, liveModelConfigId(presetId, `${target.provider}/${target.id}`));
+		if (!waits && pick.accountId !== undefined) onAccountChange?.(pick.accountId);
+		setPendingModel(waits ? model : null);
+	}
+
 	function handleProviderChange(nextAgentId: string | null) {
-		cancelFavoriteSwitch();
+		setPendingModel(null);
 		// Reset config to the new harness's default (which also picks its default
 		// Model group + Mode via decomposition on render).
 		const agent = agents.find((a) => a.id === nextAgentId);
@@ -567,13 +604,13 @@ function AgentConfigPicker({
 	}
 
 	function handleModelChange(groupLabel: string) {
-		cancelFavoriteSwitch();
+		setPendingModel(null);
 		modelPickedByHand.current = groupLabel !== CONNECT_PROVIDER_VALUE;
 		// Not a model: the row that exists so connecting is never more than one
 		// click away, whether or not anything is being advertised above it.
 		if (groupLabel === CONNECT_PROVIDER_VALUE) {
 			// dev3 signs in to its own account here; every other agent connects a provider for its presets.
-			if (isDev3) harnessSignIn.open(dev3Account);
+			if (isDev3) harnessSignIn.open(launch.current.account);
 			else setConnectOpen(true);
 			return;
 		}
@@ -584,16 +621,18 @@ function AgentConfigPicker({
 		appliedFavorite.current = null;
 		const prev = (selectedAgent && findAgentConfig(selectedAgent, configId)) ?? null;
 		const next = pickConfigForModelChange(group, prev);
-		emitSelection(agentId, next?.id ?? group.configs[0]?.id ?? null);
+		const nextId = next?.id ?? group.configs[0]?.id ?? null;
+		const model = isDev3 ? launchModelOf(nextId) : null;
+		if (model && nextId) applyDev3Model(parseLiveModelConfigId(nextId)?.presetId ?? nextId, model, agentId);
+		else emitSelection(agentId, nextId);
 	}
 
 	function handleModeChange(nextConfigId: string) {
-		cancelFavoriteSwitch();
 		emitSelection(agentId, nextConfigId || null);
 	}
 
 	// The list a favorite's live model is checked against; null when not loaded.
-	const liveModelsFor = (id: string) => (id === storedAgent?.id ? liveModels : (otherLiveModels.get(id) ?? null));
+	const liveModelsFor = (id: string) => (id === DEV3_AGENT_ID ? launch.models : id === storedAgent?.id ? liveModels : (otherLiveModels.get(id) ?? null));
 	// Favorites quick-pick: ordered/resolved chips for the popover list + whether
 	// the current selection is itself starred (drives the trigger star fill).
 	// The loaded live models name this harness's favorites the way its Model field does.
@@ -623,64 +662,6 @@ function AgentConfigPicker({
 		if (thinkingLevel !== back.thinkingLevel) onThinkingLevelChange?.(back.thinkingLevel);
 	}
 
-	// Another dev3 account signed in to the model's provider (harnessAccountForProvider; exact provider id, so Bedrock
-	// never stands in for anthropic). Reads that account's list on the side and returns at once: false when no account serves it.
-	function switchAccountFor(fav: SwitchingFavorite): boolean {
-		const provider = liveSelectorRef(fav.selector)?.provider;
-		if (fav.agentId !== DEV3_AGENT_ID || !onAccountChange || !provider) return false;
-		const targetIn = (state: typeof harnessAccounts) =>
-			harnessAccountForProvider(state, provider, dev3LaunchAccount(state, isDev3 ? catalogAccountId : undefined)?.id);
-		const known = targetIn(harnessAccounts);
-		if (harnessAccounts && !known) return false;
-		const ticket = ++switchingFavorite.current;
-		const stale = () => ticket !== switchingFavorite.current;
-		const resolveSwitch = async () => {
-			// Accounts still loading, or their read failed: that is not "no account serves it", so ask again.
-			const target = known ?? targetIn(await api.request.listHarnessAccounts({}));
-			if (!target || stale()) return null;
-			const result = await api.request.getAgentLiveModels({ agentId: DEV3_AGENT_ID, accountId: target.id });
-			// Only the provider the account was chosen for: another one may bill and limit differently.
-			const wanted = liveSelectorRef(fav.selector);
-			const listed = result?.status === "resolved" ? result.models.find((m) => m.provider === provider && m.id === wanted?.id) : undefined;
-			return listed ? { target, listed } : null;
-		};
-		resolveSwitch()
-			.catch((err: unknown) => {
-				console.warn("[AgentConfigPicker] switching dev3 account for a favorite failed:", err);
-				return null;
-			})
-			.then((found) => {
-				const settle = () => {
-					if (stale()) return;
-					if (found) applySwitched.current(fav, found.target, found.listed);
-					else toast.info(t("launch.favoriteModelUnavailable", { model: selectorModelName(fav.selector) }));
-				};
-				if (stale()) return;
-				// A launch being sent has the old selection: the answer waits, and counts only if that launch fails.
-				if (launchingNow.current) answerAfterLaunch.current = settle;
-				else settle();
-			});
-		return true;
-	}
-
-	// The other account lists the model: account, model and effort change together, so no render pairs them wrongly.
-	// A ref, so the answer acts on the props of the render it arrives in.
-	const applySwitched = useRef<(fav: SwitchingFavorite, target: { id: string; label: string }, listed: { selector: string; name?: string }) => void>(() => {});
-	applySwitched.current = (fav, target, listed) => {
-		// The account can be removed or signed out while its list was loading.
-		const provider = liveSelectorRef(fav.selector)?.provider;
-		if (harnessAccounts && !harnessAccounts.accounts.some((a) => a.id === target.id && a.signIns.some((s) => s.provider === provider))) {
-			toast.info(t("launch.favoriteModelUnavailable", { model: selectorModelName(fav.selector) }));
-			return;
-		}
-		modelPickedByHand.current = true;
-		appliedFavorite.current = { agentId: fav.agentId, selector: listed.selector, replaced: null };
-		emitSelection(fav.agentId, liveModelConfigId(fav.presetId, listed.selector));
-		onAccountChange?.(target.id);
-		onThinkingLevelChange?.(fav.effort);
-		toast.info(t("launch.favoriteSwitchedAccount", { account: target.label, model: listed.name || selectorModelName(listed.selector) }), { privateText: target.label });
-	};
-
 	// Labels stay in the DOM even when the parent renders them once above a list
 	// of pickers: they are the controls' accessible names (Select renders a
 	// <button>, which `htmlFor` labels), and they become visible again where the
@@ -691,7 +672,7 @@ function AgentConfigPicker({
 
 	return (
 		<div className={`[container-type:inline-size] ${className}`}>
-			<div className={pickerFieldsGridClass(showFavorites, showHarness)}>
+			<div className={pickerFieldsGridClass(showFavorites, showHarness, showMode)}>
 				{/* Favorites — a compact leading column (peer to Provider/Model/Mode).
 				    The narrow star trigger opens the FavoritesMenu popover; the star
 				    fills when the current combo is saved. Always present (even with 0
@@ -832,7 +813,7 @@ function AgentConfigPicker({
 				</div>
 
 				{/* Mode */}
-				<div className="min-w-0">
+				{showMode && <div className="min-w-0">
 					<label htmlFor={`${idPrefix}-mode`} className={labelClass}>
 						{t("launch.mode")}
 					</label>
@@ -855,7 +836,25 @@ function AgentConfigPicker({
 						// column; clipped, sibling presets become indistinguishable (#2396).
 						growList
 					/>
-				</div>
+				</div>}
+
+				{picksAccount && (
+					<Dev3AccountField
+						id={`${idPrefix}-account`}
+						launch={launch}
+						preview={autoPreview}
+						labelClass="text-xs text-fg-3 block mb-1"
+						onSignIn={harnessSignIn.open}
+						onPick={(nextAccountId, model) => {
+							setPendingModel(null);
+							if (model && livePick) {
+								const nextConfigId = liveModelConfigId(livePick.presetId, `${model.provider}/${model.id}`);
+								if (nextConfigId !== configId) onChange({ agentId, configId: nextConfigId });
+							}
+							onAccountChange?.(nextAccountId);
+						}}
+					/>
+				)}
 
 				{wantsEffort && (
 					<div className="col-span-full min-w-0 flex items-center gap-2">
@@ -867,10 +866,7 @@ function AgentConfigPicker({
 								id={`${idPrefix}-effort`}
 								value={thinkingLevel && effortLevels.includes(thinkingLevel) ? thinkingLevel : DEFAULT_EFFORT}
 								options={[null, ...effortLevels].map((level) => ({ value: level ?? DEFAULT_EFFORT, label: t(effortLabelKey(level)) }))}
-								onChange={(val) => {
-									cancelFavoriteSwitch();
-									onThinkingLevelChange?.(isHarnessThinkingLevel(val) ? val : null);
-								}}
+								onChange={(val) => onThinkingLevelChange?.(isHarnessThinkingLevel(val) ? val : null)}
 							/>
 						</div>
 					</div>
@@ -893,10 +889,7 @@ function AgentConfigPicker({
 										label: [p.name, p.awsProfile, p.region].filter(Boolean).join(" · "),
 									})),
 								]}
-								onChange={(val) => {
-									cancelFavoriteSwitch();
-									onBedrockProfileChange?.(val === INHERIT_AWS_PROFILE ? undefined : val === NO_AWS_PROFILE ? null : val);
-								}}
+								onChange={(val) => onBedrockProfileChange?.(val === INHERIT_AWS_PROFILE ? undefined : val === NO_AWS_PROFILE ? null : val)}
 							/>
 						</div>
 					</div>
@@ -914,20 +907,19 @@ function AgentConfigPicker({
 				    user picks one) and nothing at all for a harness with no account
 				    registry — `empty:hidden` then drops this line entirely. */}
 				<div className="col-span-full min-w-0 empty:hidden">
-					<AgentAccountIndicator
+					{!picksAccount && <AgentAccountIndicator
 						agent={selectedAgent}
 						configId={configId}
 						value={accountId}
 						onSelect={onAccountChange && ((next) => {
-							// The user's own account pick is never undone by a favorite that does not fit it, nor overtaken by one still loading.
-							cancelFavoriteSwitch();
+							// The user's own account pick is never undone by a favorite that does not fit it.
 							if (appliedFavorite.current) appliedFavorite.current.replaced = null;
 							onAccountChange(next);
 						})}
 						onAddAccount={onAddAccount}
 						projectId={projectId}
 						model={selectedAgent && configId ? findAgentConfig(selectedAgent, configId)?.model : undefined}
-					/>
+					/>}
 				</div>
 
 				{/* Its own full-width line under the fields: it is about the selection as
@@ -962,27 +954,36 @@ function AgentConfigPicker({
 					anchorEl={favCaretRef.current}
 					triggerRef={favCaretRef}
 					onApply={(chip) => {
-						// Never another model in its place: an account that does not list it moves to one that serves its provider
-						// (switchAccountFor), else keeps the selection and says so.
+						// Never another model in its place: one that nobody lists keeps the selection and says so.
 						const pick = parseLiveModelConfigId(chip.configId);
 						const listed = liveModelsFor(chip.agentId);
+						const toDev3 = chip.agentId === DEV3_AGENT_ID;
 						setFavMenuOpen(false);
-						cancelFavoriteSwitch();
+						setPendingModel(null);
 						// Re-applying the current pick replaces nothing, so there is nothing to go back to.
 						const same = chip.agentId === agentId && chip.configId === configId;
 						const replaced: AppliedFavorite["replaced"] = same
 							? (pickedFavorite?.replaced ?? null)
 							: { selection: { agentId, configId }, accountId, bedrockProfile, thinkingLevel, favorite: pickedFavorite };
-						if (pick && listed && !listed.some((model) => model.selector === pick.selector)) {
-							if (!switchAccountFor({ agentId: chip.agentId, presetId: pick.presetId, selector: pick.selector, effort: chip.harnessThinkingLevel ?? null })) {
-								toast.info(t("launch.favoriteModelUnavailable", { model: selectorModelName(pick.selector) }));
-							}
+						const wanted = pick && toDev3 ? launchModelOf(chip.configId) : null;
+						const served = wanted
+							? !launch.settled || launch.entries.some((entry) => entry.key === modelKey(wanted))
+							: !pick || !listed || listed.some((model) => model.selector === pick.selector);
+						if (!served) {
+							toast.info(t("launch.favoriteModelUnavailable", { model: selectorModelName(pick?.selector ?? "") }));
+							return;
+						}
+						if (pick && wanted) {
+							modelPickedByHand.current = true;
+							appliedFavorite.current = null;
+							applyDev3Model(pick.presetId, wanted, chip.agentId);
+							onThinkingLevelChange?.(chip.harnessThinkingLevel ?? null);
 							return;
 						}
 						modelPickedByHand.current = true;
 						appliedFavorite.current = pick && { agentId: chip.agentId, selector: pick.selector, replaced };
 						emitSelection(chip.agentId, chip.configId);
-						if (chip.agentId === DEV3_AGENT_ID) onThinkingLevelChange?.(chip.harnessThinkingLevel ?? null);
+						if (toDev3) onThinkingLevelChange?.(chip.harnessThinkingLevel ?? null);
 					}}
 					onRemove={(chip) => onToggleFavorite?.(chip.agentId, chip.storedConfigId, chip.harnessThinkingLevel)}
 					onClose={() => setFavMenuOpen(false)}

@@ -68,7 +68,7 @@ import { writeShellInit } from "../shell-init";
 import { previewShellPrompt } from "../shell-prompt-preview";
 import { ownHarnessOn } from "../../shared/own-harness";
 import { applyOwnHarnessSetting, countHarnessTasks } from "../harness-visibility-switch";
-import { DEV3_AGENT_ID, withoutDev3Agent } from "../../shared/dev3-agent";
+import { withoutDev3Agent } from "../../shared/dev3-agent";
 
 /** Reject malformed env maps at the RPC boundary — the UI validates too, but
  *  saves must not depend on the client being well-behaved. */
@@ -679,7 +679,6 @@ async function getAgentLiveModels(params: {
 	accountId?: string | null;
 	refresh?: boolean;
 }): Promise<AgentLiveModels> {
-	if (params.agentId === DEV3_AGENT_ID) return (await import("./harness-conversation")).dev3LaunchModels(params.accountId);
 	const all = await agents.getAllAgents();
 	const agent = all.find((a) => a.id === params.agentId);
 	const kind = agent ? agentKey(agent.baseCommand, agent.agentFamily) : null;

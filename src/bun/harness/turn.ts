@@ -32,10 +32,12 @@ import { accountReplayContext } from "./account-replay";
 import { imageRefusal, imageRefusalContext, IMAGES_LEFT_OUT_TYPE, imagesLeftOutMessage, MAX_IMAGE_RETRIES, untoldImages } from "./image-refusal";
 import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-style";
 import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
+import { holdToSubscription } from "./account-model";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
 import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSpend, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
+import { UsageMeter } from "./usage-meter";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { skillLifecycle, SKILLS_EXTENSION, type SkillSessionWriter } from "./skill-lifecycle";
 import { turnSkills } from "./skill-catalog";
@@ -665,6 +667,11 @@ export function startHarnessTurn(
 		}
 		// A subscription's list prices are not what the user pays: its meter shows no cost (review 2662 W3).
 		subscriptions = await subscriptionProviders(() => modelRuntime.listCredentials());
+		if (request.subscriptionOnly && !(request.model && subscriptions.has(request.model.provider))) {
+			finish("error", `Auto runs this chat on a subscription only, and ${request.model ? `${request.model.provider}/${request.model.id} has none` : "no model was named"} on this account: nothing was sent`);
+			return;
+		}
+		if (request.subscriptionOnly) holdToSubscription(modelRuntime as never);
 		// A model the parent picked for its child must be the account's own sign-in, refused before any file or extension
 		// load (review 2665 W2, D2). The parent's model is one the Launch dialog listed; nothing re-checks it at turn time.
 		if (request.subagent && request.model && signedInModels([request.model], (provider) => modelRuntime.getProviderAuthStatus(provider)).length === 0) {
@@ -1048,10 +1055,17 @@ export function startHarnessTurn(
 				onEvent({ type: CONTEXT_MANIFEST_FAILED_EVENT, error: String((err as Error)?.message ?? err).slice(0, 300) });
 			}
 		};
+		const usage = new UsageMeter(onEvent);
 		const response = session.agent.onResponse;
 		session.agent.onResponse = (info, model) => {
 			retries.response(info);
+			usage.response(model.provider, info.headers);
 			return response?.(info, model);
+		};
+		const streamEvent = session.agent.onProviderStreamEvent;
+		session.agent.onProviderStreamEvent = (data, model) => {
+			usage.streamEvent(data);
+			return streamEvent?.(data, model);
 		};
 		/** The provider refused an image: go on without it (`image-refusal.ts`). False when there is nothing more to leave out. */
 		const answerRefusal = (live: AgentSession, reply: AgentSession["messages"][number]): boolean => {
@@ -1136,6 +1150,7 @@ export function startHarnessTurn(
 			if (event.type === "tool_execution_start" || (streamed && steerPendingPoint)) checkpointBoundary();
 			if (event.type === "message_end" && event.message.role === "assistant") {
 				const reply = event.message;
+				usage.ended(reply);
 				if (visibleUpdate(reply)) quiet.updated();
 				// "image size exceeds the limit of N" is no word about the context window.
 				if (session && !imageRefusal(reply.errorMessage)) learnCap(session, reply);

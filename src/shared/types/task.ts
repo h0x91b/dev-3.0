@@ -166,7 +166,12 @@ export interface Task {
 	 *  Retry, respawn and recovery launch on the same AWS account. */
 	bedrockProfile?: string | null;
 	/** Why Auto chose `accountId`, recorded at the launch that routed it. */
-	accountPick?: { reason: AccountPickReason; at: string } | null;
+	accountPick?: {
+		reason: AccountPickReason;
+		at: string;
+		/** dev3 Agent only: the account whose subscription Auto promised; every turn there needs one (`onAutoSubscription`). */
+		subscriptionAccountId?: string;
+	} | null;
 	createdAt: string;
 	updatedAt: string;
 	movedAt?: string;

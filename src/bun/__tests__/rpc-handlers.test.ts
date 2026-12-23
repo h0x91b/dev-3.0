@@ -5882,6 +5882,28 @@ describe("handlers.spawnVariants", () => {
 		expect(git.createWorktree).not.toHaveBeenCalled();
 	});
 
+	it("starts none of the variants when one dev3 account is gone, and leaves the card in To Do", async () => {
+		vi.spyOn(await import("../harness/accounts"), "harnessComposerAccounts").mockReturnValueOnce({ accounts: [], activeId: null });
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		vi.mocked(data.getTask).mockResolvedValue(makeTask({ status: "todo", worktreePath: null, branchName: null }));
+		const dev3 = { agentId: "builtin-dev3", configId: "dev3-never-ask|model=fake/fake-reasoning" };
+		await expect(handlers.spawnVariants({ taskId: "task-1", projectId: "proj-1", targetStatus: "in-progress", variants: [dev3, { ...dev3, accountId: "gone" }] })).rejects.toThrow(/was removed/);
+		for (const write of [data.updateTask, data.updateTaskWith, data.addTask, git.createWorktree]) expect(write).not.toHaveBeenCalled();
+	});
+
+	it("keeps an agent's launch request open when its dev3 account cannot run, so the dialog can offer another", async () => {
+		const requests = await import("../agent-requests");
+		vi.spyOn(await import("../harness/accounts"), "harnessComposerAccounts").mockReturnValueOnce({ accounts: [], activeId: null });
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		vi.mocked(data.getTask).mockResolvedValue(makeTask({ status: "todo" }));
+		const { requestId } = requests.createAgentRequest("launch", "task-1", "proj-1");
+		const launch = (accountId?: string) => ({ variants: [{ agentId: "builtin-dev3", configId: "dev3-never-ask|model=fake/fake-reasoning", ...(accountId ? { accountId } : {}) }] });
+		await expect(handlers.respondToAgentLaunchRequest({ requestId, approved: true, launch: launch("gone") })).rejects.toThrow(/was removed/);
+		expect(requests.pendingLaunchTarget(requestId)).not.toBeNull();
+		await handlers.respondToAgentLaunchRequest({ requestId, approved: true, launch: launch() });
+		expect(requests.pendingLaunchTarget(requestId)).toBeNull();
+	});
+
 	// A harness the host cannot find must refuse the launch with the To Do card
 	// untouched — not move it to "Agent is Working" over a pane that cannot start.
 	it("refuses a launch whose harness binary is missing, before anything moves", async () => {

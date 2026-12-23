@@ -90,6 +90,7 @@ describe("subagentRequest", () => {
 		sessionId: "own",
 		prompt: "own",
 		summarizeHandoff: "excluded",
+		subscriptionOnly: "copied",
 		retries: "excluded",
 		resumeEntryId: "excluded",
 		continuation: "excluded",

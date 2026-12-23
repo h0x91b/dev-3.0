@@ -3043,7 +3043,13 @@ function App() {
 			requestId,
 			approved,
 			...(approved && launch ? { launch } : {}),
-		}).catch((err) => console.error("respondToAgentLaunchRequest failed:", err));
+		}).catch((err) => {
+			console.error("respondToAgentLaunchRequest failed:", err);
+			if (!approved || request.spawn || !launch) return;
+			// Refused before anything started, and the asker still waits: the dialog comes back with what the user picked.
+			toast.error(String((err as Error)?.message ?? err));
+			setAgentRequests((queue) => (queue.some((r) => r.requestId === requestId) ? queue : [{ ...request, draft: launch }, ...queue]));
+		});
 	}, []);
 
 	// Open the in-app About dialog when the native menu's "About" item is clicked.
