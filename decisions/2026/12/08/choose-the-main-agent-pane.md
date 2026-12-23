@@ -13,7 +13,7 @@ The main agent (the `sessionState.panes` entry with `main: true`) gets task-addr
 
 The exit binding is captured before the split, and the source is never closed while it is still the main agent. Closing the main agent implies `asMain`. The reverse holds too: a pane whose exit is scheduled cannot be made main, and `runExit` drops a pending exit if its pane became main anyway.
 
-> Superseded in part by `decisions/2026/12/23/dev3-chat-handoff-make-main-and-close.md`: while a dev3 chat is primary, the terminal's main pane is a former main agent and may be closed after a handoff, with its pane kept.
+> Superseded in part by `decisions/2026/12/23/dev3-chat-handoff-make-main-and-close.md`: while a dev3 chat is primary, the terminal's main pane is a former main agent: closing it after a handoff does not imply `asMain`, and dev3 does not close its pane.
 
 ## Risks
 The source closes even if the new agent then crashes on start; its conversation is still on disk and a task note records how to resume it. A promotion does not re-cut the window: the main-half layout (`src/bun/main-half-layout.ts`) follows `mainPaneEntry()`, so the promoted pane takes the left half only at the next pane join or exit, and not while the user keeps a window they arranged by hand. `task.accountId` is not moved with the role, which matches what a "+ Agent" launch already does to `agentId`. On the native backend these options are unavailable, and a promoted pane that sits in another tmux window is reachable from the CLI but not from the Layout menu while the main window holds one pane.

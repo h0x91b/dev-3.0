@@ -12712,6 +12712,56 @@ describe("handlers.spawnAgentInTask", () => {
 		expect(write[2].harnessChats).toEqual([{ id: "c", configId: "x", accountId: "a", accountLabel: "A" }]);
 	});
 
+	it("clears the chat's role from what is stored at write time, not from the row read at the start", async () => {
+		const project = makeProject();
+		const main = { paneId: "%1", main: true, agentCmd: "claude", sessionId: "s1", agentId: "builtin-claude", configId: "claude-default" };
+		const task = makeTask({ id: "abcd1234-full-id", worktreePath: "/tmp/wt", sessionState: { panes: [main] } as never });
+		(data.getProject as any).mockResolvedValue(project);
+		(data.getTask as any).mockResolvedValue(task);
+		(agents.resolveCommandForAgent as any).mockResolvedValue({ command: "codex", extraEnv: {} });
+		mockSpawn.mockReturnValue({ stderr: new Response(""), stdout: "%7\n", exited: Promise.resolve(0) });
+		const writes: any[] = [];
+		// A chat took the role while the pane was opening.
+		vi.mocked(data.updateTaskWith).mockImplementation(async (_project, _taskId, mutator) => {
+			const current = { ...task, primaryChatId: "c" };
+			const { updates, result } = await mutator(current);
+			writes.push(updates);
+			return { task: { ...current, ...updates }, result };
+		});
+
+		await handlers.spawnAgentInTask({ taskId: task.id, projectId: "proj-1", agentId: "builtin-codex", configId: null, asMain: true });
+
+		expect(writes.find((updates) => updates.sessionState)).toMatchObject({ primaryChatId: null });
+	});
+
+	it("does not take the role when it closes the terminal's main pane while a chat is primary", async () => {
+		const takeover = await import("../handoff-takeover");
+		const conversation = await import("../conversation-handoff");
+		const spies = [
+			vi.spyOn(conversation, "prepareTaskHandoff").mockResolvedValue({ path: "/tmp/handoff.md", chars: 1, source: "claude", sessionId: "s1" } as never),
+			vi.spyOn(takeover, "sourceExitTarget").mockResolvedValue({ paneId: "%1" } as never),
+			vi.spyOn(takeover, "closeHandoffSource").mockResolvedValue(null),
+		];
+		setOwnHarnessEnabled(true);
+		const project = makeProject();
+		const main = { paneId: "%1", main: true, agentCmd: "claude", sessionId: "s1", agentId: "builtin-claude", configId: "claude-default" };
+		const task = makeTask({ id: "abcd1234-full-id", worktreePath: "/tmp/wt", primaryChatId: "c", sessionState: { panes: [main] } as never } as never);
+		(data.getProject as any).mockResolvedValue(project);
+		(data.getTask as any).mockResolvedValue(task);
+		(agents.resolveCommandForAgent as any).mockResolvedValue({ command: "codex", extraEnv: {} });
+		mockSpawn.mockReturnValue({ stderr: new Response(""), stdout: "%7\n", exited: Promise.resolve(0) });
+		try {
+			const result = await handlers.spawnAgentInTask({ taskId: task.id, projectId: "proj-1", agentId: "builtin-codex", configId: null, handoff: true, handoffFromPaneId: "%1", closeSource: true });
+
+			expect(result).toMatchObject({ main: false });
+			const write = (data.updateTask as any).mock.calls.find((c: any[]) => c[2]?.sessionState);
+			expect(write[2]).not.toHaveProperty("primaryChatId");
+		} finally {
+			for (const spy of spies) spy.mockRestore();
+			setOwnHarnessEnabled(false);
+		}
+	});
+
 	it("refuses a handoff source or a close without a handoff, before any pane opens", async () => {
 		const task = makeTask({ id: "abcd1234-full-id", worktreePath: "/tmp/wt" });
 		(data.getProject as any).mockResolvedValue(makeProject());

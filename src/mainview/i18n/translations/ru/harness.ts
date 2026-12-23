@@ -25,7 +25,7 @@ const harness = {
 	"harness.handoffProgressNote": "Можно начать писать ниже и отправить, когда сводка будет готова.",
 	"harness.migrationFailedTitle": "Перенос в dev3 Agent не завершился",
 	"harness.handoffFailedTitle": "Не удалось составить сводку разговора",
-	"harness.migrationFailedNote": "Основной агент не изменился. Можно передать разговор ещё раз или написать сюда — тогда чат начнётся без прежнего разговора.",
+	"harness.migrationFailedNote": "Основной агент не изменился. Можно снова нажать «Перенести в dev3 Agent» или написать сюда — тогда чат начнётся без прежнего разговора.",
 	"harness.handoffFailedNote": "Писать сюда всё равно можно — тогда чат начнётся без прежнего разговора.",
 	"harness.handoffErrorSource": "dev3 Agent не нашёл в этой задаче разговора, который можно прочитать.",
 	"harness.handoffErrorAccount": "Аккаунт dev3 Agent недоступен.",

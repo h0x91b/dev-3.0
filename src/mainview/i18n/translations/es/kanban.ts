@@ -572,7 +572,6 @@ const kanban = {
 	"spawnAgent.asMain": "Hacer del nuevo agente el agente principal",
 	"spawnAgent.asMainDesc": "Los mensajes de la tarea y la tarjeta lo siguen. El agente principal actual sigue funcionando como adicional.",
 	"spawnAgent.asMainLocked": "Obligatorio: el agente que cierras es el principal, y una tarea necesita uno.",
-	"spawnAgent.closeSource": "Cerrar el agente al que releva",
 	"spawnAgent.closeSourceNamed": "Cerrar {agent} tras el relevo",
 	"spawnAgent.closeSourceDesc": "Termina su turno actual y luego sale. Su conversación queda guardada.",
 	"spawnAgent.sourceLeftRunning": "El agente al que relevaste sigue en marcha: cambió antes de poder cerrarlo.",

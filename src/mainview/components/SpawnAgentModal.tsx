@@ -110,9 +110,10 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 	const handoffPreview: HandoffPreview | null = selectedSource?.preview ?? handoffOptions?.newest ?? null;
 	// Migrating continues a conversation: with none to read there is nothing to migrate.
 	const nothingToMigrate = migrate && handoffScanned && !handoffPreview;
+	// With no running source there is nothing to close.
+	const closing = closeSource && !!selectedSource;
 	// Closing the main agent hands its role to the new one, or the task would have no main agent.
-	// A dev3 chat that is primary already holds the role: the terminal's main pane is then not the main agent.
-	const closingMain = closeSource && selectedSource?.main === true && !(nativeChat && task.primaryChatId);
+	const closingMain = closing && selectedSource?.main === true;
 	const takesMain = asMain || closingMain;
 
 	useEffect(() => {
@@ -279,23 +280,23 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 													</span>
 												</span>
 											</label>
-											<label className="flex items-start gap-2.5 cursor-pointer">
-												<input
-													type="checkbox"
-													checked={closeSource}
-													onChange={(e) => setCloseSource(e.target.checked)}
-													className="w-4 h-4 mt-0.5 rounded accent-accent shrink-0"
-													data-testid="spawn-agent-close-source"
-												/>
-												<span>
-													<span className="text-fg text-xs font-medium block">
-														{selectedSource
-															? t("spawnAgent.closeSourceNamed", { agent: selectedSource.agent })
-															: t("spawnAgent.closeSource")}
+											{selectedSource && (
+												<label className="flex items-start gap-2.5 cursor-pointer">
+													<input
+														type="checkbox"
+														checked={closeSource}
+														onChange={(e) => setCloseSource(e.target.checked)}
+														className="w-4 h-4 mt-0.5 rounded accent-accent shrink-0"
+														data-testid="spawn-agent-close-source"
+													/>
+													<span>
+														<span className="text-fg text-xs font-medium block">
+															{t("spawnAgent.closeSourceNamed", { agent: selectedSource.agent })}
+														</span>
+														<span className="text-fg-3 text-xs block mt-0.5">{t(nativeChat ? "harness.closeSourceDesc" : "spawnAgent.closeSourceDesc")}</span>
 													</span>
-													<span className="text-fg-3 text-xs block mt-0.5">{t(nativeChat ? "harness.closeSourceDesc" : "spawnAgent.closeSourceDesc")}</span>
-												</span>
-											</label>
+												</label>
+											)}
 										</div>
 									)}
 									{handoff && (
@@ -366,7 +367,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 		}
 		const nextInstruction = handoff ? instruction.trim() : "";
 		const choices = handoff && takeoverSupported
-			? { ...(takesMain ? { asMain: true } : {}), ...(closeSource ? { closeSource: true } : {}) }
+			? { ...(takesMain ? { asMain: true } : {}), ...(closing ? { closeSource: true } : {}) }
 			: {};
 		const takeover = handoff && takeoverSupported
 			? { ...(sourcePaneId && sources.length > 1 ? { handoffFromPaneId: sourcePaneId } : {}), ...choices }
@@ -408,7 +409,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 			} else if (result?.handoff) {
 				toast.success(t("spawnAgent.handoffSent"));
 			}
-			if (closeSource && result && !result.closingSource) toast.info(t("spawnAgent.sourceLeftRunning"));
+			if (closing && result && !result.closingSource) toast.info(t("spawnAgent.sourceLeftRunning"));
 			trackEvent("spawn_extra_agent", { project_id: project.id, agent_id: agentId ?? "default", handoff, as_main: !!result?.main, close_source: !!result?.closingSource });
 			trackAgentLaunched(agents, agentId, configId);
 			spawnedRef.current = true;

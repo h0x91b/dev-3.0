@@ -120,7 +120,7 @@ const pidOf = (agentProcess: string) => agentProcess.split("@")[0];
 export async function exitBindingRefusal(task: Task, paneId: string, binding: ExitBinding): Promise<string | null> {
 	// The main pane closed while the exit waited, and this agent took the task over: it is no extra to close now.
 	// With a chat primary no terminal pane is the main agent.
-	if (!primaryChat(task) && task.sessionState?.panes.find((pane) => pane.paneId === paneId)?.main === true) return `pane ${paneId} is the task's main agent now`;
+	if (!primaryChat(task) && mainPaneEntry(task.sessionState?.panes ?? [])?.paneId === paneId) return `pane ${paneId} is the task's main agent now`;
 	if (binding.author) {
 		const refusal = await addressedAgentRefusal(task, binding.author, paneId);
 		if (!refusal) return null;
@@ -417,7 +417,7 @@ async function runExit(exit: PendingExit, trigger: ExitTrigger): Promise<"finish
 
 		if (stopped(exit, "before the preflight")) return "finished";
 
-		// Read before the quit: an agent whose pane goes with it leaves no entry to recognise it by.
+		// Used only when the quit took the pane's entry with it: nothing is left to recognise it by.
 		const wasFormerMain = isFormerMain(task, exit.paneId);
 		let typed = false;
 		let left = false;
@@ -440,7 +440,8 @@ async function runExit(exit: PendingExit, trigger: ExitTrigger): Promise<"finish
 		if (stopped(exit, "before the close")) return "finished";
 		if (refusal) return await dropped(refusal);
 		if (trigger !== "deadline" && !typed && lastEventIsPrompt(exit)) return "wait-again";
-		if (wasFormerMain || isFormerMain(latest, exit.paneId)) {
+		const listed = latest.sessionState?.panes.some((pane) => pane.paneId === exit.paneId);
+		if (listed ? isFormerMain(latest, exit.paneId) : wasFormerMain) {
 			try {
 				await stopKeepingPane(exit, target, left);
 			} catch (error) {

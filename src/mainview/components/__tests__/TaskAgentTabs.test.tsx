@@ -237,7 +237,7 @@ it("centers a migration's wait with its source and true clock, then names its fa
 	const user = userEvent.setup();
 	const startedAt = new Date(Date.now() - 95_000).toISOString();
 	request.getAgents.mockResolvedValue([{ id: DEV3_AGENT_ID }, { id: "synthetic", name: "Synthetic CLI" }]);
-	const migrating = { ...task, harnessChats: [{ ...task.harnessChats![0], handoff: { state: "preparing" as const, startedAt }, promoteOnHandoff: { from: null } }] };
+	const migrating = { ...task, harnessChats: [{ ...task.harnessChats![0], handoff: { state: "preparing" as const, startedAt }, promoteOnHandoff: { from: null, migrate: true as const } }] };
 	focusHarnessChat(task.id, "first");
 	request.getHarnessConversation.mockResolvedValue(conversation({ handoff: { state: "preparing", startedAt } }));
 	const view = mount(migrating);
@@ -266,6 +266,17 @@ it("centers a migration's wait with its source and true clock, then names its fa
 	expect(screen.queryByTestId("harness-handoff-progress")).toBeNull();
 	expect(await composer()).toHaveValue("keep me");
 	expect(screen.getByTestId("harness-send")).toBeEnabled();
+});
+
+it("shows the ordinary handoff wait for a chat that only asked to become main", async () => {
+	const startedAt = new Date().toISOString();
+	const asMain = { ...task, harnessChats: [{ ...task.harnessChats![0], id: "third", handoff: { state: "preparing" as const, startedAt }, promoteOnHandoff: { from: null } }] };
+	focusHarnessChat(task.id, "third");
+	request.getHarnessConversation.mockResolvedValue(conversation({ handoff: { state: "preparing", startedAt } }));
+	mount(asMain);
+	const panel = await screen.findByTestId("harness-handoff-progress");
+	expect(panel).toHaveTextContent("Summarizing the earlier conversation");
+	expect(panel).not.toHaveTextContent("Migrating");
 });
 
 it("names no source it cannot be sure of, starts the clock quietly and announces a ready summary", async () => {

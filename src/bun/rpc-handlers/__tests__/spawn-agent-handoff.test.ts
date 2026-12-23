@@ -8,7 +8,7 @@
  * hold is pushed back by any human keystroke in the task, so the pointer waited
  * for the user's Enter in the pane he spawned from (seq 1775).
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	getProject: vi.fn(),
@@ -65,6 +65,7 @@ vi.mock("../../agents", () => ({
 	ensureCodexTrust: vi.fn(),
 	ensureGeminiTrust: vi.fn(),
 	supportsPreAssignedSessionId: vi.fn(() => false),
+	getAllAgents: vi.fn(async () => []),
 }));
 
 vi.mock("../../repo-config", () => ({ resolveProjectEnv: vi.fn(async () => ({})) }));
@@ -119,6 +120,9 @@ vi.mock("../shared-pure", async (importOriginal) => ({
 }));
 
 import { tmuxPtyHandlers } from "../tmux-pty";
+import { setOwnHarnessEnabled } from "../../harness-visibility";
+import { taskTerminalBackendIdentity } from "../../task-terminal-backend";
+import { tmux } from "../../tmux";
 
 const TASK_ID = "abcdef12-0000-0000-0000-000000000002";
 const PROJECT = { id: "proj-1", name: "p", path: "/repo" } as any;
@@ -243,5 +247,35 @@ describe("spawnAgentInTask handing the conversation over", () => {
 
 		await expect(spawn(true)).rejects.toThrow("Nothing to hand over");
 		expect(mocks.splitExtraAgentPane).not.toHaveBeenCalled();
+	});
+});
+
+describe("previewTaskHandoff while a dev3 chat is primary", () => {
+	const panes = [
+		{ paneId: "%1", main: true, agentCmd: "claude", sessionId: "s1", agentId: null, configId: null },
+		{ paneId: "%4", main: false, agentCmd: "codex", sessionId: "s4", agentId: null, configId: null },
+	];
+
+	afterEach(() => {
+		setOwnHarnessEnabled(false);
+		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("native");
+	});
+
+	async function mainPanes(ownHarness: boolean) {
+		setOwnHarnessEnabled(ownHarness);
+		vi.mocked(taskTerminalBackendIdentity).mockReturnValue("tmux");
+		vi.mocked(tmux.listPanes).mockResolvedValue([{ paneId: "%1" }, { paneId: "%4" }] as never);
+		mocks.getTask.mockResolvedValue({ ...TASK, primaryChatId: "chat-1", sessionState: { panes } });
+		mocks.previewTaskHandoff.mockResolvedValue(PREPARED);
+		const options = await tmuxPtyHandlers.previewTaskHandoff({ taskId: TASK_ID, projectId: PROJECT.id });
+		return options?.sources.map((source) => [source.paneId, source.main]);
+	}
+
+	it("calls no terminal pane main", async () => {
+		expect(await mainPanes(true)).toEqual([["%1", false], ["%4", false]]);
+	});
+
+	it("calls the main pane main again with own harness off", async () => {
+		expect(await mainPanes(false)).toEqual([["%1", true], ["%4", false]]);
 	});
 });

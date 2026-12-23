@@ -11,6 +11,8 @@ vi.mock("electrobun/bun", () => ({ Utils: {}, PATHS: {}, Updater: {}, BrowserWin
 vi.mock("../harness-handoff", () => ({ prepareHarnessHandoff: vi.fn() }));
 vi.mock("../handoff-takeover", () => ({ handoffSourceEntry: vi.fn(), sourceExitTarget: vi.fn(), closeHandoffSource: vi.fn(async () => null) }));
 vi.mock("../rpc-handlers/shared", () => ({ getPushMessage: () => null }));
+// Never the real one: it asks the live tmux server which panes are alive.
+vi.mock("../main-agent", async (importOriginal) => ({ ...await importOriginal<typeof import("../main-agent")>(), setMainAgentPane: vi.fn() }));
 vi.mock("../harness-turn-status", () => ({ applyHarnessTurnChange: vi.fn(async () => {}), reconcileHarnessTask: vi.fn(async () => {}), recoverHarnessTask: vi.fn(async () => {}) }));
 
 import * as data from "../data";
@@ -19,6 +21,7 @@ import { readInboxLog } from "../harness/inbox";
 import { markDev3HostThread } from "../harness/lock";
 import { prepareHarnessHandoff } from "../harness-handoff";
 import { closeHandoffSource, handoffSourceEntry, sourceExitTarget } from "../handoff-takeover";
+import { setMainAgentPane } from "../main-agent";
 import { setOwnHarnessEnabled } from "../harness-visibility";
 import { cancelChatHandoff, harnessChatHandlers, recoverAddedChats } from "../rpc-handlers/harness-chats";
 import { _setHarnessConversationDeps, enqueueHarnessPrompt, harnessConversationHandlers } from "../rpc-handlers/harness-conversation";
@@ -550,6 +553,54 @@ describe("make main and close source on a dev3 Agent handoff", () => {
 		await recoverAddedChats(project, await stored());
 		expect((await stored()).harnessChats?.[0].promoteOnHandoff).toBeUndefined();
 		expect((await stored()).primaryChatId).toBeUndefined();
-		expect(closeHandoffSource).not.toHaveBeenCalled();
+	});
+
+	it("settles the summary and takes the role in one write, so no other choice slips between", async () => {
+		const finish = deferHandoff();
+		const { chatId } = await handoffAdd({ asMain: true });
+		const write = data.updateTaskWith;
+		const primaryOnceUnmarked: Array<string | null | undefined> = [];
+		vi.spyOn(data, "updateTaskWith").mockImplementation((async (...args: Parameters<typeof write>) => {
+			const out = await write(...args);
+			const chat = out.task.harnessChats?.find((item) => item.id === chatId);
+			if (chat && !chat.promoteOnHandoff) primaryOnceUnmarked.push(out.task.primaryChatId);
+			return out;
+		}) as never);
+		finish({ state: "ready", summary: "s" });
+		await vi.waitFor(() => expect(primaryOnceUnmarked.length).toBeGreaterThan(0));
+		expect(primaryOnceUnmarked[0]).toBe(chatId);
+	});
+
+	it.each([["older", 0], ["newer", 1]] as const)("gives the role to the newest make-main chat when the %s summary ends first", async (_which, first) => {
+		const finishOlder = deferHandoff();
+		const older = await handoffAdd({ asMain: true });
+		const finishNewer = deferHandoff();
+		const newer = await handoffAdd({ asMain: true });
+		const runs = [{ finish: finishOlder, id: older.chatId }, { finish: finishNewer, id: newer.chatId }];
+		for (const run of [runs[first], runs[1 - first]]) {
+			run.finish({ state: "ready", summary: "s" });
+			await settled(run.id);
+		}
+		expect((await stored()).primaryChatId).toBe(newer.chatId);
+	});
+
+	it("keeps the pending promotion when giving the role back to the terminal is refused", async () => {
+		const first = await add();
+		await promote(first.chatId);
+		deferHandoff();
+		const { chatId } = await handoffAdd({ asMain: true });
+		vi.mocked(setMainAgentPane).mockResolvedValueOnce({ outcome: "refused", message: "That agent has exited." });
+		await expect(harnessChatHandlers.setPrimaryChat({ projectId: project.id, taskId: task.id, chatId: null })).rejects.toThrow("That agent has exited.");
+		expect((await stored()).harnessChats?.find((chat) => chat.id === chatId)?.promoteOnHandoff).toEqual({ from: first.chatId });
+	});
+
+	it("does not answer a Migrate click with a pending make-main chat", async () => {
+		deferHandoff();
+		const added = await handoffAdd({ asMain: true });
+		deferHandoff();
+		const migrated = await migrate();
+		expect(migrated).not.toHaveProperty("existing");
+		expect(migrated.chatId).not.toBe(added.chatId);
+		expect((await stored()).harnessChats?.map((chat) => chat.promoteOnHandoff)).toEqual([undefined, { from: null, migrate: true }]);
 	});
 });

@@ -25,9 +25,10 @@ import type { HandoffSourceOption, SpawnAgentResult, TaskHandoffOptions } from "
 import { mainPaneEntry, withMainPane, withSoleAgentAsMain } from "../../../shared/main-pane-entry";
 import type { AgentFamily, Task } from "../../../shared/types";
 import { canBeMainAgent, liveTmuxPaneIds } from "../../main-agent";
-import { withoutPromotion } from "../../../shared/harness-chats";
+import { clearedPromotions } from "../../../shared/harness-chats";
 import { agentLabelFrom } from "../../extra-agent-exit";
 import { closeHandoffSource, handoffSourceEntry, sourceExitTarget } from "../../handoff-takeover";
+import { primaryChat } from "../../harness-sender";
 import { hasStablePaneIdentity, openTaskPaneInNamedWindow, AuxPaneUnavailableError, type AuxPaneHandle } from "../../task-aux-panes";
 import { splitExtraAgentPane } from "../../extra-agent-split";
 import { NATIVE_FIRST_PANE_ID } from "../../../shared/split-tree";
@@ -127,7 +128,8 @@ async function spawnAgentInTaskOnce(params: {
 		sourceEntry = registeredAtStart.find((pane) => canBeMainAgent(pane) && !!pane.sessionId && pane.sessionId === handoff?.sessionId);
 		if (!sourceEntry) throw new Error("The conversation being handed over belongs to no running agent pane, so there is no source agent to close. Nothing was started.");
 	}
-	const asMain = params.asMain === true || (params.closeSource === true && sourceEntry === mainPaneEntry(registeredAtStart));
+	// With a chat primary the terminal's main pane is not the main agent: closing it hands no role on.
+	const asMain = params.asMain === true || (params.closeSource === true && !primaryChat(task) && sourceEntry === mainPaneEntry(registeredAtStart));
 	const closeTarget = params.closeSource && sourceEntry ? await sourceExitTarget(task, sourceEntry) : null;
 
 	// The pointer rides the new agent's own command line, the way a task's first
@@ -347,14 +349,13 @@ async function spawnAgentInTaskOnce(params: {
 		const updates = {
 			// The task-level agent is the one Start Fresh relaunches; a dev3 task's stays dev3.
 			...(dev3 ? {} : { agentId: launchedAgentId, configId: launchedConfigId }),
-			...(promoted && task.primaryChatId ? { primaryChatId: null } : {}),
 			...(handle.backend === "tmux" ? { sessionState: { panes: promoted ?? appended } } : {}),
 		};
 		// A new main agent also outranks a chat still waiting on its summary to take the role.
 		const updated = !promoted
 			? await data.updateTask(project, task.id, updates)
 			: (await data.updateTaskWith(project, task.id, (current) => ({
-				updates: { ...updates, ...(current.harnessChats?.some((chat) => chat.promoteOnHandoff) ? { harnessChats: current.harnessChats.map(withoutPromotion) } : {}) },
+				updates: { ...updates, ...(current.primaryChatId ? { primaryChatId: null } : {}), ...clearedPromotions(current) },
 				result: null,
 			}))).task;
 		if (asMain && !tookMain) log.warn("The new agent could not take over as main: its pane has no id", { taskId: params.taskId.slice(0, 8) });
@@ -431,7 +432,8 @@ async function handoffSources(task: Task): Promise<HandoffSourceOption[]> {
 	const live = await liveTmuxPaneIds(task);
 	const candidates = panes.filter((pane) => canBeMainAgent(pane) && !!pane.sessionId && live.includes(pane.paneId!));
 	if (candidates.length === 0) return [];
-	const main = mainPaneEntry(panes);
+	// With a chat primary no terminal pane is the main agent.
+	const main = primaryChat(task) ? undefined : mainPaneEntry(panes);
 	const agents = await agentsList();
 	const sources = await Promise.all(candidates.map(async (pane): Promise<HandoffSourceOption | null> => {
 		const preview = await previewTaskHandoff(task, { sessionIds: [pane.sessionId!] }).catch(() => null);

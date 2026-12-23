@@ -52,7 +52,7 @@ import { stopFormerPrimary } from "../stop-former-primary";
 import { invalidateMainAgentChoices } from "../main-agent";
 import { setOwnHarnessEnabled } from "../harness-visibility";
 
-const task = { id: "task-1", projectId: "project-1", sessionState: { panes: [{ paneId: "%5", sessionId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee" }] } } as Task;
+const task = { id: "task-1", projectId: "project-1", sessionState: { panes: [{ paneId: "%5", main: false, sessionId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee" }] } } as Task;
 const PANE = "%5";
 const SESSION = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const project = { id: "project-1" };
@@ -408,7 +408,7 @@ describe("which conversation's turn counts (A)", () => {
 	});
 
 	it("accepts a report while the pane has no recorded session yet", async () => {
-		const fresh = { ...task, sessionState: { panes: [{ paneId: PANE, sessionId: null }] } } as Task;
+		const fresh = { ...task, sessionState: { panes: [{ paneId: PANE, main: false, sessionId: null }] } } as Task;
 		scheduleExtraAgentExit(fresh, PANE, { self: true, binding });
 		await recordAgentTurnEvent(fresh, PANE, "Stop", "whatever");
 		await advance(EXTRA_AGENT_EXIT_SETTLE_MS);
@@ -888,6 +888,22 @@ describe("a former main agent keeps its pane", () => {
 		expectPaneKept();
 		expect(note()).toContain("Stopped the former main agent");
 		expect(note()).not.toContain("Could not close");
+	});
+
+	it("closes the pane like an extra's when it is listed as one again after the quit wait", async () => {
+		const demoted = { ...former, primaryChatId: null, sessionState: { panes: [{ paneId: "%9", main: true }, { paneId: PANE, main: false, sessionId: SESSION }] } } as unknown as Task;
+		vi.mocked(waitForPanesToEmpty).mockImplementation(async () => {
+			vi.mocked(data.getTask).mockResolvedValue(demoted);
+			return { kind: "exited", elapsedMs: 1 } as never;
+		});
+		await finishTurn();
+		expect(taskPanesHandlers.taskPaneAction).toHaveBeenCalledWith({ taskId: task.id, action: { kind: "close", paneId: PANE } });
+		expect(stopFormerPrimary).not.toHaveBeenCalled();
+	});
+
+	it("refuses a main pane saved before the main flag once no chat holds the role", async () => {
+		const legacy = { ...returned, sessionState: { panes: [{ paneId: PANE, sessionId: SESSION }, { paneId: "%9", main: false }] } } as unknown as Task;
+		await expect(exitBindingRefusal(legacy, PANE, binding)).resolves.toMatch(/main agent now/);
 	});
 
 	it("does nothing more when the agent already left", async () => {

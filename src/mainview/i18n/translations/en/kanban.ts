@@ -573,7 +573,6 @@ const kanban = {
 	"spawnAgent.asMain": "Make the new agent the main agent",
 	"spawnAgent.asMainDesc": "Task messages and the card follow it. The current main agent keeps running as an extra.",
 	"spawnAgent.asMainLocked": "Required: the agent you close is the main agent, and a task needs one.",
-	"spawnAgent.closeSource": "Close the agent it takes over from",
 	"spawnAgent.closeSourceNamed": "Close {agent} after the handoff",
 	"spawnAgent.closeSourceDesc": "It finishes its current turn, then quits. Its conversation stays saved.",
 	"spawnAgent.sourceLeftRunning": "The agent you handed off from was left running: it changed before it could be closed.",

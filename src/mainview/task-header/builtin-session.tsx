@@ -2,6 +2,7 @@ import { useChatSelected } from "../task-panels/dock-store";
 import type { ComponentType } from "react";
 import { ACTIVE_STATUSES, isCoordinatorTask, taskUsesWorktree } from "../../shared/types";
 import { DEV3_AGENT_ID, isDev3Variant } from "../../shared/dev3-agent";
+import { pendingMigration } from "../../shared/harness-chats";
 import { useAgents } from "../hooks/useAgents";
 import { focusHarnessChat } from "../harness/chat-selection";
 import { useT } from "../i18n";
@@ -146,7 +147,7 @@ function MigrateToDev3Item() {
 	const onSheet = useOnSheet();
 	const offered = useAgents(onBar || onSheet).some((agent) => agent.id === DEV3_AGENT_ID);
 	if (!offered || (!onBar && !onSheet)) return null;
-	const migrating = task.harnessChats?.find((chat) => chat.promoteOnHandoff && chat.handoff?.state === "preparing");
+	const migrating = pendingMigration(task);
 	const label = t(migrating ? "harness.migrating" : "harness.migrate");
 	// A second click while it summarizes shows that chat instead of starting another.
 	const open = migrating ? () => focusHarnessChat(task.id, migrating.id) : session.openMigrateToDev3;

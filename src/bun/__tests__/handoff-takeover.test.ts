@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaneSessionEntry, Project, Task } from "../../shared/types";
 
 vi.mock("../data", () => ({ getTask: vi.fn() }));
@@ -20,6 +20,8 @@ import { closeHandoffSource, handoffSourceEntry, sourceExitTarget } from "../han
 const project = { id: "p1" } as Project;
 const pane = (paneId: string, extra: Partial<PaneSessionEntry> = {}): PaneSessionEntry => ({ paneId, agentCmd: "claude", sessionId: `s-${paneId}`, agentId: null, configId: null, ...extra });
 const withPanes = (panes: PaneSessionEntry[]) => ({ id: "task-1", projectId: "p1", sessionState: { panes } }) as unknown as Task;
+
+afterEach(() => setOwnHarnessEnabled(false));
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -65,7 +67,6 @@ describe("closing the agent a handoff came from", () => {
 		vi.mocked(getTask).mockResolvedValue({ ...withPanes([{ ...source, main: true }]), primaryChatId: "chat-1" } as Task);
 		await expect(closeHandoffSource(project, "task-1", { paneId: "%1", entry: source, binding })).resolves.toEqual({ paneId: "%1", agent: "Claude / Default" });
 		expect(scheduleExtraAgentExit).toHaveBeenCalledWith(expect.anything(), "%1", { self: false, binding });
-		setOwnHarnessEnabled(false);
 	});
 
 	it("leaves a source that changed agents running", async () => {

@@ -85,6 +85,16 @@ describe("setMainAgentPane", () => {
 		expect(push).toHaveBeenCalledWith("taskUpdated", expect.anything());
 	});
 
+	it("refuses a pane whose exit was scheduled while its agent was being identified", async () => {
+		vi.mocked(readPaneAgentIdentity).mockImplementationOnce(async () => {
+			vi.mocked(scheduledExtraAgentExitWait).mockReturnValue("turn-end");
+			return { ok: true } as never;
+		});
+		const before = stored.sessionState;
+		await expect(setMainAgentPane(project, stored, "%4")).resolves.toMatchObject({ outcome: "refused" });
+		expect(stored.sessionState).toEqual(before);
+	});
+
 	it("changes nothing for the pane that is already main", async () => {
 		const before = stored;
 		await expect(setMainAgentPane(project, stored, "%1")).resolves.toMatchObject({ outcome: "made-main", already: true });

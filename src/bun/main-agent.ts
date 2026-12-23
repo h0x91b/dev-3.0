@@ -9,7 +9,7 @@
 
 import { primaryChat } from "./harness-sender";
 import { isDev3Variant } from "../shared/dev3-agent";
-import { withoutPromotion } from "../shared/harness-chats";
+import { clearedPromotions } from "../shared/harness-chats";
 import type { PaneSessionEntry, Project, Task } from "../shared/types";
 import { DEV3_STAYS_PRIMARY_REFUSAL, MAIN_AGENT_NATIVE_REFUSAL, type MainAgentOutcome } from "../shared/main-agent";
 import type { TaskAgentPane } from "../shared/task-panes";
@@ -106,12 +106,10 @@ export async function setMainAgentPane(project: Project, task: Task, paneId: str
 		const panes = current.sessionState?.panes ?? [];
 		// Re-checked under the lock: the refusal above read the task before it.
 		const target = panes.find((pane) => pane.paneId === paneId);
-		if (!target || !canBeMainAgent(target)) return { updates: {}, result: null };
+		if (!target || !canBeMainAgent(target) || scheduledExtraAgentExitWait(task.id, paneId) !== null) return { updates: {}, result: null };
 		const previous = mainPaneEntry(panes);
 		// This choice outranks a chat still waiting on its summary to take the role.
-		const cleared = current.harnessChats?.some((chat) => chat.promoteOnHandoff)
-			? { harnessChats: current.harnessChats.map(withoutPromotion) }
-			: null;
+		const cleared = clearedPromotions(current);
 		if (previous?.paneId === paneId) {
 			if (primaryChat(current)) return { updates: { ...cleared, primaryChatId: null }, result: { previousPaneId: null, already: false, cleared, entry: previous } };
 			return { updates: { ...cleared }, result: { previousPaneId: paneId, already: true, cleared, entry: previous } };

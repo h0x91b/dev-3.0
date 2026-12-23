@@ -20,14 +20,27 @@ export interface HarnessChat {
 	/**
 	 * Migrate to dev3 or "make main": become primary once the summary is ready, if the primary is still `from` (null = the terminal).
 	 * Cleared when the handoff settles and by any newer choice of main agent, so a late summary never overrides it.
+	 * `migrate` marks Migrate to dev3 itself, which alone reads as a migration.
 	 */
-	promoteOnHandoff?: { from: string | null };
+	promoteOnHandoff?: { from: string | null; migrate?: true };
 }
 
 export function withoutPromotion(chat: HarnessChat): HarnessChat {
 	if (!chat.promoteOnHandoff) return chat;
 	const { promoteOnHandoff: _cleared, ...rest } = chat;
 	return rest;
+}
+
+type TaskChats = { harnessChats?: HarnessChat[] };
+
+/** The store update dropping every chat's pending promotion, or null when none waits. */
+export function clearedPromotions(task: TaskChats): { harnessChats: HarnessChat[] } | null {
+	return task.harnessChats?.some((chat) => chat.promoteOnHandoff) ? { harnessChats: task.harnessChats.map(withoutPromotion) } : null;
+}
+
+/** The migration still summarizing: a second Migrate click gets it back. */
+export function pendingMigration(task: TaskChats): HarnessChat | undefined {
+	return task.harnessChats?.find((chat) => chat.promoteOnHandoff?.migrate && chat.handoff?.state === "preparing");
 }
 
 const separator = "_chat_";

@@ -125,7 +125,7 @@ const COMMANDS: CommandHelp[] = [
 					"--from <handle> With --handoff: retell this agent's own conversation instead (handle from `dev3 pane list`).",
 					"--as-main       The new agent becomes the task's main agent: task messages and the card follow it.",
 					"--close-source  With --handoff: the agent it came from quits after its current turn; its conversation stays on disk.",
-					"                Closing the main agent implies --as-main. --from, --as-main and --close-source are tmux only.",
+					"                Closing the main agent implies --as-main, unless a dev3 chat is primary. --from, --as-main and --close-source are tmux only.",
 					"--window [name] Open the agent in its own tab (default Agents, shared; found or created) instead of a split. tmux only.",
 					"--json          Print pane ID, backend, agent/config IDs, handoff result, main and the closing source.",
 					"--reason <text> Why you ask, shown in the approval dialog (plain text, max 500 chars).",

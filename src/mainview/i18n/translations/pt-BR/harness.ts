@@ -25,7 +25,7 @@ const harness = {
 	"harness.handoffProgressNote": "Você pode começar a digitar abaixo e enviar quando o resumo ficar pronto.",
 	"harness.migrationFailedTitle": "A migração para o dev3 Agent não terminou",
 	"harness.handoffFailedTitle": "Não foi possível resumir a conversa anterior",
-	"harness.migrationFailedNote": "O agente principal não mudou. Você pode passar a conversa de novo ou escrever aqui para começar este chat sem a conversa anterior.",
+	"harness.migrationFailedNote": "O agente principal não mudou. Você pode usar “Migrar para o dev3 Agent” de novo ou escrever aqui para começar este chat sem a conversa anterior.",
 	"harness.handoffFailedNote": "Você ainda pode escrever aqui. O chat então começa sem a conversa anterior.",
 	"harness.handoffErrorSource": "O dev3 Agent não encontrou uma conversa legível nesta tarefa.",
 	"harness.handoffErrorAccount": "A conta do dev3 Agent não estava disponível.",
