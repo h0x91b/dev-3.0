@@ -224,7 +224,7 @@ it.each(["touch", "pen"])("releases a %s press that produces no click after 400 
 	expect(screen.getByText("offer")).toBeInTheDocument();
 });
 
-it("keeps a touch press through a second finger and the long-press menu", async () => {
+it("keeps a touch press through a second finger, the long-press menu, a mouse and a keyboard click", async () => {
 	vi.useFakeTimers();
 	const wait = () => act(async () => { await vi.advanceTimersByTimeAsync(400); });
 	const second = { pointerType: "touch", pointerId: 2, isPrimary: false };
@@ -234,7 +234,9 @@ it("keeps a touch press through a second finger and the long-press menu", async 
 	press(document.body, second);
 	lift(document.body, second);
 	fireEvent.pointerCancel(document.body, second);
-	fireEvent(document.body, new PointerEvent("contextmenu", { bubbles: true, pointerType: "touch" }));
+	fireEvent.contextMenu(document.body);
+	fireEvent.pointerMove(document.body, { pointerType: "mouse", pointerId: 1, isPrimary: true, buttons: 0 });
+	fireEvent.click(document.body); // from the keyboard
 	await wait();
 	expect(screen.queryByText("offer")).toBeNull();
 	lift(document.body, { pointerType: "touch" });
@@ -247,6 +249,7 @@ it.each([
 	["pointercancel", () => fireEvent.pointerCancel(document.body, { isPrimary: true })],
 	["contextmenu", () => fireEvent.contextMenu(document.body)],
 	["window blur", () => fireEvent.blur(window)],
+	["the end of a native drag", () => fireEvent.dragEnd(document.body)],
 	["a move with the button already up", () => fireEvent.pointerMove(document.body, { pointerType: "mouse", buttons: 0 })],
 ])("keeps a suggestion that arrives during a press until %s", async (_, release) => {
 	vi.useFakeTimers();

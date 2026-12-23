@@ -15,7 +15,7 @@ export default function AutoHibernateSuggestions({ blocked = false }: { blocked?
 	const [visible, setVisible] = useState(() => document.visibilityState === "visible");
 	const revision = useRef(0);
 	const presentedId = useRef<string | null>(null);
-	const pressed = useRef(false);
+	const pressed = useRef<{ pointerId: number; tap: boolean; lifted: boolean } | null>(null);
 	const recheck = useRef<(() => void) | null>(null);
 	useEffect(() => {
 		let cancelled = false;
@@ -45,24 +45,33 @@ export default function AutoHibernateSuggestions({ blocked = false }: { blocked?
 		const release = (delay: number) => {
 			if (!pressed.current) return;
 			window.clearTimeout(timer);
-			timer = window.setTimeout(() => { pressed.current = false; recheck.current?.(); }, delay);
+			timer = window.setTimeout(() => { pressed.current = null; recheck.current?.(); }, delay);
 		};
 		const releaseNow = () => release(0);
-		// Only the primary pointer counts: a second finger neither starts nor ends a press.
+		// Only the pointer that started the press ends it: not a second finger, nor a mouse beside a touch.
 		const press = (event: PointerEvent) => {
 			if (!event.isPrimary || event.button !== 0) return;
 			window.clearTimeout(timer);
-			pressed.current = true;
+			pressed.current = { pointerId: event.pointerId, tap: event.pointerType === "touch" || event.pointerType === "pen", lifted: false };
 		};
+		const own = (event: PointerEvent) => event.pointerId === pressed.current?.pointerId;
 		// Touch and pen send mousedown, focus and click in a later task than pointerup.
 		const pointerUp = (event: PointerEvent) => {
-			if (event.isPrimary) release(event.pointerType === "touch" || event.pointerType === "pen" ? TAP_CLICK_FALLBACK_MS : 0);
+			if (!pressed.current || !own(event)) return;
+			pressed.current.lifted = true;
+			release(pressed.current.tap ? TAP_CLICK_FALLBACK_MS : 0);
 		};
-		// A native drag can swallow pointerup too: the next move shows the button is up.
-		const pointerMove = (event: PointerEvent) => { if (event.pointerType === "mouse" && !(event.buttons & 1)) releaseNow(); };
-		const pointerCancel = (event: PointerEvent) => { if (event.isPrimary) releaseNow(); };
-		// A native menu may swallow pointerup. A long press raises it with the finger still down; WebKit sends no pointerType.
-		const contextMenu = (event: Event) => { if ((event as PointerEvent).pointerType !== "touch") releaseNow(); };
+		// A release over a frame can go missing: the next move shows the button is up. Once, or a run of moves would put it off.
+		const pointerMove = (event: PointerEvent) => {
+			if (!pressed.current || !own(event) || pressed.current.tap || pressed.current.lifted || event.buttons & 1) return;
+			pressed.current.lifted = true;
+			releaseNow();
+		};
+		const pointerCancel = (event: PointerEvent) => { if (own(event)) releaseNow(); };
+		// A native menu may swallow a mouse's pointerup; a long press raises the menu with the finger still down.
+		const contextMenu = () => { if (!pressed.current?.tap) releaseNow(); };
+		// A click from the keyboard can come while the pointer is still down.
+		const click = () => { if (pressed.current?.lifted) releaseNow(); };
 		const listening = new AbortController();
 		const options = { capture: true, signal: listening.signal };
 		window.addEventListener("pointerdown", press, options);
@@ -70,7 +79,9 @@ export default function AutoHibernateSuggestions({ blocked = false }: { blocked?
 		window.addEventListener("pointermove", pointerMove, options);
 		window.addEventListener("pointercancel", pointerCancel, options);
 		window.addEventListener("contextmenu", contextMenu, options);
-		window.addEventListener("click", releaseNow, options);
+		window.addEventListener("click", click, options);
+		// WebKit's native drag may send neither pointerup nor pointercancel.
+		window.addEventListener("dragend", releaseNow, options);
 		// Not capture: that would also hear every element losing focus.
 		window.addEventListener("blur", releaseNow, { signal: listening.signal });
 		return () => {

@@ -19,7 +19,6 @@ import { useFocusTrap } from "../utils/useFocusTrap";
 export type ShortcutsTab = "app" | "terminal";
 
 interface Props {
-	open: boolean;
 	tab: ShortcutsTab;
 	onTabChange: (tab: ShortcutsTab) => void;
 	onClose: () => void;
@@ -170,16 +169,14 @@ function buildTmuxSections(t: T, mac: boolean, remote: boolean): Section[] {
  * (Terminal tab), the ⌘/ (Ctrl+/) shortcut, and the ⇧⌘P command palette.
  * App.tsx owns the open/tab state and the keyboard handler.
  */
-export default function KeyboardShortcutsModal({ open, tab, onTabChange, onClose }: Props): ReactElement | null {
+export default function KeyboardShortcutsModal({ tab, onTabChange, onClose }: Props): ReactElement {
 	const t = useT();
 	const trapRef = useFocusTrap<HTMLDivElement>();
 
-	useEscapeKey(onClose, { enabled: open });
+	useEscapeKey(onClose);
 	// Rows render the RESOLVED combo, so a rebind made in Settings must repaint
 	// this overlay too — it is a reference, and a stale reference is a lie.
 	useKeymapVersion();
-
-	if (!open) return null;
 
 	const remote = isRemote();
 	const sections = tab === "app" ? buildAppSections(t, isMac(), remote) : buildTmuxSections(t, isMac(), remote);

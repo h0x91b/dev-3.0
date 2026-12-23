@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { createPortal } from "react-dom";
 import userEvent from "@testing-library/user-event";
 import { registerOverlayLayer } from "../overlay-layers";
-import { useFocusTrap } from "../useFocusTrap";
+import { trapCovers, useFocusTrap } from "../useFocusTrap";
 
 function Dialog({ empty = false }: { empty?: boolean }) {
 	const ref = useFocusTrap<HTMLDivElement>();
@@ -101,6 +101,14 @@ describe("useFocusTrap", () => {
 		// Container is focused on mount; Tab is swallowed (preventDefault), focus stays put.
 		await user.tab();
 		expect(document.activeElement).toBe(dialog);
+	});
+
+	it("covers what is outside the dialog, only while it is mounted", () => {
+		const { unmount } = render(<Dialog />);
+		expect(trapCovers(document.body)).toBe(true);
+		expect(trapCovers(screen.getByText("first"))).toBe(false);
+		unmount();
+		expect(trapCovers(document.body)).toBe(false);
 	});
 
 	it("does not steal focus from an autoFocus child", () => {

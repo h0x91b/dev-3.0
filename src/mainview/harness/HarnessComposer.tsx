@@ -808,10 +808,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		const caretAt = start + piece.length;
 		updateText(before + piece + after);
 		setCaret(caretAt);
-		requestAnimationFrame(() => {
-			input.focus();
-			input.setSelectionRange(caretAt, caretAt);
-		});
+		requestAnimationFrame(() => returnToBox(caretAt));
 	};
 	useEffect(() => subscribeTerminalPaste(harnessOwnerTaskId(taskId), (inserted) => insertPath.current(inserted), "message"), [taskId]);
 
@@ -881,17 +878,12 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 
 	const accept = (suggestion: ComposerSuggestion) => {
 		if (!token) return;
-		const input = inputRef.current;
 		const next = completeSuggestion(text, token, suggestion.insert);
 		updateText(next.text);
 		// Set now, not on the next frame: the old caret inside the new text would reopen the list for a frame.
 		setCaret(next.caret);
 		setActiveIndex(0);
-		requestAnimationFrame(() => {
-			if (!input) return;
-			input.focus();
-			input.setSelectionRange(next.caret, next.caret);
-		});
+		requestAnimationFrame(() => returnToBox(next.caret));
 	};
 
 	// What changed comes first: a narrow pane cuts the line's end.

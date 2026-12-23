@@ -4238,12 +4238,13 @@ function App() {
 			)}
 			<StuckPreparationPopover tasks={state.currentProjectTasks} />
 			<FolderPickerHost />
-			<KeyboardShortcutsModal
-				open={shortcutsModal.open}
-				tab={shortcutsModal.tab}
-				onTabChange={(tab) => setShortcutsModal((s) => ({ ...s, tab }))}
-				onClose={() => setShortcutsModal((s) => ({ ...s, open: false }))}
-			/>
+			{shortcutsModal.open && (
+				<KeyboardShortcutsModal
+					tab={shortcutsModal.tab}
+					onTabChange={(tab) => setShortcutsModal((s) => ({ ...s, tab }))}
+					onClose={() => setShortcutsModal((s) => ({ ...s, open: false }))}
+				/>
+			)}
 			{updatePreviewOpen && <UpdatePopoverSimulatorModal onClose={() => setUpdatePreviewOpen(false)} />}
 			{imageViewer && (
 				<TaskImageViewer
