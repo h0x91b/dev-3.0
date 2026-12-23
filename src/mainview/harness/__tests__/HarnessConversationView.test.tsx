@@ -5794,7 +5794,11 @@ describe("composer keyboard: Escape stops, ↑/↓ recall, ⌃S stashes", () => 
 				type("go left");
 				key("Enter");
 				type("go left and then");
-				await act(async () => sending.resolve({ mode: "steered", id: "s9" }));
+				// The next key may land before React's own next commit: the page holds the rest by the time the answer is handled.
+				const shown = sending.promise.then(() => Promise.resolve()).then(() => input().value);
+				sending.resolve({ mode: "steered", id: "s9" });
+				expect(await shown).toBe(" and then");
+				await act(async () => {});
 				expect(input().value).toBe(" and then");
 			});
 

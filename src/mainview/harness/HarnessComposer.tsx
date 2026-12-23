@@ -1,6 +1,7 @@
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { takeHandoffInstruction } from "./chat-selection";
 import { type ClipboardEvent, type DragEvent, type MutableRefObject, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { flushSync } from "react-dom";
 import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerAccount, type HarnessComposerState, type HarnessMessageImage, type HarnessPastedPart, type HarnessModelRef, type HarnessQueue, type HarnessQueuedMessage, type HarnessQueueItem, type HarnessThinkingLevel, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES, MAX_PROMPT_PASTES } from "../../shared/harness-conversation";
 import { useT, type TranslationKey } from "../i18n";
 import { api, getRpcConnectionState } from "../rpc";
@@ -1012,14 +1013,16 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 
 	/** After a message went out: the pre-browse draft comes back, else the box empties and takes back a stashed draft. */
 	const clearDraft = () => {
-		if (!endBrowse()) {
+		// In the page at once: a key pressed before a later commit would bring the sent text back.
+		const browsing = flushSync(endBrowse);
+		if (!browsing) flushSync(() => {
 			// Added while the message travelled: `text`, `images` and `pastes` are what this render sent, so the rest stays.
 			const now = textRef.current;
 			updateText(now.startsWith(text) ? now.slice(text.length) : now);
 			updateImages(imagesRef.current.filter((image) => !images.includes(image)));
 			updatePastes(pastesRef.current.filter((paste) => !pastes.includes(paste)));
 			setRefused([]);
-		}
+		});
 		if (!textRef.current && !imagesRef.current.length && !pastesRef.current.length && stashedDrafts(taskId).length) restoreStashed();
 	};
 
