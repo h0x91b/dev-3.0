@@ -21095,6 +21095,9 @@ describe("handlers.tmuxWindowNavigate", () => {
 		["stacked panes", "0000,220x50,0,0[220x25,0,0,1,220x24,0,26,2]", false],
 		["panes side by side", "0000,220x50,0,0{132x50,0,0,1,87x50,133,0,2}", true],
 		["a side-by-side split nested in a stack", "0000,220x50,0,0[220x25,0,0,1,220x24,0,26{110x24,0,26,2,109x24,111,26,3}]", true],
+		["a single pane (tmux 3.8)", '{"V":2,"L":{"t":"p","w":200,"h":50,"x":0,"y":0,"a":true,"i":0,"I":"%0"}}', false],
+		["stacked panes (tmux 3.8)", '{"V":2,"L":{"t":"v","w":200,"h":50,"x":0,"y":0,"c":[{"t":"p","w":200,"h":25,"x":0,"y":0,"l":0,"i":0,"I":"%0"},{"t":"p","w":200,"h":24,"x":0,"y":26,"a":true,"i":1,"I":"%1"}]}}', false],
+		["a nested side-by-side split (tmux 3.8)", '{"V":2,"L":{"t":"v","w":200,"h":50,"x":0,"y":0,"c":[{"t":"p","w":200,"h":25,"x":0,"y":0,"l":1,"i":0,"I":"%0"},{"t":"h","w":200,"h":24,"x":0,"y":26,"c":[{"t":"p","w":100,"h":24,"x":0,"y":26,"l":0,"i":1,"I":"%1"},{"t":"p","w":99,"h":24,"x":101,"y":26,"a":true,"i":2,"I":"%2"}]}]}}', true],
 	])("reports whether %s sit left and right, from the zoom-independent layout", async (_name, layout, sideBySide) => {
 		mockLayouts([lay(row("@1", "1", "a", HOST, { layout }))]);
 		const res = await handlers.tmuxWindowNavigate({ taskId: TASK_ID });

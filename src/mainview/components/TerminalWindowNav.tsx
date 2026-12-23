@@ -41,14 +41,15 @@ export default function TerminalWindowNav({
 	enabled?: boolean;
 	/** Rendered at the right end of the tab row. */
 	toolbarEnd?: ReactNode;
-	/** Whether the active window has panes side by side, on each change. */
+	/** Whether any window of the session has panes side by side, on each change. */
 	onSideBySide?: (sideBySide: boolean) => void;
 	children: ReactNode;
 }) {
 	const t = useT();
-	const { windows, active, unseen, arrived, navigate } = useTmuxWindows(taskId, enabled);
+	const { windows, unseen, arrived, navigate } = useTmuxWindows(taskId, enabled);
 	const visible = windows.length > 0;
-	const sideBySide = active?.sideBySide;
+	// All windows share one tmux size, so the answer must not change with the active tab.
+	const sideBySide = visible ? windows.some((w) => w.sideBySide) : undefined;
 	useEffect(() => {
 		if (sideBySide !== undefined) onSideBySide?.(sideBySide);
 	}, [sideBySide, onSideBySide]);

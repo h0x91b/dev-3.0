@@ -41,6 +41,8 @@ const view = {
 	report: null as null | ((metrics: TerminalFitMetrics) => void),
 	reports: new Map<string, (metrics: TerminalFitMetrics) => void>(),
 	maxColumns: undefined as number | undefined,
+	/** `maxColumns` of every render. */
+	widths: [] as (number | undefined)[],
 	sessionLost: new Map<string, () => void>(),
 	dropFiles: vi.fn(),
 	droppedOn: [] as string[],
@@ -50,6 +52,7 @@ vi.mock("../../TerminalView", () => ({
 	default: function FakeTerminalView({ ptyUrl, onFitMetrics, onReady, maxColumns, onSessionLost }: FakeViewProps) {
 		view.report = onFitMetrics ?? null;
 		view.maxColumns = maxColumns;
+		view.widths.push(maxColumns);
 		if (onFitMetrics) view.reports.set(ptyUrl, onFitMetrics);
 		if (onSessionLost) view.sessionLost.set(ptyUrl, onSessionLost);
 		useEffect(() => {
@@ -94,8 +97,8 @@ afterAll(() => {
 	else delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
 });
 
-function windowEntry(sideBySide: boolean): TmuxWindowEntry {
-	return { windowId: "@1", index: 0, label: "", active: true, home: true, panes: 1, sideBySide, activity: 0, bell: false };
+function windowEntry(sideBySide: boolean, extra: Partial<TmuxWindowEntry> = {}): TmuxWindowEntry {
+	return { windowId: "@1", index: 0, label: "", active: true, home: true, panes: 1, sideBySide, activity: 0, bell: false, ...extra };
 }
 
 function nativeState(orientation: SplitOrientation, zoomed = false): TaskPaneState {
@@ -175,6 +178,43 @@ describe("TaskTerminal line-length limit (tmux)", () => {
 		await waitFor(() => expect(sheet().style.maxWidth).toBe(""));
 		expect(screen.queryByRole("button", { name: "Full width" })).toBeNull();
 		expect(view.mounts).toBe(1);
+	});
+
+	it("keeps one width across switches between a single-pane tab and a side-by-side tab", async () => {
+		const user = userEvent.setup();
+		const tabs = (active: "@1" | "@2") => ({
+			windows: [
+				windowEntry(false, { active: active === "@1", label: "agent" }),
+				windowEntry(true, { windowId: "@2", index: 1, home: false, panes: 2, active: active === "@2", label: "split" }),
+			],
+		});
+		let active: "@1" | "@2" = "@1";
+		vi.mocked(api.request.tmuxWindowNavigate).mockImplementation(async ({ windowId }) => {
+			if (windowId) active = windowId as typeof active;
+			return tabs(active);
+		});
+		renderTask();
+		const [agentTab, splitTab] = [await screen.findByRole("tab", { name: /agent/ }), screen.getByRole("tab", { name: /split/ })];
+		await waitFor(() => expect(view.maxColumns).toBeUndefined());
+
+		view.widths = [];
+		for (const tab of [splitTab, agentTab, splitTab]) {
+			await user.click(tab);
+			await waitFor(() => expect(tab).toHaveAttribute("aria-selected", "true"));
+			expect(sheet().style.maxWidth).toBe("");
+		}
+		expect(view.widths.every((columns) => columns === undefined)).toBe(true);
+		expect(screen.queryByRole("button", { name: "Full width" })).toBeNull();
+	});
+
+	it("limits again once the last side-by-side tab is gone", async () => {
+		vi.mocked(api.request.tmuxWindowNavigate).mockResolvedValue({ windows: [windowEntry(false), windowEntry(true, { windowId: "@2", index: 1, active: false, home: false })] });
+		const id = renderTask();
+		await waitFor(() => expect(view.maxColumns).toBeUndefined());
+
+		vi.mocked(api.request.tmuxWindowNavigate).mockResolvedValue({ windows: [windowEntry(false)] });
+		act(() => notifyTmuxWindowsChanged(id));
+		await waitFor(() => expect(sheet().style.maxWidth).toBe(LIMIT_PX));
 	});
 
 	it("caps the view at 130 columns while limited, also under a foreign grid", async () => {

@@ -234,7 +234,7 @@ const settings = {
 	"settings.terminalShellMissing": "{shell} não está instalado nesta máquina — usando {path}.",
 	"settings.terminalShellNotInstalled": "não instalado",
 	"settings.terminalLineLimit": "Limitar o comprimento da linha do terminal",
-	"settings.terminalLineLimitDesc": "130 caracteres por linha em telas largas; painéis lado a lado usam a largura inteira.",
+	"settings.terminalLineLimitDesc": "130 caracteres por linha em telas largas; uma tarefa com painéis lado a lado em qualquer aba usa a largura inteira.",
 	"settings.dimInactivePanes": "Escurecer painéis inativos",
 	"settings.dimInactivePanesDesc": "Escurece todos os painéis divididos, exceto aquele em que você está digitando, para o painel em foco se destacar. Só em terminais tmux.",
 	"settings.paneTitles": "Barras de título dos painéis",
