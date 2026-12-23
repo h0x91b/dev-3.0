@@ -609,7 +609,7 @@ const kanban = {
 	"spawnAgent.asMainLocked": "Обязательно: закрываемый агент — главный, а у задачи должен быть главный агент.",
 	"spawnAgent.closeSourceNamed": "Закрыть {agent} после передачи",
 	"spawnAgent.closeSourceDesc": "Он закончит текущий ход и выйдет. Его разговор останется сохранённым.",
-	"spawnAgent.sourceLeftRunning": "Агент, от которого передана работа, продолжает работать: он изменился, прежде чем его удалось закрыть.",
+	"spawnAgent.sourceLeftRunning": "Агент, от которого передана работа, продолжает работать: закрыть его не удалось.",
 
 	// Watch
 	"task.devStarting": "запуск",

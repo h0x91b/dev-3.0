@@ -575,7 +575,7 @@ const kanban = {
 	"spawnAgent.asMainLocked": "Obligatorio: el agente que cierras es el principal, y una tarea necesita uno.",
 	"spawnAgent.closeSourceNamed": "Cerrar {agent} tras el relevo",
 	"spawnAgent.closeSourceDesc": "Termina su turno actual y luego sale. Su conversación queda guardada.",
-	"spawnAgent.sourceLeftRunning": "El agente al que relevaste sigue en marcha: cambió antes de poder cerrarlo.",
+	"spawnAgent.sourceLeftRunning": "El agente al que relevaste sigue en marcha: no se pudo cerrar.",
 
 	// Watch
 	"task.devStarting": "iniciando",

@@ -5,7 +5,7 @@ import { DEV3_AGENT_ID, isDev3Variant, parseDev3ConfigId } from "../../shared/de
 import { clearedPromotions, harnessConversationKey, pendingMigration, withoutPromotion, type ChatHandoff, type HarnessChat } from "../../shared/harness-chats";
 import { isHarnessThinkingLevel, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { mainPaneEntry } from "../../shared/main-pane-entry";
-import { ACTIVE_STATUSES, isCoordinatorTask, type Project, type Task } from "../../shared/types";
+import { ACTIVE_STATUSES, getTaskTitle, isCoordinatorTask, type Project, type Task } from "../../shared/types";
 import { agentPromptLedger } from "../agent-prompt-ledger";
 import * as data from "../data";
 import { closeHandoffSource, handoffSourceEntry, sourceExitTarget, type SourceExitTarget } from "../handoff-takeover";
@@ -84,6 +84,20 @@ async function settleHandoff(project: Project, taskId: string, chatId: string, h
 	return task;
 }
 
+/** The close the user asked for did not happen: say so, as the dialog does for a terminal successor. */
+async function announceSourceLeftRunning(project: Project, task: Task): Promise<void> {
+	try {
+		const { pushCliToast } = await import("./shared");
+		pushCliToast({
+			taskId: task.id, projectId: project.id, level: "info",
+			messageKey: "spawnAgent.sourceLeftRunning", message: "The agent you handed off from is still running: it could not be closed.",
+			taskSeq: task.seq, taskTitle: getTaskTitle(task), projectName: project.name,
+		});
+	} catch (error) {
+		log.warn("Could not say the handoff source is still running", { error: String(error) });
+	}
+}
+
 async function finishHandoff(project: Project, task: Task, chat: HarnessChat, params: AddChat, signal: AbortSignal, closeTarget: SourceExitTarget | null) {
 	const key = harnessConversationKey(task.id, chat.id);
 	const result = await prepareHarnessHandoff(project, task, chat, params.handoffFromPaneId, signal);
@@ -103,8 +117,9 @@ async function finishHandoff(project: Project, task: Task, chat: HarnessChat, pa
 		getPushMessage()?.("harnessConversationEvent", { ...ids, runId: "", kind: "restarted" });
 		if (signal.aborted || !isOwnHarnessEnabled()) return;
 		if (closeTarget && handoff.state !== "failed") {
-			await closeHandoffSource(project, task.id, closeTarget)
-				.catch((error) => log.warn("Could not close the handoff source", { error: String(error) }));
+			const closing = await closeHandoffSource(project, task.id, closeTarget)
+				.catch((error) => { log.warn("Could not close the handoff source", { error: String(error) }); return null; });
+			if (!closing) await announceSourceLeftRunning(project, fresh);
 		}
 		const instruction = params.prompt?.trim();
 		const shouldContinue = !!instruction || fresh.primaryChatId === chat.id;

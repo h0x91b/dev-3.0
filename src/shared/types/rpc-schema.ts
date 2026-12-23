@@ -101,6 +101,7 @@ export type CliToastMessageKey =
 	| "kanban.cleanupCouldNotStart"
 	| "kanban.cleanupCouldNotStartDeleted"
 	| "kanban.openCodeSetupWatchExpired"
+	| "spawnAgent.sourceLeftRunning"
 	| "terminal.restoreDone"
 	| "terminal.restorePartial";
 

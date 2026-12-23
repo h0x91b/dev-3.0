@@ -10,7 +10,9 @@ import type { Project, Task } from "../../shared/types";
 vi.mock("electrobun/bun", () => ({ Utils: {}, PATHS: {}, Updater: {}, BrowserWindow: class {}, default: {} }));
 vi.mock("../harness-handoff", () => ({ prepareHarnessHandoff: vi.fn() }));
 vi.mock("../handoff-takeover", () => ({ handoffSourceEntry: vi.fn(), sourceExitTarget: vi.fn(), closeHandoffSource: vi.fn(async () => null) }));
-vi.mock("../rpc-handlers/shared", () => ({ getPushMessage: () => null }));
+vi.mock("../rpc-handlers/shared", () => ({ getPushMessage: () => null, pushCliToast: vi.fn() }));
+// Never the live tmux server: the real exit refusal may ask which agents are running.
+vi.mock("../agent-graceful-exit", async (importOriginal) => ({ ...await importOriginal<typeof import("../agent-graceful-exit")>(), resolveAgentExitTargets: vi.fn(async () => []) }));
 // Never the real one: it asks the live tmux server which panes are alive.
 vi.mock("../main-agent", async (importOriginal) => ({ ...await importOriginal<typeof import("../main-agent")>(), setMainAgentPane: vi.fn() }));
 vi.mock("../harness-turn-status", () => ({ applyHarnessTurnChange: vi.fn(async () => {}), reconcileHarnessTask: vi.fn(async () => {}), recoverHarnessTask: vi.fn(async () => {}) }));
@@ -22,6 +24,7 @@ import { markDev3HostThread } from "../harness/lock";
 import { prepareHarnessHandoff } from "../harness-handoff";
 import { closeHandoffSource, handoffSourceEntry, sourceExitTarget } from "../handoff-takeover";
 import { setMainAgentPane } from "../main-agent";
+import { pushCliToast } from "../rpc-handlers/shared";
 import { setOwnHarnessEnabled } from "../harness-visibility";
 import { cancelChatHandoff, harnessChatHandlers, recoverAddedChats } from "../rpc-handlers/harness-chats";
 import { _setHarnessConversationDeps, enqueueHarnessPrompt, harnessConversationHandlers } from "../rpc-handlers/harness-conversation";
@@ -402,6 +405,7 @@ describe("make main and close source on a dev3 Agent handoff", () => {
 
 	beforeEach(async () => {
 		vi.mocked(closeHandoffSource).mockClear();
+		vi.mocked(pushCliToast).mockReset();
 		vi.mocked(prepareHarnessHandoff).mockReset();
 		vi.mocked(handoffSourceEntry).mockReset().mockImplementation((panes, paneId) => panes.find((pane) => pane.paneId === paneId)!);
 		vi.mocked(sourceExitTarget).mockReset().mockImplementation(async (_task, entry) => source(entry.paneId!) as never);
@@ -490,6 +494,7 @@ describe("make main and close source on a dev3 Agent handoff", () => {
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		expect((await stored()).primaryChatId).toBeUndefined();
 		expect(closeHandoffSource).not.toHaveBeenCalled();
+		expect(pushCliToast).not.toHaveBeenCalled();
 	});
 
 	it("a cancelled summary closes nothing", async () => {
@@ -528,6 +533,50 @@ describe("make main and close source on a dev3 Agent handoff", () => {
 		await vi.waitFor(async () => expect(readInboxLog(dir(chatId)).size).toBe(1));
 		expect((await stored()).harnessChats?.[0]).toMatchObject({ handoff: { state: "ready" } });
 		expect((await stored()).harnessChats?.[0].continuationError).toBeUndefined();
+		expect(pushCliToast).toHaveBeenCalledOnce();
+	});
+
+	it("says the source is still running when the close is declined, and leaves it running", async () => {
+		// The real refusal: after a newer choice nothing took the role from the source.
+		const real = await vi.importActual<typeof import("../handoff-takeover")>("../handoff-takeover");
+		const outcomes: unknown[] = [];
+		vi.mocked(closeHandoffSource).mockImplementationOnce(async (...args) => {
+			const outcome = await real.closeHandoffSource(...args);
+			outcomes.push(outcome);
+			return outcome;
+		});
+		const finishA = deferHandoff();
+		const a = await handoffAdd({ closeSource: true, handoffFromPaneId: "%1" });
+		const finishB = deferHandoff();
+		const b = await handoffAdd({ asMain: true, handoffFromPaneId: "%1" });
+		finishA({ state: "ready", summary: "s" });
+		await vi.waitFor(() => expect(pushCliToast).toHaveBeenCalled());
+		expect(outcomes).toEqual([null]);
+		await settled(a.chatId);
+		finishB({ state: "ready", summary: "s" });
+		await vi.waitFor(async () => expect((await stored()).primaryChatId).toBe(b.chatId));
+		expect(pushCliToast).toHaveBeenCalledOnce();
+		expect(pushCliToast).toHaveBeenCalledWith({
+			taskId: task.id, projectId: project.id, level: "info",
+			messageKey: "spawnAgent.sourceLeftRunning", message: "The agent you handed off from is still running: it could not be closed.",
+			taskSeq: task.seq, taskTitle: "Shared worktree", projectName: project.name,
+		});
+	});
+
+	it("says nothing when the source was closed", async () => {
+		vi.mocked(closeHandoffSource).mockResolvedValueOnce({ paneId: "%4", agent: "Codex" });
+		vi.mocked(prepareHarnessHandoff).mockResolvedValueOnce({ state: "ready", summary: "s" } as never);
+		const { chatId } = await handoffAdd({ closeSource: true, handoffFromPaneId: "%4", prompt: "go on" });
+		await vi.waitFor(async () => expect(readInboxLog(dir(chatId)).size).toBe(1));
+		expect(pushCliToast).not.toHaveBeenCalled();
+	});
+
+	it("still continues when the notice cannot be shown", async () => {
+		vi.mocked(pushCliToast).mockImplementationOnce(() => { throw new Error("no window"); });
+		vi.mocked(prepareHarnessHandoff).mockResolvedValueOnce({ state: "ready", summary: "s" } as never);
+		const { chatId } = await handoffAdd({ closeSource: true, handoffFromPaneId: "%1" });
+		await vi.waitFor(async () => expect(readInboxLog(dir(chatId)).size).toBe(1));
+		expect(pushCliToast).toHaveBeenCalledOnce();
 	});
 
 	it("refuses the choices without a handoff, and close without a source pane", async () => {

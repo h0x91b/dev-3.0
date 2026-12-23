@@ -8,6 +8,7 @@ One rule decides every race: the newest choice of main agent wins, and an agent 
 
 - "Make main" stores the `promoteOnHandoff` mark; `migrate: true` on it marks Migrate to dev3 itself, the only case that reads as a migration.
 - `finishHandoff` settles the summary and promotes in one store update, then calls `closeHandoffSource`. A failed, cancelled or interrupted summary does neither.
+- A requested close that is declined or fails is announced with a toast: unlike the terminal path, nobody is waiting on the dialog for the answer.
 - A newer choice drops the pending marks in the same update that records it: a later "make main" chat, Make primary on a chat, a new main pane, or a successful return of the role to the terminal. A refused return keeps them.
 - The exit target is held in memory only. A restart drops the summary run, so a stored target would later close an agent whose work was never handed over.
 - "Still main" means no chat is primary and the pane is `mainPaneEntry`, both when the exit is scheduled and right before it runs.

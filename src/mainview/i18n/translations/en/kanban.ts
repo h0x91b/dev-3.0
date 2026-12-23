@@ -576,7 +576,7 @@ const kanban = {
 	"spawnAgent.asMainLocked": "Required: the agent you close is the main agent, and a task needs one.",
 	"spawnAgent.closeSourceNamed": "Close {agent} after the handoff",
 	"spawnAgent.closeSourceDesc": "It finishes its current turn, then quits. Its conversation stays saved.",
-	"spawnAgent.sourceLeftRunning": "The agent you handed off from was left running: it changed before it could be closed.",
+	"spawnAgent.sourceLeftRunning": "The agent you handed off from is still running: it could not be closed.",
 
 	// Watch
 	"task.devStarting": "starting",
