@@ -889,6 +889,28 @@ describe("AgentAccountIndicator", () => {
 		expect(screen.queryByText(/monthly limit/)).toBeNull();
 	});
 
+	it("dates each window on its own line once one is kept from an older reading", async () => {
+		const now = Date.now();
+		mockedApi.request.getAgentRateLimits.mockResolvedValue(
+			makeReport([
+				makeSnapshot({
+					capturedAt: now,
+					windows: [
+						{ id: "five_hour", usedPercent: 0, resetsAt: null, windowMinutes: 300, measuredAt: now },
+						{ id: "seven_day", usedPercent: 99, resetsAt: null, windowMinutes: 10080, measuredAt: now - 2 * 60 * 60 * 1000 },
+					],
+				}),
+			]),
+		);
+		const user = userEvent.setup();
+		renderIndicator(claudeAgent, { value: null, onSelect: vi.fn() });
+
+		await user.click(await screen.findByTestId("agent-account-trigger"));
+		const line = async (text: string) => (await screen.findByText(text)).parentElement?.textContent;
+		expect(await line("0% used")).toContain("now");
+		expect(await line("99% used")).toContain("2h");
+	});
+
 	it("shows reset countdowns and the captured note inline", async () => {
 		mockedApi.request.getAgentRateLimits.mockResolvedValue(
 			makeReport([
