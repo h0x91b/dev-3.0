@@ -14,17 +14,6 @@ afterEach(() => {
 	vi.resetModules();
 });
 
-describe("optionDownFromFlags", () => {
-	it("reads the alternate mask among other modifiers", async () => {
-		vi.doMock("bun:ffi", () => ({ dlopen: vi.fn(), FFIType: {} }));
-		const { optionDownFromFlags } = await import("../modifier-state");
-		expect(optionDownFromFlags(0x80000n)).toBe(true);
-		expect(optionDownFromFlags(0x80000n | 0x100000n)).toBe(true);
-		expect(optionDownFromFlags(0n)).toBe(false);
-		expect(optionDownFromFlags(0x20000n | 0x40000n | 0x100000n)).toBe(false);
-	});
-});
-
 describe("isOptionKeyDown", () => {
 	let dlopen: ReturnType<typeof vi.fn>;
 	let read: ReturnType<typeof vi.fn>;
@@ -37,19 +26,21 @@ describe("isOptionKeyDown", () => {
 		setPlatform("darwin");
 	});
 
-	it("reads the HID system state and returns the Option bit", async () => {
+	it("reads the HID system state and returns the Option bit among other modifiers", async () => {
 		const { isOptionKeyDown } = await import("../modifier-state");
-		read.mockReturnValueOnce(0x80000n).mockReturnValueOnce(0x100000n);
+		read.mockReturnValueOnce(0x80000n).mockReturnValueOnce(0x80000n | 0x100000n).mockReturnValueOnce(0x20000n | 0x40000n | 0x100000n).mockReturnValueOnce(0n);
 		expect(isOptionKeyDown()).toBe(true);
+		expect(isOptionKeyDown()).toBe(true);
+		expect(isOptionKeyDown()).toBe(false);
 		expect(isOptionKeyDown()).toBe(false);
 		expect(read).toHaveBeenCalledWith(1);
 	});
 
-	it("is false when the read throws", async () => {
+	it("throws when the read throws, so the caller does not take it for Option being up", async () => {
 		const { isOptionKeyDown } = await import("../modifier-state");
 		read.mockImplementation(() => { throw new Error("boom"); });
-		expect(isOptionKeyDown()).toBe(false);
-		expect(isOptionKeyDown()).toBe(false);
+		expect(() => isOptionKeyDown()).toThrow("boom");
+		expect(() => isOptionKeyDown()).toThrow("boom");
 	});
 
 	it("never loads the framework off macOS", async () => {

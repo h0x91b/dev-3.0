@@ -12,7 +12,6 @@ let probe: (() => Promise<boolean>) | null = null;
 let timer: ReturnType<typeof setInterval> | null = null;
 let inFlight = false;
 let awaitingFirstAnswer = false;
-let firstAnswerTimer: ReturnType<typeof setTimeout> | null = null;
 let abandonTimer: ReturnType<typeof setTimeout> | null = null;
 /** Bumped on every call, abandonment and stop: a reply that is not the latest call's must not touch anything. */
 let callId = 0;
@@ -29,8 +28,6 @@ export function hostOptionAnswerPending(): boolean {
 
 function settleFirstAnswer(): void {
 	awaitingFirstAnswer = false;
-	if (firstAnswerTimer !== null) clearTimeout(firstAnswerTimer);
-	firstAnswerTimer = null;
 }
 
 function clearAbandonTimer(): void {
@@ -48,6 +45,7 @@ function poll(): void {
 		if (asked !== callId) return;
 		callId += 1;
 		inFlight = false;
+		settleFirstAnswer();
 	}, PROBE_TIMEOUT_MS);
 	const settle = (down: boolean | null, error?: unknown) => {
 		if (asked !== callId) return;
@@ -72,7 +70,6 @@ export function setHostOptionPolling(active: boolean): void {
 		if (timer !== null) return;
 		timer = setInterval(poll, HOST_OPTION_POLL_MS);
 		awaitingFirstAnswer = true;
-		firstAnswerTimer = setTimeout(settleFirstAnswer, PROBE_TIMEOUT_MS);
 		poll();
 		return;
 	}

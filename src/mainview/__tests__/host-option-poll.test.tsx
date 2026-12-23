@@ -74,6 +74,21 @@ describe("a host that says Option is down", () => {
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
+	it("waits the full 15 s after a host release even when the sampled hold was shorter than a second", async () => {
+		const host = hostOption(false);
+		click();
+		render(<Probe id="launch" boundedWait />);
+		for (let t = 0; t < 20_000; t += 1_000) { await advance(1_000); click(); }
+		host.down = true;
+		await advance(HOST_OPTION_POLL_MS);
+		host.down = false;
+		await advance(HOST_OPTION_POLL_MS);
+		await advance(LAUNCH_DIALOG_SHORT_PAUSE_MS + 1_000);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		await advance(UNSOLICITED_DIALOG_IDLE_MS);
+		expect(screen.getByRole("dialog")).toBeInTheDocument();
+	});
+
 	it("lets a launch dialog through at the 45 s cap when the release is lost and the host keeps saying down", async () => {
 		hostOption(true);
 		render(<Probe id="launch" boundedWait />);

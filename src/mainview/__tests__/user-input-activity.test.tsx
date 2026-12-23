@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AgentRequestDialogScope from "../components/AgentRequestDialogScope";
-import { HELD_KEY_MAX_MS, isWorkKeyHeld, msUntilQuiet, logHostOptionProbeFailure, noteAgentRequestInput, noteHostOptionDown, resetUserInputActivity, setHeldKeyLog, userInput } from "../user-input-activity";
+import { HELD_KEY_MAX_MS, isWorkKeyHeld, msUntilQuiet, msUntilReleaseQuiet, logHostOptionProbeFailure, noteAgentRequestInput, noteHostOptionDown, resetUserInputActivity, setHeldKeyLog, userInput } from "../user-input-activity";
 import { artifactActivity, resetArtifactActivity } from "../artifact-activity";
 import { UNSOLICITED_DIALOG_IDLE_MS, agentRequestsHeldForInput, queuedAgentRequests, resetUnsolicitedDialogTurn, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
 
@@ -391,6 +391,18 @@ describe("the host's word that Option is down", () => {
 
 		noteHostOptionDown(false);
 		expect(userInput.lastWorkInputAt).toBe(0);
+	});
+
+	it("opens the post-release window on any host release, however short the sampled hold, unlike a page key", () => {
+		down("KeyA");
+		advance(300);
+		up("KeyA");
+		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(0);
+
+		noteHostOptionDown(true);
+		advance(300);
+		noteHostOptionDown(false);
+		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(15_000);
 	});
 
 	it("counts a release of a live hold as input", () => {
