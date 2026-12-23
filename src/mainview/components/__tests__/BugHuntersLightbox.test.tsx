@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import BugHuntersLightbox from "../BugHuntersLightbox";
+import { useFocusTrap } from "../../utils/useFocusTrap";
 import { I18nProvider } from "../../i18n";
 import type { Project, Task } from "../../../shared/types";
 import { DEV3_AGENT } from "../../../shared/dev3-agent";
@@ -57,6 +58,14 @@ const task: Task = {
 	updatedAt: "2026-01-01T00:00:00.000Z",
 };
 
+function pressHandledEnter() {
+	// What a Select's Enter looks like once it picked a row: already handled, and the
+	// dialog it opened has pulled focus onto a plain container.
+	const ev = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+	ev.preventDefault();
+	document.body.dispatchEvent(ev);
+}
+
 describe("BugHuntersLightbox", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -104,6 +113,44 @@ describe("BugHuntersLightbox", () => {
 			accountId: undefined,
 		});
 		expect(onClose).toHaveBeenCalled();
+	});
+
+	it("does not launch on an Enter a control already handled, and does on a plain one", async () => {
+		vi.mocked(api.request.spawnBugHuntersInTask).mockResolvedValue({ spawned: 3 });
+		render(
+			<I18nProvider>
+				<BugHuntersLightbox task={task} project={project} onClose={vi.fn()} />
+			</I18nProvider>,
+		);
+		// Enabled = settings loaded, the same gate the Enter handler checks.
+		await vi.waitFor(() => expect(screen.getByRole("button", { name: /Launch 3 hunters/ })).toBeEnabled());
+		(document.activeElement as HTMLElement | null)?.blur();
+		pressHandledEnter();
+		expect(api.request.spawnBugHuntersInTask).not.toHaveBeenCalled();
+		await userEvent.keyboard("{Enter}");
+		await vi.waitFor(() => expect(api.request.spawnBugHuntersInTask).toHaveBeenCalledTimes(1));
+	});
+
+	it("does not launch on Enter while another dialog is open over it", async () => {
+		vi.mocked(api.request.spawnBugHuntersInTask).mockResolvedValue({ spawned: 3 });
+		function DialogOnTop() {
+			const ref = useFocusTrap<HTMLDivElement>();
+			return <div ref={ref} tabIndex={-1} role="dialog" aria-label="On top" />;
+		}
+		const { rerender } = render(
+			<I18nProvider>
+				<BugHuntersLightbox task={task} project={project} onClose={vi.fn()} />
+			</I18nProvider>,
+		);
+		await vi.waitFor(() => expect(screen.getByRole("button", { name: /Launch 3 hunters/ })).toBeEnabled());
+		rerender(
+			<I18nProvider>
+				<BugHuntersLightbox task={task} project={project} onClose={vi.fn()} />
+				<DialogOnTop />
+			</I18nProvider>,
+		);
+		await userEvent.keyboard("{Enter}");
+		expect(api.request.spawnBugHuntersInTask).not.toHaveBeenCalled();
 	});
 
 	it("launches on a terminal agent even when dev3 is served first and the default is gone (review-2583 W1)", async () => {

@@ -29,7 +29,7 @@ import { ReplyCell, ReplyTable, replyCodePre } from "./reply-blocks";
 import { placeReplyBlocks } from "./reply-layout";
 import "./reply-layout.css";
 import { replyCodeHighlighter } from "./reply-syntax";
-import { CHAT_TEXT_ATTR, REPLY_QUOTE_ATTR, REPLY_STREAMING_ATTR } from "../../harness/reply-selection";
+import { CHAT_TEXT_ATTR, REPLY_QUOTE_ATTR, REPLY_ENTRY_ATTR, REPLY_STREAMING_ATTR } from "../../harness/reply-selection";
 
 const mermaidPlugin = createMermaidPlugin();
 const plugins = { mermaid: mermaidPlugin };
@@ -425,6 +425,7 @@ export function HarnessReplyMarkdown({
 	extensionBlocks = true,
 	compact,
 	quotable = false,
+	entryId,
 }: {
 	body: string;
 	projectId: string;
@@ -432,6 +433,8 @@ export function HarnessReplyMarkdown({
 	streaming?: boolean;
 	/** The agent's own reply text: a selection in it may be quoted into a review comment. */
 	quotable?: boolean;
+	/** The stored message the text is from: a discussion may hang on it. */
+	entryId?: string;
 	/** False for Markdown an extension's own block renders through `block.Markdown`: no renderer recursion. */
 	extensionBlocks?: boolean;
 	/** A reply nested in a card (a subagent's answer, a thought): the same rules in the card's small type and tone. */
@@ -467,7 +470,7 @@ export function HarnessReplyMarkdown({
 					className={`dev3-pr-md dev3-task-desc-md dev3-reply-md min-w-0 leading-relaxed ${compact ? `dev3-reply-compact text-xs ${COMPACT_TONE[compact]}` : "font-mono text-chat text-fg"}`}
 					ref={reply}
 					data-testid="harness-reply-markdown"
-					{...(quotable && { [CHAT_TEXT_ATTR]: "", [REPLY_QUOTE_ATTR]: "", [REPLY_STREAMING_ATTR]: streaming ? "true" : "false" })}
+					{...(quotable && { [CHAT_TEXT_ATTR]: "", [REPLY_QUOTE_ATTR]: "", [REPLY_STREAMING_ATTR]: streaming ? "true" : "false", ...(entryId && { [REPLY_ENTRY_ATTR]: entryId }) })}
 				>
 					<MarkdownContent body={escapePathEmphasis(body)} rendererConfig={rendererConfig} taskText streaming={streaming} gatedImages codeFrames codeRenderers={renderers} codeRenderersKey={`dev3:${code.key}`} />
 				</div>

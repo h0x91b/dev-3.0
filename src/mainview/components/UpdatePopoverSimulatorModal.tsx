@@ -57,7 +57,7 @@ export default function UpdatePopoverSimulatorModal({ onClose }: { onClose: () =
 
 	return (
 		<div
-			className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50"
+			className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 glass-scrim"
 			onMouseDown={(e) => {
 				if (e.target === e.currentTarget) onClose();
 			}}
@@ -68,7 +68,7 @@ export default function UpdatePopoverSimulatorModal({ onClose }: { onClose: () =
 				aria-modal="true"
 				aria-labelledby="update-sim-dialog-title"
 				tabIndex={-1}
-				className="bg-overlay border border-edge rounded-2xl shadow-2xl w-[36rem] max-h-[85vh] flex flex-col outline-none"
+				className="glass-dialog border border-edge rounded-2xl shadow-2xl w-[36rem] max-h-[85vh] flex flex-col outline-none"
 			>
 				<div className="flex items-start justify-between gap-3 p-5 border-b border-edge">
 					<div className="min-w-0">

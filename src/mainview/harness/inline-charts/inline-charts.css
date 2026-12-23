@@ -7,6 +7,13 @@
 	/* A label's CSS can never place anything outside the frame, fixed or not. */
 	contain: layout paint;
 }
+/* A chart has no width of its own (its canvas is absolute), so it asks for one: the lane up to 60rem. Fitted to its
+   content like a code frame, it shrank to its header in a wide pane. */
+.dev3-reply-md .dev3-reply-code.dev3-chart[data-family="chart"] {
+	container-type: inline-size;
+	width: 100%;
+	max-width: 60rem;
+}
 .dev3-reply-md .dev3-chart-kind {
 	display: inline-flex;
 	align-items: baseline;
@@ -48,10 +55,15 @@
 	font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
 
-/* ---- ECharts: a fixed height (the fence's `height`, scaled with the text), so drawing never moves the reply ---- */
+/* ---- ECharts: the fence's `height`, or one in proportion to the frame's width; both scale with the text. Known
+   before anything is drawn, so drawing never moves the reply ---- */
 .dev3-reply-md .dev3-chart-body {
+	--dev3-chart-scale: calc(1px * var(--dev3-text-scale, 1));
 	position: relative;
-	height: calc(var(--dev3-chart-h, 300) * 1px * var(--dev3-text-scale, 1));
+	height: clamp(300 * var(--dev3-chart-scale), 52cqi, 440 * var(--dev3-chart-scale));
+}
+.dev3-reply-md .dev3-chart-body[data-sized] {
+	height: calc(var(--dev3-chart-h) * var(--dev3-chart-scale));
 }
 .dev3-reply-md .dev3-chart-canvas {
 	position: absolute;
@@ -60,6 +72,36 @@
 .dev3-reply-md .dev3-chart-overlay {
 	position: absolute;
 	inset: 0;
+}
+
+/* ---- Expanded: the whole window, over the app. The header clears a notch, the drawing clears the home indicator ---- */
+.dev3-chart-expanded {
+	padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+	overscroll-behavior: contain;
+}
+.dev3-chart-expanded-canvas {
+	position: absolute;
+	inset: 0.75rem;
+}
+/* In a narrow frame the icon carries it: the name, Source and Copy need the room. */
+@container (max-width: 30rem) {
+	.dev3-reply-md .dev3-chart-expand-label {
+		display: none;
+	}
+}
+/* A discussion card on a phone is narrower still: with this label too, Copy ran off the header. */
+@container (max-width: 24rem) {
+	.dev3-reply-md .dev3-chart-source-label {
+		display: none;
+	}
+}
+/* A bare svg: without its own strokes the angle brackets fill in black and vanish on the dark header. */
+.dev3-reply-md .dev3-chart-source-toggle svg {
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.45;
+	stroke-linecap: round;
+	stroke-linejoin: round;
 }
 
 /* ---- Mermaid: natural size at the chat text scale, fitted to the column down to 80%, then it scrolls ---- */

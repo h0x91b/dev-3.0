@@ -117,7 +117,7 @@ describe("COORDINATOR_PROMPT", () => {
 
 		expect(COORDINATOR_PROMPT).toContain("NEVER REPEAT A STATUS THE USER ALREADY HAS");
 		expect(COORDINATOR_PROMPT).toMatch(/a short acknowledgement included/);
-		expect(COORDINATOR_PROMPT).toMatch(/Cursors, page counts and opened notes stay in your reasoning/);
+		expect(COORDINATOR_PROMPT).toMatch(/Bookkeeping \(cursors, page counts, opened notes\) belongs in your thinking/);
 	});
 
 	// Anthropic's safeguards refuse this prompt outright (`[reasoning_extraction]`)
@@ -182,16 +182,28 @@ describe("COORDINATOR_PROMPT", () => {
 		expect(prompt).toContain("Picker or unreadable: ask user. Never send keys or grant user-only approval");
 	});
 
-	it.each([COORDINATOR_PROMPT, GITLESS_COORDINATOR_PROMPT])("requests one gated completion batch for accepted children", (prompt) => {
+	// A coordinator that reads itself as the requester orders every child not to close, and merged
+	// children then refuse to ask (decisions/2026/12/22/children-request-their-own-completion.md).
+	it.each([COORDINATOR_PROMPT, GITLESS_COORDINATOR_PROMPT])("leaves the completion request to the child and never models a blanket hold", (prompt) => {
+		expect(prompt).toContain("CHILDREN REQUEST THEIR OWN COMPLETION once reported and preserved; without --force it only asks the user");
+		expect(prompt).toContain("Never tell one not to close, to stay open or to wait for you: name the check or report still due");
+		expect(prompt).toContain("Withdraw such holds; relay a user's as theirs");
+		expect(prompt).not.toMatch(/no-self-close|Request one approval dialog yourself|all accepted, ready children/);
+	});
+
+	it.each([COORDINATOR_PROMPT, GITLESS_COORDINATOR_PROMPT])("batches only leftovers, behind every gate and never as a second request", (prompt) => {
 		expect(prompt).toContain("Verify agreed acceptance checks, finished work and preservation at the required destination");
 		expect(prompt).toContain("or durable report");
-		expect(prompt).toContain("Exclude manual completion (`dev3 task show`), pending work or approvals, unsaved changes or missing evidence");
-		expect(prompt).toContain("Request one approval dialog yourself for all accepted, ready children together");
+		expect(prompt).toContain("Exclude user holds, manual completion (`dev3 task show`), pending or unsaved work, missing evidence");
+		expect(prompt).toContain("LEFTOVERS ONLY: batch a request for eligible children you own that stopped without asking");
 		expect(prompt).toContain('dev3 task move --task seq:A,seq:B --status completed --reason "<evidence>"');
-		expect(prompt).toContain("A worker's no-self-close brief doesn't bind you");
+		expect(prompt).toContain("Skip any still working or whose request or merge offer is pending, declined, timed out or unclear");
 		expect(prompt).toContain("Never --force or cancel instead");
-		expect(prompt).toContain("manual disposition or blocker and resume condition");
-		expect(prompt).toContain("No retry while pending, after timeout or decline");
+		expect(prompt).toContain("manual disposition, blocker, resume condition");
+		// What outlives an ack is recorded where dev3 can bring it back, not in a note nobody re-reads.
+		expect(prompt).toContain("RECORD EVERY WAIT AT ONCE");
+		expect(prompt).toContain("`dev3 task watch set <task> --hold/--depends-on/--next-check/--next`");
+		expect(prompt).toContain("An ack ends no wait");
 		expect(prompt).not.toMatch(/dev3 task move[^\n`]*(--force|cancelled)/);
 	});
 
@@ -208,7 +220,7 @@ describe("COORDINATOR_PROMPT", () => {
 		expect(COORDINATOR_PROMPT).toContain("START AT YOUR SAVED CURSOR");
 		expect(COORDINATOR_PROMPT).toContain("dev3 events --from <cursor>");
 		expect(COORDINATOR_PROMPT).toContain("ADVANCE THE CURSOR ONLY AFTER CONSUMING WHAT CAME BACK");
-		expect(COORDINATOR_PROMPT).toMatch(/store the one the run returned, not one you composed/);
+		expect(COORDINATOR_PROMPT).toMatch(/store the one returned, not one you composed/);
 
 		expect(COORDINATOR_PROMPT).toMatch(/NO CURSOR YET\?/);
 		expect(COORDINATOR_PROMPT).toMatch(/bounded WINDOW, not a position/);
@@ -229,7 +241,7 @@ describe("COORDINATOR_PROMPT", () => {
 		expect(COORDINATOR_PROMPT).toContain("dev3 note show <id> --task seq:");
 		// Scoped to NOTE rows, and the owning task is what makes the lookup resolve.
 		expect(COORDINATOR_PROMPT).toMatch(/open a NOTE row in full/);
-		expect(COORDINATOR_PROMPT).toMatch(/needs `--task`, or it reads YOUR notes/);
+		expect(COORDINATOR_PROMPT).toMatch(/no `--task`: YOUR notes/);
 
 		expect(COORDINATOR_PROMPT).toContain("A FAILED READ IS NOT A QUIET BOARD");
 		expect(COORDINATOR_PROMPT).toMatch(/keep the old cursor/);

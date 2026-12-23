@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MAX_RUN_STARTS } from "../../../shared/harness-conversation";
-import { appendLedger, closedQuestions, harnessSessionId, isHarnessSessionFile, LEDGER_FILE, lastRunHeld, newestLedgerPiVersion, pendingApproval, pendingQuestion, questionCarried, readLedger, runStarts, unfinishedRuns, untoldDismissal, accountReplayBoundary, type LedgerRecord } from "../ledger";
+import { appendLedger, harnessSessionId, isHarnessSessionFile, LEDGER_FILE, lastRunHeld, newestLedgerPiVersion, legacyQuestion, legacySettledQuestions, pendingApproval, readLedger, runStarts, runStartsBetween, unfinishedRuns, accountReplayBoundary, type LedgerRecord } from "../ledger";
 import { enqueueInbox } from "../inbox";
 import { stripForeignReplay } from "../account-replay";
 import { compareVersions, readSessionHeaderVersion, versionRefusal } from "../versions";
@@ -45,6 +45,14 @@ describe("runs.jsonl ledger", () => {
 		expect(Object.keys(runStarts(runs))).toEqual(runs.slice(2).map((record) => record.runId));
 	});
 
+	it("names the runs that wrote one page of history, and the one after it: that start says where the last ends", () => {
+		const time = (minute: number) => `2026-12-12T00:${String(minute).padStart(2, "0")}:00.000Z`;
+		const runs = Array.from({ length: 100 }, (_, index) => ({ ...start(`r${index}`), at: `2026-12-12T${String(Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}:00.000Z` }));
+		expect(Object.keys(runStartsBetween(runs, time(10), `2026-12-12T00:12:30.000Z`))).toEqual(["r10", "r11", "r12", "r13"]);
+		expect(Object.keys(runStartsBetween(runs, `2026-12-12T01:39:30.000Z`, `2026-12-12T03:00:00.000Z`))).toEqual(["r99"]);
+		expect(runStartsBetween([], time(1), time(2))).toEqual({});
+	});
+
 	it("finds turns that started and never ended", () => {
 		expect(unfinishedRuns([start("a"), end("a", "1.7.0"), start("b"), start("c"), end("c", "1.7.0")])).toEqual(["b"]);
 	});
@@ -58,71 +66,36 @@ describe("runs.jsonl ledger", () => {
 		expect(newestLedgerPiVersion([start("a")])).toBeUndefined();
 	});
 
-	it("keeps the newest run's ask_user question waiting until a later turn starts (H4b-1)", () => {
-		const question = { toolCallId: "call-1", question: "Which one?", options: ["A", "B"] };
-		const asked = [start("a"), { ...end("a", "1.7.0"), question }];
-		expect(pendingQuestion(asked)).toEqual(question);
-		// The answer's turn replaces it from its start, before it ends.
-		expect(pendingQuestion([...asked, start("b")])).toBeNull();
-		expect(pendingQuestion([...asked, start("b"), end("b", "1.7.0")])).toBeNull();
-		expect(pendingQuestion([start("a"), end("a", "1.7.0")])).toBeNull();
-		// A turn that never reached pi answered nothing (review 2576 N2).
-		expect(pendingQuestion([...asked, start("b"), { ...end("b", ""), promptSent: false }])).toEqual(question);
-		expect(pendingQuestion([...asked, start("b"), { ...end("b", ""), outcome: "refused" as const }])).toEqual(question);
-		expect(pendingQuestion([])).toBeNull();
-	});
-
-	it("keeps a question open through a turn sent beside it: running, ended, stopped, died or parked", () => {
+	it("reads the question an older dev3 left waiting: on its run's end, or carried by the run beside it", () => {
 		const question = { toolCallId: "call-1", question: "Which one?", options: ["A", "B"] };
 		const asked = [start("a"), { ...end("a", "1.7.0"), question }];
 		const beside = { ...start("b"), question };
-		expect(pendingQuestion([...asked, beside])).toEqual(question);
-		expect(pendingQuestion([...asked, beside, end("b", "1.7.0")])).toEqual(question);
-		expect(pendingQuestion([...asked, beside, { ...end("b", "1.7.0"), stoppedBy: "user" as const }])).toEqual(question);
-		expect(pendingQuestion([...asked, beside, { ...end("b", "1.7.0"), parked: { calls: [], head: null, worktree: "/wt" } }])).toEqual(question);
-		// Carried again by the next turn beside it, and gone once a turn starts without it (the answer's).
-		expect(pendingQuestion([...asked, beside, end("b", "1.7.0"), { ...start("c"), question }, end("c", "1.7.0")])).toEqual(question);
-		expect(pendingQuestion([...asked, beside, end("b", "1.7.0"), start("c")])).toBeNull();
-		// The agent's own new question in that turn replaces it.
-		const newer = { toolCallId: "call-2", question: "And now?", options: [] };
-		expect(pendingQuestion([...asked, beside, { ...end("b", "1.7.0"), question: newer }])).toEqual(newer);
+		const waits = expect.objectContaining(question);
+		expect(legacyQuestion(asked)).toEqual({ ...question, at });
+		// A turn that never reached pi answered nothing (review 2576 N2).
+		expect(legacyQuestion([...asked, start("b"), { ...end("b", ""), promptSent: false }])).toEqual(waits);
+		expect(legacyQuestion([...asked, start("b"), { ...end("b", ""), outcome: "refused" as const }])).toEqual(waits);
+		expect(legacyQuestion([...asked, beside])).toEqual(waits);
+		expect(legacyQuestion([...asked, beside, { ...end("b", "1.7.0"), stoppedBy: "user" as const }])).toEqual(waits);
+		// Its answer's turn started without it.
+		expect(legacyQuestion([...asked, start("b")])).toBeNull();
+		expect(legacyQuestion([])).toBeNull();
 	});
 
-	it("closes only the question the user dismissed, and tells the model once, through a run that reached pi", () => {
+	it("reads how an older dev3 closed questions, and which dismissal the model has not heard of", () => {
 		const question = { toolCallId: "call-1", question: "Which one?", options: ["A", "B"] };
 		const asked = [start("a"), { ...end("a", "1.7.0"), question }];
 		const dismissed = { type: "question-dismissed" as const, at: "2026-12-12T02:00:00.000Z", toolCallId: "call-1", question: "Which one?" };
-		expect(pendingQuestion([...asked, dismissed])).toBeNull();
-		expect(closedQuestions([...asked, dismissed])).toEqual([{ toolCallId: "call-1", by: "user", at: dismissed.at }]);
-		// A stale id closes nothing: the newer question still waits.
-		const newer = { toolCallId: "call-2", question: "And now?", options: [] };
-		const reasked = [...asked, dismissed, start("b"), { ...end("b", "1.7.0"), question: newer }];
-		expect(pendingQuestion([...reasked, { ...dismissed, at, toolCallId: "call-1" }])).toEqual(newer);
-		// Untold until a run that reached pi carried the note; a refused one told nothing.
-		expect(untoldDismissal([...asked, dismissed])).toEqual({ toolCallId: "call-1", question: "Which one?" });
-		expect(untoldDismissal([...asked, dismissed, start("b")])).toEqual({ toolCallId: "call-1", question: "Which one?" });
+		const untold = (records: LedgerRecord[]) => legacySettledQuestions(records).some((closed) => closed.notice);
+		expect(legacySettledQuestions([...asked, dismissed])).toEqual([{ toolCallId: "call-1", question: "Which one?", outcome: "dismissed", at: dismissed.at, notice: "dismissed:call-1" }]);
+		expect(untold([...asked, dismissed, start("b")])).toBe(true);
 		const told = { ...start("b"), dismissalTold: "call-1" };
-		expect(untoldDismissal([...asked, dismissed, told])).toBeNull();
-		expect(untoldDismissal([...asked, dismissed, told, { ...end("b", ""), promptSent: false }])).toEqual({ toolCallId: "call-1", question: "Which one?" });
-		expect(untoldDismissal([...asked, dismissed, told, end("b", "1.7.0"), start("c")])).toBeNull();
-		expect(untoldDismissal(asked)).toBeNull();
-		// A restart leaves nothing of the old conversation to tell.
-		expect(untoldDismissal([...asked, dismissed, { type: "new-conversation" as const, at, generation: 1 }])).toBeNull();
-	});
-
-	it("closes the carried question the agent withdrew, keeping a new one it asked after", () => {
-		const question = { toolCallId: "call-1", question: "Which one?", options: ["A", "B"] };
-		const asked = [start("a"), { ...end("a", "1.7.0"), question }];
-		const beside = { ...start("b"), question };
-		expect(questionCarried([...asked, beside])).toBe(true);
-		const withdrew = { ...end("b", "1.7.0"), at: "2026-12-12T03:00:00.000Z", questionWithdrawn: { toolCallId: "call-1", reason: "Resolved above" } };
-		expect(pendingQuestion([...asked, beside, withdrew])).toBeNull();
-		expect(questionCarried([...asked, beside, withdrew])).toBe(false);
-		expect(closedQuestions([...asked, beside, withdrew])).toEqual([{ toolCallId: "call-1", by: "agent", at: withdrew.at, reason: "Resolved above" }]);
-		const newer = { toolCallId: "call-2", question: "Which port?", options: [] };
-		expect(pendingQuestion([...asked, beside, { ...withdrew, question: newer }])).toEqual(newer);
-		// The next turn beside nothing does not bring it back.
-		expect(pendingQuestion([...asked, beside, withdrew, start("c"), end("c", "1.7.0")])).toBeNull();
+		expect(untold([...asked, dismissed, told])).toBe(false);
+		// A refused run told nothing.
+		expect(untold([...asked, dismissed, told, { ...end("b", ""), promptSent: false }])).toBe(true);
+		const withdrew = { ...end("b", "1.7.0"), questionWithdrawn: { toolCallId: "call-1", reason: "Resolved above" } };
+		expect(legacySettledQuestions([...asked, { ...start("b"), question }, withdrew])).toEqual([{ toolCallId: "call-1", question: "", outcome: "withdrawn", at, reason: "Resolved above" }]);
+		expect(legacySettledQuestions([...asked, dismissed, { type: "new-conversation" as const, at, generation: 1 }])).toEqual([]);
 	});
 
 	it("keeps a parked batch waiting until a turn that reached pi starts after it (H4b-2a)", () => {
@@ -144,13 +117,13 @@ describe("runs.jsonl ledger", () => {
 		expect(harnessSessionId("t1")).toBe("dev3-t1");
 		expect(harnessSessionId("t1", [...asked, restart(1)])).toBe("dev3-t1-1");
 		expect(harnessSessionId("t1", [restart(1), start("b"), restart(2), start("c")])).toBe("dev3-t1-2");
-		expect(pendingQuestion([...asked, restart(1)])).toBeNull();
+		expect(legacyQuestion([...asked, restart(1)])).toBeNull();
 		expect(pendingApproval([...waiting, restart(1)])).toBeNull();
 		const dir = mkdtempSync(join(tmpdir(), "harness-ledger-"));
 		expect(lastRunHeld(stopped, dir)).toBe(true);
 		expect(lastRunHeld([...stopped, restart(1)], dir)).toBe(false);
 		// What the new conversation itself waits on still counts.
-		expect(pendingQuestion([...stopped, restart(1), ...asked])).toEqual(question);
+		expect(legacyQuestion([...stopped, restart(1), ...asked])).toMatchObject(question);
 	});
 
 	it("holds interrupted human work ahead of the queue without holding traffic alone", () => {

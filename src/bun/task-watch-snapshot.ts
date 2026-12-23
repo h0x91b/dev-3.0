@@ -29,7 +29,8 @@ import { agentPromptLedger } from "./agent-prompt-ledger";
 import { paneTurnReport } from "./extra-agent-exit-state";
 import { listPendingApprovalSummaries } from "./agent-requests";
 import { readAgentMessageLog } from "./agent-message-log";
-import { isPrMerged, prNumberOf } from "./launch-after";
+import { evaluateLaunchAfter, isPrMerged, prerequisiteMembers, prNumberOf } from "./launch-after";
+import type { WatchDependency } from "../shared/task-watch-obligations";
 import { runLockLive } from "./harness/lock";
 import { DEV3_HOME } from "./paths";
 import { harnessConversationKey } from "../shared/harness-chats";
@@ -64,9 +65,10 @@ export interface TaskWatchSnapshotParams {
 	muted?: ReadonlySet<string>;
 	includeMuted?: boolean;
 	/** Called once the parent is resolved, so memory is read for exactly that task; overrides followed/muted. */
-	watchMemory?: (parentTaskId: string) => Promise<{ followed: ReadonlyArray<{ projectId: string; taskId: string }>; muted: ReadonlySet<string> }>;
+	watchMemory?: (parentTaskId: string) => Promise<{ followed: ReadonlyArray<{ projectId: string; taskId: string }>; muted: ReadonlySet<string>; dependsOn?: ReadonlyMap<string, readonly WatchTarget[]> }>;
 }
 
+type WatchTarget = { projectId: string; taskId: string };
 type Board = { project: Project; tasks: Task[] };
 
 async function resolveParent(ref: string, projectId: string | undefined, boards: Board[]): Promise<{ project: Project; task: Task }> {
@@ -181,6 +183,35 @@ function observe(
 	};
 }
 
+/**
+ * What a watched task waits for: the parent's memo, then its own armed "start after" condition. States come from the
+ * boards alone; a dependency no board holds any more is `gone`, never assumed done.
+ */
+function dependenciesOf(board: Board, task: Task, memo: readonly WatchTarget[], boards: Board[], readerProjectId: string): WatchDependency[] {
+	const refOf = (project: Project, seq: number) => refUri({ kind: "task", number: seq, project: project.id === readerProjectId ? undefined : projectRefQualifier(project.id) });
+	const named = memo.map(({ projectId, taskId }): WatchDependency => {
+		for (const { project, tasks } of boards) {
+			const on = tasks.find((each) => each.id === taskId);
+			if (!on) continue;
+			const state = on.status === "completed" ? "done" : on.status === "cancelled" ? "cancelled" : isPrMerged(on) ? "merged" : "open";
+			return { ref: refOf(project, on.seq), state, via: "memo" };
+		}
+		return { ref: `seq:${projectId.slice(0, 8)}/0`, state: "gone", via: "memo" };
+	});
+	const after = task.launchAfter;
+	if (!after) return named;
+	const ref = refOf(board.project, after.seq);
+	if (named.some((dependency) => dependency.ref === ref)) return named;
+	const verdict = evaluateLaunchAfter(after, prerequisiteMembers(after, board.tasks)).kind;
+	return [...named, { ref, state: verdict === "fire" ? "done" : verdict === "abandon" ? "cancelled" : "open", via: "start-after" }];
+}
+
+/** The same for one task, for a memo write's answer. Never writes. */
+export async function watchDependenciesFor(project: Project, task: Task, memo: readonly WatchTarget[], readerProjectId: string): Promise<WatchDependency[]> {
+	const boards = await allBoards();
+	return dependenciesOf(boards.find((board) => board.project.id === project.id) ?? { project, tasks: [task] }, task, memo, boards, readerProjectId);
+}
+
 /** The one snapshot builder: `list --json`, the native tool and wake all read this. Never writes. */
 export async function loadTaskWatchSnapshot(params: TaskWatchSnapshotParams): Promise<TaskWatchSnapshot> {
 	const now = params.now ?? Date.now();
@@ -231,8 +262,13 @@ export async function loadTaskWatchSnapshot(params: TaskWatchSnapshotParams): Pr
 	const messages = messageIndex([...logProjects.values()], parentIds);
 	const approvals = approvalsByTask();
 
-	const items: TaskWatchItem[] = sortWatchItems(visible.map(({ project, task, relation }) =>
-		deriveWatchItem(observe(project, task, relation, parentProject.id, sizes, approvals, messages), PROCESS_STARTED_AT)));
+	const items: TaskWatchItem[] = sortWatchItems(visible.map(({ project, task, relation }) => {
+		const item = deriveWatchItem(observe(project, task, relation, parentProject.id, sizes, approvals, messages), PROCESS_STARTED_AT);
+		const memo = remembered?.dependsOn?.get(`${project.id}:${task.id}`) ?? [];
+		if (item.closed || (!memo.length && !task.launchAfter)) return item;
+		const board = boards.find((each) => each.project.id === project.id) ?? { project, tasks: [task] };
+		return { ...item, dependencies: dependenciesOf(board, task, memo, boards, parentProject.id) };
+	}));
 
 	const limits: string[] = [];
 	if (now - PROCESS_STARTED_AT < 30 * 60_000) {

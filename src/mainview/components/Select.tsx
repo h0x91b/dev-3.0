@@ -22,6 +22,12 @@ export interface SelectOption {
 	/** Draws a separator above this option (e.g. before a trailing action). Like
 	 *  `section`, it is not a row: keyboard navigation and indices skip it. */
 	divider?: boolean;
+	/** Stays listed whatever the filter query, e.g. a trailing action that is the
+	 *  way to get what the query did not find. */
+	alwaysShow?: boolean;
+	/** Extra text the filter matches besides the label, such as a caption the row
+	 *  displays next to it. */
+	searchText?: string;
 }
 
 /** Substring match that ignores case and separators, so "xhigh" finds "X-High". */
@@ -83,7 +89,7 @@ interface ListboxProps {
 	onHover: (index: number) => void;
 	onPick: (index: number) => void;
 	onDismiss: () => void;
-	/** Shown in place of rows when there are none. */
+	/** Shown above the rows when only `alwaysShow` rows, or none, are left. */
 	emptyLabel?: string;
 	/** Filter field rendered inside the panel; focus lives on it while open. */
 	search?: {
@@ -189,6 +195,9 @@ function SelectListbox({
 
 	const rows = (
 		<>
+			{options.every((o) => o.alwaysShow) && emptyLabel && (
+				<div className="px-3 py-2 text-sm text-fg-muted">{emptyLabel}</div>
+			)}
 			{options.map((opt, index) => {
 				const isSelected = opt.value === value;
 				const isActive = index === activeIndex;
@@ -259,13 +268,10 @@ function SelectListbox({
 					</Fragment>
 				);
 			})}
-			{options.length === 0 && emptyLabel && (
-				<div className="px-3 py-2 text-sm text-fg-muted">{emptyLabel}</div>
-			)}
 		</>
 	);
 
-	const panelClass = `bg-overlay border border-edge-active rounded-lg shadow-xl shadow-black/50 origin-top ${
+	const panelClass = `glass-float border border-edge-active rounded-lg shadow-xl shadow-black/50 origin-top ${
 		reducedMotion ? "" : "transition-[opacity,transform] duration-150"
 	} ${entered ? "opacity-100 scale-100" : "opacity-0 scale-[0.98]"}`;
 	// `grow`: the trigger's width is a floor, not the width. A dropdown narrower
@@ -416,8 +422,11 @@ function Select({
 		? { value, label: value, custom: true }
 		: undefined;
 	const trimmed = query.trim();
-	const matchText = (o: SelectOption) => (matchOn === "label" ? o.label : `${o.label} ${o.value}`);
-	const filtered = withSearch && trimmed ? options.filter((o) => looseIncludes(matchText(o), trimmed)) : options;
+	// Each field on its own: joined, "sope" would find "Opus" + "OpenRouter" across the seam.
+	const textMatches = (o: SelectOption, needle: string) =>
+		[o.label, matchOn === "label" ? undefined : o.value, o.searchText].some((f) => !!f && looseIncludes(f, needle));
+	const matches = (o: SelectOption, needle: string) => !!o.alwaysShow || textMatches(o, needle);
+	const filtered = withSearch && trimmed ? options.filter((o) => matches(o, trimmed)) : options;
 	const typedIsNew = !!(allowCustom && trimmed) &&
 		!options.some((o) => o.value === trimmed || o.label.toLowerCase() === trimmed.toLowerCase());
 	const rowOptions: SelectOption[] = [
@@ -433,16 +442,19 @@ function Select({
 	/** Row to highlight for a fresh query: a creatable list highlights nothing
 	 *  unless `preferPrefixMatch` finds a row the query names. */
 	function typingActiveIndex(q: string): number {
-		if (!allowCustom) return 0;
-		if (!preferPrefixMatch) return -1;
 		const needle = q.trim().toLowerCase();
-		const rows = withSearch && needle ? options.filter((o) => looseIncludes(matchText(o), needle)) : options;
+		const rows = withSearch && needle ? options.filter((o) => matches(o, needle)) : options;
+		// Only a row the query names is highlighted: Enter never runs one merely kept by `alwaysShow`.
+		if (!allowCustom) return needle ? rows.findIndex((o) => textMatches(o, needle)) : rows.findIndex((o) => !o.alwaysShow);
+		if (!preferPrefixMatch) return -1;
 		const names = (o: SelectOption) => [o.value.toLowerCase(), o.label.toLowerCase()];
 		const exact = rows.findIndex((o) => names(o).includes(needle));
 		return exact >= 0 ? exact : rows.findIndex((o) => names(o).some((n) => n.startsWith(needle)));
 	}
 
 	const seeding = useRef(false);
+	/** The seed typed so far, which `query` state has not caught up with mid-burst. */
+	const seedText = useRef("");
 	useEffect(() => {
 		seeding.current = false;
 	}, [open]);
@@ -455,25 +467,29 @@ function Select({
 		onOpen?.();
 	}
 
-	function commitOption(index: number) {
+	/** Returns false when there was no row to commit, so the list stays open. */
+	function commitOption(index: number): boolean {
 		const opt = rowOptions[index];
-		if (!opt) return;
+		if (!opt) return false;
 		setOpen(false);
 		if (opt.disabled) {
 			onOptionDisabledClick?.(opt.value);
-			return;
+			return true;
 		}
 		onChange(opt.value);
+		return true;
 	}
 
-	function commitFromQuery() {
+	function commitFromQuery(): boolean {
 		// Nothing was arrowed to: take what the user typed when it is a value
 		// of its own, and only otherwise fall back to the first row. Loose
 		// matching means "5.5" still lists the shipped "5", and committing
 		// that instead of the typed amount silently changes the value.
 		const typedRow = typedIsNew ? rowOptions.findIndex((o) => o.custom && o.value === trimmed) : -1;
-		const fallback = typedRow >= 0 ? typedRow : 0;
-		commitOption(activeIndex >= 0 ? activeIndex : fallback);
+		const fallback = typedRow >= 0
+			? typedRow
+			: rowOptions.findIndex((o) => (trimmed ? textMatches(o, trimmed) : !o.alwaysShow));
+		return commitOption(activeIndex >= 0 ? activeIndex : fallback);
 	}
 
 	function handleInlineChange(text: string) {
@@ -529,8 +545,8 @@ function Select({
 				return;
 			case "Enter":
 				e.preventDefault();
-				commitFromQuery();
-				buttonRef.current?.focus();
+				// Nothing to pick: the list stays open, so typing stays in its field.
+				if (commitFromQuery()) buttonRef.current?.focus();
 				return;
 			case "Tab":
 				setOpen(false);
@@ -572,13 +588,16 @@ function Select({
 					if (open) return;
 					e.preventDefault();
 					// Keys landing before the panel's field takes focus extend the seed instead of replacing it.
-					if (seeding.current) setQuery((q) => q + e.key);
-					else {
+					if (seeding.current) {
+						seedText.current += e.key;
+						setQuery((q) => q + e.key);
+					} else {
 						seeding.current = true;
+						seedText.current = e.key;
 						openList();
 						setQuery(e.key);
 					}
-					setActiveIndex(allowCustom ? -1 : 0);
+					setActiveIndex(allowCustom ? -1 : typingActiveIndex(seedText.current));
 					return;
 				}
 				const match = rowOptions.findIndex((o) => o.label.toLowerCase().startsWith(e.key.toLowerCase()));
@@ -725,7 +744,7 @@ function Select({
 					onHover={setActiveIndex}
 					onPick={commitOption}
 					onDismiss={closeList}
-					emptyLabel={withSearch ? emptyLabel : undefined}
+					emptyLabel={withSearch && (trimmed || rowOptions.length === 0) ? emptyLabel : undefined}
 					search={withSearch && !inline ? {
 						query,
 						placeholder: searchPlaceholder ?? "Filter…",

@@ -2,6 +2,11 @@
 
 Extended on 2026-12-21 by `decisions/2026/12/21/steer-agent-messages-into-running-turn.md`: other agents' messages now steer a running turn too, instead of waiting for it to end.
 
+Extended on 2026-12-22: with no run, Tab sends the draft through the same `send()` as Enter. It shares the
+`harness-queue` binding, because two ids on one key would conflict and a remap would split them. A held key acts once
+(`pressSpent` in `HarnessComposer.tsx`): after a send the stashed draft returns to the box, and a run this view missed
+hands the draft back, so an auto-repeat would send or queue a message nobody asked for.
+
 ## Context
 
 The user asked for Codex's model: Enter while the agent works steers the running turn, Tab queues for after it. The

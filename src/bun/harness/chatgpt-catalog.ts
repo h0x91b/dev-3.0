@@ -11,6 +11,8 @@
  * Decision: `decisions/2026/12/18/harness-account-models.md`.
  */
 
+import { CHATGPT_ASTRA_ID, CHATGPT_ASTRA_WINDOW } from "../../shared/harness-context-limits";
+
 export const CODEX_PROVIDER = "openai-codex";
 export const OPENAI_PROVIDER = "openai";
 
@@ -30,7 +32,10 @@ const JWT_CLAIM_PATH = "https://api.openai.com/auth";
 export interface ChatgptModel {
 	slug: string;
 	displayName: string;
+	/** The window the backend suggests. */
 	contextWindow?: number;
+	/** The largest window it says the model takes, where it says so. */
+	maxContextWindow?: number;
 	/**
 	 * The backend's `input_modalities`, as it sent them. Its "audio" is not what a subscription token may send: on the
 	 * ChatGPT-subscription route `/v1/responses` refuses audio input (400 `subscription_sharing_unsupported_capability`),
@@ -81,10 +86,10 @@ export const CHATGPT_CATALOG_SOURCES: readonly ChatgptCatalogSource[] = [
  */
 export function catalogFailureReason(error: unknown): string {
 	const message = error instanceof Error ? error.message : "";
-	const status = message.match(/^ChatGPT model list: (HTTP \d{3})$/);
+	const status = message.match(/^(?:ChatGPT|Anthropic) model list: (HTTP \d{3})$/);
 	if (status) return status[1];
-	if (message === "ChatGPT model list: no models array") return "unexpected answer";
-	if (message === "ChatGPT model list: the account has no usable sign-in") return "no usable sign-in";
+	if (message === "ChatGPT model list: no models array" || message === "Anthropic model list: no data array") return "unexpected answer";
+	if (/^(?:ChatGPT|Anthropic) model list: the account has no usable sign-in$/.test(message)) return "no usable sign-in";
 	return error instanceof Error ? error.name : typeof error;
 }
 
@@ -97,12 +102,15 @@ export function parseChatgptModels(body: unknown): ChatgptModel[] {
 		if (!entry || typeof entry.slug !== "string" || !entry.slug) continue;
 		// `hide` and `none` are models the account must not be offered (codex-rs `ModelVisibility`).
 		if (entry.visibility !== "list") continue;
-		const contextWindow = typeof entry.context_window === "number" && entry.context_window > 0 ? entry.context_window : undefined;
+		const positive = (value: unknown) => (typeof value === "number" && value > 0 ? value : undefined);
+		const contextWindow = positive(entry.context_window);
+		const maxContextWindow = positive(entry.max_context_window);
 		const modalities = Array.isArray(entry.input_modalities) ? entry.input_modalities.filter((m): m is string => typeof m === "string") : null;
 		out.push({
 			slug: entry.slug,
 			displayName: typeof entry.display_name === "string" && entry.display_name ? entry.display_name : entry.slug,
 			...(contextWindow ? { contextWindow } : {}),
+			...(maxContextWindow ? { maxContextWindow } : {}),
 			// An empty list says nothing: read like a missing one, never as "text only".
 			...(modalities?.length ? { inputModalities: modalities } : {}),
 		});
@@ -169,6 +177,12 @@ function inputFor(entry: ChatgptModel, base: CatalogModel, known: boolean): { in
 	return { input: image ? ["text", "image"] : ["text"] };
 }
 
+/** GPT-6.3 Astra runs dev3's own window, unless the backend names a lower maximum; every other model the listed one. */
+function windowFor(id: string, listed: ChatgptModel | null): { contextWindow?: number } {
+	if (id === CHATGPT_ASTRA_ID) return { contextWindow: Math.min(CHATGPT_ASTRA_WINDOW, listed?.maxContextWindow ?? CHATGPT_ASTRA_WINDOW) };
+	return listed?.contextWindow ? { contextWindow: listed.contextWindow } : {};
+}
+
 /**
  * The provider's model list: with `live`, exactly the models the account may use, in the backend's order; without it,
  * pi's built-ins plus the floor. Null when nothing would change, so pi's provider stays untouched.
@@ -182,7 +196,8 @@ export function chatgptProviderModels(builtin: readonly CatalogModel[], live: re
 			id: floor.id,
 			name: floor.name,
 		}));
-		return extra.length > 0 ? [...builtin, ...extra] : null;
+		const all = [...builtin, ...extra].map((model) => ({ ...model, ...windowFor(model.id, null) }));
+		return extra.length > 0 || byId.has(CHATGPT_ASTRA_ID) ? all : null;
 	}
 	const floorById = new Map(CHATGPT_FLOOR_MODELS.map((floor) => [floor.id, floor]));
 	const models: CatalogModel[] = [];
@@ -194,7 +209,7 @@ export function chatgptProviderModels(builtin: readonly CatalogModel[], live: re
 			...base,
 			id: entry.slug,
 			name: byId.has(entry.slug) ? base.name : entry.displayName,
-			...(entry.contextWindow ? { contextWindow: entry.contextWindow } : {}),
+			...windowFor(entry.slug, entry),
 			...inputFor(entry, base, byId.has(entry.slug)),
 		});
 	}
@@ -219,6 +234,10 @@ interface ProviderCatalogState {
 
 /** One account's fetched lists, by provider id. */
 export type ChatgptCatalogState = Record<string, ProviderCatalogState>;
+
+/** The largest window the account's own list names for a model; undefined when it names none or was never read. */
+export const listedMaxWindow = (state: ChatgptCatalogState, provider: string, id: string): number | undefined =>
+	state[provider]?.cache?.models.find((model) => model.slug === id)?.maxContextWindow;
 
 async function applySource(
 	runtime: CatalogRuntime,

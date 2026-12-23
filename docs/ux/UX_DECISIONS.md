@@ -10,6 +10,10 @@ reasoning (48 of 50 dates), so the record wins and this file stays an index. Wri
 in full only while no record exists — the case for 84 below, whose reasoning lives nowhere
 else, so never compact them by deleting it.
 
+2026-12-22 — Asleep, a dev3 chat shows a card and Send reads Wake and send. Record `user-send-wakes-a-hibernated-chat`.
+
+2026-12-22 — Draft pastes edit in the attachment popup. Record `edit-pasted-text-in-the-attachment-popup`.
+
 2026-12-21 — Built-in harness = "dev3 Agent"; own Agents section. Record `dev3-agent-user-facing-name`.
 
 2026-12-21 — Chat tabs share a task, with explicit primary selection so browsing cannot redirect messages. Bible §5, yaml `harness_conversation`, record `same-task-harness-chats`.
@@ -50,8 +54,6 @@ Bible §4/§5 `command_palette`, yaml `command_palette`: one `GoToPalette` with 
 ## 2026-10-08 — Agent toast card opens the sender; toasts ignore stray clicks
 
 Bible §5.7: card → sender (inert without one), traffic only via its action; any toast ignores pointer navigation for 600 ms after appearing or moving, and a replacing agent toast keeps its slot. Why: decisions/2026/10/08/agent-message-toast-card-opens-the-sender.md.
-
-2026-10-02 — Agent toast names every destination (card → traffic, superseded 2026-10-08). Why: decisions/2026/10/02/agent-message-toast-names-every-destination.md.
 
 2026-09-25 — Clips play inside the image viewer (yaml `task_image_viewer`). Why: decisions/2026/09/25/show-video-additive-shared-videos-field.md, decisions/2026/10/27/show-media-replaces-show-video.md.
 
@@ -139,7 +141,7 @@ One round floating button over the canvas, only while that pane is scrolled up, 
 ## 2026-08-22 — Blast-radius copy is not an info icon; the nav budget is 8, spent
 - **Rule:** a dialog acting on the user's own files or remotes states what dev3 writes, where, and what it pushes — bible §10, §4/§9. **Why:** `decisions/2026/08/22/blast-radius-copy-is-not-an-info-icon.md`.
 
-2026-08-22 — First run advertises help mode; the tour ban is lifted: the header `?` rests highlighted on `dashboard`/`project`/`task`/`project-settings` until help mode is opened once; the first-run panel takes the stats card's slot rather than adding one; an empty state may not name a control its column lacks; no tips at zero tasks. Bible §5.4a, §5.4, §10; tours are now §5.4b. Why: decisions/2026/08/22/first-run-advertises-help-mode.md.
+2026-08-22 — First run advertises help mode: the header `?` stays highlighted until help mode is opened once; the first-run panel takes the stats card's slot. Bible §5.4a, §5.4, §10. `first-run-advertises-help-mode`.
 
 2026-08-21 — Prompt presets share one picker under the description: preamble-injecting task types (Coordinator, PR review) live in one `Task type` radiogroup under the description, never as scattered toggles — `CreateTaskModal.tsx`. Why: decisions/2026/08/21/coordinator-task-type-preset.md.
 
@@ -752,17 +754,21 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-12 — Harness conversation replaces the terminal slot; one docked composer (bible §5).
 2026-12-12 — dev3 harness: Accounts block + HarnessSignInModal (Own harness on); `dev3-harness-account-kind`.
 2026-12-12 — dev3 is one Harness entry in the Launch dialog, second in the list, hidden (not disabled) while Own harness is off; Mode = approval policy, account row = its own harness accounts, no "Runs in" on New Task. Why: one launch pipeline; `decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`.
-2026-12-18 — dev3 composer: one settings chip (model + context %) replaces the account/model line; popover = model, effort slider (Default = reset), account switcher, text size. Rejected: separate model/effort controls, a usage notice. `harness-composer-settings-chip`, `chat-account-switch`.
-2026-12-21 — dev3 chat text size: A−/100%/A+ in the settings chip + ⇧⌘P; 15px mono prose, 13px tools; tool frames fit shown content from 48rem. Rejected: toolbar, Settings, CSS zoom.
+2026-12-18 — dev3 composer: one settings chip (model + context %) replaces the account/model line; popover = model, effort slider (Default = reset), one Context limits row opening its editor in place (12-22), account, text size. Rejected: separate controls, four limit rows. `harness-composer-settings-chip`, `context-limits-in-tokens-for-every-chat`.
+2026-12-21 — dev3 chat text size: A−/100%/A+ in the settings chip + ⇧⌘P; 15px prose, 13px tools. Rejected: toolbar, Settings.
 2026-12-12 — Harness UI slots: extension panels = ⇧⌘P-only dock tabs. Rejected: a strip by the composer. `harness-ui-plugin-slots`.
 2026-12-16 — Requests bundled in one CLI call (`--task a,b,c`) share one checklist modal, per-row exclude; unbundled keep the pager. `batch-agent-approvals`.
 2026-12-16 — Agent confirms waiting together share one dialog: pager `N of M`, ‹ › and ←/→, answering shows the next in place. Rejected: a list, a bulk accept. `stack-agent-requests-in-one-dialog`.
 2026-12-16 — A `#N` naming another task in app copy is a link; following it never answers an agent ask (bible §10). Why: `decisions/2026/12/16/task-numbers-in-app-copy-are-links.md`.
-2026-12-17 — Media viewer annotating is on by default; its switch, marker tools and Comments toggle sit in a strip between the chrome and the stage, never over the picture (a ring on the stage marks it on). Rejected: a tool rail on the stage, header icons, a tip. `media-annotate-on-by-default`.
+2026-12-17 — Media viewer annotating is on by default, its tools in a strip above the stage, never over the picture. Record `media-annotate-on-by-default`.
 2026-12-18 — A dev3 conversation's side panels are the task dock: Session tab first and unclosable, `+` lists built-ins, Hide/⌘\ with a Show pill. Rejected: a new inspector column. `harness-side-panels-are-the-task-dock`.
-2026-12-18 — A dev3 conversation's waiting decisions (ask_user, parked calls) dock above the composer, one at a time, a tab each; the stream keeps a one-line marker, answered ones stay inline as records. Rejected: inline cards that scroll away, the Session tab alone. `harness-side-panels-are-the-task-dock`.
-2026-12-19 — Two or more merged-branch asks share one checklist grouped by project: Complete ticked (one chime), the rest Not now except never-ticked late rows, which keep asking; nothing autofocused; `I'll complete it myself` in a row menu; a lone ask keeps the single dialog. Rejected: paging them, folding them into the agent batch. `batch-merged-completion-offers`.
-2026-12-20 — A bulk start or wake (`--task a,b,c --status in-progress`, `task wake`) never joins the batch checklist: each task gets its own launch dialog (agent, harness, account), labelled "Task N of M"; the next opens once the previous is declined or has started. `bulk-start-asks-one-launch-dialog-at-a-time`.
+2026-12-18 — A dev3 conversation's waiting decisions (ask_user, parked calls) dock above the composer, tabbed; the stream keeps a marker, then a record. Rejected: inline cards that scroll away. `harness-side-panels-are-the-task-dock`.
+2026-12-19 — Two or more merged-branch asks share one checklist grouped by project: Complete ticked (one chime), the rest Not now except never-ticked late rows, which keep asking; nothing autofocused; `I'll complete it myself` in a row menu; a lone ask keeps its dialog. Rejected: paging, the agent batch. `batch-merged-completion-offers`.
+2026-12-20 — A bulk start or wake (`--task a,b,c --status in-progress`, `task wake`) asks one launch dialog per task ("Task N of M"), never the batch checklist. `bulk-start-asks-one-launch-dialog-at-a-time`.
 2026-12-21 — MCP servers: Settings → Extensions section (Own harness on); on only via a consent naming source and exact target, Cancel focused; add/import/on desktop-only; failures are a note under the turn. `harness-mcp-servers`.
 2026-12-18 — The free-hand marker (D) keeps its line-width choice (3 presets, [ ]) and Undo inside the Annotate strip, shown only while they apply (free-hand chosen / a draft has markers). Rejected: a slider, a floating palette on the stage. `freehand-marker-polyline`.
-2026-12-21 - Context tab: fixed, read-only, after Session; rows expand in place; an instruction file opens the file preview, a skipped link names its target, never opens. Rejected: + only, own modal.
+2026-12-22 - Context tab: fixed, after Session; skill/MCP controls for this chat apply on next Send: undo, cache cost shown. Approval stays in Settings, limits in the chip. `harness-context-choices`.
+2026-12-22 — Inline task button: a dev3 reply card sends its shown text to a dev3 chat or any terminal agent as the user, one button; copy only on failure. No "send anyway". Rejected: the dock. `inline-task-message-button`.
+2026-12-22 — `Discuss inline` on a reply's text: a margin card (under the block when narrow), answers only there, Resolve folds it to a marker. Rejected: in the stream, a side panel. `margin-discussions`.
+2026-12-22 — Docked questions: also a sheet or picture choice, ≤65%. `question-sheets-and-pictures`.
+2026-12-22 — User profile: own Settings category; each agent change is one toast opening it. Rejected: a confirm queue. `profile-notice-level-scale`.

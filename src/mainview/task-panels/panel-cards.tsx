@@ -4,7 +4,7 @@ import { useT } from "../i18n";
 
 export function Section({ title, meta, testId, children }: { title: string; meta?: string; testId: string; children: React.ReactNode }) {
 	return (
-		<section className="harness-session-card rounded-xl bg-base/50 px-3.5 py-3 shadow-[0_0_0_1px_rgb(var(--border-default)/0.55)]" data-testid={testId}>
+		<section className="rounded-xl bg-glass-card px-3.5 py-3 shadow-[0_0_0_1px_rgb(var(--border-default)/0.55)]" data-testid={testId}>
 			<div className="mb-2 flex items-baseline gap-2">
 				<h3 className="min-w-0 flex-1 truncate text-micro font-bold uppercase tracking-[0.07em] text-fg-2">{title}</h3>
 				{meta && <span className="flex-shrink-0 text-micro text-fg-3">{meta}</span>}
@@ -30,7 +30,7 @@ export function FailedLine({ message, onRetry }: { message: string; onRetry: () 
 export function DisclosureSection({ title, meta, testId, open, onToggle, children }: { title: string; meta?: string; testId: string; open: boolean; onToggle: () => void; children: React.ReactNode }) {
 	const bodyId = `${testId}-body`;
 	return (
-		<section className="harness-session-card rounded-xl bg-base/50 px-3.5 py-3 shadow-[0_0_0_1px_rgb(var(--border-default)/0.55)]" data-testid={testId}>
+		<section className="rounded-xl bg-glass-card px-3.5 py-3 shadow-[0_0_0_1px_rgb(var(--border-default)/0.55)]" data-testid={testId}>
 			<button
 				type="button"
 				onClick={onToggle}

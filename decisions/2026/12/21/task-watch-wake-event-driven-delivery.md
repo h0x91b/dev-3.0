@@ -1,5 +1,9 @@
 # Task Watch wake: event-driven, delivered-once notices to opted-in coordinators
 
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/coordinator-obligations-digest.md`: a due next check now waits for a snooze to end and is silenced by a hold on the user, the due timer sleeps in chunks, a turn's end re-evaluates, and a failed hand-over is retried a few times.
+
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/ask-user-async-by-default.md`: an open `ask_user` question no longer holds a wake back from a dev3 conversation; a parked approval and a stopped queue still do.
+
 ## Context
 
 Coordinators lose track of children whose agent stopped, that sit in review without a report, or whose PR merged while the task stays open. The brief ruled out periodic model calls, GitHub polling, launching or waking agents, automatic lifecycle moves, typing into prompts and repeated reminders.

@@ -126,7 +126,7 @@ export default function UpdateReadyPopover({
 	// that describes the build on offer. A manifest without one renders exactly as before.
 	const { core, channel, sha } = parseDisplayVersion(version);
 	return (
-		<div className="w-72 bg-overlay border border-edge rounded-xl shadow-2xl p-4 space-y-3">
+		<div className="w-72 glass-float border border-edge rounded-xl shadow-2xl p-4 space-y-3">
 			<div className="flex items-center gap-2">
 				<UpdateReadyIcon className="w-5 h-5 text-accent flex-shrink-0" />
 				<div>

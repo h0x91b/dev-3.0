@@ -6,6 +6,7 @@ const store = vi.hoisted(() => ({
 	approve: vi.fn(async () => ({})),
 	disable: vi.fn(async () => undefined),
 	remove: vi.fn(async () => undefined),
+	discover: vi.fn(async () => ({ found: [], unreadable: [] })),
 	importCandidates: vi.fn(async () => ({ candidates: [], unreadable: [] })),
 	importServers: vi.fn(async () => []),
 }));
@@ -19,10 +20,12 @@ describe("MCP server handlers from a remote session (D12)", () => {
 		const server = { name: "x", transport: "http" as const, url: "https://example.com/mcp", headers: [] };
 		await expect(runAsRemoteRpc(() => handlers.saveHarnessMcpServer({ server }))).rejects.toThrow(/desktop app only/);
 		await expect(runAsRemoteRpc(() => handlers.approveHarnessMcpServer({ name: "x", hash: "h" }))).rejects.toThrow(/desktop app only/);
+		await expect(runAsRemoteRpc(() => handlers.discoverHarnessMcpServers())).rejects.toThrow(/desktop app only/);
 		await expect(runAsRemoteRpc(() => handlers.listHarnessMcpImports())).rejects.toThrow(/desktop app only/);
 		await expect(runAsRemoteRpc(() => handlers.importHarnessMcpServers({ keys: ["cursor:x"] }))).rejects.toThrow(/desktop app only/);
 		expect(store.save).not.toHaveBeenCalled();
 		expect(store.approve).not.toHaveBeenCalled();
+		expect(store.discover).not.toHaveBeenCalled();
 		expect(store.importCandidates).not.toHaveBeenCalled();
 		expect(store.importServers).not.toHaveBeenCalled();
 	});

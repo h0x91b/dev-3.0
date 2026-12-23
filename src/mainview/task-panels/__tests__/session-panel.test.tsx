@@ -1,3 +1,4 @@
+import { CONTEXT_BUDGET_EVENT } from "../../harness/useHarnessConversation";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Context } from "cordis";
 import type { ReactNode } from "react";
@@ -36,7 +37,7 @@ const APPROVAL = {
 function conversation(overrides: Partial<HarnessConversation> = {}): HarnessConversation {
 	return {
 		messages: [],
-		truncated: false,
+		truncated: false, sessionId: "session-1",
 		runningRunId: null,
 		runningMessage: null,
 		runStarts: {},
@@ -45,7 +46,7 @@ function conversation(overrides: Partial<HarnessConversation> = {}): HarnessConv
 		newerVersion: false,
 		queued: 0,
 		queue: { items: [], together: true, held: false, waitsFor: null },
-		question: null,
+		questions: { open: [], settled: [] },
 		approval: null,
 		extensionFailure: null,
 		unsentTurn: null,
@@ -95,7 +96,7 @@ describe("Session panel", () => {
 	it("lists what waits on the user and brings the approval card into focus without arming Run", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({
 			approval: APPROVAL,
-			question: { toolCallId: "q1", question: "Which fix should I ship?", options: [] } as unknown as HarnessConversation["question"],
+			questions: { open: [{ id: "q1", toolCallId: "q1", question: "Which fix should I ship?", options: [] }], settled: [] },
 			queued: 2,
 			runningRunId: "r1",
 		}));
@@ -139,14 +140,14 @@ describe("Session panel", () => {
 	});
 
 	it("brings the waiting question into focus, not an earlier answered one", async () => {
-		const old: HarnessQuestion = { toolCallId: "q-old", question: "Old question?", options: ["Yes", "No"] };
-		const waiting: HarnessQuestion = { toolCallId: "q-new", question: "Which fix should I ship?", options: ["A", "B"] };
-		request.getHarnessConversation.mockResolvedValue(conversation({ question: waiting }));
+		const old: HarnessQuestion = { id: "q-old", toolCallId: "q-old", question: "Old question?", options: ["Yes", "No"] };
+		const waiting: HarnessQuestion = { id: "q-new", toolCallId: "q-new", question: "Which fix should I ship?", options: ["A", "B"] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ questions: { open: [waiting], settled: [] } }));
 		request.getBranchStatus.mockResolvedValue(branch([]));
 		renderPanel({
 			cards: (
 				<>
-					<QuestionRecord question={old} answer="Yes" projectId="p1" taskId="t1" />
+					<QuestionRecord question={old} settled={{ outcome: "answered", answer: "Yes", at: null }} projectId="p1" taskId="t1" />
 					<QuestionCard question={waiting} onAnswer={async () => true} projectId="p1" taskId="t1" />
 				</>
 			),
@@ -160,8 +161,8 @@ describe("Session panel", () => {
 	});
 
 	it("fronts the waiting question's tab in the decision dock and focuses its card", async () => {
-		const waiting: HarnessQuestion = { toolCallId: "q-new", question: "Which fix should I ship?", options: ["A", "B"] };
-		request.getHarnessConversation.mockResolvedValue(conversation({ question: waiting }));
+		const waiting: HarnessQuestion = { id: "q-new", toolCallId: "q-new", question: "Which fix should I ship?", options: ["A", "B"] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ questions: { open: [waiting], settled: [] } }));
 		request.getBranchStatus.mockResolvedValue(branch([]));
 		const decisions = [
 			{ key: APPROVAL_DECISION, label: "Run the calls?", card: <ApprovalCard approval={APPROVAL as HarnessApproval} onDecide={async () => {}} /> },
@@ -178,15 +179,15 @@ describe("Session panel", () => {
 		expect(focused.hasAttribute("data-reveal-focus")).toBe(true);
 	});
 
-	it("takes the newest card when a provider reused the waiting question's call id", async () => {
-		const old: HarnessQuestion = { toolCallId: "call_0", question: "Old question?", options: ["Yes", "No"] };
-		const waiting: HarnessQuestion = { toolCallId: "call_0", question: "Which fix should I ship?", options: ["A", "B"] };
-		request.getHarnessConversation.mockResolvedValue(conversation({ question: waiting }));
+	it("takes the waiting card when a provider reused the waiting question's call id", async () => {
+		const old: HarnessQuestion = { id: "q-old", toolCallId: "call_0", question: "Old question?", options: ["Yes", "No"] };
+		const waiting: HarnessQuestion = { id: "q-new", toolCallId: "call_0", question: "Which fix should I ship?", options: ["A", "B"] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ questions: { open: [waiting], settled: [] } }));
 		request.getBranchStatus.mockResolvedValue(branch([]));
 		renderPanel({
 			cards: (
 				<>
-					<QuestionRecord question={old} answer="Yes" projectId="p1" taskId="t1" />
+					<QuestionRecord question={old} settled={{ outcome: "answered", answer: "Yes", at: null }} projectId="p1" taskId="t1" />
 					<QuestionCard question={waiting} onAnswer={async () => true} projectId="p1" taskId="t1" />
 				</>
 			),
@@ -197,10 +198,10 @@ describe("Session panel", () => {
 	});
 
 	it("leaves focus alone when the waiting question has no card on screen", async () => {
-		const old: HarnessQuestion = { toolCallId: "q-old", question: "Old question?", options: ["Yes", "No"] };
-		request.getHarnessConversation.mockResolvedValue(conversation({ question: { toolCallId: "q-new", question: "Which fix should I ship?", options: [] } }));
+		const old: HarnessQuestion = { id: "q-old", toolCallId: "q-old", question: "Old question?", options: ["Yes", "No"] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ questions: { open: [{ id: "q-new", toolCallId: "q-new", question: "Which fix should I ship?", options: [] }], settled: [] } }));
 		request.getBranchStatus.mockResolvedValue(branch([]));
-		renderPanel({ cards: <QuestionRecord question={old} answer="Yes" projectId="p1" taskId="t1" /> });
+		renderPanel({ cards: <QuestionRecord question={old} settled={{ outcome: "answered", answer: "Yes", at: null }} projectId="p1" taskId="t1" /> });
 
 		const row = await screen.findByTestId("session-question");
 		row.focus();
@@ -401,6 +402,36 @@ describe("Session panel", () => {
 			act(() => applyUsageEvent({ kind: "turn-stats", projectId: "p1", taskId: "t1", usage: { ...USAGE, contextTokens: 190_000 } } as never));
 			expect(card.textContent).toContain("190k of 200k · 5% left");
 			expect(screen.getByTestId("session-usage-bar").firstElementChild?.className).toContain("bg-danger");
+		});
+
+		it("measures GPT-6.3 Astra on ChatGPT against its compaction point, as the composer does", async () => {
+			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: null, choice: CHOICE } }));
+			request.getBranchStatus.mockResolvedValue(branch([]));
+			request.getHarnessUsage.mockResolvedValue({ ...USAGE, contextTokens: 189_000 });
+			request.listHarnessModels.mockResolvedValue([{ provider: "anthropic", id: "opus", contextWindow: 600_000, chatgptAstra: true, limits: { window: 600_000, cleanupAt: 350_000, compactAt: 400_000 } }]);
+			renderPanel();
+
+			const card = await screen.findByTestId("session-usage");
+			await waitFor(() => expect(card.textContent).toContain("189k of 400k · 53% until compaction"));
+			expect(screen.getByTestId("session-usage-bar").getAttribute("aria-valuenow")).toBe("47");
+			act(() => applyUsageEvent({ kind: "turn-stats", projectId: "p1", taskId: "t1", usage: { ...USAGE, contextTokens: 410_000 } } as never));
+			expect(card.textContent).toContain("410k of 400k · 0% until compaction");
+			expect(screen.getByTestId("session-usage-bar").getAttribute("aria-valuenow")).toBe("100");
+		});
+
+		it("moves to the user's own token limits at once, with no turn run", async () => {
+			const context = { standard: { target: 160_000, cleanup: 350_000, compact: 400_000, ceiling: 600_000 }, most: 600_000, mostFrom: "dev3", pi: { off: false, reserve: null } };
+			request.getHarnessConversation.mockResolvedValue(conversation({ composer: { account: null, choice: CHOICE, contextBudgets: { shared: null, chat: null } } }));
+			request.getBranchStatus.mockResolvedValue(branch([]));
+			request.getHarnessUsage.mockResolvedValue({ ...USAGE, contextTokens: 150_000, limits: { window: 600_000, cleanupAt: 350_000, compactAt: 400_000 } });
+			request.listHarnessModels.mockResolvedValue([{ provider: "anthropic", id: "opus", contextWindow: 600_000, context, limits: { window: 600_000, cleanupAt: 350_000, compactAt: 400_000 } }]);
+			renderPanel();
+
+			const card = await screen.findByTestId("session-usage");
+			await waitFor(() => expect(card.textContent).toContain("150k of 400k"));
+			const shared = { target: 100_000, cleanup: 200_000, compact: 300_000, ceiling: 600_000 };
+			act(() => void window.dispatchEvent(new CustomEvent(CONTEXT_BUDGET_EVENT, { detail: { taskId: "another", budgets: { shared, chat: null } } })));
+			expect(card.textContent).toContain("150k of 300k · 50% until compaction");
 		});
 
 		it("agrees with the composer on a context edit mid-turn: the same marked estimate, then the next measure", async () => {

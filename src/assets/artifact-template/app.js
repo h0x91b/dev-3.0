@@ -181,6 +181,7 @@
       const edge = options.edge ? options.edge.getBoundingClientRect() : box;
       panel.style.position = "fixed";
       if (options.matchWidth) panel.style.width = `${Math.round(box.width)}px`;
+      const scrolled = panel.scrollTop;
       panel.style.maxHeight = "";
       const natural = panel.getBoundingClientRect().height;
       const roomBelow = win.innerHeight - edge.bottom - gap - VIEWPORT_MARGIN;
@@ -188,6 +189,8 @@
       const flip = natural > roomBelow && roomAbove > roomBelow;
       const height = Math.min(natural, Math.max(flip ? roomAbove : roomBelow, 96));
       panel.style.maxHeight = `${Math.round(height)}px`;
+      // Measured at full height, a scrolled panel had nothing to scroll and lost its place.
+      panel.scrollTop = scrolled;
       panel.style.top = `${Math.round(flip ? edge.top - gap - height : edge.bottom + gap)}px`;
       const width = panel.getBoundingClientRect().width;
       const start = options.align === "end" ? box.right - width : box.left;
@@ -205,7 +208,10 @@
       if (!openOverlays.size || overlayFrame) return;
       overlayFrame = win.requestAnimationFrame(repositionOverlays);
     }
-    win.addEventListener("scroll", scheduleReposition, { capture: true, passive: true });
+    // A panel's own scrolling moves no anchor.
+    win.addEventListener("scroll", (event) => {
+      if ([...openOverlays.values()].some(({ anchor }) => event.target === win || event.target.contains(anchor))) scheduleReposition();
+    }, { capture: true, passive: true });
     win.addEventListener("resize", scheduleReposition);
 
     function openOverlay(panel, anchor, options = {}) {

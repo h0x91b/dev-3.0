@@ -33,11 +33,8 @@ const USER_SCROLL_EVENTS = ["wheel", "touchstart", "keydown", "pointerdown"] as 
  */
 function followGrowingAnchor(element: HTMLElement): () => void {
 	if (typeof ResizeObserver === "undefined") return () => {};
-	let first = true;
-	const observer = new ResizeObserver(() => {
-		if (first) first = false;
-		else element.scrollIntoView?.({ behavior: "smooth", block: "start" });
-	});
+	// The first call counts too: rows that arrived before the observer looked would otherwise go unseen.
+	const observer = new ResizeObserver(() => element.scrollIntoView?.({ behavior: "smooth", block: "start" }));
 	const stop = () => {
 		observer.disconnect();
 		window.clearTimeout(timer);
@@ -256,7 +253,7 @@ function GlobalSettings({
 		<SettingsControllerContext.Provider value={controller}>
 			<div className="h-full w-full flex flex-col">
 				<div className="min-h-0 flex-1 p-2 sm:p-4 md:p-6">
-					<div className="h-full min-h-0 max-w-6xl mx-auto overflow-hidden flex flex-col md:flex-row bg-raised/80 backdrop-blur-sm border border-edge/50 rounded-2xl">
+					<div className="h-full min-h-0 max-w-6xl mx-auto overflow-hidden flex flex-col md:flex-row bg-glass-panel border border-edge/50 rounded-2xl">
 						{narrow ? (
 							mobileCategory ? settingsDetail : settingsNavigation
 						) : (
@@ -355,6 +352,11 @@ function SettingsNavigation({
 									}`}
 								>
 									{t(category.labelKey)}
+									{"icon" in category && (
+										<span aria-hidden="true" className="ml-auto text-base leading-none" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>
+											{category.icon}
+										</span>
+									)}
 								</button>
 							</li>
 						))}
@@ -376,7 +378,7 @@ function SettingsSearchResults({
 }) {
 	if (groups.length === 0) {
 		return (
-			<div className="rounded-xl border border-edge bg-base/50 p-4 text-sm text-fg-3">
+			<div className="rounded-xl border border-edge bg-glass-card p-4 text-sm text-fg-3">
 				{t("settings.searchNoResults")}
 			</div>
 		);
@@ -399,7 +401,7 @@ function SettingsSearchResults({
 									key={entry.id}
 									type="button"
 									onClick={() => onSelect(entry)}
-									className="block min-h-11 w-full rounded-xl border border-edge bg-raised p-3 text-left transition-colors hover:border-accent/50 hover:bg-elevated focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+									className="block min-h-11 w-full rounded-xl border border-edge bg-glass-card p-3 text-left transition-colors hover:border-accent/50 hover:bg-glass-card-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
 								>
 									<span className="block text-sm font-semibold text-fg">
 										{t(entry.titleKey)}

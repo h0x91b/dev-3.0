@@ -1,4 +1,4 @@
-import { AGENT_PROMPT_HELD_BEHIND_PROMPT, AGENT_PROMPT_QUEUED_FOR_HARNESS } from "../../shared/agent-prompt-delivery";
+import { AGENT_PROMPT_CLAUDE_MOD, AGENT_PROMPT_HELD_BEHIND_PROMPT, AGENT_PROMPT_QUEUED_FOR_HARNESS, AGENT_PROMPT_QUEUED_IN_CLAUDE } from "../../shared/agent-prompt-delivery";
 import { requireMessageSubject } from "../../shared/agent-message-subject";
 import { cancelScheduledMessageByRef, scheduleMessage as scheduleMessageCore, sendMessageImmediately } from "../scheduled-message-scheduler";
 import {
@@ -8,12 +8,14 @@ import {
 } from "../scheduled-message-author";
 import { senderEvidenceOf } from "../sender-evidence";
 import { requireExternalSender } from "../external-senders";
-import { toScheduledMessageListing } from "../../shared/scheduled-message-listing";
+import { toReplyReminderListing, toScheduledMessageListing } from "../../shared/scheduled-message-listing";
 import { LEGACY_AGENT_HANDLE_PREFIX, chatAgentHandle, chatIdFromHandle, decodeAgentHandle } from "../../shared/agent-handle";
-import { hasChat, sendingChatId } from "../harness-sender";
-import type { AgentMessageSource, ScheduledMessageAuthor, ScheduledMessageTarget, Task } from "../../shared/types";
+import { hasChat, provenDev3Agent, senderIdentity, sendingChatId } from "../harness-sender";
+import { UNPROVEN_NOTE_ERROR, coordinatorReminderRequiredError, readReplyReminderParams } from "../../shared/reply-reminder";
+import { type ReplyReminderRequest, boundToItsAgent, ownNotes } from "../reply-reminders";
+import type { AgentMessageSource, ReplySender, ScheduledMessageAuthor, ScheduledMessageTarget, Task } from "../../shared/types";
 import { type Handler, withSenderVariant } from "./shared";
-import { messageVariantIndex, resolveAgentMessageSource, resolveTaskFromParams, withSenderAgent } from "./task-resolution";
+import { messageVariantIndex, resolveAgentMessageSource, resolveTaskAcrossProjects, resolveTaskFromParams, withSenderAgent } from "./task-resolution";
 import { absolutizeSenderPaths } from "../path-refs-agent";
 
 /**
@@ -47,6 +49,78 @@ function replyNotice(source: AgentMessageSource | null): { replyUnavailable?: st
 	return source && !source.agent && source.agentUnavailable ? { replyUnavailable: source.agentUnavailable } : {};
 }
 
+/**
+ * The sending agent, for the reminders the recipient may have set for it. Inside one task
+ * there is no `source`, so siblings are identified here, and only when it can matter.
+ */
+async function replySender(params: Record<string, unknown>, task: Task, source: AgentMessageSource | null, reminding: boolean): Promise<ReplySender | null> {
+	const claimed = typeof params.sourcePaneId === "string" && params.sourcePaneId.trim() ? { paneId: params.sourcePaneId.trim() } : {};
+	if (source) {
+		const { taskId, agent, chatId, dev3Agent } = source;
+		return { taskId, ...(agent ? { agent } : {}), ...(chatId ? { chatId } : {}), ...(dev3Agent ? { dev3Agent } : {}), ...claimed };
+	}
+	if (params.sourceTaskId !== task.id) return null;
+	const awaited = task.scheduledMessages?.some((m) => m.replyReminder?.recipient.taskId === task.id);
+	if (!reminding && !awaited && params.agentHandle == null) return null;
+	const { agentUnavailable: _why, ...identity } = await senderIdentity(task, params);
+	return { taskId: task.id, ...identity, ...claimed };
+}
+
+/**
+ * The reminder this message asks for, or null. A verified coordinator writing to another
+ * task has to choose; everyone else may. Throws before anything is sent or stored.
+ */
+async function requestedReminder(
+	params: Record<string, unknown>,
+	task: Task,
+	source: AgentMessageSource | null,
+): Promise<Omit<ReplyReminderRequest, "author" | "target"> | null> {
+	const choice = readReplyReminderParams(params);
+	if (!choice && source?.role === "coordinator" && source.taskId !== task.id) throw new Error(coordinatorReminderRequiredError());
+	if (!choice || choice.never) return null;
+	const sourceTaskId = typeof params.sourceTaskId === "string" ? params.sourceTaskId.trim() : "";
+	const found = sourceTaskId ? await resolveTaskAcrossProjects(sourceTaskId) : null;
+	if (!found) throw new Error("--remind-me-in only works from inside a task: the reminder goes to the agent that sends the message. Nothing was sent.");
+	if (found.task.id === task.id && params.agentHandle == null) {
+		throw new Error("--remind-me-in needs another agent to wait for. To wake yourself use --in or --at. Nothing was sent.");
+	}
+	return { ...found, delayMs: choice.delayMs, ...(choice.note ? { note: choice.note } : {}) };
+}
+
+/** Bind the reminder to the agent asking for it, the way a self-reminder is bound to its author. */
+async function boundReminder(
+	params: Record<string, unknown>,
+	wanted: Omit<ReplyReminderRequest, "author" | "target">,
+	recipient: { author: ScheduledMessageAuthor | null; target?: ScheduledMessageTarget },
+): Promise<ReplyReminderRequest> {
+	const ownChat = sendingChatId(wanted.task, params);
+	const author = ownChat ? null : await captureScheduledMessageAuthor(
+		wanted.task,
+		typeof params.sourcePaneId === "string" ? params.sourcePaneId : null,
+		typeof params.sourcePid === "number" ? params.sourcePid : null,
+		senderEvidenceOf(params),
+	);
+	const toItself = (author && recipient.author?.agentProcess === author.agentProcess)
+		|| (ownChat && recipient.target?.kind === "pane" && recipient.target.paneId === chatAgentHandle(ownChat));
+	if (toItself) throw new Error("--remind-me-in needs another agent to wait for: --agent names you. Nothing was sent.");
+	if (wanted.note && !author && !ownChat && !(provenDev3Agent(wanted.task, params) && boundToItsAgent(wanted.task, { target: { kind: "agent" } }))) {
+		throw new Error(UNPROVEN_NOTE_ERROR);
+	}
+	return { ...wanted, author, ...(ownChat ? { target: { kind: "pane", paneId: chatAgentHandle(ownChat) } } : {}) };
+}
+
+/** Did a dev3 conversation of this task prove it writes to itself? Without the proof nothing vouches that no one else did. */
+function writesToItself(params: Record<string, unknown>, task: Task, source: AgentMessageSource | null): boolean {
+	if (source || params.sourceTaskId !== task.id || params.agentHandle != null) return false;
+	return provenDev3Agent(task, params) || !!sendingChatId(task, params);
+}
+
+function refuseSenderReminder(params: Record<string, unknown>): void {
+	if (params.remindInMs !== undefined || params.remindNever !== undefined || params.remindText !== undefined) {
+		throw new Error("--as-sender cannot be combined with --remind-me-in: a reminder goes to an agent inside dev3. Nothing was sent.");
+	}
+}
+
 export const messageHandlers: Record<string, Handler> = {
 	// `dev3 message "text"` (no time flag): deliver a message into the task's live
 	// agent immediately. Throws only when nothing was sent; an unconfirmed send
@@ -64,9 +138,21 @@ export const messageHandlers: Record<string, Handler> = {
 		const externalSender = params.asSender === undefined ? null : requireExternalSender(params.asSender);
 		if (externalSender && params.sourceTaskId) throw new Error("--as-sender cannot be used from inside a task worktree.");
 		if (externalSender && params.agentHandle != null) throw new Error("--as-sender cannot be combined with --agent: a sender's message goes to the task's main agent.");
+		if (externalSender) refuseSenderReminder(params);
 		const { author, target } = addressedAgent(task, params);
 		const source = externalSender ? null : await stampedSource(params, task.id, "immediate");
-		const delivery = await sendMessageImmediately(task, await absolutizeSenderPaths(text, source, project.id), target ?? null, source, { subject, author, externalSender });
+		const wanted = externalSender ? null : await requestedReminder(params, task, source);
+		const reminder = wanted ? await boundReminder(params, wanted, { author, target }) : null;
+		const from = externalSender ? null : await replySender(params, task, source, !!reminder);
+		const delivery = await sendMessageImmediately(task, await absolutizeSenderPaths(text, source, project.id), target ?? null, source, {
+			subject,
+			author,
+			externalSender,
+			fromCli: true,
+			...(from ? { from } : {}),
+			...(reminder ? { reminder } : {}),
+			...(!externalSender && writesToItself(params, task, source) ? { selfReminder: true } : {}),
+		});
 		return {
 			delivered: true,
 			status: delivery.status,
@@ -74,8 +160,12 @@ export const messageHandlers: Record<string, Handler> = {
 			...(delivery.detail === undefined ? {} : { detail: delivery.detail }),
 			...(delivery.reason === AGENT_PROMPT_HELD_BEHIND_PROMPT ? { heldBehindPrompt: true } : {}),
 			...(delivery.reason === AGENT_PROMPT_QUEUED_FOR_HARNESS ? { queuedForHarness: true } : {}),
+			...(delivery.reason === AGENT_PROMPT_QUEUED_IN_CLAUDE ? { queuedInClaude: true } : {}),
+			...(delivery.reason === AGENT_PROMPT_CLAUDE_MOD && delivery.status === "delivered" ? { takenByClaude: true } : {}),
 			...(delivery.paneId ? { paneId: delivery.paneId } : {}),
 			...(delivery.agentRole ? { agentRole: delivery.agentRole } : {}),
+			...(delivery.reminder ? { reminder: delivery.reminder } : {}),
+			...(delivery.reminderError ? { reminderError: delivery.reminderError } : {}),
 			...replyNotice(source),
 			taskId: task.id,
 			projectId: project.id,
@@ -98,6 +188,10 @@ export const messageHandlers: Record<string, Handler> = {
 			if (!live.ok) throw new Error(`Could not schedule the message — ${live.detail}.`);
 		}
 		const source = await stampedSource(params, task.id, "scheduled");
+		const wanted = await requestedReminder(params, task, source);
+		const reminder = wanted ? await boundReminder(params, wanted, { author: addressed, target }) : null;
+		// Only an explicit `--agent` can reach a sibling here: without it a self-schedule comes back to its author.
+		const from = !source && params.agentHandle != null ? await replySender(params, task, source, !!reminder) : null;
 		// An explicit `--agent` wins; otherwise only a self-reminder is bound to its
 		// author, since a message for another task is addressed to its main agent.
 		const ownChat = params.sourceTaskId === task.id ? sendingChatId(task, params) : undefined;
@@ -110,28 +204,44 @@ export const messageHandlers: Record<string, Handler> = {
 				senderEvidenceOf(params),
 			)
 			: null);
-		const updated = await scheduleMessageCore(project, task, { text: await absolutizeSenderPaths(text, source, project.id), at, source, subject, author, ...(pinned ? { target: pinned } : {}) });
+		const updated = await scheduleMessageCore(project, task, { text: await absolutizeSenderPaths(text, source, project.id), at, source, subject, author, ...(pinned ? { target: pinned } : {}), ...(from ? { from } : {}), ...(reminder ? { reminder } : {}), ...(writesToItself(params, task, source) ? { selfReminder: true } : {}) });
 		const queue = updated.scheduledMessages ?? [];
 		// Appended under the tasks-file lock, so the returned queue ends with ours.
-		const messageId = queue[queue.length - 1]?.id;
-		return { taskId: task.id, projectId: project.id, at, pending: queue.length, messageId, ...replyNotice(source) };
+		const queued = queue[queue.length - 1];
+		return {
+			taskId: task.id,
+			projectId: project.id,
+			at,
+			pending: queue.filter((m) => !m.replyReminder).length,
+			messageId: queued?.id,
+			...(reminder && queued?.startsReminder ? { reminder: { id: queued.startsReminder.messageId, startsOnDelivery: true } } : {}),
+			...replyNotice(source),
+		};
 	},
 
-	// `dev3 message --list`: the target task's pending scheduled messages, earliest first.
+	// `dev3 message --list`: the target task's pending scheduled messages, earliest first, and
+	// apart from them the reply reminders it set. A private note is shown to the agent that wrote it only.
 	"message.scheduled.list": async (params) => {
 		const { project, task } = await resolveTaskFromParams(params, { variantIndex: messageVariantIndex(params) });
+		const asksForNotes = params.sourceTaskId === task.id && task.scheduledMessages?.some((m) => m.replyReminder?.note);
+		const notes = asksForNotes ? await ownNotes(task, await senderIdentity(task, params)) : new Set<string>();
 		return {
 			taskId: task.id,
 			projectId: project.id,
 			seq: task.seq,
 			messages: toScheduledMessageListing(task.scheduledMessages ?? []),
+			...toReplyReminderListing(task.scheduledMessages ?? [], { projectId: task.projectId, notes }),
 		};
 	},
 
 	// `dev3 message --cancel <id>`: drop one pending message without delivering it.
 	"message.scheduled.cancel": async (params) => {
 		const { project, task } = await resolveTaskFromParams(params, { variantIndex: messageVariantIndex(params) });
-		const { message } = await cancelScheduledMessageByRef(project, task.id, String(params.messageId ?? ""));
-		return { taskId: task.id, projectId: project.id, cancelled: toScheduledMessageListing([message])[0] };
+		const requestedBy = typeof params.sourceTaskId === "string" ? params.sourceTaskId : undefined;
+		const { message } = await cancelScheduledMessageByRef(project, task.id, String(params.messageId ?? ""), ...(requestedBy ? [requestedBy] : []));
+		const cancelled = message.replyReminder
+			? toReplyReminderListing([message], { projectId: task.projectId, notes: new Set() }).reminders[0]
+			: toScheduledMessageListing([message])[0];
+		return { taskId: task.id, projectId: project.id, cancelled };
 	},
 };

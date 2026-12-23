@@ -111,6 +111,8 @@ describe("calls into the memory service", () => {
 			hold: { on: "user", reason: "asked" },
 		});
 		expect(watchOpFor({ action: "set", task: "seq:1", clear: ["expect", "hold", "next-check"] }, NOW)).toEqual({ kind: "set", expectation: null, nextCheck: null, hold: null });
+		expect(watchOpFor({ action: "set", task: "seq:1", dependsOn: ["seq:2"] }, NOW)).toEqual({ kind: "set", dependsOn: ["seq:2"] });
+		expect(watchOpFor({ action: "set", task: "seq:1", clear: ["depends-on"] }, NOW)).toEqual({ kind: "set", dependsOn: null });
 		expect(() => watchOpFor({ action: "list" }, NOW)).toThrow(/writes nothing/);
 	});
 

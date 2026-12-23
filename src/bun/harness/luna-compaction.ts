@@ -1,6 +1,7 @@
 import type { SessionBeforeCompactEvent } from "@earendil-works/pi-coding-agent";
 import { signedInModels } from "./account-dir";
 import { newerFirst } from "./chatgpt-catalog";
+import { fitCut, summarizeInParts, summaryTooLarge } from "./summary-parts";
 import type { ExtensionFactory, PiModule } from "./turn";
 
 type Runtime = Awaited<ReturnType<PiModule["ModelRuntime"]["create"]>>;
@@ -26,8 +27,8 @@ function restoreFiles({ branchEntries, preparation }: SessionBeforeCompactEvent)
 	for (let i = branchEntries.length - 1; i >= 0; i--) {
 		const entry = branchEntries[i];
 		if (entry.type !== "compaction") continue;
-		const details = entry.details as { dev3Luna?: unknown; readFiles?: unknown; modifiedFiles?: unknown } | undefined;
-		if (!entry.fromHook || typeof details?.dev3Luna !== "string") return;
+		const details = entry.details as { dev3Luna?: unknown; dev3Parts?: unknown; readFiles?: unknown; modifiedFiles?: unknown } | undefined;
+		if (!entry.fromHook || (typeof details?.dev3Luna !== "string" && typeof details?.dev3Parts !== "number")) return;
 		for (const [files, target] of [[details.readFiles, preparation.fileOps.read], [details.modifiedFiles, preparation.fileOps.edited]] as const) {
 			if (Array.isArray(files)) for (const file of files) if (typeof file === "string") target.add(file);
 		}
@@ -35,15 +36,30 @@ function restoreFiles({ branchEntries, preparation }: SessionBeforeCompactEvent)
 	}
 }
 
-export function lunaCompaction(pi: PiModule, runtime: Runtime, session: () => Session | undefined): ExtensionFactory {
+/**
+ * `mayExceed`: the model's window may be above what its provider really takes, so no summary request relies on it. A chat
+ * that ran on such a model may also be too large for the one it switched to; every other chat keeps pi's own requests.
+ */
+export function lunaCompaction(pi: PiModule, runtime: Runtime, session: () => Session | undefined, mayExceed: (model: { provider: string; id: string }) => boolean = () => false): ExtensionFactory {
 	return (ext) => {
 		ext.on("session_before_compact", async (event, ctx) => {
 			restoreFiles(event);
 			const live = session();
-			if (!live || !ctx.model) return;
-			const luna = newestLuna(ctx.model, runtime.getAvailableSnapshot());
-			if (!luna || luna.id === ctx.model.id || !signedInModels([luna], (id) => runtime.getProviderAuthStatus(id)).length) return;
-			const { signal, preparation, customInstructions } = event;
+			if (!live || !ctx.model || ctx.model.api === "pi-virtual") return;
+			const newest = newestLuna(ctx.model, runtime.getAvailableSnapshot());
+			const luna = newest && newest.id !== ctx.model.id && signedInModels([newest], (id) => runtime.getProviderAuthStatus(id)).length ? newest : undefined;
+			const { signal, customInstructions } = event;
+			const exceeds = mayExceed(ctx.model);
+			const large = exceeds || event.branchEntries.some((entry) => entry.type === "message" && entry.message.role === "assistant" && mayExceed({ provider: entry.message.provider, id: entry.message.model }));
+			const preparation = large ? fitCut(pi, event.preparation, event.branchEntries, ctx.model.contextWindow, exceeds) : event.preparation;
+			if (!preparation) return { cancel: true };
+			if (large && (preparation !== event.preparation || summaryTooLarge(pi, preparation, ctx.model, exceeds))) {
+				const result = await summarizeInParts(pi, preparation, luna ? [luna, ctx.model] : [ctx.model], { signal, customInstructions, thinkingLevel: live.thinkingLevel, stream: live.agent.streamFunction });
+				if (signal.aborted) return { cancel: true };
+				// Nothing worked: pi's own single summary is the last try, and its error is the one the user reads.
+				return result ? { compaction: result } : undefined;
+			}
+			if (!luna) return;
 			try {
 				// Use the session's account-bound stream. Pi still owns serialization, split turns, usage and persistence.
 				const result = await pi.compact(preparation, luna, undefined, undefined, customInstructions, signal, live.thinkingLevel,

@@ -341,6 +341,8 @@ const settings = {
 	"settings.taskOpenModeDesc": "How active tasks open when you click on them. Also affects Cmd+1..9: Split keeps the task view, Full screen switches to the board.",
 	"settings.taskOpenModeSplit": "Split view (sidebar + terminal)",
 	"settings.taskOpenModeFullscreen": "Full screen (terminal only)",
+	"settings.returnToBoardOnActiveTaskClick": "Return to the board when clicking the open task",
+	"settings.returnToBoardOnActiveTaskClickDesc": "Turn this off to stay in the task and keep typing when you click it again in Active Tasks.",
 	"settings.artifactPopup": "Open artifacts in a popup",
 	"settings.artifactPopupDesc": "Off: an HTML artifact opens in a panel docked to the right of the task terminal. On: it opens as a centred popup over the task. Try the popup if the panel makes the app freeze — it is an alternative presentation, not a fix for that freeze.",
 	"settings.artifactPopupAutoEnabled": "Artifacts now open in a popup. The last session stopped responding while an artifact was open, so dev3 switched modes — open artifact settings to switch back.",

@@ -1,8 +1,10 @@
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { plainTaskLinks } from "../components/TaskSeqLink";
 import userEvent from "@testing-library/user-event";
 import { agentRequestsHeldForInput, holdUnsolicitedDialogsForViewer } from "../unsolicited-dialog-turn";
 import App from "../App";
+import { ATTENTION_BADGES_KEY, writeAttentionBadges } from "../attention-badge-storage";
+import { resetBoardUrlForTests } from "../board-url";
 import { registerBoardViewCommandHandler, resetBoardViewCommandsForTests } from "../board-views/view-commands";
 import { MobileProvider } from "../hooks/useMobile";
 import { I18nProvider } from "../i18n";
@@ -395,6 +397,41 @@ describe("App keyboard shortcuts", () => {
 
 	afterEach(() => {
 		Object.defineProperty(globalThis, "navigator", { value: realNavigator, writable: true, configurable: true });
+	});
+
+	describe("a board named in the URL", () => {
+		const projects = ["p1", "p2"].map((id) => ({ id, name: id, path: `/tmp/${id}`, setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "2025-01-01T00:00:00Z", labels: [] }));
+		const lastRoute = (projectId: string) => vi.mocked(api.request.getLastRoute).mockResolvedValue({ route: JSON.stringify({ screen: "project", projectId, activeTaskId: "t1" }) });
+		const shown = () => screen.getByTestId("project-screen");
+
+		beforeEach(() => {
+			window.history.replaceState(null, "", "/?project=p1&view=demo%3Amain");
+			resetBoardUrlForTests();
+			vi.mocked(api.request.getProjects).mockResolvedValue(projects as never);
+		});
+		afterEach(() => {
+			vi.restoreAllMocks();
+			window.history.replaceState(null, "", "/");
+			resetBoardUrlForTests();
+		});
+
+		it("wins over the last route on a visit", async () => {
+			lastRoute("p2");
+			await renderApp();
+			expect(shown()).toHaveAttribute("data-project-id", "p1");
+		});
+
+		it("comes back to the task open on that board after a reload, but not to another project", async () => {
+			vi.spyOn(performance, "getEntriesByType").mockReturnValue([{ type: "reload" }] as never);
+			lastRoute("p1");
+			await renderApp();
+			expect(shown()).toHaveAttribute("data-active-task-id", "t1");
+			cleanup();
+			resetBoardUrlForTests();
+			lastRoute("p2");
+			await renderApp();
+			expect(shown()).toHaveAttribute("data-project-id", "p1");
+		});
 	});
 
 	describe("launch-location gate", () => {
@@ -3655,7 +3692,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 
 		async function modelOptionLabels(modelButton: HTMLButtonElement): Promise<string[]> {
 			await userEvent.click(modelButton);
-			const overlays = document.querySelectorAll(".bg-overlay.border");
+			const overlays = document.querySelectorAll(".glass-float.border");
 			const dropdown = overlays[overlays.length - 1];
 			const labels = Array.from(dropdown?.querySelectorAll("button") ?? []).map((b) => b.textContent?.trim() ?? "");
 			await userEvent.click(modelButton);
@@ -4760,6 +4797,93 @@ it("digits follow the order just chosen, before the host has stored it", async (
 					taskId: "t1", kind: "merge", branchName: "feat/replayed",
 				})));
 			});
+		});
+
+		it("adds a replayed offer bell to the restored badge without storing it", async () => {
+			const reason = "Branch merged. Is this task done?";
+			writeAttentionBadges({
+				bellCounts: new Map([["t-overflow", 1]]),
+				bellReasons: new Map([["t-overflow", ["blocked"]]]),
+				questionBells: new Map(),
+				offerBells: new Map(),
+			}, { bellCounts: new Map(), bellReasons: new Map(), questionBells: new Map(), offerBells: new Map() });
+			const stored = localStorage.getItem(ATTENTION_BADGES_KEY);
+			await withCompletionOfferStyle("inline", async () => {
+				vi.mocked(api.request.getProjects).mockResolvedValue([
+					{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+				]);
+				vi.mocked(api.request.getLastRoute).mockResolvedValue({
+					route: JSON.stringify({ screen: "project", projectId: "p1" }),
+				});
+				let answer: (choice: boolean) => void = () => {};
+				vi.mocked(offerCompletion).mockReturnValue(new Promise<boolean>((resolve) => { answer = resolve; }) as never);
+				vi.mocked(api.request.getAllProjectTasks).mockResolvedValueOnce([
+					{ projectId: "p1", tasks: [{ id: "t-overflow", status: "in-progress" }], todoCount: 0 },
+				] as never);
+
+				await renderApp();
+				await fireBranchMerged("t-overflow", "p1", "fp-restored-1");
+
+				expect(await screen.findByText(reason)).toBeInTheDocument();
+				expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-count", "2");
+				expect(localStorage.getItem(ATTENTION_BADGES_KEY)).toBe(stored);
+
+				await act(async () => answer(false));
+				await waitFor(() => expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-count", "1"));
+				expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-reasons", JSON.stringify(["blocked"]));
+			});
+		});
+
+		it("keeps one offer bell when the offer toast is evicted, and none once it settles", async () => {
+			const reason = "Branch merged. Is this task done?";
+			await withCompletionOfferStyle("inline", async () => {
+				vi.mocked(api.request.getProjects).mockResolvedValue([
+					{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+				]);
+				vi.mocked(api.request.getLastRoute).mockResolvedValue({
+					route: JSON.stringify({ screen: "project", projectId: "p1" }),
+				});
+				let answer: (choice: boolean) => void = () => {};
+				vi.mocked(offerCompletion).mockReturnValue(new Promise<boolean>((resolve) => { answer = resolve; }) as never);
+
+				await renderApp();
+				await fireBranchMerged("t-overflow", "p1", "fp-evicted-1");
+				expect(await screen.findByText(reason)).toBeInTheDocument();
+				act(() => {
+					for (let index = 1; index <= 5; index += 1) {
+						window.dispatchEvent(new CustomEvent("rpc:cliToast", {
+							detail: { taskId: "t-other", projectId: "p1", message: `Filler ${index}`, level: "info" },
+						}));
+					}
+				});
+
+				await waitFor(() => expect(screen.queryByText(reason)).not.toBeInTheDocument());
+				expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-count", "1");
+
+				await act(async () => answer(false));
+				await waitFor(() => expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-count", "0"));
+				expect(localStorage.getItem(ATTENTION_BADGES_KEY)).toBeNull();
+			});
+		});
+
+		it("drops a restored badge of a task that is no longer active", async () => {
+			writeAttentionBadges({
+				bellCounts: new Map([["t-overflow", 1]]),
+				bellReasons: new Map([["t-overflow", ["blocked"]]]),
+				questionBells: new Map(),
+				offerBells: new Map(),
+			}, { bellCounts: new Map(), bellReasons: new Map(), questionBells: new Map(), offerBells: new Map() });
+			vi.mocked(api.request.getProjects).mockResolvedValue([
+				{ id: "p1", name: "Alpha", path: "/a", setupScript: "", devScript: "", cleanupScript: "", defaultBaseBranch: "main", createdAt: "" },
+			]);
+			vi.mocked(api.request.getLastRoute).mockResolvedValue({
+				route: JSON.stringify({ screen: "project", projectId: "p1" }),
+			});
+
+			await renderApp();
+
+			await waitFor(() => expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-count", "0"));
+			expect(localStorage.getItem(ATTENTION_BADGES_KEY)).toBeNull();
 		});
 
 		it("does not replay merge offers on the default dialog style", async () => {

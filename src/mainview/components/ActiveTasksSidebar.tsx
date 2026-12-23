@@ -100,6 +100,7 @@ export interface ActiveTasksSidebarProps {
 	tasks?: Task[];
 	allProjects?: Project[];
 	activeTaskId?: string;
+	returnToBoardOnActiveTaskClick?: boolean;
 	dispatch: Dispatch<AppAction>;
 	navigate: (route: Route) => void;
 	agents: CodingAgent[];
@@ -185,6 +186,7 @@ function ActiveTasksSidebar({
 	tasks = [],
 	allProjects,
 	activeTaskId,
+	returnToBoardOnActiveTaskClick = true,
 	dispatch,
 	navigate,
 	agents,
@@ -604,7 +606,7 @@ function ActiveTasksSidebar({
 	const projectLabels = project?.labels ?? NO_LABELS;
 
 	return (
-		<nav className="h-full flex flex-col bg-base" aria-label={t("nav.activeTasks")}>
+		<nav className="h-full flex flex-col bg-glass-panel" aria-label={t("nav.activeTasks")}>
 			{/* Header */}
 			<div className="flex items-center justify-between gap-2 px-3 py-2.5 border-b border-edge flex-shrink-0">
 				<span className="min-w-0 flex flex-col">
@@ -853,7 +855,7 @@ function ActiveTasksSidebar({
 							{/* Tier header with count. No spinner: the WAITING tier merges
 							    working + AI-review + PRs, so a tier-wide spinner would mislead;
 							    the per-card rail busy-flow animation remains the cue. */}
-							{!headerless && <div data-sidebar-tier-header className="relative px-3 py-1.5 flex items-center gap-2 sticky top-0 bg-base/95 backdrop-blur-sm z-10">
+							{!headerless && <div data-sidebar-tier-header className="relative px-3 py-1.5 flex items-center gap-2 sticky top-0 glass-bar z-10">
 								{/* Faint zone wash + left bar so the tier reads as one color zone */}
 								<span
 									className="absolute inset-0 pointer-events-none"
@@ -896,6 +898,7 @@ function ActiveTasksSidebar({
 											task={task}
 											taskProject={taskProject}
 											isActive={isActive}
+											canNavigate={!isActive || returnToBoardOnActiveTaskClick}
 											completionAskOnScreen={askOnScreen?.taskId === task.id && askOnScreen.projectId === task.projectId
 												? (askRowClearOfDialog ? "lifted" : "lit")
 												: undefined}

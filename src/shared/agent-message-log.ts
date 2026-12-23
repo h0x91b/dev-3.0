@@ -119,13 +119,18 @@ export interface AgentMessageLogRow {
 	reason?: string;
 	detail?: string;
 	/** How the message reached the agent, when not by typing. Set by the reader from a receipt. */
-	deliveredVia?: "hook";
+	deliveredVia?: AgentMessageReceiptRoute;
 	/** When the receipt was written. Set by the reader from a receipt. */
 	deliveredAt?: string;
 }
 
+/** `hook`: the agent's own tool hook took it. `mod`: dev3's mod in a Claude session handed it over. */
+export type AgentMessageReceiptRoute = "hook" | "mod";
+
+const RECEIPT_STATUSES: readonly string[] = ["delivered", "unconfirmed", "not-delivered"];
+
 /**
- * A delivery receipt: the agent's own tool hook took message `receiptFor`. It shares
+ * The later word on message `receiptFor`: a hook took it, or what became of it in Claude's own queue. It shares
  * the day-file with the rows but has no recipient, seq or body, so a reader that
  * predates receipts drops it as an untrusted line instead of listing an empty message.
  */
@@ -133,8 +138,9 @@ export interface AgentMessageLogReceipt {
 	v: typeof AGENT_MESSAGE_LOG_VERSION;
 	at: string;
 	receiptFor: string;
-	status: "delivered";
-	deliveredVia: "hook";
+	status: Exclude<AgentPromptDeliveryStatus, "held">;
+	deliveredVia: AgentMessageReceiptRoute;
+	detail?: string;
 }
 
 /** Everything needed to write a row, minus the version and the clock. */
@@ -199,7 +205,8 @@ export function parseAgentMessageLogReceipt(line: string): AgentMessageLogReceip
 		return null;
 	}
 	if (!parsed || typeof parsed !== "object" || typeof parsed.receiptFor !== "string" || typeof parsed.at !== "string") return null;
-	return parsed.status === "delivered" && parsed.deliveredVia === "hook" ? parsed as AgentMessageLogReceipt : null;
+	const known = parsed.deliveredVia === "hook" ? parsed.status === "delivered" : parsed.deliveredVia === "mod" && RECEIPT_STATUSES.includes(parsed.status ?? "");
+	return known ? parsed as AgentMessageLogReceipt : null;
 }
 
 /**

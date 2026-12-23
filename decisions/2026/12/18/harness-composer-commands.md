@@ -1,6 +1,7 @@
 # Composer commands and skills in a dev3 task
 
 > Partly superseded on 2026-12-20 by `decisions/2026/12/20/harness-skill-mentions-at-caret.md`: skill suggestions now open for a `/` token at the caret anywhere in the message; commands still only at its start.
+> `/reload-skills` and how the skill list stays fresh: `decisions/2026/12/22/harness-skill-list-refresh.md`.
 
 ## Context
 

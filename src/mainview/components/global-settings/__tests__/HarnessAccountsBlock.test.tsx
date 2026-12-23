@@ -202,6 +202,31 @@ describe("HarnessSignInModal", () => {
 		expect(mockedApi.request.answerHarnessSignIn).toHaveBeenCalledWith({ sessionId: "s1", promptId: "p2", value: "code" });
 	});
 
+	it("draws every way to sign in as an action with an icon and an arrow, and never cuts its description", async () => {
+		await openNew();
+		const choices = ["anthropic", "openai-codex", "openai"].map((id) => screen.getByTestId(`harness-sign-in-oauth-${id}`));
+		for (const choice of choices) {
+			expect(choice).toHaveClass("sign-in-action", "sign-in-choice");
+			expect(choice.querySelector("[data-provider-mark]")).not.toBeNull();
+			expect(choice.querySelector('[data-harness-icon="arrow-right"]')).not.toBeNull();
+			expect(choice.querySelector(".truncate")).toBeNull();
+		}
+		// The API key provider stays a form control.
+		expect(screen.getByTestId("harness-sign-in-key-provider")).not.toHaveClass("sign-in-action");
+		push({
+			...SESSION,
+			phase: "running",
+			providerId: "anthropic",
+			method: "oauth",
+			prompt: { id: "p4", type: "select", message: "Method?", options: [{ id: "browser", label: "Browser login" }, { id: "copy_code", label: "Copy code login" }, { id: "unknown", label: "Another way", description: "Its own line" }] },
+		});
+		const icon = (name: RegExp) => screen.getByRole("button", { name }).querySelector(".sign-in-choice-mark [data-harness-icon]")?.getAttribute("data-harness-icon");
+		expect(icon(/^Browser login$/)).toBe("globe");
+		expect(icon(/^Copy code login$/)).toBe("clipboard");
+		expect(icon(/^Another way/)).toBe("key-round");
+		expect(screen.getByRole("button", { name: /^Browser login$/ })).toHaveFocus();
+	});
+
 	it("closes the session on the host when dismissed, and shows success with Done", async () => {
 		const user = await openNew();
 		push({ ...SESSION, phase: "succeeded", providerId: "anthropic", method: "oauth", isNew: false });
@@ -508,6 +533,20 @@ describe("context limits (H10c)", () => {
 		await user.type(warn, "29{Enter}");
 		await waitFor(() => expect(mockedApi.request.setHarnessContextLimits).toHaveBeenCalledWith({ accountId: "a1", setting: { models: { "vercel/openai/gpt-astra": { soft: 0.29, hard: 0.34 } } } }));
 		expect(within(panel).getByText(/Compact at moved to 34%/)).toBeInTheDocument();
+	});
+
+	it("gives GPT-6.3 Astra on a ChatGPT sign-in its own token limits, and the same id elsewhere the family's", async () => {
+		mockedApi.request.listHarnessModels.mockResolvedValue([
+			{ provider: "openai", id: "gpt-6.3-astra", name: "Astra", contextWindow: 600_000, chatgptAstra: true },
+			{ provider: "vercel", id: "gpt-6.3-astra", name: "Astra", contextWindow: 1_050_000 },
+		]);
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		const row = await within(panel).findByTestId("context-limits-model-openai/gpt-6.3-astra");
+		expect(within(row).getByTestId("context-limits-family-openai/gpt-6.3-astra")).toHaveTextContent("starts cleanup at 350k, cleans down to 160k and compacts at 400k");
+		expect(within(row).getByTestId("context-limits-tokens-openai/gpt-6.3-astra")).toHaveTextContent("Warns at 58% = 350k and compacts at 67% = 400k of its 600k-token window.");
+		expect(within(panel).getByTestId("context-limits-family-vercel/gpt-6.3-astra")).toHaveTextContent("warns at 220k and compacts at 300k");
 	});
 
 	it("treats a GPT Astra model listed without a window as any other model, and seeds a typed Astra override from its family values", async () => {

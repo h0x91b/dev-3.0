@@ -10,9 +10,10 @@ import { Z_LAYER } from "./z-layers";
  * `agent` is not a severity — it marks traffic between two agents with no human
  * in the loop (`dev3 message` from another task). It owns the only hue no state
  * token uses, so the user can tell "a colleague agent wrote to my task" from a
- * status, a warning, or a failure at a glance.
+ * status, a warning, or a failure at a glance. `profile` says an agent changed what
+ * dev3 knows about the user: also an identity with a hue of its own, never a severity.
  */
-export type ToastVariant = "error" | "success" | "info" | "warning" | "agent";
+export type ToastVariant = "error" | "success" | "info" | "warning" | "agent" | "profile";
 
 /**
  * Where a toast that belongs to no task came from. Resolved to a localized label
@@ -75,6 +76,8 @@ interface ToastDestinations {
 	actions?: ToastAction[];
 	/** Prefix for the card's accessible name, naming where the card click goes. */
 	clickLabel?: string;
+	/** Drawn instead of the source line and message, which stay the card's spoken name. Holds no controls. */
+	content?: ReactNode;
 	/** Agent toasts only: the pair this message belongs to in a burst's breakdown, e.g. `#5-1 → #23`. */
 	burstKey?: string;
 }
@@ -91,6 +94,7 @@ export interface ToastEntry extends ToastOrigin, ToastDestinations {
 	/** Agent messages this one covered while still queued (see {@link queuePending}). */
 	earlier?: ToastBurstPair[];
 	quietWhileTaskInView?: boolean;
+	skipOverflowBell?: boolean;
 }
 
 export interface ToastOpts extends ToastOrigin, ToastDestinations {
@@ -102,6 +106,8 @@ export interface ToastOpts extends ToastOrigin, ToastDestinations {
 	context?: string;
 	/** Drop it when `taskId` is already on screen in the foreground — the user is watching what it reports. */
 	quietWhileTaskInView?: boolean;
+	/** No bell when evicted: the caller raises its own. */
+	skipOverflowBell?: boolean;
 }
 
 /** Compact source line for a task-scoped toast, e.g. "#804 · dev-3.0 · Task title". */
@@ -179,9 +185,9 @@ const MAX_PENDING_ENTRIES = 5;
 const NARROW_MAX_VISIBLE_TOASTS = 1;
 const NARROW_VIEWPORT_PX = 768;
 
-/** Agent messages stay in the agent-traffic log, so a dropped one never earns a bell. */
+/** Agent messages stay in the agent-traffic log and a `skipOverflowBell` toast has its own, so neither earns one here. */
 function bellsOnOverflow(entry: ToastEntry): boolean {
-	return !!entry.taskId && entry.variant !== "agent";
+	return !!entry.taskId && entry.variant !== "agent" && !entry.skipOverflowBell;
 }
 
 /** Oldest agent toasts that must go so the incoming one fits its per-variant cap. */
@@ -249,8 +255,10 @@ function emit(message: string, variant: ToastVariant, opts?: ToastOpts): void {
 		contextParts: opts?.contextParts,
 		actions: opts?.actions,
 		clickLabel: opts?.clickLabel,
+		content: opts?.content,
 		burstKey: opts?.burstKey,
 		quietWhileTaskInView: opts?.quietWhileTaskInView,
+		skipOverflowBell: opts?.skipOverflowBell,
 	};
 	// Queue while immersive fullscreen suppresses toasts, and also while no host is
 	// subscribed yet: `ToastHost` subscribes from a passive effect, so a toast raised
@@ -284,6 +292,7 @@ export const toast = {
 	info: (message: string, opts?: ToastOpts) => emit(message, "info", opts),
 	warning: (message: string, opts?: ToastOpts) => emit(message, "warning", opts),
 	agent: (message: string, opts?: ToastOpts) => emit(message, "agent", opts),
+	profile: (message: string, opts?: ToastOpts) => emit(message, "profile", opts),
 };
 
 /** Suppress transient toasts while terminal immersive fullscreen is active. */
@@ -309,6 +318,8 @@ const VARIANT: Record<ToastVariant, { icon: string; border: string; text: string
 	warning: { icon: "\uf071", border: "border-warning/40", text: "text-warning-strong", bar: "bg-warning" },
 	// Envelope, not a severity glyph: this toast reports mail between agents.
 	agent: { icon: "\uf0e0", border: "border-agent/40", text: "text-agent", bar: "bg-agent" },
+	// Graduation cap: what the user knows, not an account.
+	profile: { icon: "\uf19d", border: "border-profile/45", text: "text-profile", bar: "bg-profile" },
 };
 
 // THE TOP-RIGHT CORNER HAS EXACTLY ONE OWNER, and it is the host below. A second
@@ -667,7 +678,7 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 						onMouseLeave={() => setStackInteraction("hovered", false)}
 						onFocus={() => setStackInteraction("focused", true)}
 						onBlur={() => setStackInteraction("focused", false)}
-						className="animate-slide-in-right pointer-events-auto group flex items-center gap-2 rounded-lg border border-edge bg-overlay/95 px-3 py-1.5 text-xs font-medium text-fg-3 shadow-xl backdrop-blur-sm outline-none transition-[color,background-color,border-color,transform] duration-150 ease-out hover:border-edge-active hover:bg-elevated hover:text-fg focus-visible:ring-2 focus-visible:ring-accent/50 active:scale-[0.96]"
+						className="animate-slide-in-right pointer-events-auto group flex items-center gap-2 rounded-lg border border-edge glass-float px-3 py-1.5 text-xs font-medium text-fg-3 shadow-xl outline-none transition-[color,background-color,border-color,transform] duration-150 ease-out hover:border-edge-active hover:bg-elevated hover:text-fg focus-visible:ring-2 focus-visible:ring-accent/50 active:scale-[0.96]"
 					>
 						<svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
 							<path
@@ -859,7 +870,7 @@ function ToastCard({ entry, context, onClick, earlier, dismissLabel, paused, onD
 			<div
 				data-toast-card
 				data-dragging={dragging ? "true" : "false"}
-				className={`toast-swipe group relative overflow-hidden bg-overlay border ${v.border} rounded-xl shadow-2xl w-[26rem] max-w-[calc(100vw-2rem)] flex items-start gap-3 p-4`}
+				className={`toast-swipe group relative overflow-hidden glass-float border ${v.border} rounded-xl shadow-2xl w-[26rem] max-w-[calc(100vw-2rem)] flex items-start gap-3 p-4`}
 				style={{ transform: `translateX(${dragX}px)`, opacity }}
 				onPointerDown={beginSwipe}
 				onPointerMove={updateSwipe}
@@ -867,17 +878,18 @@ function ToastCard({ entry, context, onClick, earlier, dismissLabel, paused, onD
 				onPointerCancel={cancelSwipe}
 			>
 				<span
-					className={`${v.text} text-2xl leading-none mt-0.5 flex-shrink-0`}
+					className={`${v.text} ${entry.content ? "text-3xl" : "text-2xl"} leading-none mt-0.5 flex-shrink-0`}
 					style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}
 				>
 					{v.icon}
 				</span>
-				<div className="flex-1 min-w-0 pr-1">
+				<div className={`flex-1 min-w-0 ${entry.content ? "" : "pr-1"}`}>
 					{covered > 0 && (
 						<span className="sr-only">
 							{t.plural("toast.agent.burstSummary", covered + 1, { pairs: burstPairs.join(", ") })}
 						</span>
 					)}
+					{entry.content ?? (<>
 					{entry.contextParts ? (
 						<ToastContextLinks
 							parts={entry.contextParts}
@@ -897,6 +909,7 @@ function ToastCard({ entry, context, onClick, earlier, dismissLabel, paused, onD
 					>
 						{entry.message}
 					</div>
+					</>)}
 					{entry.actions && entry.actions.length > 0 && (
 						<ToastActions
 							actions={entry.actions}
@@ -941,7 +954,7 @@ function ToastCard({ entry, context, onClick, earlier, dismissLabel, paused, onD
 						onDismiss(entry.id);
 					}}
 					aria-label={dismissLabel}
-					className="relative z-10 text-fg-muted hover:text-fg transition-colors flex-shrink-0"
+					className={`${entry.content ? "absolute right-4 top-4" : "relative"} z-10 text-fg-muted hover:text-fg transition-colors flex-shrink-0`}
 				>
 					<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 						<path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />

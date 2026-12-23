@@ -48,7 +48,7 @@ export function CustomColumnRow({ column, saving, onUpdate, onDelete, availableA
 	const isOverLimit = llmInstruction.length > CUSTOM_COLUMN_INSTRUCTION_MAX_CHARS;
 
 	return (
-		<div className="p-3 bg-elevated rounded-xl border border-edge space-y-3">
+		<div className="p-3 bg-glass-card rounded-xl border border-edge space-y-3">
 			{/* Name + color + delete */}
 			<div>
 				<div className="flex items-center justify-between mb-1">

@@ -40,7 +40,8 @@ interface ScheduledMessagesChipProps {
  */
 function ScheduledMessagesChip({ task, project, dispatch, placement = "up", onOpen }: ScheduledMessagesChipProps) {
 	const t = useT();
-	const messages = task.scheduledMessages ?? [];
+	// Agents' reply reminders share the queue on disk; the user queued none of them.
+	const messages = (task.scheduledMessages ?? []).filter((m) => !m.replyReminder);
 	const sorted = [...messages].sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
 	const draft = ACTIVE_STATUSES.includes(task.status) ? task.messageDraft : null;
 	const hasDraft = !!draft;
@@ -204,7 +205,7 @@ function ScheduledMessagesChip({ task, project, dispatch, placement = "up", onOp
 				<div
 					ref={popoverRef}
 					data-menu-surface // keeps the card's hover preview shut while open
-					className="fixed z-50 min-w-[13rem] max-w-[18rem] rounded-lg border border-edge-active bg-overlay shadow-2xl shadow-black/40 py-1"
+					className="fixed z-50 min-w-[13rem] max-w-[18rem] rounded-lg border border-edge-active glass-float shadow-2xl shadow-black/40 py-1"
 					style={{ top: pos.top, left: pos.left, visibility: visible ? "visible" : "hidden" }}
 					onClick={(e) => e.stopPropagation()}
 				>

@@ -161,6 +161,7 @@ describe("saveSettings", () => {
 			["importShellEnv", undefined, false, undefined],
 			["prOriginTaskLink", undefined, false, undefined],
 			["confirmExtraAgentClose", undefined, false, undefined],
+			["returnToBoardOnActiveTaskClick", undefined, false, undefined],
 			// Legacy key of the removed low-battery feature: `true` is the proof startup needs
 			// to delete dev3's files, and the `false` it stores afterwards must survive.
 			["lowBatteryEnabled", undefined, false, true],
@@ -169,6 +170,7 @@ describe("saveSettings", () => {
 			["experimentalTerminalBidi", undefined, false, true],
 			// Default-off: only an explicit true is a stored opt-in.
 			["freezeDiagnosticsEnabled", undefined, undefined, true],
+			["claudeLifecycleShadow", undefined, undefined, true],
 			// Absent = the docked panel; an explicit false is a choice and must survive a restart.
 			["openArtifactsInPopup", undefined, false, true],
 		];
@@ -424,6 +426,7 @@ describe("saveSettings", () => {
 			autoCleanupTaskHistory: false,
 			logRetentionDays: 730,
 			leanAgentProtocol: true,
+			claudeLifecycleShadow: true,
 			agentTrafficExperiment: "1",
 			lowBatteryEnabled: true,
 			lowBatteryDisabled: true,
@@ -438,6 +441,7 @@ describe("saveSettings", () => {
 			completedTours: ["first-task"],
 			reviewModePrompt: "Review the diff and report only blockers.",
 			taskOpenMode: "fullscreen",
+			returnToBoardOnActiveTaskClick: false,
 			digitsFollowSpaces: true,
 			defaultDiffViewMode: "unified",
 			remoteSilentUpdate: false,

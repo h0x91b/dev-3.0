@@ -104,9 +104,8 @@ export interface EnvelopeMessageEvent {
 	from: EnvelopeSender;
 	subject?: string;
 	body: string;
-	/** The printed reply command, or why there is none. */
+	/** The printed reply command; absent when the message has no route back. */
 	replyWith?: string;
-	replyUnavailable?: string;
 }
 
 export interface ArtifactMessageEvent {
@@ -131,7 +130,7 @@ const PR_SENTENCES: Array<[RegExp, (m: RegExpExecArray) => PrNoticeView]> = [
 
 const WATCH_COMMAND = "`dev3 pr watch [^`]*`";
 const NEXT_STEP_LINE = new RegExp(
-	String.raw`^(?:The PR is finished: do not watch it again\.|After you push a fix or rerun CI, run ${WATCH_COMMAND}; .+|Still waiting for the merge\? Run ${WATCH_COMMAND}\. .+|Run ${WATCH_COMMAND} again if you still need it\.)$`,
+	String.raw`^(?:The PR is finished: do not watch it again\.|After you push a fix or rerun CI, run ${WATCH_COMMAND}; .+|The merge watch also covers your next push\. .+ run ${WATCH_COMMAND}\.|Still waiting for the merge\? Run ${WATCH_COMMAND}\. .+|Run ${WATCH_COMMAND} again if you still need it\.)$`,
 );
 const WATCH_LINE = /^(?:Watch until (.+) stays active\.|No watch is left\.) Act per your task rules\.$/;
 const PULL_URL = /^https:\/\/[\w.-]+\/[\w.-]+\/[\w.-]+\/pull\/\d{1,9}$/;
@@ -369,7 +368,7 @@ function reviewsFooterEnd(lines: string[], close: number): number | null {
 	return end;
 }
 
-const HEADER_TAGS = ["from-task", "from-title", "from-role", "subject", "reply-with", "reply-unavailable", "message-id"] as const;
+const HEADER_TAGS = ["from-task", "from-title", "from-role", "from-reminder", "subject", "reply-with", "reply-unavailable", "message-id"] as const;
 type HeaderTag = (typeof HEADER_TAGS)[number];
 const HEADER_LINE = new RegExp(String.raw`^<(${HEADER_TAGS.join("|")})>(.*)</\1>$`);
 const SENDER_LINE = /^<from-sender id="([^"]*)">(.*)<\/from-sender>$/;
@@ -415,7 +414,6 @@ function envelopeMessage(inner: string[], raw: string): EnvelopeMessageEvent | n
 		...(header.has("subject") ? { subject: header.get("subject") } : {}),
 		body: restoreNeutralized(split.body),
 		...(header.has("reply-with") ? { replyWith: header.get("reply-with") } : {}),
-		...(header.has("reply-unavailable") ? { replyUnavailable: header.get("reply-unavailable") } : {}),
 	};
 }
 

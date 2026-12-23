@@ -32,6 +32,22 @@ describe("one automatic retry budget", () => {
 		expect(retries.settings().enabled).toBe(false);
 	});
 
+	it("retries again after a refused image dev3 answers itself, when the call that follows fails before any response", () => {
+		const retries = new TurnRetries();
+		retries.response({ status: 400, headers: {} });
+		retries.event({ type: "message_end", message: { role: "assistant", stopReason: "error", errorMessage: "Validation error: This model doesn't support the image field" } });
+		expect(retries.blocked).toBe(true);
+		retries.forgive();
+		// A refusal pi would retry by itself (a 5xx, OpenRouter's "Provider returned error") spends none of the budget.
+		retries.response({ status: 500, headers: {} });
+		retries.hold();
+		expect(retries.settings().enabled).toBe(false);
+		retries.forgive();
+		retries.event({ type: "message_end", message: { role: "assistant", stopReason: "error", errorMessage: "fetch failed" } });
+		expect(retries.blocked).toBe(false);
+		expect(retries.settings().enabled).toBe(true);
+	});
+
 	it("cancels the wait immediately", async () => {
 		vi.useFakeTimers();
 		const controller = new AbortController();

@@ -15,7 +15,7 @@ function SkillAutocompleteDropdown({ items, activeIndex, onHover, onSelect, invo
 			role="listbox"
 			aria-label="Skill suggestions"
 			data-skill-autocomplete="true"
-			className="absolute top-full left-0 right-0 mt-1 z-20 max-h-56 overflow-y-auto bg-overlay border border-edge rounded-xl shadow-2xl py-1"
+			className="absolute top-full left-0 right-0 mt-1 z-20 max-h-56 overflow-y-auto glass-float border border-edge rounded-xl shadow-2xl py-1"
 		>
 			{items.map((skill, index) => (
 				<button

@@ -32,6 +32,7 @@ export {
 	isProjectSilenced,
 	setStreamerPrivacy,
 	pushCliToast,
+	pushUserProfileNotice,
 	pushAgentMessage,
 	pushAgentClosedTask,
 	pushCliAttention,
@@ -101,12 +102,14 @@ import { spacesHandlers } from "./rpc-handlers/spaces";
 import { boardViewsHandlers } from "./rpc-handlers/board-views";
 import { extensionsHandlers } from "./rpc-handlers/extensions";
 import { epicsHandlers } from "./rpc-handlers/epics";
+import { userProfileHandlers } from "./rpc-handlers/user-profile";
 import { secretHandlers } from "./rpc-handlers/secrets";
 import { heldAgentMessageHandlers } from "./rpc-handlers/held-agent-messages";
 import { harnessChatHandlers } from "./rpc-handlers/harness-chats";
 import { harnessConversationHandlers } from "./rpc-handlers/harness-conversation";
 import { harnessAccountsHandlers } from "./rpc-handlers/harness-accounts";
 import { harnessMcpHandlers } from "./rpc-handlers/harness-mcp";
+import { messageOfferHandlers } from "./rpc-handlers/message-offers";
 
 export const handlers = {
 	...secretHandlers,
@@ -114,6 +117,7 @@ export const handlers = {
 	...harnessChatHandlers,
 	...harnessAccountsHandlers,
 	...harnessMcpHandlers,
+	...messageOfferHandlers,
 	...appHandlers,
 	...terminalPathHandlers,
 	...fileExplorerHandlers,
@@ -144,5 +148,6 @@ export const handlers = {
 	...boardViewsHandlers,
 	...extensionsHandlers,
 	...epicsHandlers,
+	...userProfileHandlers,
 	...heldAgentMessageHandlers,
 };

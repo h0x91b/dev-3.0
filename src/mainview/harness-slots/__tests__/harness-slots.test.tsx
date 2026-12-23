@@ -39,8 +39,8 @@ const terminalTask = { ...dev3Task, id: "t2", agentId: "builtin-claude" } as unk
 
 function conversation(messages: HarnessTranscriptMessage[], runningRunId: string | null = null): HarnessConversation {
 	return {
-		messages, truncated: false, runningRunId, runningMessage: null, interrupted: false, newerVersion: false, queued: 0,
-		question: null, approval: null, composer: { account: null, choice: null },
+		messages, truncated: false, sessionId: "session-1", runningRunId, runningMessage: null, interrupted: false, newerVersion: false, queued: 0,
+		questions: { open: [], settled: [] }, approval: null, composer: { account: null, choice: null },
 	} as unknown as HarnessConversation;
 }
 

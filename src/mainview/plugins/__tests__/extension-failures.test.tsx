@@ -29,6 +29,7 @@ import { TASK_DETAIL_META_EXTENSION_BUDGET, type TaskDetailScope, type TaskDetai
 import { resetTaskDetailFailuresForTests } from "../../task-detail-sections/TaskDetailSections";
 import {
 	getPluginsSnapshot,
+	reportSlotItemFailure,
 	resetPluginsForTests,
 	setExtensionImporterForTests,
 	setExtensionLoadForTests,
@@ -50,13 +51,17 @@ vi.mock("../../rpc", () => ({
 			getExtensionFailures: vi.fn(async () => ({})),
 			reportExtensionFailure: vi.fn(async () => {}),
 			reportExtensionLoaded: vi.fn(async () => {}),
+			reportExtensionRendered: vi.fn(async () => {}),
 		},
 	},
 }));
 
+const HASH = "a".repeat(64);
+
 function extension(id: string, views: string[]): InstalledExtension {
 	return {
 		id,
+		codeHash: HASH,
 		status: "active",
 		manifest: { id, name: id, version: "1.0.0", publisher: "P", engines: { dev3: "^1.0.0" }, main: "index.js", contributes: { boardViews: views.map((view) => ({ id: view, label: view })) } },
 	};
@@ -89,6 +94,7 @@ beforeEach(() => {
 	modules = {};
 	vi.mocked(api.request.reportExtensionFailure).mockClear();
 	vi.mocked(api.request.reportExtensionLoaded).mockClear();
+	vi.mocked(api.request.reportExtensionRendered).mockClear();
 	let next = 0;
 	const byUrl = new Map<string, string>();
 	vi.spyOn(URL, "createObjectURL").mockImplementation(() => `blob:test/${next++}`);
@@ -135,7 +141,7 @@ describe("load and start failures", () => {
 		await load(extension("late", ["v"]));
 		expect(getPluginsSnapshot().loads["late"]).toEqual({ state: "loaded" });
 		// Its plugin has not run yet, so bun's failure from an earlier start must stand.
-		expect(api.request.reportExtensionLoaded).not.toHaveBeenCalled();
+		expect(vi.mocked(api.request.reportExtensionLoaded).mock.calls).toEqual([[{ id: "late", codeHash: HASH, waiting: true }]]);
 		expect(reports()).toEqual([]);
 
 		act(() => {
@@ -149,12 +155,47 @@ describe("load and start failures", () => {
 	it("tells bun a board-injecting plugin started only once it actually runs", async () => {
 		modules["patient"] = viewPlugin("patient", ["patient:v"]);
 		await load(extension("patient", ["v"]));
-		expect(api.request.reportExtensionLoaded).not.toHaveBeenCalled();
+		expect(vi.mocked(api.request.reportExtensionLoaded).mock.calls).toEqual([[{ id: "patient", codeHash: HASH, waiting: true }]]);
 		act(() => {
 			getAppRoot().provide("board", {} as never);
 		});
-		await waitFor(() => expect(api.request.reportExtensionLoaded).toHaveBeenCalledWith({ id: "patient" }));
-		expect(api.request.reportExtensionLoaded).toHaveBeenCalledTimes(1);
+		await waitFor(() => expect(api.request.reportExtensionLoaded).toHaveBeenLastCalledWith({ id: "patient", codeHash: HASH }));
+		expect(api.request.reportExtensionLoaded).toHaveBeenCalledTimes(2);
+	});
+
+	// A view on screen renders inside `register()`, before Cordis calls its plugin active: "loaded" sent after the crash wiped it.
+	it("reports that a plugin runs before a crash of the view its own registration put on screen", async () => {
+		getAppRoot().provide("board", {} as never);
+		const order: string[] = [];
+		vi.mocked(api.request.reportExtensionLoaded).mockImplementation(async () => void order.push("loaded"));
+		vi.mocked(api.request.reportExtensionFailure).mockImplementation(async ({ kind }) => void order.push(kind));
+		modules["eager"] = viewPlugin("eager", ["eager:v"]);
+		const stop = getBoardViewRegistry().subscribe(() => reportSlotItemFailure("boardViews", "eager:v", "render", "", new Error("first render")));
+		await load(extension("eager", ["v"]));
+		stop();
+		expect(order).toEqual(["loaded", "render"]);
+	});
+
+	it("names the version of the code in a report, and the bundle's file instead of its blob URL", async () => {
+		modules["named"] = viewPlugin("named", ["named:v"]);
+		await load(extension("named", ["v"]));
+		const error = new Error("boom");
+		error.stack = "Error: boom\n    at View (blob:http://127.0.0.1:5000/3f2b8c1e-aaaa-4bbb-8ccc-1234567890ab:12:7)";
+		reportSlotItemFailure("boardViews", "named:v", "render", "", error);
+		expect(reports()).toEqual([expect.objectContaining({ codeHash: HASH, stack: expect.stringContaining("at View (index.js:12:7)") })]);
+	});
+
+	it("reports an item drawn once, and never one that crashed on its way in", async () => {
+		modules["drawn"] = viewPlugin("drawn", ["drawn:v", "drawn:w"]);
+		await load(extension("drawn", ["v", "w"]));
+		const Crash = () => {
+			throw new Error("no");
+		};
+		const view = render(<SlotErrorBoundary slot="boardViews" resetKey="drawn:v" fallback={() => null}>ok</SlotErrorBoundary>);
+		view.rerender(<SlotErrorBoundary slot="boardViews" resetKey="drawn:v" fallback={() => null}>again</SlotErrorBoundary>);
+		render(<SlotErrorBoundary slot="boardViews" resetKey="drawn:w" fallback={() => null}><Crash /></SlotErrorBoundary>);
+		render(<SlotErrorBoundary slot="boardViews" resetKey="builtin:kanban" fallback={() => null}>ok</SlotErrorBoundary>);
+		expect(vi.mocked(api.request.reportExtensionRendered).mock.calls).toEqual([[{ id: "drawn", codeHash: HASH, itemId: "drawn:v" }]]);
 	});
 
 	// Review of pr:2546: a diagnostic logged while starting once unloaded a healthy extension.

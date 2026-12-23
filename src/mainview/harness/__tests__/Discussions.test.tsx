@@ -1,0 +1,212 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { HarnessConversation, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
+import { DISCUSSION_TOOL, type HarnessDiscussion } from "../../../shared/harness-discussions";
+import HarnessConversationView from "../../components/HarnessConversationView";
+import { I18nProvider } from "../../i18n";
+import { _resetDiscussionStore } from "../discussion-store";
+import { forgetReplyCommentDrafts } from "../ReplyComments";
+import { HARNESS_EVENT } from "../useHarnessConversation";
+
+const request = vi.hoisted(() => new Proxy({} as Record<string, ReturnType<typeof vi.fn>>, { get: (made, name: string) => (made[name] ??= vi.fn(async () => undefined)) }));
+vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false, getRpcConnectionState: () => "connected" }));
+vi.mock("../../toast", () => ({ toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }));
+
+const at = "2026-12-22T10:00:00.000Z";
+const QUOTE = "30-second timeout";
+const messages: HarnessTranscriptMessage[] = [
+	{ id: "u1", at, role: "user", text: "Plan it" },
+	{ id: "a1", at, role: "assistant", blocks: [{ kind: "text", text: `The request gets a **${QUOTE}**. Answer in time.` }] },
+];
+const thread = (over: Partial<HarnessDiscussion> = {}): HarnessDiscussion => ({ id: "d-1", anchor: { entryId: "a1", quote: QUOTE, before: "", after: "", nth: 0 }, messages: [{ id: "m1", at, from: "user", text: "Why 30?" }, { id: "m2", at, from: "agent", text: "**Peak** latency" }], ...over });
+const conversation = (over: Partial<HarnessConversation> = {}) => ({
+	messages, truncated: false, sessionId: "s1", runningRunId: null, runningMessage: null, runStarts: {}, runStats: {}, interrupted: false, newerVersion: false, queued: 0,
+	queue: { items: [], together: true, held: false, waitsFor: null }, questions: { open: [], settled: [] }, approval: null, extensionFailure: null, unsentTurn: null,
+	composer: { account: { id: "acc-1", label: "Work", email: null, signedIn: true, status: "ready" }, choice: { accountId: "acc-1", model: null, thinkingLevel: null } },
+	...over,
+}) as HarnessConversation;
+const push = (event: object) => act(() => void window.dispatchEvent(new CustomEvent(HARNESS_EVENT, { detail: { projectId: "p1", taskId: "t1", runId: "", ...event } })));
+
+/** happy-dom observes no sizes: the reply's Markdown arrives after the first measure, and a browser would report it. */
+const resized = new Set<() => void>();
+class Observer {
+	private readonly run: () => void;
+	constructor(callback: ResizeObserverCallback) {
+		this.run = () => callback([], this as unknown as ResizeObserver);
+		resized.add(this.run);
+	}
+	observe() {}
+	unobserve() {}
+	disconnect() {
+		resized.delete(this.run);
+	}
+}
+
+async function show(over: Partial<HarnessConversation> = {}, props: object = {}) {
+	request.getHarnessConversation.mockResolvedValue(conversation(over));
+	const view = render(<I18nProvider><HarnessConversationView projectId="p1" taskId="t1" navigate={vi.fn()} {...props} /></I18nProvider>);
+	await screen.findByText("Plan it");
+	await screen.findByText(QUOTE, { selector: "[data-reply-entry] *" });
+	await act(async () => {
+		for (const run of [...resized]) run();
+		await new Promise((done) => requestAnimationFrame(done));
+	});
+	return view;
+}
+
+/** Right-clicks the quoted words, selected. */
+async function openMenu() {
+	const node = screen.getByText(QUOTE).firstChild as Text;
+	const range = document.createRange();
+	range.selectNodeContents(node);
+	act(() => {
+		window.getSelection()!.removeAllRanges();
+		window.getSelection()!.addRange(range);
+	});
+	// The press counts as one on the selection only when it lands in one of its boxes, and happy-dom has none.
+	vi.spyOn(Range.prototype, "getClientRects").mockReturnValue([new DOMRect(0, 0, 100, 20)] as unknown as DOMRectList);
+	fireEvent.pointerDown(node.parentElement!, { button: 2, clientX: 10, clientY: 10 });
+	fireEvent.contextMenu(node.parentElement!, { button: 2, clientX: 10, clientY: 10 });
+	return screen.findByRole("menu", { name: "Text actions" });
+}
+
+beforeEach(() => {
+	// happy-dom lays nothing out: without a width the layer would place no card.
+	vi.stubGlobal("ResizeObserver", Observer);
+	vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
+	for (const each of ["discussHarnessReply", "replyHarnessDiscussion", "resolveHarnessDiscussion", "retryHarnessDiscussion"]) request[each].mockReset().mockResolvedValue({ ok: true, discussionId: "d-1" });
+	request.listHarnessSkills.mockResolvedValue({ scope: "own", skills: [] });
+	request.listExtensions.mockResolvedValue({ enabled: false, extensions: [] });
+	request.getHarnessUsage.mockResolvedValue(null);
+	localStorage.clear();
+	_resetDiscussionStore();
+	forgetReplyCommentDrafts();
+	return () => {
+		vi.restoreAllMocks();
+		vi.unstubAllGlobals();
+	};
+});
+
+describe("discussing text of a reply", () => {
+	it("offers it beside the comment in chat, sends the words, and keeps the composer's draft", async () => {
+		const user = userEvent.setup();
+		await show();
+		await user.type(screen.getByRole("textbox", { name: "Message" }), "my draft");
+		const menu = await openMenu();
+		expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Copy", "Copy as Markdown", "Comment in chat", "Discuss inline"]);
+		await user.click(within(menu).getByRole("menuitem", { name: "Discuss inline" }));
+		const field = await screen.findByRole("textbox", { name: "Message in this discussion" });
+		await waitFor(() => expect(field).toHaveFocus());
+		await user.type(field, "Why 30?{Enter}");
+		await waitFor(() => expect(request.discussHarnessReply).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", text: "Why 30?", messageId: expect.any(String), anchor: expect.objectContaining({ entryId: "a1", quote: QUOTE, nth: 0 }) }));
+		expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("my draft");
+		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+	});
+
+	it("keeps the words after a failure and sends them again under the same id", async () => {
+		const user = userEvent.setup();
+		await show();
+		await user.click(within(await openMenu()).getByRole("menuitem", { name: "Discuss inline" }));
+		request.discussHarnessReply.mockRejectedValueOnce(new Error("offline"));
+		await user.type(await screen.findByTestId("harness-discussion-field"), "Why?{Enter}");
+		expect(await screen.findByRole("alert")).toHaveTextContent("Not sent: offline");
+		expect(screen.getByTestId("harness-discussion-field")).toHaveValue("Why?");
+		await user.click(screen.getByTestId("harness-discussion-send"));
+		await waitFor(() => expect(request.discussHarnessReply).toHaveBeenCalledTimes(2));
+		const [first, second] = request.discussHarnessReply.mock.calls.map(([params]) => (params as { messageId: string }).messageId);
+		expect(second).toBe(first);
+	});
+
+	it("leaves the comment in chat as it was: its own composer, no discussion", async () => {
+		const user = userEvent.setup();
+		await show();
+		await user.click(within(await openMenu()).getByRole("menuitem", { name: "Comment in chat" }));
+		expect(await screen.findByTestId("reply-comment-composer")).toBeInTheDocument();
+		expect(screen.queryByTestId("harness-discussion-new")).not.toBeInTheDocument();
+	});
+
+	it.each([["a hibernated task", {}, { hibernated: true }], ["a chat of a newer dev3", { newerVersion: true }, {}]])("starts none in %s, and still shows its threads", async (_name, over, props) => {
+		await show({ discussions: [thread()], ...over }, props);
+		expect(within(await openMenu()).queryByRole("menuitem", { name: "Discuss inline" })).toBeNull();
+		const card = screen.getByRole("region", { name: `Discussion of “${QUOTE}”` });
+		expect(within(card).queryByRole("button", { name: "Reply" })).toBeNull();
+	});
+
+	it("shows nothing for a chat stored before discussions", async () => {
+		await show();
+		expect(screen.queryByTestId("harness-discussions")).toBeNull();
+	});
+});
+
+describe("a discussion's card", () => {
+	it("shows the thread with the answer as Markdown and takes a follow-up", async () => {
+		const user = userEvent.setup();
+		await show({ discussions: [thread()] });
+		const card = screen.getByRole("region", { name: `Discussion of “${QUOTE}”` });
+		expect(within(card).getAllByTestId("harness-discussion-message")).toHaveLength(2);
+		expect((await within(card).findByText("Peak")).closest("strong, [data-streamdown=strong]")).not.toBeNull();
+		await user.click(within(card).getByRole("button", { name: "Reply" }));
+		await user.type(within(card).getByRole("textbox"), "And 60?{Enter}");
+		await waitFor(() => expect(request.replyHarnessDiscussion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", discussionId: "d-1", text: "And 60?", messageId: expect.any(String) }));
+	});
+
+	it("folds to a marker when resolved, says when a late answer came, and opens from there", async () => {
+		const user = userEvent.setup();
+		await show({ discussions: [thread({ messages: [thread().messages[0]] })] });
+		await user.click(screen.getByRole("button", { name: "Resolve" }));
+		expect(request.resolveHarnessDiscussion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", discussionId: "d-1", resolved: true });
+		push({ kind: "discussions", discussions: [thread({ resolvedAt: at, messages: [thread().messages[0]] })] });
+		expect(screen.queryByTestId("harness-discussion")).toBeNull();
+		push({ kind: "discussions", discussions: [thread({ resolvedAt: at })] });
+		await user.click(screen.getByRole("button", { name: `Open the resolved discussion of “${QUOTE}”, 2 messages. New answer` }));
+		await user.click(within(screen.getByTestId("harness-discussion")).getByRole("button", { name: "Reopen" }));
+		expect(request.resolveHarnessDiscussion).toHaveBeenLastCalledWith(expect.objectContaining({ resolved: false }));
+	});
+
+	it("offers Ask again for a message without an answer, and says why", async () => {
+		const user = userEvent.setup();
+		await show({ discussions: [thread({ messages: [{ ...thread().messages[0], state: "failed", error: "provider down" }] })] });
+		expect(screen.getByTestId("harness-discussion-state")).toHaveTextContent("The agent could not answer: provider down");
+		await user.click(screen.getByRole("button", { name: "Ask again" }));
+		expect(request.retryHarnessDiscussion).toHaveBeenCalledWith({ projectId: "p1", taskId: "t1", discussionId: "d-1", messageId: "m1" });
+	});
+
+	it("says the text is gone rather than pointing at other words", async () => {
+		await show({ discussions: [thread({ anchor: { ...thread().anchor, quote: "not there" } })] });
+		expect(await screen.findByTestId("harness-discussion-lost")).toHaveTextContent("no longer in the reply");
+	});
+
+	it("waits for the page its reply is on", async () => {
+		await show({ discussions: [thread({ anchor: { ...thread().anchor, entryId: "older" } })] });
+		expect(screen.queryByTestId("harness-discussion")).toBeNull();
+	});
+});
+
+describe("the main conversation", () => {
+	const parts = [{ kind: "discussion", id: "d-1", messageId: "m1", entryId: "a1", quote: QUOTE, text: "Why 30?" }] as const;
+	const call = { kind: "tool", id: "c1", name: DISCUSSION_TOOL, args: { discussionId: "d-1", text: "x" }, result: { text: "ok", isError: false } };
+	const asked = (...blocks: object[]) => [...messages, { id: "u2", at, role: "user", text: "[dev3] Discussion d-1", parts }, { id: "a2", at, role: "assistant", blocks }] as unknown as HarnessTranscriptMessage[];
+
+	it("shows nothing of a turn that only answered a discussion", async () => {
+		await show({ messages: asked(call), discussions: [thread()] });
+		expect(within(screen.getByTestId("harness-stream")).queryByText(/Discussion d-1|Why 30|reply_in_discussion/)).toBeNull();
+		expect(screen.queryByTestId("harness-discussion-trace")).toBeNull();
+		expect(screen.getAllByTestId("harness-user-message")).toHaveLength(1);
+	});
+
+	it("names the discussion above what else its turn did, and opens it from there", async () => {
+		const user = userEvent.setup();
+		await show({ messages: asked({ kind: "text", text: "I changed the config." }, call), discussions: [thread({ resolvedAt: at })] });
+		expect(screen.getByTestId("harness-discussion-trace")).toHaveTextContent(`From the discussion of “${QUOTE}”`);
+		await user.click(screen.getByRole("button", { name: "Show" }));
+		expect(await screen.findByTestId("harness-discussion")).toBeInTheDocument();
+	});
+
+	it("shows no prompt and no status while the running turn only answers one", async () => {
+		await show({ discussions: [thread({ messages: [{ ...thread().messages[0], state: "answering" }] })] });
+		push({ kind: "turn-started", runId: "r1", prompt: "[dev3] Discussion d-1", parts, at });
+		expect(screen.getAllByTestId("harness-user-message")).toHaveLength(1);
+		expect(screen.queryByTestId("harness-turn-status")).toBeNull();
+	});
+});

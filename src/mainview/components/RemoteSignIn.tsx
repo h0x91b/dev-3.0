@@ -37,7 +37,7 @@ export default function RemoteSignIn({ onSignedIn }: { onSignedIn: () => void })
 		: null;
 
 	return (
-		<div className="h-full w-full flex items-center justify-center bg-base">
+		<div className="h-full w-full flex items-center justify-center">
 			<div className="bg-raised border border-edge rounded-lg p-6 max-w-sm w-full space-y-4 text-center">
 				<div className="text-3xl">{"🔒"}</div>
 				<h2 className="text-fg text-lg font-semibold">{t("remote.authFailed")}</h2>

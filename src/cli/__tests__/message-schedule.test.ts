@@ -63,8 +63,12 @@ describe("message --list / --cancel", () => {
 
 	it("lists the worktree task's queue without text or a subject, as JSON with --json, and says so when empty", async () => {
 		mockSend.mockResolvedValue(ok(listing));
+		// Which agent asks decides whose private notes it is shown.
+		for (const name of ["DEV3_PANE_ID", "DEV3_CHAT_ID", "DEV3_AGENT_PROOF"]) vi.stubEnv(name, "");
+		vi.stubEnv("TMUX_PANE", "%4");
 		await handleMessage(args([], { list: "true" }), SOCKET, CTX);
-		expect(mockSend).toHaveBeenCalledWith(SOCKET, "message.scheduled.list", { taskId: CTX.taskId, projectId: "proj-001" });
+		vi.unstubAllEnvs();
+		expect(mockSend).toHaveBeenCalledWith(SOCKET, "message.scheduled.list", expect.objectContaining({ taskId: CTX.taskId, projectId: "proj-001", sourceTaskId: CTX.taskId, sourcePaneId: "%4", sourcePid: process.pid }));
 		expect(stdout).toContain("bbbbbbbb");
 		expect(stdout).toContain("seq:12");
 		expect(stdout).toContain("06:00 UTC");
@@ -82,7 +86,7 @@ describe("message --list / --cancel", () => {
 	it("cancels by id prefix on the named task", async () => {
 		mockSend.mockResolvedValue(ok({ taskId: "cccccccc", cancelled: listing.messages[0] }));
 		await handleMessage(args([], { cancel: "bbbbbbbb", task: "seq:7" }), SOCKET, CTX);
-		expect(mockSend).toHaveBeenCalledWith(SOCKET, "message.scheduled.cancel", { taskId: "seq:7", projectId: "proj-001", messageId: "bbbbbbbb" });
+		expect(mockSend).toHaveBeenCalledWith(SOCKET, "message.scheduled.cancel", expect.objectContaining({ taskId: "seq:7", projectId: "proj-001", sourceTaskId: CTX.taskId, messageId: "bbbbbbbb" }));
 		expect(stdout).toContain("Cancelled scheduled message bbbbbbbb");
 	});
 

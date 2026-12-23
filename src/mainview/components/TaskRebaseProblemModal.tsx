@@ -59,12 +59,12 @@ function TaskRebaseProblemModal({ problem, busy, onRetry, onContinue, onAbort, o
 	const output = problem.kind === "error" ? problem.error : problem.kind === "paused" || problem.kind === "refused" ? problem.output : "";
 	const working = busy !== null;
 
-	// Portal: the header's `backdrop-filter` would otherwise contain `position: fixed`
+	// Portal: an ancestor's stacking context must not trap the dialog
 	// (decisions/-stacking-context-fixed-positioning.md), same as GitPullErrorModal.
 	return createPortal(
 		<div
 			data-task-rebase-modal={problem.kind}
-			className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50"
+			className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 glass-scrim"
 			onClick={onClose}
 		>
 			{/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
@@ -75,7 +75,7 @@ function TaskRebaseProblemModal({ problem, busy, onRetry, onContinue, onAbort, o
 				aria-labelledby="task-rebase-modal-title"
 				aria-describedby={lead ? "task-rebase-modal-lead" : undefined}
 				tabIndex={-1}
-				className="relative bg-overlay border border-edge rounded-2xl shadow-2xl w-[42rem] max-w-[90vw] max-h-[80vh] flex flex-col outline-none"
+				className="relative glass-dialog border border-edge rounded-2xl shadow-2xl w-[42rem] max-w-[90vw] max-h-[80vh] flex flex-col outline-none"
 				onClick={(e) => e.stopPropagation()}
 			>
 				<div className="flex items-center justify-between px-6 pt-6 pb-4 border-b border-edge">

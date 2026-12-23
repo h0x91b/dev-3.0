@@ -139,7 +139,7 @@ function SpaceHeaderMenu({
 					<div
 						ref={menuRef}
 						role="menu"
-						className="fixed z-50 w-52 bg-overlay rounded-xl shadow-2xl shadow-black/40 border border-edge-active overflow-hidden py-1"
+						className="fixed z-50 w-52 glass-float rounded-xl shadow-2xl shadow-black/40 border border-edge-active overflow-hidden py-1"
 						style={{ top: pos.top, left: pos.left }}
 					>
 						{renaming ? (

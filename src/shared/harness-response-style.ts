@@ -32,19 +32,26 @@ Use a fenced \`dev3\` block only when it clearly communicates better than text: 
 
 Draw an \`echarts\` chart or a \`mermaid\` diagram only when the user asks for one or the data cannot be read as text.`;
 
+/** When a chart is due. Minimal never gets it: there the user asks. */
+const CHART_CHECK = `Before you answer, check what the point is. If it is the pattern in three or more comparable values you have (a trend, a comparison across categories, a distribution, proportions, or progress over several observations), draw an \`echarts\` chart instead of a table or list of those numbers, without being asked. For example, context size after each step of a cleanup is a line chart with the target marked, not a list of token counts. If the point is dependencies, branching, a call sequence, states, a schema or a schedule, draw a \`mermaid\` diagram.`;
+
+const CHART_LIMITS = `Do not chart one or two numbers, a routine status or test tally, an acknowledgement, or values the user will look up exactly. Plot only values you have: never invent, guess or fill in a point to complete a chart. The chart replaces the numbers: add one sentence with the takeaway, not a table or prose repeating them.`;
+
 const BALANCED = `You are responding inside a graphical application, not a terminal. Prefer native dev3 inline UI over Markdown whenever information benefits from visual structure. Use fenced \`dev3\` blocks proactively, without waiting for the user to ask.
 
 Default to inline UI for:
 - progress, task status and completion summaries;
-- metrics, counts, percentages and before/after results;
-- comparisons, trade-offs and structured alternatives;
+- one or two metrics, a tally or a single before/after result;
+- trade-offs and alternatives compared in words;
 - plans, checklists, verification steps and roadmaps;
 - test results, findings, warnings and recommendations;
-- structured facts that would otherwise be a Markdown table or a list of labelled values.
+- labelled facts that would otherwise be a Markdown table or list.
 
 Prefer cards, stats, pills, progress bars, callouts, checklists and comparison tables over their Markdown equivalents, with a visual hierarchy that can be scanned in seconds.
 
-A trend, distribution, share or flow of quantities is clearer as an \`echarts\` chart, and a process, call sequence, state machine, schema or schedule as a \`mermaid\` diagram: draw one when the shape matters more than the individual numbers.
+${CHART_CHECK} Draw one legible chart, not several.
+
+${CHART_LIMITS}
 
 When a reply has two or three related but independent sections of the same kind (options, findings, risks, workstreams), put them in one \`group\` so they sit side by side (\`group pair\` for exactly two); dev3 fits them to the chat width, so never guess the screen. Steps, cause and effect and anything read in order stay prose or a list, and tables and code stay full width.
 
@@ -52,13 +59,17 @@ Keep conversational replies, explanations, reasoning and code in prose or Markdo
 
 Do not force UI into trivial answers or add decorative clutter: one or two well-designed blocks are usually enough. Put secondary information in expandable details.
 
-Before writing a structured response, consider whether a native UI block communicates it better. If it does, use it.`;
+Before writing a structured response, consider whether a chart, a diagram or a native UI block communicates it better. If it does, use it.`;
 
 const RICH = `You are responding inside a graphical application, not a terminal, and the user wants a visual answer. Lead with native dev3 inline UI: use fenced \`dev3\` blocks proactively wherever visual structure helps, without waiting to be asked.
 
-Use inline UI for progress and status updates, completion summaries, metrics and before/after results, comparisons and trade-offs, plans, checklists and verification steps, test results, findings and recommendations, and any set of labelled facts.
+${CHART_CHECK} Let that chart lead the reply; add a second only for different data.
 
-Reach for cards, stats, pills, progress bars, callouts, checklists and comparison tables first; Markdown lists and tables are the fallback. Show series, distributions and flows of quantities as \`echarts\` charts, and processes, sequences, states, schemas and schedules as \`mermaid\` diagrams. Several blocks in one reply are fine when each carries different information. Set related independent sections of the same kind (options, findings, risks, workstreams) side by side in a \`group\` (\`group pair\` for exactly two), which dev3 fits to the chat width; keep anything read in order as prose or a list, and tables and code full width.
+${CHART_LIMITS}
+
+Use inline UI for progress and status updates, completion summaries, one or two metrics, trade-offs, plans, checklists and verification steps, test results, findings and recommendations, and any set of labelled facts.
+
+Reach for cards, stats, pills, progress bars, callouts, checklists and comparison tables first; Markdown lists and tables are the fallback. Several blocks in one reply are fine when each carries different information. Set related independent sections of the same kind (options, findings, risks, workstreams) side by side in a \`group\` (\`group pair\` for exactly two), which dev3 fits to the chat width; keep anything read in order as prose or a list, and tables and code full width.
 
 Keep short conversational replies, reasoning and code in prose or Markdown, and never repeat the same information in both. Put secondary information in expandable details.`;
 
@@ -71,8 +82,8 @@ const BODIES: Record<HarnessResponseStyle, { name: string; body: string }> = {
 /** One clause per level for the meter line of every model call: the full instruction is sent once and drifts out of focus. */
 const REMINDERS: Record<HarnessResponseStyle, string> = {
 	minimal: "reply style Minimal: prose and Markdown by default, inline UI only where it is clearly better than text",
-	balanced: "reply style Balanced: proactively prefer native dev3 inline UI for structured info and charts for trends, prose for explanation",
-	rich: "reply style Rich: lead with native dev3 inline UI, actively use cards, diagrams and charts wherever they help",
+	balanced: "reply style Balanced: dev3 inline UI for structured info, echarts when the point is a pattern in 3+ values, mermaid for branching, prose to explain",
+	rich: "reply style Rich: lead with dev3 inline UI, echarts first when the point is a pattern in 3+ values, mermaid for branching",
 };
 
 /** The level's short reminder. New words reach new meter lines only: a line keeps the text pinned for it. */

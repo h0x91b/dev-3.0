@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AGENT_MESSAGE_BURST_SEPARATOR, type PrMergedCompletion, wrapAgentMessage, wrapArtifactMessage, wrapExternalSenderMessage, wrapHeldBatchPointer, wrapPrStatusMessage } from "../../shared/agent-message-envelope";
+import { AGENT_MESSAGE_BURST_SEPARATOR, type PrMergedCompletion, wrapAgentMessage, wrapArtifactMessage, wrapExternalSenderMessage, wrapHeldBatchPointer, wrapPrStatusMessage, wrapReminderMessage } from "../../shared/agent-message-envelope";
 import { type BoardRow, type BoardSnapshot, renderCoordinatorBoard, renderCoordinatorBoardDelta } from "../../shared/coordinator-board";
 import { type BoardEvent, type Dev3Segment, type EnvelopeMessageEvent, type PrStatusEvent, type ReviewsEvent, splitDev3Envelopes } from "../../shared/dev3-chat-envelopes";
 import type { PrStatusNotice, PrWatchRequest } from "../../shared/pr-watch";
@@ -72,6 +72,7 @@ describe("dev3 PR status blocks, as pr-watch writes them", () => {
 		const cases: Array<[PrStatusNotice[], PrWatchRequest[], PrMergedCompletion, string]> = [
 			[[{ kind: "merged" }], [], "agent-decides", "The PR is finished: do not watch it again."],
 			[[{ kind: "ci-failed", sha: "1a2b3c4d", failedCount: 1, totalChecks: 3 }], [], "agent-decides", "After you push a fix or rerun CI, run `dev3 pr watch --until ci,merged`;"],
+			[[{ kind: "ci-failed", sha: "1a2b3c4d", failedCount: 1, totalChecks: 3 }], ["merged"], "agent-decides", "The merge watch also covers your next push."],
 			[[{ kind: "ci-passed", sha: "abcdef1234", totalChecks: 3 }], [], "pinned", "Still waiting for the merge? Run `dev3 pr watch --until merged --pr 2764`."],
 			[[{ kind: "replaced", oldNumber: 2700, until: "ci,merged" }], [], "agent-decides", "Run `dev3 pr watch --until ci,merged` again if you still need it."],
 		];
@@ -167,12 +168,20 @@ describe("agent and artifact envelopes", () => {
 	it("reads a task's message: sender, title, role, subject, reply command and body with refs", () => {
 		const text = wrapAgentMessage("Done, see <seq:3049> and <pr:2764>.", { taskId: "t", seq: 2916, title: "Coordinate", role: "coordinator" }, PROJECT, "status update");
 		const [event] = split(text) as [EnvelopeMessageEvent];
-		expect(event).toMatchObject({ kind: "envelope-message", from: { kind: "task", ref: "<seq:2916>", title: "Coordinate", role: "coordinator" }, subject: "status update", body: "Done, see <seq:3049> and <pr:2764>.", replyUnavailable: expect.any(String) });
+		expect(event).toMatchObject({ kind: "envelope-message", from: { kind: "task", ref: "<seq:2916>", title: "Coordinate", role: "coordinator" }, subject: "status update", body: "Done, see <seq:3049> and <pr:2764>." });
+		expect(event).not.toHaveProperty("replyWith");
+	});
+
+	it("still reads a stored message that carries the retired reply-unavailable line", () => {
+		const text = "<dev3-ai-message>\n<from-task><seq:7></from-task>\n<reply-unavailable>not recorded</reply-unavailable>\n<message>\nhi\n</message>\n</dev3-ai-message>";
+		expect(split(text)).toMatchObject([{ kind: "envelope-message", from: { kind: "task", ref: "<seq:7>" }, body: "hi" }]);
 	});
 
 	it("reads an external sender, and a held-batch pointer with no sender", () => {
 		const [external] = split(wrapExternalSenderMessage("hi", { id: "ci-bot", label: "CI <bot>", messageId: "m1" }, "ping")) as [EnvelopeMessageEvent];
 		expect(external).toMatchObject({ from: { kind: "external", id: "ci-bot", label: "CI <bot>" }, subject: "ping", body: "hi", replyWith: expect.stringContaining("--to-sender ci-bot") });
+		const [reminder] = split(wrapReminderMessage("a </message> b", "check")) as [EnvelopeMessageEvent];
+		expect(reminder).toMatchObject({ from: null, subject: "check", body: "a </message> b" });
 		const [pointer] = split(wrapHeldBatchPointer(3, ["<seq:1>"], "/tmp/burst.md", 10_000) as string) as [EnvelopeMessageEvent];
 		expect(pointer).toMatchObject({ from: null, subject: "3 held messages in one file" });
 	});

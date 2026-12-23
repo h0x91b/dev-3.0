@@ -51,7 +51,7 @@ export default function HarnessMcpConsentModal({ server, baseEnv, onCancel, onCo
 
 	return (
 		<div
-			className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-4"
+			className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 glass-scrim p-4"
 			onMouseDown={(e) => {
 				if (e.target === e.currentTarget) onCancel();
 			}}
@@ -70,7 +70,7 @@ export default function HarnessMcpConsentModal({ server, baseEnv, onCancel, onCo
 						onCancel();
 					}
 				}}
-				className="bg-overlay border border-edge rounded-2xl shadow-2xl w-[32rem] max-w-full max-h-[calc(100vh-2rem)] overflow-y-auto p-6 space-y-4 outline-none"
+				className="glass-dialog border border-edge rounded-2xl shadow-2xl w-[32rem] max-w-full max-h-[calc(100vh-2rem)] overflow-y-auto p-6 space-y-4 outline-none"
 			>
 				<h2 id="harness-mcp-consent-title" className="text-fg text-lg font-semibold break-words">
 					{t("harness.mcp.consent.title", { name: server.name })}

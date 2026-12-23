@@ -1,8 +1,9 @@
+import type { UserProfile, UserProfileEdit, UserProfileNotice } from "../user-profile";
 import type { AgentClosedTaskPayload } from "../agent-closed-task";
 import type { AutoHibernateSuggestion } from "../auto-hibernate";
 import type { InterfaceOnboardingRequest, InterfaceOnboardingResponse } from "../interface-onboarding";
 import type { RPCSchema } from "electrobun/bun";
-import type { HarnessMcpImportListing, HarnessMcpOverview, HarnessMcpServerInput, HarnessMcpServerView, HarnessMcpTestResult } from "../harness-mcp";
+import type { HarnessMcpDiscovery, HarnessMcpImportListing, HarnessMcpOverview, HarnessMcpServerInput, HarnessMcpServerView, HarnessMcpTestResult } from "../harness-mcp";
 import type { PageMemoryCounters } from "../page-memory";
 import type { RestartWaitState } from "../restart-wait";
 import type { ConversationMatch } from "../conversation-search-core";
@@ -38,7 +39,12 @@ import type { AwsProfileList } from "../aws-profiles";
 import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } from "../harness-accounts";
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../harness-context-limits";
 import type { HarnessContextManifest } from "../harness-context";
-import type { HarnessComposerState, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
+import type { HarnessContextChange, HarnessContextChoicesState } from "../harness-context-choices";
+import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../harness-history-search";
+import type { HarnessContextBudgets } from "../harness-context-budget";
+import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
+import type { HarnessDiscussionAnchor } from "../harness-discussions";
+import type { HarnessHistoryPage, HistoryAnchor } from "../harness-history";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
 import type { TaskLineageIndex } from "./task-origin";
@@ -69,10 +75,11 @@ import type { ExposedPort, PortInfo, ResourceUsage, SystemLoadSnapshot, SystemMe
 import type { ProjectPtyAttach, ProjectTerminalState, PtyThroughputStats, TmuxLayout, TmuxSessionInfo, TmuxWindowEntry } from "./tmux";
 import type { DevServerStatus, DevServerSummary } from "./dev-server";
 import type { RemoteAccessStatus, RemoteNetInterface } from "./remote";
-import type { AgentCheckResult, AgentSkillInfo, HarnessReadinessReport, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, RuntimeVersions, TmuxRestartImpact, TmuxServerNotice } from "./environment";
+import type { AgentCheckResult, AgentSkillInfo, HarnessReadinessReport, HarnessSkillList, LaunchLocationIssue, RequirementCheckResult, RosettaWarningInfo, RuntimeVersions, TmuxRestartImpact, TmuxServerNotice } from "./environment";
 import type { ExplorerListing, FolderListing, ProjectFolder } from "./file-explorer";
 import type { AgentUsageReport, ProductivityStats } from "./usage-stats";
 import type { ClaudeFolderNotice, ClaudeFolderSwitchImpact } from "../claude-folder-notice";
+import type { MessageOfferView } from "../message-offers";
 
 
 /** Renderer translation keys a host-raised toast may carry; the English `message` stays its fallback. */
@@ -272,6 +279,11 @@ export type AppRPCSchema = {
 				response: HarnessMcpImportListing;
 			};
 			/** Adds the chosen candidates, off. Desktop only. */
+			/** Names of the servers other apps have set up; nothing of what they run. Desktop only. */
+			discoverHarnessMcpServers: {
+				params: void;
+				response: HarnessMcpDiscovery;
+			};
 			importHarnessMcpServers: {
 				params: { keys: string[] };
 				response: HarnessMcpServerView[];
@@ -305,10 +317,24 @@ export type AppRPCSchema = {
 				params: ExtensionFailureReport;
 				response: void;
 			};
-			/** A renderer has the extension's plugin running, which ends its current failure. */
+			/** A renderer has the extension's plugin running, which ends its current failure; `waiting` when it has not started yet. */
 			reportExtensionLoaded: {
-				params: { id: string };
+				params: { id: string; codeHash?: string; waiting?: boolean };
 				response: void;
+			};
+			/** A renderer drew one of the extension's items without a crash; sent once per item and load. */
+			reportExtensionRendered: {
+				params: { id: string; codeHash?: string; itemId: string };
+				response: void;
+			};
+			getUserProfile: {
+				params: Record<string, never>;
+				response: UserProfile;
+			};
+			/** The person's own change on the profile page. Never reachable from the CLI. */
+			editUserProfile: {
+				params: { edit: UserProfileEdit };
+				response: UserProfile;
 			};
 			getEpics: {
 				params: Record<string, never>;
@@ -917,12 +943,42 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; hidden: boolean };
 				response: Task[];
 			};
+			/** An inline task button as its card shows it; `taskId` names the conversation that made it. */
+			getMessageOffer: {
+				params: { taskId: string; projectId: string; offerId: string };
+				response: MessageOfferView;
+			};
+			/** The user's click on it: sends the stored message once, as the user. Never offered on the CLI socket. */
+			sendMessageOffer: {
+				params: { taskId: string; projectId: string; offerId: string };
+				response: MessageOfferView;
+			};
 			/** A harness task's text-only transcript, its running turn and the composer's account and model. */
 			getHarnessConversation: {
-				params: { taskId: string; projectId: string };
+				/** `limit`: at most that many of the newest messages, or from message `from` on when it is still near them. */
+				params: { taskId: string; projectId: string; limit?: number; from?: string };
 				response: HarnessConversation;
 			};
+			/** Stored messages next to one of them, older or newer, of the conversation `sessionId` names. */
+			getHarnessHistoryPage: {
+				params: { taskId: string; projectId: string; sessionId: string; anchor: HistoryAnchor; limit: number };
+				response: HarnessHistoryPage;
+			};
+			/** An ended turn's whole reply as Markdown, by its last message: the view may hold only its end. */
+			getHarnessReplyMarkdown: {
+				params: { taskId: string; projectId: string; sessionId: string; entryId: string };
+				response: string | null;
+			};
 			/** What the conversation's newest turn put in the model's context (the Context tab); null before the first turn. */
+			/** What the user changed in this chat's context, and what its newest message went out with. */
+			getHarnessContextChoices: {
+				params: { projectId: string; taskId: string };
+				response: HarnessContextChoicesState;
+			};
+			changeHarnessContext: {
+				params: { projectId: string; taskId: string; change: HarnessContextChange };
+				response: HarnessContextChoicesState;
+			};
 			getHarnessContext: {
 				params: { taskId: string; projectId: string };
 				response: HarnessContextManifest | null;
@@ -1013,6 +1069,14 @@ export type AppRPCSchema = {
 				response: HarnessComposerState;
 			};
 			/**
+			 * Saves the user's own token limits, for every dev3 chat and for this one, over the ones the window showed
+			 * (`expected`). The next turn runs on them.
+			 */
+			setHarnessContextBudget: {
+				params: { taskId: string; projectId: string; expected: HarnessContextBudgets; next: HarnessContextBudgets };
+				response: HarnessContextBudgetSaved;
+			};
+			/**
 			 * The account, model and effort for the conversation's next turns, stored together: a running turn and its retries
 			 * keep the route they started on. `model` must be one the account lists; null runs its default.
 			 */
@@ -1020,7 +1084,7 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; accountId: string; model: HarnessModelRef | null; level: HarnessThinkingLevel | null };
 				response: HarnessComposerState;
 			};
-			/** Wakes a hibernated dev3 task; what waited in its inbox is sent to its agent. */
+			/** Wakes a hibernated task whose main agent is dev3; what waited in its inbox is sent to its agent. */
 			wakeDev3Task: {
 				params: { taskId: string; projectId: string };
 				response: Task;
@@ -1031,9 +1095,13 @@ export type AppRPCSchema = {
 			};
 			/** Resolves once the turn holds the task's lock; its progress arrives as `harnessConversationEvent`. */
 			sendHarnessMessage: {
-				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] };
-				/** `queued`: an app restart is under way, so the message waits in the queue and goes once dev3 is back. */
-				response: { runId: string } | { queued: string };
+				/** `wake`: the user's own Send in a sleeping chat wakes the task first; without it a hibernated task refuses. */
+				params: { taskId: string; projectId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[]; wake?: true };
+				/**
+				 * `queued`: an app restart is under way, or another dev3 runs the turn, so the message waits in the queue.
+				 * `busy`: a turn already runs here and the view did not know: nothing was sent or queued. Never with `wake`: that turn takes it.
+				 */
+				response: { runId: string } | { queued: string } | { busy: true };
 			};
 			/**
 			 * The composer's Enter while a turn may run: steered into the running turn at its next step, sent when none
@@ -1094,26 +1162,51 @@ export type AppRPCSchema = {
 				response: { ok: true };
 			};
 			/**
-			 * Answers the `ask_user` question `toolCallId` from its card: its option `option`, taken from the host's record,
-			 * or the user's own `text`. `queued` while a turn of this dev3 runs beside it: the answer goes first when that turn
-			 * ends, to that question only. False when it no longer waits, or another dev3 runs a turn: never a second answer.
+			 * Answers the open `ask_user` question `questionId`: its option `option`, taken from the host's record, or the
+			 * user's own `text` (both for a picture and a remark on it), or `picks`, one per item of a decision sheet. The agent reads it at once, at its next step, or in a turn it starts. False when that
+			 * question no longer waits: never a second answer.
 			 */
 			answerHarnessQuestion: {
-				params: { taskId: string; projectId: string; toolCallId: string; option?: number; text?: string };
-				response: { answered: boolean; queued?: true };
+				params: { taskId: string; projectId: string; questionId: string; option?: number; text?: string; picks?: HarnessQuestionPick[] };
+				response: { answered: boolean };
+			};
+			/** Closes the open `ask_user` question `questionId` without answering it. False when it no longer waits. */
+			dismissHarnessQuestion: {
+				params: { taskId: string; projectId: string; questionId: string };
+				response: { dismissed: boolean };
 			};
 			/**
-			 * Closes the waiting `ask_user` question `toolCallId` without answering it. False when that question no longer
-			 * waits or a turn runs: nothing else is ever closed.
+			 * Opens a discussion on text the user selected in a stored reply. `messageId` is the view's id for the message:
+			 * the same one twice opens it once. The agent answers in the thread, never in the main conversation.
 			 */
-			dismissHarnessQuestion: {
-				params: { taskId: string; projectId: string; toolCallId: string };
-				response: { dismissed: boolean };
+			discussHarnessReply: {
+				params: { taskId: string; projectId: string; anchor: HarnessDiscussionAnchor; text: string; messageId: string };
+				response: { discussionId: string };
+			};
+			/** The user's follow-up in a discussion; it opens a resolved one again. */
+			replyHarnessDiscussion: {
+				params: { taskId: string; projectId: string; discussionId: string; text: string; messageId: string };
+				response: { ok: true };
+			};
+			/** Resolves a discussion, or opens it again. It stops no turn: a late answer still arrives in it. */
+			resolveHarnessDiscussion: {
+				params: { taskId: string; projectId: string; discussionId: string; resolved: boolean };
+				response: { ok: true };
+			};
+			/** Asks again with the discussion message `messageId`, whose turn ended without an answer. */
+			retryHarnessDiscussion: {
+				params: { taskId: string; projectId: string; discussionId: string; messageId: string };
+				response: { ok: true };
 			};
 			/** Runs or declines the batch the agent parked (H4b-2a), named by when it parked and its hashes; false when it no longer waits. */
 			decideHarnessApproval: {
 				params: { taskId: string; projectId: string; parkedAt: string; argsHashes: string[]; run: boolean };
 				response: { decided: boolean };
+			};
+			/** Picture `index` of question `questionId`, as the user was shown it: dev3 keeps its own copy. Null when gone. */
+			readHarnessQuestionPicture: {
+				params: { taskId: string; projectId: string; questionId: string; index: number };
+				response: { dataUrl: string | null };
 			};
 			/** An image a harness reply names, read from the task's worktree only (symlinks resolved); null otherwise. */
 			readHarnessImage: {
@@ -1145,6 +1238,16 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; instructions: string };
 				response: { runId: string };
 			};
+			/** Text search over the chat's whole saved history (its current session, active branch), a page of hits at a time. */
+			searchHarnessHistory: {
+				params: HarnessHistorySearchParams;
+				response: HarnessHistorySearchResult;
+			};
+			/** The view closed its search: whatever it still looks for is dropped. */
+			cancelHarnessHistorySearch: {
+				params: { taskId: string; projectId: string; view: string };
+				response: void;
+			};
 			/** The composer's `/usage`: token and cost totals from the task's session file. */
 			getHarnessUsage: {
 				params: { taskId: string; projectId: string };
@@ -1156,10 +1259,10 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; subagentId: string; entryId?: string };
 				response: HarnessSubagentTranscript | null;
 			};
-			/** The skills a dev3 turn loads, offered after `/skill:` in the composer. */
+			/** The skills this task's next turn loads, offered after `/skill:` in the composer. */
 			listHarnessSkills: {
-				params: Record<string, never>;
-				response: AgentSkillInfo[];
+				params: { taskId: string; projectId: string };
+				response: HarnessSkillList;
 			};
 			retryHarnessTurn: {
 				params: { taskId: string; projectId: string; runId: string };
@@ -2738,8 +2841,11 @@ export type AppRPCSchema = {
 		};
 		messages: {
 			harnessConversationEvent: HarnessConversationEvent;
+			messageOfferChanged: { taskId: string; projectId: string; offerId: string };
 			harnessSignInChanged: HarnessSignInState;
 			harnessAccountsChanged: Record<string, never>;
+			/** Token limits of dev3 chats were saved: open chats follow at once. */
+			harnessContextBudgetChanged: HarnessContextBudgetChange;
 			taskUpdated: { projectId: string; task: Task };
 			/** A task left `projectId`: deleted, or moved to another project (which also sends `taskUpdated`). */
 			taskRemoved: { projectId: string; taskId: string };
@@ -2751,7 +2857,12 @@ export type AppRPCSchema = {
 			spacesUpdated: { file: SpacesFile };
 			/** An extension failed, started cleanly after a failure, or was removed: its record, null once gone. */
 			extensionFailuresChanged: { extensionId: string; record: ExtensionFailureRecord | null };
+			/** `dev3 extension dev` only: the page loads again, with the extension's new version. */
+			reloadWindow: Record<string, never>;
 			epicsUpdated: { file: EpicsFile };
+			userProfileUpdated: { profile: UserProfile };
+			/** An agent changed a knowledge level: one notification per change. */
+			userProfileNotice: UserProfileNotice;
 			taskSound: { status: TaskSoundStatus; taskId: string };
 			ptyDied: { taskId: string };
 			/** A saved session was resumed — possibly from the CLI, so a recovery screen still on display must re-read. */

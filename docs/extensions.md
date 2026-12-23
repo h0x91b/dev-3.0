@@ -1,10 +1,14 @@
 # Writing a dev3 extension
 
 A dev3 **extension** adds board views (new ways of showing a project or space board next to Kanban and Table),
-commands in the ⇧⌘P command palette, and renderers and side panels for the conversation of a dev3 task. An extension
-is a folder with two files and no build tooling required. Complete working examples live in
-[`examples/board-view-extension`](../examples/board-view-extension) and
-[`examples/harness-extension`](../examples/harness-extension).
+commands in the ⇧⌘P command palette, renderers and side panels for the conversation of a dev3 task, and tools for dev3
+Agent itself. An extension is a folder with a manifest and one or two files, with no build tooling required. Complete
+working examples live in [`examples/board-view-extension`](../examples/board-view-extension),
+[`examples/harness-extension`](../examples/harness-extension) and [`examples/agent-extension`](../examples/agent-extension).
+
+An extension only adds. It cannot hide or change dev3's own controls, and these places are closed to it today: task cards
+and their menu, the task header, the top bar and sidebar, Settings, the message box and Send, approvals and questions,
+themes, terminal tasks (Claude Code, Codex and others), and background or scheduled work (use dev3 Automations).
 
 > **Extensions are not sandboxed.** They run in the dev3 window with the same rights as dev3 itself. dev3 asks for
 > consent for the exact code you install, asks again whenever that code changes, and every extension can be switched
@@ -14,7 +18,7 @@ is a folder with two files and no build tooling required. Complete working examp
 
 You do not need a clone of dev3 to write an extension. dev3 ships a **`dev3-extensions` agent skill** that carries
 the whole contract below, a working template, the install steps and a troubleshooting table, so an agent can
-write and debug a view without reading dev3's source.
+write and debug an extension without reading dev3's source.
 
 - **Where it comes from.** dev3 writes the skill into every supported agent's skill folder each time the app
   starts: `~/.claude/skills/dev3-extensions/` (Claude Code), `~/.codex/skills/`, `~/.cursor/skills/`,
@@ -27,15 +31,49 @@ write and debug a view without reading dev3's source.
   skill or rules folder, or point it at this page.
 
 What the agent cannot do for you today: install and trust the extension on your dev3. That stays a click of
-yours in the desktop app (see [Installing](#installing)). Where agent tooling for extensions is heading:
+yours in the desktop app (see [Installing](#installing)). Until then it runs the extension on its own with
+[`dev3 extension dev`](#running-it-while-you-write). Where agent tooling for extensions is heading:
 [`docs/extensions-platform.md`](extensions-platform.md).
+
+## Running it while you write
+
+```bash
+dev3 extension types > dev3-extension.d.ts   # the whole UI contract as TypeScript types
+dev3 extension dev ./my-extension            # prints a URL; open it in a browser
+dev3 extension status --wait                 # for an installed extension: does it run, and why not
+```
+
+`dev3 extension dev` runs your folder on a made-up board in a temporary home folder: your dev3, tasks, accounts and trust
+records are not read or changed, and it all goes away with Ctrl-C. Open the printed URL, then edit. Every save reloads the page
+and prints one line: `ok`, `failed` with the error and the lines of your file, `invalid`, `incompatible`, `timeout` or
+`superseded` (you saved again first). The URL opens your first board view, or a sample dev3 conversation when the extension
+only draws there; `--conversation <file.json>` shows your own messages instead. `--json` prints one object per line.
+
+**Running someone else's extension.** This command protects your dev3, not you from the code:
+
+| | |
+|---|---|
+| It cannot reach | Your dev3 and its tasks, accounts and trust records; your files; terminals, git and agents; cookies and storage of other sites and of your own `dev3 remote`. Each run has its own address, `http://ext-<random>.localhost:<port>`, so this holds in your everyday browser too |
+| It can | Everything a web page can: send what it sees to the internet, send requests to other programs listening on your machine or network (though not read their answers unless they allow it), open links, draw a convincing fake dialog |
+| It does not tell you | Whether the code is safe. `ok` means it ran |
+
+So read `index.js` first, and use a separate browser profile when you do not know the author. `agent.js` is never started here. Once
+**installed**, neither part has any of these limits: an extension then has every right dev3 has.
+
+It does not run `agent.js`, and it does not see an error thrown in your own event handler, timer or promise: those are in
+the browser's console.
+
+`dev3 extension status` exits `0` when everything runs, `58` when something is broken and `59` when `--wait` ran out of time
+([exit codes](cli-exit-codes.md)). In a browser, `?project=<project id>&view=<view id>` on dev3's address opens that board on that
+view without changing the saved choice; built-in views are `builtin:kanban`, `builtin:table`, `builtin:tree` and `builtin:attention`.
 
 ## The folder
 
 ```
 my-extension/
 ├── dev3-extension.json   the manifest — read without running any code
-└── index.js              one prebuilt ES module
+├── index.js              the UI part: one prebuilt ES module
+└── agent.js              the agent part, optional
 ```
 
 ### `dev3-extension.json`
@@ -106,19 +144,19 @@ Bundling JSX or TypeScript is fine — emit one ESM file with `react`, `react-do
 
 `inject: ["board", "boardViews"]` makes the plugin start once a board is on screen and stop when it leaves.
 
-- **`ctx.boardViews.register(def)`** — `{ id, label, component, supportsNarrow, Options?, defaultLayout? }`.
+- **`ctx.boardViews.register(def)`** — `{ id, label, component, supportsNarrow, Options? }`.
   `component` and `Options` (the content of the board's "View options" popover) receive `{ ctx }`.
   Registration is undone automatically when the plugin stops. An id that is not declared in the manifest, or one
   that another view already owns, makes dev3 unload the extension and mark it **Failed to load**.
 - **`ctx.board`** — the board on screen: `scope`, `formFactor` (`wide` / `narrow`), `query` / `setQuery()`,
   `tasks()` (board scope ∩ the user's Active | All switch ∩ board query, so it may omit completed and cancelled tasks; for every status read `scopeTasks()` and filter with `matches(task, query)`), `scopeTasks()` (board scope, unfiltered), `visibility()` (`"active"` / `"all"`: the user's Active | All switch that `tasks()` honours; added in API 1.1.0), `matches(task, query)`, `columns()`, `labels()`,
-  `agents()`, `projects()`, `preferences()`, `layout(viewId)` / `setLayout(viewId, value)` (persisted per board and
+  `agents()`, `projects()`, `epics()`, `preferences()`, `lineageNode(id)`, `layout(viewId)` / `setLayout(viewId, value)` (persisted per board and
   form factor; applying a saved view replaces it, so read it on every render rather than caching it), `TaskCard` (the real dev3 card component), and the actions `openTask`, `openContextMenu`, `moveTask`,
-  `setPriority`, `setLabels`, `createLabel`, `createTask`, `launch`, `remove`. Destructive actions still go through
+  `setPriority`, `setLabels`, `createLabel`, `createTask`, `launch`, `remove`; on a project board also `renameColumn`, `createColumn`, `renameCustomColumn`, `deleteCustomColumn` and `reorderColumns`. Destructive actions still go through
   dev3's own confirmations.
 - **`ctx.on("board/changed", fn)`** fires after every change to the board's data.
 
-The source of truth for the types is [`src/mainview/board-views/board-service.ts`](https://github.com/h0x91b/dev-3.0/blob/main/src/mainview/board-views/board-service.ts) and [`registry.ts`](https://github.com/h0x91b/dev-3.0/blob/main/src/mainview/board-views/registry.ts) in the dev3 repository.
+`dev3 extension types` prints all of this as types. The source of truth is [`src/mainview/board-views/board-service.ts`](https://github.com/h0x91b/dev-3.0/blob/main/src/mainview/board-views/board-service.ts) and [`registry.ts`](https://github.com/h0x91b/dev-3.0/blob/main/src/mainview/board-views/registry.ts) in the dev3 repository.
 
 ## Commands (API 1.2.0)
 
@@ -146,7 +184,7 @@ export default {
 
 - **`ctx.commands.register(def)`** — `{ id, title, scope?, order?, when?, run }`. Only these fields are read; anything
   else is ignored.
-  - `title`: a plain string, or a per-locale map `{ en, ru?, es? }` with `en` required (the fallback). 1–80 chars each.
+  - `title`: a plain string, or a per-locale map `{ en, ru?, es?, "pt-BR"? }` with `en` required (the fallback). 1–80 chars each.
     dev3 copies it at `register` (own properties only), so changing the object later changes nothing; register again
     to retitle. dev3 does not translate it for you.
   - `scope`: `"always"` (default), `"project"` (the current screen belongs to a project: its board, a task, its terminal or settings) or `"task"` (a task is
@@ -157,7 +195,7 @@ export default {
     command, so a `"task"` command's `when` always sees a `taskId`.
   - `run(cmd)`: may return a promise.
 - **`cmd`** is the command's own small context, not the plugin's `ctx`: `projectId` and `taskId` (or `null`) of where the
-  palette was opened, `locale` (`"en"`, `"ru"`, `"es"`), `harnessTask` (the task is a dev3 task; API 1.3.0),
+  palette was opened, `locale` (`"en"`, `"ru"`, `"es"`, `"pt-BR"`), `harnessTask` (the task is a dev3 task; API 1.3.0),
   `openDashboard()`, `openProject(projectId)`, and `toast.info` / `toast.success` / `toast.error(message)`. `when`
   gets only `projectId`, `taskId`, `locale` and `harnessTask`. There is
   no app state and no dispatch on it, by design.
@@ -201,17 +239,18 @@ export default {
 - **`harnessToolRenderers`** — `{ id, tools, order?, render(call, next) }`: draws a tool call of the agent whose
   name is in `tools`, in a reply and in the record of calls the user let run after an approval. `call` is frozen: `{ id, name, args, state, output, isError, patch, tail, scope }`; `state` is
   `running`, `done`, `failed`, `unfinished` or `not-run`. `next()` is the rest of the chain, ending at dev3's own card:
-  return it as is, wrap it, or replace it. A `null`, a throw or a crash falls back to `next()`, so a call never
-  vanishes. `ask_user` cannot be listed: its card takes the user's answer.
+  return it as is, wrap it, or replace it. A `null`, a throw or a crash falls back to `next()`; an element
+  that draws nothing hides the call, so never return one. `output` and the strings in `args` are cut to 8,000 characters,
+  half from each end. `ask_user` and `offer_task_message` cannot be listed: their cards take the user's own word.
 - **`harnessPanels`** — `{ id, title, order?, when?, component }`: a side panel in the task's dock. dev3 adds a ⇧⌘P
   command "Open ‹title›", shown only on a dev3 task whose window has room for the dock (not a narrow or immersive
   one), and only when `when({ projectId, taskId, locale })` returns
-  exactly `true` (omitted: every dev3 task); it opens the panel as a tab. `title` is a string or `{ en, ru?, es? }`
+  exactly `true` (omitted: every dev3 task); it opens the panel as a tab. `title` is a string or `{ en, ru?, es?, "pt-BR"? }`
   of 1–40 chars. `component` receives `{ projectId, taskId, locale, messages, running, close }`: the stored
   conversation, frozen, and whether a turn is running (also one that started after the panel opened). A panel that crashes closes its tab.
 - **`render` is a plain function, not a component.** Do not call hooks in it; return elements, including your own
   components (which may use hooks). It runs again on every update of a streaming reply.
-- **What the slots never reach.** The composer and what it sends, the approval control, the answer to an `ask_user` question,
+- **What the slots never reach.** The composer and an unsent draft (a panel does see the messages already sent), the approval control, the answer to an `ask_user` question,
   secret prompts and the account and model pickers are dev3's alone; no slot renders them or receives them.
 - **Full trust, honestly.** These slots give you data, not a sandbox. Images in an agent reply load only on a click
   and links pass dev3's checks *when dev3 draws them*: in `block.Markdown` and in `next()`. Markup you draw yourself
@@ -263,10 +302,16 @@ export default function (pi) {
 - **Fails closed.** An agent part that cannot load (refused, changed, or throwing while it loads) fails the turn
   before the model is asked anything. The conversation names the extension and offers **Disable ‹name›**, which
   switches it off everywhere (it works from a remote browser too: only towards off), and keeps offering it after you
-  reopen the task. Settings → Extensions turns it back on. A part that loads but throws later, in an event handler,
-  fails that turn as an ordinary error, without the Disable action.
+  reopen the task. Settings → Extensions turns it back on. A part that loads but throws later does
+  not fail the turn: a throw in a `tool_call` handler fails that one call, and a throw in another handler, `turn_start`
+  for example, is reported nowhere.
 - **Run means what the card showed.** With "Ask before changing tools" on, a call whose tool or arguments a handler
   changed after the user pressed Run is not run, and the agent is told so. A `tool_call` handler may still block a call.
+- **What works.** Registering a tool, adding to the system prompt (`before_agent_start`), blocking a call (`tool_call`), changing a
+  result (`tool_result`), a slash command the user types in full, and `appendEntry` to remember something in the
+  conversation. `ctx.ui` does not: `confirm` answers no and a notice is never shown. A tool named `bash` is ignored, one named
+  `read` replaces dev3's, and two extensions with the same tool name fail the turn. Top-level variables start again every turn.
+  A subagent's turn loads the part too.
 - **Its own worker.** Turns run in a worker per account and set of agent parts, so an extension's module state never
   reaches a turn that did not load it, a PR review's included. Disabling, updating or removing one, or the kill
   switch, retires the workers that loaded the old set: they finish a running turn and stop.

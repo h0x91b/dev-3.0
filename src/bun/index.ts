@@ -80,6 +80,7 @@ import { buildApplicationMenu, getMenuContext, MENU_ACTIONS, onMenuContextChange
 import { openLogsDirectory } from "./menu-actions";
 import { startLoopMonitor } from "./loop-monitor";
 import { configureHandoffWorker } from "./conversation-handoff-runner";
+import { configureHistorySearchWorker } from "./harness/history-search";
 import { configureClonefileWorker } from "./cow-clone";
 import { configureWorktreeCleanupWorker } from "./worktree-cleanup-scheduler";
 import { configureClipboardImageWorker } from "./clipboard-image-reader";
@@ -470,6 +471,7 @@ configureClonefileWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "clonefile
 configureClipboardImageWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "clipboard-image-worker.js"));
 configureWorktreeCleanupWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "worktree-cleanup-worker.js"));
 configureHarnessRuntime(resolve(PATHS.VIEWS_FOLDER, ".."));
+configureHistorySearchWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "harness-search-worker.js"));
 configureFreezeDiagnostics({
 	workerPath: resolve(PATHS.VIEWS_FOLDER, "..", "freeze-diagnostics", "worker.ts"),
 	version: APP_VERSION, build: lastBuildTime,

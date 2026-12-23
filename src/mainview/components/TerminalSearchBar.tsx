@@ -208,7 +208,7 @@ const TerminalSearchBar = forwardRef<TerminalSearchBarHandle, TerminalSearchBarP
 		const noMatches = matches === 0 && query.length > 0;
 
 		return (
-			<div className="absolute top-2 right-2 z-30 flex items-center gap-1 rounded-lg border border-edge bg-elevated/95 px-2 py-1 shadow-lg shadow-black/30 backdrop-blur-sm">
+			<div className="absolute top-2 right-2 z-30 flex items-center gap-1 rounded-lg border border-edge glass-float px-2 py-1 shadow-lg shadow-black/30">
 				<input
 					ref={inputRef}
 					type="text"

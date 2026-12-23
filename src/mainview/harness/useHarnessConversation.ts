@@ -1,7 +1,10 @@
 import type { Dev3Mode } from "../../shared/dev3-agent";
+import type { HarnessContextBudgets } from "../../shared/harness-context-budget";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
 	HarnessBlock,
+	HarnessComposerState,
+	HarnessContextBudgetChange,
 	HarnessModelRef,
 	HarnessThinkingLevel,
 	HarnessConversation,
@@ -9,9 +12,11 @@ import type {
 	HarnessToolResult,
 	HarnessTurnStats,
 	HarnessUserPart,
-	HarnessQuestion,
+	HarnessTranscriptMessage,
 } from "../../shared/harness-conversation";
 import { MAX_RUN_STARTS } from "../../shared/harness-conversation";
+import { TAIL_MESSAGES } from "../../shared/harness-history";
+import { RPC_STATUS_EVENT } from "../diagnostics";
 import { api } from "../rpc";
 import { pendingDecisions, publishDecisionCount } from "./decision-count";
 
@@ -28,6 +33,9 @@ export interface HarnessLiveTurn {
 	/** How many images its prompt carries (A1). */
 	images?: number;
 	blocks: HarnessLiveBlock[];
+	/** Messages it had finished when `blocks` began, and where in `blocks` each one finished since ended. */
+	base?: number;
+	ends?: number[];
 	/** The last text or thinking block is still arriving; a delta of its kind continues it. */
 	open: boolean;
 	/** When the host started it (`turn-started.at`); absent when the view opened onto it mid-run (the ledger says then). */
@@ -38,8 +46,6 @@ export interface HarnessLiveTurn {
 	replaces?: string;
 	/** Messages the user steered into it that pi took in, each after the blocks streamed before it. */
 	steers?: HarnessLiveSteer[];
-	/** The `ask_user` question it was sent beside: it keeps waiting while the turn runs. */
-	question?: HarnessQuestion;
 }
 
 /** A steer the running turn took in: it shows between the blocks, where the agent read it. */
@@ -106,13 +112,61 @@ export type HarnessConversationState =
 	| { status: "ready"; conversation: HarnessConversation };
 
 export const HARNESS_EVENT = "rpc:harnessConversationEvent";
+export const CONTEXT_BUDGET_EVENT = "rpc:harnessContextBudgetChanged";
 
 /** The turn running now: the host's record, or one pushed since the conversation was read. */
 export function runningRunIdOf(conversation: Pick<HarnessConversation, "runningRunId">, live: HarnessLiveTurn | null): string | null {
 	return live?.runId ?? conversation.runningRunId;
 }
 
-export function useHarnessConversation(projectId: string, taskId: string) {
+/** A running turn's finished messages this view streams before it reads them back as stored ones. */
+export const REBASE_AFTER_MESSAGES = 12;
+
+/** How a chat view reads the conversation: only its newest messages, from the one its window starts at. */
+export interface TailRead {
+	from: () => string | undefined;
+}
+
+/**
+ * The live turn less the messages a read of the conversation already holds as stored ones. The host counts a turn's
+ * finished messages as it announces them, so its count says which of the streamed blocks those are.
+ */
+export function rebaseLive(turn: HarnessLiveTurn, { messages, runningEnded = 0 }: Pick<HarnessConversation, "messages" | "runningEnded">): HarnessLiveTurn {
+	const { ends = [], base = 0, startedAt, steers } = turn;
+	const stored = Math.max(0, Math.min(runningEnded - base, ends.length));
+	// Its prompt is stored before its first message: it can be there with none finished yet.
+	const prompted = stored > 0 || (startedAt !== undefined && messages.some((message) => message.role === "user" && !message.steered && message.at >= startedAt));
+	if (!prompted) return turn;
+	const cut = stored > 0 ? ends[stored - 1] : 0;
+	const has = (prompt: string, at: string) => messages.some((message) => message.role === "user" && message.at >= at && message.text === prompt);
+	const left = steers?.filter((steer) => steer.after > cut || (steer.after === cut && !has(steer.prompt, startedAt ?? ""))).map((steer) => ({ ...steer, after: steer.after - cut }));
+	const { parts: _parts, images: _images, steers: _steers, replaces: _replaces, ...kept } = turn;
+	return { ...kept, prompt: "", blocks: turn.blocks.slice(cut), ends: ends.slice(stored).map((end) => end - cut), base: base + stored, ...(left?.length ? { steers: left } : {}) };
+}
+
+/** The tool overlay less the calls whose results are stored. */
+function unstoredTools(tools: Record<string, HarnessToolLive>, messages: readonly HarnessTranscriptMessage[]): Record<string, HarnessToolLive> {
+	const stored = new Set(messages.flatMap((message) => (message.role === "assistant" ? message.blocks : [])).flatMap((block) => (block.kind === "tool" && block.result ? [block.id] : [])));
+	return Object.fromEntries(Object.entries(tools).filter(([id]) => !stored.has(id)));
+}
+
+const CHOICE_EVENT = "dev3:harnessChoiceSaved";
+
+interface SavedChoice {
+	projectId: string;
+	taskId: string;
+	composer: HarnessComposerState;
+	/** Another account: its permissions come with it. */
+	account?: true;
+}
+
+/** A saved model, effort or account reaches every view of the chat in this window: the panels measure on it too. */
+const shareChoice = (detail: SavedChoice) => void window.dispatchEvent(new CustomEvent(CHOICE_EVENT, { detail }));
+
+const withBudgets = (composer: HarnessComposerState, change: Partial<HarnessContextBudgets>): HarnessComposerState =>
+	composer.contextBudgets ? { ...composer, contextBudgets: { ...composer.contextBudgets, ...change } } : composer;
+
+export function useHarnessConversation(projectId: string, taskId: string, tail?: TailRead) {
 	const [state, setState] = useState<HarnessConversationState>({ status: "loading" });
 	const [live, setLive] = useState<HarnessLiveTurn | null>(null);
 	const [ended, setEnded] = useState<HarnessTurnEnd | null>(null);
@@ -129,6 +183,12 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			return { ...current, conversation: { ...conversation, composer: { ...conversation.composer, mode } } };
 		});
 	}, []);
+	// So can a change of token limits: the shared set from any chat, this chat's own only from here.
+	const latestBudgets = useRef<Partial<HarnessContextBudgets> | null>(null);
+	const applyBudgets = useCallback((change: Partial<HarnessContextBudgets>) => {
+		latestBudgets.current = { ...latestBudgets.current, ...change };
+		setState((current) => (current.status === "ready" ? { ...current, conversation: { ...current.conversation, composer: withBudgets(current.conversation.composer, change) } } : current));
+	}, []);
 	const historyGeneration = useRef(0);
 	const active = useRef<string | null>(null);
 	const retired = useRef(new Set<string>());
@@ -139,69 +199,85 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 		if (ids.size > MAX_RUN_STARTS) ids.delete(ids.values().next().value!);
 	};
 
-	const reload = useCallback(async (historyOnly = false) => {
+	const tailRead = useRef(tail);
+	tailRead.current = tail;
+	/** Messages the running turn finished since the last read. */
+	const finished = useRef(0);
+	/** Full reads under way. */
+	const reading = useRef(0);
+	/** `missed`: pushes may have been lost, so what streamed here is replaced by the host's account of it. */
+	const reload = useCallback(async (historyOnly = false, missed = false) => {
 		const mine = historyOnly ? generation.current : ++generation.current;
 		const history = ++historyGeneration.current;
 		const previousRun = active.current;
 		const revision = latestMode.current;
+		if (!historyOnly) reading.current++;
+		const budgetRevision = latestBudgets.current;
 		try {
-			let conversation = await api.request.getHarnessConversation({ projectId, taskId });
+			let conversation = await api.request.getHarnessConversation({ projectId, taskId, ...(tailRead.current ? { limit: TAIL_MESSAGES, from: tailRead.current.from() } : {}) });
 			if (mine !== generation.current) return;
 			if (historyOnly) {
 				if (history !== historyGeneration.current || previousRun !== active.current || conversation.runningRunId !== previousRun) return;
-				const { messages, truncated, runStarts, runStats } = conversation;
+				const { messages, truncated, runStarts, runStats, sessionId, earlierPrompts } = conversation;
 				setState((current) => current.status === "ready"
-					? { ...current, conversation: { ...current.conversation, messages, truncated, runStarts, runStats } }
+					? { ...current, conversation: { ...current.conversation, sessionId, messages, truncated, earlierPrompts, runStarts, runStats } }
 					: current);
 				return;
 			}
 			if (latestMode.current && latestMode.current !== revision) {
 				conversation = { ...conversation, composer: { ...conversation.composer, mode: latestMode.current.mode } };
 			}
+			if (latestBudgets.current && latestBudgets.current !== budgetRevision) {
+				conversation = { ...conversation, composer: withBudgets(conversation.composer, latestBudgets.current) };
+			}
 			// A retry can start while the initial read is pending. Keep the transcript
 			// from that read without replacing the new run, its stats or its deltas.
 			const superseded = active.current && active.current !== previousRun && active.current !== conversation.runningRunId;
 			if (!superseded) active.current = conversation.runningRunId;
 			else if (conversation.runningRunId) retire(conversation.runningRunId);
+			// The host's word wins, and a run it is about to resume keeps its id: neither has ended.
+			if (active.current) retired.current.delete(active.current);
 			for (const [id, at] of Object.entries(conversation.runStarts ?? {})) {
-				if (id !== active.current) retire(id);
+				if (id !== active.current && id !== conversation.resumingRunId) retire(id);
 				newest.current = Math.max(newest.current, Date.parse(at) || 0);
 			}
-			if (conversation.recovery) retire(conversation.recovery.runId);
+			if (conversation.recovery && conversation.recovery.runId !== active.current) retire(conversation.recovery.runId);
 			if (superseded) {
 				setState({ status: "ready", conversation: { ...conversation, runningRunId: null, runningMessage: null, recovery: undefined, interrupted: false } });
 				return;
 			}
 			setState({ status: "ready", conversation });
 			setLive((current) => {
-				const { runningRunId, runningMessage, runningCompact, question } = conversation;
-				// Opened mid-message: start from what was streamed so far; the pushes that follow continue it. A turn sent
-				// beside the question keeps its card.
-				if (runningRunId) return current?.runId === runningRunId ? current : { runId: runningRunId, prompt: "", blocks: runningMessage ?? [], open: true, ...(runningCompact ? { compact: true } : {}), ...(question ? { question } : {}) };
+				const { runningRunId, runningMessage, runningCompact } = conversation;
+				// Opened mid-message: start from what was streamed so far; the pushes that follow continue it.
+				if (runningRunId) return !missed && current?.runId === runningRunId ? (tailRead.current ? rebaseLive(current, conversation) : current) : { runId: runningRunId, prompt: "", blocks: runningMessage ?? [], open: true, base: conversation.runningEnded ?? 0, ...(runningCompact ? { compact: true } : {}) };
 				return null;
 			});
 			// Results are in the transcript now; only a running turn's tools still need the overlay, seeded with the
 			// calls of its batch that ended before this read. A push already here is newer and wins.
-			if (!conversation.runningRunId) setTools({});
-			else if (conversation.runningToolResults) {
-				const ended = conversation.runningToolResults;
+			if (!conversation.runningRunId || missed) setTools(Object.fromEntries(Object.entries(conversation.runningToolResults ?? {}).map(([id, result]) => [id, { result }])));
+			else if (conversation.runningToolResults || tailRead.current) {
+				const ended = conversation.runningToolResults ?? {};
 				setTools((current) => {
-					const next = { ...current };
+					const next = tailRead.current ? unstoredTools(current, conversation.messages) : { ...current };
 					for (const [id, result] of Object.entries(ended)) next[id] = { ...next[id], result: next[id]?.result ?? result };
 					return next;
 				});
 			}
 			const { runningRunId, runningStats } = conversation;
 			setLiveStats((current) =>
-				!runningRunId ? null : current?.runId === runningRunId && current.stats ? current : { runId: runningRunId, stats: runningStats ?? null, receivedAt: performance.now() },
+				!runningRunId ? null : !missed && current?.runId === runningRunId && current.stats ? current : { runId: runningRunId, stats: runningStats ?? null, receivedAt: performance.now() },
 			);
 		} catch (error) {
 			if (!historyOnly && mine === generation.current) setState({ status: "failed", error: String((error as Error)?.message ?? error) });
+		} finally {
+			if (!historyOnly) reading.current--;
 		}
 	}, [projectId, taskId]);
 
 	useEffect(() => {
 		latestMode.current = null;
+		latestBudgets.current = null;
 		active.current = null;
 		retired.current.clear();
 		newest.current = 0;
@@ -226,21 +302,16 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 				void reload(true);
 				return;
 			}
-			// Closed while no turn ran, here or in another window: what waits and the transcript's record change.
-			if (event.kind === "question-closed") {
-				void reload();
+			// Questions outlive the turn that asked them: whichever run this names, the list replaces what is shown.
+			if (event.kind === "questions") {
+				const { questions } = event;
+				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, questions } } : current));
 				return;
 			}
-			// Answered while a turn ran beside the question: the card shows the answer waiting for that turn's end.
-			if (event.kind === "answer-queued") {
-				setState((current) => current.status === "ready" && current.conversation.question?.toolCallId === event.toolCallId
-					? { ...current, conversation: { ...current.conversation, queuedAnswer: { toolCallId: event.toolCallId, text: event.answer } } }
-					: current);
-				return;
-			}
-			// The question closed before the answer could go: the view says so; the card and the record change.
-			if (event.kind === "answer-dropped") {
-				void reload();
+			// So do discussions: an answer may come after its turn ended here.
+			if (event.kind === "discussions") {
+				const { discussions } = event;
+				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, discussions } } : current));
 				return;
 			}
 			if (event.kind !== "queued" && event.kind !== "restarted" && retired.current.has(event.runId)) return;
@@ -252,10 +323,15 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 				if (at) newest.current = at;
 				setEnded(null);
 				setLiveStats({ runId: event.runId, stats: null, receivedAt: performance.now() });
-				setLive({ runId: event.runId, prompt: event.prompt, startedAt: event.at, ...(event.parts ? { parts: event.parts } : {}), ...(event.images ? { images: event.images } : {}), blocks: [], open: false, ...(event.compact ? { compact: true } : {}), ...(event.replaces ? { replaces: event.replaces } : {}), ...(event.question ? { question: event.question } : {}) });
+				setLive({ runId: event.runId, prompt: event.prompt, startedAt: event.at, ...(event.parts ? { parts: event.parts } : {}), ...(event.images ? { images: event.images } : {}), blocks: [], open: false, ...(event.compact ? { compact: true } : {}), ...(event.replaces ? { replaces: event.replaces } : {}) });
 				return;
 			}
 			if (event.kind !== "queued" && event.kind !== "restarted" && active.current && event.runId !== active.current) return;
+			// A run at work that this view never saw start: its start was missed, so the host is asked once.
+			if (!active.current && event.runId && event.kind !== "turn-ended" && event.kind !== "queued" && event.kind !== "restarted") {
+				if (!reading.current) void reload();
+				return;
+			}
 			if (event.kind === "turn-ended") {
 				retire(event.runId);
 				active.current = null;
@@ -301,12 +377,16 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 			}
 			// A subagent's events (H9) feed its card through `subagent-live.ts`, not this turn's blocks.
 			if (event.kind !== "assistant-delta" && event.kind !== "thinking-delta" && event.kind !== "thinking-done" && event.kind !== "assistant-done" && event.kind !== "tool-started") return;
+			if (event.kind === "assistant-done" && tailRead.current && ++finished.current >= REBASE_AFTER_MESSAGES) {
+				finished.current = 0;
+				void reload();
+			}
 			setLive((current) => {
 				if (!current || current.runId !== event.runId) return current;
 				if (event.kind === "assistant-delta") return appendDelta(current, "text", event.delta);
 				if (event.kind === "thinking-delta") return appendDelta(current, "thinking", event.delta);
 				if (event.kind === "thinking-done") return endThinking(current, event.durationMs);
-				if (event.kind === "assistant-done") return { ...current, open: false };
+				if (event.kind === "assistant-done") return { ...current, open: false, ends: [...(current.ends ?? []), current.blocks.length] };
 				if (current.blocks.some((block) => block.kind === "tool" && block.id === event.toolCallId)) return current;
 				return { ...current, blocks: [...current.blocks, { kind: "tool", id: event.toolCallId, name: event.name, args: event.args }], open: false };
 			});
@@ -314,6 +394,38 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 		window.addEventListener(HARNESS_EVENT, onEvent);
 		return () => window.removeEventListener(HARNESS_EVENT, onEvent);
 	}, [projectId, taskId, reload, applyMode]);
+
+	// Pushes sent while the connection was down never arrive: a turn may have started, gone on or ended meanwhile.
+	useEffect(() => {
+		const onStatus = (e: Event) => {
+			if ((e as CustomEvent<{ state: string }>).detail?.state === "connected") void reload(false, true);
+		};
+		window.addEventListener(RPC_STATUS_EVENT, onStatus);
+		return () => window.removeEventListener(RPC_STATUS_EVENT, onStatus);
+	}, [reload]);
+
+	useEffect(() => {
+		const onChange = (e: Event) => {
+			const { taskId: changed, budgets } = (e as CustomEvent<HarnessContextBudgetChange>).detail;
+			applyBudgets(changed === taskId ? budgets : { shared: budgets.shared });
+		};
+		window.addEventListener(CONTEXT_BUDGET_EVENT, onChange);
+		return () => window.removeEventListener(CONTEXT_BUDGET_EVENT, onChange);
+	}, [taskId, applyBudgets]);
+
+	useEffect(() => {
+		const onChoice = (e: Event) => {
+			const { projectId: project, taskId: changed, composer, account } = (e as CustomEvent<SavedChoice>).detail;
+			if (project !== projectId || changed !== taskId) return;
+			setState((current) => {
+				if (current.status !== "ready") return current;
+				const { mode, contextBudgets } = current.conversation.composer;
+				return { status: "ready", conversation: { ...current.conversation, composer: { ...composer, contextBudgets, ...(account ? {} : { mode }) } } };
+			});
+		};
+		window.addEventListener(CHOICE_EVENT, onChoice);
+		return () => window.removeEventListener(CHOICE_EVENT, onChoice);
+	}, [projectId, taskId]);
 
 	// The dock tab and the Show rail count what waits on the user while no Session panel is on screen.
 	useEffect(() => {
@@ -327,28 +439,31 @@ export function useHarnessConversation(projectId: string, taskId: string) {
 	}, [projectId, taskId, applyMode]);
 
 	const setModel = useCallback(
-		async (model: HarnessModelRef | null) => {
-			const composer = await api.request.setHarnessModel({ projectId, taskId, model });
-			setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, composer: { ...composer, mode: current.conversation.composer.mode } } } : current));
-		},
+		async (model: HarnessModelRef | null) => shareChoice({ projectId, taskId, composer: await api.request.setHarnessModel({ projectId, taskId, model }) }),
 		[projectId, taskId],
 	);
 
 	const setThinkingLevel = useCallback(
-		async (level: HarnessThinkingLevel | null) => {
-			const composer = await api.request.setHarnessThinkingLevel({ projectId, taskId, level });
-			setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, composer: { ...composer, mode: current.conversation.composer.mode } } } : current));
-		},
+		async (level: HarnessThinkingLevel | null) => shareChoice({ projectId, taskId, composer: await api.request.setHarnessThinkingLevel({ projectId, taskId, level }) }),
 		[projectId, taskId],
 	);
 
 	const setAccount = useCallback(
-		async (accountId: string, model: HarnessModelRef | null, level: HarnessThinkingLevel | null) => {
-			const composer = await api.request.setHarnessAccount({ projectId, taskId, accountId, model, level });
-			setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, composer } } : current));
-		},
+		async (accountId: string, model: HarnessModelRef | null, level: HarnessThinkingLevel | null) =>
+			shareChoice({ projectId, taskId, composer: await api.request.setHarnessAccount({ projectId, taskId, accountId, model, level }), account: true }),
 		[projectId, taskId],
 	);
 
-	return { state, live, tools, ended, liveStats, reload, setMode, setModel, setThinkingLevel, setAccount };
+	const setContextBudget = useCallback(
+		async (expected: HarnessContextBudgets, next: HarnessContextBudgets) => {
+			const revision = latestBudgets.current;
+			const { composer, changed } = await api.request.setHarnessContextBudget({ projectId, taskId, expected, next });
+			// The host pushes every saved change: one that came meanwhile is at least as new as this answer.
+			if (composer.contextBudgets && revision === latestBudgets.current) applyBudgets(composer.contextBudgets);
+			return { changed };
+		},
+		[projectId, taskId, applyBudgets],
+	);
+
+	return { state, live, tools, ended, liveStats, reload, setMode, setModel, setThinkingLevel, setAccount, setContextBudget };
 }

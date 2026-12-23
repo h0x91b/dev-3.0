@@ -11,6 +11,7 @@ import {
 	freeHarnessMcpName,
 	harnessMcpNameClash,
 	harnessMcpProblems,
+	type HarnessMcpDiscovery,
 	type HarnessMcpFieldInput,
 	type HarnessMcpImportApp,
 	type HarnessMcpImportCandidate,
@@ -176,10 +177,20 @@ export class McpStore {
 		return { servers, secrets: [...secrets].sort((a, b) => b.length - a.length), problems };
 	}
 
-	/** Reads the other clients' user-level configs, only when the user asks: no process, no network. */
+	/** Reads the other clients' user-level configs: no process, no network. */
 	async importCandidates(): Promise<HarnessMcpImportListing> {
 		const taken = (await this.read()).servers.map((server) => server.def.name);
 		return listImportCandidates(taken, this.sources());
+	}
+
+	/** The same configs as names only, for a list that shows itself unasked: no command, address, path or value leaves here. */
+	async discover(): Promise<HarnessMcpDiscovery> {
+		const sources = this.sources();
+		const { candidates, unreadable } = await listImportCandidates((await this.read()).servers.map((server) => server.def.name), sources);
+		return {
+			found: candidates.map(({ name, app, view, clash, unsupported }) => ({ name: shownName(name), app, added: clash, ...(unsupported ? { unsupported: true as const } : { transport: view.transport }) })),
+			unreadable: sources.filter((source) => unreadable.some((file) => file.path === source.path)).map((source) => source.app),
+		};
 	}
 
 	/** Adds the chosen candidates as they are now, off: each still needs its own review to turn on. */
@@ -203,6 +214,10 @@ export class McpStore {
 		});
 	}
 }
+
+/** Another app's file is outside input: its key is cut to a line of plain text. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are exactly what is removed
+const shownName = (name: string): string => name.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, "").slice(0, 80) || "?";
 
 function stateOf(server: StoredMcpServer): HarnessMcpServerView["state"] {
 	if (!server.enabled) return "off";

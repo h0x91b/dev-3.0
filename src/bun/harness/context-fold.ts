@@ -31,7 +31,12 @@ export interface BlockFoldRecord {
 	block: UserBlock;
 	summary: string;
 	freedTokens: number;
+	/** Set when the user unloaded this skill: its text, sent by their own `/skill:`, is what the block took out. Block 0. */
+	skill?: string;
 }
+
+/** What stands where an unloaded skill's text was. */
+export const unloadedSkillMarker = (skill: string): string => `[dev3: the text of skill ${skill} was here. The user unloaded it: stop following it.]`;
 
 type ContentPart = { type?: string; text?: unknown; data?: unknown; mimeType?: unknown };
 
@@ -129,14 +134,20 @@ function bodyOf(content: unknown, block: UserBlock): string | null {
 	return sha256(body) === block.sha256 ? body : null;
 }
 
+/** Whether a block lies inside the text of a skill the user unloaded from the same message: that one took it already. */
+export function insideUnloadedSkill(block: UserBlock, folds: readonly BlockFoldRecord[]): boolean {
+	return folds.some(({ skill, block: taken }) => skill !== undefined && taken !== block && block.kind === "fenced" && taken.kind === "fenced" && block.part === taken.part && block.start >= taken.start && block.end <= taken.end);
+}
+
 /**
  * The message as the model sees it with these folds: rebuilt from the original each time, since pi keeps only the
  * newest edit of an entry. Null when a fold no longer matches the stored message.
  */
 export function foldedContent(entryId: string, content: unknown, folds: readonly BlockFoldRecord[]): string | ContentPart[] | null {
 	for (const fold of folds) if (bodyOf(content, fold.block) === null) return null;
+	const standing = folds.filter((fold) => !insideUnloadedSkill(fold.block, folds));
 	const parts = partsOf(content).map((part, index) => {
-		const mine = folds.filter((fold) => fold.block.part === index);
+		const mine = standing.filter((fold) => fold.block.part === index);
 		if (mine.length === 0) return part;
 		const image = mine.find((fold) => fold.block.kind === "image");
 		if (image) return { type: "text", text: blockMarker(entryId, image.block, image.summary) };
@@ -144,7 +155,7 @@ export function foldedContent(entryId: string, content: unknown, folds: readonly
 		const byStart = [...mine].sort((a, b) => (b.block.kind === "fenced" ? b.block.start : 0) - (a.block.kind === "fenced" ? a.block.start : 0));
 		for (const fold of byStart) {
 			if (fold.block.kind !== "fenced") continue;
-			text = text.slice(0, fold.block.start) + blockMarker(entryId, fold.block, fold.summary) + text.slice(fold.block.end);
+			text = text.slice(0, fold.block.start) + (fold.skill !== undefined ? unloadedSkillMarker(fold.skill) : blockMarker(entryId, fold.block, fold.summary)) + text.slice(fold.block.end);
 		}
 		return { ...part, text };
 	});

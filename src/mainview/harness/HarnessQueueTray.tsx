@@ -15,6 +15,8 @@ interface HarnessQueueTrayProps {
 	taskId: string;
 	queue: HarnessQueue;
 	running: boolean;
+	/** The task is hibernated: nothing here sends, the message box does. */
+	asleep?: boolean;
 	onError: (message: string) => void;
 	/** Takes back an edit whose row went out before it was saved. */
 	onRestore?: (text: string) => void;
@@ -43,8 +45,9 @@ const ICON_BUTTON = "ghost flex size-7 shrink-0 items-center justify-center !rou
 /** Rows the user can move: steers (another agent's too) are already pi's, it takes them at the next step, so they lead the tray. */
 const movable = (item: HarnessQueueItem) => item.kind !== "steer" && !item.steering;
 
-function senderName(item: HarnessQueueItem): string | null {
+function senderName(item: HarnessQueueItem, t: TFunction): string | null {
 	if (!item.from) return null;
+	if (item.from.kind === "reminder") return t("harness.ownReminder");
 	return item.from.kind === "task" ? item.from.ref : item.from.label;
 }
 
@@ -58,7 +61,7 @@ function Glyph({ item, position }: { item: HarnessQueueItem; position: number })
 	}
 	if (item.kind === "agent") {
 		const coordinator = item.from?.kind === "task" && item.from.role === "coordinator";
-		return <SpeakerBadge kind={coordinator ? "coordinator" : "peer"} />;
+		return <SpeakerBadge kind={coordinator ? "coordinator" : item.from?.kind === "reminder" ? "agent" : "peer"} />;
 	}
 	return (
 		<span aria-hidden="true" className="flex size-5 shrink-0 items-center justify-center rounded-md bg-edge/30 text-dense font-semibold tabular-nums text-fg-2">
@@ -131,7 +134,7 @@ function Attachments({ item, projectId, taskId }: { item: HarnessQueueItem; proj
  * The composer's "Up next" tray: what the agent gets after this run (or now, steered). The user's own rows can be
  * edited in place, steered or sent now, and removed; every row but a steer can be moved, by its handle or Alt+↑/↓.
  */
-function HarnessQueueTray({ projectId, taskId, queue, running, onError, onRestore, onRecall, recalling = NO_RECALLS }: HarnessQueueTrayProps) {
+function HarnessQueueTray({ projectId, taskId, queue, running, asleep = false, onError, onRestore, onRecall, recalling = NO_RECALLS }: HarnessQueueTrayProps) {
 	const t = useT();
 	const [order, setOrder] = useState<string[] | null>(null);
 	const [collapsed, setCollapsed] = useState(() => collapsedTasks.has(taskId));
@@ -289,8 +292,8 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError, onRestor
 		if (item.kind !== "you") return;
 		if (matchesShortcut(e.nativeEvent, "harness-queue-flush-row", { typing: false })) {
 			e.preventDefault();
-			// A running turn still takes the user's own steer, even beside a waiting question.
-			if (running || !queue.waitsFor) void flush(item.id);
+			// A running turn still takes the user's own steer, even beside a parked approval.
+			if (!asleep && (running || !queue.waitsFor)) void flush(item.id);
 			return;
 		}
 		if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
@@ -325,18 +328,18 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError, onRestor
 		setDropAt(null);
 	};
 
-	const hint = queue.held
+	const hint = asleep && !queue.held
+		? t("harness.queueAsleepHint")
+		: queue.held
 		? t("harness.queueHeldHint")
-		: queue.waitsFor === "question"
-			? t("harness.queueWaitsQuestion")
-			: queue.waitsFor === "approval"
+		: queue.waitsFor === "approval"
 				? t("harness.queueWaitsApproval")
 				: running && moving.length > 1
 					? t(queue.together ? "harness.queueTogetherHint" : "harness.queueOneByOneHint")
 					: running && moving.length === 1
 						? t("harness.queueAfterRunHint")
 						: null;
-	const flushLabel = running ? (own.length ? t(own.length > 1 ? "harness.steerAllNow" : "harness.steerNow") : null) : queue.waitsFor ? null : t("harness.sendNow");
+	const flushLabel = asleep ? null : running ? (own.length ? t(own.length > 1 ? "harness.steerAllNow" : "harness.steerNow") : null) : queue.waitsFor ? null : t("harness.sendNow");
 	// The header speaks for what still waits; rows already handed to the run are counted apart, never as "up next".
 	const steeringOnly = moving.length === 0 && !queue.held;
 	const count = steeringOnly ? steers.length : moving.length;
@@ -403,7 +406,7 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError, onRestor
 						const mine = item.kind === "you";
 						const isEditing = editing?.id === item.id;
 						const position = ordered.indexOf(item) + 1;
-						const name = senderName(item);
+						const name = senderName(item, t);
 						return (
 							<li
 								key={item.id}
@@ -480,7 +483,7 @@ function HarnessQueueTray({ projectId, taskId, queue, running, onError, onRestor
 								) : (
 									<>
 										<span className="flex min-w-0 items-center">
-											{name && <span className={`me-1.5 shrink-0 text-xs font-semibold ${item.from?.kind === "task" && item.from.role === "coordinator" ? "text-role-coordinator" : "text-agent"}`}>{name}</span>}
+											{name && <span className={`me-1.5 shrink-0 text-xs font-semibold ${item.from?.kind === "task" && item.from.role === "coordinator" ? "text-role-coordinator" : item.from?.kind === "reminder" ? "text-role-agent" : "text-agent"}`}>{name}</span>}
 											{mine ? (
 												<button
 													type="button"

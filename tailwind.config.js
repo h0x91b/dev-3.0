@@ -51,7 +51,13 @@ export default {
 			// `text-base` FONT-SIZE utility and silently paints icons and headings
 			// in the page background colour. Register the surface only where it is
 			// actually used. Never move `base` back into `colors`.
-			backgroundColor: { base: "rgb(var(--surface-base) / <alpha-value>)" },
+			backgroundColor: {
+				base: "rgb(var(--surface-base) / <alpha-value>)",
+				// Unblurred glass fills over the app gradient; they carry their own alpha.
+				"glass-panel": "var(--glass-panel)",
+				"glass-card": "var(--glass-page-card)",
+				"glass-card-hover": "var(--glass-page-card-hover)",
+			},
 			ringColor: { base: "rgb(var(--surface-base) / <alpha-value>)" },
 			ringOffsetColor: { base: "rgb(var(--surface-base) / <alpha-value>)" },
 			colors: {
@@ -108,6 +114,7 @@ export default {
 				},
 				"warning-strong": "rgb(var(--warning-strong) / <alpha-value>)",
 				agent: "rgb(var(--agent) / <alpha-value>)",
+				profile: "rgb(var(--profile) / <alpha-value>)",
 				role: {
 					user: "rgb(var(--role-user) / <alpha-value>)",
 					coordinator: "rgb(var(--role-coordinator) / <alpha-value>)",

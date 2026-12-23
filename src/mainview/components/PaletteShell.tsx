@@ -134,7 +134,7 @@ export function PaletteShell<T>({
 
 	return createPortal(
 		<div
-			className="fixed inset-0 z-[60] flex items-start justify-center bg-black/50 pt-[15vh]"
+			className="fixed inset-0 z-[60] flex items-start justify-center bg-black/50 glass-scrim pt-[15vh]"
 			onMouseDown={(e) => {
 				if (e.target === e.currentTarget) onClose();
 			}}
@@ -143,7 +143,7 @@ export function PaletteShell<T>({
 			<div
 				ref={trapRef}
 				tabIndex={-1}
-				className="bg-overlay border border-edge rounded-2xl shadow-2xl w-[34rem] max-w-[calc(100vw-2rem)] max-h-[60vh] flex flex-col overflow-hidden outline-none"
+				className="glass-dialog border border-edge rounded-2xl shadow-2xl w-[34rem] max-w-[calc(100vw-2rem)] max-h-[60vh] flex flex-col overflow-hidden outline-none"
 				role="dialog"
 				aria-modal="true"
 				aria-label={ariaLabel}

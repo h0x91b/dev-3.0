@@ -1,0 +1,49 @@
+/**
+ * Where dev3's system text goes in pi's prompt. pi re-sends a whole section when any of it changes, so what changes during
+ * a task, the user's profile and the task's notes, has sections of its own; the rest stays in pi's `addendum`, ahead of
+ * the project's instruction files. A section of ours never carries more than one source.
+ */
+import type { HarnessSystemPart } from "./protocol";
+import { NOTES_SECTION, PROFILE_SECTION } from "./system-cut";
+import type { CountedMessage } from "./context-tokens";
+import type { ExtensionFactory } from "./turn";
+
+const OWN_SECTION: Partial<Record<HarnessSystemPart["part"], string>> = { profile: PROFILE_SECTION, notes: NOTES_SECTION };
+
+/** The parts pi's `addendum` holds, in order, and the text of each section of its own. */
+export function systemSections(parts: readonly HarnessSystemPart[]): { addendum: string[]; sections: Record<string, string> } {
+	const own = parts.flatMap(({ part, text }) => (OWN_SECTION[part] && text ? [[OWN_SECTION[part], text] as const] : []));
+	return { addendum: parts.filter(({ part }) => !OWN_SECTION[part]).map(({ text }) => text), sections: Object.fromEntries(own) };
+}
+
+/** Puts the sections in as each run starts; pi tells the model of one that is gone since the last run. */
+export function systemSectionsExtension(sections: Readonly<Record<string, string>>): ExtensionFactory {
+	return (pi) => {
+		pi.on("before_agent_start", (event) => {
+			Object.assign(event.systemPromptOptions.sections, sections);
+		});
+	};
+}
+
+/**
+ * Takes the profile out of the requests of a run it was withdrawn in, retries included: the run's own prompt was built
+ * before. `withdrawn` is asked before each call until it says so; the next run's prompt has no profile to begin with.
+ */
+export function withdrawnProfileExtension(withdrawn: () => Promise<boolean>): ExtensionFactory {
+	let gone = false;
+	return (pi) => {
+		pi.on("context_with_system", async (event) => {
+			gone ||= await withdrawn();
+			return gone ? { messages: withoutProfile(event.messages as unknown as CountedMessage[]) as unknown as typeof event.messages } : undefined;
+		});
+	};
+}
+
+function withoutProfile(messages: readonly CountedMessage[]): CountedMessage[] {
+	return messages.flatMap((message, index) => {
+		if (message.role !== "system" || !message.sections || !(PROFILE_SECTION in message.sections)) return [message];
+		const { [PROFILE_SECTION]: _profile, ...sections } = message.sections;
+		const empty = Object.keys(sections).length === 0 && !(message.content as string | unknown[] | undefined)?.length && !message.toolsAdded?.length && !message.toolsRemoved?.length;
+		return empty && index > 0 ? [] : [{ ...message, sections }];
+	});
+}

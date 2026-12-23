@@ -1,5 +1,7 @@
 # Where the dev3 harness keeps its context-limit settings, and how a turn reads them
 
+> Superseded in part on 2026-12-22 by `decisions/2026/12/22/context-limits-in-tokens-for-every-chat.md`: limits in tokens set in a chat's model menu win over these percents.
+
 ## Context
 
 H10c, the last slice of model-managed context. H10b added soft and hard context limits (`decisions/2026/12/18/harness-context-limits.md`), but nothing set them, so every turn ran on the 60 % / 85 % defaults. The coordinator asked for limits per account and per model, set in Settings. The Settings screen must also say when an explicit pi `reserveTokens` wins. The view should mark what the agent edited out of its own context and show what those edits freed.

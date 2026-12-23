@@ -1,5 +1,7 @@
 # A fast local test tier, with CI-only files picked by measured cost per test
 
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/local-related-tests-full-suite-on-ci.md`: `bun run test` is a manual command now, not a step before a push or a PR; the tier list, its rule and the CI audit below stand.
+
 ## Context
 
 `bun run test` had drifted to 1541 files, ~23.7k tests, 112 s wall and ~525 s CPU on the

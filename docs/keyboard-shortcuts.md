@@ -31,6 +31,7 @@ this page and the website all read from it.
 | Find in the focused terminal | ⌘F | Ctrl+Shift+F |
 | Find in an HTML artifact | ⌘F | Ctrl+F |
 | Find in an open file preview | ⌘F | Ctrl+F |
+| Search the whole dev3 Agent chat you are in (also `/find` in its message box) | ⌘F | Ctrl+F |
 | Send a review comment to the agent (in the comment box) | ⌘Enter | Ctrl+Enter |
 | Recall an older message of yours as an editable copy (dev3 Agent message box, caret on the first line) | ↑ | ↑ |
 | Step back toward your draft through recalled messages (dev3 Agent message box, caret on the last line) | ↓ | ↓ |
@@ -38,8 +39,7 @@ this page and the website all read from it.
 | Stash the draft and clear the box; in an empty box, bring the newest stashed draft back (dev3 Agent message box) | ⌃S | Ctrl+S |
 | Stop dev3 Agent's running turn (focus in its conversation) | Esc | Esc |
 | Steer the working dev3 Agent: it reads your message after its current step | ↵ | Enter |
-| Queue your message for after dev3 Agent's run (while it works) | ⇥ | Tab |
-| Raise / lower the effort one step for the next message (dev3 Agent message box; models with effort levels) | ⇧↑ / ⇧↓ | Shift+↑ / Shift+↓ |
+| Send your message, or queue it for after the run while dev3 Agent works (dev3 Agent message box with a draft) | ⇥ | Tab |
 | Move a queued message up / down (focused row of the dev3 Agent "Up next" tray) | ⌥↑ / ⌥↓ | Alt+↑ / Alt+↓ |
 | Steer or send a queued message now (focused row of the dev3 Agent "Up next" tray) | ⌘↵ | Ctrl+Enter |
 | Preview a queued message's images and pasted text (focused row of the dev3 Agent "Up next" tray) | Space | Space |

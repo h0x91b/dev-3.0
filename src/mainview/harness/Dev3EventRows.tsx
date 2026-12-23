@@ -1,3 +1,4 @@
+import { CHAT_SEARCH_ATTR } from "./chat-search-highlight";
 import { type ReactNode, useId } from "react";
 import { eventToggleKey, useRememberedToggle } from "./event-toggle-memory";
 import type { ArtifactMessageEvent, BoardActivity, BoardEvent, BoardRowView, Dev3Segment, EnvelopeMessageEvent, PrNoticeView, PrStatusEvent, ReviewAnchorView, ReviewsEvent } from "../../shared/dev3-chat-envelopes";
@@ -87,7 +88,7 @@ function Original({ raw, taskId }: { raw: string; taskId: string }) {
 	const { open: shown, toggle, ref } = useRememberedToggle<HTMLButtonElement>(eventToggleKey(taskId, "original", raw));
 	const id = useId();
 	return (
-		<div className="mt-2">
+		<div className="mt-2" data-quote-skip="">
 			<button
 				ref={ref}
 				type="button"
@@ -382,7 +383,7 @@ function EnvelopeCard({ event, projectId, taskId }: { event: EnvelopeMessageEven
 	const t = useT();
 	const { from } = event;
 	return (
-		<article className={`min-w-0 ${HARNESS_MEASURE} rounded-[0.625rem] border-s-[3px] border-edge-active bg-raised/50 px-3 py-2.5`} data-testid="harness-envelope-message">
+		<article className={`min-w-0 ${HARNESS_MEASURE} rounded-[0.625rem] border-s-[3px] border-edge-active bg-raised/50 px-3 py-2.5`} {...{ [CHAT_SEARCH_ATTR]: "" }} data-testid="harness-envelope-message">
 			<h3 className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-fg-2">
 				<span className="shrink-0 font-semibold">
 					{t("harness.trafficFrom")}{" "}
@@ -408,7 +409,7 @@ function EnvelopeCard({ event, projectId, taskId }: { event: EnvelopeMessageEven
 function ArtifactCard({ event, projectId, taskId }: { event: ArtifactMessageEvent } & Scope) {
 	const t = useT();
 	return (
-		<article className={`min-w-0 ${HARNESS_MEASURE} rounded-[0.625rem] border-s-[3px] border-accent bg-accent/[0.07] px-3 py-2.5`} data-testid="harness-artifact-message">
+		<article className={`min-w-0 ${HARNESS_MEASURE} rounded-[0.625rem] border-s-[3px] border-accent bg-accent/[0.07] px-3 py-2.5`} {...{ [CHAT_SEARCH_ATTR]: "" }} data-testid="harness-artifact-message">
 			<h3 className="text-xs font-medium text-fg-2">
 				{t("harness.event.artifactFrom", { title: event.title })} <span className="text-fg-3">· {t("harness.event.artifactVersion", { version: String(event.version), total: String(event.versionCount) })}</span>
 			</h3>
@@ -465,7 +466,7 @@ function ReviewsCard({ event, projectId, taskId }: { event: ReviewsEvent } & Sco
 					const where = anchorText(review.anchor);
 					const by = review.github && review.author ? `${t("harness.event.reviewFromGithub", { author: review.author })} · ` : "";
 					return (
-						<li key={index} className="min-w-0" data-testid="harness-review">
+						<li key={index} className="min-w-0" {...{ [CHAT_SEARCH_ATTR]: "" }} data-testid="harness-review">
 							{(by || where) && (
 								<p className="truncate text-xs text-fg-3" title={`${by}${where}`}>
 									{by}

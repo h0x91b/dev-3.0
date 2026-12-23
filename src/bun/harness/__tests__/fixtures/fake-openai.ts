@@ -6,6 +6,7 @@
  * Per model, the first request of a run answers with tool call(s), and any request after a
  * tool result answers with text, so a run is: request → tool → request → text.
  */
+import { readFileSync } from "node:fs";
 
 export interface FakeRequestLog {
 	model: string;
@@ -29,6 +30,8 @@ export interface FakeRequestLog {
 	reasoningEffort?: string;
 	/** When the request landed, on this thread's `performance.now()`: a held answer's wait starts here. */
 	receivedAt: number;
+	/** `fake-measured`: what it counted this request as and reported, by {@link FakeOpenAI.count}. */
+	measured?: number;
 	/** A `boundary-<N>k` model's own count of the request and what pi let it answer with. */
 	boundary?: BoundaryCount;
 }
@@ -80,8 +83,21 @@ export interface FakeOpenAI {
 	 * the id of the newest `context_list` line holding that text.
 	 */
 	skillScript: { name: string; args: Record<string, unknown> }[][];
+	/** How `fake-measured` counts a text it was sent; {@link referenceTokens} unless a run brings a real tokenizer. */
+	count: (text: string) => number;
+	/** `fake-measured` answers one request with a 503: the first to come once this many script steps are left. */
+	failOnceAtStepsLeft: number | null;
 	stop(): void;
 }
+
+/**
+ * `fake-measured`'s own count: bytes over a fixed density, on purpose nothing like dev3's counter, so a test never
+ * compares dev3's estimate with itself.
+ */
+export const referenceTokens = (text: string) => Math.ceil(Buffer.byteLength(text, "utf8") / 3.6);
+/** What it counts for an image, and what it adds to every request for things no client sees. */
+export const MEASURED_IMAGE_TOKENS = 1_229;
+export const MEASURED_OVERHEAD_TOKENS = 1_500;
 
 /** What `GET …/codex/models` answers: one model pi's catalog lacks, one it has, and one the account must not see. */
 export const FAKE_CODEX_MODELS = {
@@ -95,15 +111,30 @@ export const FAKE_CODEX_MODELS = {
 export interface FakeOpenAIOptions {
 	/** What the `fake-image` model asks `read` to open. */
 	imagePath?: string;
+	/** The one PNG the `fake-refuse-webp` and `fake-refuse-size` models refuse; they take any other. */
+	unsuitableImagePath?: string;
+	/** Awaited before `fake-refuse-tool-image` answers its refusal, so a test can act while that request is out. */
+	beforeImageRefusal?: () => Promise<void> | void;
 	/** How long `fake-slow` waits before streaming. */
 	slowMs?: number;
 	/** The pause between `fake-markdown`'s chunks, so a viewer sees the reply stream in. */
 	markdownChunkMs?: number;
 	/** Override fake-bash per request. Await a barrier to hold a call; null finishes the turn. */
 	streamBarrier?: Promise<void>;
-	/** Bash commands to run, other tool calls (`{ calls }`, e.g. an `ask_user`), or null to finish with text. */
-	bashReply?: (requestNumber: number) => Promise<string | string[] | { calls: { name: string; args: unknown }[] } | null>;
+	/** Bash commands to run, other tool calls (`{ calls }`, e.g. an `ask_user`), a text (`{ text }`), or null to finish with text. */
+	bashReply?: (requestNumber: number, messages: { role: string; text: string }[]) => Promise<string | string[] | { calls: { name: string; args: unknown }[] } | { text: string } | null>;
 }
+
+/** Bedrock's words when GPT-6.3 Astra gets an image inside a tool result (measured 2026-12-22). */
+export const FAKE_IMAGE_REFUSAL = "This model doesn't support the image field for user messages. Remove image and try again.";
+
+/** Refusals of one unsuitable image, by the model that answers with each. */
+export const FAKE_UNSUITABLE: Record<string, string> = {
+	"fake-refuse-webp": "This model does not support images in WebP format",
+	"fake-refuse-size": "This model does not support images exceeding 8000 pixels",
+	// OpenRouter's wrapper, which pi would retry by itself.
+	"fake-refuse-wrapped": "Provider returned error: image exceeds 5 MB maximum",
+};
 
 export const FAKE_MODELS = [
 	"fake-bash",
@@ -114,6 +145,10 @@ export const FAKE_MODELS = [
 	"fake-codemode",
 	"fake-image",
 	"fake-vision",
+	"fake-refuse-image",
+	"fake-refuse-tool-image",
+	"fake-refuse-second",
+	...Object.keys(FAKE_UNSUITABLE),
 	"fake-slow",
 	"fake-batch",
 	"fake-env",
@@ -122,8 +157,6 @@ export const FAKE_MODELS = [
 	"fake-hold",
 	"fake-stream",
 	"fake-ask",
-	"fake-ask-unknown",
-	"fake-ask-invalid",
 	"fake-park",
 	"fake-park-unknown",
 	"fake-park-length",
@@ -146,12 +179,13 @@ export const FAKE_MODELS = [
 	"fake-abort-batch",
 	"fake-abort-child",
 	"fake-skill",
+	"fake-measured",
 ] as const;
 
 /** The account's `models.json` for this endpoint. */
 export function fakeModelsJson(baseUrl: string, apiKey = "fake"): string {
 	const models = FAKE_MODELS.map((id) =>
-		id === "fake-image" || id === "fake-vision"
+		id === "fake-image" || id === "fake-vision" || id === "fake-measured" || id.startsWith("fake-refuse-")
 			? { id, contextWindow: 128_000, input: ["text", "image"] }
 			: id === "fake-flaky"
 				? // Priced, so the attempt pi retries carries a cost (review 2662 D1): $1000 per million tokens.
@@ -185,14 +219,9 @@ export const FAKE_HOLD_MS = 60_000;
 export const FAKE_THINKING = ["Let me check ", "the folder first."];
 export const FAKE_THINK_COMMAND = "echo think-line-1; echo think-line-2";
 
-/** `fake-ask`: the question it asks with `ask_user`, alongside a `bash` call the batch rule must block. */
+/** `fake-ask`: the question it asks with `ask_user`, beside a `bash` call that does not depend on the answer; then it says what it heard. */
 export const FAKE_ASK_QUESTION = { question: "Which database should I set up?", options: ["Postgres", "SQLite"] };
-export const FAKE_ASK_BLOCKED_COMMAND = "echo ran-before-the-answer";
-/** What `fake-ask` tries to ask in a run beside its waiting question when that run's message says "ask again". */
-export const FAKE_ASK_SECOND_QUESTION = { question: "Which port should it listen on?", options: ["3000", "8080"] };
-/** What `fake-ask` gives as its reason when a message beside its question says "withdraw". */
-export const FAKE_WITHDRAW_REASON = "You settled on SQLite in the brief";
-/** What a run that went on past its question would do: write this file into the worktree. */
+/** What a call that must not run would do: write this file into the worktree. */
 export const FAKE_ASK_GHOST_FILE = "ghost-proof.txt";
 /** What `fake-park` asks to run (H4b-2a): every run appends a line, so a count is a proof of how often it ran. */
 export const FAKE_PARK_FILE = "park-proof.txt";
@@ -254,37 +283,13 @@ function isMeter(message: ChatMessage): boolean {
 	return message.role === "user" && messageText(message).startsWith("[dev3 meter]");
 }
 
-/** dev3's note beside a prompt sent while a question waits (`question-note.ts`): read the way a model would. */
-function questionNote(message: ChatMessage | undefined): "aside" | "answer" | "dismissed" | null {
-	if (message?.role !== "user") return null;
-	const said = messageText(message);
-	if (said.startsWith("[dev3] The user dismissed your question ")) return "dismissed";
-	if (said.startsWith("[dev3] The message above is from another agent, ")) return "aside";
-	if (!said.startsWith("[dev3] The user's message above ")) return null;
-	return said.includes("is not their answer") ? "aside" : "answer";
+/** dev3's note on the agent's questions beside a run's prompt (`question-note.ts`): never the prompt itself. */
+function isQuestionNote(message: ChatMessage): boolean {
+	return /^\[dev3\] (Your questions the user has not answered yet|The user dismissed these questions)/.test(messageText(message));
 }
 
-/**
- * The run `fake-ask` is in when dev3's newest question note is an aside: the user's message before it (images
- * counted), what the user steered in since, the newest tool result, and how many replies the run has given.
- */
-function besideQuestionRun(messages: ChatMessage[]): { said: string; images: number; steers: string[]; toolText: string; rounds: number } | null {
-	let note = -1;
-	messages.forEach((m, i) => {
-		if (questionNote(m) !== null) note = i;
-	});
-	if (note < 1 || questionNote(messages[note]) !== "aside") return null;
-	const typed = messages[note - 1];
-	const after = messages.slice(note + 1);
-	const tools = after.filter((m) => m.role === "tool");
-	return {
-		said: messageText(typed),
-		images: Array.isArray(typed.content) ? (typed.content as { type: string }[]).filter((c) => c.type === "image_url").length : 0,
-		steers: after.filter((m) => m.role === "user" && !isMeter(m) && !isResponseStyle(m) && messageText(m).trim() !== "").map(messageText),
-		toolText: tools.length ? messageText(tools[tools.length - 1]) : "",
-		rounds: after.filter((m) => m.role === "assistant").length,
-	};
-}
+/** The user's answer as dev3 brings it in a message of its own. */
+const ANSWER_PREFIX = "[dev3] The user answered your question ";
 
 /** dev3's response style, a standing note beside the user's prompt: never the prompt the scripts answer. */
 function isResponseStyle(message: ChatMessage): boolean {
@@ -304,6 +309,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 	const codexModelRequests: FakeOpenAI["codexModelRequests"] = [];
 	const strayRequests: string[] = [];
 	const skillScript: FakeOpenAI["skillScript"] = [];
+	const control = { count: referenceTokens as (text: string) => number, failOnceAtStepsLeft: null as number | null };
 	const encoder = new TextEncoder();
 	// `fake-flaky` fails its second call once, after streaming and reporting usage, as a dropped stream does.
 	let flakyFailed = false;
@@ -364,14 +370,39 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				if (prompt === "retry-unauthorized") return Response.json({ error: { message: "network timeout" } }, { status: 401 });
 				if (prompt === "retry-exhaust" || prompt === "retry-stop") return Response.json({ error: { message: "overloaded" } }, { status: 503 });
 			}
+			let answered = 5;
+			if (body.model === "fake-measured") {
+				if (control.failOnceAtStepsLeft === skillScript.length) {
+					control.failOnceAtStepsLeft = null;
+					return Response.json({ error: { message: "overloaded" } }, { status: 503 });
+				}
+				requests[requests.length - 1].measured = measureRequest(body, control.count);
+				answered = control.count(JSON.stringify(skillScript[0] ?? "skills done"));
+			}
+			// Listed as taking images, refused by the provider as Bedrock refuses a tool result's image for GPT-6.3 Astra.
+			if (body.model === "fake-refuse-image" && requests[requests.length - 1].raw.some((message) => message.includes('"image_url"'))) {
+				return Response.json({ error: { message: FAKE_IMAGE_REFUSAL } }, { status: 400 });
+			}
+			// As Bedrock does: pi sends a tool's images in a user message of their own, under this text.
+			if (body.model === "fake-refuse-tool-image" && requests[requests.length - 1].raw.some((message) => message.includes('"image_url"') && message.includes("Attached image(s) from tool result:"))) {
+				await options.beforeImageRefusal?.();
+				return Response.json({ error: { message: FAKE_IMAGE_REFUSAL } }, { status: 400 });
+			}
+			if (body.model === "fake-refuse-second" && requests[requests.length - 1].raw.join("").split('"image_url":{').length > 2) {
+				return Response.json({ error: { message: "At most 1 image(s) may be provided in one request." } }, { status: 400 });
+			}
+			if (FAKE_UNSUITABLE[body.model] && options.unsuitableImagePath) {
+				const unsuitable = readFileSync(options.unsuitableImagePath).toString("base64");
+				if (requests[requests.length - 1].raw.some((message) => message.includes(unsuitable))) return Response.json({ error: { message: FAKE_UNSUITABLE[body.model] } }, { status: 400 });
+			}
 			const base = { id: "fake", object: "chat.completion.chunk", created: 0, model: body.model };
 			const sse = (payload: unknown) => encoder.encode(`data: ${JSON.stringify(payload)}\n\n`);
 			// `fake-afold` asks to compact with 100k of its 128k window filled, as an agent near the limit does: dev3's compact
 			// guard lets that request run, while pi itself compacts only past 111.6k.
 			const nearFull = body.model === "fake-afold" && (body.tools ?? []).length > 0 && messageText([...messages].reverse().find((m) => m.role === "user")).startsWith("afold-compact");
 			// `fake-coordinator` reports what it was really sent, at 4 characters a token, so an edit shows only once it left the request.
-			const sent = body.model === "fake-coordinator" || body.model === "fake-skill" ? Math.round(requests[requests.length - 1].raw.join("").length / 4) : null;
-			const usage = (prompt: number) => (sent !== null ? { prompt_tokens: sent, completion_tokens: 5, total_tokens: sent + 5 } : nearFull ? { prompt_tokens: 100_000, completion_tokens: 5, total_tokens: 100_005 } : { prompt_tokens: prompt, completion_tokens: 5, total_tokens: prompt + 5 });
+			const sent = requests[requests.length - 1].measured !== undefined ? (requests[requests.length - 1].measured as number) : body.model === "fake-coordinator" || body.model === "fake-skill" ? Math.round(requests[requests.length - 1].raw.join("").length / 4) : null;
+			const usage = (prompt: number) => (sent !== null ? { prompt_tokens: sent, completion_tokens: answered, total_tokens: sent + answered } : nearFull ? { prompt_tokens: 100_000, completion_tokens: 5, total_tokens: 100_005 } : { prompt_tokens: prompt, completion_tokens: 5, total_tokens: prompt + 5 });
 			const toolCalls = (calls: { name: string; args: unknown }[], finish = "tool_calls") => [
 				sse({
 					...base,
@@ -382,7 +413,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 								role: "assistant",
 								tool_calls: calls.map((c, index) => ({
 									index,
-									id: `call_${c.name}_${body.model === "fake-skill" ? requests.length : messages.length}_${index}`,
+									id: `call_${c.name}_${body.model === "fake-skill" || body.model === "fake-measured" ? requests.length : messages.length}_${index}`,
 									type: "function",
 									function: { name: c.name, arguments: JSON.stringify(c.args) },
 								})),
@@ -400,7 +431,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			// A read tool's image arrives as a user message after the tool result: still "after a tool".
 			const isPrompt = (m: ChatMessage) =>
 				m.role === "user" &&
-				questionNote(m) === null &&
+				!isQuestionNote(m) &&
 				!messageText(m).startsWith("[dev3 task watch]") &&
 				(typeof m.content === "string" || !(m.content as { type: string }[]).some((c) => c.type === "image_url"));
 			let promptIndex = -1;
@@ -408,15 +439,15 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				if (isPrompt(m)) promptIndex = i;
 			});
 			const afterTool = messages.slice(promptIndex + 1).some((m) => m.role === "tool");
-			const besideAsk = body.model === "fake-ask" ? besideQuestionRun(messages) : null;
 
 			// Thinking first, as reasoning-capable endpoints stream it, then the answer's own parts.
 			const reasoning = (...chunks: string[]) =>
 				chunks.map((reasoning_content) => sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", reasoning_content }, finish_reason: null }] }));
 			let parts: Uint8Array[];
 			if (body.model === "fake-bash" && options.bashReply) {
-				const command = await options.bashReply(requests.length);
+				const command = await options.bashReply(requests.length, messages.map((m) => ({ role: m.role, text: messageText(m) })));
 				parts = command === null ? text("finished without replay")
+					: typeof command === "object" && "text" in command ? text(command.text)
 					: typeof command === "object" && !Array.isArray(command) ? toolCalls(command.calls)
 					: toolCalls([command].flat().map(cmd => ({ name: "bash", args: { command: cmd } })));
 			} else if (body.model === "fake-flaky") {
@@ -578,8 +609,8 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 															: tools.length === 5
 																? toolCalls([{ name: "context_read", args: { id: `${second}/topic` } }])
 																: text("folded both");
-			} else if (body.model === "fake-skill") {
-				const listings = messages.filter((m) => m.role === "tool").map(messageText).filter((said) => /^\[[^\]]+\] (?:turn|tool result|reply) · /m.test(said));
+			} else if (body.model === "fake-skill" || body.model === "fake-measured") {
+				const listings = messages.filter((m) => m.role === "tool").map(messageText).filter((said) => /^\[[^\]]+\] (?:turn|tool result|reply|block in a user message) · /m.test(said));
 				const find = (wanted: string) => /^\[([^\]]+)\]/.exec((listings[listings.length - 1] ?? "").split("\n").find((line) => line.startsWith("[") && line.includes(wanted)) ?? "")?.[1] ?? "missing";
 				const fill = (value: unknown): unknown =>
 					typeof value === "string" && value.startsWith("$context:") ? find(value.slice("$context:".length))
@@ -637,48 +668,20 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 						: rounds === 1
 							? toolCalls([{ name: "bash", args: { command: `echo acted-before-the-approval > ${FAKE_ASK_GHOST_FILE}` } }])
 							: text("done");
-			} else if (body.model === "fake-ask-unknown" || body.model === "fake-ask-invalid") {
-				// A sibling pi fails before any hook (an unknown tool, arguments that do not validate): the batch rule must still hold.
-				const sibling = body.model === "fake-ask-unknown" ? { name: "read_file_that_does_not_exist", args: { path: "x" } } : { name: "bash", args: {} };
-				const rounds = messages.slice(promptIndex + 1).filter((m) => m.role === "assistant").length;
-				const answered = messages
-					.slice(0, promptIndex)
-					.some((m) => ((m as { tool_calls?: { function?: { name?: string } }[] }).tool_calls ?? []).some((call) => call.function?.name === "ask_user"));
-				parts = answered
-					? text(`You answered: ${messageText(messages[promptIndex])}`)
-					: rounds === 0
-						? toolCalls([{ name: "ask_user", args: FAKE_ASK_QUESTION }, sibling])
-						: rounds === 1
-							? toolCalls([{ name: "bash", args: { command: `echo acted-before-the-answer > ${FAKE_ASK_GHOST_FILE}` } }])
-							: text("done");
-			} else if (body.model === "fake-ask" && besideAsk) {
-				// A run beside the waiting question: "ask again" tries a second question, and the reply says what dev3 told it.
-				const { said, images, steers, toolText, rounds } = besideAsk;
-				parts =
-					said.includes("withdraw") && rounds === 0
-						? toolCalls([{ name: "withdraw_question", args: { reason: FAKE_WITHDRAW_REASON } }])
-						: said.includes("ask again") && rounds === 0
-						? toolCalls([{ name: "ask_user", args: FAKE_ASK_SECOND_QUESTION }])
-						: text([`Not the answer: ${said}`, images ? `with ${images} image(s)` : "", ...steers.map((steer) => `steer: ${steer}`), toolText ? `told: ${toolText}` : ""].filter(Boolean).join(" · "));
-			} else if (body.model === "fake-ask" && questionNote(messages[promptIndex + 1]) === "dismissed") {
-				// The user dismissed the question: what the model says shows it heard no answer, only the next message.
-				parts = text(`No answer is coming; on to: ${messageText(messages[promptIndex])}`);
 			} else if (body.model === "fake-ask") {
-				// Asks once; the prompt after an answered question is the answer, which it echoes.
-				const answered = messages
-					.slice(0, promptIndex)
-					.some((m) => ((m as { tool_calls?: { function?: { name?: string } }[] }).tool_calls ?? []).some((call) => call.function?.name === "ask_user"));
-				parts = afterTool
-					? text("still going after the question")
-					: answered
-						? text(`You answered: ${messageText(messages[promptIndex])}`)
+				const said = messageText(messages[promptIndex]);
+				const results = messages.slice(promptIndex + 1).filter((m) => m.role === "tool").map(messageText);
+				parts = said.startsWith(ANSWER_PREFIX)
+					? text(`You answered: ${said.split("\n\n").slice(1).join(" ")}`)
+					: afterTool
+						? text(`still going: ${results.join(" | ")}`)
 						: toolCalls([
 								{ name: "ask_user", args: FAKE_ASK_QUESTION },
-								{ name: "bash", args: { command: FAKE_ASK_BLOCKED_COMMAND } },
+								{ name: "bash", args: { command: `echo independent-work >> ${FAKE_ASK_GHOST_FILE}` } },
 							]);
 			} else if (body.model === "fake-steer") {
 				const said = messageText(messages[promptIndex]);
-				parts = said.startsWith("steer:") || said.startsWith("after:") || said.startsWith(FAKE_STEER_AGENT_ENVELOPE)
+				parts = said.startsWith("steer:") || said.startsWith("after:") || said.startsWith(FAKE_STEER_AGENT_ENVELOPE) || said.startsWith(ANSWER_PREFIX)
 					? text(`${said.startsWith("after:") ? "after" : "steered"}: ${said}`)
 					: said.includes("ask me") && !afterTool
 						? toolCalls([{ name: "ask_user", args: FAKE_ASK_QUESTION }])
@@ -690,15 +693,21 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			} else if (body.model === "fake-markdown") {
 				parts = text(...FAKE_MARKDOWN_REPLY);
 			} else if (body.model === "fake-mcp") {
-				// Calls every MCP `echo` tool it was offered once, then says what they answered (or which tools it saw).
+				// Finds, loads and calls every MCP `echo` tool once, then says what they answered (or which tools it saw).
 				const offered = (body.tools ?? []).map((t) => t.function?.name ?? "");
 				const echoes = offered.filter((name) => /^mcp__.+__echo$/.test(name));
-				parts = afterTool
-					? text(`mcp said: ${messages.slice(promptIndex + 1).filter((m) => m.role === "tool").map(messageText).join(" | ")}`)
-					: echoes.length
-						? toolCalls(echoes.map((name) => ({ name, args: { text: "ping" } })))
-						: text(`no mcp tools; offered: ${offered.join(",")}`);
-			} else if (afterTool || body.model === "fake-text" || body.model === "fake-vision" || body.model === "fake-slow" || body.model === "fake-reasoning") {
+				const results = messages.slice(promptIndex + 1).filter((m) => m.role === "tool").map(messageText);
+				const found = [...(results[0] ?? "").matchAll(/^- (mcp__\S+__echo)\b/gm)].map((match) => match[1]);
+				parts = echoes.length > 0 && (results.length === 0 || results.length === 2)
+					? toolCalls(echoes.map((name) => ({ name, args: { text: "ping" } })))
+					: results.length === 0 && offered.includes("tool_search")
+						? toolCalls([{ name: "tool_search", args: { queries: ["echo"] } }])
+						: results.length === 1 && found.length > 0
+							? toolCalls([{ name: "tool_load", args: { ids: found } }])
+							: text(results.length ? `mcp said: ${results.join(" | ")}` : `no mcp tools; offered: ${offered.join(",")}`);
+			} else if (body.model === "fake-refuse-tool-image" && !afterTool && messageText(messages[promptIndex]).startsWith("read")) {
+				parts = toolCalls([{ name: "read", args: { path: options.imagePath ?? "missing.png" } }]);
+			} else if (afterTool || body.model === "fake-refuse-tool-image" || body.model === "fake-refuse-second" || FAKE_UNSUITABLE[body.model] || body.model === "fake-text" || body.model === "fake-vision" || body.model === "fake-slow" || body.model === "fake-reasoning") {
 				parts = text(`done after ${messages.length} messages`);
 			} else if (body.model === "fake-read-big") {
 				// A summary request has no tools.
@@ -707,7 +716,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 				parts = toolCalls([{ name: "contract_echo", args: { text: "hi" } }]);
 			} else if (body.model === "fake-codemode") {
 				parts = toolCalls([{ name: "codemode", args: { code: "return 6 * 7;" } }]);
-			} else if (body.model === "fake-image") {
+			} else if (body.model === "fake-image" || body.model === "fake-refuse-image") {
 				parts = toolCalls([{ name: "read", args: { path: options.imagePath ?? "missing.png" } }]);
 			} else if (body.model === "fake-abort-batch") {
 				parts = afterTool
@@ -742,8 +751,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			const slowSummary = (body.model === "gpt-6.10-luna" || body.model === "fake-compact" || body.model === "fake-afold") && (body.tools ?? []).length === 0 && messages.some((m) => messageText(m).includes(`Additional focus: ${FAKE_COMPACT_SLOW_INSTRUCTIONS}`));
 			const steerSaid = messageText(messages[promptIndex]);
 			const steerFinal = body.model === "fake-steer" && !afterTool && (steerSaid.includes("final") || steerSaid.includes("ask me")) && !steerSaid.startsWith("steer:");
-			const slowAside = besideAsk?.said.includes("slowly") === true;
-			const delay = body.model === "fake-slow" || slowSummary || slowAside ? (options.slowMs ?? FAKE_SLOW_MS) : steerFinal ? FAKE_STEER_FINAL_MS : 0;
+			const delay = body.model === "fake-slow" || slowSummary ? (options.slowMs ?? FAKE_SLOW_MS) : steerFinal ? FAKE_STEER_FINAL_MS : 0;
 			const gap = body.model === "fake-markdown" ? (options.markdownChunkMs ?? 0) : 0;
 			const stream = new ReadableStream({
 				async start(controller) {
@@ -772,9 +780,23 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 		codexModelRequests,
 		strayRequests,
 		skillScript,
+		get count() { return control.count; },
+		set count(count) { control.count = count; },
+		get failOnceAtStepsLeft() { return control.failOnceAtStepsLeft; },
+		set failOnceAtStepsLeft(left) { control.failOnceAtStepsLeft = left; },
 		requests,
 		stop: () => server.stop(true),
 	};
+}
+
+/** Everything a request carries as `fake-measured` counts it: every message's text and calls, images, tool schemas. */
+function measureRequest(body: { messages?: ChatMessage[]; tools?: unknown[] }, count: (text: string) => number): number {
+	let sum = MEASURED_OVERHEAD_TOKENS + count(JSON.stringify(body.tools ?? []));
+	for (const message of (body.messages ?? []) as (ChatMessage & { tool_calls?: unknown })[]) {
+		const images = Array.isArray(message.content) ? (message.content as { type: string }[]).filter((part) => part.type === "image_url").length : 0;
+		sum += 4 + count(messageText(message)) + (message.tool_calls ? count(JSON.stringify(message.tool_calls)) : 0) + images * MEASURED_IMAGE_TOKENS;
+	}
+	return sum;
 }
 
 /** The strict `boundary-<N>k` provider ({@link BoundaryCount}). */

@@ -1,5 +1,6 @@
 import {
 	type AgentMessageSource,
+	type ReplySender,
 	type Project,
 	type Task,
 	type TaskStatus,
@@ -8,28 +9,46 @@ import {
 	type ScheduledMessageTarget,
 	type TaskMessageDraft,
 	getTaskTitle,
+	isCoordinatorTask,
 	MAX_SCHEDULED_MESSAGES_PER_TASK,
 	MAX_SCHEDULED_MESSAGE_LENGTH,
 	MESSAGE_DRAFT_CHANGED_ERROR,
 } from "../shared/types";
 import * as data from "./data";
-import { AGENT_PROMPT_QUEUED_FOR_HARNESS, type AgentPromptDelivery } from "../shared/agent-prompt-delivery";
+import { AGENT_PROMPT_CLAUDE_MOD, AGENT_PROMPT_QUEUED_FOR_HARNESS, AGENT_PROMPT_QUEUED_IN_CLAUDE, type AgentPromptDelivery } from "../shared/agent-prompt-delivery";
 import type { AgentMessageOrigin } from "../shared/agent-message-log";
-import { type AgentPromptEpilogue, announceHeldBehindPrompt, deliverAgentPrompt, handoffPaneBehindPrompt, type AgentPromptReleaseCheck } from "./agent-prompt-delivery";
+import { type AgentPromptEpilogue, announceHeldBehindPrompt, deliverAgentPrompt, handoffPaneBehindPrompt, type AgentPromptReleaseCheck, withEpilogue } from "./agent-prompt-delivery";
 import { agentPromptLedger } from "./agent-prompt-ledger";
-import { coordinatorBoardEpilogue } from "./coordinator-board";
-import { boardRecipientKey, forgetBoardBaseline } from "./coordinator-board-baselines";
+import { boardRecipientKey, forgetBoardBaseline, forgetObligationsShown } from "./coordinator-board-baselines";
+import { coordinatorTrailer } from "./coordinator-obligations";
 import { harnessConversationKey } from "../shared/harness-chats";
-import { agentMessageView, type ExternalSenderStamp, wrapAgentMessage, wrapExternalSenderMessage } from "../shared/agent-message-envelope";
+import { agentMessageView, type ExternalSenderStamp, wrapAgentMessage, wrapExternalSenderMessage, wrapReminderMessage } from "../shared/agent-message-envelope";
 import type { HarnessInboxOrigin } from "../shared/harness-conversation";
 import { primaryChat, routesToHarness, speaksForTask, targetChatId } from "./harness-sender";
 import type { ExternalSender } from "../shared/external-senders";
-import { type AgentMessageEnvelope, spillOversizedAgentMessage } from "./agent-message-spill";
+import { type AgentMessageEnvelope, discardMessageBody, saveMessageBody, spillOversizedAgentMessage } from "./agent-message-spill";
+import { deliverClaudePeerMessage, replyMayStillArrive, resolveClaudePeerRoute, settleEndedClaudeSessions, takePeerTurn } from "./claude-peer-delivery";
 import { appendAgentMessageLog, appendAgentMessageLogReceipt } from "./agent-message-log";
-import { AGENT_MESSAGE_HOOK_MAX_CHARS } from "./agent-message-hold";
-import { readFile, unlink } from "node:fs/promises";
+import { AGENT_MESSAGE_HOOK_MAX_CHARS, HELD_MESSAGE_WITHDRAWN } from "./agent-message-hold";
+import { readFile } from "node:fs/promises";
 import { resolveScheduledMessageAuthorPane } from "./scheduled-message-author";
 import { type AgentPaneRole, agentPaneRoles, isSoleMainAgent } from "./agent-message-target";
+import { replyReminderText } from "../shared/reply-reminder";
+import {
+	boundToItsAgent,
+	type MessageDestination,
+	type ReplyReminderReceipt,
+	type ReplyReminderRequest,
+	addReplyReminder,
+	dropOrphanedReminder,
+	dropUnsentReminder,
+	endRemindersAnsweredBy,
+	replySenderOf,
+	requireReminderRoom,
+	startReplyReminder,
+	takeQueued,
+	withReminderLock,
+} from "./reply-reminders";
 // Import push via the barrel (not ./rpc-handlers/shared) so tests that mock
 // `../rpc-handlers` — e.g. the cli-socket lost-update race suites, which reach
 // this module through cli-socket-server — don't load the real Electrobun-backed
@@ -114,10 +133,16 @@ async function currentSender(source: AgentMessageSource): Promise<{ source: Agen
 	}
 }
 
+/** The task's own agent set it: a proven self-reminder, or dev3's one nudge about a missing reply. */
+const isOwnReminder = (message: ScheduledMessage): boolean => !message.source && (!!message.selfReminder || !!message.replyReminder);
+
 /** Only an explicit user origin identifies a human. A missing sender also occurs on automated deliveries. */
 function harnessMessageOrigin(task: Task, message: ScheduledMessage, sender: ExternalSenderStamp | undefined): HarnessInboxOrigin | undefined {
 	if (sender) {
 		return { kind: "agent-message", from: { kind: "external", id: sender.id, label: sender.label }, ...(message.subject ? { subject: message.subject } : {}), body: message.text };
+	}
+	if (isOwnReminder(message)) {
+		return { kind: "agent-message", from: { kind: "reminder", label: "Own reminder" }, ...(message.subject ? { subject: message.subject } : {}), body: message.text };
 	}
 	if (!message.source) return message.origin === "user" && !message.author ? "user" : undefined;
 	const { ref, body, subject } = agentMessageView(message.text, message.source, task.projectId, message.subject);
@@ -133,17 +158,17 @@ interface TargetDelivery {
 
 /**
  * Size `message` for the recipient it resolved to. A dev3 conversation takes the whole body through its
- * inbox, so a body a queued message keeps at rest is read back and handed over as text; a terminal can
+ * inbox and a Claude session through dev3's mod, so a body a queued message keeps at rest is read back and handed over as text; a terminal can
  * only be typed one read at a time, so it gets the spill pointer. `stored` names a body file that the
  * conversation's inbox makes redundant once it took the text. Null: the stored body is unreadable.
  */
 async function sizeForRecipient(
 	task: Task,
 	message: ScheduledMessage,
-	harness: boolean,
+	takesWhole: boolean,
 	envelope: AgentMessageEnvelope | null,
 ): Promise<{ message: ScheduledMessage; stored: string | null } | null> {
-	if (!harness) {
+	if (!takesWhole) {
 		if (message.spilledPath) return { message, stored: null };
 		const { text, spilledPath } = await spillOversizedAgentMessage(task, message.text, envelope);
 		return { message: { ...message, text, ...(spilledPath ? { spilledPath } : {}) }, stored: null };
@@ -159,13 +184,13 @@ async function sizeForRecipient(
 	}
 }
 
-/** The conversation's inbox holds the body now; nothing points at its file any more. */
-async function discardStoredBody(task: Task, path: string): Promise<void> {
-	try {
-		await unlink(path);
-	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") log.warn("Could not remove a delivered message's stored body", { taskId: task.id.slice(0, 8), error: String(err) });
-	}
+/**
+ * Whether an agent or dev3 itself wrote this, not the user in the app. Only such traffic goes through dev3's mod, where
+ * Claude reads it as a plugin's message. `fromCli`: a `dev3 message` whose sender nothing else identifies.
+ */
+function isPeerTraffic(message: ScheduledMessage, sender: ExternalSenderStamp | undefined, fromCli: boolean): boolean {
+	if (message.origin === "user") return false;
+	return fromCli || !!(sender || message.source || message.author || message.replyReminder || message.at || message.origin === "dev3");
 }
 
 async function deliverToTarget(
@@ -174,6 +199,25 @@ async function deliverToTarget(
 	hold: boolean,
 	sender?: ExternalSenderStamp,
 	releaseCheck?: AgentPromptReleaseCheck,
+	fromCli = false,
+): Promise<TargetDelivery> {
+	const arrivedAt = Date.now();
+	const release = isPeerTraffic(message, sender, fromCli) ? await takePeerTurn(task.id) : null;
+	try {
+		return await deliverInTurn(task, message, hold, sender, releaseCheck, release && { arrivedAt, release });
+	} finally {
+		release?.();
+	}
+}
+
+/** `turn`: set for peer traffic only; released as soon as nothing later can overtake this message. */
+async function deliverInTurn(
+	task: Task,
+	message: ScheduledMessage,
+	hold: boolean,
+	sender: ExternalSenderStamp | undefined,
+	releaseCheck: AgentPromptReleaseCheck | undefined,
+	turn: { arrivedAt: number; release: () => void } | null,
 ): Promise<TargetDelivery> {
 	// Agent-to-agent traffic is wrapped at delivery time, so the queue (and the
 	// card chip that previews it) keeps the plain text the sender wrote.
@@ -192,6 +236,10 @@ async function deliverToTarget(
 	// conversation and a terminal since the message was queued. The spill measures the
 	// envelope with `--agent`, the longest it gets, so a pointer fits one pty read.
 	const harness = routesToHarness(task, target);
+	const route = !harness && turn ? await resolveClaudePeerRoute(task, target, message.author ?? null, turn.arrivedAt) : null;
+	if (route?.kind !== "mod") turn?.release();
+	if (route?.kind === "refused") return { delivery: route.delivery, sent: message };
+	const mod = route?.kind === "mod" ? route : null;
 	// A coordinator's picture of the board goes stale between the messages it
 	// receives, so a message reaching one ends on what moved meanwhile — once per
 	// burst, built when the text is actually typed: the whole board the first time,
@@ -199,24 +247,37 @@ async function deliverToTarget(
 	const recipient = harness
 		? boardRecipientKey(task.id, { conversation: harnessConversationKey(task.id, targetChatId(task, target)) })
 		: boardRecipientKey(task.id, target.kind === "pane" ? { pane: target.paneId } : {});
-	const epilogue: AgentPromptEpilogue = Object.assign(() => coordinatorBoardEpilogue(task, recipient), { lost: () => forgetBoardBaseline(recipient) });
+	// A terminal's main agent also gets what it still owes its tasks; a conversation has that in its own digest.
+	const obligations = !harness && isCoordinatorTask(task)
+		&& (target.kind === "agent" || (target.kind === "pane" && (await recipientRole(task, target.paneId)) === "main"));
+	const epilogue: AgentPromptEpilogue = Object.assign(
+		(budgetBytes?: number) => coordinatorTrailer(task, recipient, { obligations, budgetBytes }),
+		{
+			lost: () => {
+				forgetBoardBaseline(recipient);
+				if (obligations) forgetObligationsShown(boardRecipientKey(task.id));
+			},
+		},
+	);
 	const envelope: AgentMessageEnvelope | null = sender
 		? { sender, subject: message.subject }
 		: message.source ? { source: message.source, subject: message.subject } : null;
-	const sized = await sizeForRecipient(task, message, harness, envelope);
+	const sized = await sizeForRecipient(task, message, harness || !!mod, envelope);
 	if (!sized) return { delivery: { status: "not-delivered", reason: "backend-failure", detail: "the queued message's stored body could not be read" }, sent: message };
 	const atRest = message;
 	message = sized.message;
 	const text = sender
 		? wrapExternalSenderMessage(message.text, sender, message.subject)
 		: message.source
-			? wrapAgentMessage(message.text, message.source, task.projectId, message.subject, alone)
-			: message.text;
+			? wrapAgentMessage(message.text, message.source, task.projectId, message.subject, alone, isCoordinatorTask(task))
+			: harness && isOwnReminder(message)
+				? wrapReminderMessage(message.text, message.subject)
+				: message.text;
 	// Held message: nothing is typed until the pane goes quiet. Bursts (one agent
 	// writing three in a row, or several peers reporting at once) then become one
 	// agent turn, and no text lands in the middle of the user's own line. See
 	// agent-message-hold.ts. A conversation has no pane hook to drain into.
-	const hook = hold && !harness && !sender && message.source
+	const hook = hold && !harness && !mod && !sender && message.source
 		? {
 			text: await hookText(task, message, message.source, alone, text),
 			notice: hookNotice(message.source, message.subject),
@@ -224,11 +285,17 @@ async function deliverToTarget(
 		}
 		: undefined;
 	const harnessOrigin = harness ? harnessMessageOrigin(task, message, sender) : undefined;
-	const delivery = await deliverAgentPrompt(task, text, target, { hold, epilogue, author: message.author ?? null, hook, harnessOrigin, harness, releaseCheck });
+	const bodyPath = mod ? sized.stored ?? await saveMessageBody(task, message.text) : sized.stored;
+	const answer = mod
+		? await deliverClaudePeerMessage(task, mod, { id: message.id, text: await withEpilogue(text, epilogue), bodyPath }, releaseCheck, turn?.release)
+		: await deliverAgentPrompt(task, text, target, { hold, epilogue, author: message.author ?? null, hook, harnessOrigin, harness, releaseCheck, ...(harness ? { messageId: message.id } : {}) });
+	// Until Claude confirms it, the saved text is the only whole copy, so the log row has to name it.
+	const kept = mod && bodyPath && answer.status !== "delivered";
+	const delivery = kept ? { ...answer, detail: `${answer.detail ?? "not confirmed"}. Its full text is in ${bodyPath}` } : answer;
 	// Refused, the stored body is still the only whole copy: the log row keeps pointing at it.
 	const refused = delivery.status === "not-delivered";
 	if (refused) epilogue.lost?.();
-	if (sized.stored && !refused) await discardStoredBody(task, sized.stored);
+	if (bodyPath && !refused && !kept) await discardMessageBody(bodyPath);
 	if (message.source) announceAgentMessage(task, message, delivery);
 	const chatId = targetChatId(task, target);
 	const agentRole = chatId ? (primaryChat(task) === chatId ? "main" : "agent") : await recipientRole(task, delivery.paneId);
@@ -249,7 +316,7 @@ async function hookText(task: Task, message: ScheduledMessage, source: AgentMess
 	} catch {
 		return typed;
 	}
-	const inline = wrapAgentMessage(body, source, task.projectId, message.subject, alone);
+	const inline = wrapAgentMessage(body, source, task.projectId, message.subject, alone, isCoordinatorTask(task));
 	return inline.length <= AGENT_MESSAGE_HOOK_MAX_CHARS ? inline : typed;
 }
 
@@ -408,6 +475,107 @@ export async function fireScheduledMessage(
 	message: ScheduledMessage,
 	opts: { late: boolean; hold?: boolean },
 ): Promise<{ delivery: AgentPromptDelivery; task: Task }> {
+	if (message.replyReminder) return withReminderLock([task.id], () => fireReplyReminder(project, task, message));
+	const from = replySenderOf(message);
+	if (!from && !message.startsReminder) return fireQueuedMessage(project, task, message, opts, null);
+	return withReminderLock([task.id, ...(message.startsReminder ? [message.startsReminder.taskId] : [])], () => fireQueuedMessage(project, task, message, opts, from));
+}
+
+const destinationOf = (message: ScheduledMessage, delivery: MessageDelivery): MessageDestination => ({
+	target: message.target,
+	...(delivery.paneId ? { paneId: delivery.paneId } : {}),
+	...(delivery.agentRole ? { agentRole: delivery.agentRole } : {}),
+});
+
+/**
+ * Reminders held for a quiet pane, by when this process handed them over. Each stays on
+ * disk until it is typed, so a restart fires it again; this only stops the next ticks
+ * from doing so. A hold can die without a word, hence the expiry: whichever copy is
+ * typed first claims the record, and the other withdraws.
+ */
+const heldReminders = new Map<string, number>();
+const HELD_REMINDER_RETRY_MS = 30 * 60_000;
+
+/**
+ * The deadline passed with no message back. The record is claimed under the tasks-file
+ * lock at the moment of typing: a reply or a cancel during the hold wins, two processes
+ * cannot both type it, and nothing retries it afterwards.
+ */
+async function fireReplyReminder(project: Project, task: Task, message: ScheduledMessage): Promise<{ delivery: AgentPromptDelivery; task: Task }> {
+	const reminder = message.replyReminder!;
+	const nothing = (detail: string) => ({ delivery: { status: "not-delivered", detail } as AgentPromptDelivery, task });
+	if (reminder.awaitingMessageId) return nothing("the message it waits for was not sent yet");
+	if (reminder.answeredBy && replyMayStillArrive(reminder.answeredBy)) return nothing("a reply waits in Claude's queue");
+	const heldAt = heldReminders.get(message.id);
+	if (heldAt !== undefined && Date.now() - heldAt < HELD_REMINDER_RETRY_MS) return nothing("already waiting for a quiet pane");
+
+	let claimed = false;
+	const claim = async (): Promise<boolean> => {
+		claimed ||= (await takeQueued(project, task.id, (m) => m.id === message.id)).length > 0;
+		return claimed;
+	};
+	if (isTerminal(task.status)) {
+		await claim();
+		return nothing("the task is finished");
+	}
+	const reportUndelivered = (delivery: AgentPromptDelivery) => {
+		const why = delivery.reason === AGENT_PROMPT_CLAUDE_MOD ? delivery.detail : "the agent that set it is gone";
+		notifyOutcome(project, task, {
+			toast: `Reply reminder not delivered — ${why}: "${messagePreview(message.text)}"`,
+			level: "error",
+			reason: `Reply reminder dropped (${why}): "${messagePreview(message.text)}"`,
+		});
+	};
+	const elapsed = Date.now() - new Date(reminder.sentAt ?? message.at).getTime();
+	const plain = { ...message, text: replyReminderText(reminder, elapsed, task.projectId) };
+	const withNote = (note: Parameters<typeof replyReminderText>[3]) => ({ ...message, text: replyReminderText(reminder, elapsed, task.projectId, note) });
+	const withheld = reminder.note ? withNote({ withheld: true }) : plain;
+	const typed = boundToItsAgent(task, message) ? withNote(reminder.note) : withheld;
+	const deliver = async (outgoing: ScheduledMessage, releaseCheck?: AgentPromptReleaseCheck): Promise<MessageDelivery> => {
+		try {
+			return (await deliverToTarget(task, outgoing, true, undefined, releaseCheck)).delivery;
+		} catch (err) {
+			return { status: "not-delivered", reason: "backend-failure", detail: String(err) };
+		}
+	};
+	// A conversation's inbox takes it at once: there is no release to claim it at.
+	// An author is a terminal agent, whatever conversation speaks for the task by now.
+	const inbox = !message.author && routesToHarness(task, message.target);
+	if (inbox && !await claim()) return nothing("answered or cancelled");
+	let delivery = await deliver(typed, inbox ? undefined : {
+		verify: async () => {
+			const mine = await claim();
+			heldReminders.delete(message.id);
+			return mine ? null : HELD_MESSAGE_WITHDRAWN;
+		},
+		onRefused: (why) => {
+			heldReminders.delete(message.id);
+			if (why !== HELD_MESSAGE_WITHDRAWN) void claim().catch((err) => log.warn("Could not drop an undeliverable reply reminder", { taskId: task.id.slice(0, 8), error: String(err) }));
+		},
+	});
+	// Another dev3 process owns this native pane and cannot run our checks at release: claim it
+	// now, and leave the note out, since another agent may be in that pane by the time it is typed.
+	if (delivery.status === "not-delivered" && delivery.reason === "read-only") {
+		if (!await claim()) return nothing("answered or cancelled");
+		delivery = await deliver(withheld);
+	}
+	if (delivery.status === "held" && !claimed) heldReminders.set(message.id, Date.now());
+	else if (!await claim()) return nothing("answered or cancelled");
+	// The row never holds the private note: the log can be copied to a folder others read.
+	if (heldAt === undefined) await recordMessageAttempt(task, plain, delivery);
+	if (delivery.status === "not-delivered") reportUndelivered(delivery);
+	return { delivery, task };
+}
+
+const unreadInClaude = (id: string, delivery: { reason?: string }) => (delivery.reason === AGENT_PROMPT_QUEUED_IN_CLAUDE ? id : undefined);
+
+async function fireQueuedMessage(
+	project: Project,
+	task: Task,
+	message: ScheduledMessage,
+	opts: { late: boolean; hold?: boolean },
+	from: ReplySender | null,
+): Promise<{ delivery: AgentPromptDelivery; task: Task }> {
 	let delivery: MessageDelivery = { status: "not-delivered", reason: "pane-absent", detail: "the task is finished" };
 	let sent = message;
 	if (!isTerminal(task.status)) {
@@ -421,6 +589,14 @@ export async function fireScheduledMessage(
 		}
 	}
 	await recordMessageAttempt(task, sent, delivery);
+	if (delivery.status === "not-delivered") await dropUnsentReminder(message);
+	else {
+		if (from) await endRemindersAnsweredBy(from, task, destinationOf(message, delivery), unreadInClaude(message.id, delivery));
+		if (message.startsReminder) {
+			await startReplyReminder(message.startsReminder, task, destinationOf(message, delivery), message.author)
+				.catch((err) => log.warn("Could not start the reply reminder of a delivered message", { taskId: task.id.slice(0, 8), error: String(err) }));
+		}
+	}
 	const updated = await removeFromQueue(project, task, message.id);
 	// Older versions can leave queues on finished tasks. Ending the recipient's
 	// run cancels its reminders; this is cleanup, not a delivery failure.
@@ -430,7 +606,7 @@ export async function fireScheduledMessage(
 	}
 	const preview = messagePreview(sent.text);
 	if (delivery.status === "not-delivered") {
-		const who = !message.author ? "no live agent" : message.source ? "the addressed agent is gone" : "the agent that scheduled it is gone";
+		const who = delivery.reason === AGENT_PROMPT_CLAUDE_MOD ? delivery.detail : !message.author ? "no live agent" : message.source ? "the addressed agent is gone" : "the agent that scheduled it is gone";
 		notifyOutcome(project, task, {
 			toast: `Scheduled message not delivered — ${who}: "${preview}"`,
 			level: "error",
@@ -452,6 +628,8 @@ export async function fireScheduledMessage(
 				? "delivered late"
 				: delivery.reason === AGENT_PROMPT_QUEUED_FOR_HARNESS
 					? "fired late, queued for the agent's next turn"
+					: delivery.reason === AGENT_PROMPT_QUEUED_IN_CLAUDE
+						? "fired late, waiting for Claude's next step"
 					: "fired late, landing once the terminal is quiet";
 		notifyOutcome(project, task, {
 			toast: `Scheduled message ${what}: "${preview}"`,
@@ -494,7 +672,44 @@ export async function scheduleMessage(
 		origin?: AgentMessageOrigin;
 		/** The agent a self-reminder must return to; see {@link ScheduledMessage.author}. */
 		author?: ScheduledMessageAuthor | null;
+		/** The sending agent when {@link source} cannot name it: it sits in this same task. */
+		from?: ReplySender | null;
+		/** The caller proved it is the dev3 conversation this comes back to. */
+		selfReminder?: boolean;
+		/** Set the sender's reminder too; its timer starts when this message is delivered. */
+		reminder?: ReplyReminderRequest | null;
 	},
+): Promise<Task> {
+	const { reminder } = input;
+	if (!reminder) return queueMessage(project, task, input);
+	return withReminderLock([reminder.task.id], async () => {
+		await requireReminderRoom(reminder);
+		const link = { taskId: reminder.task.id, projectId: reminder.project.id, messageId: crypto.randomUUID() };
+		// Message first: a reminder whose message is missing is an orphan and gets dropped.
+		const updated = await queueMessage(project, task, input, link);
+		const queue = updated.scheduledMessages ?? [];
+		const item = queue[queue.length - 1]!;
+		try {
+			await addReplyReminder(reminder, {
+				recipient: task,
+				subject: input.subject ?? "",
+				to: { target: item.target },
+				author: item.author,
+				waitsFor: { id: link.messageId, messageId: item.id, at: item.at },
+			});
+		} catch (err) {
+			await takeQueued(project, task.id, (m) => m.id === item.id);
+			throw new Error(`The reminder could not be saved, so the message was not scheduled either: ${err instanceof Error ? err.message : String(err)}`);
+		}
+		return updated;
+	});
+}
+
+async function queueMessage(
+	project: Project,
+	task: Task,
+	input: Omit<Parameters<typeof scheduleMessage>[2], "reminder">,
+	startsReminder?: ScheduledMessage["startsReminder"],
 ): Promise<Task> {
 	const validated = validateText(input.text);
 	if (isTerminal(task.status)) {
@@ -522,10 +737,13 @@ export async function scheduleMessage(
 		...(input.origin ? { origin: input.origin } : {}),
 		...(spilledPath ? { spilledPath } : {}),
 		...(input.author ? { author: input.author } : {}),
+		...(input.from && !input.source ? { from: input.from } : {}),
+		...(startsReminder ? { startsReminder } : {}),
+		...(input.selfReminder && !input.source ? { selfReminder: true as const } : {}),
 	};
 	const { task: updated } = await data.updateTaskWith<void>(project, task.id, (current) => {
 		const queue = current.scheduledMessages ?? [];
-		if (queue.length >= MAX_SCHEDULED_MESSAGES_PER_TASK) {
+		if (queue.filter((m) => !m.replyReminder).length >= MAX_SCHEDULED_MESSAGES_PER_TASK) {
 			throw new Error(`Too many pending scheduled messages (max ${MAX_SCHEDULED_MESSAGES_PER_TASK}). Cancel one first.`);
 		}
 		return { updates: { scheduledMessages: [...queue, item] }, result: undefined };
@@ -542,7 +760,10 @@ export async function scheduleMessage(
 /** Remove one pending scheduled message without delivering it. */
 export async function cancelScheduledMessage(project: Project, taskId: string, messageId: string): Promise<Task> {
 	const task = await data.getTask(project, taskId);
-	return removeFromQueue(project, task, messageId);
+	const updated = await removeFromQueue(project, task, messageId);
+	const cancelled = task.scheduledMessages?.find((m) => m.id === messageId);
+	if (cancelled) await dropUnsentReminder(cancelled);
+	return updated;
 }
 
 /**
@@ -555,6 +776,8 @@ export async function cancelScheduledMessageByRef(
 	project: Project,
 	taskId: string,
 	ref: string,
+	/** The task whose agent asked; a reply reminder is its own sender's to cancel. */
+	requestedBy?: string,
 ): Promise<{ task: Task; message: ScheduledMessage }> {
 	const needle = ref.trim().toLowerCase();
 	if (!needle) throw new Error("A scheduled message id is required");
@@ -566,9 +789,13 @@ export async function cancelScheduledMessageByRef(
 		}
 		if (matches.length > 1) throw new Error(`Scheduled message id ${ref} is ambiguous — pass more characters.`);
 		const [message] = matches;
+		if (message.replyReminder && requestedBy && requestedBy !== taskId) {
+			throw new Error(`${ref} is another task's reply reminder: only the agent that set it can cancel it.`);
+		}
 		return { updates: { scheduledMessages: queue.filter((m) => m.id !== message.id) }, result: message };
 	});
 	getPushMessage()?.("taskUpdated", { projectId: project.id, task });
+	await dropUnsentReminder(result);
 	log.info("Scheduled message cancelled", { taskId: task.id.slice(0, 8), messageId: result.id.slice(0, 8) });
 	return { task, message: result };
 }
@@ -660,8 +887,53 @@ export async function sendMessageImmediately(
 		externalSender?: ExternalSender | null;
 		/** Re-asked when a held terminal message is released (`AgentPromptReleaseCheck`). */
 		releaseCheck?: AgentPromptReleaseCheck;
+		/** The sending agent, matched against the reminders the recipient has set for it. */
+		from?: ReplySender | null;
+		/** The caller proved it is the dev3 conversation this goes to. */
+		selfReminder?: boolean;
+		/** Remind the sender once if no message comes back in time. */
+		reminder?: ReplyReminderRequest | null;
+		/** Sent with `dev3 message`: agent traffic even when no sender could be identified. */
+		fromCli?: boolean;
 	} = {},
-): Promise<MessageDelivery & { spilledPath: string | null; messageId: string }> {
+): Promise<SentMessage> {
+	const { from, reminder } = opts;
+	if (!from && !reminder) return sendNow(task, text, target, source, opts);
+	return withReminderLock([task.id, ...(reminder ? [reminder.task.id] : [])], async () => {
+		if (reminder) await requireReminderRoom(reminder);
+		const sent = await sendNow(task, text, target, source, opts);
+		const to: MessageDestination = {
+			target: normalizeTarget(target),
+			...(sent.paneId ? { paneId: sent.paneId } : {}),
+			...(sent.agentRole ? { agentRole: sent.agentRole } : {}),
+		};
+		if (from) await endRemindersAnsweredBy(from, task, to, unreadInClaude(sent.messageId, sent));
+		if (!reminder) return sent;
+		try {
+			return { ...sent, reminder: await addReplyReminder(reminder, { recipient: task, subject: opts.subject ?? "", to, author: opts.author }) };
+		} catch (err) {
+			// The message is gone already: an error here would make the caller send it again.
+			log.error("Message sent, but its reply reminder could not be saved", { taskId: reminder.task.id.slice(0, 8), error: String(err) });
+			return { ...sent, reminderError: err instanceof Error ? err.message : String(err) };
+		}
+	});
+}
+
+export type SentMessage = MessageDelivery & {
+	spilledPath: string | null;
+	messageId: string;
+	reminder?: ReplyReminderReceipt;
+	/** The message went out and its reminder did not. */
+	reminderError?: string;
+};
+
+async function sendNow(
+	task: Task,
+	text: string,
+	target: ScheduledMessageTarget | null | undefined,
+	source: AgentMessageSource | null | undefined,
+	opts: NonNullable<Parameters<typeof sendMessageImmediately>[4]>,
+): Promise<SentMessage> {
 	const trimmed = validateText(text);
 	if (isTerminal(task.status)) {
 		throw new Error("Cannot send a message to a completed or cancelled task");
@@ -678,14 +950,15 @@ export async function sendMessageImmediately(
 		at: "",
 		target: normalizeTarget(target),
 		...(source && !external ? { source } : {}),
+		...(opts.selfReminder && !source && !external ? { selfReminder: true as const } : {}),
 		...(origin ? { origin } : {}),
 		...(opts.author ? { author: opts.author } : {}),
 	};
-	const { delivery, sent } = await deliverToTarget(task, message, opts.hold !== false, stamp, opts.releaseCheck);
+	const { delivery, sent } = await deliverToTarget(task, message, opts.hold !== false, stamp, opts.releaseCheck, opts.fromCli);
 	await recordMessageAttempt(task, sent, delivery, external ?? undefined);
 	if (delivery.status === "not-delivered") {
 		// A bound message says which agent is gone; a bare refusal keeps the old wording.
-		const why = message.author || delivery.reason === "pane-absent" ? delivery.detail : undefined;
+		const why = message.author || delivery.reason === "pane-absent" || delivery.reason === AGENT_PROMPT_CLAUDE_MOD ? delivery.detail : undefined;
 		throw new Error(`Could not deliver the message — ${why ?? "the task has no live agent session."}`);
 	}
 	return { ...delivery, spilledPath: sent.spilledPath ?? null, messageId: id };
@@ -825,8 +1098,8 @@ export function startScheduledMessageScheduler(): void {
 	if (timer) return;
 	log.info("Scheduled-message scheduler started", { tickMs: TICK_INTERVAL_MS });
 	// First tick runs immediately: it is also the offline late-fire catch-up.
-	void tick();
-	timer = setInterval(() => void tick(), TICK_INTERVAL_MS);
+	void runScheduledMessageTick();
+	timer = setInterval(() => void runScheduledMessageTick(), TICK_INTERVAL_MS);
 }
 
 export function stopScheduledMessageScheduler(): void {
@@ -837,12 +1110,14 @@ export function stopScheduledMessageScheduler(): void {
 	firstTick = true;
 }
 
-async function tick(): Promise<void> {
+/** One pass over every queue. Exported so tests can wait for it to finish. */
+export async function runScheduledMessageTick(): Promise<void> {
 	if (tickInFlight) return; // never overlap ticks — the double-fire guard
 	tickInFlight = true;
 	const late = firstTick;
 	firstTick = false;
 	try {
+		await settleEndedClaudeSessions();
 		const projects = [...await data.loadProjects(), ...await data.loadVirtualProjects()];
 		for (const project of projects) {
 			try {
@@ -869,6 +1144,11 @@ async function tickProject(project: Project, late: boolean): Promise<void> {
 			if (!Number.isFinite(at)) {
 				log.error("Scheduled message has an unparseable time; dropping it", { taskId: task.id.slice(0, 8), at: message.at });
 				await removeFromQueue(project, task, message.id);
+				continue;
+			}
+			if (message.replyReminder?.awaitingMessageId && !isTerminal(task.status)) {
+				await dropOrphanedReminder(project, task, message)
+					.catch((err) => log.warn("Could not check a waiting reply reminder", { taskId: task.id.slice(0, 8), error: String(err) }));
 				continue;
 			}
 			if (at > now && !isTerminal(task.status)) continue;

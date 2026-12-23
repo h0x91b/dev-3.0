@@ -33,7 +33,7 @@ const PNG_HEAD = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 function conversation(over: Partial<HarnessConversation> = {}): HarnessConversation {
 	return {
 		messages: [],
-		truncated: false,
+		truncated: false, sessionId: "session-1",
 		runningRunId: null,
 		runningMessage: null,
 		runStarts: {},
@@ -42,7 +42,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		newerVersion: false,
 		queued: 0,
 		queue: { items: [], together: true, held: false, waitsFor: null },
-		question: null,
+		questions: { open: [], settled: [] },
 		approval: null,
 		extensionFailure: null,
 		unsentTurn: null,
@@ -84,7 +84,7 @@ beforeEach(() => {
 	request.sendHarnessMessage.mockResolvedValue({ runId: "run-1" });
 	request.editHarnessMessage.mockResolvedValue({ runId: "run-e" });
 	request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-vision", name: "Fake Vision", images: true }]);
-	request.listHarnessSkills.mockResolvedValue([]);
+	request.listHarnessSkills.mockResolvedValue({ scope: "own:", skills: [] });
 	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [] });
 	request.getHarnessUsage.mockResolvedValue({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0 });
 	request.readHarnessMessageImage.mockImplementation(async ({ index }: { index: number }) => ({ dataUrl: `data:image/png;base64,c3RvcmVk${index}` }));

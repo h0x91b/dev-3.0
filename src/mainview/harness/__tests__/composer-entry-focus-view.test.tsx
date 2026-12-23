@@ -20,8 +20,8 @@ installImmediateIntersectionObserver();
 
 function conversation(over: Partial<HarnessConversation> = {}): HarnessConversation {
 	return {
-		messages: [], truncated: false, runningRunId: null, runningMessage: null, runStarts: {}, runStats: {}, interrupted: false, newerVersion: false,
-		queued: 0, queue: { items: [], together: true, held: false, waitsFor: null }, question: null, approval: null, extensionFailure: null, unsentTurn: null,
+		messages: [], truncated: false, sessionId: "session-1", runningRunId: null, runningMessage: null, runStarts: {}, runStats: {}, interrupted: false, newerVersion: false,
+		queued: 0, queue: { items: [], together: true, held: false, waitsFor: null }, questions: { open: [], settled: [] }, approval: null, extensionFailure: null, unsentTurn: null,
 		composer: { account: { id: "acc-1", label: "Work", email: null, signedIn: true, status: "ready" }, choice: { accountId: "acc-1", model: { provider: "fake", id: "fake-text" }, thinkingLevel: null } },
 		...over,
 	};
@@ -47,7 +47,7 @@ beforeEach(() => {
 	request.getHarnessUsage.mockResolvedValue(NO_USAGE);
 	request.listHarnessModels.mockResolvedValue([]);
 	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [] });
-	request.listHarnessSkills.mockResolvedValue([]);
+	request.listHarnessSkills.mockResolvedValue({ scope: "own:", skills: [] });
 	request.listRecalledHarnessSteers.mockResolvedValue([]);
 });
 
@@ -69,7 +69,7 @@ describe("a dev3 Agent task's composer on opening the task", () => {
 	});
 
 	it("leaves a waiting ask_user question to the user", async () => {
-		answers.conversation = conversation({ question: { toolCallId: "q1", question: "Which database should I set up?", options: ["Postgres", "SQLite"] } as HarnessConversation["question"] });
+		answers.conversation = conversation({ questions: { open: [{ id: "q1", toolCallId: "q1", question: "Which database should I set up?", options: ["Postgres", "SQLite"] }], settled: [] } });
 		_noteGestureForTests();
 		open();
 		await screen.findAllByText("Which database should I set up?");

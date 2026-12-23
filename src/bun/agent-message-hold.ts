@@ -99,6 +99,9 @@ export type HeldAgentMessageReport =
 	/** `paths`: batch files that still hold the undelivered messages, so they stay readable. */
 	| { kind: "dropped"; messages: number; why: string; paths?: string[] };
 
+/** A `verify` verdict: nobody wants this message any more, so it goes quietly. Not a failure. */
+export const HELD_MESSAGE_WITHDRAWN = "";
+
 /**
  * Characters one hook drain may hand the agent. Claude Code saves any hook context
  * over 10 000 characters to a file and shows only a preview; this stays clear of it.
@@ -172,6 +175,7 @@ export interface HeldAgentMessage {
 	 * Asked when the hold releases, before anything is typed: null when this message may
 	 * still go to this pane, otherwise why not. A message bound to one agent that is no
 	 * longer the one in the pane is dropped and reported, never typed. Absent means "yes".
+	 * {@link HELD_MESSAGE_WITHDRAWN} drops it without a report.
 	 */
 	verify?: () => Promise<string | null>;
 	/**
@@ -196,7 +200,7 @@ export interface HookDeliverable {
 	 * Text added once after the whole drain, like the typed epilogue: the coordinator's
 	 * board snapshot. The newest message's trailer wins; null or too long adds nothing.
 	 */
-	trailer?: { (): Promise<string | null>; lost?: () => void };
+	trailer?: { (budgetBytes?: number): Promise<string | null>; lost?: () => void };
 }
 
 /**
@@ -249,6 +253,24 @@ interface Hold {
 }
 
 const holds = new Map<string, Hold>();
+
+/** Panes a hold is typing into, and panes the user's own click is typing into: neither may cut into the other. */
+const releasing = new Map<string, Hold>();
+const userTyping = new Set<string>();
+
+/**
+ * Runs `type` with this pane kept from held messages, which wait another quiet window. Null, and nothing runs, while
+ * dev3 is already typing there or a stranded turn sits in the box: an Enter would submit both as one.
+ */
+export async function withPaneToType<T>(key: string, type: () => Promise<T>): Promise<T | null> {
+	if (userTyping.has(key) || releasing.has(key) || hasStrandedAgentMessage(key)) return null;
+	userTyping.add(key);
+	try {
+		return await type();
+	} finally {
+		userTyping.delete(key);
+	}
+}
 
 /** When the user last typed into each task's terminals — see the module rules. */
 const lastHumanInputAt = new Map<string, number>();
@@ -616,7 +638,7 @@ function restoreUnacknowledgedClaim(claimId: string): void {
 async function hookTrailer(hold: Hold, newest: HeldDelivery, budgetChars: number): Promise<string | null> {
 	if (!newest.hook?.trailer || budgetChars <= 0) return null;
 	try {
-		const trailer = await newest.hook.trailer();
+		const trailer = await newest.hook.trailer(budgetChars);
 		if (!trailer) return null;
 		if (trailer.length <= budgetChars) return trailer;
 		newest.hook.trailer.lost?.();
@@ -751,7 +773,23 @@ async function release(key: string, hold: Hold): Promise<void> {
 		return;
 	}
 	if (holds.get(key) !== hold || hold.stranded) return;
+	if (userTyping.has(key)) {
+		// Not `rearm`: a spent ceiling would retry with no delay.
+		if (hold.timer) clearTimeout(hold.timer);
+		hold.timer = setTimeout(() => void release(key, hold), AGENT_MESSAGE_HOLD_IDLE_MS);
+		return;
+	}
 	holds.delete(key);
+	releasing.set(key, hold);
+	try {
+		await typeTurn(key, hold);
+	} finally {
+		if (releasing.get(key) === hold) releasing.delete(key);
+	}
+}
+
+/** The typing half of {@link release}, once the hold is out of the map. */
+async function typeTurn(key: string, hold: Hold): Promise<void> {
 	if (hold.promptHeld) {
 		hold.promptHeld = false;
 		publishPromptHeldCount(taskOfKey(key));
@@ -937,7 +975,7 @@ export function sendHeldAgentMessagesNow(taskId: string): number {
 	return released;
 }
 
-/** Take out every message whose `verify` refuses this pane now, and say so for each one. */
+/** Take out every message whose `verify` refuses this pane now, and say so unless it was withdrawn. */
 async function dropUnverified(hold: Hold): Promise<void> {
 	const kept: HeldDelivery[] = [];
 	for (const delivery of hold.deliveries) {
@@ -949,6 +987,10 @@ async function dropUnverified(hold: Hold): Promise<void> {
 		}
 		if (refusal === null) {
 			kept.push(delivery);
+			continue;
+		}
+		if (refusal === HELD_MESSAGE_WITHDRAWN) {
+			log.info("held agent message withdrawn before it was typed", hold.context);
 			continue;
 		}
 		log.warn("held agent message dropped: its agent is not the one in this pane", { ...hold.context, why: refusal });
@@ -1007,4 +1049,6 @@ export function resetAgentMessageHolds(): void {
 	for (const pending of pendingHookClaims.values()) clearTimeout(pending.timer);
 	pendingHookClaims.clear();
 	lastHumanInputAt.clear();
+	releasing.clear();
+	userTyping.clear();
 }

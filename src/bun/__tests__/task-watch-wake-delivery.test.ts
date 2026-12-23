@@ -31,6 +31,8 @@ vi.mock("../data", () => ({
 		return { task: board.parent, result: undefined };
 	}),
 }));
+// The real one asks tmux which process runs in the pane.
+vi.mock("../scheduled-message-author", async (original) => ({ ...(await original<object>()), paneAgentProcess: vi.fn(async () => null) }));
 vi.mock("../agent-message-target", () => ({
 	resolveMainAgentTarget: vi.fn(async () => ({ ok: true, paneId: "%1", author: null })),
 	addressedAgentRefusal: vi.fn(async () => null),
@@ -102,7 +104,7 @@ const native = { agentId: "builtin-dev3" } as Partial<Task>;
 const exitedChild: WakeTargetInput = {
 	key: `${project.id}:child-1`, ref: "seq:3088", closed: false, status: "in-progress", reviewTask: false, manualCompletion: false, lastReportAt: null, prNumber: null,
 	conditions: [{ id: "agent-exited", version: "2026-12-21T11:59:00.000Z", kind: "agent-exited", actionable: true, since: "2026-12-21T11:59:00.000Z" }],
-	memory: { hold: false, snoozed: false, snoozeUntil: null, nextCheck: null, acked: new Set(), muted: false },
+	memory: { hold: false, holdOnUser: false, snoozed: false, snoozeUntil: null, nextCheck: null, acked: new Set(), muted: false },
 };
 
 /** Start the live engine with no immediate pass, then drive it by a board save as the app would. */
@@ -194,7 +196,9 @@ describe("a held terminal wake is checked again when it is released", () => {
 	const author = { paneId: "%1", sessionId: "s1", paneToken: "tok", agentProcess: { pid: 42, startedAt: "x" } };
 	/** Deliver into the hold, then return the release check the hold would run before typing. */
 	async function heldVerify(): Promise<() => Promise<string | null>> {
-		vi.mocked(resolveMainAgentTarget).mockResolvedValueOnce({ ok: true, paneId: "%1", author } as never);
+		// Read twice: to choose the way (terminal or Claude's mod), then to hold it.
+		const target = { ok: true, paneId: "%1", author } as never;
+		vi.mocked(resolveMainAgentTarget).mockResolvedValueOnce(target).mockResolvedValueOnce(target);
 		board.parent = coordinator(terminal);
 		await boardSaveAndSettle();
 		expect(holdMessageForPane).toHaveBeenCalledTimes(1);
@@ -259,6 +263,8 @@ describe("wakeParentStateOf", () => {
 		expect(wakeParentStateOf(coordinator({ ...terminal, runtimeState: { runtime: "idle", updatedAt: 0 } } as Partial<Task>))).toBe("no-live-agent");
 		expect(wakeParentStateOf(coordinator({ ...terminal, draft: true }))).toBe("no-live-agent");
 		expect(wakeParentStateOf(coordinator({ ...terminal, status: "todo" }))).toBe("no-live-agent");
-		expect(wakeParentStateOf(coordinator({ ...native, status: "user-questions" }))).toBe("waiting-on-user");
+		expect(wakeParentStateOf(coordinator({ ...terminal, status: "user-questions" }))).toBe("waiting-on-user");
+		// Its open question holds nothing back; `wakeParentLiveState` reads what does from its ledger.
+		expect(wakeParentStateOf(coordinator({ ...native, status: "user-questions" }))).toBe("receivable");
 	});
 });

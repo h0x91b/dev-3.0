@@ -1,4 +1,4 @@
-import { type HarnessEffortDefaults, type HarnessModelRef, isHarnessThinkingLevel } from "../../shared/harness-conversation";
+import { type HarnessEffortDefaults, type HarnessModelOption, type HarnessModelRef, isHarnessThinkingLevel } from "../../shared/harness-conversation";
 /**
  * dev3 harness accounts on disk: `<root>/accounts.json` and one agent dir per account,
  * `<root>/<id>/` (the harness worker's `PI_CODING_AGENT_DIR`: auth.json, models.json, settings.json).
@@ -10,11 +10,13 @@ import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AWS_FILE_ENV_KEYS, bedrockProfileEnv } from "../../shared/aws-profiles";
-import { type HarnessContextLimitsSetting, type HarnessContextLimitsState, parseContextLimitsSetting } from "../../shared/harness-context-limits";
+import { modelContext } from "../../shared/harness-context-budget";
+import { chatgptAstraPoints, type HarnessContextLimitsSetting, type HarnessContextLimitsState, parseContextLimitsSetting } from "../../shared/harness-context-limits";
 import { harnessAccountEmail, type HarnessAccountInfo, type HarnessAccountsState, parseHarnessSignIns, type HarnessSignIn } from "../../shared/harness-accounts";
 import { createLogger } from "../logger";
 import { DEV3_HOME } from "../paths";
 import { readProfileEmails } from "./account-profile";
+import type { HarnessModelInfo } from "./protocol";
 import type { HarnessAccount } from "./runner";
 
 const log = createLogger("harness-accounts");
@@ -123,6 +125,32 @@ export function readPiCompactionReserve(id: string, root: string = defaultHarnes
 	}
 	return { global: tokenCount(compaction?.reserveTokens), models };
 }
+
+/** The account's own pi settings switched automatic compaction off. */
+export function piCompactionOff(id: string, root: string = defaultHarnessAccountsRoot()): boolean {
+	const settings = readJson(join(harnessAccountDir(root, id), "settings.json")) as { compaction?: { enabled?: unknown } } | null;
+	return settings?.compaction?.enabled === false;
+}
+
+/**
+ * The account's models with their token limits, so a view knows them before a first turn: what the user's own may reach
+ * for each, and the points GPT-6.3 Astra on ChatGPT runs on without any.
+ */
+export function withContextLimits<M extends ListedModel>(models: readonly M[], id: string, root: string = defaultHarnessAccountsRoot()): (Omit<M, "most"> & Pick<HarnessModelOption, "limits" | "context">)[] {
+	const setting = readHarnessContextLimits(id, root);
+	const reserve = readPiCompactionReserve(id, root);
+	const off = piCompactionOff(id, root);
+	return models.map(({ most, ...model }) => {
+		if (!model.contextWindow) return model;
+		const key = `${model.provider}/${model.id}`;
+		const pi = { off, reserve: reserve.models[key] ?? reserve.global };
+		const context = modelContext(setting, key, { window: model.contextWindow, chatgptAstra: model.chatgptAstra === true, ...(most ? { most: most.tokens, mostFrom: most.from } : {}), pi });
+		return { ...model, context, ...(model.chatgptAstra ? { limits: chatgptAstraPoints(setting, key, model.contextWindow, pi) } : {}) };
+	});
+}
+
+/** A listed model, with the most it may be given where the worker names that apart from its window. */
+type ListedModel = Pick<HarnessModelInfo, "provider" | "id" | "contextWindow" | "chatgptAstra" | "most">;
 
 /** The account's sign-ins, from its own auth.json; an email the token lacks comes from dev3's profile lookup. */
 export function readHarnessSignIns(root: string, id: string): HarnessSignIn[] {

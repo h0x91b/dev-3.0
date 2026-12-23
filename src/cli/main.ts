@@ -4,6 +4,7 @@ import { exitAppNotRunning, exitUsage } from "./output";
 import { handleProjects } from "./commands/projects";
 import { handleSpaces } from "./commands/spaces";
 import { handleEpic } from "./commands/epic";
+import { handleUserProfile } from "./commands/user-profile";
 import { handleTasks } from "./commands/tasks";
 import { handleTask } from "./commands/task";
 import { handleCurrent } from "./commands/current";
@@ -28,6 +29,8 @@ import { handleConversations, handleImportCurrentSession, resolveImportTarget } 
 import { handleNotify, handleAttention, handleUi } from "./commands/ui-control";
 import { handleMessage, unreachableAppVerdict } from "./commands/message";
 import { handlePeek } from "./commands/peek";
+import { OFFLINE_EXTENSION_SUBCOMMANDS, handleExtension, handleExtensionOffline, runExtensionDevHostVerb } from "./commands/extension";
+import { EXTENSION_DEV_VERB } from "../shared/extension-dev";
 import { handlePr } from "./commands/pr";
 import { handlePrWatch } from "./commands/pr-watch";
 import { handleSecret } from "./commands/secret";
@@ -54,6 +57,7 @@ import { handleExtensionHook } from "./commands/extension-hook";
 import { handleClaudePrompt } from "./commands/claude-prompt";
 import { handleClaudePreTool } from "./commands/claude-pre-tool";
 import { handleClaudePostTool } from "./commands/claude-post-tool";
+import { handleClaudeInbox } from "./commands/claude-inbox";
 import { handleClaudePermission } from "./commands/claude-permission";
 import { handleClaudePostToolFailed } from "./commands/claude-post-tool-failed";
 import { handleClaudeTurnEnded } from "./commands/claude-turn-ended";
@@ -129,6 +133,8 @@ Commands:
   dev3 epic create --name "..." [--color #hex]  Create an epic (the user, or a coordinator task; exit 45 otherwise)
   dev3 epic update <name|id> [--name "..."] [--color #hex]  Rename or recolour an epic
   dev3 epic archive|unarchive <name|id>  Close or reopen an epic (there is no delete)
+  dev3 user-profile [--json]            How well the user knows each topic, and how they like answers
+  dev3 user-profile set "<topic>" newcomer|working|expert --reason "..." [--new]  Record a level (exit 60 read-only, 61 refused)
   dev3 automations list                 List project automations (scheduled agent runs)
   dev3 automations show <id>            Automation details + run history
   dev3 automations create --name "..." [--prompt "..." | --prompt -] --rrule "FREQ=DAILY;BYHOUR=9" [--template shipped-report]
@@ -179,6 +185,9 @@ Commands:
   dev3 config validate [--file <path>] [--json]  Check the .dev3 config files against the schema (exit 47 on errors; no app needed)
   dev3 config schema [<key>] [--json]    Every configurable field: type, default, example (--json: JSON Schema; no app needed)
   dev3 config export                     Export settings to .dev3/config.json
+  dev3 extension status [<id>] [--json] [--wait [--timeout <s>]]  Whether each installed extension runs, and why not (exit 58 broken, 59 still undecided)
+  dev3 extension types                   Print the extension API's TypeScript types (no app needed)
+  dev3 extension dev <path>              Run an extension you are writing on a throwaway board, reloading on every save (no app needed)
   dev3 doctor [--json]                   Check install health (app bundle, tmux shim, brew state); works without the app running
   dev3 doctor --processes [--json]       Which task owns each native terminal host/shell (seq, pane, role, pid, liveness)
   dev3 install-hooks [--remove-cursor]   Install agent hooks, or remove global Cursor hooks
@@ -417,6 +426,10 @@ async function main(): Promise<void> {
 		// A prompt is on screen: Has Questions, and nothing typed into that pane.
 		return await handleClaudePermission(await Bun.stdin.text(), socketPath || context?.socketPath || null, context);
 	}
+	if (command === "hook" && subcommand === "claude-inbox") {
+		// dev3's mod inside a Claude session fetching what the user sent it.
+		return await handleClaudeInbox(await Bun.stdin.text(), socketPath || context?.socketPath || null, context);
+	}
 	if (command === "hook" && subcommand === "claude-post-tool") {
 		// Status move plus the hook mailbox, in one request per tool call.
 		return await handleClaudePostTool(await Bun.stdin.text(), socketPath || context?.socketPath || null, context);
@@ -464,6 +477,13 @@ async function main(): Promise<void> {
 		// command's output to the pane and to the run's log file, and needs no socket
 		// — a run must keep printing even if the app goes away mid-build.
 		return await handlePaneExec(rawArgs.slice(1));
+	}
+	if (command === EXTENSION_DEV_VERB) {
+		// Internal: the process behind `dev3 extension dev`, already inside its throwaway home.
+		return await runExtensionDevHostVerb(rawArgs.slice(1));
+	}
+	if (command === "extension" && OFFLINE_EXTENSION_SUBCOMMANDS.has(subcommand)) {
+		return await handleExtensionOffline(subcommand, args);
 	}
 	if (command === "config" && subcommand !== undefined && OFFLINE_CONFIG_SUBCOMMANDS.has(subcommand)) {
 		// Reads the schema and local files only, so CI can validate a repo's
@@ -570,6 +590,8 @@ async function main(): Promise<void> {
 			case "epic":
 			case "epics":
 				return await handleEpic(subcommand, args, socketPath, context);
+			case "user-profile":
+				return await handleUserProfile(subcommand, args, socketPath, context);
 			case "tasks":
 				return await handleTasks(subcommand, args, socketPath, context);
 			case "task":
@@ -631,6 +653,8 @@ async function main(): Promise<void> {
 				return await handleArtifactTemplate(args, socketPath, context);
 			case "live":
 				return await handleLive(subcommand, args, socketPath, context);
+			case "extension":
+				return await handleExtension(subcommand, args, socketPath);
 			case "peek":
 				return await handlePeek(args, socketPath, context);
 			case "pane":

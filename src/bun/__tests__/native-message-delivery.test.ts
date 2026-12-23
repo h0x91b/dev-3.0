@@ -26,6 +26,8 @@ vi.mock("../data", () => ({
 		return { task: boardTask.current, result: undefined };
 	}),
 }));
+// The real one asks tmux which process runs in the pane.
+vi.mock("../scheduled-message-author", async (original) => ({ ...(await original<object>()), paneAgentProcess: vi.fn(async () => null) }));
 vi.mock("../agent-message-target", () => ({
 	resolveMainAgentTarget: vi.fn(async () => ({ ok: true, paneId: "%1", author: null })),
 	addressedAgentRefusal: vi.fn(async () => null),
@@ -150,7 +152,7 @@ describe("a long message to a dev3 conversation arrives whole, as text", () => {
 		expect(text).toContain('id="rv-0003-c0ffee"');
 		expect(text).toContain("/Users/x/.dev3.0/data/proj/images/экран-3-markers.png");
 		expect(text).toContain("Маркер 2: заголовок обрезан");
-		expect(options).toEqual({ origin: "user" });
+		expect(options).toEqual({ origin: "user", id: expect.any(String) });
 		expect(result).toMatchObject({ status: "held", reason: AGENT_PROMPT_QUEUED_FOR_HARNESS, spilledPath: null });
 		expect(spilledFiles(task)).toEqual([]);
 		const [row] = readAgentMessageLog(project).rows;

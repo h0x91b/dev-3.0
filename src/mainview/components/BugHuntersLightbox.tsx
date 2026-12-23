@@ -9,6 +9,7 @@ import HelpSpot from "./HelpSpot";
 import { trackAgentLaunched, trackEvent } from "../analytics";
 import { leaveLaunchForAccountSettings } from "./AgentAccountIndicator";
 import AgentConfigPicker from "./AgentConfigPicker";
+import { isTopmostTrap } from "../utils/useFocusTrap";
 
 interface BugHuntersLightboxProps {
 	task: Task;
@@ -67,6 +68,9 @@ function BugHuntersLightbox({ task, project, onClose }: BugHuntersLightboxProps)
 	useEffect(() => {
 		function handleKey(e: KeyboardEvent) {
 			if (e.key === "Enter" && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+				// A control already handled it (a Select picking a row that opens a dialog),
+				// or a dialog opened over this one (Connect a provider) owns the key.
+				if (e.defaultPrevented || !isTopmostTrap(null)) return;
 				const tag = (document.activeElement as HTMLElement | null)?.tagName;
 				if (tag === "INPUT" || tag === "TEXTAREA") return;
 				if (!launching && globalSettings) handleLaunch();
@@ -113,11 +117,11 @@ function BugHuntersLightbox({ task, project, onClose }: BugHuntersLightboxProps)
 
 	return (
 		<div
-			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 glass-scrim"
 			onClick={onClose}
 		>
 			<div
-				className="bg-overlay rounded-2xl shadow-2xl shadow-black/50 border border-edge-active w-full max-w-xl mx-4 overflow-hidden"
+				className="glass-dialog rounded-2xl shadow-2xl shadow-black/50 border border-edge-active w-full max-w-xl mx-4 overflow-hidden"
 				onClick={(e) => e.stopPropagation()}
 			>
 				{/* Header */}

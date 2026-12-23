@@ -53,7 +53,7 @@ export function StatGauge({
 	const hasTrend = trendPct != null;
 	const up = (trendPct ?? 0) >= 0;
 	return (
-		<div className="flex flex-col items-center gap-2 rounded-2xl border border-edge bg-raised px-4 py-4">
+		<div className="flex flex-col items-center gap-2 rounded-2xl border border-edge bg-glass-card px-4 py-4">
 			<Gauge value={value} max={max} redZone={redZone} redZoneMode={redZoneMode} label={label} unit={unit} size={size} theme="auto" />
 			<div className="flex flex-col items-center gap-0.5 mt-1">
 				<div className="text-fg text-xl font-bold tabular-nums leading-none">

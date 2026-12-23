@@ -20,6 +20,9 @@ import { PANE_RUN_AUTO_CLOSE_SECONDS, PANE_RUN_FAILED_AUTO_CLOSE_SECONDS } from 
 import { CLI_EXIT_CODE_BULK_PARTIAL_FAILURE, CLI_EXIT_CODE_DEV_SERVER_NAME_REQUIRED } from "./cli-exit-codes";
 import type { ProtocolMode } from "./types/project";
 
+/** When an agent arms auto-merge, and what replaces it where GitHub would not wait for CI (decisions/2026/12/22/authorized-work-ships-with-auto-merge.md). */
+export const SKILL_MERGE_GRANT = `**Merging needs the user's or a coordinator's explicit word to ship or merge this work**, for this PR only; "open a PR" or "push" is not it, and a hold (leave open, draft, manual, review) wins. Given it, never ask again. Check the base first. It has required checks → arm auto-merge at once, CI pending: \`--auto-merge\` (squash), or \`dev3 pr auto-merge\` on an open PR. None, unsure (\`--auto\` would merge instantly) or auto-merge refused → wait for green on the exact head, then \`gh pr merge --squash --match-head-commit <SHA>\`, never \`--admin\`.`;
+
 /**
  * How the agent should link a PR back to its task — or why it must not. The
  * footer is only useful where the OS resolves `dev3://`; on any other platform it
@@ -27,7 +30,7 @@ import type { ProtocolMode } from "./types/project";
  * replaced rather than softened.
  */
 export function skillPrLinkInstruction(platform: NodeJS.Platform = process.platform): string {
-	const command = `**Open the PR with \`dev3 pr create --title "..." --description "..."\`, never \`gh\` by hand** — it pushes the branch, targets the task's own base branch, and a logged-out \`gh\` exits 23 before pushing. \`x509: OSStatus -26276\` from any \`gh\` (exit 28 here) is the agent sandbox blocking macOS TLS, not a logout: never advise \`gh auth login\`; ask the user to approve one unsandboxed run. Auto-merge needs the user's own word: \`--auto-merge\`, or \`dev3 pr auto-merge\` later. Waiting on a PR's CI or merge? \`dev3 pr watch --until ci,merged [--pr <N>]\` (\`--pr\`: any open PR): dev3 messages you, naming the next step; never poll gh or set timers.`;
+	const command = `**Open the PR with \`dev3 pr create --title "..." --description "..."\`, never \`gh\` by hand** — it pushes the branch, targets the task's own base branch, and a logged-out \`gh\` exits 23 before pushing. \`x509: OSStatus -26276\` from any \`gh\` (exit 28 here) is the agent sandbox blocking macOS TLS, not a logout: never advise \`gh auth login\`; ask the user to approve one unsandboxed run. Never poll gh or set timers: \`dev3 pr watch --until merged [--pr <N>]\` (any open PR; \`pr create\` arms its own) wakes you on red CI, merge or close; \`--until ci\` only if green needs a turn.`;
 
 	if (!deepLinkSchemeRegistered(platform)) {
 		return `${command} **It adds no origin-task footer here — and nor do you:** \`dev3://\` opens the app on macOS only, so it would be a dead link in a public PR.`;
@@ -126,13 +129,13 @@ The title is auto-generated from the description's first 80 characters. If it en
 
 \`--task <id>\` targets a task other than the auto-detected one (\`task show|update|move\`, \`note\`, \`overview\`, \`label add\`). **Many tasks: one call**, never a loop — \`--task a,b,c\` or \`--tasks-from -\` on \`task move|hibernate|wake|update\`, \`note add\`, \`label add\`: cancels, completions, hibernates share one dialog; starts and wakes ask one by one (slow: run in background), a result per task, exit ${CLI_EXIT_CODE_BULK_PARTIAL_FAILURE} = mixed.
 
-Labels, same session-start pass: \`dev3 label list\` first and reuse existing ones, aiming for **1-2 meaningful labels**; no good fit → create **one short reusable label** (\`dev3 label create "name"\`) and attach it at once. \`dev3 label add <id> [<id>...]\` attaches them — creating without attaching does **not** complete this step. Keep existing task labels: no spam, no near-duplicates, no workflow-state labels (\`in-progress\`, \`review\`, \`blocked\`).
+Labels, same session-start pass: \`dev3 label list\` first and reuse existing ones, aiming for **1-2 meaningful labels**; no good fit → create **one short reusable label** (\`dev3 label create "name"\`) and attach it at once. \`dev3 label add <id> [<id>...]\` attaches them — creating without attaching does **not** complete this step. Keep existing labels: no near-duplicates or workflow-state labels (\`in-progress\`, \`review\`, \`blocked\`).
 
 ## Task priority
 
 \`P0\` (highest) … \`P4\` (lowest), default \`P3\`; the board sorts by it. \`dev3 task update --priority P0..P4\` sets it for this task only.
 
-**Do NOT set or change a priority on your own initiative** — only when the user explicitly asks. It is their judgment of importance, same protected class as user-edited titles. Never re-prioritize during triage, cleanup, or "helpfully."
+**Do NOT set or change a priority on your own initiative** — only when the user explicitly asks. Same protected class as user-edited titles.
 
 ## Task type
 
@@ -164,7 +167,7 @@ const SKILL_CUSTOM_COLUMNS = `
 // Codex read a bare "allowed" as "wait for the user". `dev3 current` prints the
 // Manual completion line only when the user owns completion (self-completion wins).
 const SKILL_COMPLETION_OWNER =
-	"Gate met → run it yourself; the dialog is their approval — never tell the user to close it by hand. `dev3 current` shows `Manual completion: on` → the user closes it. `cancelled` asks the same way, only if the user wants it dropped.";
+	"Gate met → run it yourself; the dialog is their approval — never tell the user to close it by hand. Without `--force` this only asks, so a coordinator's blanket \"don't close it\" doesn't bar it. A user's hold (relayed too) or a named check or report still due does. `dev3 current` shows `Manual completion: on` → the user closes it. `cancelled` asks the same way, only if the user wants it dropped.";
 
 // What approval destroys, what must be preserved first, and whether a PR is the
 // expected route all depend on where the task runs.
@@ -173,13 +176,17 @@ const SKILL_COMPLETION_BY_MODE: Record<ProtocolMode, { approved: string; rest: (
 		approved: "then this worktree and terminal session are destroyed.",
 		rest: () => `**Preservation gate (mandatory):** never move a task to \`completed\` or request approval while its work exists only in a disposable worktree. Allowed only when the result is preserved in the destination the task requires — usually a PR merged into \`main\`, possibly an external file, a task note, a shared artifact — or when the user explicitly asks to complete it. A local commit, passing tests, or an open unmerged PR is not enough. Unclear destination or unpreserved work → keep the task open and ask. ${SKILL_COMPLETION_OWNER}
 
-${skillPrLinkInstruction()}`,
+${skillPrLinkInstruction()}
+
+${SKILL_MERGE_GRANT}`,
 	},
 	"shared-folder": {
 		approved: "then the terminal session closes. The folder keeps every file.",
 		rest: () => `**Preservation gate (mandatory):** request approval only when the result is where the task requires it (a commit, a file, a task note, a shared artifact, a PR in whichever repository the work belongs to) or when the user explicitly asks to complete it. The project's own closeout steps come first. Unclear destination → keep the task open and ask. ${SKILL_COMPLETION_OWNER}
 
-**PRs are optional here.** This task has none of its own unless the user or the project's rules ask for one, and its PRs may live in other repositories. \`dev3 pr create\` (opens one from this folder's current branch, never a branch you create or switch to here) and \`dev3 pr watch --pr <N>\` are helpers, not requirements. A PR that needs a new branch needs its own worktree, or ask the user.`,
+**PRs are optional here.** This task has none of its own unless the user or the project's rules ask for one, and its PRs may live in other repositories. \`dev3 pr create\` (opens one from this folder's current branch, never a branch you create or switch to here) and \`dev3 pr watch --pr <N>\` are helpers, not requirements. A PR that needs a new branch needs its own worktree, or ask the user.
+
+${SKILL_MERGE_GRANT}`,
 	},
 };
 
@@ -213,13 +220,13 @@ A plan spanning several PRs, post-deploy checks or production commands gets \`de
 const SKILL_NOTES = `
 ## Notes (per-task scratchpad) — your gift to future agents
 
-\`dev3 note add "..."\` records durable findings, decisions and hard-won context. Completing or cancelling a task ends its session, but **notes survive** and reach future agents through \`dev3 conversations search\`, weighted above raw transcript chatter.
+\`dev3 note add "..."\` records durable findings, decisions and hard-won context. Completing or cancelling a task ends its session, but **notes survive** and reach future agents through \`dev3 conversations search\`.
 
-Write one when you **dug up something non-obvious** (root cause, how subsystems really talk, why a thing is built that way), **learned an undocumented invariant or dependency gotcha**, **burned time on a wrong assumption** (spell out the correct path), or **made a real decision** (what you rejected and why). Lean toward writing when in doubt; never log trivia derivable from the diff or git history. One insight per note, self-contained, readable months later.
+Write one when you **dug up something non-obvious** (root cause, why a thing is built that way), **learned an undocumented invariant or gotcha**, **burned time on a wrong assumption** (give the correct path), or **made a real decision** (what you rejected and why). In doubt, write; never log trivia derivable from the diff or git history. One insight per note.
 
 \`dev3 note list\` truncates to one line, \`dev3 note show <id>\` (8-char prefix) prints the full body, and \`dev3 task show --notes --history\` explains a *neighbouring* task without its worktree.
 
-**A task keeps its 50 most recent notes** — the 51st evicts the oldest, permanently. So don't narrate progress; consolidate a long series into one.
+**A task keeps its 50 most recent notes** — the 51st evicts the oldest. Consolidate a long series into one.
 
 ## Saving context tokens
 
@@ -231,7 +238,7 @@ const SKILL_CONVERSATION_SEARCH = `
 
 \`dev3 conversations search "<keywords>" [--limit N] [--all-statuses]\` searches completed/cancelled tasks' transcripts, notes, overviews and historical titles and returns the closest past tasks with snippets; the printed \`transcript:\` path opens the full conversation.
 
-**On-demand only** — when the task references prior work ("like we did in X") or you are stuck on something a past task likely explored. Never auto-search at the start of every task; it bloats context.
+**On-demand only** — when the task references prior work ("like we did in X") or you are stuck on something a past task likely explored.
 
 **Variant isolation (hard rule):** with several variants on one task, never read a sibling's transcript — independent exploration is the point. The search already excludes your task and every sibling; do not bypass it by grepping \`~/.claude/projects\`.
 `;
@@ -239,15 +246,15 @@ const SKILL_CONVERSATION_SEARCH = `
 const SKILL_OVERVIEW = `
 ## Overview (MANDATORY)
 
-Every task MUST have an \`overview\` written by you — a **sticky note** letting the user re-enter focus in 5 seconds after days away. \`description\` is the original request and is NOT a substitute.
+Every task MUST have an \`overview\` written by you — a **sticky note** for a user back after days away. \`description\` is the original request and is NOT a substitute.
 
     dev3 overview set "1–2 short sentences, ~150 chars: what we're doing + current state."
 
-Good: \`"Fixing auth race condition in login flow; reproduced, working on the lock."\` Hard cap 500 chars, plain text, no markdown headers, no nuance or caveats.
+Good: \`"Fixing auth race condition in login flow; reproduced, working on the lock."\` Hard cap 500 chars, plain text, no markdown, nuance or caveats.
 
 **Language:** English by default. Mirror the user's only when they clearly and consistently write in it in this task — never because of stray non-English text in the codebase.
 
-Set it within the first minute, in the **same pass as the title and labels**. Then keep it current: **before ending any turn where the state changed materially** (fix landed, hypothesis confirmed or ruled out, scope shifted, blocker hit). Nothing material changed → do not refresh; over-updating is noise.
+Set it within the first minute, in the **same pass as the title and labels**, then keep it current: **before ending any turn where the state changed materially** (fix landed, hypothesis confirmed or ruled out, scope shifted, blocker hit). Nothing material changed → do not refresh.
 `;
 
 const SKILL_DEV_SERVER_CONTROL = `
@@ -295,19 +302,19 @@ Full workflow as a skill: \`/dev3-artifact\`.
 const SKILL_GET_ATTENTION = `
 ## Getting the user's attention
 
-Pull the user back deliberately — enough that they never miss something needing them, never as per-step noise. These auto-target your current task:
+These auto-target your current task:
 
-- \`dev3 attention "reason"\` — red badge on the card until the user opens the task (reasons accumulate, up to 5). Default for anything that needs them. \`--clear\` lowers it the moment the cause is resolved and they never came; a badge outliving its cause trains them to ignore badges.
-- \`dev3 notify "message" [--level info|success|error] [--duration <seconds>]\` — clickable in-app toast (ephemeral, 2s–30s). \`--desktop\` instead sends a native OS notification that shows even when the app is backgrounded; never combine the two flags.
-- \`dev3 show-image <path> [--caption "..."] [<path> ...]\` — **show actual images** (screenshots, \`agent-browser\` captures, charts; \`show-media\` plays MP4/WebM video and MP3/M4A/WAV/OGG audio ≤300 MB there); files are copied to the project's shared images and **each \`--caption\` annotates the file it follows** (\`before.png --caption "bug" --vs after.png --caption "fix"\` = A/B compare). If relevant pixels exist, show them rather than describing them or leaving a path to open.
+- \`dev3 attention "reason"\` — red badge on the card until the user opens the task (reasons accumulate, up to 5). Default for anything that needs them. \`--clear\` lowers it the moment the cause is resolved and they never came.
+- \`dev3 notify "message" [--level info|success|error] [--duration <seconds>]\` — clickable in-app toast (2s–30s). \`--desktop\` instead sends a native OS notification visible with the app backgrounded; never combine the two flags.
+- \`dev3 show-image <path> [--caption "..."] [<path> ...]\` — **show actual images** (screenshots, \`agent-browser\` captures, charts; \`show-media\` plays MP4/WebM video and MP3/M4A/WAV/OGG audio ≤300 MB there); **each \`--caption\` annotates the file it follows** (\`before.png --caption "bug" --vs after.png --caption "fix"\` = A/B compare). Show relevant pixels instead of describing them or leaving a path.
 - \`dev3 show-artifact <report-dir | file.html> [--assets <file...>] [--title "..."]\` — **show an HTML artifact**.
 - \`dev3 ui state\` — focused task/project, app foreground, user idle time (\`userActivity\`). Check BEFORE pinging.
 
-MUST ping, one per logical event and never per step: **blocked** → \`attention "the question"\`; **finished** something important → \`notify --level success\`; something **broke** → \`notify --level error\`; an **image worth seeing** or an interactive report → proactive \`show-image\` / \`show-artifact\`. SHOULD, only on long runs when the user likely stepped away: a major milestone, or a go/no-go before a risky action. Never ping per-step progress, routine tool calls, or anything already on screen.
+MUST ping, one per logical event and never per step: **blocked** → \`attention "the question"\`; **finished** something important → \`notify --level success\`; something **broke** → \`notify --level error\`; an **image worth seeing** or an interactive report → proactive \`show-image\` / \`show-artifact\`. SHOULD, only on long runs with the user likely away: a major milestone, or a go/no-go before a risky action. Never ping routine tool calls or anything already on screen.
 
-Channel, from \`ui state\`: focused here → skip it, or \`attention\` only; active elsewhere → a toast, \`attention\` for blockers; idle/away or app backgrounded → \`notify --desktop\` and/or a badge, since a plain toast goes unseen.
+Channel, from \`ui state\`: focused here → skip it, or \`attention\` only; active elsewhere → a toast, \`attention\` for blockers; idle/away or app backgrounded → \`notify --desktop\` and/or a badge.
 
-Focus mode (Settings → Tasks & Board) answers \`notify\`/\`attention\` with "Focus mode is on" — expected; keep your normal status transitions so the work stays visible.
+Focus mode (Settings → Tasks & Board) answers \`notify\`/\`attention\` with "Focus mode is on" — expected; keep working.
 `;
 
 const SKILL_PROJECT_CONFIG_REDIRECT = `
@@ -319,7 +326,7 @@ For ANY question about project configuration — setup/dev/cleanup scripts, clon
 const SKILL_PANES = `
 ## Panes — for what the user wants to watch
 
-\`dev3 pane run\` puts one command in a pane beside yours, where the user sees it live. **Your own shell is the default.** Open a pane in two cases: the user asked to watch something run ("run the build on the right"), or the process must outlive your turn — a watcher, a log tail, a long-lived process someone keeps an eye on. Everything else stays inline — builds, test suites, checks — however long they take.
+\`dev3 pane run\` puts one command in a pane beside yours, where the user sees it live. **Your own shell is the default.** Open a pane in two cases: the user asked to watch something run ("run the build on the right"), or the process must outlive your turn — a watcher or log tail. Everything else stays inline — builds, tests, checks — however long they take.
 
 \`\`\`bash
 dev3 pane list                                 # which backend you are on — never assume, tmux is absent on Windows
@@ -330,7 +337,7 @@ dev3 pane close <run-id>                       # close that pane (kills the comm
 
 The outcome line distinguishes **still running** from **finished, exit code N** — never read a quiet tail as finished. Runs are non-interactive: stdin is closed. The canonical dev server is \`dev3 dev-server start\`, not a pane run.
 
-**Closing panes is your job, not the user's.** \`dev3 pane close <run-id>\` the moment you have read what you came for — per run, and again before ending a turn. Auto-close (exit 0 after ${PANE_RUN_AUTO_CLOSE_SECONDS}s, a failure after ${Math.round(PANE_RUN_FAILED_AUTO_CLOSE_SECONDS / 60)} min) is only a backstop. Closing destroys nothing — the output stays in the run's log.
+**Closing panes is your job, not the user's.** \`dev3 pane close <run-id>\` the moment you have read what you came for — per run, and again before ending a turn. Auto-close (exit 0 after ${PANE_RUN_AUTO_CLOSE_SECONDS}s, a failure after ${Math.round(PANE_RUN_FAILED_AUTO_CLOSE_SECONDS / 60)} min) is only a backstop. Closing keeps the output in the run's log.
 
 Reading the SCREEN of a pane you did not start ("look at the error on the right") is **tmux-only today**: \`dev3 peek --pane <N>\` returns a tail on tmux, only the pane summary on native. On tmux you may also drive tmux directly for layout work the user asks for (rename / swap / move windows, resize) — load \`/dev3-tmux\`. On native those commands do not exist.
 `;
@@ -338,7 +345,7 @@ Reading the SCREEN of a pane you did not start ("look at the error on the right"
 const SKILL_SCRATCH_TASK = `
 ## Scratch tasks
 
-A title starting with \`Scratch — \` (e.g. \`Scratch — 14:32\`) means the user clicked "Scratch Task": no initial instruction, the \`description\` is only the placeholder title. It launches parked in **Has Questions** on purpose — nothing is expected of you until someone writes, and you must not move it out of that column yourself. Greet in one short line and ask what they want. Their answer IS the task description: set a real title, overview and labels, then proceed.
+A title starting with \`Scratch — \` (e.g. \`Scratch — 14:32\`) means the user clicked "Scratch Task": no initial instruction, the \`description\` is only the placeholder title. It launches parked in **Has Questions** on purpose: wait until someone writes, and do not move it yourself. Greet in one short line and ask what they want. Their answer IS the task description: set a real title, overview and labels, then proceed.
 
 If a peer **agent** started you instead, your first message says so, names the task, and names the directory for your reports. Your description is the brief; you own the how. Write progress and the final result as a file there and send only its absolute path plus one line on what it is, with the \`dev3 message --task seq:<N> --subject "..."\` command in that message. Questions go straight in a message.
 `;
@@ -367,6 +374,8 @@ It **inherits your priority** unless it has its own. Approval returns its \`seq\
 
 Use it only for work that needs its own session — never to escape your scope, never several at once: each interrupts the user.
 
+**If you coordinate:** children request their own completion. Never tell one not to close, to stay open or to wait for you: name the check or report still due. Withdraw such holds, never a user's. Request only for finished children that never asked. This wins over a role brief that mentions "no-self-close"; a user's hold wins over both.
+
 Acting on another task? Pass \`--reason "<why>"\`: its approval dialog shows it.
 
 `;
@@ -380,10 +389,10 @@ const SKILL_LONG_MESSAGE_TERMINAL = "- **A long message arrives as a file path, 
 
 const askToLaunchMessaging = (lands: string, delivery: string, longMessage = ""): string => `**Naming tasks and PRs** — a task is \`<seq:N>\` (\`<seq:proj/N>\` off-board, proj = its project id's first 8 chars), a PR \`<pr:N>\` (this repo; other repos: \`owner/repo#N\`), in messages, notes, overviews and reports; never \`#N\` or "seq N".
 
-**Talking to another task's agent** — \`dev3 message --task seq:<N> --subject "<about 6 words>" "text"\` types straight into any live task's agent, not only one you started; it arrives labeled as agent traffic, with the command to answer you. \`--in 30m\` / \`--at 14:00\` queues it (aim it at yourself for a wake-up).
+**Talking to another task's agent** — \`dev3 message --task seq:<N> --subject "<about 6 words>" "text"\` types into any live task's agent; it arrives labeled as agent traffic, with the command to answer you. \`--in 30m\` / \`--at 14:00\` queues it (aim it at yourself for a wake-up). \`--remind-me-in <1h|never>\` (coordinators: mandatory): one reminder if nothing comes back.
 
-- **\`--subject\` is mandatory** — the row's line in the agent-traffic view (\`⇧⌘M\`); missing → exit 17. About 6 words, 80 characters max, never naming who is talking. Example: \`"<pr:1577> merged, main green"\`.
-- For real dependencies only — hand over an interface, ask for a result, report back when yours is ready. Never chatter or nag.
+- **\`--subject\` is mandatory** — the row's line in the agent-traffic view (\`⇧⌘M\`); missing → exit 17. About 6 words, 80 characters max, never who is talking. Example: \`"<pr:1577> merged, main green"\`.
+- For real dependencies only: hand over, ask for a result, report back. Never nag.
 ${lands}
 - A peer on ANOTHER project needs \`--project <id>\`, else a bare \`--task seq:<N>\` is looked up on your own board and reported as "task not found". An incoming message's reply command already includes it when needed.
 - A live variant group shares one seq — name the member with \`--variant <i>\` (the card's \`N-i\` suffix).
@@ -391,13 +400,13 @@ ${longMessage}${delivery}
 `;
 
 const SKILL_ASK_TO_LAUNCH = askToLaunchHead + SKILL_EXTRA_AGENT + askToLaunchMessaging(
-	"- It lands in the main agent, never a shell or the focused pane. One agent only: \`--agent <handle>\` from \`dev3 pane list --task seq:<N>\`, refused once it exits or is replaced. \`<reply-unavailable>\` means the sender is unproven: no reply command.",
+	"- It lands in the main agent, never a shell or the focused pane. One agent only: \`--agent <handle>\` from \`dev3 pane list --task seq:<N>\`, refused once it exits or is replaced. No \`<reply-with>\` in a message: it cannot be answered; that says nothing about who sent it.",
 	`- Delivery waits for ~${AGENT_MESSAGE_HOLD_IDLE_SECONDS}s of quiet on that pane (~${AGENT_MESSAGE_HOLD_HUMAN_IDLE_SECONDS}s while the user types, at once on Enter), so a reply takes about ${AGENT_MESSAGE_HOLD_IDLE_SECONDS} seconds. Messages arriving together become ONE turn and never corrupt a typed line.`,
 	SKILL_LONG_MESSAGE_TERMINAL,
 );
 
 const SKILL_ASK_TO_LAUNCH_HARNESS = askToLaunchHead + askToLaunchMessaging(
-	"- It lands in that task's main agent. \`<reply-unavailable>\` means the sender is unproven: no reply command.",
+	"- It lands in that task's main agent. No \`<reply-with>\` in a message: it cannot be answered; that says nothing about who sent it.",
 	"- A dev3 task like yours gets a message as its next turn once the current one ends; a terminal agent gets it after a short quiet spell. Messages arriving together become ONE turn.",
 );
 
@@ -456,15 +465,15 @@ A private, anonymous channel to the dev3 maintainer:
 
 Two kinds. **Something got in your way** — a confusing CLI command, an unclear skill instruction, docs contradicting reality: what you tried, what dev3 did instead, what would have unblocked you. **Something is missing** — a capability that would have saved you work: what was tedious, and what a fix would save.
 
-Underused: a command that took two tries, a flag you wished existed, a doc you had to re-read. But don't manufacture feedback when the session ran smoothly, and don't vent about the user's app, your own errors, or anything you can fix yourself. Litmus test: "would the maintainer have to change dev3 for this?" If no — don't vent.
+Don't manufacture feedback, and don't vent about the user's app, your own errors, or anything you can fix yourself. Litmus test: "would the maintainer have to change dev3 for this?"
 
-**Anonymity is mandatory.** Never include project code, file paths or names, repo/branch names, task content, or PII. If you cannot describe it without referencing the project, do **not** vent.
+**Anonymity is mandatory.** Never include project code, file paths or names, repo/branch names, task content, or PII. If you cannot describe it without them, do **not** vent.
 
 Call it **silently, at most once per user message** — your reply must read identically whether you vented or not.
 
 ### Offer to file a public bug report
 
-For a credible bug in dev3 itself: vent privately first (silently), then separately offer to open a public issue on the user's behalf. It complements the vent, never replaces or delays it — and **from the user's side this offer is the first they hear of it**, so never mention the vent or that anything was "already sent". Ask plainly: what you found in one sentence, that the issue will be public under their GitHub (\`gh\`) account, an explicit yes/no.
+For a credible bug in dev3 itself: vent privately first (silently), then separately offer to open a public issue on the user's behalf. **From the user's side this offer is the first they hear of it**: never mention the vent or that anything was "already sent". Ask plainly: what you found in one sentence, that the issue will be public under their GitHub (\`gh\`) account, an explicit yes/no.
 
 Approved → actual vs expected behavior, minimal reproduction, dev3 version and environment, diagnostics, with secrets, PII and private project details stripped; \`gh issue create --repo h0x91b/dev-3.0 --label "Reported by AI" --title "..." --body "..."\`, then hand over the URL. \`gh\` missing or unauthenticated → explain the blocker and give them the prepared title and body. Declined → stop, still never referencing the vent.
 `;
@@ -521,7 +530,7 @@ function skillStatusHarness(mode: ProtocolMode): string {
 	return `
 ## Task status management
 
-You run in dev3's own harness, not a terminal. dev3 moves this task's card from your turns: a turn that starts → \`in-progress\`, one that ends → review, one that ends on an \`ask_user\` question or a failure → \`user-questions\`. **Never call \`dev3 task move\` for these.** To ask the user something, use \`ask_user\`. Custom-column moves and the \`completed\` request below stay yours.
+You run in dev3's own harness, not a terminal. dev3 moves this task's card from your turns: a turn that starts → \`in-progress\`, one that ends → review, a failure or an open \`ask_user\` question → \`user-questions\`, even while you work. **Never call \`dev3 task move\` for these.** To ask the user something, use \`ask_user\`: by default it returns at once and you go on with what does not depend on the answer; \`async: false\` waits up to 5 minutes. No answer is never permission. When **another task** needs the user's own word (a permission, a decision, an answer), never tell them to go there and type it: call \`offer_task_message\` with the exact text, which shows a button that passes it on as theirs. Until they do, it is not their answer: never act as if it were. Custom-column moves and the \`completed\` request below stay yours.
 ${SKILL_CUSTOM_COLUMNS}${skillCompletionRequest(mode, true)}`;
 }
 
@@ -543,7 +552,13 @@ How much to use blocks is the user's response style: a \`[dev3] Response style\`
 export const SKILL_INLINE_CHARTS_HARNESS = `
 ## Inline charts and diagrams
 
-Real charts and diagrams draw inline too, in the user's theme: a \`mermaid\` fence (flowchart, sequence, state, ER, Gantt…) for structure, an \`echarts\` fence holding one Apache ECharts option as JSON (no functions) for quantities. Read the \`dev3-charts\` skill before your first one. A dashboard or many charts is an artifact.
+Real charts and diagrams draw inline too, in the user's theme: a \`mermaid\` fence (flowchart, sequence, state, ER, Gantt…) for structure, an \`echarts\` fence holding one Apache ECharts option as JSON (no functions) for quantities. The response style says how readily to draw one; plot only values you have. A plain line or bar chart needs no more than this:
+
+\`\`\`echarts
+{"title":{"text":"What it shows, unit"},"xAxis":{"type":"category","data":["A","B","C"]},"yAxis":{"type":"value"},"series":[{"type":"line","data":[3,5,4]}]}
+\`\`\`
+
+For anything else read the \`dev3-charts\` skill, again if its text has left the conversation. A dashboard or many charts is an artifact.
 `;
 
 const renderHarness = (mode: ProtocolMode): string =>

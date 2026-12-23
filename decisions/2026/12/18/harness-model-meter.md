@@ -1,5 +1,9 @@
 # The dev3 harness shows the model a meter, re-created append-only on every call
 
+Amended 2026-12-22 by `decisions/2026/12/22/harness-context-projection-after-edits.md`: right after an edit the context on the line is an estimate for the request being made, stored in that call's stamp, beside the last confirmed reading.
+
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/harness-meter-lines-leave-with-an-edit.md`: a context edit takes the old lines after it out of the request, so they no longer pile up past one, and the date is said again when its line goes.
+
 Amended 2026-12-22: a new line tells the time instead of the cost, from a stamp stored per call; see "The stamp".
 
 ## Context
@@ -44,6 +48,7 @@ makes pi fold mid-conversation system patches (task notes) into a rebuilt head.
   between a subscription and an API key therefore changes no past line, and `/usage` agrees.
 - `meterAt` is the seam H10 reads soft and hard limits from.
 - The line ends with a one-clause response-style reminder, pinned per line; see `decisions/2026/12/20/harness-response-style-as-conversation-message.md`.
+  While a user profile has something to check, a second clause beside it says to check it; see `decisions/2026/12/22/shared-user-profile.md`.
 
 ## The stamp (2026-12-22)
 

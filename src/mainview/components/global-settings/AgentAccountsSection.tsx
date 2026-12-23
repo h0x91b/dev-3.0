@@ -198,7 +198,7 @@ function AccountRow({
 
 	return (
 		<div
-			className={`flex flex-wrap items-center gap-2.5 px-3 py-2 bg-elevated border rounded-lg transition-colors ${
+			className={`flex flex-wrap items-center gap-2.5 px-3 py-2 bg-glass-card border rounded-lg transition-colors ${
 				isActive ? "border-accent/50" : "border-edge"
 			} ${onActivate && !isActive ? "cursor-pointer hover:bg-elevated-hover" : ""}`}
 			role="radio"
@@ -1149,7 +1149,7 @@ export default function AgentAccountsSection({ t, ownHarness = false }: { t: TFu
 		// Managed agy accounts need symlinks and a HOME override; a Windows host refuses them.
 		const agyUnsupported = kind === "agy" && state !== null && !state.agy.supported;
 		return (
-			<div className="bg-raised border border-edge rounded-xl p-4 space-y-2.5">
+			<div className="bg-glass-card border border-edge rounded-xl p-4 space-y-2.5">
 				<div className="flex items-center gap-2">
 					<span className="text-fg text-sm font-semibold flex-1">{title}</span>
 					{/* omp, pi and agy have no single "current login" to import: an account is a fresh agent dir or home. */}

@@ -3786,7 +3786,7 @@ describe("handlers.moveTask", () => {
 
 		await handlers.moveTask({ explicitLaunch: true, taskId: "task-1", projectId: "proj-1", newStatus: "in-progress" });
 
-		expect(setupAgentHooks).toHaveBeenCalledWith("/tmp/wt", expect.any(String), { stopTarget: "review-by-user" });
+		expect(setupAgentHooks).toHaveBeenCalledWith("/tmp/wt", expect.any(String), expect.objectContaining({ stopTarget: "review-by-user" }));
 	});
 
 	it("todo → in-progress uses review-by-ai stop target when automatic review is on", async () => {
@@ -3801,7 +3801,7 @@ describe("handlers.moveTask", () => {
 
 		await handlers.moveTask({ explicitLaunch: true, taskId: "task-1", projectId: "proj-1", newStatus: "in-progress" });
 
-		expect(setupAgentHooks).toHaveBeenCalledWith("/tmp/wt", expect.any(String), { stopTarget: "review-by-ai" });
+		expect(setupAgentHooks).toHaveBeenCalledWith("/tmp/wt", expect.any(String), expect.objectContaining({ stopTarget: "review-by-ai" }));
 	});
 
 	it("todo → in-progress with existingBranch: passes it to createWorktree", async () => {
@@ -6165,7 +6165,7 @@ describe("handlers.spawnVariants", () => {
 		});
 
 		await vi.waitFor(() => {
-			expect(setupAgentHooks).toHaveBeenCalledWith("/tmp/vwt", expect.any(String), { stopTarget: "review-by-ai" });
+			expect(setupAgentHooks).toHaveBeenCalledWith("/tmp/vwt", expect.any(String), expect.objectContaining({ stopTarget: "review-by-ai" }));
 		});
 	});
 
@@ -14532,6 +14532,16 @@ describe("column agents and the AWS profile", () => {
 	});
 });
 
+it("launchColumnAgent names every agent's session, so a message to it can find how it was launched", async () => {
+	vi.clearAllMocks();
+	vi.mocked(agents.resolveCommandForAgent).mockResolvedValue({ command: "claude", extraEnv: {} } as never);
+	const task = makeTask({ status: "review-by-ai", worktreePath: "/tmp" });
+	for (let i = 0; i < 2; i++) await launchColumnAgent(makeProject(), task, { agentId: "builtin-claude", configId: "c", prompt: "review" } as never, { paneTitle: "AI Review" }).catch(() => undefined);
+	const ids = vi.mocked(agents.resolveCommandForAgent).mock.calls.map((call) => call[3]?.sessionId);
+	expect(ids).toEqual([expect.stringMatching(/^[0-9a-f-]{36}$/), expect.stringMatching(/^[0-9a-f-]{36}$/)]);
+	expect(new Set(ids).size).toBe(2);
+});
+
 describe("resume reuses the AWS profile a pane launched with", () => {
 	beforeEach(() => vi.clearAllMocks());
 
@@ -20645,7 +20655,12 @@ describe("handlers.createPullRequest", () => {
 		const prompt = typedText(guardedSends()[0]);
 		expect(prompt).toContain("dev3 pr create");
 		expect(prompt).toContain("--auto-merge");
-		expect(prompt).not.toContain("gh pr merge");
+		// On an unprotected base --auto merges ahead of CI, so the click alone must not arm it there.
+		expect(prompt).toContain("check that the base branch has required status checks");
+		expect(prompt).toContain("leave out --auto-merge");
+		expect(prompt).toContain("gh pr merge --squash --match-head-commit <SHA>");
+		expect(prompt).not.toContain("gh pr merge --auto");
+		expect(prompt).not.toContain("\n");
 	});
 
 	it("does not enable auto-merge in the default prompt", async () => {

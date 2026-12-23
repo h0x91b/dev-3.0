@@ -17,6 +17,13 @@ function renderHost() {
 }
 
 describe("confirm service", () => {
+	it("marks a personal title and message for streamer mode", async () => {
+		renderHost();
+		act(() => { void confirm({ title: "Delete sql?", message: "Gone for good.", confirmLabel: "Delete", personal: true }); });
+		expect(await screen.findByText("Delete sql?")).toHaveClass("streamer-private");
+		expect(screen.getByText("Gone for good.")).toHaveClass("streamer-private");
+	});
+
 	it("renders nothing until a confirm is requested", () => {
 		renderHost();
 		expect(screen.queryByRole("button")).not.toBeInTheDocument();

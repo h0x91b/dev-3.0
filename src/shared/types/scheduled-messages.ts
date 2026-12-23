@@ -54,6 +54,61 @@ export interface ScheduledMessage {
 	 * Absent for task-addressed messages. Additive: older versions ignore it.
 	 */
 	author?: ScheduledMessageAuthor;
+	/**
+	 * Present exactly on a reply reminder (`dev3 message --remind-me-in`), which waits in
+	 * its SENDER's own queue. It is not a message anyone wrote: every view and count of
+	 * scheduled messages leaves it out. Additive: older versions deliver {@link text}.
+	 */
+	replyReminder?: ReplyReminder;
+	/** Delivering this message starts that reminder, which waits on the sender's task. */
+	startsReminder?: { taskId: string; projectId: string; messageId: string };
+	/** The sending agent when it sits in this same task, where {@link source} is absent. */
+	from?: ReplySender;
+	/**
+	 * Stamped by the app when a dev3 conversation proved it wrote this to itself. A caller that proves
+	 * nothing is never stamped, so its text keeps waiting for the run to end. Additive.
+	 */
+	selfReminder?: true;
+}
+
+/** Whose message a reminder waits for. */
+export interface ReplyReminderRecipient {
+	taskId: string;
+	projectId: string;
+	seq: number;
+	variantIndex?: number | null;
+	/** Addressed with `--agent`: only that agent counts, never the task's main agent in its place. */
+	addressed?: boolean;
+	/** The terminal agent the message went to, when one could be proven. */
+	agent?: ScheduledMessageAuthor;
+	/** The dev3 conversation the message went to. */
+	chatId?: string;
+}
+
+/** The sender's own record of a message that expects one back. */
+export interface ReplyReminder {
+	recipient: ReplyReminderRecipient;
+	/** The original message's subject. */
+	subject: string;
+	/** Private to the sender: shown to it alone, and never logged. */
+	note?: string;
+	delayMs: number;
+	/** When the original message was accepted; absent while {@link awaitingMessageId} is set. */
+	sentAt?: string;
+	/** The scheduled message whose delivery starts the timer. Until then nothing counts as a reply. */
+	awaitingMessageId?: string;
+	/** A message back is in the sender's Claude queue, unread. It ends the reminder only once Claude took it. */
+	answeredBy?: string;
+}
+
+/** Who sent a message, as far as dev3 could tell: what a reminder is matched against. */
+export interface ReplySender {
+	taskId: string;
+	agent?: ScheduledMessageAuthor;
+	chatId?: string;
+	dev3Agent?: true;
+	/** The pane the CLI said it ran in; used only when no agent process could be proven. */
+	paneId?: string;
 }
 
 /**
@@ -125,7 +180,7 @@ export interface AgentMessageSource {
 	projectId?: string;
 	/** The sending agent itself, so the reply command reaches it and no sibling. */
 	agent?: ScheduledMessageAuthor;
-	/** Why no sending agent could be proven; the envelope then offers no reply command. */
+	/** Why no sending agent could be proven: told to the sender, never to the receiver, whose envelope just has no reply command. */
 	agentUnavailable?: string;
 }
 

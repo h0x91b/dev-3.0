@@ -11,6 +11,7 @@ vi.mock("../codex-config", () => ({
 vi.mock("../cursor-hooks", () => ({
 	writeCursorHooks: vi.fn(async () => ({ status: "installed", path: "/unused/hooks.json" })),
 }));
+vi.mock("../claude-version", () => ({ detectClaudeVersion: vi.fn(async () => ({ major: 2, minor: 1, patch: 0 })) }));
 vi.mock("../logger", () => ({
 	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),
 }));
@@ -85,14 +86,14 @@ describe("setupAgentHooks in a folder dev3 does not own", () => {
 	});
 
 	it("falls back to the folder's guarded settings without a managed file, and still writes a worktree's own", async () => {
-		expect(await setupAgentHooks(folder, "claude", { stopTarget: "review-by-user" })).toBeNull();
+		expect(await setupAgentHooks(folder, "claude", { stopTarget: "review-by-user" })).toEqual({ modRefused: "unsupported" });
 		const local = readJson(join(folder, ".claude", "settings.local.json"));
 		expect(JSON.stringify(local.hooks)).toContain("DEV3_TASK_ID");
 
 		const worktree = join(tempHome, "worktrees", "proj", "abcd1234", "worktree");
 		mkdirSync(worktree, { recursive: true });
 		const launch = await setupAgentHooks(worktree, "claude", { stopTarget: "review-by-user", claudeSettingsFile: managed });
-		expect(launch, "worktree").toBeNull();
+		expect(launch, "worktree").toEqual({ modRefused: "unsupported" });
 		const own = readJson(join(worktree, ".claude", "settings.local.json"));
 		// A worktree is one task's alone: nothing to claim.
 		expect(JSON.stringify(own.hooks)).not.toContain("claude-claim");

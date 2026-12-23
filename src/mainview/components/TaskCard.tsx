@@ -707,7 +707,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 				</Tooltip>
 				{schedPopoverOpen && (
 					<div
-						className="absolute bottom-full left-0 mb-1 z-30 min-w-[10rem] rounded-lg border border-edge bg-elevated shadow-lg py-1"
+						className="absolute bottom-full left-0 mb-1 z-30 min-w-[10rem] rounded-lg border border-edge glass-float shadow-lg py-1"
 						onClick={(e) => e.stopPropagation()}
 					>
 						<button
@@ -761,7 +761,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 					<div
 						ref={afterMenuRef}
 						role="menu"
-						className="fixed z-50 flex min-w-[10rem] flex-col whitespace-nowrap rounded-lg border border-edge bg-elevated shadow-lg py-1"
+						className="fixed z-50 flex min-w-[10rem] flex-col whitespace-nowrap rounded-lg border border-edge glass-float shadow-lg py-1"
 						style={afterMenuPos ? { left: afterMenuPos.left, bottom: afterMenuPos.bottom } : undefined}
 						onClick={(e) => e.stopPropagation()}
 						onMouseDown={(e) => e.stopPropagation()}
@@ -1555,7 +1555,7 @@ function TaskCard({ task, project, dispatch, navigate, agents, onLaunchVariants,
 			{portsPopoverOpen && ports && ports.length > 0 && createPortal(
 				<div
 					ref={portsPopoverRef}
-					className="fixed z-50 bg-overlay rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-2 min-w-[10rem] max-h-[min(24rem,calc(100vh-2rem))] overflow-y-auto overscroll-contain"
+					className="fixed z-50 glass-float rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-2 min-w-[10rem] max-h-[min(24rem,calc(100vh-2rem))] overflow-y-auto overscroll-contain"
 					data-testid="task-card-ports-popover"
 					style={{
 						top: portsPopoverPos.top,

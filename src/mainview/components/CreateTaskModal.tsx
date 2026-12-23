@@ -691,11 +691,11 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 	return (
 		<div
 			data-create-task-modal="true"
-			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 glass-scrim"
 			onClick={handleRequestClose}
 		>
 			{/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
-			<div ref={trapRef} role="dialog" aria-modal="true" aria-labelledby="create-task-modal-title" tabIndex={-1} data-help-id="modal.create-task" className="relative bg-overlay border border-edge rounded-2xl shadow-2xl w-[32.5rem] max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-2rem)] overflow-y-auto p-5 sm:p-6 space-y-5 outline-none" onClick={(e) => e.stopPropagation()}>
+			<div ref={trapRef} role="dialog" aria-modal="true" aria-labelledby="create-task-modal-title" tabIndex={-1} data-help-id="modal.create-task" className="relative glass-dialog border border-edge rounded-2xl shadow-2xl w-[32.5rem] max-w-[calc(100vw-2rem)] max-h-[calc(100dvh-2rem)] overflow-y-auto p-5 sm:p-6 space-y-5 outline-none" onClick={(e) => e.stopPropagation()}>
 				<div className="flex items-center justify-between">
 					<div className="flex items-center gap-1.5">
 						<h2 id="create-task-modal-title" className="text-fg text-lg font-semibold">
@@ -1223,7 +1223,7 @@ function CreateTaskModal({ project: initialProject, projects, dispatch, initialT
 				</div>
 				{pendingBranchChoice && (
 					<div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4">
-						<div className="w-full max-w-md max-h-full overflow-y-auto rounded-2xl border border-edge bg-overlay p-5 shadow-2xl space-y-4">
+						<div className="w-full max-w-md max-h-full overflow-y-auto rounded-2xl border border-edge glass-dialog p-5 shadow-2xl space-y-4">
 							<div className="space-y-2 [overflow-wrap:anywhere]">
 								<h3 className="text-fg text-base font-semibold">
 									{t("createTask.branchChoiceTitle")}

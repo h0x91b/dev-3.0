@@ -1,12 +1,28 @@
 import { useEffect, useId, useRef } from "react";
-import type { HarnessUsage } from "../../shared/harness-conversation";
+import type { HarnessModelOption, HarnessUsage, HarnessUsageLimits } from "../../shared/harness-conversation";
 import { type TFunction, useT } from "../i18n";
 import { overlayKit, usePopover } from "../ui-kit/usePopover";
 import { formatTokens, formatUsd } from "./composer-commands";
 import { TOUCH_TARGET } from "./touch-target";
 
-/** At this share of the window used, the meter turns red: pi compacts well before it on the defaults. */
+/** At this share used, the meter turns red. */
 const CONTEXT_DANGER_PERCENT = 90;
+
+/** What the meters need of the model the next turn runs. */
+export type MeterModel = Pick<HarnessModelOption, "contextWindow" | "limits">;
+
+/**
+ * The token points the next turn runs with: the user's own, or dev3's for GPT-6.3 Astra on ChatGPT; null for any other.
+ * Never the last turn's record: limits changed since would then show only after another turn.
+ */
+const limitsOf = (model: MeterModel | undefined): HarnessUsageLimits | null => model?.limits ?? null;
+
+/** What the progress is measured against: the compaction point where one is known, else the window. */
+export function fullAt(model: MeterModel | undefined): { tokens: number; compaction: boolean } | null {
+	const compactAt = limitsOf(model)?.compactAt;
+	if (compactAt) return { tokens: compactAt, compaction: true };
+	return model?.contextWindow ? { tokens: model.contextWindow, compaction: false } : null;
+}
 
 /**
  * What the context holds now: the newest reply's measure, less what the agent's edits committed since took out.
@@ -17,23 +33,27 @@ export function liveContext(usage: HarnessUsage | null): { tokens: number; estim
 	return { tokens: Math.max(0, usage.contextTokens - usage.contextFreed), estimated: usage.contextFreed > 0 };
 }
 
-export function contextPercent(usage: HarnessUsage | null, contextWindow: number | undefined): number | null {
+/** The share used, of the way to compaction where that point is known, else of the window. */
+export function contextPercent(usage: HarnessUsage | null, model: MeterModel | undefined): number | null {
 	const context = liveContext(usage);
-	if (!context || !contextWindow) return null;
-	return Math.min(100, Math.round((context.tokens / contextWindow) * 100));
+	const full = fullAt(model);
+	if (!context || !full) return null;
+	return Math.min(100, Math.round((context.tokens / full.tokens) * 100));
 }
 
 /** An estimate reads "~", as every rough count in the harness does. */
 const approx = (estimated: boolean, value: string) => (estimated ? `~${value}` : value);
 
-/** The "Context" row of the usage panels: used of the window and what is left, or that it is not known yet. */
-export function contextSummary(t: TFunction, usage: HarnessUsage, contextWindow: number | undefined): string {
+/** The "Context" row of the usage panels: used, of what, and what is left, or that it is not known yet. */
+export function contextSummary(t: TFunction, usage: HarnessUsage, model: MeterModel | undefined): string {
 	const context = liveContext(usage);
 	if (!context) return t("harness.sessionContextUnknown");
-	const percent = contextPercent(usage, contextWindow);
+	const percent = contextPercent(usage, model);
+	const full = fullAt(model);
 	const used = approx(context.estimated, formatTokens(context.tokens));
-	if (!contextWindow || percent === null) return used;
-	return t("harness.sessionContextOf", { used, window: formatTokens(contextWindow), percent: approx(context.estimated, String(100 - percent)) });
+	if (!full || percent === null) return used;
+	const values = { used, window: formatTokens(full.tokens), percent: approx(context.estimated, String(100 - percent)) };
+	return t(full.compaction ? "harness.sessionContextToCompaction" : "harness.sessionContextOf", values);
 }
 
 /**
@@ -54,7 +74,7 @@ const totalTokens = (usage: HarnessUsage) => usage.tokens.input + usage.tokens.o
  * What fills the window, growing from empty like the panel's gauge; the words beside it say what is left.
  * A dashed outline is an amount not known yet.
  */
-function ContextPie({ percent }: { percent: number | null }) {
+function ContextPie({ percent, danger }: { percent: number | null; danger: boolean }) {
 	if (percent === null) {
 		return (
 			<svg viewBox="0 0 16 16" aria-hidden="true" className="size-4 shrink-0" data-ring="unknown">
@@ -63,7 +83,7 @@ function ContextPie({ percent }: { percent: number | null }) {
 		);
 	}
 	// A stroke as wide as the diameter fills a sector from the centre. pathLength lets the dash animate in percent.
-	const tone = percent >= CONTEXT_DANGER_PERCENT ? "stroke-danger" : "stroke-accent";
+	const tone = danger ? "stroke-danger" : "stroke-accent";
 	return (
 		<svg viewBox="0 0 16 16" aria-hidden="true" className="size-4 shrink-0 -rotate-90" fill="none">
 			<circle cx="8" cy="8" r="6.7" strokeWidth="1.5" className={tone} />
@@ -107,34 +127,35 @@ function Separator() {
  * The panel's hero: an arc of what is USED that grows as the context fills, around the share LEFT. A dashed ring
  * is a window or an amount not known yet, never an empty one; the words beside it carry every figure.
  */
-function ContextGauge({ t, left, estimated, danger }: { t: TFunction; left: number | null; estimated: boolean; danger: boolean }) {
+function ContextGauge({ t, left, toCompaction, estimated, danger }: { t: TFunction; left: number | null; toCompaction: boolean; estimated: boolean; danger: boolean }) {
 	const tone = danger ? "stroke-danger" : "stroke-accent";
 	return (
-		<div className="relative grid size-[5rem] shrink-0 place-items-center">
-			<svg viewBox="0 0 80 80" aria-hidden="true" className="absolute inset-0 size-full -rotate-90" fill="none" data-gauge={left === null ? "unknown" : "known"}>
+		<div className="flex shrink-0 flex-col items-center">
+			<div className="relative grid size-[5rem] shrink-0 place-items-center">
+				<svg viewBox="0 0 80 80" aria-hidden="true" className="absolute inset-0 size-full -rotate-90" fill="none" data-gauge={left === null ? "unknown" : "known"}>
+					{left === null ? (
+						<circle cx="40" cy="40" r="35" strokeWidth="5" strokeDasharray="3 5.6" className="stroke-fg-muted/60" />
+					) : (
+						<>
+							<circle cx="40" cy="40" r="35" strokeWidth="5" className="stroke-edge/50" />
+							{left < 100 && (
+								<circle cx="40" cy="40" r="35" strokeWidth="5" strokeLinecap="round" pathLength="100" strokeDasharray={`${100 - left} 100`} className={`usage-gauge-arc ${tone}`} />
+							)}
+						</>
+					)}
+				</svg>
 				{left === null ? (
-					<circle cx="40" cy="40" r="35" strokeWidth="5" strokeDasharray="3 5.6" className="stroke-fg-muted/60" />
+					<span aria-hidden="true" className="text-xl leading-none text-fg-muted">–</span>
 				) : (
-					<>
-						<circle cx="40" cy="40" r="35" strokeWidth="5" className="stroke-edge/50" />
-						{left < 100 && (
-							<circle cx="40" cy="40" r="35" strokeWidth="5" strokeLinecap="round" pathLength="100" strokeDasharray={`${100 - left} 100`} className={`usage-gauge-arc ${tone}`} />
-						)}
-					</>
-				)}
-			</svg>
-			<span className="flex flex-col items-center leading-none">
-				{left === null ? (
-					<span aria-hidden="true" className="text-xl text-fg-muted">–</span>
-				) : (
-					<span className={`text-xl font-semibold tabular-nums tracking-tight ${danger ? "text-danger" : "text-fg"}`}>
+					// Proportional digits: a tabular "1" carries side space that pushes "1%" and "100%" off centre.
+					<span className={`text-xl font-semibold leading-none tracking-tight ${danger ? "text-danger" : "text-fg"}`}>
 						{/* A smaller "~" keeps an estimate inside the ring at three digits. */}
-						{estimated && <span className="text-sm-plus font-normal">~</span>}
+						{estimated && <span className="text-sm-plus font-normal leading-none">~</span>}
 						{left}%
 					</span>
 				)}
-				{left !== null && <span className="mt-1 text-micro text-fg-3">{t("harness.usageLeft")}</span>}
-			</span>
+			</div>
+			{left !== null && <span className="text-micro text-fg-3">{t(toCompaction ? "harness.usageRemaining" : "harness.usageLeft")}</span>}
 		</div>
 	);
 }
@@ -185,8 +206,8 @@ interface ComposerUsageMeterProps {
 	usage: HarnessUsage | null;
 	/** Why the last usage read failed; shown while no usage has been read. */
 	usageError: string | null;
-	/** The window of the model the next turn runs. */
-	contextWindow: number | undefined;
+	/** The model the next turn runs. */
+	model: MeterModel | undefined;
 	/** Each open reads the usage again. */
 	onOpen: () => void;
 	/** Changes on every `/usage`: the panel opens. */
@@ -198,7 +219,7 @@ interface ComposerUsageMeterProps {
  * its pie fills with what is used, as a progress ring does, while its words say what is left;
  * its panel breaks the session down. Read-only: it changes nothing.
  */
-export function ComposerUsageMeter({ usage, usageError, contextWindow, onOpen, openSignal }: ComposerUsageMeterProps) {
+export function ComposerUsageMeter({ usage, usageError, model, onOpen, openSignal }: ComposerUsageMeterProps) {
 	const t = useT();
 	const panelId = useId();
 	const { triggerRef, panelRef } = usePopover({ haspopup: "dialog", onOpen });
@@ -211,9 +232,10 @@ export function ComposerUsageMeter({ usage, usageError, contextWindow, onOpen, o
 		requestAnimationFrame(() => panelRef.current?.focus());
 	}, [openSignal]);
 	// The kit caps the panel at the height it measured when placing it: new numbers may grow it.
-	useEffect(() => overlayKit().scheduleReposition(), [usage, usageError, contextWindow]);
+	useEffect(() => overlayKit().scheduleReposition(), [usage, usageError, model]);
 
-	const percent = contextPercent(usage, contextWindow);
+	const percent = contextPercent(usage, model);
+	const full = fullAt(model);
 	const left = percent === null ? null : 100 - percent;
 	const context = liveContext(usage);
 	const estimated = context?.estimated === true;
@@ -221,6 +243,7 @@ export function ComposerUsageMeter({ usage, usageError, contextWindow, onOpen, o
 	// total, cache reads and all, lives in the panel and never stands in for it (review 2720 W1).
 	const tokens = context ? approx(estimated, formatTokens(context.tokens)) : null;
 	const cost = usage?.costUsd != null ? `$${formatUsd(usage.costUsd)}` : null;
+	const limits = limitsOf(model);
 	const danger = percent !== null && percent >= CONTEXT_DANGER_PERCENT;
 	const failed = usage === null && usageError !== null;
 	const spent = usage !== null && usage.replies > 0;
@@ -240,7 +263,7 @@ export function ComposerUsageMeter({ usage, usageError, contextWindow, onOpen, o
 			>
 				{/* Says what the button is; "Usage unavailable" already does. */}
 				{!failed && <span className="sr-only">{t("harness.meterName")} </span>}
-				<ContextPie percent={percent} />
+				<ContextPie percent={percent} danger={danger} />
 				{usage === null && !failed && <span className="sr-only">{t("harness.usageLoading")}</span>}
 				{failed && <span className="whitespace-nowrap">{t("harness.meterFailed")}</span>}
 				{usage !== null && !spent && <span className="sr-only">{t("harness.usageNone")}</span>}
@@ -248,7 +271,7 @@ export function ComposerUsageMeter({ usage, usageError, contextWindow, onOpen, o
 				{spent && tokens !== null && left !== null && <Separator />}
 				{left !== null && (
 					<span className={`${ROOMY_SR} ${danger ? "text-danger" : ""}`}>
-						<LeftWords text={t("harness.meterLeft", { percent: approx(estimated, String(left)) })} />
+						<LeftWords text={t(full?.compaction ? "harness.meterToCompaction" : "harness.meterLeft", { percent: approx(estimated, String(left)) })} />
 					</span>
 				)}
 				{estimated && <span className="sr-only">{t("harness.meterEstimated")}</span>}
@@ -273,20 +296,32 @@ export function ComposerUsageMeter({ usage, usageError, contextWindow, onOpen, o
 				) : (
 					<>
 						<section className="flex items-center gap-4 px-4 pb-3.5 pt-2" aria-label={t("harness.sessionContext")} data-testid="harness-usage-context">
-							<ContextGauge t={t} left={left} estimated={estimated} danger={danger} />
+							<ContextGauge t={t} left={left} toCompaction={full?.compaction === true} estimated={estimated} danger={danger} />
 							<div className="min-w-0 flex-1">
 								<p className="text-micro text-fg-3">{t("harness.usageContextNow")}</p>
 								{context ? (
 									<>
 										<p className="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 tabular-nums">
 											<span className="text-xl-sm font-semibold tracking-tight text-fg">{approx(estimated, formatTokens(context.tokens))}</span>
-											{contextWindow ? <span className="text-sm-plus text-fg-3">{t("harness.usageOfWindow", { window: formatTokens(contextWindow) })}</span> : null}
+											{full ? <span className="text-sm-plus text-fg-3">{t("harness.usageOfWindow", { window: formatTokens(full.tokens) })}</span> : null}
 										</p>
-										{contextWindow ? (
+										{full ? (
 											<p className="mt-0.5 text-xs tabular-nums text-fg-2">
-												{t("harness.usageFree", { free: approx(estimated, formatTokens(Math.max(0, contextWindow - context.tokens))) })}
+												{t(full.compaction ? "harness.usageToCompaction" : "harness.usageFree", { free: approx(estimated, formatTokens(Math.max(0, full.tokens - context.tokens))) })}
 											</p>
 										) : null}
+										{limits && (
+											<p className="mt-0.5 text-xs tabular-nums text-fg-3 text-pretty" data-testid="harness-usage-limits">
+												{limits.compactAt === null
+													? t("harness.usageCleanupAt", { cleanup: formatTokens(limits.cleanupAt) })
+													: t("harness.usageLimits", { cleanup: formatTokens(limits.cleanupAt), compact: formatTokens(limits.compactAt) })}
+											</p>
+										)}
+										{limits && full?.compaction && (
+											<p className="mt-0.5 text-xs tabular-nums text-fg-3 text-pretty" data-testid="harness-usage-window">
+												{t("harness.usageFullWindow", { window: formatTokens(limits.window) })}
+											</p>
+										)}
 									</>
 								) : (
 									<p className="mt-0.5 text-sm-plus text-fg-2 text-pretty">{t("harness.sessionContextUnknown")}</p>

@@ -32,19 +32,19 @@ type EventBody = HarnessConversationEvent extends infer E ? (E extends unknown ?
 function conversation(messages: HarnessConversation["messages"] = []): HarnessConversation {
 	return {
 		messages,
-		truncated: false,
+		truncated: false, sessionId: "session-1",
 		runningRunId: null,
 		runningMessage: null,
 		interrupted: false,
 		newerVersion: false,
 		queued: 0,
-		question: null,
+		questions: { open: [], settled: [] },
 		approval: null,
 		extensionFailure: null,
 		unsentTurn: null,
 		runStats: {},
 		composer: { account: { id: "acc-1", label: "Work", email: null, signedIn: true, status: "ready" }, choice: { accountId: "acc-1", model: { provider: "fake", id: "m" }, thinkingLevel: null } },
-	} as HarnessConversation;
+	} as unknown as HarnessConversation;
 }
 
 const reply = (id: string, blocks: HarnessBlock[]) => ({ id, role: "assistant" as const, at: "", blocks });
@@ -79,7 +79,7 @@ beforeEach(async () => {
 	localStorage.setItem("dev3-locale", "en");
 	request.getHarnessConversation.mockReset().mockResolvedValue(conversation());
 	request.listHarnessModels.mockResolvedValue([]);
-	request.listHarnessSkills.mockResolvedValue([]);
+	request.listHarnessSkills.mockResolvedValue({ scope: "own:", skills: [] });
 	request.listExtensions.mockResolvedValue({ enabled: true, extensions: [] });
 	request.getHarnessUsage.mockResolvedValue({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0 });
 	await installTaskPanelBuiltins();

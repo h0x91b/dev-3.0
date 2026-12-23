@@ -106,6 +106,24 @@ export interface HarnessMcpImportListing {
 	unreadable: { path: string; reason: string }[];
 }
 
+/** An MCP server another app on this computer has set up: enough to name it, never what it runs or where it connects. */
+export interface HarnessMcpFound {
+	name: string;
+	app: HarnessMcpImportApp;
+	/** Unknown for one dev3 cannot run. */
+	transport?: HarnessMcpTransport;
+	/** dev3's own list has a server of that name. */
+	added: boolean;
+	/** Set when dev3 cannot run it (SSE, no command). */
+	unsupported?: true;
+}
+
+export interface HarnessMcpDiscovery {
+	found: HarnessMcpFound[];
+	/** Apps whose settings file is there but does not read. */
+	unreadable: HarnessMcpImportApp[];
+}
+
 export interface HarnessMcpTool {
 	name: string;
 	description?: string;

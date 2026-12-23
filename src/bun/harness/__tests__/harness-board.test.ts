@@ -48,25 +48,28 @@ describe("harness board moves (H4a)", () => {
 		expect(harnessBoardMove({ kind: "ended", outcome: "error" }, "completed")).toBeNull();
 	});
 
-	it("a turn that ended on the agent's question parks the card in Has Questions, naming it (H4b-1)", () => {
-		expect(harnessBoardMove({ ...settled, question: "Which\ndatabase?" }, "in-progress")).toEqual({
+	it("a question the running turn asks puts the card in Has Questions once, naming it", () => {
+		expect(harnessBoardMove({ kind: "asked", question: "Which\ndatabase?" }, "in-progress")).toEqual({
 			status: "user-questions",
 			attention: "The agent asks: Which database?",
 		});
-		const long = harnessBoardMove({ ...settled, question: "x".repeat(1_000) }, "in-progress");
-		expect(long?.attention).toHaveLength("The agent asks: ".length + 300);
-		expect(harnessBoardMove({ ...settled, question: "Which?" }, "completed")).toBeNull();
+		// A second question alerts too, though the card is there already.
+		expect(harnessBoardMove({ kind: "asked", question: "Which port?" }, "user-questions")).toMatchObject({ attention: "The agent asks: Which port?" });
+		expect(harnessBoardMove({ kind: "asked", question: "x".repeat(1_000) }, "in-progress")?.attention).toHaveLength("The agent asks: ".length + 300);
+		expect(harnessBoardMove({ kind: "asked", question: "Which?" }, "completed")).toBeNull();
 	});
 
-	it("a turn sent beside a waiting question keeps the card in Has Questions without alerting again for that question", () => {
-		expect(harnessBoardMove({ ...settled, question: "Which database?", carried: true }, "in-progress")).toEqual({ status: "user-questions" });
-		expect(harnessBoardMove({ kind: "ended", outcome: "aborted", question: "Which database?", carried: true }, "in-progress")).toEqual({ status: "user-questions" });
+	it("open questions keep the card in Has Questions while the agent works and after, without a second alert", () => {
+		const open = ["Which database?"];
+		expect(harnessBoardMove({ kind: "started", open }, "user-questions")).toEqual({ status: "user-questions" });
+		expect(harnessBoardMove({ ...settled, open }, "in-progress")).toEqual({ status: "user-questions" });
+		expect(harnessBoardMove({ kind: "ended", outcome: "aborted", open }, "in-progress")).toEqual({ status: "user-questions" });
 		// Something new still alerts: a batch it parked, or a failure.
-		expect(harnessBoardMove({ ...settled, question: "Which database?", carried: true, approval: "bash: rm -rf build" }, "in-progress")).toEqual({
+		expect(harnessBoardMove({ ...settled, open, approval: "bash: rm -rf build" }, "in-progress")).toEqual({
 			status: "user-questions",
 			attention: "Approval needed: bash: rm -rf build",
 		});
-		expect(harnessBoardMove({ kind: "ended", outcome: "error", error: "boom", question: "Which database?", carried: true }, "in-progress")?.attention).toBe("The harness turn failed: boom");
+		expect(harnessBoardMove({ kind: "ended", outcome: "error", error: "boom", open }, "in-progress")?.attention).toBe("The harness turn failed: boom");
 	});
 
 	it("a turn that parked a batch asks for the approval in Has Questions, naming the call (H4b-2a)", () => {
@@ -107,8 +110,8 @@ describe("harness board moves (H4a)", () => {
 		expect(harnessBoardMove(idle(false, false), "in-progress")).toEqual({ status: "user-questions" });
 		expect(harnessBoardMove(idle(true, true), "review-by-user")).toBeNull();
 		expect(harnessBoardMove(idle(true, true), "user-questions")).toBeNull();
-		// dev3 died between the question's run-end and the card's move (review 2576 N3).
-		expect(harnessBoardMove({ ...idle(false, true), question: "Which one?" }, "in-progress")).toEqual({
+		// dev3 died between the question's record and the card's move (review 2576 N3).
+		expect(harnessBoardMove({ ...idle(false, true), open: ["Which one?"] }, "in-progress")).toEqual({
 			status: "user-questions",
 			attention: "The agent asks: Which one?",
 		});
@@ -123,7 +126,8 @@ describe("harness board moves (H4a)", () => {
 		expect(harnessIdleState(dir)).toEqual({ kind: "idle", interrupted: false, everRan: true });
 		appendLedger(dir, { type: "run-start", runId: "r2", at: "t", pid: 1, instance: "i" });
 		appendLedger(dir, { type: "run-end", runId: "r2", at: "t", outcome: "settled", piVersion: "1.7.0", question: { toolCallId: "q", question: "Which?", options: [] } });
-		expect(harnessIdleState(dir)).toEqual({ kind: "idle", interrupted: false, everRan: true, question: "Which?" });
+		expect(harnessIdleState(dir)).toEqual({ kind: "idle", interrupted: false, everRan: true, open: ["Which?"] });
+		appendLedger(dir, { type: "question-dismissed", at: "t", toolCallId: "q", question: "Which?" });
 		const calls = [
 			{ toolCallId: "c0", name: "read", argsHash: "h", gated: false, summary: "read: a" },
 			{ toolCallId: "c1", name: "bash", argsHash: "h", gated: true, summary: "bash: ls" },
@@ -148,14 +152,17 @@ describe("harness board moves (H4a)", () => {
 		expect(harnessIdleState(dir, racing)).toBeNull();
 	});
 
-	it("leaves Has Questions once the user dismissed the question, unless a parked batch still waits", () => {
-		expect(harnessBoardMove({ kind: "question-closed" }, "user-questions")).toEqual({ status: "review-by-user" });
-		expect(harnessBoardMove({ kind: "question-closed", approval: "bash: ls" }, "user-questions")).toBeNull();
-		expect(harnessBoardMove({ kind: "question-closed" }, "in-progress")).toBeNull();
-		expect(harnessBoardMove({ kind: "question-closed" }, "completed")).toBeNull();
-		expect(closedQuestionReason({ kind: "question-closed", question: "Which db?" })).toBe("The agent asks: Which db?");
-		expect(closedQuestionReason({ kind: "ended", outcome: "settled", withdrawn: "Which db?" })).toBe("The agent asks: Which db?");
-		expect(closedQuestionReason({ kind: "ended", outcome: "settled", question: "Which db?" })).toBeNull();
-		expect(closedQuestionReason({ kind: "question-closed" })).toBeNull();
+	it("leaves Has Questions once the last question closed, for where the turn stands, unless something still waits", () => {
+		const closed = { kind: "question-closed", question: "Which db?" } as const;
+		expect(harnessBoardMove(closed, "user-questions")).toEqual({ status: "review-by-user" });
+		expect(harnessBoardMove({ ...closed, running: true }, "user-questions")).toEqual({ status: "in-progress" });
+		expect(harnessBoardMove({ ...closed, running: true, open: ["Which port?"] }, "user-questions")).toBeNull();
+		expect(harnessBoardMove({ ...closed, approval: "bash: ls" }, "user-questions")).toBeNull();
+		expect(harnessBoardMove(closed, "in-progress")).toBeNull();
+		expect(harnessBoardMove(closed, "completed")).toBeNull();
+		expect(closedQuestionReason(closed)).toBe("The agent asks: Which db?");
+		// Another open question reads the same: its badge stays.
+		expect(closedQuestionReason({ ...closed, open: ["Which  db?"] })).toBeNull();
+		expect(closedQuestionReason({ kind: "ended", outcome: "settled", open: ["Which db?"] })).toBeNull();
 	});
 });

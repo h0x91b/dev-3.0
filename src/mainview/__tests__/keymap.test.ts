@@ -10,6 +10,7 @@ import {
 	findConflict,
 	isRemappable,
 	matchesShortcut,
+	overrideCount,
 	paletteShortcutKeys,
 	shortcutAppliesInMode,
 	shortcutKeysFor,
@@ -20,7 +21,7 @@ import {
 } from "../keymap";
 import { bindingsEqual, isControlCharBinding, serializeBinding } from "../keymap-bindings";
 import { setAgentTrafficEnabledForTests } from "../agent-traffic-flag";
-import { setShortcutOverrides } from "../keymap-store";
+import { setShortcutOverrides, withoutOverride } from "../keymap-store";
 import en from "../i18n/translations/en";
 
 afterEach(() => setShortcutOverrides({}));
@@ -311,6 +312,15 @@ describe("user overrides", () => {
 		const rebound = findConflict("go-to-project", { code: "KeyJ", mods: ["Mod"] });
 		expect(rebound?.ownerId).toBe("task-hints");
 		expect(rebound?.ownerSlot).toBe("alias");
+	});
+
+	it("counts only shortcuts that still exist, and keeps a removed one's saved override", () => {
+		const removed = { "harness-effort-up": { primary: "Shift+ArrowUp" }, "harness-effort-down": { primary: "Mod+KeyJ" } };
+		setShortcutOverrides(removed);
+		expect(overrideCount()).toBe(0);
+		setShortcutOverrides({ ...removed, back: { primary: "Mod+KeyB" } });
+		expect(overrideCount()).toBe(1);
+		expect(withoutOverride("back")).toEqual(removed);
 	});
 });
 

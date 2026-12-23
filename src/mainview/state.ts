@@ -1,4 +1,5 @@
-import { useReducer } from "react";
+import { useEffect, useReducer, useRef } from "react";
+import { readAttentionBadges, writeAttentionBadges } from "./attention-badge-storage";
 import type { DevServerSummary, PortInfo, Project, Task, ResourceUsage } from "../shared/types";
 import type { SettingsEntryAnchor, SettingsRouteSectionId } from "./settings-registry";
 import type { TaskInlineDiffRequest } from "./components/task-inline-diff";
@@ -77,7 +78,7 @@ export type Route =
 /** Maximum number of entries kept in the navigation history stack. */
 export const HISTORY_LIMIT = 15;
 
-/** Max attention reasons kept per task in the hover preview; oldest drop off. */
+/** Max attention reasons kept per task in the hover preview, offer reasons aside; oldest drop off. */
 export const MAX_ATTENTION_REASONS = 5;
 
 export interface AppState {
@@ -113,6 +114,11 @@ export interface AppState {
 	 * column, so a resumed task does not keep saying it waits for an answer.
 	 */
 	questionBells: Map<string, { count: number; reason: string }>;
+	/**
+	 * The part of a badge raised by a pending completion offer, one reason per bell.
+	 * Kept out of storage: the backend replays pending offers on connect.
+	 */
+	offerBells: Map<string, string[]>;
 	taskPorts: Map<string, PortInfo[]>;
 	/** Live dev-server state per task, feeding the dev control on the Kanban card. */
 	taskDevServers: Map<string, DevServerSummary>;
@@ -137,6 +143,7 @@ export const initialState: AppState = {
 	bellCounts: new Map(),
 	bellReasons: new Map(),
 	questionBells: new Map(),
+	offerBells: new Map(),
 	taskPorts: new Map(),
 	taskDevServers: new Map(),
 	taskResourceUsage: new Map(),
@@ -389,21 +396,17 @@ export type AppAction =
 	| { type: "removeProject"; projectId: string }
 	| { type: "updateProject"; project: Project }
 	| { type: "setLoading"; loading: boolean }
-	| { type: "addBell"; taskId: string; reason?: string; force?: boolean; questions?: boolean }
+	| { type: "addBell"; taskId: string; reason?: string; force?: boolean; source?: "question" | "offer" }
 	| { type: "clearBell"; taskId: string }
 	| { type: "removeBellReason"; taskId: string; reason: string }
+	| { type: "reconcileRestoredBells"; restored: BellMaps; activeTasks: Task[] }
 	| { type: "setPorts"; taskId: string; ports: PortInfo[] }
 	| { type: "clearPorts"; taskId: string }
 	| { type: "setDevServer"; summary: DevServerSummary }
 	| { type: "setResourceUsage"; taskId: string; usage: ResourceUsage }
 	| { type: "clearResourceUsage"; taskId: string };
 
-/**
- * Clear the attention badge (count + reason) for whichever task the given route
- * is now focused on. Returns the same map references untouched when there is
- * nothing to clear, so callers can spread them without forcing a re-render.
- */
-type BellMaps = Pick<AppState, "bellCounts" | "bellReasons" | "questionBells">;
+export type BellMaps = Pick<AppState, "bellCounts" | "bellReasons" | "questionBells" | "offerBells">;
 
 function withoutKey<V>(map: Map<string, V>, key: string): Map<string, V> {
 	if (!map.has(key)) return map;
@@ -412,17 +415,28 @@ function withoutKey<V>(map: Map<string, V>, key: string): Map<string, V> {
 	return next;
 }
 
+function dropBell<T extends BellMaps>(state: T, taskId: string): T {
+	if (!state.bellCounts.has(taskId) && !state.bellReasons.has(taskId) && !state.questionBells.has(taskId) && !state.offerBells.has(taskId)) return state;
+	return {
+		...state,
+		bellCounts: withoutKey(state.bellCounts, taskId),
+		bellReasons: withoutKey(state.bellReasons, taskId),
+		questionBells: withoutKey(state.questionBells, taskId),
+		offerBells: withoutKey(state.offerBells, taskId),
+	};
+}
+
+/**
+ * Clear the attention badge (count + reason) for whichever task the given route
+ * is now focused on. Returns the same map references untouched when there is
+ * nothing to clear, so callers can spread them without forcing a re-render.
+ */
 function clearBellForRoute(state: BellMaps, route: Route): BellMaps {
 	let focusedTaskId: string | null = null;
 	if (route.screen === "task") focusedTaskId = route.taskId;
 	else if (route.screen === "project" && route.activeTaskId) focusedTaskId = route.activeTaskId;
 
-	if (!focusedTaskId) return { bellCounts: state.bellCounts, bellReasons: state.bellReasons, questionBells: state.questionBells };
-	return {
-		bellCounts: withoutKey(state.bellCounts, focusedTaskId),
-		bellReasons: withoutKey(state.bellReasons, focusedTaskId),
-		questionBells: withoutKey(state.questionBells, focusedTaskId),
-	};
+	return focusedTaskId ? dropBell(state, focusedTaskId) : state;
 }
 
 /** Take the User questions share of a badge back off a task that left that column. */
@@ -465,7 +479,7 @@ function pushRoute(state: AppState, requested: Route, inherit = true, replace = 
 	const previous = state.routeHistory[state.historyIndex - 1];
 	// Replacing with the entry right before it collapses onto that entry instead of doubling it.
 	if (replace && previous && sameRoute(previous, route)) return stepHistory({ ...state, routeHistory: state.routeHistory.slice(0, state.historyIndex) }, state.historyIndex - 1);
-	const { bellCounts, bellReasons, questionBells } = clearBellForRoute(state, route);
+	const { bellCounts, bellReasons, questionBells, offerBells } = clearBellForRoute(state, route);
 	// Truncate any forward history beyond the current index, then push
 	const base = state.routeHistory.slice(0, replace ? state.historyIndex : state.historyIndex + 1);
 	base.push(route);
@@ -479,6 +493,7 @@ function pushRoute(state: AppState, requested: Route, inherit = true, replace = 
 		bellCounts,
 		bellReasons,
 		questionBells,
+		offerBells,
 		taskMru: bumpMru(state.taskMru, route),
 		currentProjectTasks: boardScopeKey(state.route) === boardScopeKey(route) ? state.currentProjectTasks : [],
 	};
@@ -495,7 +510,7 @@ function replaceRoute(state: AppState, route: Route): AppState {
 function stepHistory(state: AppState, newIndex: number): AppState {
 	if (newIndex < 0 || newIndex >= state.routeHistory.length) return state;
 	const route = state.routeHistory[newIndex];
-	const { bellCounts, bellReasons, questionBells } = clearBellForRoute(state, route);
+	const { bellCounts, bellReasons, questionBells, offerBells } = clearBellForRoute(state, route);
 	return {
 		...state,
 		route,
@@ -503,6 +518,7 @@ function stepHistory(state: AppState, newIndex: number): AppState {
 		bellCounts,
 		bellReasons,
 		questionBells,
+		offerBells,
 		taskMru: bumpMru(state.taskMru, route),
 		currentProjectTasks:
 			boardScopeKey(state.route) === boardScopeKey(route) ? state.currentProjectTasks : [],
@@ -763,49 +779,69 @@ function reduceBoard(state: AppState, action: AppAction): AppState {
 			bellCounts.set(action.taskId, (bellCounts.get(action.taskId) ?? 0) + 1);
 			// Only some badges carry a reason (`dev3 attention`, entering User questions).
 			const trimmed = action.reason?.trim();
-			const questionBells = action.questions && trimmed
+			const questionBells = action.source === "question" && trimmed
 				? new Map(state.questionBells).set(action.taskId, {
 					count: (state.questionBells.get(action.taskId)?.count ?? 0) + 1,
 					reason: trimmed,
 				})
 				: state.questionBells;
+			const offerBells = action.source === "offer" && trimmed
+				? new Map(state.offerBells).set(action.taskId, [...(state.offerBells.get(action.taskId) ?? []), trimmed])
+				: state.offerBells;
 			if (!trimmed) {
 				return { ...state, bellCounts };
 			}
 			const bellReasons = new Map(state.bellReasons);
-			// Keep reasons unique while moving repeated text to the newest position,
-			// then retain only the most recent MAX_ATTENTION_REASONS entries.
-			const nextList = [
-				...(bellReasons.get(action.taskId) ?? []).filter((reason) => reason !== trimmed),
-				trimmed,
-			].slice(-MAX_ATTENTION_REASONS);
-			bellReasons.set(action.taskId, nextList);
-			return { ...state, bellCounts, bellReasons, questionBells };
+			// Unique, a repeat moves to newest. The cap covers non-offer reasons only:
+			// offer ones are never stored, so they must not evict a stored one.
+			const reasons = [...(bellReasons.get(action.taskId) ?? []).filter((reason) => reason !== trimmed), trimmed];
+			const offered = offerBells.get(action.taskId) ?? [];
+			const evicted = new Set(reasons.filter((reason) => !offered.includes(reason)).slice(0, -MAX_ATTENTION_REASONS));
+			bellReasons.set(action.taskId, reasons.filter((reason) => !evicted.has(reason)));
+			return { ...state, bellCounts, bellReasons, questionBells, offerBells };
 		}
-		case "clearBell": {
-			if (!state.bellCounts.has(action.taskId) && !state.bellReasons.has(action.taskId)) return state;
-			return {
-				...state,
-				bellCounts: withoutKey(state.bellCounts, action.taskId),
-				bellReasons: withoutKey(state.bellReasons, action.taskId),
-				questionBells: withoutKey(state.questionBells, action.taskId),
-			};
-		}
+		case "clearBell":
+			return dropBell(state, action.taskId);
 		case "removeBellReason": {
 			// Withdraws one bell whose cause went away (an offer answered on another
 			// client), leaving every other bell on the task ringing.
-			const reasons = state.bellReasons.get(action.taskId);
 			const trimmed = action.reason.trim();
-			if (!reasons?.includes(trimmed)) return state;
+			const reasons = state.bellReasons.get(action.taskId) ?? [];
+			const offered = state.offerBells.get(action.taskId) ?? [];
+			const at = offered.indexOf(trimmed);
+			if (!reasons.includes(trimmed) && at < 0) return state;
+			const left = offered.filter((_, index) => index !== at);
 			const bellReasons = new Map(state.bellReasons);
-			const rest = reasons.filter((reason) => reason !== trimmed);
+			// Another offer with the same text may still be up: its reason stays.
+			const rest = left.includes(trimmed) ? reasons : reasons.filter((reason) => reason !== trimmed);
 			if (rest.length > 0) bellReasons.set(action.taskId, rest);
 			else bellReasons.delete(action.taskId);
 			const bellCounts = new Map(state.bellCounts);
 			const count = (bellCounts.get(action.taskId) ?? 1) - 1;
 			if (count > 0) bellCounts.set(action.taskId, count);
 			else bellCounts.delete(action.taskId);
-			return { ...state, bellCounts, bellReasons };
+			if (at < 0) return { ...state, bellCounts, bellReasons };
+			const offerBells = left.length > 0
+				? new Map(state.offerBells).set(action.taskId, left)
+				: withoutKey(state.offerBells, action.taskId);
+			return { ...state, bellCounts, bellReasons, offerBells };
+		}
+		case "reconcileRestoredBells": {
+			const active = new Map(action.activeTasks.map((task) => [task.id, task]));
+			const { restored } = action;
+			return [...restored.bellCounts.keys()].reduce((next, taskId) => {
+				// Cleared or raised since the restore: newer than this answer. A reasonless entry has no
+				// reference of its own, so any change to the counts skips it (`state`: before these drops).
+				const bare = !restored.bellReasons.has(taskId) && !restored.questionBells.has(taskId) && !restored.offerBells.has(taskId);
+				const untouched = (!bare || state.bellCounts === restored.bellCounts)
+					&& next.bellCounts.get(taskId) === restored.bellCounts.get(taskId)
+					&& next.bellReasons.get(taskId) === restored.bellReasons.get(taskId)
+					&& next.questionBells.get(taskId) === restored.questionBells.get(taskId)
+					&& next.offerBells.get(taskId) === restored.offerBells.get(taskId);
+				if (!untouched) return next;
+				const task = active.get(taskId);
+				return task ? dropQuestionBell(next, task) : dropBell(next, taskId);
+			}, state);
 		}
 		case "setPorts": {
 			const taskPorts = new Map(state.taskPorts);
@@ -856,5 +892,13 @@ export function canGoForward(state: AppState): boolean {
 }
 
 export function useAppState() {
-	return useReducer(reducer, initialState);
+	const store = useReducer(reducer, initialState, (state) => ({ ...state, ...readAttentionBadges(MAX_ATTENTION_REASONS) }));
+	const { bellCounts, bellReasons, questionBells, offerBells } = store[0];
+	// What this window last saved, at first the maps it started with: only what differs is written.
+	const baseline = useRef<BellMaps>(store[0]);
+	useEffect(() => {
+		const current = { bellCounts, bellReasons, questionBells, offerBells };
+		if (writeAttentionBadges(current, baseline.current)) baseline.current = current;
+	}, [bellCounts, bellReasons, questionBells, offerBells]);
+	return store;
 }

@@ -160,6 +160,8 @@ export interface Task {
 	/** A dev3 task's reasoning effort (`HarnessThinkingLevel`); absent = the account's default. Its own field, never in
 	 *  `configId`, which an older dev3 would then fail to parse and lose the approval mode with it. */
 	harnessThinkingLevel?: string | null;
+	/** A dev3 task's own token limits for its first chat, over the ones every chat shares (`harness-context-budget.json`). */
+	harnessContextBudget?: import("../harness-context-budget").HarnessContextBudget | null;
 	/** AWS profile entry picked for a Bedrock agent (see LaunchVariant). Persisted so
 	 *  Retry, respawn and recovery launch on the same AWS account. */
 	bedrockProfile?: string | null;

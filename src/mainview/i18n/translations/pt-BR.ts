@@ -23,6 +23,8 @@ import panes from "./pt-BR/panes";
 import tour from "./pt-BR/tour";
 import fileExplorer from "./pt-BR/fileExplorer";
 import harness from "./pt-BR/harness";
+import messageOffer from "./pt-BR/messageOffer";
+import userProfile from "./pt-BR/userProfile";
 
 const ptBR: TranslationRecord & Record<string, string> = {
 	...common,
@@ -49,6 +51,8 @@ const ptBR: TranslationRecord & Record<string, string> = {
 	...tour,
 	...fileExplorer,
 	...harness,
+	...messageOffer,
+	...userProfile,
 };
 
 export default ptBR;

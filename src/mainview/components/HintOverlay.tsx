@@ -216,7 +216,7 @@ function HintOverlay({ onExit }: HintOverlayProps) {
 				</span>
 			))}
 
-			<div className="absolute bottom-6 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-full border border-edge-active bg-overlay px-4 py-2 text-sm text-fg-2 shadow-2xl shadow-black/50">
+			<div className="absolute bottom-6 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-full border border-edge-active glass-float px-4 py-2 text-sm text-fg-2 shadow-2xl shadow-black/50">
 				<span className="flex items-center gap-1.5">
 					<kbd className={KBD}>a–z</kbd>
 					{t("hint.legend.jump")}

@@ -30,6 +30,8 @@ export function itemPanelId(taskId: string, itemId: string): string {
 export const ItemScopeContext = createContext<string | null>(null);
 
 export const storedItemScope = (messageId: string): string => `m:${messageId}`;
+/** The stored message an item scope names; empty for a live turn's. */
+export const messageIdOf = (scope: string | null | undefined): string => (scope?.startsWith("m:") ? scope.slice(2) : "");
 export const liveItemScope = (runId: string): string => `run:${runId}`;
 
 export function scopedItemId(scope: string | null, key: string): string {

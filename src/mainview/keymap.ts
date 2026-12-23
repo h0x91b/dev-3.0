@@ -54,7 +54,7 @@ export type ShortcutScope = "both" | "desktop" | "remote";
  * a combo because only one of them can be focused at a time — ⌘F is the terminal
  * search inside a terminal and the artifact search inside an artifact.
  */
-export type ShortcutConflictGroup = "app" | "terminal" | "artifact" | "file-preview" | "review-composer" | "harness-composer" | "media-viewer" | "agent-request";
+export type ShortcutConflictGroup = "app" | "terminal" | "artifact" | "file-preview" | "review-composer" | "harness-composer" | "harness-chat" | "media-viewer" | "agent-request";
 
 export interface ShortcutSpec {
 	/** Stable, unique id. Also the persistence key for a user override. */
@@ -243,9 +243,11 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 	// Shares ⌘F with the artifact search on purpose: its own group, because the two
 	// are modal overlays and only the open one is ever listening.
 	{ id: "file-preview-search", primary: [mod("KeyF")], descKey: "keymap.shortcut.filePreviewSearch", category: "view", conflictGroup: "file-preview" },
+	// Only while the reader is in a dev3 Agent chat, its message box included.
+	{ id: "harness-chat-search", primary: [mod("KeyF")], descKey: "keymap.shortcut.harnessChatSearch", category: "view", conflictGroup: "harness-chat" },
 	// Only the focused review composer listens, so it cannot shadow an app combo.
 	{ id: "review-comment-send", primary: [mod("Enter")], descKey: "keymap.shortcut.reviewCommentSend", category: "create", conflictGroup: "review-composer" },
-	// Only an empty dev3 composer listens (H8 item 8). Plain ↑ is the prompt history, ⇧↑ the effort step.
+	// Only an empty dev3 composer listens (H8 item 8). Plain ↑ is the prompt history, ⇧↑ selects text.
 	{ id: "harness-edit-last", primary: [{ code: "ArrowUp", mods: ["Alt", "Shift"] }], descKey: "keymap.shortcut.harnessEditLast", category: "create", conflictGroup: "harness-composer" },
 	// Only from the caret's first (↑) or last (↓) line of the dev3 composer, so multi-line text still moves the caret.
 	{ id: "harness-history-prev", primary: [{ code: "ArrowUp", mods: [] }], descKey: "keymap.shortcut.harnessHistoryPrev", category: "create", conflictGroup: "harness-composer" },
@@ -254,11 +256,9 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 	{ id: "harness-stash", primary: [{ code: "KeyS", mods: ["Ctrl"] }], descKey: "keymap.shortcut.harnessStash", category: "create", conflictGroup: "harness-composer" },
 	{ id: "harness-stop", primary: [], display: { mac: "Esc", other: "Esc" }, remappable: false, fixedReasonKey: "keymap.fixed.reserved", descKey: "keymap.shortcut.harnessStop", category: "create", conflictGroup: "harness-composer" },
 	// While the agent works: Enter steers it at its next step, Tab (with a draft) queues for after the run.
+	// With no run Tab sends like Enter; one id for both, so a remapped key keeps both jobs.
 	{ id: "harness-steer", primary: [], display: { mac: "↵", other: "Enter" }, remappable: false, fixedReasonKey: "keymap.fixed.composerSend", descKey: "keymap.shortcut.harnessSteer", category: "create", conflictGroup: "harness-composer" },
 	{ id: "harness-queue", primary: [{ code: "Tab", mods: [] }], descKey: "keymap.shortcut.harnessQueue", category: "create", conflictGroup: "harness-composer" },
-	// Steps the next message's effort through the model's own levels, clamped at both ends.
-	{ id: "harness-effort-up", primary: [{ code: "ArrowUp", mods: ["Shift"] }], descKey: "keymap.shortcut.harnessEffortUp", category: "create", conflictGroup: "harness-composer" },
-	{ id: "harness-effort-down", primary: [{ code: "ArrowDown", mods: ["Shift"] }], descKey: "keymap.shortcut.harnessEffortDown", category: "create", conflictGroup: "harness-composer" },
 	// A focused row of the "Up next" tray.
 	{ id: "harness-queue-move-up", primary: [{ code: "ArrowUp", mods: ["Alt"] }], descKey: "keymap.shortcut.harnessQueueMoveUp", category: "create", conflictGroup: "harness-composer" },
 	{ id: "harness-queue-flush-row", primary: [mod("Enter")], descKey: "keymap.shortcut.harnessQueueFlushRow", category: "create", conflictGroup: "harness-composer" },
@@ -399,6 +399,11 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 ];
 
 const BY_ID = new Map(APP_SHORTCUTS.map((s) => [s.id, s]));
+
+/** How many shortcuts the user changed. A saved override whose shortcut dev3 has since removed stays on disk, uncounted. */
+export function overrideCount(): number {
+	return APP_SHORTCUTS.filter((spec) => hasOverride(spec.id)).length;
+}
 
 export function shortcutById(id: string): ShortcutSpec | undefined {
 	return BY_ID.get(id);

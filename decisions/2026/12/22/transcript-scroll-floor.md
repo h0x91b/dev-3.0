@@ -19,10 +19,11 @@ Tool folding alone was tested with the same stream and is not the main cause: wi
 - Rows are keyed by message id only.
 - A reader's line is held by `reading-anchor.ts`: it remembers blocks by their top in the content, scrolls by how far they moved, and finds a replaced block again by its text. Browser anchoring is off (`overflow-anchor: none`), so nothing corrects twice.
 - A scroll event at the position the view itself set is not the reader. An upward wheel or drag stops the pull to the bottom for 150 ms, so streamed text cannot swallow it.
+- The user's own message is the one arrival that moves a reader: once the host accepts a composer send, the view goes to the newest message and follows it (`onSending` in `useChatWindow.ts`). Not when the message is only queued or refused, and not when the reader moved while the send was on its way.
 
 ## Risks
 - Holding a line measures the rows in view on each content change while the reader is up in the history.
-- A held block replaced by one with different text is lost; the next block in view is used.
+- A held block replaced by one with different text is lost; the next block in view is used, then its row, found by the stored messages it shows (`page-dev3-agent-chat-history`).
 - Text that changes height inside the view still moves what is below it: closing a streamed Markdown block changes its spacing by 10-20 px.
 
 ## Alternatives considered

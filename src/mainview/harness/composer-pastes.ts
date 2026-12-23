@@ -15,6 +15,9 @@ export function trayPaste(text: string): TrayPaste {
 	return { key: `paste-${++nextKey}`, text, lines: pastedLineCount(text) };
 }
 
+/** The same chip, in its place, holding an edited text. */
+export const editedPaste = (paste: TrayPaste, text: string): TrayPaste => ({ key: paste.key, text, lines: pastedLineCount(text) });
+
 /** Whether the prompt the host would build from the box and the tray is past the message limit, counted as it counts. */
 export const overMessageLimit = (typed: string, pastes: readonly { text: string }[]): boolean =>
 	composedPromptLength(typed.trim(), pastes.map((paste) => paste.text)) > MAX_MESSAGE_CHARS;

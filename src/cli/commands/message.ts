@@ -22,10 +22,16 @@ import {
 	AGENT_MESSAGE_HOLD_HUMAN_IDLE_SECONDS,
 	AGENT_MESSAGE_HOLD_IDLE_SECONDS,
 } from "../../shared/agent-message-hold-timing";
+import {
+	COORDINATOR_REMINDER_REQUIRED,
+	type ReplyReminderChoice,
+	readReplyReminderFlags,
+	replyReminderParams,
+} from "../../shared/reply-reminder";
 import { exitOnSenderError, readSenderFlag } from "./sender";
 
 const USAGE =
-	'Usage: dev3 message --subject "<what it is about>" "text" [--in <dur> | --at <hh:mm[Z|±hh:mm]>] [--task <id>] [--variant <i>] [--agent <handle>] [--json]\n' +
+	'Usage: dev3 message --subject "<what it is about>" "text" [--in <dur> | --at <hh:mm[Z|±hh:mm]>] [--task <id>] [--variant <i>] [--agent <handle>] [--remind-me-in <dur|never> [--remind-me-text "<private note>"]] [--json]\n' +
 	'       dev3 message --as-sender <id> --subject "<what it is about>" "text" [--task <id>] [--json]\n' +
 	'       dev3 message --to-sender <id> [--in-reply-to <message-id>] --subject "<what it is about>" "text" [--json]\n' +
 	"       dev3 message --list [--json] [--task <id>]   |   dev3 message --cancel <id> [--task <id>]";
@@ -92,6 +98,8 @@ function targetFlags(args: ParsedArgs): string {
 	if (args.flags.project && args.flags.project !== "true") parts.push(`--project ${args.flags.project}`);
 	if (args.flags.in && args.flags.in !== "true") parts.push(`--in ${args.flags.in}`);
 	if (args.flags.at && args.flags.at !== "true") parts.push(`--at ${args.flags.at}`);
+	const remind = args.flags["remind-me-in"];
+	if (remind && remind !== "true") parts.push(`--remind-me-in ${remind}`);
 	return parts.join(" ");
 }
 
@@ -137,6 +145,7 @@ export async function handleMessage(
 	if (isScheduledQueueCommand(args)) return handleScheduledQueue(args, socketPath, context);
 	rejectUnknownFlags(args, [
 		"task", "task-id", "project", "in", "at", "message", "variant", "subject", "agent", "json", "as-sender", "to-sender", "in-reply-to",
+		"remind-me-in", "remind-me-text",
 	]);
 	const json = "json" in args.flags;
 
@@ -157,11 +166,18 @@ export async function handleMessage(
 	if ("at" in args.flags && !hasAt) exitUsage("--at needs a time, e.g. --at 14:00.");
 	if (hasIn && hasAt) exitUsage("Use either --in or --at, not both.");
 
+	const reminder = readReplyReminderFlags(args.flags);
+	if (reminder.error) exitUsage(reminder.error);
+	const remind = reminder.choice;
+
 	const toSender = readSenderFlag(args, "to-sender", context);
+	if (toSender && remind) exitUsage("--to-sender cannot be combined with --remind-me-in: a reminder waits for an agent inside dev3.");
 	if (toSender) return replyToSender(args, socketPath, context, { senderId: toSender, text, subject, json, scheduled: hasIn || hasAt });
 	if ("in-reply-to" in args.flags) exitUsage("--in-reply-to only applies to a reply with --to-sender <id>.");
 	const asSender = readSenderFlag(args, "as-sender", context);
 	if (asSender && (hasIn || hasAt)) exitUsage("--as-sender cannot be combined with --in or --at: a sender's message is sent now or not at all.");
+	if (asSender && remind) exitUsage("--as-sender cannot be combined with --remind-me-in: a reminder goes to an agent inside dev3.");
+	if (remind && !remind.never && !context?.taskId) exitUsage("--remind-me-in only works from inside a task: the reminder goes to the agent that sends the message.");
 	if (asSender && "agent" in args.flags) exitUsage("--as-sender cannot be combined with --agent: a sender's message goes to the task's main agent.");
 
 	const rawTaskId = args.flags.task || args.flags["task-id"] || context?.taskId;
@@ -188,6 +204,7 @@ export async function handleMessage(
 	if (context?.taskId) params.sourceTaskId = context.taskId;
 	Object.assign(params, senderAgentParams(context));
 	if (asSender) params.asSender = asSender;
+	Object.assign(params, replyReminderParams(remind));
 
 	// Bare form → send immediately.
 	if (!hasIn && !hasAt) {
@@ -206,17 +223,22 @@ export async function handleMessage(
 			replyUnavailable?: string;
 			heldBehindPrompt?: boolean;
 			queuedForHarness?: boolean;
-		};
+			queuedInClaude?: boolean;
+			takenByClaude?: boolean;
+		} & ReminderOutcome;
 		const shortId = data.taskId.slice(0, 8);
 		const role = data.agentRole ? AGENT_ROLE_LABELS[data.agentRole] : undefined;
 		const recipient = data.paneId ? ` (${role ? `${role}, ` : ""}pane ${data.paneId})` : "";
 		process.stderr.write(replyUnavailableNotice(data.replyUnavailable));
+		const reminderLine = reportReminder(data, remind);
 		if (json) {
 			process.stdout.write(`${JSON.stringify({
 				status: data.status ?? "delivered",
+				...reminderVerdict(data, remind),
 				messageId: data.messageId ?? null,
 				...(data.heldBehindPrompt ? { heldBehindPrompt: true } : {}),
 				...(data.queuedForHarness ? { queuedForHarness: true } : {}),
+				...(data.queuedInClaude ? { queuedInClaude: true } : {}),
 			})}\n`);
 			if (data.status === "unconfirmed") process.exit(CLI_EXIT_CODE_DELIVERY_UNCONFIRMED);
 			return;
@@ -227,7 +249,7 @@ export async function handleMessage(
 		if (data.status === "unconfirmed") {
 			process.stdout.write(
 				`Message sent to task ${shortId}${recipient}, but delivery could not be confirmed${data.detail ? ` (${data.detail})` : ""}. ` +
-					`Check the task's terminal before sending it again.\n`,
+					`Check the task's terminal before sending it again.\n${reminderLine}`,
 			);
 			process.exit(CLI_EXIT_CODE_DELIVERY_UNCONFIRMED);
 		}
@@ -237,7 +259,7 @@ export async function handleMessage(
 			process.stdout.write(
 				`Message held for task ${shortId}${recipient}: the agent is showing a prompt (a permission menu, ` +
 					`a plan approval or a question), so nothing is typed into it. It is delivered after that prompt ` +
-					`is answered. Do not send it again.\n`,
+					`is answered. Do not send it again.\n${reminderLine}`,
 			);
 			return;
 		}
@@ -246,7 +268,18 @@ export async function handleMessage(
 				`Message queued for task ${shortId}: its harness agent answers it in its next turn, at once if it is ` +
 					`idle; while it works, the message steers the running turn at its next step. If the agent is waiting ` +
 					`for the user's answer to its question, it still gets the message, which never answers that question: ` +
-					`only the user does. Do not send it again.\n`,
+					`only the user does. Do not send it again.\n${reminderLine}`,
+			);
+			return;
+		}
+		if (data.takenByClaude) {
+			process.stdout.write(`Message delivered to task ${shortId}${recipient}: its Claude took it.\n${reminderLine}`);
+			return;
+		}
+		if (data.queuedInClaude) {
+			process.stdout.write(
+				`Message handed to task ${shortId}${recipient}: its Claude is working or shows a prompt and reads it at its ` +
+					`next step. Do not send it again.\n${reminderLine}`,
 			);
 			return;
 		}
@@ -256,7 +289,7 @@ export async function handleMessage(
 		process.stdout.write(
 			`Message queued for task ${shortId}${recipient}. It lands after ${AGENT_MESSAGE_HOLD_IDLE_SECONDS}s of quiet on that ` +
 				`pane — ${AGENT_MESSAGE_HOLD_HUMAN_IDLE_SECONDS}s if the user has been typing there, at once when they ` +
-				`press Enter — and anything else sent meanwhile arrives in the same turn.\n`,
+				`press Enter — and anything else sent meanwhile arrives in the same turn.\n${reminderLine}`,
 		);
 		return;
 	}
@@ -282,11 +315,12 @@ export async function handleMessage(
 	params.at = at.toISOString();
 	const resp = await requestWithVerdict(socketPath, "message.schedule", params, json, NOT_SCHEDULED);
 	if (!resp.ok) failWithVerdict(json, NOT_SCHEDULED, resp.error, "Failed to schedule message");
-	const data = resp.data as { taskId: string; pending: number; messageId?: string; replyUnavailable?: string };
+	const data = resp.data as { taskId: string; pending: number; messageId?: string; replyUnavailable?: string } & ReminderOutcome;
 	const shortTask = data.taskId.slice(0, 8);
 	process.stderr.write(replyUnavailableNotice(data.replyUnavailable));
+	const reminderLine = reportReminder(data, remind);
 	if (json) {
-		process.stdout.write(`${JSON.stringify({ status: "scheduled", messageId: data.messageId ?? null, at: at.toISOString() })}\n`);
+		process.stdout.write(`${JSON.stringify({ status: "scheduled", ...reminderVerdict(data, remind), messageId: data.messageId ?? null, at: at.toISOString() })}\n`);
 		return;
 	}
 	process.stdout.write(
@@ -296,6 +330,34 @@ export async function handleMessage(
 	if (data.messageId) {
 		process.stdout.write(`Id ${data.messageId.slice(0, 8)} — cancel with: dev3 message --cancel ${data.messageId.slice(0, 8)} --task ${shortTask}\n`);
 	}
+	process.stdout.write(reminderLine);
+}
+
+/** What the app did about `--remind-me-in`. All absent from an app older than the flag. */
+interface ReminderOutcome {
+	reminder?: { id: string; at?: string; startsOnDelivery?: boolean };
+	reminderError?: string;
+}
+
+const wantsReminder = (choice: ReplyReminderChoice | undefined) => choice !== undefined && !choice.never;
+
+/** The line confirming the reminder; a missing one is warned about on stderr, never as a failed send. */
+function reportReminder(data: ReminderOutcome, choice: ReplyReminderChoice | undefined): string {
+	if (!choice || choice.never) return "";
+	if (!data.reminder) {
+		const why = data.reminderError ?? "the running dev3 app is older than --remind-me-in";
+		process.stderr.write(`The message went through, but NO reminder was set (${why}). Do not send it again; wake yourself with dev3 message --in instead.\n`);
+		return "";
+	}
+	const { id, at } = data.reminder;
+	const when = at
+		? `${describeScheduledTime(new Date(at), Date.now())} (in ${formatCountdown(choice.delayMs)})`
+		: `${formatCountdown(choice.delayMs)} after the message is delivered`;
+	return `Reminder ${id.slice(0, 8)}: ${when}, once, unless that agent messages you first. Cancel it with: dev3 message --cancel ${id.slice(0, 8)}\n`;
+}
+
+function reminderVerdict(data: ReminderOutcome, choice: ReplyReminderChoice | undefined): Record<string, unknown> {
+	return wantsReminder(choice) ? { reminderId: data.reminder?.id ?? null, reminderAt: data.reminder?.at ?? null } : {};
 }
 
 /**
@@ -347,6 +409,7 @@ async function requestWithVerdict(
 function failWithVerdict(json: boolean, failed: Record<string, unknown>, error: string | undefined, fallback: string): never {
 	if (json) process.stdout.write(`${JSON.stringify({ ...failed, error: error ?? fallback })}\n`);
 	exitOnSenderError(error);
+	if (error?.startsWith(COORDINATOR_REMINDER_REQUIRED)) exitUsage(error);
 	exitError(error || fallback);
 }
 

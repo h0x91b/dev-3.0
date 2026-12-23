@@ -106,8 +106,8 @@ export function toolCopyText(name: string, args: Record<string, unknown>, result
 }
 
 interface CopyButtonProps {
-	/** What goes on the clipboard; a function is read at the click, so a long reply is joined only when copied. */
-	text: string | (() => string);
+	/** What goes on the clipboard; a function is read at the click, so a long reply is joined, or loaded, only when copied. */
+	text: string | (() => string | Promise<string>);
 	label: string;
 	testId?: string;
 	/** Extra classes, e.g. how the button shows on hover only. */

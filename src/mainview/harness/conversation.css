@@ -24,55 +24,11 @@
 	background-color: var(--chat-solid, rgb(var(--surface-raised) / 0.85));
 }
 
-/* The docked Inspector lets the app's own gradient through a light tint, so it shares the chat's backdrop. */
-[data-theme="dark"] .harness-dock {
-	background-color: rgb(var(--glass-header-rgb) / 0.3);
-}
-
-/* A drawer lies over the transcript: a dense fill keeps it legible even where the blur is not painted.
-   The prefixed property goes first: the minifier drops an unprefixed one that precedes it. */
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-	[data-theme="dark"] .harness-dock[data-drawer] {
-		background-color: rgb(var(--glass-column-rgb) / 0.9);
-		-webkit-backdrop-filter: blur(var(--glass-blur-column));
-		backdrop-filter: blur(var(--glass-blur-column));
-	}
-}
-
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-	[data-theme="dark"] .harness-dock[data-drawer] {
-		background-color: rgb(var(--surface-raised));
-	}
-}
-
-[data-theme="dark"] .harness-dock .harness-dock-bar {
-	background-color: transparent;
-	border-color: rgb(var(--glass-border-rgb) / var(--glass-border-column-alpha));
-}
-
-[data-theme="dark"] .harness-session-card {
-	background-color: rgb(var(--glass-card-rgb) / var(--glass-card-alpha));
-}
-
 /* WebKit can treat both the preference and its negation as unknown. */
 @media (prefers-reduced-transparency: reduce) {
 	[data-theme="dark"] .harness-chat {
 		--chat-solid: rgb(var(--surface-raised));
 		background-image: none;
-	}
-
-	[data-theme="dark"] :is(.harness-dock, .harness-dock[data-drawer], .harness-dock .harness-dock-bar) {
-		background-color: rgb(var(--surface-raised));
-		-webkit-backdrop-filter: none;
-		backdrop-filter: none;
-	}
-
-	[data-theme="dark"] .harness-dock .harness-dock-bar {
-		border-color: rgb(var(--border-default));
-	}
-
-	[data-theme="dark"] .harness-session-card {
-		background-color: rgb(var(--surface-base) / 0.5);
 	}
 }
 
@@ -113,8 +69,8 @@
 		inset 0 1px 0 rgb(var(--text-primary) / 0.06),
 		0 12px 28px -6px rgb(var(--dev3-shadow) / 0.45),
 		0 28px 56px -16px rgb(var(--dev3-shadow) / 0.5);
-	backdrop-filter: blur(22px) saturate(1.5);
 	-webkit-backdrop-filter: blur(22px) saturate(1.5);
+	backdrop-filter: blur(22px) saturate(1.5);
 }
 
 [data-theme="dark"] .usage-popover-foot {
@@ -214,4 +170,32 @@
 		opacity: 1;
 		transform: translateX(1px);
 	}
+}
+
+/* Streamdown draws a code block off screen as a 200px box and grows it once it comes into view, moving the line below. */
+.harness-chat .dev3-reply-md [data-streamdown="code-block"] {
+	content-visibility: visible !important;
+}
+
+/* A chat search's matches (chat-search-highlight.ts), painted without touching the rendered Markdown. */
+::highlight(dev3-chat-find) {
+	background-color: rgb(var(--diff-search-highlight-from) / 0.28);
+	color: rgb(var(--text-primary));
+}
+::highlight(dev3-chat-find-active) {
+	background-color: rgb(var(--diff-search-highlight-from) / 0.9);
+	color: rgb(var(--diff-search-highlight-ink));
+}
+
+.harness-search-mark {
+	border-radius: 0.125rem;
+	background-color: rgb(var(--diff-search-highlight-from) / 0.28);
+	color: rgb(var(--text-primary));
+}
+
+/* The match is in a pasted chip or in Markdown the reader does not see: the message itself is marked. */
+[data-chat-found] {
+	border-radius: 0.5rem;
+	outline: 2px solid rgb(var(--diff-search-highlight-from) / 0.7);
+	outline-offset: 4px;
 }

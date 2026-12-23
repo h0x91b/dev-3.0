@@ -1,5 +1,11 @@
 # The dev3 Agent's context cleanup stays on until a reading at its target
 
+Extended on 2026-12-22 by `decisions/2026/12/22/superseded-system-text-leaves-the-request.md`: a target under the system text and tool schemas pauses the cleanup at once.
+
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/chatgpt-astra-token-window.md`: a model may name its own target (`HarnessContextLimits.target`); half the soft limit stays the rule elsewhere.
+
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/harness-context-projection-after-edits.md`: with meter words version 7 the line right after a batch no longer predates it, it carries an estimate of the context after the edits. An estimate still never ends a cleanup.
+
 Superseded in part on 2026-12-22 by `decisions/2026/12/22/harness-agent-cannot-compact.md`: the compact tool and its guard are gone, the standing policy moved to `context_list`, and new lines use words version 6 (5 without naming compact). The cleanup itself is unchanged.
 
 ## Context

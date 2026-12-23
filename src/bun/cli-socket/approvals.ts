@@ -588,6 +588,7 @@ function launchReplyCommand(child: Task, requester: AgentMessageSource | Externa
 		},
 		fromProjectId: sender ? "" : (requester as AgentMessageSource).projectId ?? child.projectId,
 		quoted: "your message",
+		reminderChoice: !sender && (requester as AgentMessageSource).role === "coordinator",
 	});
 	return sender ? command.replace("dev3 message ", `dev3 message --as-sender ${sender.senderId} `) : command;
 }

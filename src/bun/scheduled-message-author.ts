@@ -241,6 +241,20 @@ export async function readPaneAgentIdentity(task: Task, paneId: string, options:
 	return agentInPane(task, paneId, root, await processTable(), options.generation === true);
 }
 
+/** The agent process running in `paneId`: its full command line and pid. Null when it cannot be read (always on Windows). */
+export async function paneAgentProcess(task: Task, paneId: string): Promise<{ command: string; pid: number } | null> {
+	if (process.platform === "win32") return null;
+	const root = await paneRoot(task, paneId);
+	if (!root) return null;
+	const table = await processTable();
+	if (!table.cmdlines.has(root.rootPid)) return null;
+	const pid = isHandedOverShell(table, root.rootPid)
+		? relaunchedAgentPid(task, paneId, table, root.rootPid)
+		: launchedAgentPid(task, paneId, table, root.rootPid);
+	const command = typeof pid === "number" ? table.cmdlines.get(pid) : undefined;
+	return typeof pid === "number" && command ? { command, pid } : null;
+}
+
 async function agentInPane(task: Task, paneId: string, root: PaneRoot, table: ProcessTable, withGeneration: boolean): Promise<AgentIdentity> {
 	if (!table.cmdlines.has(root.rootPid)) return unproven("unknown", "the process table could not be read");
 	if (isHandedOverShell(table, root.rootPid)) {

@@ -341,6 +341,8 @@ const settings = {
 	"settings.taskOpenModeDesc": "Cómo se abren las tareas activas al hacer clic en ellas. También afecta a Cmd+1..9: Vista dividida mantiene la vista de tarea, Pantalla completa cambia al tablero.",
 	"settings.taskOpenModeSplit": "Vista dividida (barra lateral + terminal)",
 	"settings.taskOpenModeFullscreen": "Pantalla completa (solo terminal)",
+	"settings.returnToBoardOnActiveTaskClick": "Volver al tablero al hacer clic en la tarea abierta",
+	"settings.returnToBoardOnActiveTaskClickDesc": "Desactiva esta opción para seguir escribiendo en la tarea si vuelves a hacer clic en ella en «Tareas activas».",
 	"settings.artifactPopup": "Abrir artefactos en una ventana emergente",
 	"settings.artifactPopupDesc": "Desactivado: un artefacto HTML se abre en un panel acoplado a la derecha del terminal de la tarea. Activado: se abre como una ventana emergente centrada sobre la tarea. Prueba la ventana emergente si el panel congela la app: es una presentación alternativa, no una solución a ese congelamiento.",
 	"settings.artifactPopupAutoEnabled": "Los artefactos ahora se abren en una ventana emergente. La sesión anterior dejó de responder con un artefacto abierto, así que dev3 cambió de modo: abre los ajustes de artefactos para volver atrás.",

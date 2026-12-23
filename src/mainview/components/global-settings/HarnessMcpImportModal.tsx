@@ -64,7 +64,7 @@ export default function HarnessMcpImportModal({ onCancel, onImported }: { onCanc
 
 	return (
 		<div
-			className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-4"
+			className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 glass-scrim p-4"
 			onMouseDown={(e) => {
 				if (e.target === e.currentTarget) onCancel();
 			}}
@@ -83,7 +83,7 @@ export default function HarnessMcpImportModal({ onCancel, onImported }: { onCanc
 						onCancel();
 					}
 				}}
-				className="bg-overlay border border-edge rounded-2xl shadow-2xl w-[36rem] max-w-full max-h-[calc(100vh-2rem)] overflow-y-auto p-6 space-y-4 outline-none"
+				className="glass-dialog border border-edge rounded-2xl shadow-2xl w-[36rem] max-w-full max-h-[calc(100vh-2rem)] overflow-y-auto p-6 space-y-4 outline-none"
 			>
 				<h2 id={`${ids}-title`} className="text-fg text-lg font-semibold">{t("harness.mcp.import.title")}</h2>
 				<p id={`${ids}-intro`} className="text-fg-2 text-sm">{t("harness.mcp.import.intro")}</p>

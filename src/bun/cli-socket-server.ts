@@ -2,13 +2,18 @@ import { existsSync, readdirSync, unlinkSync, mkdirSync } from "node:fs";
 import { CLI_FAILURE_WORKTREE_HALF_REMOVED, type CliRequest, type CliResponse } from "../shared/types";
 import { socketMetaPathFor } from "../shared/socket-meta";
 import { isCliEndpointHandle } from "../shared/cli-endpoint";
+import { setClaudeInboxEndpoint } from "./claude-inbox";
 import { DEV3_HOME } from "./paths";
 import { cliTransportFor, startCliListener } from "./cli-listener";
 import { agentHandlers } from "./cli-socket/agent-commands";
 import { automationHandlers } from "./cli-socket/automation-commands";
 import { boardMetadataHandlers } from "./cli-socket/board-metadata-commands";
 import { epicHandlers } from "./cli-socket/epic-commands";
+import { extensionHandlers } from "./cli-socket/extension-commands";
+import { userProfileCommandHandlers } from "./cli-socket/user-profile-commands";
 import { externalSenderHandlers } from "./cli-socket/external-sender-commands";
+import { claudeInboxHandlers } from "./cli-socket/claude-inbox-commands";
+import { claudeLifecycleHandlers } from "./cli-socket/claude-lifecycle-commands";
 import { hookMailboxHandlers } from "./cli-socket/hook-mailbox-commands";
 import { claudePromptHookHandlers } from "./cli-socket/claude-prompt-hook-commands";
 import { liveHandlers } from "./cli-socket/live-commands";
@@ -67,6 +72,8 @@ const handlers: Record<string, Handler> = {
 	...agentHandlers,
 	...hookMailboxHandlers,
 	...claudePromptHookHandlers,
+	...claudeInboxHandlers,
+	...claudeLifecycleHandlers,
 	...paneHandlers,
 	...boardMetadataHandlers,
 	...automationHandlers,
@@ -80,6 +87,8 @@ const handlers: Record<string, Handler> = {
 	...systemHandlers,
 	...taskHandlers,
 	...epicHandlers,
+	...extensionHandlers,
+	...userProfileCommandHandlers,
 	...projectSettingsHandlers,
 	...liveHandlers,
 	...taskWatchMemoryHandlers,
@@ -121,6 +130,7 @@ export function startSocketServer(): string {
 		handle: handleRequest,
 	});
 	socketPath = listener.endpoint;
+	setClaudeInboxEndpoint(socketPath);
 
 	log.info("CLI socket server started", {
 		path: socketPath,

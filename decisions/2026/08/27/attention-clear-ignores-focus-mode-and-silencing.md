@@ -1,6 +1,8 @@
 # `dev3 attention --clear` ignores Focus Mode and project silencing
 
 > Superseded in part on 2026-11-10 by `decisions/2026/11/10/needs-you-badge-real-attention-only.md`: terminal bells no longer light the badge, so there are no queued bells to drop.
+>
+> Superseded in part on 2026-12-22 by `decisions/2026/12/22/persist-attention-badges-in-localstorage.md`: the badge now persists in the renderer's localStorage.
 
 ## Context
 

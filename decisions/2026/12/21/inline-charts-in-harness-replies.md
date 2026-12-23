@@ -46,6 +46,16 @@ from declarative options; the chat had nothing comparable.
   data dev3 does not ship) show their source with the reason. The theme mirrors the Artifact's `dev3` theme and shell
   (`chartTheme`, `shellOption`), at the chat text scale, with motion off under reduced motion. ECharts loads lazily
   on the first chart and stays as one shared module; each chart disposes with its reply.
+- A chart takes the lane's width up to 60rem, and without a `height` one in proportion to it (300–440px at 100% text).
+  Both come from CSS, so the placeholder already has the final size. It cannot be fitted to its content like a code
+  frame: the canvas is absolute, and a wide pane's reply grid resets `min-width`, which left it as wide as its header.
+- **Expand** opens a chart over the whole window (`ExpandedChart.tsx`): a second live ECharts instance from the same
+  fence and the same `useEChart`, not a moved node or a picture, so the inline one never resizes. What the reader hid in
+  the legend or zoomed is carried in (`chart-view.ts`), not back. It is held app-wide, outside the reply, so it survives
+  a live row becoming the stored one, and it closes with its chat. In-app, not OS full screen: that API is missing on
+  iPhone. Text grows with the square root of the drawing, so long labels gain room too. In a tall narrow window
+  (`expanded-layout.ts`) a pie's names move to a list under it and category names wrap by whole words; ECharts' own
+  `overflow: "break"` counts Cyrillic as full-width and splits words. Mermaid has no Expand yet.
 - Both sit in one frame (`ChartFrame.tsx`: name, Source toggle, Copy) under their own error boundary. They are not
   reserved languages: `useHarnessCodeRenderers` makes them the end of the chain, so an extension the user installed
   and trusted for `mermaid`/`echarts` draws first, and a pass or crash lands on the built-in chart, not plain code.

@@ -1,3 +1,5 @@
+import { wrapAgentMessage } from "../../shared/agent-message-envelope";
+import { dev3AgentProofEnv } from "../harness-sender";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { Project, Task, CliRequest } from "../../shared/types";
 
@@ -463,6 +465,28 @@ describe("task.move — agent-initiated launch approval", () => {
 			// The launcher's --handoff-file text reaches the child's note.
 			launcherNote: "Report to Seq 1141 only.",
 		}));
+	});
+
+	it("hands a child started by a dev3 conversation the proven sender its reply command needs", async () => {
+		const target = makeTask();
+		const project = makeProject();
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.loadProjects).mockResolvedValue([project]);
+		vi.mocked(data.loadTasks).mockResolvedValue([target, { ...requester, agentId: "builtin-dev3", taskType: "coordinator" as const }]);
+		const pushFn = vi.fn();
+		vi.mocked(getPushMessage).mockReturnValue(pushFn);
+		vi.mocked(launchTaskWithAgentChoice).mockResolvedValue([{ ...target, status: "in-progress" as const }]);
+		const respPromise = handleRequest(moveRequest({
+			taskId: TARGET_ID, newStatus: "in-progress", projectId: "proj-1", sourceTaskId: REQUESTER_ID,
+			sourceDev3Proof: dev3AgentProofEnv(REQUESTER_ID).DEV3_AGENT_PROOF,
+		}));
+		await vi.waitFor(() => expect(pushFn).toHaveBeenCalled());
+		const [, payload] = pushFn.mock.calls[0] as [string, Record<string, unknown>];
+		resolveAgentRequest(payload.requestId as string, { approved: true, launch: { variants: [{ agentId: "builtin-claude", configId: "claude-auto", accountId: null }] } });
+		expect((await respPromise).ok).toBe(true);
+		const { source } = vi.mocked(deliverLaunchHandoff).mock.lastCall![0];
+		expect(source).toMatchObject({ seq: 3, dev3Agent: true, role: "coordinator" });
+		expect(wrapAgentMessage("note", source, "proj-1")).toContain("<reply-with>dev3 message --task seq:3 --subject");
 	});
 
 	it("defaults the launch to the requester's priority when the target has none, but keeps an explicit band", async () => {

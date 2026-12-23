@@ -1,12 +1,12 @@
-import { useState } from "react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { MAX_MESSAGE_CHARS, MAX_PROMPT_PASTES } from "../../shared/harness-conversation";
 import type { TranslationKey } from "../i18n";
 import { currentLocale, useT } from "../i18n";
 import { IMAGE_LIMITS, type TrayRefusal, imageSrc, type TrayImage } from "./composer-images";
 import type { TrayPaste, WindowRefusal } from "./composer-pastes";
 import { formatTokens, formatTokensDown } from "./composer-commands";
-import { PastedTextLabel } from "./MessagePastes";
-import { openAttachmentPreview, type PreviewItem } from "./AttachmentPreview";
+import { PastedTextLabel, pasteSize } from "./MessagePastes";
+import { openAttachmentPreview, type PreviewItem, takeParkedEdit } from "./AttachmentPreview";
 import { formatBytes } from "../utils/formatBytes";
 import { TRAY_REMOVE_ICON_TOUCH, TRAY_REMOVE_TOUCH, TRAY_GAP_TOUCH } from "./touch-target";
 
@@ -79,6 +79,9 @@ function TrayImageCard({ image, label, onOpen, onRemove }: { image: TrayImage; l
 	);
 }
 
+/** Enter still held from the editor's Save repeats on the card focus came back to: it must not open it again. */
+const ignoreHeldEnter = (event: KeyboardEvent) => event.repeat && event.key === "Enter" && event.preventDefault();
+
 /** The first lines of a paste, for the chip's tooltip. */
 const preview = (text: string) => (text.length > 300 ? `${text.slice(0, 300)}…` : text);
 
@@ -87,7 +90,9 @@ const preview = (text: string) => (text.length > 300 ? `${text.slice(0, 300)}…
  * stayed out and why, and warns when the chosen model cannot see images: pi would only swap each one for a note the
  * user never sees.
  */
-export function AttachmentTray({ images, pastes, refused, tooBig = null, blindModel, onRemoveImage, onRemovePaste }: {
+export function AttachmentTray({ conversation, images, pastes, refused, tooBig = null, blindModel, onRemoveImage, onRemovePaste, onEditPaste }: {
+	/** The chat the draft belongs to, as `data-conversation` names it. */
+	conversation: string;
 	images: readonly TrayImage[];
 	pastes: readonly TrayPaste[];
 	refused: readonly TrayRefusal[];
@@ -96,25 +101,53 @@ export function AttachmentTray({ images, pastes, refused, tooBig = null, blindMo
 	blindModel: string | null;
 	onRemoveImage: (key: string) => void;
 	onRemovePaste: (key: string) => void;
+	/** Puts an edited text in that paste's place; false when the draft no longer holds it, or is on its way out. */
+	onEditPaste: (key: string, text: string) => boolean;
 }) {
 	const t = useT();
-	if (images.length === 0 && pastes.length === 0 && refused.length === 0 && !tooBig) return null;
+	const list = useRef<HTMLUListElement>(null);
+	// The popup outlives the render that opened it: its Save must reach the draft as it is then.
+	const actions = useRef({ onEditPaste, onRemovePaste });
+	actions.current = { onEditPaste, onRemovePaste };
+	const pasteItem = (key: string, label: string, text: string): PreviewItem => ({
+		key: `tray:${key}`,
+		kind: "pasted",
+		label,
+		read: () => Promise.resolve(text),
+		edit: { save: (edited) => actions.current.onEditPaste(key, edited), remove: () => actions.current.onRemovePaste(key) },
+	});
 	// The draft's own bytes: nothing is read from the host before the message is sent.
 	const previews: PreviewItem[] = [
-		...pastes.map((paste, position): PreviewItem => ({ key: `tray:${paste.key}`, kind: "pasted", label: t("harness.pastedTextLabel", { n: String(position + 1) }), read: () => Promise.resolve(paste.text) })),
+		...pastes.map((paste, position) => pasteItem(paste.key, t("harness.pastedTextLabel", { n: String(position + 1) }), paste.text)),
 		...images.map((image, position): PreviewItem => ({ key: `tray:${image.key}`, kind: "image", label: t("harness.imageLabel", { n: String(position + 1) }), read: () => Promise.resolve(imageSrc(image)) })),
 	];
 	const open = (index: number) => (trigger: HTMLElement) => openAttachmentPreview(previews, index, trigger);
+	const resume = useRef(() => {});
+	resume.current = () => {
+		const edit = takeParkedEdit(conversation);
+		if (!edit) return;
+		const at = previews.findIndex((item) => item.key === edit.key);
+		const card = list.current?.querySelectorAll<HTMLElement>("[data-testid=harness-tray-open]")[at] ?? null;
+		// Its paste left the draft meanwhile: the edit still opens, says so on Save, and can be copied.
+		if (at < 0) openAttachmentPreview([pasteItem(edit.key.slice("tray:".length), edit.label, "")], 0, null, { edit, conversation });
+		else openAttachmentPreview(previews, at, card, { edit, conversation });
+	};
+	// An edit left open when the user went to another task opens again with this chat, once its tray is in place.
+	useEffect(() => {
+		const frame = requestAnimationFrame(() => resume.current());
+		return () => cancelAnimationFrame(frame);
+	}, [conversation]);
+	if (images.length === 0 && pastes.length === 0 && refused.length === 0 && !tooBig) return null;
 	return (
 		<div className="flex flex-col gap-1.5" data-testid="harness-attachment-tray">
 			{(images.length > 0 || pastes.length > 0) && (
-				<ul className={`flex flex-wrap gap-x-1.5 gap-y-3 ${TRAY_GAP_TOUCH}`} aria-label={t("harness.attachments")}>
+				<ul ref={list} className={`flex flex-wrap gap-x-1.5 gap-y-3 ${TRAY_GAP_TOUCH}`} aria-label={t("harness.attachments")}>
 					{pastes.map((paste, position) => {
 						const label = t("harness.pastedTextLabel", { n: String(position + 1) });
 						return (
-							<li key={paste.key} className={`${TRAY_CARD} ps-2`} title={preview(paste.text)} data-testid="harness-tray-paste">
-								<button type="button" onClick={(e) => open(position)(e.currentTarget)} aria-haspopup="dialog" aria-label={label} className={OPEN_IN_CARD} data-testid="harness-tray-open">
-									<PastedTextLabel lines={paste.lines} chars={paste.text.length} />
+							<li key={paste.key} className={`${TRAY_CARD} group/paste ps-2 transition-colors hover:border-accent/50`} title={preview(paste.text)} data-testid="harness-tray-paste">
+								<button type="button" onClick={(e) => open(position)(e.currentTarget)} aria-haspopup="dialog" onKeyDown={ignoreHeldEnter} tabIndex={0} aria-label={`${label}: ${pasteSize(t, paste.lines, paste.text.length)} · ${t("harness.pasteEdit")}`} className={OPEN_IN_CARD} data-testid="harness-tray-open">
+									<PastedTextLabel lines={paste.lines} chars={paste.text.length} name={pastes.length > 1 ? label : undefined} action={t("harness.pasteEdit")} />
 								</button>
 								<RemoveButton label={label} onClick={() => onRemovePaste(paste.key)} />
 							</li>

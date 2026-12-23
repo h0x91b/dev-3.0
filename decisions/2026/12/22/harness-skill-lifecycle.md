@@ -1,5 +1,7 @@
 # Skill lifecycle in the dev3 Agent: append a body once, evict it only with another cut
 
+> **Partly superseded by `decisions/2026/12/22/harness-context-choices.md`:** an Unload the user clicks in the Context tab evicts the text with their next message. The agent's own `skill_unload` still waits for a cut, as below.
+
 ## Context
 
 A dev3 Agent chat runs for days, and its cost rests on the provider's prompt cache, which holds only while each request starts with the previous one. The agent had no way to load a skill except `read`, so it re-read skills it still had, trusted a summary that merely named one, and could not let one go.

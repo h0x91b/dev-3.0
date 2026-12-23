@@ -33,6 +33,8 @@ export interface ConfirmOptions {
 	message: string;
 	confirmLabel: string;
 	cancelLabel?: string;
+	/** The title and message name something personal: streamer mode blurs both. */
+	personal?: boolean;
 	/** Style the confirm button as destructive (red). */
 	danger?: boolean;
 	/** Focus Cancel on open, so Enter or Space picks the safe answer. */
@@ -487,7 +489,7 @@ function ConfirmDialog({ pending, close, pager, width, onSubjectOpened }: Confir
 		// Above the artifact popup (z-70) and the help overlay (z-80): a confirmation
 		// raised from either must not open hidden behind the surface that asked for it.
 		<div
-			className={`fixed inset-0 z-[90] ${anchored ? "" : "flex items-center justify-center bg-black/50"}`}
+			className={`fixed inset-0 z-[90] ${anchored ? "" : "flex items-center justify-center bg-black/50 glass-scrim"}`}
 			onMouseDown={(e) => {
 				if (e.target !== e.currentTarget) return;
 				if (dismissOnBackdrop) close(false);
@@ -506,10 +508,10 @@ function ConfirmDialog({ pending, close, pager, width, onSubjectOpened }: Confir
 				data-confirm-panel
 				data-anchored={anchored || undefined}
 				style={anchored ? { top: popoverPos?.top ?? 0, left: popoverPos?.left ?? 0, visibility: popoverPos ? undefined : "hidden" } : undefined}
-				className={`bg-overlay border shadow-2xl max-w-[calc(100vw-2rem)] max-h-[calc(100vh-2rem)] overflow-y-auto outline-none ${
+				className={`border shadow-2xl max-w-[calc(100vw-2rem)] max-h-[calc(100vh-2rem)] overflow-y-auto outline-none ${
 					anchored
-						? "fixed w-[24rem] rounded-xl p-4 space-y-3"
-						: `rounded-2xl p-6 space-y-4 ${width ?? PANEL_WIDTHS[panelWidthRank(pending)]}`
+						? "glass-float fixed w-[24rem] rounded-xl p-4 space-y-3"
+						: `glass-dialog rounded-2xl p-6 space-y-4 ${width ?? PANEL_WIDTHS[panelWidthRank(pending)]}`
 				} ${
 					dangerTone
 						? "border-danger ring-2 ring-danger/30"
@@ -586,6 +588,7 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 }) {
 	const t = useT();
 	const mask = useProjectPrivacy().maskClass(pending.info?.projectId);
+	const textMask = pending.personal ? "streamer-private " : "";
 	const subjectTask = pending.info?.taskId && pending.info.projectId ? { taskId: pending.info.taskId, projectId: pending.info.projectId } : undefined;
 	// Re-prioritising the subject is a side edit, never an answer: the dialog stays open.
 	const [subjectPriority, changeSubjectPriority] = useTaskPriorityEditor(subjectTask, pending.info?.priority);
@@ -663,11 +666,11 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 					{pending.outcomeCards.kicker}
 				</div>
 			)}
-			<h2 id="confirm-dialog-title" className={`font-semibold ${dangerTone ? "text-danger" : "text-fg"} ${pending.outcomeCards ? "text-xl tracking-[-0.015em]" : anchored ? "text-sm" : "text-lg"}`}>
+			<h2 id="confirm-dialog-title" className={`${textMask}font-semibold ${dangerTone ? "text-danger" : "text-fg"} ${pending.outcomeCards ? "text-xl tracking-[-0.015em]" : anchored ? "text-sm" : "text-lg"}`}>
 				{renderTaskLinks(pending.title, taskLinks)}
 			</h2>
 			{pending.outcomeCards && (
-				<p className="text-fg-2 text-sm leading-relaxed whitespace-pre-line">{renderTaskLinks(pending.message, taskLinks)}</p>
+				<p className={`${textMask}text-fg-2 text-sm leading-relaxed whitespace-pre-line`}>{renderTaskLinks(pending.message, taskLinks)}</p>
 			)}
 			{pending.info && (
 				<TaskDialogSubjectCard
@@ -703,7 +706,7 @@ function ConfirmBody({ pending, close, answer, canAnswer, anchored, onSubjectOpe
 					<span className={`min-w-0 truncate font-mono text-fg-3 ${mask}`}>{pending.outcomeCards.statusValue}</span>
 				</div>
 			)}
-			{!pending.outcomeCards && <p className={`text-fg-2 leading-relaxed whitespace-pre-line ${anchored ? "text-xs" : "text-sm"}`}>{renderTaskLinks(pending.message, taskLinks)}</p>}
+			{!pending.outcomeCards && <p className={`${textMask}text-fg-2 leading-relaxed whitespace-pre-line ${anchored ? "text-xs" : "text-sm"}`}>{renderTaskLinks(pending.message, taskLinks)}</p>}
 			{deferredState.text !== null && (
 				<p
 					data-testid="confirm-deferred"

@@ -108,7 +108,7 @@ export default function ArtifactVersionPicker({ artifact, selected, onSelect }: 
 					role="listbox"
 					data-testid="artifact-version-list"
 					aria-label={t("artifactViewer.versions")}
-					className="fixed z-20 flex w-64 flex-col overflow-hidden rounded-lg border border-edge bg-overlay shadow-lg"
+					className="fixed z-20 flex w-64 flex-col overflow-hidden rounded-lg border border-edge glass-float shadow-lg"
 					style={{ left: spot?.left ?? 0, top: spot?.top ?? 0, visibility: spot ? undefined : "hidden" }}
 				>
 					<div className="max-h-72 overflow-y-auto py-1">

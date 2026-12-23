@@ -242,6 +242,11 @@ export interface GlobalSettings {
 	/** Inject the short agent protocol at launch instead of the full one. Off unless true; `DEV3_LEAN_PROTOCOL=1` also turns it on. */
 	leanAgentProtocol?: boolean;
 	/**
+	 * Compare the session events of dev3's Claude mod with the status hooks, in a local file. Moves no card. Off unless
+	 * true; no control in Settings until the comparison is accepted (`src/bun/claude-lifecycle-shadow.ts`).
+	 */
+	claudeLifecycleShadow?: boolean;
+	/**
 	 * Set the first time the user opens help mode. Until then the header's `?`
 	 * rests highlighted on the main screens — help mode is the product's only
 	 * teaching channel, so a user who never finds the button never learns
@@ -255,6 +260,7 @@ export interface GlobalSettings {
 	 */
 	completedTours?: string[];
 	taskOpenMode?: "split" | "fullscreen"; // how active tasks open when clicked
+	returnToBoardOnActiveTaskClick?: boolean; // enabled unless explicitly false
 	/** ⌘1–⌘9 address spaces and standalone projects in the dashboard's mixed order instead of projects. */
 	digitsFollowSpaces?: boolean;
 	/**

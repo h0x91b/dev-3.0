@@ -171,6 +171,7 @@ interface BehaviorSettingsSectionProps {
 	prOriginTaskLinkSupported: boolean;
 	onTaskSortOrderChange: (order: GlobalSettings["taskSortOrder"]) => void;
 	onTaskOpenModeChange: (mode: "split" | "fullscreen") => void;
+	onReturnToBoardOnActiveTaskClickToggle: (enabled: boolean) => void;
 	onTipsDisabledToggle: (disabled: boolean) => void;
 	onTipsReset: () => void;
 	/** Blank string = follow the localized built-in prompt. */
@@ -197,6 +198,7 @@ export default function BehaviorSettingsSection({
 	prOriginTaskLinkSupported,
 	onTaskSortOrderChange,
 	onTaskOpenModeChange,
+	onReturnToBoardOnActiveTaskClickToggle,
 	onTipsDisabledToggle,
 	onTipsReset,
 	onReviewModePromptChange,
@@ -416,6 +418,24 @@ export default function BehaviorSettingsSection({
 						</button>
 					))}
 				</div>
+			</div>
+			</SettingsEntry>
+
+			<SettingsEntry anchor="return-to-board-on-active-task-click">
+			<div>
+				<p className="block text-fg text-sm font-semibold mb-2">
+					{t("settings.returnToBoardOnActiveTaskClick")}
+				</p>
+				<p className="text-fg-3 text-sm mb-3">
+					{t("settings.returnToBoardOnActiveTaskClickDesc")}
+				</p>
+				<SettingsToggle
+					checked={globalSettings.returnToBoardOnActiveTaskClick !== false}
+					ariaLabel={t("settings.returnToBoardOnActiveTaskClick")}
+					onLabel={t("settings.on")}
+					offLabel={t("settings.off")}
+					onToggle={() => onReturnToBoardOnActiveTaskClickToggle(globalSettings.returnToBoardOnActiveTaskClick === false)}
+				/>
 			</div>
 			</SettingsEntry>
 

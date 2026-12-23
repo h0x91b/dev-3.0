@@ -48,6 +48,20 @@ describe("readHarnessImage", () => {
 	});
 });
 
+describe("answerHarnessQuestion", () => {
+	it("passes on picks, an option with a remark, or the user's words, and refuses an answer with none of them", async () => {
+		const answer = vi.spyOn(HarnessConversations.prototype, "answer").mockResolvedValue({ answered: true });
+		const send = (params: Record<string, unknown>) => harnessConversationHandlers.answerHarnessQuestion({ projectId: "p1", taskId: "t1", questionId: "q-1", ...params } as never);
+		await send({ picks: [{ options: [0] }] });
+		await send({ option: 1, text: "larger" });
+		await send({ option: 1 });
+		await send({ text: "neither" });
+		expect(answer.mock.calls.map((call) => call[3])).toEqual([{ picks: [{ options: [0] }] }, { option: 1, text: "larger" }, { option: 1 }, { text: "neither" }]);
+		await expect(send({ option: "1" })).rejects.toThrow(/names the question/);
+		answer.mockRestore();
+	});
+});
+
 describe("decideHarnessApproval", () => {
 	it("runs only on a literal true, and decides nothing without a binding (review 2577 N6, W4)", async () => {
 		const decide = vi.spyOn(HarnessConversations.prototype, "decide").mockResolvedValue({ decided: true });
@@ -62,6 +76,21 @@ describe("decideHarnessApproval", () => {
 		expect(await ask({ parkedAt: undefined })).toEqual({ decided: false });
 		expect(decide).toHaveBeenCalledTimes(3);
 		decide.mockRestore();
+	});
+});
+
+describe("getHarnessHistoryPage", () => {
+	const ask = (params: Record<string, unknown>) => harnessConversationHandlers.getHarnessHistoryPage({ projectId: "p1", taskId: "t1", sessionId: "s", limit: 20, ...params } as never);
+
+	it("reads only from a named place, and never more than a window holds", async () => {
+		const page = { status: "ok" as const, messages: [], hasOlder: false, hasNewer: false, runs: { starts: {}, stats: {} } };
+		const read = vi.spyOn(HarnessConversations.prototype, "history").mockResolvedValue(page);
+		for (const bad of [{ anchor: null }, { anchor: { before: 7 } }, { anchor: {} }, { anchor: { before: "m" }, sessionId: 1 }]) expect(await ask(bad)).toEqual({ status: "gone" });
+		expect(read).not.toHaveBeenCalled();
+		await ask({ anchor: { before: "m1", extra: true }, limit: 1e9 });
+		await ask({ anchor: { around: "m1" }, limit: -5 });
+		expect(read.mock.calls.map((call) => call.slice(2))).toEqual([["s", { before: "m1" }, 200], ["s", { around: "m1" }, 20]]);
+		read.mockRestore();
 	});
 });
 

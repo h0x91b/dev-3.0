@@ -1,19 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
-import type { HarnessMcpOverview, HarnessMcpServerView, HarnessMcpState, HarnessMcpTestResult } from "../../../shared/harness-mcp";
+import type { HarnessMcpDiscovery, HarnessMcpOverview, HarnessMcpServerView, HarnessMcpState, HarnessMcpTestResult } from "../../../shared/harness-mcp";
 import type { TFunction, TranslationKey } from "../../i18n";
 import { api } from "../../rpc";
 import { confirm } from "../../confirm";
 import { toast } from "../../toast";
+import { MCP_SETTINGS_ANCHOR } from "../../harness/mcp-settings";
 import { isRemote } from "../../utils/platform";
 import HarnessMcpConsentModal from "./HarnessMcpConsentModal";
 import HarnessMcpImportModal from "./HarnessMcpImportModal";
 import HarnessMcpServerModal from "./HarnessMcpServerModal";
-import { mcpSourceLine, mcpTargetLine } from "./harness-mcp-lines";
+import { MCP_IMPORT_APP_NAMES, mcpSourceLine, mcpTargetLine } from "./harness-mcp-lines";
 import SettingsEntry from "./SettingsEntry";
 import SettingsSection from "./SettingsSection";
 import SettingsToggle from "./SettingsToggle";
-
-export const MCP_SETTINGS_ANCHOR = "harness-mcp-servers";
 
 const PRESS = "transition-[color,background-color,transform] duration-150 ease-out motion-safe:active:scale-[0.96]";
 const SECONDARY = `px-3 py-1.5 text-sm rounded-lg border border-edge text-fg hover:bg-raised-hover disabled:opacity-50 ${PRESS}`;
@@ -57,6 +56,17 @@ export default function HarnessMcpSection({ t }: { t: TFunction }) {
 		void refresh();
 	}, [refresh]);
 
+	const [discovery, setDiscovery] = useState<HarnessMcpDiscovery | null>(null);
+	// Read again whenever dev3's own list changes: an imported server is no longer "not added".
+	useEffect(() => {
+		if (remote || !overview) return;
+		let live = true;
+		api.request.discoverHarnessMcpServers().then((next) => live && setDiscovery(next), () => {});
+		return () => {
+			live = false;
+		};
+	}, [remote, overview]);
+
 	const run = useCallback(async (action: () => Promise<unknown>) => {
 		setBusy(true);
 		try {
@@ -95,6 +105,7 @@ export default function HarnessMcpSection({ t }: { t: TFunction }) {
 	}, [run, t]);
 
 	const servers = overview?.servers ?? [];
+	const importable = (discovery?.found ?? []).some((server) => !server.added && !server.unsupported);
 
 	return (
 		<SettingsSection title={t("harness.mcp.title")} description={t("harness.mcp.desc")}>
@@ -128,6 +139,7 @@ export default function HarnessMcpSection({ t }: { t: TFunction }) {
 							))}
 						</ul>
 					)}
+					{!remote && <FoundServers t={t} discovery={discovery} importable={importable} busy={busy} onImport={() => setImporting(true)} />}
 					{remote ? (
 						<p className="text-fg-muted text-xs" data-testid="harness-mcp-remote">{t("harness.mcp.remoteNote")}</p>
 					) : (
@@ -135,9 +147,12 @@ export default function HarnessMcpSection({ t }: { t: TFunction }) {
 							<button type="button" disabled={busy} onClick={() => setEditing({ server: null })} data-testid="harness-mcp-add" className={SECONDARY}>
 								{t("harness.mcp.add")}
 							</button>
-							<button type="button" disabled={busy} onClick={() => setImporting(true)} data-testid="harness-mcp-import" className={GHOST}>
-								{t("harness.mcp.import")}
-							</button>
+							{/* One way in: servers found above bring their own button. */}
+							{!importable && (
+								<button type="button" disabled={busy} onClick={() => setImporting(true)} data-testid="harness-mcp-import" className={GHOST}>
+									{t("harness.mcp.import")}
+								</button>
+							)}
 						</div>
 					)}
 				</div>
@@ -184,6 +199,35 @@ export default function HarnessMcpSection({ t }: { t: TFunction }) {
 				/>
 			)}
 		</SettingsSection>
+	);
+}
+
+/** Servers other apps on this computer have set up: names only, read from their settings; nothing starts from here. */
+function FoundServers({ t, discovery, importable, busy, onImport }: { t: TFunction; discovery: HarnessMcpDiscovery | null; importable: boolean; busy: boolean; onImport: () => void }) {
+	const found = (discovery?.found ?? []).filter((server) => !server.added);
+	const unreadable = discovery?.unreadable ?? [];
+	if (found.length === 0 && unreadable.length === 0) return null;
+	return (
+		<div className="rounded-xl border border-edge px-4 py-2.5" data-testid="harness-mcp-discovered">
+			{found.length > 0 && (
+				<>
+					<div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+						<h4 className="text-fg text-sm font-semibold">{t("contextPanel.mcp.foundTitle")}</h4>
+						{importable && <button type="button" disabled={busy} onClick={onImport} className={SECONDARY} data-testid="harness-mcp-discovered-import">{t("harness.mcp.found.choose")}</button>}
+					</div>
+					<ul className="mt-1">
+						{found.map((server) => (
+							<li key={`${server.app}\u0000${server.name}`} className="flex flex-wrap items-baseline gap-x-2 py-0.5 text-sm">
+								<span className="min-w-0 break-words text-fg">{server.name}</span>
+								<span className="text-fg-3 text-xs">{[MCP_IMPORT_APP_NAMES[server.app], server.unsupported && t("contextPanel.mcp.cantRun")].filter(Boolean).join(" · ")}</span>
+							</li>
+						))}
+					</ul>
+					<p className="mt-1 text-fg-3 text-xs text-pretty">{t("contextPanel.mcp.foundNote")}</p>
+				</>
+			)}
+			{unreadable.length > 0 && <p className="text-fg-3 text-xs text-pretty">{t("contextPanel.mcp.unreadable", { apps: unreadable.map((app) => MCP_IMPORT_APP_NAMES[app]).join(", ") })}</p>}
+		</div>
 	);
 }
 

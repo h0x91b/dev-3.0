@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { HarnessTranscriptMessage } from "../../../shared/harness-conversation";
 import { clipToolArgs, fitTranscriptBudget, SHORTENED_LIMIT, TRANSCRIPT_BODY_BUDGET, THINKING_LIMIT, TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "../tool-view";
-import { ASK_USER_BATCH_REASON, CANCELLED_TOOL_REASON } from "../turn";
+import { LEGACY_ASK_USER_BATCH_REASON, LEGACY_ASK_USER_SHOWN } from "../ask-user";
+import { tokensOf } from "../context-tokens";
+import { CANCELLED_TOOL_REASON } from "../turn";
 import { QUESTION_NOTE_TYPE } from "../question-note";
 import { APPROVAL_MESSAGE_TYPE, CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, NEVER_ASKED_REASON, PARKED_BATCH_REASON, PARKED_REASON, TOOL_REPLACED_REASON } from "../approvals";
 import { collapseSkillCommand, findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript as readPage, readHarnessTranscriptFile, readHarnessUsage, readUserMessageImage, readUserMessageText, subagentFileIn, withoutQuestionCuts } from "../transcript";
@@ -401,7 +403,7 @@ describe("toolResultView: the whole text's line count (parity slice 7)", () => {
 describe("toolResultView: calls dev3 held back (review 2576 N1)", () => {
 	const result = (text: string) => ({ content: [{ type: "text", text }] });
 	it("marks a call the batch rule or a cancel kept from running as not run, and nothing else", () => {
-		expect(toolResultView(result(ASK_USER_BATCH_REASON), true).notRun).toBe(true);
+		expect(toolResultView(result(LEGACY_ASK_USER_BATCH_REASON), true).notRun).toBe(true);
 		expect(toolResultView(result(CANCELLED_TOOL_REASON), true).notRun).toBe(true);
 		expect(toolResultView(result(PARKED_REASON), true).notRun).toBe(true);
 		expect(toolResultView(result(PARKED_BATCH_REASON), true).notRun).toBe(true);
@@ -453,7 +455,7 @@ describe("withoutQuestionCuts (review 2576 B1)", () => {
 		id: "a1",
 		at: "",
 		role: "assistant",
-		blocks: [{ kind: "tool", id: "q", name: "ask_user", args: { question: "Which?" }, result: { text: "shown", isError } }],
+		blocks: [{ kind: "tool", id: "q", name: "ask_user", args: { question: "Which?" }, result: { text: LEGACY_ASK_USER_SHOWN, isError } }],
 	});
 	const cut: HarnessTranscriptMessage = { id: "a2", at: "", role: "assistant", blocks: [], stopped: true };
 
@@ -461,6 +463,10 @@ describe("withoutQuestionCuts (review 2576 B1)", () => {
 		expect(withoutQuestionCuts([asked(), cut])).toEqual([asked()]);
 		// A question that failed asked nothing: a stop after it is the user's.
 		expect(withoutQuestionCuts([asked(true), cut])).toEqual([asked(true), cut]);
+		// Today a turn goes on after its question, so an aborted message after one is a real stop.
+		const pending = asked();
+		if (pending.role === "assistant" && pending.blocks[0].kind === "tool") pending.blocks[0].result = { text: "Asked: question q-1 is pending", isError: false };
+		expect(withoutQuestionCuts([pending, cut])).toHaveLength(2);
 		expect(withoutQuestionCuts([{ id: "u", at: "", role: "user", text: "hi" }, cut])).toHaveLength(2);
 		expect(withoutQuestionCuts([asked(), { ...cut, blocks: [{ kind: "text", text: "partial" }] }])).toHaveLength(2);
 		expect(withoutQuestionCuts([asked(), { ...cut, error: "boom" }])).toHaveLength(2);
@@ -471,7 +477,7 @@ describe("withoutQuestionCuts (review 2576 B1)", () => {
 			header,
 			user("u1", null, "set it up"),
 			assistant("a1", "u1", [{ type: "toolCall", id: "q", name: "ask_user", arguments: { question: "Which?", options: ["a", "b"] } }], { stopReason: "toolUse" }),
-			JSON.stringify({ type: "message", id: "r", parentId: "a1", timestamp: at(3), message: { role: "toolResult", toolCallId: "q", content: [{ type: "text", text: "shown" }] } }),
+			JSON.stringify({ type: "message", id: "r", parentId: "a1", timestamp: at(3), message: { role: "toolResult", toolCallId: "q", content: [{ type: "text", text: LEGACY_ASK_USER_SHOWN }] } }),
 			assistant("a2", "r", [], { stopReason: "aborted" }, 4),
 		]);
 		expect((await readHarnessTranscript(dir, SESSION)).map((message) => message.id)).toEqual(["u1", "a1"]);
@@ -513,6 +519,14 @@ it("keeps dev3's crash continuation in order without treating a matching prompt 
 	const messages = await readHarnessTranscript(dir, SESSION);
 	expect(messages.map((message) => message.role)).toEqual(["user", "crash-continuation", "assistant"]);
 	expect(messages[1]).toEqual({ id: "n", at: at(2), role: "crash-continuation", blocks: [{ kind: "text", text: content }] });
+});
+
+it("shows the user which images a refusal left out, in order", async () => {
+	const note = { type: "custom_message", customType: "dev3-images-left-out", timestamp: at(2), content: "dev3: left out", details: { provider: "p", model: "m", images: ["k"], attached: 1, returned: 0, toolImages: false } };
+	const dir = session([header, user("u1", null, "look"), JSON.stringify({ ...note, id: "n", parentId: "u1" }), assistant("a", "n", [{ type: "text", text: "Done" }])]);
+	const messages = await readHarnessTranscript(dir, SESSION);
+	expect(messages.map((message) => message.id)).toEqual(["u1", "n", "a"]);
+	expect(messages[1]).toEqual({ id: "n", at: at(2), role: "images-left-out", attached: true, returned: false, toolImages: false, tooMany: false, blocks: [{ kind: "text", text: "dev3: left out" }] });
 });
 
 describe("compaction and skill commands in the transcript (H8 item 6)", () => {
@@ -567,6 +581,16 @@ describe("readHarnessUsage (/usage)", () => {
 		expect((await readHarnessUsage(compacted, SESSION)).contextTokens).toBeNull();
 		const failed = session([header, user("u1", null, "One"), assistant("a1", "u1", [{ type: "text", text: "x" }], usage(500, 5, 0, 0)), user("u2", "a1", "Two"), assistant("a2", "u2", [], { stopReason: "error", errorMessage: "boom", ...usage(0, 0, 0, 0) })]);
 		expect((await readHarnessUsage(failed, SESSION)).contextTokens).toBe(505);
+	});
+
+	it("reads the newest recorded limits in tokens, and none from an entry that names no window", async () => {
+		const limits = (id: string, parentId: string, data: object) => JSON.stringify({ type: "custom", customType: "dev3-context-limits", id, parentId, timestamp: at(1), data });
+		const old = limits("l1", "u1", { soft: 0.8, compactsAt: 0.94, repeat: true });
+		const read = async (...lines: string[]) => (await readHarnessUsage(session([header, user("u1", null, "One"), ...lines]), SESSION)).limits;
+		expect(await read(old)).toBeUndefined();
+		expect(await read(old, limits("l2", "l1", { soft: 350 / 600, compactsAt: 400 / 600, target: 160 / 600, window: 600_000 }))).toEqual({ window: 600_000, cleanupAt: 350_000, compactAt: 400_000 });
+		// A later turn on another model: its entry has no window, so no older one is shown.
+		expect(await read(limits("l1", "u1", { soft: 0.5, compactsAt: null, window: 600_000 }), limits("l2", "l1", { soft: 0.8, compactsAt: 0.94 }))).toBeUndefined();
 	});
 
 	it("is empty with no session file", async () => {
@@ -852,6 +876,7 @@ describe("the agent's own context edits (H10c)", () => {
 	const edit = (id: string, parentId: string, targetId: string, replacement: string | null) =>
 		JSON.stringify({ type: "context_edit", id, parentId, timestamp: at(4), targetId, replacement: replacement === null ? null : { content: [{ type: "text", text: replacement }] } });
 	const big = "x".repeat(400);
+	const BIG = tokensOf(big);
 	const edited = () =>
 		session([
 			header,
@@ -882,8 +907,8 @@ describe("the agent's own context edits (H10c)", () => {
 	});
 
 	it("sums what the edits freed in the usage, each entry once by its newest edit", async () => {
-		// r1: 100 tokens to "short" (2) frees 98; a2 frees its 2; r2 frees all 100 (its earlier shortening is superseded).
-		expect((await readHarnessUsage(edited(), SESSION)).freedTokens).toBe(200);
+		// r1 to "short", then a2 and r2 whole (r2's earlier shortening is superseded).
+		expect((await readHarnessUsage(edited(), SESSION)).freedTokens).toBe(BIG - tokensOf("short") + tokensOf([{ type: "text", text: "t" }, { type: "toolCall", name: "read", arguments: {} }]) + BIG);
 	});
 
 	// Review 2691 W1: pi omits a failed attempt and its results with the same null edit, right after them, before it retries:
@@ -923,8 +948,8 @@ describe("the agent's own context edits (H10c)", () => {
 	it.each(["aborted", "error", "stop"])("marks and counts the agent's own drop of a reply that ended with %s", async (stopReason) => {
 		const { dropped, freed } = await markedAndFreed(droppedByAgent(stopReason));
 		expect(dropped).toBe(true);
-		// The 100-token result goes with its reply.
-		expect(freed).toBeGreaterThanOrEqual(100);
+		// The result goes with its reply.
+		expect(freed).toBeGreaterThanOrEqual(tokensOf(big));
 	});
 });
 
@@ -1048,8 +1073,10 @@ describe("the context the agent's edits freed since the newest reply (live meter
 	const edit = (id: string, parentId: string, targetId: string, replacement: string | null) =>
 		JSON.stringify({ type: "context_edit", id, parentId, timestamp: at(4), targetId, replacement: replacement === null ? null : { content: [{ type: "text", text: replacement }] } });
 	const call = (id: string, name = "read") => ({ type: "toolCall", id, name, arguments: {} });
-	// 100 tokens each by the tools' count (400 chars), a 10-token reply text.
 	const big = "x".repeat(400);
+	const BIG = tokensOf(big);
+	const SHORTENED = BIG - tokensOf("short");
+	const A2 = tokensOf([{ type: "text", text: "y".repeat(40) }, call("c2")]);
 	const before = [
 		header,
 		user("u1", null, "Go"),
@@ -1060,7 +1087,7 @@ describe("the context the agent's edits freed since the newest reply (live meter
 		assistant("a3", "r2", [call("c3", "context_edit")], measured(5_000)),
 		result("x3", "a3", "c3", "Queued 3 edits"),
 	];
-	// The batch a3 asked for, committed at its step's end: r1 shortened (frees 98), a2 dropped with r2 (10 + 2 + 100).
+	// The batch a3 asked for, committed at its step's end: r1 shortened, a2 dropped with r2.
 	const batch = [edit("e1", "x3", "r1", "short"), edit("e2", "e1", "a2", null), edit("e3", "e2", "r2", null)];
 	const read = async (lines: string[]) => {
 		const usage = await readHarnessUsage(session(lines), SESSION);
@@ -1074,8 +1101,15 @@ describe("the context the agent's edits freed since the newest reply (live meter
 	it("counts a committed batch against the reply that measured the context", async () => {
 		const { contextTokens, contextFreed } = await read([...before, ...batch]);
 		expect(contextTokens).toBe(5_000);
-		// a2's text and call: 40 + "read{}".length = 46 chars, 12 tokens.
-		expect(contextFreed).toBe(98 + 12 + 100);
+		expect(contextFreed).toBe(SHORTENED + A2 + BIG);
+	});
+
+	it("adds the old meter lines the next request left out, and nothing of them once a reply measured it", async () => {
+		const stamp = (cut?: unknown) => JSON.stringify({ type: "custom", customType: "dev3-meter-stamp", id: "s1", parentId: "e3", timestamp: at(5), data: { text: "time 09:00:00 · turn 1s", day: "2026-12-22", turnAt: 1, size: 9, ...(cut ? { cut } : {}) } });
+		expect((await read([...before, ...batch, stamp({ from: "r1", tokens: 700 })])).contextFreed).toBe(SHORTENED + A2 + BIG + 700);
+		expect((await read([...before, ...batch, stamp()])).contextFreed).toBe(SHORTENED + A2 + BIG);
+		const measuredAgain = assistant("a4", "s1", [{ type: "text", text: "done" }], measured(4_000));
+		expect(await read([...before, ...batch, stamp({ from: "r1", tokens: 700 }), measuredAgain])).toEqual({ contextTokens: 4_000, contextFreed: 0 });
 	});
 
 	it("adds a later edit while the next usage is withheld, each entry once, from its size at the measure", async () => {
@@ -1087,13 +1121,12 @@ describe("the context the agent's edits freed since the newest reply (live meter
 			result("x4", "a4", "c4", "Nothing was edited"),
 			assistant("a5", "x4", [call("c5", "context_edit")], withheld),
 			result("x5", "a5", "c5", "Queued 2 edits"),
-			// r1 dropped after its shortening: 100 freed in all, not 98 + 2. x4 is newer than the measure: never counted in it.
+			// r1 dropped after its shortening: freed once, whole. x4 is newer than the measure: never counted in it.
 			edit("e4", "x5", "a1", null),
 			edit("e5", "e4", "r1", null),
 			edit("e6", "e5", "x4", "x"),
 		];
-		// a1's call ("read{}") is 2 tokens.
-		expect(await read(lines)).toEqual({ contextTokens: 5_000, contextFreed: 100 + 12 + 100 + 2 });
+		expect(await read(lines)).toEqual({ contextTokens: 5_000, contextFreed: BIG + A2 + BIG + tokensOf([call("c1")]) });
 	});
 
 	it("drops the estimate once a reply measures the context again, so nothing is taken off twice", async () => {

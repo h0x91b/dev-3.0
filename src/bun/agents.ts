@@ -38,7 +38,9 @@ import { resolveCopilotHome } from "./copilot-config";
 import { loadSettings, saveSettings } from "./settings";
 import { getCodexProfileForCurrentUiTheme, getCodexThemeForCurrentUiTheme } from "./theme-state";
 import { ensureClaudeStatusLineSettings } from "./rate-limit-monitor";
-import { ensureAgentSystemPromptFile } from "./agent-system-prompt-file";
+import { ensureAgentSystemPromptFile, profilePromptFileName } from "./agent-system-prompt-file";
+import { loadProfileSection } from "./user-profile-store";
+import { WINDOWS_COMMAND_LINE_LIMIT } from "../shared/agent-command-line-budget";
 import { leanProtocolReference, leanSkillBodyFor, skillBodyFor, withSharedFolderNotice, type SkillFamily } from "../shared/agent-skill-content";
 import { claudeAccountDir, claudeAccountForConfigDir, claudeAccountRegistered, claudeAccountSignedIntoDir, effectiveAccountId, claudeTranscriptConfigDir, getActiveClaudeConfigDir, getActiveClaudeSessionEnv, getClaudeAccountUserEnv, getActiveAgentDirSessionEnv, getActiveAgySessionEnv, getActiveCodexSessionEnv, isClaudeBackendKey, listClaudeAccountDirs, isLinkedClaudeSlot, otherAccountsEnvCleanup } from "./agent-accounts";
 import { AGY_ACCOUNT_ENV_KEYS, ENV_UNSET, claudeModelFamily, isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../shared/agent-accounts";
@@ -52,7 +54,8 @@ import { writeCodexModelCatalog } from "./codex-model-catalog";
 import { loadModelCatalog } from "./model-catalog-store";
 import { ensureModelSidecar, preflightModelRoles } from "./model-sidecar";
 import { trustedAgyBinary } from "./agy-workspace-trust";
-import { CLAUDE_SKILL_BODY, CLAUDE_SKILL_NAMES, CODEX_SKILL_BODY, GENERIC_SKILL_BODY, installClaudeConfigDir } from "./agent-skills";
+import { CLAUDE_SKILL_NAMES } from "../shared/dev3-skill-names";
+import { CLAUDE_SKILL_BODY, CODEX_SKILL_BODY, GENERIC_SKILL_BODY, installClaudeConfigDir } from "./agent-skills";
 import { claudeLoginGitState, excludeClaudeRuntimeState, excludeDev3CreatedClaudeSettings, isGitTracked, noticeClaudeFolderFallback, type ClaudeFolderFallbackTarget } from "./claude-config-git";
 import { launchClaudeConfigLocation, pinnedClaudeConfigDir } from "../shared/claude-config-dir";
 import { rememberPinnedClaudeConfigDir } from "./claude-config-dirs";
@@ -651,6 +654,8 @@ export interface CommandOptions {
 	skipSystemPrompt?: boolean;
 	/** Global `leanAgentProtocol` setting, read by the async launch path. The env flag still applies on top. */
 	leanProtocol?: boolean;
+	/** The user profile block (`loadProfileSection`), "" when it is off. Set by the async launch path. */
+	userProfile?: string;
 	/** Global `agentRateLimitTracking` setting; agy's statusLine hook reads quota only while it is on. */
 	rateLimitTracking?: boolean;
 	/** The task stands on someone else's branch (see ensureAgentTrust). */
@@ -746,12 +751,20 @@ export async function resolveAgentCommandDetails(
 	const baseCmd = config?.baseCommandOverride || agent.baseCommand;
 	const adapter = getAgentAdapter(baseCmd, agent.agentFamily);
 
-	const protocol = options?.skipSystemPrompt ? undefined : launchProtocol(adapter, options?.protocolMode ?? "worktree", options?.leanProtocol);
+	const profile = options?.skipSystemPrompt ? "" : options?.userProfile ?? "";
+	const bareProtocol = options?.skipSystemPrompt ? undefined : launchProtocol(adapter, options?.protocolMode ?? "worktree", options?.leanProtocol);
+	const protocol = bareProtocol && profile
+		? { body: `${bareProtocol.body}\n\n${profile}`, fileName: profilePromptFileName(bareProtocol.fileName, options?.foreignCode === true) }
+		: bareProtocol;
 	// The launch prompt is the first place an agent reads its description: tokens carry their path.
 	const described = { ...ctx, taskDescription: await withAbsolutePaths(ctx.taskDescription, LAUNCH_ANNOTATION_MAX_ADDED_CHARS) };
-	const launchCtx = !options?.skipSystemPrompt && !adapter.skillFamily && options?.protocolMode === "shared-folder"
+	const noticed = !options?.skipSystemPrompt && !adapter.skillFamily && options?.protocolMode === "shared-folder"
 		? { ...described, taskDescription: withSharedFolderNotice(described.taskDescription) }
 		: described;
+	// No protocol channel and no SessionStart hook: the brief is the only way in, and an empty one stays empty.
+	const launchCtx = profile && !adapter.skillFamily && !PROFILE_FROM_HOOK_COMMANDS.has(adapter.command) && noticed.taskDescription.trim()
+		? { ...noticed, taskDescription: `${noticed.taskDescription}\n\n${profile}` }
+		: noticed;
 	const trustedBinary = adapter.command === "agy" && options?.foreignCode && !options.setupPending && !options.reconnect
 		? await trustedAgyBinary(ctx.worktreePath, baseCmd)
 		: undefined;
@@ -793,6 +806,11 @@ export async function resolveAgentCommandDetails(
 	// spelled as a command here rather than in six adapters.
 	const [binary, ...args] = adapter.launchArgs(trustedBinary ?? baseCmd, config, launchCtx, adapterOptions);
 	const command = [commandToken(binary ?? baseCmd), ...args].join(" ");
+	// A long brief outranks the profile: past the Windows ceiling the agent would not start at all.
+	if (profile && process.platform === "win32" && command.length > WINDOWS_COMMAND_LINE_LIMIT - PROFILE_LINE_MARGIN) {
+		log.warn("User profile left out: the launch command is too long for Windows", { chars: command.length });
+		return resolveAgentCommandDetails(agent, config, ctx, { ...options, userProfile: "" });
+	}
 	return adapter.command === "opencode" && agent.opencodeProtocol === "v2"
 		? { command, openCodeLaunch: buildOpenCodeLaunchSpec(config, launchCtx, adapterOptions) }
 		: { command };
@@ -828,6 +846,12 @@ async function realWorktreePath(worktreePath: string): Promise<string | undefine
  * fallback is the argv exposure being closed.
  */
 const SYSTEM_PROMPT_FILE_COMMANDS = new Set(["claude", "omp", "pi"]);
+
+/** Agents whose SessionStart hook hands them the protocol and the user profile (`dev3 agy-hook`, `dev3 copilot-hook`). */
+const PROFILE_FROM_HOOK_COMMANDS = new Set(["agy", "copilot"]);
+
+/** Room left on a Windows line for what the wrapper adds, before the user profile is dropped. */
+const PROFILE_LINE_MARGIN = 500;
 
 /** The protocol this launch injects and its own file name (`claude`, `claude-shared-folder-lean`, …),
  *  or undefined for an adapter that injects none. Lean (the setting or `DEV3_LEAN_PROTOCOL=1`)
@@ -1479,6 +1503,7 @@ export async function resolveCommandForAgent(
 	const commandResolution = await resolveAgentCommandDetails(agentWithPath, launchConfig, ctx, {
 		...routed.options,
 		leanProtocol: settings.leanAgentProtocol === true,
+		userProfile: await loadProfileSection(options?.foreignCode === true),
 		rateLimitTracking: settings.agentRateLimitTracking !== false,
 	});
 	// `agent` stays the stored record — callers derive the base command from it,
@@ -1653,6 +1678,7 @@ export async function resolveCommandForProject(
 		const commandResolution = await resolveAgentCommandDetails(agentWithPath, launchConfig, ctx, {
 		...routed.options,
 		leanProtocol: settings.leanAgentProtocol === true,
+		userProfile: await loadProfileSection(options?.foreignCode === true),
 		rateLimitTracking: settings.agentRateLimitTracking !== false,
 	});
 		return {

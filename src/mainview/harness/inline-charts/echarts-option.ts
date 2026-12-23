@@ -8,10 +8,21 @@ import { luminance } from "./chart-theme";
 
 /** Past this the fence shows as source: a chart this big belongs in an artifact. */
 export const MAX_ECHARTS_SOURCE_CHARS = 256 * 1024;
-export const DEFAULT_CHART_HEIGHT = 300;
 const MIN_CHART_HEIGHT = 160;
 const MAX_CHART_HEIGHT = 720;
 const MAX_DEPTH = 24;
+const clampHeight = (height: number) => Math.min(MAX_CHART_HEIGHT, Math.max(MIN_CHART_HEIGHT, Math.round(height)));
+
+/** The chart's own `"height": N`, once it has streamed: a slider's or a series' `height` deeper in is not it. */
+export function peekHeight(code: string): number | null {
+	let depth = 0;
+	for (const [token, height] of code.matchAll(/"height"\s*:\s*(\d+(?:\.\d+)?)\s*(?=[,}\n])|"(?:\\.|[^"\\])*"|[{}[\]]/g)) {
+		if (height !== undefined && depth === 1) return clampHeight(Number(height));
+		if (token === "{" || token === "[") depth++;
+		else if (token === "}" || token === "]") depth--;
+	}
+	return null;
+}
 
 /** Every series type the bundled ECharts 6.1.0 registers. */
 export const ECHARTS_SERIES_TYPES = [
@@ -28,7 +39,7 @@ export type ChartIssue =
 	| { kind: "unsupported"; type: string; reason: "function" | "geo" }
 	| { kind: "too-large" };
 
-export type ParsedChart = { ok: true; option: Record<string, unknown>; height: number; types: string[]; dropped: number } | { ok: false; issue: ChartIssue };
+export type ParsedChart = { ok: true; option: Record<string, unknown>; /** The fence's own; null leaves it to the frame's width. */ height: number | null; types: string[]; dropped: number } | { ok: false; issue: ChartIssue };
 
 /** Comments and trailing commas, the two things agents add to JSON by habit; everything else stays strict. */
 export function relaxJson(source: string): string {
@@ -210,7 +221,7 @@ export function parseEChartsFence(source: string, palette: ChartPalette): Parsed
 	}
 	if (option.geo || series.some((item) => item.coordinateSystem === "geo")) return { ok: false, issue: { kind: "unsupported", type: "geo", reason: "geo" } };
 	keepPageScroll(option);
-	const height = typeof rawHeight === "number" && Number.isFinite(rawHeight) ? Math.min(MAX_CHART_HEIGHT, Math.max(MIN_CHART_HEIGHT, Math.round(rawHeight))) : DEFAULT_CHART_HEIGHT;
+	const height = typeof rawHeight === "number" && Number.isFinite(rawHeight) ? clampHeight(rawHeight) : null;
 	return { ok: true, option, height, types, dropped: state.dropped };
 }
 
@@ -343,7 +354,8 @@ export function fittedGrid(option: Record<string, unknown>): Record<string, unkn
 	// The author's single grid wins side by side; the sides it leaves out stay fitted instead of ECharts' page margins.
 	const own = option.grid && typeof option.grid === "object" ? (option.grid as Record<string, unknown>) : {};
 	const legend = asList(option.legend)[0];
-	const legendAtBottom = !!legend && legend.show !== false && (legend.bottom !== undefined || legend.top === "bottom");
+	// ECharts 6 puts a legend with no place of its own at the bottom, over the axis labels unless room is kept.
+	const legendAtBottom = !!legend && legend.show !== false && (legend.bottom !== undefined || legend.top === "bottom" || (legend.top === undefined && legend.orient !== "vertical"));
 	const legendAtTop = !!legend && legend.show !== false && !legendAtBottom && legend.orient !== "vertical";
 	const slider = asList(option.dataZoom).some((zoom) => zoom.type === "slider");
 	const titles = asList(option.title).filter((item) => item.show !== false);

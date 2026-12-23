@@ -1,7 +1,7 @@
 # Extensions platform: macro plan and status
 
 A living document. Update it when a phase moves; it is the one place that says where the effort stands.
-Last updated: 2026-12-09.
+Last updated: 2026-12-22.
 
 ## The goal
 
@@ -17,7 +17,7 @@ developer experience is a first-class part of the goal, not an afterthought.
 | # | Phase | Status |
 |---|---|---|
 | 1 | Board views on Cordis: the first real proof | Done; merged to `main` via #2143 (2026-11-07) |
-| 2 | Agent DX for writing extensions | Skill shipped (`dev3-extensions`, 2026-11-07); `dev3 extension` CLI not started |
+| 2 | Agent DX for writing extensions | Skill shipped (`dev3-extensions`, 2026-11-07); `dev3 extension dev` / `status` / `types` shipped (2026-12-22) |
 | 3 | Reliability bar: what "works well and reliably" means before migrating more | Partly covered by phase 1; versioning policy decided |
 | 4 | Migrate dev3 surfaces to plugins, one at a time | In progress: internal migration track done (every surface on internal slots, built-ins only; shipped in v1.65.2); opening track started: `commands` is the first slot opened (API 1.2.0), the template for the rest; the three harness UI slots followed (API 1.3.0) |
 | 5 | dev3's own agent harness: Pi backend, Cordis frontend | Design accepted (H0, 2026-12-11); S0 spike done; H1 shipped; H2a (pi chunk, account worker, turn, D2 storage, lock, deadlines, heartbeat, recycling) in review in two PRs; H5a opened the UI-tier slots to extensions (API 1.3.0); ships behind a default-off setting |
@@ -56,38 +56,32 @@ Done:
 
 - `dev3-extensions` agent skill, installed into every agent's skill dirs on startup (`src/bun/agent-skills.ts`).
   It carries the contract itself, so it works without a dev3 clone: manifest, a working template, `ctx.board`,
-  Cordis traps, install and trust, a scoped-QA screenshot recipe, and a symptom → cause table. Tests pin it to
+  Cordis traps, the agent part, what an extension cannot do, the dev loop, install and trust, and a symptom → cause table. Tests pin it to
   `BoardService` and the manifest validator so it cannot drift. Verified by a blind run (a fresh agent with only
   the skill wrote, installed, screenshotted and broke an extension on a scoped instance).
 - Settings → Extensions links to `docs/extensions.md`, which tells authors without a clone where the skill comes
   from.
 
-The gaps today (status after the skill):
+- `dev3 extension dev <path>` (2026-12-22): runs an extension on a throwaway board and a sample dev3 conversation, reloads
+  it on every save and gives each version one outcome. Nothing of the user's is read or trusted. Record:
+  `decisions/2026/12/22/extension-dev-host-in-a-throwaway-root.md`.
+- `dev3 extension status [--wait]`: what windows reported about the code on disk now, with exit codes for a script.
+- `dev3 extension types`: the published contract as one self-contained `.d.ts` (`src/shared/extension-types/contract.ts`;
+  lint fails when it and the code disagree).
+- `?project=<id>&view=<view id>` opens a browser window on one board and view, and a reload comes back to it.
 
-1. An agent cannot install an extension on a real dev3: install and trust exist only in the desktop UI, and the
-   remote/headless session refuses both. Workaround in the skill: a scoped QA home, where the agent writes the
-   trust record itself. Never on the real `~/.dev3.0`.
-2. Edit → reload works only on a scoped instance (copy `index.js`, reload the page); a real install needs a
-   reinstall per change.
-3. Failures reach bun but no CLI yet. Every extension failure (load, `apply()` after load, an item's render crash
-   or callback, a guard refusal) logs an `[extensions] <id> …` console line and is reported to bun, which keeps
-   the current failure and the last 20 events per extension in memory (`getExtensionFailures` RPC,
-   `decisions/2026/12/09/extension-failure-channel.md`). Settings → Extensions shows the reason on the row; a
-   `dev3 extension status` CLI reading that RPC is the next step. `agent-browser errors` misses the console
-   lines; `agent-browser console` has them.
-4. Outside a dev3 clone there are no types for `ctx.board`; the skill and `docs/extensions.md` carry the prose.
-5. Screenshot recipe: closed for the in-clone case (scoped QA, in the skill). The no-clone case has no way to run
-   a throwaway instance yet, and no released build with extensions existed to try it against on 2026-11-07.
-6. A reload drops the browser on the dashboard (no board in the URL), so every QA loop costs a click back.
+The gaps today:
 
-Options:
+1. No command installs, trusts or updates an extension on a real dev3. That is by design a click of the user, one per version.
+2. `agent.js` is not run by `dev3 extension dev`; its first real run is a turn in the user's dev3.
+3. `dev3 extension dev` needs a browser the author opens; it brings none.
+4. Errors in an extension's own event handlers, timers and promises, and most errors in an agent part's handlers, are
+   reported nowhere.
+5. Failures live in memory: no log survives a restart.
+6. The board URL works in a browser window only, for a project board; a space board and the desktop app have no such address.
 
-- **A. Skill only.** Cheap, but it would have to teach workarounds (hand-editing trust state) and fixes none of
-  1–3.
-- **B. Skill plus `dev3 extension` CLI** (recommended): `new <id>` scaffold, `validate <path>`, `dev <path>`
-  (link a folder in dev mode after one user approval, reload on change), `status` / `logs <id>`, `types`
-  (emit the contract `.d.ts`), and a screenshot recipe through the headless dev server. The skill then teaches
-  the commands, not workarounds. Start with the skill, then `dev` and `status`/`logs`.
+Options weighed for the first version: the skill alone (would teach forging trust state), the skill plus a CLI (chosen), and:
+
 - **C. B plus a published npm types/SDK package.** Better for outside authors, but a separate release cycle while
   the contract is still moving. Later.
 
@@ -119,7 +113,7 @@ Open:
   (`decisions/2026/12/09/bun-checks-value-checkable-writes.md`). Still to build: consent copy that says what full
   trust means (the agent conversation and approvals included). An opaque-origin realm per extension is the
   documented upgrade path in that record.
-- `EXTENSION_API_VERSION` is `1.2.0` (`commands` opened, 2026-12-09). Policy decided (`decisions/2026/11/21/gui-plugin-slots-and-api-versioning.md`):
+- `EXTENSION_API_VERSION` is `1.4.0` (`commands` 1.2.0, the conversation slots 1.3.0, the agent part 1.4.0). Policy decided (`decisions/2026/11/21/gui-plugin-slots-and-api-versioning.md`):
   minor per additive slot, service or manifest kind; major on any incompatible change (removal, rename, signature,
   type or semantics), after which extensions whose `engines.dev3` no longer matches show as incompatible and stay
   off, with a migration note in `docs/extensions.md`. It stayed `1.1.0` through the internal migration track.
@@ -304,8 +298,6 @@ S1+S4 of the 2026-12-12 redesign (`decisions/2026/12/12/dev3-harness-is-a-launch
 
 ## Open decisions
 
-- The order of `dev3 extension` CLI commands (`dev` + `status`/`logs` first is the proposal); it starts
-  with Phase 4's opening track, when public host services exist.
 - The reliability criteria that gate Phase 4's opening track (the internal track is not gated by them).
 - The order in which Phase 4's opening track exposes slot kinds to extensions.
 - Whether extensions keep full trust once third-party harness slots open, or move to the opaque-origin realm

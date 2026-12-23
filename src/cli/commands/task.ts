@@ -669,7 +669,7 @@ async function updateTask(args: ParsedArgs, socketPath: string, context: CliCont
 		const projectFlag = args.flags.project ? ` --project ${args.flags.project}` : "";
 		process.stdout.write(
 			`Note: the running agent will NOT see this — a description is delivered as its first prompt at launch, and nothing re-delivers it.\n`
-			+ `Tell it too: dev3 message --task ${task.id.slice(0, 8)}${projectFlag} --subject "brief updated" "<what changed>"\n`,
+			+ `Tell it too: dev3 message --task ${task.id.slice(0, 8)}${projectFlag} --subject "brief updated" "<what changed>" (a coordinator adds --remind-me-in 1h or never)\n`,
 		);
 	}
 }

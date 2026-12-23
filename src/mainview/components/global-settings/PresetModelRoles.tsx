@@ -46,7 +46,7 @@ export default function PresetModelRoles({
 	};
 
 	return (
-		<div className="rounded-xl border border-edge bg-raised p-3 space-y-3">
+		<div className="rounded-xl border border-edge bg-glass-card p-3 space-y-3">
 			<div>
 				<p className="text-fg text-sm font-semibold">{t("catalog.rolesTitle")}</p>
 				<p className="text-fg-3 text-xs mt-0.5">{t("catalog.rolesHint")}</p>

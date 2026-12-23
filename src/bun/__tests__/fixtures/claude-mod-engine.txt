@@ -1,0 +1,34 @@
+import { expect, test } from 'claude-code/testing'
+// Runs inside Claude Code's own mod engine (`claude plugin test`): no session, no model. See claude-mod-engine.test.ts.
+const S = 'aaaaaaaa-1111-4111-8111-111111111111'
+for (const drop of [false, true]) test('drop=' + drop, async ($, on) => {
+  const seen: any[] = []; const reqs: any[] = []; const other: string[] = []
+  const inbox: any[] = [
+    { id: 'u', origin: 'user', sessionId: S, text: 'да, пушь' },
+    { id: 'p', origin: 'peer', atNextStep: true, sessionId: S, text: '<dev3-ai-message>hi' },
+    { id: 'x', origin: 'user', sessionId: S, text: '/clear' },
+    { id: 'o', origin: 'user', sessionId: 'old', text: 'no' },
+  ]
+  on('session.id', () => ({ value: S }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  let ticks = 0
+  on('clock.every', async () => { if (ticks++ > 20) return { deny: 'enough' } as any; await new Promise(r => setTimeout(r, 10)); return { value: undefined } as any })
+  on('clock.sleep', async () => { await new Promise(r => setTimeout(r, 10)); return { value: undefined } as any })
+  on('fs.stat', () => ({ value: { kind: 'file', size: 1, mtimeMs: 7, isLink: false } }) as any)
+  on('process.run', (_, e: any) => {
+    const request = JSON.parse(e.stdin ?? e.init?.stdin); reqs.push(request)
+    const message = request.op === 'take' ? inbox.shift() : null
+    return { value: { exitCode: 0, stdout: message ? JSON.stringify(message) : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as any
+  })
+  on('prompt.submit', (_, e: any) => { seen.push(e); return drop ? { drop: 'stopped' } : { text: e.text, origin: e.origin } })
+  on('prompt.fill', () => { other.push('fill'); return { isFilled: true, text: '', cursor: 0 } as any })
+  on('command.run', () => { other.push('command'); return { text: '' } as any })
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const acks = () => reqs.filter(r => r.op === 'ack')
+  const outcome = () => Object.fromEntries(acks().map(a => [a.id, a.state]))
+  for (let i = 0; i < 300 && acks().length < 4; i++) await new Promise(r => setTimeout(r, 10))
+  const end = drop ? 'dropped' : 'started'
+  expect(outcome()).toEqual({ u: end, p: end, x: 'refused', o: 'refused' })
+  expect(seen.map(e => [e.text, e.origin.kind, e.origin.asUser === true, 'consent' in e])).toEqual([['да, пушь', 'plugin', true, false], ['<dev3-ai-message>hi', 'plugin', false, false]])
+  expect(other).toEqual([])
+})

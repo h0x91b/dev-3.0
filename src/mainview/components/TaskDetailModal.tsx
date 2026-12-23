@@ -443,7 +443,7 @@ function TaskDetailModal({ task, project, dispatch, onClose, onOpenTask, onLaunc
 
 	return (
 		<div
-			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 glass-scrim"
 			onClick={(e) => e.stopPropagation()}
 			onMouseDown={(e) => {
 				if (e.target === e.currentTarget && !isEditing) onClose();
@@ -455,7 +455,7 @@ function TaskDetailModal({ task, project, dispatch, onClose, onOpenTask, onLaunc
 				aria-modal="true"
 				aria-labelledby="task-detail-title"
 				tabIndex={-1}
-				className="bg-overlay border border-edge rounded-2xl shadow-2xl w-[35rem] max-h-[80vh] flex flex-col outline-none"
+				className="glass-dialog border border-edge rounded-2xl shadow-2xl w-[35rem] max-h-[80vh] flex flex-col outline-none"
 			>
 				{/* Header */}
 				<div className="flex items-center justify-between px-6 pt-5 pb-3">
@@ -774,7 +774,7 @@ function ArchivedView({
 	return (
 		<TaskDetailNoteActionsContext.Provider value={noteActions}>
 		<div
-			className="fixed inset-0 z-50 flex items-center justify-center bg-black/60"
+			className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 glass-scrim"
 			data-testid="archived-task-modal"
 			onClick={(e) => e.stopPropagation()}
 			onMouseDown={(e) => {
@@ -787,7 +787,7 @@ function ArchivedView({
 				aria-modal="true"
 				aria-labelledby="archived-task-title"
 				tabIndex={-1}
-				className="bg-overlay border border-edge rounded-2xl shadow-2xl w-[90vw] max-w-4xl max-h-[90vh] flex flex-col outline-none"
+				className="glass-dialog border border-edge rounded-2xl shadow-2xl w-[90vw] max-w-4xl max-h-[90vh] flex flex-col outline-none"
 			>
 				{/* Header */}
 				<div className="flex items-center justify-between px-6 pt-5 pb-3 border-b border-edge">
@@ -815,7 +815,7 @@ function ArchivedView({
 							</button>
 
 							{statusMenuOpen && (
-								<div className="absolute top-full left-0 mt-1 z-10 bg-overlay rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-1.5 min-w-[11.25rem]">
+								<div className="absolute top-full left-0 mt-1 z-10 glass-float rounded-xl shadow-2xl shadow-black/40 border border-edge-active py-1.5 min-w-[11.25rem]">
 									<div className="px-3 py-2 text-xs text-fg-3 uppercase tracking-wider font-semibold">
 										{t("task.reopenTo")}
 									</div>

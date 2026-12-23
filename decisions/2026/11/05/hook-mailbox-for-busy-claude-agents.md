@@ -2,6 +2,8 @@ Superseded in part on 2026-11-12 by `decisions/2026/11/12/claude-background-tool
 
 # Busy Claude agents take held messages through their PostToolUse hook
 
+> Superseded in part on 2026-12-22 by `decisions/2026/12/22/peer-messages-through-the-claude-mod.md`: a Claude session launched with dev3's mod gets peer messages through it, not by this path. Other sessions are unchanged.
+
 ## Context
 A `dev3 message` is held until its pane has been quiet for 15 s, then typed (`src/bun/agent-message-hold.ts`). A Claude agent that is mid-turn makes the pane look busy, and Claude Code only reads typed text that arrives mid-turn at its next tool boundary. So a busy receiver paid the 15 s window plus up to one more tool call. Long bodies became a file pointer that cost the receiver an extra Read. dev3 already runs a hook on every Claude tool call to move the status. Claude Code accepts `hookSpecificOutput.additionalContext` from PostToolUse and shows it next to the tool result, capped at 10 000 characters per field (current hooks docs).
 

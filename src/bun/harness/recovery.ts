@@ -7,7 +7,7 @@ import { splitRecordedPrompt } from "./user-parts";
 import { pidAlive } from "./lock";
 import { sessionStamp } from "./continuation";
 import { composePrompt } from "./prompt-pastes";
-import { type ContinuationPoint, latestRun, type LedgerRecord, pendingApproval, pendingQuestion, type TurnCheckpoint } from "./ledger";
+import { type ContinuationPoint, latestRun, type LedgerRecord, pendingApproval, type TurnCheckpoint } from "./ledger";
 import { MAX_RETRIES, RECOVERY_WINDOW_MS, retryDelay, transientFailure, permanentFailure } from "./retry";
 
 export interface RetryInput {
@@ -106,9 +106,9 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 		user.text !== (input.pastes.length ? composePrompt(input.text, input.pastes).prompt : input.text) ||
 		(user.images?.length ?? 0) !== input.images.length
 	)));
-	const needsUser = start.continuation || start.reviewOnly || mismatched || start.question || pendingApproval(records) || pendingQuestion(records);
+	const needsUser = start.continuation || start.reviewOnly || mismatched || start.question || pendingApproval(records);
 	const ambiguous = needsUser || steers.length || start.inbox?.length || marked("partial") ||
-		recent.some((m) => m !== user && (m.role !== "assistant" || !m.error || m.blocks.length > 0));
+		recent.some((m) => m !== user && m.role !== "images-left-out" && (m.role !== "assistant" || !m.error || m.blocks.length > 0));
 	const action = !ambiguous && (user || input) ? "retry" : "review";
 	const reason = failureReason(end, marked("shutdown"));
 	const view: HarnessRecovery = { runId, action, reason, retries };

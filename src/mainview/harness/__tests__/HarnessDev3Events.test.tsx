@@ -17,7 +17,7 @@ const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
 	listHarnessModels: vi.fn(async () => []),
 	listExtensions: vi.fn(async () => ({ enabled: true, extensions: [] })),
-	listHarnessSkills: vi.fn(async () => []),
+	listHarnessSkills: vi.fn(async () => ({ scope: "own:", skills: [] })),
 	getHarnessUsage: vi.fn(async () => ({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0, freedTokens: 0, contextFreed: 0 })),
 	resolveTaskPrRef: vi.fn(),
 	previewTaskPrRef: vi.fn(async () => null),
@@ -37,7 +37,7 @@ const URL = "https://github.com/h0x91b/dev-3.0/pull/2764";
 function conversation(messages: HarnessTranscriptMessage[]): HarnessConversation {
 	return {
 		messages,
-		truncated: false,
+		truncated: false, sessionId: "session-1",
 		runningRunId: null,
 		runningMessage: null,
 		runStarts: {},
@@ -46,7 +46,7 @@ function conversation(messages: HarnessTranscriptMessage[]): HarnessConversation
 		newerVersion: false,
 		queued: 0,
 		queue: { items: [], together: true, held: false, waitsFor: null },
-		question: null,
+		questions: { open: [], settled: [] },
 		approval: null,
 		extensionFailure: null,
 		unsentTurn: null,

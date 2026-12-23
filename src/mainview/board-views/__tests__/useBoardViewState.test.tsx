@@ -19,6 +19,7 @@ import {
 	useBoardViewStateReady,
 } from "../useBoardViewState";
 import { defaultBoardViewState, withViewType } from "../../../shared/board-view-state";
+import { resetBoardUrlForTests } from "../../board-url";
 
 const getState = vi.mocked(api.request.getBoardViewState);
 const board = { kind: "project", id: "p1" } as const;
@@ -217,5 +218,36 @@ describe("useBoardViewState readiness", () => {
 		act(() => result.current.setViewType("builtin:tree"));
 		await act(async () => resolveRead(table));
 		expect(result.current.viewType).toBe("builtin:tree");
+	});
+});
+
+describe("a view named in the window's URL", () => {
+	const open = (search: string) => {
+		window.history.replaceState(null, "", `/${search}`);
+		resetBoardUrlForTests();
+	};
+	afterEach(() => open(""));
+
+	it("is shown without changing the saved choice, until the user picks a view", async () => {
+		open("?project=p1&view=demo%3Amain");
+		getState.mockResolvedValue(table);
+		vi.mocked(api.request.setBoardViewState).mockClear();
+		const { result } = renderHook(() => useBoth(board));
+		await waitFor(() => expect(result.current.ready).toBe(true));
+		expect(result.current.viewType).toBe("demo:main");
+		expect(api.request.setBoardViewState).not.toHaveBeenCalled();
+
+		// Even picking the view already saved must end the URL's say.
+		act(() => result.current.setViewType("builtin:table"));
+		expect(result.current.viewType).toBe("builtin:table");
+		expect(window.location.search).toBe("?project=p1");
+	});
+
+	it("applies to the named project only", async () => {
+		open("?project=p1&view=demo%3Amain");
+		getState.mockResolvedValue(table);
+		const { result } = renderHook(() => useBoth({ kind: "project", id: "p2" }));
+		await waitFor(() => expect(result.current.ready).toBe(true));
+		expect(result.current.viewType).toBe("builtin:table");
 	});
 });

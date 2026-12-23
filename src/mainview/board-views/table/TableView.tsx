@@ -179,7 +179,7 @@ export function TableView(_props: { ctx: Context }) {
 								className="absolute left-0 top-0 w-full pb-2 outline-none"
 								style={{ height: CARD_HEIGHT, transform: `translateY(${item.start}px)` }}
 							>
-								<div className="flex h-full flex-col justify-between rounded-xl bg-raised px-3 py-2 shadow-[0_0_0_1px_rgb(var(--border-default))] active:bg-raised-hover">
+								<div className="flex h-full flex-col justify-between rounded-xl bg-glass-card px-3 py-2 shadow-[0_0_0_1px_rgb(var(--border-default))] active:bg-glass-card-hover">
 									<div className="flex min-w-0 items-baseline gap-2">
 										<span className="flex-shrink-0 text-xs tabular-nums text-fg-3">{rowSeqLabel(task, rowCtx)}</span>
 										<TitleCell task={task} className="flex-1" />
@@ -202,7 +202,7 @@ export function TableView(_props: { ctx: Context }) {
 	return (
 		<div ref={scrollRef} className="min-h-0 flex-1 overflow-auto px-6 pb-6" data-testid="board-table">
 			<div role="table" aria-label={t("boardView.table")} aria-rowcount={sorted.length + 1} style={{ minWidth: grid.minWidth }}>
-				<div role="rowgroup" className="sticky top-0 z-10 bg-base">
+				<div role="rowgroup" className="sticky top-0 z-10 glass-bar">
 					<div role="row" aria-rowindex={1} className="grid items-center border-b border-edge" style={{ ...grid.rowStyle, height: ROW_HEIGHT }}>
 						{layout.columns.map((column) => {
 							const sorted = layout.sort[0] === column;

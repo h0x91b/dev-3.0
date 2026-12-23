@@ -28,7 +28,7 @@ function RemoteAccessDialog({ titleId, onClose, header, footer, children }: Remo
 
 	return (
 		<div
-			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 glass-scrim p-4"
 			onMouseDown={(e) => {
 				if (e.target === e.currentTarget) onClose();
 			}}
@@ -40,7 +40,7 @@ function RemoteAccessDialog({ titleId, onClose, header, footer, children }: Remo
 				aria-labelledby={titleId}
 				tabIndex={-1}
 				data-testid="remote-access-dialog"
-				className="bg-overlay border border-edge rounded-2xl shadow-2xl w-full max-w-[28rem] max-h-full flex flex-col text-center outline-none"
+				className="glass-dialog border border-edge rounded-2xl shadow-2xl w-full max-w-[28rem] max-h-full flex flex-col text-center outline-none"
 			>
 				{header && <div className="shrink-0 px-6 pt-6 pb-3">{header}</div>}
 				<div

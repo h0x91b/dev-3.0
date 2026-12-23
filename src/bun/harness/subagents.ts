@@ -11,6 +11,7 @@ import { callSummary, SUBAGENT_EXTENSION } from "./approvals";
 export { SUBAGENT_EXTENSION };
 import { type HarnessConfirmAnswer, type HarnessConfirmSubagent, type HarnessEvent, type HarnessSubagentEvent, type HarnessSubagentRole, type HarnessTurnUsage, type HarnessTurnOutcome, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT, SUBAGENT_DIR, SUBAGENT_EVENT_TASK_CHARS, SUBAGENT_TOOL } from "./protocol";
 import type { ExtensionFactory, HarnessTurnHandle } from "./turn";
+import { NO_CONTEXT_CHOICES } from "../../shared/harness-context-choices";
 import { HARNESS_THINKING_LEVELS, type HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 import { isUserAbort, type ToolCallAborts } from "./tool-abort";
 
@@ -76,7 +77,7 @@ export interface SubagentNotRun {
 /** The tool result's details: what the parent transcript records of a child, and what the meter adds. */
 export interface SubagentDetails {
 	/**
-	 * The child's run id, `<parent run>:sub:<spawn>`: unique in the task and stored, so stable across reloads (the
+	 * The child's run id, `<parent run>:sub:<spawn>` (`SubagentPool.nextSpawn`): unique in the task and stored, so stable across reloads (the
 	 * inspector's tab id). Never the tool call id, which providers may repeat or leave empty (review 2676 W1).
 	 */
 	subagentId: string;
@@ -117,7 +118,7 @@ export type StartChildTurn = (request: HarnessTurnRequest, onEvent: (event: Harn
  * pi's session id for one spawn: unique per parent run and spawn, never derived from the tool call id alone, which
  * some providers send empty or repeat (review 2665 W1). The child's file is found through `details.sessionFile`.
  */
-export function subagentSessionId(parentSessionId: string, parentRunId: string, spawn: number): string {
+export function subagentSessionId(parentSessionId: string, parentRunId: string, spawn: string): string {
 	return `${parentSessionId}-sub-${createHash("sha256").update(`${parentRunId}:${spawn}`).digest("hex").slice(0, 16)}`;
 }
 
@@ -155,7 +156,7 @@ export function subagentThinkingLevelError(
 /** The child's turn: the parent's account, worktree, trust and approvals, with a clean context and its own session. */
 export function subagentRequest(
 	parent: HarnessTurnRequest,
-	spawn: number,
+	spawn: string,
 	params: SubagentParams,
 	model: { provider: string; id: string } | undefined,
 	parentSessionFile: string | undefined,
@@ -177,10 +178,13 @@ export function subagentRequest(
 		...(parent.taskEnvUnset ? { taskEnvUnset: parent.taskEnvUnset } : {}),
 		...(parent.extensionPaths ? { extensionPaths: parent.extensionPaths } : {}),
 		...(parent.trustedExtensions ? { trustedExtensions: parent.trustedExtensions } : {}),
+		// A skill the user hid from this chat's agent is hidden from the agents it starts.
+		...(parent.contextChoices?.hiddenSkills.length ? { contextChoices: { ...NO_CONTEXT_CHOICES, hiddenSkills: parent.contextChoices.hiddenSkills } } : {}),
 		appendSystemPrompt: [{ part: "subagent-preamble", text: SUBAGENT_PREAMBLE }],
 		...(parent.defaultTools ? { defaultTools: parent.defaultTools } : {}),
 		// The hard limit holds for a child's session too; it gets no soft-limit words, having no context tools.
 		...(parent.contextLimits ? { contextLimits: parent.contextLimits } : {}),
+		...(parent.contextBudget ? { contextBudget: parent.contextBudget } : {}),
 		// A child asks live through the parent's card; unanswered, its batch parks, which for a one-shot child means not run.
 		...(parent.approvals ? { approvals: parent.approvals, ...(parent.liveConfirmMs ? { liveConfirmMs: parent.liveConfirmMs } : {}) } : {}),
 		subagent: {
@@ -202,12 +206,13 @@ export class SubagentPool {
 	/** A child did not stop within its grace, or still held its session when the turn closed (review 2665 W3). */
 	hung = false;
 
-	constructor(private readonly size: number = MAX_LIVE_SUBAGENTS) {}
+	/** `resumedAt`: the session entry a planned restart resumed from. The run id stays, while this count starts over. */
+	constructor(private readonly size: number = MAX_LIVE_SUBAGENTS, private readonly resumedAt?: string) {}
 
-	/** Numbers each spawn of the turn, in call order. */
-	nextSpawn(): number {
+	/** Names each spawn of the run, in call order: `3`, or `<entry>.3` after a planned restart, whose first pool already used `3`. */
+	nextSpawn(): string {
 		this.spawned += 1;
-		return this.spawned;
+		return this.resumedAt ? `${this.resumedAt}.${this.spawned}` : String(this.spawned);
 	}
 
 	/** Resolves true once a slot is free, false when the turn stopped first. */

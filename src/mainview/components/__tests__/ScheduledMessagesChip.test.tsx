@@ -56,6 +56,18 @@ describe("ScheduledMessagesChip", () => {
 		expect(container.firstChild).toBeNull();
 	});
 
+	it("leaves an agent's reply reminders out: alone they show no chip, beside a message they are not counted", () => {
+		const reminder = {
+			id: "r1", text: "No message back", at: new Date(Date.now() + 60_000).toISOString(), target: { kind: "agent" as const }, origin: "dev3" as const,
+			replyReminder: { recipient: { taskId: "t2", projectId: "p1", seq: 2 }, subject: "ask", delayMs: 60_000 },
+		};
+		const { container, unmount } = renderChip(makeTask([reminder]));
+		expect(container.firstChild).toBeNull();
+		unmount();
+		renderChip(makeTask([reminder, { id: "m1", text: "first", at: new Date(Date.now() + 600_000).toISOString(), target: { kind: "agent" } }]));
+		expect(screen.getByTestId("task-card-scheduled-message-badge").textContent).not.toContain("·");
+	});
+
 	it("shows a per-message count badge when more than one is queued", () => {
 		renderChip(makeTask([
 			{ id: "m1", text: "first", at: new Date(Date.now() + 600_000).toISOString(), target: { kind: "agent" } },

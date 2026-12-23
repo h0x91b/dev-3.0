@@ -14,6 +14,7 @@
  * 10. MobilePaneCarousel used for native on narrow viewport.
  */
 
+import type { ComponentProps } from "react";
 import { render, screen, waitFor, fireEvent, act } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -145,7 +146,7 @@ function makeNativePaneState(paneIds: string[], alivePanes?: Set<string>): TaskP
 
 import TaskTerminal from "../TaskTerminal";
 
-function renderTaskTerminal(task: Task, narrow = false) {
+function renderTaskTerminal(task: Task, narrow = false, props: Partial<ComponentProps<typeof TaskTerminal>> = {}) {
 	mockNarrow = narrow;
 	return render(
 		<I18nProvider>
@@ -156,6 +157,7 @@ function renderTaskTerminal(task: Task, narrow = false) {
 				projects={[PROJECT]}
 				navigate={vi.fn()}
 				dispatch={vi.fn()}
+				{...props}
 			/>
 		</I18nProvider>,
 	);
@@ -445,6 +447,16 @@ describe("TaskTerminal (native session gone)", () => {
 		expect(screen.queryByTestId("terminal-host-gone-screen")).toBeNull();
 		expect(screen.getByText("Connecting...")).toBeInTheDocument();
 	});
+
+	it("does not count a sleeping task's absent session as an ended one", async () => {
+		vi.mocked(api.request.taskPaneState).mockResolvedValue(ABSENT);
+		const onEnded = vi.fn();
+		renderTaskTerminal({ ...NATIVE_TASK, hibernated: true }, false, { secondary: true, onEnded });
+		await waitFor(() => expect(vi.mocked(api.request.taskPaneState).mock.calls.length).toBeGreaterThanOrEqual(3), { timeout: 8000 });
+		expect(screen.getByTestId("terminal-wake-screen")).toBeInTheDocument();
+		expect(onEnded).not.toHaveBeenCalled();
+		expect(screen.queryByTestId("terminal-host-gone-screen")).toBeNull();
+	}, 10_000);
 
 	it("restart relaunches the session and repaints the panes", async () => {
 		vi.mocked(api.request.taskPaneState).mockResolvedValue(ABSENT);

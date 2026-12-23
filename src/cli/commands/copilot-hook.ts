@@ -4,6 +4,7 @@ import { skillBodyFor } from "../../shared/agent-skill-content";
 import { taskProtocolMode, type ProtocolMode, type Task } from "../../shared/types";
 import { readProjectDirect, readTaskDirect, type CliContext } from "../context";
 import { sendRequest } from "../socket-client";
+import { withUserProfile } from "../user-profile-section";
 
 interface CopilotHookPayload {
 	/** The submitted text, on `userPromptSubmitted` only. */
@@ -98,7 +99,7 @@ export async function handleCopilotHook(
 
 	process.stdout.write(
 		event === "sessionStart"
-			? JSON.stringify({ additionalContext: skillBodyFor("generic", protocolModeOf(context)) })
+			? JSON.stringify({ additionalContext: withUserProfile(skillBodyFor("generic", protocolModeOf(context)), context) })
 			: "{}",
 	);
 }

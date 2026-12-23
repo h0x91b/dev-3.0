@@ -11,6 +11,9 @@ import { formatPrRef, formatTaskRefFor, qualifyRefsFor } from "./task-refs";
  */
 export const REPLY_SUBJECT_PLACEHOLDER = "what your reply is about";
 
+/** A slot like the subject's: pasted unfilled, it is refused with both choices spelled out. */
+export const REMINDER_CHOICE_PLACEHOLDER = "<1h|never>";
+
 /**
  * What separates two envelopes typed into one input box. A burst is several whole
  * messages in one turn, and {@link wrapAgentMessage} ends without a newline — so
@@ -25,12 +28,6 @@ export const REPLY_SUBJECT_PLACEHOLDER = "what your reply is about";
 export const AGENT_MESSAGE_BURST_SEPARATOR = "\n\n";
 
 /**
- * What `<reply-unavailable>` says when the record predates sender identities, or
- * whoever stamped it did not say why none was proven.
- */
-export const REPLY_UNAVAILABLE_UNRECORDED = "the sending agent's identity was not recorded";
-
-/**
  * Wrap a cross-task agent message in a pseudo-XML envelope so the receiving
  * agent immediately sees the text came from another task's agent (not from the
  * human) and knows the exact command to answer with.
@@ -38,8 +35,11 @@ export const REPLY_UNAVAILABLE_UNRECORDED = "the sending agent's identity was no
  * The reply command addresses the sending AGENT (`--agent`): a task-level reply
  * may reach a sibling of the asker. `senderAlone` drops it when the caller proved
  * the sender is its task's only agent and the main one, which a task-level reply
- * reaches anyway. With no proven sender there is no reply command at all, only
- * `<reply-unavailable>` saying why (#1809).
+ * reaches anyway, and so does a dev3 task's own conversation: it has no handle, and
+ * the task's address is always its inbox, whoever else joined. With no proven sender
+ * there is no reply command and no word about it: the sender is told instead (#1809).
+ *
+ * `receiverIsCoordinator` puts the `--remind-me-in` slot into the reply command.
  *
  * `receiverProjectId` is the project of the task being written TO — it decides
  * whether the reply command needs `--project` (see {@link agentReplyCommand}).
@@ -54,6 +54,7 @@ export function wrapAgentMessage(
 	receiverProjectId: string,
 	subject?: string,
 	senderAlone = false,
+	receiverIsCoordinator = false,
 ): string {
 	const seqShared = source.seqShared ?? source.variantIndex != null;
 	const { ref, body: plainBody, subject: shownSubject } = agentMessageView(text, source, receiverProjectId, subject);
@@ -69,26 +70,22 @@ export function wrapAgentMessage(
 	// this is about before reading it. Absent on a message queued before subjects
 	// were required.
 	if (shownSubject) lines.push(`<subject>${escapeXmlText(shownSubject)}</subject>`);
-	lines.push(
-		source.chatId || source.agent
-			? `<reply-with>${agentReplyCommand({
-				target: {
-					id: source.taskId,
-					seq: source.seq,
-					seqShared,
-					variantIndex: source.variantIndex,
-					projectId: source.projectId,
-				},
-				fromProjectId: receiverProjectId,
-				quoted: "your reply",
-				agentHandle: source.chatId ? chatAgentHandle(source.chatId) : source.agent && !senderAlone ? encodeAgentHandle(source.agent) : undefined,
-			})}</reply-with>`
-			: `<reply-unavailable>${escapeXmlText(source.agentUnavailable || REPLY_UNAVAILABLE_UNRECORDED)}</reply-unavailable>`,
-		"<message>",
-		body,
-		"</message>",
-		"</dev3-ai-message>",
-	);
+	if (source.chatId || source.agent || source.dev3Agent) {
+		lines.push(`<reply-with>${agentReplyCommand({
+			target: {
+				id: source.taskId,
+				seq: source.seq,
+				seqShared,
+				variantIndex: source.variantIndex,
+				projectId: source.projectId,
+			},
+			fromProjectId: receiverProjectId,
+			quoted: "your reply",
+			agentHandle: source.chatId ? chatAgentHandle(source.chatId) : source.agent && !senderAlone ? encodeAgentHandle(source.agent) : undefined,
+			reminderChoice: receiverIsCoordinator,
+		})}</reply-with>`);
+	}
+	lines.push("<message>", body, "</message>", "</dev3-ai-message>");
 	return lines.join("\n");
 }
 
@@ -142,6 +139,22 @@ export function wrapExternalSenderMessage(text: string, sender: ExternalSenderSt
 		"</dev3-ai-message>",
 	);
 	return lines.join("\n");
+}
+
+/**
+ * A reminder this task's own agent set earlier, as its dev3 conversation reads it. Same tag family, so
+ * nobody takes it for the user's words: it carries no permission and answers no question.
+ */
+export function wrapReminderMessage(text: string, subject?: string): string {
+	return [
+		"<dev3-ai-message>",
+		"<from-reminder>a reminder this task's own agent set earlier; not the user, no new permission, no answer to a question</from-reminder>",
+		...(subject ? [`<subject>${escapeXmlText(subject)}</subject>`] : []),
+		"<message>",
+		neutralizeEnvelopeTags(text),
+		"</message>",
+		"</dev3-ai-message>",
+	].join("\n");
 }
 
 /**
@@ -234,7 +247,9 @@ function prNextStepSentence(notices: readonly PrStatusNotice[], remaining: reado
 	if (has("ci-failed")) {
 		// A CI watch added after this run finished can still be waiting for its own confirmation.
 		if (remaining.includes("ci") || remaining.includes("ci,merged")) return null;
-		return `After you push a fix or rerun CI, run \`dev3 pr watch --until ${coversMerge ? "ci" : "ci,merged"}${flag}\`; not before, this run's result will not change.`;
+		// A merge watch reports each new head's red run by itself, but the same head only once.
+		if (coversMerge) return `The merge watch also covers your next push. Only after rerunning CI on this same commit, run \`dev3 pr watch --until ci${flag}\`.`;
+		return `After you push a fix or rerun CI, run \`dev3 pr watch --until ci,merged${flag}\`; not before, this run's result will not change.`;
 	}
 	if (has("ci-passed") && !coversMerge) {
 		return `Still waiting for the merge? Run \`dev3 pr watch --until merged${flag}\`. Do not watch CI again until a new push.`;
@@ -316,6 +331,8 @@ export function agentReplyCommand(opts: {
 	subject?: string;
 	/** Narrows the reply to one agent of the target task (`dev3 message --agent`). */
 	agentHandle?: string;
+	/** The one who will run it is a coordinator, which must choose `--remind-me-in` per message. */
+	reminderChoice?: boolean;
 }): string {
 	const { target, fromProjectId, quoted } = opts;
 	const crossProject = target.projectId != null && target.projectId !== fromProjectId;
@@ -328,7 +345,8 @@ export function agentReplyCommand(opts: {
 	// copy-pastes the old shape is rejected with exit 17 instead of being heard.
 	const subject = opts.subject ?? REPLY_SUBJECT_PLACEHOLDER;
 	const agent = opts.agentHandle ? ` --agent ${opts.agentHandle}` : "";
-	return `dev3 message --task ${address}${scope}${agent} --subject "${subject}" "${quoted}"`;
+	const reminder = opts.reminderChoice ? ` --remind-me-in "${REMINDER_CHOICE_PLACEHOLDER}"` : "";
+	return `dev3 message --task ${address}${scope}${agent}${reminder} --subject "${subject}" "${quoted}"`;
 }
 
 /**

@@ -1,4 +1,5 @@
 import * as echarts from "echarts";
+import { SKILL_INLINE_CHARTS_HARNESS } from "../../../shared/agent-skill-content";
 import { HARNESS_ECHARTS_EXAMPLES } from "../../../shared/harness-charts-skill";
 import {
 	fittedLineAxes,
@@ -8,6 +9,7 @@ import {
 	fittedGrid,
 	MAX_ECHARTS_SOURCE_CHARS,
 	parseEChartsFence,
+	peekHeight,
 	relaxJson,
 	shellOption,
 	UNSUPPORTED_SERIES,
@@ -118,6 +120,14 @@ describe("the dev3-charts skill examples", () => {
 		expect(drawSsr(chart.option).complaints).toEqual([]);
 	});
 
+	it("the starter chart in the agent's standing instructions draws clean too: it is what is left once the skill is gone", () => {
+		const fence = /```echarts\n([\s\S]*?)\n```/.exec(SKILL_INLINE_CHARTS_HARNESS)?.[1];
+		const chart = parsed(fence);
+		expect(chart.types).toEqual(["line"]);
+		expect(chart.dropped).toBe(0);
+		expect(drawSsr(chart.option).complaints).toEqual([]);
+	});
+
 	it("show the headline types the skill promises", () => {
 		const shown = new Set(HARNESS_ECHARTS_EXAMPLES.flatMap((example) => parsed(example.json).types));
 		for (const type of ["line", "bar", "pie", "scatter", "heatmap", "gauge", "sankey", "radar", "sunburst", "tree", "graph", "funnel", "candlestick", "boxplot", "treemap", "parallel", "themeRiver", "chord"]) {
@@ -138,12 +148,19 @@ describe("parsing a fence", () => {
 		expect(parseEChartsFence(" ".repeat(MAX_ECHARTS_SOURCE_CHARS + 1), palette)).toEqual({ ok: false, issue: { kind: "too-large" } });
 	});
 
-	it("takes `height` out of the option, clamped to 160–720, 300 by default", () => {
+	it("takes `height` out of the option, clamped to 160–720, and leaves it to the frame without one", () => {
 		expect(parsed({ height: 40, series: [{ type: "pie", data: [] }] }).height).toBe(160);
 		expect(parsed({ height: 5000, series: [{ type: "pie", data: [] }] }).height).toBe(720);
 		const chart = parsed({ series: [{ type: "pie", data: [] }] });
-		expect(chart.height).toBe(300);
+		expect(chart.height).toBeNull();
 		expect(chart.option).not.toHaveProperty("height");
+	});
+
+	it("reads the chart's own height off a half-streamed fence, never a nested one or one in a string", () => {
+		expect(peekHeight(`{"height": 420, "series": [{`)).toBe(420);
+		expect(peekHeight(`{"dataZoom": [{"type": "slider", "height": 18}], "title": {"text": "} \\" {"}, "height": 40, "series"`)).toBe(160);
+		expect(peekHeight(`{"dataZoom": [{"type": "slider", "height": 18}], "title": {"text": "\\"height\\": 300,"}, "series"`)).toBeNull();
+		expect(peekHeight(`{"height": 42`)).toBeNull();
 	});
 });
 
@@ -252,7 +269,8 @@ describe("labels on filled shapes", () => {
 describe("the fitted grid", () => {
 	it("fits a chart on axes to what it shows under the author's own sides, and leaves multi-grid and axis-free charts alone", () => {
 		expect(fittedGrid({ xAxis: {}, yAxis: {}, series: [] })).toEqual({ left: 8, right: 16, top: 12, bottom: 8, outerBoundsMode: "same", outerBoundsContain: "all" });
-		expect(fittedGrid({ title: { text: "T" }, legend: {}, yAxis: { name: "runs" }, xAxis: {}, dataZoom: [{ type: "slider" }], visualMap: { orient: "horizontal" }, series: [] })).toMatchObject({ top: 72, bottom: 108 });
+		expect(fittedGrid({ title: { text: "T" }, legend: {}, yAxis: { name: "runs" }, xAxis: {}, dataZoom: [{ type: "slider" }], visualMap: { orient: "horizontal" }, series: [] })).toMatchObject({ top: 44, bottom: 136 });
+		expect(fittedGrid({ legend: { top: 0 }, xAxis: {}, series: [] })).toMatchObject({ top: 40, bottom: 8 });
 		expect(fittedGrid({ legend: { bottom: 0 }, xAxis: { name: "files" }, yAxis: {}, series: [] })).toMatchObject({ top: 12, bottom: 36, right: 16 });
 		expect(fittedGrid({ title: { text: "T", subtext: "why" }, xAxis: {}, series: [] })).toMatchObject({ top: 64 });
 		expect(fittedGrid({ grid: { top: 56 }, xAxis: {}, series: [] })).toEqual({ left: 8, right: 16, top: 56, bottom: 8, outerBoundsMode: "same", outerBoundsContain: "all" });

@@ -220,9 +220,9 @@ async function announceMergeWatch(context: CliContext, deps: PrDeps): Promise<vo
 	if (readProjectDirect(context.projectId)?.kind === "virtual") {
 		process.stdout.write("PR watch is not available for Operations tasks yet — check the pull request with gh.\n");
 	} else if (await deps.watchUntilMerged(context)) {
-		process.stdout.write("Watching     until merged — dev3 will message you then. Waiting on CI too? `dev3 pr watch`.\n");
+		process.stdout.write("Watching     until merged — dev3 messages you on the merge or a red CI run; do not poll gh.\n");
 	} else {
-		process.stdout.write("Waiting on CI or merge? `dev3 pr watch --until ci,merged` — dev3 messages you; do not poll gh.\n");
+		process.stdout.write("No watch armed. Run `dev3 pr watch --until merged` — dev3 messages you on the merge or a red CI run; do not poll gh.\n");
 	}
 }
 

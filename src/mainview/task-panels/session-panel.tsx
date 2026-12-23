@@ -18,7 +18,8 @@ import { pendingDecisions, waitingApproval } from "../harness/decision-count";
 import { refreshHarnessUsage, useHarnessUsage } from "../harness/usage-live";
 import { contextPercent, contextSummary, liveContext } from "../harness/ComposerUsageMeter";
 import { formatTokens, formatUsd } from "../harness/composer-commands";
-import { useHarnessModels } from "../harness/model-lists";
+import type { HarnessContextBudgets } from "../../shared/harness-context-budget";
+import { useNextHarnessModel } from "../harness/model-lists";
 
 export const SESSION_PANEL_ID = "builtin:session-panel";
 
@@ -27,23 +28,23 @@ export const SESSION_MAX_FILES = 8;
 /** How many files and subagents "Since you left" names before it only counts the rest. */
 export const SINCE_MAX_ROWS = 5;
 
-/** Only one approval is pending at a time; question cards stay as records, so a question is found by its call. */
-type Decision = { kind: "approval" } | { kind: "question"; toolCallId: string };
+/** Only one approval is pending at a time; question cards stay as records, so a question is found by its id. */
+type Decision = { kind: "approval" } | { kind: "question"; questionId: string };
 
 /** The pending decision's card in this task's conversation, so a row can bring it into view. */
 function decisionCard(taskId: string, decision: Decision): HTMLElement | null {
 	const pane = document.querySelector(`[data-task-workspace="${CSS.escape(harnessOwnerTaskId(taskId))}"]`);
 	const selector = decision.kind === "approval"
 		? `[data-testid="harness-approval"]`
-		: `[data-testid="harness-question"][data-tool-call-id="${CSS.escape(decision.toolCallId)}"]`;
-	// The newest match: a provider that reuses a call id in a later turn must not send focus to the old card.
+		: `[data-testid="harness-question"][data-question-id="${CSS.escape(decision.questionId)}"]`;
+	// The newest match: the same question asked twice shows its record twice.
 	const matches = pane?.querySelectorAll<HTMLElement>(selector);
 	return matches && matches.length > 0 ? matches[matches.length - 1] : null;
 }
 
 /** Brings the card to the front of the decision dock, or into view where no dock shows it, and focuses the card itself. */
 export function revealDecision(taskId: string, decision: Decision): void {
-	if (showDecision(taskId, decision.kind === "approval" ? APPROVAL_DECISION : questionDecision(decision.toolCallId))) return;
+	if (showDecision(taskId, decision.kind === "approval" ? APPROVAL_DECISION : questionDecision(decision.questionId))) return;
 	const card = decisionCard(taskId, decision);
 	if (card) focusDecisionCard(card);
 }
@@ -66,7 +67,7 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 	const files = useBranchFiles(task, project, hasGit);
 	const openFile = openDiff && project ? (path: string) => openDiff(fileDiffRequest(task, project, path)) : undefined;
 	// A pending decision is the one thing to act on, so the summary never pushes it down.
-	const waitsOnUser = !!conversation && (!!waitingApproval(conversation) || !!conversation.question);
+	const waitsOnUser = !!conversation && pendingDecisions(conversation) > 0;
 	const since = conversation && <SinceSection taskId={taskId} conversation={conversation} files={files} />;
 
 	return (
@@ -80,7 +81,7 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 				)}
 				{waitsOnUser && since}
 				{hasGit && <FilesSection files={files} onOpen={openFile} />}
-				{conversation && <UsageSection projectId={task.projectId} taskId={taskId} choice={conversation.composer.choice} />}
+				{conversation && <UsageSection projectId={task.projectId} taskId={taskId} choice={conversation.composer.choice} budgets={conversation.composer.contextBudgets} />}
 			</div>
 		</div>
 	);
@@ -201,7 +202,7 @@ function WaitingSection({ taskId, conversation, running }: { taskId: string; con
 			</Section>
 		);
 	}
-	const { question, queued } = conversation;
+	const { questions, queued } = conversation;
 	const approval = waitingApproval(conversation);
 	const pending = pendingDecisions(conversation);
 	const call = approval?.calls.find((c) => c.gated) ?? approval?.calls[0];
@@ -215,14 +216,14 @@ function WaitingSection({ taskId, conversation, running }: { taskId: string; con
 					/>
 				</RowLink>
 			)}
-			{question && (
-				<RowLink onClick={() => revealDecision(taskId, { kind: "question", toolCallId: question.toolCallId })} icon="question" testId="session-question" title={question.question}>
+			{questions.open.map((question) => (
+				<RowLink key={question.id} onClick={() => revealDecision(taskId, { kind: "question", questionId: question.id })} icon="question" testId="session-question" title={question.question}>
 					<span className="min-w-0 truncate">
 						<span className="sr-only">{t("sessionPanel.answerPrefix")} </span>
 						{question.question}
 					</span>
 				</RowLink>
-			)}
+			))}
 			{running && pending === 0 && (
 				<p className="flex items-center gap-2 py-[3px]" data-testid="session-running">
 					<HarnessIcon name="beadTriangle" className="mx-[3px] size-2 shrink-0 text-accent motion-safe:animate-pulse" />
@@ -327,15 +328,8 @@ function FilesSection({ files, onOpen }: { files: BranchFiles; onOpen?: (path: s
 	);
 }
 
-/** At this share of the window used the bar turns red, as the composer's meter does. */
+/** At this share used, of the window or up to compaction, the bar turns red, as the composer's meter does. */
 const CONTEXT_DANGER_PERCENT = 90;
-
-function useContextWindow(choice: HarnessComposerChoice | null): number | undefined {
-	const models = useHarnessModels(choice?.accountId ?? null);
-	// The model the next turn runs: the pick, else the launch default, which the list puts first (as the composer does).
-	const model = choice?.model ? models?.find((option) => option.provider === choice.model?.provider && option.id === choice.model?.id) : models?.[0];
-	return model?.contextWindow;
-}
 
 const totalTokens = (usage: HarnessUsage) => usage.tokens.input + usage.tokens.output + usage.tokens.cacheRead + usage.tokens.cacheWrite;
 
@@ -344,7 +338,7 @@ function UsageRow({ label, value, hint }: { label: string; value: string; hint?:
 		<div className="flex items-baseline justify-between gap-3 py-[3px]">
 			<dt className="flex-shrink-0 text-fg-2">{label}</dt>
 			<dd className="min-w-0 text-end tabular-nums text-fg">
-				<span className="block truncate" title={value}>{value}</span>
+				<span className="block break-words text-pretty">{value}</span>
 				{hint && <span className="mt-0.5 block text-xs text-fg-muted text-pretty">{hint}</span>}
 			</dd>
 		</div>
@@ -355,10 +349,10 @@ function UsageRow({ label, value, hint }: { label: string; value: string; hint?:
  * What the session used, from the same live store as the composer's meter, so the two never disagree.
  * Absent until a reply has spent anything; a failed read with nothing to show says so, with Retry.
  */
-function UsageSection({ projectId, taskId, choice }: { projectId: string; taskId: string; choice: HarnessComposerChoice | null }) {
+function UsageSection({ projectId, taskId, choice, budgets }: { projectId: string; taskId: string; choice: HarnessComposerChoice | null; budgets: HarnessContextBudgets | undefined }) {
 	const t = useT();
 	const { usage, error } = useHarnessUsage(projectId, taskId, choice?.accountId ?? null);
-	const contextWindow = useContextWindow(choice);
+	const model = useNextHarnessModel(choice, budgets);
 	if (!usage) {
 		if (!error) return null;
 		return (
@@ -368,9 +362,9 @@ function UsageSection({ projectId, taskId, choice }: { projectId: string; taskId
 		);
 	}
 	if (usage.replies === 0) return null;
-	const percent = contextPercent(usage, contextWindow);
+	const percent = contextPercent(usage, model);
 	const cost = usage.costUsd != null ? `$${formatUsd(usage.costUsd)}` : null;
-	const context = contextSummary(t, usage, contextWindow);
+	const context = contextSummary(t, usage, model);
 	return (
 		<Section title={t("sessionPanel.usage")} testId="session-usage">
 			{percent !== null && (

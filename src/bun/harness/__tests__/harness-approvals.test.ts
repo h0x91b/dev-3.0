@@ -18,6 +18,7 @@ import {
 	matchParkedCalls,
 	NEVER_ASKED_REASON,
 	piRunsCalls,
+	runsOnlyInItsTurn,
 	PARKED_BATCH_REASON,
 	PARKED_REASON,
 	TOOL_REPLACED_REASON,
@@ -39,6 +40,12 @@ describe("which calls wait for an approval (H4b-2a)", () => {
 		for (const stopReason of ["length", "error", "aborted"]) expect(piRunsCalls({ stopReason })).toBe(false);
 		// pi runs the calls of a message that stopped plainly too: those wait like any other.
 		for (const stopReason of ["toolUse", "stop", undefined]) expect(piRunsCalls({ stopReason })).toBe(true);
+	});
+
+	it("lets only dev3's own discussion tool answer without an approval", () => {
+		expect(isGatedTool("reply_in_discussion", "<inline:dev3-discussions>")).toBe(false);
+		expect(isGatedTool("reply_in_discussion", "/some/extension.ts")).toBe(true);
+		expect(runsOnlyInItsTurn("reply_in_discussion", "<inline:dev3-discussions>")).toBe(true);
 	});
 
 	it("hashes arguments independent of key order, and apart from any change", () => {
@@ -106,15 +113,25 @@ describe("approvalGate", () => {
 		expect(gate.parked).toHaveLength(1);
 	});
 
-	it("leaves read-only batches and the question alone", () => {
+	it("leaves read-only batches and a question among them alone", () => {
 		const gate = load();
 		gate.assistant([{ name: "read" }, { name: "grep" }, { name: "ls" }]);
-		gate.assistant([{ name: "ask_user" }, { name: "bash" }]);
+		gate.assistant([{ name: "ask_user" }, { name: "read" }]);
 		gate.assistant([]);
 		expect(gate.parked).toEqual([]);
 		expect(gate.call("c0")).toBeUndefined();
 		gate.turnStart();
 		expect(gate.abort).not.toHaveBeenCalled();
+	});
+
+	it("parks a call beside dev3's question like any other: asking never lets a sibling past", () => {
+		const gate = load();
+		gate.assistant([{ name: "ask_user" }, { name: "bash", args: { command: "rm -rf build" } }]);
+		expect(gate.parked[0]?.map((call) => [call.name, call.gated])).toEqual([
+			["ask_user", false],
+			["bash", true],
+		]);
+		expect(gate.call("c1")).toEqual({ block: true, reason: PARKED_REASON, terminate: true });
 	});
 
 	it("parks a call beside one merely named ask_user when dev3's question is not loaded, as in a subagent (review 2665 B1)", () => {
@@ -208,11 +225,11 @@ describe("approvalGate with a live confirm (H4b-2b)", () => {
 		}
 	});
 
-	it("never asks about a read-only batch or the question", async () => {
+	it("never asks about a read-only batch or a question", async () => {
 		const confirm = vi.fn<LiveConfirm>(async () => "run");
 		const gate = load(confirm);
 		await gate.assistant([{ name: "read" }]);
-		await gate.assistant([{ name: "ask_user" }, { name: "bash" }]);
+		await gate.assistant([{ name: "ask_user" }, { name: "read" }]);
 		expect(confirm).not.toHaveBeenCalled();
 	});
 });

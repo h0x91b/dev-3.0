@@ -248,11 +248,12 @@ describe.skipIf(!tmuxVersion())("dev3 status bar + button on a live tmux server"
 	const bar = () => outer("capture-pane", "-p", "-t", "=outer:").split("\n")[0] ?? "";
 	const windows = () => inner("list-windows", "-t", "=click:", "-F", "#{window_index}#{?window_active,*,}").split("\n");
 	/**
-	 * Left-click at 1-based column `col` of the bar row. tmux reads a second click
-	 * within its double-click window as DoubleClick1Status, so clicks are spaced.
+	 * Left-click at the 1-based column `at` finds in the bar row. tmux reads a second click within its double-click
+	 * window as DoubleClick1Status, so clicks are spaced; the column is read after that wait, when it is still true.
 	 */
-	const click = async (col: number) => {
+	const click = async (at: (line: string) => number) => {
 		await new Promise((r) => setTimeout(r, 400));
+		const col = at(bar());
 		outer("send-keys", "-t", "=outer:", "-l", `\x1b[<0;${col};1M`);
 		outer("send-keys", "-t", "=outer:", "-l", `\x1b[<0;${col};1m`);
 	};
@@ -262,7 +263,8 @@ describe.skipIf(!tmuxVersion())("dev3 status bar + button on a live tmux server"
 		sub = join(dir, "sub");
 		mkdirSync(sub);
 		const conf = join(dir, "status.conf");
-		writeFileSync(conf, buildThemeConfig("mocha"));
+		// A window renames itself from the default shell to its command ~500 ms in, which moves the + under a click.
+		writeFileSync(conf, `${buildThemeConfig("mocha")}\nsetw -g automatic-rename off\n`);
 		inner("-f", conf, "new-session", "-d", "-s", "click", "-c", dir, "sh");
 		inner("send-keys", "-t", "=click:", `cd '${sub}'`, "Enter");
 		outer("-f", "/dev/null", "new-session", "-d", "-s", "outer", "-x", "80", "-y", "5", `tmux -L ${INNER} attach -t click`);
@@ -280,24 +282,23 @@ describe.skipIf(!tmuxVersion())("dev3 status bar + button on a live tmux server"
 	});
 
 	it("opens a window in the focused pane's directory, hitting only the button's own cells", async () => {
-		const plus = bar().indexOf("+") + 1;
 		// Layout: last tab, one gap cell, then the button's cap, " + ", cap.
-		await click(plus - 3);
+		await click((line) => line.indexOf("+") + 1 - 3);
 		await new Promise((r) => setTimeout(r, 300));
 		expect(windows()).toEqual(["1*"]);
 
-		await click(plus);
+		await click((line) => line.indexOf("+") + 1);
 		await until(windows, (w) => w.length === 2, "the new window");
 		expect(windows()).toEqual(["1", "2*"]);
 		const cwd = await until(() => inner("display-message", "-p", "-t", "=click:2", "#{pane_current_path}"), Boolean, "the new pane's cwd");
 		expect(realpathSync(cwd)).toBe(realpathSync(sub));
 
-		await click(bar().indexOf("+") + 3);
+		await click((line) => line.indexOf("+") + 3);
 		await until(windows, (w) => w.length === 3, "a window from the button's right cap");
 	}, 15_000);
 
 	it("still switches windows on a tab click", async () => {
-		await click(bar().indexOf("1") + 1);
+		await click((line) => line.indexOf("1") + 1);
 		await until(windows, (w) => w[0] === "1*", "window 1 active");
 		expect(windows()).toHaveLength(3);
 	}, 15_000);

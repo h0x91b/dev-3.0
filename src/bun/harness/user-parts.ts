@@ -6,7 +6,7 @@
  * or a paste's header, the user's own words and the task's description can never become a card or a chip.
  */
 import { type HarnessBlockFold, type HarnessTranscriptMessage, type HarnessUserPart, PROMPT_SEPARATOR, pastedLineCount } from "../../shared/harness-conversation";
-import { INBOX_SEPARATOR, type InboxLogRecord, inboxTextHash } from "./inbox";
+import { INBOX_SEPARATOR, type InboxLogRecord, inboxTextHash, noticePartOf } from "./inbox";
 import type { LedgerRecord, PromptPiece } from "./ledger";
 import { pastedBody } from "./prompt-pastes";
 
@@ -55,6 +55,8 @@ export function splitRecordedPrompt(text: string, records: readonly InboxLogReco
 	return pieces.flatMap((piece, index): HarnessUserPart[] => {
 		const record = records[index];
 		if (record.origin) return [record.origin, ...envelopeTrailer(piece)];
+		const notice = noticePartOf(record);
+		if (notice) return [notice];
 		const split = record.pieces ? splitComposedPrompt(piece, record.pieces) : null;
 		if (!split) return [{ kind: "text", text: piece }];
 		// A queued message of the user's own keeps its chips; their indexes count across the whole joined turn.
@@ -116,7 +118,7 @@ export function batchParts(batch: readonly { id: string; text: string }[], log: 
 		const parts = splitRecordedPrompt(batch.map((message) => message.text.trim()).join(INBOX_SEPARATOR), records);
 		if (parts) return parts;
 	}
-	return batch.map((message) => log.get(message.id)?.origin ?? { kind: "text", text: message.text.trim() });
+	return batch.map((message) => log.get(message.id)?.origin ?? noticePartOf(log.get(message.id)) ?? { kind: "text", text: message.text.trim() });
 }
 
 type UserMessage = Extract<HarnessTranscriptMessage, { role: "user" }>;
@@ -175,8 +177,8 @@ function steerTurn(record: Extract<LedgerRecord, { type: "steer" }>, end: Extrac
 	}
 	const sent = log.get(record.inbox);
 	if (!sent) return null;
-	// Another agent's message keeps its sender card, as it would in a turn of its own.
-	if (sent.origin) return { ...window, split: (message) => {
+	// Another agent's message keeps its sender card, and a notice its own part, as it would in a turn of its own.
+	if (sent.origin || noticePartOf(sent)) return { ...window, split: (message) => {
 		const parts = splitRecordedPrompt(message.text, [sent]);
 		return parts && { ...message, parts, steered: true };
 	} };
@@ -223,4 +225,19 @@ export function pastedTextOf(message: { text: string; at: string }, ledger: read
 		if (split) return split.pastes[index] ?? null;
 	}
 	return null;
+}
+
+/** One stored user message as its recorded turn sent it, with its pasted texts: what the history search reads. */
+export function userPartsReader(ledger: readonly LedgerRecord[], log: ReadonlyMap<string, InboxLogRecord>): (message: UserMessage) => { message: UserMessage; pastes: string[] } {
+	const turns = recordedTurns(ledger, log);
+	return (message) => {
+		const at = Date.parse(message.at);
+		for (let index = turns.length - 1; index >= 0; index--) {
+			const turn = turns[index];
+			if (!inWindow(at, turn)) continue;
+			const split = turn.split(message);
+			if (split) return { message: split, pastes: (turn.pastes && splitComposedPrompt(message.text, turn.pastes)?.pastes) || [] };
+		}
+		return { message, pastes: [] };
+	};
 }

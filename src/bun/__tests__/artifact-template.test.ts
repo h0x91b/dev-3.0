@@ -698,9 +698,9 @@ describe("bundled artifact starter contract", () => {
 		// file, color, invalid and disabled states), and again for the overlap fixes
 		// (card widget spacing, wrapping segmented groups, slider pip room). The
 		// script cap moved for the shared UI kit's overlay module (H7), which the app imports too,
-		// and the style cap for the kit's anchor button and ink/fill tokens.
+		// and again for its scroll handling (it sat 7 bytes under), and the style cap for the kit's anchor button and ink/fill tokens.
 		expect(statSync(cssPath).size).toBeLessThan(56_000);
-		expect(statSync(appPath).size).toBeLessThan(36_000);
+		expect(statSync(appPath).size).toBeLessThan(37_000);
 		expect(statSync(reportPath).size).toBeLessThan(15_000);
 	});
 });

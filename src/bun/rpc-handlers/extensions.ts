@@ -1,6 +1,7 @@
 import type { ExtensionInspection, ExtensionsOverview, InstalledExtension } from "../../shared/extensions";
 import type { ExtensionFailuresSnapshot } from "../../shared/extension-failures";
 import { forgetExtensionFailures, getExtensionFailures as readExtensionFailures, markExtensionLoaded, recordExtensionFailureReport } from "../extension-failures";
+import { forgetExtensionRuns, recordExtensionLoaded, recordExtensionRendered } from "../extension-runs";
 import {
 	getExtensionsOverview,
 	inspectExtensionFolder,
@@ -62,6 +63,7 @@ async function setExtensionsEnabled(params: { enabled: boolean }): Promise<void>
 async function uninstallExtension(params: { id: string }): Promise<void> {
 	desktopOnly("Removing extensions");
 	await removeExtension(params.id);
+	forgetExtensionRuns(params.id);
 	if (forgetExtensionFailures(params.id)) pushExtensionFailure(params.id);
 }
 
@@ -75,7 +77,7 @@ function pushExtensionFailure(extensionId: string): void {
 	getPushMessage()?.("extensionFailuresChanged", { extensionId, record: readExtensionFailures()[extensionId] ?? null });
 }
 
-/** Per extension: the current failure and a short history, since the app started. Read by Settings and, later, the CLI. */
+/** Per extension: the current failure and a short history, since the app started. Read by Settings; the CLI asks for `extension.status`. */
 async function getExtensionFailures(): Promise<ExtensionFailuresSnapshot> {
 	return readExtensionFailures();
 }
@@ -89,8 +91,15 @@ async function reportExtensionFailure(params: unknown): Promise<void> {
 	if (extensionId) pushExtensionFailure(extensionId);
 }
 
-async function reportExtensionLoaded(params: { id: string }): Promise<void> {
-	if (typeof params?.id === "string" && markExtensionLoaded(params.id)) pushExtensionFailure(params.id);
+async function reportExtensionLoaded(params: { id: string; codeHash?: string; waiting?: boolean }): Promise<void> {
+	if (typeof params?.id !== "string") return;
+	recordExtensionLoaded(params.id, params.codeHash, params.waiting === true);
+	// A waiting plugin has not run yet, so an earlier failure is not over.
+	if (params.waiting !== true && markExtensionLoaded(params.id)) pushExtensionFailure(params.id);
+}
+
+async function reportExtensionRendered(params: { id: string; codeHash?: string; itemId: string }): Promise<void> {
+	recordExtensionRendered(params?.id, params?.codeHash, params?.itemId);
 }
 
 export const extensionsHandlers = {
@@ -106,4 +115,5 @@ export const extensionsHandlers = {
 	getExtensionFailures,
 	reportExtensionFailure,
 	reportExtensionLoaded,
+	reportExtensionRendered,
 };

@@ -55,7 +55,7 @@ function NewSpaceModal({ projects, initialProjectIds, onClose }: NewSpaceModalPr
 
 	return (
 		<div
-			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+			className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 glass-scrim"
 			onMouseDown={(e) => {
 				if (e.target === e.currentTarget) onClose();
 			}}
@@ -66,7 +66,7 @@ function NewSpaceModal({ projects, initialProjectIds, onClose }: NewSpaceModalPr
 				aria-modal="true"
 				aria-labelledby="new-space-dialog-title"
 				tabIndex={-1}
-				className="bg-overlay border border-edge rounded-2xl shadow-2xl w-[26rem] p-6 space-y-4 outline-none"
+				className="glass-dialog border border-edge rounded-2xl shadow-2xl w-[26rem] p-6 space-y-4 outline-none"
 			>
 				<h2 id="new-space-dialog-title" className="text-fg text-lg font-semibold">
 					{t("spaces.newSpace")}

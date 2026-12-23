@@ -73,13 +73,6 @@ function scanSkillRoot(root: string, source: AgentSkillInfo["source"], byName: M
 	}
 }
 
-/** The skills of one `<root>/<skill>/SKILL.md` tree, sorted by name. */
-export function listSkillsIn(root: string, source: AgentSkillInfo["source"]): AgentSkillInfo[] {
-	const byName = new Map<string, AgentSkillInfo>();
-	scanSkillRoot(root, source, byName);
-	return [...byName.values()].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
-}
-
 /**
  * Scan agent skill directories for `<skill>/SKILL.md` entries.
  *

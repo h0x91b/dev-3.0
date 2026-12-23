@@ -198,7 +198,7 @@ export default function AccountLoginModal({ login, busy, onHide, onCancel, onRet
 	const showTerminal = login.sessionKey !== null && login.phase !== "expired";
 
 	return createPortal(
-		<div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4" data-testid="account-login-modal">
+		<div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 glass-scrim p-4" data-testid="account-login-modal">
 			<div
 				ref={trapRef}
 				role="dialog"
@@ -206,7 +206,7 @@ export default function AccountLoginModal({ login, busy, onHide, onCancel, onRet
 				aria-labelledby="account-login-title"
 				aria-describedby="account-login-status"
 				tabIndex={-1}
-				className="bg-overlay border border-edge rounded-2xl shadow-2xl w-[50rem] max-w-full max-h-full flex flex-col outline-none"
+				className="glass-dialog border border-edge rounded-2xl shadow-2xl w-[50rem] max-w-full max-h-full flex flex-col outline-none"
 			>
 				<div className="flex items-start justify-between gap-4 px-6 pt-5 pb-4">
 					<div className="min-w-0">

@@ -5,9 +5,10 @@ description: How to test and verify work in the dev-3.0 repo — which vitest co
 
 # verify-changes — testing and verification in dev-3.0
 
-The two hard gates (lint + touched tests before push, full suite before a PR) live in
-`AGENTS.md` and apply whether or not you read this file. Everything here is the detail
-behind them: which runner covers what, how to write a test that fits, and what "enough"
+The verification gates live in `AGENTS.md` and apply whether or not you read this file:
+locally, lint plus the suites your change affects, repeated after a rebase; on GitHub Actions,
+the full suite green on the PR's head before it merges (auto-merge on an authorized PR is armed
+while it runs). No gate asks for a blanket local run. Everything here is the detail behind them: which runner covers what, how to write a test that fits, and what "enough"
 means.
 
 ## Which config runs what
@@ -15,17 +16,38 @@ means.
 **Vitest** with `happy-dom` and React Testing Library. Three configs, three independent
 processes:
 
-| Config | Covers | Script |
+| Config | Covers | Whole config (manual only) |
 |---|---|---|
-| `vitest.config.ts` | renderer (`src/mainview/`) | part of `bun run test` |
+| `vitest.config.ts` | renderer (`src/mainview/`) | `bunx vitest run` |
 | `vitest.config.bun.ts` | backend (`src/bun/`) | `bun run test:bun` |
 | `vitest.config.cli.ts` | CLI (`src/cli/`) | `bun run test:cli` |
+
+## Picking the affected suites
+
+The file you edited is the start, not the set:
+
+1. Its own tests, in the nearest `__tests__/`.
+2. Siblings and consumers — `git grep -l "<ModuleName>" -- '*.test.ts' '*.test.tsx'`. Search the
+   path too when you change a doc, a workflow, a script or a fixture: some tests read it as data.
+3. CI-only files covering it: check the same hits against `test-tiers.ts` and name them by path.
+4. Contract tests, when a shared contract moved (RPC schema, exit codes, on-disk format, prompts).
+
+```bash
+bunx vitest run src/mainview/components/__tests__/TaskCard.test.tsx src/mainview/components/__tests__/TaskCardSeq.test.tsx
+bunx vitest run --config vitest.config.bun.ts src/bun/__tests__/git-worktree.test.ts
+```
+
+Always pass a path: without one, vitest runs the whole config. If a change is so wide that the
+affected set is most of the repo, run the closest suites and let CI answer for the rest — say so
+in the PR. The whole-suite commands stay available for a deliberate manual run:
 
 ```bash
 bun run test          # fast tier: mainview + bun + cli in parallel, CI-only files skipped
 bun run test:full     # everything incl. the CI-only tier — CI/PR only
 bun run test:watch    # watch mode
 ```
+
+## How the runs behave
 
 **The renderer and backend configs run on vm pools** (`vmThreads` / `vmForks`): one global
 context and one process per worker, shared by every file that worker runs. `test-realm-guard.ts`
@@ -60,7 +82,7 @@ locale starts with `// dev3-test: real-locales`. It saves ~100 ms per file, so d
 where English is enough.
 
 **Local E2E policy:** do not run the full E2E suite locally — `bun run test:full` and any
-equivalent unfiltered command are reserved for CI/PR validation. Investigating a specific
+equivalent unfiltered command are CI's job, not a step before a PR. Investigating a specific
 behavior means running that one E2E file or test case.
 
 ## What to test

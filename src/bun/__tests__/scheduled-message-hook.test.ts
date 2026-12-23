@@ -33,6 +33,7 @@ vi.mock("../agent-prompt-native", () => ({
 }));
 vi.mock("../pty-server", () => ({ DEFAULT_TMUX_SOCKET: "dev3" }));
 vi.mock("../scheduled-message-author", () => ({
+	paneAgentProcess: vi.fn(async () => null),
 	resolveScheduledMessageAuthorPane: vi.fn(),
 }));
 vi.mock("../agent-message-log", () => ({ appendAgentMessageLog: vi.fn(), appendAgentMessageLogReceipt: vi.fn() }));

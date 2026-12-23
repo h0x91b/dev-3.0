@@ -1,0 +1,529 @@
+import "./discussions.css";
+import { memo, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { HarnessTranscriptMessage } from "../../shared/harness-conversation";
+import { discussionNeedsRetry, type HarnessDiscussion, type HarnessDiscussionAnchor, type HarnessDiscussionPart } from "../../shared/harness-discussions";
+import { useT } from "../i18n";
+import { api } from "../rpc";
+import { chatTextScaleStyle } from "./chat-text-size";
+import { anchorOf, anchorRanges, replyRoots } from "./discussion-anchor";
+import { CARD_GAP, CARD_HEAD_CENTRE, CARD_STACK_GAP, CARD_WIDTH, leaderPath, lineRects, MARGIN_MIN_WIDTH, type Rect, stackCards } from "./discussion-layout";
+import { discussionOpen, discussionUnread, keepDiscussionOpen, keepNewDiscussion, keepReplyDraft, markDiscussionSeen, newDiscussionOf, replyDraftOf } from "./discussion-store";
+import { DiscussionCard, DiscussionForm, DiscussionFrame } from "./DiscussionCard";
+import { HarnessIcon } from "./HarnessIcon";
+import { StreamRow } from "./StreamRow";
+
+const STREAM = '[data-testid="harness-stream"]';
+/** The id a discussion not sent yet goes by in the layout. */
+const NEW = "new";
+const MEASURE_REM = 48;
+/** The lane markers sit in where the text reaches the chat's edge. */
+const LANE = 34;
+const MARKER = 26;
+const QUOTE_SHOWN = 80;
+
+interface Placed {
+	lines: Rect[];
+	/** Its card's box; absent while folded. */
+	card?: { left: number; top: number; width: number };
+	leader?: string;
+	/** Where its marker sits while folded. */
+	marker?: { left: number; top: number };
+}
+
+interface Layout {
+	margin: boolean;
+	items: Record<string, Placed>;
+}
+
+const NOWHERE: Layout = { margin: false, items: {} };
+const flat = (quote: string) => {
+	const line = quote.replace(/\s+/g, " ").trim();
+	return line.length > QUOTE_SHOWN ? `${line.slice(0, QUOTE_SHOWN - 1)}…` : line;
+};
+
+/** The block a card in the text goes under: an item of a list, else the reply's own top-level block. */
+function blockUnder(range: Range, root: HTMLElement): HTMLElement {
+	const element = range.endContainer instanceof HTMLElement ? range.endContainer : range.endContainer.parentElement;
+	const item = element?.closest<HTMLElement>("li");
+	if (item && root.contains(item)) return item;
+	let block: HTMLElement | null = element ?? root;
+	const top = root.firstElementChild;
+	while (block?.parentElement && block.parentElement !== top && block.parentElement !== root) block = block.parentElement;
+	return block ?? root;
+}
+
+interface LayerProps {
+	projectId: string;
+	taskId: string;
+	discussions: readonly HarnessDiscussion[];
+	/** Ids of the stored messages on screen, joined: threads on others wait until theirs come back. */
+	shown: string;
+	draft: HarnessDiscussionAnchor | null;
+	writable: boolean;
+	scrollRef: RefObject<HTMLDivElement | null>;
+	textScale: number;
+	/** The thread to bring forward, and a count that changes with each request. */
+	focus: { id: string; asked: number } | null;
+	/** Changes when the user folds or opens a thread. */
+	revision: number;
+	onShown: () => void;
+	onOpen: (discussion: HarnessDiscussion, open: boolean) => void;
+	onDraftClose: () => void;
+	onDraftSend: (text: string) => Promise<void>;
+	onSend: (discussionId: string, text: string) => Promise<void>;
+	onResolve: (discussion: HarnessDiscussion, resolved: boolean) => Promise<void>;
+	onRetry: (discussionId: string, messageId: string) => Promise<void>;
+}
+
+/** Paints the threads over the transcript: the marked words, the cards, their leaders and the folded ones' markers. */
+const DiscussionLayer = memo(function DiscussionLayer({ projectId, taskId, discussions, shown, draft, writable, scrollRef, textScale, focus, revision, onShown, onOpen, onDraftClose, onDraftSend, onSend, onResolve, onRetry }: LayerProps) {
+	const t = useT();
+	const [layout, setLayout] = useState<Layout>(NOWHERE);
+	/** The thread the user is in: its card keeps its place. Pointing at one only lights it up, so nothing moves under the pointer. */
+	const [active, setActive] = useState<string | null>(null);
+	const [pointed, setPointed] = useState<string | null>(null);
+	const lit = pointed ?? active;
+	const cards = useRef(new Map<string, HTMLElement>());
+	const markers = useRef(new Map<string, HTMLButtonElement>());
+	const field = useRef<HTMLTextAreaElement>(null);
+	const observer = useRef<ResizeObserver | null>(null);
+	const onScreen = useMemo(() => new Set(shown.split(" ")), [shown]);
+	// `revision` and `discussions` decide what is open; the store is read again only when one of them changes.
+	const threads = useMemo(() => discussions.filter((each) => onScreen.has(each.anchor.entryId)).map((discussion) => ({ discussion, open: discussionOpen(taskId, discussion) })), [discussions, onScreen, taskId, revision]);
+	const draftHere = draft && onScreen.has(draft.entryId) ? draft : null;
+	const items = useMemo(() => [...threads.map(({ discussion, open }) => ({ id: discussion.id, anchor: discussion.anchor, open })), ...(draftHere ? [{ id: NEW, anchor: draftHere, open: true }] : [])], [threads, draftHere]);
+	const itemsRef = useRef(items);
+	itemsRef.current = items;
+	const activeRef = useRef(active);
+	activeRef.current = active;
+	const found = useRef(new Map<string, { anchor: HarnessDiscussionAnchor; ranges: Range[]; roots: HTMLElement[]; text: string }>());
+	/** Inline styles this layer put on the reply's own elements: no node is ever added there, so React keeps its tree. */
+	const styled = useRef(new Map<HTMLElement, Partial<Record<"marginBlockEnd" | "paddingInlineEnd", string>>>());
+
+	const applyStyles = useCallback((next: Map<HTMLElement, Partial<Record<"marginBlockEnd" | "paddingInlineEnd", string>>>) => {
+		for (const [element, styles] of styled.current) for (const key of Object.keys(styles) as (keyof typeof styles)[]) if (next.get(element)?.[key] === undefined) element.style[key] = "";
+		for (const [element, styles] of next) for (const key of Object.keys(styles) as (keyof typeof styles)[]) if (element.style[key] !== styles[key]) element.style[key] = styles[key] as string;
+		styled.current = next;
+	}, []);
+
+	const measure = useCallback(() => {
+		const scroller = scrollRef.current;
+		const stream = scroller?.querySelector<HTMLElement>(STREAM);
+		const now = itemsRef.current;
+		if (!scroller || !stream || now.length === 0 || !stream.clientWidth) {
+			applyStyles(new Map());
+			found.current.clear();
+			setLayout((current) => (current === NOWHERE ? current : NOWHERE));
+			return;
+		}
+		const host = scroller.getBoundingClientRect();
+		const toX = (x: number) => x - host.left + scroller.scrollLeft;
+		const toY = (y: number) => y - host.top + scroller.scrollTop;
+		const styles = new Map<HTMLElement, Partial<Record<"marginBlockEnd" | "paddingInlineEnd", string>>>();
+		const give = (element: HTMLElement, style: Partial<Record<"marginBlockEnd" | "paddingInlineEnd", string>>) => styles.set(element, { ...styles.get(element), ...style });
+		const pad = Number.parseFloat(getComputedStyle(stream).paddingLeft) || 0;
+		const width = stream.clientWidth - pad * 2;
+		const left = toX(stream.getBoundingClientRect().left) + pad;
+		const margin = width >= MARGIN_MIN_WIDTH;
+		const places = now.map((item) => {
+			let known = found.current.get(item.id);
+			const roots = replyRoots(stream, item.anchor.entryId);
+			const text = roots.map((root) => root.textContent).join("\n");
+			if (!known || known.anchor !== item.anchor || known.text !== text || known.roots.some((root, index) => root !== roots[index]) || known.ranges.some((range) => !range.startContainer.isConnected)) {
+				known = { anchor: item.anchor, roots, text, ranges: anchorRanges(item.anchor, stream) };
+				found.current.set(item.id, known);
+			}
+			return { ...item, ...known };
+		}).filter((item) => item.roots.length > 0);
+		const gutter = places[0] ? toX(places[0].roots[0].getBoundingClientRect().left) - left : 0;
+		const measured = MEASURE_REM * (Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
+		const reserve = margin && places.some((item) => item.open);
+		const textRight = left + gutter + Math.min(measured, (reserve ? width - CARD_WIDTH - CARD_GAP : width) - gutter);
+		if (reserve) give(stream, { paddingInlineEnd: `${Math.round(left + width - textRight + pad)}px` });
+		const tight = !margin && width - gutter < measured + LANE;
+		const boxes = places.map((item) => {
+			const edge = Math.max(...item.roots.map((root) => root.getBoundingClientRect().right));
+			const lines = lineRects(item.ranges.flatMap((range) => (typeof range.getClientRects === "function" ? [...range.getClientRects()] : [])).map((rect) => ({ left: rect.left, top: rect.top, right: Math.min(rect.right, edge), bottom: rect.bottom })))
+				.map((rect) => ({ left: toX(rect.left), top: toY(rect.top), right: toX(rect.right), bottom: toY(rect.bottom) }));
+			if (tight) for (const root of item.roots) give(root, { paddingInlineEnd: `${LANE}px` });
+			// A thread whose words are gone hangs on the start of its reply.
+			const top = lines[0]?.top ?? toY(item.roots[0].getBoundingClientRect().top);
+			return { ...item, lines, top, height: cards.current.get(item.id)?.offsetHeight ?? 0 };
+		}).sort((a, b) => a.top - b.top || (a.lines[0]?.left ?? 0) - (b.lines[0]?.left ?? 0));
+		const result: Record<string, Placed> = {};
+		const open = boxes.filter((item) => item.open);
+		if (margin) {
+			const tops = stackCards(open.map((item) => ({ wanted: (item.lines[0]?.bottom ?? item.top) - CARD_HEAD_CENTRE - 12, height: item.height })), open.findIndex((item) => item.id === activeRef.current));
+			open.forEach((item, index) => {
+				const card = { left: Math.round(textRight + CARD_GAP), top: Math.round(tops[index]), width: CARD_WIDTH };
+				const line = item.lines[0];
+				result[item.id] = { lines: item.lines, card, ...(line ? { leader: leaderPath({ x: Math.round(line.right), y: Math.round(line.bottom) }, { x: card.left, y: card.top + CARD_HEAD_CENTRE }) } : {}) };
+			});
+		} else {
+			const taken = new Map<HTMLElement, number>();
+			for (const item of open) {
+				const last = item.ranges[item.ranges.length - 1];
+				const root = item.roots.find((each) => last && each.contains(last.endContainer)) ?? item.roots[0];
+				const block = last ? blockUnder(last, root) : root;
+				const before = taken.get(block) ?? 0;
+				const bottom = toY(block.getBoundingClientRect().bottom);
+				const room = width - gutter;
+				const own = Math.round(Math.min(450, room));
+				result[item.id] = { lines: item.lines, card: { left: Math.round(left + gutter + Math.min(room, measured) - own), top: Math.round(bottom + CARD_STACK_GAP + before), width: own } };
+				taken.set(block, before + item.height + CARD_STACK_GAP);
+			}
+			for (const [block, height] of taken) give(block, { marginBlockEnd: `${Math.round(height + CARD_STACK_GAP * 2)}px` });
+		}
+		let floor = Number.NEGATIVE_INFINITY;
+		for (const item of boxes) {
+			if (item.open) continue;
+			const last = item.lines[item.lines.length - 1];
+			const right = tight ? left + width - MARKER : Math.min(left + width - MARKER, Math.max(textRight, last?.right ?? 0) + 6);
+			const top = Math.max(floor, last ? (last.top + last.bottom - MARKER) / 2 : item.top);
+			floor = top + MARKER + 2;
+			result[item.id] = { lines: item.lines, marker: { left: Math.round(right), top: Math.round(top) } };
+		}
+		applyStyles(styles);
+		setLayout((current) => (current.margin === margin && JSON.stringify(current.items) === JSON.stringify(result) ? current : { margin, items: result }));
+	}, [scrollRef, applyStyles]);
+
+	// Each change of what is shown is placed before it paints; afterwards, whenever a card or the text changes size.
+	useLayoutEffect(measure);
+	const none = items.length === 0;
+	useEffect(() => {
+		const scroller = scrollRef.current;
+		const stream = scroller?.querySelector(STREAM);
+		if (none || !scroller || !stream || typeof ResizeObserver === "undefined") return;
+		let frame = 0;
+		let width = scroller.clientWidth;
+		// A new width is placed before it paints. The rest waits a frame: placing a card resizes the text this watches too.
+		const watch = new ResizeObserver((entries) => {
+			if (scroller.clientWidth !== width && entries.some((entry) => entry.target === scroller)) measure();
+			width = scroller.clientWidth;
+			cancelAnimationFrame(frame);
+			frame = requestAnimationFrame(measure);
+		});
+		observer.current = watch;
+		watch.observe(scroller);
+		watch.observe(stream);
+		for (const card of cards.current.values()) watch.observe(card);
+		return () => {
+			observer.current = null;
+			cancelAnimationFrame(frame);
+			watch.disconnect();
+		};
+	}, [scrollRef, measure, none]);
+	useEffect(() => () => applyStyles(new Map()), [applyStyles]);
+
+	const cardRef = (id: string) => (node: HTMLElement | null) => {
+		const old = cards.current.get(id);
+		if (old === node) return;
+		if (old) observer.current?.unobserve(old);
+		if (node) {
+			cards.current.set(id, node);
+			observer.current?.observe(node);
+		} else cards.current.delete(id);
+	};
+
+	/** Brings a card into view with as little movement as it takes: the words it is about stay on screen. */
+	const showCard = useCallback((id: string) => {
+		const scroller = scrollRef.current;
+		const card = cards.current.get(id);
+		if (!scroller || !card) return onShown();
+		const view = scroller.getBoundingClientRect();
+		const box = card.getBoundingClientRect();
+		const words = found.current.get(id)?.ranges[0]?.getBoundingClientRect?.();
+		const over = box.bottom + 12 - view.bottom;
+		if (over > 0) scroller.scrollTop += Math.min(over, Math.max(0, Math.min(box.top, words?.top ?? box.top) - view.top - 24));
+		onShown();
+	}, [scrollRef, onShown]);
+
+	const draftKey = draftHere ? `${draftHere.entryId}:${draftHere.nth}:${draftHere.quote}` : null;
+	useEffect(() => {
+		if (!draftKey) return;
+		setActive(NEW);
+		// A frame later: a card is not visible, so takes no focus, until it was measured.
+		const frame = requestAnimationFrame(() => {
+			field.current?.focus({ preventScroll: true });
+			showCard(NEW);
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [draftKey, showCard]);
+	useEffect(() => {
+		if (!focus) return;
+		setActive(focus.id);
+		const frame = requestAnimationFrame(() => {
+			(cards.current.get(focus.id) ?? markers.current.get(focus.id))?.focus({ preventScroll: true });
+			showCard(focus.id);
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [focus, showCard]);
+	useEffect(() => {
+		for (const { discussion, open } of threads) if (open) markDiscussionSeen(taskId, discussion);
+	}, [threads, taskId]);
+
+	const fold = useCallback((discussion: HarnessDiscussion, open: boolean) => {
+		onOpen(discussion, open);
+		// The control the user pressed is gone: focus goes to what took its place.
+		requestAnimationFrame(() => requestAnimationFrame(() => {
+			(open ? cards.current.get(discussion.id) : markers.current.get(discussion.id))?.focus({ preventScroll: true });
+			if (open) showCard(discussion.id);
+		}));
+		if (open) setActive(discussion.id);
+	}, [onOpen, showCard]);
+
+	// A click on marked words opens their thread. The marks take no pointer events, so the text stays selectable.
+	const layoutRef = useRef(layout);
+	layoutRef.current = layout;
+	useEffect(() => {
+		const scroller = scrollRef.current;
+		if (!scroller || threads.length === 0) return;
+		const onClick = (event: MouseEvent) => {
+			const target = event.target instanceof Element ? event.target : null;
+			if (event.button !== 0 || !target?.closest(STREAM) || target.closest("a, button, input, textarea, summary") || window.getSelection()?.isCollapsed === false) return;
+			const host = scroller.getBoundingClientRect();
+			const x = event.clientX - host.left + scroller.scrollLeft;
+			const y = event.clientY - host.top + scroller.scrollTop;
+			const hit = threads.find(({ discussion }) => layoutRef.current.items[discussion.id]?.lines.some((line) => x >= line.left && x <= line.right && y >= line.top && y <= line.bottom));
+			if (hit) fold(hit.discussion, true);
+		};
+		scroller.addEventListener("click", onClick);
+		return () => scroller.removeEventListener("click", onClick);
+	}, [threads, scrollRef, fold]);
+
+	if (items.length === 0) return null;
+	const place = (id: string) => layout.items[id];
+	// Until it is measured a card is laid out but not seen, so its height is right the first time it paints.
+	const box = (placed: Placed | undefined) => (placed?.card ? { left: placed.card.left, top: placed.card.top, width: placed.card.width } : { left: 0, top: 0, width: CARD_WIDTH, visibility: "hidden" as const });
+	return (
+		<div className="harness-discussions pointer-events-none absolute start-0 top-0 z-[5] h-0 w-full" style={chatTextScaleStyle(textScale)} data-mode={layout.margin ? "margin" : "text"} data-testid="harness-discussions">
+			<svg aria-hidden className="absolute start-0 top-0 h-px w-px overflow-visible" fill="none">
+				{items.map(({ id }) => {
+					const placed = place(id);
+					return placed?.leader && placed.card ? (
+						<g key={id} className="harness-discussion-leader" data-active={lit === id || undefined}>
+							<path d={placed.leader} />
+							<circle cx={placed.card.left} cy={placed.card.top + CARD_HEAD_CENTRE} r="3" />
+						</g>
+					) : null;
+				})}
+			</svg>
+			{items.map(({ id }) => {
+				const resolved = threads.some(({ discussion }) => discussion.id === id && discussion.resolvedAt);
+				return place(id)?.lines.map((line, index) => (
+					<span key={`${id}:${index}`} aria-hidden className="harness-discussion-mark absolute" data-active={lit === id || undefined} data-resolved={resolved || undefined} data-testid="harness-discussion-mark" data-discussion-id={id} style={{ left: line.left - 1, top: line.top, width: line.right - line.left + 2, height: line.bottom - line.top }} />
+				));
+			})}
+			{threads.map(({ discussion, open }) => {
+				const placed = place(discussion.id);
+				const quote = flat(discussion.anchor.quote);
+				if (open)
+					return (
+						<div key={discussion.id} className="absolute" onPointerEnter={() => setPointed(discussion.id)} onPointerLeave={() => setPointed(null)} style={box(placed)} data-front={active === discussion.id || undefined}>
+							<DiscussionCard
+								cardRef={cardRef(discussion.id)}
+								discussion={discussion}
+								projectId={projectId}
+								taskId={taskId}
+								active={lit === discussion.id}
+								writable={writable}
+								lost={placed !== undefined && placed.lines.length === 0}
+								draft={replyDraftOf(taskId, discussion.id)?.text ?? ""}
+								onDraft={(text) => keepReplyDraft(taskId, discussion.id, text)}
+								onActive={() => setActive(discussion.id)}
+								onFold={() => fold(discussion, false)}
+								onSend={(text) => onSend(discussion.id, text)}
+								onResolve={(resolved) => onResolve(discussion, resolved)}
+								onRetry={(messageId) => onRetry(discussion.id, messageId)}
+							/>
+						</div>
+					);
+				const unread = discussionUnread(taskId, discussion);
+				const resolved = !!discussion.resolvedAt;
+				const label = [t.plural(resolved ? "harness.discussionMarkerResolved" : "harness.discussionMarker", discussion.messages.length, { quote }), ...(unread ? [t("harness.discussionNewAnswer")] : [])].join(". ");
+				return (
+					<button
+						key={discussion.id}
+						ref={(node) => {
+							if (node) markers.current.set(discussion.id, node);
+							else markers.current.delete(discussion.id);
+						}}
+						type="button"
+						aria-expanded={false}
+						aria-label={label}
+						title={label}
+						onClick={() => fold(discussion, true)}
+						onPointerEnter={() => setPointed(discussion.id)}
+						onPointerLeave={() => setPointed(null)}
+						onFocus={() => setActive(discussion.id)}
+						style={placed?.marker ? { left: placed.marker.left, top: placed.marker.top } : { visibility: "hidden" }}
+						data-testid="harness-discussion-marker"
+						data-discussion-id={discussion.id}
+						data-resolved={resolved || undefined}
+						data-unread={unread || undefined}
+						className="harness-discussion-marker pointer-events-auto absolute flex size-[26px] items-center justify-center rounded-full text-micro font-semibold tabular-nums outline-none transition-[background-color,color,scale] duration-150 after:absolute after:-inset-x-1 after:-inset-y-1 after:content-[''] motion-safe:active:scale-[0.96] [@media(pointer:coarse)]:after:-inset-[9px]"
+					>
+						{resolved ? <HarnessIcon name="circle-check" className="size-4" /> : discussion.messages.length}
+						{unread && <span aria-hidden className="absolute -end-0.5 -top-0.5 size-2 rounded-full bg-accent ring-2 ring-base" />}
+					</button>
+				);
+			})}
+			{draftHere && (
+				<div key={NEW} className="absolute" style={box(place(NEW))} data-front={active === NEW || undefined}>
+					<DiscussionFrame cardRef={cardRef(NEW)} quote={draftHere.quote} name={t("harness.discussionLabel", { quote: flat(draftHere.quote) })} active={lit === NEW} onActive={() => setActive(NEW)} testId="harness-discussion-new">
+						<div className="pt-2">
+							<DiscussionForm key={draftKey} fieldRef={field} initial={newDiscussionOf(taskId)?.text ?? ""} placeholder={t("harness.discussionPlaceholder")} onChange={(text) => {
+								const kept = newDiscussionOf(taskId);
+								if (kept) kept.text = text;
+							}} onCancel={onDraftClose} onSend={onDraftSend} />
+						</div>
+					</DiscussionFrame>
+				</div>
+			)}
+		</div>
+	);
+});
+
+const NONE: readonly HarnessDiscussion[] = [];
+
+interface UseDiscussionsOptions {
+	projectId: string;
+	taskId: string;
+	discussions: readonly HarnessDiscussion[] | undefined;
+	messages: readonly HarnessTranscriptMessage[];
+	/** The chat takes messages: awake, and this dev3 may write to it. */
+	writable: boolean;
+	/** The conversation was read: its threads are known. */
+	loaded: boolean;
+	scrollRef: RefObject<HTMLDivElement | null>;
+	textScale: number;
+	/** Keeps the reader's line where it is while a card opens in the text above or below it. */
+	hold: () => void;
+	reload: () => Promise<void>;
+	/** Lets the view follow new text again when that left it at the bottom. */
+	settle: () => void;
+	/** Brings the quoted words on screen, loading their page when needed. */
+	reveal: (anchor: HarnessDiscussionAnchor) => Promise<unknown>;
+	announce: (text: string) => void;
+	composerInput: RefObject<HTMLTextAreaElement | null>;
+}
+
+/**
+ * Discussions beside a reply's text (bible §12.3): the user selects words in a reply, asks about them, and the agent
+ * answers there. The host owns every thread; this places them and sends what the user writes.
+ */
+export function useDiscussions({ projectId, taskId, discussions = NONE, messages, writable, loaded, scrollRef, textScale, hold, settle, reload, reveal, announce, composerInput }: UseDiscussionsOptions): { layer: ReactNode; start: ((range: Range, excerpt: string) => void) | undefined; show: (discussionId: string) => void } {
+	const t = useT();
+	const [draft, setDraft] = useState<HarnessDiscussionAnchor | null>(() => newDiscussionOf(taskId)?.anchor ?? null);
+	/** The words on their way: the card of their thread can come back before the request does, and then it stands for the draft. */
+	const [sending, setSending] = useState<string | null>(null);
+	const arrived = sending !== null && draft !== null && discussions.some((each) => each.anchor.entryId === draft.entryId && each.anchor.nth === draft.nth && each.anchor.quote === draft.quote && each.messages[0]?.text === sending);
+	const [revision, setRevision] = useState(0);
+	const [focus, setFocus] = useState<{ id: string; asked: number } | null>(null);
+	const shown = useMemo(() => messages.map((message) => message.id).join(" "), [messages]);
+	const list = useRef(discussions);
+	list.current = discussions;
+	const bring = useCallback((id: string) => setFocus((current) => ({ id, asked: (current?.asked ?? 0) + 1 })), []);
+
+	const start = useCallback((range: Range, excerpt: string) => {
+		const stream = scrollRef.current?.querySelector(STREAM);
+		const anchor = stream && anchorOf(range, excerpt, stream);
+		if (!anchor) return;
+		hold();
+		// The words already typed stay when the user only picks another place for them.
+		keepNewDiscussion(taskId, { anchor, text: newDiscussionOf(taskId)?.text ?? "", messageId: crypto.randomUUID() });
+		setDraft(anchor);
+	}, [scrollRef, taskId, hold]);
+	const closeDraft = useCallback(() => {
+		hold();
+		keepNewDiscussion(taskId, null);
+		setDraft(null);
+		composerInput.current?.focus({ preventScroll: true });
+	}, [taskId, composerInput, hold]);
+	const sendDraft = useCallback(async (text: string) => {
+		const kept = newDiscussionOf(taskId);
+		if (!kept) return;
+		setSending(text);
+		try {
+			const { discussionId } = await api.request.discussHarnessReply({ projectId, taskId, anchor: kept.anchor, text, messageId: kept.messageId });
+			if (!list.current.some((each) => each.id === discussionId)) await reload();
+			if (newDiscussionOf(taskId) === kept) {
+				keepNewDiscussion(taskId, null);
+				setDraft(null);
+			}
+			bring(discussionId);
+		} finally {
+			setSending(null);
+		}
+	}, [projectId, taskId, reload, bring]);
+	const send = useCallback(async (discussionId: string, text: string) => {
+		const messageId = replyDraftOf(taskId, discussionId)?.messageId ?? crypto.randomUUID();
+		await api.request.replyHarnessDiscussion({ projectId, taskId, discussionId, text, messageId });
+	}, [projectId, taskId]);
+	const open = useCallback((discussion: HarnessDiscussion, next: boolean) => {
+		hold();
+		keepDiscussionOpen(taskId, discussion, next);
+		setRevision((current) => current + 1);
+	}, [taskId, hold]);
+	const resolve = useCallback(async (discussion: HarnessDiscussion, resolved: boolean) => {
+		hold();
+		await api.request.resolveHarnessDiscussion({ projectId, taskId, discussionId: discussion.id, resolved });
+		announce(t(resolved ? "harness.discussionResolvedAnnounce" : "harness.discussionReopenedAnnounce"));
+		bring(discussion.id);
+	}, [projectId, taskId, announce, bring, hold, t]);
+	const retry = useCallback(async (discussionId: string, messageId: string) => {
+		await api.request.retryHarnessDiscussion({ projectId, taskId, discussionId, messageId });
+	}, [projectId, taskId]);
+	const show = useCallback((discussionId: string) => {
+		const discussion = list.current.find((each) => each.id === discussionId);
+		if (!discussion) return;
+		void reveal(discussion.anchor).then(() => {
+			keepDiscussionOpen(taskId, discussion, true);
+			setRevision((current) => current + 1);
+			bring(discussionId);
+		}, () => {});
+	}, [taskId, reveal, bring]);
+
+	// An answer is said out loud once, wherever its thread is; what was there when the chat opened is not news.
+	const heard = useRef<Map<string, { answers: number; failed: boolean }> | null>(null);
+	useEffect(() => {
+		const before = heard.current;
+		const now = new Map(discussions.map((each) => [each.id, { answers: each.messages.filter((message) => message.from === "agent").length, failed: each.messages.some(discussionNeedsRetry) }]));
+		if (loaded) heard.current = now;
+		if (!before) return;
+		const news = discussions.flatMap((each) => {
+			const was = before.get(each.id);
+			const is = now.get(each.id);
+			const quote = flat(each.anchor.quote);
+			if ((is?.answers ?? 0) > (was?.answers ?? 0)) return [t("harness.discussionAnnounce", { quote })];
+			return is?.failed && !was?.failed ? [t("harness.discussionFailedAnnounce", { quote })] : [];
+		});
+		if (news.length) announce(news.join(" "));
+	}, [discussions, loaded, announce, t]);
+
+	const layer = (
+		<DiscussionLayer projectId={projectId} taskId={taskId} discussions={discussions} shown={shown} draft={writable && !arrived ? draft : null} writable={writable} scrollRef={scrollRef} textScale={textScale} focus={focus} revision={revision} onShown={settle} onOpen={open} onDraftClose={closeDraft} onDraftSend={sendDraft} onSend={send} onResolve={resolve} onRetry={retry} />
+	);
+	return { layer, start: writable ? start : undefined, show };
+}
+
+/** Where a turn the user started from a discussion shows in the main conversation, when it did more than answer there. */
+export function DiscussionTrace({ parts, entries, onShow, ...time }: { parts: readonly HarnessDiscussionPart[]; entries?: string; at?: string | null; day?: boolean; onShow: (discussionId: string) => void }) {
+	const t = useT();
+	const threads = [...new Map(parts.map((part) => [part.id, part])).values()];
+	return (
+		<StreamRow {...time} entries={entries} glyph="you">
+			<ul className="flex flex-col items-start gap-1" data-testid="harness-discussion-trace">
+				{threads.map((part) => (
+					<li key={part.id} className="flex min-h-6 min-w-0 max-w-full items-center gap-2 text-xs text-fg-3">
+						<HarnessIcon name="message-square-text" className="size-3.5 shrink-0 text-accent" />
+						<span className="min-w-0 truncate" title={part.quote}>{t("harness.discussionTrace", { quote: flat(part.quote) })}</span>
+						<button type="button" onClick={() => onShow(part.id)} className="relative shrink-0 rounded-md px-1.5 py-0.5 font-medium text-accent outline-none after:absolute after:-inset-2 after:content-[''] hover:bg-accent/10 hover:text-accent-emphasis" data-testid="harness-discussion-show">
+							{t("harness.discussionShow")}
+						</button>
+					</li>
+				))}
+			</ul>
+		</StreamRow>
+	);
+}

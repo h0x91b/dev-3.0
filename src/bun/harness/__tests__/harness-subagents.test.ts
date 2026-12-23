@@ -38,10 +38,11 @@ const PARENT: HarnessTurnRequest = {
 	taskEnv: { DEV3_TASK_ID: "task-1" },
 	extensionPaths: ["/dev3/ext.ts"],
 	skillPaths: ["/dev3/harness-skills"],
+	contextChoices: { hiddenSkills: ["secret-sauce"], serversOff: ["docs"], skills: { release: { id: "c1", text: "loaded" } }, tools: { mcp__docs__search: { id: "c2", loaded: false, server: "docs" } } },
 	trustedExtensions: [{ id: "ext", name: "Ext", entry: "/x/agent.ts", hash: "h" } as never],
 	appendSystemPrompt: [{ part: "protocol", text: "the dev3 task protocol" }],
 	responseStyle: "rich",
-	questionNote: { kind: "aside", toolCallId: "call-ask", question: "Which?" },
+	questionNote: { open: [{ id: "q-1", question: "Which?" }], dismissed: [] },
 	defaultTools: ["+codemode"],
 	contextLimits: { soft: 0.5, hard: 0.8 },
 	newestLedgerPiVersion: "1.7.0",
@@ -49,6 +50,7 @@ const PARENT: HarnessTurnRequest = {
 	liveConfirmMs: 120_000,
 	decision: { decision: "run", calls: [] },
 	taskWatch: { digest: true },
+	messageOffers: true,
 };
 
 /** A child turn the test settles by hand; a stop settles it as aborted, like a real turn. */
@@ -103,7 +105,7 @@ function hostWith(children: FakeChild[], overrides: Partial<SubagentToolHost> = 
 }
 
 describe("subagentRequest", () => {
-	const request = subagentRequest(PARENT, 3, { task: "find the bug", role: "scout" }, { provider: "fake", id: "child-model" }, "/data/harness/task-1/2026-12-18T00-00-00-000Z_dev3-task-1.jsonl");
+	const request = subagentRequest(PARENT, "3", { task: "find the bug", role: "scout" }, { provider: "fake", id: "child-model" }, "/data/harness/task-1/2026-12-18T00-00-00-000Z_dev3-task-1.jsonl");
 
 	it("keeps the parent's account, worktree, trust, extensions and approvals", () => {
 		expect(request).toMatchObject({
@@ -127,7 +129,7 @@ describe("subagentRequest", () => {
 
 	it("runs in its own session under subagents/, pointing back at the parent's file", () => {
 		expect(request.sessionDir).toBe("/data/harness/task-1/subagents");
-		expect(request.sessionId).toBe(subagentSessionId("dev3-task-1", "run-1", 3));
+		expect(request.sessionId).toBe(subagentSessionId("dev3-task-1", "run-1", "3"));
 		expect(request.subagent).toEqual({ role: "scout", parentSession: "../2026-12-18T00-00-00-000Z_dev3-task-1.jsonl" });
 		expect(request.runId).toBe("run-1:sub:3");
 	});
@@ -165,6 +167,8 @@ describe("subagentRequest", () => {
 		extensionPaths: "copied",
 		// A child's answer goes to its parent, never on screen: it has no use for the inline UI block catalog.
 		skillPaths: "excluded",
+		// Only what the user took off the agent's list: loaded texts and tools are the conversation's own.
+		contextChoices: "own",
 		trustedExtensions: "copied",
 		// A child spawns no MCP server of its own: every one would start another process (MCP v1 ruling).
 		mcpServers: "excluded",
@@ -172,17 +176,19 @@ describe("subagentRequest", () => {
 		appendSystemPrompt: "own",
 		// The style shapes what the user sees; a child answers its parent.
 		responseStyle: "excluded",
-		// The note is about the parent's own prompt and the user's question; a child has neither.
+		// The note is about the parent's own questions to the user; a child has neither.
 		questionNote: "excluded",
 		handoffSummary: "excluded",
 		defaultTools: "copied",
 		contextLimits: "copied",
+		contextBudget: "copied",
 		newestLedgerPiVersion: "excluded",
 		approvals: "copied",
 		liveConfirmMs: "copied",
 		decision: "excluded",
 		// Watching delegated tasks is the coordinator's own job: a child gets neither the tool nor the digest.
 		taskWatch: "excluded",
+		messageOffers: "excluded",
 		subagent: "own",
 	};
 
@@ -193,18 +199,23 @@ describe("subagentRequest", () => {
 		else expect(request[key]).not.toEqual(PARENT[key]);
 	});
 
+	it("hides from a child only the skills the user took off the parent's list", () => {
+		expect(request.contextChoices).toEqual({ hiddenSkills: ["secret-sauce"], serversOff: [], skills: {}, tools: {} });
+		expect(subagentRequest({ ...PARENT, contextChoices: undefined }, "1", { task: "t" }, undefined, undefined)).not.toHaveProperty("contextChoices");
+	});
+
 	it("shares a live policy with children already started and those launched after a change", () => {
 		const approvals = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
 		const parent = { ...PARENT, approvals };
-		const child = subagentRequest(parent, 1, { task: "t" }, undefined, undefined);
+		const child = subagentRequest(parent, "1", { task: "t" }, undefined, undefined);
 		Atomics.store(approvals, 0, 1);
 		expect(child.approvals).toBe(approvals);
-		expect(subagentRequest(parent, 2, { task: "t" }, undefined, undefined).approvals).toBe(approvals);
+		expect(subagentRequest(parent, "2", { task: "t" }, undefined, undefined).approvals).toBe(approvals);
 	});
 
 	it("asks live for as long as the parent does, and not at all when approvals are off", () => {
 		expect(request.liveConfirmMs).toBe(120_000);
-		const off = subagentRequest({ ...PARENT, approvals: false }, 1, { task: "t" }, undefined, undefined);
+		const off = subagentRequest({ ...PARENT, approvals: false }, "1", { task: "t" }, undefined, undefined);
 		expect(off.approvals).toBeUndefined();
 		expect(off.liveConfirmMs).toBeUndefined();
 	});
@@ -215,9 +226,9 @@ describe("subagentRequest", () => {
 	});
 
 	it("runs at the effort the call asked for, else at the task's", () => {
-		expect(subagentRequest(PARENT, 1, { task: "t", thinkingLevel: "low" }, undefined, undefined).thinkingLevel).toBe("low");
-		expect(subagentRequest(PARENT, 1, { task: "t" }, undefined, undefined).thinkingLevel).toBe("high");
-		expect(subagentRequest({ ...PARENT, thinkingLevel: undefined }, 1, { task: "t" }, undefined, undefined)).not.toHaveProperty("thinkingLevel");
+		expect(subagentRequest(PARENT, "1", { task: "t", thinkingLevel: "low" }, undefined, undefined).thinkingLevel).toBe("low");
+		expect(subagentRequest(PARENT, "1", { task: "t" }, undefined, undefined).thinkingLevel).toBe("high");
+		expect(subagentRequest({ ...PARENT, thinkingLevel: undefined }, "1", { task: "t" }, undefined, undefined)).not.toHaveProperty("thinkingLevel");
 	});
 });
 
@@ -247,15 +258,15 @@ describe("subagentThinkingLevelError", () => {
 
 describe("subagentSessionId", () => {
 	it("is a valid pi session id, distinct per spawn and per parent run, whatever the tool call ids were (review 2665 W1)", () => {
-		const id = subagentSessionId("dev3-task-1-2", "run|weird/../x", 1);
+		const id = subagentSessionId("dev3-task-1-2", "run|weird/../x", "1");
 		expect(id).toMatch(/^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?$/);
-		expect(id).toBe(subagentSessionId("dev3-task-1-2", "run|weird/../x", 1));
-		expect(id).not.toBe(subagentSessionId("dev3-task-1-2", "run|weird/../x", 2));
-		expect(id).not.toBe(subagentSessionId("dev3-task-1-2", "run-2", 1));
+		expect(id).toBe(subagentSessionId("dev3-task-1-2", "run|weird/../x", "1"));
+		expect(id).not.toBe(subagentSessionId("dev3-task-1-2", "run|weird/../x", "2"));
+		expect(id).not.toBe(subagentSessionId("dev3-task-1-2", "run-2", "1"));
 	});
 
 	it("never reads as one of the task's own conversations (`-<generation>` after the task id)", () => {
-		expect(subagentSessionId("dev3-task-1", "run-1", 1)).toMatch(/^dev3-task-1-sub-[0-9a-f]{16}$/);
+		expect(subagentSessionId("dev3-task-1", "run-1", "1")).toMatch(/^dev3-task-1-sub-[0-9a-f]{16}$/);
 	});
 });
 
@@ -287,6 +298,15 @@ describe("SubagentPool", () => {
 		pool.release();
 		await Promise.resolve();
 		expect(fifth).toBe(true);
+	});
+
+	it("never names a spawn after a planned restart like one from before it, or from another restart (issue 2918)", () => {
+		const names = [undefined, "a1b2c3d4", "e5f6a7b8"].flatMap((resumedAt) => {
+			const pool = new SubagentPool(undefined, resumedAt);
+			return [pool.nextSpawn(), pool.nextSpawn()];
+		});
+		expect(names).toEqual(["1", "2", "a1b2c3d4.1", "a1b2c3d4.2", "e5f6a7b8.1", "e5f6a7b8.2"]);
+		expect(new Set(names.map((name) => subagentSessionId("dev3-task-1", "run-1", name))).size).toBe(6);
 	});
 
 	it("gives a waiting call up when its signal aborts", async () => {

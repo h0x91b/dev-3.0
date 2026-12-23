@@ -7,6 +7,7 @@ import { agentKey } from "../../shared/agent-adapters/families";
 import { placePaneSession, placeRecordedPaneSession, placeUnaddressedPaneSession, type SessionPane } from "../pane-session-capture";
 import { isInteractiveCodexConversation } from "../codex-resume-home";
 import { configuredCodexHomes } from "../codex-task-selection";
+import { carryClaudeModLaunch } from "../claude-mod-launch";
 import { log } from "./shared";
 
 /**
@@ -77,6 +78,7 @@ export async function capturePaneSession(
 					? placePaneSession(panes, paneId, sessionId, mainEntry)
 					: placeUnaddressedPaneSession(panes, sessionId, mainEntry);
 			if (!nextPanes) return { updates: {}, result: { changed: false } };
+			if (harness === "claude") carryClaudeModLaunch(panes.find((pane) => pane.paneId === paneId)?.sessionId, sessionId);
 			return { updates: { sessionState: { panes: nextPanes } }, result: { changed: true } };
 		});
 		if (result.changed) {

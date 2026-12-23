@@ -29,6 +29,15 @@ import { symlinkOnWritePath } from "../shared/symlink-write-guard";
 import { buildAgySkillContent } from "./agent-skills";
 import { quoteIfUnsafe } from "../shared/agent-adapters/shell";
 import { writeOmpStatusExtension } from "../shared/omp-status-extension";
+import { CLAUDE_INBOX_TAKE } from "../shared/claude-inbox";
+import { CLAUDE_LIFECYCLE_REPORT } from "../shared/claude-lifecycle";
+import { CLAUDE_MOD_MIN_VERSION, writeClaudeMod } from "../shared/claude-mod";
+import { isCliVersionAtLeast, parseCliVersion } from "../shared/agent-model-cli-requirements";
+import { type ClaudeModRefusal, claudeModRefusal } from "./claude-mod-preflight";
+import { setClaudeLifecycleShadow } from "./claude-lifecycle-shadow";
+import { detectClaudeVersion } from "./claude-version";
+import { hookCliSupports } from "./hook-cli-capability";
+import { loadSettings } from "./settings";
 import { writePiStatusExtension } from "../shared/pi-status-extension";
 import { resolveCopilotHome } from "./copilot-config";
 import { writeCursorHooks } from "./cursor-hooks";
@@ -71,6 +80,8 @@ export function __resetCodexHookTrustBypassCache(): void {
 export interface AgentHookLaunch {
 	flag?: string;
 	claudeSettingsFile?: string;
+	/** Claude only: why the launch goes without dev3's mod. Absent when it has it. */
+	modRefused?: ClaudeModRefusal;
 }
 
 /**
@@ -94,6 +105,10 @@ export async function setupAgentHooks(
 		permissionMode?: PermissionMode;
 		family?: AgentFamily;
 		claudeSettingsFile?: string;
+		/** The program the launch line really starts, when it may differ from `baseCommand`. */
+		program?: string;
+		/** The environment of the launch: the account decides which policy Claude follows. */
+		env?: Record<string, string>;
 	},
 ): Promise<AgentHookLaunch | null> {
 	const spec = getAgentAdapter(baseCommand, options?.family).hooksSpec(options);
@@ -109,13 +124,14 @@ export async function setupAgentHooks(
 	}
 
 	if (spec.kind === "claude") {
+		const mod = await claudeModFlag(options?.program ?? baseCommand, options?.env);
 		if (options?.claudeSettingsFile && !isDev3OwnedFolder(worktreePath)) {
 			const claudeSettingsFile = writeClaudeFlagSettings(options.claudeSettingsFile, {
 				stopTarget: spec.stopTarget,
 				permissionMode: spec.permissionMode,
 			});
 			log.info("Claude hooks passed with --settings; nothing written to the folder", { worktreePath, claudeSettingsFile });
-			return { claudeSettingsFile };
+			return { claudeSettingsFile, ...mod };
 		}
 		const { skippedSymlink } = writeClaudeHooks(worktreePath, {
 			stopTarget: spec.stopTarget,
@@ -125,13 +141,13 @@ export async function setupAgentHooks(
 		if (skippedSymlink) {
 			// The board stops following this task, so say why.
 			log.warn("Claude hooks not written: settings path is a symlink", { worktreePath, symlink: skippedSymlink });
-			return null;
+			return mod;
 		}
 		log.info("Claude hooks installed", {
 			worktreePath,
 			permissionMode: spec.permissionMode,
 		});
-		return null;
+		return mod;
 	}
 
 	if (spec.kind === "cursor") {
@@ -206,6 +222,31 @@ export async function setupAgentHooks(
 	}
 	log.info("Codex hook files prepared; a fresh Codex process is required to load changes", { worktreePath });
 	return { flag: CODEX_HOOK_TRUST_BYPASS_FLAG };
+}
+
+/**
+ * Lets dev3 hand messages to this Claude session. With any doubt the session runs as it always did, and `modRefused` says
+ * why messages cannot get there.
+ */
+export async function claudeModFlag(command: string, env?: Record<string, string>): Promise<{ flag: string } | { modRefused: ClaudeModRefusal }> {
+	const binary = command.trim().split(/\s+/)[0] ?? "";
+	if (!/(^|[\\/])claude(\.exe)?$/.test(binary)) return { modRefused: "unsupported" };
+	try {
+		// A probe that timed out does not make a Claude old, and one timeout must not cost the session its messages.
+		const version = (await detectClaudeVersion(binary)) ?? (await detectClaudeVersion(binary));
+		if (!version) return { modRefused: "unknown" };
+		if (!isCliVersionAtLeast(version, parseCliVersion(CLAUDE_MOD_MIN_VERSION)!)) return { modRefused: "unsupported" };
+		if (!(await hookCliSupports(CLAUDE_INBOX_TAKE))) return { modRefused: "cli" };
+		const lifecycleShadow = (await loadSettings()).claudeLifecycleShadow === true && (await hookCliSupports(CLAUDE_LIFECYCLE_REPORT));
+		// The launch prompt's own hook comes before the session's first report.
+		if (lifecycleShadow) setClaudeLifecycleShadow(true);
+		const dir = writeClaudeMod({ lifecycleShadow });
+		const modRefused = await claudeModRefusal(binary, dir, env);
+		return modRefused ? { modRefused } : { flag: `--plugin-dir ${quoteIfUnsafe(dir)}` };
+	} catch (err) {
+		log.warn("Claude mod not written; messages from dev3 cannot reach this session", { error: String(err) });
+		return { modRefused: "unknown" };
+	}
 }
 
 /** Write the dev3 skill into the worktree's `.agents/skills/dev3/`. Returns the symlink that blocked it, or null. */

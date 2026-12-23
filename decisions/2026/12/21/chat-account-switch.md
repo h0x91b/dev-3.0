@@ -4,6 +4,9 @@ Supersedes item 7's "fixed for its life" account and the "composer account switc
 `decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`, and the effort radios and read-only account of
 `decisions/2026/12/18/harness-composer-settings-chip.md`.
 
+Superseded in part on 2026-12-22 by `decisions/2026/12/22/composer-shift-arrows-select-text.md`: Shift+↑/↓ in the message
+box no longer steps the effort, it selects text.
+
 ## 1. Context
 
 The user asked to drop the per-task account lock for native chats: switch between every signed-in account and any
@@ -45,11 +48,9 @@ choice change.
 - Effort is one `role="slider"` over the model's own levels, lowest to highest, ends labelled; Default is a Reset beside
   the title and shows no thumb, only a mark where Default runs. Steps from Default start at that level: the account's
   `modelThinkingLevels` / `defaultThinkingLevel` (sent as `choice.effortDefaults`), else pi's medium, clamped like pi.
-- Shift+↑/↓ in the message box steps the same effort (keymap `harness-effort-up/down`, exact modifiers, not while
-  composing or with the suggestion menu open), also in an empty box. A model with no levels keeps the keys for selecting
-  text. That took ⇧↑ from edit-last (`harness-edit-last`, PR 2803), which moved to ⌥⇧↑ in an empty box: the user asked
-  for ⇧↑/⇧↓ on effort after that PR shipped, and edit-last is the rarer, empty-box-only action.
-  `usePendingEffort` makes the newest pick lead the RPC-saved level, so held keys never step from a stale one.
+- Effort has no key of its own in the message box: the slider and `/thinking` are the ways in. Shift+↑/↓ stepped it for
+  one day and was removed on the user's request (see the note at the top); edit-last stays on ⌥⇧↑.
+  `usePendingEffort` makes the slider's newest pick lead the RPC-saved level, so held keys never step from a stale one.
 - The levels are pi's own (`getSupportedThinkingLevels`), never trimmed or invented: GPT-6.3 Astra takes minimal…max
   and sends minimal as `low`, as pi maps it. The contract suite reads them off the real catalog and the wire.
   The bun side applies one task's model, effort and account edits one at a time in arrival order (`inChoiceOrder`):
@@ -60,7 +61,6 @@ choice change.
 - Stripping reasoning costs older turns' reasoning continuity and one prompt-cache miss after a switch.
 - `/usage` prices the whole session by the current account's subscriptions; per-turn stats are exact.
 - An older build that opens a switched conversation does not strip and may replay the other account's reasoning.
-- Shift+↑/↓ no longer extends a text selection by a line while the model has effort levels; the keys are remappable.
 
 ## 5. Alternatives considered
 

@@ -77,7 +77,7 @@ export default function FeatureFlagsModal({ onClose }: FeatureFlagsModalProps) {
 
 	return (
 		<div
-			className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50"
+			className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 glass-scrim"
 			onMouseDown={(e) => {
 				if (e.target === e.currentTarget) onClose();
 			}}
@@ -88,7 +88,7 @@ export default function FeatureFlagsModal({ onClose }: FeatureFlagsModalProps) {
 				aria-modal="true"
 				aria-labelledby="feature-flags-dialog-title"
 				tabIndex={-1}
-				className="bg-overlay border border-edge rounded-2xl shadow-2xl w-[34rem] p-6 space-y-4 outline-none"
+				className="glass-dialog border border-edge rounded-2xl shadow-2xl w-[34rem] p-6 space-y-4 outline-none"
 			>
 				<h2 id="feature-flags-dialog-title" className="text-fg text-lg font-semibold">
 					{t("featureFlags.title")}

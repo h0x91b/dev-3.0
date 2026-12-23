@@ -37,7 +37,7 @@ const chatDir = () => harnessTaskDataDir(home, project, harnessConversationKey(I
 const at = "2026-12-21T12:00:00.000Z";
 const start = (runId: string, extra: object = {}): LedgerRecord => ({ type: "run-start", runId, at, pid: process.pid, instance: "x", ...extra }) as LedgerRecord;
 const end = (runId: string, extra: object = {}): LedgerRecord => ({ type: "run-end", runId, at, outcome: "settled", piVersion: "0", ...extra }) as LedgerRecord;
-const question = { toolCallId: "t1", question: "Ship it?", options: ["yes", "no"] };
+const parked = { calls: [], head: null, worktree: "/w" };
 
 beforeEach(() => {
 	rmSync(`${home}/data`, { recursive: true, force: true });
@@ -58,10 +58,17 @@ describe("a dev3 conversation takes a wake only while idle, read from its real l
 		expect(wakeParentLiveState(project, dev3Task())).toBe("receivable");
 	});
 
-	it("waits while an ask_user question, a parked approval or a stopped queue waits", () => {
+	it("takes a wake beside the agent's open question, which holds nothing back", () => {
+		appendLedger(chatDir(), start("r1"));
+		appendLedger(chatDir(), { type: "question-asked", at, id: "q-1", toolCallId: "t1", question: "Ship it?", options: ["yes", "no"] });
+		appendLedger(chatDir(), end("r1"));
+		expect(harnessWakeState(project, { ...dev3Task(), status: "user-questions" })).toBe("idle");
+		expect(wakeParentLiveState(project, { ...dev3Task(), status: "user-questions" })).toBe("receivable");
+	});
+
+	it("waits while a parked approval or a stopped queue waits", () => {
 		const cases: Array<[string, LedgerRecord[]]> = [
-			["question", [start("r1"), end("r1", { question })]],
-			["approval", [start("r1"), end("r1", { parked: { calls: [], head: null, worktree: "/w" } })]],
+			["approval", [start("r1"), end("r1", { parked })]],
 			["stopped by the user", [start("r1"), end("r1", { outcome: "interrupted", stoppedBy: "user" })]],
 		];
 		for (const [name, records] of cases) {
@@ -98,10 +105,10 @@ describe("a terminal coordinator in the middle of a turn is busy", () => {
 describe("nothing is queued for later, so an opt-out while the parent waits starts no paid turn", () => {
 	const attempt = { wakeId: "w1", onDropped: vi.fn() };
 
-	it("hands nothing over while a question waits, and nothing after the user turns notices off", async () => {
+	it("hands nothing over while an approval waits, and nothing after the user turns notices off", async () => {
 		await setWakeOptIn(ID, PROJECT_ID, true, new Date(at));
 		appendLedger(chatDir(), start("r1"));
-		appendLedger(chatDir(), end("r1", { question }));
+		appendLedger(chatDir(), end("r1", { parked }));
 		await expect(deliverWake(ref, "wake", "subject", attempt)).rejects.toThrow(/waiting-on-user/);
 
 		await setWakeOptIn(ID, PROJECT_ID, false, new Date(at));

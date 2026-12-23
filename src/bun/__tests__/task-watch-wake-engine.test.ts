@@ -14,7 +14,7 @@ vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn
 
 import { NEXT_CHECK_EVENT_ID, WAKE_GRACE_MS, WAKE_MIN_GAP_MS, type WakeCondition, type WakeParentState, type WakeTargetInput } from "../../shared/task-watch-wake";
 import { readWakeFile, setWakeOptIn, taskWatchDir, updateWakeFile } from "../task-watch-wake-store";
-import { TaskWatchWakeEngine, WAKE_MAX_WAIT_MS, WAKE_QUIET_MS, type WakeClock, type WakeDeliveryResult } from "../task-watch-wake";
+import { TaskWatchWakeEngine, WAKE_MAX_RETRIES, WAKE_MAX_WAIT_MS, WAKE_QUIET_MS, WAKE_RETRY_MS, WAKE_TIMER_CHUNK_MS, type WakeClock, type WakeDeliveryResult } from "../task-watch-wake";
 
 const PARENT = "9c9f7117-0000-4000-8000-000000000001";
 const PROJECT = "a1c9fe4e-8389-4214-9018-4a2580c261f0";
@@ -75,7 +75,7 @@ function harness() {
 		targets: async () => state.children.map((child) => ({
 			key: child.key, ref: child.ref, closed: child.closed ?? false, status: child.status ?? "in-progress", reviewTask: child.reviewTask ?? false, manualCompletion: child.manualCompletion ?? false,
 			lastReportAt: child.lastReportAt ?? null, prNumber: child.prNumber ?? null, conditions: child.conditions,
-			memory: { hold: false, snoozed: false, snoozeUntil: null, nextCheck: null, acked: new Set(), muted: false, ...child.memory },
+			memory: { hold: false, holdOnUser: false, snoozed: false, snoozeUntil: null, nextCheck: null, acked: new Set(), muted: false, ...child.memory },
 		})),
 		deliver: async (_ref, text, subject, attempt) => {
 			if (state.fail) throw new Error("pane-absent");
@@ -244,12 +244,13 @@ describe("Task Watch wake engine", () => {
 		expect(engine.pendingTimers().dueAt).toBe(T0 + 60 * 60_000);
 	});
 
-	it("a next check the parent set fires even while the task is snoozed; a hold silences events but not the check", async () => {
+	it("a due check waits for the snooze to end and for the user's answer; a hold on someone else silences only events", async () => {
 		const h = harness();
 		const at = T0 + 5 * 60_000;
 		h.state.children = [
 			child(1, [exited(T0)], { memory: { snoozed: true, snoozeUntil: iso(T0 + 60 * 60_000), nextCheck: iso(at) } }),
 			child(2, [exited(T0)], { memory: { hold: true, nextCheck: iso(at) } }),
+			child(3, [exited(T0)], { memory: { hold: true, holdOnUser: true, nextCheck: iso(at) } }),
 		];
 		const engine = h.make("boot-a");
 		await engine.start();
@@ -257,7 +258,19 @@ describe("Task Watch wake engine", () => {
 		await h.clock.advance(at - T0, engine);
 		expect(h.sent).toHaveLength(1);
 		const lines = h.sent[0].text.split("\n").filter((line) => line.startsWith("- <"));
-		expect(lines).toEqual([expect.stringContaining(`<seq:1> the next check you set is due [next-check@${iso(at)}]`), expect.stringContaining(`<seq:2> the next check you set is due`)]);
+		expect(lines).toEqual([expect.stringContaining(`<seq:2> the next check you set is due [next-check@${iso(at)}]`)]);
+
+		// The snooze runs out: its check comes then, by the engine's own timer. The user's answer clears the other.
+		expect(engine.pendingTimers().dueAt).toBe(T0 + 60 * 60_000);
+		h.state.children[0].memory = { snoozed: false, nextCheck: iso(at), acked: new Set([`agent-exited@${iso(T0)}`]) };
+		await h.clock.advance(60 * 60_000, engine);
+		expect(h.sent).toHaveLength(2);
+		expect(h.sent[1].text).toContain("<seq:1> the next check");
+		h.state.children[2].memory = { nextCheck: iso(at), acked: new Set([`agent-exited@${iso(T0)}`]) };
+		await h.clock.advance(WAKE_MIN_GAP_MS, engine);
+		await changeAndSettle(engine, h.clock);
+		expect(h.sent).toHaveLength(3);
+		expect(h.sent[2].text).toContain("<seq:3> the next check");
 	});
 
 	it("a snooze that runs out delivers what arrived during it, on its own timer", async () => {
@@ -272,19 +285,167 @@ describe("Task Watch wake engine", () => {
 		expect(h.sent).toHaveLength(1);
 	});
 
-	it("a failed delivery records nothing and waits for the next change", async () => {
+	it("a failed delivery records nothing and goes out with the next change", async () => {
 		const h = harness();
 		h.state.children = [child(1, [exited(T0)])];
 		h.state.fail = true;
 		const engine = h.make("boot-a");
 		await engine.start();
 		expect(engine.status(PARENT)?.lastError).toContain("pane-absent");
-		expect(engine.pendingTimers()).toEqual({ debounce: false, dueAt: null });
+		expect(engine.pendingTimers()).toEqual({ debounce: false, dueAt: T0 + WAKE_RETRY_MS });
 		const read = await readWakeFile(PARENT);
 		expect(read.kind === "ok" && read.file.delivered).toEqual({});
 		h.state.fail = false;
 		await changeAndSettle(engine, h.clock);
 		expect(h.sent).toHaveLength(1);
+	});
+
+	const check = (n: number, at: number, memory: Partial<WakeTargetInput["memory"]> = {}) => child(n, [], { memory: { nextCheck: iso(at), ...memory } });
+
+	it("wakes at the due moment, not a millisecond before, with no change on any board", async () => {
+		const h = harness();
+		const at = T0 + 7 * 60_000;
+		h.state.children = [check(1, at)];
+		const engine = h.make("boot-a");
+		await engine.start();
+		await h.clock.advance(at - T0 - 1, engine);
+		expect(h.sent).toHaveLength(0);
+		await h.clock.advance(1, engine);
+		expect(h.sent).toHaveLength(1);
+		await h.clock.advance(24 * 60 * 60_000, engine);
+		expect(h.sent).toHaveLength(1);
+		expect(engine.pendingTimers()).toEqual({ debounce: false, dueAt: null });
+	});
+
+	it("never sleeps longer than a chunk, so a check 60 days out neither fires early nor overflows the timer", async () => {
+		const h = harness();
+		const at = T0 + 60 * 24 * 60 * 60_000;
+		h.state.children = [check(1, at)];
+		const engine = h.make("boot-a");
+		await engine.start();
+		expect(engine.pendingTimers().dueAt).toBe(at);
+		expect([...h.clock.timers.values()].every((timer) => timer.at - h.clock.t <= WAKE_TIMER_CHUNK_MS)).toBe(true);
+		await h.clock.advance(at - T0 - 1, engine);
+		expect(h.sent).toHaveLength(0);
+		expect(engine.pendingTimers().dueAt).toBe(at);
+		await h.clock.advance(1, engine);
+		expect(h.sent).toHaveLength(1);
+	});
+
+	it("catches up right after the machine slept across the due moment", async () => {
+		const h = harness();
+		h.state.children = [check(1, T0 + 60 * 60_000)];
+		const engine = h.make("boot-a");
+		await engine.start();
+		// The wall clock jumps; the pending timeout fires late, once.
+		h.clock.t = T0 + 9 * 60 * 60_000;
+		await h.clock.advance(0, engine);
+		expect(h.sent).toHaveLength(1);
+	});
+
+	it("catches up a check that came due while dev3 was down, once; no restart after a delivery repeats it", async () => {
+		const h = harness();
+		h.state.children = [check(1, T0 + 60_000)];
+		const first = h.make("boot-a");
+		await first.start();
+		first.stop();
+		await h.clock.advance(3 * 60 * 60_000, first);
+		expect(h.sent).toHaveLength(0);
+		for (const boot of ["boot-b", "boot-c", "boot-d"]) {
+			const next = h.make(boot);
+			await next.start();
+			await h.clock.advance(WAKE_MIN_GAP_MS * 2, next);
+			next.stop();
+			expect(h.sent).toHaveLength(1);
+		}
+	});
+
+	it("25 checks due at the same moment arrive in full, eight at a time and each once, though urgent events keep coming", async () => {
+		const h = harness();
+		const at = T0 + 60_000;
+		const checks = Array.from({ length: 25 }, (_, n) => check(100 + n, at));
+		h.state.children = [...checks];
+		const engine = h.make("boot-a");
+		await engine.start();
+		await h.clock.advance(60_000, engine);
+		expect(h.sent).toHaveLength(1);
+		for (let round = 0; round < 3; round++) {
+			// Eight fresh exits every minute would fill every notice if urgency alone chose.
+			h.state.children = [...h.state.children, ...Array.from({ length: 8 }, (_, n) => child(200 + round * 8 + n, [exited(h.clock.t + 1)]))];
+			await h.clock.advance(WAKE_MIN_GAP_MS, engine);
+		}
+		expect(h.sent).toHaveLength(4);
+		const named = h.sent.flatMap(({ text }) => [...text.matchAll(/^- <(seq:\d+)> the next check/gm)].map((m) => m[1]));
+		expect(named).toHaveLength(25);
+		expect(new Set(named).size).toBe(25);
+		for (const { text } of h.sent) expect(text.split("\n").filter((line) => line.startsWith("- <")).length).toBeLessThanOrEqual(8);
+		await h.clock.advance(30 * 60_000, engine);
+		const all = h.sent.flatMap(({ text }) => [...text.matchAll(/^- <(seq:\d+)> /gm)].map((m) => m[1]));
+		expect(all).toHaveLength(25 + 24);
+		expect(new Set(all).size).toBe(25 + 24);
+	});
+
+	it("a check due while the coordinator works goes out when its turn ends, with no other change", async () => {
+		const h = harness();
+		h.state.children = [check(1, T0 + 60_000)];
+		h.state.parent = "busy";
+		const engine = h.make("boot-a");
+		await engine.start();
+		await h.clock.advance(10 * 60_000, engine);
+		expect(h.sent).toHaveLength(0);
+		h.state.parent = "receivable";
+		// What `onAgentTurnEnded` calls.
+		await changeAndSettle(engine, h.clock);
+		expect(h.sent).toHaveLength(1);
+	});
+
+	it.each(["hibernated", "waiting-on-user", "closed", "not-coordinator", "no-live-agent"] as const)("a due check reaches no %s parent", async (parent) => {
+		const h = harness();
+		h.state.children = [check(1, T0 - 1)];
+		h.state.parent = parent;
+		const engine = h.make("boot-a");
+		await engine.start();
+		await h.clock.advance(60 * 60_000, engine);
+		expect(h.sent).toHaveLength(0);
+		expect(engine.pendingTimers().dueAt).toBeNull();
+	});
+
+	it("a due check of a closed, muted or acknowledged task is silent, and notices turned off silence all", async () => {
+		const h = harness();
+		const at = T0 - 1;
+		h.state.children = [
+			child(1, [], { closed: true, memory: { nextCheck: iso(at) } }),
+			check(2, at, { muted: true }),
+			check(3, at, { acked: new Set([`${NEXT_CHECK_EVENT_ID}@${iso(at)}`]) }),
+		];
+		const engine = h.make("boot-a");
+		await engine.start();
+		expect(h.sent).toHaveLength(0);
+		h.state.children = [check(4, T0 + 60_000)];
+		await changeAndSettle(engine, h.clock);
+		await setWakeOptIn(PARENT, PROJECT, false, new Date(h.clock.t));
+		await h.clock.advance(60 * 60_000, engine);
+		expect(h.sent).toHaveLength(0);
+	});
+
+	it("retries a failed hand-over a few spaced times, then waits for a change or the next due moment", async () => {
+		const h = harness();
+		const later = T0 + 5 * 60 * 60_000;
+		h.state.children = [check(1, T0 - 1), check(2, later)];
+		h.state.fail = true;
+		let attempts = 0;
+		const engine = h.make("boot-a");
+		const parentOf = engine["deps"].deliver;
+		engine["deps"].deliver = (...args) => (attempts++, parentOf(...args));
+		await engine.start();
+		await h.clock.advance(60 * 60_000, engine);
+		expect(attempts).toBe(1 + WAKE_MAX_RETRIES);
+		expect(engine.pendingTimers().dueAt).toBe(later);
+		h.state.fail = false;
+		await h.clock.advance(later - h.clock.t, engine);
+		expect(h.sent).toHaveLength(1);
+		expect(h.sent[0].text).toContain("<seq:1>");
+		expect(h.sent[0].text).toContain("<seq:2>");
 	});
 
 	it("after a restart, re-sends a terminal-held wake once, a durable one never", async () => {

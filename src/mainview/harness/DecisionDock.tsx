@@ -3,15 +3,17 @@ import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, 
 import { useT } from "../i18n";
 import { HARNESS_COLUMN } from "./column";
 
-/** One decision the agent waits on: a parked batch (`approval`) or a question (`question:<call id>`). */
+/** One decision the agent waits on: a parked batch (`approval`) or a question (`question:<id>`). */
 export interface DockedDecision {
 	key: string;
 	label: string;
 	card: ReactNode;
+	/** Its card needs room to be read before it can be answered: a decision sheet, pictures. */
+	tall?: boolean;
 }
 
 export const APPROVAL_DECISION = "approval";
-export const questionDecision = (toolCallId: string): string => `question:${toolCallId}`;
+export const questionDecision = (id: string): string => `question:${id}`;
 
 /** Lets a card focused from the keyboard keep its ring, which `tabindex="-1"` otherwise drops. */
 export const REVEAL_FOCUS_ATTR = "data-reveal-focus";
@@ -20,7 +22,7 @@ const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visibl
 
 /** A card in the dock, framed in the "needs you" amber with the mockup's 3px amber top edge (the frame alone is faint in light). */
 export const DOCKED_CARD = "!border-warning/60 !shadow-[0_10px_28px_rgb(var(--dev3-shadow)/0.14),inset_0_3px_0_rgb(var(--warning)/0.7)]";
-/** The card's actions stay in view while its text scrolls under them (the dock is a third of the pane at most). */
+/** The card's actions stay in view while its text scrolls under them (the dock is a third of the pane at most, two thirds for a `tall` one). */
 export const DOCKED_ACTIONS =
 	"sticky bottom-0 z-[1] -mx-4 !-mb-4 px-4 pb-4 pt-2.5 [background:inherit] transition-shadow duration-150 group-data-[covered]/dock:shadow-[0_-10px_14px_-12px_rgb(var(--dev3-shadow)/0.5)]";
 /** The small amber line that says what kind of decision a docked card is. */
@@ -51,7 +53,7 @@ export function focusDecisionCard(card: HTMLElement): void {
 }
 
 /**
- * The stream's one line while the agent waits on the user (direction C): how many decisions, and where they are.
+ * The stream's one line while something waits on the user (direction C): how many decisions, and where they are.
  * It sits at the end of the turn; a click focuses the dock's card in front, never switching the tab the user chose.
  */
 export function DecisionMarker({ taskId, count }: { taskId: string; count: number }) {
@@ -73,7 +75,7 @@ export function DecisionMarker({ taskId, count }: { taskId: string; count: numbe
 
 /**
  * The decisions a dev3 conversation waits on, above its composer so none scrolls away: one at a time, a tab
- * each when two wait. Never dismissed and never focused on its own; answering one moves focus to the next,
+ * each when several wait. Never dismissed and never focused on its own; answering one moves focus to the next,
  * or to the composer when none is left.
  */
 export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; decisions: readonly DockedDecision[]; onEmpty: () => void }) {
@@ -125,6 +127,11 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 		};
 	}, [taskId]);
 
+	// With many open, the tabs scroll sideways: the one in front is never the one out of sight.
+	useLayoutEffect(() => {
+		if (active) root.current?.querySelector<HTMLElement>(`[data-decision-tab="${CSS.escape(active)}"]`)?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+	}, [active]);
+
 	useLayoutEffect(() => {
 		if (!focusKey) return;
 		const card = root.current?.querySelector<HTMLElement>(`[data-decision-panel="${CSS.escape(focusKey.key)}"] > *`);
@@ -160,7 +167,7 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 			ref={root}
 			aria-label={t("harness.dockTitle")}
 			data-testid="harness-decision-dock"
-			className={`${HARNESS_COLUMN} flex max-h-[33%] min-h-0 shrink-0 flex-col gap-2 pb-2 pt-3`}
+			className={`${HARNESS_COLUMN} flex ${decisions.find((decision) => decision.key === active)?.tall ? "max-h-[65%]" : "max-h-[33%]"} min-h-0 shrink-0 flex-col gap-2 pb-2 pt-3`}
 			onFocus={() => {
 				focusInside.current = true;
 			}}
@@ -183,7 +190,7 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 					{tabbed ? t("harness.dockTitleCount", { count: String(decisions.length) }) : t("harness.dockTitle")}
 				</h3>
 				{tabbed && (
-					<div role="tablist" aria-label={t("harness.dockTitle")} className="flex min-w-0 gap-1.5">
+					<div role="tablist" aria-label={t("harness.dockTitle")} className="-m-0.5 flex min-w-0 gap-1.5 overflow-x-auto p-0.5 [scrollbar-width:none]">
 						{decisions.map((decision, index) => {
 							const selected = decision.key === active;
 							return (
@@ -196,7 +203,7 @@ export function DecisionDock({ taskId, decisions, onEmpty }: { taskId: string; d
 									aria-controls={`${id}-panel-${index}`}
 									tabIndex={selected ? 0 : -1}
 									data-decision-tab={decision.key}
-									className={`${FOCUS_RING} ${decision.key === APPROVAL_DECISION ? "shrink-0" : "min-w-0"} flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors ${selected ? "border-warning/60 bg-warning/10 font-medium text-warning-strong" : "border-edge text-fg-2 hover:border-edge-active hover:text-fg"}`}
+									className={`${FOCUS_RING} ${decision.key === APPROVAL_DECISION ? "shrink-0" : "min-w-28 max-w-72"} flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors ${selected ? "border-warning/60 bg-warning/10 font-medium text-warning-strong" : "border-edge text-fg-2 hover:border-edge-active hover:text-fg"}`}
 									onClick={() => setPicked(decision.key)}
 									onKeyDown={(event) => onTabKey(event, index)}
 								>
