@@ -3115,8 +3115,23 @@ describe("subagents by role, each on the account the user chose (H13b)", () => {
 		vision: { on: Ran; seen: boolean; hidden: boolean; leaks: boolean; tools: Record<string, string[]>; wrote: string[]; ended: Record<string, string> };
 		asks: { first: string; second: string; decided: boolean; ran: string; notRun: string[]; on: Ran };
 		restart: { clicks: boolean[]; sheet: object[]; work: string; on: Ran; routes: string[]; defaults: (string | null)[]; stale: boolean; second: boolean; started: number; restarted: number; rows: string[] };
+		steered: { outcome: string; ms: number; between: { states: string[]; ended: number; setup: string[] }; first: string[]; last: string[]; on: Ran; childRequests: number; ended: string[]; outcomes: string[] };
 	}
 	const out = () => output<Out>("subagent-roles");
+
+	it("leaves a subagent on another account, and one waiting for its role, alone when the user's Escape sends a steer", () => {
+		const { steered } = out();
+		expect(steered.outcome).toBe("interrupting");
+		expect(steered.ms).toBeLessThan(2_000);
+		expect(steered.between).toEqual({ states: expect.arrayContaining(["job dig:running", "job fix:setup"]), ended: 0, setup: ["worker"] });
+		expect(steered.first).toEqual(["STEER now"]);
+		// Each result reaches the parent once, on the account its own route was fixed to.
+		expect([...steered.last].sort()).toEqual(["STEER now", "dig:settled", "fix:settled"]);
+		expect(steered.on).toEqual({ dig: "blue blue-hand medium Bearer key-of-blue", fix: "blue blue-hand high Bearer key-of-blue" });
+		expect(steered.childRequests).toBe(2);
+		expect(steered.ended).toEqual(["job dig:settled:blue", "job fix:settled:blue"]);
+		expect(new Set(steered.outcomes)).toEqual(new Set(["settled"]));
+	});
 
 	it("asks once for each missing role, however many jobs wait on it, and calls no provider meanwhile", () => {
 		const { sheet, waiting } = out().team;
