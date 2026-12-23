@@ -27,8 +27,20 @@ which one pays. There was no Auto: usage was measured only for terminal agents' 
   its own sign-in, email, payment kind and measured usage. A pick that would change who pays asks instead of switching:
   one other subscription is chosen visibly, several wait for the user, an API key is only ever picked by hand.
 
+- **Nobody pays another way than was picked** (`harness/account-model.ts`, `modelOnAccount`). A stored model whose provider
+  the account lacks used to run on any other provider with the same model id, API keys included (`sameModelOn`, written
+  for ChatGPT's two keys). Reproduced on the wire for pins, default launches, running chats, restarts, retries and Auto
+  after a sign-out. A stored model now moves only between `openai` and `openai-codex`, and only onto a subscription.
+  A provider known to be signed out refuses the turn by name, before anything is sent.
+- **Auto promises a subscription at every turn.** `accountPick.subscriptionAccountId` records it, `run-start` keeps it for
+  a retry or planned resume, and the worker checks it again, for subagents' models too. The same provider signed in with
+  an API key is refused. The promise ends when the user picks a model without a subscription, or another account, by hand.
+
 ## Risks
 
+- A pin, or a chat from before this, does not record who paid. An API key at its own provider still runs it.
+- A launch that names no model takes the account's default model, which can be on an API key.
+- A chat that had silently moved to another provider now stops until the user signs in or picks a model.
 - Readings are passive. An account nobody used in the last 5 hours is "not measured", so Auto among several accounts can
   ask for a manual pick until each has answered once.
 - ChatGPT signed in under `openai` reports no limits dev3 knows of, so Auto takes it only when it is the only candidate.

@@ -191,6 +191,7 @@ export function subagentRequest(
 		sessionId: subagentSessionId(parent.sessionId, parent.runId, spawn),
 		prompt: params.task,
 		...(model ? { model } : {}),
+		...(parent.subscriptionOnly ? { subscriptionOnly: true as const } : {}),
 		// The call's effort (already checked), else the task's, which pi clamps to the child's model.
 		...(params.thinkingLevel ? { thinkingLevel: params.thinkingLevel } : parent.thinkingLevel ? { thinkingLevel: parent.thinkingLevel } : {}),
 		foreignCode: parent.foreignCode,

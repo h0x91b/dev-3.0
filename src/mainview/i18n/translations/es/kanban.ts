@@ -472,6 +472,7 @@ const kanban = {
 	"launch.dev3AccountSignedOut": "Esta cuenta no tiene la sesión iniciada. Vuelve a iniciar sesión o elige otra.",
 	"launch.dev3AccountUnpicked": "Elige quién paga {model}. dev3 no lo decide por ti.",
 	"launch.dev3AccountNotServed": "Esta cuenta no ofrece {model}. Elige otra cuenta u otro modelo.",
+	"launch.dev3AccountOtherPayer": "Esta cuenta ahora accede a {model} con otro inicio de sesión. Elígela en la lista para pagar así, o elige otra cuenta.",
 	"launch.dev3NobodyServes": "Ninguna de tus cuentas ofrece {model}. Elige otro modelo o añade una cuenta.",
 	"launch.dev3AccountHint": "Son los inicios de sesión propios de dev3 Agent, aparte de los de cualquier agente de terminal. Gestiónalos en Ajustes → Cuentas.",
 	"launch.accountAddAnother": "Añadir otra cuenta",

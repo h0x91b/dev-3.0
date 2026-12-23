@@ -96,6 +96,7 @@ function problemText(t: T, problem: LaunchProblem, model: string, preview: Harne
 		case "signed-out": return t("launch.dev3AccountSignedOut");
 		case "unpicked": return t("launch.dev3AccountUnpicked", { model });
 		case "not-served": return t("launch.dev3AccountNotServed", { model });
+		case "other-payer": return t("launch.dev3AccountOtherPayer", { model });
 		case "nobody-serves": return t("launch.dev3NobodyServes", { model });
 		case "auto-model": return t("launch.dev3AutoNeedsModel");
 		case "auto": return preview && !preview.ok ? autoRefusalText(t, preview) : t("launch.dev3Checking");

@@ -445,7 +445,7 @@ function AgentConfigPicker({
 		}
 		// The list arrived after the favorite was applied: the same rules as applying it on a loaded list.
 		const wanted = liveSelectorRef(livePick.selector);
-		const listed = wanted ? sameModelOn(liveModels, wanted) : undefined;
+		const listed = wanted ? (isDev3 ? liveModels.find((model) => modelKey(model) === modelKey(wanted)) : sameModelOn(liveModels, wanted)) : undefined;
 		if (listed) {
 			appliedFavorite.current = { agentId: pickedFavorite.agentId, selector: listed.selector, replaced: null };
 			onChange({ agentId, configId: liveModelConfigId(livePick.presetId, listed.selector) });

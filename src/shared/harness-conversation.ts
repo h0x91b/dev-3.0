@@ -4,7 +4,7 @@ import type { HarnessMcpProblem } from "./harness-mcp";
 import type { HarnessContextManifest } from "./harness-context";
 import type { HarnessContextChoicesState } from "./harness-context-choices";
 import type { HarnessContextBudgets, ModelContext } from "./harness-context-budget";
-import type { HarnessSignIn, HarnessSignInKind } from "./harness-accounts";
+import { type HarnessSignIn, type HarnessSignInKind, hasSubscription, providerFamily } from "./harness-accounts";
 
 /**
  * What the renderer sees of a harness task's conversation (design D4, H2b, H3a): user messages,
@@ -553,13 +553,24 @@ export interface HarnessContextBudgetChange {
 
 /**
  * `wanted` as an account lists it: the exact provider and id, else the one entry with that id under another provider
- * key (ChatGPT's `openai` vs Codex's `openai-codex`). Never a guess between two keys, never another model.
+ * key (ChatGPT's `openai` vs Codex's `openai-codex`). Never a guess between two keys, never another model. For agents
+ * that sign in outside dev3; a dev3 account goes by `modelOnAccount`, which also knows who pays.
  */
 export function sameModelOn<M extends HarnessModelRef>(models: readonly M[], wanted: HarnessModelRef): M | undefined {
 	const exact = models.find((model) => model.provider === wanted.provider && model.id === wanted.id);
 	if (exact) return exact;
 	const keyed = models.filter((model) => model.id === wanted.id);
 	return keyed.length === 1 ? keyed[0] : undefined;
+}
+
+/**
+ * `wanted` as a dev3 account runs it: the exact provider and id, else the same ChatGPT model under the account's other
+ * ChatGPT key when a subscription pays there. Never another provider, which would be another bill.
+ */
+export function modelOnAccount<M extends HarnessModelRef>(models: readonly M[], wanted: HarnessModelRef, signIns: readonly HarnessSignInKind[] | undefined): M | undefined {
+	const named = models.filter((model) => model.id === wanted.id);
+	return named.find((model) => model.provider === wanted.provider)
+		?? named.find((model) => providerFamily(model.provider) === providerFamily(wanted.provider) && hasSubscription(signIns, model.provider));
 }
 
 /** pi's reasoning effort levels (`ThinkingLevel`), lowest first. */

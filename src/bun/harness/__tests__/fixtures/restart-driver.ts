@@ -27,7 +27,8 @@ async function host(root: string, scenario: string, phase: string) {
 	const streaming = scenario === "stream" || scenario === "final";
 	const final = scenario === "final";
 	const stop = scenario === "stop";
-	const changed = scenario === "changed";
+	const signedOut = scenario === "signed-out";
+	const changed = scenario === "changed" || signedOut;
 	const resumes = !final && !stop && !changed;
 	const reminder = scenario === "reminder";
 	const steer = scenario === "steer" || reminder;
@@ -75,6 +76,8 @@ async function host(root: string, scenario: string, phase: string) {
 	} });
 	const models = JSON.parse(fakeModelsJson(fake.baseUrl));
 	models.providers.fake.models[0].input = ["text", "image"];
+	// The restart comes back to an account without the provider, and another one with a key and the same model ids.
+	if (signedOut && !sending) models.providers = { other: models.providers.fake };
 	writeFileSync(join(dir, "agent/models.json"), JSON.stringify(models));
 	writeFileSync(join(dir, "agent/auth.json"), "{}");
 	const chunkPath = join(root, "harness", "pi-sdk.js");
@@ -92,7 +95,7 @@ async function host(root: string, scenario: string, phase: string) {
 	const deps: ConversationDeps = {
 		restartGate: gate,
 		dev3Home,
-		harnessAccounts: async () => ({ accounts: [{ id: task.accountId, label: "Contract", email: null, signedIn: true }], activeId: null }),
+		harnessAccounts: async () => ({ accounts: [{ id: task.accountId, label: "Contract", email: null, signedIn: true, ...(signedOut ? { signIns: [{ provider: sending ? "fake" : "other", type: "api_key" as const }] } : {}) }], activeId: null }),
 		defaultModel: () => model,
 		account: async (id) => ({ id, agentDir }),
 		worker: getWorker,
@@ -186,7 +189,7 @@ async function host(root: string, scenario: string, phase: string) {
 		if (scenario !== "cancel") await ready.promise;
 		if (staying || final) await settle();
 	} else {
-		if (changed && phase === "recover") {
+		if (changed && !signedOut && phase === "recover") {
 			const dir = data(task.id);
 			const path = findHarnessSessionFile(dir, harnessSessionId(task.id, readLedger(dir)))!;
 			writeFileSync(path, "\n", { flag: "a" });
@@ -274,7 +277,7 @@ else {
 		for (const key of Object.keys(process.env)) delete process.env[key];
 		Object.assign(process.env, { HOME: root, PATH: "/usr/bin:/bin", SHELL: "/bin/bash", TMPDIR: root, DEV3_TEST_ROOT: root });
 		assert.ok(await buildHarnessChunk(join(root, "harness")));
-		for (const scenario of ["stop", "changed", "batch", "crash", "waiting-crash", "steer", "reminder", "old-compact", "stream", "final", "cancel", "failure"].filter((each) => !process.argv[2] || each === process.argv[2])) {
+		for (const scenario of ["stop", "changed", "signed-out", "batch", "crash", "waiting-crash", "steer", "reminder", "old-compact", "stream", "final", "cancel", "failure"].filter((each) => !process.argv[2] || each === process.argv[2])) {
 			const dir = join(root, scenario);
 			for (const name of ["project", "worktree", "agent", "home/.dev3.0", "tmp", "dev3"]) mkdirSync(join(dir, name), { recursive: true });
 			for (const phase of scenario === "cancel" || scenario === "failure" ? ["send"] : ["send", "recover", "reopen"]) {

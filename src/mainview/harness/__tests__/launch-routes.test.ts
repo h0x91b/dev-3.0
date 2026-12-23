@@ -77,6 +77,10 @@ describe("launchProblem", () => {
 		expect(check([list(claude, [opus])], { stored: UNPICKED_ACCOUNT_ID, account: null })).toBe("unpicked");
 		expect(check([list(claude, [opus]), list(chatgpt, [gpt])], pinned(chatgpt))).toBe("not-served");
 		expect(check([list(chatgpt, [gpt])], pinned(chatgpt))).toBe("nobody-serves");
+		// The same GPT model, but Codex was a subscription and this is an OpenAI API key.
+		const key = account("key", ["openai", "api_key"]);
+		expect(check([list(key, [gpt])], pinned(key), option("openai-codex", "gpt"))).toBe("other-payer");
+		expect(check([list(chatgpt, [gpt])], pinned(chatgpt), option("openai-codex", "gpt"))).toBeNull();
 		expect(check([list(claude, [opus])], auto, opus, { ok: false, why: "limits", earliestResetAt: null, message: "", accounts: [] })).toBe("auto");
 	});
 

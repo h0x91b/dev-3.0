@@ -74,6 +74,8 @@ export interface HarnessTurnRequest {
 	contextBudget?: HarnessContextBudget;
 	/** Omitted: pi's own default from the account's settings. */
 	model?: { provider: string; id: string };
+	/** Auto's turn: refused before anything is sent unless a subscription pays for `model`, its subagents' models included. */
+	subscriptionOnly?: true;
 	/** Reasoning effort for this turn; absent = the account's default, else pi's (never the session's last one). */
 	thinkingLevel?: string;
 	/**

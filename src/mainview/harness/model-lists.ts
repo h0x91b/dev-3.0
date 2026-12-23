@@ -167,8 +167,8 @@ export function useHarnessModelsFailed(accountId: string | null): boolean {
 }
 
 /** The model the choice's next turn runs, under the token limits that act in the chat, as the composer resolves it. */
-export function useNextHarnessModel(choice: HarnessComposerChoice | null, budgets: HarnessContextBudgets | null | undefined): HarnessModelOption | undefined {
-	return withBudget(nextModelOf(choice, useHarnessModels(choice?.accountId ?? null)), budgets);
+export function useNextHarnessModel(choice: HarnessComposerChoice | null, budgets: HarnessContextBudgets | null | undefined, accounts: readonly HarnessComposerAccount[] | null | undefined): HarnessModelOption | undefined {
+	return withBudget(nextModelOf(choice, useHarnessModels(choice?.accountId ?? null), accounts), budgets);
 }
 
 /** Tests only: the lists live for the app, so each test starts without them. */

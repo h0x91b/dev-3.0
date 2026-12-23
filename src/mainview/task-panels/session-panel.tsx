@@ -1,7 +1,7 @@
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type BranchStatus, type Project, type Task, resolveTaskCompareBaseBranch } from "../../shared/types";
-import type { HarnessComposerChoice, HarnessConversation, HarnessUsage } from "../../shared/harness-conversation";
+import type { HarnessComposerAccount, HarnessComposerChoice, HarnessConversation, HarnessUsage } from "../../shared/harness-conversation";
 import { useLocale, useT } from "../i18n";
 import type { TaskInlineDiffRequest } from "../components/task-inline-diff";
 import { HarnessIcon } from "../harness/HarnessIcon";
@@ -81,7 +81,7 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 				)}
 				{waitsOnUser && since}
 				{hasGit && <FilesSection files={files} onOpen={openFile} />}
-				{conversation && <UsageSection projectId={task.projectId} taskId={taskId} choice={conversation.composer.choice} budgets={conversation.composer.contextBudgets} />}
+				{conversation && <UsageSection projectId={task.projectId} taskId={taskId} choice={conversation.composer.choice} budgets={conversation.composer.contextBudgets} accounts={conversation.composer.accounts} />}
 			</div>
 		</div>
 	);
@@ -349,10 +349,10 @@ function UsageRow({ label, value, hint }: { label: string; value: string; hint?:
  * What the session used, from the same live store as the composer's meter, so the two never disagree.
  * Absent until a reply has spent anything; a failed read with nothing to show says so, with Retry.
  */
-function UsageSection({ projectId, taskId, choice, budgets }: { projectId: string; taskId: string; choice: HarnessComposerChoice | null; budgets: HarnessContextBudgets | undefined }) {
+function UsageSection({ projectId, taskId, choice, budgets, accounts }: { projectId: string; taskId: string; choice: HarnessComposerChoice | null; budgets: HarnessContextBudgets | undefined; accounts: HarnessComposerAccount[] | undefined }) {
 	const t = useT();
 	const { usage, error } = useHarnessUsage(projectId, taskId, choice?.accountId ?? null);
-	const model = useNextHarnessModel(choice, budgets);
+	const model = useNextHarnessModel(choice, budgets, accounts);
 	if (!usage) {
 		if (!error) return null;
 		return (

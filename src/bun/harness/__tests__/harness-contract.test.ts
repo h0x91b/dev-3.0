@@ -81,6 +81,7 @@ const SCENARIOS = [
 	"conversation",
 	"account-routing",
 	"account-auto",
+	"account-provider-gone",
 	"claude-default",
 	"host-in-worker",
 	"conversation-tools",
@@ -2612,6 +2613,46 @@ describe("a model picked together with its account", () => {
 			[{ credential: "token-a", model: "gpt-6.3-astra" }],
 			[{ credential: "token-b", model: "gpt-6.3-astra" }],
 		]);
+	});
+});
+
+describe("a model whose provider the account no longer has", () => {
+	type Paid = string[] | string;
+	const gone = () => output<{
+		pins: Record<"exact" | "otherKey" | "otherSubscription" | "codexToOpenaiKey" | "codexToOpenai" | "openaiToCodex", Paid>;
+		defaults: Record<"settingsModel" | "startupModel" | "noModel", Paid>;
+		chats: Record<"first" | "next" | "restarted" | "retried" | "signedInAgain" | "keyOfTheSameProvider", Paid>;
+		auto: { first: Paid; signedOut: Paid; onKey: { send: Paid; retry: Paid; wake: string }; worker: object; modeKeepsAuto: boolean; byHand: object; codex: Paid; codexToOpenai: Paid; codexToKey: Paid };
+	}>("account-provider-gone");
+	const signedOut = (provider: string) => expect.stringMatching(new RegExp(`^nothing: This account is not signed in to ${provider}`));
+	const needsPlan = expect.stringMatching(/no (Claude|ChatGPT \(Codex\)) subscription signed in now/);
+
+	it("is never sent on another provider that has the same model id, whether a key or a subscription pays there", () => {
+		const { exact, otherKey, otherSubscription } = gone().pins;
+		expect({ exact, otherKey, otherSubscription }).toEqual({ exact: ["claude"], otherKey: signedOut("Claude"), otherSubscription: signedOut("acme") });
+	});
+
+	it("moves between ChatGPT's two keys onto a subscription, both ways, and never onto an OpenAI API key", () => {
+		const { codexToOpenai, openaiToCodex, codexToOpenaiKey } = gone().pins;
+		expect({ codexToOpenai, openaiToCodex, codexToOpenaiKey }).toEqual({ codexToOpenai: ["chatgpt"], openaiToCodex: ["codex"], codexToOpenaiKey: signedOut("ChatGPT") });
+	});
+
+	it("holds a launch without a dialog to the model that is named; one that names none takes what the account has", () => {
+		expect(gone().defaults).toEqual({ settingsModel: signedOut("Claude"), startupModel: signedOut("Claude"), noModel: ["acmeKey"] });
+	});
+
+	it("stops a running chat, its restart and its retry until the sign-in is back; a pin says nothing of who paid at that provider", () => {
+		expect(gone().chats).toEqual({ first: ["claude"], next: signedOut("Claude"), restarted: signedOut("Claude"), retried: signedOut("Claude"), signedInAgain: ["claude"], keyOfTheSameProvider: ["claudeKey"] });
+	});
+
+	it("keeps Auto on a subscription at every turn, even at the same provider, until the user picks the key by hand", () => {
+		const { auto } = gone();
+		expect(auto).toEqual({
+			first: ["claude"], signedOut: needsPlan, onKey: { send: needsPlan, retry: needsPlan, wake: needsPlan },
+			worker: { outcome: "error", error: expect.stringContaining("on a subscription only"), sent: 0 },
+			modeKeepsAuto: true, byHand: { auto: false, mode: "dev3-ask-changes", send: ["claudeKey"] },
+			codex: ["codex"], codexToOpenai: ["chatgpt"], codexToKey: needsPlan,
+		});
 	});
 });
 

@@ -43,15 +43,15 @@ describe("nextModelOf", () => {
 		{ provider: "fake", id: "second", name: "Second" },
 	];
 	it("is the pick, else the account's marked default, else nothing", () => {
-		expect(nextModelOf({ accountId: "a", model: { provider: "fake", id: "second" }, thinkingLevel: null }, models)?.id).toBe("second");
-		expect(nextModelOf({ accountId: "a", model: null, thinkingLevel: null }, models)?.id).toBe("first");
-		expect(nextModelOf(null, models)).toBeUndefined();
+		expect(nextModelOf({ accountId: "a", model: { provider: "fake", id: "second" }, thinkingLevel: null }, models, null)?.id).toBe("second");
+		expect(nextModelOf({ accountId: "a", model: null, thinkingLevel: null }, models, null)?.id).toBe("first");
+		expect(nextModelOf(null, models, null)).toBeUndefined();
 	});
 
 	it("asks for a pick only when the account's models are known and none is its default", () => {
 		const none = [{ provider: "anthropic", id: "claude-fable-5-2", name: "Claude Fable 5.2" }];
 		const onDefault = { accountId: "a", model: null, thinkingLevel: null };
-		expect(nextModelOf(onDefault, none)).toBeUndefined();
+		expect(nextModelOf(onDefault, none, null)).toBeUndefined();
 		expect(mustPickModel(onDefault, none)).toBe(true);
 		expect(mustPickModel({ ...onDefault, model: none[0] }, none)).toBe(false);
 		expect([null, [], models].map((list) => mustPickModel(onDefault, list))).toEqual([false, false, false]);

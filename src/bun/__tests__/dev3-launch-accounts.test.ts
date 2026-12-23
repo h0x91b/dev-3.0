@@ -36,7 +36,7 @@ describe("a dev3 launch's accounts", () => {
 	it("turns Auto into the chosen account and keeps the mode, model and effort", async () => {
 		host.picks = [picked("a")];
 		const { variants } = await routeDev3Launch([{ ...dev3("auto"), harnessThinkingLevel: "high" }], { harnessThinkingLevel: "low" });
-		expect(variants).toEqual([{ ...dev3("a"), harnessThinkingLevel: "high", accountPick: { reason: { code: "tie-short", short: 10 }, at: expect.any(String) } }]);
+		expect(variants).toEqual([{ ...dev3("a"), harnessThinkingLevel: "high", accountPick: { reason: { code: "tie-short", short: 10 }, at: expect.any(String), subscriptionAccountId: "a" } }]);
 		expect(host.asked).toMatchObject([{ model: { provider: "anthropic", id: "opus" }, thinkingLevel: "high" }]);
 	});
 

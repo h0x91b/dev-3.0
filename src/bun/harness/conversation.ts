@@ -10,7 +10,7 @@ import { type HarnessContextManifest, parseHarnessContextItems, parseHarnessCont
 import type { HarnessContextChange, HarnessContextChoices, HarnessContextChoicesState } from "../../shared/harness-context-choices";
 import { clearContextManifest, readContextManifest, writeContextManifest } from "./context-store";
 import { forgetSessionChoices, markChoicesApplied, readContextChoices, saveContextChange } from "./context-choices";
-import { dev3FallbackAccount, type HarnessSignIn, isSubscriptionSignIn } from "../../shared/harness-accounts";
+import { dev3FallbackAccount, type HarnessSignIn, hasSubscription, isSubscriptionSignIn } from "../../shared/harness-accounts";
 import { activeBudget, budgetOnModel, budgetProblems, type HarnessContextBudget, type HarnessContextBudgets, type ModelContext, parseContextBudget, sameBudget } from "../../shared/harness-context-budget";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
 import { dev3DefaultModel, dev3ModelOrder } from "../../shared/agent-live-models";
@@ -51,9 +51,10 @@ import type {
 } from "../../shared/harness-conversation";
 import { ABORTABLE_TOOLS } from "../../shared/harness-conversation";
 import { discussionNeedsRetry, type HarnessDiscussion, MAX_DISCUSSION_MESSAGES, MAX_DISCUSSIONS } from "../../shared/harness-discussions";
-import { composedPromptLength, editableMessageId, HARNESS_PROMPT_IMAGE_TYPES, isHarnessThinkingLevel, MAX_MESSAGE_CHARS, messageTokens, QUEUE_ROW_CHARS, overContextWindow, sameModelOn, windowMessageChars, windowMessageTokens } from "../../shared/harness-conversation";
+import { composedPromptLength, editableMessageId, HARNESS_PROMPT_IMAGE_TYPES, isHarnessThinkingLevel, MAX_MESSAGE_CHARS, messageTokens, QUEUE_ROW_CHARS, overContextWindow, windowMessageChars, windowMessageTokens } from "../../shared/harness-conversation";
 import { harnessTaskDataDir, type StorageProject } from "../../shared/project-storage";
-import { type Dev3Mode, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, parseDev3ConfigId } from "../../shared/dev3-agent";
+import { assertAutoPays, runnableModel } from "./account-model";
+import { type Dev3Mode, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, onAutoSubscription, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
@@ -152,6 +153,8 @@ function endedWithReply(message: unknown): boolean {
 interface TaskTurn {
 	/** The user or the account settings named the model, rather than dev3's default. */
 	modelPicked?: boolean;
+	/** Auto's turn: only a subscription may pay for it. */
+	subscriptionOnly?: true;
 	approvals: Int32Array;
 	foreignCode: boolean;
 	cancel: AbortController;
@@ -455,6 +458,8 @@ export interface ConversationTask {
 	accountLabel?: string | null;
 	/** `dev3ConfigId`: the approval mode and the model picked over the account's default. */
 	configId?: string | null;
+	/** Why Auto chose the account, when it did. */
+	accountPick?: import("../../shared/types").Task["accountPick"];
 	/** The effort picked over the account's default. */
 	harnessThinkingLevel?: string | null;
 	/** The chat's own token limits, over the ones every chat shares. */
@@ -509,13 +514,13 @@ export interface ConversationDeps {
 	/** A queued file that could not be sent was dropped (never its text). */
 	dropped?: (ids: TaskIds, drop: InboxDrop) => void;
 	/** Merge the requested field with the other half of configId under the task store lock. */
-	saveConfigId?: (ids: TaskIds, change: (current: ConversationTask) => string) => Promise<ConversationTask>;
+	saveConfigId?: (ids: TaskIds, change: (current: ConversationTask) => string, options?: { leavesAuto?: boolean }) => Promise<ConversationTask>;
 	/** Stores the variant's effort (null: back to the account's default). */
 	saveThinkingLevel?: (ids: TaskIds, level: HarnessThinkingLevel | null) => Promise<void>;
 	/** Stamps the account a conversation's first turn ran on, with the label that names it once removed. */
 	saveAccount?: (ids: TaskIds, account: { accountId: string; accountLabel: string }) => Promise<void>;
 	/** Stores a switched account with its model and effort, in one write. */
-	saveChoice?: (ids: TaskIds, choice: { accountId: string; accountLabel: string; harnessThinkingLevel: HarnessThinkingLevel | null }, configId: (current: ConversationTask) => string) => Promise<ConversationTask>;
+	saveChoice?: (ids: TaskIds, choice: { accountId: string; accountLabel: string; harnessThinkingLevel: HarnessThinkingLevel | null }, configId: (current: ConversationTask) => string, options?: { leavesAuto?: boolean }) => Promise<ConversationTask>;
 	/** The worktree's commit, checked again before an approved batch runs. */
 	headSha?: (worktreePath: string) => Promise<string | null>;
 	/** How long a gated batch waits for the user inside its turn; default {@link HARNESS_LIVE_CONFIRM_MS}. */
@@ -908,24 +913,33 @@ export class HarnessConversations {
 	/**
 	 * The model a turn runs and its context window. With none picked, the default the Launch dialog preselects, never
 	 * pi's per-provider one, which may be an older model (review 2661 S3); `mustPick` when the account has models but no
-	 * default. A list that cannot be read leaves the default null and the window unknown.
+	 * default. A list that cannot be read leaves the default null and the window unknown. Throws `HarnessSignInNeededError`
+	 * when the pick's provider is signed out, or a `subscriptionOnly` turn has no subscription to pay.
 	 */
-	private async turnModel(worker: HarnessAccountWorker, extensionSet: string, accountId: string, picked: HarnessModelRef | null, budget: HarnessContextBudget | null = null): Promise<{ model: HarnessModelRef | null; contextWindow: number | null; name: string | null; mustPick?: true }> {
-		try {
-			// The default comes from the worker the composer lists with: a worker of another extension set may know another list.
+	private async turnModel(worker: HarnessAccountWorker, extensionSet: string, accountId: string, picked: HarnessModelRef | null, subscriptionOnly: boolean, budget: HarnessContextBudget | null = null): Promise<{ model: HarnessModelRef | null; contextWindow: number | null; name: string | null; mustPick?: true }> {
+		// The default comes from the worker the composer lists with: a worker of another extension set may know another list.
+		const list = async () => {
 			const source = picked || !extensionSet ? worker : this.deps.worker({ ...(await this.deps.account(accountId)), extensionSet: "" });
-			const listed = (await source.models()).map((model) => ({ ...model, selector: `${model.provider}/${model.id}` }));
-			const head = picked ? null : dev3DefaultModel(listed, this.deps.defaultModel(accountId));
-			if (!picked && !head && listed.length > 0) return { model: null, contextWindow: null, name: null, mustPick: true };
-			// A pick stored under another provider key of the same model runs as this account keys it; one it lacks goes as stored.
-			const keyed = picked ? sameModelOn(listed, picked) : head;
-			const model = keyed ? { provider: keyed.provider, id: keyed.id } : picked;
-			const info = keyed;
-			const limits = budget && info ? this.deps.contextBudget?.model(accountId, info) : undefined;
-			return { model, contextWindow: (limits ? budgetOnModel(budget as HarnessContextBudget, limits).ceiling : info?.contextWindow) ?? null, name: info?.name || (model ? `${model.provider}/${model.id}` : null) };
-		} catch {
-			return { model: picked, contextWindow: null, name: null };
-		}
+			return (await source.models()).map((model) => ({ ...model, selector: `${model.provider}/${model.id}` }));
+		};
+		const [listed, signIns] = await Promise.all([list().catch(() => null), this.signInsOf(accountId)]);
+		const head = picked || !listed ? null : dev3DefaultModel(listed, this.deps.defaultModel(accountId));
+		if (!picked && !head && listed?.length) return { model: null, contextWindow: null, name: null, mustPick: true };
+		const run = picked ? runnableModel(picked, { listed, signIns, subscriptionOnly }) : { model: head && { provider: head.provider, id: head.id }, listed: head ?? undefined };
+		assertAutoPays(run.model, { signIns, subscriptionOnly });
+		const { model, listed: info } = run;
+		if (!listed) return { model, contextWindow: null, name: null };
+		const limits = budget && info ? this.deps.contextBudget?.model(accountId, info) : undefined;
+		return { model, contextWindow: (limits ? budgetOnModel(budget as HarnessContextBudget, limits).ceiling : info?.contextWindow) ?? null, name: info?.name || (model ? `${model.provider}/${model.id}` : null) };
+	}
+
+	private async signInsOf(accountId: string): Promise<HarnessSignIn[] | undefined> {
+		return (await this.deps.harnessAccounts()).accounts.find((account) => account.id === accountId)?.signIns;
+	}
+
+	/** The user names, by hand, a model Auto's account has no subscription for: from then on the chat is theirs, not Auto's. */
+	private async leavesAuto(task: ConversationTask, accountId: string | null | undefined, model: HarnessModelRef | null): Promise<boolean> {
+		return !!model && !!accountId && onAutoSubscription(task) && !hasSubscription(await this.signInsOf(accountId), model.provider);
 	}
 
 	/** The account's default by name; refused when there is none, since the chat would only stay on the model it holds. */
@@ -945,7 +959,8 @@ export class HarnessConversations {
 		// Default on a chat that holds its model means today's default, stored by name so the hold ends.
 		const { choice } = model ? { choice: null } : await this.composer(project, task);
 		const next = choice?.heldModel ? await this.namedDefault(choice.accountId) : model;
-		const saved = await this.deps.saveConfigId({ projectId: project.id, taskId: task.id }, (current) => dev3ConfigId(this.mode(current), next));
+		const leavesAuto = await this.leavesAuto(task, task.accountId, model);
+		const saved = await this.deps.saveConfigId({ projectId: project.id, taskId: task.id }, (current) => dev3ConfigId(this.mode(current), next), { leavesAuto });
 		// A first message refused for want of a model waits in the queue: the pick is what it waited for.
 		if (next) void this.drain(project, saved, { quiet: true }).catch(() => {});
 		return this.composer(project, saved);
@@ -1002,7 +1017,7 @@ export class HarnessConversations {
 		if (!this.deps.saveChoice) throw new Error("This dev3 cannot store a harness conversation's account");
 		const previous = task.accountId ?? null;
 		// The mode is read as it is stored: permissions changed while the models were listed are kept, never loosened.
-		const saved = await this.deps.saveChoice({ projectId: project.id, taskId: task.id }, { accountId, accountLabel: target.label, harnessThinkingLevel: level }, (current) => dev3ConfigId(this.mode(current), model));
+		const saved = await this.deps.saveChoice({ projectId: project.id, taskId: task.id }, { accountId, accountLabel: target.label, harnessThinkingLevel: level }, (current) => dev3ConfigId(this.mode(current), model), { leavesAuto: await this.leavesAuto(task, accountId, model) });
 		if (previous !== accountId) {
 			const dir = this.dir(project, task.id);
 			mkdirSync(dir, { recursive: true });
@@ -1187,7 +1202,13 @@ export class HarnessConversations {
 		if (this.runState(project, task).newerVersion) throw new Error("A newer dev3 continued this conversation. Update dev3 to continue.");
 		const { choice } = await this.composer(project, task);
 		if (!choice) throw new HarnessNoAccountError();
-		if (choice.model) return;
+		if (choice.model) {
+			const signIns = await this.signInsOf(choice.accountId);
+			// Only a sign-in that is missing or not Auto's needs the list to tell.
+			if (onAutoSubscription(task) ? hasSubscription(signIns, choice.model.provider) : signIns?.some((signIn) => signIn.provider === choice.model?.provider)) return;
+			runnableModel(choice.model, { listed: await this.models(choice.accountId).catch(() => null), signIns, subscriptionOnly: onAutoSubscription(task) });
+			return;
+		}
 		// A list that cannot be read refuses nothing here, as in `turnModel`.
 		const models = await this.models(choice.accountId).catch(() => []);
 		if (models.length > 0 && !models.some((model) => model.isDefault)) throw new HarnessModelChoiceError();
@@ -2445,7 +2466,10 @@ export class HarnessConversations {
 			}
 			entry.noteUsage = this.deps.usageSink?.(choice.accountId);
 			entry.worker = this.deps.worker({ ...(await this.deps.account(choice.accountId)), extensionSet: entry.extensions.set });
-			const { model, contextWindow, name, mustPick } = options.retry && !choice.model ? { model: null, contextWindow: null, name: null, mustPick: undefined } : await this.turnModel(entry.worker, entry.extensions.set, choice.accountId, choice.model, entry.contextBudget);
+			// A run's own promise outlives a later move of the chat; a new message goes by the chat as it is now.
+			const subscriptionOnly = routeRun ? runStartOf(readLedger(this.dir(project, task.id)), routeRun)?.subscriptionOnly === true : onAutoSubscription(task);
+			if (subscriptionOnly) entry.subscriptionOnly = true;
+			const { model, contextWindow, name, mustPick } = options.retry && !choice.model && !subscriptionOnly ? { model: null, contextWindow: null, name: null, mustPick: undefined } : await this.turnModel(entry.worker, entry.extensions.set, choice.accountId, choice.model, subscriptionOnly, entry.contextBudget);
 			if (mustPick) throw new HarnessModelChoiceError();
 			entry.window = contextWindow !== null ? { contextWindow, name: name ?? "this model" } : null;
 			// The composer says so before Send; this is the same refusal for a caller that did not ask first.
@@ -2701,7 +2725,7 @@ export class HarnessConversations {
 				if (current && (entry.retry?.continuation || entry.planned)) {
 					const { choice: fresh } = await this.composer(project, current);
 					if (!fresh || fresh.accountId !== choice.accountId || this.approvalsOn(current) !== this.approvalsOn(task)) return false;
-					const { model } = await this.turnModel(worker, entry.extensions.set, fresh.accountId, fresh.model);
+					const model = await this.turnModel(worker, entry.extensions.set, fresh.accountId, fresh.model, entry.subscriptionOnly === true).then((run) => run.model, () => null);
 					if (!model || model.provider !== choice.model?.provider || model.id !== choice.model.id) return false;
 				}
 				// A newer account, model or effort waits for the next turn: the retry keeps this run's route (`retryRoute`).
@@ -2731,6 +2755,7 @@ export class HarnessConversations {
 			...(choice.thinkingLevel ? { thinkingLevel: choice.thinkingLevel } : {}),
 			route: runRoute(choice),
 			...(entry.modelPicked ? { modelPicked: true as const } : {}),
+			...(entry.subscriptionOnly ? { subscriptionOnly: true as const } : {}),
 			contextLimits: this.deps.contextLimits?.(choice.accountId) ?? undefined,
 			contextBudget: entry.contextBudget,
 			approvals: entry.approvals,

@@ -81,7 +81,7 @@ async function saveChoice(ids: { projectId: string; taskId: string }, patch: Par
 }
 
 /** One write of a task's or chat's choice, worked out from the record as it is stored; every window hears it. */
-async function changeChoice(ids: { projectId: string; taskId: string }, change: (current: Task) => { configId: string; accountId?: string; accountLabel?: string; harnessThinkingLevel?: HarnessThinkingLevel | null }): Promise<Task> {
+async function changeChoice(ids: { projectId: string; taskId: string }, change: (current: Task) => { configId: string; accountId?: string; accountLabel?: string; harnessThinkingLevel?: HarnessThinkingLevel | null }, { leavesAuto = false }: { leavesAuto?: boolean } = {}): Promise<Task> {
 	const { project } = await loadHarnessTask(ids);
 	const chatId = harnessChatId(ids.taskId);
 	if (chatId) {
@@ -91,8 +91,8 @@ async function changeChoice(ids: { projectId: string; taskId: string }, change: 
 	const { task } = await data.updateTaskWith(project, ids.taskId, (current) => {
 		if (!isDev3Variant(current)) throw new Error("Only a harness task has a conversation");
 		const next = change(current);
-		// Auto chose the old account, not this one.
-		return { updates: { ...next, ...(next.accountId !== undefined && next.accountId !== current.accountId ? { accountPick: null } : {}) }, result: null };
+		// Auto chose the old account, and never an API key: neither is its choice any more.
+		return { updates: { ...next, ...(leavesAuto || (next.accountId !== undefined && next.accountId !== current.accountId) ? { accountPick: null } : {}) }, result: null };
 	});
 	getPushMessage()?.("taskUpdated", { projectId: project.id, task });
 	return task;
@@ -166,10 +166,10 @@ const defaultDeps: ConversationDeps = {
 	},
 	dropped: (ids, drop) => log.warn("Dropped a harness inbox file that can never be sent", { taskId: ids.taskId.slice(0, 8), ...drop }),
 	// Lazy, like the board moves: tests mock these modules partially, and a top-level import breaks them.
-	saveConfigId: (ids, change) => changeChoice(ids, (current) => ({ configId: change(current) })),
+	saveConfigId: (ids, change, options) => changeChoice(ids, (current) => ({ configId: change(current) }), options),
 	saveThinkingLevel: (ids, level) => saveChoice(ids, { harnessThinkingLevel: level }),
 	saveAccount: (ids, account) => saveChoice(ids, account),
-	saveChoice: (ids, choice, configId) => changeChoice(ids, (current) => ({ ...choice, configId: configId(current) })),
+	saveChoice: (ids, choice, configId, options) => changeChoice(ids, (current) => ({ ...choice, configId: configId(current) }), options),
 	userIdleSeconds: async () => (await import("../user-activity")).getUserIdleSeconds(),
 	headSha: async (worktreePath) => (await import("../git")).getHeadSha(worktreePath),
 };

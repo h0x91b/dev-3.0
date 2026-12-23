@@ -473,6 +473,7 @@ const kanban = {
 	"launch.dev3AccountSignedOut": "Esta conta está desconectada. Entre de novo ou escolha outra.",
 	"launch.dev3AccountUnpicked": "Escolha quem paga por {model}. O dev3 não decide isso por você.",
 	"launch.dev3AccountNotServed": "Esta conta não oferece {model}. Escolha outra conta ou outro modelo.",
+	"launch.dev3AccountOtherPayer": "Esta conta agora acessa {model} por outro login. Escolha-a na lista para pagar assim, ou escolha outra conta.",
 	"launch.dev3NobodyServes": "Nenhuma das suas contas oferece {model}. Escolha outro modelo ou adicione uma conta.",
 	"launch.dev3AccountHint": "Estes são os logins do próprio dev3 Agent, separados dos de cada agente de terminal. Gerencie em Configurações → Contas.",
 	"launch.accountAddAnother": "Adicionar outra conta",

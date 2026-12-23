@@ -54,14 +54,14 @@ export function launchPick(entry: ModelEntry, current: LaunchAccount, model: Har
 	return { accountId: UNPICKED_ACCOUNT_ID, model: subscriptions[0] ? refOf(subscriptions[0]) : { provider: entry.option.provider, id: entry.option.id } };
 }
 
-/** The way this launch reaches the model now; null for Auto, or while nothing says the account serves it. */
+/** The way this launch reaches the model now: its stored provider, else the same model on a subscription, as `modelOnAccount`; null for Auto, or while nothing says the account serves it. */
 export function launchRoute(entry: ModelEntry | null, current: LaunchAccount, model: HarnessModelRef | null): ModelRoute | null {
 	const mine = entry?.routes.filter((route) => route.account.id === current.account?.id && isUsable(route)) ?? [];
-	return mine.find((route) => route.option.provider === model?.provider) ?? mine[0] ?? null;
+	return mine.find((route) => route.option.provider === model?.provider) ?? mine.find((route) => route.billing === "subscription") ?? null;
 }
 
 /** Why the launch cannot start as it stands. Null also while that is not known: unknown is not unavailable. */
-export type LaunchProblem = "checking" | "no-account" | "removed" | "signed-out" | "unpicked" | "not-served" | "nobody-serves" | "auto-model" | "auto";
+export type LaunchProblem = "checking" | "no-account" | "removed" | "signed-out" | "unpicked" | "not-served" | "other-payer" | "nobody-serves" | "auto-model" | "auto";
 
 export function launchProblem(input: {
 	accounts: readonly HarnessComposerAccount[];
@@ -82,5 +82,7 @@ export function launchProblem(input: {
 	if (!current.account.signedIn) return "signed-out";
 	const own = lists.find((list) => list.account.id === current.account?.id);
 	if (!model || own?.status !== "ready" || launchRoute(entry, current, model)) return null;
+	// The account has the model, but not on what was picked: only a pick by hand may change who pays.
+	if (entry?.routes.some((route) => route.account.id === current.account?.id && isUsable(route))) return "other-payer";
 	return lists.some(({ account, status }) => account.signedIn && status === "loading") ? "checking" : "not-served";
 }

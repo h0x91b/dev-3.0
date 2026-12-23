@@ -496,7 +496,9 @@ describe("start-after inherits the prerequisite's agent and login", () => {
 
 	it("asks Auto again for a dev3 prerequisite, and keeps the account a person pinned", () => {
 		const dev3 = { id: "a", agentId: "builtin-dev3", configId: "dev3-never-ask|model=fake/fake-reasoning", accountId: "work" };
-		const accountPick = { reason: { code: "only" as const, short: null }, at: "2026-12-07T10:00:00.000Z" };
+		const terminalPick = { reason: { code: "only" as const, short: null }, at: "2026-12-07T10:00:00.000Z" };
+		const accountPick = { ...terminalPick, subscriptionAccountId: "work" };
+		expect(prerequisiteVariant(task({ ...dev3, accountPick: terminalPick }))).toMatchObject({ accountId: "work" });
 		expect(prerequisiteVariant(task({ ...dev3, accountPick }))).toMatchObject({ accountId: "auto" });
 		expect(prerequisiteVariant(task({ ...dev3, accountPick: null }))).toMatchObject({ accountId: "work" });
 	});

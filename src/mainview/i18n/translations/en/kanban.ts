@@ -473,6 +473,7 @@ const kanban = {
 	"launch.dev3AccountSignedOut": "This account is signed out. Sign in again or choose another one.",
 	"launch.dev3AccountUnpicked": "Choose who pays for {model}. dev3 won't pick that for you.",
 	"launch.dev3AccountNotServed": "This account doesn't offer {model}. Choose another account or model.",
+	"launch.dev3AccountOtherPayer": "This account now reaches {model} through a different sign-in. Pick it in the list to pay that way, or choose another account.",
 	"launch.dev3NobodyServes": "None of your accounts offers {model}. Choose another model or add an account.",
 	"launch.dev3AccountHint": "These are dev3 Agent's own sign-ins, apart from every terminal agent's. Manage them in Settings → Accounts.",
 	"launch.accountAddAnother": "Add another account",

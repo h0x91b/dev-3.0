@@ -224,6 +224,21 @@ describe("Dev3AccountField", () => {
 		expect(screen.queryByRole("option", { name: /GPT-6\.2/ })).toBeNull();
 	});
 
+	it("leaves a ChatGPT subscription's model where only an OpenAI API key serves it, until that key is picked by hand", async () => {
+		const user = userEvent.setup();
+		const key = { id: "key", label: "Key", createdAt: 5, signIns: [signIn("openai", "api_key")] };
+		serveAccounts([key], "key");
+		rpc.listHarnessModels.mockResolvedValue([GPT]);
+		const codexConfig = "dev3-ask-changes|model=openai-codex/gpt-6.2";
+		render(<Launch start={start({ accountId: "key", configId: codexConfig })} />);
+		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalled());
+		await act(async () => {});
+		expect(variant.configId).toBe(codexConfig);
+		const panel = await openPanel(user);
+		await user.click(within(panel).getByRole("radio", { name: /API key/ }));
+		expect(variant).toMatchObject({ accountId: "key", configId: gptConfig });
+	});
+
 	it("follows the account's own key for the same model", async () => {
 		render(<Launch start={start({ accountId: "codex", configId: gptConfig })} />);
 		await waitFor(() => expect(variant.configId).toBe("dev3-ask-changes|model=openai-codex/gpt-6.2"));

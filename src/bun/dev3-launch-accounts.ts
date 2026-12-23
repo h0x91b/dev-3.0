@@ -68,7 +68,7 @@ export async function routeDev3Launch(variants: readonly RoutedVariant[], task: 
 			if (!pick.ok) throw new Dev3LaunchAccountError(pick.message);
 			keys.push(reservationKey);
 			log.info("Auto chose a dev3 account", { basis: pick.basis, reason: pick.reason.code });
-			routed.push({ ...variant, accountId: pick.accountId, accountPick: { reason: pick.reason, at: new Date().toISOString() } });
+			routed.push({ ...variant, accountId: pick.accountId, accountPick: { reason: pick.reason, at: new Date().toISOString(), subscriptionAccountId: pick.accountId } });
 		}
 		return { variants: routed, release };
 	} catch (error) {
