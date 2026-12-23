@@ -46,7 +46,7 @@ import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } fr
 import { READ_ONLY_ROLES, READ_ONLY_TOOLS, SUBAGENT_EXTENSION, type HarnessSubagentHost, subagentExtension } from "./subagents";
 import { SUBAGENT_ROLES } from "../../shared/harness-subagent-roles";
 import { chatImageNames } from "./chat-images";
-import { keepImagesBeside, moveInlineImages } from "./stored-images";
+import { keepImagesBeside, slimStoredSession } from "./stored-images";
 import { systemSections, systemSectionsExtension, withdrawnProfileExtension } from "./system-sections";
 import { PROFILE_SECTION } from "./system-cut";
 import { loadProfileSection } from "../user-profile-store";
@@ -764,7 +764,7 @@ export function startHarnessTurn(
 		// A planned restart and a crash continuation are checked against the very file they were written for.
 		if (existing && !request.planned && !request.continuation) {
 			const opened = sessionManager;
-			await whileLoadingCode(() => moveInlineImages(opened, request.sessionDir));
+			await whileLoadingCode(() => slimStoredSession(opened, request.sessionDir));
 			if (finished) return;
 		}
 		sessionFile = sessionManager.getSessionFile();
