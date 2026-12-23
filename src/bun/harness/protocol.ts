@@ -11,7 +11,7 @@ import type { HarnessOfferCall, HarnessOfferReply } from "./offer-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
 import type { HarnessSubagentCall, HarnessSubagentReply } from "./subagents";
 import type { HarnessTaskWatchHostCall, HarnessTaskWatchReply, HarnessTaskWatchTurn } from "./task-watch-tool";
-import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessToolAbortOutcome, HarnessTurnOutcome } from "../../shared/harness-conversation";
+import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import type { HarnessContextBudget, WindowSource } from "../../shared/harness-context-budget";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
@@ -273,6 +273,8 @@ export type HostToWorker =
 	| { op: "steer"; runId: string; steer: HarnessSteer }
 	/** The user takes steer `steerId` back: answered with `steer-cancelled`, decided atomically with pi's next drain. */
 	| { op: "cancel-steer"; requestId: string; runId: string; steerId: string }
+	/** Stops the foreground step of turn `runId` for the user's pending steers `steerIds`: answered with `steer-interrupted`. */
+	| { op: "interrupt-steer"; requestId: string; runId: string; steerIds: string[] }
 	/** The user's Abort of one running call of turn `runId`: answered with `tool-aborted`. */
 	| { op: "abort-tool"; requestId: string; runId: string; toolCallId: string }
 	/** Ignored unless it names the confirm the turn is waiting on, with the same hashes in the same order. */
@@ -366,6 +368,7 @@ export type WorkerToHost =
 	| { type: "sign-in-done"; loginId: string; ok: boolean; cancelled?: boolean; error?: string }
 	| { type: "sign-out"; requestId: string; error?: string }
 	| { type: "steer-cancelled"; requestId: string; outcome: HarnessSteerCancelOutcome }
+	| { type: "steer-interrupted"; requestId: string; outcome: HarnessSteerInterruptOutcome }
 	| { type: "tool-aborted"; requestId: string; outcome: HarnessToolAbortOutcome }
 	| { type: "mcp-probe"; requestId: string; result: HarnessMcpTestResult }
 	/** A `task_watch` call the running turn's model made; the host answers with `task-watch-reply`. */

@@ -522,8 +522,7 @@ export const harnessConversationHandlers = {
 		const { project, task } = await harnessTask(params);
 		assertAwake(task);
 		conversations.reopen(task.id);
-		await conversations.flushQueue(project, task, typeof params.id === "string" ? params.id : undefined);
-		return { ok: true as const };
+		return { steered: await conversations.flushQueue(project, task, typeof params.id === "string" ? params.id : undefined) };
 	},
 	async editHarnessMessage(params: { projectId: string; taskId: string; entryId: string; text: string; images?: HarnessPromptImage[]; pastes?: string[] }) {
 		const { project, task } = await harnessTask(params);
@@ -699,6 +698,11 @@ export const harnessConversationHandlers = {
 	async abortHarnessTurn(params: { projectId: string; taskId: string; runId?: string }) {
 		const { task } = await harnessTask(params);
 		return { aborted: conversations.abort(task.id, "user", params.runId) };
+	},
+	async interruptHarnessForSteer(params: { projectId: string; taskId: string; runId: string; steerIds: string[] }) {
+		const { project, task } = await harnessTask(params);
+		if (!Array.isArray(params.steerIds) || !params.steerIds.every((id) => typeof id === "string")) throw new Error("Name the pending steers");
+		return { outcome: await conversations.interruptForSteer(project, task, params.runId, params.steerIds) };
 	},
 	async abortHarnessToolCall(params: { projectId: string; taskId: string; runId: string; toolCallId: string; subagentId?: string }) {
 		const { task } = await harnessTask(params);

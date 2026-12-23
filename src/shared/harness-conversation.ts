@@ -754,6 +754,8 @@ export interface HarnessQueueItem {
 	at?: string;
 	/** An `agent` row handed to the running turn: it lands at the next step, not after the run. */
 	steering?: true;
+	/** A `steer` row the user's Escape made room for: the agent stops its step and takes this next. */
+	interrupting?: true;
 }
 
 export interface HarnessQueue {
@@ -785,6 +787,13 @@ export interface HarnessQueuedMessage {
  * agent already read it; `gone`: it no longer waits (sent in a later turn, or removed).
  */
 export type HarnessSteerRecall = { status: "recalled"; message: HarnessQueuedMessage } | { status: "delivered" } | { status: "gone" };
+
+/**
+ * What the user's Escape did for their pending steers. `interrupting`: the work in the foreground was told to stop, and
+ * the run goes on with them; `next`: nothing was in the way, they go with the request the run is about to make;
+ * `taken`: pi has them already, nothing stopped; `waits-for-user`: a decision or a question is open, nothing stopped.
+ */
+export type HarnessSteerInterruptOutcome = "interrupting" | "next" | "taken" | "waits-for-user" | "not-running";
 
 /** How many of the newest run starts the host sends and the view keeps: an older run settled long ago. */
 export const MAX_RUN_STARTS = 50;

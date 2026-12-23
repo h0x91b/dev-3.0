@@ -43,7 +43,7 @@ import { readSessionHeaderVersion } from "../../versions";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
 import { DEV3_HOME } from "../../../paths";
 import { editUserProfile, loadProfileSection, loadUserProfile } from "../../../user-profile-store";
-import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
+import type { HarnessConversation, HarnessConversationEvent } from "../../../../shared/harness-conversation";
 import type { HarnessTurnChange } from "../../board";
 import type { HarnessAskCall, HarnessAskReply } from "../../ask-user";
 import { type ConversationDeps, HarnessConversations } from "../../conversation";
@@ -54,7 +54,7 @@ import { _setHarnessAutoDeps, isHarnessAccountRefused, noteHarnessAccountRefused
 import { forgetUsageReadings, readUsageReadings, usageSink } from "../../usage-readings";
 import { routeDev3Launch } from "../../../dev3-launch-accounts";
 import type { HarnessSignInState } from "../../../../shared/harness-accounts";
-import { BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_ASK_QUESTION, FAKE_BIG_FILE, FAKE_CHUNKS_FILE, FAKE_COMPACT_SLOW_INSTRUCTIONS, FAKE_IMAGE_REFUSAL, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { FAKE_ABORT_LONG_COMMAND, BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_ASK_QUESTION, FAKE_BIG_FILE, FAKE_CHUNKS_FILE, FAKE_COMPACT_SLOW_INSTRUCTIONS, FAKE_IMAGE_REFUSAL, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import { type FakeModelList, startFakeAnthropic } from "./fake-anthropic";
 import { JUMP_FILE, startFakeChatgpt } from "./fake-chatgpt";
 import { providerAuthScenario } from "./provider-auth-scenario";
@@ -354,7 +354,7 @@ function systemSections(system: readonly string[]): Record<string, { versions: n
 	return Object.fromEntries([...versions].map(([name, sizes]) => [name, { versions: sizes.length, active: sizes[sizes.length - 1], historical: sizes.slice(0, -1).reduce((sum, size) => sum + size, 0) }]));
 }
 
-type AskStep = string | { calls: { name: string; args: unknown }[] } | { text: string } | null;
+type AskStep = string | { calls: { name: string; args: unknown }[] } | { text: string; hang?: true } | { status: number } | null;
 type SaidMessage = { role: string; text: string };
 
 /** The real conversation host and worker on a fake provider that follows a script, one per case. */
@@ -5570,6 +5570,292 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 
 		await worker.terminate();
 		return { approval: approvalOut, shared: sharedOut, together, oneByOne, ask: askOut, beside: besideOut, answer: answerOut, stop: stopOut };
+	},
+
+	/**
+	 * The user's Escape with a steer pending: the foreground step stops and the same run goes on with their steers. A real
+	 * host, worker and pi; the provider's requests are the proof of what the model got, and when.
+	 */
+	async "steer-interrupt"() {
+		const PIXEL = { data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", mimeType: "image/png" };
+		const deafPath = join(workDir, "deaf-tool.js");
+		writeFileSync(deafPath, `export default function (pi) {
+	pi.registerTool({ name: "deaf", label: "Deaf", description: "takes no notice of a stop", parameters: { type: "object", properties: { ms: { type: "number" } } }, async execute(_id, params) {
+		await new Promise((done) => setTimeout(done, params.ms));
+		globalThis.deafEndedAt = performance.timeOrigin + performance.now();
+		return { content: [{ type: "text", text: "deaf finished at " + Date.now() }], details: {} };
+	} });
+}
+`);
+		const pushes: HarnessConversationEvent[] = [];
+		/** Called for every push as the host makes it: an Escape sent from here races the worker's very next step. */
+		let onPush: ((event: HarnessConversationEvent) => void) | null = null;
+		const world: ReturnType<typeof askWorld> = askWorld("interrupt", {
+			liveConfirmMs: 60_000,
+			subagentRoutes: { chat: () => fixedRoutes(async () => world.worker, {}, { model: { provider: "fake", id: "fake-abort-child" } }), userSpoke: () => {} },
+			headSha: async () => "abc",
+			turnContext: async () => ({ extensionPaths: [deafPath] }) as never,
+			push: (event) => {
+				pushes.push(event);
+				onPush?.(event);
+			},
+		});
+		const { conversations, project, script, provider, cwd } = world;
+		const startsOf = (id: string) => pushes.filter((p) => p.taskId === id && p.kind === "turn-started").length;
+		const endsOf = (id: string) => pushes.filter((p) => p.taskId === id && p.kind === "turn-ended").length;
+		type Task = ReturnType<typeof world.task>;
+		const alive = (pid: number) => {
+			try {
+				process.kill(pid, 0);
+				return true;
+			} catch {
+				return false;
+			}
+		};
+		const pid = (file: string) => Number(readFileSync(join(cwd, file), "utf8").trim());
+		const of = <K extends HarnessConversationEvent["kind"]>(task: Task, kind: K) => pushes.filter((p): p is Extract<HarnessConversationEvent, { kind: K }> => p.taskId === task.id && p.kind === kind);
+		const running = (task: Task) => of(task, "turn-started").slice(-1)[0]?.runId ?? "";
+		const steer = async (task: Task, text: string, options: Parameters<typeof conversations.steer>[3] = {}) => {
+			const sent = await conversations.steer(project, task, text, options);
+			if (sent.mode === "sent") throw new Error("the steer started a turn");
+			return sent.id;
+		};
+		const row = (item: HarnessConversation["queue"]["items"][number]) => `${item.kind}:${item.text.slice(0, 20)}${item.interrupting ? "!" : ""}${item.steering ? "~" : ""}`;
+		const queue = async (task: Task) => (await conversations.conversation(project, task)).queue.items.map(row);
+		/** Presses Escape and waits for the next request: what it answered and how long the request took to arrive. */
+		const escape = async (task: Task, ids: string[], next = provider.requests.length + 1) => {
+			const at = performance.now();
+			const outcome = await conversations.interruptForSteer(project, task, running(task), ids);
+			const answeredMs = Math.round(performance.now() - at);
+			if (outcome !== "interrupting" && outcome !== "next") return { outcome, answeredMs, requestMs: -1 };
+			await waitFor(() => provider.requests.length >= next, `the request after Escape in ${task.id}`);
+			return { outcome, answeredMs, requestMs: Math.round(provider.requests[next - 1].receivedAt - at), shown: (of(task, "queued").find((p) => p.queue.items.some((item) => item.interrupting))?.queue.items ?? []).map(row) };
+		};
+		const users = (n: number, task: Task) => world.sent[firstOf(task) + n - 1]?.filter((m) => m.role === "user").map((m) => m.text.replace(/^<dev3-ai-message>\n|\n<\/dev3-ai-message>$/g, "")) ?? [];
+		const firsts = new Map<string, number>();
+		const firstOf = (task: Task) => firsts.get(task.id) as number;
+		const begin = async (id: string, text = "work", over: Record<string, unknown> = {}) => {
+			const task = Object.assign(world.task(id), over);
+			firsts.set(task.id, provider.requests.length);
+			await conversations.send(project, task, text);
+			await waitFor(() => provider.requests.length > firstOf(task), `the first request of ${id}`);
+			return task;
+		};
+		const count = (task: Task) => provider.requests.length - firstOf(task);
+		const tool = (task: Task, calls = 1) => waitFor(() => of(task, "tool-started").length >= calls, `the tool of ${task.id}`);
+		/** How the conversation reads once stored: the roles, a stopped reply marked. */
+		const story = async (task: Task) =>
+			(await conversations.conversation(project, task)).messages.map((m) => (m.role === "user" ? `user:${m.text}${m.steered ? "~" : ""}` : m.role === "assistant" ? `agent:${m.blocks.map((b) => (b.kind === "text" ? b.text : b.kind)).join("+")}${m.stopped ? "!" : ""}` : m.role));
+		const summary = (task: Task) => ({ runs: startsOf(task.id), outcomes: of(task, "turn-ended").map((p) => p.outcome), delivered: of(task, "steer-delivered").map((p) => p.prompt) });
+		const settle = async (task: Task, runs = 1) => {
+			await waitFor(() => endsOf(task.id) >= runs, `end ${runs} of ${task.id}`);
+			await Bun.sleep(150);
+		};
+		const answered = { calls: [{ name: "bash", args: { command: "echo went-on" } }] };
+
+		// While the reply streams: two steers of the user's, a Tab for later and a peer's message beside them.
+		script.next = (n) => (n === 1 ? { text: "half a reply", hang: true } : n === 2 ? answered : { text: `reply ${n}` });
+		const stream = await begin("t-stream", "first");
+		await waitFor(() => of(stream, "assistant-delta").length > 0, "the reply to stream");
+		const body = "PEER words";
+		conversations.enqueue(project, stream, `<dev3-ai-message>\n${body}\n</dev3-ai-message>`, { origin: { kind: "agent-message", from: { kind: "task", ref: "<seq:9>", title: "Peer" }, body } });
+		conversations.queue(project, stream, "TAB words");
+		const one = await steer(stream, "STEER one");
+		const two = await steer(stream, "STEER two", { pastes: ["pasted text"], images: [PIXEL] });
+		const before = await queue(stream);
+		const streamEscape = await escape(stream, [one, two]);
+		const repeated = await conversations.interruptForSteer(project, stream, running(stream), [one, two]);
+		await settle(stream, 2);
+		const streaming = { before, escape: streamEscape, repeated, requests: count(stream), users: [1, 2, 3, 4].map((n) => users(n, stream)), images: of(stream, "steer-delivered").map((p) => p.images ?? 0), after: await queue(stream), story: await story(stream), ...summary(stream) };
+
+		// A long bash with a child process of its own, and a parallel batch: one call done, one running, one of each kind.
+		script.next = (n) => (n === 1 ? { calls: [{ name: "bash", args: { command: "echo quick" } }, { name: "bash", args: { command: FAKE_ABORT_LONG_COMMAND } }, { name: "bash", args: { command: "sleep 600" } }] } : { text: `reply ${n}` });
+		const bash = await begin("t-bash");
+		await waitFor(() => existsSync(join(cwd, "long-shell.pid")) && of(bash, "tool-ended").length > 0, "the long command");
+		await Bun.sleep(100);
+		const pids = [pid("long-shell.pid"), pid("long-child.pid")];
+		const bashEscape = await escape(bash, [await steer(bash, "STEER bash")]);
+		const pidsAfter = pids.map(alive);
+		await settle(bash);
+		const second = world.sent[firstOf(bash) + 1];
+		const batch = { escape: bashEscape, alive: pidsAfter, results: second.filter((m) => m.role === "tool").map((m) => m.text), last: second.slice(-1)[0], requests: count(bash), story: await story(bash), ...summary(bash) };
+
+		// Escape twice in a row, and one that arrives after pi took the steer: neither stops the answer to it.
+		script.next = (n) => (n === 1 ? { text: "going", hang: true } : n === 2 ? holdFor("stale-go") : { text: `reply ${n}` });
+		const stale = await begin("t-stale");
+		await waitFor(() => of(stale, "assistant-delta").length > 0, "the stale reply");
+		const staleId = await steer(stale, "STEER stale");
+		const twice = await Promise.all([conversations.interruptForSteer(project, stale, running(stale), [staleId]), conversations.interruptForSteer(project, stale, running(stale), [staleId])]);
+		await tool(stale);
+		const late = await conversations.interruptForSteer(project, stale, running(stale), [staleId]);
+		const otherRun = await conversations.interruptForSteer(project, stale, "another-run", [staleId]);
+		const queuedId = conversations.queue(project, stale, "TAB only");
+		const queueOnly = await conversations.interruptForSteer(project, stale, running(stale), [(await queuedId).id]);
+		const stillRunning = of(stale, "tool-ended").length === 0;
+		writeFileSync(join(cwd, "stale-go"), "");
+		await settle(stale, 2);
+		const staleOut = { twice, late, otherRun, queueOnly, stillRunning, requests: count(stale), ...summary(stale) };
+
+		// "Steer now" on a Tab row: Escape cuts in for what the turn took. One that comes after the run starts the next turn,
+		// which an Escape meant for the old run leaves alone.
+		script.next = (n) => (n === 1 ? { text: "going", hang: true } : n === 3 ? holdFor("tray-go") : { text: `reply ${n}` });
+		const tray = await begin("t-tray");
+		await waitFor(() => of(tray, "assistant-delta").length > 0, "the tray reply");
+		const trayRun = running(tray);
+		const trayIds = [(await conversations.queue(project, tray, "TAB one")).id, (await conversations.queue(project, tray, "TAB two")).id];
+		const steered = await conversations.flushQueue(project, tray, trayIds[0]);
+		const trayEscape = await escape(tray, steered);
+		await waitFor(() => startsOf(tray.id) === 2, "the turn of the other row");
+		await tool(tray);
+		const lateFlush = await conversations.flushQueue(project, tray, trayIds[0]);
+		const oldRun = await conversations.interruptForSteer(project, tray, trayRun, trayIds);
+		const nextRuns = of(tray, "tool-ended").length === 0;
+		writeFileSync(join(cwd, "tray-go"), "");
+		await settle(tray, 2);
+		const trayOut = { steered: steered.map((id) => trayIds.indexOf(id)), escape: trayEscape, lateFlush, oldRun, nextRuns, users: users(3, tray), left: await queue(tray), requests: count(tray), ...summary(tray) };
+
+		// A live approval waits: Escape decides nothing. The user's Run then goes ahead, and the steer after it.
+		script.next = (n) => (n === 1 ? "echo ran >> approved.txt" : { text: `reply ${n}` });
+		const gated = await begin("t-gated", "work", { configId: DEV3_MODE_ASK_CHANGES });
+		await waitFor(() => of(gated, "approval").some((p) => p.approval !== null), "the approval");
+		const gatedId = await steer(gated, "STEER gated");
+		const approvalEscape = await conversations.interruptForSteer(project, gated, running(gated), [gatedId]);
+		await Bun.sleep(200);
+		const approval = of(gated, "approval").slice(-1)[0]?.approval;
+		const undecided = { open: !!approval, ran: existsSync(join(cwd, "approved.txt")), requests: count(gated), delivered: of(gated, "steer-delivered").length };
+		const decided = await conversations.decide(project, gated, { parkedAt: approval?.parkedAt ?? "", argsHashes: (approval?.calls ?? []).map((call) => call.argsHash) }, true);
+		await settle(gated);
+		const approvalOut = { escape: approvalEscape, undecided, decided: decided.decided, ran: readFileSync(join(cwd, "approved.txt"), "utf8"), users: users(2, gated), ...summary(gated) };
+
+		// The turn blocks on a question: the same.
+		script.next = (n) => (n === 1 ? { calls: [askCall({ ...ASK_DB, async: false })] } : { text: `reply ${n}` });
+		const asking = await begin("t-asking");
+		await waitFor(() => of(asking, "questions").some((p) => p.questions.open.length > 0), "the question");
+		const askingId = await steer(asking, "STEER asking");
+		const questionEscape = await conversations.interruptForSteer(project, asking, running(asking), [askingId]);
+		const stillOpen = (await world.open(asking)).length;
+		await conversations.answer(project, asking, (await world.open(asking))[0].id, { option: 0 });
+		await settle(asking);
+		const question = { escape: questionEscape, stillOpen, requests: count(asking), ...summary(asking) };
+
+		// A retry's backoff is cut short.
+		const failing = Promise.withResolvers<void>();
+		script.next = async (n) => {
+			if (n > 1) return { text: `reply ${n}` };
+			await failing.promise;
+			return { status: 503 };
+		};
+		const backoff = await begin("t-backoff");
+		const backoffId = await steer(backoff, "STEER backoff");
+		failing.resolve();
+		await waitFor(() => of(backoff, "turn-stats").some((p) => p.stats.phase?.kind === "retrying"), "the backoff");
+		const backoffEscape = await escape(backoff, [backoffId]);
+		await settle(backoff);
+		const backoffOut = { escape: backoffEscape, requests: count(backoff), ...summary(backoff) };
+
+		// A tool that takes no notice: the next request waits for it, so two writers never overlap.
+		script.next = (n) => (n === 1 ? { calls: [{ name: "deaf", args: { ms: 1_500 } }] } : { text: `reply ${n}` });
+		const deaf = await begin("t-deaf");
+		await tool(deaf);
+		const deafEscape = await escape(deaf, [await steer(deaf, "STEER deaf")]);
+		await settle(deaf);
+		const deafResult = world.sent[firstOf(deaf) + 1].filter((m) => m.role === "tool").map((m) => m.text)[0] ?? "";
+		const requestedAt = performance.timeOrigin + provider.requests[firstOf(deaf) + 1].receivedAt;
+		const deafOut = { escape: deafEscape, overlap: requestedAt < Number(deafResult.split("at ")[1]), requests: count(deaf), ...summary(deaf) };
+
+		// The Stop button during an interrupt still stops: the steer goes back to the queue, held.
+		script.next = (n) => (n === 1 ? { calls: [{ name: "deaf", args: { ms: 800 } }] } : { text: `reply ${n}` });
+		const stopped = await begin("t-stopped");
+		await tool(stopped);
+		const stoppedOutcome = await conversations.interruptForSteer(project, stopped, running(stopped), [await steer(stopped, "STEER stopped")]);
+		conversations.abort(stopped.id);
+		await settle(stopped);
+		const heldView = (await conversations.conversation(project, stopped)).queue;
+		const heldOut = { held: heldView.held, items: await queue(stopped), requests: count(stopped), ...summary(stopped) };
+		await conversations.flushQueue(project, stopped);
+		await settle(stopped, 2);
+		const stopOut = { outcome: stoppedOutcome, whileHeld: heldOut, users: users(2, stopped), after: summary(stopped) };
+
+		// Around every step boundary: whatever the moment, one delivery, one answer, and never a stopped run.
+		const races: { outcome: string; delivered: number; answered: boolean; outcomes: string[] }[] = [];
+		for (let i = 0; i < 36; i++) {
+			script.next = (n, messages) => (messages.some((m) => m.role === "user" && m.text === `STEER race ${i}`) ? { text: "answered the steer" } : n <= 2 ? "sleep 0.05" : { text: "all done" });
+			const race = await begin(`t-race-${i}`);
+			await tool(race);
+			const id = await steer(race, `STEER race ${i}`);
+			// The first twelve at a time of their own, the rest within a few milliseconds of the call's end.
+			if (i < 12) await Bun.sleep(i * 6);
+			else {
+				await new Promise<void>((ended) => (onPush = (event) => event.taskId === race.id && event.kind === "tool-ended" && ended()));
+				onPush = null;
+				const until = performance.now() + (i - 12) * 0.2;
+				while (performance.now() < until);
+			}
+			const outcome = await conversations.interruptForSteer(project, race, running(race), [id]);
+			await waitFor(() => startsOf(race.id) === endsOf(race.id) && of(race, "steer-delivered").length + startsOf(race.id) > 1, "the race's end");
+			await Bun.sleep(30);
+			const told = world.sent.slice(firstOf(race)).filter((messages) => messages.some((m) => m.text === `STEER race ${i}`));
+			races.push({ outcome, delivered: Math.max(...told.map((messages) => messages.filter((m) => m.text === `STEER race ${i}`).length), 0), answered: (await story(race)).slice(-1)[0] === "agent:answered the steer", outcomes: of(race, "turn-ended").map((p) => p.outcome) });
+		}
+
+		// The first request not out yet: the steer goes with the run's start or right after it, once.
+		script.next = (n) => ({ text: `reply ${n}` });
+		const early = world.task("t-early");
+		firsts.set(early.id, provider.requests.length);
+		await conversations.send(project, early, "work");
+		const earlyId = await steer(early, "STEER early");
+		const earlyOutcome = await conversations.interruptForSteer(project, early, running(early), [earlyId]);
+		await settle(early);
+		const earlyOut = { outcome: earlyOutcome, last: users(count(early), early), ...summary(early) };
+
+		// Subagents are not the foreground: one started beside the call Escape stops, and one that waits for the user.
+		const child = async (id: string, asks: boolean) => {
+			for (const file of ["sub-shell.pid", "sub-child.pid"]) rmSync(join(cwd, file), { force: true });
+			const launch = { name: "subagent", args: { task: "run the slow child command", label: "slow child", role: "worker" } };
+			let parents = 0;
+			script.next = (_n, messages) => {
+				parents++;
+				if (parents === 1) return { calls: [launch, ...(asks ? [] : [{ name: "bash", args: { command: "sleep 600" } }])] };
+				if (messages.some((m) => m.text === "STEER child")) return { text: "steered" };
+				return { text: "waiting for the child", hang: true };
+			};
+			const from = world.sent.length;
+			const task = Object.assign(world.task(id), asks ? { configId: DEV3_MODE_ASK_CHANGES } : {});
+			await conversations.send(project, task, "delegate");
+			if (asks) await waitFor(() => of(task, "assistant-delta").length > 0 && of(task, "approval").some((p) => p.approval?.subagent), "the child's approval");
+			else await waitFor(() => existsSync(join(cwd, "sub-child.pid")) && of(task, "tool-started").length === 2, "the child's command");
+			const steerId = await steer(task, "STEER child");
+			const at = performance.now();
+			const outcome = await conversations.interruptForSteer(project, task, running(task), [steerId]);
+			await waitFor(() => world.sent.slice(from).some((messages) => messages.some((m) => m.text === "STEER child")), "the steer beside a child");
+			const requestMs = Math.round(performance.now() - at);
+			await waitFor(() => endsOf(task.id) === 1, "the parent's end");
+			const open = of(task, "approval").slice(-1)[0]?.approval;
+			if (asks) {
+				await conversations.decide(project, task, { parkedAt: open?.parkedAt ?? "", argsHashes: (open?.calls ?? []).map((call) => call.argsHash) }, true);
+				await waitFor(() => existsSync(join(cwd, "sub-child.pid")), "the approved child's command");
+			}
+			await Bun.sleep(100);
+			const survived = alive(pid("sub-shell.pid")) && alive(pid("sub-child.pid"));
+			process.kill(pid("sub-child.pid"));
+			await waitFor(() => endsOf(task.id) === 2, "the child's result");
+			await Bun.sleep(150);
+			const last = world.sent[world.sent.length - 1];
+			return { outcome, requestMs, childStillAsks: !!open?.subagent, survived, results: last.filter((m) => m.role === "user" && m.text.includes("<subagent-result")).length, steers: last.filter((m) => m.text === "STEER child").length, runs: startsOf(task.id), outcomes: of(task, "turn-ended").map((p) => p.outcome), ended: of(task, "subagent-ended").map((p) => p.outcome) };
+		};
+		const children = { beside: await child("t-child", false), asking: await child("t-child-asks", true) };
+
+		// The worker dies right after Escape: the steer was not taken, so it waits in the queue once.
+		script.next = (n) => (n === 1 ? { calls: [{ name: "deaf", args: { ms: 5_000 } }] } : { text: `reply ${n}` });
+		const crashed = await begin("t-crashed");
+		await tool(crashed);
+		const crashedOutcome = await conversations.interruptForSteer(project, crashed, running(crashed), [await steer(crashed, "STEER crashed")]);
+		await world.worker.terminate();
+		await settle(crashed);
+		const crash = { outcome: crashedOutcome, items: await queue(crashed), requests: count(crashed), ...summary(crashed) };
+
+		await world.stop();
+		return { streaming, batch, tray: trayOut, stale: staleOut, approval: approvalOut, question, backoff: backoffOut, deaf: deafOut, stop: stopOut, races, children, early: earlyOut, crash };
 	},
 
 	async "recall-steer"() {

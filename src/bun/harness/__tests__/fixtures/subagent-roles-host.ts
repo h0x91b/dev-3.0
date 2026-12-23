@@ -369,6 +369,44 @@ const live: Record<string, () => Promise<unknown>> = {
 			restarted: subagents?.restarted.length, rows: messages.flatMap((message) => (message.role === "user" ? (message.parts ?? []).flatMap((part) => (part.kind === "subagent-restart" ? [part.label] : [])) : [])),
 		};
 	},
+
+	/** The user's Escape with a steer pending, beside a scout at work on the other account and a worker nobody is chosen for yet. */
+	async steered() {
+		await saveSharedRoles({ worker: null, scout: await routing.choiceFrom(pick("red"), "scout") });
+		const release = Promise.withResolvers<void>();
+		const holding: string[][] = [];
+		const it = chat("steered", "red", {
+			parent: (step, messages) => {
+				if (step === 0) return spawn("steered", [["dig", "scout"], ["fix", "worker"]]);
+				if (step === 1) return { calls: [{ name: "bash", args: { command: "sleep 600" } }] };
+				holding.push([...messages.filter((message) => /^STEER/.test(message.text)).map((message) => message.text), ...heard(messages)]);
+				return { text: "noted" };
+			},
+			child: async (name) => { if (name === "dig") await release.promise; return { text: `did ${name}` }; },
+		});
+		await it.choose("scout", "blue");
+		await it.send();
+		await it.asked(1);
+		await until("the scout and the command work", () => childRequests("steered").length === 1 && it.events.some((event) => event.kind === "tool-started" && event.name === "bash"));
+		const runId = it.records().flatMap((record) => (record.type === "run-start" ? [record.runId] : [])).pop() as string;
+		const sent = await it.conversations.steer(project, it.task, "STEER now");
+		const pressed = performance.now();
+		const outcome = await it.conversations.interruptForSteer(project, it.task, runId, "id" in sent ? [sent.id] : []);
+		await until("the steer is read", () => holding.length > 0);
+		const ms = performance.now() - pressed;
+		await until("the turn is over", () => conversationsIdle(it.records()));
+		const between = { states: await it.states(), ended: it.ended().length, setup: it.setup().map((item) => item.role) };
+		// The choice changes while the scout works: it stays with the account it was started on.
+		await it.choose("scout", "red");
+		release.resolve();
+		await routing.answer("steered", [{ key: "role:worker", pick: pick("blue", "high") }], "chat");
+		await it.over(2);
+		await it.idle();
+		return {
+			outcome, ms, between, first: holding[0], last: holding[holding.length - 1], on: ranOn("steered"), childRequests: childRequests("steered").length,
+			ended: it.ended().map((each) => `${each.label}:${each.outcome}:${each.route?.accountId}`).sort(), outcomes: it.records().flatMap((record) => (record.type === "run-end" ? [record.outcome] : [])),
+		};
+	},
 };
 
 const results: Record<string, unknown> = {};

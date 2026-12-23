@@ -43,7 +43,7 @@ import type { HarnessContextChange, HarnessContextChoicesState } from "../harnes
 import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../harness-history-search";
 import type { HarnessContextBudgets } from "../harness-context-budget";
 import type { HarnessSubagentRole, RouteProblem, SubagentRolePick, SubagentRoleScope, SubagentRoleSettings, SubagentSetupAnswer, SubagentSetupItem } from "../harness-subagent-roles";
-import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
+import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
 import type { HarnessDiscussionAnchor } from "../harness-discussions";
 import type { HarnessHistoryPage, HistoryAnchor } from "../harness-history";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
@@ -1182,10 +1182,10 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; together: boolean };
 				response: { ok: true };
 			};
-			/** Send now: steers the user's queued messages (or just `id`) into the running turn; idle, sends the queue, a held one included. */
+			/** Send now: steers the user's queued messages (or just `id`) into the running turn; idle, sends the queue, a held one included. `steered`: the ids the running turn took. */
 			flushHarnessQueue: {
 				params: { taskId: string; projectId: string; id?: string };
-				response: { ok: true };
+				response: { steered: string[] };
 			};
 			/**
 			 * Answers the open `ask_user` question `questionId`: its option `option`, taken from the host's record, or the
@@ -1303,6 +1303,11 @@ export type AppRPCSchema = {
 			abortHarnessTurn: {
 				params: { taskId: string; projectId: string; runId?: string };
 				response: { aborted: boolean };
+			};
+			/** The composer's Escape with a steer pending: stops the run's current step so the same run takes the steers now. */
+			interruptHarnessForSteer: {
+				params: { taskId: string; projectId: string; runId: string; steerIds: string[] };
+				response: { outcome: HarnessSteerInterruptOutcome };
 			};
 			/** Aborts one running call of that turn, or of its subagent `subagentId`; the rest goes on. */
 			abortHarnessToolCall: {

@@ -121,10 +121,10 @@ export interface FakeOpenAIOptions {
 	markdownChunkMs?: number;
 	/** Override fake-bash per request. Await a barrier to hold a call; null finishes the turn. */
 	streamBarrier?: Promise<void>;
-	/** Bash commands to run, other tool calls (`{ calls }`, e.g. an `ask_user`, with what is thought and `say`d before them), a text (`{ text }`), a refusal (`{ status }`), or null to finish with text. */
 	/** More models that follow `bashReply`. */
 	scripted?: readonly string[];
-	bashReply?: (requestNumber: number, messages: { role: string; text: string }[]) => Promise<string | string[] | { calls: { name: string; args: unknown }[]; think?: string; say?: string } | { text: string } | { status: number } | null>;
+	/** Bash commands to run, other tool calls (`{ calls }`, e.g. an `ask_user`, with what is thought and `say`d before them), a text (`{ text }`, left streaming for good with `hang`), a refusal (`{ status }`), or null to finish with text. */
+	bashReply?: (requestNumber: number, messages: { role: string; text: string }[]) => Promise<string | string[] | { calls: { name: string; args: unknown }[]; think?: string; say?: string } | { text: string; hang?: true } | { status: number } | null>;
 }
 
 /** Bedrock's words when GPT-6.3 Astra gets an image inside a tool result (measured 2026-12-22). */
@@ -446,9 +446,11 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 			const reasoning = (...chunks: string[]) =>
 				chunks.map((reasoning_content) => sse({ ...base, choices: [{ index: 0, delta: { role: "assistant", reasoning_content }, finish_reason: null }] }));
 			let parts: Uint8Array[];
+			let hang = false;
 			if ((body.model === "fake-bash" || options.scripted?.includes(body.model)) && options.bashReply) {
 				const command = await options.bashReply(requests.length, messages.map((m) => ({ role: m.role, text: messageText(m) })));
 				if (command && typeof command === "object" && "status" in command) return new Response("refused by the script", { status: command.status });
+				hang = !!command && typeof command === "object" && "text" in command && command.hang === true;
 				const before: { think?: string; say?: string } = command && typeof command === "object" && "calls" in command ? command : {};
 				parts = command === null ? text("finished without replay")
 					: typeof command === "object" && "text" in command ? text(command.text)
@@ -765,6 +767,7 @@ export function startFakeOpenAI(options: FakeOpenAIOptions = {}): FakeOpenAI {
 						for (const part of parts) {
 							controller.enqueue(part);
 							if (gap) await Bun.sleep(gap);
+							if (hang) return;
 						}
 						controller.enqueue(encoder.encode("data: [DONE]\n\n"));
 						controller.close();
