@@ -611,6 +611,185 @@ describe("deadline races and restarts", () => {
 	});
 });
 
+describe("expired reminders of one agent go out together at five-minute marks", () => {
+	const MINUTE = 60_000;
+	const MARK = 5 * MINUTE;
+	/** One request per offset, each due at T0 + HOUR + offset. */
+	const askDueAt = async (offsets: number[], flags: (index: number) => Record<string, string> = () => ({}), to = "seq:2") => {
+		for (const [index, offset] of offsets.entries()) {
+			vi.setSystemTime(T0 + offset);
+			expect((await ask({ subject: `request ${index}`, ...flags(index) }, to)).code).toBe(0);
+		}
+		await quiet();
+	};
+	const subjectsIn = (text: string) => [...text.matchAll(/"(request \d+)"/g)].map((m) => m[1]);
+
+	it("ten timers of one window give one message with ten lines and their own notes, at the mark and not before", async () => {
+		const offsets = Array.from({ length: 10 }, (_, i) => 1 + i * 29_000);
+		await askDueAt(offsets, (i) => ({ "remind-me-text": `note ${i}; ${"x".repeat(40)}` }));
+		await tickAt(HOUR + 30_000);
+		await tickAt(HOUR + MARK - 1);
+		expect(world.held).toHaveLength(0);
+		await tickAt(HOUR + MARK);
+		expect(world.held).toHaveLength(1);
+		const [digest] = await quiet();
+		// Ten lines outgrow one terminal read, so the text arrives as a file.
+		const text = readFileSync(/act on it: (.*)$/m.exec(digest!.text)![1]!, "utf8");
+		expect(text).toContain("No final reply yet to 10 of your messages");
+		expect(subjectsIn(text)).toEqual(offsets.map((_, i) => `request ${i}`));
+		for (const i of offsets.keys()) expect(text).toContain(`Your private note: note ${i};`);
+		expect(reminders()).toHaveLength(0);
+		await tickAt(HOUR + 2 * MARK);
+		await tickAt(5 * HOUR);
+		expect(world.held).toHaveLength(0);
+	});
+
+	it("a deadline exactly on a mark goes out then, one a millisecond later waits for the next mark", async () => {
+		await askDueAt([0, 1, MARK, MARK + 1]);
+		await tickAt(HOUR);
+		expect((await quiet()).map((h) => subjectsIn(h.text))).toEqual([["request 0"]]);
+		await tickAt(HOUR + MARK - 1);
+		expect(world.held).toHaveLength(0);
+		await tickAt(HOUR + MARK);
+		expect((await quiet()).map((h) => subjectsIn(h.text))).toEqual([["request 1", "request 2"]]);
+		await tickAt(HOUR + 2 * MARK);
+		expect((await quiet()).map((h) => subjectsIn(h.text))).toEqual([["request 3"]]);
+	});
+
+	it("rounds :55 to :55 and anything after it to the next hour, and tells the sender both times", async () => {
+		await askDueAt([55 * MINUTE, 55 * MINUTE + 1]);
+		const exact = reminders().map((m) => m.at);
+		vi.setSystemTime(T0 + 1);
+		const sent = await ask({ subject: "never mind", json: "true" });
+		expect(JSON.parse(sent.out)).toMatchObject({ reminderAt: "2026-12-22T11:00:00.001Z", reminderDeliveredAt: "2026-12-22T11:05:00.000Z" });
+		expect((await ask({ subject: "never mind" })).out).toMatch(/deadline .*11:00 UTC \(in 1h\), delivered at the next five-minute mark, .*11:05 UTC/);
+		for (const m of reminders().filter((r) => r.replyReminder!.subject === "never mind")) await dev3(COORD, "%1", { cancel: m.id });
+		await quiet();
+		expect(exact).toEqual(["2026-12-22T11:55:00.000Z", "2026-12-22T11:55:00.001Z"]);
+		const listed = JSON.parse((await dev3(COORD, "%1", { list: "true", json: "true" })).out) as { reminders: Array<{ at: string; deliveredAt: string }> };
+		expect(listed.reminders.map((m) => [m.at, m.deliveredAt])).toEqual([[exact[0], exact[0]], [exact[1], "2026-12-22T12:00:00.000Z"]]);
+		expect((await dev3(COORD, "%1", { list: "true" })).out).toMatch(/DEADLINE\s+DELIVERED AT[\s\S]*11:55 UTC[\s\S]*12:00 UTC/);
+		await tickAt(HOUR + 55 * MINUTE);
+		expect((await quiet()).map((h) => subjectsIn(h.text))).toEqual([["request 0"]]);
+		await tickAt(2 * HOUR - 1);
+		expect(world.held).toHaveLength(0);
+		await tickAt(2 * HOUR);
+		expect((await quiet()).map((h) => subjectsIn(h.text))).toEqual([["request 1"]]);
+	});
+
+	it("a final reply that lands while the digest waits for a quiet pane takes only its own line out, also after a restart", async () => {
+		await askDueAt([1_000, 2_000, 3_000]);
+		const ids = reminders().map((m) => m.id);
+		await tickAt(HOUR + MARK);
+		await boot();
+		world.held = [];
+		await tickAt(HOUR + MARK + 30_000);
+		const digest = world.held.splice(0);
+		expect((await resolve(ids[1]!)).code).toBe(0);
+		expect(await quiet()).toHaveLength(1);
+		expect(reminders().map((m) => m.id)).toEqual([ids[0], ids[2]]);
+		world.held.push(...digest);
+		expect(await quiet()).toHaveLength(0);
+		expect((await quiet()).map((h) => subjectsIn(h.text))).toEqual([["request 0", "request 2"]]);
+		expect(reminders()).toHaveLength(0);
+	});
+
+	it("leaves out what was resolved or cancelled inside the window, and wakes nobody when nothing is left", async () => {
+		await askDueAt([1_000, 2_000, 3_000]);
+		const ids = reminders().map((m) => m.id);
+		vi.setSystemTime(T0 + HOUR + 10_000);
+		await dev3(COORD, "%1", { cancel: ids[0]! });
+		await resolve(ids[1]!);
+		await quiet();
+		await tickAt(HOUR + MARK);
+		expect((await quiet()).map((h) => subjectsIn(h.text))).toEqual([["request 2"]]);
+
+		await askDueAt([2 * HOUR + 1_000]);
+		await dev3(COORD, "%1", { cancel: reminders()[0]!.id });
+		await tickAt(3 * HOUR + MARK);
+		expect(world.held).toHaveLength(0);
+		expect(world.toasts).toEqual([]);
+	});
+
+	it("rewrites the text when part of it is taken back while the pane is busy, and drops it when all is", async () => {
+		await askDueAt([1_000, 2_000]);
+		const ids = reminders().map((m) => m.id);
+		await tickAt(HOUR + MARK);
+		await dev3(COORD, "%1", { cancel: ids[0]! });
+		expect(await quiet()).toHaveLength(0);
+		expect(reminders().map((m) => m.id)).toEqual([ids[1]]);
+		expect((await quiet()).map((h) => subjectsIn(h.text))).toEqual([["request 1"]]);
+
+		await askDueAt([2 * HOUR + 1_000, 2 * HOUR + 2_000]);
+		await tickAt(3 * HOUR + MARK);
+		for (const { id } of reminders()) await dev3(COORD, "%1", { cancel: id });
+		expect(await quiet()).toHaveLength(0);
+		expect(await quiet()).toHaveLength(0);
+	});
+
+	it("a pane busy across several marks still gets one message with everything that expired", async () => {
+		await askDueAt([1_000, MARK + 1_000, 2 * MARK + 1_000]);
+		for (const mark of [1, 1.5, 2, 3, 4]) await tickAt(HOUR + mark * MARK);
+		expect((await quiet()).map((h) => subjectsIn(h.text))).toEqual([["request 0", "request 1", "request 2"]]);
+		expect(await quiet()).toHaveLength(0);
+		await tickAt(9 * HOUR);
+		expect(world.held).toHaveLength(0);
+	});
+
+	it("keeps two agents of one task and two tasks apart, notes included", async () => {
+		world.agents.push({ task: COORD, pane: "%8", proc: "8@t", session: "s%8", role: "agent" });
+		vi.setSystemTime(T0 + 1_000);
+		await ask({ subject: "request 1", "remind-me-text": "for the main agent" });
+		await dev3(COORD, "%8", { task: "seq:2", subject: "request 2", "remind-me-in": "1h", "remind-me-text": "for the second agent" }, "x");
+		await dev3(OTHER, "%3", { task: "seq:2", subject: "request 3", "remind-me-in": "1h", "remind-me-text": "for the other task" }, "x");
+		await quiet();
+		await tickAt(HOUR + MARK);
+		const typed = await quiet();
+		expect(typed.map((h) => [h.pane, subjectsIn(h.text), /private note: (.*)/.exec(h.text)?.[1]])).toEqual([
+			["%1", ["request 1"], "for the main agent"], ["%8", ["request 2"], "for the second agent"], ["%3", ["request 3"], "for the other task"],
+		]);
+	});
+
+	it("after hours asleep or a restart everything overdue is one message, also when the old hold comes back", async () => {
+		await askDueAt([1_000, 10 * MINUTE, 90 * MINUTE]);
+		await boot();
+		await tickAt(6 * HOUR + 17_000);
+		const orphan = world.held.splice(0);
+		expect(orphan).toHaveLength(1);
+		await boot();
+		await tickAt(6 * HOUR + 47_000);
+		world.held.push(...orphan);
+		expect((await quiet()).map((h) => subjectsIn(h.text))).toEqual([["request 0", "request 1", "request 2"]]);
+		await tickAt(7 * HOUR);
+		expect(world.held).toHaveLength(0);
+	});
+
+	it("does not hold back ordinary or scheduled messages inside the window", async () => {
+		await askDueAt([1_000]);
+		vi.setSystemTime(T0 + HOUR);
+		await dev3(WORKER, "%2", { task: "seq:1", subject: "later", in: "5s" }, "scheduled report");
+		await tickAt(HOUR + 30_000);
+		await reply();
+		expect((await quiet()).map((h) => /scheduled report|working on it/.exec(h.text)?.[0])).toEqual(["scheduled report", "working on it"]);
+		expect(reminders()).toHaveLength(1);
+	});
+
+	it("a dev3 conversation gets one inbox entry for all of them", async () => {
+		const { setOwnHarnessEnabled } = await import("../harness-visibility");
+		const { dev3AgentProofEnv } = await import("../harness-sender");
+		setOwnHarnessEnabled(true);
+		patch(COORD, { agentId: "builtin-dev3" });
+		vi.stubEnv("DEV3_AGENT_PROOF", dev3AgentProofEnv(COORD).DEV3_AGENT_PROOF);
+		await askDueAt([1_000, 2_000], () => ({ "remind-me-text": NOTE }));
+		await tickAt(HOUR + MARK);
+		await tickAt(HOUR + 2 * MARK);
+		expect(world.inbox).toHaveLength(1);
+		expect(subjectsIn(world.inbox[0]!.text)).toEqual(["request 0", "request 1"]);
+		expect(world.inbox[0]!.text.split(NOTE)).toHaveLength(3);
+		setOwnHarnessEnabled(false);
+	});
+});
+
 describe("with a scheduled message", () => {
 	it("counts from the delivery, not from the scheduling, and an earlier message does not end it", async () => {
 		const sent = await ask({ in: "30m", "remind-me-text": NOTE });

@@ -16,8 +16,12 @@
 - **A reply on its way does not hold the deadline back**, because it may never land. The reminder then goes out once and the late reply is still delivered.
 - **The message always goes through.** When the reminder stays, the CLI says why on stderr and in `--json` (`resolution`), with exit 0: a failure code would make the agent send its report twice.
 - **To fit one read**, a pointer with both commands leaves the sender's title out, and the pointer's first line is shorter.
+- **Expired reminders are grouped by five-minute marks of the clock (:00, :05, … :55).** A deadline is stored exactly and only its delivery is rounded up (`replyReminderDeliveryTime`), so nothing comes early and no shift builds up. The CLI prints both times. Everything overdue for one agent goes out in one text: ten timers are one wake-up, and so are hours of sleep. The scheduler's ticks now fall on :00 and :30; other messages keep their own times.
+- **A digest is claimed whole or not at all.** If a line was resolved or cancelled while the text waited for a quiet pane, that text withdraws and a fresh one is held for the rest. If more reminders expire meanwhile, a new digest replaces the waiting one. Digests are kept per proven agent, so a private note never lands in another agent's text.
 
 ## Risks
+- A digest rewritten during the hold waits for one more quiet spell (about 15 s).
+- If a tick still runs at the mark, the digest goes out with the next one, 30 s later.
 - On Windows no terminal agent can be proven, so `--resolve` from one ends nothing. A dev3 conversation can be proven there.
 - The same holds when another dev3 process owns the recipient's native pane: it takes the text but reports no landing.
 - A restart loses a message held in memory, as before. Its reminder stays and fires.
@@ -29,4 +33,6 @@
 - **Guess from the text or the newest message.** Wrong in both directions, silently.
 - **End it when the reply is accepted.** A lost report would also lose the reminder.
 - **Let the deadline wait for a queued reply.** A stuck queue would mute it for good.
+- **A sliding window from the first expired timer.** Its end depends on which timer came first, and it needs state of its own.
+- **Change the text inside the hold at release.** Saves the extra quiet spell, but the hold has already sized and possibly stored that text as a file.
 - **Refuse the message when the id does not match.** It would drop a real report because its reminder had fired.

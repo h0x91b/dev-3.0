@@ -130,6 +130,14 @@ export function replyReminderRecipientRef(recipient: ReplyReminderRecipient, rea
 	return `${variant}, ${recipient.agent ? `agent in pane ${recipient.agent.paneId}` : "the addressed conversation"}`;
 }
 
+/** Expired reminders of one agent go out together, on the clock's next :00, :05, … :55. */
+export const REPLY_REMINDER_WINDOW_MS = 5 * 60_000;
+
+/** When a reminder due at `at` is delivered: its deadline rounded up, never down. */
+export function replyReminderDeliveryTime(at: number): number {
+	return Math.ceil(at / REPLY_REMINDER_WINDOW_MS) * REPLY_REMINDER_WINDOW_MS;
+}
+
 /** The one-liner of a reminder in the sender's own message log. */
 export function replyReminderSubject(reminder: Pick<ReplyReminder, "recipient" | "subject">, readerProjectId: string): string {
 	return `No final reply from ${replyReminderRecipientRef(reminder.recipient, readerProjectId)}: ${reminder.subject}`;
@@ -151,4 +159,28 @@ export function replyReminderText(
 		"Progress messages do not count. This is the only reminder for that message; the recipient was not contacted, and its final reply still reaches you.",
 		...(note ? [typeof note === "string" ? `Your private note: ${note}` : WITHHELD_NOTE_LINE] : []),
 	].join("\n");
+}
+
+export interface ExpiredReminder {
+	reminder: Pick<ReplyReminder, "recipient" | "subject">;
+	elapsedMs: number;
+	note?: string | { withheld: true };
+}
+
+/** One text for every reminder that goes to one agent together. A single one reads as {@link replyReminderText}. */
+export function replyReminderDigestText(items: readonly ExpiredReminder[], readerProjectId: string): string {
+	const [only] = items;
+	if (only && items.length === 1) return replyReminderText(only.reminder, only.elapsedMs, readerProjectId, only.note);
+	return [
+		`[dev3 reply reminder] No final reply yet to ${items.length} of your messages:`,
+		...items.flatMap(({ reminder, elapsedMs, note }, index) => [
+			`${index + 1}. ${replyReminderRecipientRef(reminder.recipient, readerProjectId)} in ${formatCountdown(elapsedMs)}: "${reminder.subject}".`,
+			...(note ? [`   ${typeof note === "string" ? `Your private note: ${note}` : WITHHELD_NOTE_LINE}`] : []),
+		]),
+		"Progress messages do not count. This is the only reminder for each of these messages; the recipients were not contacted, and their final replies still reach you.",
+	].join("\n");
+}
+
+export function replyReminderDigestSubject(items: ReadonlyArray<Pick<ExpiredReminder, "reminder">>, readerProjectId: string): string {
+	return items.length === 1 ? replyReminderSubject(items[0]!.reminder, readerProjectId) : `No final reply to ${items.length} messages`;
 }

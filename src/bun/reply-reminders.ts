@@ -98,6 +98,34 @@ export async function requireReminderRoom(request: ReplyReminderRequest): Promis
 	assertRoom(sender);
 }
 
+/**
+ * Claim these reminders all together or not at all: one of them resolved or cancelled meanwhile means
+ * the text that names them is out of date. Answers the ids that are still pending when nothing was taken.
+ */
+export async function claimWholeDigest(project: Project, taskId: string, ids: ReadonlySet<string>): Promise<{ claimed: boolean; left: string[] }> {
+	const { task, result } = await data.updateTaskWith<{ claimed: boolean; left: string[] }>(project, taskId, (current) => {
+		const queue = current.scheduledMessages ?? [];
+		const left = queue.filter((m) => m.replyReminder && ids.has(m.id)).map((m) => m.id);
+		return left.length < ids.size
+			? { updates: {}, result: { claimed: false, left } }
+			: { updates: { scheduledMessages: queue.filter((m) => !ids.has(m.id)) }, result: { claimed: true, left: [] } };
+	});
+	if (result.claimed) pushTask(project, task);
+	return result;
+}
+
+/**
+ * The agent a reminder goes to, as a key: reminders with one key share a message. An agent bound by its
+ * process is looked up, so its resumed session shares a key with it and nobody else does.
+ */
+export async function reminderAddressee(task: Task, message: ScheduledMessage): Promise<string> {
+	if (message.author) {
+		const live = await resolveScheduledMessageAuthorPane(task, message.author);
+		return live.ok ? `pane:${live.paneId}` : `gone:${message.author.agentProcess}`;
+	}
+	return message.target.kind === "pane" ? `target:${message.target.paneId}` : "main";
+}
+
 function assertRoom(sender: Task): void {
 	if (reminderCount(sender) < MAX_REPLY_REMINDERS_PER_TASK) return;
 	throw new Error(`Too many pending reply reminders (max ${MAX_REPLY_REMINDERS_PER_TASK}). Nothing was sent. Cancel some first: dev3 message --list`);

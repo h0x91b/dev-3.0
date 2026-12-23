@@ -28,6 +28,7 @@ import {
 	type ReplyReminderChoice,
 	readReplyReminderFlags,
 	readResolveId,
+	replyReminderDeliveryTime,
 	replyReminderParams,
 } from "../../shared/reply-reminder";
 import { exitOnSenderError, readSenderFlag } from "./sender";
@@ -363,8 +364,8 @@ function reportReminder(data: ReminderOutcome, choice: ReplyReminderChoice | und
 	}
 	const { id, at } = data.reminder;
 	const when = at
-		? `${describeScheduledTime(new Date(at), Date.now())} (in ${formatCountdown(choice.delayMs)})`
-		: `${formatCountdown(choice.delayMs)} after the message is delivered`;
+		? `deadline ${describeScheduledTime(new Date(at), Date.now())} (in ${formatCountdown(choice.delayMs)}), delivered at the next five-minute mark, ${describeScheduledTime(new Date(replyReminderDeliveryTime(new Date(at).getTime())), Date.now())}`
+		: `deadline ${formatCountdown(choice.delayMs)} after the message is delivered, delivered at the next five-minute mark`;
 	const until = data.replyUnavailable
 		? "once. That agent has no command to answer you, so only you can end it"
 		: "once, unless that agent sends its final result first (progress messages do not count)";
@@ -388,7 +389,9 @@ function resolutionVerdict(resolution: ReminderResolution | undefined, asked: st
 }
 
 function reminderVerdict(data: ReminderOutcome, choice: ReplyReminderChoice | undefined): Record<string, unknown> {
-	return wantsReminder(choice) ? { reminderId: data.reminder?.id ?? null, reminderAt: data.reminder?.at ?? null } : {};
+	if (!wantsReminder(choice)) return {};
+	const at = data.reminder?.at;
+	return { reminderId: data.reminder?.id ?? null, reminderAt: at ?? null, reminderDeliveredAt: at ? new Date(replyReminderDeliveryTime(new Date(at).getTime())).toISOString() : null };
 }
 
 /**

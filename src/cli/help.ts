@@ -1321,6 +1321,8 @@ const COMMANDS: CommandHelp[] = [
 			"              Its ordinary replies (\"working on it\"), its task's state and your further messages",
 			"              change nothing, and it is never pinged. never = no reminder for this message; earlier",
 			"              ones stay. A reply that only informs needs no reminder: use never.",
+			"              The deadline is exact; expired reminders come together in one message at the clock's next",
+			"              :00, :05, … :55. Ordinary and scheduled messages are never rounded.",
 			"              REQUIRED on every message a coordinator sends to another task; optional for the rest.",
 			'                    dev3 message --task seq:12 --remind-me-in 1h --subject "fix the flake" "…"',
 			'                    dev3 message --task seq:12 --remind-me-in never --subject "scope is final" "…"',
