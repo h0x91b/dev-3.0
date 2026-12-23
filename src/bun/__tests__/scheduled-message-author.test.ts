@@ -23,6 +23,7 @@ import {
 	captureSenderAgent,
 	exitedAgentPaneIds,
 	liveAgentPaneIds,
+	paneAgentProcess,
 	readPaneAgentIdentity,
 	resolveScheduledMessageAuthorPane,
 	taskMainAgentLiveness,
@@ -213,12 +214,33 @@ describe("liveAgentPaneIds — which panes really run an agent", () => {
 	});
 
 	it.each([
-		["the shell an exited agent left, running a program", () => ["/bin/zsh -i", "vim notes.txt"]],
+		["claude", "claude"],
+		["codex", "node /x/codex"],
+	])("native: counts %s started again by hand in the shell under the launch script", async (agentCmd, args) => {
+		launchedTree("/bin/zsh", args);
+		const restarted = task([{ ...pane("pane-1", null), agentCmd }], { terminalBackend: "native" } as Partial<Task>);
+		expect(await liveAgentPaneIds(restarted)).toEqual(["pane-1"]);
+		expect(await taskMainAgentLiveness(restarted)).toBe("alive");
+		expect(await readPaneAgentIdentity(restarted, "pane-1")).toMatchObject({ ok: true, author: { agentProcess: sig(602) } });
+		expect(await paneAgentProcess(restarted, "pane-1")).toEqual({ command: args, pid: 602 });
+	});
+
+	it("native: counts the agent started again by hand after a setup script and a missing-binary retry", async () => {
+		launchedTree(script("cmd.sh"), "/bin/zsh", "claude");
+		expect(await liveAgentPaneIds(native())).toEqual(["pane-1"]);
+		launchedTree(script("cmd.sh"), "/bin/zsh", "vim notes.txt");
+		expect(await liveAgentPaneIds(native())).toEqual([]);
+	});
+
+	it.each([
+		["the shell an exited agent left, running a program", () => ["/bin/zsh", "vim notes.txt"]],
+		["the shell under the launch script alone", () => ["/bin/zsh"]],
 		["a setup script", () => [script("startup.sh"), script("setup.sh"), "bun install"]],
 	])("native: does not look through %s", async (_case, chain) => {
 		launchedTree(...chain());
 		expect(await liveAgentPaneIds(native())).toEqual([]);
 		expect(await taskMainAgentLiveness(native())).toBe("unknown");
+		expect(await exitedAgentPaneIds(native(), ["pane-1"])).toEqual([]);
 	});
 
 	it("tmux: the agent started again by hand in the leftover shell counts", async () => {
@@ -395,6 +417,27 @@ describe("resolveScheduledMessageAuthorPane — where the reminder may land", ()
 		agentExits(100);
 		const res = await resolveScheduledMessageAuthorPane(task([pane("%1", "conv-a"), pane("%2", "conv-a")]), a);
 		expect(res).toMatchObject({ ok: false, detail: expect.stringContaining("several panes") });
+	});
+
+	it("refuses a native main agent started again by hand under the launch script, on the same root or a new one", async () => {
+		const native = task([pane("pane-1", "conv-a")], { terminalBackend: "native" } as Partial<Task>);
+		/** Pane-1 rooted at `root`: the launch script, then each of `chain` as the child of the one before. */
+		const launched = (root: number, ...chain: string[]) => {
+			const rows = [`/bin/bash ${dev3TaskTempPath("task-1", "run.sh")}`, ...chain];
+			procs = rows.map((args, i) => ({ pid: root + i, ppid: i ? root + i - 1 : 50, args }));
+			vi.mocked(nativeTaskPanesState).mockResolvedValue({
+				taskId: "task-1", layout: "", activePaneId: "pane-1",
+				panes: [{ paneId: "pane-1", sessionId: "native-s1", hostPid: 90, shellPid: root, cols: 80, rows: 24, alive: true }],
+			});
+		};
+		launched(600, "claude", "/bin/zsh -c dev3 message", "/Users/me/.dev3.0/bin/dev3 message");
+		const author = await authorOf("pane-1", 603, native);
+		for (const root of [600, 700]) {
+			launched(root, "/bin/zsh", "claude --resume conv-a");
+			for (const p of procs.slice(1)) p.start = "Tue Oct  6 11:00:00 2026"; // new processes, whatever their pids
+			expect(await liveAgentPaneIds(native), String(root)).toEqual(["pane-1"]);
+			expect((await resolveScheduledMessageAuthorPane(native, author)).ok, String(root)).toBe(false);
+		}
 	});
 
 	it("goes back to a native extra agent while it runs, and refuses once its pane was recreated", async () => {

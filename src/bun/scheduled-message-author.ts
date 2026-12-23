@@ -229,7 +229,7 @@ export async function captureScheduledMessageAuthor(
 /**
  * The agent running in `paneId` right now: the non-shell child of its launch
  * script (through a wrapper script, see {@link launchedAgentPid}), or the same
- * agent started again by hand in the shell it handed over to.
+ * agent started again by hand in the shell an exited one left, at the root or below the script.
  * `no-agent` only on proof, that shell running no such agent; a setup script
  * still running or a failed `ps` is `unknown`.
  */
@@ -249,7 +249,7 @@ export async function paneAgentProcess(task: Task, paneId: string): Promise<{ co
 	if (!table.cmdlines.has(root.rootPid)) return null;
 	const pid = isHandedOverShell(table, root.rootPid)
 		? relaunchedAgentPid(task, paneId, table, root.rootPid)
-		: launchedAgentPid(task, paneId, table, root.rootPid);
+		: launchedOrRestartedAgentPid(task, paneId, table, root.rootPid);
 	const command = typeof pid === "number" ? table.cmdlines.get(pid) : undefined;
 	return typeof pid === "number" && command ? { command, pid } : null;
 }
@@ -262,15 +262,15 @@ async function agentInPane(task: Task, paneId: string, root: PaneRoot, table: Pr
 		if (!relaunched) return unproven("no-agent", `the agent in pane ${paneId} has exited`);
 		return identityOf(task, paneId, root, relaunched, withGeneration);
 	}
-	const agentPid = launchedAgentPid(task, paneId, table, root.rootPid);
+	const agentPid = launchedOrRestartedAgentPid(task, paneId, table, root.rootPid);
 	if (!agentPid) return unproven("unknown", `no agent process is running in pane ${paneId} yet`);
 	return identityOf(task, paneId, root, agentPid, withGeneration);
 }
 
 /**
  * Does `paneId` run an agent right now — a live non-shell child of its launch script?
- * A bare shell at the root is what an exited agent leaves: whatever runs in it, a dev
- * server or the agent started again by hand, is not the agent a message may follow.
+ * A bare shell, at the root or below the script, is what an exited agent leaves: whatever runs
+ * in it, a dev server or the agent started again by hand, is not the agent a message may follow.
  */
 async function paneRunsAgent(task: Task, paneId: string): Promise<PaneRoot | null> {
 	const root = await paneRoot(task, paneId);
@@ -313,7 +313,7 @@ async function taskSessionAgentCandidates(task: Task, recorded: string[], panele
 
 /**
  * The panes of the task that run an agent right now, or null when that cannot be told.
- * A pane counts when its launch script has a non-shell child; stale records and shell splits never do.
+ * A pane counts when it runs its agent, launched or started again by hand; stale records and shell splits never do.
  * Why the candidates are chosen this way: decisions/2026/11/11/pr-watch-subscriber-without-process-link.md.
  */
 export async function liveAgentPaneIds(task: Task): Promise<string[] | null> {
@@ -347,7 +347,7 @@ export async function liveAgentPaneIds(task: Task): Promise<string[] | null> {
 			if (typeof relaunchedAgentPid(task, paneId, table, root.rootPid) === "number") live.push(paneId);
 			continue;
 		}
-		if (launchedAgentPid(task, paneId, table, root.rootPid)) live.push(paneId);
+		if (launchedOrRestartedAgentPid(task, paneId, table, root.rootPid)) live.push(paneId);
 	}
 	return live;
 }
@@ -407,6 +407,12 @@ function agentBehind(table: ProcessTable, pid: number): number | null {
 	return null;
 }
 
+/** The child of `pid` that runs one of dev3's own nested launch scripts (`cmd`, `original-cmd`). */
+function nestedLaunchScriptPid(task: Task, table: ProcessTable, pid: number): number | undefined {
+	const nested = [setupAgentScriptPath(task.id), retryAgentScriptPath(task.id)];
+	return (table.childrenOf.get(pid) ?? []).find((child) => table.cmdlines.get(child)?.split(/\s+/).some((word) => nested.includes(word)));
+}
+
 /**
  * The agent process under a pane's running launch script: its non-shell child, or, when the agent
  * command is a shell script that does not `exec`, the first non-shell process below that script.
@@ -417,8 +423,7 @@ function launchedAgentPid(task: Task, paneId: string, table: ProcessTable, rootP
 	const children = table.childrenOf.get(rootPid) ?? [];
 	const direct = children.find((pid) => !isShell(table, pid));
 	if (direct !== undefined) return direct;
-	const nested = [setupAgentScriptPath(task.id), retryAgentScriptPath(task.id)];
-	const script = children.find((pid) => table.cmdlines.get(pid)?.split(/\s+/).some((word) => nested.includes(word)));
+	const script = nestedLaunchScriptPid(task, table, rootPid);
 	if (script !== undefined) return launchedAgentPid(task, paneId, table, script);
 	const launched = launchedCommand(task, paneId);
 	const wrapper = launched ? children.find((pid) => runsLaunched(table, pid, launched)) : undefined;
@@ -439,10 +444,26 @@ function relaunchedAgentPid(task: Task, paneId: string, table: ProcessTable, roo
 }
 
 /**
+ * {@link launchedAgentPid}, or the agent started again by hand in the bare shell that replaced the
+ * innermost launch script: native `cmd` leaves it under `run`, `original-cmd` under `cmd`.
+ * Not for scheduled messages, see {@link paneRunsAgent}.
+ */
+function launchedOrRestartedAgentPid(task: Task, paneId: string, table: ProcessTable, rootPid: number): number | null {
+	const launched = launchedAgentPid(task, paneId, table, rootPid);
+	if (launched !== null) return launched;
+	let script = rootPid;
+	for (let next = nestedLaunchScriptPid(task, table, script); next !== undefined; next = nestedLaunchScriptPid(task, table, script)) script = next;
+	const shell = (table.childrenOf.get(script) ?? []).find((pid) => isHandedOverShell(table, pid));
+	const restarted = shell === undefined ? null : relaunchedAgentPid(task, paneId, table, shell);
+	return typeof restarted === "number" ? restarted : null;
+}
+
+/**
  * The task's MAIN agent, seen through the shell that outlives it (`keepShell`).
  * `exited` is proof, not absence of evidence: the pane's launch script has been
  * replaced by the interactive shell it hands over to only after the agent ends,
  * and that shell runs no agent the user started again by hand.
+ * A shell below the script can only prove `alive`: a failed setup script leaves one too.
  * Anything a probe cannot establish — no pane id, tmux or `ps` failing, a setup
  * script still running, Windows (no `ps`) — is `unknown`, because the watchdog
  * tears the terminal down on `exited`.
@@ -459,7 +480,7 @@ export async function taskMainAgentLiveness(task: Task, sharedTable?: ProcessTab
 		const relaunched = relaunchedAgentPid(task, paneId, table, root.rootPid);
 		return relaunched === null ? "exited" : relaunched === "starting" ? "unknown" : "alive";
 	}
-	return launchedAgentPid(task, paneId, table, root.rootPid) ? "alive" : "unknown";
+	return launchedOrRestartedAgentPid(task, paneId, table, root.rootPid) ? "alive" : "unknown";
 }
 
 /**
