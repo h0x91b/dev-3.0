@@ -109,6 +109,7 @@ describe("registry coverage", () => {
 		"install-skills",
 		"conversations",
 		"projects",
+		"settings",
 		"spaces",
 		"tasks",
 		"task",

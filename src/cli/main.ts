@@ -47,6 +47,7 @@ import { handleLive } from "./commands/live";
 import { handleArtifactTemplate } from "./commands/artifact-template";
 import { handleInlineHtml } from "./commands/inline-html";
 import { handleAgyStatusLine } from "./commands/agy-statusline";
+import { handleSettings } from "./commands/settings";
 import { handleStatusLine } from "./commands/statusline";
 import { handleAgyHook } from "./commands/agy-hook";
 import { handleCodexHook } from "./commands/codex-hook";
@@ -199,6 +200,8 @@ Commands:
                                          Clone a repo into the app's clone folder (or --dir) and register it
   dev3 projects get [<key>] [--project <id>] [--json]  Machine-local Project Settings switches (gitWorkflow, storageRoot, ...)
   dev3 projects set <key> <value> [--project <id>]  Change one (user or coordinator only; exit 49 otherwise)
+  dev3 settings get [<key>] [--json]    App-wide statusline switches (statusLineHideUsage, statusLineShowAccount)
+  dev3 settings set <key> on|off        Change one (user or coordinator only; exit 62 otherwise)
   dev3 spaces list [--json]             List spaces with their projects and ids
   dev3 spaces create "name" [--project <id>]...  Create a space (never empty: defaults to the current project)
   dev3 spaces set|add|remove <space>... [--project <id>]  Change a project's spaces (set REPLACES; set --no-space = none)
@@ -586,6 +589,8 @@ async function main(): Promise<void> {
 			// the same forwarding `task list` already does for `tasks list`.
 			case "project":
 				return await handleProjects(subcommand, args, socketPath, context);
+			case "settings":
+				return await handleSettings(subcommand, args, socketPath, context);
 			case "spaces":
 			case "space":
 				return await handleSpaces(subcommand, args, socketPath, context);
