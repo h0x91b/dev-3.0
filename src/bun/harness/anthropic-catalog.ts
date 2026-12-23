@@ -69,6 +69,14 @@ export function anthropicUnlisted(state: AnthropicCatalogState, model: { provide
 	return model.provider === ANTHROPIC_PROVIDER && state.cache !== undefined && !offers(state.cache.ids, model.id);
 }
 
+/** The account's own list was asked for and never read, so its Claude models are pi's catalog, not its own. */
+export function anthropicUnconfirmed(state: AnthropicCatalogState, model: { provider: string }): boolean {
+	return model.provider === ANTHROPIC_PROVIDER && state.cache === undefined && state.failedAt !== undefined;
+}
+
+/** The account's own list was read, so what it says about a Claude model is the account's answer. */
+export const anthropicConfirmed = (state: AnthropicCatalogState, model: { provider: string }): boolean => model.provider === ANTHROPIC_PROVIDER && state.cache !== undefined;
+
 /** For a listing: reads what the account may use and adds the floor models it lists. A list that cannot be read adds none. */
 export async function applyAnthropicCatalog(
 	runtime: CatalogRuntime,

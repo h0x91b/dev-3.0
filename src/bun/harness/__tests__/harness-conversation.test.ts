@@ -380,7 +380,7 @@ describe("harness conversations", () => {
 
 			it("starts nothing and says to pick a model, marking none", async () => {
 				const { conversations } = service({ defaultModel: () => null }, undefined, null, { models: () => neither });
-				expect((await conversations.models("acc-1")).some((model) => model.isDefault || "unlisted" in model)).toBe(false);
+				expect((await conversations.models("acc-1")).map(({ isDefault, unlisted }) => ({ isDefault, unlisted }))).toEqual([{ isDefault: undefined, unlisted: undefined }, { isDefault: undefined, unlisted: true }]);
 				await expect(conversations.send(project, task, "hi")).rejects.toMatchObject(refusal);
 				expect(requests).toEqual([]);
 				expect(readLedger(taskDir())).toEqual([]);
@@ -4210,9 +4210,17 @@ describe("switching a conversation's account", () => {
 	beforeEach(() => {
 		workerAccounts = [];
 		saved = [];
+		stored = task;
 	});
+	/** The record as stored, which can be newer than the one the caller holds. */
+	let stored: typeof task & { configId?: string };
+	const saveChoice = async (_ids: unknown, choice: { accountId: string; accountLabel: string; harnessThinkingLevel: string | null }, configId: (current: typeof task) => string) => {
+		const patch = { ...choice, configId: configId(stored) };
+		saved.push(patch);
+		return { ...stored, ...patch };
+	};
 	const switching = (list = accounts, script: FakeScript = { models }) => {
-		const built = service({ saveChoice: async (_ids, choice) => void saved.push(choice) }, list, "acc-1", script);
+		const built = service({ saveChoice }, list, "acc-1", script);
 		return built.conversations;
 	};
 	const routed = (list = accounts, script: FakeScript = { models }) => {
@@ -4232,7 +4240,7 @@ describe("switching a conversation's account", () => {
 			reconcile: async () => {},
 			liveTask: async () => liveTask,
 			saveAccount: async () => {},
-			saveChoice: async (_ids, choice) => void saved.push(choice),
+			saveChoice,
 		});
 	};
 
@@ -4244,7 +4252,9 @@ describe("switching a conversation's account", () => {
 	it("lists every account and stores the account, model and effort in one write, recording the switch", async () => {
 		const conversations = switching();
 		expect((await conversations.composer(project, task)).accounts?.map((account) => account.id)).toEqual(["acc-1", "acc-2", "acc-3"]);
-		const next = await conversations.setAccount(project, { ...task, configId: "dev3-ask-changes" }, "acc-2", { provider: "openai", id: "gpt-a" }, "high");
+		// Permissions tightened while the models were listed: the caller's record still says otherwise.
+		stored = { ...task, configId: "dev3-ask-changes" };
+		const next = await conversations.setAccount(project, task, "acc-2", { provider: "openai", id: "gpt-a" }, "high");
 		expect(saved).toEqual([{ accountId: "acc-2", accountLabel: "Personal", configId: dev3ConfigId("dev3-ask-changes", { provider: "openai", id: "gpt-a" }), harnessThinkingLevel: "high" }]);
 		expect(next.choice).toEqual({ accountId: "acc-2", model: { provider: "openai", id: "gpt-a" }, thinkingLevel: "high" });
 		expect(next.account).toMatchObject({ id: "acc-2", label: "Personal", status: "ready" });
@@ -4259,6 +4269,15 @@ describe("switching a conversation's account", () => {
 		await expect(conversations.setAccount(project, task, "acc-2", null, "extreme" as never)).rejects.toThrow("Unknown effort");
 		expect(saved).toEqual([]);
 		expect(readLedger(taskDir())).toEqual([]);
+	});
+
+	it("moves a chat to no model the account lacks or could not be asked about, but to one only a catalog names", async () => {
+		const conversations = switching(accounts, { models: () => [{ provider: "anthropic", id: "gone", name: "Gone", unlisted: true as const }, { provider: "anthropic", id: "maybe", name: "Maybe", unconfirmed: true as const }, { provider: "openai", id: "keyed", name: "Keyed", catalogOnly: true as const }] });
+		await expect(conversations.setAccount(project, task, "acc-2", { provider: "anthropic", id: "gone" }, null)).rejects.toThrow("anthropic/gone is not available on that account");
+		await expect(conversations.setAccount(project, task, "acc-2", { provider: "anthropic", id: "maybe" }, null)).rejects.toThrow("Couldn't check whether that account has anthropic/maybe");
+		expect(saved).toEqual([]);
+		await conversations.setAccount(project, task, "acc-2", { provider: "openai", id: "keyed" }, null);
+		expect(saved).toHaveLength(1);
 	});
 
 	it("records each turn's route, and the next turn after a switch runs on the new account without replaying the old one's reasoning", async () => {

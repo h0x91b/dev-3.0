@@ -203,6 +203,8 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 	tailRead.current = tail;
 	/** Messages the running turn finished since the last read. */
 	const finished = useRef(0);
+	/** The composer as the last pick here saved it. */
+	const latestChoice = useRef<HarnessComposerState | null>(null);
 	/** Full reads under way. */
 	const reading = useRef(0);
 	/** `missed`: pushes may have been lost, so what streamed here is replaced by the host's account of it. */
@@ -213,6 +215,7 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 		const revision = latestMode.current;
 		if (!historyOnly) reading.current++;
 		const budgetRevision = latestBudgets.current;
+		const choiceRevision = latestChoice.current;
 		try {
 			let conversation = await api.request.getHarnessConversation({ projectId, taskId, ...(tailRead.current ? { limit: TAIL_MESSAGES, from: tailRead.current.from() } : {}) });
 			if (mine !== generation.current) return;
@@ -229,6 +232,11 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 			}
 			if (latestBudgets.current && latestBudgets.current !== budgetRevision) {
 				conversation = { ...conversation, composer: withBudgets(conversation.composer, latestBudgets.current) };
+			}
+			// A pick saved while this was read is the newer one.
+			if (latestChoice.current && latestChoice.current !== choiceRevision) {
+				const { account, choice } = latestChoice.current;
+				conversation = { ...conversation, composer: { ...conversation.composer, account, choice } };
 			}
 			// A retry can start while the initial read is pending. Keep the transcript
 			// from that read without replacing the new run, its stats or its deltas.
@@ -404,6 +412,13 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 		return () => window.removeEventListener(RPC_STATUS_EVENT, onStatus);
 	}, [reload]);
 
+	// An account was added, signed in or out, or removed: the composer names them all.
+	useEffect(() => {
+		const onAccounts = () => void reload();
+		window.addEventListener("rpc:harnessAccountsChanged", onAccounts);
+		return () => window.removeEventListener("rpc:harnessAccountsChanged", onAccounts);
+	}, [reload]);
+
 	useEffect(() => {
 		const onChange = (e: Event) => {
 			const { taskId: changed, budgets } = (e as CustomEvent<HarnessContextBudgetChange>).detail;
@@ -417,6 +432,7 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 		const onChoice = (e: Event) => {
 			const { projectId: project, taskId: changed, composer, account } = (e as CustomEvent<SavedChoice>).detail;
 			if (project !== projectId || changed !== taskId) return;
+			latestChoice.current = composer;
 			setState((current) => {
 				if (current.status !== "ready") return current;
 				const { mode, contextBudgets } = current.conversation.composer;

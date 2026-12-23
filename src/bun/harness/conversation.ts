@@ -566,7 +566,7 @@ export interface ConversationDeps {
 	/** Stamps the account a conversation's first turn ran on, with the label that names it once removed. */
 	saveAccount?: (ids: TaskIds, account: { accountId: string; accountLabel: string }) => Promise<void>;
 	/** Stores a switched account with its model and effort, in one write. */
-	saveChoice?: (ids: TaskIds, choice: { accountId: string; accountLabel: string; configId: string; harnessThinkingLevel: HarnessThinkingLevel | null }) => Promise<void>;
+	saveChoice?: (ids: TaskIds, choice: { accountId: string; accountLabel: string; harnessThinkingLevel: HarnessThinkingLevel | null }, configId: (current: ConversationTask) => string) => Promise<ConversationTask>;
 	/** The worktree's commit, checked again before an approved batch runs. */
 	headSha?: (worktreePath: string) => Promise<string | null>;
 	/** How long a gated batch waits for the user inside its turn; default {@link HARNESS_LIVE_CONFIRM_MS}. */
@@ -939,7 +939,7 @@ export class HarnessConversations {
 		// Marked as `turnModel` resolves it, so the chip and the Launch dialog name what a turn runs.
 		const lead = dev3DefaultModel(listed, startup);
 		return dev3ModelOrder(listed, startup).map((entry) => {
-			const { thinkingLevels, selector: _selector, unlisted: _unlisted, ...model } = entry;
+			const { thinkingLevels, selector: _selector, ...model } = entry;
 			const levels = (thinkingLevels ?? []).filter(isHarnessThinkingLevel);
 			return { ...model, ...(levels.length > 1 ? { thinkingLevels: levels } : {}), ...(entry === lead ? { isDefault: true as const } : {}) };
 		});
@@ -1030,22 +1030,25 @@ export class HarnessConversations {
 		if (!target) throw new HarnessAccountUnavailableError("This account is no longer in Settings → Accounts");
 		if (!target.signedIn) throw new HarnessAccountUnavailableError("That account is signed out: sign in again in Settings → Accounts");
 		if (model) {
-			const listed = await this.models(accountId);
-			if (!listed.some((option) => option.provider === model.provider && option.id === model.id)) {
+			const option = (await this.models(accountId)).find((entry) => entry.provider === model.provider && entry.id === model.id);
+			const moves = task.accountId !== accountId;
+			if (moves && option?.unconfirmed) throw new HarnessAccountUnavailableError(`Couldn't check whether that account has ${model.provider}/${model.id}`);
+			if (!option || (moves && option.unlisted)) {
 				throw new HarnessAccountUnavailableError(`${model.provider}/${model.id} is not available on that account`);
 			}
 		}
 		if (!this.deps.saveChoice) throw new Error("This dev3 cannot store a harness conversation's account");
-		const mode = parseDev3ConfigId(task.configId)?.mode ?? DEV3_MODE_NEVER_ASK;
-		const configId = dev3ConfigId(mode, model);
 		const previous = task.accountId ?? null;
-		await this.deps.saveChoice({ projectId: project.id, taskId: task.id }, { accountId, accountLabel: target.label, configId, harnessThinkingLevel: level });
+		// The mode is read as it is stored: permissions changed while the models were listed are kept, never loosened.
+		const saved = await this.deps.saveChoice({ projectId: project.id, taskId: task.id }, { accountId, accountLabel: target.label, harnessThinkingLevel: level }, (current) => dev3ConfigId(this.mode(current), model));
 		if (previous !== accountId) {
 			const dir = this.dir(project, task.id);
 			mkdirSync(dir, { recursive: true });
 			appendLedger(dir, { type: "account", at: new Date().toISOString(), accountId, previous });
 		}
-		return this.composer(project, { ...task, accountId, accountLabel: target.label, configId, harnessThinkingLevel: level });
+		// A first message refused for want of a model waits in the queue, as in `setModel`.
+		if (model) void this.drain(project, saved, { quiet: true }).catch(() => {});
+		return this.composer(project, saved);
 	}
 
 	/** The messages waiting in the task's inbox, oldest first; a file that can never be sent is dropped on the way. */
