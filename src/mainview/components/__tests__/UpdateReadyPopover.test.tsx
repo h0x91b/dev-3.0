@@ -67,6 +67,16 @@ describe("UpdateReadyPopover", () => {
 });
 
 describe("UpdateReadyPopover — restart context", () => {
+	it("puts what's new above what the restart waits for", () => {
+		render(
+			<I18nProvider>
+				<UpdateReadyPopover version="1.45.2" changelog={CHANGELOG} restarting={false} waitingForAgents={1} waitingText="waits" blockers={<span>row</span>} onRestart={() => {}} onSeeAllChanges={() => {}} />
+			</I18nProvider>,
+		);
+		const news = screen.getByText("What's new in v1.45.2");
+		for (const later of ["waits", "row"]) expect(news.compareDocumentPosition(screen.getByText(later)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
 	function renderWith(props: { workingTasks?: number; interruptsTerminals?: boolean; keepsRemoteLink?: boolean }) {
 		return render(
 			<I18nProvider>

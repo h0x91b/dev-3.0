@@ -368,7 +368,11 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	useEffect(() => {
 		if (!showUpdateDropdown && !showProjectDropdown && !showOverflowMenu) return;
 		function handleClick(e: MouseEvent) {
-			if (showUpdateDropdown && dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+			// A row's flyout (memory breakdown, the chats holding a restart) is portaled
+			// to <body>, a sheet on narrow, so it is "outside" by DOM — without this
+			// exemption the first click inside it closed the panel and unmounted both.
+			const inFlyout = (e.target as Element | null)?.closest?.("[data-header-flyout], [data-bottom-sheet]") != null;
+			if (showUpdateDropdown && dropdownRef.current && !dropdownRef.current.contains(e.target as Node) && !inFlyout) {
 				setShowUpdateDropdown(false);
 			}
 			if (showProjectDropdown && projectDropdownRef.current && !projectDropdownRef.current.contains(e.target as Node)) {
@@ -377,10 +381,6 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 			if (showSpacePicker && projectDropdownRef.current && !projectDropdownRef.current.contains(e.target as Node)) {
 				setShowSpacePicker(false);
 			}
-			// A menu row's flyout (memory breakdown, tmux sessions) is portaled to
-			// <body>, so it is "outside" the menu by DOM — without this exemption the
-			// first click inside it closed the menu and unmounted the flyout with it.
-			const inFlyout = (e.target as Element | null)?.closest?.("[data-header-flyout]") != null;
 			if (showOverflowMenu && overflowMenuRef.current && !overflowMenuRef.current.contains(e.target as Node) && !inFlyout) {
 				setShowOverflowMenu(false);
 			}
@@ -470,6 +470,10 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	const busyLabel = downloadStatus === "downloading" ? downloadLabel : t("update.restarting");
 	// Another window's restart, or this one's once the wait is over: the chip says it runs.
 	const restartRuns = restarting || restartWait.phase === "restarting";
+
+	// On a phone the header has no room for a sentence: the wait is a spinner with the number of chats, and the popover tells the rest.
+	const waitingChipText = isNarrow ? (waitingForAgents ? String(waitingForAgents) : null) : waitingChip;
+	const chipText = restartRuns ? busyLabel : waitingForAgents !== null ? waitingChipText : t("update.readyLabel");
 
 	// Closing the prompt by any route — X, Postpone, "see all changes" — postpones:
 	// the timer is cancelled, and only the next announcement brings the prompt back.
@@ -1004,7 +1008,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 								</span>
 							)
 						) : seg.isProjectDropdown ? (
-							<div className="relative flex-shrink-0 min-w-0" ref={projectDropdownRef}>
+							<div className="relative min-w-0 md:flex-shrink-0" ref={projectDropdownRef}>
 								{/* Segmented control, same grammar as the back/forward pair on the
 								    left: name half opens the board, chevron half opens the switcher. */}
 								<div className="flex items-stretch min-w-0 rounded-md border border-edge bg-raised overflow-hidden">
@@ -1027,7 +1031,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 											onClick={() => setShowProjectDropdown((v) => !v)}
 											aria-haspopup="menu"
 											aria-expanded={showProjectDropdown}
-											className={`header-anim px-1.5 py-[3px] flex items-center justify-center transition-colors ${
+											className={`header-anim px-1.5 py-[3px] flex flex-shrink-0 items-center justify-center transition-colors ${
 												showProjectDropdown ? "text-fg bg-elevated" : "text-fg-3 hover:text-fg hover:bg-elevated"
 											}`}
 											aria-label={t("header.switchProject")}
@@ -1323,7 +1327,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 								aria-label={restartRuns ? busyLabel : waitingForAgents !== null ? waitingLabel : t("update.readyTooltip", { version: updateVersion })}
 							>
 								{restartRuns || waitingForAgents !== null ? <UpdateSpinner /> : <UpdateReadyIcon className="w-4 h-4" />}
-								<span className="text-micro font-semibold tabular-nums whitespace-nowrap">{restartRuns ? busyLabel : waitingForAgents !== null ? waitingChip : t("update.readyLabel")}</span>
+								{chipText && <span className="text-micro font-semibold tabular-nums whitespace-nowrap">{chipText}</span>}
 							</button>
 					</Tooltip>
 						{showUpdateDropdown && (

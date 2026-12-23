@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Project, Task } from "../../../shared/types";
 import { DEV3_AGENT_ID } from "../../../shared/dev3-agent";
@@ -20,7 +20,7 @@ const task = (id: string, seq: number, over: Partial<Task> = {}) => ({ id, seq, 
 const projects = [{ id: "p1", name: "Here" }, { id: "p2", name: "Elsewhere" }] as Project[];
 const chat = (taskId: string, over: { projectId?: string; chatId?: string } = {}) => ({ projectId: "p1", taskId, chatId: null, ...over });
 
-function setup(props: Partial<RestartBlockerListProps>) {
+function setup(props: Partial<RestartBlockerListProps>, closed = false) {
 	const navigate = vi.fn();
 	const onOpen = vi.fn();
 	const ui = (over: Partial<RestartBlockerListProps>) => (
@@ -29,6 +29,8 @@ function setup(props: Partial<RestartBlockerListProps>) {
 		</I18nProvider>
 	);
 	const view = render(ui({}));
+	const toggle = screen.queryByTestId("update-blockers-toggle");
+	if (toggle && !closed) fireEvent.click(toggle);
 	return { navigate, onOpen, update: (over: Partial<RestartBlockerListProps>) => view.rerender(ui(over)) };
 }
 
@@ -44,6 +46,22 @@ afterEach(() => {
 });
 
 describe("RestartBlockerList", () => {
+	it("is one row with a count; the chats open beside it on hover, and the keyboard lands inside", async () => {
+		setup({ chats: [chat("a"), chat("b")], tasks: [task("a", 1), task("b", 2)] }, true);
+		const toggle = screen.getByRole("button", { name: /Chats holding the restart ?2/ });
+		expect(screen.queryByTestId("update-blockers")).toBeNull();
+		fireEvent.mouseEnter(toggle);
+		expect(await screen.findByTestId("update-blockers-panel")).toBeInTheDocument();
+		fireEvent.mouseLeave(toggle);
+		await waitFor(() => expect(screen.queryByTestId("update-blockers")).toBeNull());
+		toggle.focus();
+		await userEvent.keyboard("{Enter}");
+		expect(screen.getByRole("button", { name: /Task a/ })).toHaveFocus();
+		await userEvent.keyboard("{Escape}");
+		expect(screen.queryByTestId("update-blockers")).toBeNull();
+		expect(toggle).toHaveFocus();
+	});
+
 	it("opens a dev3 task's own conversation, even where a terminal tab was picked", async () => {
 		const { navigate, onOpen } = setup({ chats: [chat("own")], tasks: [task("own", 12, { agentId: DEV3_AGENT_ID, variantIndex: 2 })] });
 		await userEvent.click(screen.getByRole("button", { name: /#12-2 ?Task own.*Working/ }));
@@ -107,6 +125,6 @@ describe("RestartBlockerList", () => {
 		setup({ chats: [chat("far", { projectId: "p2" })], tasks: [task("far", 3, { projectId: "p2" })] });
 		await waitFor(() => expect(screen.getByText("Task far")).toHaveClass("streamer-private"));
 		expect(screen.getByText("Elsewhere")).toHaveClass("streamer-private");
-		expect(screen.getByRole("button")).not.toHaveAttribute("title");
+		expect(screen.getByRole("button", { name: /Task far/ })).not.toHaveAttribute("title");
 	});
 });

@@ -83,7 +83,7 @@ interface UpdateReadyPopoverProps {
 	waitingText?: string;
 	/** Nobody types; unsent chat input in this many windows or tabs holds the restart. */
 	waitingForDrafts?: number;
-	/** The chats that hold the restart, as links (`RestartBlockerList`). */
+	/** The row that opens the chats holding the restart (`RestartBlockerList`). */
 	blockers?: ReactNode;
 	/** Restart anyway: the caller asks the user to agree to lose the drafts. */
 	onDiscardDrafts?: () => void;
@@ -125,7 +125,7 @@ export default function UpdateReadyPopover({
 	// that describes the build on offer. A manifest without one renders exactly as before.
 	const { core, channel, sha } = parseDisplayVersion(version);
 	return (
-		<div className="w-80 max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto glass-float border border-edge rounded-xl shadow-2xl p-4 space-y-3">
+		<div data-flyout-host className="w-80 max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-5rem)] overflow-y-auto glass-float border border-edge rounded-xl shadow-2xl p-4 space-y-3">
 			<div className="flex items-center gap-2">
 				<UpdateReadyIcon className="w-5 h-5 text-accent flex-shrink-0" />
 				<div>
@@ -141,23 +141,27 @@ export default function UpdateReadyPopover({
 					<div className="text-fg-3 text-xs mt-0.5">{t("update.sessionsNote")}</div>
 				</div>
 			</div>
-			{waitingForAgents !== null ? (
-				<p className="text-fg-2 text-xs" role="status" data-testid="update-waiting-for-agents">{waitingText}</p>
-			) : agentsWorking > 0 && (
-				<p className="text-fg-3 text-xs" data-testid="update-agents-wait-note">
-					{t.plural("update.agentsWorkingNote", agentsWorking)}
-				</p>
-			)}
-			{(waitingForAgents !== null || agentsWorking > 0) && blockers}
-			{workingTasks > 0 && (interruptsTerminals ? (
-				<p className="text-fg-2 text-xs flex items-start gap-1.5">
-					<span aria-hidden="true">⚠️</span>
-					<span>{t.plural("update.workingTasksWarning", workingTasks)}</span>
-				</p>
-			) : (
-				<p className="text-fg-3 text-xs" data-testid="update-terminal-agents-note">{t.plural("update.terminalAgentsNote", workingTasks)}</p>
-			))}
 			<UpdateWhatsNew version={version} changelog={changelog} onSeeAllChanges={onSeeAllChanges} />
+			{(waitingForAgents !== null || agentsWorking > 0 || workingTasks > 0) && (
+				<div className="space-y-2.5 border-t border-edge pt-2.5">
+					{waitingForAgents !== null ? (
+						<p className="text-fg-2 text-xs" role="status" data-testid="update-waiting-for-agents">{waitingText}</p>
+					) : agentsWorking > 0 && (
+						<p className="text-fg-3 text-xs" data-testid="update-agents-wait-note">
+							{t.plural("update.agentsWorkingNote", agentsWorking)}
+						</p>
+					)}
+					{(waitingForAgents !== null || agentsWorking > 0) && blockers}
+					{workingTasks > 0 && (interruptsTerminals ? (
+						<p className="text-fg-2 text-xs flex items-start gap-1.5">
+							<span aria-hidden="true">⚠️</span>
+							<span>{t.plural("update.workingTasksWarning", workingTasks)}</span>
+						</p>
+					) : (
+						<p className="text-fg-3 text-xs" data-testid="update-terminal-agents-note">{t.plural("update.terminalAgentsNote", workingTasks)}</p>
+					))}
+				</div>
+			)}
 			{keepsRemoteLink && (
 				<p className="text-fg-3 text-xs">{t("update.remoteLinkSurvives")}</p>
 			)}

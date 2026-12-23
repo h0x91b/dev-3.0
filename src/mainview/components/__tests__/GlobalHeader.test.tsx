@@ -1211,6 +1211,7 @@ describe("GlobalHeader — update countdown", () => {
 			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 			pushWait({ ...waitState(1), chats: [{ projectId: "p1", taskId: "t1", chatId: null }] });
 			act(() => { fireEvent.click(chip()); });
+			act(() => { fireEvent.click(screen.getByTestId("update-blockers-toggle")); });
 			act(() => { fireEvent.click(screen.getByRole("button", { name: /#7 ?Fix login.*Working/ })); });
 
 			expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1", activeTaskId: "t1" });
@@ -1287,6 +1288,7 @@ describe("GlobalHeader — update countdown", () => {
 
 				act(() => { fireEvent.click(chip()); });
 				expect(screen.getByTestId("update-waiting-for-agents")).toHaveTextContent("Unsent text in dev3 Agent chats in 2 windows or tabs holds the restart");
+				act(() => { fireEvent.click(screen.getByTestId("update-blockers-toggle")); });
 				const rows = within(screen.getByTestId("update-blockers"));
 				expect(rows.getByRole("button", { name: /Fix login.*Unsent message/ })).toBeInTheDocument();
 				expect(rows.getByRole("button", { name: /Fix login.*Stashed draft/ })).toBeInTheDocument();
@@ -1336,6 +1338,29 @@ describe("GlobalHeader — update countdown", () => {
 				act(() => { fireEvent.click(chip()); });
 				expect(screen.getByTestId("update-drafts-none-here")).toHaveTextContent("Nothing unsent in this window. Look in your other windows and browser tabs.");
 			});
+		});
+
+		it("on a phone the chip is a spinner with the number of chats, and a tap inside the sheet of chats keeps the popover", async () => {
+			const width = window.innerWidth;
+			const media = window.matchMedia;
+			mockViewport(375);
+			const navigate = vi.fn();
+			renderHeader({ screen: "dashboard" }, [project1], navigate, [{ id: "t1", seq: 1, projectId: "p1", title: "Fix login", status: "in-progress" } as Task], { updateVersion: "1.2.3" });
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			pushWait({ ...waitState(1), chats: [{ projectId: "p1", taskId: "t1", chatId: null }] });
+			expect(chip().textContent).toBe("1");
+			expect(chip()).toHaveAccessibleName(/once 1 dev3 Agent chat finishes/);
+
+			act(() => { fireEvent.click(chip()); });
+			act(() => { fireEvent.click(screen.getByTestId("update-blockers-toggle")); });
+			const row = within(screen.getByTestId("update-blockers")).getByRole("button", { name: /Fix login/ });
+			act(() => { fireEvent.mouseDown(row); fireEvent.click(row); });
+			expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1", activeTaskId: "t1" });
+			expect(screen.queryByTestId("update-waiting-for-agents")).toBeNull();
+			pushWait({ ...waitState(0), other: 1 });
+			expect(chip().textContent).toBe("");
+			mockViewport(width);
+			window.matchMedia = media;
 		});
 
 		it("a request that joins a restart already under way shows it running, not waiting", async () => {
