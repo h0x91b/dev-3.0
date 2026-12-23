@@ -19,6 +19,7 @@ import { harnessSessionId, readLedger } from "../../ledger";
 import { markDev3HostThread } from "../../lock";
 import type { SubagentDeskLimits } from "../../subagent-desk";
 import { findHarnessSessionFile } from "../../transcript";
+import { fixedRoutes } from "./fixed-routes";
 import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 
 const [chunkPath, workDir, phase] = process.argv.slice(2);
@@ -67,7 +68,7 @@ const worker = new HarnessAccountWorker({
 const project = { id: "project", path: join(workDir, "project"), projectTrusted: true };
 const model = { provider: "fake", id: "fake-bash" };
 
-const spawn = (scenario: string, names: string[]): Reply => ({ calls: names.map((name) => ({ name: "subagent", args: { task: `C:${scenario}:${name}`, label: `child ${name}` } })) });
+const spawn = (scenario: string, names: string[]): Reply => ({ calls: names.map((name) => ({ name: "subagent", args: { task: `C:${scenario}:${name}`, label: `child ${name}`, role: "worker" } })) });
 /** The children whose results the request holds, in the order they came. */
 const heard = (messages: Message[]) => messages.flatMap((message) => (message.role === "user" ? [...message.text.matchAll(/\[dev3\] Subagent sub-\w+ ended \((\w+)\): "child ([\w-]+)"/g)].map((match) => `${match[2]}:${match[1]}`) : []));
 
@@ -107,6 +108,7 @@ function chat(scenario: string, script: Script, options: Options = {}) {
 		defaultModel: () => model,
 		account: async (accountId) => ({ id: accountId, agentDir }),
 		worker: () => worker,
+		subagentRoutes: { chat: () => fixedRoutes(async () => worker), userSpoke: () => {} },
 		push: (event) => { events.push({ at: since(), event }); },
 		bundledPiVersion: () => chunkPiVersion(chunkPath),
 		turnStatus: async (_, change) => { board.push(change); },

@@ -10,6 +10,8 @@ reasoning (48 of 50 dates), so the record wins and this file stays an index. Wri
 in full only while no record exists — the case for 84 below, whose reasoning lives nowhere
 else, so never compact them by deleting it.
 
+2026-12-23 — Subagent roles: shared in Settings, a chat's own in a dialog, a missing one asked in the dock. Record `route-subagents-by-role`.
+
 2026-12-22 — Asleep, a dev3 chat shows a card and Send reads Wake and send. Record `user-send-wakes-a-hibernated-chat`.
 
 2026-12-22 — Draft pastes edit in the attachment popup. Record `edit-pasted-text-in-the-attachment-popup`.
@@ -49,9 +51,7 @@ else, so never compact them by deleting it.
 
 Bible §4/§5 `command_palette`, yaml `command_palette`: one `GoToPalette` with Tab-switchable modes (⇧⌘K/J/L), tasks reusing the token-DSL matcher (not the funnel) ordered most-recently-viewed first; the tap-reachable mode strip keeps it touch-usable. Why: decisions/2026/10/08/go-to-palette-three-modes.md.
 
-## 2026-10-08 — Agent toast card opens the sender; toasts ignore stray clicks
-
-Bible §5.7: card → sender (inert without one), traffic only via its action; any toast ignores pointer navigation for 600 ms after appearing or moving, and a replacing agent toast keeps its slot. Why: decisions/2026/10/08/agent-message-toast-card-opens-the-sender.md.
+2026-10-08 — Agent toast card opens the sender; toasts ignore stray clicks. Bible §5.7. Record `agent-message-toast-card-opens-the-sender`.
 
 2026-09-25 — Clips play inside the image viewer (yaml `task_image_viewer`). Why: decisions/2026/09/25/show-video-additive-shared-videos-field.md, decisions/2026/10/27/show-media-replaces-show-video.md.
 

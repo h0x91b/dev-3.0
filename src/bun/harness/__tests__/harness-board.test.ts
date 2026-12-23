@@ -27,6 +27,17 @@ describe("harness board moves (H4a)", () => {
 		expect(harnessBoardMove(confirm, "todo")).toBeNull();
 	});
 
+	it("waits in Has Questions, with one badge, while the user has yet to say who does a subagent role", () => {
+		expect(harnessBoardMove({ kind: "setup", roles: ["worker", "scout"] }, "in-progress")).toEqual({ status: "user-questions", attention: "Choose who does the worker and scout subagents" });
+		expect(harnessBoardMove({ kind: "setup", roles: ["worker"] }, "completed")).toBeNull();
+	});
+
+	it("keeps the card on the user while a subagent waits for them, whatever its parent's turn does meanwhile", () => {
+		expect(harnessBoardMove({ kind: "started", waits: true }, "user-questions")).toEqual({ status: "user-questions" });
+		expect(harnessBoardMove({ ...settled, children: true, waits: true }, "user-questions")).toEqual({ status: "user-questions" });
+		expect(harnessBoardMove({ kind: "question-closed", question: "q", running: true, waits: true }, "user-questions")).toBeNull();
+	});
+
 	it("a turn that ended as asked goes to Your Review, even where Automatic AI Review would send a terminal agent's to AI Review", () => {
 		expect(harnessBoardMove(settled, "in-progress")).toEqual({ status: "review-by-user" });
 		expect(harnessBoardMove({ kind: "ended", outcome: "aborted" }, "in-progress")).toEqual({ status: "review-by-user" });

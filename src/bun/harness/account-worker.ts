@@ -418,6 +418,11 @@ export class HarnessAccountWorker {
 		if (this.live.has(runId)) this.send({ op: "confirm-answer", runId, ...answer });
 	}
 
+	/** Runs or holds the time a live confirm waits for its answer: only one of a chat's is shown, whatever worker asked it. */
+	showConfirm(runId: string, confirmId: string, shown: boolean): void {
+		if (this.live.has(runId)) this.send({ op: "confirm-shown", runId, confirmId, shown });
+	}
+
 	/** The models this account can run, as the worker's own pi sees them. */
 	models(): Promise<HarnessModelInfo[]> {
 		if (this.exited || this.stopping) return Promise.reject(new Error(this.exitReason));

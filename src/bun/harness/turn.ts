@@ -43,11 +43,13 @@ import { skillLifecycle, SKILLS_EXTENSION, type SkillSessionWriter } from "./ski
 import { turnSkills } from "./skill-catalog";
 import { harnessContextFiles, type InstructionSkip, readUserGlobalInstructions, renderUserGlobalInstructions } from "./instruction-files";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
-import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SUBAGENT_ROLES, type HarnessSubagentHost, subagentExtension } from "./subagents";
+import { READ_ONLY_ROLES, READ_ONLY_TOOLS, SUBAGENT_EXTENSION, type HarnessSubagentHost, subagentExtension } from "./subagents";
+import { SUBAGENT_ROLES } from "../../shared/harness-subagent-roles";
+import { chatImageNames } from "./chat-images";
 import { systemSections, systemSectionsExtension, withdrawnProfileExtension } from "./system-sections";
 import { PROFILE_SECTION } from "./system-cut";
 import { loadProfileSection } from "../user-profile-store";
-import { ToolCallAborts } from "./tool-abort";
+import { CANCELLED_TOOL_REASON, ToolCallAborts } from "./tool-abort";
 import type { HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 import { contextManifest, contextSkillItems } from "./context-manifest";
 import { responseStyleInstruction, responseStyleReminder } from "../../shared/harness-response-style";
@@ -80,6 +82,8 @@ export interface HarnessTurnHandle {
 	abort(graceMs: number): Promise<"aborted" | "interrupted" | "not-running">;
 	/** The user's answer to the live confirm; false (and ignored) unless it names the one waiting, with its hashes. */
 	answerConfirm(answer: HarnessConfirmAnswer): boolean;
+	/** Its time to answer starts anew when it is shown, and stands still while something else of the chat asks first. */
+	showConfirm(confirmId: string, shown: boolean): void;
 	/** Queues a steer for the run's next step; false when the turn cannot take one (ended, compacting, a subagent). */
 	steer(steer: HarnessSteer): boolean;
 	/** Takes steer `id` back unless pi already drained it; synchronous, so pi's own drain can never land halfway. */
@@ -177,8 +181,6 @@ export type ExtensionFactory = ConstructorParameters<PiModule["DefaultResourceLo
 		? G
 		: never
 	: never;
-
-export const CANCELLED_TOOL_REASON = "The turn was cancelled.";
 
 /**
  * dev3's cancel guard, loaded first in every turn. pi stops a run only once it exists, and
@@ -512,7 +514,7 @@ export function startHarnessTurn(
 	};
 
 	// The live confirm (H4b-2b): one at a time, settled exactly once, by the user's matching answer or else as `park`.
-	let waiting: { confirmId: string; argsHashes: string[]; settle: (answer: LiveConfirmAnswer) => void } | null = null;
+	let waiting: { confirmId: string; argsHashes: string[]; settle: (answer: LiveConfirmAnswer) => void; show: (shown: boolean) => void } | null = null;
 	const liveConfirmMs = request.liveConfirmMs ?? 0;
 	const confirm: LiveConfirm | undefined =
 		onConfirm && liveConfirmMs > 0
@@ -535,8 +537,12 @@ export function startHarnessTurn(
 						};
 						// Stop pressed while the user is asked: what was asked parks, nothing runs.
 						const onAbort = () => settle("park");
-						waiting = { confirmId, argsHashes: calls.map((call) => call.argsHash), settle };
-						timer = setTimeout(() => settle("park"), liveConfirmMs);
+						const show = (shown: boolean) => {
+							clearTimeout(timer);
+							timer = shown ? setTimeout(() => settle("park"), liveConfirmMs) : undefined;
+						};
+						waiting = { confirmId, argsHashes: calls.map((call) => call.argsHash), settle, show };
+						show(true);
 						cancel.signal.addEventListener("abort", onAbort, { once: true });
 						onConfirm({ type: "confirm", confirmId, calls });
 					}));
@@ -667,11 +673,12 @@ export function startHarnessTurn(
 		}
 		// A subscription's list prices are not what the user pays: its meter shows no cost (review 2662 W3).
 		subscriptions = await subscriptionProviders(() => modelRuntime.listCredentials());
+		const whose = request.subagent ? "This subagent's role runs" : "Auto runs this chat";
 		if (request.subscriptionOnly && !(request.model && subscriptions.has(request.model.provider))) {
-			finish("error", `Auto runs this chat on a subscription only, and ${request.model ? `${request.model.provider}/${request.model.id} has none` : "no model was named"} on this account: nothing was sent`);
+			finish("error", `${whose} on a subscription only, and ${request.model ? `${request.model.provider}/${request.model.id} has none` : "no model was named"} on this account: nothing was sent`);
 			return;
 		}
-		if (request.subscriptionOnly) holdToSubscription(modelRuntime as never);
+		if (request.subscriptionOnly) holdToSubscription(modelRuntime as never, whose);
 		// A model the parent picked for its child must be the account's own sign-in, refused before any file or extension
 		// load (review 2665 W2, D2). The parent's model is one the Launch dialog listed; nothing re-checks it at turn time.
 		if (request.subagent && request.model && signedInModels([request.model], (provider) => modelRuntime.getProviderAuthStatus(provider)).length === 0) {
@@ -848,13 +855,7 @@ export function startHarnessTurn(
 								name: SUBAGENT_EXTENSION,
 								factory: subagentExtension({
 									launch: (call) => launch(call).finally(quiet.hold()),
-									parentModel: request.model,
 									parentSessionFile: () => sessionFile,
-									thinkingLevels: (wanted) => {
-										const known = modelRuntime.getModel(wanted.provider, wanted.id);
-										return known ? pi.getSupportedThinkingLevels(known) : undefined;
-									},
-									modelLabel: (wanted) => modelRuntime.getModel(wanted.provider, wanted.id)?.name,
 								}),
 							},
 						]
@@ -866,6 +867,7 @@ export function startHarnessTurn(
 				...(request.decision ? [{ name: "dev3-approval", factory: approvalDecision(request.decision, (decision) => runApproved(decision)) }] : []),
 				// A subagent answers its parent, never the user: it gets no style.
 				...(request.dropReplayBefore !== undefined && !request.subagent ? [{ name: "dev3-account-replay", factory: accountReplayContext(request.dropReplayBefore) }] : []),
+				...(launch ? [{ name: "dev3-chat-images", factory: chatImageNames() }] : []),
 				{ name: "dev3-image-refusal", factory: imageRefusalContext() },
 				...(request.handoffSummary && !request.subagent ? [{ name: "dev3-handoff", factory: handoffContext(request.handoffSummary) }] : []),
 				...(request.responseStyle && !request.subagent ? [{ name: RESPONSE_STYLE_EXTENSION, factory: responseStyleExtension(request.responseStyle) }] : []),
@@ -929,7 +931,7 @@ export function startHarnessTurn(
 			settingsManager,
 			thinkingLevel: thinkingLevelFor(request.thinkingLevel, settingsManager, model ?? undefined, pi.DEFAULT_THINKING_LEVEL) as ThinkingLevelOption,
 			customTools: [aborts.wrap(bash as never) as typeof bash],
-			...(request.subagent?.role === "scout" ? { tools: [...SCOUT_TOOLS] } : {}),
+			...(request.subagent && READ_ONLY_ROLES.has(request.subagent.role) ? { tools: [...READ_ONLY_TOOLS] } : {}),
 		});
 		onSession?.(created.session);
 		if (finished) {
@@ -1368,6 +1370,9 @@ export function startHarnessTurn(
 		abortToolCall(toolCallId) {
 			if (finished) return "not-running";
 			return aborts.abort(toolCallId);
+		},
+		showConfirm(confirmId, shown) {
+			if (waiting?.confirmId === confirmId) waiting.show(shown);
 		},
 		answerConfirm(answer) {
 			const now = waiting;

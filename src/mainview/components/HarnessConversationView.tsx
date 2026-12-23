@@ -1,13 +1,14 @@
 import "../harness/conversation.css";
 import "../harness/timeline.css";
 import { Fragment, type KeyboardEvent, memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { answerWithoutNote, editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessActiveSubagent, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessPastedPart, type HarnessQuestion, type HarnessQuestionPart, type HarnessSettledQuestion, type HarnessSubagentPart, type HarnessTextPart, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
+import { answerWithoutNote, editableMessageId, isPastedPart, MAX_RUN_STARTS, SUBAGENT_TOOL, type HarnessActiveSubagent, type HarnessAgentMessagePart, type HarnessApprovalBinding, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessPastedPart, type HarnessQuestion, type HarnessQuestionPart, type HarnessSettledQuestion, type HarnessSubagentPart, type HarnessSubagentRestartPart, type HarnessTextPart, type HarnessToolResult, type HarnessTopicFold, type HarnessTurnStats, type HarnessTranscriptMessage, type HarnessUserPart } from "../../shared/harness-conversation";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { ApprovalCard, ApprovalRecord } from "../harness/HarnessApproval";
 import { CopyButton, type OpenTools, OpenToolsContext, ThinkingCard, type ToolState } from "../harness/HarnessBlocks";
 import { replyTurns, turnMarkdown } from "../../shared/harness-reply-markdown";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
 import { ToolAbortRunContext } from "../harness/AbortToolButton";
+import { RestartedSubagentsContext } from "../harness/RestartSubagentButton";
 import { activeSubagentItem, subagentEndWord, SubagentResultCard, subagentResultItem } from "../harness/SubagentCard";
 import { SubagentStrip } from "../harness/SubagentStrip";
 import { joinSubagents } from "../harness/subagent-live";
@@ -16,7 +17,7 @@ import { runCallMessages, runLastMessages } from "../harness/run-scope";
 import { isStopEscape, promptHistory } from "../harness/composer-keys";
 import { TurnFooter, TurnStatus } from "../harness/TurnStatus";
 import { visibleApprovalText } from "../../shared/visible-text";
-import { APPROVAL_DECISION, DecisionDock, DecisionIcon, DecisionMarker, type DockedDecision, questionDecision } from "../harness/DecisionDock";
+import { APPROVAL_DECISION, DecisionDock, DecisionIcon, DecisionMarker, type DockedDecision, questionDecision, SUBAGENT_SETUP_DECISION } from "../harness/DecisionDock";
 import { carryLiveItemTabs, childItemId, ItemScopeContext, itemPanelId, publishHarnessItem, liveItemScope, messageIdOf, scopedItemId, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
 import { useComposerEntryFocus } from "../harness/composer-entry-focus";
 import { harnessOwnerTaskId, type HarnessChat } from "../../shared/harness-chats";
@@ -69,6 +70,8 @@ import { PAGE_EDGE_ATTR } from "../harness/reading-anchor";
 import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
 import { type HarnessAnswerChoice, useQuestionActions } from "../harness/question-answer";
+import { SubagentSetupCard } from "../harness/SubagentSetupCard";
+import { useSubagentSetup } from "../harness/subagent-roles";
 import { ANSWER_CONTROL, AnswerField, type QuestionCardProps, QuestionFrame, questionHintId, useQuestionHint } from "../harness/QuestionFrame";
 import { ASK_USER_TOOL, askedQuestion, mergedToolSteps, NO_OPEN, NO_SETTLED, questionAnswers } from "../harness/transcript-rows";
 
@@ -162,11 +165,27 @@ function QuestionNoticeCard({ part, projectId, taskId }: { part: HarnessQuestion
 	);
 }
 
-type MessageRow = HarnessTextPart | HarnessAgentMessagePart | HarnessQuestionPart | HarnessSubagentPart | Dev3Event;
+/** The user's Restart of a failed subagent, where the agent read it: dev3 asked it to look at the work again. */
+function SubagentRestartRow({ part }: { part: HarnessSubagentRestartPart }) {
+	const t = useT();
+	return (
+		<article className={`${MESSAGE_CARD} border-accent bg-accent/[0.07]`} data-testid="harness-subagent-restart" data-subagent-id={part.subagentId}>
+			<h3 className="flex items-center gap-1.5 text-xs font-semibold text-accent-emphasis">
+				<HarnessIcon name="bot" className="size-3.5 shrink-0" />
+				{t("subagentRoles.restartAsked")}
+			</h3>
+			<p className="mt-1 line-clamp-2 break-words text-sm text-fg text-pretty">{part.label}</p>
+			<p className="mt-1 text-xs text-fg-3 text-pretty">{t("subagentRoles.restartAskedNote")}</p>
+		</article>
+	);
+}
+
+type MessageRow = HarnessTextPart | HarnessAgentMessagePart | HarnessQuestionPart | HarnessSubagentPart | HarnessSubagentRestartPart | Dev3Event;
 
 function rowGlyph(part: MessageRow): RowGlyph {
 	if (part.kind === "agent-message") return trafficSpeaker(part);
 	if (part.kind === "question") return part.event === "answered" ? "you" : "dev3";
+	if (part.kind === "subagent-restart") return "you";
 	if (part.kind === "subagent") return "subagent";
 	return part.kind === "text" ? "you" : eventGlyph(part);
 }
@@ -211,6 +230,7 @@ function withImageRows(rows: readonly MessageRow[], total: number): { rows: Mess
 }
 
 const NO_SUBAGENTS: readonly HarnessActiveSubagent[] = [];
+const NO_RESTARTS: readonly string[] = [];
 
 interface UserMessageProps {
 	text: string;
@@ -267,6 +287,8 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 						<TrafficCard part={part} projectId={projectId} taskId={taskId} />
 					) : part.kind === "question" ? (
 						<QuestionNoticeCard part={part} projectId={projectId} taskId={taskId} />
+					) : part.kind === "subagent-restart" ? (
+						<SubagentRestartRow part={part} />
 					) : part.kind === "subagent" ? (
 						<SubagentResultCard part={part} projectId={projectId} taskId={taskId} />
 					) : part.kind !== "text" ? (
@@ -869,6 +891,8 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const readFrom = useRef<() => string | undefined>(() => undefined);
 	const tailRead = useMemo(() => ({ from: () => readFrom.current() }), []);
 	const { state, live, tools, ended, liveStats, reload, setMode, setModel, setThinkingLevel, setAccount, setContextBudget } = useHarnessConversation(projectId, taskId, tailRead);
+	const subagentSetup = useSubagentSetup(projectId, taskId);
+	const [markerInView, setMarkerInView] = useState(false);
 	// The newest stored messages. What is on screen is `messages`, a window that may lie anywhere in the history.
 	const stored = state.status === "ready" ? state.conversation.messages : null;
 	useLastSeenMarker(taskId, stored ? (stored[stored.length - 1]?.id ?? null) : undefined);
@@ -1323,6 +1347,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	escapeStops.current = running !== null && !openQuestions.some((question) => question.waitUntil) && !liveApproval;
 	const decisions: DockedDecision[] = [
 		...(dockedApproval ? [{ key: APPROVAL_DECISION, label: t(dockedApproval.calls.length === 1 ? "harness.approvalHeadingOne" : "harness.approvalHeading"), card: <ApprovalCard approval={dockedApproval} onDecide={decideApproval} docked /> }] : []),
+		...(subagentSetup.length ? [{ key: SUBAGENT_SETUP_DECISION, label: t(subagentSetup.some((item) => !item.replaces) ? "subagentRoles.setupHeading" : "subagentRoles.replaceHeading"), tall: true, card: <SubagentSetupCard projectId={projectId} taskId={taskId} items={subagentSetup} /> }] : []),
 		...openQuestions.map((question) => ({
 			key: questionDecision(question.id),
 			label: visibleApprovalText(question.question),
@@ -1479,6 +1504,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		>
 			<div className="relative min-h-0 flex-1">
 				<div ref={scrollRef} onScroll={onScroll} onWheel={onWheel} onTouchStart={onTouchStart} onTouchMove={onTouchMove} onKeyDown={onKeyDown} className="absolute inset-0 overflow-y-auto [overflow-anchor:none]" data-testid="harness-transcript">
+					<RestartedSubagentsContext.Provider value={subagents?.restarted ?? NO_RESTARTS}>
 					<OpenToolsContext.Provider value={openToolsValue}>
 					<FixedToolsContext.Provider value={fixedIds}>
 					<ToolStepChoicesContext.Provider value={stepChoicesValue}>
@@ -1539,18 +1565,19 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 									<TurnEndLine end={shownEnd} />
 								</StreamRow>
 							)}
-							{!hasNewer && decisions.length > 0 && <StreamRow><DecisionMarker taskId={taskId} count={decisions.length} /></StreamRow>}
+							{!hasNewer && decisions.length > 0 && <StreamRow><DecisionMarker taskId={taskId} count={decisions.length} onInView={setMarkerInView} /></StreamRow>}
 						</div>
 					)}
 					</ToolStepChoicesContext.Provider>
 					</FixedToolsContext.Provider>
 					</OpenToolsContext.Provider>
+					</RestartedSubagentsContext.Provider>
 					<div ref={floorRef} aria-hidden className="pointer-events-none invisible absolute start-0 top-0 w-px" data-testid="harness-scroll-floor" />
 					{discussions.layer}
 					{replyComments.menu}
 				</div>
 				<ChatSearch projectId={projectId} taskId={taskId} viewRef={viewRef} clickedInside={clickedInside} scrollRef={scrollRef} revision={stored?.[stored.length - 1]?.id ?? ""} nav={paging.nav} openRef={openSearch} />
-				{(!stuck || hasNewer) && !empty && !handoffAlone && (
+				{((!stuck && !markerInView) || hasNewer) && !empty && !handoffAlone && (
 					<div className="dev3-ui absolute bottom-3 left-1/2 z-[6] -translate-x-1/2">
 						<button type="button" onClick={showLatest} className="rounded-full px-3 py-1 text-xs shadow-lg" data-testid="harness-jump-latest">
 							{t("harness.jumpToLatest")}

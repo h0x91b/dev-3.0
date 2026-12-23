@@ -50,11 +50,11 @@ interface RequestAuth {
  * request, so one replaced by an API key while the turn runs would pay from its next step on. pi resolves each request's
  * credential here, and `source` names the very one it is about to send: nothing can change in between.
  */
-export function holdToSubscription(runtime: RequestAuth): void {
+export function holdToSubscription(runtime: RequestAuth, whose: string): void {
 	const resolve = runtime.getAuth.bind(runtime);
 	runtime.getAuth = async (target, overrides) => {
 		const auth = await resolve(target, overrides);
 		if (!auth || typeof target === "string" || (auth.source === "OAuth" && isSubscriptionSignIn(target.provider, "oauth"))) return auth;
-		throw new Error(`Auto runs this chat on a subscription only, and ${target.provider}/${target.id} is no longer on one on this account: nothing more was sent`);
+		throw new Error(`${whose} on a subscription only, and ${target.provider}/${target.id} is no longer on one on this account: nothing more was sent`);
 	};
 }

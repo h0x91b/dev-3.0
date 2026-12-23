@@ -42,6 +42,7 @@ import type { HarnessContextManifest } from "../harness-context";
 import type { HarnessContextChange, HarnessContextChoicesState } from "../harness-context-choices";
 import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../harness-history-search";
 import type { HarnessContextBudgets } from "../harness-context-budget";
+import type { HarnessSubagentRole, RouteProblem, SubagentRolePick, SubagentRoleScope, SubagentRoleSettings, SubagentSetupAnswer, SubagentSetupItem } from "../harness-subagent-roles";
 import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
 import type { HarnessDiscussionAnchor } from "../harness-discussions";
 import type { HarnessHistoryPage, HistoryAnchor } from "../harness-history";
@@ -1081,6 +1082,26 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; expected: HarnessContextBudgets; next: HarnessContextBudgets };
 				response: HarnessContextBudgetSaved;
 			};
+			/** Who does each subagent role: for every chat, and with a chat named, that chat's own choices too. */
+			getHarnessSubagentRoles: {
+				params: { projectId?: string; taskId?: string };
+				response: SubagentRoleSettings;
+			};
+			/** One role's choice for every chat or one chat; `pick: null` clears it. Subagents already started keep theirs. */
+			setHarnessSubagentRole: {
+				params: { projectId?: string; taskId?: string; scope: SubagentRoleScope; role: HarnessSubagentRole; pick: SubagentRolePick | null };
+				response: { settings: SubagentRoleSettings } | { problem: RouteProblem };
+			};
+			/** The choices the chat's subagents wait for. */
+			getHarnessSubagentSetup: {
+				params: { projectId: string; taskId: string };
+				response: SubagentSetupItem[];
+			};
+			/** Answers them; with a problem in one, nothing is saved. */
+			answerHarnessSubagentSetup: {
+				params: { projectId: string; taskId: string; answers: SubagentSetupAnswer[]; scope: SubagentRoleScope };
+				response: { problems: Record<string, RouteProblem> };
+			};
 			/**
 			 * The account, model and effort for the conversation's next turns, stored together: a running turn and its retries
 			 * keep the route they started on. `model` must be one the account lists; null runs its default.
@@ -1292,6 +1313,11 @@ export type AppRPCSchema = {
 			stopHarnessSubagent: {
 				params: { taskId: string; projectId: string; subagentId?: string };
 				response: { stopped: number };
+			};
+			/** Asks the chat's agent to finish what a failed subagent left; false when it was asked already. */
+			restartHarnessSubagent: {
+				params: { taskId: string; projectId: string; subagentId: string };
+				response: { restarted: boolean };
 			};
 			moveTask: {
 				// `clientPlayedSound`: the initiating renderer owns this move's sound — it
@@ -2855,6 +2881,9 @@ export type AppRPCSchema = {
 			harnessUsageChanged: { accountId: string };
 			/** Token limits of dev3 chats were saved: open chats follow at once. */
 			harnessContextBudgetChanged: HarnessContextBudgetChange;
+			/** Who does a subagent role changed, for one chat or (null) for all. */
+			harnessSubagentRolesChanged: { taskId: string | null };
+			harnessSubagentSetupChanged: { taskId: string; items: SubagentSetupItem[] };
 			taskUpdated: { projectId: string; task: Task };
 			/** A task left `projectId`: deleted, or moved to another project (which also sends `taskUpdated`). */
 			taskRemoved: { projectId: string; taskId: string };

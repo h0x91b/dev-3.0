@@ -16,6 +16,7 @@ import { harnessSessionId, readLedger } from "../../ledger";
 import { markDev3HostThread } from "../../lock";
 import { subagentState } from "../../subagent-state";
 import { subagentOpening } from "../../subagents";
+import { FIXED_ROUTE, fixedRoutes } from "./fixed-routes";
 import { findHarnessSessionFile } from "../../transcript";
 import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 
@@ -47,9 +48,7 @@ const fake = startFakeOpenAI({
 				return { restarting: true };
 			} });
 		}
-		// The last single call asks for another model, as the report did.
-		const model = batch === 7 ? "fake/fake-reasoning" : "fake/fake-text";
-		return { calls: Array.from({ length: sizes[batch] }, (_unused, index) => ({ name: "subagent", args: { task: `batch ${batch} child ${index}`, label: `${batch}/${index}`, model } })) };
+		return { calls: Array.from({ length: sizes[batch] }, (_unused, index) => ({ name: "subagent", args: { task: `batch ${batch} child ${index}`, label: `${batch}/${index}`, role: "worker" } })) };
 	},
 });
 writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
@@ -74,6 +73,11 @@ const deps: ConversationDeps = {
 	defaultModel: () => model,
 	account: async (id) => ({ id, agentDir }),
 	worker: () => worker,
+	// The last single one runs on another model, as the report's did.
+	subagentRoutes: {
+		chat: () => fixedRoutes(async () => worker, { prepare: async ({ label }) => ({ ok: true, images: [], route: { ...FIXED_ROUTE, model: { provider: "fake", id: label.startsWith("7/") ? "fake-reasoning" : "fake-text" } } }) }),
+		userSpoke: () => {},
+	},
 	push: (event) => {
 		if (event.kind === "subagent-started") started.push(event.subagentId);
 		if (event.kind === "turn-ended") ended.resolve(event.error ?? event.outcome);

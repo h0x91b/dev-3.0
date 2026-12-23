@@ -65,9 +65,9 @@ import { ANTHROPIC_PROVIDER } from "./anthropic-catalog";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { answers, approvalDetail, type LiveApproval, liveApproval, sameBatch } from "./approval-view";
 import { API_KEY_SPEND_PROVIDER, SUBSCRIPTION_SPEND_PROVIDER } from "./edit";
-import { type SubagentChat, SubagentDesk, type SubagentDeskLimits } from "./subagent-desk";
+import { type LiveQuestion, type SubagentChat, SubagentDesk, type SubagentDeskLimits, type SubagentRoutes } from "./subagent-desk";
 import { readSubagentAnswer, type SubagentNotice, subagentNoticesOf, subagentPart, subagentsStartedAfter, subagentState } from "./subagent-state";
-import { type HarnessSubagentCall, type HarnessSubagentReply, subagentNotice, subagentSpend } from "./subagents";
+import { type HarnessSubagentCall, type HarnessSubagentReply, restartNotice, subagentNotice, subagentSpend } from "./subagents";
 import { ToolProgress } from "./tool-progress";
 import { acquireRunLock, runLockElsewhere, runLockLive } from "./lock";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
@@ -344,7 +344,7 @@ function noticePart(notice: QuestionNotice): HarnessQuestionPart {
 /** What waits to reach the agent outside the queue: about a question, the user's message in a discussion, or a subagent's result. */
 interface AgentNotice {
 	notice: string;
-	kind: QuestionNotice["kind"] | "discussion" | "subagent";
+	kind: QuestionNotice["kind"] | "discussion" | "subagent" | "subagent-restart";
 	/** A subagent's, when the user stopped everything: it wakes nobody. */
 	quiet?: boolean;
 	/** What the subagent spent. */
@@ -354,7 +354,7 @@ interface AgentNotice {
 }
 
 /** The user's own words wake the conversation, even past a Stop; the rest waits for a turn or an open chat. */
-const usersOwn = (notice: AgentNotice) => notice.kind === "answered" || notice.kind === "discussion";
+const usersOwn = (notice: AgentNotice) => notice.kind === "answered" || notice.kind === "discussion" || notice.kind === "subagent-restart";
 
 /** Older settled questions leave the view's list first: the transcript keeps their text. */
 const MAX_SETTLED_QUESTIONS = 200;
@@ -370,12 +370,15 @@ function forgetConversationBoard(conversationKey: string): void {
 
 const clipPrompt = (text: string) => clipBoardsWhole(text, MAX_PUSHED_PROMPT_CHARS);
 
+/** The board names a subagent that asks, so a helper's question never reads as the agent's own (review 2674 N3). */
+const subagentQuestion = ({ subagent, calls }: HarnessApproval) => `subagent “${subagent?.label ?? ""}”: ${approvalSummary(calls) ?? ""}`;
+
 function clip(text: string, max: number): string {
 	return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
 function clipPart(part: HarnessUserPart): HarnessUserPart {
-	if (part.kind === "pasted" || part.kind === "subagent") return part;
+	if (part.kind === "pasted" || part.kind === "subagent" || part.kind === "subagent-restart") return part;
 	if (part.kind === "question") return part.answer === undefined ? part : { ...part, answer: clip(part.answer, MAX_PUSHED_PROMPT_CHARS) };
 	if (part.kind === "discussion") return { ...part, text: clip(part.text, MAX_PUSHED_PROMPT_CHARS) };
 	return part.kind === "text" ? { ...part, text: clipPrompt(part.text) } : { ...part, body: clip(part.body, MAX_PUSHED_PROMPT_CHARS) };
@@ -499,6 +502,13 @@ export interface ConversationDeps {
 	signIns?: (accountId: string) => HarnessSignIn[];
 	/** Takes what a turn's provider says of the account's own limits (`usage-readings.ts`), from the turn's start on. */
 	usageSink?: (accountId: string) => (event: HarnessEvent) => void;
+	/** Who runs a chat's subagents (`subagent-routing.ts`); without it none starts. */
+	subagentRoutes?: {
+		/** `asked` hears which roles wait for the user's choice, each time that changes. */
+		chat: (ids: TaskIds, extensionSet: string, asked: (roles: string[]) => void) => Omit<SubagentRoutes, "contextLimits">;
+		/** The user wrote in the chat, or restarted a subagent: a role they cancelled may be asked about again. */
+		userSpoke: (chatId: string) => void;
+	};
 	worker: (account: HarnessAccount) => HarnessAccountWorker;
 	/** The installed agent extensions a turn of that kind may load; absent means none. Only `turnAgentExtensions` reads it. */
 	agentExtensions?: (turn: { foreignCode: boolean }) => Promise<ActiveAgentExtension[]>;
@@ -619,9 +629,6 @@ export class HarnessWindowRefusalError extends Error {
 const windowLimit = (model: string, contextWindow: number) =>
 	`${model} takes up to ${thousands(windowMessageTokens(contextWindow))} in one message (80% of its ${thousands(contextWindow)} window, to leave room for the answer)`;
 
-/** A subagent's question as the board says it. */
-const subagentQuestion = ({ subagent, calls }: HarnessApproval) => `subagent “${subagent?.label ?? ""}”: ${approvalSummary(calls) ?? ""}`;
-
 export class HarnessConversations {
 	/** The turn running or starting in this dev3, by task id. */
 	private turns = new Map<string, TaskTurn>();
@@ -642,9 +649,11 @@ export class HarnessConversations {
 
 	private readonly desk: QuestionDesk;
 	private readonly subagents: SubagentDesk;
+	/** The roles whose subagents wait for the user's choice, by chat. */
+	private readonly roleSetups = new Map<string, string[]>();
 
 	constructor(private deps: ConversationDeps) {
-		this.subagents = new SubagentDesk({ push: (event) => this.deps.push(event), now: () => this.deps.now?.() ?? Date.now(), liveConfirmMs: () => this.liveConfirmMs, limits: deps.subagentLimits });
+		this.subagents = new SubagentDesk({ push: (event) => this.deps.push(event), now: () => this.deps.now?.() ?? Date.now(), liveConfirmMs: () => this.liveConfirmMs, usageSink: deps.usageSink, limits: deps.subagentLimits });
 		this.desk = new QuestionDesk({ clock: deps.questionClock ?? realQuestionClock, idleSeconds: deps.userIdleSeconds });
 	}
 
@@ -806,8 +815,7 @@ export class HarnessConversations {
 			const runningToolResults = runningRunId && (now as TaskTurn).ended.size ? Object.fromEntries((now as TaskTurn).ended) : undefined;
 			const ledger = readLedger(dir);
 			const { messages, truncated, earlierPrompts } = newestMessages(withUserParts(transcript.messages, ledger, readInboxLog(dir)), transcript.truncated, view);
-			const asked = runningRunId ? (now as TaskTurn).live : null;
-			const approval = (asked && !asked.answered ? asked.approval : this.subagents.approval(task.id)) ?? (runningRunId ? null : await this.approvalView(project, task, ledger));
+			const approval = this.askingNow(task.id)?.approval ?? (runningRunId ? null : await this.approvalView(project, task, ledger));
 			const state = this.runState(project, task);
 			const latest = runningRunId ? null : latestRun(ledger);
 			const resumingRunId = now?.planned?.runId ?? (latest?.planned ? latest.start.runId : undefined);
@@ -1111,6 +1119,7 @@ export class HarnessConversations {
 	async steer(project: StorageProject & { id: string }, task: ConversationTask, text: string, options: { images?: unknown; pastes?: unknown } = {}): Promise<HarnessSteerResult> {
 		this.assertEnabled();
 		const message = userMessage(text, options.images, options.pastes);
+		this.deps.subagentRoutes?.userSpoke(task.id);
 		const input = { text: message.typed, images: message.images, pastes: message.pastes };
 		const entry = this.turns.get(task.id);
 		if (!entry) {
@@ -1154,8 +1163,7 @@ export class HarnessConversations {
 		this.assertEnabled();
 		const dir = this.dir(project, task.id);
 		const records = readLedger(dir);
-		const live = this.turns.get(task.id)?.live;
-		const approvalOpen = (!!live && !live.answered) || !!this.subagents.approval(task.id) || (await this.approvalWaits(records, task));
+		const approvalOpen = this.askingNow(task.id) !== null || (await this.approvalWaits(records, task));
 		return { context: chatOfferContext(task.id, records), questions: openQuestions(records), working: this.turns.has(task.id) || runLockLive(dir) || this.subagents.count(task.id) > 0, approvalOpen };
 	}
 
@@ -1249,6 +1257,7 @@ export class HarnessConversations {
 	private file(project: StorageProject & { id: string }, task: ConversationTask, message: UserMessage, push = true): InboxMessage {
 		if (this.closing.has(task.id)) throw new Error("This harness task is being stopped: it takes no messages");
 		this.waiting(project, task);
+		this.deps.subagentRoutes?.userSpoke(task.id);
 		const filed = enqueueInbox(this.dir(project, task.id), message.prompt, { user: { images: message.images, pieces: message.pieces } });
 		if (push) this.pushQueued(project, task);
 		return filed;
@@ -1822,10 +1831,33 @@ export class HarnessConversations {
 		};
 	}
 
-	/** The running turn's `subagent` call: the child is a run of its own from here, on the account and extensions this turn runs on. */
-	private async onSubagent(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, accountId: string, request: HarnessTurnRequest, call: HarnessSubagentCall): Promise<HarnessSubagentReply> {
+	/** The running turn's `subagent` call: the child is a run of its own from here, with this turn's extensions, on the account of its role. */
+	private async onSubagent(project: StorageProject & { id: string }, task: ConversationTask, entry: TaskTurn, request: HarnessTurnRequest, call: HarnessSubagentCall): Promise<HarnessSubagentReply> {
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry || this.closing.has(task.id)) return { ok: false, error: "not started: the turn is ending" };
-		return this.subagents.launch(this.subagentChat(project, task), request, call, async () => this.deps.worker({ ...(await this.deps.account(accountId)), extensionSet: entry.extensions.set }), this.deps.usageSink?.(accountId));
+		const routes = this.deps.subagentRoutes?.chat({ projectId: project.id, taskId: task.id }, entry.extensions.set, (roles) => this.onRolesAsked(project, task, roles));
+		if (!routes) return { ok: false, error: "not started: dev3 has no accounts to run it on" };
+		return this.subagents.launch(this.subagentChat(project, task), request, call, { ...routes, contextLimits: (id) => this.deps.contextLimits?.(id) ?? undefined });
+	}
+
+	/** Subagents wait until the user says who does their role, whether or not a turn runs. */
+	private onRolesAsked(project: StorageProject & { id: string }, task: ConversationTask, roles: string[]): void {
+		const before = this.roleSetups.get(task.id) ?? [];
+		if (roles.length) this.roleSetups.set(task.id, roles);
+		else this.roleSetups.delete(task.id);
+		if (roles.some((role) => !before.includes(role))) this.board({ projectId: project.id, taskId: task.id }, (target) => this.deps.turnStatus(target, { kind: "setup", roles }));
+		else if (before.length && !roles.length) this.boardWorks(project, task);
+	}
+
+	/**
+	 * The user's Restart of a subagent that failed: its parent hears it once, looks at what was done already, and starts
+	 * another only for what is left. A second click, or a click on a result that is gone, does nothing.
+	 */
+	async restartSubagent(project: StorageProject & { id: string }, task: ConversationTask, subagentId: string): Promise<{ restarted: boolean }> {
+		this.assertEnabled();
+		if (!this.subagents.restart(this.subagentChat(project, task), subagentId)) return { restarted: false };
+		this.deps.subagentRoutes?.userSpoke(task.id);
+		await this.deliverNotices(project, task);
+		return { restarted: true };
 	}
 
 	/**
@@ -1842,8 +1874,10 @@ export class HarnessConversations {
 	private subagentsView(taskId: string, dir: string, records: LedgerRecord[]): HarnessSubagents {
 		// Handed to the running turn, which takes it in at its next step: until then the agent has not read it.
 		const handed = [...(this.turns.get(taskId)?.steers.values() ?? [])].flatMap((steer) => (steer.notice && !steer.delivered ? (steer.parts ?? []) : []));
-		const waiting = subagentState(records).notices.flatMap(({ child }) => subagentPart(dir, child) ?? []);
-		return { active: this.subagents.active(taskId, dir), results: [...handed.flatMap((part) => (part.kind === "subagent" ? [part] : [])), ...waiting] };
+		const { children, notices } = subagentState(records);
+		const waiting = notices.flatMap(({ child, restart }) => (restart ? [] : (subagentPart(dir, child) ?? [])));
+		return { active: this.subagents.active(taskId, dir), results: [...handed.flatMap((part) => (part.kind === "subagent" ? [part] : [])), ...waiting],
+			restarted: children.flatMap((child) => (child.restart ? [child.id] : [])) };
 	}
 
 	private pushSubagents(project: StorageProject & { id: string }, task: ConversationTask): void {
@@ -1856,10 +1890,8 @@ export class HarnessConversations {
 	/** What waits for the user's Run or Don't run now: the turn's own question, a subagent's, else the parked batch. */
 	private pushApproval(project: StorageProject & { id: string }, task: ConversationTask): void {
 		const send = (approval: HarnessApproval | null) => this.deps.push({ projectId: project.id, taskId: task.id, runId: this.turns.get(task.id)?.runId ?? "", kind: "approval", approval });
-		const live = () => {
-			const own = this.turns.get(task.id)?.live;
-			return own && !own.answered ? own.approval : this.subagents.approval(task.id);
-		};
+		const live = () => this.askingNow(task.id)?.approval ?? null;
+		this.showOneQuestion(task.id);
 		const now = live();
 		if (now || this.turns.has(task.id)) return send(now);
 		void this.approvalView(project, task, readLedger(this.dir(project, task.id))).then((parked) => {
@@ -1868,32 +1900,59 @@ export class HarnessConversations {
 		}, () => {});
 	}
 
+	/** The live confirms of the chat the user has not answered, its own and its subagents': each account's worker may have one. */
+	private asking(taskId: string): LiveQuestion[] {
+		const { live, runId, worker } = this.turns.get(taskId) ?? {};
+		const own = live && !live.answered && runId && worker ? [{ live, show: (shown: boolean) => worker.showConfirm(runId, live.confirmId, shown) }] : [];
+		return [...own, ...this.subagents.asking(taskId)];
+	}
+
+	/** The one the user sees: the first asked. */
+	private askingNow(taskId: string): LiveQuestion["live"] | null {
+		return this.asking(taskId).map(({ live }) => live).reduce<LiveQuestion["live"] | null>((first, live) => (first && first.approval.parkedAt <= live.approval.parkedAt ? first : live), null);
+	}
+
+	/** One nobody sees must not run out of time: its clock stands still, and starts anew once its card shows. */
+	private showOneQuestion(taskId: string): void {
+		const now = this.askingNow(taskId);
+		for (const { live, show } of this.asking(taskId)) {
+			const shown = live === now;
+			if (live.shown === shown) continue;
+			live.shown = shown;
+			if (shown) live.approval.live = { until: new Date((this.deps.now?.() ?? Date.now()) + this.liveConfirmMs).toISOString() };
+			show(shown);
+		}
+	}
+
 	/** A subagent asks the user, or its question closed. It may ask with no turn of its parent running. */
 	private onSubagentConfirm(project: StorageProject & { id: string }, task: ConversationTask, approval: HarnessApproval | null): void {
 		const ids = { projectId: project.id, taskId: task.id };
 		this.pushApproval(project, task);
 		if (approval) {
-			// The board names a subagent that asks, so a helper's question never reads as the agent's own (review 2674 N3).
 			this.board(ids, (target) => this.deps.turnStatus(target, { kind: "confirm", approval: subagentQuestion(approval) }));
 		} else this.boardWorks(project, task);
 	}
 
 	/** What a subagent asks the user now, whatever its parent's turn does: the card stays on the user for it. */
 	private subagentAsks(taskId: string): string | undefined {
-		const approval = this.subagents.approval(taskId);
-		return approval ? subagentQuestion(approval) : undefined;
+		const [first] = this.subagents.asking(taskId);
+		return first && subagentQuestion(first.live.approval);
 	}
 
 	/** Back to work once a question closed, unless something else still waits for the user's decision. */
 	private boardWorks(project: StorageProject & { id: string }, task: ConversationTask): void {
 		const dir = this.dir(project, task.id);
 		const entry = this.turns.get(task.id);
-		if (entry?.live || this.subagents.approval(task.id) || (!entry && pendingApproval(readLedger(dir)))) return;
+		if (entry?.live || this.subagents.asking(task.id).length || this.roleSetups.has(task.id) || (!entry && pendingApproval(readLedger(dir)))) return;
 		const open = this.openQuestions(dir);
 		this.board({ projectId: project.id, taskId: task.id }, (target) => this.deps.turnStatus(target, { kind: "started", ...(open.length ? { open } : {}) }));
 	}
 
-	private subagentNotice(dir: string, { notice, quiet, child }: SubagentNotice): AgentNotice | null {
+	private subagentNotice(dir: string, { notice, quiet, child, restart }: SubagentNotice): AgentNotice | null {
+		if (restart) {
+			const part = { kind: "subagent-restart" as const, subagentId: child.id, handle: child.handle, label: visibleSummary(child.label), role: child.role };
+			return { notice, kind: "subagent-restart", part, text: () => restartNotice(child.handle, child.end.details) };
+		}
 		const part = subagentPart(dir, child);
 		if (!part) return null;
 		const spend = subagentSpend(child.end.details);
@@ -1993,7 +2052,7 @@ export class HarnessConversations {
 			const entry = this.turns.get(task.id);
 			const approval = (entry ? approvalSummary(entry.live?.approval.calls) : approvalSummary(pendingApproval(readLedger(dir))?.calls)) ?? this.subagentAsks(task.id);
 			const open = this.openQuestions(dir);
-			return this.deps.turnStatus(target, { kind: "question-closed", question, ...(open.length ? { open } : {}), ...(approval ? { approval } : {}), ...(entry || runLockLive(dir) || this.subagents.count(task.id) > 0 ? { running: true as const } : {}) });
+			return this.deps.turnStatus(target, { kind: "question-closed", question, ...(open.length ? { open } : {}), ...(approval ? { approval } : {}), ...(entry || runLockLive(dir) || this.subagents.count(task.id) > 0 ? { running: true as const } : {}), ...(this.roleSetups.has(task.id) ? { waits: true as const } : {}) });
 		});
 	}
 
@@ -2443,8 +2502,9 @@ export class HarnessConversations {
 		Atomics.store(approvals, 0, options.planned ? Number(this.approvalsOn(task)) : -1);
 		const choices = readContextChoices(this.dir(project, task.id));
 		const newMessage = !compact && !approval && !options.retry && !options.planned;
+		if (!inboxIds && !approval && !compact && !options.retry && !options.planned) this.deps.subagentRoutes?.userSpoke(task.id);
 		const entry: TaskTurn = { context: { sent: newMessage ? choices.chosen : choices.applied, before: choices.applied, changes: newMessage && JSON.stringify(choices.chosen) !== JSON.stringify(choices.applied) }, lease, approvals, foreignCode: !!task.foreignCode, cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed, pastes } : {}), running: new Map(), ended: new Map(), steers: new Map() };
-		entry.fromCards = !!inboxIds && !!parts?.length && parts.every((part) => part.kind === "discussion" || part.kind === "question" || part.kind === "subagent");
+		entry.fromCards = !!inboxIds && !!parts?.length && parts.every((part) => part.kind === "discussion" || part.kind === "question" || part.kind === "subagent" || part.kind === "subagent-restart");
 		const resumed = options.retry?.runId ?? options.planned?.runId;
 		const dir = this.dir(project, task.id);
 		entry.discussing = resumed ? this.discussionsOnly(dir, readLedger(dir), resumed) : !!inboxIds && !!parts?.length && parts.every((part) => part.kind === "discussion");
@@ -2698,9 +2758,9 @@ export class HarnessConversations {
 		const before = entry.edit ? Promise.resolve(null) : this.usage(project, task).catch(() => null);
 		const context: Promise<HarnessTurnContext> = this.deps.turnContext?.(ids) ?? Promise.resolve({});
 		// Open questions keep the card on the user while the turn works and after it ends.
-		const openNow = (): { open?: string[] } => {
+		const openNow = (): { open?: string[]; waits?: true } => {
 			const open = this.openQuestions(this.dir(project, task.id));
-			return open.length ? { open } : {};
+			return { ...(open.length ? { open } : {}), ...(this.roleSetups.has(task.id) || this.subagentAsks(task.id) ? { waits: true } : {}) };
 		};
 		// Another dev3 can file a message while this one runs the turn: only its file says so.
 		let inboxWatch: ReturnType<typeof setInterval> | undefined;
@@ -2774,7 +2834,7 @@ export class HarnessConversations {
 			onConfirm: (message) => this.onConfirm(project, task, entry, message),
 			onAskUser: (runId, call) => this.onAskUser(project, task, entry, runId, call),
 			onDiscussion: (runId, call) => this.onDiscussion(project, task, entry, runId, call),
-			onSubagent: (request, call) => this.onSubagent(project, task, entry, choice.accountId, request, call),
+			onSubagent: (request, call) => this.onSubagent(project, task, entry, request, call),
 			decide,
 			question,
 			headSha: this.deps.headSha,

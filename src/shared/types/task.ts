@@ -165,6 +165,8 @@ export interface Task {
 	foreignBypass?: boolean;
 	/** A dev3 task's own token limits for its first chat, over the ones every chat shares (`harness-context-budget.json`). */
 	harnessContextBudget?: import("../harness-context-budget").HarnessContextBudget | null;
+	/** Who does a subagent role in a dev3 task's first chat, over the choices every chat shares (`harness-subagent-roles.json`). */
+	harnessSubagentRoles?: import("../harness-subagent-roles").SubagentRoleChoices;
 	/** AWS profile entry picked for a Bedrock agent (see LaunchVariant). Persisted so
 	 *  Retry, respawn and recovery launch on the same AWS account. */
 	bedrockProfile?: string | null;

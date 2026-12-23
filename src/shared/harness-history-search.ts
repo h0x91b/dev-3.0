@@ -85,7 +85,7 @@ function userSegments(part: HarnessUserPart, pastes: readonly string[]): SearchS
 	// The user's answer; a timeout or a dismissal is dev3's own notice.
 	if (part.kind === "question") return part.event === "answered" ? textSegments(part.answer ?? "", "you") : [];
 	// It shows beside the reply it is about, not where it was stored.
-	if (part.kind === "discussion") return [];
+	if (part.kind === "discussion" || part.kind === "subagent-restart") return [];
 	if (part.kind === "subagent") return textSegments(part.answer, "traffic", part.subagent.label);
 	if (part.kind === "agent-message") {
 		const from = part.from.kind === "task" ? part.from.ref : part.from.label;

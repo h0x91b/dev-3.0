@@ -3,6 +3,7 @@
  * a `run-start` before it runs and a `run-end` after, so a start with no end is a turn that
  * died with dev3. Readers skip lines they do not know, and a torn last line.
  */
+import type { SubagentRoute } from "../../shared/harness-subagent-roles";
 import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
@@ -186,9 +187,13 @@ export type LedgerRecord =
 	| { type: "discussion-replied"; at: string; id: string; runId: string; toolCallId: string; text: string; answers: string[] }
 	| { type: "discussion-resolved"; at: string; id: string; resolved: boolean }
 	/** A subagent the host runs beside the conversation (`subagent-state.ts`); `pid` and `instance` name the dev3 that runs it. */
-	| { type: "subagent-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; label: string; role: HarnessSubagentRole; model?: string; modelLabel?: string; sessionId: string; pid: number; instance: string }
+	| { type: "subagent-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; label: string; role: HarnessSubagentRole; restartOf?: string; sessionId: string; pid: number; instance: string; /** An older dev3 named it here; now the route does. */ model?: string; modelLabel?: string }
+	/** Who runs it, fixed for its whole life: a later setting never moves it. */
+	| { type: "subagent-routed"; at: string; id: string; route: SubagentRoute }
 	/** It is over, once; its answer is a file beside its session. `quiet`: the user stopped everything, so it wakes nobody. */
 	| { type: "subagent-ended"; at: string; id: string; notice: string; details: SubagentDetails; quiet?: true }
+	/** The user pressed Restart on a failed child: its parent is told once, and may start one child with `restartOf` for it. A later one: the notice goes again. */
+	| { type: "subagent-restart"; at: string; id: string; notice: string }
 	/** The run that took the result died before pi had it: it goes again, under a new id. */
 	| { type: "subagent-notice"; at: string; id: string; notice: string }
 	/** The session was seen to hold the result, after a run that took it failed. */

@@ -17,6 +17,8 @@ export interface HarnessChat {
 	foreignBypass?: boolean;
 	/** This chat's own token limits, over the ones every chat shares. */
 	harnessContextBudget?: import("./harness-context-budget").HarnessContextBudget | null;
+	/** Who does a subagent role in this chat, over the choices every chat shares. */
+	harnessSubagentRoles?: import("./harness-subagent-roles").SubagentRoleChoices;
 	handoff?: ChatHandoff;
 	continuationError?: string;
 	/**

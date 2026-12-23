@@ -32,6 +32,12 @@ beforeEach(() => {
 });
 
 describe("SubagentStrip", () => {
+	it("lists one whose executor is not settled as getting ready, and lets it be stopped", () => {
+		render(strip([child(1, { state: "setup", role: "vision", model: null, modelLabel: null })]));
+		expect(["role", "state"].map((part) => screen.getByTestId(`harness-active-${part}`).textContent)).toEqual(["Vision", "Getting ready"]);
+		expect(stopOf(1)).toBeEnabled();
+	});
+
 	it("shows role, task and status only, and loses each child as it ends until nothing is left", () => {
 		const five = [child(1), child(2, { role: "scout" }), child(3, { state: "approval" }), child(4, { state: "queued" }), child(5, { state: "stopping" })];
 		const { rerender, container } = render(strip(five));

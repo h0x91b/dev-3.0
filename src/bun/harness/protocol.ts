@@ -3,6 +3,7 @@
  * worker (`src/bun/workers/harness-worker.ts`). Plain data only: they cross `postMessage`.
  * Design: `decisions/2026/12/09/own-harness-design.md`, D1.
  */
+import type { HarnessSubagentRole } from "../../shared/harness-subagent-roles";
 import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessQuestionNote } from "./question-note";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
@@ -143,7 +144,7 @@ export interface HarnessSpend {
 }
 
 /** `worker` has the parent's tools; `scout` only reads. */
-export type HarnessSubagentRole = "worker" | "scout";
+export type { HarnessSubagentRole } from "../../shared/harness-subagent-roles";
 
 /** A subagent's own event: it waits for the user (queued or asked), or stopped waiting. */
 export const SUBAGENT_CONFIRM_WAIT = "dev3_confirm_wait";
@@ -276,6 +277,8 @@ export type HostToWorker =
 	| { op: "abort-tool"; requestId: string; runId: string; toolCallId: string }
 	/** Ignored unless it names the confirm the turn is waiting on, with the same hashes in the same order. */
 	| ({ op: "confirm-answer"; runId: string } & HarnessConfirmAnswer)
+	/** The user sees that confirm now, or something else of the chat asks first: its time runs only while it is shown. */
+	| { op: "confirm-shown"; runId: string; confirmId: string; shown: boolean }
 	/** Memory and turn counters, for the recycle policy and the memory regression check. */
 	| { op: "stats" }
 	/** The models this account can run: pi's built-in list and its `models.json`, narrowed to signed-in providers. */

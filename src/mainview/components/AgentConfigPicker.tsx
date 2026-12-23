@@ -79,9 +79,13 @@ const FIELD_COLS_WITHOUT_HARNESS = "[@container_(min-width:34rem)]:grid-cols-[mi
 const FIELD_COLS_WITHOUT_MODE = "[@container_(min-width:34rem)]:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]";
 const FIELD_COLS_FAVORITES_WITHOUT_MODE = "[@container_(min-width:34rem)]:grid-cols-[3.75rem_minmax(0,1fr)_minmax(0,1.5fr)]";
 
+/** Model, Account and Effort side by side: a surface with neither Provider nor Mode, where several pickers may stack. */
+const FIELD_COLS_COMPACT = "[@container_(min-width:34rem)]:grid-cols-[minmax(0,1.1fr)_minmax(0,1.6fr)_minmax(0,0.8fr)]";
+const COMPACT_CELL = "col-span-full min-w-0 [@container_(min-width:34rem)]:col-span-1";
+
 /** The picker's own field rails. */
 export function pickerFieldsGridClass(withFavorites: boolean, withHarness = true, withMode = true): string {
-	if (!withHarness) return `grid gap-3 grid-cols-1 ${withMode ? FIELD_COLS_WITHOUT_HARNESS : ""}`;
+	if (!withHarness) return `grid gap-3 grid-cols-1 ${withMode ? FIELD_COLS_WITHOUT_HARNESS : FIELD_COLS_COMPACT}`;
 	if (!withMode) return `grid gap-3 grid-cols-1 ${withFavorites ? FIELD_COLS_FAVORITES_WITHOUT_MODE : FIELD_COLS_WITHOUT_MODE}`;
 	return `grid gap-3 grid-cols-1 ${withFavorites ? FIELD_COLS_WITH_FAVORITES : FIELD_COLS}`;
 }
@@ -672,6 +676,8 @@ function AgentConfigPicker({
 		? "text-xs text-fg-3 block mb-1"
 		: "text-xs text-fg-3 block mb-1 [@container_(min-width:34rem)]:sr-only";
 
+	const compact = !showHarness && !showMode;
+
 	return (
 		<div className={`[container-type:inline-size] ${className}`}>
 			<div className={pickerFieldsGridClass(showFavorites, showHarness, showMode)}>
@@ -844,6 +850,7 @@ function AgentConfigPicker({
 						launch={launch}
 						preview={autoPreview}
 						labelClass="text-xs text-fg-3 block mb-1"
+						className={compact ? COMPACT_CELL : undefined}
 						onSignIn={harnessSignIn.open}
 						onPick={(nextAccountId, model) => {
 							setPendingModel(null);
@@ -857,8 +864,8 @@ function AgentConfigPicker({
 				)}
 
 				{wantsEffort && (
-					<div className="col-span-full min-w-0 flex items-center gap-2">
-						<label htmlFor={`${idPrefix}-effort`} className="text-xs text-fg-3 shrink-0">
+					<div className={compact ? COMPACT_CELL : "col-span-full min-w-0 flex items-center gap-2"}>
+						<label htmlFor={`${idPrefix}-effort`} className={compact ? labelClass : "text-xs text-fg-3 shrink-0"}>
 							{t("harness.effort")}
 						</label>
 						<div className="min-w-0 flex-1">
