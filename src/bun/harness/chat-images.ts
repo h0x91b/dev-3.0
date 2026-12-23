@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { CHAT_IMAGE_REF, chatImageLabel } from "../../shared/harness-chat-images";
 import { type HarnessPromptImage, MAX_PROMPT_IMAGES } from "../../shared/harness-conversation";
 import { checkPromptImages } from "./prompt-images";
+import { readStoredImage, storedImageOf } from "./stored-images";
 import { findHarnessSessionFile, headOf, linesFromEnd, parseLine } from "./transcript";
 import type { ExtensionFactory } from "./turn";
 
@@ -50,9 +51,11 @@ export async function readChatImages(dir: string, sessionId: string, refs: reado
 			if (head.type === "message" && head.role === "user") {
 				const content = parseLine(line)?.message?.content;
 				for (const block of Array.isArray(content) ? (content as Block[]) : []) {
-					if (block?.type !== "image" || typeof block.data !== "string") continue;
-					const ref = chatImageRef(block.data);
-					if (wanted.includes(ref)) found.set(ref, { data: block.data, mimeType: String(block.mimeType) });
+					const stored = storedImageOf(block);
+					const data = stored ? readStoredImage(dir, stored) : block?.data;
+					if (block?.type !== "image" || typeof data !== "string") continue;
+					const ref = chatImageRef(data);
+					if (wanted.includes(ref)) found.set(ref, { data, mimeType: String(block.mimeType) });
 				}
 			}
 			if (parent === null || found.size === wanted.length) break;

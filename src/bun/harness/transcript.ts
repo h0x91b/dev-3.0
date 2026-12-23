@@ -17,6 +17,7 @@ import { LIMITS_ENTRY_TYPE, STAMP_ENTRY_TYPE, STYLE_ENTRY_TYPE } from "./meter";
 import { QUESTION_NOTE_TYPE, storedQuestionNote } from "./question-note";
 import { SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
 import { failureOf } from "./provider-auth";
+import { readStoredImage, STORED_IMAGE_KEY, storedImageOf } from "./stored-images";
 import { readThinkingTimes, type ThinkingTimes } from "./thinking-times";
 import { clipMiddle, clipToolArgs, fitTranscriptBudget, THINKING_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "./tool-view";
 
@@ -67,7 +68,7 @@ export function textOf(content: unknown): string {
 	if (typeof content === "string") return content;
 	if (!Array.isArray(content)) return "";
 	return content
-		.filter((block): block is { type: "text"; text: string } => block?.type === "text" && typeof block.text === "string")
+		.filter((block): block is { type: "text"; text: string } => block?.type === "text" && typeof block.text === "string" && !storedImageOf(block))
 		.map((block) => block.text)
 		.join("\n\n");
 }
@@ -229,11 +230,22 @@ const dropImageData = (_match: string, head: string) => `${head}"data":""`;
 // Only a user's attachment shows its size; a tool result's image is never named, so its head is not decoded.
 const USER_LINE = '"role":"user"';
 
+/** A stored image as the image it is, its bytes left in the file: what a reader of the line sees after the base64 cut. */
+function withStoredImagesNamed(entry: SessionEntry): SessionEntry {
+	const content = entry.message?.content;
+	if (!Array.isArray(content)) return entry;
+	const named = content.map((block) => {
+		const image = storedImageOf(block);
+		return image ? { type: "image", mimeType: image.mimeType, data: "", [IMAGE_FACTS]: image, [STORED_IMAGE_KEY]: image } : block;
+	});
+	return { ...entry, message: { ...entry.message, content: named } };
+}
+
 export function parseLine(line: Line, withoutImageData = false): SessionEntry | null {
 	try {
 		const text = line.whole().toString("utf8");
 		const entry = JSON.parse(withoutImageData ? text.replace(IMAGE_DATA, text.includes(USER_LINE) ? cutImageData : dropImageData) : text) as SessionEntry;
-		return entry && typeof entry.type === "string" ? entry : null;
+		return entry && typeof entry.type === "string" ? (text.includes(`"${STORED_IMAGE_KEY}"`) ? withStoredImagesNamed(entry) : entry) : null;
 	} catch {
 		// A torn last line: the write in progress, or a crash mid-write.
 		return null;
@@ -773,8 +785,10 @@ export async function readUserMessageImage(dir: string, sessionId: string, entry
 		if (head.type !== "message" || message?.role !== "user" || !Array.isArray(message.content)) return null;
 		const image = (message.content as { type?: unknown; data?: unknown; mimeType?: unknown }[]).filter((block) => block?.type === "image")[index];
 		const mimeType = image?.mimeType;
-		if (typeof image?.data !== "string" || typeof mimeType !== "string" || !(HARNESS_PROMPT_IMAGE_TYPES as readonly string[]).includes(mimeType)) return null;
-		return `data:${mimeType};base64,${image.data}`;
+		const stored = storedImageOf(image);
+		const data = stored ? readStoredImage(dir, stored) : image?.data;
+		if (typeof data !== "string" || typeof mimeType !== "string" || !(HARNESS_PROMPT_IMAGE_TYPES as readonly string[]).includes(mimeType)) return null;
+		return `data:${mimeType};base64,${data}`;
 	}
 	return null;
 }
