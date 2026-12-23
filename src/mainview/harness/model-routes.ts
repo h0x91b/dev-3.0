@@ -151,7 +151,7 @@ export function supersededKeys(rows: readonly ModelEntry[]): Set<string> {
 }
 
 /** Numbers accounts with one label, whatever else differs: streamer mode blurs the emails that would tell them apart. */
-export function accountOrdinal(accounts: readonly HarnessComposerAccount[], account: HarnessComposerAccount): number | null {
+export function accountOrdinal<T extends { id: string; label: string }>(accounts: readonly T[], account: T): number | null {
 	const twins = accounts.filter((other) => other.label === account.label);
 	return twins.length > 1 ? twins.findIndex((other) => other.id === account.id) + 1 : null;
 }

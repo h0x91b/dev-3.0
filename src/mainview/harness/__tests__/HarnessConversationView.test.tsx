@@ -5997,7 +5997,7 @@ describe("subagents beside the turn", () => {
 	const cards = () => screen.queryAllByTestId("harness-subagent").map((node) => [node.dataset.subagentId, node.dataset.state]);
 
 	it("moves each child from the strip to one card, in the order they end, with the draft and focus kept", async () => {
-		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-1", subagents: { active: [1, 2, 3, 4, 5].map((n) => active(n)), results: [] } }));
+		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-1", subagents: { active: [1, 2, 3, 4, 5].map((n) => active(n)), results: [], restarted: [] } }));
 		renderView();
 		await waitFor(() => expect(strip()).toHaveLength(5));
 		fireEvent.change(input(), { target: { value: "half written" } });
@@ -6015,10 +6015,20 @@ describe("subagents beside the turn", () => {
 		expect(document.activeElement).toBe(input());
 	});
 
+	it("shows the user's Restart as their own row, and marks its result as asked", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({
+			messages: [{ id: "u1", at: "2026-12-23T10:00:00.000Z", role: "user", text: "", parts: [ended(1, { error: "402" }, "error")] }, { id: "u2", at: "2026-12-23T10:01:00.000Z", role: "user", text: "", parts: [{ kind: "subagent-restart", subagentId: "run-1:sub:1", handle: "s1", label: "task 1", role: "worker" }] }],
+			subagents: { active: [], results: [], restarted: ["run-1:sub:1"] },
+		}));
+		renderView();
+		expect(await screen.findByTestId("harness-subagent-restart")).toHaveTextContent("You asked to restart a subagent");
+		expect(screen.getByTestId("harness-subagent-restart-button")).toHaveTextContent("Restart sent");
+	});
+
 	it("shows a result once whether the running turn, the wake prompt or a stored message tells it", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({
 			messages: [{ id: "u1", at: "2026-12-23T10:00:00.000Z", role: "user", text: "", parts: [ended(1)] }],
-			subagents: { active: [], results: [ended(1), ended(2)] },
+			subagents: { active: [], results: [ended(1), ended(2)], restarted: [] },
 		}));
 		renderView();
 		await waitFor(() => expect(cards()).toEqual([["run-1:sub:1", "done"], ["run-1:sub:2", "done"]]));
@@ -6030,10 +6040,10 @@ describe("subagents beside the turn", () => {
 
 	it("keeps the strip when the parent's turn ends, and docks a child's approval with no turn running", async () => {
 		const approval = { id: "ap1", at: "2026-12-23T10:00:00.000Z", expired: false, live: { until: "2026-12-23T10:05:00.000Z" }, subagent: { id: "run-1:sub:1", label: "task 1" }, calls: [{ toolCallId: "x1", toolName: "bash", title: "bash", detail: "rm -rf build", truncated: false }] };
-		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-1", subagents: { active: [active(1, { state: "approval" })], results: [] } }));
+		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-1", subagents: { active: [active(1, { state: "approval" })], results: [], restarted: [] } }));
 		renderView();
 		await waitFor(() => expect(strip()).toEqual(["task 1"]));
-		request.getHarnessConversation.mockResolvedValue(conversation({ approval: approval as unknown as HarnessConversation["approval"], subagents: { active: [active(1, { state: "approval" })], results: [] } }));
+		request.getHarnessConversation.mockResolvedValue(conversation({ approval: approval as unknown as HarnessConversation["approval"], subagents: { active: [active(1, { state: "approval" })], results: [], restarted: [] } }));
 		push({ kind: "turn-ended", runId: "run-1", outcome: "settled" } as unknown as EventBody);
 		expect(await screen.findByTestId("harness-approval-subagent")).toHaveTextContent("task 1");
 		expect(strip()).toEqual(["task 1"]);

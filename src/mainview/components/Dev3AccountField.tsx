@@ -108,13 +108,15 @@ export interface Dev3AccountFieldProps {
 	launch: Dev3Launch;
 	preview: HarnessAutoPreview | null;
 	labelClass: string;
+	/** Its place in the fields' grid; a line of its own unless given. */
+	className?: string;
 	/** `model` is how the picked account keys the model; absent while none is picked. */
 	onPick: (accountId: string, model: HarnessModelRef | null) => void;
 	onSignIn: (account: HarnessComposerAccount | null) => void;
 }
 
 /** The account a dev3 launch runs on, scoped to its model: which sign-in pays, how, and what is left on it. */
-export default function Dev3AccountField({ id, launch, preview, labelClass, onPick, onSignIn }: Dev3AccountFieldProps) {
+export default function Dev3AccountField({ id, launch, preview, labelClass, className = "col-span-full min-w-0", onPick, onSignIn }: Dev3AccountFieldProps) {
 	const t = useT();
 	const [anchor, setAnchor] = useState<DOMRect | null>(null);
 	const buttonRef = useRef<HTMLButtonElement>(null);
@@ -132,7 +134,7 @@ export default function Dev3AccountField({ id, launch, preview, labelClass, onPi
 	const usage = !auto && route?.billing === "subscription" ? preview?.accounts.find((item) => item.accountId === route.account.id) : undefined;
 	const signInFix = problem === "no-account" || problem === "signed-out" || problem === "nobody-serves";
 	return (
-		<div className="col-span-full min-w-0" data-testid="dev3-account-field">
+		<div className={className} data-testid="dev3-account-field">
 			<label id={`${id}-label`} htmlFor={id} className={labelClass}>{t("launch.account")}</label>
 			<button
 				id={id}

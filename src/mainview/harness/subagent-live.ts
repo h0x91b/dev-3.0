@@ -2,6 +2,7 @@
  * What the pushes said about each subagent (H9), for its details: a store of its own, fed by one window
  * listener installed at import, so a child that starts before anything shows it is not missed.
  */
+import type { HarnessSubagentRole } from "../../shared/harness-subagent-roles";
 import { useSyncExternalStore } from "react";
 import type { HarnessActiveSubagent, HarnessConversationEvent, HarnessSubagentUsage, HarnessToolResult, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import { HARNESS_EVENT } from "./useHarnessConversation";
@@ -18,7 +19,7 @@ export interface SubagentLive {
 	subagentId: string;
 	runId: string;
 	label: string;
-	role: "worker" | "scout";
+	role: HarnessSubagentRole;
 	model: string | null;
 	modelLabel: string | null;
 	task: string;
@@ -69,7 +70,7 @@ function childrenOf(key: string): Map<string, SubagentLive> {
 /** The children a read of the conversation says are at work: one whose start this window missed is followed from here on. */
 export function joinSubagents(projectId: string, taskId: string, active: readonly HarnessActiveSubagent[]): void {
 	const known = tasks.get(taskKey(projectId, taskId));
-	const missed = active.filter((child) => child.state !== "queued" && !known?.has(child.subagentId));
+	const missed = active.filter((child) => child.state !== "queued" && child.state !== "setup" && !known?.has(child.subagentId));
 	if (missed.length === 0) return;
 	const children = childrenOf(taskKey(projectId, taskId));
 	for (const { subagentId, label, role, model, modelLabel, task } of missed) children.set(subagentId, { subagentId, runId: "", label, role, model, modelLabel, task, tools: [], joined: true });

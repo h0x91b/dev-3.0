@@ -1,5 +1,5 @@
 import { HarnessIcon } from "./HarnessIcon";
-import { memo, useCallback, useContext, useEffect, useId, useState } from "react";
+import { Fragment, memo, useCallback, useContext, useEffect, useId, useState } from "react";
 import { ToolAbortRunContext } from "./AbortToolButton";
 import { SUBAGENT_TOOL } from "../../shared/harness-conversation";
 import { visibleApprovalText } from "../../shared/visible-text";
@@ -13,7 +13,11 @@ import { OpenToolsContext, ToolCard, type ToolCardProps, type ToolState } from "
 import { childItemId, InlineToolsContext, ItemScopeContext, itemPanelId, openHarnessItem, publishHarnessItem, scopedItemId, subagentItemId, useItemInFront, useItemTabOpen, useItemTabsAvailable } from "./item-tabs";
 import { SMALL_ACTION, SMALL_ACTION_MARK } from "./small-action";
 import { SubagentStateMark } from "./SubagentStateMark";
+import { effortLabelKey } from "./effort-labels";
+import { RestartSubagentButton } from "./RestartSubagentButton";
 import { StopSubagentButton } from "./StopSubagentButton";
+import { ROLE_NAME, RouteProblemText } from "./subagent-roles";
+import { isSubagentRole, type SubagentRoute } from "../../shared/harness-subagent-roles";
 import { useSubagentLive, type SubagentLiveTool } from "./subagent-live";
 import { SUBAGENT_STATE } from "./subagent-words";
 
@@ -24,6 +28,8 @@ export interface SubagentCardProps extends ToolCardProps {
 	phase?: HarnessSubagentState;
 	/** Another dev3 runs it: it cannot be stopped from here. */
 	elsewhere?: boolean;
+	/** Who runs it, once that is settled. */
+	route?: SubagentRoute;
 	/** Its result, as a message of its own. */
 	part?: HarnessSubagentPart;
 }
@@ -44,6 +50,9 @@ const VERDICT_WORD = {
 	failed: "harnessSubagent.failed",
 	"no-result": "harness.toolNoResult",
 } as const satisfies Record<Verdict, TranslationKey>;
+
+/** Ends the user may want done after all. One they stopped, or whose role they gave to nobody, is their own word. */
+const RESTARTABLE: ReadonlySet<Verdict> = new Set(["failed", "timed-out", "interrupted"]);
 
 /** How a finished child is named to a screen reader. */
 export const subagentEndWord = (part: HarnessSubagentPart): TranslationKey => VERDICT_WORD[verdictOf(part.subagent.outcome, part.stopCause, "done", false)];
@@ -144,7 +153,7 @@ function joinedTools(stored: StoredTool[] | null, live: SubagentLiveTool[]): (St
 }
 
 /** Everything the card and its details show about one child, live or stored; `wantSteps` reads its stored steps. */
-function useSubagentView({ id, args, result, state, projectId, taskId, subagentId: childId, phase, elsewhere, part }: SubagentCardProps, wantSteps: (cardKey: string) => boolean) {
+function useSubagentView({ id, args, result, state, projectId, taskId, subagentId: childId, phase, elsewhere, route, part }: SubagentCardProps, wantSteps: (cardKey: string) => boolean) {
 	const t = useT();
 	const summary = part?.subagent ?? result?.subagent;
 	const subagentId = summary?.subagentId ?? childId;
@@ -153,12 +162,14 @@ function useSubagentView({ id, args, result, state, projectId, taskId, subagentI
 	const cardKey = childId ?? (id || summary?.cardId || subagentId || "");
 	const working = !summary && (live ? !live.end : phase !== undefined);
 	const verdict = verdictOf(summary?.outcome ?? live?.end?.outcome, part?.stopCause, state, working);
-	const { steps: stored, retry } = useStoredSteps(projectId, taskId, phase === "queued" ? undefined : subagentId, summary?.entryId, wantSteps(cardKey) && (!live || live.joined === true));
+	const { steps: stored, retry } = useStoredSteps(projectId, taskId, phase === "queued" || phase === "setup" ? undefined : subagentId, summary?.entryId, wantSteps(cardKey) && (!live || live.joined === true));
 	const liveTools = live && !live.joined ? live.tools : null;
 	const messages = stored?.status === "ready" ? stored.transcript.messages : null;
 	const storedTools = messages?.flatMap((message) => (message.role === "assistant" ? message.blocks.filter((block): block is StoredTool => block.kind === "tool") : [])) ?? null;
 	const tools = liveTools ?? (live && (storedTools || live.tools.length > 0) ? joinedTools(storedTools, live.tools) : storedTools);
 	const asked = messages?.find((message) => message.role === "user");
+	const shownRoute = summary?.route ?? route;
+	const model = summary?.model ?? live?.model ?? (shownRoute ? `${shownRoute.model.provider}/${shownRoute.model.id}` : null);
 	return {
 		summary,
 		subagentId,
@@ -169,9 +180,10 @@ function useSubagentView({ id, args, result, state, projectId, taskId, subagentI
 		phase: verdict === "running" ? phase : undefined,
 		stoppable: verdict === "running" && phase !== undefined && !elsewhere,
 		label: summary?.label ?? live?.label ?? (typeof args.label === "string" && args.label ? args.label : t("harnessSubagent.kind")),
-		role: summary?.role ?? live?.role ?? (args.role === "scout" ? "scout" : "worker"),
-		model: summary?.model ?? live?.model ?? null,
-		modelName: subagentModelName(summary?.modelLabel ?? live?.modelLabel, summary?.model ?? live?.model),
+		role: summary?.role ?? live?.role ?? (isSubagentRole(args.role) ? args.role : "worker"),
+		route: shownRoute,
+		model,
+		modelName: subagentModelName(summary?.modelLabel ?? live?.modelLabel ?? shownRoute?.modelLabel, model),
 		task: live?.task || (typeof args.task === "string" ? args.task : "") || (asked?.role === "user" ? asked.text : ""),
 		usage: summary?.usage ?? live?.end?.usage,
 		durationMs: summary?.durationMs ?? live?.end?.durationMs,
@@ -182,7 +194,9 @@ function useSubagentView({ id, args, result, state, projectId, taskId, subagentI
 		// The stored count when the host kept one; else what the live pushes or the loaded steps show.
 		toolCount: summary?.toolCalls ?? tools?.length ?? null,
 		answer: part ? part.answer.trim() : result?.text ? subagentAnswer(result.text) : "",
-		error: part?.error,
+		// What a stopped one says is for its agent.
+		problem: verdict === "stopped" ? undefined : summary?.problem,
+		error: verdict === "stopped" ? undefined : part?.error,
 	};
 }
 
@@ -226,7 +240,7 @@ function SubagentHeadline({ view, trailing, facts = true }: { view: SubagentView
 					{phase ? <SubagentStateMark state={phase} /> : <VerdictMark verdict={verdict} />}
 					{word}
 				</span>
-				{role === "scout" && <span className="shrink-0 rounded-full bg-raised px-1.5 text-micro text-fg-3 max-sm:sr-only">{t("harnessSubagent.readOnly")}</span>}
+				{role !== "worker" && <span className="shrink-0 rounded-full bg-raised px-1.5 text-micro text-fg-3 max-sm:sr-only">{t("harnessSubagent.readOnly")}</span>}
 				{facts && <SubagentMeta view={view} />}
 				{trailing}
 			</span>
@@ -234,10 +248,39 @@ function SubagentHeadline({ view, trailing, facts = true }: { view: SubagentView
 	);
 }
 
-/** What the child was asked, its model, its own tool calls and its answer. */
-function SubagentBody({ view, projectId, taskId, fill = false }: { view: SubagentView; projectId: string; taskId: string; fill?: boolean }) {
+/** Who did the work: the role the agent asked for, and what the user chose for it. */
+function SubagentFacts({ view }: { view: SubagentView }) {
 	const t = useT();
-	const { summary, cardKey, verdict, model, task, stored, retry, liveTools, tools, answer, error, usage, durationMs, runId, subagentId } = view;
+	const { role, route, model, modelName, usage, durationMs } = view;
+	const rows: [TranslationKey, React.ReactNode][] = [["subagentRoles.detailRole", t(ROLE_NAME[role])]];
+	if (model) rows.push(["subagentRoles.detailModel", <>{modelName}{modelName !== model && <span className="text-fg-3"> ({model})</span>}</>]);
+	if (route) {
+		rows.push(["subagentRoles.detailAccount", <><span className="streamer-private">{route.accountLabel}</span>{route.auto && ` · ${t("subagentRoles.auto")}`}{route.from === "attempt" && <span className="text-fg-3"> · {t("subagentRoles.detailAttempt")}</span>}</>]);
+		rows.push(["harness.effort", route.thinkingLevel ? t(effortLabelKey(route.thinkingLevel)) : t("harness.effortDefault")]);
+	}
+	if (usage && durationMs !== undefined) rows.push(["subagentRoles.detailUsage", <UsageLine usage={usage} durationMs={durationMs} />]);
+	return (
+		<dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs" data-testid="harness-subagent-facts">
+			{rows.map(([name, value]) => (
+				<Fragment key={name}>
+					<dt className="text-fg-3">{t(name)}</dt>
+					<dd className="min-w-0 break-words text-fg-2">{value}</dd>
+				</Fragment>
+			))}
+		</dl>
+	);
+}
+
+/** Why it ended without its answer: in the user's language when no account could run it, else the provider's own words. */
+function SubagentFailure({ view: { problem, error } }: { view: SubagentView }) {
+	if (!problem && !error) return null;
+	return <p className="min-w-0 whitespace-pre-wrap break-words text-xs text-danger-strong" data-testid="harness-subagent-error">{problem ? <RouteProblemText problem={problem} /> : error}</p>;
+}
+
+/** What the child was asked, who did it, its own tool calls and its answer. */
+function SubagentBody({ view, projectId, taskId, fill = false, showFailure = true }: { view: SubagentView; projectId: string; taskId: string; fill?: boolean; showFailure?: boolean }) {
+	const t = useT();
+	const { summary, cardKey, verdict, task, stored, retry, liveTools, tools, answer, runId, subagentId } = view;
 	const childRunning = verdict === "running";
 	// A tab has the height for all of it; the card keeps each part short.
 	const taskBox = fill ? "" : "max-h-40 overflow-auto";
@@ -250,14 +293,9 @@ function SubagentBody({ view, projectId, taskId, fill = false }: { view: Subagen
 					<p className={`mt-1 ${taskBox} whitespace-pre-wrap break-words text-xs leading-relaxed text-fg-2`} data-testid="harness-subagent-task">{task}</p>
 				</div>
 			)}
-			{(model || (usage && durationMs !== undefined)) && (
-				<p className="flex min-w-0 flex-wrap gap-x-3 text-xs text-fg-3">
-					{model && <span>{t("harnessSubagent.model", { model })}</span>}
-					{usage && durationMs !== undefined && <UsageLine usage={usage} durationMs={durationMs} />}
-				</p>
-			)}
+			<SubagentFacts view={view} />
 			{summary && summary.notRun > 0 && <p className="text-xs text-warning-strong" data-testid="harness-subagent-not-run">{t.plural("harnessSubagent.notRun", summary.notRun)}</p>}
-			{error && <p className="whitespace-pre-wrap break-words text-xs text-danger-strong" data-testid="harness-subagent-error">{error}</p>}
+			{showFailure && <SubagentFailure view={view} />}
 			<div className="flex min-w-0 flex-col gap-1.5">
 				<h4 className="text-xs font-medium text-fg-3">{t("harnessSubagent.steps")}</h4>
 				{!tools && stored?.status === "loading" && <p className="text-xs text-fg-muted">{t("harnessSubagent.loading")}</p>}
@@ -343,8 +381,8 @@ export function subagentResultItem(part: HarnessSubagentPart, projectId: string,
 
 /** A subagent at work, as its details show it. */
 export function activeSubagentItem(child: HarnessActiveSubagent, projectId: string, taskId: string): SubagentCardProps {
-	const { subagentId, toolCallId, label, role, task, state, elsewhere } = child;
-	return { id: toolCallId, name: SUBAGENT_TOOL, args: { label, role, task }, state: "running", projectId, taskId, subagentId, phase: state, ...(elsewhere ? { elsewhere } : {}) };
+	const { subagentId, toolCallId, label, role, task, state, elsewhere, route } = child;
+	return { id: toolCallId, name: SUBAGENT_TOOL, args: { label, role, task }, state: "running", projectId, taskId, subagentId, phase: state, ...(elsewhere ? { elsewhere } : {}), ...(route ? { route } : {}) };
 }
 
 /**
@@ -392,6 +430,7 @@ export const SubagentCard = memo(function SubagentCard(props: SubagentCardProps)
 		</svg>
 	);
 	const mark = <span className={SMALL_ACTION_MARK}>{glyph}</span>;
+	const restartable = part && subagentId && RESTARTABLE.has(verdict);
 	return (
 		<section
 			className={`${HARNESS_FIT} rounded-xl text-sm ${selected ? "bg-accent/10 shadow-[0_0_0_1px_rgb(var(--accent)/0.5)]" : "bg-agent/5 shadow-[0_0_0_1px_rgb(var(--agent)/0.35)]"}`}
@@ -412,9 +451,15 @@ export const SubagentCard = memo(function SubagentCard(props: SubagentCardProps)
 			>
 				<SubagentHeadline view={view} trailing={mark} />
 			</button>
+			{restartable && (
+				<div className="flex min-w-0 flex-wrap items-center justify-end gap-2 px-3 pb-2.5 max-sm:gap-[12px]" data-testid="harness-subagent-failure">
+					<div className="line-clamp-3 min-w-0 flex-1 basis-48"><SubagentFailure view={view} /></div>
+					<RestartSubagentButton projectId={projectId} taskId={taskId} subagentId={subagentId} label={view.label} />
+				</div>
+			)}
 			{!asTab && (
 				<div id={bodyId} hidden={!open} className={open ? "flex min-w-0 flex-col gap-3 px-3 pb-3" : undefined} data-testid="harness-subagent-body">
-					{open && <SubagentBody view={view} projectId={projectId} taskId={taskId} />}
+					{open && <SubagentBody view={view} projectId={projectId} taskId={taskId} showFailure={!restartable} />}
 				</div>
 			)}
 		</section>

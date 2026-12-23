@@ -7,9 +7,13 @@ import { activeSubagentItem, formatSubagentDuration, SubagentCard, type Subagent
 import { _resetSubagentLive, applySubagentEvent, joinSubagents, MAX_ENDED, MAX_LIVE_TOOLS, subagentFor } from "../subagent-live";
 import { HARNESS_EVENT } from "../useHarnessConversation";
 import { OpenToolsContext, type ToolCardProps } from "../HarnessBlocks";
+import { RestartedSubagentsContext } from "../RestartSubagentButton";
+import type { SubagentRoute } from "../../../shared/harness-subagent-roles";
 
-const request = vi.hoisted(() => ({ getHarnessSubagentTranscript: vi.fn() }));
+const request = vi.hoisted(() => ({ getHarnessSubagentTranscript: vi.fn(), restartHarnessSubagent: vi.fn() }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
+const toasts = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn(), success: vi.fn() }));
+vi.mock("../../toast", () => ({ toast: toasts }));
 
 const ids = { projectId: "p1", taskId: "t1" };
 const usage = { input: 1200, output: 340, cacheRead: 0, cacheWrite: 0, cost: 0.5, priced: true, billing: "api" as const };
@@ -373,6 +377,90 @@ describe("SubagentCard (H9 slice 4)", () => {
 		expect(launched).toHaveTextContent("Started subagent");
 		expect(launched).toHaveTextContent("read docs");
 		expect(launched).toHaveAttribute("data-subagent-id", "run-1:sub:2");
+	});
+});
+
+const route: SubagentRoute = { accountId: "red", accountLabel: "me@example.com", model: { provider: "fake", id: "m" }, modelLabel: "Model M", thinkingLevel: "high", payment: "subscription", from: "shared" };
+const facts = () => within(screen.getByTestId("harness-subagent-facts")).getAllByRole("definition").map((node) => node.textContent);
+
+describe("SubagentCard: who did the work", () => {
+	it("names role, model, account and effort in the details, with the account masked in streamer mode", () => {
+		render(detail(working({ role: "vision", modelLabel: "Model M", route })));
+		expect(facts()).toEqual(["Vision", "Model M (fake/m)", "me@example.com", "High"]);
+		expect(screen.getByText("me@example.com")).toHaveClass("streamer-private");
+		expect(screen.getByText("Read-only")).toBeInTheDocument();
+	});
+
+	it("says Default for the model's own effort, Auto when dev3 chose the account, and that a replacement was for once", () => {
+		const { rerender } = render(detail(working({ route: { ...route, thinkingLevel: null, auto: true } })));
+		expect(facts()).toEqual(["Scout", "Model M (fake/m)", "me@example.com · Auto", "Default"]);
+		rerender(detail(working({ route: { ...route, from: "attempt" } })));
+		expect(facts()[2]).toBe("me@example.com · for this attempt only");
+	});
+
+	it("reads no steps of one whose executor is not settled, and says so", () => {
+		render(detail(working({ state: "setup", model: null })));
+		expect(screen.getByTestId("harness-subagent-verdict")).toHaveTextContent("Getting ready");
+		expect(facts()).toEqual(["Scout"]);
+		expect(request.getHarnessSubagentTranscript).not.toHaveBeenCalled();
+	});
+
+	it("shows a result from before roles had accounts with what it knows", () => {
+		render(resultCard(result()));
+		fireEvent.click(screen.getByRole("button", { expanded: false }));
+		expect(facts().slice(0, 2)).toEqual(["Worker", "m (fake/m)"]);
+	});
+});
+
+describe("SubagentCard: Restart", () => {
+	const failed = (over: Partial<HarnessSubagentPart> = {}, more: Partial<HarnessSubagentSummary> = {}) => result({ answer: "", error: "402 out of budget", ...over }, { outcome: "error", route, ...more });
+	const withRestarted = (ids: string[], part: HarnessSubagentPart) => <RestartedSubagentsContext.Provider value={ids}>{resultCard(part)}</RestartedSubagentsContext.Provider>;
+	const button = () => screen.getByTestId("harness-subagent-restart-button");
+	beforeEach(() => {
+		vi.clearAllMocks();
+		request.restartHarnessSubagent.mockResolvedValue({ restarted: true });
+	});
+
+	it("offers it with the reason on a failed, timed-out or interrupted result, without opening the card, and on no other", () => {
+		const { rerender } = render(resultCard(failed()));
+		expect(screen.getByTestId("harness-subagent-failure")).toHaveTextContent("402 out of budget");
+		expect(button()).toHaveAccessibleName("Restart subagent “scan logs”");
+		for (const part of [failed({ stopCause: "wall-deadline" }, { outcome: "aborted" }), failed({}, { outcome: "interrupted" })]) {
+			rerender(resultCard(part));
+			expect(button()).toBeInTheDocument();
+		}
+		for (const part of [result(), failed({ stopCause: "user-aborted" }, { outcome: "aborted" }), failed({}, { outcome: "aborted" })]) {
+			rerender(resultCard(part));
+			expect(screen.queryByTestId("harness-subagent-failure")).toBeNull();
+		}
+	});
+
+	it("puts why no account could run it in the user's words, not the agent's", () => {
+		render(resultCard(failed({ error: "No worker could run: its account is signed out" }, { problem: { code: "signed-out", account: "me@example.com", provider: "anthropic" } })));
+		expect(screen.getByTestId("harness-subagent-error")).toHaveTextContent("me@example.com is signed out of");
+		expect(screen.queryByText(/No worker could run/)).toBeNull();
+	});
+
+	it("sends one request for two quick clicks, and stays spent once the host has it", async () => {
+		const { rerender } = render(withRestarted([], failed()));
+		fireEvent.click(button());
+		fireEvent.click(button());
+		expect(request.restartHarnessSubagent).toHaveBeenCalledTimes(1);
+		expect(request.restartHarnessSubagent).toHaveBeenCalledWith({ ...ids, subagentId: "run-1:sub:1" });
+		await waitFor(() => expect(button()).not.toHaveAttribute("aria-disabled"));
+		rerender(withRestarted(["run-1:sub:1"], failed()));
+		expect(button()).toHaveTextContent("Restart sent");
+		fireEvent.click(button());
+		expect(request.restartHarnessSubagent).toHaveBeenCalledTimes(1);
+	});
+
+	it("says so when another window asked first, or the request fails", async () => {
+		request.restartHarnessSubagent.mockResolvedValueOnce({ restarted: false }).mockRejectedValueOnce(new Error("offline"));
+		render(withRestarted([], failed()));
+		fireEvent.click(button());
+		await waitFor(() => expect(toasts.info).toHaveBeenCalledWith("You already asked for this."));
+		fireEvent.click(button());
+		await waitFor(() => expect(toasts.error).toHaveBeenCalledWith("Couldn’t ask for a restart: offline"));
 	});
 });
 

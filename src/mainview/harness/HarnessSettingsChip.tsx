@@ -20,6 +20,8 @@ import { POPOVER_TOUCH_TARGET } from "./touch-target";
 import { ChatTextSizeControl } from "./ChatTextSizeControl";
 import { HarnessIcon } from "./HarnessIcon";
 import { McpSettingsRow } from "./McpSettingsRow";
+import { SubagentRolesModal } from "./SubagentRolesModal";
+import { SubagentRolesRow } from "./SubagentRolesRow";
 
 /** What a `/model`, `/thinking` or the Context tab asks the chip to open on; `n` changes on every ask. */
 export interface SettingsChipOpen {
@@ -73,6 +75,8 @@ interface HarnessSettingsChipProps {
 	/** What the context holds now; null when not known. */
 	contextTokens?: number | null;
 	onContextBudget?: SaveContextLimits;
+	/** The chat whose subagent roles the panel leads to; without it the row is absent. */
+	chat?: { projectId: string; taskId: string };
 	open: SettingsChipOpen | null;
 	triggerClassName?: string;
 }
@@ -82,7 +86,7 @@ interface HarnessSettingsChipProps {
  * every account, the accounts that serve the current one (`chat-model-first-picker` decision), the effort slider, the
  * permissions and the chat's text size. The usage has its own meter.
  */
-function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists, onRoute, onDefaultModel, running, disabled, onOpen, onThinkingLevel, contextBudgets, contextTokens = null, onContextBudget, open, triggerClassName = "" }: HarnessSettingsChipProps) {
+function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists, onRoute, onDefaultModel, running, disabled, onOpen, onThinkingLevel, contextBudgets, contextTokens = null, onContextBudget, chat, open, triggerClassName = "" }: HarnessSettingsChipProps) {
 	const t = useT();
 	const [view, setView] = useState<SettingsChipOpen["view"]>("main");
 	const viewRef = useRef(view);
@@ -101,6 +105,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	/** What the last account switch had to change, said until the panel closes or another switch. */
 	const [switched, setSwitched] = useState<{ effort: CarriedEffort["change"]; label: string; ordinal: number | null } | null>(null);
 	const [switching, setSwitching] = useState(false);
+	const [rolesOpen, setRolesOpen] = useState(false);
 	// A settings panel, not a menu: its buttons drill in, go back or set a value, and the panel stays open.
 	const { triggerRef, panelRef } = usePopover({
 		haspopup: "dialog",
@@ -452,6 +457,12 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 						)}
 							</>
 						)}
+						{chat && (
+							<>
+								<hr />
+								<SubagentRolesRow {...chat} opens={opens} onOpen={() => setRolesOpen(true)} />
+							</>
+						)}
 						{running && <p className="px-2.5 pb-1 text-xs leading-normal text-fg-2 text-pretty">{t("harness.settingsNextMessage")}</p>}
 						{mode && <>
 							<hr />
@@ -465,6 +476,15 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 					</div>
 				)}
 			</div>
+			{chat && rolesOpen && (
+				<SubagentRolesModal
+					{...chat}
+					onClose={() => {
+						setRolesOpen(false);
+						requestAnimationFrame(() => triggerRef.current?.focus());
+					}}
+				/>
+			)}
 		</>
 	);
 }
