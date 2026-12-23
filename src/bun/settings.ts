@@ -289,8 +289,8 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 				: undefined,
 		// Default-on toggle — only an explicit false is a stored opt-out.
 		dimInactivePanes: d.dimInactivePanes === false ? false : undefined,
-		terminalFullWidth: d.terminalFullWidth === true ? true : undefined,
 		// Default-off toggles — only an explicit true is stored.
+		terminalFullWidth: d.terminalFullWidth === true ? true : undefined,
 		paneTitles: d.paneTitles === true ? true : undefined,
 		confirmClosePane: d.confirmClosePane === true ? true : undefined,
 		shellPrompt: typeof d.shellPrompt === "string" && d.shellPrompt ? d.shellPrompt : undefined,

@@ -3,7 +3,7 @@
 
 import { useSyncExternalStore } from "react";
 import type { SplitNode } from "../shared/split-tree";
-import { patchGlobalSettings } from "./global-settings-cache";
+import { getCachedGlobalSettings, patchGlobalSettings } from "./global-settings-cache";
 
 export const TERMINAL_LINE_LIMIT = 130;
 const SHEET_BORDER_PX = 1;
@@ -17,7 +17,7 @@ export interface TerminalAreaChrome {
 export const NO_CHROME: TerminalAreaChrome = { gap: 0, paneBorder: 0 };
 
 /** Sheet width in px, right border included, that gives a canvas exactly the limit. */
-export function limitedSheetWidth(cellWidth: number, chrome: TerminalAreaChrome = NO_CHROME): number {
+export function limitedSheetWidth(cellWidth: number, chrome: TerminalAreaChrome): number {
 	let canvas = Math.ceil(TERMINAL_LINE_LIMIT * cellWidth);
 	if (Math.floor(canvas / cellWidth) < TERMINAL_LINE_LIMIT) canvas += 1;
 	// One spare pixel under a percent gap: the browser snaps a tile's width to whole pixels.
@@ -49,9 +49,12 @@ export function hasSideBySideSplit(node: SplitNode): boolean {
 // Both memories only spare a reopened terminal a second resize before the first reading lands.
 const sideBySideByTask = new Map<string, boolean>();
 
-export function lastKnownSideBySide(taskId: string, current: boolean | undefined): boolean {
-	if (current !== undefined) sideBySideByTask.set(taskId, current);
-	return current ?? sideBySideByTask.get(taskId) ?? false;
+export function lastKnownSideBySide(taskId: string): boolean {
+	return sideBySideByTask.get(taskId) ?? false;
+}
+
+export function rememberSideBySide(taskId: string, sideBySide: boolean): void {
+	sideBySideByTask.set(taskId, sideBySide);
 }
 
 let cellWidthMemory: number | null = null;
@@ -86,7 +89,8 @@ export function useTerminalFullWidth(): boolean {
 export async function saveTerminalFullWidth(next: boolean): Promise<void> {
 	setTerminalFullWidth(next);
 	const saved = await patchGlobalSettings({ terminalFullWidth: next ? true : undefined });
-	if (!saved && fullWidthPreference === next) setTerminalFullWidth(!next);
+	// The failed patch has already put the cache back.
+	if (!saved) setTerminalFullWidth(getCachedGlobalSettings()?.terminalFullWidth === true);
 }
 
 /** @internal Tests only. */

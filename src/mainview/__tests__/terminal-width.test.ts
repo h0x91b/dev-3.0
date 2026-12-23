@@ -7,6 +7,7 @@ import {
 	lastKnownSideBySide,
 	limitedSheetWidth,
 	NO_CHROME,
+	rememberSideBySide,
 	saveTerminalFullWidth,
 	terminalWidthState,
 	useTerminalFullWidth,
@@ -22,7 +23,7 @@ const base = { fullWidth: false, sideBySide: false, foreignGrid: false, cellWidt
 
 describe("terminalWidthState", () => {
 	it("limits a wide area and offers the toggle", () => {
-		expect(terminalWidthState(base)).toEqual({ toggleable: true, sheetWidth: limitedSheetWidth(8) });
+		expect(terminalWidthState(base)).toEqual({ toggleable: true, sheetWidth: limitedSheetWidth(8, NO_CHROME) });
 	});
 
 	it("keeps full width with the button when the preference says so", () => {
@@ -51,7 +52,7 @@ describe("limitedSheetWidth", () => {
 	const columns = (container: number, cell: number) => Math.floor(container / cell);
 
 	it.each(cells)("gives exactly 130 tmux columns at a %s px cell", (cell) => {
-		expect(columns(limitedSheetWidth(cell) - 1, cell)).toBe(130);
+		expect(columns(limitedSheetWidth(cell, NO_CHROME) - 1, cell)).toBe(130);
 	});
 
 	it.each(cells)("gives exactly 130 columns in a native tile at a %s px cell", (cell) => {
@@ -78,10 +79,10 @@ describe("side by side", () => {
 
 	it("remembers a task's last reading until the next one lands", () => {
 		_resetTerminalWidthForTests();
-		expect(lastKnownSideBySide("a", undefined)).toBe(false);
-		lastKnownSideBySide("a", true);
-		expect(lastKnownSideBySide("a", undefined)).toBe(true);
-		expect(lastKnownSideBySide("b", undefined)).toBe(false);
+		expect(lastKnownSideBySide("a")).toBe(false);
+		rememberSideBySide("a", true);
+		expect(lastKnownSideBySide("a")).toBe(true);
+		expect(lastKnownSideBySide("b")).toBe(false);
 	});
 });
 
@@ -99,6 +100,13 @@ describe("saveTerminalFullWidth", () => {
 		expect(api.request.saveGlobalSettings).toHaveBeenCalledWith({ terminalFullWidth: true });
 		await act(() => saveTerminalFullWidth(false));
 		expect(getCachedGlobalSettings()?.terminalFullWidth).toBeUndefined();
+	});
+
+	it("goes back to what is stored, not to the opposite of the request", async () => {
+		vi.mocked(api.request.saveGlobalSettings).mockRejectedValue(new Error("nope"));
+		const { result } = renderHook(() => useTerminalFullWidth());
+		await act(() => saveTerminalFullWidth(false));
+		expect(result.current).toBe(false);
 	});
 
 	it("rolls back when the save fails", async () => {

@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within, renderHook } from "@testing-library/react";
 import { plainTaskLinks } from "../components/TaskSeqLink";
 import userEvent from "@testing-library/user-event";
 import { agentRequestsHeldForInput, holdUnsolicitedDialogsForViewer } from "../unsolicited-dialog-turn";
@@ -300,6 +300,7 @@ import type { Project } from "../../shared/types";
 import { setAgentTrafficEnabledForTests, syncAgentTrafficFromGlobalSettings } from "../agent-traffic-flag";
 import { OPEN_AGENT_TRAFFIC_LOG_EVENT, openAgentTrafficLog } from "../agent-traffic-events";
 import { RPC_STATUS_EVENT } from "../diagnostics";
+import { useTerminalFullWidth } from "../terminal-width";
 import { installTaskPanelBuiltins } from "../task-panels/__tests__/install-builtins";
 import { LAUNCH_REQUESTED_EVENT, type LaunchRequestedDetail } from "../utils/moveTaskToStatus";
 
@@ -659,6 +660,23 @@ describe("App keyboard shortcuts", () => {
 			const saved = vi.mocked(api.request.saveGlobalSettings).mock.calls.map((c) => c[0]);
 			expect(saved.some((s) => s.defaultConfigId === "claude-auto")).toBe(false);
 			expect(saved[saved.length - 1]).toEqual({ ...stored, helpModeDiscovered: true });
+		});
+	});
+
+	describe("terminal line length", () => {
+		it("follows a settings push from another window", async () => {
+			const preference = renderHook(() => useTerminalFullWidth());
+			await renderApp();
+			const push = (terminalFullWidth?: boolean) => act(() => {
+				window.dispatchEvent(new CustomEvent("rpc:globalSettingsUpdated", {
+					detail: { defaultAgentId: "builtin-claude", defaultConfigId: "claude-default", taskSortOrder: "oldest-first", updateChannel: "stable", terminalFullWidth },
+				}));
+			});
+
+			push(true);
+			expect(preference.result.current).toBe(true);
+			push();
+			expect(preference.result.current).toBe(false);
 		});
 	});
 

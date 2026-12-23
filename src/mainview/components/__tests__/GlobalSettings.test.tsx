@@ -1042,6 +1042,26 @@ describe("GlobalSettings", () => {
 		});
 	});
 
+	describe("terminal line length", () => {
+		it("saves the switch in both directions", async () => {
+			setupMocks();
+			const user = userEvent.setup();
+			renderGlobalSettings("terminal");
+			await waitForLoad();
+			const toggle = screen.getByRole("switch", { name: "Limit terminal line length" });
+			const saved = () => mockedApi.request.saveGlobalSettings.mock.lastCall?.[0].terminalFullWidth;
+			expect(toggle).toHaveAttribute("aria-checked", "true");
+
+			await user.click(toggle);
+			expect(saved()).toBe(true);
+			expect(toggle).toHaveAttribute("aria-checked", "false");
+
+			await user.click(toggle);
+			expect(saved()).toBeUndefined();
+			expect(toggle).toHaveAttribute("aria-checked", "true");
+		});
+	});
+
 	describe("category navigation and search", () => {
 		it("shows one category page at a time", async () => {
 			setupMocks();

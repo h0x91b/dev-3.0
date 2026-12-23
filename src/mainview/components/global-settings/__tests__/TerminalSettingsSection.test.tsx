@@ -131,11 +131,6 @@ describe("TerminalSettingsSection — pane dimming", () => {
 		expect(screen.getByRole("switch", { name: "Dim inactive panes" })).toHaveAttribute("aria-checked", "true");
 	});
 
-	it("reads the line limit as on for an install that never touched it", () => {
-		renderDimming(undefined);
-		expect(screen.getByRole("switch", { name: "Limit terminal line length" })).toHaveAttribute("aria-checked", "true");
-	});
-
 	it("switches dimming off", async () => {
 		const { onDimInactivePanesToggle } = renderDimming(undefined);
 		await userEvent.click(screen.getByRole("switch", { name: "Dim inactive panes" }));
@@ -148,6 +143,32 @@ describe("TerminalSettingsSection — pane dimming", () => {
 		expect(toggle).toHaveAttribute("aria-checked", "false");
 		await userEvent.click(toggle);
 		expect(onDimInactivePanesToggle).toHaveBeenCalledWith(true);
+	});
+});
+
+describe("TerminalSettingsSection — line length limit", () => {
+	function renderLimit(terminalFullWidth: boolean | undefined) {
+		const onTerminalLineLimitToggle = vi.fn();
+		render(
+			<I18nProvider>
+				<DimHarness value={undefined} onToggle={vi.fn()} terminalFullWidth={terminalFullWidth} onTerminalLineLimitToggle={onTerminalLineLimitToggle} />
+			</I18nProvider>,
+		);
+		return { toggle: screen.getByRole("switch", { name: "Limit terminal line length" }), onTerminalLineLimitToggle };
+	}
+
+	it("reads as on for an install that never touched it, and switches off", async () => {
+		const { toggle, onTerminalLineLimitToggle } = renderLimit(undefined);
+		expect(toggle).toHaveAttribute("aria-checked", "true");
+		await userEvent.click(toggle);
+		expect(onTerminalLineLimitToggle).toHaveBeenCalledWith(false);
+	});
+
+	it("switches the limit back on", async () => {
+		const { toggle, onTerminalLineLimitToggle } = renderLimit(true);
+		expect(toggle).toHaveAttribute("aria-checked", "false");
+		await userEvent.click(toggle);
+		expect(onTerminalLineLimitToggle).toHaveBeenCalledWith(true);
 	});
 });
 
@@ -185,7 +206,9 @@ describe("TerminalSettingsSection — pane title bars and close confirmation", (
 	});
 });
 
-function DimHarness({ value, onToggle, paneTitles, onPaneTitlesToggle, confirmClosePane, onConfirmClosePaneToggle }: {
+function DimHarness({ value, onToggle, terminalFullWidth, onTerminalLineLimitToggle, paneTitles, onPaneTitlesToggle, confirmClosePane, onConfirmClosePaneToggle }: {
+	terminalFullWidth?: boolean;
+	onTerminalLineLimitToggle?: (limited: boolean) => void;
 	value: boolean | undefined;
 	onToggle: (enabled: boolean) => void;
 	paneTitles?: boolean;
@@ -210,8 +233,8 @@ function DimHarness({ value, onToggle, paneTitles, onPaneTitlesToggle, confirmCl
 			onTerminalPathOpenModeChange={vi.fn()}
 			onTerminalShellChange={vi.fn()}
 			onDimInactivePanesToggle={onToggle}
-			terminalFullWidth={undefined}
-			onTerminalLineLimitToggle={vi.fn()}
+			terminalFullWidth={terminalFullWidth}
+			onTerminalLineLimitToggle={onTerminalLineLimitToggle ?? vi.fn()}
 			paneTitles={paneTitles}
 			confirmClosePane={confirmClosePane}
 			onPaneTitlesToggle={onPaneTitlesToggle ?? vi.fn()}

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, act } from "@testing-library/react";
+import { render, screen, waitFor, act, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
 import TaskTerminal from "../TaskTerminal";
@@ -6,7 +6,8 @@ import { I18nProvider } from "../../i18n";
 import { api } from "../../rpc";
 import { syncGlobalSettingsCache } from "../../global-settings-cache";
 import { notifyTmuxWindowsChanged } from "../../terminal-window-nav";
-import { _resetTerminalWidthForTests, limitedSheetWidth } from "../../terminal-width";
+import { _resetTerminalWidthForTests, limitedSheetWidth, NO_CHROME } from "../../terminal-width";
+import { runPaneAction } from "../../pane-state-bus";
 import { createSplitTree, serializeSplitTree, splitPane, type SplitOrientation } from "../../../shared/split-tree";
 import type { Project, Task, TmuxWindowEntry } from "../../../shared/types";
 import type { TaskPaneState } from "../../../shared/task-panes";
@@ -18,6 +19,7 @@ vi.mock("../../rpc", () => ({
 			getPtyUrl: vi.fn(),
 			getPanePtyUrl: vi.fn(),
 			taskPaneState: vi.fn(),
+			taskPaneAction: vi.fn(),
 			tmuxWindowNavigate: vi.fn(),
 			saveGlobalSettings: vi.fn(),
 			getGlobalSettings: vi.fn(),
@@ -26,14 +28,33 @@ vi.mock("../../rpc", () => ({
 	isElectrobun: false,
 }));
 
-const view = { mounts: 0, report: null as null | ((m: TerminalFitMetrics) => void) };
+type FakeViewProps = {
+	ptyUrl: string;
+	onFitMetrics?: (metrics: TerminalFitMetrics) => void;
+	onReady?: (handle: unknown) => void;
+	maxColumns?: number;
+	onSessionLost?: () => void;
+};
+
+const view = {
+	mounts: 0,
+	report: null as null | ((metrics: TerminalFitMetrics) => void),
+	reports: new Map<string, (metrics: TerminalFitMetrics) => void>(),
+	maxColumns: undefined as number | undefined,
+	sessionLost: new Map<string, () => void>(),
+	dropFiles: vi.fn(),
+};
 
 vi.mock("../../TerminalView", () => ({
-	default: function FakeTerminalView({ onFitMetrics }: { onFitMetrics?: (m: TerminalFitMetrics) => void }) {
+	default: function FakeTerminalView({ ptyUrl, onFitMetrics, onReady, maxColumns, onSessionLost }: FakeViewProps) {
 		view.report = onFitMetrics ?? null;
+		view.maxColumns = maxColumns;
+		if (onFitMetrics) view.reports.set(ptyUrl, onFitMetrics);
+		if (onSessionLost) view.sessionLost.set(ptyUrl, onSessionLost);
 		useEffect(() => {
 			view.mounts += 1;
 			onFitMetrics?.({ cellWidth: 8, foreignGrid: false });
+			onReady?.({ dropFiles: view.dropFiles, focus: vi.fn() });
 		}, []);
 		return <div data-testid="terminal-view" />;
 	},
@@ -95,7 +116,7 @@ function renderTask(backend: "tmux" | "native" = "tmux") {
 }
 
 const sheet = () => screen.getByTestId("terminal-width-sheet");
-const LIMIT_PX = `${limitedSheetWidth(8)}px`;
+const LIMIT_PX = `${limitedSheetWidth(8, NO_CHROME)}px`;
 
 beforeEach(() => {
 	vi.clearAllMocks();
@@ -103,8 +124,10 @@ beforeEach(() => {
 	syncGlobalSettingsCache({} as never);
 	areaWidth = 3000;
 	view.mounts = 0;
+	view.reports.clear();
+	view.sessionLost.clear();
 	vi.mocked(api.request.getPtyUrl).mockResolvedValue({ url: "ws://localhost:1?session=x" });
-	vi.mocked(api.request.getPanePtyUrl).mockResolvedValue({ url: "ws://localhost:1?session=x~p" });
+	vi.mocked(api.request.getPanePtyUrl).mockImplementation(({ paneId }) => Promise.resolve({ url: paneId }));
 	vi.mocked(api.request.tmuxWindowNavigate).mockResolvedValue({ windows: [windowEntry(false)] });
 });
 
@@ -115,13 +138,17 @@ describe("TaskTerminal line-length limit (tmux)", () => {
 		const button = await screen.findByRole("button", { name: "Full width" });
 		expect(sheet().style.maxWidth).toBe(LIMIT_PX);
 		expect(sheet().className).toContain("border-e border-edge");
+		expect(button).toHaveAttribute("aria-pressed", "false");
 
 		await user.click(button);
+		// One label for both states: the button never changes its size.
+		expect(screen.getByRole("button", { name: "Full width", pressed: true })).toBe(button);
 		expect(sheet().style.maxWidth).toBe("");
 		expect(sheet().className).not.toContain("border-e");
 		expect(api.request.saveGlobalSettings).toHaveBeenCalledWith({ terminalFullWidth: true });
 
-		await user.click(screen.getByRole("button", { name: "Limit width" }));
+		await user.click(button);
+		expect(button).toHaveAttribute("aria-pressed", "false");
 		expect(sheet().style.maxWidth).toBe(LIMIT_PX);
 		expect(view.mounts).toBe(1);
 	});
@@ -136,6 +163,48 @@ describe("TaskTerminal line-length limit (tmux)", () => {
 		await waitFor(() => expect(sheet().style.maxWidth).toBe(""));
 		expect(screen.queryByRole("button", { name: "Full width" })).toBeNull();
 		expect(view.mounts).toBe(1);
+	});
+
+	it("caps the view at 130 columns while limited, also under a foreign grid", async () => {
+		const user = userEvent.setup();
+		const id = renderTask();
+		await screen.findByRole("button", { name: "Full width" });
+		expect(view.maxColumns).toBe(130);
+		act(() => view.report?.({ cellWidth: 8, foreignGrid: true }));
+		expect(view.maxColumns).toBe(130);
+		act(() => view.report?.({ cellWidth: 8, foreignGrid: false }));
+
+		await user.click(screen.getByRole("button", { name: "Full width" }));
+		expect(view.maxColumns).toBeUndefined();
+		await user.click(screen.getByRole("button", { name: "Full width" }));
+
+		vi.mocked(api.request.tmuxWindowNavigate).mockResolvedValue({ windows: [windowEntry(true)] });
+		act(() => notifyTmuxWindowsChanged(id));
+		await waitFor(() => expect(view.maxColumns).toBeUndefined());
+	});
+
+	it("hands a drop beside the sheet to the terminal", async () => {
+		renderTask();
+		await screen.findByRole("button", { name: "Full width" });
+		const area = screen.getByTestId("terminal-width-area");
+		const file = new File(["a"], "a.txt");
+
+		// false = the browser default was prevented.
+		expect(fireEvent.dragOver(area)).toBe(false);
+		expect(fireEvent.drop(area, { dataTransfer: { files: [file] } })).toBe(false);
+		expect(view.dropFiles).toHaveBeenCalledWith([file]);
+
+		view.dropFiles.mockClear();
+		fireEvent.drop(screen.getByTestId("terminal-view"), { dataTransfer: { files: [file] } });
+		expect(view.dropFiles).not.toHaveBeenCalled();
+	});
+
+	it("swallows a drop beside the sheet while no terminal is ready", async () => {
+		vi.mocked(api.request.getPtyUrl).mockReturnValue(new Promise(() => {}));
+		renderTask();
+		const area = await screen.findByTestId("terminal-width-area");
+		expect(fireEvent.drop(area, { dataTransfer: { files: [new File(["a"], "a.txt")] } })).toBe(false);
+		expect(view.dropFiles).not.toHaveBeenCalled();
 	});
 
 	it("never clips another viewer's grid", async () => {
@@ -154,7 +223,7 @@ describe("TaskTerminal line-length limit (tmux)", () => {
 		await screen.findByTestId("terminal-view");
 		await waitFor(() => expect(api.request.tmuxWindowNavigate).toHaveBeenCalled());
 		expect(sheet().style.maxWidth).toBe("");
-		expect(screen.queryByRole("button", { name: /width/i })).toBeNull();
+		expect(screen.queryByRole("button", { name: "Full width" })).toBeNull();
 	});
 });
 
@@ -165,6 +234,32 @@ describe("TaskTerminal line-length limit (native)", () => {
 		vi.mocked(api.request.taskPaneState).mockResolvedValue(nativeState("vertical"));
 		renderTask("native");
 		await waitFor(() => expect(sheet().style.maxWidth).toBe(NATIVE_PX));
+	});
+
+	it("ignores an unmounted observer beside a zoomed pane", async () => {
+		vi.mocked(api.request.taskPaneState).mockResolvedValue(nativeState("vertical"));
+		vi.mocked(api.request.taskPaneAction).mockResolvedValue(nativeState("vertical", true));
+		const id = renderTask("native");
+		await waitFor(() => expect(view.reports.has("pane-2")).toBe(true));
+		act(() => view.reports.get("pane-2")?.({ cellWidth: 8, foreignGrid: true }));
+		expect(sheet().style.maxWidth).toBe("");
+
+		await act(() => runPaneAction(id, { kind: "zoom", mode: "on" }));
+		expect(sheet().style.maxWidth).toBe(`${limitedSheetWidth(8, { gap: 0, paneBorder: 2 })}px`);
+	});
+
+	it.each([["exited", false], ["lost", true]])("ignores the last report of a pane that is %s", async (_how, lost) => {
+		const state = nativeState("vertical");
+		vi.mocked(api.request.taskPaneState).mockResolvedValue(state);
+		vi.mocked(api.request.taskPaneAction).mockResolvedValue({ ...state, panes: state.panes.map((pane) => ({ ...pane, alive: pane.paneId !== "pane-2" })) });
+		const id = renderTask("native");
+		await waitFor(() => expect(view.reports.has("pane-2")).toBe(true));
+		act(() => view.reports.get("pane-2")?.({ cellWidth: 8, foreignGrid: true }));
+		expect(sheet().style.maxWidth).toBe("");
+
+		if (lost) act(() => view.sessionLost.get("pane-2")?.());
+		else await act(() => runPaneAction(id, { kind: "focus", paneId: "pane-1" }));
+		expect(sheet().style.maxWidth).toBe(NATIVE_PX);
 	});
 
 	it.each([["tiled", false], ["zoomed", true]])("keeps side-by-side panes at full width when %s", async (_name, zoomed) => {

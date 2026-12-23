@@ -27,7 +27,7 @@ import MobileWindowCarousel from "./MobileWindowCarousel";
 import TerminalWindowNav from "./TerminalWindowNav";
 import TerminalWidthFrame, { TerminalWidthToggle } from "./TerminalWidthFrame";
 import { useTerminalWidthLimit } from "../hooks/useTerminalWidthLimit";
-import { hasSideBySideSplit, lastKnownSideBySide, NO_CHROME } from "../terminal-width";
+import { hasSideBySideSplit, NO_CHROME } from "../terminal-width";
 import PaneZoomBadge from "./PaneZoomBadge";
 import ClosePanePicker from "./ClosePanePicker";
 import NativeViewerBar from "./NativeViewerBar";
@@ -43,7 +43,7 @@ import ResumeAccountPicker, { savedResumeAccount } from "./ResumeAccountPicker";
 import { CAROUSEL_MAX_WIDTH } from "./MobileBoardCarousel";
 import { isElectrobun } from "../rpc";
 import { isTouchPrimary } from "../utils/platform";
-import type { TaskPaneState } from "../../shared/task-panes";
+import type { TaskPaneInfo, TaskPaneState } from "../../shared/task-panes";
 import { focusPane, getPaneRects, restoreSplitTree, serializeSplitTree, setSplitRatio, type SplitDirection } from "../../shared/split-tree";
 import NativePaneDividers from "./NativePaneDividers";
 import { publishNativePaneFocus } from "../native-pane-focus";
@@ -268,11 +268,16 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 	// reconnecting viewer all agree on which pane is zoomed.
 	const zoomedPane = nativePanes.length > 1 ? nativePaneState?.zoomedPaneId ?? null : null;
 	const [tmuxSideBySide, setTmuxSideBySide] = useState<boolean>();
+	/** Such a pane shows the "exited" screen in place of its terminal. */
+	const isExitedPane = (pane: TaskPaneInfo) => pane.alive === false || gonePaneIds.has(pane.paneId);
 	const width = useTerminalWidthLimit({
+		taskId,
 		// A zoomed side-by-side layout still counts: zoom must never make a pane narrower.
-		sideBySide: lastKnownSideBySide(taskId, isNative ? (parsedTree ? hasSideBySideSplit(parsedTree.root) : undefined) : tmuxSideBySide),
+		sideBySide: isNative ? (parsedTree ? hasSideBySideSplit(parsedTree.root) : undefined) : tmuxSideBySide,
 		chrome: isNative ? { gap: zoomedPane ? 0 : PANE_GAP, paneBorder: PANE_BORDER_PX } : NO_CHROME,
-		liveKeys: isNative ? nativePanes.map((p) => p.paneId) : [TMUX_VIEW],
+		liveKeys: isNative
+			? nativePanes.filter((pane) => (!zoomedPane || pane.paneId === zoomedPane) && !isExitedPane(pane)).map((pane) => pane.paneId)
+			: [TMUX_VIEW],
 	});
 
 	// Pane ids seen in the previous pane-state frame, so the next one can tell a
@@ -1195,7 +1200,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 			// when the coordinator reports it dead and when this viewer could not
 			// attach, so every viewer lands on the same state rather than one of them
 			// staring at a live-looking canvas.
-			if (paneInfo && (paneInfo.alive === false || gonePaneIds.has(paneId))) {
+			if (paneInfo && isExitedPane(paneInfo)) {
 				const paneIndex = (paneInfo.index ?? 0) + 1;
 				return (
 					<div className="h-full w-full flex flex-col items-center justify-center gap-3 bg-raised">
@@ -1230,6 +1235,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 							onSessionLost={() => markPaneGone(paneId)}
 							onFocusDirection={(direction) => handleFocusDirection(paneId, direction)}
 							onFitMetrics={(metrics) => width.reportFit(paneId, metrics)}
+							maxColumns={width.maxColumns}
 							touchComposeMode={touchInput && !rawMode}
 							onScrolledIntoHistory={scrollSignalFor(paneId)}
 						/>
@@ -1336,7 +1342,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 						onTakeControl={() => paneHandlesRef.current.get(focusPaneId)?.claimWriter()}
 					/>
 				)}
-				<TerminalWidthFrame areaRef={width.areaRef} sheetWidth={width.sheetWidth}>
+				<TerminalWidthFrame areaRef={width.areaRef} sheetWidth={width.sheetWidth} onDropFiles={(files) => focusedPaneHandle?.dropFiles(files)}>
 					{zoomedPane ? (
 						// Zoom mode: render only the focused pane.
 						<div className="relative isolate flex-1 min-h-0 overflow-hidden">
@@ -1445,6 +1451,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 			onNativeStatus={handleNativeStatus}
 			onSessionUnknown={reregisterTmuxSession}
 			onFitMetrics={(metrics) => width.reportFit(TMUX_VIEW, metrics)}
+			maxColumns={narrow ? undefined : width.maxColumns}
 			touchComposeMode={touchInput && !rawMode}
 			onScrolledIntoHistory={scrollSignalFor(TMUX_VIEW)}
 		/>
@@ -1494,7 +1501,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 					onSideBySide={setTmuxSideBySide}
 					toolbarEnd={width.toggleable ? <TerminalWidthToggle taskId={taskId} fullWidth={width.fullWidth} /> : null}
 				>
-					<TerminalWidthFrame areaRef={width.areaRef} sheetWidth={width.sheetWidth}>
+					<TerminalWidthFrame areaRef={width.areaRef} sheetWidth={width.sheetWidth} onDropFiles={(files) => termHandle?.dropFiles(files)}>
 						<div className="relative isolate flex-1 min-h-0 overflow-hidden">
 							{completionOverlay}
 							{terminalArea}

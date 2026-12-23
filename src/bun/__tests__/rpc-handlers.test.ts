@@ -21099,7 +21099,7 @@ describe("handlers.tmuxWindowNavigate", () => {
 		mockLayouts([lay(row("@1", "1", "a", HOST, { layout }))]);
 		const res = await handlers.tmuxWindowNavigate({ taskId: TASK_ID });
 		expect(res.windows[0].sideBySide).toBe(sideBySide);
-		expect(calls().find((a) => a.includes("list-windows"))?.join(" ")).toContain("#{window_layout}");
+		expect(calls().find((argv) => argv.includes("list-windows"))?.join(" ")).toContain("#{window_layout}");
 	});
 
 	it("step next: selects the next window then re-reads", async () => {

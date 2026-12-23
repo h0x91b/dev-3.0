@@ -62,6 +62,7 @@ function makeHandle(): TerminalHandle {
 		blur: vi.fn(),
 	claimWriter: vi.fn(),
 		scrollToBottom: vi.fn(),
+		dropFiles: vi.fn(),
 	};
 }
 
