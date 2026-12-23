@@ -831,13 +831,6 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		[persistSettingChange],
 	);
 
-	const handleLeanProtocolToggle = useCallback(
-		(enabled: boolean) => {
-			persistSettingChange({ leanAgentProtocol: enabled });
-		},
-		[persistSettingChange],
-	);
-
 	const handleHarnessResponseStyleChange = useCallback(
 		(level: HarnessResponseStyle) => {
 			persistSettingChange({ harnessResponseStyle: level });
@@ -1146,7 +1139,6 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		handleFocusModeToggle,
 		handleFreezeDiagnosticsToggle,
 		handleInstallDev3Cli,
-		handleLeanProtocolToggle,
 		handleHarnessResponseStyleChange,
 		handleHarnessAutoCopyToggle,
 		handleLogRetentionChange,

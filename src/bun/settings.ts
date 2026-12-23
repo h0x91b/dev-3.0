@@ -358,7 +358,6 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 		autoCleanupTaskHistory: d.autoCleanupTaskHistory === false ? false : undefined,
 		// 30 days is the default and stays absent; anything but a day count or "forever" falls back to it.
 		logRetentionDays: sanitizeLogRetention(d.logRetentionDays),
-		leanAgentProtocol: d.leanAgentProtocol === true ? true : undefined,
 		// Default-off local diagnostics — only an explicit true is a stored opt-in.
 		freezeDiagnosticsEnabled: d.freezeDiagnosticsEnabled === true ? true : undefined,
 		// Default-off local comparison; a hand edit of settings.json is the only way on for now.

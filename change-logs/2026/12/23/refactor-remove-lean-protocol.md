@@ -1,0 +1,1 @@
+Remove the "Lean agent protocol" setting and the `DEV3_LEAN_PROTOCOL` variable. It was an opt-in experiment that was never shown to work as well as the full protocol, so every agent now gets the full protocol at launch; an old setting is ignored.

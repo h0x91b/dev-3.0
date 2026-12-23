@@ -831,7 +831,7 @@ async function getLastRoute(): Promise<{ route: string | null }> {
 	return { route };
 }
 
-async function getAppVersion(): Promise<{ version: string; channel: string; buildChannel: string; leanProtocolForcedByEnv: boolean }> {
+async function getAppVersion(): Promise<{ version: string; channel: string; buildChannel: string }> {
 	log.info("-> getAppVersion");
 	const local = await updater.getLocalVersion();
 	const settings = await loadSettings();
@@ -839,7 +839,6 @@ async function getAppVersion(): Promise<{ version: string; channel: string; buil
 		version: local.version,
 		channel: settings.updateChannel,
 		buildChannel: local.channel,
-		leanProtocolForcedByEnv: process.env.DEV3_LEAN_PROTOCOL === "1",
 	};
 	log.info("<- getAppVersion", result);
 	return result;

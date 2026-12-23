@@ -425,7 +425,6 @@ describe("saveSettings", () => {
 			harnessAutoCopySelection: false,
 			autoCleanupTaskHistory: false,
 			logRetentionDays: 730,
-			leanAgentProtocol: true,
 			claudeLifecycleShadow: true,
 			agentTrafficExperiment: "1",
 			lowBatteryEnabled: true,

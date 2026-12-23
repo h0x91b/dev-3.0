@@ -10,7 +10,7 @@ import {
 	responseStyleInstruction,
 	responseStyleReminder,
 } from "../../../shared/harness-response-style";
-import { harnessSkillBodyFor, leanSkillBodyFor, skillBodyFor, type SkillFamily } from "../../../shared/agent-skill-content";
+import { harnessSkillBodyFor, skillBodyFor, type SkillFamily } from "../../../shared/agent-skill-content";
 
 type Handler = (event: unknown, ctx: unknown) => unknown;
 
@@ -84,7 +84,7 @@ describe("the response style levels", () => {
 	it("reaches no terminal agent: their bodies never mention inline blocks or a response style", () => {
 		const families: SkillFamily[] = ["claude", "codex", "omp", "pi", "agy", "generic"];
 		for (const family of families) {
-			for (const body of [skillBodyFor(family, "worktree"), skillBodyFor(family, "shared-folder"), leanSkillBodyFor(family, "worktree")]) {
+			for (const body of [skillBodyFor(family, "worktree"), skillBodyFor(family, "shared-folder")]) {
 				expect(body).not.toContain("## Inline UI blocks");
 				expect(body).not.toContain("## Inline charts and diagrams");
 				expect(body).not.toContain("dev3-charts");

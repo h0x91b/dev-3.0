@@ -1,3 +1,5 @@
+> Superseded on 2026-12-23 by `decisions/2026/12/23/remove-lean-protocol.md`: the toggle, the setting and `DEV3_LEAN_PROTOCOL` were removed.
+
 # Lean protocol as a Settings toggle
 
 ## Context

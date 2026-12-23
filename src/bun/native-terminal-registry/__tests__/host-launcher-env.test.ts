@@ -31,7 +31,6 @@ const RUNTIME = {
 const LAUNCH_WIRING = {
 	DEV3_TASK_ID: "task-a",
 	DEV3_PORT2: "17749",
-	DEV3_LEAN_PROTOCOL: "1",
 	DEV3_DEV_SERVER: "web",
 	DEV3_ARTIFACT_TEMPLATE: "off",
 	DEV3_ARTIFACT_TEMPLATE_DIR: "/projects/a/.dev3/artifact",
