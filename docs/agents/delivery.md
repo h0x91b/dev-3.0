@@ -12,7 +12,7 @@ The repo belongs to the personal `h0x91b` account and the maintainer's machine h
 
 ## Opening a PR
 
-`dev3 pr create --title "..." --description "..."` pushes the branch, opens the PR through `gh`, targets the task's own base branch and ends the description with the deep link back to the task. Never hand-write that footer. A missing or logged-out `gh` exits `23` before anything is pushed. Long body: `--description @<file>`. Use `gh` directly only for a flag `dev3 pr` does not pass through; reads (`gh pr view`, `diff`, `checks`) are fine.
+`dev3 pr create --title "..." --description "..."` pushes the branch, opens the PR through `gh`, targets the task's own base branch and ends the description with the deep link back to the task. Never hand-write that footer. A missing or logged-out `gh` exits `23` before anything is pushed. Long body: `--description @<file>`, or `--description -` to read stdin. Use `gh` directly only for a flag `dev3 pr` does not pass through; reads (`gh pr view`, `diff`, `checks`) are fine.
 
 Rebase on the live base before `dev3 pr create` and before any push of a PR branch: `git fetch origin main && git rebase origin/main`. Then repeat the local gate: a rebase pulls in code no earlier run saw.
 

@@ -1605,11 +1605,12 @@ const COMMANDS: CommandHelp[] = [
 		subcommands: [
 			{
 				name: "create",
-				usage: 'dev3 pr create --title "..." [--description "..."] [--base <branch>] [--draft] [--assignee <login>] [--auto-merge[=squash|merge|rebase]]',
+				usage: 'dev3 pr create --title "..." [--description "..." | --description -] [--base <branch>] [--draft] [--assignee <login>] [--auto-merge[=squash|merge|rebase]]',
 				summary: "Push the current branch and open a pull request for it in one step.",
 				details: [
 					"--title <text>        Pull request title (required).",
-					"--description <text>  Pull request body (optional); @file and - work as everywhere else.",
+					"--description <text>  Pull request body (optional); @file reads a file, - reads stdin.",
+					"                      An empty stdin or a terminal exits 3 before anything is pushed.",
 					"--base <branch>       Target branch. Defaults to the base branch the task was created",
 					"                      from, so a project whose base is not the repo default still gets",
 					"                      the right target; outside a task worktree gh's default is used.",
