@@ -84,6 +84,7 @@ import { batchParts, pastedTextOf, splitComposedPrompt, withUserParts } from "./
 import { checkPromptPastes, composePrompt } from "./prompt-pastes";
 import { HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn, type HarnessTaskTurn } from "./run-turn";
 import { type Lease, type RestartGate, restartGate, RestartSealedError } from "../restart-gate";
+import { chatWorkKey } from "../../shared/restart-wait";
 import { type HarnessAccount, HarnessUnavailableError } from "./runner";
 import { agentExtensionFailure, failedAgentExtension, NO_AGENT_EXTENSIONS, turnAgentExtensions, type TurnAgentExtensions } from "./trusted-tier";
 import type { ActiveAgentExtension } from "../extensions";
@@ -660,7 +661,7 @@ export class HarnessConversations {
 
 	/** One lease key per conversation: a background chat is its own, in whichever project. */
 	private workKey(projectId: string, taskId: string): string {
-		return `harness:${projectId}:${taskId}`;
+		return chatWorkKey(projectId, taskId);
 	}
 
 	/** Refused while the restart runs: the queue goes again if the restart fails, or at the next boot if it does not. */

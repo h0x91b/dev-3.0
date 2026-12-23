@@ -21348,6 +21348,24 @@ describe("handlers.getUpdateRestartContext", () => {
 
 		expect(result.workingTasks).toBe(2);
 	});
+
+	it("leaves out dev3 Agent work, which it lists as chats instead", async () => {
+		const { restartGate } = await import("../restart-gate");
+		restartGate.resetForTests();
+		vi.mocked(data.loadProjects).mockResolvedValue([makeProject()]);
+		vi.mocked(data.loadVirtualProjects).mockResolvedValue([]);
+		vi.mocked(data.loadTasks).mockResolvedValue([
+			makeTask({ id: "terminal", status: "in-progress" }),
+			makeTask({ id: "own", status: "in-progress", agentId: "builtin-dev3" }),
+			makeTask({ id: "led-by-chat", status: "in-progress", primaryChatId: "c1" }),
+		]);
+		const turn = restartGate.admit("harness:proj-1:led-by-chat_chat_c1");
+		const delivery = restartGate.hold("pane-turn:terminal:%1");
+
+		expect(await handlers.getUpdateRestartContext()).toMatchObject({ workingTasks: 1, chats: [{ projectId: "proj-1", taskId: "led-by-chat", chatId: "c1" }] });
+		turn?.release();
+		delivery.release();
+	});
 });
 
 describe("handlers.rendererHeartbeat", () => {

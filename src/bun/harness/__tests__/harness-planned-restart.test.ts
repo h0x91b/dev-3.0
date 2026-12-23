@@ -110,11 +110,11 @@ describe("planned chat restart", () => {
 		const gate = new RestartGate({ now: Date.now, stuckMs: 1000,
 			untilQuiet: () => held && guard === "typing" ? 1000 : 0,
 			draftsHeld: () => held && guard === "draft" ? 1 : 0 });
-		let first = gate.admit("a")!;
-		const slow = gate.admit("b")!;
+		let first = gate.admit("harness:p:a")!;
+		const slow = gate.admit("harness:p:b")!;
 		const perform = vi.fn(async () => ({ restarting: true }));
 		gate.requestRestart({ source: "update", perform });
-		const thaw = vi.fn(() => { first = gate.hold("a"); });
+		const thaw = vi.fn(() => { first = gate.hold("harness:p:a"); });
 		gate.pauseBatch(first, vi.fn(), thaw);
 		held = true;
 		vi.advanceTimersByTime(1000);
@@ -130,14 +130,14 @@ describe("planned chat restart", () => {
 
 	it("a failed durable write prevents the updater and restores every lease", async () => {
 		const gate = new RestartGate();
-		const first = gate.admit("a")!;
-		const second = gate.admit("b")!;
+		const first = gate.admit("harness:p:a")!;
+		const second = gate.admit("harness:p:b")!;
 		const perform = vi.fn(async () => ({ restarting: true }));
 		gate.requestRestart({ source: "update", perform });
 		const commit = vi.fn();
-		gate.pauseBatch(first, commit, () => gate.hold("a"));
+		gate.pauseBatch(first, commit, () => gate.hold("harness:p:a"));
 		expect(commit).not.toHaveBeenCalled();
-		gate.pauseBatch(second, () => { throw new Error("disk full"); }, () => gate.hold("b"));
+		gate.pauseBatch(second, () => { throw new Error("disk full"); }, () => gate.hold("harness:p:b"));
 		await Promise.resolve();
 		expect(commit).toHaveBeenCalledOnce();
 		expect(perform).not.toHaveBeenCalled();
