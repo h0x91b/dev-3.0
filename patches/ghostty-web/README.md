@@ -4,7 +4,7 @@ The local `ghostty-web-0.4.0-dev3.2.tgz` preserves the published 0.4.0 JavaScrip
 
 The original core assumes newly allocated pages contain zeros. Zig's freestanding WASM allocator can return dirty freed memory, including during reflow inside the first terminal. `page-zeroing.patch` clears both allocation paths even in ReleaseSmall. See [the decision record](../../decisions/2026/10/25/zero-reused-terminal-wasm-pages.md) for proof level, alternatives and remaining uncertainty.
 
-The original core also multiplies a page's columns by its rows in 16 bits. Past 65535 cells the count wraps and the page is laid out too small, so a resize corrupts memory. `page-cell-count.patch` widens both multiplications. During a resize it also grows a full page from the old page's size instead of its own, so the page may not grow and rows are lost. `reflow-capacity.patch` corrects that; see [the decision record](../../decisions/2026/12/23/terminal-page-cell-count-overflow.md).
+The original core also multiplies a page's columns by its rows in 16 bits. Past 65535 cells the count wraps and the page is laid out too small, so a resize corrupts memory. `page-cell-count.patch` widens both multiplications. During a resize the original core also grows a full page from the old page's size instead of its own, so the page may not grow and rows are lost. `reflow-capacity.patch` corrects that; see [the decision record](../../decisions/2026/12/23/terminal-page-cell-count-overflow.md).
 
 ## Rebuild and verify
 
