@@ -17,14 +17,6 @@
 	background: rgb(var(--surface-elevated));
 }
 .raised-action:disabled { box-shadow: none; }
-/* The one main action beside them: the kit primary's fill with the same lift. */
-.raised-action.raised-action-primary, :where([data-theme="light"]) .raised-action.raised-action-primary {
-	border-color: rgb(var(--accent-fill));
-	background: rgb(var(--accent-fill));
-	box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.22), var(--raised-lift);
-	color: #fff;
-}
-.raised-action.raised-action-primary:disabled { box-shadow: none; }
 @media (hover: hover) {
 	.raised-action:not(:disabled):hover {
 		border-color: rgb(var(--accent) / 0.75);
@@ -43,14 +35,6 @@
 	background: color-mix(in srgb, rgb(var(--accent)) 18%, rgb(var(--surface-elevated)));
 	box-shadow: none;
 	transform: scale(0.96);
-}
-@media (hover: hover) {
-	.raised-action.raised-action-primary:not(:disabled):hover { background: rgb(var(--accent-fill-hover)); }
-}
-.raised-action.raised-action-primary:not(:disabled):is(:hover, :active) { border-color: rgb(var(--accent-fill)); }
-.raised-action.raised-action-primary:not(:disabled):active {
-	background: rgb(var(--accent-fill-hover));
-	box-shadow: none;
 }
 @media (pointer: coarse) {
 	.raised-action { min-height: 44px; }

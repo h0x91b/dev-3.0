@@ -185,8 +185,9 @@ function useSubagentView({ id, args, result, state, projectId, taskId, subagentI
 		model,
 		modelName: subagentModelName(summary?.modelLabel ?? live?.modelLabel ?? shownRoute?.modelLabel, model),
 		task: live?.task || (typeof args.task === "string" ? args.task : "") || (asked?.role === "user" ? asked.text : ""),
-		usage: summary?.usage ?? live?.end?.usage,
-		durationMs: summary?.durationMs ?? live?.end?.durationMs,
+		// Nobody ran it: there is no time or usage to show.
+		usage: summary?.problem ? undefined : (summary?.usage ?? live?.end?.usage),
+		durationMs: summary?.problem ? undefined : (summary?.durationMs ?? live?.end?.durationMs),
 		stored,
 		retry,
 		liveTools,
