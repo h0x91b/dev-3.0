@@ -1708,7 +1708,7 @@ describe("TaskCard", () => {
 			await user.click(screen.getByText("Agent is Working"));
 
 			await waitFor(() => {
-				expect(vi.mocked(toast.error)).toHaveBeenCalledWith(expect.stringContaining("second"), { taskId: "t1" });
+				expect(vi.mocked(toast.error)).toHaveBeenCalledWith(expect.stringContaining("second"), { taskId: "t1", projectId: "p1" });
 			});
 		});
 

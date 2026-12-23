@@ -1014,7 +1014,7 @@ export function getDefaultEnvForAgent(agent: CodingAgent, config?: AgentConfigur
  *  on. Only Claude's adapter reads the option — other agents ignore it. */
 function applyStatusLineOption(
 	options: CommandOptions | undefined,
-	settings: { agentRateLimitTracking?: boolean; statusLineShowAccount?: boolean },
+	settings: { agentRateLimitTracking?: boolean; statusLineShowAccount?: boolean; statusLineHideUsage?: boolean },
 	bedrockProfile: { resolvedBedrockProfile?: string | null; bedrockProfileMissing?: string },
 	launchEnv: Record<string, string>,
 	worktreePath: string | undefined,
@@ -1024,7 +1024,8 @@ function applyStatusLineOption(
 	// awsAuthRefresh: flag settings outrank every settings file, so ours would shadow it.
 	const awsSsoRefresh = !!bedrockProfile.resolvedBedrockProfile && !bedrockProfile.bedrockProfileMissing
 		&& !claudeSettingsSetAwsAuthRefresh(launchEnv, worktreePath);
-	const settingsFile = ensureClaudeStatusLineSettings(includeStatusLine, awsSsoRefresh, settings.statusLineShowAccount === true);
+	const segment = settings.statusLineHideUsage ? "hidden" : settings.statusLineShowAccount ? "account" : "usage";
+	const settingsFile = ensureClaudeStatusLineSettings(includeStatusLine, awsSsoRefresh, segment);
 	if (!settingsFile) return options;
 	return { ...options, statuslineSettingsFile: settingsFile };
 }

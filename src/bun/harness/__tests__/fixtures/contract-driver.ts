@@ -1707,6 +1707,133 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { turns, days: [day(midnight - 1), day(midnight)], stamps, shown: JSON.stringify((await readHarnessTranscript(sessionDir, "coordinator")).messages) };
 	},
 
+	/**
+	 * Working updates on real requests. The scripted agent says what each case needs; its commands set the worker's clock,
+	 * so ten silent minutes take none. Per case: every request's own meter line, and each request whole.
+	 */
+	async "working-updates"() {
+		type Step = { calls: { name: string; args: unknown }[]; think?: string; say?: string } | { text: string } | { status: number };
+		let script: Step[] = [];
+		const provider = startFakeOpenAI({ bashReply: async () => script.shift() ?? { text: "UNSCRIPTED" } });
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(provider.baseUrl));
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry: { baseDelayMs: 1 }, compaction: { keepRecentTokens: 1 } }));
+		const clock = join(agentDir, "test-clock");
+		let now = Date.parse("2026-12-22T10:00:00.000Z");
+		const pass = (seconds: number) => writeFileSync(clock, String((now += seconds * 1_000)));
+		/** The next command of the script takes this long. The script is laid out ahead, so its times add up in order. */
+		let at = 0;
+		const bash = (seconds = 0, echo = "ok") => {
+			at += seconds;
+			return { name: "bash", args: { command: `printf %s ${now + at * 1_000} > '${clock}'; echo ${echo}` } };
+		};
+		const works = (seconds = 0, count = 1): Step => ({ think: "PRIVATE-THOUGHT", calls: Array.from({ length: count }, (_, index) => bash(index ? 0 : seconds)) });
+		const says = (say: string, seconds = 0): Step => ({ say, calls: [bash(seconds)] });
+		const start = () => spawnWorker({}, {}, undefined, resolve(import.meta.dir, "clock-worker.ts"));
+		let worker = start();
+		const cadence = { batches: 6, ms: 75_000 };
+		const turns: Record<string, { outcome: string; left: number; raw: string[][]; lines: string[] }[]> = {};
+		const turn = async (sessionId: string, steps: () => Step[], extra: Partial<HarnessTurnRequest> = {}, hooks: { confirmSeconds?: number; confirms?: number; askSeconds?: number; during?: Parameters<typeof observe>[2]; apart?: true } = {}) => {
+			pass(1);
+			at = 0;
+			script = steps();
+			let confirmed = 0;
+			const from = provider.requests.length;
+			const req = request({ sessionId, prompt: `go ${sessionId}`, progress: cadence, ...extra });
+			const confirm = (message: HarnessConfirmMessage) => {
+				if (message.type !== "confirm" || confirmed++ >= (hooks.confirms ?? Number.POSITIVE_INFINITY)) return;
+				pass(hooks.confirmSeconds ?? 0);
+				worker.answerConfirm(req.runId, { confirmId: message.confirmId, argsHashes: message.calls.map((call) => call.argsHash), run: true });
+			};
+			const ask = async (): Promise<HarnessAskReply> => {
+				pass(hooks.askSeconds ?? 0);
+				return { ok: true, status: "answered", questionId: "q", answer: "yes" } as HarnessAskReply;
+			};
+			const observed = await observe(worker, req, hooks.during, undefined, confirm, undefined, ask);
+			now = existsSync(clock) ? Math.max(now, Number(readFileSync(clock, "utf8"))) : now;
+			const sent = provider.requests.slice(from).filter((r) => r.meters.length > 0);
+			if (!hooks.apart) (turns[sessionId] ??= []).push({ outcome: observed.result.outcome, left: script.length, raw: sent.map((r) => r.raw), lines: sent.map((r) => r.meters[r.meters.length - 1]) });
+			return observed;
+		};
+		const done: Step = { text: "All done." };
+		const many = (count: number, each = () => works()) => Array.from({ length: count }, each);
+		await turn("short", () => [works(), works(5), done]);
+		await turn("long-command", () => [says("Running the full build next; it tells whether the fix compiles.", 600), says("The build passed. Next: the parser tests."), done]);
+		await turn("ignored", () => [works(600), works(100), works(60), works(250), works(60), works(3_000), works(3_000), done]);
+		await turn("parallel", () => [...many(7, () => works(0, 3)), done]);
+		await turn("card", () => [...many(5), says('```dev3\n<div class="card">2 of 4 clips cut</div>\n```'), ...many(5), done]);
+		await turn("hidden-text", () => [...many(3, () => says("\u200b\n")), ...many(3, () => says("```dev3\n```")), done]);
+		await turn("retry", () => [works(80), { status: 503 }, works(), done]);
+		await turn("approval", () => [works(), works(), done], { approvals: true, liveConfirmMs: 60_000 }, { confirmSeconds: 600 });
+		await turn("question", () => [{ calls: [{ name: "ask_user", args: { ...FAKE_ASK_QUESTION, async: false } }] }, works(), done], {}, { askSeconds: 280 });
+		await turn("off", () => [...many(8), done], { progress: undefined });
+		await turn("discussion", () => [...many(8, () => works(100)), done], { progressReminders: false });
+		await turn("child", () => [...many(8, () => works(100)), done], { subagent: { role: "worker" } });
+		// The same chat goes on: a new message, then a new worker, then a compaction.
+		await turn("ignored", () => [works(), done]);
+		await worker.terminate();
+		worker = start();
+		await turn("ignored", () => [works(80), done]);
+		// A summary call needs whole milliseconds, which this clock never tells: it runs on the machine's own.
+		rmSync(clock);
+		const compacted = await observe(worker, request({ sessionId: "ignored", prompt: "/compact", progress: cadence, compact: {}, model: { provider: "fake", id: "fake-text" } }));
+		now = Math.max(now, Date.now());
+		await turn("ignored", () => [works(80), done]);
+		// dev3 restarts after five silent batches: the turn goes on where it was, and its first call is not the one that reminds.
+		await turn("planned", () => [...many(7), done]);
+		const file = findHarnessSessionFile(sessionDir, "planned") as string;
+		const stored = readFileSync(file, "utf8").trimEnd().split("\n");
+		const batchEnd = stored.map((line, index) => (line.includes('"role":"toolResult"') ? index : -1)).filter((index) => index >= 0)[5];
+		writeFileSync(file, `${stored.slice(0, batchEnd + 1).join("\n")}\n`);
+		await worker.terminate();
+		worker = start();
+		const point = { format: 1 as const, file: sessionDigest(file), leaf: JSON.parse(stored[batchEnd]).id as string, worktree: worktreeIdentity(worktree) as string, piVersion: chunkPiVersion(chunkPath) as string };
+		await turn("planned", () => [works(), done], { prompt: "", planned: point as HarnessTurnRequest["planned"] });
+		// The task became a coordinator: the rules leave the prompt.
+		await turn("promoted", () => [works(), done]);
+		await turn("promoted", () => [works(), done], { progress: undefined });
+		// One job with side effects, done without the protocol, with every reminder heeded, and with every one ignored.
+		type Job = { outcome: string; left: number; requests: number; later: number; parked: number; reminded: number[]; did: string[]; results: string[]; answer: string };
+		const jobs: Record<string, Job> = {};
+		const job = async (name: string, steps: (step: (did: string, seconds: number, say?: string, tail?: string) => Step) => Step[], extra: Partial<HarnessTurnRequest> = {}, hooks: Parameters<typeof turn>[3] = {}) => {
+			const log = join(agentDir, `job-${name}`);
+			const did = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : []);
+			const step = (what: string, seconds: number, say?: string, tail = ""): Step => {
+				const call = bash(seconds, what);
+				call.args.command += `; echo ${what} >> '${log}'${tail}`;
+				return { think: "PRIVATE-THOUGHT", ...(say ? { say } : {}), calls: [call] };
+			};
+			const from = provider.requests.length;
+			const observed = await turn(`job-${name}`, () => steps(step), extra, { ...hooks, apart: true });
+			const sent = provider.requests.slice(from);
+			// Long enough for a forced continuation to show up as one more request.
+			await Bun.sleep(300);
+			const stored = JSON.stringify((await readHarnessTranscript(sessionDir, `job-${name}`)).messages);
+			jobs[name] = {
+				outcome: observed.result.outcome, left: script.length, requests: sent.length, later: provider.requests.length - from - sent.length, parked: observed.result.parked?.length ?? 0,
+				reminded: sent.flatMap((r, index) => (r.meters[r.meters.length - 1]?.includes("the user has seen no update") ? [index + 1] : [])),
+				did: did(), results: observed.toolResults, answer: stored.includes("All done.") ? "All done." : "",
+			};
+		};
+		const whole = (say?: string) => (step: (did: string, seconds: number, say?: string) => Step): Step[] => [step("edit", 0), step("build", 600), step("fix", 5, say), step("verify", 100, undefined), done];
+		await job("baseline", whole(), { progress: undefined });
+		await job("heeded", whole("The build found one error; fixing it, then the tests."));
+		await job("ignored", whole());
+		const stopLog = join(agentDir, "job-stopped");
+		await job("stopped", (step) => [step("build", 600), step("fix", 0, "Fixing the error now.", "; sleep 20"), step("verify", 0), done], {}, {
+			during: async (runId) => {
+				await waitFor(() => existsSync(stopLog) && readFileSync(stopLog, "utf8").includes("fix"), "the step after the reminder");
+				worker.abort(runId, 10_000);
+			},
+		});
+		await job("waiting", (step) => [step("build", 600), step("deploy", 0, "Built. Deploying next."), done], { approvals: true, liveConfirmMs: 400 }, { confirms: 1 });
+		// A model that reports without a call ends its turn, as any reply does: dev3 forces nothing after it.
+		await job("report-only", (step) => [step("build", 600), { text: "The build is done, the fix is next." }, step("fix", 0), done]);
+		await worker.terminate();
+		provider.stop();
+		const sizes = readFileSync(findHarnessSessionFile(sessionDir, "ignored") as string, "utf8").split("\n").filter((line) => line.includes('"progress"')).length;
+		return { turns, jobs, compacted: { outcome: compacted.result.outcome, asked: compacted.requests.map((r) => r.raw.join("\n")).join("\n") }, stampsWithReminder: sizes, shown: JSON.stringify((await readHarnessTranscript(sessionDir, "ignored")).messages) };
+	},
+
 	/** H10a: the model lists its context, replaces an old tool result, is refused a stacked edit, then drops a whole exchange. */
 	async "context-edit"() {
 		const worker = spawnWorker();

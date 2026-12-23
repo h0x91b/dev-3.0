@@ -1,14 +1,15 @@
 /**
  * Where dev3's system text goes in pi's prompt. pi re-sends a whole section when any of it changes, so what changes during
- * a task, the user's profile and the task's notes, has sections of its own; the rest stays in pi's `addendum`, ahead of
+ * a task, the user's profile and the task's notes, has sections of its own, and so do the working-update rules, which only
+ * ordinary chats get and a task that becomes a coordinator loses; the rest stays in pi's `addendum`, ahead of
  * the project's instruction files. A section of ours never carries more than one source.
  */
 import type { HarnessSystemPart } from "./protocol";
-import { NOTES_SECTION, PROFILE_SECTION } from "./system-cut";
+import { NOTES_SECTION, PROFILE_SECTION, PROGRESS_SECTION } from "./system-cut";
 import type { CountedMessage } from "./context-tokens";
 import type { ExtensionFactory } from "./turn";
 
-const OWN_SECTION: Partial<Record<HarnessSystemPart["part"], string>> = { profile: PROFILE_SECTION, notes: NOTES_SECTION };
+const OWN_SECTION: Partial<Record<HarnessSystemPart["part"], string>> = { progress: PROGRESS_SECTION, profile: PROFILE_SECTION, notes: NOTES_SECTION };
 
 /** The parts pi's `addendum` holds, in order, and the text of each section of its own. */
 export function systemSections(parts: readonly HarnessSystemPart[]): { addendum: string[]; sections: Record<string, string> } {

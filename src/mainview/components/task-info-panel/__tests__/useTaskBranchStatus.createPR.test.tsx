@@ -47,7 +47,7 @@ async function createPRWithVerdict(status: AgentPromptDeliveryStatus, reason?: s
 	// `enabled: false` keeps the branch-status poll inert — this suite is only
 	// about what the user is told after the handoff.
 	const { result } = renderHook(
-		() => useTaskBranchStatus({ task, project, dispatch: vi.fn(), navigate: vi.fn(), isTaskActive: true, enabled: false }),
+		() => useTaskBranchStatus({ task, project, dispatch: vi.fn(), isTaskActive: true, enabled: false }),
 		{ wrapper },
 	);
 	await act(() => result.current.handleCreatePR(false));
@@ -76,7 +76,7 @@ describe("useTaskBranchStatus — Create PR feedback", () => {
 		createPullRequest.mockRejectedValue(new Error("boom"));
 		toastOpts.length = 0;
 		const { result } = renderHook(
-			() => useTaskBranchStatus({ task, project, dispatch: vi.fn(), navigate: vi.fn(), isTaskActive: true, enabled: false }),
+			() => useTaskBranchStatus({ task, project, dispatch: vi.fn(), isTaskActive: true, enabled: false }),
 			{ wrapper },
 		);
 		await act(() => result.current.handleCreatePR(false));
@@ -112,7 +112,7 @@ describe("useTaskBranchStatus — Create PR feedback", () => {
 		toastCalls.length = 0;
 		commitTaskViaAgent.mockResolvedValue({ delivery: { status: "not-delivered", reason: "input-occupied" } });
 		const { result } = renderHook(
-			() => useTaskBranchStatus({ task, project, dispatch: vi.fn(), navigate: vi.fn(), isTaskActive: true, enabled: false }),
+			() => useTaskBranchStatus({ task, project, dispatch: vi.fn(), isTaskActive: true, enabled: false }),
 			{ wrapper },
 		);
 		await act(() => result.current.handleCommit());
@@ -128,7 +128,7 @@ describe("useTaskBranchStatus — Create PR feedback", () => {
 		toastCalls.length = 0;
 		commitTaskViaAgent.mockResolvedValue({ delivery: { status: "held", reason: "behind-prompt" } });
 		const { result } = renderHook(
-			() => useTaskBranchStatus({ task, project, dispatch: vi.fn(), navigate: vi.fn(), isTaskActive: true, enabled: false }),
+			() => useTaskBranchStatus({ task, project, dispatch: vi.fn(), isTaskActive: true, enabled: false }),
 			{ wrapper },
 		);
 		await act(() => result.current.handleCommit());
@@ -139,7 +139,7 @@ describe("useTaskBranchStatus — Create PR feedback", () => {
 		toastCalls.length = 0;
 		createPullRequest.mockResolvedValue({ delivery: { status: "delivered" } });
 		const { result } = renderHook(
-			() => useTaskBranchStatus({ task, project, dispatch: vi.fn(), navigate: vi.fn(), isTaskActive: true, enabled: false }),
+			() => useTaskBranchStatus({ task, project, dispatch: vi.fn(), isTaskActive: true, enabled: false }),
 			{ wrapper },
 		);
 		await act(() => result.current.handleCreatePR(true));

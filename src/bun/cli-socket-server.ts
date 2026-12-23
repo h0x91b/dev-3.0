@@ -21,6 +21,7 @@ import { messageHandlers } from "./cli-socket/message-commands";
 import { paneHandlers } from "./cli-socket/pane-commands";
 import { prWatchHandlers } from "./cli-socket/pr-watch-commands";
 import { taskWatchHandlers } from "./cli-socket/task-watch-commands";
+import { globalSettingsHandlers } from "./cli-socket/global-settings-commands";
 import { projectSettingsHandlers } from "./cli-socket/project-settings-commands";
 import { log, type Handler } from "./cli-socket/shared";
 import { statsHandlers } from "./cli-socket/stats-commands";
@@ -90,6 +91,7 @@ const handlers: Record<string, Handler> = {
 	...extensionHandlers,
 	...userProfileCommandHandlers,
 	...projectSettingsHandlers,
+	...globalSettingsHandlers,
 	...liveHandlers,
 	...taskWatchMemoryHandlers,
 };

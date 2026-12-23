@@ -1146,6 +1146,7 @@ const common = {
 	"contextPanel.noMemory": "Память не загружена. Файл памяти появится здесь, когда dev3 Agent его прочитает.",
 	"contextPanel.part.piBase": "Базовый промпт pi и список инструментов",
 	"contextPanel.part.protocol": "Протокол dev3",
+	"contextPanel.part.progress": "Сообщения о ходе работы",
 	"contextPanel.part.notes": "Заметки задачи",
 	"contextPanel.part.userGlobal": "Ваш глобальный AGENTS.md",
 	"contextPanel.part.subagentPreamble": "Преамбула сабагента",

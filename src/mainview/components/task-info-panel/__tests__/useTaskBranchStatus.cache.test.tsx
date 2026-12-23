@@ -32,12 +32,11 @@ function wrapper({ children }: { children: ReactNode }) {
 }
 
 const dispatch = vi.fn();
-const navigate = vi.fn();
 
 function renderForTask(task: Task) {
 	return renderHook(
 		({ task: t }: { task: Task }) =>
-			useTaskBranchStatus({ task: t, project, dispatch, navigate, isTaskActive: true }),
+			useTaskBranchStatus({ task: t, project, dispatch, isTaskActive: true }),
 		{ wrapper, initialProps: { task } },
 	);
 }
@@ -85,7 +84,6 @@ describe("useTaskBranchStatus — stale-while-refreshing status", () => {
 					task: taskWithId("task-a"),
 					project: { ...project },
 					dispatch: vi.fn(),
-					navigate: vi.fn(),
 					isTaskActive: true,
 				}),
 			{ wrapper },

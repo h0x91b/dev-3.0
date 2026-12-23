@@ -1119,6 +1119,34 @@ const COMMANDS: CommandHelp[] = [
 		],
 	},
 	{
+		name: "settings",
+		summary: "Read and change the app-wide switches the CLI may reach.",
+		subcommands: [
+			{
+				name: "get",
+				usage: "dev3 settings get [<key>] [--json]",
+				summary: "Show the switches, or one of them (default subcommand).",
+				details: [
+					"Keys: statusLineHideUsage, statusLineShowAccount. Every other global setting is",
+					"changed in the app's Settings. Values print as on/off; --json prints true/false.",
+				],
+			},
+			{
+				name: "set",
+				usage: "dev3 settings set <key> on|off [--json]",
+				summary: "Change one switch for every project.",
+				details: [
+					"statusLineHideUsage on|off      Hide everything dev3 adds to Claude's statusline.",
+					"                                Usage is still tracked. Wins over statusLineShowAccount.",
+					"statusLineShowAccount on|off    Start dev3's segment with the Claude account.",
+					"Both need rate-limit tracking and apply to newly launched agents.",
+					"Only the user (outside any task) and coordinator tasks may set these: any other task",
+					"gets exit 62 and nothing changes.",
+				],
+			},
+		],
+	},
+	{
 		name: "epic",
 		summary: "Global epics: one named effort that groups tasks across projects.",
 		subcommands: [
