@@ -13,7 +13,7 @@ import { parse as parseYaml } from "yaml";
 import { ARTIFACT_SKILL_NAMES, isArtifactsOffEnv } from "../../shared/artifacts-switch";
 import { DEV3_SKILL_NAMES, HARNESS_SKILL_NAMES } from "../../shared/dev3-skill-names";
 import type { HarnessSkillInfo, HarnessSkillSource } from "../../shared/types";
-import { isInsideDir, readInstructionFile } from "./instruction-files";
+import { isCheckoutDir, isInsideDir, readInstructionFile } from "./instruction-files";
 
 /** Where dev3 installs the skills only its own harness reads (`dev3-ui-blocks`, `dev3-charts`); terminal agents never see it. */
 export const harnessSkillsDir = (dev3Home: string): string => join(dev3Home, "harness-skills");
@@ -240,7 +240,8 @@ export function harnessSkillCatalog(policy: HarnessSkillPolicy): HarnessSkillCat
 	// A task that works in HOME itself: these folders are the user's own there, not a project's.
 	const projectRoots = policy.foreignCode || !checkout || checkout === rootOf(home) ? [] : PROJECT_SKILL_DIRS.map((dir) => join(policy.worktree as string, dir));
 	const project = collect(projectRoots, checkout, (name) => DEV3_SKILL_NAMES.has(name));
-	const globalRoots = [join(home, ".agents", "skills"), ...(policy.claudeDir ? [join(policy.claudeDir, "skills")] : [])];
+	const claudeDir = policy.foreignCode && policy.worktree && policy.claudeDir && isCheckoutDir(policy.claudeDir, policy.worktree) ? undefined : policy.claudeDir;
+	const globalRoots = [join(home, ".agents", "skills"), ...(claudeDir ? [join(claudeDir, "skills")] : [])];
 	const global = collect(globalRoots, null, (name) => TERMINAL_ONLY_SKILLS.has(name) || (HARNESS_ONLY_NAMES.has(name) && dev3.has(name)));
 	const entries = (found: Map<string, FoundSkill>, source: HarnessSkillSource, shadowed: (name: string) => boolean = () => false): HarnessSkill[] =>
 		[...found.values()]

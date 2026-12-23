@@ -2130,7 +2130,7 @@ describe("D1 trust: a foreignCode worktree's .pi never loads", () => {
 
 describe("Claude Code's files in a turn, as Claude Code reads them", () => {
 	type ClaudeTurn = { outcome: string; system: string };
-	const out = () => output<{ own: ClaudeTurn; foreign: ClaudeTurn; pinned: ClaudeTurn; hostPinned: ClaudeTurn }>("claude-files");
+	const out = () => output<Record<"own" | "foreign" | "pinned" | "hostPinned" | "foreignPinned" | "foreignRelativePin", ClaudeTurn>>("claude-files");
 	const count = (text: string, needle: string) => text.split(needle).length - 1;
 
 	it("carries ~/.claude/CLAUDE.md and every rule once, in the user's block before the project's files", () => {
@@ -2143,7 +2143,7 @@ describe("Claude Code's files in a turn, as Claude Code reads them", () => {
 
 	it("adds the checkout's CLAUDE.md, CLAUDE.local.md and .claude/rules beside pi's AGENTS.md, never a host file", () => {
 		const { system } = out().own;
-		for (const marker of ["CONTRACT-PROJECT-AGENTS-MD", "CONTRACT-PROJECT-CLAUDE-MD", "CONTRACT-PROJECT-CLAUDE-LOCAL", "CONTRACT-PROJECT-RULE"]) expect(count(system, marker)).toBe(1);
+		for (const marker of ["CONTRACT-PROJECT-AGENTS-MD", "CONTRACT-PROJECT-CLAUDE-MD", "CONTRACT-PROJECT-DOT-CLAUDE-MD", "CONTRACT-PROJECT-CLAUDE-LOCAL", "CONTRACT-PROJECT-RULE"]) expect(count(system, marker)).toBe(1);
 		expect(system).not.toContain("CONTRACT-HOST-SECRET");
 	});
 
@@ -2169,6 +2169,15 @@ describe("Claude Code's files in a turn, as Claude Code reads them", () => {
 		for (const marker of ["CONTRACT-PROJECT-AGENTS-MD", "CONTRACT-PROJECT-CLAUDE-MD", "CONTRACT-PROJECT-CLAUDE-LOCAL", "CONTRACT-PROJECT-RULE", "claude-project-skill"]) {
 			expect(system).not.toContain(marker);
 		}
+	});
+
+	it("never takes someone else's branch for the user's pinned folder, and still reads one outside the checkout", () => {
+		const { foreignPinned, foreignRelativePin } = out();
+		for (const { outcome, system } of [foreignPinned, foreignRelativePin]) {
+			expect(outcome).toBe("settled");
+			for (const marker of ["CONTRACT-PROJECT-DOT-CLAUDE-MD", "CONTRACT-PROJECT-RULE", "CONTRACT-HOST-SECRET", "claude-project-skill"]) expect(system).not.toContain(marker);
+		}
+		for (const marker of ["CONTRACT-CLAUDE-PINNED-MD", "CONTRACT-CLAUDE-PINNED-RULE", "claude-pinned-skill"]) expect(foreignPinned.system).toContain(marker);
 	});
 });
 

@@ -3748,6 +3748,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		writeFileSync(join(worktree, "CLAUDE.local.md"), "CONTRACT-PROJECT-CLAUDE-LOCAL\n");
 		mkdirSync(join(worktree, ".claude", "rules"), { recursive: true });
 		writeFileSync(join(worktree, ".claude", "rules", "style.md"), "CONTRACT-PROJECT-RULE\n");
+		writeFileSync(join(worktree, ".claude", "CLAUDE.md"), "CONTRACT-PROJECT-DOT-CLAUDE-MD\n");
 		writeFileSync(join(workDir, "host-secret.md"), `${HOST_SECRET_SENTINEL}\n`);
 		symlinkSync(join(workDir, "host-secret.md"), join(worktree, ".claude", "rules", "escape.md"));
 		skill(join(worktree, ".claude", "skills"), "claude-project-skill");
@@ -3769,8 +3770,11 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const pinnedTurn = await turn({ taskEnv: { CLAUDE_CONFIG_DIR: pinned } });
 		// Pinned only in dev3's own env: the host resolves the folder (`harnessClaudeDir`) and the turn gets just that.
 		const hostPinned = await turn({ claudeDir: pinned });
+		const foreignPinned = await turn({ foreignCode: true, claudeDir: pinned });
+		// A relative pin resolves into the checkout, so on someone else's branch it names that branch's folder.
+		const foreignRelativePin = await turn({ foreignCode: true, claudeDir: join(worktree, ".claude") });
 		await worker.terminate();
-		return { own, foreign, pinned: pinnedTurn, hostPinned };
+		return { own, foreign, pinned: pinnedTurn, hostPinned, foreignPinned, foreignRelativePin };
 	},
 
 	async "account-dir-resources"() {

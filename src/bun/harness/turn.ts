@@ -876,7 +876,7 @@ export function startHarnessTurn(
 		const userGlobal = readUserGlobalInstructions(home);
 		// The folder a terminal Claude task of this project reads: a pinned CLAUDE_CONFIG_DIR keeps ~/.claude out.
 		const claudeDir = request.claudeDir ?? claudeUserDir(home, request.taskEnv, request.cwd);
-		const userFiles = [...(userGlobal.ok ? [userGlobal] : []), ...readClaudeUserInstructions(claudeDir)].filter(
+		const userFiles = [...(userGlobal.ok ? [userGlobal] : []), ...readClaudeUserInstructions(claudeDir, request.cwd, request.foreignCode)].filter(
 			(file, index, all) => all.findIndex((other) => other.realPath === file.realPath) === index,
 		);
 		const userBlock = renderUserGlobalInstructions(userFiles);

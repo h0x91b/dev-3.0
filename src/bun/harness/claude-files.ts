@@ -2,10 +2,10 @@
  * Claude Code's instruction files and skills, read for a harness turn the way Claude Code reads them, so a dev3 Agent
  * follows the same rules as a terminal Claude agent. See `decisions/2026/12/21/harness-loads-claude-code-files.md`.
  */
-import { readdirSync, realpathSync, statSync } from "node:fs";
+import { readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { explicitClaudeConfigDir } from "../../shared/claude-config-dir";
-import { type InstructionFile, isInsideDir, readInstructionFile } from "./instruction-files";
+import { type InstructionFile, isCheckoutDir, isInsideDir, readInstructionFile, realOrSelf } from "./instruction-files";
 
 /** A rules tree is a few files deep at most; the caps stop a link cycle or a huge tree from stalling a turn. */
 const MAX_RULES_DEPTH = 5;
@@ -95,9 +95,14 @@ export function claudeUserDir(home: string, env: Record<string, string | undefin
 	return explicitClaudeConfigDir(env.CLAUDE_CONFIG_DIR, home, cwd) ?? join(home, ".claude");
 }
 
-/** `<claudeDir>/CLAUDE.md`, then `<claudeDir>/rules/**\/*.md`: Claude Code's user memory (`claudeUserDir`). */
-export function readClaudeUserInstructions(claudeDir: string): ClaudeInstructionFile[] {
-	return readAll([join(claudeDir, "CLAUDE.md"), ...ruleFilePaths(join(claudeDir, "rules"))], () => true);
+/**
+ * `<claudeDir>/CLAUDE.md`, then `<claudeDir>/rules/**\/*.md`: Claude Code's user memory (`claudeUserDir`). On someone
+ * else's branch a folder or file inside the checkout is theirs, not the user's, even when a relative pin leads there.
+ */
+export function readClaudeUserInstructions(claudeDir: string, cwd = "", foreignCode = false): ClaudeInstructionFile[] {
+	if (foreignCode && isCheckoutDir(claudeDir, cwd)) return [];
+	const checkout = realOrSelf(cwd);
+	return readAll([join(claudeDir, "CLAUDE.md"), ...ruleFilePaths(join(claudeDir, "rules"))], (realPath) => !(foreignCode && isInsideDir(realPath, checkout)));
 }
 
 /**
@@ -107,10 +112,7 @@ export function readClaudeUserInstructions(claudeDir: string): ClaudeInstruction
  */
 export function readClaudeProjectInstructions(cwd: string, foreignCode: boolean): ClaudeInstructionFile[] {
 	if (foreignCode) return [];
-	let checkout = cwd;
-	try {
-		checkout = realpathSync(cwd);
-	} catch {}
+	const checkout = realOrSelf(cwd);
 	const paths = [join(cwd, "CLAUDE.md"), join(cwd, ".claude", "CLAUDE.md"), join(cwd, "CLAUDE.local.md"), ...ruleFilePaths(join(cwd, ".claude", "rules"))];
 	return readAll(paths, (realPath) => isInsideDir(realPath, checkout));
 }

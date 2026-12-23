@@ -108,12 +108,17 @@ function linkTargetOf(path: string): string | undefined {
 	return real === join(realOrSelf(dirname(path)), basename(path)) ? undefined : real;
 }
 
-function realOrSelf(path: string): string {
+export function realOrSelf(path: string): string {
 	try {
 		return realpathSync(path);
 	} catch {
 		return path;
 	}
+}
+
+/** Whether `dir` is the checkout's own folder, by its path or by where it leads: a branch can make its folder a link out. */
+export function isCheckoutDir(dir: string, cwd: string): boolean {
+	return isInsideDir(dir, cwd) || isInsideDir(realOrSelf(dir), realOrSelf(cwd));
 }
 
 export interface ContextFilePolicy {
