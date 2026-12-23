@@ -43,6 +43,8 @@ export interface InboxMessage {
 	images?: HarnessPromptImage[];
 	/** How `text` was built from typed and pasted text, when it carries pastes. */
 	pieces?: PromptPiece[];
+	/** The user sent it while a restart kept turns from starting: until a run takes it, a stopped or failed run does not hold it. */
+	sent?: true;
 }
 
 /**
@@ -157,7 +159,7 @@ let lastStamp = 0;
 export function enqueueInbox(
 	dir: string,
 	text: string,
-	options: { id?: string; now?: Date; first?: boolean; origin?: HarnessInboxOrigin; user?: { images?: HarnessPromptImage[]; pieces?: PromptPiece[] } } = {},
+	options: { id?: string; now?: Date; first?: boolean; origin?: HarnessInboxOrigin; user?: { images?: HarnessPromptImage[]; pieces?: PromptPiece[]; sent?: boolean } } = {},
 ): InboxMessage {
 	const now = options.now ?? new Date();
 	const files = inboxFiles(dir);
@@ -181,7 +183,7 @@ export function enqueueInbox(
 		id: options.id ?? randomUUID(),
 		at: now.toISOString(),
 		text,
-		...(own ? { from: "user" as const, ...(options.user?.images?.length ? { images: options.user.images } : {}), ...(options.user?.pieces?.length ? { pieces: options.user.pieces } : {}) } : {}),
+		...(own ? { from: "user" as const, ...(options.user?.images?.length ? { images: options.user.images } : {}), ...(options.user?.pieces?.length ? { pieces: options.user.pieces } : {}), ...(options.user?.sent ? { sent: true as const } : {}) } : {}),
 	};
 	mkdirSync(inboxPath(dir), { recursive: true });
 	// Recorded before the message exists: a message with no record would show as plain text, never the reverse.

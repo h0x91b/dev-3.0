@@ -214,7 +214,7 @@ export const systemHandlers: Record<string, Handler> = {
 /** What `dev3 update` prints when the server's restart does not run at once, by what holds it. */
 export function deferredUpdateMessage({ waiting, drafts, typing, underWay }: { waiting: number; drafts: number; typing: boolean; underWay: boolean }): string {
 	if (underWay) return "A restart of this server is already under way.";
-	const after = "it installs and the server restarts by itself once they finish, nobody has typed in the app for 30 seconds and no chat holds unsent text. Cancel the wait from the Update chip in the app.";
+	const after = "each pauses after its current step and nothing new starts. It installs and the server restarts by itself once they paused, nobody has typed in the app for 30 seconds and no chat holds unsent text. They go on after the restart. Cancel the wait from the Update chip in the app.";
 	if (waiting > 0) {
 		const what = waiting === 1 ? "1 dev3 Agent conversation is" : `${waiting} dev3 Agent conversations are`;
 		return `${what} still working, so the update waits instead of cutting their turns off: ${after}`;

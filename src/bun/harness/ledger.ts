@@ -190,6 +190,8 @@ export type LedgerRecord =
 	| { type: "subagent-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; label: string; role: HarnessSubagentRole; restartOf?: string; sessionId: string; pid: number; instance: string; /** An older dev3 named it here; now the route does. */ model?: string; modelLabel?: string }
 	/** Who runs it, fixed for its whole life: a later setting never moves it. */
 	| { type: "subagent-routed"; at: string; id: string; route: SubagentRoute }
+	/** Another dev3 took over a child that had not begun when its own restarted (`subagent-held.ts`). */
+	| { type: "subagent-taken"; at: string; id: string; pid: number; instance: string }
 	/** It is over, once; its answer is a file beside its session. `quiet`: the user stopped everything, so it wakes nobody. */
 	| { type: "subagent-ended"; at: string; id: string; notice: string; details: SubagentDetails; quiet?: true }
 	/** The user pressed Restart on a failed child: its parent is told once, and may start one child with `restartOf` for it. A later one: the notice goes again. */
