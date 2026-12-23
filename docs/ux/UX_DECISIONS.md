@@ -757,7 +757,7 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-17 — Media viewer annotating is on by default, its tools in a strip above the stage, never over the picture. Record `media-annotate-on-by-default`.
 2026-12-18 — A dev3 conversation's side panels are the task dock: Session tab first and unclosable, `+` lists built-ins, Hide/⌘\ with a Show pill. Rejected: a new inspector column. `harness-side-panels-are-the-task-dock`.
 2026-12-18 — A dev3 conversation's waiting decisions (ask_user, parked calls) dock above the composer, tabbed; the stream keeps a marker, then a record. Rejected: inline cards that scroll away. `harness-side-panels-are-the-task-dock`.
-2026-12-19 — Two or more merged-branch asks share one checklist grouped by project: Complete ticked (one chime), the rest Not now except never-ticked late rows, which keep asking; nothing autofocused; `I'll complete it myself` in a row menu; a lone ask keeps its dialog. Rejected: paging, the agent batch. `batch-merged-completion-offers`.
+2026-12-19 — Two or more merged-branch asks share one checklist grouped by project; a lone ask keeps its dialog. Why and defaults: `batch-merged-completion-offers`.
 2026-12-20 — A bulk start or wake (`--task a,b,c --status in-progress`, `task wake`) asks one launch dialog per task ("Task N of M"), never the batch checklist. `bulk-start-asks-one-launch-dialog-at-a-time`.
 2026-12-21 — MCP servers: Settings → Extensions section (Own harness on); on only via a consent naming source and exact target, Cancel focused; add/import/on desktop-only; failures are a note under the turn. `harness-mcp-servers`.
 2026-12-18 — The free-hand marker (D) keeps its line-width choice (3 presets, [ ]) and Undo inside the Annotate strip, shown only while they apply (free-hand chosen / a draft has markers). Rejected: a slider, a floating palette on the stage. `freehand-marker-polyline`.
@@ -767,3 +767,4 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-22 — Docked questions: also a sheet or picture choice, ≤65%. `question-sheets-and-pictures`.
 2026-12-22 — User profile: own Settings category; each agent change is one toast opening it. Rejected: a confirm queue. `profile-notice-level-scale`.
 2026-12-23 — Subagents at work: one strip docked above the composer (role, task, status; Details, Stop); an ended one leaves it for one result card in the stream. Rejected: cards that scroll away. `async-subagents`.
+2026-12-23 — `<media>` in a dev3 reply: web files are cards until Load, neighbours a gallery. Rejected: raw `<img>`, a proxy. `inline-media-element`.

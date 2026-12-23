@@ -14,6 +14,9 @@ describe("completedPrefixEnd", () => {
 		["<h2>T</h2>\n<ul><li>a</li><li>b", "<h2>T</h2>\n<ul><li>a</li>"],
 		["Intro <div>x</div>\n<table><tr><td>x", "Intro <div>x</div>"],
 		["<div>a</div>", "<div>a</div>"],
+		['<media src="a.png" />', '<media src="a.png" />'],
+		['<media src="a.png" /><media src="b.p', '<media src="a.png" />'],
+		['<div><media src="a.png" /><p>half', '<div><media src="a.png" />'],
 	])("keeps the closed top-level nodes of %j", (source, expected) => {
 		expect(closed(source)).toBe(expected);
 	});

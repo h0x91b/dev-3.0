@@ -1213,6 +1213,11 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; src: string };
 				response: { dataUrl: string | null };
 			};
+			/** A Range-capable stream of a video or audio file a harness reply names, from the task's worktree only (symlinks resolved); null otherwise. */
+			getHarnessMediaUrl: {
+				params: { taskId: string; projectId: string; src: string };
+				response: { url: string; path: string } | null;
+			};
 			/** One image the user attached to message `entryId`, by its place among that message's images; null when gone. */
 			readHarnessMessageImage: {
 				params: { taskId: string; projectId: string; entryId: string; index: number };

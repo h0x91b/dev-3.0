@@ -25,7 +25,10 @@ import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnes
 import { harnessSkillCatalog, harnessSkillRows, harnessSkillsDir, skillScope } from "../harness/skill-catalog";
 import { type AgentLiveModels, type LiveModel } from "../../shared/agent-live-models";
 import { harnessAccountWorker, harnessRuntimePaths } from "../harness/runner";
-import { readWorktreeImage } from "../harness/worktree-image";
+import { readWorktreeImage, worktreeMediaPath } from "../harness/worktree-image";
+import { mintFileLink } from "../file-links";
+import { getPtyPort } from "../pty-server";
+import { ptyHttpUrl } from "../pty-server-access";
 import { DEV3_HOME } from "../paths";
 import { liveStorage } from "../project-storage-live";
 import { getPushMessage } from "./shared";
@@ -565,6 +568,15 @@ export const harnessConversationHandlers = {
 		if (!isOwnHarnessEnabled()) return { dataUrl: null };
 		const { task } = await harnessTask(params);
 		return { dataUrl: task.worktreePath ? await readWorktreeImage(task.worktreePath, params.src) : null };
+	},
+	async getHarnessMediaUrl(params: { projectId: string; taskId: string; src: string }) {
+		if (!isOwnHarnessEnabled() || typeof params.src !== "string") return null;
+		const { task } = await harnessTask(params);
+		const file = task.worktreePath ? await worktreeMediaPath(task.worktreePath, params.src) : null;
+		if (!file) return null;
+		// Pinned to the path just checked: a symlink swapped in later serves nothing.
+		const path = mintFileLink({ kind: "file", path: file }, { resolved: true });
+		return { url: ptyHttpUrl(getPtyPort(), path), path };
 	},
 	async readHarnessQuestionPicture(params: { projectId: string; taskId: string; questionId: string; index: number }) {
 		const { project, task } = await harnessTask(params);

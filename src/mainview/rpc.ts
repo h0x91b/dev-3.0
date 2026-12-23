@@ -749,6 +749,11 @@ function initBrowserApi(): ApiShape {
 			return { url: result.path, path: result.path };
 		},
 
+		async getHarnessMediaUrl(params: { projectId: string; taskId: string; src: string }) {
+			const result = await rpcRequest("getHarnessMediaUrl", params);
+			return result ? { url: result.path, path: result.path } : null;
+		},
+
 		async hideApp(): Promise<void> {
 			// No-op in browser
 		},
