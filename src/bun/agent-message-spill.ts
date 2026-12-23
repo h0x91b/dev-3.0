@@ -40,7 +40,7 @@ export interface SpilledAgentMessage {
 
 /** Who is writing and what about — everything the envelope adds around the body. */
 export type AgentMessageEnvelope =
-	| { source: AgentMessageSource; sender?: undefined; subject?: string | null }
+	| { source: AgentMessageSource; sender?: undefined; subject?: string | null; /** Prints the command that ends this reminder. */ reminderId?: string }
 	| { sender: ExternalSenderStamp; source?: undefined; subject?: string | null };
 
 /**
@@ -85,9 +85,15 @@ export async function discardMessageBody(path: string): Promise<void> {
 /** The pointer the agent receives in place of a body that cannot be typed whole. */
 function spillPointerText(path: string, bytes: number): string {
 	return [
-		`This message is ${bytes} bytes — longer than one terminal read can carry whole, so it was written to a file.`,
+		`Too long to type (${bytes} bytes).`,
 		`Read it in full and act on it: ${path}`,
 	].join("\n");
+}
+
+/** The sender as a typed pointer names it: beside two reply commands its title would push the pointer past one read. */
+export function pointerSource(source: AgentMessageSource): AgentMessageSource {
+	const { title: _title, ...named } = source;
+	return named;
 }
 
 /**
@@ -100,7 +106,7 @@ function typedBytes(task: Task, text: string, envelope: AgentMessageEnvelope | n
 	const subject = envelope.subject ?? undefined;
 	return utf8Length(envelope.sender
 		? wrapExternalSenderMessage(text, envelope.sender, subject)
-		: wrapAgentMessage(text, envelope.source, task.projectId, subject, false, isCoordinatorTask(task)));
+		: wrapAgentMessage(text, envelope.source, task.projectId, subject, false, isCoordinatorTask(task), envelope.reminderId));
 }
 
 /**

@@ -80,6 +80,7 @@ describe("COORDINATOR_PROMPT", () => {
 		expect(COORDINATOR_PROMPT).toContain("MESSAGE A CHILD ONLY TO CHANGE OR UNBLOCK ITS OWN WORK");
 		expect(COORDINATOR_PROMPT).toMatch(/Never news of other tasks, FYI, acks or progress requests/);
 		expect(COORDINATOR_PROMPT).toMatch(/read status from the board, `dev3 events`, `dev3 peek`/);
+		expect(COORDINATOR_PROMPT).toContain("`--remind-me-in <duration|never>`: a time for requests only; only a final `--resolve` reply ends it");
 		expect(COORDINATOR_PROMPT).toMatch(/never to a sibling/);
 		expect(COORDINATOR_PROMPT).toMatch(/only when the receiver needs it for its own work — never status/);
 		expect(COORDINATOR_PROMPT).toMatch(/Same-file overlap needs no traffic: the second to land syncs/);

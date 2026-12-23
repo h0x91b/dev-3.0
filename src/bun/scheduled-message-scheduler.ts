@@ -15,7 +15,7 @@ import {
 	MESSAGE_DRAFT_CHANGED_ERROR,
 } from "../shared/types";
 import * as data from "./data";
-import { AGENT_PROMPT_CLAUDE_MOD, AGENT_PROMPT_QUEUED_FOR_HARNESS, AGENT_PROMPT_QUEUED_IN_CLAUDE, type AgentPromptDelivery } from "../shared/agent-prompt-delivery";
+import { AGENT_PROMPT_CLAUDE_MOD, AGENT_PROMPT_HELD_BY_PEER, AGENT_PROMPT_QUEUED_FOR_HARNESS, AGENT_PROMPT_QUEUED_IN_CLAUDE, type AgentPromptDelivery } from "../shared/agent-prompt-delivery";
 import type { AgentMessageOrigin } from "../shared/agent-message-log";
 import { type AgentPromptEpilogue, announceHeldBehindPrompt, deliverAgentPrompt, handoffPaneBehindPrompt, type AgentPromptReleaseCheck, withEpilogue } from "./agent-prompt-delivery";
 import { agentPromptLedger } from "./agent-prompt-ledger";
@@ -26,14 +26,14 @@ import { agentMessageView, type ExternalSenderStamp, wrapAgentMessage, wrapExter
 import type { HarnessInboxOrigin } from "../shared/harness-conversation";
 import { primaryChat, routesToHarness, speaksForTask, targetChatId } from "./harness-sender";
 import type { ExternalSender } from "../shared/external-senders";
-import { type AgentMessageEnvelope, discardMessageBody, saveMessageBody, spillOversizedAgentMessage } from "./agent-message-spill";
+import { type AgentMessageEnvelope, discardMessageBody, pointerSource, saveMessageBody, spillOversizedAgentMessage } from "./agent-message-spill";
 import { deliverClaudePeerMessage, replyMayStillArrive, resolveClaudePeerRoute, settleEndedClaudeSessions, takePeerTurn } from "./claude-peer-delivery";
 import { appendAgentMessageLog, appendAgentMessageLogReceipt } from "./agent-message-log";
 import { AGENT_MESSAGE_HOOK_MAX_CHARS, HELD_MESSAGE_WITHDRAWN } from "./agent-message-hold";
 import { readFile } from "node:fs/promises";
 import { resolveScheduledMessageAuthorPane } from "./scheduled-message-author";
 import { type AgentPaneRole, agentPaneRoles, isSoleMainAgent } from "./agent-message-target";
-import { replyReminderText } from "../shared/reply-reminder";
+import { type ReminderResolution, replyReminderText } from "../shared/reply-reminder";
 import {
 	boundToItsAgent,
 	type MessageDestination,
@@ -42,9 +42,12 @@ import {
 	addReplyReminder,
 	dropOrphanedReminder,
 	dropUnsentReminder,
-	endRemindersAnsweredBy,
+	type ReplyLanding,
+	reminderStillWaits,
 	replySenderOf,
 	requireReminderRoom,
+	resolveReminder,
+	settleResolvedReminders,
 	startReplyReminder,
 	takeQueued,
 	withReminderLock,
@@ -259,9 +262,10 @@ async function deliverInTurn(
 			},
 		},
 	);
+	const reminderId = message.startsReminder?.messageId;
 	const envelope: AgentMessageEnvelope | null = sender
 		? { sender, subject: message.subject }
-		: message.source ? { source: message.source, subject: message.subject } : null;
+		: message.source ? { source: message.source, subject: message.subject, ...(reminderId ? { reminderId } : {}) } : null;
 	const sized = await sizeForRecipient(task, message, harness || !!mod, envelope);
 	if (!sized) return { delivery: { status: "not-delivered", reason: "backend-failure", detail: "the queued message's stored body could not be read" }, sent: message };
 	const atRest = message;
@@ -269,7 +273,7 @@ async function deliverInTurn(
 	const text = sender
 		? wrapExternalSenderMessage(message.text, sender, message.subject)
 		: message.source
-			? wrapAgentMessage(message.text, message.source, task.projectId, message.subject, alone, isCoordinatorTask(task))
+			? wrapAgentMessage(message.text, message.spilledPath && reminderId ? pointerSource(message.source) : message.source, task.projectId, message.subject, alone, isCoordinatorTask(task), reminderId)
 			: harness && isOwnReminder(message)
 				? wrapReminderMessage(message.text, message.subject)
 				: message.text;
@@ -284,11 +288,15 @@ async function deliverInTurn(
 			delivered: () => recordHookDelivery(task, message),
 		}
 		: undefined;
+	const landed = message.resolves
+		? () => void settleResolvedReminders(task.projectId, task.id, message.id)
+			.catch((err) => log.warn("Could not end the reminder a message resolves", { taskId: task.id.slice(0, 8), error: String(err) }))
+		: undefined;
 	const harnessOrigin = harness ? harnessMessageOrigin(task, message, sender) : undefined;
 	const bodyPath = mod ? sized.stored ?? await saveMessageBody(task, message.text) : sized.stored;
 	const answer = mod
 		? await deliverClaudePeerMessage(task, mod, { id: message.id, text: await withEpilogue(text, epilogue), bodyPath }, releaseCheck, turn?.release)
-		: await deliverAgentPrompt(task, text, target, { hold, epilogue, author: message.author ?? null, hook, harnessOrigin, harness, releaseCheck, ...(harness ? { messageId: message.id } : {}) });
+		: await deliverAgentPrompt(task, text, target, { hold, epilogue, author: message.author ?? null, hook, harnessOrigin, harness, releaseCheck, ...(landed ? { landed } : {}), ...(harness ? { messageId: message.id } : {}) });
 	// Until Claude confirms it, the saved text is the only whole copy, so the log row has to name it.
 	const kept = mod && bodyPath && answer.status !== "delivered";
 	const delivery = kept ? { ...answer, detail: `${answer.detail ?? "not confirmed"}. Its full text is in ${bodyPath}` } : answer;
@@ -316,7 +324,7 @@ async function hookText(task: Task, message: ScheduledMessage, source: AgentMess
 	} catch {
 		return typed;
 	}
-	const inline = wrapAgentMessage(body, source, task.projectId, message.subject, alone, isCoordinatorTask(task));
+	const inline = wrapAgentMessage(body, source, task.projectId, message.subject, alone, isCoordinatorTask(task), message.startsReminder?.messageId);
 	return inline.length <= AGENT_MESSAGE_HOOK_MAX_CHARS ? inline : typed;
 }
 
@@ -476,15 +484,18 @@ export async function fireScheduledMessage(
 	opts: { late: boolean; hold?: boolean },
 ): Promise<{ delivery: AgentPromptDelivery; task: Task }> {
 	if (message.replyReminder) return withReminderLock([task.id], () => fireReplyReminder(project, task, message));
-	const from = replySenderOf(message);
-	if (!from && !message.startsReminder) return fireQueuedMessage(project, task, message, opts, null);
-	return withReminderLock([task.id, ...(message.startsReminder ? [message.startsReminder.taskId] : [])], () => fireQueuedMessage(project, task, message, opts, from));
+	const link = message.startsReminder;
+	if (!message.resolves && !link) return fireQueuedMessage(project, task, message, opts);
+	return withReminderLock([task.id, ...(link ? [link.taskId] : [])], async () => {
+		if (!link || await reminderStillWaits(link)) return fireQueuedMessage(project, task, message, opts);
+		const { startsReminder: _cancelled, ...plain } = message;
+		return fireQueuedMessage(project, task, plain, opts);
+	});
 }
 
 const destinationOf = (message: ScheduledMessage, delivery: MessageDelivery): MessageDestination => ({
 	target: message.target,
 	...(delivery.paneId ? { paneId: delivery.paneId } : {}),
-	...(delivery.agentRole ? { agentRole: delivery.agentRole } : {}),
 });
 
 /**
@@ -497,15 +508,15 @@ const heldReminders = new Map<string, number>();
 const HELD_REMINDER_RETRY_MS = 30 * 60_000;
 
 /**
- * The deadline passed with no message back. The record is claimed under the tasks-file
- * lock at the moment of typing: a reply or a cancel during the hold wins, two processes
+ * The deadline passed with no final reply delivered; one still on its way does not hold it
+ * back, since it may never land. The record is claimed under the tasks-file lock at the
+ * moment of typing: a final reply that lands or a cancel during the hold wins, two processes
  * cannot both type it, and nothing retries it afterwards.
  */
 async function fireReplyReminder(project: Project, task: Task, message: ScheduledMessage): Promise<{ delivery: AgentPromptDelivery; task: Task }> {
 	const reminder = message.replyReminder!;
 	const nothing = (detail: string) => ({ delivery: { status: "not-delivered", detail } as AgentPromptDelivery, task });
 	if (reminder.awaitingMessageId) return nothing("the message it waits for was not sent yet");
-	if (reminder.answeredBy && replyMayStillArrive(reminder.answeredBy)) return nothing("a reply waits in Claude's queue");
 	const heldAt = heldReminders.get(message.id);
 	if (heldAt !== undefined && Date.now() - heldAt < HELD_REMINDER_RETRY_MS) return nothing("already waiting for a quiet pane");
 
@@ -541,7 +552,7 @@ async function fireReplyReminder(project: Project, task: Task, message: Schedule
 	// A conversation's inbox takes it at once: there is no release to claim it at.
 	// An author is a terminal agent, whatever conversation speaks for the task by now.
 	const inbox = !message.author && routesToHarness(task, message.target);
-	if (inbox && !await claim()) return nothing("answered or cancelled");
+	if (inbox && !await claim()) return nothing("resolved or cancelled");
 	let delivery = await deliver(typed, inbox ? undefined : {
 		verify: async () => {
 			const mine = await claim();
@@ -556,25 +567,29 @@ async function fireReplyReminder(project: Project, task: Task, message: Schedule
 	// Another dev3 process owns this native pane and cannot run our checks at release: claim it
 	// now, and leave the note out, since another agent may be in that pane by the time it is typed.
 	if (delivery.status === "not-delivered" && delivery.reason === "read-only") {
-		if (!await claim()) return nothing("answered or cancelled");
+		if (!await claim()) return nothing("resolved or cancelled");
 		delivery = await deliver(withheld);
 	}
 	if (delivery.status === "held" && !claimed) heldReminders.set(message.id, Date.now());
-	else if (!await claim()) return nothing("answered or cancelled");
+	else if (!await claim()) return nothing("resolved or cancelled");
 	// The row never holds the private note: the log can be copied to a folder others read.
 	if (heldAt === undefined) await recordMessageAttempt(task, plain, delivery);
 	if (delivery.status === "not-delivered") reportUndelivered(delivery);
 	return { delivery, task };
 }
 
-const unreadInClaude = (id: string, delivery: { reason?: string }) => (delivery.reason === AGENT_PROMPT_QUEUED_IN_CLAUDE ? id : undefined);
+/** What a final reply's own delivery proves. A dev3 conversation's inbox is on disk, so filing it there is delivery. */
+function landingOf(messageId: string, delivery: { status: string; reason?: string }): ReplyLanding {
+	if (delivery.status === "delivered" || delivery.reason === AGENT_PROMPT_QUEUED_FOR_HARNESS) return "landed";
+	if (delivery.status === "held") return delivery.reason === AGENT_PROMPT_HELD_BY_PEER ? "unproven" : "pending";
+	return delivery.reason === AGENT_PROMPT_CLAUDE_MOD && replyMayStillArrive(messageId) ? "pending" : "unproven";
+}
 
 async function fireQueuedMessage(
 	project: Project,
 	task: Task,
 	message: ScheduledMessage,
 	opts: { late: boolean; hold?: boolean },
-	from: ReplySender | null,
 ): Promise<{ delivery: AgentPromptDelivery; task: Task }> {
 	let delivery: MessageDelivery = { status: "not-delivered", reason: "pane-absent", detail: "the task is finished" };
 	let sent = message;
@@ -591,7 +606,7 @@ async function fireQueuedMessage(
 	await recordMessageAttempt(task, sent, delivery);
 	if (delivery.status === "not-delivered") await dropUnsentReminder(message);
 	else {
-		if (from) await endRemindersAnsweredBy(from, task, destinationOf(message, delivery), unreadInClaude(message.id, delivery));
+		if (message.resolves) await resolveReminder({ id: message.resolves, messageId: message.id, from: replySenderOf(message), landing: landingOf(message.id, delivery) }, task, destinationOf(message, delivery));
 		if (message.startsReminder) {
 			await startReplyReminder(message.startsReminder, task, destinationOf(message, delivery), message.author)
 				.catch((err) => log.warn("Could not start the reply reminder of a delivered message", { taskId: task.id.slice(0, 8), error: String(err) }));
@@ -674,6 +689,8 @@ export async function scheduleMessage(
 		author?: ScheduledMessageAuthor | null;
 		/** The sending agent when {@link source} cannot name it: it sits in this same task. */
 		from?: ReplySender | null;
+		/** The reply reminder this message ends when it is delivered. */
+		resolves?: string;
 		/** The caller proved it is the dev3 conversation this comes back to. */
 		selfReminder?: boolean;
 		/** Set the sender's reminder too; its timer starts when this message is delivered. */
@@ -695,7 +712,8 @@ export async function scheduleMessage(
 				subject: input.subject ?? "",
 				to: { target: item.target },
 				author: item.author,
-				waitsFor: { id: link.messageId, messageId: item.id, at: item.at },
+				id: link.messageId,
+				waitsFor: { messageId: item.id, at: item.at },
 			});
 		} catch (err) {
 			await takeQueued(project, task.id, (m) => m.id === item.id);
@@ -721,7 +739,7 @@ async function queueMessage(
 	const { text, spilledPath } = await spillOversizedAgentMessage(
 		task,
 		validated,
-		input.source ? { source: input.source, subject: input.subject } : null,
+		input.source ? { source: input.source, subject: input.subject, ...(startsReminder ? { reminderId: startsReminder.messageId } : {}) } : null,
 	);
 	const at = new Date(input.at);
 	if (!Number.isFinite(at.getTime()) || at.getTime() <= Date.now()) {
@@ -738,6 +756,7 @@ async function queueMessage(
 		...(spilledPath ? { spilledPath } : {}),
 		...(input.author ? { author: input.author } : {}),
 		...(input.from && !input.source ? { from: input.from } : {}),
+		...(input.resolves ? { resolves: input.resolves } : {}),
 		...(startsReminder ? { startsReminder } : {}),
 		...(input.selfReminder && !input.source ? { selfReminder: true as const } : {}),
 	};
@@ -887,30 +906,32 @@ export async function sendMessageImmediately(
 		externalSender?: ExternalSender | null;
 		/** Re-asked when a held terminal message is released (`AgentPromptReleaseCheck`). */
 		releaseCheck?: AgentPromptReleaseCheck;
-		/** The sending agent, matched against the reminders the recipient has set for it. */
-		from?: ReplySender | null;
+		/** The final reply to a request: end that reminder of the recipient's, if it is `from`'s to end. */
+		resolves?: { id: string; from: ReplySender | null };
 		/** The caller proved it is the dev3 conversation this goes to. */
 		selfReminder?: boolean;
-		/** Remind the sender once if no message comes back in time. */
+		/** Remind the sender once if no final reply is delivered in time. */
 		reminder?: ReplyReminderRequest | null;
 		/** Sent with `dev3 message`: agent traffic even when no sender could be identified. */
 		fromCli?: boolean;
 	} = {},
 ): Promise<SentMessage> {
-	const { from, reminder } = opts;
-	if (!from && !reminder) return sendNow(task, text, target, source, opts);
+	const { resolves, reminder } = opts;
+	if (!resolves && !reminder) return sendNow(task, text, target, source, opts);
 	return withReminderLock([task.id, ...(reminder ? [reminder.task.id] : [])], async () => {
 		if (reminder) await requireReminderRoom(reminder);
-		const sent = await sendNow(task, text, target, source, opts);
+		const reminderId = crypto.randomUUID();
+		const accepted = await sendNow(task, text, target, source, opts, reminder ? { taskId: reminder.task.id, projectId: reminder.project.id, messageId: reminderId } : undefined);
 		const to: MessageDestination = {
 			target: normalizeTarget(target),
-			...(sent.paneId ? { paneId: sent.paneId } : {}),
-			...(sent.agentRole ? { agentRole: sent.agentRole } : {}),
+			...(accepted.paneId ? { paneId: accepted.paneId } : {}),
 		};
-		if (from) await endRemindersAnsweredBy(from, task, to, unreadInClaude(sent.messageId, sent));
+		const sent: SentMessage = resolves
+			? { ...accepted, resolution: await resolveReminder({ ...resolves, messageId: accepted.messageId, landing: landingOf(accepted.messageId, accepted) }, task, to) }
+			: accepted;
 		if (!reminder) return sent;
 		try {
-			return { ...sent, reminder: await addReplyReminder(reminder, { recipient: task, subject: opts.subject ?? "", to, author: opts.author }) };
+			return { ...sent, reminder: await addReplyReminder(reminder, { recipient: task, subject: opts.subject ?? "", to, author: opts.author, id: reminderId }) };
 		} catch (err) {
 			// The message is gone already: an error here would make the caller send it again.
 			log.error("Message sent, but its reply reminder could not be saved", { taskId: reminder.task.id.slice(0, 8), error: String(err) });
@@ -925,6 +946,8 @@ export type SentMessage = MessageDelivery & {
 	reminder?: ReplyReminderReceipt;
 	/** The message went out and its reminder did not. */
 	reminderError?: string;
+	/** What the message's `--resolve` did. */
+	resolution?: ReminderResolution;
 };
 
 async function sendNow(
@@ -933,6 +956,7 @@ async function sendNow(
 	target: ScheduledMessageTarget | null | undefined,
 	source: AgentMessageSource | null | undefined,
 	opts: NonNullable<Parameters<typeof sendMessageImmediately>[4]>,
+	startsReminder?: ScheduledMessage["startsReminder"],
 ): Promise<SentMessage> {
 	const trimmed = validateText(text);
 	if (isTerminal(task.status)) {
@@ -953,6 +977,8 @@ async function sendNow(
 		...(opts.selfReminder && !source && !external ? { selfReminder: true as const } : {}),
 		...(origin ? { origin } : {}),
 		...(opts.author ? { author: opts.author } : {}),
+		...(startsReminder ? { startsReminder } : {}),
+		...(opts.resolves ? { resolves: opts.resolves.id } : {}),
 	};
 	const { delivery, sent } = await deliverToTarget(task, message, opts.hold !== false, stamp, opts.releaseCheck, opts.fromCli);
 	await recordMessageAttempt(task, sent, delivery, external ?? undefined);

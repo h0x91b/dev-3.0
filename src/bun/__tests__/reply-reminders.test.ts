@@ -6,7 +6,7 @@ import type { Project, ScheduledMessageAuthor, Task } from "../../shared/types";
 import { requireTestSandbox } from "../../../test-isolation";
 
 /**
- * `dev3 message --remind-me-in`, from the real CLI through the real handlers and scheduler to
+ * `dev3 message --remind-me-in` and `--resolve`, from the real CLI through the real handlers and scheduler to
  * tasks.json on an isolated home, on a fake clock. Only the agents are synthetic: who runs in
  * which pane, and a pane hold the test releases by hand.
  */
@@ -17,15 +17,15 @@ const dev3Home = join(tempHome, ".dev3.0");
 const dataDir = join(dev3Home, "data", "tmp-reply-reminders");
 const tasksFile = join(dataDir, "tasks.json");
 
-type Agent = { task: string; pane: string; proc: string; session: string; role: "main" | "agent" };
-type Held = { task: string; pane: string; text: string; verify?: () => Promise<string | null> };
+type Agent = { task: string; pane: string; proc: string; session: string; role: "main" | "agent"; unprovable?: boolean };
+type Held = { task: string; pane: string; text: string; verify?: () => Promise<string | null>; landed?: () => void };
 const world = vi.hoisted(() => ({ agents: [] as Agent[], held: [] as Held[], inbox: [] as Array<{ task: string; text: string; origin?: unknown }>, native: false, toasts: [] as string[] }));
 
 const authorOf = (a: Agent): ScheduledMessageAuthor => ({ paneId: a.pane, sessionId: a.session, paneToken: "srv", agentProcess: a.proc });
 
 vi.mock("../agent-prompt", () => ({
-	holdMessageForPane: vi.fn(async (task: Task, pane: string, text: string, _e: unknown, verify?: Held["verify"]) => {
-		world.held.push({ task: task.id, pane, text, verify });
+	holdMessageForPane: vi.fn(async (task: Task, pane: string, text: string, _e: unknown, verify?: Held["verify"], _hook?: unknown, landed?: () => void) => {
+		world.held.push({ task: task.id, pane, text, verify, landed });
 		return { status: "held", paneId: pane };
 	}),
 	resolveHandoffPane: vi.fn(async () => null), sendPromptToAgentPane: vi.fn(), sendPromptToPane: vi.fn(),
@@ -44,7 +44,7 @@ vi.mock("../scheduled-message-author", () => {
 	const inPane = (task: Task, pane: string | null) => world.agents.find((a) => a.task === task.id && a.pane === pane);
 	const identity = async (task: Task, pane: string | null) => {
 		const found = inPane(task, pane);
-		return found ? { ok: true, author: authorOf(found) } : { ok: false, reason: "no-agent", detail: "unproven" };
+		return found && !found.unprovable ? { ok: true, author: authorOf(found) } : { ok: false, reason: "no-agent", detail: "unproven" };
 	};
 	return {
 		AGENT_IDENTITY_UNSUPPORTED_DETAIL: "unsupported",
@@ -131,17 +131,32 @@ async function dev3(taskId: string, pane: string, flags: Record<string, string>,
 	return { code, out, err };
 }
 const ask = (flags: Record<string, string> = {}, to = "seq:2") => dev3(COORD, "%1", { task: to, subject: "fix the flake", "remind-me-in": "1h", ...flags }, "please fix it");
+const resolve = (id: string, from = WORKER, pane = "%2", flags: Record<string, string> = {}) => reply(from, pane, { resolve: id, subject: "done", ...flags });
 const reply = (from = WORKER, pane = "%2", flags: Record<string, string> = {}) => dev3(from, pane, { task: "seq:1", subject: "working on it", ...flags }, "working on it");
 
 async function tickAt(offset: number): Promise<void> {
 	vi.setSystemTime(T0 + offset);
 	await (await import("../scheduled-message-scheduler")).runScheduledMessageTick();
 }
+/** A landing ends its reminder in the background, under the same lock. */
+const settled = async () => (await import("../reply-reminders")).withReminderLock([COORD, WORKER], async () => undefined);
 /** The panes go quiet: every held message is checked and typed, or dropped. */
 async function quiet(): Promise<Held[]> {
 	const typed: Held[] = [];
 	for (const held of world.held.splice(0)) if (!held.verify || (await held.verify()) === null) typed.push(held);
+	for (const held of typed) held.landed?.();
+	await settled();
 	return typed;
+}
+const commandIn = (tag: string, text: string) => new RegExp(`<${tag}>(.*)</${tag}>`).exec(text)?.[1];
+const replyCommand = (text: string) => commandIn("reply-with", text);
+const finalCommand = (text: string) => commandIn("final-reply-with", text);
+const resolveId = (command: string) => /--resolve (\S+)/.exec(command)![1]!;
+/** Run a printed command exactly as the receiving agent would paste it. */
+async function run(taskId: string, pane: string, command: string) {
+	const argv = [...command.replace("<duration|never>", "never").matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]!).slice(2);
+	const { positional, flags } = (await import("../../cli/args")).parseArgs(argv);
+	return dev3(taskId, pane, flags as Record<string, string>, positional[0]);
 }
 const remindersIn = (held: Held[]) => held.filter((h) => h.text.startsWith("[dev3 reply reminder]"));
 
@@ -155,7 +170,7 @@ beforeEach(async () => {
 		task(COORD, 1, { taskType: "coordinator" }), task(WORKER, 2), task(OTHER, 3),
 		task(V1, 4, { groupId: "g", variantIndex: 1 }), task(V2, 4, { groupId: "g", variantIndex: 2 }),
 	]));
-	world.agents = [[COORD, "%1"], [WORKER, "%2"], [OTHER, "%3"], [V1, "%4"], [V2, "%5"]].map(([id, pane]) => ({ task: id!, pane: pane!, proc: `p${pane}@t`, session: `s${pane}`, role: "main" as const }));
+	world.agents = [[COORD, "%1"], [WORKER, "%2"], [OTHER, "%3"], [V1, "%4"], [V2, "%5"]].map(([id, pane]) => ({ task: id!, pane: pane!, proc: `${pane!.slice(1)}@t`, session: `s${pane}`, role: "main" as const }));
 	world.held = [];
 	world.inbox = [];
 	world.toasts = [];
@@ -216,7 +231,7 @@ describe("one reminder, to the sender only", () => {
 		const logs = readdirSync(dataDir, { recursive: true }).map((f) => join(dataDir, String(f))).filter((f) => f.endsWith(".jsonl"));
 		expect(logs.length).toBeGreaterThan(0);
 		const rows = logs.map((f) => readFileSync(f, "utf8")).join("");
-		expect(rows).toContain("No reply from <seq:2>");
+		expect(rows).toContain("No final reply from <seq:2>");
 		expect(rows).not.toContain("HUSH");
 	});
 
@@ -253,16 +268,36 @@ describe("one reminder, to the sender only", () => {
 	});
 });
 
-describe("the two ways to end it", () => {
-	it("any message back ends every reminder of that pair and no other", async () => {
-		await ask();
-		await ask({ subject: "second", "remind-me-in": "2h" });
-		await ask({}, "seq:3");
-		expect(reminders()).toHaveLength(3);
-		await reply();
-		expect(reminders().map((m) => m.replyReminder!.recipient.taskId)).toEqual([OTHER]);
-	});
+describe("two requests to one agent", () => {
+	it("survive its progress; a final reply ends exactly the named one, and the other wakes the sender once, on its original deadline", async () => {
+		await ask({ subject: "first request", "remind-me-in": "1h" });
+		await ask({ subject: "second request", "remind-me-in": "2h" });
+		const received = await quiet();
+		const [first, second] = received.map((held) => finalCommand(held.text));
+		const deadlines = reminders().map((m) => m.at);
 
+		vi.setSystemTime(T0 + 30 * 60_000);
+		expect((await run(WORKER, "%2", replyCommand(received[0]!.text)!)).code).toBe(0);
+		expect(reminders().map((m) => m.at)).toEqual(deadlines);
+
+		const resolved = await run(WORKER, "%2", first!);
+		expect(resolved.code).toBe(0);
+		expect((await quiet()).map((held) => held.task)).toEqual([COORD, COORD]);
+		expect(reminders().map((m) => m.replyReminder!.subject)).toEqual(["second request"]);
+		expect(reminders()[0]!.id).toBe(resolveId(second!));
+
+		await tickAt(HOUR + 60_000);
+		expect(await quiet()).toHaveLength(0);
+		await tickAt(2 * HOUR - 1_000);
+		expect(world.held).toHaveLength(0);
+		await tickAt(2 * HOUR);
+		expect(remindersIn(await quiet())).toMatchObject([{ task: COORD, pane: "%1", text: expect.stringContaining('"second request"') }]);
+		await tickAt(9 * HOUR);
+		expect(world.held).toHaveLength(0);
+	});
+});
+
+describe("the two ways to end it", () => {
 	it("a manual cancel by the sender ends it, another task's agent cannot", async () => {
 		const id = /Reminder ([0-9a-f]{8})/.exec((await ask()).out)![1]!;
 		expect((await dev3(WORKER, "%2", { cancel: id, task: "seq:1" })).code).toBe(1);
@@ -273,9 +308,10 @@ describe("the two ways to end it", () => {
 		expect(world.held).toHaveLength(0);
 	});
 
-	it("nothing else does: the recipient finishing, more messages to it, never, or its message to somebody else", async () => {
+	it("nothing else does: progress, the recipient finishing, more messages to it, never, or its message to somebody else", async () => {
 		await ask();
 		const before = reminders()[0]!.at;
+		for (let i = 0; i < 3; i++) await reply();
 		vi.setSystemTime(T0 + 600_000);
 		await ask({ "remind-me-in": "never" });
 		await reply(WORKER, "%2", { task: "seq:3" });
@@ -290,26 +326,59 @@ describe("the two ways to end it", () => {
 describe("exact agents", () => {
 	it("tells variants apart", async () => {
 		await ask({ variant: "1" }, "seq:4");
-		await reply(V2, "%5");
+		const [received] = await quiet();
+		const stolen = await run(V2, "%5", finalCommand(received!.text)!);
+		expect(stolen).toMatchObject({ code: 0, err: expect.stringContaining("NOT resolved: it waits for another task's agent") });
+		expect(await quiet()).toHaveLength(1);
 		expect(reminders()).toHaveLength(1);
 		await tickAt(HOUR);
 		expect(remindersIn(await quiet())[0]!.text).toContain("<seq:4> v1 (d0000000)");
 	});
 
-	it("a second agent of the recipient does not answer for the one that was asked, a resumed one does", async () => {
-		world.agents.push({ task: WORKER, pane: "%9", proc: "p%9@t", session: "s%9", role: "agent" });
+	it("a second agent of the recipient cannot resolve for the one that was asked, a resumed one can", async () => {
+		world.agents.push({ task: WORKER, pane: "%9", proc: "9@t", session: "s%9", role: "agent" });
 		await ask();
-		await reply(WORKER, "%9");
+		const { id } = reminders()[0]!;
+		expect((await resolve(id, WORKER, "%9")).err).toContain("NOT resolved: it waits for another agent of your task");
+		await quiet();
 		expect(reminders()).toHaveLength(1);
-		Object.assign(world.agents.find((a) => a.pane === "%2")!, { pane: "%20", proc: "p%20@t" });
-		await reply(WORKER, "%20");
+		Object.assign(world.agents.find((a) => a.pane === "%2")!, { pane: "%20", proc: "20@t" });
+		expect((await resolve(id, WORKER, "%20")).err).toBe("");
+		await quiet();
 		expect(reminders()).toHaveLength(0);
 	});
 
+	it("nobody inherits a request: not the main agent for a vanished secondary, not a new main agent for a vanished one", async () => {
+		const { encodeAgentHandle } = await import("../../shared/agent-handle");
+		const helper: Agent = { task: WORKER, pane: "%9", proc: "9@t", session: "00000000-0000-4000-8000-000000000009", role: "agent" };
+		world.agents.push(helper);
+		await ask({ agent: encodeAgentHandle(authorOf(helper)), subject: "to the helper" });
+		await ask({ subject: "to the main agent" });
+		await quiet();
+		const [helperId, mainId] = reminders().map((m) => m.id);
+		world.agents = world.agents.filter((a) => a.task !== WORKER);
+		world.agents.push({ task: WORKER, pane: "%30", proc: "30@t", session: "s%30", role: "main" });
+		for (const id of [helperId!, mainId!]) expect((await resolve(id, WORKER, "%30")).err).toContain("NOT resolved: it waits for another agent");
+		expect(await quiet()).toHaveLength(2);
+		expect(reminders()).toHaveLength(2);
+	});
+
+	it("a sender dev3 cannot prove, as every terminal agent on Windows, gets its report through and ends nothing", async () => {
+		await ask();
+		const { id } = reminders()[0]!;
+		// Its pane and task are claimed, and the claim is even right.
+		world.agents.find((a) => a.pane === "%2")!.unprovable = true;
+		const sent = await resolve(id);
+		expect(sent).toMatchObject({ code: 0, err: expect.stringContaining("NOT resolved: dev3 cannot prove which agent you are (terminal agents on Windows") });
+		expect(await quiet()).toHaveLength(2);
+		await tickAt(HOUR);
+		expect(remindersIn(await quiet())).toHaveLength(1);
+	});
+
 	it("a message to a sibling of the sender leaves the sender's reminder alone, and the reminder returns to its own agent", async () => {
-		world.agents.push({ task: COORD, pane: "%8", proc: "p%8@t", session: "s%8", role: "agent" });
+		world.agents.push({ task: COORD, pane: "%8", proc: "8@t", session: "s%8", role: "agent" });
 		await dev3(COORD, "%8", { task: "seq:2", subject: "from the helper", "remind-me-in": "1h" }, "x");
-		await reply();
+		expect((await resolve(reminders()[0]!.id)).err).toContain("NOT resolved: your message went to another agent than the one that set it");
 		expect(reminders()).toHaveLength(1);
 		await quiet();
 		await tickAt(HOUR);
@@ -328,7 +397,14 @@ describe("exact agents", () => {
 		expect(reminders()).toHaveLength(1);
 		await dev3(WORKER, "%2", { subject: "note to self" }, "x");
 		expect(reminders()).toHaveLength(1);
-		await dev3(WORKER, "%9", { subject: "done" }, "x");
+		const [received] = await quiet();
+		expect(received!.pane).toBe("%9");
+		expect(received!.text).not.toContain("from-role");
+		await run(WORKER, "%9", replyCommand(received!.text)!);
+		await quiet();
+		expect(reminders()).toHaveLength(1);
+		expect((await run(WORKER, "%9", finalCommand(received!.text)!)).err).toBe("");
+		expect(await quiet()).toMatchObject([{ pane: "%2" }]);
 		expect(reminders()).toHaveLength(0);
 	});
 
@@ -350,7 +426,7 @@ describe("exact agents", () => {
 			task: COORD,
 			text: expect.stringContaining(NOTE),
 			// Recorded as the agent's own reminder: a busy conversation takes it at its next step.
-			origin: { kind: "agent-message", from: { kind: "reminder" }, subject: expect.stringContaining("No reply from"), body: expect.stringContaining("[dev3 reply reminder]") },
+			origin: { kind: "agent-message", from: { kind: "reminder" }, subject: expect.stringContaining("No final reply from"), body: expect.stringContaining("[dev3 reply reminder]") },
 		});
 		setOwnHarnessEnabled(false);
 	});
@@ -379,7 +455,7 @@ describe("the private note reaches only the agent that wrote it", () => {
 		replaceAgent();
 		await tickAt(HOUR);
 		expect(world.held).toHaveLength(0);
-		world.agents.push({ task: COORD, pane: "%21", proc: "p%21@t", session: "s%1", role: "agent" });
+		world.agents.push({ task: COORD, pane: "%21", proc: "21@t", session: "s%1", role: "agent" });
 		await tickAt(2 * HOUR);
 		const typed = await quiet();
 		expect(typed).toMatchObject([{ pane: "%21", text: expect.stringContaining(NOTE) }]);
@@ -416,7 +492,7 @@ describe("the private note reaches only the agent that wrote it", () => {
 	});
 
 	it("is hidden from a second agent of the same task", async () => {
-		world.agents.push({ task: COORD, pane: "%8", proc: "p%8@t", session: "s%8", role: "agent" });
+		world.agents.push({ task: COORD, pane: "%8", proc: "8@t", session: "s%8", role: "agent" });
 		await ask({ "remind-me-text": NOTE });
 		const sibling = await dev3(COORD, "%8", { list: "true" });
 		expect(sibling.out).toContain("(hidden: another agent's)");
@@ -441,25 +517,58 @@ describe("the private note reaches only the agent that wrote it", () => {
 });
 
 describe("deadline races and restarts", () => {
-	it("a reply that arrives while the reminder waits for a quiet pane withdraws it", async () => {
+	it("a final reply that lands while the reminder waits for a quiet pane withdraws it", async () => {
 		await ask();
 		await quiet();
+		await resolve(reminders()[0]!.id);
+		const [report] = world.held.splice(0);
 		await tickAt(HOUR);
 		expect(world.held).toHaveLength(1);
-		await reply();
-		const typed = await quiet();
-		expect(remindersIn(typed)).toHaveLength(0);
-		expect(typed).toHaveLength(1);
+		report!.landed!();
+		await settled();
+		expect(await quiet()).toHaveLength(0);
+		expect(reminders()).toHaveLength(0);
 		expect(world.toasts).toEqual([]);
 	});
 
-	it("a reply and the deadline at the same instant never leave both", async () => {
+	it("a final reply stuck on its way does not mute the deadline: one reminder, and the late report still arrives", async () => {
 		await ask();
 		await quiet();
-		await Promise.all([tickAt(HOUR), reply()]);
+		expect((await resolve(reminders()[0]!.id)).out).toContain("is resolved when this message lands");
+		const [stuck] = world.held.splice(0);
+		await tickAt(HOUR);
+		expect(remindersIn(await quiet())).toHaveLength(1);
+		world.held.push(stuck!);
+		expect(await quiet()).toHaveLength(1);
+		await tickAt(5 * HOUR);
+		expect(world.held).toHaveLength(0);
+	});
+
+	it("a final reply and the deadline at the same instant give one report and at most one reminder", async () => {
+		await ask();
+		await quiet();
+		await Promise.all([tickAt(HOUR), resolve(reminders()[0]!.id)]);
 		const typed = await quiet();
-		expect(remindersIn(typed)).toHaveLength(0);
+		expect(typed.length - remindersIn(typed).length).toBe(1);
+		expect(remindersIn(typed).length).toBeLessThanOrEqual(1);
+		await tickAt(3 * HOUR);
+		expect(world.held).toHaveLength(0);
 		expect(reminders()).toHaveLength(0);
+	});
+
+	it("a restart that loses a held final reply leaves the reminder on its deadline, and the resent report ends it", async () => {
+		await ask();
+		await quiet();
+		const { id, at } = reminders()[0]!;
+		await resolve(id);
+		world.held = [];
+		await boot();
+		expect(reminders()).toMatchObject([{ id, at }]);
+		await resolve(id);
+		await quiet();
+		expect(reminders()).toHaveLength(0);
+		await tickAt(2 * HOUR);
+		expect(world.held).toHaveLength(0);
 	});
 
 	it("survives a restart, before the deadline and while held, and is still typed once", async () => {
@@ -508,12 +617,14 @@ describe("with a scheduled message", () => {
 		expect(sent.out).toContain("1h after the message is delivered");
 		expect(JSON.stringify(queueOf(WORKER))).not.toContain("HUSH");
 		expect((await dev3(COORD, "%1", { list: "true" })).out).toMatch(/1h after message [0-9a-f]{8} is sent/);
-		await reply();
+		expect((await resolve(reminders()[0]!.id)).err).toContain("NOT resolved: the message it belongs to was not delivered yet");
 		await quiet();
 		expect(reminders()).toHaveLength(1);
 		// Delivered 15 minutes late.
 		await tickAt(45 * 60_000);
-		expect(await quiet()).toHaveLength(1);
+		const typed = await quiet();
+		expect(typed).toHaveLength(1);
+		expect(resolveId(finalCommand(typed[0]!.text)!)).toBe(reminders()[0]!.id);
 		await tickAt(100 * 60_000);
 		expect(world.held).toHaveLength(0);
 		await tickAt(105 * 60_000);
@@ -534,8 +645,118 @@ describe("with a scheduled message", () => {
 		await ask({ in: "30m" });
 		await dev3(COORD, "%1", { cancel: reminders()[0]!.id });
 		await tickAt(40 * 60_000);
+		const typed = await quiet();
+		expect(typed).toHaveLength(1);
+		expect(typed[0]!.text).toContain("<reply-with>");
+		expect(finalCommand(typed[0]!.text)).toBeUndefined();
+		expect(reminders()).toHaveLength(0);
+	});
+});
+
+describe("what --resolve reports", () => {
+	const FOREIGN = "12345678-0000-4000-8000-000000000000";
+
+	it("refuses anything but a whole id before sending", async () => {
+		await ask();
+		await quiet();
+		const { id } = reminders()[0]!;
+		for (const bad of ["true", "", id.slice(0, 8), `${id}x`, "last"]) {
+			expect(await resolve(bad), bad).toMatchObject({ code: 3, err: expect.stringContaining("Nothing was sent") });
+		}
+		expect(world.held).toHaveLength(0);
+		expect(reminders()).toHaveLength(1);
+	});
+
+	it("delivers the report but ends nothing for an unknown id, a reminder that fired, a resolved one, and one of another recipient", async () => {
+		await ask();
+		await ask({ "remind-me-in": "5h" }, "seq:3");
+		await quiet();
+		const [mine, others] = reminders().map((m) => m.id);
+		expect((await resolve(FOREIGN)).err).toContain("NOT resolved: no such reminder is pending");
+		expect((await resolve(others!)).err).toContain("NOT resolved: it waits for another task's agent");
+		await resolve(mine!);
+		expect(await quiet()).toHaveLength(3);
+		expect((await resolve(mine!)).err).toContain("it already fired, was cancelled or was resolved");
+		await tickAt(5 * HOUR);
+		expect(remindersIn(await quiet())).toHaveLength(1);
+		const late = await resolve(others!, OTHER, "%3", { json: "true" });
+		expect(late.code).toBe(0);
+		expect(JSON.parse(late.out)).toMatchObject({ status: "held", resolution: { id: others, state: "kept", why: expect.stringContaining("already fired") } });
+		expect(await quiet()).toHaveLength(1);
+	});
+
+	it("ends nothing for a doubled id", async () => {
+		await ask();
+		await quiet();
+		patch(COORD, { scheduledMessages: [...queueOf(COORD), ...queueOf(COORD)] });
+		expect((await resolve(reminders()[0]!.id)).err).toContain("more than one reminder there has that id");
+		await quiet();
+		expect(reminders()).toHaveLength(2);
+	});
+
+	it("ends nothing when the report could not be sent or its delivery cannot be confirmed", async () => {
+		const { holdMessageForPane } = await import("../agent-prompt");
+		await ask();
+		await quiet();
+		const { id } = reminders()[0]!;
+		vi.mocked(holdMessageForPane).mockResolvedValueOnce({ status: "not-delivered", reason: "pane-absent", paneId: "" } as never);
+		expect((await resolve(id)).code).toBe(1);
+		vi.mocked(holdMessageForPane).mockResolvedValueOnce({ status: "unconfirmed", reason: "owner-unreachable", paneId: "%1" } as never);
+		expect(await resolve(id)).toMatchObject({ code: 11, err: expect.stringContaining("could not confirm that your message was delivered") });
+		vi.mocked(holdMessageForPane).mockResolvedValueOnce({ status: "held", reason: "peer-process", paneId: "%1" } as never);
+		expect((await resolve(id)).err).toContain("could not confirm");
+		expect(reminders()).toHaveLength(1);
+		await resolve(id);
+		await quiet();
+		expect(reminders()).toHaveLength(0);
+	});
+
+	it("does not free a coordinator from choosing its own reminder, and its printed final command chooses never", async () => {
+		expect((await dev3(WORKER, "%2", { task: "seq:1", subject: "need a ruling", "remind-me-in": "1h" }, "A or B?")).code).toBe(0);
+		const [received] = await quiet();
+		const { id } = reminders()[0]!;
+		const refused = await resolve(id, COORD, "%1", { task: "seq:2" });
+		expect(refused).toMatchObject({ code: 3, err: expect.stringContaining("--remind-me-in <duration|never>") });
+		expect(world.held).toHaveLength(0);
+		const final = finalCommand(received!.text)!;
+		expect(final).toContain(`--resolve ${id} --remind-me-in never`);
+		expect((await run(COORD, "%1", final)).err).toBe("");
+		const [answer] = await quiet();
+		expect(answer).toMatchObject({ task: WORKER });
+		expect(finalCommand(answer!.text)).toBeUndefined();
+		expect(reminders()).toHaveLength(0);
+	});
+
+	it("schedules a final reply that ends the reminder when it is delivered, also after a restart", async () => {
+		await ask();
+		await quiet();
+		const { id } = reminders()[0]!;
+		expect((await resolve(id, WORKER, "%2", { in: "30m" })).out).toContain("is resolved when this message lands");
+		await boot();
+		expect(reminders()).toHaveLength(1);
+		await tickAt(30 * 60_000);
 		expect(await quiet()).toHaveLength(1);
 		expect(reminders()).toHaveLength(0);
+	});
+
+	it("leaves a reminder an older dev3 stored alone on ordinary replies, its stale mark included, and fires it once", async () => {
+		await ask();
+		await quiet();
+		patch(COORD, { scheduledMessages: queueOf(COORD).map((m) => ({ ...m, replyReminder: { ...m.replyReminder!, answeredBy: "gone" } as never })) });
+		await boot();
+		await reply();
+		await quiet();
+		expect(reminders()).toHaveLength(1);
+		await tickAt(HOUR);
+		expect(remindersIn(await quiet())).toHaveLength(1);
+		expect(reminders()).toHaveLength(0);
+	});
+
+	it("never shows the private note to the recipient, in the envelope or in the answer to --resolve", async () => {
+		await ask({ "remind-me-text": NOTE });
+		expect((await quiet())[0]!.text).not.toContain("HUSH");
+		const done = await resolve(reminders()[0]!.id);
+		expect(done.out + done.err).not.toContain("HUSH");
 	});
 });
 

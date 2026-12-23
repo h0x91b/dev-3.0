@@ -1,9 +1,10 @@
 /**
  * Reply reminders (`dev3 message --remind-me-in`). A reminder is an entry in its SENDER's
  * scheduled queue, so the scheduled-message tick fires it, `--list`/`--cancel` reach it and
- * a restart keeps it. Two things remove it before its time: a message back from the
- * recipient agent, or a manual cancel.
- * Why: decisions/2026/12/22/reply-reminders-live-on-the-sender.md.
+ * a restart keeps it. Two things remove it before its time: the recipient agent's delivered
+ * final reply naming it (`--resolve <id>`), or a manual cancel. No other message touches it.
+ * Why: decisions/2026/12/22/reply-reminders-live-on-the-sender.md and
+ * decisions/2026/12/23/reply-reminders-end-by-explicit-resolution.md.
  */
 
 import type {
@@ -18,10 +19,9 @@ import type {
 } from "../shared/types";
 import { chatIdFromHandle } from "../shared/agent-handle";
 import { isDev3Variant } from "../shared/dev3-agent";
-import { MAX_REPLY_REMINDERS_PER_TASK, replyReminderSubject, replyReminderText } from "../shared/reply-reminder";
+import { MAX_REPLY_REMINDERS_PER_TASK, RESOLUTION_NOT_PENDING, RESOLUTION_UNPROVEN, type ReminderResolution, replyReminderSubject, replyReminderText } from "../shared/reply-reminder";
 import * as data from "./data";
-import { agentPaneRoles } from "./agent-message-target";
-import { hasChat, primaryChat, speaksForTask, targetChatId } from "./harness-sender";
+import { primaryChat, speaksForTask, targetChatId } from "./harness-sender";
 import { createLogger } from "./logger";
 import { getPushMessage } from "./rpc-handlers";
 import { readPaneAgentIdentity, resolveScheduledMessageAuthorPane } from "./scheduled-message-author";
@@ -48,14 +48,13 @@ export interface ReplyReminderReceipt {
 export interface MessageDestination {
 	target: ScheduledMessageTarget;
 	paneId?: string;
-	agentRole?: string;
 }
 
 const tails = new Map<string, Promise<unknown>>();
 
 /**
  * Run `work` alone among everything touching these senders' reminders. It orders a send
- * that sets a reminder before the reply to it, and a reply in progress before the deadline.
+ * that sets a reminder before the final reply to it, and that reply before the deadline.
  */
 export async function withReminderLock<T>(taskIds: readonly string[], work: () => Promise<T>): Promise<T> {
 	const [first, ...rest] = [...new Set(taskIds)].sort();
@@ -108,7 +107,7 @@ async function recipientOf(recipient: Task, to: MessageDestination, author: Sche
 	const chatId = targetChatId(recipient, to.target);
 	let agent = author ?? undefined;
 	if (!agent && !chatId && to.paneId) {
-		// Unproven is fine: the reply is then matched against the task's main agent.
+		// Unproven, nobody can resolve it: it fires or its sender cancels it.
 		const identity = await readPaneAgentIdentity(recipient, to.paneId, { generation: true }).catch(() => null);
 		if (identity?.ok) agent = identity.author;
 	}
@@ -129,7 +128,7 @@ async function recipientOf(recipient: Task, to: MessageDestination, author: Sche
  */
 export async function addReplyReminder(
 	request: ReplyReminderRequest,
-	message: { recipient: Task; subject: string; to: MessageDestination; author?: ScheduledMessageAuthor | null; waitsFor?: { id: string; messageId: string; at: string } },
+	message: { recipient: Task; subject: string; to: MessageDestination; author?: ScheduledMessageAuthor | null; /** The id the message already carries to its recipient. */ id: string; waitsFor?: { messageId: string; at: string } },
 ): Promise<ReplyReminderReceipt> {
 	const { waitsFor } = message;
 	const recipient = await recipientOf(message.recipient, message.to, message.author);
@@ -143,7 +142,7 @@ export async function addReplyReminder(
 		...(waitsFor ? { awaitingMessageId: waitsFor.messageId } : { sentAt: new Date(now).toISOString() }),
 	};
 	const item: ScheduledMessage = {
-		id: waitsFor?.id ?? crypto.randomUUID(),
+		id: message.id,
 		// Without the note: this text is what an older dev3 delivers and what listings preview.
 		text: replyReminderText(reminder, request.delayMs, request.task.projectId),
 		subject: replyReminderSubject(reminder, request.task.projectId),
@@ -188,6 +187,16 @@ export async function dropUnsentReminder(message: ScheduledMessage): Promise<voi
 		await takeQueued(await data.getProject(link.projectId), link.taskId, (m) => m.id === link.messageId && !!m.replyReminder?.awaitingMessageId);
 	} catch (err) {
 		log.warn("Could not drop the reminder of an undelivered message", { taskId: link.taskId.slice(0, 8), error: String(err) });
+	}
+}
+
+/** Is the reminder a scheduled message starts still wanted? Cancelled meanwhile, the message goes out without its id. */
+export async function reminderStillWaits(link: NonNullable<ScheduledMessage["startsReminder"]>): Promise<boolean> {
+	try {
+		const sender = await data.getTask(await data.getProject(link.projectId), link.taskId);
+		return !!sender.scheduledMessages?.some((m) => m.id === link.messageId && m.replyReminder);
+	} catch {
+		return false;
 	}
 }
 
@@ -247,88 +256,103 @@ export function replySenderOf(message: Pick<ScheduledMessage, "source" | "from">
 	};
 }
 
-/** Is `from` the agent this reminder waits for? */
-export async function isAwaitedAgent(recipientTask: Task, recipient: ReplyReminderRecipient, from: ReplySender): Promise<boolean> {
-	if (from.taskId !== recipient.taskId) return false;
-	if (recipient.chatId) {
-		if (from.chatId === recipient.chatId) return true;
-		if (recipient.addressed || hasChat(recipientTask, recipient.chatId)) return false;
-		return speaksForTask(recipientTask, from);
-	}
-	const pane = from.agent?.paneId ?? from.paneId;
-	if (recipient.agent) {
-		if (from.agent?.agentProcess === recipient.agent.agentProcess) return true;
-		const live = await resolveScheduledMessageAuthorPane(recipientTask, recipient.agent);
-		if (live.ok && pane) return live.paneId === pane;
-		if (recipient.addressed) return false;
-		if (live.ok) return !from.chatId && !from.dev3Agent && (await agentPaneRoles(recipientTask)).size <= 1;
-	}
-	// The agent it went to is gone or was never proven: the task's main agent answers for the task.
-	if (from.chatId || from.dev3Agent) return speaksForTask(recipientTask, from);
-	const roles = await agentPaneRoles(recipientTask);
-	if (!pane) return roles.size <= 1;
-	const role = roles.get(pane);
-	return role === "main" || (role === undefined && ![...roles.values()].includes("main"));
-}
-
-/** Did a message to the sender's task reach the agent that set this reminder, not a sibling? */
-async function reachedSender(sender: Task, message: ScheduledMessage, to: MessageDestination): Promise<boolean> {
-	const ownChat = chatOf(message);
-	if (ownChat && hasChat(sender, ownChat)) return targetChatId(sender, to.target) === ownChat;
-	if (message.author) {
-		const own = await resolveScheduledMessageAuthorPane(sender, message.author);
-		if (own.ok) return to.paneId === own.paneId;
-	}
-	return to.agentRole !== "agent" && to.agentRole !== "review";
+/** Which panes two proven agents live in now: the same pane is the same agent, moved or resumed. */
+async function samePane(task: Task, one: ScheduledMessageAuthor, other: ScheduledMessageAuthor): Promise<boolean> {
+	const [a, b] = await Promise.all([resolveScheduledMessageAuthorPane(task, one), resolveScheduledMessageAuthorPane(task, other)]);
+	return a.ok && b.ok && a.paneId === b.paneId;
 }
 
 /**
- * A message from `from` was accepted for `target`: every running reminder of that exact
- * pair of agents ends. Never throws — the message is already on its way.
- * `unread`: the message's id while it waits in Claude's own queue, which may still drop it. The reminders are then only
- * marked, and {@link settleAnsweredReminders} ends or releases them.
+ * Is `from` provably the agent this reminder waits for: its process, its conversation resumed
+ * elsewhere, its chat, or the dev3 task's own conversation? Nobody inherits the request, the
+ * task's main agent included: that the addressee is gone says nothing about who took over.
  */
-export async function endRemindersAnsweredBy(from: ReplySender, target: Task, to: MessageDestination, unread?: string): Promise<void> {
+export async function isAwaitedAgent(recipientTask: Task, recipient: ReplyReminderRecipient, from: ReplySender): Promise<boolean> {
+	if (from.taskId !== recipient.taskId) return false;
+	if (recipient.chatId) return from.chatId === recipient.chatId;
+	if (recipient.agent) {
+		if (!from.agent) return false;
+		return from.agent.agentProcess === recipient.agent.agentProcess || samePane(recipientTask, recipient.agent, from.agent);
+	}
+	return !recipient.addressed && isDev3Variant(recipientTask) && speaksForTask(recipientTask, from);
+}
+
+/** Did a message to the sender's task go to the agent that set this reminder, not to a sibling or a successor? */
+async function reachedSender(sender: Task, message: ScheduledMessage, to: MessageDestination): Promise<boolean> {
+	const ownChat = chatOf(message);
+	if (ownChat) return targetChatId(sender, to.target) === ownChat;
+	if (message.author) {
+		const own = await resolveScheduledMessageAuthorPane(sender, message.author);
+		return own.ok && to.paneId === own.paneId;
+	}
+	return boundToItsAgent(sender, message) && to.target.kind === "agent";
+}
+
+/** How sure dev3 is that a final reply reached the agent it was sent to. */
+export type ReplyLanding =
+	| "landed"
+	/** Not yet; {@link settleResolvedReminders} hears about it if it does. */
+	| "pending"
+	/** Nothing will ever tell. */
+	| "unproven";
+
+/**
+ * A message with `--resolve <id>` was accepted for `target`. Only the reminder with exactly that id
+ * can end, and only when the sender, the agent the message went to and its delivery all check out.
+ * Never throws: the message is already on its way, so the caller is told what became of the reminder.
+ */
+export async function resolveReminder(
+	reply: { id: string; messageId: string; from: ReplySender | null; landing: ReplyLanding },
+	target: Task,
+	to: MessageDestination,
+): Promise<ReminderResolution> {
+	const { id, messageId, from, landing } = reply;
+	const kept = (why: string): ReminderResolution => {
+		log.info("Reply reminder not resolved", { taskId: target.id.slice(0, 8), reminder: id.slice(0, 8), why });
+		return { id, state: "kept", why };
+	};
 	try {
+		if (!from || (!from.agent && !from.chatId && !from.dev3Agent)) return kept(RESOLUTION_UNPROVEN);
 		const project = await data.getProject(target.projectId);
 		const sender = await data.getTask(project, target.id);
-		const waiting = (sender.scheduledMessages ?? []).filter((m) => m.replyReminder && !m.replyReminder.awaitingMessageId && m.replyReminder.recipient.taskId === from.taskId);
-		if (waiting.length === 0) return;
-		const recipientProject = await data.getProject(waiting[0]!.replyReminder!.recipient.projectId);
-		const recipientTask = await data.getTask(recipientProject, from.taskId);
-		const answered = new Set<string>();
-		for (const message of waiting) {
-			if (await isAwaitedAgent(recipientTask, message.replyReminder!.recipient, from) && await reachedSender(sender, message, to)) answered.add(message.id);
+		const matches = (sender.scheduledMessages ?? []).filter((m) => m.replyReminder && m.id === id);
+		if (matches.length > 1) return kept("more than one reminder there has that id");
+		const [message] = matches;
+		if (!message) return kept(RESOLUTION_NOT_PENDING);
+		const { recipient, awaitingMessageId } = message.replyReminder!;
+		if (awaitingMessageId) return kept("the message it belongs to was not delivered yet");
+		if (from.taskId !== recipient.taskId) return kept("it waits for another task's agent");
+		const recipientTask = await data.getTask(await data.getProject(recipient.projectId), recipient.taskId);
+		if (!await isAwaitedAgent(recipientTask, recipient, from)) return kept("it waits for another agent of your task, and dev3 cannot prove you are the one that got the request");
+		if (!await reachedSender(sender, message, to)) return kept("your message went to another agent than the one that set it");
+		if (landing === "unproven") return kept("dev3 could not confirm that your message was delivered");
+		if (landing === "pending") {
+			await data.updateTaskWith<void>(project, target.id, (current) => ({
+				updates: {
+					scheduledMessages: (current.scheduledMessages ?? []).map((m) => (m.id === id && m.replyReminder
+						? { ...m, replyReminder: { ...m.replyReminder, resolvingMessageIds: [...(m.replyReminder.resolvingMessageIds ?? []), messageId] } }
+						: m)),
+				},
+				result: undefined,
+			}));
+			return { id, state: "on-delivery" };
 		}
-		if (answered.size === 0) return;
-		if (unread) return await markAnswered(project, target.id, (m) => answered.has(m.id), unread);
-		const ended = await takeQueued(project, target.id, (m) => answered.has(m.id));
-		log.info("Reply reminders ended by a message back", { taskId: target.id.slice(0, 8), recipient: from.taskId.slice(0, 8), ended: String(ended.length) });
+		const ended = await takeQueued(project, target.id, (m) => m.id === id && !!m.replyReminder);
+		if (ended.length === 0) return kept(RESOLUTION_NOT_PENDING);
+		log.info("Reply reminder resolved", { taskId: target.id.slice(0, 8), reminder: id.slice(0, 8), recipient: from.taskId.slice(0, 8) });
+		return { id, state: "resolved" };
 	} catch (err) {
-		log.warn("Could not match a message against reply reminders", { taskId: target.id.slice(0, 8), error: String(err) });
+		log.warn("Could not resolve a reply reminder", { taskId: target.id.slice(0, 8), reminder: id.slice(0, 8), error: String(err) });
+		return { id, state: "kept", why: `dev3 could not read or save it (${err instanceof Error ? err.message : String(err)})` };
 	}
 }
 
-async function markAnswered(project: Project, taskId: string, matches: (message: ScheduledMessage) => boolean, by: string | null): Promise<void> {
-	await data.updateTaskWith<void>(project, taskId, (current) => ({
-		updates: {
-			scheduledMessages: (current.scheduledMessages ?? []).map((m) => {
-				if (!m.replyReminder || !matches(m)) return m;
-				const { answeredBy: _before, ...reminder } = m.replyReminder;
-				return { ...m, replyReminder: { ...reminder, ...(by ? { answeredBy: by } : {}) } };
-			}),
-		},
-		result: undefined,
-	}));
-}
-
-/** What became of a reply that waited in Claude's queue: read, it ends the reminders it answered; lost, they count on. */
-export async function settleAnsweredReminders(projectId: string, taskId: string, messageId: string, read: boolean): Promise<void> {
+/** A final reply that was still on its way has landed: the reminder it was accepted for ends, unless it fired meanwhile. */
+export async function settleResolvedReminders(projectId: string, taskId: string, messageId: string): Promise<void> {
 	await withReminderLock([taskId], async () => {
 		const project = await data.getProject(projectId);
-		const answered = (m: ScheduledMessage) => m.replyReminder?.answeredBy === messageId;
-		if (!(await data.getTask(project, taskId)).scheduledMessages?.some(answered)) return;
-		if (read) await takeQueued(project, taskId, answered);
-		else await markAnswered(project, taskId, answered, null);
+		const resolved = (m: ScheduledMessage) => !!m.replyReminder?.resolvingMessageIds?.includes(messageId);
+		if (!(await data.getTask(project, taskId)).scheduledMessages?.some(resolved)) return;
+		await takeQueued(project, taskId, resolved);
 	});
 }

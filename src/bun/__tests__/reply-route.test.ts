@@ -253,6 +253,56 @@ describe("a task with two chats and a terminal", () => {
 	});
 });
 
+describe("the printed final command", () => {
+	const finalIn = (text: string) => /<final-reply-with>(.*)<\/final-reply-with>/.exec(text)?.[1] ?? "";
+	const remindersOf = (id: string) => stored(projectOf(id)).find((t) => t.id === id)!.scheduledMessages?.filter((m) => m.replyReminder) ?? [];
+	const finish = async (from: Speaker, received: Landed) => {
+		const sent = await dev3(from, shellArgs(finalIn(received.text)));
+		expect(sent.code).toBe(0);
+		return { err: sent.err, landed: taken() };
+	};
+
+	it("ends the request across project boundaries, while the printed ordinary reply does not", async () => {
+		await dev3({ task: COORD_A, own: true }, ["--project", "bbbbbbbb", "--task", "seq:116", ...COORD_FLAGS, "hello"]);
+		const [waiting] = remindersOf(COORD_A);
+		const atB = taken();
+		expect(finalIn(atB.text)).toBe(`dev3 message --task seq:116 --project aaaaaaaa --resolve ${waiting!.id} --remind-me-in never --subject "what is done" "the result"`);
+
+		await answer({ task: COORD_B, own: true }, atB);
+		expect(remindersOf(COORD_A)).toEqual([waiting]);
+
+		await boot();
+		const { err, landed } = await finish({ task: COORD_B, own: true }, atB);
+		expect(err).toBe("");
+		expect(landed).toMatchObject({ task: COORD_A, at: "own conversation" });
+		expect(remindersOf(COORD_A)).toEqual([]);
+		expect(remindersOf(COORD_B)).toEqual([]);
+	});
+
+	it("works only from the chat that was asked, whichever is primary by then", async () => {
+		await dev3({ task: COORD_A, own: true }, ["--task", "seq:3", "--agent", `dev3-${CHAT_2}`, ...COORD_FLAGS, "hello"]);
+		const atChat = taken();
+		expect(atChat.at).toBe(CHAT_2);
+
+		const sibling = await finish({ task: MIXED_A, chat: CHAT_1 }, atChat);
+		expect(sibling.landed).toMatchObject({ task: COORD_A });
+		expect(sibling.err).toContain("NOT resolved: it waits for another agent of your task");
+		patch(MIXED_A, { harnessChats: stored(A).find((t) => t.id === MIXED_A)!.harnessChats!.filter((c) => c.id === CHAT_1) });
+		await finish({ task: MIXED_A, chat: CHAT_1 }, atChat);
+		expect(remindersOf(COORD_A)).toHaveLength(1);
+	});
+
+	it("reaches the secondary chat that asked and ends its request", async () => {
+		await dev3({ task: MIXED_A, chat: CHAT_2 }, ["--project", "bbbbbbbb", "--task", "seq:116", ...COORD_FLAGS, "hello"]);
+		const atB = taken();
+		expect(remindersOf(MIXED_A)).toHaveLength(1);
+		const { err, landed } = await finish({ task: COORD_B, own: true }, atB);
+		expect(err).toBe("");
+		expect(landed).toMatchObject({ task: MIXED_A, at: CHAT_2 });
+		expect(remindersOf(MIXED_A)).toEqual([]);
+	});
+});
+
 describe("a sender nothing proves", () => {
 	it("gets no route and no role, and the envelope claims nothing about its identity", async () => {
 		const sent = await dev3({ task: COORD_A }, ["--task", "seq:2", "--subject", "ping", "hello"]);

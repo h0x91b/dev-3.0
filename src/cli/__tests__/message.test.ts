@@ -250,6 +250,39 @@ describe("message — scheduled", () => {
 		}
 	});
 
+	it("passes --resolve through, reports each outcome, and keeps exit 0 when the reminder stays", async () => {
+		const id = "33333333-3333-4333-8333-333333333333";
+		const run = async (resolution: unknown, flags: Record<string, string> = {}) => {
+			stdoutOutput = "";
+			stderrOutput = "";
+			mockSend.mockResolvedValue(okResp({ taskId: CTX.taskId, status: "held", resolution }));
+			await handleMessage(args(["done"], { task: "seq:9", resolve: id, ...flags }), SOCKET, CTX);
+		};
+		await run({ id, state: "resolved" });
+		expect(mockSend.mock.calls[0]![2]).toMatchObject({ resolves: id });
+		expect(stdoutOutput).toContain("Reminder 33333333 is resolved:");
+		await run({ id, state: "on-delivery" });
+		expect(stdoutOutput).toContain("is resolved when this message lands");
+		await run({ id, state: "kept", why: "it already fired" });
+		expect(stderrOutput).toContain("was NOT resolved: it already fired. Do not send the message again.");
+		// An app from before --resolve ignores the flag and says nothing about it.
+		await run(undefined, { json: "true" });
+		expect(JSON.parse(stdoutOutput)).toMatchObject({ status: "held", resolution: { id, state: "kept", why: expect.stringContaining("older than --resolve") } });
+	});
+
+	it("refuses --resolve without a whole id, outside a task and with an outside address, before anything is sent", async () => {
+		const id = "33333333-3333-4333-8333-333333333333";
+		for (const [flags, context] of [
+			[{ resolve: "33333333" }, CTX], [{ resolve: "true" }, CTX], [{ resolve: id, task: "seq:9" }, null],
+			[{ resolve: id, "to-sender": "ci-bot" }, CTX], [{ resolve: id, "as-sender": "ci-bot", task: "seq:9" }, null],
+		] as Array<[Record<string, string>, CliContext | null]>) {
+			stderrOutput = "";
+			await expect(handleMessage(args(["done"], flags), SOCKET, context), JSON.stringify(flags)).rejects.toThrow("EXIT_3");
+			expect(stderrOutput, JSON.stringify(flags)).toContain("--resolve");
+		}
+		expect(mockSend).not.toHaveBeenCalled();
+	});
+
 	it("rejects both --in and --at, an invalid --in duration, and an invalid --at time", async () => {
 		const cases: Array<[Record<string, string>, RegExp]> = [
 			[{ in: "30m", at: "14:00" }, /either --in or --at/i],

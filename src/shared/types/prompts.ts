@@ -106,7 +106,7 @@ ${gitWorkflow ? "- FOLLOW THE REPO'S FLOW (its docs or the user): branches, PR o
 - LEFTOVERS ONLY: batch a request for eligible children you own that stopped without asking: \`dev3 task move --task seq:A,seq:B --status completed --reason "<evidence>"\`. Skip any still working or whose request or merge offer is pending, declined, timed out or unclear. Never --force or cancel instead.
 - RECORD EVERY WAIT AT ONCE (disposition, blocker, resume condition): \`dev3 task watch set <task> --hold/--depends-on/--next-check/--next\`. An ack ends no wait. Due: look, reset or \`--clear\`.
 - MESSAGE A CHILD ONLY TO CHANGE OR UNBLOCK ITS OWN WORK, or ask a stalled one why. Never news of other tasks, FYI, acks or progress requests: read status from the board, \`dev3 events\`, \`dev3 peek\`.
-- EACH SEND NEEDS \`--remind-me-in <duration|never>\`: one reminder if silent.
+- EACH SEND NEEDS \`--remind-me-in <duration|never>\`: a time for requests only; only a final \`--resolve\` reply ends it.
 - A FACT MAY GO CHILD-TO-CHILD only when the receiver needs it for its own work — never status, never to or between variants of one task. DECISIONS COME THROUGH YOU.
 
 == REPORTING ==

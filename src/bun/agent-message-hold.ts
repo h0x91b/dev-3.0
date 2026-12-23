@@ -178,6 +178,8 @@ export interface HeldAgentMessage {
 	 * {@link HELD_MESSAGE_WITHDRAWN} drops it without a report.
 	 */
 	verify?: () => Promise<string | null>;
+	/** Called once the text was typed and submitted, or a hook took it. Never for a message that was dropped or lost. */
+	landed?: () => void;
 	/**
 	 * Present when the agent's own PostToolUse hook may take this message instead of
 	 * the pane. Absent means typed only (external senders, other harnesses).
@@ -207,7 +209,7 @@ export interface HookDeliverable {
  * One typing step. A batch pointer is one step that stands for `originals`: those are
  * what goes back in the queue when the pointer was never typed.
  */
-type HeldDelivery = Pick<HeldAgentMessage, "deliver" | "bytes" | "text" | "verify" | "hook"> & {
+type HeldDelivery = Pick<HeldAgentMessage, "deliver" | "bytes" | "text" | "verify" | "hook" | "landed"> & {
 	originals?: HeldDelivery[];
 	path?: string;
 	discard?: HeldMessageBatch["discard"];
@@ -221,6 +223,16 @@ function messageCount(deliveries: readonly HeldDelivery[]): number {
 /** The messages back in their own form, a batch pointer unfolded into what it stood for. */
 function unfold(deliveries: readonly HeldDelivery[]): HeldDelivery[] {
 	return deliveries.flatMap((d) => d.originals ?? [d]);
+}
+
+function announceLanded(hold: Hold, deliveries: readonly HeldDelivery[]): void {
+	for (const delivery of unfold(deliveries)) {
+		try {
+			delivery.landed?.();
+		} catch (err) {
+			log.warn("held agent message landing callback failed", { ...hold.context, error: String(err) });
+		}
+	}
 }
 
 function batchPaths(deliveries: readonly HeldDelivery[]): string[] | undefined {
@@ -394,6 +406,7 @@ export function holdAgentMessage(key: string, message: HeldAgentMessage, context
 		text: message.text,
 		verify: message.verify,
 		...(message.hook ? { hook: message.hook } : {}),
+		...(message.landed ? { landed: message.landed } : {}),
 	});
 	hold.epilogue = message.epilogue;
 	hold.submit = message.submit;
@@ -492,6 +505,7 @@ export function releaseStrandedAgentMessagesOnSubmission(taskId: string, submitt
 			...hold.context,
 			waiting: String(hold.deliveries.length),
 		});
+		announceLanded(hold, hold.stranded);
 		hold.stranded = null;
 		hold.modeDeferred = false;
 		hold.firstAt = Date.now();
@@ -610,6 +624,7 @@ export function acknowledgeHookClaim(claimId: string): boolean {
 			log.warn("hook delivery receipt failed", { ...pending.hold.context, error: String(err) });
 		}
 	}
+	announceLanded(pending.hold, pending.deliveries);
 	return true;
 }
 
@@ -859,6 +874,7 @@ async function typeTurn(key: string, hold: Hold): Promise<void> {
 		strand(key, hold, landedSteps, waiting, "the pane went into copy mode before the Enter");
 		return;
 	}
+	if (submitted === "landed") announceLanded(hold, landedSteps);
 	if (waiting.length > 0) {
 		log.info("held agent message burst split to stay inside one terminal read", {
 			...hold.context,
