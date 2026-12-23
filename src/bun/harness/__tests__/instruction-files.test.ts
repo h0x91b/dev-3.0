@@ -200,6 +200,17 @@ describe("harnessContextFiles", () => {
 		expect(asked).toEqual([join(checkout, "AGENTS.MD"), join(checkout, "CLAUDE.md")]);
 	});
 
+	it("reports no skip for a loaded file that is listed twice under the same path", () => {
+		const checkout = join(root, "repo");
+		const listed = file(write(join(checkout, "CLAUDE.md"), "PROJECT"));
+		const alias = file(join(checkout, "alias.md"));
+		symlinkSync(listed.path, alias.path);
+		const skipped: [string, string][] = [];
+		const onSkip = (path: string, reason: string) => skipped.push([path, reason]);
+		expect(harnessContextFiles([listed, { ...listed }, alias], { cwd: checkout, foreignCode: false, home, onSkip })).toEqual([listed]);
+		expect(skipped).toEqual([[alias.path, "duplicate"]]);
+	});
+
 	it("loads one file once however many paths lead to it, the global file included", () => {
 		const global = write(join(home, ".agents", "AGENTS.md"), "GLOBAL");
 		const checkout = join(root, "repo");

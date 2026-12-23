@@ -2129,8 +2129,8 @@ describe("D1 trust: a foreignCode worktree's .pi never loads", () => {
 });
 
 describe("Claude Code's files in a turn, as Claude Code reads them", () => {
-	type ClaudeTurn = { outcome: string; system: string };
-	const out = () => output<Record<"own" | "foreign" | "pinned" | "hostPinned" | "foreignPinned" | "foreignRelativePin", ClaudeTurn>>("claude-files");
+	type ClaudeTurn = { outcome: string; system: string; claudeMd: string[] };
+	const out = () => output<Record<"own" | "foreign" | "pinned" | "hostPinned" | "foreignPinned" | "foreignRelativePin" | "claudeOnly", ClaudeTurn>>("claude-files");
 	const count = (text: string, needle: string) => text.split(needle).length - 1;
 
 	it("carries ~/.claude/CLAUDE.md and every rule once, in the user's block before the project's files", () => {
@@ -2145,6 +2145,13 @@ describe("Claude Code's files in a turn, as Claude Code reads them", () => {
 		const { system } = out().own;
 		for (const marker of ["CONTRACT-PROJECT-AGENTS-MD", "CONTRACT-PROJECT-CLAUDE-MD", "CONTRACT-PROJECT-DOT-CLAUDE-MD", "CONTRACT-PROJECT-CLAUDE-LOCAL", "CONTRACT-PROJECT-RULE"]) expect(count(system, marker)).toBe(1);
 		expect(system).not.toContain("CONTRACT-HOST-SECRET");
+	});
+
+	it("loads and lists a project's CLAUDE.md once, with an AGENTS.md beside it or without", () => {
+		for (const { system, claudeMd } of [out().own, out().claudeOnly]) {
+			expect(count(system, "CONTRACT-PROJECT-CLAUDE-MD")).toBe(1);
+			expect(claudeMd).toEqual(["loaded"]);
+		}
 	});
 
 	it("offers ~/.claude/skills beside the checkout's .claude/skills", () => {

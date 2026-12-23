@@ -3763,7 +3763,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const before = fake.requests.length;
 			const observed = await observe(worker, request({ model: { provider: "fake", id: "fake-text" }, appendSystemPrompt: [{ part: "protocol", text: PROTOCOL_SENTINEL }], ...overrides }));
 			const system = fake.requests.slice(before)[0]?.system ?? "";
-			return { outcome: observed.result.outcome, system };
+			const claudeMd = (observed.manifests as HarnessContextManifest[])[observed.manifests.length - 1]?.items.filter((item) => item.path === join(worktree, "CLAUDE.md")).map((item) => item.skipped ?? "loaded");
+			return { outcome: observed.result.outcome, system, claudeMd };
 		};
 		const own = await turn({});
 		const foreign = await turn({ foreignCode: true });
@@ -3773,8 +3774,11 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const foreignPinned = await turn({ foreignCode: true, claudeDir: pinned });
 		// A relative pin resolves into the checkout, so on someone else's branch it names that branch's folder.
 		const foreignRelativePin = await turn({ foreignCode: true, claudeDir: join(worktree, ".claude") });
+		// No AGENTS.md: pi itself loads the project's CLAUDE.md.
+		rmSync(join(worktree, "AGENTS.md"));
+		const claudeOnly = await turn({});
 		await worker.terminate();
-		return { own, foreign, pinned: pinnedTurn, hostPinned, foreignPinned, foreignRelativePin };
+		return { own, foreign, pinned: pinnedTurn, hostPinned, foreignPinned, foreignRelativePin, claudeOnly };
 	},
 
 	async "account-dir-resources"() {

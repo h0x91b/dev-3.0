@@ -179,7 +179,7 @@ export function harnessContextFiles<T extends { path: string; content: string }>
 		if (!chosen) continue;
 		if (seen.has(realPath)) {
 			if (userFiles.has(realPath)) skip(chosen.path, "user-global-link", realPath === chosen.path ? undefined : realPath);
-			else skip(chosen.path, "duplicate", linkTargetOf(chosen.path));
+			else if (!kept.some(({ path }) => path === chosen.path)) skip(chosen.path, "duplicate", linkTargetOf(chosen.path));
 			continue;
 		}
 		seen.add(realPath);
