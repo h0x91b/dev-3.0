@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback, useEffect, type ReactNode } from "react";
 
 const DEFAULT_SIDEBAR_WIDTH = 240;
-const MIN_KANBAN_WIDTH = 230;
+const MIN_KANBAN_WIDTH = 240;
 const MAX_KANBAN_RATIO = 0.6;
 const DRAG_THRESHOLD_PX = 3;
 const LS_KEY_SIDEBAR = "dev3-split-sidebar-width";
