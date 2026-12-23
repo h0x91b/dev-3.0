@@ -49,6 +49,8 @@ function Harness(props: {
 			onTerminalPathOpenModeChange={vi.fn()}
 			onTerminalShellChange={props.onTerminalShellChange}
 			onDimInactivePanesToggle={vi.fn()}
+			terminalFullWidth={undefined}
+			onTerminalLineLimitToggle={vi.fn()}
 			paneTitles={undefined}
 			confirmClosePane={undefined}
 			onPaneTitlesToggle={vi.fn()}
@@ -129,6 +131,11 @@ describe("TerminalSettingsSection — pane dimming", () => {
 		expect(screen.getByRole("switch", { name: "Dim inactive panes" })).toHaveAttribute("aria-checked", "true");
 	});
 
+	it("reads the line limit as on for an install that never touched it", () => {
+		renderDimming(undefined);
+		expect(screen.getByRole("switch", { name: "Limit terminal line length" })).toHaveAttribute("aria-checked", "true");
+	});
+
 	it("switches dimming off", async () => {
 		const { onDimInactivePanesToggle } = renderDimming(undefined);
 		await userEvent.click(screen.getByRole("switch", { name: "Dim inactive panes" }));
@@ -203,6 +210,8 @@ function DimHarness({ value, onToggle, paneTitles, onPaneTitlesToggle, confirmCl
 			onTerminalPathOpenModeChange={vi.fn()}
 			onTerminalShellChange={vi.fn()}
 			onDimInactivePanesToggle={onToggle}
+			terminalFullWidth={undefined}
+			onTerminalLineLimitToggle={vi.fn()}
 			paneTitles={paneTitles}
 			confirmClosePane={confirmClosePane}
 			onPaneTitlesToggle={onPaneTitlesToggle ?? vi.fn()}
@@ -244,6 +253,8 @@ function renderFontSection(family = "", size = DEFAULT_TERMINAL_FONT_SIZE) {
 				onTerminalPathOpenModeChange={vi.fn()}
 				onTerminalShellChange={vi.fn()}
 				onDimInactivePanesToggle={vi.fn()}
+				terminalFullWidth={undefined}
+				onTerminalLineLimitToggle={vi.fn()}
 				paneTitles={undefined}
 				confirmClosePane={undefined}
 				onPaneTitlesToggle={vi.fn()}

@@ -135,6 +135,7 @@ import TaskPanelInstances from "./task-panels/TaskPanelInstances";
 import type { TaskInlineDiffRequest } from "./components/task-inline-diff";
 import { handleSidePanelsShortcut } from "./task-panels/side-panels-shortcut";
 import { isArtifactViewerShowing, setArtifactPopupPreference, showArtifactViewer } from "./task-panels/artifact-panel";
+import { setTerminalFullWidth } from "./terminal-width";
 import HintOverlay from "./components/HintOverlay";
 import HelpOverlay from "./components/HelpOverlay";
 import TourOverlay from "./components/TourOverlay";
@@ -630,6 +631,9 @@ function App() {
 	useEffect(() => {
 		setArtifactPopupPreference(globalSettings.openArtifactsInPopup === true);
 	}, [globalSettings.openArtifactsInPopup]);
+	useEffect(() => {
+		setTerminalFullWidth(globalSettings.terminalFullWidth === true);
+	}, [globalSettings.terminalFullWidth]);
 	// Auth failure for browser remote access (expired/invalid session).
 	// Seeded from the transport: with a dead session the expired verdict lands
 	// BEFORE React mounts (the boot probe on localhost beats the app bootstrap),

@@ -17,6 +17,7 @@
  */
 
 import { api } from "./rpc";
+import { notifyTmuxWindowsChanged } from "./terminal-window-nav";
 import type { TaskPaneAction, TaskPaneState } from "../shared/task-panes";
 
 export const PANE_STATE_EVENT = "panes:stateChanged";
@@ -68,6 +69,7 @@ export async function runPaneAction(taskId: string, action: TaskPaneAction): Pro
 	const ticket = takeTicket(taskId);
 	const state = await api.request.taskPaneAction({ taskId, action });
 	deliver(taskId, ticket, state);
+	notifyTmuxWindowsChanged(taskId);
 	return state;
 }
 

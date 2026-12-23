@@ -2846,11 +2846,14 @@ describe("clearStaleSelectionOnWrite", () => {
 describe("TerminalView – native stream framing", () => {
 	const PTY_URL = "ws://localhost:1234/pty?session=t1";
 
-	async function renderNative(onNativeStatus?: (status: { role: NativeStreamRole; refused: boolean }) => void) {
+	async function renderNative(
+		onNativeStatus?: (status: { role: NativeStreamRole; refused: boolean }) => void,
+		onFitMetrics?: ComponentProps<typeof TerminalView>["onFitMetrics"],
+	) {
 		await act(async () => {
 			render(
 				<I18nProvider>
-					<TerminalView ptyUrl={PTY_URL} taskId="t1" projectId="p1" onNativeStatus={onNativeStatus} />
+					<TerminalView ptyUrl={PTY_URL} taskId="t1" projectId="p1" onNativeStatus={onNativeStatus} onFitMetrics={onFitMetrics} />
 				</I18nProvider>,
 			);
 			await Promise.resolve();
@@ -3110,6 +3113,24 @@ describe("TerminalView – native stream framing", () => {
 		}));
 
 		expect(mockTermInstance.resize).toHaveBeenCalledWith(200, 50);
+	});
+
+	it("reports the cell width, and a foreign grid while it observes", async () => {
+		const renderer = mockTermInstance.renderer as { getMetrics?: () => { width: number; height: number } };
+		renderer.getMetrics = () => ({ width: 8.5, height: 16 });
+		const onFitMetrics = vi.fn();
+		await renderNative(undefined, onFitMetrics);
+		expect(onFitMetrics.mock.calls).toEqual([[{ cellWidth: 8.5, foreignGrid: false }]]);
+
+		deliver(frame({
+			t: "attach", seq: 1, role: "observer", sessionId: "s", paneId: "s:0",
+			hostPid: 1, shellPid: 2, resumed: true, cols: 200, rows: 50,
+		}));
+		expect(onFitMetrics).toHaveBeenLastCalledWith({ cellWidth: 8.5, foreignGrid: true });
+
+		deliver(frame({ t: "role", role: "writer" }));
+		expect(onFitMetrics).toHaveBeenLastCalledWith({ cellWidth: 8.5, foreignGrid: false });
+		delete renderer.getMetrics;
 	});
 
 	it("follows the writer when it reshapes the PTY mid-session", async () => {

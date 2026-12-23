@@ -634,6 +634,16 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		[persistSettingChange],
 	);
 
+	const handleTerminalLineLimitToggle = useCallback(
+		(limited: boolean) => {
+			persistSettingChange(
+				{ terminalFullWidth: limited ? undefined : true },
+				{ tracking: { setting: "terminal_line_limit", value: limited ? "on" : "off" } },
+			);
+		},
+		[persistSettingChange],
+	);
+
 	const handleDimInactivePanesToggle = useCallback(
 		(enabled: boolean) => {
 			persistSettingChange(
@@ -1136,6 +1146,7 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		handleDeleteExternalApp,
 		handleDigitsFollowSpacesToggle,
 		handleDimInactivePanesToggle,
+		handleTerminalLineLimitToggle,
 		handleFocusModeToggle,
 		handleFreezeDiagnosticsToggle,
 		handleInstallDev3Cli,

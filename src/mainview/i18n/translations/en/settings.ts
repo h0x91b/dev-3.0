@@ -233,6 +233,8 @@ const settings = {
 	"settings.terminalShellResolved": "Running {path}",
 	"settings.terminalShellMissing": "{shell} is not installed on this machine — using {path} instead.",
 	"settings.terminalShellNotInstalled": "not installed",
+	"settings.terminalLineLimit": "Limit terminal line length",
+	"settings.terminalLineLimitDesc": "130 characters per line on wide screens; panes side by side use the full width.",
 	"settings.dimInactivePanes": "Dim inactive panes",
 	"settings.dimInactivePanesDesc": "Darken every split except the one you are typing in, so the focused pane stands out. tmux terminals only.",
 	"settings.paneTitles": "Pane title bars",

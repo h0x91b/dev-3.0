@@ -25,6 +25,7 @@ import MemoryPressureBanner from "./MemoryPressureBanner";
 import { useDialogKeyboardGuard } from "../utils/dialog-keyboard-guard";
 import { isTopmostTrap, useFocusTrap } from "../utils/useFocusTrap";
 import { requestTaskTerminalFocus } from "../terminal-focus-request";
+import { notifyTmuxWindowsChanged } from "../terminal-window-nav";
 import { useReducedMotion } from "../utils/useReducedMotion";
 import { useTaskPaneState } from "../hooks/useTaskPaneState";
 import Select from "./Select";
@@ -416,6 +417,7 @@ function SpawnAgentModal({ task, project, onClose, migrate = false }: SpawnAgent
 			// The terminal holds this until the new pane is attachable, then types
 			// straight into it — the user's next keystroke is the agent's prompt.
 			focusHarnessChat(task.id, null);
+			notifyTmuxWindowsChanged(task.id);
 			requestTaskTerminalFocus(task.id);
 			onClose();
 		} catch (err) {

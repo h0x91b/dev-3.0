@@ -44,6 +44,8 @@ export function buildWindowEntries(
 		active: row.active,
 		home: row.windowId === home,
 		panes: row.panes,
+		// tmux braces a left-right split (`{}`) and brackets a top-bottom one (`[]`).
+		sideBySide: row.layout.includes("{"),
 		activity: row.activity,
 		bell: row.bell,
 	}));

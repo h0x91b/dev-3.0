@@ -21,7 +21,7 @@ vi.mock("../../confirm", () => ({ confirm: vi.fn() }));
 import { confirm } from "../../confirm";
 
 function win(index: number, label: string, extra: Partial<TmuxWindowEntry> = {}): TmuxWindowEntry {
-	return { windowId: `@${index}`, index, label, active: false, home: false, panes: 1, activity: 100, bell: false, ...extra };
+	return { windowId: `@${index}`, index, label, active: false, home: false, panes: 1, sideBySide: false, activity: 100, bell: false, ...extra };
 }
 
 const mounts = { count: 0 };

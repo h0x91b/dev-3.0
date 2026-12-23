@@ -395,6 +395,7 @@ describe("saveSettings", () => {
 			terminalPathOpenMode: "reveal",
 			terminalShell: "sh",
 			dimInactivePanes: false,
+			terminalFullWidth: true,
 			paneTitles: true,
 			confirmClosePane: true,
 			shellPrompt: "minimal",

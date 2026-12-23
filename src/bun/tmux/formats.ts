@@ -345,6 +345,8 @@ export const WINDOW_SWITCHER_FORMAT = tmuxFormat()
 	.string("hostShort", "host_short")
 	.string("name", "window_name")
 	.string("customName", "@dev3_window_name")
+	// The zoom-independent layout; its grammar (digits and `,x{}[]`) holds no tab.
+	.string("layout", "window_layout")
 	.tail("title", "pane_title")
 	.build();
 

@@ -1,0 +1,97 @@
+// The task terminal's line-length limit: the preference and the width math.
+// The limit narrows the terminal's box, so the PTY really gets fewer columns.
+
+import { useSyncExternalStore } from "react";
+import type { SplitNode } from "../shared/split-tree";
+import { patchGlobalSettings } from "./global-settings-cache";
+
+export const TERMINAL_LINE_LIMIT = 130;
+const SHEET_BORDER_PX = 1;
+
+/** What sits between the sheet and a terminal canvas: native tiles add a percent gap and a border. */
+export interface TerminalAreaChrome {
+	gap: number;
+	paneBorder: number;
+}
+
+export const NO_CHROME: TerminalAreaChrome = { gap: 0, paneBorder: 0 };
+
+/** Sheet width in px, right border included, that gives a canvas exactly the limit. */
+export function limitedSheetWidth(cellWidth: number, chrome: TerminalAreaChrome = NO_CHROME): number {
+	let canvas = Math.ceil(TERMINAL_LINE_LIMIT * cellWidth);
+	if (Math.floor(canvas / cellWidth) < TERMINAL_LINE_LIMIT) canvas += 1;
+	// One spare pixel under a percent gap: the browser snaps a tile's width to whole pixels.
+	const area = Math.ceil((canvas + chrome.paneBorder) / (1 - chrome.gap)) + (chrome.gap > 0 ? 1 : 0);
+	return area + SHEET_BORDER_PX;
+}
+
+export function terminalWidthState({ fullWidth, sideBySide, foreignGrid, cellWidth, areaWidth, chrome }: {
+	fullWidth: boolean;
+	sideBySide: boolean;
+	/** This viewer renders another viewer's grid, which must never be clipped. */
+	foreignGrid: boolean;
+	cellWidth: number | null;
+	areaWidth: number | null;
+	chrome: TerminalAreaChrome;
+}): { toggleable: boolean; sheetWidth: number | null } {
+	if (sideBySide || foreignGrid || cellWidth === null || areaWidth === null) return { toggleable: false, sheetWidth: null };
+	const fullColumns = Math.floor((areaWidth * (1 - chrome.gap) - chrome.paneBorder) / cellWidth);
+	if (fullColumns <= TERMINAL_LINE_LIMIT) return { toggleable: false, sheetWidth: null };
+	return { toggleable: true, sheetWidth: fullWidth ? null : limitedSheetWidth(cellWidth, chrome) };
+}
+
+/** True when a native split tree has a left-right split, zoomed or not. */
+export function hasSideBySideSplit(node: SplitNode): boolean {
+	if (node.type === "pane") return false;
+	return node.orientation === "horizontal" || hasSideBySideSplit(node.first) || hasSideBySideSplit(node.second);
+}
+
+// Both memories only spare a reopened terminal a second resize before the first reading lands.
+const sideBySideByTask = new Map<string, boolean>();
+
+export function lastKnownSideBySide(taskId: string, current: boolean | undefined): boolean {
+	if (current !== undefined) sideBySideByTask.set(taskId, current);
+	return current ?? sideBySideByTask.get(taskId) ?? false;
+}
+
+let cellWidthMemory: number | null = null;
+
+export function lastCellWidth(): number | null {
+	return cellWidthMemory;
+}
+
+export function rememberCellWidth(width: number): void {
+	cellWidthMemory = width;
+}
+
+let fullWidthPreference = false;
+const listeners = new Set<() => void>();
+
+function subscribe(listener: () => void): () => void {
+	listeners.add(listener);
+	return () => listeners.delete(listener);
+}
+
+export function setTerminalFullWidth(next: boolean): void {
+	if (next === fullWidthPreference) return;
+	fullWidthPreference = next;
+	for (const listener of listeners) listener();
+}
+
+export function useTerminalFullWidth(): boolean {
+	return useSyncExternalStore(subscribe, () => fullWidthPreference);
+}
+
+/** The tab-row button's write: applies at once, rolls back when the save fails. */
+export async function saveTerminalFullWidth(next: boolean): Promise<void> {
+	setTerminalFullWidth(next);
+	const saved = await patchGlobalSettings({ terminalFullWidth: next ? true : undefined });
+	if (!saved && fullWidthPreference === next) setTerminalFullWidth(!next);
+}
+
+/** @internal Tests only. */
+export function _resetTerminalWidthForTests(): void {
+	sideBySideByTask.clear();
+	cellWidthMemory = null;
+	setTerminalFullWidth(false);
+}

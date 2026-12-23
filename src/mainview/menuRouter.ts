@@ -1,4 +1,5 @@
 import { activeDockKey } from "./task-panels/dock-store";
+import { notifyTmuxWindowsChanged } from "./terminal-window-nav";
 import { api } from "./rpc";
 import { startClosePanePicker } from "./close-pane-picker";
 import { openAgentTrafficLog } from "./agent-traffic-events";
@@ -286,6 +287,7 @@ export async function handleMenuAction(action: string, ctx: AppActionContext): P
 			const paneAction = PANE_ACTION_MAP[action];
 			try {
 				await api.request.taskPaneAction({ taskId, action: paneAction });
+				notifyTmuxWindowsChanged(taskId);
 			} catch (err) {
 				console.error(`[menu] taskPaneAction(${action}) failed`, err);
 			}

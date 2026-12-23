@@ -213,9 +213,9 @@ describe("list/parse methods", () => {
 
 	it("listWindows and listSessions pass the format string", async () => {
 		// The pane title is the free-text tail: a TAB inside it must not shift the columns.
-		const { client, spawnFn } = makeClient({ stdout: "@1\t0\t1\t2\t1700\t0\tbox\tmain\tBuilder\tFix\tauth\n" });
+		const { client, spawnFn } = makeClient({ stdout: "@1\t0\t1\t2\t1700\t0\tbox\tmain\tBuilder\tb25d,80x24,0,0,1\tFix\tauth\n" });
 		const windows = await client.listWindows(WINDOW_SWITCHER_FORMAT, { target: "dev3-abc" });
-		expect(windows).toEqual([{ windowId: "@1", index: 0, active: true, panes: 2, activity: 1700, bell: false, hostShort: "box", name: "main", customName: "Builder", title: "Fix\tauth" }]);
+		expect(windows).toEqual([{ windowId: "@1", index: 0, active: true, panes: 2, activity: 1700, bell: false, hostShort: "box", name: "main", customName: "Builder", layout: "b25d,80x24,0,0,1", title: "Fix\tauth" }]);
 		expect(argvOf(spawnFn)).toContain(WINDOW_SWITCHER_FORMAT.formatString);
 
 		const { client: sessions, spawnFn: sessionsSpawn } = makeClient({ stdout: "dev3-a\t1\t123\t/tmp\n" });

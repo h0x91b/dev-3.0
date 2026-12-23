@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { openTmuxWindow } from "./terminal-window-nav";
+import { notifyTmuxWindowsChanged, openTmuxWindow } from "./terminal-window-nav";
 import { Terminal, FitAddon } from "ghostty-web";
 import { useT } from "./i18n";
 import { toast } from "./toast";
@@ -295,6 +295,13 @@ interface TerminalViewProps {
 	 * client-local, so the host moves it; without this the server's tmux pane moves.
 	 */
 	onFocusDirection?: (direction: SplitDirection) => void;
+	/** What the fit works with, on change only: the cell width, and whether the grid is another viewer's. */
+	onFitMetrics?: (metrics: TerminalFitMetrics) => void;
+}
+
+export interface TerminalFitMetrics {
+	cellWidth: number;
+	foreignGrid: boolean;
 }
 
 /** tmux's default prefix, ⌃B — the dev3 server never changes it (tmux/config.ts). */
@@ -330,7 +337,7 @@ const TMUX_MULTI_CLICK_MS = 350;
  */
 const NATIVE_SCROLLBACK_BYTES = 50_000_000;
 
-function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, native, onSessionLost, onSessionUnknown, touchComposeMode, onScrolledIntoHistory, onFocusDirection }: TerminalViewProps) {
+function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, native, onSessionLost, onSessionUnknown, touchComposeMode, onScrolledIntoHistory, onFocusDirection, onFitMetrics }: TerminalViewProps) {
 	const t = useT();
 	// Rebuild budget for a dead ghostty renderer (see recoverFromRendererCrash).
 	const [terminalGeneration, setTerminalGeneration] = useState(0);
@@ -400,6 +407,8 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 	/** Re-fit on a settled layout — see the assignment for why two frames are needed. */
 	const refitAfterLayoutRef = useRef<(() => void) | null>(null);
 	const onNativeStatusRef = useRef(onNativeStatus);
+	const onFitMetricsRef = useRef(onFitMetrics);
+	onFitMetricsRef.current = onFitMetrics;
 	const onFocusDirectionRef = useRef(onFocusDirection);
 	onFocusDirectionRef.current = onFocusDirection;
 	onNativeStatusRef.current = onNativeStatus;
@@ -820,6 +829,13 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 		}
 		tmuxStreamRef.current = false;
 		let fitAddon: FitAddon | null = null;
+		let reportedFit = "";
+		function reportFit(foreignGrid: boolean) {
+			const cellWidth = termRef.current?.renderer?.getMetrics?.()?.width;
+			if (!cellWidth || `${cellWidth}:${foreignGrid}` === reportedFit) return;
+			reportedFit = `${cellWidth}:${foreignGrid}`;
+			onFitMetricsRef.current?.({ cellWidth, foreignGrid });
+		}
 		let ws: WebSocket | null = null;
 		let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 		let reconnectAttempt = 0;
@@ -1323,6 +1339,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 				}
 				const pty = ptyGeometryRef.current;
 				if (pty && nativeRoleRef.current === "observer") {
+					reportFit(true);
 					try {
 						term.resize(pty.cols, pty.rows);
 						trail.note("resize-observer", `${pty.cols}x${pty.rows}`);
@@ -1338,6 +1355,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 				// keep reporting our own viewport so taking over applies it at once.
 				const shared = sharedSizeRef.current;
 				if (shared && !shared.sizing) {
+					reportFit(true);
 					let own: { cols: number; rows: number } | undefined;
 					try { own = fitAddon?.proposeDimensions(); } catch { /* disposed */ }
 					try {
@@ -1354,6 +1372,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 					return;
 				}
 				if (!fitAddon) return;
+				reportFit(false);
 				let dims: { cols: number; rows: number } | undefined;
 				// A throw here on a LIVE terminal leaves the canvas frozen with no trace —
 				// exactly the blind spot behind the "terminal shows nothing after a
@@ -1437,6 +1456,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 						if (disposed) return;
 						try {
 							fitAddon!.fit();
+							reportFit(false);
 							// Touch compose mode: never grab focus on entry — opening a
 							// task must not summon the on-screen keyboard. The composer
 							// (or the ⌨ raw toggle) asks for the keyboard explicitly.
@@ -2003,8 +2023,11 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 			// publishes its own container's size once — but only after the strip above the
 			// canvas is gone and layout has settled. Becoming an observer needs no layout
 			// pass at all: it adopts the PTY's shape and ignores its own container.
-			if (status.role === "writer") refitAfterLayoutRef.current?.();
-			else refitRef.current?.();
+			if (status.role === "writer") {
+				// Before the deferred fit, so the sheet is already sized when it measures.
+				reportFit(false);
+				refitAfterLayoutRef.current?.();
+			} else refitRef.current?.();
 		}
 
 		/**
@@ -2539,7 +2562,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 				run();
 			};
 			const pane = (action: TaskPaneAction) =>
-				fire(() => void api.request.taskPaneAction({ taskId, action }).catch(() => {}));
+				fire(() => void api.request.taskPaneAction({ taskId, action }).then(() => notifyTmuxWindowsChanged(taskId), () => {}));
 
 			if (matchesShortcut(e, "pane-close", ctx)) fire(() => void closeFocusedPane(taskId).catch(() => {}));
 			else if (matchesShortcut(e, "pane-split-vertical", ctx)) pane({ kind: "splitV" });

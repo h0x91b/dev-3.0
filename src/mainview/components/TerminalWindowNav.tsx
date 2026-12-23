@@ -27,6 +27,8 @@ export default function TerminalWindowNav({
 	agentWaiting = false,
 	taskTitle,
 	enabled = true,
+	toolbarEnd,
+	onSideBySide,
 	children,
 }: {
 	taskId: string;
@@ -37,11 +39,19 @@ export default function TerminalWindowNav({
 	taskTitle?: string;
 	/** False while the terminal has no session yet — nothing to list, no polling. */
 	enabled?: boolean;
+	/** Rendered at the right end of the tab row. */
+	toolbarEnd?: ReactNode;
+	/** Whether the active window has panes side by side, on each change. */
+	onSideBySide?: (sideBySide: boolean) => void;
 	children: ReactNode;
 }) {
 	const t = useT();
-	const { windows, unseen, arrived, navigate } = useTmuxWindows(taskId, enabled);
+	const { windows, active, unseen, arrived, navigate } = useTmuxWindows(taskId, enabled);
 	const visible = windows.length > 0;
+	const sideBySide = active?.sideBySide;
+	useEffect(() => {
+		if (sideBySide !== undefined) onSideBySide?.(sideBySide);
+	}, [sideBySide, onSideBySide]);
 
 	const select = (w: TmuxWindowEntry) => {
 		// The first click of a double-click switches; its late focus must not steal the rename field.
@@ -72,6 +82,7 @@ export default function TerminalWindowNav({
 					onRename={rename}
 					onNew={() => void openTmuxWindow(taskId).then(() => requestTaskTerminalFocus(taskId))}
 					homeTitle={taskTitle}
+					toolbarEnd={toolbarEnd}
 					t={t}
 				/>
 			)}
@@ -113,6 +124,7 @@ function WindowTabs({
 	onRename,
 	onNew,
 	homeTitle,
+	toolbarEnd,
 	t,
 }: {
 	taskId: string;
@@ -125,6 +137,7 @@ function WindowTabs({
 	onRename: (w: TmuxWindowEntry, name: string) => void;
 	onNew: () => void;
 	homeTitle?: string;
+	toolbarEnd?: ReactNode;
 	t: TFunction;
 }) {
 	const listRef = useRef<HTMLDivElement>(null);
@@ -301,6 +314,7 @@ function WindowTabs({
 					<svg aria-hidden="true" viewBox="0 0 12 12" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round"><path d="M6 2.5v7M2.5 6h7" /></svg>
 				</button>
 			</Tooltip>
+			{toolbarEnd}
 		</div>
 	);
 }

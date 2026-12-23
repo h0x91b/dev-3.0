@@ -44,6 +44,8 @@ export interface TmuxWindowEntry {
 	active: boolean;
 	home: boolean;
 	panes: number;
+	/** The window has a left-right split, zoomed or not. */
+	sideBySide: boolean;
 	/** Epoch seconds of the window's last output. */
 	activity: number;
 	bell: boolean;

@@ -46,6 +46,7 @@ export default function TerminalSettingsSection({
 	terminalPathOpenMode,
 	terminalShell,
 	shellAvailability,
+	terminalFullWidth,
 	dimInactivePanes,
 	paneTitles,
 	confirmClosePane,
@@ -54,6 +55,7 @@ export default function TerminalSettingsSection({
 	onNewTaskTerminalBackendChange,
 	onTerminalPathOpenModeChange,
 	onTerminalShellChange,
+	onTerminalLineLimitToggle,
 	onDimInactivePanesToggle,
 	onPaneTitlesToggle,
 	onConfirmClosePaneToggle,
@@ -69,6 +71,7 @@ export default function TerminalSettingsSection({
 	terminalPathOpenMode: TerminalPathOpenMode | undefined;
 	terminalShell: ShellFlavor | undefined;
 	shellAvailability: ShellAvailability | null;
+	terminalFullWidth: boolean | undefined;
 	dimInactivePanes: boolean | undefined;
 	paneTitles: boolean | undefined;
 	confirmClosePane: boolean | undefined;
@@ -77,6 +80,7 @@ export default function TerminalSettingsSection({
 	onNewTaskTerminalBackendChange: (backend: TerminalBackendIdentity) => void;
 	onTerminalPathOpenModeChange: (mode: TerminalPathOpenMode) => void;
 	onTerminalShellChange: (shell: ShellFlavor | undefined) => void;
+	onTerminalLineLimitToggle: (limited: boolean) => void;
 	onDimInactivePanesToggle: (enabled: boolean) => void;
 	onPaneTitlesToggle: (enabled: boolean) => void;
 	onConfirmClosePaneToggle: (enabled: boolean) => void;
@@ -111,6 +115,20 @@ export default function TerminalSettingsSection({
 					availability={nativeTerminalAvailability}
 					onChange={onNewTaskTerminalBackendChange}
 				/>
+			</SettingsEntry>
+
+			<SettingsEntry anchor="terminal-line-limit">
+				<div>
+					<p className="block text-fg text-sm font-semibold mb-2">{t("settings.terminalLineLimit")}</p>
+					<p className="text-fg-3 text-sm mb-3">{t("settings.terminalLineLimitDesc")}</p>
+					<SettingsToggle
+						checked={terminalFullWidth !== true}
+						ariaLabel={t("settings.terminalLineLimit")}
+						onLabel={t("settings.on")}
+						offLabel={t("settings.off")}
+						onToggle={() => onTerminalLineLimitToggle(terminalFullWidth === true)}
+					/>
+				</div>
 			</SettingsEntry>
 
 			<SettingsEntry anchor="terminal-dim-inactive-panes">

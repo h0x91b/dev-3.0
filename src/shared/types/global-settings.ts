@@ -338,6 +338,11 @@ export interface GlobalSettings {
 	 */
 	dimInactivePanes?: boolean;
 	/**
+	 * Settings → Terminal: let the task terminal use the whole width. Undefined/false
+	 * limits it to 130 columns on wide screens (panes side by side are never limited).
+	 */
+	terminalFullWidth?: boolean;
+	/**
 	 * A title bar above every tmux pane: its number (green while focused), a zoom
 	 * marker, and the title a program set or `folder │ command`. Costs each pane one
 	 * row, so default off. tmux backend only.
