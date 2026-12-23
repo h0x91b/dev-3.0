@@ -1,6 +1,6 @@
 # Children request their own completion; the coordinator asks only for leftovers
 
-> Superseded in part on 2026-12-23 by `decisions/2026/12/23/remove-lean-protocol.md`: there is no lean launch any more, so every launch carries both halves.
+> Superseded in part on 2026-12-23 by `decisions/2026/12/23/remove-lean-protocol.md`: there is no lean launch any more, so a launch that injects the protocol carries both halves.
 
 ## Context
 

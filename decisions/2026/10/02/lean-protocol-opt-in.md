@@ -1,4 +1,4 @@
-> Superseded on 2026-12-23 by `decisions/2026/12/23/remove-lean-protocol.md`: the lean protocol was removed; every launch injects the full protocol.
+> Superseded on 2026-12-23 by `decisions/2026/12/23/remove-lean-protocol.md`: the lean protocol was removed; a launch that injects the protocol always injects the full one.
 
 > Superseded on 2026-11-04 by `decisions/2026/11/04/lean-protocol-settings-toggle.md`: the lean protocol can now also be switched on from global Settings; the env flag still works.
 

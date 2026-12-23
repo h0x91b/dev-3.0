@@ -2,7 +2,7 @@
 
 > Superseded for Antigravity workspace trust on 2026-12-17 by `decisions/2026/12/17/agy-review-workspace-trust.md`. Verified foreign workspaces can receive session trust.
 
-> Superseded on 2026-12-23 by `decisions/2026/12/23/remove-lean-protocol.md`: the lean-protocol toggle named under Risks no longer exists.
+> Superseded in part on 2026-12-23 by `decisions/2026/12/23/remove-lean-protocol.md`: the lean-protocol toggle named under Risks no longer exists.
 
 ## Context
 
