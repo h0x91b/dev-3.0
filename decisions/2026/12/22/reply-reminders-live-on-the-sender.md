@@ -1,5 +1,7 @@
 # A reply reminder is an entry in its sender's scheduled queue, claimed when it is typed
 
+Superseded in part on 2026-12-23 by `decisions/2026/12/23/reply-reminders-end-by-explicit-resolution.md`: a message back no longer ends a reminder, only a delivered final reply with its `--resolve <id>` does, and the task's main agent no longer answers for an agent that is gone.
+
 ## Context
 Coordinators asked a child something, the child went quiet, and nobody noticed. `dev3 message --remind-me-in <duration|never>` gives the sender one reminder when no message comes back. The user fixed the rules: two things end it (any message back from that agent, a manual cancel), no polling, no reply protocol, no second scheduler.
 

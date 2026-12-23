@@ -100,6 +100,7 @@ export const CI_ONLY_TESTS: Record<TestSuite, Record<string, CiOnlyEntry>> = {
 		"src/bun/__tests__/pane-input-ledger.test.ts": { basis: "ci", why: "11.2 s, 28 tests at 399 ms (CI)" },
 		"src/bun/__tests__/pi-status-extension.test.ts": { basis: "ci", why: "1.1 s, 4 tests at 275 ms (CI)" },
 		"src/bun/__tests__/project-autoconfig.test.ts": { basis: "macos-spawn", why: "2.4 s, 19 tests at 124 ms (macOS)" },
+		"src/bun/__tests__/reply-reminders-restart.test.ts": { basis: "macos-spawn", why: "40 s, 35 tests at 1143 ms (macOS)" },
 		"src/bun/__tests__/retained-workspace-adoption.test.ts": { basis: "macos-spawn", why: "5.5 s, 14 tests at 392 ms (macOS)" },
 		"src/bun/__tests__/self-update-apply.test.ts": { basis: "ci", why: "1.4 s, 4 tests at 350 ms (CI)" },
 		"src/bun/__tests__/setup-tracing-secrets.test.ts": { basis: "macos-spawn", why: "3.3 s, 18 tests at 186 ms (macOS)" },
