@@ -1,5 +1,7 @@
 # Children request their own completion; the coordinator asks only for leftovers
 
+> Superseded in part on 2026-12-23 by `decisions/2026/12/23/remove-lean-protocol.md`: there is no lean launch any more, so every launch carries both halves.
+
 ## Context
 
 The coordinator brief from #2787 said "Request one approval dialog yourself for all accepted, ready children together" and "A worker's no-self-close brief doesn't bind you". Coordinators read that as the normal way to finish a child and told every worker not to close itself. A worker treats a coordinator's message as the user's word, so after its PR merged it refused the ordinary completion request that dev3 was prompting it for.
