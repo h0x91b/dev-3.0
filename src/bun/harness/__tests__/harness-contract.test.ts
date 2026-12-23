@@ -3067,7 +3067,11 @@ describe("subagents across an app update (issue 2918)", () => {
 
 	it("starts every child of a reply that two updates interrupt, and brings each result exactly once, as an unbroken reply does", () => {
 		// 14 children, an update, 4 + 4 + 1 + 1, another update, 4 + 4, then 4 for the next message.
-		expect([out().work, out()["first-update"], out()["second-update"], out()["same-build"]].map((phase) => [phase.results.length, phase.childRequests])).toEqual([[14, 14], [24, 10], [36, 12], [36, 36]]);
+		const updated = [out().work, out()["first-update"], out()["second-update"]];
+		expect([...updated, out()["same-build"]].map((phase) => phase.results.length)).toEqual([14, 24, 36, 36]);
+		// One launched after the update was asked for, and not begun yet, runs in the next dev3: once in all.
+		expect(updated.map((phase) => phase.childRequests).reduce((sum, requests) => sum + requests)).toBe(36);
+		expect(out()["same-build"].childRequests).toBe(36);
 		for (const phase of [out()["second-update"], out()["same-build"]]) {
 			expect(phase).toMatchObject({ outcome: "settled", next: "settled" });
 			expect(phase.results.filter((result) => result.outcome !== "settled" || result.told !== 1)).toEqual([]);
@@ -3232,7 +3236,7 @@ describe("subagents beside their parent (H13a)", () => {
 		"stop-idle": { stopped: unknown; runs: number; stored: string[]; card: unknown };
 		race: { ended: number; stored: string[] }[];
 		isolation: { left: number; main: string[]; extra: string[] };
-		update: { asked: { card: unknown; active: string[] }; decision: string; restartedAfterMs: number; stored: string[]; ran: boolean; causes: string[] };
+		update: { asked: { card: unknown; active: string[] }; decision: string; restartedAfterMs: number; atRestart: string[]; stored: string[]; ran: boolean; causes: string[] };
 		"asks-early": { running: boolean; changes: string[] };
 		approve: { who: string; wrong: unknown; right: unknown; ran: string; stored: string[] };
 		confirms: { asked: string[]; ran: string; stored: string[] };
@@ -3328,6 +3332,8 @@ describe("subagents beside their parent (H13a)", () => {
 		expect(update.asked.card).toMatchObject({ approval: "subagent “child asks”: bash: echo never >> asked.txt" });
 		expect(update.decision).toBe("deferred");
 		expect(update.restartedAfterMs).toBeLessThan(15_000);
+		// A person asked for it: no turn tells the parent before the restart is over, then each is told once.
+		expect(update.atRestart).toEqual([]);
 		expect([...update.stored].sort()).toEqual(["asks:settled", "hangs:aborted"]);
 		expect([...update.causes].sort()).toEqual(["child asks:settled:-:1", "child hangs:aborted:idle-deadline:0"]);
 		expect(update.ran).toBe(false);

@@ -218,7 +218,7 @@ function childHost(worker: HarnessAccountWorker, req: HarnessTurnRequest) {
 	const events: HarnessConversationEvent[] = [];
 	const desk = new SubagentDesk({ push: (event) => events.push(event), now: Date.now, liveConfirmMs: () => req.liveConfirmMs ?? 0 });
 	const chat: SubagentChat = {
-		projectId: "project", key: req.runId, dir: req.sessionDir, lease: () => ({ release: () => {} }),
+		projectId: "project", key: req.runId, dir: req.sessionDir, lease: () => ({ release: () => {} }), restarting: () => false, afterRestart: () => {},
 		changed: () => {}, confirm: () => {}, ended: async () => {}, subscription: () => false,
 	};
 	// The user's choice for each `spawn` word of the prompt: `<model>[:<role>][@<effort>]`, a bare model being the fake's.

@@ -1249,18 +1249,28 @@ export function startHarnessTurn(
 		const prepare = session.agent.prepareNextTurnWithContext;
 		if (prepare && hooks.onBatch && !request.subagent) {
 			const notify = hooks.onBatch;
-			// pi only reaches this hook for a continuing turn, after every sibling's message_end and turn_end.
-			session.agent.prepareNextTurnWithContext = async (turn, signal) => {
+			const agent = session.agent;
+			/** Waits at a complete, stored batch for as long as a restart needs it. */
+			const batchBoundary = async () => {
 				const leaf = sessionManager.getLeafId();
-				if (leaf && turn.toolResults.length && !parked && !aborted && completeBatch(sessionManager)) {
-					await new Promise<void>(resolve => {
-						nextStep = resolve;
-						notify(leaf);
-					});
-					nextStep = undefined;
-					if (cancel.signal.aborted) throw new Error("Stopped at batch boundary");
-				}
+				if (!leaf || parked || aborted || !completeBatch(sessionManager)) return;
+				await new Promise<void>(resolve => {
+					nextStep = resolve;
+					notify(leaf);
+				});
+				nextStep = undefined;
+			};
+			// pi only reaches this hook for a continuing turn, after every sibling's message_end and turn_end.
+			agent.prepareNextTurnWithContext = async (turn, signal) => {
+				if (turn.toolResults.length) await batchBoundary();
+				if (cancel.signal.aborted) throw new Error("Stopped at batch boundary");
 				return prepare(turn, signal);
+			};
+			// A batch the user's Escape cut short ends pi's loop: the steers go in a new one, which skips the hook above.
+			const goOn = agent.continue.bind(agent);
+			agent.continue = async () => {
+				if (interrupting) await batchBoundary();
+				if (!cancel.signal.aborted) await goOn();
 			};
 		}
 		if (request.planned) {

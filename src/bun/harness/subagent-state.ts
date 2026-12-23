@@ -69,6 +69,9 @@ export function subagentState(records: LedgerRecord[]): SubagentState {
 			if (!child?.end) continue;
 			child.restart = record.notice;
 			if (!restarted.includes(record.id)) restarted.push(record.id);
+		} else if (record.type === "subagent-taken") {
+			const child = children.get(record.id);
+			if (child && !child.end) Object.assign(child, { pid: record.pid, instance: record.instance, startedAt: record.at });
 		} else if (record.type === "subagent-ended") {
 			const child = children.get(record.id);
 			if (!child || child.end) continue;

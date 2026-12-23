@@ -5,6 +5,8 @@
  * A restart that waited also waits for the user to stop typing (`untilQuiet`), then for every unsent chat draft in
  * any window (`draftsHeld`), and keeps taking work while it does. Only the user's explicit agreement lets it drop the
  * drafts there were at that moment (`discardDrafts`); it never shortens the wait for agents.
+ * A restart a person asked for also pauses the agents: each at its next complete tool batch, and no new turn starts.
+ * Typing and drafts then hold only the restart itself (decisions/2026/12/23/manual-restart-parks-agents.md).
  */
 import { createLogger } from "./logger";
 import { chatOfWorkKey, IDLE_RESTART_WAIT, type RestartChat, type RestartConsent, type RestartSource, type RestartWaitState } from "../shared/restart-wait";
@@ -35,10 +37,10 @@ export interface Lease {
 	release(): void;
 }
 
-/** Thrown by work refused because the restart is under way; what it carried waits for the next start of dev3. */
+/** Thrown by work refused because a restart runs, or a person asked for one that waits. Callers queue what they can. */
 export class RestartSealedError extends Error {
 	constructor() {
-		super("dev3 is restarting to apply an update: this starts again once it is back");
+		super("dev3 is about to restart, so nothing new starts. Try again after the restart, or cancel it.");
 		this.name = "RestartSealedError";
 	}
 }
@@ -63,6 +65,8 @@ interface Pending {
 	perform: () => Promise<{ restarting: boolean; message?: string }>;
 	/** Asked for by a person at the controls: input before the ask is not typing against it. */
 	attended: boolean;
+	/** A person asked for it, or joined an automatic one: agents stay paused and new turns wait until it is over. */
+	parks: boolean;
 	/** When, and in which page, the user agreed to lose the drafts there were; null: every draft holds it. */
 	consent: RestartConsent | null;
 }
@@ -89,7 +93,7 @@ export class RestartGate {
 	private pending: Pending | null = null;
 	private sealed = false;
 	private failure: RestartWaitState["failure"] = null;
-	private afterUnseal = new Map<string, () => void>();
+	private afterReopen = new Map<string, () => void>();
 	private listeners = new Set<(state: RestartWaitState) => void>();
 	private stuckTimer: ReturnType<typeof setTimeout> | null = null;
 	private quietTimer: ReturnType<typeof setTimeout> | null = null;
@@ -112,6 +116,15 @@ export class RestartGate {
 		return this.sealed ? null : this.take(key);
 	}
 
+	/** A new turn: refused too while a restart a person asked for waits, so paused agents wait for nothing new. */
+	admitTurn(key: string): Lease | null {
+		return this.refusesTurns() ? null : this.take(key);
+	}
+
+	refusesTurns(): boolean {
+		return this.sealed || !!this.pending?.parks;
+	}
+
 	/** Finishing work already under way (persisting a turn's end): never refused, still waited for. */
 	hold(key: string): Lease {
 		return this.take(key);
@@ -121,9 +134,12 @@ export class RestartGate {
 		return this.sealed;
 	}
 
-	/** A batch may yield its lease only while all non-agent guards are clear. Keep the worker alive until exit. */
+	/**
+	 * A complete batch yields its lease and waits; the worker stays alive until exit. For an automatic restart only while
+	 * nobody types and no draft waits; for one a person asked for always, until it runs, fails or is cancelled.
+	 */
 	pauseBatch(lease: Lease, commit: () => void, resume: () => void): (() => void) | null {
-		if (!this.pending || this.sealed || this.holdNow(this.clock.now())) return null;
+		if (!this.pending || this.sealed || (!this.pending.parks && this.holdNow(this.clock.now()))) return null;
 		const thaw = () => {
 			if (!this.pauses.delete(pause)) return;
 			if (!this.pauses.size && this.guardTimer) {
@@ -135,8 +151,9 @@ export class RestartGate {
 		const pause = { commit, thaw };
 		this.pauses.add(pause);
 		this.guardTimer ??= setInterval(() => {
-			if (this.pending && !this.sealed && this.holdNow(this.clock.now())) this.thawAll();
+			if (this.pending && !this.pending.parks && !this.sealed && this.holdNow(this.clock.now())) this.thawAll();
 		}, DRAFT_RECHECK_MS);
+		log.info("A dev3 Agent chat paused for the restart", { source: this.pending.source, paused: this.pauses.size });
 		lease.release();
 		return thaw;
 	}
@@ -155,9 +172,9 @@ export class RestartGate {
 		return [...this.leases.keys()].flatMap((key) => chatOfWorkKey(key) ?? []);
 	}
 
-	/** Runs `run` once the gate opens again after a failed restart; one per key, the newest wins. */
-	whenUnsealed(key: string, run: () => void): void {
-		this.afterUnseal.set(key, run);
+	/** Runs `run` once turns start again, after a failed or cancelled restart; one per key, the newest wins. */
+	whenReopened(key: string, run: () => void): void {
+		this.afterReopen.set(key, run);
 	}
 
 	state(): RestartWaitState {
@@ -184,11 +201,14 @@ export class RestartGate {
 	requestRestart<T extends { restarting: boolean; message?: string }>(request: RestartRequest<T>): RestartDecision<T> {
 		if (this.pending) {
 			log.info("Restart asked again: joined the pending one", { source: request.source, pending: this.pending.source, working: this.leases.size });
+			const parked = this.pending.parks;
+			if (!UNATTENDED_SOURCES.has(request.source)) this.pending.parks = true;
 			if (request.discardDrafts) this.discardDrafts();
+			else if (this.pending.parks !== parked) this.notify();
 			return { state: "joined", working: this.chats().length, phase: this.sealed ? "restarting" : "waiting" };
 		}
 		const now = this.clock.now();
-		this.pending = { source: request.source, since: now, perform: request.perform, attended: !UNATTENDED_SOURCES.has(request.source), consent: request.discardDrafts ? { at: now, by: null } : null };
+		this.pending = { source: request.source, since: now, perform: request.perform, attended: !UNATTENDED_SOURCES.has(request.source), parks: !UNATTENDED_SOURCES.has(request.source), consent: request.discardDrafts ? { at: now, by: null } : null };
 		if (this.leases.size === 0 && this.holdNow(now) === null) {
 			log.info("Restarting now: no dev3 Agent work, nobody typing, no unsent draft", { source: request.source });
 			return { state: "now", result: this.seal(false) as Promise<T> };
@@ -209,6 +229,7 @@ export class RestartGate {
 	discardDrafts(by: string | null = null): boolean {
 		if (!this.pending || this.sealed) return false;
 		this.pending.consent = { at: this.clock.now(), by };
+		this.pending.parks = true;
 		log.info("The user agreed to lose the unsent drafts", { source: this.pending.source, working: this.leases.size });
 		if (this.leases.size === 0) this.fireWhenQuiet();
 		else this.notify();
@@ -223,6 +244,7 @@ export class RestartGate {
 		this.thawAll();
 		this.stopQuietWait();
 		this.notify();
+		this.runReopened();
 		return true;
 	}
 
@@ -236,7 +258,7 @@ export class RestartGate {
 		this.pending = null;
 		this.sealed = false;
 		this.failure = null;
-		this.afterUnseal.clear();
+		this.afterReopen.clear();
 	}
 
 	private take(key: string): Lease {
@@ -278,14 +300,14 @@ export class RestartGate {
 	}
 
 	/**
-	 * The deferred restart's last step. While someone types or a draft waits it stays open (new turns still start,
-	 * cancel still works) and looks again later; once clear it seals in this same tick, so no turn slips in between.
+	 * The deferred restart's last step. While someone types or a draft waits it stays unsealed (an automatic one lets
+	 * agents go on and new turns start; cancel always works) and looks again later; once clear it seals in this same tick, so no turn slips in between.
 	 */
 	private fireWhenQuiet(): void {
 		if (!this.pending || this.sealed || this.leases.size > 0) return;
 		const held = this.holdNow(this.clock.now());
 		if (held) {
-			this.thawAll();
+			if (!this.pending.parks) this.thawAll();
 			if (this.leases.size) return;
 			if (this.quietTimer) clearTimeout(this.quietTimer);
 			this.quietTimer = setTimeout(() => {
@@ -357,9 +379,13 @@ export class RestartGate {
 		this.pending = null;
 		this.thawAll();
 		if (failure) this.failure = { message: failure, at: this.clock.now() };
-		const resume = [...this.afterUnseal.values()];
-		this.afterUnseal.clear();
 		this.notify();
+		this.runReopened();
+	}
+
+	private runReopened(): void {
+		const resume = [...this.afterReopen.values()];
+		this.afterReopen.clear();
 		for (const run of resume) {
 			try {
 				run();

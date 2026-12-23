@@ -338,10 +338,14 @@ const live: Record<string, () => Promise<unknown>> = {
 		const asked = { card: it.card(), active: (await it.view()).subagents?.active.map((child) => `${child.label}:${child.state}`) };
 		const at = since();
 		const performed = Promise.withResolvers<number>();
-		const decision = it.gate.requestRestart({ source: "update", async perform() { performed.resolve(since() - at); return { restarting: true }; } });
+		let atRestart: string[] = [];
+		const decision = it.gate.requestRestart({ source: "update", async perform() { atRestart = it.stored(); performed.resolve(since() - at); return { restarting: false }; } });
 		const restartedAfterMs = await performed.promise;
+		// The update failed: what the children left wakes the parent now, not while the restart waited.
+		await until("told after the failed update", () => it.stored().length === 2);
+		await it.idle(2);
 		return {
-			asked, decision: decision.state, restartedAfterMs, stored: it.stored(), ran: existsSync(join(worktree, "asked.txt")),
+			asked, decision: decision.state, restartedAfterMs, atRestart, stored: it.stored(), ran: existsSync(join(worktree, "asked.txt")),
 			causes: it.records().flatMap((record) => (record.type === "subagent-ended" ? [`${record.details.label}:${record.details.outcome}:${record.details.stopCause ?? "-"}:${record.details.notRun.length}`] : [])),
 		};
 	},

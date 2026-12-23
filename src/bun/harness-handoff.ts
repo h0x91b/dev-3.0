@@ -20,7 +20,7 @@ type HandoffResult = { state: "ready" | "partial"; summary: string } | { state: 
 
 /**
  * The same source and retelling as a terminal handoff, read by the selected chat's model without any tools. It is
- * dev3 Agent work: an app restart waits for it, and one under way refuses it (the chat offers the retry).
+ * dev3 Agent work: an app restart waits for it, and one under way or asked for by a person refuses it (the chat offers the retry).
  */
 export async function prepareHarnessHandoff(
 	project: Project,
@@ -30,7 +30,7 @@ export async function prepareHarnessHandoff(
 	signal?: AbortSignal,
 	gate: RestartGate = restartGate,
 ): Promise<HandoffResult> {
-	const lease = gate.admit(chatWorkKey(project.id, harnessConversationKey(task.id, chat.id)));
+	const lease = gate.admitTurn(chatWorkKey(project.id, harnessConversationKey(task.id, chat.id)));
 	if (!lease) return { state: "failed", error: "summary" };
 	try {
 		return await prepareHeld(project, task, chat, sourcePaneId, signal);
