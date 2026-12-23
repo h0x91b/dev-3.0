@@ -131,10 +131,10 @@ function stampHoldRelease(now: number, opensWindow: boolean): void {
 }
 
 /** Drops the holds `shouldDrop` picks and stamps one release if any was live, the oldest deciding whether it lasted. */
-function dropHolds(shouldDrop: (code: string) => boolean, reason: HoldEndReason, now: number): void {
+function dropHolds(shouldDrop: (code: string, since: number) => boolean, reason: HoldEndReason, now: number): void {
 	let oldestLive: number | null = null;
 	for (const [code, since] of heldKeys) {
-		if (!shouldDrop(code)) continue;
+		if (!shouldDrop(code, since)) continue;
 		heldKeys.delete(code);
 		logHoldEnd(code, since, now, reason);
 		if (now - since < HELD_KEY_MAX_MS) oldestLive = Math.min(oldestLive ?? since, since);
@@ -209,9 +209,9 @@ function holdKey(e: KeyboardEvent, now: number): void {
 }
 
 /**
- * The OS says whether Option was physically down when the probe was asked (`askedAt`). Down adds
- * a hold that keeps its first press time; up drops it, and the page's Option holds pressed before
- * the ask (a lost `keyup`), and always opens the post-release window.
+ * The OS says whether Option was down when the probe was asked (`askedAt`). Down adds a hold. Up drops
+ * the HostOption hold (always opening the 15 s window) and page Option holds pressed before the ask,
+ * which follow the normal release rules (1 s minimum, 3 min cap).
  */
 export function noteHostOptionDown(down: boolean, askedAt: number): void {
 	const now = Date.now();
@@ -222,7 +222,7 @@ export function noteHostOptionDown(down: boolean, askedAt: number): void {
 		logHoldStart(HOST_OPTION);
 		return;
 	}
-	dropHolds((code) => code !== HOST_OPTION && isOptionHold(code) && heldKeys.get(code)! < askedAt, "host-up", now);
+	dropHolds((code, pressedAt) => code !== HOST_OPTION && isOptionHold(code) && pressedAt < askedAt, "host-up", now);
 	if (since === undefined) return;
 	heldKeys.delete(HOST_OPTION);
 	logHoldEnd(HOST_OPTION, since, now, "host-release");
