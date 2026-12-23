@@ -18,12 +18,12 @@ const DEFAULT_WIDTH = 560;
 const MIN_WIDTH = 360;
 /** A dev3 task's dock until the user sizes it: compact on every monitor, the chat takes the rest. */
 export const DEV3_AUTO_WIDTH = 400;
-/** What a dev3 dock leaves the chat, whatever width was saved; only the dock's own `MIN_WIDTH` goes before it. */
+/** What a dev3 dock leaves the chat, whatever width was saved. */
 export const DEV3_CHAT_MIN = 560;
 /** A dev3 pane narrower than this shows its dock as a drawer over the chat. */
 export const DEV3_DRAWER_BELOW = 1180;
 /** So does a wider pane when a pinned Explorer leaves less than this: a minimal dock beside a minimal chat. */
-export const DEV3_DRAWER_BELOW_FREE = MIN_WIDTH + DEV3_CHAT_MIN;
+const DEV3_DRAWER_BELOW_FREE = MIN_WIDTH + DEV3_CHAT_MIN;
 /** A pinned panel's column, and the dock width from which it gets one (its column plus room for the tab in front). */
 const PINNED_WIDTH = 380;
 export const PIN_FROM_WIDTH = 900;
