@@ -10,9 +10,9 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
 import { AccountFilesRefused, configCommandRefusal, createAccountRuntime, signedInModels, signOutWithoutRuntime } from "../harness/account-dir";
-import { type AnthropicCatalogState, anthropicUnlisted, applyAnthropicCatalog, applyAnthropicFloor } from "../harness/anthropic-catalog";
+import { type AnthropicCatalogState, anthropicConfirmed, anthropicUnconfirmed, anthropicUnlisted, applyAnthropicCatalog, applyAnthropicFloor } from "../harness/anthropic-catalog";
 import { applyBedrockFloor } from "../harness/bedrock-catalog";
-import { applyChatgptCatalogs, catalogFailureReason, type ChatgptCatalogState, listedMaxWindow } from "../harness/chatgpt-catalog";
+import { applyChatgptCatalogs, chatgptConfirmed, chatgptUnconfirmed, catalogFailureReason, type ChatgptCatalogState, listedMaxWindow } from "../harness/chatgpt-catalog";
 import {
 	HEARTBEAT_INTERVAL_MS,
 	type HarnessModelInfo,
@@ -107,6 +107,12 @@ function unstartedResult(runId: string, outcome: HarnessTurnResult["outcome"], p
 	} satisfies HarnessTurnResult;
 }
 
+/** How far a listed model is the account's own answer: nothing to say when its live list was read. */
+function listProof(model: { provider: string }): Pick<HarnessModelInfo, "unconfirmed" | "catalogOnly"> {
+	if (anthropicConfirmed(anthropicCatalog, model) || chatgptConfirmed(chatgptCatalog, model)) return {};
+	return anthropicUnconfirmed(anthropicCatalog, model) || chatgptUnconfirmed(chatgptCatalog, model) ? { unconfirmed: true } : { catalogOnly: true };
+}
+
 async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: string }> {
 	let pi: PiModule;
 	try {
@@ -131,7 +137,7 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 			const { most, mostFrom } = astraMost(listedMaxWindow(chatgptCatalog, model.provider, model.id), caps.get(`${model.provider}/${model.id}`));
 			return { ...cappedModel(model, caps), chatgptAstra: true as const, most: { tokens: most, from: mostFrom } };
 		});
-		return { models: listed.map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id, ...(model.contextWindow > 0 ? { contextWindow: model.contextWindow } : {}), ...(model.reasoning ? { thinkingLevels: pi.getSupportedThinkingLevels(model) } : {}), ...(model.input?.includes("image") ? { images: true as const } : {}), ...(model.chatgptAstra ? { chatgptAstra: true as const } : {}), ...(model.most ? { most: model.most } : {}), ...(anthropicUnlisted(anthropicCatalog, model) ? { unlisted: true as const } : {}) })) };
+		return { models: listed.map((model) => ({ provider: model.provider, id: model.id, name: model.name || model.id, ...(model.contextWindow > 0 ? { contextWindow: model.contextWindow } : {}), ...(model.reasoning ? { thinkingLevels: pi.getSupportedThinkingLevels(model) } : {}), ...(model.input?.includes("image") ? { images: true as const } : {}), ...(model.chatgptAstra ? { chatgptAstra: true as const } : {}), ...(model.most ? { most: model.most } : {}), ...(anthropicUnlisted(anthropicCatalog, model) ? { unlisted: true as const } : {}), ...listProof(model) })) };
 	} catch (error) {
 		return { error: String((error as Error)?.message ?? error) };
 	}

@@ -4,7 +4,7 @@ import type { HarnessMcpProblem } from "./harness-mcp";
 import type { HarnessContextManifest } from "./harness-context";
 import type { HarnessContextChoicesState } from "./harness-context-choices";
 import type { HarnessContextBudgets, ModelContext } from "./harness-context-budget";
-import type { HarnessSignInKind } from "./harness-accounts";
+import type { HarnessSignIn, HarnessSignInKind } from "./harness-accounts";
 
 /**
  * What the renderer sees of a harness task's conversation (design D4, H2b, H3a): user messages,
@@ -473,6 +473,12 @@ export interface HarnessModelOption extends HarnessModelRef {
 	chatgptAstra?: true;
 	/** Where the next turn on it cleans up and compacts; only beside `chatgptAstra`. */
 	limits?: HarnessUsageLimits;
+	/** The account's own list was read and lacks it: another chat is never moved to this account for it. */
+	unlisted?: true;
+	/** The account's own list could not be read, so nobody knows whether it serves the model. */
+	unconfirmed?: true;
+	/** No live list exists for this sign-in: a built-in catalog names the model, so access to it was never confirmed. */
+	catalogOnly?: true;
 	/** What a chat with no model picked runs on this account. No model has it when the user must pick one. */
 	isDefault?: true;
 	/** Its standard token limits and what the user's own may reach; absent with an unknown window. */
@@ -580,8 +586,8 @@ export interface HarnessComposerAccount {
 	email: string | null;
 	/** False when its last verification found no provider sign-in: it cannot run a turn. */
 	signedIn: boolean;
-	/** What it is signed in with, to name the kind beside the label. */
-	signIns?: HarnessSignInKind[];
+	/** What it is signed in with, each with its own email: one account can hold two people's sign-ins. */
+	signIns?: HarnessSignIn[];
 }
 
 export interface HarnessComposerChoice {

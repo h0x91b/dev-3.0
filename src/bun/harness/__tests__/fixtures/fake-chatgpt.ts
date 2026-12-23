@@ -7,6 +7,8 @@
  */
 
 export interface ChatgptRequest {
+	/** The bearer token it came with: which account sent it. */
+	credential: string;
 	model: string;
 	input: number;
 	summary: boolean;
@@ -31,6 +33,8 @@ export interface FakeChatgpt {
 	named: boolean;
 	/** The list `GET /models` answers; null fails it. */
 	models: { slug: string; context_window: number; max_context_window?: number }[] | null;
+	/** By token, an account whose list differs from `models`. */
+	lists: Record<string, string[]>;
 	stop(): void;
 }
 
@@ -46,14 +50,17 @@ const itemText = (item: Item) => (item.type === "function_call" ? `${item.name ?
 export function startFakeChatgpt(): FakeChatgpt {
 	const requests: ChatgptRequest[] = [];
 	let answers = 0;
-	const fake: Omit<FakeChatgpt, "baseUrl" | "stop"> = { requests, limits: {}, named: true, models: [] };
+	const fake: Omit<FakeChatgpt, "baseUrl" | "stop"> = { requests, limits: {}, named: true, models: [], lists: {} };
 	const server = Bun.serve({
 		port: 0,
 		hostname: "127.0.0.1",
 		maxRequestBodySize: 64 * 1024 * 1024,
 		async fetch(req) {
 			const path = new URL(req.url).pathname;
+			const credential = req.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
 			if (req.method === "GET" && path.endsWith("/models")) {
+				const own = fake.lists[credential];
+				if (own) return Response.json({ models: own.map((slug) => ({ slug, context_window: 272_000, display_name: slug, visibility: "list", input_modalities: ["text"] })) });
 				if (!fake.models) return new Response("no", { status: 503 });
 				return Response.json({ models: fake.models.map((model) => ({ ...model, display_name: model.slug, visibility: "list", input_modalities: ["text", "image"] })) });
 			}
@@ -66,6 +73,7 @@ export function startFakeChatgpt(): FakeChatgpt {
 			const users = body.input.filter((item) => item.role === "user").map(itemText);
 			const own = users.filter((text) => !text.startsWith("[dev3"));
 			const entry: ChatgptRequest = {
+				credential,
 				model: body.model,
 				input,
 				summary,

@@ -330,6 +330,10 @@ export interface HarnessModelInfo {
 	chatgptAstra?: true;
 	/** The Claude account's own model list was read and lacks it: never what a chat with no model runs. */
 	unlisted?: true;
+	/** The account's own model list could not be read: this is pi's catalog, so the account may lack the model. */
+	unconfirmed?: true;
+	/** dev3 reads no live list for this sign-in (an OpenAI API key, say): pi's catalog names the model, not the account. */
+	catalogOnly?: true;
 	/** The most the model may be given, where it is not its `contextWindow`, and who says so. */
 	most?: { tokens: number; from: WindowSource };
 }

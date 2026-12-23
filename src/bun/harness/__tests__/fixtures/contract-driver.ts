@@ -892,6 +892,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return {
 			models: listed.map((model) => `${model.provider}/${model.id}`),
 			names: Object.fromEntries(listed.map((model) => [model.id, model.name])),
+			catalogOnly: [...new Set(listed.filter((model) => model.catalogOnly).map((model) => model.provider))],
+			unconfirmed: listed.filter((model) => model.unconfirmed).length,
 			astraLevels: listed.find((model) => model.provider === "openai-codex" && model.id === "gpt-6.3-astra")?.thinkingLevels ?? null,
 			codexRequests: fake.codexModelRequests.map((entry) => ({ ...entry, url: entry.url.replace(origin, "") })),
 			access,
@@ -3865,6 +3867,74 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const refused403 = await once(account("refused403", all));
 			return { cases, begun, fresh, keptNew, heldFable, unnamedSent, noMetadata, mixed, refused404, refused403 };
 		} finally {
+			claude.stop();
+		}
+	},
+
+	/**
+	 * A model picked with its account goes out on that account's credential, and only from the next message: two ChatGPT
+	 * accounts with different lists and a Claude one, a worker each, over the real route.
+	 */
+	async "account-routing"() {
+		setOwnHarnessEnabled(true);
+		const chatgpt = startFakeChatgpt();
+		const claude = startFakeAnthropic();
+		const [ASTRA, SOL, OPUS] = ["gpt-6.3-astra", "gpt-6.2-sol", "claude-opus-5-6"];
+		chatgpt.lists = { "token-a": [ASTRA], "token-b": [ASTRA, SOL] };
+		claude.lists["sk-ant-oat01-c"] = [OPUS];
+		const dirs: Record<string, string> = {};
+		const account = (id: string, provider: string, access: string, baseUrl: string) => {
+			dirs[id] = join(workDir, `routing-${id}`);
+			mkdirSync(dirs[id], { recursive: true });
+			writeFileSync(join(dirs[id], "auth.json"), JSON.stringify({ [provider]: { type: "oauth", access, refresh: "r", expires: Date.now() + 86_400_000 } }));
+			writeFileSync(join(dirs[id], "models.json"), JSON.stringify({ providers: { [provider]: { baseUrl } } }));
+			return { id, label: id, email: null, signedIn: true };
+		};
+		const accounts = [account("a", "openai", "token-a", chatgpt.baseUrl), account("b", "openai", "token-b", chatgpt.baseUrl), account("c", "anthropic", "sk-ant-oat01-c", claude.baseUrl)];
+		const workers = Object.fromEntries(accounts.map(({ id }) => [id, spawnWorker({}, {}, undefined, undefined, dirs[id])]));
+		const project = { id: "p-routing", path: join(workDir, "routing-project") };
+		const pushes: HarnessConversationEvent[] = [];
+		let task: { id: string; worktreePath: string; accountId: string; accountLabel?: string; configId: string; harnessThinkingLevel?: string | null } = { id: "t-routing", worktreePath: worktree, accountId: "a", configId: `dev3-never-ask|model=openai/${ASTRA}` };
+		const conversations = new HarnessConversations({
+			saveAccount: async () => {},
+			saveChoice: async (_ids, choice, configId) => (task = { ...task, ...choice, configId: configId(task) }),
+			dev3Home: join(workDir, "routing-home"),
+			harnessAccounts: async () => ({ accounts, activeId: "a" }),
+			defaultModel: () => null,
+			account: async (id) => ({ id, agentDir: dirs[id] }),
+			worker: ({ id }) => workers[id],
+			push: (event) => pushes.push(event),
+			bundledPiVersion: () => chunkPiVersion(chunkPath),
+			turnStatus: async () => {},
+			reconcile: async () => {},
+			liveTask: async () => null,
+		});
+		const sent = () => [...chatgpt.requests.map(({ credential, model }) => ({ credential, model })), ...claude.messages.map(({ credential, model }) => ({ credential, model }))];
+		const send = async (text: string, meanwhile?: () => Promise<unknown>) => {
+			const before = sent().map((entry) => JSON.stringify(entry));
+			const { runId } = await conversations.send(project, task, text);
+			await meanwhile?.();
+			await waitFor(() => pushes.some((push) => push.runId === runId && push.kind === "turn-ended"), `the end of ${text}`);
+			const after = sent().map((entry) => JSON.stringify(entry));
+			for (const entry of before) after.splice(after.indexOf(entry), 1);
+			return after.map((entry) => JSON.parse(entry) as { credential: string; model: string });
+		};
+		const move = (id: string, provider: string, model: string) => conversations.setAccount(project, task, id, { provider, id: model }, null);
+		try {
+			const refused = await move("a", "openai", SOL).then(() => null, (error: Error) => error.message);
+			// Picked while the first message is on its way: that message stays on the account it left with.
+			const steps = [await send("one", () => move("b", "openai", SOL))];
+			steps.push(await send("two"));
+			await move("c", "anthropic", OPUS);
+			steps.push(await send("three"));
+			await move("a", "openai", ASTRA);
+			steps.push(await send("four"));
+			await move("b", "openai", ASTRA);
+			steps.push(await send("five"));
+			return { refused, steps };
+		} finally {
+			await Promise.all(Object.values(workers).map((worker) => worker.terminate()));
+			chatgpt.stop();
 			claude.stop();
 		}
 	},
