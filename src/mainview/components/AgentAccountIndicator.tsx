@@ -42,7 +42,7 @@ import { useT, type TranslationKey } from "../i18n";
 import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
 import { useOverlayLayer } from "../utils/useOverlayLayer";
 import { useStreamerMode } from "../streamer-mode";
-import { CapturedAgeSuffix, LimitsNotReported, UsageBar, severityText, useSpendLimitDetail, useWindowLabel } from "./rate-limit-ui";
+import { CapturedAgeSuffix, LimitsNotReported, UsageBar, severityText, useSpendLimitDetail, useWindowLabel, windowCaptureTimes } from "./rate-limit-ui";
 
 /** Fired on window after any account mutation (switch from this popover,
  *  add/remove/switch in Settings → Agent Accounts), so every mounted listener
@@ -242,6 +242,8 @@ interface QuotaLine {
 	usedPercent: number;
 	resetsAt: number | null;
 	detail?: string | null;
+	/** Capture time to show on this line; null when another line carries it. */
+	capturedAt: number | null;
 }
 
 function quotaLines(
@@ -252,21 +254,23 @@ function quotaLines(
 	const monthly = snap.monthlyCredits;
 	// Same de-dup as AccountCard: the monthly_credits window mirrors
 	// snap.monthlyCredits, which gets its own line.
-	const lines: QuotaLine[] = snap.windows
-		.filter((win) => !(win.id === "monthly_credits" && monthly))
-		.map((win) => ({
-			key: win.id,
-			label: labelOf(win),
-			usedPercent: win.usedPercent,
-			resetsAt: win.resetsAt,
-			detail: win.id === "spend_limit" ? spendDetail(snap.spendLimit) : null,
-		}));
+	const windows = snap.windows.filter((win) => !(win.id === "monthly_credits" && monthly));
+	const captured = monthly ? [] : windowCaptureTimes(snap, windows);
+	const lines: QuotaLine[] = windows.map((win, index) => ({
+		key: win.id,
+		label: labelOf(win),
+		usedPercent: win.usedPercent,
+		resetsAt: win.resetsAt,
+		detail: win.id === "spend_limit" ? spendDetail(snap.spendLimit) : null,
+		capturedAt: captured[index] ?? null,
+	}));
 	if (monthly) {
 		lines.push({
 			key: "monthly",
 			label: labelOf({ id: "monthly_credits", usedPercent: 0, resetsAt: null, windowMinutes: null }),
 			usedPercent: Math.max(0, 100 - monthly.remainingPercent),
 			resetsAt: monthly.resetsAt,
+			capturedAt: snap.capturedAt,
 		});
 	}
 	return lines;
@@ -296,7 +300,6 @@ function RowQuota({ usage, now }: { usage: RowUsage; now: number }) {
 	if (lines.length === 0) return null;
 	const launchLines = usage.agyFamily ? quotaLines(narrowAgySnapshot(usage.snap, usage.agyFamily), labelOf, spendDetail) : lines;
 	const exhausted = launchLines.some((line) => line.usedPercent >= RATE_LIMIT_DANGER_PERCENT);
-	const lastKey = lines[lines.length - 1]?.key;
 	return (
 		<span className="mt-1 block">
 			{lines.map((line) => {
@@ -304,17 +307,18 @@ function RowQuota({ usage, now }: { usage: RowUsage; now: number }) {
 				const reset = formatResetDelta(line.resetsAt, now);
 				return (
 					<span key={line.key} className="mt-1 block">
-					<span className="flex items-center gap-1.5">
+					{/* Wraps like WindowBarRow: a long localized reading drops under the bar. */}
+					<span className="flex flex-wrap items-center gap-x-1.5">
 						<span className="min-w-[1.5rem] shrink-0 text-xs text-fg-3 tabular-nums whitespace-nowrap">{line.label}</span>
 						<UsageBar percent={line.usedPercent} className="h-1 min-w-[3rem] flex-1" />
-						<span className="shrink-0 text-xs tabular-nums whitespace-nowrap">
+						<span className="ml-auto shrink-0 text-xs tabular-nums whitespace-nowrap">
 							<span className={`font-semibold ${severityText(percent)}`}>
 								{t("rateLimits.percentUsed", { percent: String(percent) })}
 							</span>
 							{reset && <span className="text-fg-3"> · {t("rateLimits.resetsIn", { time: reset })}</span>}
-							{/* Provenance rides the last line: a reading is only as good as its age,
+							{/* Provenance rides a quota line: a reading is only as good as its age,
 							    and a separate line per account doubled the block's height. */}
-							{line.key === lastKey && <CapturedAgeSuffix capturedAt={usage.snap!.capturedAt} now={now} />}
+							{line.capturedAt != null && <CapturedAgeSuffix capturedAt={line.capturedAt} now={now} />}
 						</span>
 					</span>
 					{line.detail && <span className="block text-xs text-fg-muted">{line.detail}</span>}
