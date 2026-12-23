@@ -30,7 +30,8 @@ import { type HarnessContextChange, type HarnessContextChoices, type HarnessSkil
 import { runHarnessTaskTurn } from "../../run-turn";
 import { harnessSessionId } from "../../ledger";
 import { type SubagentChat, SubagentDesk } from "../../subagent-desk";
-import type { SubagentRoute } from "../../../../shared/harness-subagent-roles";
+import { AUTO_ACCOUNT_ID, type SubagentRoleChoices, type SubagentRoute } from "../../../../shared/harness-subagent-roles";
+import { SubagentRouting } from "../../subagent-routing";
 import { FIXED_ROUTE, fixedRoutes } from "./fixed-routes";
 import type { HarnessSubagentCall, SubagentDetails } from "../../subagents";
 import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
@@ -49,7 +50,7 @@ import { type ConversationDeps, HarnessConversations } from "../../conversation"
 import { handClock } from "./hand-clock";
 import { HarnessSignIns } from "../../sign-in";
 import { createHarnessAccountDir, defaultHarnessAccountsRoot, harnessAccountDefaultModel, harnessAccountDir, harnessComposerAccounts, listHarnessAccounts, registerHarnessAccount, removeHarnessAccount, setDefaultHarnessAccount } from "../../accounts";
-import { _setHarnessAutoDeps } from "../../auto-account";
+import { _setHarnessAutoDeps, isHarnessAccountRefused, noteHarnessAccountRefused, pickHarnessAutoAccount, releaseHarnessAutoReservation } from "../../auto-account";
 import { forgetUsageReadings, readUsageReadings, usageSink } from "../../usage-readings";
 import { routeDev3Launch } from "../../../dev3-launch-accounts";
 import type { HarnessSignInState } from "../../../../shared/harness-accounts";
@@ -4253,6 +4254,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 		const pushes: HarnessConversationEvent[] = [];
 		const running: HarnessAccountWorker[] = [];
+		/** Who does each subagent role, as Settings keep it. */
+		let roles: SubagentRoleChoices = {};
 		/** dev3 as it starts: its workers read the sign-ins afresh. */
 		const host = (subagentLimits?: ConversationDeps["subagentLimits"]) => {
 			const workers = new Map<string, HarnessAccountWorker>();
@@ -4260,8 +4263,34 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				const task = tasks.get(ids.taskId) as Row;
 				return Object.assign(task, change(task), leavesAuto ? { accountPick: null } : {});
 			};
-			return new HarnessConversations({
+			const worker: ConversationDeps["worker"] = ({ id }) => {
+				let own = workers.get(id);
+				if (!own) {
+					own = spawnWorker({}, {}, undefined, undefined, harnessAccountDir(root, id));
+					workers.set(id, own);
+					running.push(own);
+				}
+				return own;
+			};
+			const routing: SubagentRouting = new SubagentRouting({
+				accounts: async () => harnessComposerAccounts(root).accounts,
+				models: (id) => conversations.models(id),
+				worker: async (id) => worker({ id, agentDir: harnessAccountDir(root, id) }),
+				shared: () => roles, saveShared: async () => {},
+				auto: { pick: pickHarnessAutoAccount, release: releaseHarnessAutoReservation, noteRefused: noteHarnessAccountRefused, isRefused: isHarnessAccountRefused },
+			});
+			const conversations: HarnessConversations = new HarnessConversations({
 				dev3Home: join(workDir, "gone-home"),
+				subagentRoutes: {
+					chat: ({ taskId }, extensionSet) => {
+						const chat = { id: taskId, choices: async () => ({}), saveChoices: async () => {}, images: async () => ({ images: [] }), setupChanged: () => {} };
+						return {
+							prepare: (spawn, signal) => routing.prepare(chat, spawn, signal), open: (route, role) => routing.open(route, role, extensionSet),
+							unused: (childId) => routing.unused(childId), failed: (route, error) => routing.failed(route, error),
+						};
+					},
+					userSpoke: (chatId) => routing.userSpoke(chatId),
+				},
 				saveAccount: async (ids, choice) => void store(ids, () => choice),
 				saveConfigId: async (ids, change, options) => store(ids, (task) => ({ configId: change(task) }), options?.leavesAuto),
 				saveMode: async (ids, change) => store(ids, change),
@@ -4269,15 +4298,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				harnessAccounts: async () => harnessComposerAccounts(root),
 				defaultModel: (id) => harnessAccountDefaultModel(harnessAccountDir(root, id)),
 				account: async (id) => ({ id, agentDir: harnessAccountDir(root, id) }),
-				worker: ({ id }) => {
-					let worker = workers.get(id);
-					if (!worker) {
-						worker = spawnWorker({}, {}, undefined, undefined, harnessAccountDir(root, id));
-						workers.set(id, worker);
-						running.push(worker);
-					}
-					return worker;
-				},
+				worker,
 				push: (event) => pushes.push(event),
 				bundledPiVersion: () => chunkPiVersion(chunkPath),
 				turnStatus: async (_ids, change) => void (change.kind === "ended" && change.error && cardErrors.push(change.error)),
@@ -4285,6 +4306,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				liveTask: async (ids) => tasks.get(ids.taskId) ?? null,
 				subagentLimits,
 			});
+			return conversations;
 		};
 		const cardErrors: string[] = [];
 		const ended = () => pushes.filter((push) => push.kind === "turn-ended");
@@ -4390,22 +4412,39 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			 * One slot for two children in Ask mode: `second` starts only once its parent's turn is over. `left` is what the
 			 * account is signed in with by then.
 			 */
+			/** Two routes are found side by side, so either child may take the slot: `first` is the one that did. */
+			const bySlot = () => {
+				let holder: string | undefined;
+				return {
+					takes: (text: string) => {
+						const label = /CHILD (\w+)/.exec(text)?.[1];
+						if (!label) return null;
+						holder ??= label;
+						return label === holder ? "first" : "second";
+					},
+					name: (label: string | undefined) => label && (label === holder ? "first" : "second"),
+				};
+			};
+			const worker = (accountId: string, provider: string, payment: "subscription" | "api"): SubagentRoleChoices => ({ worker: { accountId, model: { provider, id: OPUS }, thinkingLevel: null, payment } });
 			const deferredChild = async (from: "auto" | "pin", left: Kind[]) => {
 				const id = account(["claude", "acmeKey"]);
+				roles = worker(from === "auto" ? AUTO_ACCOUNT_ID : id, "anthropic", "subscription");
 				const asks = `dev3-ask-changes|model=anthropic/${OPUS}`;
 				const chatTask = from === "auto" ? await auto(id, "anthropic") : row({ accountId: id });
 				chatTask.configId = asks;
 				const file = join(worktree, `${chatTask.id}.txt`);
 				const [working, release] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+				const slot = bySlot();
 				claude.script = async (messages) => {
 					const first = messages.find(({ role }) => role === "user")?.text ?? "";
 					const step = messages.filter(({ role }) => role === "assistant").length;
-					if (first.includes("PARENT")) return step === 0 ? ["first", "second"].map((label) => ({ name: "subagent", input: { task: `CHILD ${label}`, label } })) : "noted";
-					if (first.includes("CHILD first")) {
+					if (first.includes("PARENT")) return step === 0 ? ["first", "second"].map((label) => ({ name: "subagent", input: { task: `CHILD ${label}`, label, role: "worker" } })) : "noted";
+					const child = slot.takes(first);
+					if (child === "first") {
 						working.resolve();
 						await release.promise;
 					}
-					return first.includes("CHILD second") && step === 0 ? [{ name: "bash", input: { command: `echo ran >> ${file}` } }] : "done";
+					return child === "second" && step === 0 ? [{ name: "bash", input: { command: `echo ran >> ${file}` } }] : "done";
 				};
 				const on = host({ running: 1 });
 				const records = () => readLedger(harnessTaskDataDir(join(workDir, "gone-home"), project, chatTask.id));
@@ -4416,7 +4455,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				await waitFor(() => runs() === 1, "the parent's end beside its children");
 				// Its request is out: whatever is sent from here on is somebody else's.
 				await working.promise;
-				const queued = (await on.conversation(project, chatTask)).subagents?.active.map((child) => `${child.label}:${child.state}`);
+				const queued = (await on.conversation(project, chatTask)).subagents?.active.map((child) => `${slot.name(child.label)}:${child.state}`).sort();
 				const before = claude.messages.length;
 				signIn(id, left);
 				release.resolve();
@@ -4425,7 +4464,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				let question: { from?: string; ranUnasked: boolean } | null = null;
 				if (asked().length) {
 					const [approval] = asked();
-					question = { from: approval.subagent?.label, ranUnasked: existsSync(file) };
+					question = { from: slot.name(approval.subagent?.label), ranUnasked: existsSync(file) };
 					await on.decide(project, chatTask, { parkedAt: approval.parkedAt, argsHashes: approval.calls.map((call) => call.argsHash) }, true);
 					await waitFor(() => ends().length === 2, "the second child's end");
 				}
@@ -4433,7 +4472,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				await Bun.sleep(1_000);
 				const sent = claude.messages.slice(before).map(({ credential }) => paidBy(credential));
 				const view = await on.conversation(project, chatTask);
-				const kept = view.subagents?.results.map((part) => part.subagent.label) ?? [];
+				const kept = view.subagents?.results.map((part) => slot.name(part.subagent.label)).sort() ?? [];
 				signIn(id, ["claude", "acmeKey"]);
 				const woken = runs();
 				if (kept.length) {
@@ -4443,8 +4482,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				const after = await host().conversation(project, chatTask);
 				claude.script = undefined;
 				return {
-					queued, sent: [...new Set(sent)], second: ends().filter((end) => end.label === "second").map((end) => ({ outcome: end.outcome, ...(end.error ? { error: end.error } : {}) }))[0],
-					question, ran: existsSync(file), kept, heard: after.messages.flatMap((message) => (message.role === "user" ? (message.parts ?? []).flatMap((part) => (part.kind === "subagent" ? [part.subagent.label] : [])) : [])).sort(),
+					queued, sent: [...new Set(sent)], second: ends().filter((end) => slot.name(end.label) === "second").map((end) => ({ outcome: end.outcome, ...(end.error ? { error: end.error } : {}) }))[0],
+					question, ran: existsSync(file), kept, heard: after.messages.flatMap((message) => (message.role === "user" ? (message.parts ?? []).flatMap((part) => (part.kind === "subagent" ? [slot.name(part.subagent.label)] : [])) : [])).sort(),
 					mode: chatTask.configId?.split("|")[0],
 				};
 			};
@@ -4453,6 +4492,60 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				sameProviderKey: await deferredChild("auto", ["claudeKey"]),
 				otherKey: await deferredChild("auto", ["acmeKey"]),
 				pinOtherKey: await deferredChild("pin", ["acmeKey"]),
+			};
+			/**
+			 * A chat on one account whose worker role is on another. `swap` changes sign-ins while `second` still waits for
+			 * the slot, or, `midRun`, once `second` has sent its first request.
+			 */
+			const roleOnOwnPay = async (parentOn: "key" | "auto", role: "key" | "auto", swap: "parent" | "child" | "none", midRun = false) => {
+				const parentId = account([parentOn === "key" ? "acmeKey" : "claude"]);
+				for (const other of harnessComposerAccounts(root).accounts) if (other.id !== parentId) signIn(other.id, []);
+				const chatTask = parentOn === "auto" ? await auto(parentId, "anthropic") : row({ accountId: parentId });
+				chatTask.configId = config(parentOn === "key" ? "acme" : "anthropic");
+				const childId = account([role === "key" ? "openaiKey" : "claude"]);
+				roles = role === "key"
+					? { worker: { accountId: childId, model: { provider: "openai", id: GPT }, thinkingLevel: null, payment: "api" } }
+					: worker(AUTO_ACCOUNT_ID, "anthropic", "subscription");
+				const swapNow = () => {
+					if (swap === "child") signIn(childId, ["claudeKey"]);
+					if (swap === "parent") signIn(parentId, ["claudeKey"]);
+				};
+				const release = Promise.withResolvers<void>();
+				const slot = bySlot();
+				claude.script = async (messages) => {
+					const first = messages.find(({ role: by }) => by === "user")?.text ?? "";
+					const step = messages.filter(({ role: by }) => by === "assistant").length;
+					if (first.includes("PARENT")) return step === 0 ? ["first", "second"].map((label) => ({ name: "subagent", input: { task: `CHILD ${label}`, label, role: "worker" } })) : "noted";
+					const child = slot.takes(first);
+					if (child === "first") await release.promise;
+					if (child !== "second" || !midRun || step > 0) return "done";
+					swapNow();
+					return [{ name: "bash", input: { command: "true" } }];
+				};
+				chatgpt.hold = release.promise;
+				const on = host({ running: 1 });
+				const records = () => readLedger(harnessTaskDataDir(join(workDir, "gone-home"), project, chatTask.id));
+				const ends = () => records().flatMap((record) => (record.type === "subagent-ended" ? [record.details] : []));
+				claude.messages.length = chatgpt.requests.length = 0;
+				await on.send(project, chatTask, "PARENT");
+				await waitFor(() => records().some((record) => record.type === "run-end") && records().filter((record) => record.type === "subagent-routed").length === 2, "the parent's end beside its routed children");
+				// The slot's holder has sent its request: only the waiting one meets the changed sign-in.
+				await waitFor(() => [...claude.messages, ...chatgpt.requests].some(({ credential }) => paidBy(credential) === (role === "key" ? "openaiKey" : "claude")), "the first child's request");
+				if (!midRun) swapNow();
+				release.resolve();
+				await waitFor(() => ends().length === 2, "both children's ends");
+				await Bun.sleep(1_000);
+				claude.script = undefined;
+				chatgpt.hold = undefined;
+				const sent = [...claude.messages, ...chatgpt.requests].map(({ credential }) => paidBy(credential));
+				return { sent: Object.fromEntries([...new Set(sent)].sort().map((kind) => [kind, sent.filter((each) => each === kind).length])), ends: ends().map((end) => `${slot.name(end.label)} ${end.outcome}${end.error ? `: ${end.error}` : ""}`).sort() };
+			};
+			const rolePay = {
+				autoUnderKey: await roleOnOwnPay("key", "auto", "none"),
+				autoUnderKeyQueued: await roleOnOwnPay("key", "auto", "child"),
+				autoUnderKeyMidRun: await roleOnOwnPay("key", "auto", "child", true),
+				keyUnderAuto: await roleOnOwnPay("auto", "key", "none"),
+				keyUnderAutoQueued: await roleOnOwnPay("auto", "key", "parent"),
 			};
 			/** The sign-in changes while Auto's turn works: its next request, then a compaction once the plan is back. */
 			const midTurn = async () => {
@@ -4475,7 +4568,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			};
 			const midway = await midTurn();
 			return {
-				pins, defaults, chats, children, midway,
+				pins, defaults, chats, children, rolePay, midway,
 				auto: { first: autoFirst, signedOut, onKey, worker: { outcome: direct.outcome, error: direct.error, sent: sentDirect }, modeKeepsAuto, byHand, codex, codexToOpenai, codexToKey },
 			};
 		} finally {

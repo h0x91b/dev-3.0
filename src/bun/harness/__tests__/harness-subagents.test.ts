@@ -50,6 +50,7 @@ const PARENT: HarnessTurnRequest = {
 	decision: { decision: "run", calls: [] },
 	taskWatch: { digest: true },
 	messageOffers: true,
+	subscriptionOnly: true,
 };
 
 describe("subagentRequest", () => {
@@ -91,7 +92,8 @@ describe("subagentRequest", () => {
 		sessionId: "own",
 		prompt: "own",
 		summarizeHandoff: "excluded",
-		subscriptionOnly: "copied",
+		// The child's own route says who pays, whatever its parent runs on (`routedRequest`).
+		subscriptionOnly: "excluded",
 		retries: "excluded",
 		resumeEntryId: "excluded",
 		continuation: "excluded",
@@ -190,7 +192,7 @@ describe("subagentRequest", () => {
 
 	it("holds the worker to a subscription only where the user chose one", () => {
 		expect(routedRequest(request, { ...FIXED_ROUTE, payment: "subscription" }, [], undefined).subscriptionOnly).toBe(true);
-		expect(routedRequest(request, { ...FIXED_ROUTE, payment: "api" }, [], undefined)).not.toHaveProperty("subscriptionOnly");
+		expect(routedRequest(subagentRequest({ ...PARENT, subscriptionOnly: true }, "4", { task: "t", role: "worker" }, undefined), { ...FIXED_ROUTE, payment: "api" }, [], undefined)).not.toHaveProperty("subscriptionOnly");
 	});
 });
 
