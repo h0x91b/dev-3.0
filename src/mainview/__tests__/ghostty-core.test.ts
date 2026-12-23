@@ -11,6 +11,7 @@ const cases = [
 	["original-width-reflow", "completes the original 40-column allocator regression without trapping"],
 	["scroll-growth", "keeps blank and short rows clear after reset-heavy scroll growth"],
 	["style-reflow", "preserves text while reflowing 120 distinct styles"],
+	["cell-count-reflow", "preserves linked, coloured text when narrowing grows a page past 65535 cells"],
 ] as const;
 
 describe("the shipped Ghostty core", () => {

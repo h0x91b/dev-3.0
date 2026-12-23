@@ -221,6 +221,35 @@ async function styleReflow() {
 	free(term);
 }
 
+// WASM pages round up to 64 KiB. Narrowing turns the spare room into rows, and more links or
+// colours add spare room, so alternating them grows one page past 65535 cells.
+async function cellCountReflow() {
+	const rows = 38, lineWidth = 95;
+	let cols = 160;
+	const term = create(await load(), cols, rows);
+	for (let round = 0; round < 8; round++) {
+		const count = Math.min(16 << round, lineWidth * (rows - 1));
+		const expected = [];
+		let wire = ESC + "[H" + ESC + "[2J";
+		for (let i = 0; i < count; i++) {
+			if (i % lineWidth === 0) {
+				if (i > 0) wire += "\r\n";
+				expected.push("");
+			}
+			const letter = String.fromCharCode(97 + (i + round) % 26);
+			expected[expected.length - 1] += letter;
+			wire += `${ESC}[38;2;${i & 255};${i >> 8};${round}m${ESC}]8;;https://example.test/${round}/${i}${ESC}\\${letter}`;
+		}
+		write(term, wire + `${ESC}]8;;${ESC}\\${ESC}[0m`);
+		screen(term, expected);
+		cols -= 8;
+		resize(term, cols, rows);
+		screen(term, expected);
+		term.markClean();
+	}
+	free(term);
+}
+
 const cases = {
 	semantics,
 	"grapheme-reuse": () => lifetime(false),
@@ -228,6 +257,7 @@ const cases = {
 	"original-width-reflow": () => lifetime(true, true),
 	"scroll-growth": scrollGrowth,
 	"style-reflow": styleReflow,
+	"cell-count-reflow": cellCountReflow,
 };
 
 try {

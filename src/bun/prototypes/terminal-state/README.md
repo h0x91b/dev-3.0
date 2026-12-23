@@ -54,8 +54,8 @@ strategies, and parser identities are rejected. Version 1 is experiment data,
 not a persistence promise; a bounded native snapshot must use a new version and
 define compatibility before it can enter user state.
 
-The spike requires exactly `ghostty-web@0.4.0-dev3.1` before creating a core.
-This reviewed page-zeroing repair preserves the parser data contract, so the
+The spike requires exactly `ghostty-web@0.4.0-dev3.2` before creating a core.
+This reviewed repaired core (page zeroing, page cell counts) preserves the parser data contract, so the
 snapshot identity remains `ghostty-web@0.4.0`, as it does for the native registry's
 persisted state and older readers. Other package versions still fail closed and
 require an explicit format review; the package build revision and persisted

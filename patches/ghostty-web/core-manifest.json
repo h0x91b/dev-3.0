@@ -9,7 +9,7 @@
     },
     "apiPatch": {
       "url": "https://raw.githubusercontent.com/coder/ghostty-web/9e4e126d89ac3537d2b2ebec075849851566de9f/patches/ghostty-wasm-api.patch",
-      "sha256": "f31af279803c0812de70003a42385880c03dd4dcac48a31b265cd417d1e78818"
+      "sha256": "ae5b1b034143885e130e5b795209c5bb52ce5987a62240bab1ac5ff4f99f430a"
     }
   },
   "build": {
@@ -39,22 +39,26 @@
       {
         "path": "patches/ghostty-web/page-zeroing.patch",
         "sha256": "4ceb929553887a60d907b9d7fc3efb2deca2edaf416b031ffa87b8652db63c13"
+      },
+      {
+        "path": "patches/ghostty-web/page-cell-count.patch",
+        "sha256": "66a6feaa71bb4ef38d22789b019dcecb00d6845bd16b68e546846bdbd4d1c487"
       }
     ]
   },
   "package": {
     "name": "ghostty-web",
     "upstreamVersion": "0.4.0",
-    "version": "0.4.0-dev3.1",
+    "version": "0.4.0-dev3.2",
     "upstreamUrl": "https://registry.npmjs.org/ghostty-web/-/ghostty-web-0.4.0.tgz",
     "upstreamIntegrity": "sha512-0puDBik2qapbD/QQBW9o5ZHfXnZBqZWx/ctBiVtKZ6ZLds4NYb+wZuw1cRLXZk9zYovIQ908z3rvFhexAvc5Hg==",
     "upstreamWasmSha256": "d6f0326f1874ad2ce9f289e3a4a0c5f3507d4cb38d8747e4b287def470a0c60a",
-    "wasmSha256": "466b669ea4539dff14988db36d1f7ac59b24ac817d63e364cf308b90934a851a",
+    "wasmSha256": "036d472d0e89f8264d6f84f5bf1615bd9ed1430997e664e4f7a51cbbef5d901c",
     "disposalPatch": {
       "path": "patches/ghostty-web@0.4.0.patch",
       "sha256": "b15ca90bde84a063f4f74b0801e78321383a6727677bcb8a218f924e7fd4f1d5"
     },
-    "archivePath": "patches/ghostty-web/ghostty-web-0.4.0-dev3.1.tgz",
-    "archiveSha256": "51903c6e95ddf7315f6431cec49445c9f1db17e79e2d9b891c6ff6b3348ffcdb"
+    "archivePath": "patches/ghostty-web/ghostty-web-0.4.0-dev3.2.tgz",
+    "archiveSha256": "703060073cce7b131304cc678fda633ef0acbaf6dbc8e998bdc7636541c5a6f4"
   }
 }
