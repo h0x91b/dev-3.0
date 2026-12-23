@@ -25,7 +25,7 @@ function cells(container: HTMLElement) {
 const css = readFileSync(join(__dirname, "../reply-layout.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
 function tableFloorSelector() {
 	// Only whole rules are skipped, so the match leaves neither the container nor the block that holds `& > *`.
-	const rule = /@container harness-chat \(min-width: 100rem\) \{(?:[^{}]*\{(?:[^{}]|\{[^{}]*\})*\})*?([^{}]+)\{\s*& > \* \{[^{}]*\}(?:\s*&[^{}]*\{[^{}]*\})*?\s*(& >[^{}]+)\{\s*min-width:\s*min\(100%,\s*48rem\);\s*\}/.exec(css);
+	const rule = /@container harness-chat \(min-width: 100rem\) \{(?:[^{}]*\{(?:[^{}]|\{[^{}]*\})*\})*?([^{}]+)\{\s*& > \* \{[^{}]*min-width:\s*0;[^{}]*\}(?:\s*&[^{}]*\{[^{}]*\})*?\s*(& >[^{}]+)\{\s*min-width:\s*min\(100%,\s*48rem\);\s*\}/.exec(css);
 	if (!rule) throw new Error("no 48rem table floor in reply-layout.css");
 	const [, parents, floor] = rule;
 	return parents.split(",").map((parent) => floor.trim().replace("&", parent.trim())).join(", ");
