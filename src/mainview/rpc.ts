@@ -96,6 +96,7 @@ const pushMessageHandlers: Record<string, (payload: any) => void> = {
 	messageOfferChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:messageOfferChanged", { detail: payload })),
 	harnessSignInChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessSignInChanged", { detail: payload })),
 	harnessContextBudgetChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessContextBudgetChanged", { detail: payload })),
+	harnessUsageChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessUsageChanged", { detail: payload })),
 	harnessAccountsChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessAccountsChanged", { detail: payload })),
 	autoHibernateSuggestionChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:autoHibernateSuggestionChanged", { detail: payload })),
 	taskAutoHibernated: (payload) => window.dispatchEvent(new CustomEvent("rpc:taskAutoHibernated", { detail: payload })),
@@ -747,6 +748,11 @@ function initBrowserApi(): ApiShape {
 		async getFileMediaUrl(params: { path: string }) {
 			const result = await rpcRequest("getFileMediaUrl", params);
 			return { url: result.path, path: result.path };
+		},
+
+		async getHarnessMediaUrl(params: { projectId: string; taskId: string; src: string }) {
+			const result = await rpcRequest("getHarnessMediaUrl", params);
+			return result ? { url: result.path, path: result.path } : null;
 		},
 
 		async hideApp(): Promise<void> {

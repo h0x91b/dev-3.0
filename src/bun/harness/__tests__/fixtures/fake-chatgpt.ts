@@ -64,8 +64,10 @@ export function startFakeChatgpt(): FakeChatgpt {
 				if (!fake.models) return new Response("no", { status: 503 });
 				return Response.json({ models: fake.models.map((model) => ({ ...model, display_name: model.slug, visibility: "list", input_modalities: ["text", "image"] })) });
 			}
-			if (!path.endsWith("/responses")) return new Response("not found", { status: 404 });
-			const body = (await req.json()) as { model: string; input: Item[]; instructions?: string; tools?: unknown };
+			if (req.method !== "POST" || !path.endsWith("/responses")) return new Response("not found", { status: 404 });
+			const raw = new Uint8Array(await req.arrayBuffer());
+			// The Codex route compresses its requests.
+			const body = JSON.parse(new TextDecoder().decode(req.headers.get("content-encoding") === "zstd" ? Bun.zstdDecompressSync(raw) : raw)) as { model: string; input: Item[]; instructions?: string; tools?: unknown };
 			const texts = [body.instructions ?? "", ...body.input.map(itemText)];
 			const overcount = texts.reduce((sum, text) => sum + [...text.matchAll(/\bovercount:(\d+)/g)].reduce((each, match) => each + Number(match[1]), 0), 0);
 			const summary = texts.some((text) => text.startsWith("You are a context summarization assistant"));

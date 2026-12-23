@@ -31,7 +31,9 @@ import { listPendingApprovalSummaries } from "./agent-requests";
 import { readAgentMessageLog } from "./agent-message-log";
 import { evaluateLaunchAfter, isPrMerged, prerequisiteMembers, prNumberOf } from "./launch-after";
 import type { WatchDependency } from "../shared/task-watch-obligations";
+import { readLedger } from "./harness/ledger";
 import { runLockLive } from "./harness/lock";
+import { liveSubagents } from "./harness/subagent-state";
 import { DEV3_HOME } from "./paths";
 import { harnessConversationKey } from "../shared/harness-chats";
 import { harnessTaskDataDir } from "../shared/project-storage";
@@ -134,18 +136,21 @@ function approvalsByTask(): Map<string, WatchApprovalObservation[]> {
 	return out;
 }
 
-/** A dev3 Agent task runs a turn when a live dev3 holds any of its chats' run lock. Read-only: stat, read, pid check. */
 /** The dev3 chat that is this task's primary, when it still exists and the harness is on. */
 function primaryHarnessChat(task: Task): string | null {
 	const id = primaryChat(task);
 	return id && (task.harnessChats ?? []).some((chat) => chat.id === id) ? id : null;
 }
 
+/** A dev3 Agent task works when a live dev3 holds any of its chats' run lock or runs its subagents. Read-only: stat, read, pid check. */
 function harnessRunning(project: Project, task: Task): boolean | null {
 	if (!isDev3Variant(task) && !primaryHarnessChat(task)) return null;
 	try {
 		const keys = [task.id, ...(task.harnessChats ?? []).map((chat) => harnessConversationKey(task.id, chat.id))];
-		return keys.some((key) => runLockLive(harnessTaskDataDir(DEV3_HOME, project, key)));
+		return keys.some((key) => {
+			const dir = harnessTaskDataDir(DEV3_HOME, project, key);
+			return runLockLive(dir) || liveSubagents(readLedger(dir)).length > 0;
+		});
 	} catch {
 		return null;
 	}

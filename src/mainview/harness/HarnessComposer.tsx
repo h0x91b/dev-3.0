@@ -824,7 +824,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	};
 	// Text typed after a paste can still pass the limit: Send waits, and the tray says why (review 2701 W1).
 	const overLimit = pastes.length > 0 && overMessageLimit(text, pastes);
-	const nextModel = nextModelOf(choice, models);
+	const nextModel = nextModelOf(choice, models, composer.accounts);
 	const chosenModel = useMemo(() => withBudget(nextModel, composer.contextBudgets), [nextModel, composer.contextBudgets]);
 	// A turn that found its provider takes less than the listed window: the list says so from then on, so it is read again.
 	const ranWindow = chosenModel?.chatgptAstra && usage?.model?.id === chosenModel.id ? usage.limits?.window : undefined;
@@ -921,7 +921,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			await loadHarnessModelLists(ids);
 			const { choice: now, accounts: all } = latest.current;
 			const own = harnessModelLists(all);
-			const current: CurrentRoute | null = now ? { accountId: now.accountId, model: nextModelOf(now, cachedHarnessModels(now.accountId)) ?? now.model } : null;
+			const current: CurrentRoute | null = now ? { accountId: now.accountId, model: nextModelOf(now, cachedHarnessModels(now.accountId), all) ?? now.model } : null;
 			const entries = modelEntries(own, current).filter((entry) => entry.routes.some((route) => ids.includes(route.account.id)));
 			const match = matchModel(entries.map((entry) => ({ ...entry.option, name: entry.label })), query);
 			return { match, current, entry: typeof match === "string" ? null : (entries.find((entry) => entry.key === modelKey(match)) ?? null) };

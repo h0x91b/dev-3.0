@@ -9,17 +9,23 @@ import { approvalSummary } from "./approvals";
 import { questionState } from "./questions";
 import { type LedgerRecord, pendingApproval, readLedger, latestRun, lastRunInterrupted } from "./ledger";
 import { runLockLive } from "./lock";
+import { liveSubagents } from "./subagent-state";
 import { HARNESS_LOCK_TAKEN_OVER } from "./run-turn";
+import { failedProviderName, type HarnessProviderFailure, type HarnessProviderFailureKind } from "../../shared/harness-provider-failure";
 import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 
-/** `open`: the agent's questions that wait for the user, which keep the card on them even while it works. */
+/**
+ * `open`: the agent's questions that wait for the user, which keep the card on them even while it works.
+ * `children`: the turn ended with subagents at work, so the task still is: their results start its next turn.
+ */
 export type HarnessTurnChange =
-	| { kind: "started"; open?: string[] }
+	/** `waits`: a subagent still asks the user, who was told of it. */
+	| { kind: "started"; open?: string[]; waits?: true }
 	/** The running turn asked the user a question; it goes on, or waits for the answer. */
 	| { kind: "asked"; question: string }
 	/** The running turn asks the user before a call that can change things (H4b-2b); `started` again once answered. */
 	| { kind: "confirm"; approval: string }
-	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string; open?: string[]; approval?: string }
+	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string; failure?: HarnessProviderFailure; open?: string[]; approval?: string; children?: true }
 	/** `question` was answered, dismissed or withdrawn; `approval`: a batch still waits for the user's decision. */
 	| { kind: "question-closed"; question: string; open?: string[]; approval?: string; running?: true }
 	/** No turn runs: what the ledger says about the last one. */
@@ -61,6 +67,15 @@ export function closedQuestionReason(change: HarnessTurnChange): string | null {
 	return change.open?.some((question) => questionReason(question) === reason) ? null : reason;
 }
 
+const FAILURE_REASONS: Record<HarnessProviderFailureKind, (name: string) => string> = {
+	"sign-in": (name) => `Sign in to ${name} again: it did not accept this account's sign-in`,
+	renewal: (name) => `The ${name} sign-in could not be renewed right now`,
+	"account-changed": (name) => `The ${name} sign-in changed while the message was being sent`,
+	access: (name) => `${name} denied this account access`,
+	"rate-limit": (name) => `${name} is limiting requests for now`,
+	"usage-limit": (name) => `The ${name} usage limit is reached`,
+};
+
 /** Why an ended turn needs the user, or null when it ended as asked. */
 export function harnessTurnFailure(change: Extract<HarnessTurnChange, { kind: "ended" }>): string | null {
 	if (change.stopCause) return STOP_CAUSE_REASONS[change.stopCause];
@@ -69,6 +84,7 @@ export function harnessTurnFailure(change: Extract<HarnessTurnChange, { kind: "e
 	// A Stop the user pressed may carry an error from the cancel itself; only a lock takeover makes it a failure (review 2573 N1).
 	const takenOver = change.error?.startsWith(HARNESS_LOCK_TAKEN_OVER) === true;
 	if (change.outcome === "error" || (change.error && (change.outcome !== "aborted" || takenOver))) {
+		if (change.failure) return FAILURE_REASONS[change.failure.kind](failedProviderName(change.failure));
 		const clipped = clipReason(change.error ?? "");
 		return clipped ? `The harness turn failed: ${clipped}` : "The harness turn failed";
 	}
@@ -80,7 +96,7 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 	if (!ACTIVE_STATUSES.includes(status)) return null;
 	if (change.kind === "asked") return { status: "user-questions", attention: questionReason(change.question) };
 	if (change.kind === "started") {
-		if (change.open?.length) return { status: "user-questions" };
+		if (change.open?.length || change.waits) return { status: "user-questions" };
 		const target = getAgentHookTargetStatus("UserPromptSubmit", status, HARNESS_STOP_TARGET);
 		return target ? { status: target } : null;
 	}
@@ -94,6 +110,7 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 		if (change.approval) return { status: "user-questions", attention: approvalReason(change.approval) };
 		// The user was told about each question as it was asked: the card stays on them with no second alert.
 		if (change.open?.length) return { status: "user-questions" };
+		if (change.children) return { status: "in-progress" };
 		const target = getAgentHookTargetStatus("Stop", status, HARNESS_STOP_TARGET);
 		return target ? { status: target } : null;
 	}
@@ -112,13 +129,13 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 }
 
 /**
- * The ledger's view of a task with no turn running here, or null while a live dev3 holds its run lock.
+ * The ledger's view of a task with no turn running here, or null while a live dev3 holds its run lock or runs its subagents.
  * Ledger first, lock second (review 2573 W1): a turn takes the lock before its `run-start`, so any
  * start read here has its lock in place by the check, even one another dev3 is beginning right now.
  */
 export function harnessIdleState(dir: string, read: (dir: string) => LedgerRecord[] = readLedger): Extract<HarnessTurnChange, { kind: "idle" }> | null {
 	const records = read(dir);
-	if (latestRun(records)?.planned || runLockLive(dir)) return null;
+	if (latestRun(records)?.planned || runLockLive(dir) || liveSubagents(records).length) return null;
 	const open = questionState(records).open.map((each) => each.question);
 	const approval = approvalSummary(pendingApproval(records)?.calls);
 	return {

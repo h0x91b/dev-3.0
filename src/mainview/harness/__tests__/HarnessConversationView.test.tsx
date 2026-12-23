@@ -1,7 +1,8 @@
 // dev3-test: real-locales (reads non-English dictionaries; see src/mainview/i18n/test-dictionaries.ts)
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { changedPictureNote, type HarnessBlock, type HarnessComposerState, type HarnessConversation, type HarnessConversationEvent, type HarnessQuestion, type HarnessSettledQuestion, type HarnessThinkingLevel, type HarnessTurnStats, type HarnessUsage, SUBAGENT_TOOL } from "../../../shared/harness-conversation";
+import { changedPictureNote, type HarnessBlock, type HarnessComposerState, type HarnessConversation, type HarnessActiveSubagent, type HarnessConversationEvent, type HarnessSubagentPart, type HarnessQuestion, type HarnessSettledQuestion, type HarnessThinkingLevel, type HarnessTurnStats, type HarnessUsage, SUBAGENT_TOOL } from "../../../shared/harness-conversation";
+import type { HarnessProviderFailure } from "../../../shared/harness-provider-failure";
 import { harnessConversationKey } from "../../../shared/harness-chats";
 import HarnessConversationView, { type AgentMessageProps, _resetAnswerDrafts, sameOwnTools } from "../../components/HarnessConversationView";
 import { mergedToolSteps } from "../transcript-rows";
@@ -29,6 +30,8 @@ const request = vi.hoisted(() => ({
 	decideHarnessApproval: vi.fn(),
 	abortHarnessTurn: vi.fn(),
 	abortHarnessToolCall: vi.fn(),
+	stopHarnessSubagent: vi.fn(),
+	getHarnessSubagentTranscript: vi.fn(async () => ({ messages: [], truncated: false })),
 	retryHarnessTurn: vi.fn(),
 	listHarnessModels: vi.fn(),
 	listHarnessMcpServers: vi.fn(async (): Promise<unknown> => ({ servers: [], baseEnv: [] })),
@@ -1792,6 +1795,68 @@ describe("HarnessConversationView run states", () => {
 		expect.soft(note, note.textContent ?? "").toHaveAttribute("role", "alert");
 		expect(within(note).queryByRole("button", { name: "Retry" })).toBeEnabled();
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
+	});
+
+	describe("a provider that refused", () => {
+		const refused = { kind: "sign-in", provider: "openai-codex", credential: "oauth", status: 401, phase: "before-reply", transport: "websocket, then sse", renewal: "refused" } as const;
+		const failed = (failure: HarnessProviderFailure, over: Partial<NonNullable<HarnessConversation["recovery"]>> = {}) => conversation({
+			messages: [...stored, { id: "u2", role: "user", text: "Go on", at: "" }, { id: "a2", role: "assistant", blocks: [], at: "", error: "raw provider text", failure }],
+			recovery: { reason: "auth", runId: "old", action: "retry", retries: 0, failure, nothingRan: true, ...over },
+		});
+		const card = () => screen.findByTestId("harness-interrupted");
+
+		it("says the same thing when it happens and in the history, names the account and opens Accounts", async () => {
+			const navigate = renderView();
+			await screen.findByRole("heading", { name: "Start the conversation" });
+			request.getHarnessConversation.mockResolvedValue(failed(refused));
+			push({ runId: "old", kind: "turn-ended", outcome: "error", error: "raw provider text", failure: refused });
+			const note = await card();
+			expect(note).toHaveTextContent("ChatGPT (Codex) didn’t accept this sign-in");
+			expect(note).toHaveTextContent("Account: Work");
+			expect(within(note).getByText("Work")).toHaveClass("streamer-private");
+			expect(screen.queryByText(/raw provider text/)).toBeNull();
+			expect(note).not.toHaveTextContent(/Some steps|denied access|expired/);
+			expect(within(note).getByRole("button", { name: "Retry" })).toBeEnabled();
+			fireEvent.click(within(note).getByRole("button", { name: "Open Settings → Accounts" }));
+			expect(navigate).toHaveBeenCalledWith({ screen: "settings", section: "accounts" });
+		});
+
+		it.each([
+			[{ ...refused, credential: "api_key" }, /didn’t accept this API key/, true],
+			[{ ...refused, kind: "renewal", renewal: "unavailable" }, /Couldn’t renew.*Try again in a few minutes/, false],
+			[{ ...refused, kind: "account-changed" }, /sign-in changed while/, true],
+			[{ ...refused, kind: "access", status: 403 }, /denied this account access.*Signing in again may not help/, false],
+			[{ ...refused, kind: "rate-limit", status: 429 }, /is limiting requests.*Wait a little/, false],
+			[{ ...refused, kind: "usage-limit", status: 429 }, /usage limit reached.*didn’t say when it resets/, false],
+			[{ ...refused, kind: "usage-limit", status: 429, retryAt: "2030-01-05T10:30:00.000Z" }, /usage limit reached.*Try again after Jan 5/, false],
+		] as [HarnessProviderFailure, RegExp, boolean][])("words %o for what it is", async (failure, words, accounts) => {
+			request.getHarnessConversation.mockResolvedValue(failed(failure));
+			renderView();
+			const note = await card();
+			expect(note.textContent).toMatch(words);
+			expect(within(note).queryByRole("button", { name: "Open Settings → Accounts" }) !== null).toBe(accounts);
+		});
+
+		it("does not claim steps ran, or that none did, beyond what is known", async () => {
+			request.getHarnessConversation.mockResolvedValue(failed(refused, { action: "review" }));
+			renderView();
+			expect(await card()).toHaveTextContent("No steps ran. Send your message again.");
+			cleanup();
+			request.getHarnessConversation.mockResolvedValue(failed({ ...refused, phase: "during-reply" }, { action: "review", nothingRan: undefined }));
+			renderView();
+			expect(await card()).toHaveTextContent("Some steps may have run");
+		});
+
+		it("copies the known facts only", async () => {
+			const writeText = vi.fn(async (_text: string) => {});
+			Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+			request.getHarnessConversation.mockResolvedValue(failed(refused));
+			renderView();
+			fireEvent.click(within(await card()).getByRole("button", { name: "Copy details" }));
+			expect(await screen.findByRole("button", { name: "Copied" })).toBeVisible();
+			expect(writeText).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("http status: 401"));
+			expect(writeText.mock.calls[0][0]).not.toMatch(/raw provider text|Work/);
+		});
 	});
 
 	it("displays one pending message when the worker died before the user entry reached the session", async () => {
@@ -5915,5 +5980,60 @@ describe("composer keyboard: Escape stops, ↑/↓ recall, ⌃S stashes", () => 
 			ctrlS();
 			expect(input().value).toBe("survives");
 		});
+	});
+});
+
+describe("subagents beside the turn", () => {
+	const active = (n: number, over: Partial<HarnessActiveSubagent> = {}): HarnessActiveSubagent => ({ handle: `s${n}`, subagentId: `run-1:sub:${n}`, label: `task ${n}`, role: "worker", toolCallId: `c${n}`, state: "running", model: null, modelLabel: null, task: `full text ${n}`, startedAt: "2026-12-23T10:00:00.000Z", ...over });
+	const ended = (n: number, over: Partial<HarnessSubagentPart> = {}, outcome: HarnessSubagentPart["subagent"]["outcome"] = "settled"): HarnessSubagentPart => ({
+		kind: "subagent", handle: `s${n}`, toolCallId: `c${n}`, answer: `answer ${n}`,
+		subagent: { subagentId: `run-1:sub:${n}`, cardId: `run-1:sub:${n}`, label: `task ${n}`, role: "worker", model: null, modelLabel: null, outcome, usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: 0, priced: true, billing: "api" }, durationMs: 1000, notRun: 0 },
+		...over,
+	});
+	const update = (actives: number[], results: HarnessSubagentPart[] = []) => push({ kind: "subagents", subagents: { active: actives.map((n) => active(n)), results } } as unknown as EventBody);
+	const strip = () => screen.queryAllByTestId("harness-active-label").map((node) => node.textContent);
+	const cards = () => screen.queryAllByTestId("harness-subagent").map((node) => [node.dataset.subagentId, node.dataset.state]);
+
+	it("moves each child from the strip to one card, in the order they end, with the draft and focus kept", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-1", subagents: { active: [1, 2, 3, 4, 5].map((n) => active(n)), results: [] } }));
+		renderView();
+		await waitFor(() => expect(strip()).toHaveLength(5));
+		fireEvent.change(input(), { target: { value: "half written" } });
+		input().focus();
+		update([1, 2, 4, 5], [ended(3)]);
+		expect(strip()).toEqual(["task 1", "task 2", "task 4", "task 5"]);
+		expect(cards()).toEqual([["run-1:sub:3", "done"]]);
+		update([5], [ended(3), ended(1, { error: "overloaded" }, "error"), ended(4), ended(2, { stopCause: "wall-deadline" }, "aborted")]);
+		expect(strip()).toEqual(["task 5"]);
+		expect(cards()).toEqual([["run-1:sub:3", "done"], ["run-1:sub:1", "failed"], ["run-1:sub:4", "done"], ["run-1:sub:2", "timed-out"]]);
+		update([], [ended(3), ended(1, { error: "overloaded" }, "error"), ended(4), ended(2, { stopCause: "wall-deadline" }, "aborted"), ended(5)]);
+		expect(screen.queryByTestId("harness-subagent-strip")).toBeNull();
+		expect(cards()).toHaveLength(5);
+		expect(input().value).toBe("half written");
+		expect(document.activeElement).toBe(input());
+	});
+
+	it("shows a result once whether the running turn, the wake prompt or a stored message tells it", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({
+			messages: [{ id: "u1", at: "2026-12-23T10:00:00.000Z", role: "user", text: "", parts: [ended(1)] }],
+			subagents: { active: [], results: [ended(1), ended(2)] },
+		}));
+		renderView();
+		await waitFor(() => expect(cards()).toEqual([["run-1:sub:1", "done"], ["run-1:sub:2", "done"]]));
+		push({ kind: "turn-started", runId: "run-2", prompt: "", parts: [ended(2)] } as unknown as EventBody);
+		expect(cards()).toEqual([["run-1:sub:1", "done"], ["run-1:sub:2", "done"]]);
+		update([], []);
+		expect(cards()).toEqual([["run-1:sub:1", "done"], ["run-1:sub:2", "done"]]);
+	});
+
+	it("keeps the strip when the parent's turn ends, and docks a child's approval with no turn running", async () => {
+		const approval = { id: "ap1", at: "2026-12-23T10:00:00.000Z", expired: false, live: { until: "2026-12-23T10:05:00.000Z" }, subagent: { id: "run-1:sub:1", label: "task 1" }, calls: [{ toolCallId: "x1", toolName: "bash", title: "bash", detail: "rm -rf build", truncated: false }] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ runningRunId: "run-1", subagents: { active: [active(1, { state: "approval" })], results: [] } }));
+		renderView();
+		await waitFor(() => expect(strip()).toEqual(["task 1"]));
+		request.getHarnessConversation.mockResolvedValue(conversation({ approval: approval as unknown as HarnessConversation["approval"], subagents: { active: [active(1, { state: "approval" })], results: [] } }));
+		push({ kind: "turn-ended", runId: "run-1", outcome: "settled" } as unknown as EventBody);
+		expect(await screen.findByTestId("harness-approval-subagent")).toHaveTextContent("task 1");
+		expect(strip()).toEqual(["task 1"]);
 	});
 });

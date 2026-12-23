@@ -5,10 +5,12 @@
  */
 import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
+import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
 import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type FailedAgentExtension, type HarnessParkedCall, type HarnessQuestionItem, type HarnessQuestionPick, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
-import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
+import type { HarnessStopCause, HarnessSubagentRole, HarnessTurnOutcome } from "./protocol";
+import type { SubagentDetails } from "./subagents";
 import { readInboxLog } from "./inbox";
 import { compareVersions } from "./versions";
 
@@ -119,12 +121,14 @@ export type LedgerRecord =
 			inbox?: string[];
 			/** The prompt's pieces, in order, when it carries pasted text: the only source of a pasted chip. */
 			prompt?: PromptPiece[];
-			/** Question notices (`questions.ts`) this run's opening note told the model. */
+			/** Notices the run's opening note told the model, or that the prompt a retry sends again carries. */
 			told?: string[];
 			/** Questions an edit left behind on the old branch. */
 			droppedQuestions?: string[];
 			/** Discussions whose reply an edit left behind on the old branch. */
 			droppedDiscussions?: string[];
+			/** Subagents started from the message an edit replaced: their results go to nobody. */
+			droppedSubagents?: string[];
 			/** Written by dev3 before questions had records of their own: the waiting question the run was sent beside. */
 			question?: LegacyQuestion;
 			/** Also from then: the dismissed question the prompt told the model about. */
@@ -133,6 +137,8 @@ export type LedgerRecord =
 			route?: HarnessRunRoute;
 			/** The route's model was named by the user or the account settings; without it a Claude chat keeps that model. */
 			modelPicked?: true;
+			/** Auto's run: its retry or planned resume needs a subscription too, whatever the task was moved to since. */
+			subscriptionOnly?: true;
 	  }
 	| {
 			type: "run-end";
@@ -141,6 +147,8 @@ export type LedgerRecord =
 			outcome: HarnessTurnOutcome;
 			stopCause?: HarnessStopCause;
 			error?: string;
+			/** Why the provider did not answer; a run an older dev3 ended has none. */
+			failure?: HarnessProviderFailure;
 			piVersion: string;
 			sessionHeaderVersion?: number;
 			/** False when the turn ended before pi had the prompt (refused, say): its inbox messages are queued again. */
@@ -177,6 +185,14 @@ export type LedgerRecord =
 	/** The agent answered the messages `answers`, all of which it had read by then. */
 	| { type: "discussion-replied"; at: string; id: string; runId: string; toolCallId: string; text: string; answers: string[] }
 	| { type: "discussion-resolved"; at: string; id: string; resolved: boolean }
+	/** A subagent the host runs beside the conversation (`subagent-state.ts`); `pid` and `instance` name the dev3 that runs it. */
+	| { type: "subagent-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; label: string; role: HarnessSubagentRole; model?: string; modelLabel?: string; sessionId: string; pid: number; instance: string }
+	/** It is over, once; its answer is a file beside its session. `quiet`: the user stopped everything, so it wakes nobody. */
+	| { type: "subagent-ended"; at: string; id: string; notice: string; details: SubagentDetails; quiet?: true }
+	/** The run that took the result died before pi had it: it goes again, under a new id. */
+	| { type: "subagent-notice"; at: string; id: string; notice: string }
+	/** The session was seen to hold the result, after a run that took it failed. */
+	| { type: "subagent-told"; at: string; id: string }
 	| { type: "lock-takeover"; at: string; previous: LockOwner; instance: string }
 	/** The agent asked the user. `deadline`: its call waits for the answer until then. */
 	| { type: "question-asked"; runId?: string; at: string; id: string; toolCallId: string; question: string; options: string[]; deadline?: string; items?: HarnessQuestionItem[]; pictures?: LedgerPicture[] }

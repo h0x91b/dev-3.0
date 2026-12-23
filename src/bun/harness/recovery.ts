@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { readProviderFailure } from "../../shared/harness-provider-failure";
 import type { HarnessPromptImage, HarnessRecovery, HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { type InboxLogRecord, readInboxLog } from "./inbox";
 import { splitRecordedPrompt } from "./user-parts";
@@ -19,6 +20,8 @@ export interface RetryInput {
 export interface RetryPlan {
 	runId: string;
 	automatic: boolean;
+	/** Only the user may send it again, and only as the message the session already holds. */
+	untouched?: boolean;
 	entryId?: string;
 	continuation?: ContinuationPoint;
 	attempt: number;
@@ -63,6 +66,7 @@ function failureReason(end: Extract<LedgerRecord, { type: "run-end" }> | undefin
 	if (!end) return "interrupted";
 	if (end.stopCause || end.outcome === "interrupted") return "worker";
 	const error = end.error ?? "";
+	if (end.failure && !end.failure.kind.endsWith("-limit")) return "auth";
 	if (/\b(?:401|403|unauthorized|forbidden|authentication|invalid[_ ]api[_ ]?key|not signed in)\b/i.test(error)) return "auth";
 	if (permanentFailure(error)) return "rejected";
 	return transientFailure(error) ? "provider" : "failed";
@@ -115,11 +119,17 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 		(user.images?.length ?? 0) !== input.images.length
 	)));
 	const needsUser = start.continuation || start.reviewOnly || mismatched || start.question || pendingApproval(records);
-	const ambiguous = needsUser || steers.length || start.inbox?.length || marked("partial") ||
-		recent.some((m) => m !== user && m.role !== "images-left-out" && (m.role !== "assistant" || !m.error || m.blocks.length > 0));
-	const action = !ambiguous && (user || input) ? "retry" : "review";
+	const answered = marked("partial") || recent.some((m) => m !== user && m.role !== "images-left-out" && (m.role !== "assistant" || !m.error || m.blocks.length > 0));
+	const ambiguous = needsUser || steers.length || start.inbox?.length || answered;
 	const reason = failureReason(end, marked("shutdown"));
-	const view: HarnessRecovery = { runId, action, reason, retries };
+	const failure = readProviderFailure(end?.failure);
+	// Only a run that ended in order can say so.
+	const nothingRan = end?.outcome === "error" && !end.stopCause && !answered && !start.continuation;
+	// A provider that refused before it said anything: the stored message can go again, however it was sent or pi stored it.
+	const untouched = nothingRan && failure?.phase === "before-reply" && !!user && !steers.length && !start.reviewOnly && !start.question && !pendingApproval(records);
+	const repeatable = !ambiguous && !!(user || input);
+	const action = repeatable || untouched ? "retry" : "review";
+	const view: HarnessRecovery = { runId, action, reason, retries, ...(failure ? { failure } : {}), ...(nothingRan ? { nothingRan: true as const } : {}) };
 	const age = Date.now() - since;
 	const waitingUntil = last?.state === "waiting" ? last.due : undefined;
 	const attempt = waitingUntil !== undefined ? retries : retries + 1;
@@ -133,10 +143,10 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 	const continuation = bootFile && orphan && !needsUser && marked("partial") && !marked("failed") &&
 		point?.file && sessionStamp(bootFile) === point.file && (!user || user.id === point.entryId) &&
 		humanTurn(dir, start.inbox ?? [], steers, point, recent) ? point : undefined;
-	const automatic = (!!continuation || action === "retry") && idle >= 0 && idle <= RECOVERY_WINDOW_MS && !!input && !marked("blocked") && reason !== "shutdown" && (orphan || workerLost || reason === "provider") &&
+	const automatic = (!!continuation || repeatable) && idle >= 0 && idle <= RECOVERY_WINDOW_MS && !!input && !marked("blocked") && reason !== "shutdown" && (orphan || workerLost || reason === "provider") &&
 		Number.isSafeInteger(due) && due - Date.now() <= 2_147_483_647 && age >= 0 && Number.isInteger(attempt) && attempt >= 1 && attempt <= MAX_RETRIES;
 	const plan: RetryPlan = {
-		runId, automatic, entryId: continuation?.entryId ?? user?.id, checkpoint, attempt, continuation,
+		runId, automatic, untouched, entryId: continuation?.entryId ?? user?.id, checkpoint, attempt, continuation,
 		due,
 	};
 	return { view, plan, input };

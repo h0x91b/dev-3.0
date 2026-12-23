@@ -358,6 +358,7 @@ function holdAgentMessageForPane(
 	epilogue?: AgentPromptEpilogue,
 	verify?: () => Promise<string | null>,
 	hook?: HookDeliverable,
+	landed?: () => void,
 ): AgentPromptDelivery {
 	const context = { taskId: task.id.slice(0, 8), paneId };
 	const holdKey = agentMessageHoldKey("tmux", task.id, paneId);
@@ -377,6 +378,7 @@ function holdAgentMessageForPane(
 			bytes: utf8Length(prompt),
 			...(verify ? { verify } : {}),
 			...(hook ? { hook } : {}),
+			...(landed ? { landed } : {}),
 			...(epilogue
 				? {
 					epilogue: async (budgetBytes) => {
@@ -485,13 +487,15 @@ export async function holdMessageForPane(
 	epilogue?: AgentPromptEpilogue,
 	verify?: () => Promise<string | null>,
 	hook?: HookDeliverable,
+	/** Called once the message was typed and submitted, or a hook took it. */
+	landed?: () => void,
 ): Promise<AgentPromptDelivery> {
 	const { tmuxSession, socket } = tmuxRouting(task);
 	const live = await listLivePaneIds(tmuxSession, socket);
 	if (!live.includes(paneId)) {
 		return { status: "not-delivered", reason: "pane-absent", detail: `pane ${paneId} is not live in ${tmuxSession}` };
 	}
-	return holdAgentMessageForPane(task, paneId, prompt, epilogue, verify, hook);
+	return holdAgentMessageForPane(task, paneId, prompt, epilogue, verify, hook, landed);
 }
 
 /**

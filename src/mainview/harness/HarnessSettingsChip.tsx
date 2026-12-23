@@ -2,7 +2,7 @@ import type { Dev3Mode } from "../../shared/dev3-agent";
 import type { HarnessContextBudgets } from "../../shared/harness-context-budget";
 import { HarnessPermissions } from "./HarnessPermissions";
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
-import { defaultEffortOf, type HarnessAccountStatus, type HarnessComposerChoice, type HarnessModelRef, type HarnessThinkingLevel, sameModelOn } from "../../shared/harness-conversation";
+import { defaultEffortOf, type HarnessAccountStatus, type HarnessComposerChoice, type HarnessModelRef, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import type { HarnessSignIn } from "../../shared/harness-accounts";
 import { useT } from "../i18n";
 import { overlayKit, usePopover } from "../ui-kit/usePopover";
@@ -139,13 +139,12 @@ function HarnessSettingsChip({ mode, modeLocked, onMode, account, choice, lists,
 	const own = lists.find((list) => list.account.id === account?.id);
 	const models = own?.models ?? null;
 	const modelsFailed = own?.status === "failed";
-	const picked = models && choice?.model ? sameModelOn(models, choice.model) : undefined;
-	const next = nextModelOf(choice, models);
+	const next = nextModelOf(choice, models, lists.map((list) => list.account));
 	const mustPick = mustPickModel(choice, models);
 	const modelName = !choice
 		? t("harness.modelChoose")
 		: choice.model
-			? (picked?.name ?? `${choice.model.provider}/${choice.model.id}`)
+			? (next?.name ?? `${choice.model.provider}/${choice.model.id}`)
 			: next
 				? next.name || `${next.provider}/${next.id}`
 				: t(mustPick ? "harness.modelChoose" : "harness.modelDefault");

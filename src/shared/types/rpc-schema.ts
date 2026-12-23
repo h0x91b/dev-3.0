@@ -1054,6 +1054,11 @@ export type AppRPCSchema = {
 				params: { accountId: string };
 				response: HarnessModelOption[];
 			};
+			/** What Auto would choose for a dev3 model right now, and what each subscription's own replies said of its limits. */
+			previewHarnessAutoAccount: {
+				params: import("../harness-usage").HarnessAutoRequest;
+				response: import("../harness-usage").HarnessAutoPreview;
+			};
 			/** The model for the variant's next turns (null: the account's default); stored in `Task.configId`. */
 			setHarnessModel: {
 				params: { taskId: string; projectId: string; model: HarnessModelRef | null };
@@ -1213,6 +1218,11 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; src: string };
 				response: { dataUrl: string | null };
 			};
+			/** A Range-capable stream of a video or audio file a harness reply names, from the task's worktree only (symlinks resolved); null otherwise. */
+			getHarnessMediaUrl: {
+				params: { taskId: string; projectId: string; src: string };
+				response: { url: string; path: string } | null;
+			};
 			/** One image the user attached to message `entryId`, by its place among that message's images; null when gone. */
 			readHarnessMessageImage: {
 				params: { taskId: string; projectId: string; entryId: string; index: number };
@@ -1273,10 +1283,15 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; runId?: string };
 				response: { aborted: boolean };
 			};
-			/** Aborts one running call of that turn (bash, subagent; a child's step by `subagentId`); the rest of the turn goes on. */
+			/** Aborts one running call of that turn, or of its subagent `subagentId`; the rest goes on. */
 			abortHarnessToolCall: {
 				params: { taskId: string; projectId: string; runId: string; toolCallId: string; subagentId?: string };
 				response: { outcome: HarnessToolAbortOutcome };
+			};
+			/** Stops one subagent of this chat, or every one; how many it reached (0 when they had ended). */
+			stopHarnessSubagent: {
+				params: { taskId: string; projectId: string; subagentId?: string };
+				response: { stopped: number };
 			};
 			moveTask: {
 				// `clientPlayedSound`: the initiating renderer owns this move's sound — it
@@ -2836,6 +2851,8 @@ export type AppRPCSchema = {
 			messageOfferChanged: { taskId: string; projectId: string; offerId: string };
 			harnessSignInChanged: HarnessSignInState;
 			harnessAccountsChanged: Record<string, never>;
+			/** A dev3 account's own limits were read, or it was turned away over them. */
+			harnessUsageChanged: { accountId: string };
 			/** Token limits of dev3 chats were saved: open chats follow at once. */
 			harnessContextBudgetChanged: HarnessContextBudgetChange;
 			taskUpdated: { projectId: string; task: Task };

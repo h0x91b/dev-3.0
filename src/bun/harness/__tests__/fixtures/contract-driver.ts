@@ -24,11 +24,13 @@ import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { worktreeIdentity } from "../../continuation";
 import { appendLedger, readLedger } from "../../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../../lock";
-import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, type HarnessWorkerStats, CONTEXT_MANIFEST_EVENT, CONTEXT_SKILLS_EVENT, SUBAGENT_CONFIRM_WAIT } from "../../protocol";
+import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, type HarnessWorkerStats, CONTEXT_MANIFEST_EVENT, CONTEXT_SKILLS_EVENT } from "../../protocol";
 import type { HarnessContextManifest } from "../../../../shared/harness-context";
 import { type HarnessContextChange, type HarnessContextChoices, type HarnessSkillChoice, NO_CONTEXT_CHOICES, pendingContextChoices, pendingCount } from "../../../../shared/harness-context-choices";
 import { runHarnessTaskTurn } from "../../run-turn";
 import { harnessSessionId } from "../../ledger";
+import { type SubagentChat, SubagentDesk } from "../../subagent-desk";
+import type { HarnessSubagentCall, SubagentDetails } from "../../subagents";
 import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
 import { harnessSkillCatalog, harnessSkillRows } from "../../skill-catalog";
 import { buildSkillTree, writeSkill } from "./skill-tree";
@@ -44,11 +46,15 @@ import type { HarnessAskCall, HarnessAskReply } from "../../ask-user";
 import { type ConversationDeps, HarnessConversations } from "../../conversation";
 import { handClock } from "./hand-clock";
 import { HarnessSignIns } from "../../sign-in";
-import { harnessAccountDefaultModel, harnessAccountDir, listHarnessAccounts } from "../../accounts";
+import { createHarnessAccountDir, defaultHarnessAccountsRoot, harnessAccountDefaultModel, harnessAccountDir, harnessComposerAccounts, listHarnessAccounts, registerHarnessAccount, removeHarnessAccount, setDefaultHarnessAccount } from "../../accounts";
+import { _setHarnessAutoDeps } from "../../auto-account";
+import { forgetUsageReadings, readUsageReadings, usageSink } from "../../usage-readings";
+import { routeDev3Launch } from "../../../dev3-launch-accounts";
 import type { HarnessSignInState } from "../../../../shared/harness-accounts";
 import { BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_ASK_QUESTION, FAKE_BIG_FILE, FAKE_CHUNKS_FILE, FAKE_COMPACT_SLOW_INSTRUCTIONS, FAKE_IMAGE_REFUSAL, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import { type FakeModelList, startFakeAnthropic } from "./fake-anthropic";
 import { JUMP_FILE, startFakeChatgpt } from "./fake-chatgpt";
+import { providerAuthScenario } from "./provider-auth-scenario";
 import { sessionDigest } from "../../planned-restart";
 import { composePrompt } from "../../prompt-pastes";
 import { IMAGE_LEFT_OUT } from "../../image-refusal";
@@ -153,8 +159,9 @@ interface TurnObservation {
 	/** From runTurn to the first event of each type, on the host's clock. */
 	firstEventAtMs: Record<string, number>;
 	toolResults: string[];
-	/** The subagent events of the parent's run, whole (H9 slice 3). */
-	subagentEvents: HarnessEvent[];
+	/** How the turn's subagents ended, and what the host pushed of them. */
+	children: SubagentDetails[];
+	childEvents: HarnessConversationEvent[];
 	/** Every context list the turn sent, as it crossed the wire. */
 	manifests: unknown[];
 	/** Every newer skills list it sent after that. */
@@ -188,6 +195,37 @@ async function waitFor(condition: () => boolean, what: string, timeoutMs = 60_00
 	}
 }
 
+/** Runs `script` once per phase, each a dev3 process of its own on the scenario's disposable home; what each wrote, by phase. */
+async function hostPhases(script: string, phases: string[]): Promise<Record<string, unknown>> {
+	const home = process.env.HOME as string;
+	const env = { PATH: process.env.PATH, HOME: home, DEV3_HOME: join(home, ".dev3.0"), TMPDIR: join(workDir, "tmp"), DEV3_TEST_ROOT: join(workDir, "dev3") };
+	for (const dir of [env.DEV3_HOME, env.TMPDIR, env.DEV3_TEST_ROOT, join(workDir, "project")]) mkdirSync(dir, { recursive: true });
+	const written: Record<string, unknown> = {};
+	for (const phase of phases) {
+		const child = spawnChild(process.execPath, [join(import.meta.dir, script), chunkPath, workDir, phase], { cwd: workDir, env, stdio: ["ignore", "ignore", "inherit"] });
+		const code = await new Promise((done) => child.on("close", done));
+		if (code !== 0) throw new Error(`${phase} exited ${code}`);
+		written[phase] = JSON.parse(readFileSync(join(workDir, `${phase}.json`), "utf8"));
+	}
+	return written;
+}
+
+/** The host's part of a turn's `subagent` calls: the children run beside it, and nobody tells the parent how they ended. */
+function childHost(worker: HarnessAccountWorker, req: HarnessTurnRequest) {
+	const events: HarnessConversationEvent[] = [];
+	const desk = new SubagentDesk({ push: (event) => events.push(event), now: Date.now, liveConfirmMs: () => req.liveConfirmMs ?? 0 });
+	const chat: SubagentChat = {
+		projectId: "project", key: req.runId, dir: req.sessionDir, lease: () => ({ release: () => {} }),
+		changed: () => {}, confirm: () => {}, ended: async () => {}, subscription: () => false,
+	};
+	return {
+		desk, events,
+		launch: async (call: HarnessSubagentCall) => desk.launch(chat, req, call, async () => worker),
+		/** In launch order. */
+		ended: () => readLedger(req.sessionDir).flatMap((record) => (record.type === "subagent-ended" && record.id.startsWith(`${req.runId}:sub:`) ? [record.details] : [])).sort((a, b) => a.subagentId.localeCompare(b.subagentId)),
+	};
+}
+
 async function observe(
 	worker: HarnessAccountWorker,
 	req: HarnessTurnRequest,
@@ -201,14 +239,13 @@ async function observe(
 	const events: Record<string, number> = {};
 	const firstEventAtMs: Record<string, number> = {};
 	const toolResults: string[] = [];
-	const subagentEvents: HarnessEvent[] = [];
+	const children = childHost(worker, req);
 	const manifests: unknown[] = [];
 	const skills: unknown[] = [];
 	const startedAt = performance.now();
 	const onEvent = (event: HarnessEvent) => {
 		events[event.type] = (events[event.type] ?? 0) + 1;
 		firstEventAtMs[event.type] ??= Math.round(performance.now() - startedAt);
-		if (event.type.startsWith("subagent_")) subagentEvents.push(event);
 		if (event.type === CONTEXT_MANIFEST_EVENT) manifests.push(event.manifest);
 		if (event.type === CONTEXT_SKILLS_EVENT) skills.push(event.items);
 		if (event.type === "tool_execution_end") {
@@ -218,9 +255,10 @@ async function observe(
 			toolResults.push(`${String(event.toolName)}${event.isError ? " (error)" : ""}: ${content}`);
 		}
 	};
-	const pending = worker.runTurn(req, onEvent, deadlines, onConfirm, onTaskWatch, undefined, onAskUser);
+	const pending = worker.runTurn(req, onEvent, deadlines, onConfirm, onTaskWatch, undefined, onAskUser, undefined, undefined, children.launch);
 	if (during) await during(req.runId, events);
 	const result = await pending;
+	await children.desk.settled(req.runId);
 	// Shown only when the scenario fails: what comes after it often trips over a missing session file instead.
 	if (result.error) console.error(`turn ${req.runId} ${result.outcome}: ${result.error}`);
 	const settledAt = performance.now();
@@ -234,7 +272,7 @@ async function observe(
 		raw: r.raw,
 		settledAfterMs: Math.round(settledAt - r.receivedAt),
 	}));
-	return { result, hostElapsedMs, events, firstEventAtMs, toolResults, subagentEvents, manifests, skills, requests };
+	return { result, hostElapsedMs, events, firstEventAtMs, toolResults, children: children.ended(), childEvents: children.events, manifests, skills, requests };
 }
 
 /** An installed agent part as the host hands it to a turn: its bytes in a file named by their hash (H5b-2). */
@@ -381,6 +419,8 @@ const holdFor = (file: string) => `for i in {1..600}; do [ -f ${file} ] && break
 
 
 const scenarios: Record<string, () => Promise<unknown>> = {
+	/** What a rejected, refused or throttled sign-in does to a turn, a model list and the chat (`provider-auth.ts`). */
+	"provider-auth": () => providerAuthScenario({ workDir, worktree, chunkPath, spawnWorker: (dir, env, workerPath) => spawnWorker(env, {}, undefined, workerPath, dir) }),
 	/**
 	 * MCP v1 (`decisions/2026/12/21/harness-mcp-servers.md`): approved servers from dev3's own list, local fixtures only.
 	 * Sentinels sit in every env a server must not see (the account's keys, the user's shell, dev3's identity) and in
@@ -774,12 +814,11 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			.map((r) => `${r.model}:${r.reasoningEffort ?? "none"}`)
 			.sort();
 		// A refused level takes no spawn number, emits no start and writes no session (review 2682 N1).
-		const started = delegated.subagentEvents
-			.filter((event) => event.type === "subagent_start")
-			.map((event) => String(event.subagentId).replace(delegatedRequest.runId, ""))
+		const started = delegated.childEvents
+			.flatMap((event) => (event.kind === "subagent-started" ? [event.subagentId.replace(delegatedRequest.runId, "")] : []))
 			.sort();
 		const subagentDir = join(sessionDir, "subagents");
-		const childFiles = existsSync(subagentDir) ? readdirSync(subagentDir).filter((name) => name.includes(`${delegatedRequest.sessionId}-sub-`)).length : 0;
+		const childFiles = existsSync(subagentDir) ? readdirSync(subagentDir).filter((name) => name.includes(`${delegatedRequest.sessionId}-sub-`) && name.endsWith(".jsonl")).length : 0;
 		await worker.terminate();
 		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
 		return {
@@ -2750,19 +2789,21 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				.filter((entry) => entry.type === "message" && entry.message?.role === "toolResult")
 				.map((entry) => ({ toolName: entry.message?.toolName, isError: entry.message?.isError === true, userAborted: entry.message?.details?.dev3UserAborted === true }));
 		};
-		const part = async (sessionId: string, act: (runId: string, events: HarnessEvent[], pids: Record<string, number>) => Promise<Record<string, unknown>>) => {
+		const part = async (sessionId: string, act: (runId: string, events: HarnessEvent[], pids: Record<string, number>, children: ReturnType<typeof childHost>) => Promise<Record<string, unknown>>) => {
 			clearPids();
 			const req = request({ sessionId, model: { provider: "fake", id: "fake-abort-batch" } });
 			const before = fake.requests.length;
 			const events: HarnessEvent[] = [];
-			const pending = worker.runTurn(req, (event) => events.push(event));
+			const children = childHost(worker, req);
+			const pending = worker.runTurn(req, (event) => events.push(event), undefined, undefined, undefined, undefined, undefined, undefined, undefined, children.launch);
 			await waitFor(() => pidFiles.every((name) => existsSync(join(worktree, name)) && readFileSync(join(worktree, name), "utf8").trim() !== ""), "every long command's pids");
 			await waitFor(() => events.filter((event) => event.type === "tool_execution_start").length >= 4, "the batch's four calls");
 			const pids = readPids();
-			const acted = await act(req.runId, events, pids);
+			const acted = await act(req.runId, events, pids, children);
 			const abortedAt = performance.now();
 			const result = await pending;
 			const settledAfterAbortMs = Math.round(performance.now() - abortedAt);
+			await children.desk.settled(req.runId);
 			const late = await worker.abortToolCall(req.runId, String(events.find((event) => event.type === "tool_execution_start")?.toolCallId));
 			// SIGKILL is sent before pi settles the call; give the kernel a moment to reap.
 			await Bun.sleep(300);
@@ -2770,10 +2811,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				const r = event.result as { content?: { text?: string }[]; details?: Record<string, unknown> };
 				return { toolName: event.toolName, isError: event.isError === true, userAborted: r?.details?.dev3UserAborted === true, text: (r?.content ?? []).map((c) => c.text ?? "").join("\n") };
 			});
-			const childEnds = events.filter((event) => event.type === "subagent_event" && (event.event as HarnessEvent).type === "tool_execution_end").map((event) => {
-				const inner = event.event as HarnessEvent & { result?: { details?: Record<string, unknown> } };
-				return { isError: inner.isError === true, userAborted: inner.result?.details?.dev3UserAborted === true };
-			});
+			const childEnds = children.events.flatMap((event) => (event.kind === "subagent-tool-ended" ? [{ isError: event.result.isError, userAborted: event.result.userAborted === true }] : []));
 			const models = fake.requests.slice(before).map((r) => r.model);
 			const lastParent = fake.requests.slice(before).filter((r) => r.model === "fake-abort-batch").pop();
 			return {
@@ -2784,6 +2822,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				late,
 				ends,
 				childEnds,
+				children: children.ended().map(({ outcome, stopCause }) => ({ outcome, stopCause })),
 				models,
 				lastParentRaw: lastParent?.raw.join("\n") ?? "",
 				stored: storedFlags(sessionId),
@@ -2795,28 +2834,28 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const isLong = (event: HarnessEvent) => event.toolName === "bash" && String((event.args as { command?: string })?.command).startsWith("sleep 600");
 
 		const other = observe(worker, request({ sessionId: "abort-other-chat", model: { provider: "fake", id: "fake-sleep" } }));
-		// Part 1: Abort the long bash and the subagent; the two short siblings finish, and the parent answers.
-		const parent = await part("abort-one", async (runId, events, pids) => {
+		// Part 1: Abort the long bash and stop the subagent; the two short siblings finish, and the parent answers.
+		const parent = await part("abort-one", async (runId, events, pids, children) => {
 			const aliveBefore = Object.fromEntries(Object.entries(pids).map(([name, pid]) => [name, alive(pid)]));
 			const longId = startedId(events, isLong);
-			const subagentId = startedId(events, (event) => event.toolName === "subagent");
+			const launchId = startedId(events, (event) => event.toolName === "subagent");
 			const wrongRun = await worker.abortToolCall("run-not-this-one", longId);
 			const wrongCall = await worker.abortToolCall(runId, "call_never_made");
 			const first = await worker.abortToolCall(runId, longId);
 			const duplicate = await worker.abortToolCall(runId, longId);
-			const subagent = await worker.abortToolCall(runId, subagentId);
-			return { aliveBefore, wrongRun, wrongCall, first, duplicate, subagent };
+			const launch = await worker.abortToolCall(runId, launchId);
+			const stopped = children.desk.stop(runId, "user-aborted");
+			return { aliveBefore, wrongRun, wrongCall, first, duplicate, launch, stopped };
 		});
 		// Part 2: Abort only the call inside the child: the child answers, then the parent's long bash is aborted too.
-		const nested = await part("abort-nested", async (runId, events, pids) => {
+		const nested = await part("abort-nested", async (runId, events, pids, children) => {
 			const aliveBefore = Object.fromEntries(Object.entries(pids).map(([name, pid]) => [name, alive(pid)]));
-			const start = events.find((event) => event.type === "subagent_start");
-			const childCall = events.find((event) => event.type === "subagent_event" && (event.event as HarnessEvent).type === "tool_execution_start")?.event as HarnessEvent | undefined;
-			const inner = await worker.abortToolCall(runId, String(childCall?.toolCallId), String(start?.subagentId));
-			await waitFor(() => events.some((event) => event.type === "subagent_end"), "the child's end");
+			const childCall = children.events.flatMap((event) => (event.kind === "subagent-tool-started" ? [event] : []))[0];
+			const inner = await children.desk.abortTool(runId, childCall.subagentId, childCall.toolCallId);
+			await children.desk.settled(runId);
 			const parentLongAliveAfterChild = alive(pids["long-child.pid"]);
 			const long = await worker.abortToolCall(runId, startedId(events, isLong));
-			return { aliveBefore, inner, parentLongAliveAfterChild, long, childOutcome: events.find((event) => event.type === "subagent_end")?.outcome };
+			return { aliveBefore, inner, parentLongAliveAfterChild, long };
 		});
 		const otherChat = await other;
 		const canaryAlive = alive(canary.pid ?? -1);
@@ -3916,6 +3955,414 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		}
 	},
 
+	/**
+	 * Auto from the launch to the wire: a dev3 launch is settled on an account by what that account's own replies said of
+	 * its limits, and the turn goes out on that account's credential. The real registry, readings file, router and worker.
+	 */
+	async "account-auto"() {
+		setOwnHarnessEnabled(true);
+		const claude = startFakeAnthropic();
+		const chatgpt = startFakeChatgpt();
+		const [ASTRA, OPUS] = ["gpt-6.3-astra", "claude-opus-5-6"];
+		chatgpt.lists = { "chatgpt-one": [ASTRA] };
+		const root = defaultHarnessAccountsRoot();
+		const add = (label: string, auth: Record<string, unknown>, baseUrls: Record<string, string>) => {
+			const id = createHarnessAccountDir(root);
+			const dir = harnessAccountDir(root, id);
+			writeFileSync(join(dir, "auth.json"), JSON.stringify(auth));
+			writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: Object.fromEntries(Object.entries(baseUrls).map(([provider, baseUrl]) => [provider, { baseUrl }])) }));
+			registerHarnessAccount(id, label, root);
+			return id;
+		};
+		const oauth = (access: string) => ({ type: "oauth", access, refresh: "r", expires: Date.now() + 86_400_000 });
+		for (const credential of ["sk-ant-oat01-one", "sk-ant-oat01-two", "sk-ant-api03-paid"]) claude.lists[credential] = [OPUS];
+		// The same label twice, and the first one also signed in to ChatGPT: a label never says who pays.
+		const one = add("ChatGPT", { openai: oauth("chatgpt-one"), anthropic: oauth("sk-ant-oat01-one") }, { openai: chatgpt.baseUrl, anthropic: claude.baseUrl });
+		const two = add("ChatGPT", { anthropic: oauth("sk-ant-oat01-two") }, { anthropic: claude.baseUrl });
+		const paid = add("Paid key", { anthropic: { type: "api_key", key: "sk-ant-api03-paid" } }, { anthropic: claude.baseUrl });
+		const names: Record<string, string> = { [one]: "one", [two]: "two", [paid]: "paid" };
+		const limits = (fiveHours: number, more: Record<string, string> = {}) => ({
+			"anthropic-ratelimit-unified-status": "allowed",
+			"anthropic-ratelimit-unified-5h-utilization": String(fiveHours),
+			"anthropic-ratelimit-unified-5h-reset": String(Math.floor(Date.now() / 1000) + 3600),
+			...more,
+		});
+		const workers = Object.fromEntries([one, two, paid].map((id) => [id, spawnWorker({}, {}, undefined, undefined, harnessAccountDir(root, id))]));
+		let tracking = true;
+		const project = { id: "p-auto", path: join(workDir, "auto-project") };
+		const pushes: HarnessConversationEvent[] = [];
+		const conversations = new HarnessConversations({
+			dev3Home: join(workDir, "auto-home"),
+			saveAccount: async () => {},
+			harnessAccounts: async () => harnessComposerAccounts(root),
+			defaultModel: () => null,
+			account: async (id) => ({ id, agentDir: harnessAccountDir(root, id) }),
+			usageSink: (id) => usageSink(id, { tracking: () => tracking, changed: () => {} }),
+			worker: ({ id }) => workers[id],
+			push: (event) => pushes.push(event),
+			bundledPiVersion: () => chunkPiVersion(chunkPath),
+			turnStatus: async () => {},
+			reconcile: async () => {},
+			liveTask: async () => null,
+		});
+		_setHarnessAutoDeps({ models: (id) => conversations.models(id) });
+		let tasks = 0;
+		const variant = (accountId: string, model = `anthropic/${OPUS}`) => ({ agentId: "builtin-dev3", configId: `dev3-never-ask|model=${model}`, accountId });
+		const launch = async (variants: ReturnType<typeof variant>[]) => {
+			const routed = await routeDev3Launch(variants, {}).catch((error: Error) => error.message);
+			if (typeof routed === "string") return routed;
+			return Promise.all(routed.variants.map(async ({ accountId, configId }) => {
+				const task = { id: `t-auto-${++tasks}`, worktreePath: worktree, accountId, configId };
+				const { runId } = await conversations.send(project, task, `launch ${task.id}`);
+				await waitFor(() => pushes.some((push) => push.runId === runId && push.kind === "turn-ended"), `the end of ${task.id}`);
+				return names[accountId as string];
+			}));
+		};
+		const wire = () => [...claude.messages.splice(0), ...chatgpt.requests.splice(0)].map(({ credential, model }) => `${credential} ${model}`).sort();
+		try {
+			const unread = await launch([variant("auto")]);
+			claude.answers = { "sk-ant-oat01-one": { headers: limits(0.8) }, "sk-ant-oat01-two": { headers: limits(0.1) } };
+			const pins = [await launch([variant(one), variant(two), variant(paid)]), wire()];
+			const readings = [one, two, paid].map((id) => readUsageReadings(id).anthropic?.windows.map(({ id: window, usedPercent }) => `${window} ${usedPercent}`) ?? null);
+			const lowest = [await launch([variant("auto")]), wire()];
+			// Usage it cannot rely on: six hours old, every window reset since, then none kept at all.
+			const rewrite = (change: (reading: { capturedAt: number; windows: { resetsAt: number | null }[] }) => void) => {
+				for (const id of [one, two]) {
+					const file = join(harnessAccountDir(root, id), "dev3-limits.json");
+					const reading = JSON.parse(readFileSync(file, "utf8"));
+					change(reading);
+					writeFileSync(file, JSON.stringify(reading));
+				}
+			};
+			const HOUR = 3_600_000;
+			rewrite((reading) => void (reading.capturedAt = Date.now() - 6 * HOUR));
+			const old = [await launch([variant("auto")]), wire()];
+			rewrite((reading) => {
+				reading.capturedAt = Date.now() - HOUR;
+				for (const window of reading.windows) window.resetsAt = Date.now() - 1000;
+			});
+			const reset = [await launch([variant("auto")]), wire()];
+			for (const id of [one, two]) forgetUsageReadings(id);
+			tracking = false;
+			await launch([variant(one), variant(two)]);
+			wire();
+			const untracked = [await launch([variant("auto")]), wire()];
+			// A pinned account needs no reading.
+			const pinnedUnmeasured = [await launch([variant(two)]), wire()];
+			tracking = true;
+			await launch([variant(two)]);
+			// Close together: three variants at once spread by what each one before reserved.
+			claude.answers["sk-ant-oat01-one"] = { headers: limits(0.14) };
+			await launch([variant(one)]);
+			_setHarnessAutoDeps({ models: (id) => conversations.models(id) });
+			wire();
+			const burst = [await launch([variant("auto"), variant("auto"), variant("auto")]), wire()];
+			// Its own ChatGPT sign-in is another quota: one candidate, no reading needed.
+			const mixed = [await launch([variant("auto", `openai/${ASTRA}`)]), wire()];
+			claude.answers["sk-ant-oat01-two"] = { status: 429, headers: limits(1, { "anthropic-ratelimit-unified-status": "rejected", "anthropic-ratelimit-unified-reset": String(Math.floor(Date.now() / 1000) + 3600) }) };
+			await launch([variant(two)]);
+			wire();
+			const spent = [await launch([variant("auto")]), wire()];
+			claude.answers["sk-ant-oat01-one"] = { headers: limits(1) };
+			await launch([variant(one)]);
+			wire();
+			const none = [await launch([variant("auto")]), wire()];
+			forgetUsageReadings(two);
+			const signedInAgain = readUsageReadings(two);
+			removeHarnessAccount(two, root);
+			const removed = await launch([variant(two)]);
+			const files = readFileSync(join(harnessAccountDir(root, one), "dev3-limits.json"), "utf8");
+			return { unread, pins, readings, lowest, unreliable: { old, reset, untracked, pinnedUnmeasured }, burst, mixed, spent, none, signedInAgain, removed, stored: Object.keys(JSON.parse(files)).sort() };
+		} finally {
+			await Promise.all(Object.values(workers).map((worker) => worker.terminate()));
+			chatgpt.stop();
+			claude.stop();
+		}
+	},
+
+	/**
+	 * A stored model whose provider the account no longer has, while another provider serves the same id: what goes out,
+	 * and on whose credential, for a pin, a default launch, a running chat, its retry and restart, and Auto.
+	 */
+	async "account-provider-gone"() {
+		setOwnHarnessEnabled(true);
+		// Loading the launch path arms the email lookup, which would ask the real Anthropic.
+		const { _setHarnessAccountsDeps } = await import("../../../rpc-handlers/harness-accounts");
+		_setHarnessAccountsDeps({}, (async () => new Response("offline", { status: 503 })) as unknown as typeof fetch);
+		const { adoptDev3Launch } = await import("../../../lifecycle/default-dev3-launch");
+		const claude = startFakeAnthropic();
+		const chatgpt = startFakeChatgpt();
+		const [OPUS, GPT] = ["claude-opus-5-6", "gpt-6.2-sol"];
+		const expires = Date.now() + 86_400_000;
+		// As pi stores them: Codex a JWT naming the ChatGPT account, `openai` an opaque token granted for direct API use.
+		const codexToken = ["header", Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acct-synthetic" } })).toString("base64url"), "signature"].join(".");
+		const custom = (key: string) => ({ baseUrl: claude.baseUrl, api: "anthropic-messages", apiKey: key, models: [{ id: OPUS, contextWindow: 200_000 }] });
+		const SIGN_INS = {
+			claude: { provider: "anthropic", auth: { type: "oauth", access: "sk-ant-oat01-plan", refresh: "r", expires }, config: { baseUrl: claude.baseUrl } },
+			claudeKey: { provider: "anthropic", auth: { type: "api_key", key: "sk-ant-api03-key" }, config: { baseUrl: claude.baseUrl } },
+			acmeKey: { provider: "acme", auth: { type: "api_key", key: "acme-key" }, config: custom("acme-key") },
+			codex: { provider: "openai-codex", auth: { type: "oauth", access: codexToken, refresh: "r", expires, accountId: "acct-synthetic" }, config: { baseUrl: chatgpt.baseUrl } },
+			chatgpt: { provider: "openai", auth: { type: "oauth", access: "chatgpt-direct", refresh: "r", expires, clientId: "app_synthetic", scopes: ["openid", "api.model.request"] }, config: { baseUrl: chatgpt.baseUrl } },
+			openaiKey: { provider: "openai", auth: { type: "api_key", key: "openai-key" }, config: { baseUrl: chatgpt.baseUrl } },
+		};
+		type Kind = keyof typeof SIGN_INS;
+		const paidBy = (credential: string) => Object.entries(SIGN_INS).find(([, { auth }]) => ("key" in auth ? auth.key : auth.access) === credential)?.[0] ?? credential;
+		for (const credential of ["sk-ant-oat01-plan", "sk-ant-api03-key"]) claude.lists[credential] = [OPUS];
+		chatgpt.lists = { [codexToken]: [GPT], "chatgpt-direct": [GPT] };
+		const root = defaultHarnessAccountsRoot();
+		const signIn = (id: string, kinds: Kind[], startup?: string) => {
+			const dir = harnessAccountDir(root, id);
+			writeFileSync(join(dir, "auth.json"), JSON.stringify(Object.fromEntries(kinds.map((kind) => [SIGN_INS[kind].provider, SIGN_INS[kind].auth]))));
+			writeFileSync(join(dir, "models.json"), JSON.stringify({ providers: Object.fromEntries(kinds.map((kind) => [SIGN_INS[kind].provider, SIGN_INS[kind].config])) }));
+			if (startup) writeFileSync(join(dir, "settings.json"), JSON.stringify({ defaultProvider: startup, defaultModel: OPUS }));
+		};
+		const account = (kinds: Kind[], startup?: string) => {
+			const id = createHarnessAccountDir(root);
+			signIn(id, kinds, startup);
+			registerHarnessAccount(id, `account ${id.slice(0, 4)}`, root);
+			return id;
+		};
+		type Row = Pick<Task, "id" | "accountId" | "accountLabel" | "configId" | "accountPick"> & { worktreePath: string };
+		const project = { id: "p-gone", path: join(workDir, "gone-project") };
+		const tasks = new Map<string, Row>();
+		const row = (stored: Partial<Row>): Row => {
+			const task = { id: `t-gone-${tasks.size + 1}`, worktreePath: worktree, configId: null, ...stored } as Row;
+			tasks.set(task.id, task);
+			return task;
+		};
+		const pushes: HarnessConversationEvent[] = [];
+		const running: HarnessAccountWorker[] = [];
+		/** dev3 as it starts: its workers read the sign-ins afresh. */
+		const host = (subagentLimits?: ConversationDeps["subagentLimits"]) => {
+			const workers = new Map<string, HarnessAccountWorker>();
+			const store = (ids: { taskId: string }, change: (task: Row) => Partial<Row>, leavesAuto = false) => {
+				const task = tasks.get(ids.taskId) as Row;
+				return Object.assign(task, change(task), leavesAuto ? { accountPick: null } : {});
+			};
+			return new HarnessConversations({
+				dev3Home: join(workDir, "gone-home"),
+				saveAccount: async (ids, choice) => void store(ids, () => choice),
+				saveConfigId: async (ids, change, options) => store(ids, (task) => ({ configId: change(task) }), options?.leavesAuto),
+				saveChoice: async (ids, choice, configId, options) => store(ids, (task) => ({ ...choice, configId: configId(task) }), options?.leavesAuto),
+				harnessAccounts: async () => harnessComposerAccounts(root),
+				defaultModel: (id) => harnessAccountDefaultModel(harnessAccountDir(root, id)),
+				account: async (id) => ({ id, agentDir: harnessAccountDir(root, id) }),
+				worker: ({ id }) => {
+					let worker = workers.get(id);
+					if (!worker) {
+						worker = spawnWorker({}, {}, undefined, undefined, harnessAccountDir(root, id));
+						workers.set(id, worker);
+						running.push(worker);
+					}
+					return worker;
+				},
+				push: (event) => pushes.push(event),
+				bundledPiVersion: () => chunkPiVersion(chunkPath),
+				turnStatus: async (_ids, change) => void (change.kind === "ended" && change.error && cardErrors.push(change.error)),
+				reconcile: async () => {},
+				liveTask: async (ids) => tasks.get(ids.taskId) ?? null,
+				subagentLimits,
+			});
+		};
+		const cardErrors: string[] = [];
+		const ended = () => pushes.filter((push) => push.kind === "turn-ended");
+		/** Who paid for what `act` sent, or why nothing was. */
+		const paid = async (act: () => Promise<unknown>): Promise<string[] | string> => {
+			claude.messages.length = chatgpt.requests.length = cardErrors.length = 0;
+			const before = ended().length;
+			const refused = await act().then(() => null, (error: Error) => error.message);
+			if (refused === null) await waitFor(() => ended().length > before || cardErrors.length > 0, "a turn's end or its refusal");
+			const sent = [...claude.messages, ...chatgpt.requests].map(({ credential }) => paidBy(credential));
+			return sent.length ? sent : `nothing: ${refused ?? cardErrors[0] ?? (ended()[ended().length - 1] as { error?: string }).error}`;
+		};
+		const send = (task: Row, on = host()) => paid(() => on.send(project, task, "go"));
+		const config = (provider: string, model = OPUS) => `dev3-never-ask|model=${provider}/${model}`;
+		const route = async (accountId: string, configId: string) => {
+			const { variants: [variant] } = await routeDev3Launch([{ agentId: "builtin-dev3", configId, accountId }], {});
+			return row({ accountId: variant.accountId as string, configId, accountPick: variant.accountPick });
+		};
+		const pin = async (kinds: Kind[], configId: string) => send(await route(account(kinds), configId));
+		const auto = async (id: string, provider: string, model = OPUS) => {
+			const on = host();
+			_setHarnessAutoDeps({ models: (accountId) => on.models(accountId) });
+			const others = harnessComposerAccounts(root).accounts.filter((entry) => entry.id !== id);
+			for (const other of others) signIn(other.id, []);
+			return route("auto", config(provider, model));
+		};
+		/** A start from To Do that opens no dialog: Settings name the agent and model, the registry the account. */
+		const launchDefault = async (kinds: Kind[], configId: string | null, startup?: string) => {
+			setDefaultHarnessAccount(account(kinds, startup), root);
+			mkdirSync(DEV3_HOME, { recursive: true });
+			writeFileSync(join(DEV3_HOME, "settings.json"), JSON.stringify({ defaultLaunchAgentId: "builtin-dev3", ...(configId ? { defaultLaunchConfigId: configId } : {}) }));
+			const todo = { id: "todo", status: "todo", title: "t", description: "d" } as unknown as Task;
+			const { task } = await adoptDev3Launch(todo, { type: "moveRequested", target: { status: "in-progress" }, taskPatch: {} } as unknown as Parameters<typeof adoptDev3Launch>[1]);
+			return send(row({ accountId: task.accountId, accountLabel: task.accountLabel, configId: task.configId }));
+		};
+		try {
+			const pins = {
+				exact: await pin(["claude", "acmeKey"], config("anthropic")),
+				otherKey: await pin(["acmeKey"], config("anthropic")),
+				otherSubscription: await pin(["claude"], config("acme")),
+				codexToOpenaiKey: await pin(["openaiKey"], config("openai-codex", GPT)),
+				codexToOpenai: await pin(["chatgpt"], config("openai-codex", GPT)),
+				openaiToCodex: await pin(["codex"], config("openai", GPT)),
+			};
+			const defaults = {
+				settingsModel: await launchDefault(["acmeKey"], config("anthropic")),
+				startupModel: await launchDefault(["acmeKey"], null, "anthropic"),
+				noModel: await launchDefault(["acmeKey"], null),
+			};
+
+			const chatAccount = account(["claude", "acmeKey"]);
+			const chat = row({ accountId: chatAccount, configId: config("anthropic") });
+			const failing = row({ accountId: chatAccount, configId: config("anthropic") });
+			const first = await send(chat);
+			claude.denied[OPUS] = 403;
+			await send(failing);
+			delete claude.denied[OPUS];
+			const failedRun = ended()[ended().length - 1].runId;
+			const retry = (task: Row, runId: string) => paid(async () => {
+				if (!(await host().retry(project, task, runId))) throw new Error("not retried");
+			});
+			signIn(chatAccount, ["acmeKey"]);
+			const chats = {
+				first,
+				next: await send(chat),
+				restarted: await paid(() => host().restart(project, chat, "the task again")),
+				retried: await retry(failing, failedRun),
+				signedInAgain: "" as string[] | string,
+				keyOfTheSameProvider: "" as string[] | string,
+			};
+			signIn(chatAccount, ["claude", "acmeKey"]);
+			chats.signedInAgain = await retry(failing, failedRun);
+			signIn(chatAccount, ["claudeKey"]);
+			chats.keyOfTheSameProvider = await send(chat);
+
+			const plan = account(["claude", "acmeKey"]);
+			const task = await auto(plan, "anthropic");
+			const autoFirst = await send(task);
+			claude.denied[OPUS] = 403;
+			await send(task);
+			delete claude.denied[OPUS];
+			const autoRun = ended()[ended().length - 1].runId;
+			signIn(plan, ["acmeKey"]);
+			const signedOut = await send(task);
+			signIn(plan, ["claudeKey"]);
+			const onKey = { send: await send(task), retry: await retry(task, autoRun), wake: await host().assertSendable(project, task, "go").then(() => null, (error: Error) => error.message) };
+			// Both hosts' checks passed is not enough: the worker refuses too, so a subagent's own model is held to it.
+			const direct = await host().models(plan).then(() => running[running.length - 1].runTurn(request({ model: { provider: "anthropic", id: OPUS }, subscriptionOnly: true })));
+			const sentDirect = claude.messages.length;
+			await host().setMode(project, task, "dev3-ask-changes");
+			const modeKeepsAuto = !!task.accountPick;
+			await host().setModel(project, task, { provider: "anthropic", id: OPUS });
+			const byHand = { auto: !!task.accountPick, mode: task.configId?.split("|")[0], send: await send(task) };
+			const gpt = account(["codex"]);
+			const gptTask = await auto(gpt, "openai-codex", GPT);
+			const codex = await send(gptTask);
+			signIn(gpt, ["chatgpt"]);
+			const codexToOpenai = await send(gptTask);
+			signIn(gpt, ["openaiKey"]);
+			const codexToKey = await send(gptTask);
+
+			/**
+			 * One slot for two children in Ask mode: `second` starts only once its parent's turn is over. `left` is what the
+			 * account is signed in with by then.
+			 */
+			const deferredChild = async (from: "auto" | "pin", left: Kind[]) => {
+				const id = account(["claude", "acmeKey"]);
+				const asks = `dev3-ask-changes|model=anthropic/${OPUS}`;
+				const chatTask = from === "auto" ? await auto(id, "anthropic") : row({ accountId: id });
+				chatTask.configId = asks;
+				const file = join(worktree, `${chatTask.id}.txt`);
+				const [working, release] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+				claude.script = async (messages) => {
+					const first = messages.find(({ role }) => role === "user")?.text ?? "";
+					const step = messages.filter(({ role }) => role === "assistant").length;
+					if (first.includes("PARENT")) return step === 0 ? ["first", "second"].map((label) => ({ name: "subagent", input: { task: `CHILD ${label}`, label } })) : "noted";
+					if (first.includes("CHILD first")) {
+						working.resolve();
+						await release.promise;
+					}
+					return first.includes("CHILD second") && step === 0 ? [{ name: "bash", input: { command: `echo ran >> ${file}` } }] : "done";
+				};
+				const on = host({ running: 1 });
+				const records = () => readLedger(harnessTaskDataDir(join(workDir, "gone-home"), project, chatTask.id));
+				const ends = () => records().flatMap((record) => (record.type === "subagent-ended" ? [record.details] : []));
+				const runs = () => records().filter((record) => record.type === "run-end").length;
+				claude.messages.length = 0;
+				await on.send(project, chatTask, "PARENT");
+				await waitFor(() => runs() === 1, "the parent's end beside its children");
+				// Its request is out: whatever is sent from here on is somebody else's.
+				await working.promise;
+				const queued = (await on.conversation(project, chatTask)).subagents?.active.map((child) => `${child.label}:${child.state}`);
+				const before = claude.messages.length;
+				signIn(id, left);
+				release.resolve();
+				const asked = () => pushes.flatMap((push) => (push.taskId === chatTask.id && push.kind === "approval" && push.approval ? [push.approval] : []));
+				await waitFor(() => ends().length === 2 || asked().length > 0, "the second child's end or question");
+				let question: { from?: string; ranUnasked: boolean } | null = null;
+				if (asked().length) {
+					const [approval] = asked();
+					question = { from: approval.subagent?.label, ranUnasked: existsSync(file) };
+					await on.decide(project, chatTask, { parkedAt: approval.parkedAt, argsHashes: approval.calls.map((call) => call.argsHash) }, true);
+					await waitFor(() => ends().length === 2, "the second child's end");
+				}
+				// The results wake the parent, which pays the same way or not at all.
+				await Bun.sleep(1_000);
+				const sent = claude.messages.slice(before).map(({ credential }) => paidBy(credential));
+				const view = await on.conversation(project, chatTask);
+				const kept = view.subagents?.results.map((part) => part.subagent.label) ?? [];
+				signIn(id, ["claude", "acmeKey"]);
+				const woken = runs();
+				if (kept.length) {
+					await host().send(project, chatTask, "go on");
+					await waitFor(() => runs() > woken, "the turn that brings the results");
+				}
+				const after = await host().conversation(project, chatTask);
+				claude.script = undefined;
+				return {
+					queued, sent: [...new Set(sent)], second: ends().filter((end) => end.label === "second").map((end) => ({ outcome: end.outcome, ...(end.error ? { error: end.error } : {}) }))[0],
+					question, ran: existsSync(file), kept, heard: after.messages.flatMap((message) => (message.role === "user" ? (message.parts ?? []).flatMap((part) => (part.kind === "subagent" ? [part.subagent.label] : [])) : [])).sort(),
+					mode: chatTask.configId?.split("|")[0],
+				};
+			};
+			const children = {
+				plan: await deferredChild("auto", ["claude", "acmeKey"]),
+				sameProviderKey: await deferredChild("auto", ["claudeKey"]),
+				otherKey: await deferredChild("auto", ["acmeKey"]),
+				pinOtherKey: await deferredChild("pin", ["acmeKey"]),
+			};
+			/** The sign-in changes while Auto's turn works: its next request, then a compaction once the plan is back. */
+			const midTurn = async () => {
+				const id = account(["claude"]);
+				const chatTask = await auto(id, "anthropic");
+				claude.script = async (messages) => {
+					if (messages.some(({ role }) => role === "assistant")) return "went on";
+					signIn(id, ["claudeKey"]);
+					return [{ name: "bash", input: { command: "true" } }];
+				};
+				const changed = await send(chatTask);
+				const { error } = ended()[ended().length - 1] as { error?: string };
+				signIn(id, ["claude"]);
+				// Long enough to leave a compaction something to summarize.
+				claude.script = async () => "word ".repeat(30_000);
+				const planBack = await send(chatTask);
+				claude.script = undefined;
+				await send(chatTask);
+				return { changed, error, planBack, compacted: await paid(() => host().compact(project, chatTask, "")) };
+			};
+			const midway = await midTurn();
+			return {
+				pins, defaults, chats, children, midway,
+				auto: { first: autoFirst, signedOut, onKey, worker: { outcome: direct.outcome, error: direct.error, sent: sentDirect }, modeKeepsAuto, byHand, codex, codexToOpenai, codexToKey },
+			};
+		} finally {
+			await Promise.all(running.map((worker) => worker.terminate()));
+			chatgpt.stop();
+			claude.stop();
+		}
+	},
+
 	async conversation() {
 		// The H2b service end to end: the composer's account and model, two messages, the transcript.
 		setOwnHarnessEnabled(true);
@@ -4634,7 +5081,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			task(migrated, 3, { taskType: "coordinator", worktreePath: worktree, harnessChats: [chat("primary"), chat("side")], primaryChatId: "primary" }),
 			task(migratedChild, 4, { ...childOf(migrated), status: "user-questions", statusEnteredAt: T1 }),
 			task(plain, 5, { worktreePath: worktree }),
-			task(plainChild, 6, { ...childOf(plain), status: "user-questions", statusEnteredAt: T1 }),
+			task(plainChild, 6, { ...childOf(plain), status: "user-questions", statusEnteredAt: T1, priority: "P0" }),
 		] as unknown as Task[];
 		mkdirSync(join(DEV3_HOME, "data", projectSlug(projectPath)), { recursive: true });
 		writeFileSync(join(DEV3_HOME, "projects.json"), JSON.stringify([project]));
@@ -4666,6 +5113,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const textOf = (m: { content: unknown }) => (typeof m.content === "string" ? m.content : Array.isArray(m.content) ? (m.content as { text?: string }[]).map((c) => c.text ?? "").join("") : "");
 			return {
 				outcome: ended?.outcome ?? "none",
+				system: messages.filter((m) => m.role === "system" || m.role === "developer").map(textOf).join("\n"),
 				digests: messages.map(textOf).filter((t) => t.startsWith("[dev3 task watch]")),
 				boards: messages.filter((m) => m.role === "user").map(textOf).join("\n").split("<dev3-board").length - 1,
 				userText: messages.filter((m) => m.role === "user").map(textOf).join("\n"),
@@ -5516,22 +5964,11 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	},
 
 	async subagents() {
-		// H9: a child pi session inside the parent's turn, in the same worker; clean context, depth 1, own session file.
+		// H9: a child pi session beside the parent's turn, in the same worker; clean context, depth 1, own session file.
 		const worker = spawnWorker();
 		const model = { provider: "fake", id: "fake-subagent" };
 		const childDir = join(sessionDir, "subagents");
 		const requestsSince = (before: number) => fake.requests.slice(before).map((r) => ({ model: r.model, tools: r.tools, system: r.system.includes("one-shot subagent") }));
-		/** The parent's stored tool results: what its transcript keeps of each child. */
-		const storedResults = (sessionId: string) => {
-			const file = findHarnessSessionFile(sessionDir, sessionId);
-			if (!file) return [];
-			return readFileSync(file, "utf8")
-				.split("\n")
-				.filter(Boolean)
-				.map((line) => JSON.parse(line) as { type: string; message?: { role?: string; toolCallId?: string; toolName?: string; isError?: boolean; details?: Record<string, unknown> } })
-				.filter((entry) => entry.type === "message" && entry.message?.role === "toolResult" && entry.message.toolName === "subagent")
-				.map((entry) => ({ isError: entry.message?.isError === true, toolCallId: entry.message?.toolCallId, details: entry.message?.details ?? {} }));
-		};
 		const childHeader = (relativeFile: unknown) => {
 			if (typeof relativeFile !== "string") return null;
 			const path = join(sessionDir, relativeFile);
@@ -5552,62 +5989,23 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 
 		let before = fake.requests.length;
 		const basic = await observe(worker, request({ sessionId: "sub-basic", model, prompt: "spawn fake-env" }));
-		const basicStored = storedResults("sub-basic");
 		out.basic = {
 			outcome: basic.result.outcome,
 			lastText: basic.result.lastText,
 			toolResults: basic.toolResults,
 			requests: requestsSince(before),
-			stored: basicStored,
-			childHeader: childHeader(basicStored[0]?.details.sessionFile),
-			childToolTexts: childToolTexts(basicStored[0]?.details.sessionFile),
+			children: basic.children,
+			childHeader: childHeader(basic.children[0]?.sessionFile),
+			childToolTexts: childToolTexts(basic.children[0]?.sessionFile),
 			parentFile: basename(findHarnessSessionFile(sessionDir, "sub-basic") ?? ""),
-			subagentEvents: basic.subagentEvents.map((event) => ({ ...event, ...(event.type === "subagent_event" ? { event: { type: (event.event as HarnessEvent).type, toolName: (event.event as HarnessEvent).toolName } } : {}) })),
+			childEvents: basic.childEvents,
 			childFiles: existsSync(childDir) ? readdirSync(childDir) : [],
 			topLevelFiles: readdirSync(sessionDir).filter((name) => name.endsWith(".jsonl")),
 		};
 
 		before = fake.requests.length;
 		const scout = await observe(worker, request({ sessionId: "sub-scout", model, prompt: "spawn fake-bash:scout" }));
-		out.scout = { outcome: scout.result.outcome, requests: requestsSince(before), stored: storedResults("sub-scout") };
-
-		// One more than the four that run at once (review 2665 N8): the fifth waits for a slot.
-		const parallel = await observe(worker, request({ sessionId: "sub-parallel", model, prompt: "spawn fake-slow fake-slow fake-slow fake-slow fake-slow" }));
-		// From the first child's model request, so the parent's own setup and model call stay out of it.
-		const settledAfterFirstChildMs = Math.max(...parallel.requests.filter((r) => r.model === "fake-slow").map((r) => r.settledAfterMs));
-		out.parallel = { outcome: parallel.result.outcome, settledAfterFirstChildMs, stored: storedResults("sub-parallel") };
-
-		before = fake.requests.length;
-		const stopAfterChildStarts = async (sessionId: string) => {
-			const since = fake.requests.length;
-			const stopped = await observe(worker, request({ sessionId, model, prompt: "spawn fake-sleep" }), async (runId) => {
-				// The child's bash sleeps 5 s once its model asked for it: stop the parent then.
-				await waitFor(() => fake.requests.slice(since).some((r) => r.model === "fake-sleep"), "the child's model request");
-				await Bun.sleep(500);
-				worker.abort(runId, 5_000);
-			});
-			const child = stopped.requests.find((r) => r.model === "fake-sleep");
-			return { outcome: stopped.result.outcome, settledAfterChildMs: child?.settledAfterMs ?? Number.NaN };
-		};
-		const stopped = await stopAfterChildStarts("sub-abort");
-		const childModelRequests = fake.requests.slice(before).filter((r) => r.model === "fake-sleep").length;
-		// More of the same: a child leaked per Stop shows as growth, which one session the conservative GC still holds does not.
-		const repeated = [];
-		for (let i = 1; i <= 3; i++) repeated.push(await stopAfterChildStarts(`sub-abort-${i}`));
-		out.abort = {
-			outcome: stopped.outcome,
-			settledAfterChildMs: stopped.settledAfterChildMs,
-			repeated,
-			childModelRequests,
-			stats: await (async () => {
-				let stats = await worker.stats();
-				for (let attempt = 1; attempt < 10 && stats.liveSessions > 0; attempt++) {
-					await Bun.sleep(200);
-					stats = await worker.stats();
-				}
-				return stats;
-			})(),
-		};
+		out.scout = { outcome: scout.result.outcome, requests: requestsSince(before), children: scout.children };
 
 		const proofPath = join(worktree, FAKE_PARK_FILE);
 		rmSync(proofPath, { force: true });
@@ -5615,8 +6013,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		out.approvals = {
 			outcome: gated.result.outcome,
 			parentParked: gated.result.parked ?? null,
-			stored: storedResults("sub-approvals"),
-			toolResults: gated.toolResults,
+			children: gated.children,
 			ran: existsSync(proofPath),
 		};
 
@@ -5624,14 +6021,13 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const ghostPath = join(worktree, FAKE_ASK_GHOST_FILE);
 		rmSync(ghostPath, { force: true });
 		const asked = await observe(worker, request({ sessionId: "sub-ask", model, prompt: "spawn fake-ask", approvals: true }));
-		const askedStored = storedResults("sub-ask");
-		out.ask = { outcome: asked.result.outcome, stored: askedStored, childToolTexts: childToolTexts(askedStored[0]?.details.sessionFile), ghost: existsSync(ghostPath) };
+		out.ask = { outcome: asked.result.outcome, children: asked.children, childToolTexts: childToolTexts(asked.children[0]?.sessionFile), ghost: existsSync(ghostPath) };
 
 		// Review 2665 W2: a model the parent picks for its child must be the account's own sign-in.
 		let strays = fake.strayRequests.length;
 		before = fake.requests.length;
-		await observe(worker, request({ sessionId: "sub-unsigned", model, prompt: "spawn google/gemini-4-argon" }));
-		out.unsigned = { stored: storedResults("sub-unsigned"), childRequests: fake.requests.slice(before).filter((r) => r.model !== "fake-subagent").length, strays: fake.strayRequests.slice(strays) };
+		const unsigned = await observe(worker, request({ sessionId: "sub-unsigned", model, prompt: "spawn google/gemini-4-argon" }));
+		out.unsigned = { children: unsigned.children, childRequests: fake.requests.slice(before).filter((r) => r.model !== "fake-subagent").length, strays: fake.strayRequests.slice(strays) };
 		await worker.terminate();
 
 		// Review 2665 B2: a model only the account's live ChatGPT list has resolves in the child too (prepareRuntime).
@@ -5643,8 +6039,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
 		const catalogWorker = spawnWorker();
 		strays = fake.strayRequests.length;
-		await observe(catalogWorker, request({ sessionId: "sub-catalog", model, prompt: "spawn openai-codex/gpt-6.3-astra" }));
-		out.catalog = { stored: storedResults("sub-catalog"), strays: fake.strayRequests.slice(strays) };
+		const catalog = await observe(catalogWorker, request({ sessionId: "sub-catalog", model, prompt: "spawn openai-codex/gpt-6.3-astra" }));
+		out.catalog = { children: catalog.children, strays: fake.strayRequests.slice(strays) };
 		await catalogWorker.terminate();
 		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
 		writeFileSync(join(agentDir, "auth.json"), "{}");
@@ -5653,16 +6049,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 
 	/** Subagents across app updates: each phase is a dev3 process of its own, and a planned restart carries the run over. */
 	async "subagent-restart"() {
-		const home = process.env.HOME as string;
-		const env = { PATH: process.env.PATH, HOME: home, DEV3_HOME: join(home, ".dev3.0"), TMPDIR: join(workDir, "tmp"), DEV3_TEST_ROOT: join(workDir, "dev3") };
-		for (const dir of [env.DEV3_HOME, env.TMPDIR, env.DEV3_TEST_ROOT, join(workDir, "project")]) mkdirSync(dir, { recursive: true });
-		const phases: Record<string, unknown> = {};
-		for (const phase of ["same-build", "work", "first-update", "second-update"]) {
-			const child = spawnChild(process.execPath, [join(import.meta.dir, "subagent-restart-host.ts"), chunkPath, workDir, phase], { cwd: workDir, env, stdio: ["ignore", "ignore", "inherit"] });
-			const code = await new Promise((done) => child.on("close", done));
-			if (code !== 0) throw new Error(`${phase} exited ${code}`);
-			phases[phase] = JSON.parse(readFileSync(join(workDir, `${phase}.json`), "utf8"));
-		}
+		const phases = await hostPhases("subagent-restart-host.ts", ["same-build", "work", "first-update", "second-update"]);
 
 		// A child's session id that really is taken: refused before its model, and the stored session keeps its bytes.
 		const worker = spawnWorker();
@@ -5684,56 +6071,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { ...phases, taken, storage: { outcome: storage.result.outcome, error: storage.result.error, requests: storage.requests.length } };
 	},
 
-	async "subagent-confirms"() {
-		// H9 slice 2: a child's gated batch asks through the parent's live confirm, labelled, one card at a time.
-		const worker = spawnWorker();
-		const proofPath = join(worktree, FAKE_PARK_FILE);
-		const ghostPath = join(worktree, FAKE_ASK_GHOST_FILE);
-		const ran = () => (existsSync(proofPath) ? readFileSync(proofPath, "utf8").split("\n").filter(Boolean).length : 0);
-		const model = { provider: "fake", id: "fake-subagent" };
-		const live = async (sessionId: string, answers: Record<string, boolean[]>, stopOnFirst = false) => {
-			rmSync(proofPath, { force: true });
-			rmSync(ghostPath, { force: true });
-			const req = request({ sessionId, model, prompt: "spawn fake-park fake-park", approvals: true, liveConfirmMs: 30_000 });
-			const asked: { label: string | null; calls: string[] }[] = [];
-			const closed: string[] = [];
-			let open = 0;
-			let overlapped = 0;
-			const answered: Record<string, number> = {};
-			const observed = await observe(worker, req, undefined, undefined, (message) => {
-				if (message.type === "confirm-closed") {
-					open -= 1;
-					closed.push(`${message.subagent?.label ?? "parent"}:${message.outcome}`);
-					return;
-				}
-				open += 1;
-				if (open > 1) overlapped += 1;
-				const label = message.subagent?.label ?? null;
-				asked.push({ label, calls: message.calls.map((call) => `${call.name}${call.gated ? "*" : ""}`) });
-				if (stopOnFirst) {
-					worker.abort(req.runId, 5_000);
-					return;
-				}
-				const index = answered[label ?? ""] ?? 0;
-				answered[label ?? ""] = index + 1;
-				const run = answers[label ?? ""]?.[index] ?? false;
-				worker.answerConfirm(req.runId, { confirmId: message.confirmId, argsHashes: message.calls.map((call) => call.argsHash), run });
-			});
-			// Each child's own waits for the user, as its turn emits them (review 2674 D1).
-			const waits = observed.subagentEvents.flatMap((event) => {
-				const inner = event.event as HarnessEvent | undefined;
-				return inner?.type === SUBAGENT_CONFIRM_WAIT ? [`${String(event.subagentId)}:${inner.waiting === true ? "waiting" : "done"}`] : [];
-			});
-			return { outcome: observed.result.outcome, asked, closed: closed.sort(), overlapped, ran: ran(), ghost: existsSync(ghostPath), toolResults: observed.toolResults, waits };
-		};
-		const out = {
-			answered: await live("sub-confirm", { "child 0": [true, false], "child 1": [false, false] }),
-			stopped: await live("sub-confirm-stop", {}, true),
-		};
-		rmSync(proofPath, { force: true });
-		rmSync(ghostPath, { force: true });
-		await worker.terminate();
-		return out;
+	/** Subagents beside their parent, through the conversations: `subagent-async-host.ts` holds the scripts. */
+	async "async-subagents"() {
+		const { live, crash, "after-crash": afterCrash } = await hostPhases("subagent-async-host.ts", ["live", "crash", "after-crash"]);
+		return { ...(live as object), crash, afterCrash };
 	},
 
 	async "host-in-worker"() {

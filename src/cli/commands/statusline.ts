@@ -27,6 +27,7 @@ import { dirname, join } from "node:path";
 import { withFileLock } from "../../bun/file-lock";
 import { type AgentAccountIdentity, parseClaudeIdentity } from "../../shared/agent-accounts";
 import { claudeConfigLocation, claudeDumpFilePath, claudeLoginDigest, explicitClaudeConfigDir, managedClaudeAccountIdForConfigDir } from "../../shared/claude-config-dir";
+import { claudeMeasurements, observeClaudeSession, readSeenClaudeSessions, withClaudeMeasurements } from "../../shared/claude-usage-evidence";
 import { resolveDev3Home } from "../../shared/dev3-home";
 import {
 	type AgentRateLimitSnapshot,
@@ -239,27 +240,41 @@ export async function saveClaudeUsage(
 	}
 	// Bound contention so a stalled writer cannot hold up the user's status line.
 	return withFileLock(accountTarget, async () => {
-		const previous = readJsonFile(accountTarget) as { capturedAt?: unknown; payload?: unknown; loginDigest?: unknown } | null;
+		const previous = readJsonFile(accountTarget) as { capturedAt?: unknown; payload?: unknown; loginDigest?: unknown; measuredAt?: unknown; sessions?: unknown } | null;
 		const previousDigest = typeof previous?.loginDigest === "string" ? previous.loginDigest : undefined;
 		const changedLogin = loginDigest && previousDigest && loginDigest !== previousDigest;
-		const existing = !changedLogin && typeof previous?.capturedAt === "number"
+		const stored = !changedLogin && typeof previous?.capturedAt === "number"
 			? parseClaudeStatusLinePayload(previous.payload, previous.capturedAt)
 			: null;
-		let displayed = snapshot;
+		const existing = stored && withClaudeMeasurements(stored, previous?.measuredAt);
+		const known = readSeenClaudeSessions(previous?.sessions);
+		const observed = observeClaudeSession(known, dump.payload, snapshot, existing, dump.capturedAt);
+		const sessions = observed.sessions ?? (Object.keys(known).length ? known : undefined);
+		const reading = observed.snapshot;
+		let displayed = reading;
 		let payload = dump.payload;
 		if (existing && hasReportedLimits(existing) && isRateLimitSnapshotRecent(existing, dump.capturedAt)) {
+			const keepPrevious = (digest: string | undefined) => {
+				const adoptsLogin = digest && !previousDigest;
+				if (!observed.sessions && !adoptsLogin) return;
+				writeFileSync(accountTarget, JSON.stringify({ ...previous, ...(adoptsLogin ? { loginDigest: digest } : {}), sessions }));
+			};
 			// A session with no limits must not erase another session's recent quota.
-			if (!snapshot || !hasReportedLimits(snapshot)) return snapshot;
-			const merged = mergeClaudeWindows(snapshot, existing, dump.capturedAt);
+			if (!reading || !hasReportedLimits(reading)) {
+				keepPrevious(undefined);
+				return reading;
+			}
+			const merged = mergeClaudeWindows(reading, existing, dump.capturedAt);
 			if (!merged.accepted) {
-				if (loginDigest && !previousDigest) writeFileSync(accountTarget, JSON.stringify({ ...previous, loginDigest }));
+				keepPrevious(loginDigest);
 				return merged.snapshot;
 			}
 			displayed = merged.snapshot;
 			payload = withClaudeUsageWindows(payload, displayed.windows);
 		}
 		// The shared on-disk layout requires in-place writes, so never rename a temporary file over the dump.
-		writeFileSync(accountTarget, JSON.stringify({ ...dump, loginDigest: loginDigest ?? previousDigest, payload }));
+		const measuredAt = claudeMeasurements(displayed?.windows ?? []);
+		writeFileSync(accountTarget, JSON.stringify({ ...dump, loginDigest: loginDigest ?? previousDigest, payload, measuredAt, sessions }));
 		return displayed;
 	}, { timeout: 250, retries: 0, staleThreshold: 2_000 });
 }

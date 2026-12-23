@@ -33,17 +33,6 @@ export function dev3FallbackAccount<T extends { id: string }>(accounts: readonly
 	return accounts.find((account) => account.id === defaultId) ?? accounts.find(signedIn) ?? null;
 }
 
-/** The account a favorite on `provider` moves to when the current one lacks its model: the default when it serves the
- *  provider (even by API key), else the first with a subscription (OAuth) sign-in to it, else the first with an API key, so a favorite
- *  picks per-token billing over a subscription only when the user made that account the default. Never `exceptId`; null when none serves it. */
-export function harnessAccountForProvider<T extends { id: string; signIns: readonly HarnessSignInKind[] }>(state: { accounts: readonly T[]; defaultId: string | null } | null, provider: string, exceptId?: string | null): T | null {
-	const serves = (account: T, type?: HarnessSignIn["type"]) =>
-		account.id !== exceptId && account.signIns.some((signIn) => signIn.provider === provider && (!type || signIn.type === type));
-	const fallback = state?.accounts.find((account) => account.id === state.defaultId);
-	if (fallback && serves(fallback)) return fallback;
-	return state?.accounts.find((account) => serves(account, "oauth")) ?? state?.accounts.find((account) => serves(account)) ?? null;
-}
-
 /** A way into one provider, from the bundled runtime's own capabilities. */
 export interface HarnessSignInProvider {
 	id: string;
@@ -133,6 +122,12 @@ const PAY_AS_YOU_GO_SIGN_INS: ReadonlySet<string> = new Set(["openrouter"]);
 export function isSubscriptionSignIn(provider: string, type: string): boolean {
 	return type === "oauth" && SUBSCRIPTION_SIGN_INS.includes(provider) && !PAY_AS_YOU_GO_SIGN_INS.has(provider);
 }
+
+export const hasSubscription = (signIns: readonly HarnessSignInKind[] | undefined, provider: string): boolean =>
+	!!signIns?.some((signIn) => signIn.provider === provider && isSubscriptionSignIn(provider, signIn.type));
+
+/** ChatGPT signs in under both keys and serves the same ids on both; no other pair of providers is known to match. */
+export const providerFamily = (provider: string): string => (provider === "openai-codex" ? "openai" : provider);
 
 /** Runtime-internal providers a user would not recognise (Radius is the runtime's own message gateway). */
 const HIDDEN_PROVIDERS = new Set(["radius"]);

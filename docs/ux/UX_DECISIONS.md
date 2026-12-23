@@ -43,9 +43,7 @@ else, so never compact them by deleting it.
 
 2026-10-16 — Account sign-in runs in a modal terminal, not a copied command (yaml `modal.observed`): Escape stays with the CLI, X hides, Cancel ends. Why: decisions/2026/10/16/embedded-account-login-terminal.md.
 
-## 2026-10-14 — Agent toast bursts stack as a deck
-
-Bible §5.7, yaml `surfaces.toast`: a replacing agent toast shows what it covered as a ≤2-layer deck in the stack gap plus an exact `+N earlier` tab — covered, not unread; it resets when the slot empties. Why: decisions/2026/10/14/agent-toast-burst-deck.md.
+2026-10-14 — Agent toast bursts stack as a ≤2-layer deck with an exact `+N earlier` tab (bible §5.7, yaml `surfaces.toast`). Why: decisions/2026/10/14/agent-toast-burst-deck.md.
 
 ## 2026-10-08 — The navigation palette gains three modes (projects / tasks / combined)
 
@@ -68,10 +66,6 @@ Bible §5.10 / yaml `simplify_mode`: fresh-only onboarding, calm persisted invit
 ## 2026-09-12 — Traffic terminal is an observation
 
 Bible 5.9 + yaml; `decisions/2026/09/12/traffic-terminal-snapshot-is-text.md`.
-
-2026-09-14 — Add-agent/Setup-Dev-Server hide-list corrections. Superseded 2026-09-15 by the per-control rework — bible §5.10.
-
-2026-09-14 — Simplify mode's hide-list widened to inspector power tools. Superseded 2026-09-15 — bible §5.10.
 
 2026-09-14 — Simplify mode subsumes Advanced Experience (single-boolean design). Superseded 2026-09-15 by the per-control preset rework — bible §5.10.
 
@@ -746,24 +740,24 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 
 2026-11-24 — Library: one menu-only route for every artifact and shown media, a projection of task records (no index file) — bible §4/§5. Why: `decisions/2026/11/24/library-is-a-projection-not-an-index.md`.
 
-2026-11-24 - A file path in task text, or a `path:<proj>/<path>` token, is a chip only if the file exists; click opens the preview at its line; list rows stay plain (bible §10). Why: decisions/2026/11/24/file-path-links-in-task-text.md.
+2026-11-24 - A file path in task text, or a `path:<proj>/<path>` token, is a chip only if the file exists; click opens the preview at its line; list rows stay plain (bible §10). `file-path-links-in-task-text`.
 
-2026-12-02 - `owner/repo#N` in task text is the same chip, opening on GitHub; hover reads it through gh as the board's account. Bare `#N` stays text (bible §10). Why: decisions/2026/12/02/github-issue-refs-in-task-text.md.
+2026-12-02 - `owner/repo#N` in task text is the same chip, opening on GitHub; hover reads it through gh as the board's account. Bare `#N` stays text (bible §10). `github-issue-refs-in-task-text`.
 
-2026-12-07 - Repo End session, busy dot. Why: decisions/2026/12/07/repo-end.md.
+2026-12-07 - Repo End session, busy dot. `repo-end`.
 2026-12-12 — Harness conversation replaces the terminal slot; one docked composer (bible §5).
 2026-12-12 — dev3 harness: Accounts block + HarnessSignInModal (Own harness on); `dev3-harness-account-kind`.
-2026-12-12 — dev3 is one Harness entry in the Launch dialog, second in the list, hidden (not disabled) while Own harness is off; Mode = approval policy, account row = its own harness accounts, no "Runs in" on New Task. Why: one launch pipeline; `decisions/2026/12/12/dev3-harness-is-a-launch-variant.md`.
+2026-12-12 — dev3 is one Harness entry in the Launch dialog, second in the list, hidden (not disabled) while Own harness is off; Mode = approval policy, no "Runs in" on New Task. `dev3-harness-is-a-launch-variant`.
 2026-12-18 — dev3 composer: one settings chip replaces the account/model line; popover = every account's models, then accounts serving the pick (`chat-model-first-picker`), effort slider (Default = reset), Context limits row, text size. Rejected: separate controls, four limit rows. `harness-composer-settings-chip`, `context-limits-in-tokens-for-every-chat`.
 2026-12-21 — dev3 chat text size: A−/100%/A+ in the settings chip + ⇧⌘P; 15px prose, 13px tools. Rejected: toolbar, Settings.
 2026-12-12 — Harness UI slots: extension panels = ⇧⌘P-only dock tabs. Rejected: a strip by the composer. `harness-ui-plugin-slots`.
 2026-12-16 — Requests bundled in one CLI call (`--task a,b,c`) share one checklist modal, per-row exclude; unbundled keep the pager. `batch-agent-approvals`.
 2026-12-16 — Agent confirms waiting together share one dialog: pager `N of M`, ‹ › and ←/→, answering shows the next in place. Rejected: a list, a bulk accept. `stack-agent-requests-in-one-dialog`.
-2026-12-16 — A `#N` naming another task in app copy is a link; following it never answers an agent ask (bible §10). Why: `decisions/2026/12/16/task-numbers-in-app-copy-are-links.md`.
+2026-12-16 — A `#N` naming another task in app copy is a link; following it never answers an agent ask (bible §10). Why: `task-numbers-in-app-copy-are-links`.
 2026-12-17 — Media viewer annotating is on by default, its tools in a strip above the stage, never over the picture. Record `media-annotate-on-by-default`.
 2026-12-18 — A dev3 conversation's side panels are the task dock: Session tab first and unclosable, `+` lists built-ins, Hide/⌘\ with a Show pill. Rejected: a new inspector column. `harness-side-panels-are-the-task-dock`.
 2026-12-18 — A dev3 conversation's waiting decisions (ask_user, parked calls) dock above the composer, tabbed; the stream keeps a marker, then a record. Rejected: inline cards that scroll away. `harness-side-panels-are-the-task-dock`.
-2026-12-19 — Two or more merged-branch asks share one checklist grouped by project: Complete ticked (one chime), the rest Not now except never-ticked late rows, which keep asking; nothing autofocused; `I'll complete it myself` in a row menu; a lone ask keeps its dialog. Rejected: paging, the agent batch. `batch-merged-completion-offers`.
+2026-12-19 — Two or more merged-branch asks share one checklist grouped by project; a lone ask keeps its dialog. Why and defaults: `batch-merged-completion-offers`.
 2026-12-20 — A bulk start or wake (`--task a,b,c --status in-progress`, `task wake`) asks one launch dialog per task ("Task N of M"), never the batch checklist. `bulk-start-asks-one-launch-dialog-at-a-time`.
 2026-12-21 — MCP servers: Settings → Extensions section (Own harness on); on only via a consent naming source and exact target, Cancel focused; add/import/on desktop-only; failures are a note under the turn. `harness-mcp-servers`.
 2026-12-18 — The free-hand marker (D) keeps its line-width choice (3 presets, [ ]) and Undo inside the Annotate strip, shown only while they apply (free-hand chosen / a draft has markers). Rejected: a slider, a floating palette on the stage. `freehand-marker-polyline`.
@@ -773,3 +767,6 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-22 — Docked questions: also a sheet or picture choice, ≤65%. `question-sheets-and-pictures`.
 2026-12-22 — User profile: own Settings category; each agent change is one toast opening it. Rejected: a confirm queue. `profile-notice-level-scale`.
 2026-12-23 — Chats + tmux windows: one tab row. Rejected: two rows. `one-tab-row-for-chats-and-terminals`.
+2026-12-23 — Subagents at work: one strip docked above the composer (role, task, status; Details, Stop); an ended one leaves it for one result card in the stream. Rejected: cards that scroll away. `async-subagents`.
+2026-12-23 — `<media>` in a dev3 reply: web files are cards until Load, neighbours a gallery. Rejected: raw `<img>`, a proxy. `inline-media-element`.
+2026-12-23 — dev3 Agent launch: Model lists every account's models; the Account field below picks who runs it (Auto by usage, subscriptions, API keys). Rejected: a footer pill. `dev3-auto-account-by-usage`.

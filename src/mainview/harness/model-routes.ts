@@ -1,4 +1,4 @@
-import { harnessProviderName, type HarnessSignIn, isSubscriptionSignIn } from "../../shared/harness-accounts";
+import { harnessProviderName, type HarnessSignIn, isSubscriptionSignIn, providerFamily } from "../../shared/harness-accounts";
 import { dev3ModelOrder } from "../../shared/agent-live-models";
 import type { HarnessComposerAccount, HarnessModelOption, HarnessModelRef } from "../../shared/harness-conversation";
 import type { AccountModelList } from "./model-lists";
@@ -36,11 +36,8 @@ export interface CurrentRoute {
 	model: HarnessModelRef | null;
 }
 
-// ChatGPT signs in under both keys and serves the same ids on both; no other pair of providers is known to match.
-const familyOf = (provider: string) => (provider === "openai-codex" ? "openai" : provider);
-
 /** The model's identity across accounts. */
-export const modelKey = (model: HarnessModelRef): string => `${familyOf(model.provider)}/${model.id}`;
+export const modelKey = (model: HarnessModelRef): string => `${providerFamily(model.provider)}/${model.id}`;
 
 const sameRef = (a: HarnessModelRef | null | undefined, b: HarnessModelRef | null | undefined) => !!a && !!b && a.provider === b.provider && a.id === b.id;
 
@@ -56,7 +53,7 @@ export function routeOf(account: HarnessComposerAccount, option: HarnessModelOpt
 
 /** A model only the chat's own account is asked for: a typed provider/id, or a pick its list lacks. */
 export function lonelyEntry(account: HarnessComposerAccount, option: HarnessModelOption): ModelEntry {
-	return { key: modelKey(option), label: option.name, hint: null, section: harnessProviderName(familyOf(option.provider)), option, routes: [routeOf(account, option)] };
+	return { key: modelKey(option), label: option.name, hint: null, section: harnessProviderName(providerFamily(option.provider)), option, routes: [routeOf(account, option)] };
 }
 
 /**
@@ -112,12 +109,12 @@ export interface UnroutedAccounts {
 
 export function unroutedAccounts(lists: readonly AccountModelList[], entry: ModelEntry | null, currentAccountId: string | null): UnroutedAccounts {
 	const result: UnroutedAccounts = { loading: [], unknown: [], without: 0 };
-	const provider = entry && familyOf(entry.option.provider);
+	const provider = entry && providerFamily(entry.option.provider);
 	for (const { account, status, models } of lists) {
 		if (entry && (account.id === currentAccountId || entry.routes.some((route) => route.account.id === account.id))) continue;
 		if (!account.signedIn) result.without += entry ? 1 : 0;
 		else if (status === "loading") result.loading.push(account);
-		else if (status === "failed" || models?.some((option) => option.unconfirmed && (!provider || familyOf(option.provider) === provider))) result.unknown.push(account);
+		else if (status === "failed" || models?.some((option) => option.unconfirmed && (!provider || providerFamily(option.provider) === provider))) result.unknown.push(account);
 		else if (entry) result.without++;
 	}
 	return result;

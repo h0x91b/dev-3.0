@@ -230,6 +230,8 @@ export interface AgentLaunchRequest {
 	 * already validated. Only preselects the picker — the user still decides.
 	 */
 	suggested?: LaunchVariant;
+	/** What the user already composed in this dialog before it closed (a reload, a refused launch); it starts from here. */
+	draft?: AgentLaunchChoice;
 	/** Seqs of the dependencies of this task that are still open; the dialog warns and the user decides. */
 	openDependencies?: number[];
 	requestId: string;
