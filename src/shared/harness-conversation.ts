@@ -1,10 +1,12 @@
+import type { HarnessSubagentRole, RouteProblem, SubagentRoute } from "./harness-subagent-roles";
 import type { ChatHandoff } from "./harness-chats";
 import type { HarnessDiscussion, HarnessDiscussionPart } from "./harness-discussions";
 import type { HarnessMcpProblem } from "./harness-mcp";
+import type { HarnessProviderFailure } from "./harness-provider-failure";
 import type { HarnessContextManifest } from "./harness-context";
 import type { HarnessContextChoicesState } from "./harness-context-choices";
 import type { HarnessContextBudgets, ModelContext } from "./harness-context-budget";
-import type { HarnessSignInKind } from "./harness-accounts";
+import { type HarnessSignIn, type HarnessSignInKind, hasSubscription, providerFamily } from "./harness-accounts";
 
 /**
  * What the renderer sees of a harness task's conversation (design D4, H2b, H3a): user messages,
@@ -22,8 +24,10 @@ export interface HarnessToolResult {
 	notRun?: true;
 	/** The question an `ask_user` call asked, as its result names it. */
 	questionId?: string;
-	/** A `subagent` call's child, as its stored result recorded it (H9). */
+	/** A `subagent` call's child, as a dev3 that ran it inside the call stored it (H9). */
 	subagent?: HarnessSubagentSummary;
+	/** A `subagent` call started this child and returned: its answer arrives later as a `HarnessSubagentPart`. */
+	subagentStarted?: HarnessSubagentStart;
 	/** The agent shortened this result in its own context (H10a): it reads this instead of the text here. */
 	contextReplacement?: string;
 	/** Tool start to result, as pi timed it; absent when the call never ran or pi recorded no time (results before pi 1.7). */
@@ -52,22 +56,84 @@ export type HarnessToolAbortOutcome = "aborting" | "not-running" | "stale" | "un
 /** dev3's own tool that starts a subagent: the host and the renderer name it from here. */
 export const SUBAGENT_TOOL = "subagent";
 
-/** The tools a user may abort one call of while the turn goes on: both are dev3's own and stop on their signal. */
-export const ABORTABLE_TOOLS: ReadonlySet<string> = new Set(["bash", SUBAGENT_TOOL]);
+/** The tools a user may abort one call of while the turn goes on. A subagent is not a call: `stopHarnessSubagent` stops it. */
+export const ABORTABLE_TOOLS: ReadonlySet<string> = new Set(["bash"]);
 
-/** One subagent as its parent's stored result describes it: what its card shows once the turn is over. */
+/** What a `subagent` call returned at once: the child it started, which goes on without it. */
+export interface HarnessSubagentStart {
+	subagentId: string;
+	/** The short name the agent and the user call it by (`sub-1a2b3c4d`). */
+	handle: string;
+	label: string;
+	role: HarnessSubagentRole;
+}
+
+/** `setup`: dev3 finds who runs it, or the user is asked. `approval`: it runs, and one of its calls waits for the user. */
+export type HarnessSubagentState = "setup" | "queued" | "running" | "approval" | "stopping";
+
+/** A subagent that has not finished, as the area above the composer lists it. */
+export interface HarnessActiveSubagent extends HarnessSubagentStart {
+	toolCallId: string;
+	state: HarnessSubagentState;
+	model: string | null;
+	modelLabel: string | null;
+	/** Clipped; the transcript has it whole. */
+	task: string;
+	startedAt: string;
+	/** Who runs it, once that is settled. Holds the account's name: a view masks it. */
+	route?: SubagentRoute;
+	/** Another dev3 process runs it: only that one can stop it. */
+	elsewhere?: true;
+}
+
+/** The conversation's subagents: those at work in launch order, and finished ones the agent has not read yet, in the order they finished. */
+export interface HarnessSubagents {
+	active: HarnessActiveSubagent[];
+	results: HarnessSubagentPart[];
+	/** Finished ones the user pressed Restart on, by id: once is enough. */
+	restarted: string[];
+}
+
+/** The user's Restart of a failed subagent, delivered to the agent as a message dev3 wrote. */
+export interface HarnessSubagentRestartPart {
+	kind: "subagent-restart";
+	subagentId: string;
+	handle: string;
+	label: string;
+	role: HarnessSubagentRole;
+}
+
+/** A finished subagent's result, delivered to the agent as a message dev3 wrote. */
+export interface HarnessSubagentPart {
+	kind: "subagent";
+	handle: string;
+	toolCallId: string;
+	subagent: HarnessSubagentSummary;
+	/** Its answer, clipped and made visible; the agent got more of it. */
+	answer: string;
+	stopCause?: "wall-deadline" | "idle-deadline" | "cancelled" | "user-aborted";
+	error?: string;
+}
+
+/** One subagent as its result describes it: what its card shows once it is over. */
 export interface HarnessSubagentSummary {
-	/** `<parent run>:sub:<spawn>` (`<entry>.<spawn>` after a planned restart): the transcript RPC's key and the inspector's tab id. Results stored before v1.67 may repeat theirs. */
+	/** `<parent run>:sub:<spawn>`: the transcript RPC's key and the inspector's tab id. Results stored before v1.67 may repeat theirs. */
 	subagentId: string;
 	/** The stored result's pi entry id; absent on a result pushed before it was stored. Names that one result even when an old id repeats. */
 	entryId?: string;
 	/** The card's identity: `subagentId`, or `entry:<entryId>` for a result stored before ids were unique. */
 	cardId: string;
 	label: string;
-	role: "worker" | "scout";
+	role: HarnessSubagentRole;
 	model: string | null;
 	/** The model's display name, when the account knew it. */
 	modelLabel: string | null;
+	/** Who ran it; absent when nobody could, and on results stored before roles had accounts. */
+	route?: SubagentRoute;
+	/** Why nobody could run it. */
+	problem?: RouteProblem;
+	/** Why its provider did not answer. */
+	failure?: HarnessProviderFailure;
 	outcome: HarnessTurnOutcome;
 	usage: HarnessSubagentUsage;
 	durationMs: number;
@@ -131,11 +197,18 @@ export interface HarnessAgentMessagePart {
 /** Known sender of a delivered prompt. Absence is never evidence of a human sender. */
 export type HarnessInboxOrigin = "user" | HarnessAgentMessagePart;
 
+/** `images`: how many of the turn's images, in order, came with these words, when several messages went as one turn. */
+export interface HarnessTextPart {
+	kind: "text";
+	text: string;
+	images?: number;
+}
+
 /**
  * One piece of a user-role turn. Only the host makes an `agent-message` part, from what it recorded when it
  * delivered that message; text that merely looks like an envelope stays `text`.
  */
-export type HarnessUserPart = { kind: "text"; text: string } | HarnessAgentMessagePart | HarnessPastedPart | HarnessQuestionPart | HarnessDiscussionPart;
+export type HarnessUserPart = HarnessTextPart | HarnessAgentMessagePart | HarnessPastedPart | HarnessQuestionPart | HarnessDiscussionPart | HarnessSubagentPart | HarnessSubagentRestartPart;
 
 /**
  * Text the user pasted as a chip (A2): it went to the model inside the prompt, and the host matched it against its own
@@ -269,8 +342,10 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 	(
 		| {
 				role: "user";
-				/** As pi stored it. */
+				/** As pi stored it, without {@link imageNotes}. */
 				text: string;
+				/** What pi added after the text about images it resized: recovery compares the stored prompt with it, no view shows it. */
+				imageNotes?: string;
 				/** Set when dev3 delivered this turn from its inbox and every piece matches what it recorded. */
 				parts?: HarnessUserPart[];
 				/** Images the user attached, as metadata: never their bytes. */
@@ -293,6 +368,8 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 				model?: string;
 				/** Set when it ended in an error. */
 				error?: string;
+				/** Why the provider did not answer, when dev3 could tell. */
+				failure?: HarnessProviderFailure;
 				/** Set when the user stopped it: whatever it has is all it wrote. */
 				stopped?: true;
 				/** The agent dropped this reply, with its tool results, from its own context (H10a); it stays here. */
@@ -372,7 +449,7 @@ export interface HarnessApproval {
 	reviewable: boolean;
 	/** Asked inside the running turn (H4b-2b): answered there, or parked once `until` passes unanswered. */
 	live?: { until: string };
-	/** Asked by one of the turn's subagents (H9): unanswered, its calls do not run and the subagent stops; Don't run lets it go on. */
+	/** Asked by a subagent (H9), whether or not its parent's turn still runs: unanswered, its calls do not run and the subagent stops; Don't run lets it go on. */
 	subagent?: { id: string; label: string };
 }
 
@@ -473,6 +550,12 @@ export interface HarnessModelOption extends HarnessModelRef {
 	chatgptAstra?: true;
 	/** Where the next turn on it cleans up and compacts; only beside `chatgptAstra`. */
 	limits?: HarnessUsageLimits;
+	/** The account's own list was read and lacks it: another chat is never moved to this account for it. */
+	unlisted?: true;
+	/** The account's own list could not be read, so nobody knows whether it serves the model. */
+	unconfirmed?: true;
+	/** No live list exists for this sign-in: a built-in catalog names the model, so access to it was never confirmed. */
+	catalogOnly?: true;
 	/** What a chat with no model picked runs on this account. No model has it when the user must pick one. */
 	isDefault?: true;
 	/** Its standard token limits and what the user's own may reach; absent with an unknown window. */
@@ -493,13 +576,24 @@ export interface HarnessContextBudgetChange {
 
 /**
  * `wanted` as an account lists it: the exact provider and id, else the one entry with that id under another provider
- * key (ChatGPT's `openai` vs Codex's `openai-codex`). Never a guess between two keys, never another model.
+ * key (ChatGPT's `openai` vs Codex's `openai-codex`). Never a guess between two keys, never another model. For agents
+ * that sign in outside dev3; a dev3 account goes by `modelOnAccount`, which also knows who pays.
  */
 export function sameModelOn<M extends HarnessModelRef>(models: readonly M[], wanted: HarnessModelRef): M | undefined {
 	const exact = models.find((model) => model.provider === wanted.provider && model.id === wanted.id);
 	if (exact) return exact;
 	const keyed = models.filter((model) => model.id === wanted.id);
 	return keyed.length === 1 ? keyed[0] : undefined;
+}
+
+/**
+ * `wanted` as a dev3 account runs it: the exact provider and id, else the same ChatGPT model under the account's other
+ * ChatGPT key when a subscription pays there. Never another provider, which would be another bill.
+ */
+export function modelOnAccount<M extends HarnessModelRef>(models: readonly M[], wanted: HarnessModelRef, signIns: readonly HarnessSignInKind[] | undefined): M | undefined {
+	const named = models.filter((model) => model.id === wanted.id);
+	return named.find((model) => model.provider === wanted.provider)
+		?? named.find((model) => providerFamily(model.provider) === providerFamily(wanted.provider) && hasSubscription(signIns, model.provider));
 }
 
 /** pi's reasoning effort levels (`ThinkingLevel`), lowest first. */
@@ -580,8 +674,8 @@ export interface HarnessComposerAccount {
 	email: string | null;
 	/** False when its last verification found no provider sign-in: it cannot run a turn. */
 	signedIn: boolean;
-	/** What it is signed in with, to name the kind beside the label. */
-	signIns?: HarnessSignInKind[];
+	/** What it is signed in with, each with its own email: one account can hold two people's sign-ins. */
+	signIns?: HarnessSignIn[];
 }
 
 export interface HarnessComposerChoice {
@@ -619,9 +713,10 @@ export function defaultEffortOf(
 export type HarnessAccountStatus = "ready" | "signed-out" | "removed" | "not-harness";
 
 export interface HarnessComposerState {
-	/** Effective tool policy, including restrictions. */
+	/** Effective tool policy: an old chat on someone else's code runs in Ask whatever it stores. */
 	mode?: import("./dev3-agent").Dev3Mode;
-	modeLocked?: boolean;
+	/** The chat works on someone else's code: the permissions control says so. */
+	foreignCode?: boolean;
 	/**
 	 * The conversation's account: picked at launch, stamped by its first turn, or switched in the composer; the registry
 	 * default until then; null when there is none. `label` is the stored one once removed. `not-harness`: an id dev3
@@ -701,6 +796,9 @@ export interface HarnessRecovery {
 	/** Only before the actual user entry exists. The renderer never feeds this preview back to the worker. */
 	preview?: { text: string; at: string; parts?: HarnessUserPart[]; images: number };
 	retries: number;
+	failure?: HarnessProviderFailure;
+	/** No part of a reply arrived and no tool started, so there is nothing to check. Absent when dev3 cannot tell. */
+	nothingRan?: true;
 }
 
 export interface HarnessConversation {
@@ -753,6 +851,8 @@ export interface HarnessConversation {
 	questions: HarnessQuestions;
 	/** The discussions beside its replies; absent from an older host. */
 	discussions?: HarnessDiscussion[];
+	/** Absent from an older host. */
+	subagents?: HarnessSubagents;
 	/** The batch the last turn parked for the user's approval, while no turn has decided it. */
 	approval: HarnessApproval | null;
 	/** The newest turn failed to load this agent extension and never ran, until a later turn starts. */
@@ -816,7 +916,7 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		 * `extension`: the agent extension whose failed load stopped the turn; the view offers to disable it.
 		 * `notRun`: the turn ended before its prompt reached the model, so the message was never sent.
 		 */
-		| { kind: "turn-ended"; outcome: string; error?: string; extension?: { id: string; name: string }; notRun?: true }
+		| { kind: "turn-ended"; outcome: string; error?: string; failure?: HarnessProviderFailure; extension?: { id: string; name: string }; notRun?: true }
 		/**
 		 * The running turn's numbers so far, each push replacing the last. `usage` is the whole session's after the newest
 		 * model call (its context included), null until the turn's first call ended.
@@ -839,11 +939,13 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "discussions"; discussions: HarnessDiscussion[] }
 		/** The running turn asks before a call that can change things (`approval.live`), or stopped asking (null). */
 		| { kind: "approval"; approval: HarnessApproval | null }
+		/** The subagents changed: this replaces what the view has. `runId` is the running turn's, or empty. */
+		| { kind: "subagents"; subagents: HarnessSubagents }
 		/**
-		 * One of the turn's subagents (H9) started, as the parent's `subagent` call `toolCallId`. `subagentId` names it
-		 * in the events below and in `getHarnessSubagentTranscript`; `task` is clipped, the transcript has it whole.
+		 * A subagent (H9) began to work, as the `subagent` call `toolCallId` of run `runId`, which may have ended by then.
+		 * `subagentId` names it in the events below and in `getHarnessSubagentTranscript`; `task` is clipped.
 		 */
-		| { kind: "subagent-started"; subagentId: string; toolCallId: string; label: string; role: "worker" | "scout"; model: string | null; modelLabel: string | null; task: string; startedAt: string }
+		| { kind: "subagent-started"; subagentId: string; toolCallId: string; label: string; role: HarnessSubagentRole; model: string | null; modelLabel: string | null; task: string; startedAt: string }
 		/** A subagent's own tool calls, shaped like the turn's own `tool-*` events. */
 		| { kind: "subagent-tool-started"; subagentId: string; toolCallId: string; name: string; args: Record<string, unknown> }
 		| { kind: "subagent-tool-progress"; subagentId: string; toolCallId: string; tail: string }
@@ -860,7 +962,7 @@ export function editableMessageId(messages: readonly HarnessTranscriptMessage[])
 		const message = messages[index];
 		if (message.role === "compaction") return null;
 		if (message.role !== "user") continue;
-		return message.parts?.some((part) => part.kind === "agent-message" || part.kind === "question" || part.kind === "discussion") ? null : message.id;
+		return message.parts?.some((part) => part.kind === "agent-message" || part.kind === "question" || part.kind === "discussion" || part.kind === "subagent" || part.kind === "subagent-restart") ? null : message.id;
 	}
 	return null;
 }

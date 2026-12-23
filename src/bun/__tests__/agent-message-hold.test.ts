@@ -68,6 +68,17 @@ describe("holdAgentMessage — the idle window", () => {
 		expect(pendingAgentMessageHoldCount()).toBe(0);
 	});
 
+	it("tells each message it landed once, after the Enter, and never one that was dropped or failed", async () => {
+		const order: string[] = [];
+		const track = (name: string, extra: Partial<HeldAgentMessage> = {}) => ({ ...message(), submit: (): HeldDeliveryResult => (order.push("enter"), "landed"), landed: () => void order.push(name), ...extra });
+		holdAgentMessage(KEY, track("refused", { verify: async () => HELD_MESSAGE_WITHDRAWN }), {});
+		holdAgentMessage(KEY, track("failed", { deliver: () => "failed" }), {});
+		holdAgentMessage(KEY, track("one", { landed: () => { order.push("one"); throw new Error("callback"); } }), {});
+		holdAgentMessage(KEY, track("two"), {});
+		await vi.advanceTimersByTimeAsync(AGENT_MESSAGE_HOLD_IDLE_MS * 3);
+		expect(order).toEqual(["enter", "one", "two"]);
+	});
+
 	it("drops a withdrawn message without a report, and still types the one beside it", async () => {
 		const report = vi.fn();
 		const withdrawn = { ...message(), report, verify: async () => HELD_MESSAGE_WITHDRAWN };
@@ -545,6 +556,24 @@ describe("a stranded turn is never submitted by dev3", () => {
 		await vi.advanceTimersByTimeAsync(AGENT_MESSAGE_HOLD_IDLE_MS + 1);
 		// The refused message opens its own fresh turn: no separator, one Enter.
 		expect(order.slice(3)).toEqual(['landed:""third', "enter"]);
+	});
+
+	it("tells a stranded message it landed only on the submission that contains it, and never once its pane is gone", async () => {
+		const landed = vi.fn();
+		strandOneTurn([], { landed });
+		await vi.advanceTimersByTimeAsync(AGENT_MESSAGE_HOLD_IDLE_MS * 4);
+		expect(landed).not.toHaveBeenCalled();
+		releaseStrandedAgentMessagesOnSubmission("task-1", A);
+		expect(landed).toHaveBeenCalledTimes(1);
+
+		const lost = vi.fn();
+		let alive = true;
+		strandOneTurn([], { landed: lost, alive: () => alive });
+		await vi.advanceTimersByTimeAsync(AGENT_MESSAGE_HOLD_IDLE_MS);
+		alive = false;
+		await vi.advanceTimersByTimeAsync(AGENT_MESSAGE_HOLD_IDLE_MS);
+		expect(pendingAgentMessageHoldCount()).toBe(0);
+		expect(lost).not.toHaveBeenCalled();
 	});
 
 	it("drops the turn and says so once the pane is gone", async () => {

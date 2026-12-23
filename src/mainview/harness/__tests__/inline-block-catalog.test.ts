@@ -13,7 +13,7 @@ const blockCss = readFileSync(resolve(mainviewRoot, "harness/inline-blocks/inlin
 
 /** Class-like tokens in backticks: `card`, `stat-delta up|down`, `li.done|active` (the part after the dot). */
 function taughtClasses(text: string): string[] {
-	const tokens = [...text.matchAll(/`([^`]+)`/g)].flatMap((m) => m[1].split(/[\s|>/]+/));
+	const tokens = [...text.matchAll(/`([^`]+)`/g)].flatMap((m) => m[1].startsWith("<media") ? [] : m[1].split(/[\s|>/]+/));
 	return tokens
 		.map((token) => token.replace(/^(?:ul|ol|li|dl|div|span)\./, ""))
 		.filter((token) => /^[a-z][a-z0-9-]*$/.test(token) && !["dev3", "table", "script", "style", "a", "code", "strong", "href", "http", "https", "mailto", "dev3-ui-blocks"].includes(token));
@@ -33,7 +33,7 @@ describe("what the agent is taught matches what the renderer keeps", () => {
 	});
 
 	it("every class the skill's catalog table names is on the allowlist, and the table names them all", () => {
-		const table = HARNESS_UI_BLOCKS_SKILL_CONTENT.split("## Class catalog")[1].split("## Style")[0];
+		const table = HARNESS_UI_BLOCKS_SKILL_CONTENT.split("## Class catalog")[1].split("## Media")[0];
 		const rows = table.split("\n").filter((line) => line.startsWith("| `"));
 		const named = new Set(rows.flatMap((row) => taughtClasses(row.split(" | ")[0])));
 		for (const name of named) expect(BLOCK_CLASSES.has(name), name).toBe(true);

@@ -3,11 +3,13 @@
  * worker (`src/bun/workers/harness-worker.ts`). Plain data only: they cross `postMessage`.
  * Design: `decisions/2026/12/09/own-harness-design.md`, D1.
  */
+import type { HarnessSubagentRole } from "../../shared/harness-subagent-roles";
 import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessQuestionNote } from "./question-note";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
 import type { HarnessOfferCall, HarnessOfferReply } from "./offer-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
+import type { HarnessSubagentCall, HarnessSubagentReply } from "./subagents";
 import type { HarnessTaskWatchHostCall, HarnessTaskWatchReply, HarnessTaskWatchTurn } from "./task-watch-tool";
 import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessToolAbortOutcome, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
@@ -16,6 +18,7 @@ import type { HarnessContextLimitsSetting } from "../../shared/harness-context-l
 import type { HarnessProgressCadence } from "../../shared/harness-progress";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 import type { HarnessContextPart } from "../../shared/harness-context";
+import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
 import type { HarnessContextChoices } from "../../shared/harness-context-choices";
 
 export interface HarnessSystemPart {
@@ -29,6 +32,8 @@ export const CONTEXT_MANIFEST_EVENT = "dev3_context_manifest";
 export const CONTEXT_SKILLS_EVENT = "dev3_context_skills";
 /** The list could not be built; the turn runs on, and the host logs `error`. */
 export const CONTEXT_MANIFEST_FAILED_EVENT = "dev3_context_manifest_failed";
+/** What the provider said of the paying sign-in's limits in one model call (`usage-meter.ts`): numbers only. */
+export const USAGE_LIMITS_EVENT = "dev3_usage_limits";
 import type { HarnessMcpProblem, HarnessMcpTestResult } from "../../shared/harness-mcp";
 import type { HarnessMcpLaunch } from "./mcp-servers";
 
@@ -71,6 +76,8 @@ export interface HarnessTurnRequest {
 	contextBudget?: HarnessContextBudget;
 	/** Omitted: pi's own default from the account's settings. */
 	model?: { provider: string; id: string };
+	/** Auto's turn: refused before anything is sent unless a subscription pays for `model`, its subagents' models included. */
+	subscriptionOnly?: true;
 	/** Reasoning effort for this turn; absent = the account's default, else pi's (never the session's last one). */
 	thinkingLevel?: string;
 	/**
@@ -125,42 +132,30 @@ export interface HarnessTurnRequest {
 	taskWatch?: HarnessTaskWatchTurn;
 	/** A dev3 chat's own turn: the `offer_task_message` tool, answered by the host. */
 	messageOffers?: true;
+	/** What the subagents whose results `prompt` carries spent: kept in the session beside it. */
+	spend?: HarnessSpend[];
+}
+
+/** Model use outside the session's own replies, as pi's `usage` entry records it. */
+export interface HarnessSpend {
+	provider: string;
+	model: string;
+	usage: { input: number; output: number; cacheRead: number; cacheWrite: number; totalTokens: number; cost: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number } };
 }
 
 /** `worker` has the parent's tools; `scout` only reads. */
-export type HarnessSubagentRole = "worker" | "scout";
+export type { HarnessSubagentRole } from "../../shared/harness-subagent-roles";
 
-/** A subagent's own event, to its runner only: it waits for the user (queued or asked), or stopped waiting. */
+/** A subagent's own event: it waits for the user (queued or asked), or stopped waiting. */
 export const SUBAGENT_CONFIRM_WAIT = "dev3_confirm_wait";
+/** Stands for a subagent's events the host is not given, at most once a second: it is alive, and nothing more is said. */
+export const SUBAGENT_ACTIVITY = "dev3_subagent_activity";
 
 export { SUBAGENT_TOOL } from "../../shared/harness-conversation";
 /** A task's subagent sessions live in this folder inside its conversation folder. */
 export const SUBAGENT_DIR = "subagents";
-/** How much of the task the start event carries: enough for a card, never the whole brief. */
+/** How much of the task a view gets: enough for a card, never the whole brief. */
 export const SUBAGENT_EVENT_TASK_CHARS = 2_000;
-
-/**
- * Worker → host, on the parent's run: a child's lifecycle and its own tool events (H9 slice 3). `subagent_event`
- * carries one of the child's `tool_execution_*` events as pi projected it, or its `SUBAGENT_CONFIRM_WAIT`; nothing
- * else of the child is forwarded.
- */
-export type HarnessSubagentEvent =
-	| {
-			type: "subagent_start";
-			subagentId: string;
-			toolCallId: string;
-			label: string;
-			role: HarnessSubagentRole;
-			model?: string;
-			modelLabel?: string;
-			/** Clipped; the full task is the first message of the child's transcript. */
-			task: string;
-			startedAt: string;
-			/** The child's pi session id, so the host finds its transcript before the parent's tool result is stored. */
-			sessionId: string;
-	  }
-	| { type: "subagent_event"; subagentId: string; event: HarnessEvent }
-	| { type: "subagent_end"; subagentId: string; outcome: HarnessTurnOutcome; usage: HarnessTurnUsage; durationMs: number };
 
 export interface HarnessSubagentRun {
 	role: HarnessSubagentRole;
@@ -190,16 +185,10 @@ export interface HarnessLiveCall extends HarnessParkedCall {
 /** How a live confirm ended: the user's Run or Don't run, or no answer in time (an abort included), so it parked. */
 export type HarnessLiveOutcome = "run" | "deny" | "parked";
 
-/** The subagent a live confirm comes from (H9): the parent's tool call id and the label the user sees. */
-export interface HarnessConfirmSubagent {
-	subagentId: string;
-	label: string;
-}
-
-/** The turn's live confirm, worker to host; one `confirm-closed` follows every `confirm`. Sent on the parent's run id. */
+/** The turn's live confirm, worker to host; one `confirm-closed` follows every `confirm`. */
 export type HarnessConfirmMessage =
-	| { type: "confirm"; confirmId: string; calls: HarnessLiveCall[]; subagent?: HarnessConfirmSubagent }
-	| { type: "confirm-closed"; confirmId: string; outcome: HarnessLiveOutcome; subagent?: HarnessConfirmSubagent };
+	| { type: "confirm"; confirmId: string; calls: HarnessLiveCall[] }
+	| { type: "confirm-closed"; confirmId: string; outcome: HarnessLiveOutcome };
 
 /** The user's answer to a live confirm, bound to its id and the ordered argument hashes it showed. */
 export interface HarnessConfirmAnswer {
@@ -223,6 +212,8 @@ export interface HarnessTurnResult {
 	runId: string;
 	outcome: HarnessTurnOutcome;
 	error?: string;
+	/** Why the provider did not answer, when that is what `error` is about. */
+	failure?: HarnessProviderFailure;
 	/** Extensions that failed to load. A non-empty list fails the turn before it prompts. */
 	extensionErrors: string[];
 	piVersion: string;
@@ -242,8 +233,6 @@ export interface HarnessTurnResult {
 	parked?: HarnessParkedCall[];
 	/** The session's token use and cost after the turn. */
 	usage?: HarnessTurnUsage;
-	/** A subagent of this turn did not stop in time and may still run: the worker is not safe to reuse. */
-	childrenHung?: true;
 	/** MCP servers that offered no tool by the turn's end, and why (redacted). */
 	mcp?: HarnessMcpProblem[];
 }
@@ -258,6 +247,8 @@ export interface HarnessSteer {
 	images?: HarnessPromptImage[];
 	/** Not typed by the user (another agent's message, a question notice): never let in once the turn waits for their decision. */
 	from?: "agent";
+	/** What the subagents whose results it carries spent: kept in the session as pi takes it. */
+	spend?: HarnessSpend[];
 }
 
 /** The event a turn emits when pi took steer `steerId` into its conversation, just before that user message's own events. */
@@ -282,10 +273,12 @@ export type HostToWorker =
 	| { op: "steer"; runId: string; steer: HarnessSteer }
 	/** The user takes steer `steerId` back: answered with `steer-cancelled`, decided atomically with pi's next drain. */
 	| { op: "cancel-steer"; requestId: string; runId: string; steerId: string }
-	/** The user's Abort of one running call of turn `runId`, or of its live child `subagentId`: answered with `tool-aborted`. */
-	| { op: "abort-tool"; requestId: string; runId: string; toolCallId: string; subagentId?: string }
+	/** The user's Abort of one running call of turn `runId`: answered with `tool-aborted`. */
+	| { op: "abort-tool"; requestId: string; runId: string; toolCallId: string }
 	/** Ignored unless it names the confirm the turn is waiting on, with the same hashes in the same order. */
 	| ({ op: "confirm-answer"; runId: string } & HarnessConfirmAnswer)
+	/** The user sees that confirm now, or something else of the chat asks first: its time runs only while it is shown. */
+	| { op: "confirm-shown"; runId: string; confirmId: string; shown: boolean }
 	/** Memory and turn counters, for the recycle policy and the memory regression check. */
 	| { op: "stats" }
 	/** The models this account can run: pi's built-in list and its `models.json`, narrowed to signed-in providers. */
@@ -308,7 +301,9 @@ export type HostToWorker =
 	/** The host's answer to the turn's `message-offer` call `callId`. */
 	| { op: "message-offer-reply"; callId: string; reply: HarnessOfferReply }
 	/** The host's answer to the turn's `discussion` call `callId`. */
-	| { op: "discussion-reply"; callId: string; reply: HarnessDiscussionReply };
+	| { op: "discussion-reply"; callId: string; reply: HarnessDiscussionReply }
+	/** The host's answer to the turn's `subagent` call `callId`: started, never finished. */
+	| { op: "subagent-reply"; callId: string; reply: HarnessSubagentReply };
 
 /** What a running sign-in shows the user; the provider's own words, relayed as they come. */
 export type HarnessSignInEvent =
@@ -330,6 +325,10 @@ export interface HarnessModelInfo {
 	chatgptAstra?: true;
 	/** The Claude account's own model list was read and lacks it: never what a chat with no model runs. */
 	unlisted?: true;
+	/** The account's own model list could not be read: this is pi's catalog, so the account may lack the model. */
+	unconfirmed?: true;
+	/** dev3 reads no live list for this sign-in (an OpenAI API key, say): pi's catalog names the model, not the account. */
+	catalogOnly?: true;
 	/** The most the model may be given, where it is not its `contextWindow`, and who says so. */
 	most?: { tokens: number; from: WindowSource };
 }
@@ -376,7 +375,9 @@ export type WorkerToHost =
 	/** An `offer_task_message` call; the host answers with `message-offer-reply`. */
 	| { type: "message-offer"; runId: string; callId: string; call: HarnessOfferCall }
 	/** A `reply_in_discussion` call; the host answers with `discussion-reply`. */
-	| { type: "discussion"; runId: string; callId: string; call: HarnessDiscussionCall };
+	| { type: "discussion"; runId: string; callId: string; call: HarnessDiscussionCall }
+	/** A `subagent` call: the host starts the child as a run of its own and answers with `subagent-reply`. */
+	| { type: "subagent"; runId: string; callId: string; call: HarnessSubagentCall };
 
 export const HEARTBEAT_INTERVAL_MS = 1_000;
 

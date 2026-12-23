@@ -6,6 +6,7 @@ import { TaskRefLink } from "../../components/TaskRefText";
 import { refUri } from "../../../shared/task-refs";
 import { MAX_BLOCK_SOURCE_CHARS, sanitizeBlock, type BlockNode } from "./sanitize";
 import { INLINE_BLOCK_LANGUAGE } from "./language";
+import { MediaGroup } from "./MediaGroup";
 import { useStreamingBlock } from "./partial";
 import "./inline-blocks.css";
 
@@ -28,9 +29,32 @@ function ListMark({ style, classes }: { style: ListStyle; classes?: string }) {
 	);
 }
 
+type MediaNode = Extract<BlockNode, { kind: "media" }>;
+
+const isMedia = (node: BlockNode | undefined): node is MediaNode => node?.kind === "media";
+const isBlank = (node: BlockNode | undefined) => node?.kind === "text" && !node.text.trim();
+
+/** The run of `<media>` elements starting at `from`, with only whitespace between them: one gallery. */
+function mediaRun(nodes: BlockNode[], from: number): MediaNode[] {
+	const run: MediaNode[] = [];
+	for (let at = from; at < nodes.length; at++) {
+		const node = nodes[at];
+		if (isMedia(node)) run.push(node);
+		else if (!isBlank(node)) break;
+	}
+	return run;
+}
+
+function inMediaRun(nodes: BlockNode[], index: number): boolean {
+	let before = index - 1;
+	while (isBlank(nodes[before])) before--;
+	return isMedia(nodes[before]);
+}
+
 function renderNodes(nodes: BlockNode[], list?: ListStyle): ReactNode[] {
 	return nodes.map((node, index) => {
 		if (node.kind === "text") return node.text;
+		if (node.kind === "media") return inMediaRun(nodes, index) ? null : <MediaGroup key={index} items={mediaRun(nodes, index).map((item) => item.media)} />;
 		if (node.kind === "ref") return <TaskRefLink key={index} taskRef={node.ref}>{refUri(node.ref)}</TaskRefLink>;
 		const { tag, attrs, children, linkHost } = node;
 		const props: Record<string, unknown> = { key: index, ...attrs };

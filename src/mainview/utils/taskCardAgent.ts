@@ -2,7 +2,7 @@ import { findAgentConfig } from "../../shared/agent-live-models";
 import type { CodingAgent, Task } from "../../shared/types";
 import { resolveAgentLauncherIcon } from "../components/AgentLauncherBadge";
 import { taskShownAgentIds } from "../../shared/task-running-agent";
-import { DEV3_AGENT_ID, parseDev3ConfigId } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, parseDev3ConfigId, storedDev3Config } from "../../shared/dev3-agent";
 
 /** A dev3 variant reads as its mode and model: its configId is not a live-model preset. */
 function dev3CardConfig(agent: CodingAgent, configId: string | null) {
@@ -13,11 +13,16 @@ function dev3CardConfig(agent: CodingAgent, configId: string | null) {
 }
 
 /** Who runs a task, as a card's identity row names it: the agent, and its config · model string. */
-export function taskCardAgent(task: Pick<Task, "agentId" | "configId" | "worktreePath" | "sessionState" | "primaryChatId" | "harnessChats">, agents: CodingAgent[]) {
+export function taskCardAgent(task: Pick<Task, "agentId" | "configId" | "worktreePath" | "sessionState" | "primaryChatId" | "harnessChats"> & Partial<Pick<Task, "status" | "foreignCode" | "foreignBypass">>, agents: CodingAgent[]) {
 	const { agentId, configId } = taskShownAgentIds(task, (id) => agents.some((a) => a.id === id));
 	const agent = agentId ? agents.find((a) => a.id === agentId) ?? null : null;
 	const hasLauncherIcon = agent ? resolveAgentLauncherIcon(agent) !== null : false;
-	if (agent?.id === DEV3_AGENT_ID) return { agent, ...dev3CardConfig(agent, configId), hasLauncherIcon };
+	if (agent?.id === DEV3_AGENT_ID) {
+		// The mode it really runs in: an old review holds a Never ask that never applied.
+		const { foreignBypass } = task.harnessChats?.find((chat) => chat.id === task.primaryChatId) ?? task;
+		const running = storedDev3Config({ agentId, configId, status: task.status, foreignCode: task.foreignCode, foreignBypass });
+		return { agent, ...dev3CardConfig(agent, running ?? configId), hasLauncherIcon };
+	}
 	const agentConfig = agent && configId
 		? findAgentConfig(agent, configId)
 		: agent?.configurations.find((c) => c.id === agent.defaultConfigId) ?? agent?.configurations[0];

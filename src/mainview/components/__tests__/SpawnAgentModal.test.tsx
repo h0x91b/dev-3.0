@@ -909,9 +909,20 @@ describe("SpawnAgentModal — Migrate to dev3", () => {
 		mockedApi.request.addHarnessChat.mockResolvedValue({ chatId: "qa-chat" });
 	});
 
-	it.each([baseTask, { ...coordinator, foreignCode: true }])("leaves ordinary and foreign migrations on Ask ($taskType)", async (task) => {
-		renderMigrate(task);
+	it("leaves an ordinary migration on Ask", async () => {
+		renderMigrate(baseTask);
 		expect(await screen.findByRole("combobox", { name: "Mode" })).toHaveTextContent("Ask before changes");
+	});
+
+	it.each([
+		{ ...baseTask, foreignCode: true }, { ...baseTask, taskType: "pr-review" }, { ...coordinator, foreignCode: true },
+	] as Task[])("starts a review's migration in Bypass permissions, or in the Ask saved in Settings ($taskType)", async (task) => {
+		const { unmount } = renderMigrate(task);
+		expect(await screen.findByRole("combobox", { name: "Mode" })).toHaveTextContent("Bypass permissions");
+		unmount();
+		mockedApi.request.getGlobalSettings.mockResolvedValue({ ...globalSettings, defaultLaunchAgentId: DEV3_AGENT.id, defaultLaunchConfigId: DEV3_MODE_ASK_CHANGES });
+		renderMigrate(task);
+		await vi.waitFor(() => expect(screen.getByRole("combobox", { name: "Mode" })).toHaveTextContent("Ask before changes"));
 	});
 
 	it("migrates with an explicit Ask choice", async () => {

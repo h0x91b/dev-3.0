@@ -7,6 +7,7 @@ import type { ParsedArgs } from "../args";
 import { expandShortId, resolveProjectId, type CliContext } from "../context";
 import { rejectUnknownFlags } from "../flag-validation";
 import { describeScheduledTime } from "../../shared/schedule-at";
+import { replyReminderDeliveryTime } from "../../shared/reply-reminder";
 import type { ReplyReminderListing, ScheduledMessageListing } from "../../shared/scheduled-message-listing";
 
 /** `--list` or `--cancel` present: the queue verbs, which take no message text. */
@@ -87,10 +88,11 @@ export async function handleScheduledQueue(
 	if (reminders.length > 0) {
 		process.stdout.write(`\nReply reminders set by ${where}: ${reminders.length}\n`);
 		printTable(
-			["ID", "DUE", "WAITING FOR", "SUBJECT", "PRIVATE NOTE"],
+			["ID", "DEADLINE", "DELIVERED AT", "WAITING FOR", "SUBJECT", "PRIVATE NOTE"],
 			reminders.map((r) => [
 				r.id.slice(0, 8),
 				r.at === null ? `${formatCountdown(r.delayMs)} after message ${r.startsWithMessageId?.slice(0, 8)} is sent` : describeScheduledTime(new Date(r.at), nowMs),
+				r.at === null ? "-" : describeScheduledTime(new Date(replyReminderDeliveryTime(new Date(r.at).getTime())), nowMs),
 				r.recipient.ref,
 				r.subject,
 				r.note?.replace(/\s+/g, " ") ?? (r.hasNote ? "(hidden: another agent's)" : "-"),

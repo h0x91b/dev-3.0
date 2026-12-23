@@ -827,6 +827,16 @@ export const SETTINGS_ENTRIES = [
 		requiresFlag: "experimentalOwnHarness",
 	},
 	{
+		id: "harness-subagent-roles",
+		category: "agents",
+		section: "dev3-agent",
+		titleKey: "subagentRoles.title",
+		descriptionKey: "subagentRoles.settingsDesc",
+		anchor: "harness-subagent-roles",
+		storage: "sidecar",
+		requiresFlag: "experimentalOwnHarness",
+	},
+	{
 		id: "harness-auto-copy-selection",
 		category: "agents",
 		section: "dev3-agent",

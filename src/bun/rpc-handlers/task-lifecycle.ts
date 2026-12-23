@@ -15,7 +15,7 @@ import { loadTaskLineage } from "../task-lineage";
 import { epicForNewTask } from "../task-epics";
 import * as git from "../git";
 import * as github from "../github";
-import { type AgentRequestDialog, pendingAgentLaunchDialogs, holdAgentRequestAutoApprove as holdAutoApprove, listPendingAgentRequests, markAgentRequestShown as markShown, resolveAgentRequest, setAgentRequestLaunchChoice } from "../agent-requests";
+import { type AgentRequestDialog, pendingAgentLaunchDialogs, holdAgentRequestAutoApprove as holdAutoApprove, listPendingAgentRequests, markAgentRequestShown as markShown, pendingLaunchTarget, resolveAgentRequest, setAgentRequestLaunchDraft } from "../agent-requests";
 import { loadSettingsSync, recordFavoriteUsages } from "../settings";
 import { emitTaskSound, takeResetBranchOutcome } from "../lifecycle/executor";
 import { getPushMessage, isActive, log, pushCliAttention } from "./shared";
@@ -31,6 +31,7 @@ import { getResourceUsage } from "../resource-monitor";
 import { isInsideOpsDir } from "../ops-worktree";
 import { resolveTaskStartRef } from "../task-start-ref";
 import { assertLaunchAgentsInstalled, routableLaunch } from "../agent-launch-availability";
+import { type RoutedVariant, routeDev3Launch, withRoutedDev3Launch } from "../dev3-launch-accounts";
 import {
 	nativeTerminalAvailability,
 	readTaskTerminalBackendState,
@@ -436,9 +437,13 @@ async function debugEmitTaskSound(params: { status: "completed" | "cancelled" })
 	return { pushed };
 }
 
-/** A dev3 variant's effort pick for the task patch; a launch that picked none keeps the task's own. */
-function launchEffort(variant: LaunchVariant): Pick<Task, "harnessThinkingLevel"> {
-	return variant.harnessThinkingLevel !== undefined ? { harnessThinkingLevel: variant.harnessThinkingLevel } : {};
+/** A dev3 variant's effort pick for the task patch (one that picked none keeps the task's own), and why Auto chose its account. */
+function dev3Choice(variant: RoutedVariant): Pick<Task, "harnessThinkingLevel" | "accountPick"> {
+	return {
+		...(variant.harnessThinkingLevel !== undefined ? { harnessThinkingLevel: variant.harnessThinkingLevel } : {}),
+		// Written even when unset: a relaunch on a picked account must not keep an older Auto's reason.
+		...(isDev3Variant(variant) ? { accountPick: variant.accountPick } : {}),
+	};
 }
 
 /**
@@ -469,12 +474,23 @@ export async function launchTaskWithAgentChoice(params: {
 	});
 	const project = await data.getProject(params.projectId);
 	const stored = await data.getTask(project, params.taskId);
-	const { variants, priority } = params.choice;
+	if (!params.choice.variants.length) throw new Error("At least one variant is required");
+	if (!isActive(params.targetStatus)) return launchOnAccounts(params, params.choice.variants, project, stored);
+	await assertLaunchAgentsInstalled(params.choice.variants);
+	return withRoutedDev3Launch(params.choice.variants, stored, (variants) => launchOnAccounts(params, variants, project, stored));
+}
+
+/** The launch itself, on variants whose dev3 accounts are settled. */
+async function launchOnAccounts(
+	params: Parameters<typeof launchTaskWithAgentChoice>[0],
+	variants: RoutedVariant[],
+	project: Project,
+	stored: Task,
+): Promise<Task[]> {
+	const { priority } = params.choice;
 	const first = variants[0];
-	if (!first) throw new Error("At least one variant is required");
-	if (isActive(params.targetStatus)) await assertLaunchAgentsInstalled(variants);
 	const { agentId, configId, accountId, bedrockProfile } = first;
-	const effort = launchEffort(first);
+	const effort = dev3Choice(first);
 	rememberVariantBedrockProfile(params.projectId, variants);
 
 	// Priority lands before the move so the card never appears in the wrong sort
@@ -671,7 +687,16 @@ async function spawnVariants(params: {
 		const deferred = await deferAutoLaunchUntilReset(project, sourceTask, params.targetStatus, params.variants);
 		if (deferred) return [deferred];
 	}
+	if (!isActive(params.targetStatus)) return startVariantGroup(params, project, sourceTask);
+	return withRoutedDev3Launch(params.variants, sourceTask, (variants) => startVariantGroup({ ...params, variants }, project, sourceTask));
+}
 
+/** Starts the group on variants whose dev3 accounts are settled. */
+async function startVariantGroup(
+	params: { targetStatus: TaskStatus; variants: RoutedVariant[] },
+	project: Project,
+	sourceTask: Task,
+): Promise<Task[]> {
 	const groupId = crypto.randomUUID();
 	const sharedSeq = sourceTask.seq;
 	const resultTasks: Task[] = [];
@@ -702,7 +727,7 @@ async function spawnVariants(params: {
 			configId: firstVariant.configId,
 			accountId: firstVariant.accountId,
 			bedrockProfile: firstVariant.bedrockProfile,
-			...launchEffort(firstVariant),
+			...dev3Choice(firstVariant),
 			existingBranch: srcBranch,
 			worktreePath: null,
 			branchName: null,
@@ -744,7 +769,7 @@ async function spawnVariants(params: {
 				configId: variant.configId,
 				accountId: variant.accountId,
 				bedrockProfile: variant.bedrockProfile,
-				...launchEffort(variant),
+				...dev3Choice(variant),
 				seq: sharedSeq,
 				existingBranch: srcBranch,
 				// Whose code the group is about is a property of the branch, so every
@@ -810,7 +835,7 @@ async function spawnVariants(params: {
 				configId: variant.configId,
 				accountId: variant.accountId,
 				bedrockProfile: variant.bedrockProfile,
-				...launchEffort(variant),
+				...dev3Choice(variant),
 				existingBranch: srcBranch,
 				scheduledLaunch: null,
 				preparationError: null,
@@ -850,7 +875,11 @@ async function addAttempts(params: {
 	const project = await data.getProject(params.projectId);
 	const sourceTask = await data.getTask(project, params.taskId);
 	await assertLaunchAgentsInstalled(params.variants);
+	return withRoutedDev3Launch(params.variants, sourceTask, (variants) => startAttempts(variants, project, sourceTask));
+}
 
+/** Adds the attempts to the group, on variants whose dev3 accounts are settled. */
+async function startAttempts(variants: RoutedVariant[], project: Project, sourceTask: Task): Promise<Task[]> {
 	let groupId = sourceTask.groupId;
 
 	if (!groupId) {
@@ -872,8 +901,8 @@ async function addAttempts(params: {
 	const needsWorktree = isActive(targetStatus);
 	const srcBranch = getSourceTaskBranch(sourceTask, project);
 
-	for (let i = 0; i < params.variants.length; i++) {
-		const variant = params.variants[i];
+	for (let i = 0; i < variants.length; i++) {
+		const variant = variants[i];
 
 		const task = await data.addTask(
 			project,
@@ -890,7 +919,7 @@ async function addAttempts(params: {
 				configId: variant.configId,
 				accountId: variant.accountId,
 				bedrockProfile: variant.bedrockProfile,
-				...launchEffort(variant),
+				...dev3Choice(variant),
 				seq: sharedSeq,
 				existingBranch: srcBranch,
 				// Whose code the group is about is a property of the branch, so every
@@ -943,14 +972,14 @@ async function addAttempts(params: {
 
 	// Bump favorite usage counters for any launched combo the user has starred
 	// (once per added attempt). Best-effort — never blocks or fails the launch.
-	void recordFavoriteUsages(params.variants);
+	void recordFavoriteUsages(variants);
 
 	log.info("← addAttempts returning", { count: resultTasks.length, groupId, needsWorktree });
 
 	if (!needsWorktree) return [updatedSource, ...resultTasks];
 
 	const launched = await Promise.all(resultTasks.map((task, i) => {
-		const variant = params.variants[i];
+		const variant = variants[i];
 		return dispatchLifecycleEvent(project.id, task.id, {
 			type: "moveRequested",
 			target: { status: targetStatus, customColumnId: null },
@@ -961,7 +990,7 @@ async function addAttempts(params: {
 				configId: variant.configId,
 				accountId: variant.accountId,
 				bedrockProfile: variant.bedrockProfile,
-				...launchEffort(variant),
+				...dev3Choice(variant),
 				existingBranch: task.existingBranch ?? srcBranch,
 				preparationError: null,
 			},
@@ -1285,6 +1314,12 @@ async function respondToAgentLaunchRequest(params: {
 	approved: boolean;
 	launch?: AgentLaunchChoice;
 }): Promise<void> {
+	const target = params.approved && params.launch?.variants.some(isDev3Variant) ? pendingLaunchTarget(params.requestId) : null;
+	if (target) {
+		// A launch its accounts cannot run is refused while the request still waits, so the dialog can offer another one.
+		const task = await data.getTask(await data.getProject(target.projectId), target.taskId);
+		(await routeDev3Launch(params.launch!.variants, task)).release();
+	}
 	const known = resolveAgentRequest(params.requestId, {
 		approved: params.approved,
 		...(params.approved && params.launch ? { launch: params.launch } : {}),
@@ -1303,7 +1338,7 @@ async function updateAgentLaunchChoice(params: {
 	requestId: string;
 	launch: AgentLaunchChoice;
 }): Promise<void> {
-	setAgentRequestLaunchChoice(params.requestId, params.launch);
+	setAgentRequestLaunchDraft(params.requestId, params.launch);
 }
 
 /**

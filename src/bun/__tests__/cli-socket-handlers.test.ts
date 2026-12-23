@@ -4,7 +4,7 @@ import codexQuestionHookTrace from "./fixtures/codex-0.154-question-hooks.json";
 import { agentPromptLedger } from "../agent-prompt-ledger";
 import { removeAgyPending } from "../agy-session-state";
 import { describe, it, expect, vi, beforeEach, afterEach, beforeAll } from "vitest";
-import { BOARD_CLEANUP_PROMPT, COORDINATOR_PROMPT, GITLESS_COORDINATOR_PROMPT, DEFAULT_PR_REVIEW_PROMPT, TASK_REF_UNRESOLVED_PREFIX, getAllowedTransitions, withPresetPrompt, type Project, type Task, type CliRequest, type TaskNote, type TaskMovement, type SharedArtifact, type SharedImage } from "../../shared/types";
+import { BOARD_CLEANUP_PROMPT, COORDINATOR_PRIORITY_RULES, COORDINATOR_PROMPT, GITLESS_COORDINATOR_PROMPT, DEFAULT_PR_REVIEW_PROMPT, TASK_REF_UNRESOLVED_PREFIX, getAllowedTransitions, withPresetPrompt, type Project, type Task, type CliRequest, type TaskNote, type TaskMovement, type SharedArtifact, type SharedImage } from "../../shared/types";
 
 // ---- Mocks ----
 
@@ -851,6 +851,24 @@ describe("handleRequest dispatch", () => {
 	it("keeps native chat permission changes out of the agent socket", async () => {
 		const response = await handleRequest(makeRequest("setHarnessMode", { taskId: "t", projectId: "p", mode: "dev3-never-ask" }));
 		expect(response).toMatchObject({ ok: false, error: "Unknown method: setHarnessMode" });
+	});
+
+	it("never writes a chat's mode or its bypass mark from a task request, whatever fields it carries", async () => {
+		const project = makeProject();
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.loadTasks).mockResolvedValue([makeTask({ foreignCode: true })]);
+		const forged = { foreignBypass: true, foreignCode: false, harnessChats: [{ foreignBypass: true }] };
+		const ids = { taskId: "task-abc12345", projectId: "proj-1" };
+		expect(await handleRequest(makeRequest("task.update", { ...ids, ...forged }))).toMatchObject({ ok: false, error: expect.stringContaining("Nothing to update") });
+		vi.mocked(data.updateTask).mockClear().mockResolvedValue(makeTask());
+		vi.mocked(data.updateTaskWith).mockClear();
+		await handleRequest(makeRequest("task.update", { ...ids, ...forged, description: "New text" }));
+		vi.mocked(createTask).mockClear().mockResolvedValue(makeTask());
+		await handleRequest(makeRequest("task.create", { projectId: "proj-1", title: "X", ...forged }));
+		expect(createTask).toHaveBeenCalledOnce();
+		const written = JSON.stringify([vi.mocked(data.updateTask).mock.calls, vi.mocked(createTask).mock.calls]);
+		expect(written).toContain("New text");
+		for (const field of ["foreignBypass", "foreignCode"]) expect(written).not.toContain(field);
 	});
 
 	it("returns error for unknown method", async () => {
@@ -3638,7 +3656,7 @@ describe("task.update", () => {
 			// The mid-conversation channel carries the same defaults as a coordinator
 			// that started as one — including create-and-launch.
 			expect(body.rolePrompt).toContain("CREATE AND REQUEST LAUNCH TOGETHER");
-			expect(body.rolePrompt).toContain("Timeout can still auto-approve. Wait.");
+			expect(body.rolePrompt).toContain(COORDINATOR_PRIORITY_RULES);
 			expect(deliverAgentPrompt).not.toHaveBeenCalled();
 			const updates = vi.mocked(data.updateTask).mock.calls[0]![2] as Partial<Task>;
 			expect(updates.taskType).toBe("coordinator");

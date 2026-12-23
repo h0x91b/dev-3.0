@@ -16,17 +16,20 @@ import { buildReviewPrompt } from "../../../../shared/review";
 import type { ConversationDeps } from "../../conversation";
 import { composePrompt } from "../../prompt-pastes";
 import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { writePng } from "./png";
 
 const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 const attachments = { images: [{ mimeType: "image/png", data: png }], pastes: ["pasted context"] };
 const prompt = "Count once for the crash fixture.";
 const model = { provider: "fake", id: "fake-bash" };
-const scenarios = ["annotation", "text-review", "queued", "mixed", "peer", "steer", "review-missing", "ambiguous", "primary", "secondary", "recheck", "second-crash", "reminder-taken", "reminder-pending", "reminder-peer", "peer-steer-pending", "user-steer-pending", "stopped-pending", "worker-lost"] as const;
+const scenarios = ["annotation", "text-review", "queued", "mixed", "peer", "steer", "review-missing", "ambiguous", "primary", "secondary", "recheck", "second-crash", "reminder-taken", "reminder-pending", "reminder-peer", "peer-steer-pending", "user-steer-pending", "stopped-pending", "worker-lost", "images-small", "images-large", "images-stopped"] as const;
 type Scenario = typeof scenarios[number];
 const reminder = "Check the deploy log.";
 const hasReminder = (scenario: Scenario) => scenario.startsWith("reminder");
 /** A message handed over inside the first tool call, before the model can take it; `lateHost` drives these. */
 const isLate = (scenario: Scenario) => scenario.endsWith("-pending") && !hasReminder(scenario) || scenario === "worker-lost";
+/** A peer's message and the user's own with two images in one turn; pi notes the resize of the large one. `imageHost` drives these. */
+const hasImages = (scenario: Scenario) => scenario.startsWith("images-");
 const pendingReminder = (scenario: Scenario) => scenario === "reminder-pending" || scenario === "reminder-peer";
 const steered = (scenario: Scenario) => scenario === "steer" || scenario === "reminder-taken";
 
@@ -147,10 +150,66 @@ async function host(root: string, scenario: Scenario, phase: string) {
 		assert.equal(said(), 1);
 		assert.equal(await queued(), 0);
 	};
+	const imageHost = async (phase: string) => {
+		const large = scenario !== "images-small";
+		const pictures = ["first.png", "second.png"].map(name => ({ mimeType: "image/png", data: readFileSync(join(dir, name)).toString("base64") }));
+		const peer = { kind: "agent-message" as const, from: { kind: "task" as const, ref: "<seq:12>" }, body: "peer context" };
+		const starts = () => readLedger(data).filter(r => r.type === "run-start").length;
+		const userLines = () => readFileSync(findHarnessSessionFile(data, harnessSessionId(task.id, readLedger(data)))!, "utf8").split("\n").filter(line => line.includes('"role":"user"'));
+		if (phase === "send") {
+			conversations.enqueue(project, task, peer.body, { hold: true, origin: peer });
+			conversations.queue(project, task, prompt, { images: pictures });
+			// The parent kills this process inside the second model call, or, once the user stopped it, it kills itself.
+			const toolDone = () => existsSync(join(dir, "worktree/counter")) && readFileSync(findHarnessSessionFile(data, harnessSessionId(task.id, readLedger(data)))!, "utf8").includes('"role":"toolResult"');
+			while (scenario !== "images-stopped" || !toolDone()) await Bun.sleep(5);
+			assert.ok(conversations.abort(task.id));
+			assert.equal(await ended.promise, "aborted");
+			process.kill(process.pid, "SIGKILL");
+			await new Promise(() => {});
+		}
+		const before = userLines();
+		const original = before[0];
+		assert.equal(original.includes("[Image: original 2600x2600, displayed at 2000x2000."), large);
+		const view = await conversations.conversation(project, task);
+		const [shown] = view.messages.filter(m => m.role === "user");
+		assert.ok(shown?.role === "user");
+		assert.deepEqual(shown.parts, [peer, { kind: "text", text: prompt, images: 2 }]);
+		assert.deepEqual(shown.images?.map(image => image.width), [large ? 2000 : 8, 9]);
+		const read = await Promise.all([0, 1].map(index => conversations.messageImage(project, task, shown.id, index)));
+		assert.equal(read[1], `data:image/png;base64,${pictures[1].data}`);
+		if (large) assert.ok(read[0]?.startsWith("data:image/") && read[0] !== read[1]);
+		else assert.equal(read[0], `data:image/png;base64,${pictures[0].data}`);
+
+		const goesOn = phase === "recover" && scenario === "images-small";
+		if (phase === "recover") {
+			assert.equal(before.length, 1);
+			assert.equal(latestRun(readLedger(data))?.start.inbox?.length, 2);
+			assert.equal(view.recovery?.action, scenario === "images-stopped" ? undefined : "review");
+			assert.equal(await conversations.retry(project, task, latestRun(readLedger(data))!.start.runId), false);
+		}
+		assert.equal(await conversations.recoverAtBoot(project, task), goesOn);
+		if (!goesOn) {
+			await conversations.drain(project, task, { respectHold: true });
+			// Longer than the first retry delay: nothing starts by itself.
+			await Bun.sleep(1_500);
+			assert.equal(starts(), phase === "recover" ? 1 : 2);
+			if (phase === "recover") await conversations.send(project, task, "go on");
+		}
+		if (phase === "recover") assert.equal(await ended.promise, "settled");
+		assert.equal(starts(), 2);
+		const after = userLines();
+		assert.equal(after[0], original);
+		assert.equal(after.length, large ? 2 : 1);
+		assert.equal(after.filter(line => line.includes(prompt)).length, 1);
+	};
 	const rpc = scenario === "annotation" ? await reviewRpc(project, task, deps) : null;
 	try {
 		if (isLate(scenario)) {
 			await lateHost(phase);
+			return;
+		}
+		if (hasImages(scenario)) {
+			await imageHost(phase);
 			return;
 		}
 		if (phase === "send") {
@@ -275,6 +334,36 @@ async function prove(root: string, scenario: Scenario) {
 		writeFileSync(join(dir, "agent/models.json"), JSON.stringify(models));
 		writeFileSync(join(dir, "shot.png"), Buffer.from(png, "base64"));
 		writeFileSync(join(dir, "agent/auth.json"), "{}");
+		if (hasImages(scenario)) {
+			writePng(join(dir, "first.png"), scenario === "images-small" ? 8 : 2_600);
+			writePng(join(dir, "second.png"), 9);
+			for (const phase of ["send", "recover", "reopen"]) {
+				const proc = spawn([process.execPath, import.meta.path, root, scenario, phase], {
+					cwd: dir, env: { HOME: home, DEV3_HOME: join(home, ".dev3.0"), TMPDIR: join(dir, "tmp"), DEV3_TEST_ROOT: join(dir, "dev3") }, stdout: "inherit", stderr: "inherit",
+				});
+				const timer = setTimeout(() => proc.kill("SIGTERM"), 45_000);
+				if (phase === "send" && scenario !== "images-stopped") {
+					await Promise.race([blocked.promise, proc.exited.then(code => assert.fail(`Host exited before barrier: ${code}`))]);
+					proc.kill("SIGKILL");
+				}
+				const code = await proc.exited;
+				clearTimeout(timer);
+				release.resolve();
+				if (phase === "send") assert.equal(proc.signalCode, "SIGKILL");
+				else assert.equal(code, 0, `${scenario}: ${phase} failed`);
+				assert.equal(readFileSync(join(dir, "worktree/counter"), "utf8"), "ran\n");
+			}
+			// One model call after the crash; it holds the request, the peer's message and each image once.
+			const wire = fake.requests[fake.requests.length - 1].raw;
+			assert.ok(fake.requests.length <= 3);
+			assert.equal(wire.filter(line => line.includes(prompt)).length, 1);
+			assert.equal(wire.join("").split("peer context").length, 2);
+			assert.equal(wire.join("").split('"image_url":{').length, 3);
+			assert.equal(wire.join("").split(readFileSync(join(dir, "second.png")).toString("base64")).length, 2);
+			assert.equal(wire.filter(line => line.includes("dev3: You were interrupted mid-task.")).length, scenario === "images-small" ? 1 : 0);
+			console.log(`PASS ${scenario}: ${fake.requests.length} model calls, one side effect, the request and both images once`);
+			return;
+		}
 		if (isLate(scenario)) {
 			for (const phase of ["send", "recover", "reopen"]) {
 				const proc = spawn([process.execPath, import.meta.path, root, scenario, phase], {

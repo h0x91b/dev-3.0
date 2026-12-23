@@ -1,11 +1,12 @@
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { takeHandoffInstruction } from "./chat-selection";
 import { type ClipboardEvent, type DragEvent, type MutableRefObject, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerAccount, type HarnessComposerState, type HarnessMessageImage, type HarnessModelOption, type HarnessPastedPart, type HarnessModelRef, type HarnessQueue, type HarnessQueuedMessage, type HarnessQueueItem, type HarnessThinkingLevel, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES, MAX_PROMPT_PASTES } from "../../shared/harness-conversation";
+import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerAccount, type HarnessComposerState, type HarnessMessageImage, type HarnessPastedPart, type HarnessModelRef, type HarnessQueue, type HarnessQueuedMessage, type HarnessQueueItem, type HarnessThinkingLevel, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES, MAX_PROMPT_PASTES } from "../../shared/harness-conversation";
 import { useT, type TranslationKey } from "../i18n";
 import { api, getRpcConnectionState } from "../rpc";
 import { RPC_STATUS_EVENT } from "../diagnostics";
-import { _resetHarnessModels, cachedHarnessModels, loadHarnessModels } from "./model-lists";
+import { _resetHarnessModels, cachedHarnessModels, harnessModelLists, loadHarnessModelLists, loadHarnessModels, useHarnessModelLists, useHarnessModels } from "./model-lists";
+import { type CurrentRoute, directRoute, modelEntries, modelKey, type ModelRoute } from "./model-routes";
 import { mustPickModel, nextModelOf } from "./effort-step";
 import type { Route } from "../state";
 import { isMac, isRemote, isTouchPrimary } from "../utils/platform";
@@ -20,7 +21,7 @@ import { _resetUsageLive, refreshHarnessUsage, useHarnessUsage } from "./usage-l
 import HarnessAccountName from "./HarnessAccountName";
 import { useContextLimitsRequest } from "./open-context-limits";
 import HarnessSettingsChip, { type SettingsChipOpen } from "./HarnessSettingsChip";
-import { type AccountSwitchPlan, planAccountSwitch } from "./account-switch";
+import { type CarriedEffort, carriedEffort } from "./account-switch";
 import type { HarnessTurnEnd } from "./useHarnessConversation";
 import { admitImages, base64Bytes, hasFiles, filesOf, missedReads, readImageFiles, rememberSentImages, type TrayImage, type TrayRefusal, trayFromMessage } from "./composer-images";
 import type { StrayDropPlace } from "./stray-drop";
@@ -303,6 +304,9 @@ export interface HarnessEdit {
 	pastes?: HarnessPastedPart[];
 }
 
+/** The model or account pick each chat is saving. Kept outside the composer, which moves between chats. */
+const pendingPicks = new Map<string, Promise<void>>();
+
 interface HarnessComposerProps {
 	/** Leave the draft editable while the handoff is being summarized. */
 	handoffPending?: boolean;
@@ -376,8 +380,6 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const [sentRunId, setSentRunId] = useState<string | null>(null);
 	const [waking, setWaking] = useState(false);
 	const [error, setError] = useState<string | null>(null);
-	const [models, setModels] = useState<HarnessModelOption[] | null>(null);
-	const [modelsFailed, setModelsFailed] = useState(false);
 	const skills = useHarnessSkills(projectId, taskId);
 	/** What `/reload-skills` found, under the box until the user types or leaves the chat. */
 	const [skillsNote, setSkillsNote] = useState<string | null>(null);
@@ -390,7 +392,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const [chipOpen, setChipOpen] = useState<SettingsChipOpen | null>(null);
 	/** Bumped by `/usage`: the meter opens its panel. */
 	const [usageOpen, setUsageOpen] = useState(0);
-	const openChip = (view: SettingsChipOpen["view"], focus?: SettingsChipOpen["focus"]) => setChipOpen((current) => ({ view, focus, n: (current?.n ?? 0) + 1 }));
+	const openChip = (view: SettingsChipOpen["view"], more: Pick<SettingsChipOpen, "focus" | "entry"> = {}) => setChipOpen((current) => ({ view, ...more, n: (current?.n ?? 0) + 1 }));
 	useContextLimitsRequest(taskId, () => openChip("context"));
 	const listId = useId();
 	const sleepNoteId = useId();
@@ -398,7 +400,18 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const inputRef = givenInputRef ?? ownInputRef;
 	useKeypadLineBreak(inputRef);
 	const { choice, account } = composer;
-	const accounts = composer.accounts ?? NO_ACCOUNTS;
+	const latest = useRef({ choice, accounts: composer.accounts ?? NO_ACCOUNTS });
+	const accounts = useMemo(() => {
+		const listed = composer.accounts ?? NO_ACCOUNTS;
+		// A chat can run on an account the list does not hold yet.
+		if (!choice || !account || listed.some((entry) => entry.id === account.id)) return listed;
+		return [...listed, { id: account.id, label: account.label ?? "", email: account.email, signedIn: true, signIns: account.signIns }];
+	}, [composer]);
+	latest.current = { choice, accounts };
+	const models = useHarnessModels(choice?.accountId ?? null);
+	/** The other accounts' models are read from the chip's first open on. */
+	const [listsWanted, setListsWanted] = useState(false);
+	const modelLists = useHarnessModelLists(accounts, listsWanted);
 	// The settings chip also stands in for an account that can no longer run, when another one can.
 	const switchable = !choice && accounts.some((entry) => entry.signedIn && entry.id !== account?.id);
 	const running = runningRunId !== null;
@@ -517,11 +530,6 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const shownTask = useRef(taskId);
 	shownTask.current = taskId;
 	editingId.current = editing?.entryId ?? null;
-
-	useEffect(() => {
-		setModels(choice ? cachedHarnessModels(choice.accountId) : null);
-		setModelsFailed(false);
-	}, [choice?.accountId]);
 
 	// The chat's text size: the box grows with its text, like the transcript above it.
 	const textScale = useChatTextScale();
@@ -737,57 +745,44 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	// How full the context is: moves after every model call of a running turn, read again at each turn's end.
 	const { usage, error: usageError } = useHarnessUsage(projectId, taskId, choice?.accountId ?? null);
 
-	const loadModels = (): Promise<HarnessModelOption[] | null> => {
-		if (!choice) return Promise.resolve(null);
-		const accountId = choice.accountId;
-		return loadHarnessModels(accountId).then(
-			(list) => {
-				setModels(list);
-				setModelsFailed(false);
-				return list;
-			},
-			() => {
-				setModelsFailed(true);
-				return null;
-			},
-		);
+	/** Reads the chat's own list again and the others that are missing or old. */
+	const refreshLists = () => {
+		setListsWanted(true);
+		if (choice) loadHarnessModels(choice.accountId).catch(() => {});
+		void loadHarnessModelLists(accounts.filter((entry) => entry.signedIn && entry.id !== choice?.accountId).map((entry) => entry.id));
 	};
 
-	const accountSwitch = useRef<Promise<AccountSwitchPlan> | null>(null);
-	const chooseModel = (model: HarnessModelRef | null) => {
-		onModel(model).catch((err) => setError(t("harness.modelChangeFailed", { error: String((err as Error)?.message ?? err) })));
-	};
-	/**
-	 * Lists the new account's models first: the model stays when it is there, else that account's default runs, and the
-	 * effort is clamped the way pi would. The chip says what changed; a list that cannot be read changes nothing.
-	 */
-	const chooseAccount = (accountId: string): Promise<AccountSwitchPlan> => {
+	/** Saves a model or account pick of this chat; Send waits for it, and an error shows only while the chat does. */
+	const savePick = (failure: "harness.modelChangeFailed" | "harness.accountChangeFailed", save: () => Promise<void>): Promise<void> => {
+		const from = taskId;
 		setError(null);
-		const switching = (async () => {
-			try {
-				const plan = planAccountSwitch(choice, await loadHarnessModels(accountId));
-				await onAccount(accountId, plan.model, plan.level);
-				return plan;
-			} catch (err) {
-				setError(t("harness.accountChangeFailed", { error: String((err as Error)?.message ?? err) }));
-				throw err;
-			}
-		})();
-		accountSwitch.current = switching;
+		const promise = save().catch((err) => {
+			if (shownTask.current === from) setError(t(failure, { error: String((err as Error)?.message ?? err) }));
+			throw err;
+		});
+		pendingPicks.set(from, promise);
 		const settled = () => {
-			if (accountSwitch.current === switching) accountSwitch.current = null;
+			if (pendingPicks.get(from) === promise) pendingPicks.delete(from);
 		};
-		switching.then(settled, settled);
-		return switching;
+		promise.then(settled, settled);
+		return promise;
+	};
+	const chooseDefaultModel = () => void savePick("harness.modelChangeFailed", () => onModel(null)).catch(() => {});
+	/** The chat's own account keeps its effort pick, as a plain model change does; another one takes account, model and effort in one write. */
+	const chooseRoute = async ({ account: target, option }: ModelRoute): Promise<CarriedEffort["change"]> => {
+		const model = { provider: option.provider, id: option.id };
+		const now = latest.current.choice;
+		if (target.id === now?.accountId) {
+			await savePick("harness.modelChangeFailed", () => onModel(model));
+			return null;
+		}
+		const { level, change } = carriedEffort(now?.thinkingLevel ?? null, option);
+		await savePick("harness.accountChangeFailed", () => onAccount(target.id, model, level));
+		return change;
 	};
 	const chooseThinkingLevel = (level: HarnessThinkingLevel | null) => {
 		onThinkingLevel(level).catch((err) => setError(t("harness.effortChangeFailed", { error: String((err as Error)?.message ?? err) })));
 	};
-	// The chip needs the model's name, window and effort levels: listed once per account, then on each open.
-	useEffect(() => {
-		if (choice && !cachedHarnessModels(choice.accountId)) void loadModels();
-	}, [choice?.accountId]);
-
 	const writable = !!choice && !newerVersion;
 	const pickModel = writable && mustPickModel(choice, models);
 
@@ -829,12 +824,12 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	};
 	// Text typed after a paste can still pass the limit: Send waits, and the tray says why (review 2701 W1).
 	const overLimit = pastes.length > 0 && overMessageLimit(text, pastes);
-	const nextModel = nextModelOf(choice, models);
+	const nextModel = nextModelOf(choice, models, composer.accounts);
 	const chosenModel = useMemo(() => withBudget(nextModel, composer.contextBudgets), [nextModel, composer.contextBudgets]);
 	// A turn that found its provider takes less than the listed window: the list says so from then on, so it is read again.
 	const ranWindow = chosenModel?.chatgptAstra && usage?.model?.id === chosenModel.id ? usage.limits?.window : undefined;
 	useEffect(() => {
-		if (ranWindow !== undefined && ranWindow !== chosenModel?.contextWindow) void loadModels();
+		if (ranWindow !== undefined && ranWindow !== chosenModel?.contextWindow && choice) loadHarnessModels(choice.accountId).catch(() => {});
 	}, [ranWindow]);
 	// Checked again on every model switch: the same draft goes to a model whose context holds it.
 	const tooBig = overLimit ? null : windowRefusal(text, pastes, chosenModel);
@@ -918,6 +913,36 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		} else setSkillsNote(reloadNote(reload));
 	};
 
+	/** `/model x`: the chat's own account is searched first, then the others; an account to choose is asked for in the chip. */
+	const pickNamedModel = async (query: string) => {
+		const from = taskId;
+		await pendingPicks.get(from)?.catch(() => {});
+		const search = async (ids: string[]) => {
+			await loadHarnessModelLists(ids);
+			const { choice: now, accounts: all } = latest.current;
+			const own = harnessModelLists(all);
+			const current: CurrentRoute | null = now ? { accountId: now.accountId, model: nextModelOf(now, cachedHarnessModels(now.accountId), all) ?? now.model } : null;
+			const entries = modelEntries(own, current).filter((entry) => entry.routes.some((route) => ids.includes(route.account.id)));
+			const match = matchModel(entries.map((entry) => ({ ...entry.option, name: entry.label })), query);
+			return { match, current, entry: typeof match === "string" ? null : (entries.find((entry) => entry.key === modelKey(match)) ?? null) };
+		};
+		const ownId = latest.current.choice?.accountId;
+		let found = await search(ownId ? [ownId] : []);
+		if (found.match === "none") found = await search(latest.current.accounts.filter((entry) => entry.signedIn).map((entry) => entry.id));
+		// The chat was left meanwhile: its command must not touch the one on screen.
+		if (shownTask.current !== from) return;
+		if (found.match === "many") {
+			setError(t("harness.modelManyMatch", { query }));
+			openChip("model");
+			return;
+		}
+		if (!found.entry) return setError(t("harness.modelNoMatch", { query }));
+		updateText("");
+		const route = directRoute(found.entry, found.current);
+		if (route) chooseRoute(route).catch(() => {});
+		else openChip("route", { entry: found.entry });
+	};
+
 	const runCommand = async (name: ComposerCommandName, args: string) => {
 		if (name === "reload-skills") return reloadSkills(args);
 		setSending(true);
@@ -941,23 +966,14 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 				if (level === "none") setError(t("harness.effortNoMatch", { query: args }));
 				else {
 					updateText("");
-					if (level === undefined) openChip("main", "effort");
+					if (level === undefined) openChip("main", { focus: "effort" });
 					else chooseThinkingLevel(level);
 				}
 			} else if (!args) {
 				updateText("");
 				openChip("model");
 			} else {
-				const list = (await loadModels()) ?? models ?? [];
-				const match = matchModel(list, args);
-				if (match === "none") setError(t("harness.modelNoMatch", { query: args }));
-				else if (match === "many") {
-					setError(t("harness.modelManyMatch", { query: args }));
-					openChip("model");
-				} else {
-					updateText("");
-					chooseModel(match);
-				}
+				await pickNamedModel(args);
 			}
 		} finally {
 			setSending(false);
@@ -1205,9 +1221,9 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		const landed = onSending?.();
 		setSending(true);
 		setError(null);
-		// Enter right after an account pick sends on that account: never ahead of its save, never after it failed.
-		const switching = accountSwitch.current;
-		if (switching && !(await switching.then(() => true, () => false))) {
+		// Enter right after a model or account pick sends on that pick: never ahead of its save, never after it failed.
+		const picking = pendingPicks.get(taskId);
+		if (picking && !(await picking.then(() => true, () => false))) {
 			setSending(false);
 			return;
 		}
@@ -1527,50 +1543,33 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 									}}
 									data-testid="harness-attach-input"
 								/>
-								<HarnessSettingsChip
-									account={account}
-									choice={choice}
-									accounts={accounts}
-									onAccount={chooseAccount}
-									models={models}
-									modelsFailed={modelsFailed}
-									running={running}
-									disabled={!writable}
-									onOpen={loadModels}
-									mode={composer.mode}
-									modeLocked={composer.modeLocked}
-									onMode={onMode}
-									onModel={chooseModel}
-									onThinkingLevel={chooseThinkingLevel}
-									contextBudgets={composer.contextBudgets}
-									contextTokens={liveContext(usage)?.tokens ?? null}
-									onContextBudget={onContextBudget}
-									open={chipOpen}
-									triggerClassName={PILL_HIT_TARGET}
-								/>
-								<ComposerUsageMeter usage={usage} usageError={usageError} model={chosenModel} onOpen={() => void refreshHarnessUsage(projectId, taskId)} openSignal={usageOpen} />
 							</>
 						)}
-						{switchable && (
+						{/* One slot with and without a runnable account: recovering a signed-out chat must not remount the open panel. */}
+						{(choice || switchable) && (
 							<HarnessSettingsChip
+								key={taskId}
 								account={account}
-								choice={null}
-								accounts={accounts}
-								onAccount={chooseAccount}
-								models={null}
-								modelsFailed={false}
+								choice={choice}
+								lists={modelLists}
+								onRoute={chooseRoute}
+								onDefaultModel={chooseDefaultModel}
 								running={running}
-								disabled={newerVersion}
-								onOpen={() => {}}
+								disabled={choice ? !writable : newerVersion}
+								onOpen={refreshLists}
 								mode={composer.mode}
-								modeLocked={composer.modeLocked}
+								foreignCode={composer.foreignCode}
 								onMode={onMode}
-								onModel={chooseModel}
 								onThinkingLevel={chooseThinkingLevel}
+								contextBudgets={choice ? composer.contextBudgets : undefined}
+								contextTokens={liveContext(usage)?.tokens ?? null}
+								onContextBudget={choice ? onContextBudget : undefined}
+								chat={{ projectId, taskId }}
 								open={chipOpen}
 								triggerClassName={PILL_HIT_TARGET}
 							/>
 						)}
+						{choice && <ComposerUsageMeter usage={usage} usageError={usageError} model={chosenModel} onOpen={() => void refreshHarnessUsage(projectId, taskId)} openSignal={usageOpen} />}
 						{!choice && <span className="flex-1" />}
 						{steering ? (
 							<div className={`ms-auto flex shrink-0 items-center gap-1.5 ${COMPOSER_ROW_GAP}`}>
