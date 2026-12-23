@@ -81,8 +81,8 @@ function tokenKey(access: string): string {
 /**
  * Looks up and stores the emails an account's sign-ins are missing. Resolves true when one was added.
  * Each token is tried once per `attempted` set, so a failing lookup is not retried on every list, yet
- * an expired token's 401 does not stick once pi refreshes it (dev3 never refreshes it itself: refresh
- * tokens rotate, and only pi holds auth.json's lock).
+ * an expired token's 401 does not stick once pi refreshes it (never from here: refresh tokens
+ * rotate, so only the account's worker renews one, under pi's auth.json lock).
  */
 export async function fillProfileEmails(
 	accountId: string,

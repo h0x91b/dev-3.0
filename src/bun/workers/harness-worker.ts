@@ -31,6 +31,7 @@ import { subscriptionProviders } from "../harness/meter";
 import { astraMost } from "../../shared/harness-context-budget";
 import { isChatgptAstra } from "../../shared/harness-context-limits";
 import { probeMcpServer } from "../harness/mcp-turn";
+import { catalogAuth, guardProviderAuth, providerAuthState } from "../harness/provider-auth";
 import { runSignIn, type SignInHandle, type SignInRuntime, signInProviders } from "../harness/sign-in-runner";
 import { type HarnessTurnHandle, type PiModule, startHarnessTurn } from "../harness/turn";
 import type { HarnessAskCall, HarnessAskReply } from "../harness/ask-user";
@@ -59,6 +60,7 @@ let turnsServed = 0;
 /** This account's ChatGPT model lists, shared by its listings and turns (`chatgpt-catalog.ts`). */
 const chatgptCatalog: ChatgptCatalogState = {};
 const anthropicCatalog: AnthropicCatalogState = {};
+const authState = providerAuthState();
 const onCatalogError = (error: unknown) => post({ type: "catalog-error", reason: catalogFailureReason(error) });
 let sessionsCreated = 0;
 let sessionsCollected = 0;
@@ -132,9 +134,10 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 	}
 	try {
 		const runtime = await createAccountRuntime(pi.ModelRuntime, config.agentDir);
+		const auth = catalogAuth(pi, runtime, authState);
 		await Promise.all([
-			applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: true, onError: onCatalogError }),
-			applyAnthropicCatalog(runtime, anthropicCatalog, { onError: onCatalogError }),
+			applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: true, onError: onCatalogError, auth }),
+			applyAnthropicCatalog(runtime, anthropicCatalog, { onError: onCatalogError, auth }),
 		]);
 		applyBedrockFloor(runtime);
 		const available = await runtime.getAvailable();
@@ -400,8 +403,9 @@ parentPort?.on("message", async (request: HostToWorker) => {
 			}),
 			...(request.request.taskWatch ? { callTaskWatch: (call: Parameters<TaskWatchCalls["call"]>[1]) => taskWatchCalls.call(runId, call) } : {}),
 			...(request.request.messageOffers ? { callOffer: (call: HarnessOfferCall) => offerCalls.call(runId, call) } : {}),
+			guardAuth: (runtime) => guardProviderAuth(pi, runtime, authState),
 			prepareRuntime: async (runtime) => {
-				await applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: false, onError: onCatalogError });
+				await applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: false, onError: onCatalogError, auth: catalogAuth(pi, runtime, authState) });
 				applyAnthropicFloor(runtime);
 				applyBedrockFloor(runtime);
 			},

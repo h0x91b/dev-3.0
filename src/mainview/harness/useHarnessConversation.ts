@@ -15,6 +15,7 @@ import type {
 	HarnessTranscriptMessage,
 } from "../../shared/harness-conversation";
 import { MAX_RUN_STARTS } from "../../shared/harness-conversation";
+import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
 import { TAIL_MESSAGES } from "../../shared/harness-history";
 import { RPC_STATUS_EVENT } from "../diagnostics";
 import { api } from "../rpc";
@@ -100,6 +101,7 @@ export interface HarnessTurnEnd {
 	runId: string;
 	outcome: string;
 	error?: string;
+	failure?: HarnessProviderFailure;
 	/** The agent extension whose failed load stopped the turn. */
 	extension?: { id: string; name: string };
 	/** The prompt never reached the model: the message the user sent was not sent. */
@@ -351,7 +353,7 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 			if (event.kind === "turn-ended") {
 				retire(event.runId);
 				active.current = null;
-				setEnded({ runId: event.runId, outcome: event.outcome, error: event.error, ...(event.extension ? { extension: event.extension } : {}), ...(event.notRun ? { notRun: true } : {}) });
+				setEnded({ runId: event.runId, outcome: event.outcome, error: event.error, ...(event.failure ? { failure: event.failure } : {}), ...(event.extension ? { extension: event.extension } : {}), ...(event.notRun ? { notRun: true } : {}) });
 				// The stored transcript replaces the streamed text once it is read back.
 				void reload();
 				return;

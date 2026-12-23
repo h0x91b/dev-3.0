@@ -51,6 +51,7 @@ import type { HarnessSignInState } from "../../../../shared/harness-accounts";
 import { BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_ASK_QUESTION, FAKE_BIG_FILE, FAKE_CHUNKS_FILE, FAKE_COMPACT_SLOW_INSTRUCTIONS, FAKE_IMAGE_REFUSAL, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import { type FakeModelList, startFakeAnthropic } from "./fake-anthropic";
 import { JUMP_FILE, startFakeChatgpt } from "./fake-chatgpt";
+import { providerAuthScenario } from "./provider-auth-scenario";
 import { sessionDigest } from "../../planned-restart";
 import { composePrompt } from "../../prompt-pastes";
 import { IMAGE_LEFT_OUT } from "../../image-refusal";
@@ -415,6 +416,8 @@ const holdFor = (file: string) => `for i in {1..600}; do [ -f ${file} ] && break
 
 
 const scenarios: Record<string, () => Promise<unknown>> = {
+	/** What a rejected, refused or throttled sign-in does to a turn, a model list and the chat (`provider-auth.ts`). */
+	"provider-auth": () => providerAuthScenario({ workDir, worktree, chunkPath, spawnWorker: (dir, env, workerPath) => spawnWorker(env, {}, undefined, workerPath, dir) }),
 	/**
 	 * MCP v1 (`decisions/2026/12/21/harness-mcp-servers.md`): approved servers from dev3's own list, local fixtures only.
 	 * Sentinels sit in every env a server must not see (the account's keys, the user's shell, dev3's identity) and in

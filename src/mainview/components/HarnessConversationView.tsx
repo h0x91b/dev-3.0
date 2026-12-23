@@ -36,6 +36,7 @@ import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import { HarnessReplyMarkdown } from "./pr-review/markdown";
 import { accountDividers, modelDividers } from "../harness/model-dividers";
 import { TurnRecovery } from "../harness/TurnRecovery";
+import { failureText } from "../harness/provider-failure";
 import { TOUCH_TARGET } from "../harness/touch-target";
 import type { HarnessEdit } from "../harness/HarnessComposer";
 import { formatTokens } from "../harness/composer-commands";
@@ -707,7 +708,7 @@ function activityOf(live: HarnessLiveTurn, tools: Record<string, HarnessToolLive
 function TurnEndLine({ end }: { end: HarnessTurnEnd }) {
 	const t = useT();
 	if (end.outcome === "settled") return null;
-	const error = end.error ?? end.outcome;
+	const error = failureText(t, end) ?? end.outcome;
 	const text = end.extension
 		? t("harness.extensionFailed", { name: end.extension.name, error })
 		: end.outcome === "aborted"
@@ -1107,7 +1108,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	useEffect(() => {
 		// What a discussion's turn did is said by its thread.
 		if (!ended || quietTurn.current) return;
-		setAnnouncement(ended.outcome === "settled" ? t("harness.replyFinished") : ended.outcome === "aborted" ? t("harness.turnStopped") : t("harness.turnFailed", { error: ended.error ?? ended.outcome }));
+		setAnnouncement(ended.outcome === "settled" ? t("harness.replyFinished") : ended.outcome === "aborted" ? t("harness.turnStopped") : t("harness.turnFailed", { error: failureText(t, ended) ?? ended.outcome }));
 	}, [ended, t]);
 
 	// The summary's wait ends out of sight of a screen reader: say it is ready (a failure announces itself as an alert).
@@ -1417,7 +1418,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					toolsRun={storedToolsRun && index > lastPrompt}
 					heldIds={heldIds}
 					waitingIds={waitingIds}
-					error={superseded ? undefined : message.error}
+					error={superseded ? undefined : failureText(t, message)}
 					stopped={message.stopped}
 					dropped={message.dropped}
 					questions={questions}
@@ -1528,6 +1529,8 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 										signedIn={!!composer.account?.signedIn}
 										refresh={reload}
 										focusComposer={focusComposer}
+										account={runAccounts[recovery.runId] ?? composer.account?.label}
+										openAccounts={() => navigate({ screen: "settings", section: "accounts" })}
 									/>
 								</StreamRow>
 							)}

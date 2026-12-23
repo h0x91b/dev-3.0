@@ -11,6 +11,7 @@ import { type LedgerRecord, pendingApproval, readLedger, latestRun, lastRunInter
 import { runLockLive } from "./lock";
 import { liveSubagents } from "./subagent-state";
 import { HARNESS_LOCK_TAKEN_OVER } from "./run-turn";
+import { failedProviderName, type HarnessProviderFailure, type HarnessProviderFailureKind } from "../../shared/harness-provider-failure";
 import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 
 /**
@@ -24,7 +25,7 @@ export type HarnessTurnChange =
 	| { kind: "asked"; question: string }
 	/** The running turn asks the user before a call that can change things (H4b-2b); `started` again once answered. */
 	| { kind: "confirm"; approval: string }
-	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string; open?: string[]; approval?: string; children?: true }
+	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string; failure?: HarnessProviderFailure; open?: string[]; approval?: string; children?: true }
 	/** `question` was answered, dismissed or withdrawn; `approval`: a batch still waits for the user's decision. */
 	| { kind: "question-closed"; question: string; open?: string[]; approval?: string; running?: true }
 	/** No turn runs: what the ledger says about the last one. */
@@ -66,6 +67,15 @@ export function closedQuestionReason(change: HarnessTurnChange): string | null {
 	return change.open?.some((question) => questionReason(question) === reason) ? null : reason;
 }
 
+const FAILURE_REASONS: Record<HarnessProviderFailureKind, (name: string) => string> = {
+	"sign-in": (name) => `Sign in to ${name} again: it did not accept this account's sign-in`,
+	renewal: (name) => `The ${name} sign-in could not be renewed right now`,
+	"account-changed": (name) => `The ${name} sign-in changed while the message was being sent`,
+	access: (name) => `${name} denied this account access`,
+	"rate-limit": (name) => `${name} is limiting requests for now`,
+	"usage-limit": (name) => `The ${name} usage limit is reached`,
+};
+
 /** Why an ended turn needs the user, or null when it ended as asked. */
 export function harnessTurnFailure(change: Extract<HarnessTurnChange, { kind: "ended" }>): string | null {
 	if (change.stopCause) return STOP_CAUSE_REASONS[change.stopCause];
@@ -74,6 +84,7 @@ export function harnessTurnFailure(change: Extract<HarnessTurnChange, { kind: "e
 	// A Stop the user pressed may carry an error from the cancel itself; only a lock takeover makes it a failure (review 2573 N1).
 	const takenOver = change.error?.startsWith(HARNESS_LOCK_TAKEN_OVER) === true;
 	if (change.outcome === "error" || (change.error && (change.outcome !== "aborted" || takenOver))) {
+		if (change.failure) return FAILURE_REASONS[change.failure.kind](failedProviderName(change.failure));
 		const clipped = clipReason(change.error ?? "");
 		return clipped ? `The harness turn failed: ${clipped}` : "The harness turn failed";
 	}

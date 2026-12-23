@@ -2,6 +2,8 @@
 
 Superseded in part on 2026-12-21 by `decisions/2026/12/21/harness-crash-continuation.md`: boot can continue verified partial work and judge freshness by recent activity.
 
+Superseded in part on 2026-12-23 by `decisions/2026/12/23/provider-auth-recovery.md`: a request the provider refused before any reply can be retried by hand, even with input dev3 cannot verify.
+
 ## Context
 An update can exit between a follow-up and its reply. The original muted warning offered no way to recover and could outlive the affected conversation.
 
