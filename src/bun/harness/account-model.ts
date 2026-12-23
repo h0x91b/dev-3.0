@@ -2,7 +2,7 @@
  * Which model a turn may run on its account, and that nobody pays another way than was picked: a stored model moves to
  * no other provider's key, and a task Auto placed runs on a subscription or not at all.
  */
-import { type HarnessSignIn, harnessProviderName, harnessSignInName, hasSubscription } from "../../shared/harness-accounts";
+import { type HarnessSignIn, harnessProviderName, harnessSignInName, hasSubscription, isSubscriptionSignIn } from "../../shared/harness-accounts";
 import { type HarnessModelRef, modelOnAccount } from "../../shared/harness-conversation";
 
 /** The account cannot run the picked model as it was meant to be paid; the message says what to do. Nothing was sent. */
@@ -39,4 +39,22 @@ export function runnableModel<M extends HarnessModelRef>(picked: HarnessModelRef
 		throw new HarnessSignInNeededError(`This account is not signed in to ${harnessProviderName(picked.provider)}, which this chat's model ${picked.id} runs on. Sign in again in Settings → Accounts, or pick another model or account for this chat.`);
 	}
 	return { model, listed: own };
+}
+
+interface RequestAuth {
+	getAuth(target: string | HarnessModelRef, overrides?: object): Promise<{ source?: string } | undefined>;
+}
+
+/**
+ * Refuses every model request of a turn's runtime that no subscription pays for. pi reads the sign-in anew for each
+ * request, so one replaced by an API key while the turn runs would pay from its next step on. pi resolves each request's
+ * credential here, and `source` names the very one it is about to send: nothing can change in between.
+ */
+export function holdToSubscription(runtime: RequestAuth): void {
+	const resolve = runtime.getAuth.bind(runtime);
+	runtime.getAuth = async (target, overrides) => {
+		const auth = await resolve(target, overrides);
+		if (!auth || typeof target === "string" || (auth.source === "OAuth" && isSubscriptionSignIn(target.provider, "oauth"))) return auth;
+		throw new Error(`Auto runs this chat on a subscription only, and ${target.provider}/${target.id} is no longer on one on this account: nothing more was sent`);
+	};
 }

@@ -4271,12 +4271,15 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				const chatTask = from === "auto" ? await auto(id, "anthropic") : row({ accountId: id });
 				chatTask.configId = asks;
 				const file = join(worktree, `${chatTask.id}.txt`);
-				const release = Promise.withResolvers<void>();
+				const [working, release] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
 				claude.script = async (messages) => {
 					const first = messages.find(({ role }) => role === "user")?.text ?? "";
 					const step = messages.filter(({ role }) => role === "assistant").length;
 					if (first.includes("PARENT")) return step === 0 ? ["first", "second"].map((label) => ({ name: "subagent", input: { task: `CHILD ${label}`, label } })) : "noted";
-					if (first.includes("CHILD first")) await release.promise;
+					if (first.includes("CHILD first")) {
+						working.resolve();
+						await release.promise;
+					}
 					return first.includes("CHILD second") && step === 0 ? [{ name: "bash", input: { command: `echo ran >> ${file}` } }] : "done";
 				};
 				const on = host({ running: 1 });
@@ -4286,6 +4289,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				claude.messages.length = 0;
 				await on.send(project, chatTask, "PARENT");
 				await waitFor(() => runs() === 1, "the parent's end beside its children");
+				// Its request is out: whatever is sent from here on is somebody else's.
+				await working.promise;
 				const queued = (await on.conversation(project, chatTask)).subagents?.active.map((child) => `${child.label}:${child.state}`);
 				const before = claude.messages.length;
 				signIn(id, left);
@@ -4324,8 +4329,28 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				otherKey: await deferredChild("auto", ["acmeKey"]),
 				pinOtherKey: await deferredChild("pin", ["acmeKey"]),
 			};
+			/** The sign-in changes while Auto's turn works: its next request, then a compaction once the plan is back. */
+			const midTurn = async () => {
+				const id = account(["claude"]);
+				const chatTask = await auto(id, "anthropic");
+				claude.script = async (messages) => {
+					if (messages.some(({ role }) => role === "assistant")) return "went on";
+					signIn(id, ["claudeKey"]);
+					return [{ name: "bash", input: { command: "true" } }];
+				};
+				const changed = await send(chatTask);
+				const { error } = ended()[ended().length - 1] as { error?: string };
+				signIn(id, ["claude"]);
+				// Long enough to leave a compaction something to summarize.
+				claude.script = async () => "word ".repeat(30_000);
+				const planBack = await send(chatTask);
+				claude.script = undefined;
+				await send(chatTask);
+				return { changed, error, planBack, compacted: await paid(() => host().compact(project, chatTask, "")) };
+			};
+			const midway = await midTurn();
 			return {
-				pins, defaults, chats, children,
+				pins, defaults, chats, children, midway,
 				auto: { first: autoFirst, signedOut, onKey, worker: { outcome: direct.outcome, error: direct.error, sent: sentDirect }, modeKeepsAuto, byHand, codex, codexToOpenai, codexToKey },
 			};
 		} finally {

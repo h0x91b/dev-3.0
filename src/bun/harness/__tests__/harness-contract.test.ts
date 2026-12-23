@@ -2624,6 +2624,7 @@ describe("a model whose provider the account no longer has", () => {
 		chats: Record<"first" | "next" | "restarted" | "retried" | "signedInAgain" | "keyOfTheSameProvider", Paid>;
 		auto: { first: Paid; signedOut: Paid; onKey: { send: Paid; retry: Paid; wake: string }; worker: object; modeKeepsAuto: boolean; byHand: object; codex: Paid; codexToOpenai: Paid; codexToKey: Paid };
 		children: Record<string, object>;
+		midway: object;
 	}>("account-provider-gone");
 	const signedOut = (provider: string) => expect.stringMatching(new RegExp(`^nothing: This account is not signed in to ${provider}`));
 	const needsPlan = expect.stringMatching(/no (Claude|ChatGPT \(Codex\)) subscription signed in now/);
@@ -2654,6 +2655,10 @@ describe("a model whose provider the account no longer has", () => {
 			modeKeepsAuto: true, byHand: { auto: false, mode: "dev3-ask-changes", send: ["claudeKey"] },
 			codex: ["codex"], codexToOpenai: ["chatgpt"], codexToKey: needsPlan,
 		});
+	});
+
+	it("sends no further request of Auto's running turn once its sign-in becomes a key, and compacts on the plan", () => {
+		expect(gone().midway).toEqual({ changed: ["claude"], error: expect.stringContaining("no longer on one on this account"), planBack: ["claude"], compacted: ["claude", "claude"] });
 	});
 
 	it("starts a subagent that waited past its parent's end on the subscription, and still asks for it", () => {
