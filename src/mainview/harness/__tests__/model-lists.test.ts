@@ -3,10 +3,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const request = vi.hoisted(() => ({ listHarnessModels: vi.fn() }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 
-import { _resetHarnessModels, cachedHarnessModels, loadHarnessModels } from "../model-lists";
-import { planAccountSwitch } from "../account-switch";
+import { _resetHarnessModels, cachedHarnessModels, harnessModelLists, loadHarnessModelLists, loadHarnessModels, retryHarnessModels } from "../model-lists";
+import { carriedEffort } from "../account-switch";
 import { accountDividers } from "../model-dividers";
-import type { HarnessThinkingLevel } from "../../../shared/harness-conversation";
 
 const OPUS = { provider: "anthropic", id: "opus", contextWindow: 200_000 };
 
@@ -31,61 +30,56 @@ describe("harness model lists", () => {
 		await expect(loadHarnessModels("acc")).resolves.toEqual([OPUS]);
 		expect(request.listHarnessModels).toHaveBeenCalledTimes(2);
 	});
+
+	const account = (id: string) => ({ id, label: id, email: null, signedIn: true });
+	const statusOf = (id: string) => harnessModelLists([account(id)])[0].status;
+
+	it("reads two accounts at a time, and tells one still read from one that failed", async () => {
+		const answers = new Map<string, { resolve: (list: unknown[]) => void; reject: (error: Error) => void }>();
+		request.listHarnessModels.mockImplementation(({ accountId }: { accountId: string }) => new Promise((resolve, reject) => answers.set(accountId, { resolve, reject })));
+		const done = loadHarnessModelLists(["a", "b", "c"]);
+		void loadHarnessModelLists(["c"]);
+		expect([...answers.keys()]).toEqual(["a", "b"]);
+		answers.get("b")!.reject(new Error("offline"));
+		await vi.waitFor(() => expect([...answers.keys()]).toEqual(["a", "b", "c"]));
+		expect([statusOf("a"), statusOf("b"), statusOf("c")]).toEqual(["loading", "failed", "loading"]);
+		answers.get("c")!.resolve([OPUS]);
+		answers.get("a")!.resolve([]);
+		await done;
+		expect([statusOf("a"), statusOf("c")]).toEqual(["ready", "ready"]);
+		await loadHarnessModelLists(["a", "c"]);
+		expect(request.listHarnessModels).toHaveBeenCalledTimes(3);
+		retryHarnessModels("b");
+		expect(statusOf("b")).toBe("loading");
+		answers.get("b")!.resolve([OPUS]);
+		await vi.waitFor(() => expect(statusOf("b")).toBe("ready"));
+	});
+
+	it("drops an answer asked for before the accounts changed and reads the account again", async () => {
+		let late!: (list: unknown[]) => void;
+		request.listHarnessModels.mockImplementationOnce(() => new Promise((resolve) => (late = resolve))).mockResolvedValue([OPUS]);
+		const read = loadHarnessModels("acc");
+		window.dispatchEvent(new CustomEvent("rpc:harnessAccountsChanged"));
+		late([{ provider: "openai", id: "someone-elses" }]);
+		await expect(read).resolves.toEqual([OPUS]);
+		expect(cachedHarnessModels("acc")).toEqual([OPUS]);
+	});
+
+	it("keeps naming a model from the old list after the accounts changed, but routes nothing on it", async () => {
+		request.listHarnessModels.mockResolvedValue([OPUS]);
+		await loadHarnessModels("acc");
+		window.dispatchEvent(new CustomEvent("rpc:harnessAccountsChanged"));
+		expect(cachedHarnessModels("acc")).toEqual([OPUS]);
+		expect(statusOf("acc")).toBe("loading");
+	});
 });
 
-describe("planAccountSwitch", () => {
-	const gpt = { provider: "openai", id: "gpt-a", name: "GPT A", isDefault: true as const, thinkingLevels: ["off", "low", "high"] as HarnessThinkingLevel[] };
-	const claude = { provider: "anthropic", id: "claude-b", name: "Claude B", isDefault: true as const, thinkingLevels: ["low", "medium", "max"] as HarnessThinkingLevel[] };
-	const plain = { provider: "other", id: "plain", name: "Plain", isDefault: true as const };
-
-	it("keeps a model and effort the new account offers, changing nothing", () => {
-		expect(planAccountSwitch({ model: { provider: "openai", id: "gpt-a" }, thinkingLevel: "high" }, [claude, gpt])).toEqual({
-			model: { provider: "openai", id: "gpt-a" }, level: "high", droppedModel: null, runs: gpt, effort: null,
-		});
-	});
-
-	it("takes the new account's default for a model it lacks, and clamps the effort to that model the way pi does", () => {
-		expect(planAccountSwitch({ model: { provider: "openai", id: "gpt-a" }, thinkingLevel: "high" }, [claude])).toEqual({
-			model: null, level: "max", droppedModel: { provider: "openai", id: "gpt-a" }, runs: claude, effort: { from: "high", to: "max" },
-		});
-	});
-
-	it("names no model on an account without a default", () => {
-		const fable = { provider: "anthropic", id: "claude-fable-5-2", name: "Claude Fable 5.2" };
-		expect(planAccountSwitch({ model: { provider: "openai", id: "gpt-a" }, thinkingLevel: null }, [fable])).toMatchObject({ model: null, runs: null, droppedModel: { provider: "openai", id: "gpt-a" } });
-	});
-
-	describe("the same model id under another provider key", () => {
-		const levels = ["minimal", "low", "medium", "high", "xhigh", "max"] as HarnessThinkingLevel[];
-		const astra = (provider: string) => ({ provider, id: "gpt-6.3-astra", name: "GPT-6.3 Astra", thinkingLevels: levels });
-		const other = { provider: "openai-codex", id: "gpt-6.2", name: "GPT-6.2", isDefault: true as const, thinkingLevels: levels };
-
-		for (const [from, to] of [["openai", "openai-codex"], ["openai-codex", "openai"]]) {
-			it(`keeps ${from}'s model on an account that keys it as ${to}, with its effort`, () => {
-				// The account's default heads the list: it must not win over the same model under another key.
-				expect(planAccountSwitch({ model: { provider: from, id: "gpt-6.3-astra" }, thinkingLevel: "medium" }, [other, astra(to)])).toEqual({
-					model: { provider: to, id: "gpt-6.3-astra" }, level: "medium", droppedModel: null, runs: astra(to), effort: null,
-				});
-			});
-		}
-
-		it("prefers the exact provider when the account lists both keys", () => {
-			expect(planAccountSwitch({ model: { provider: "openai", id: "gpt-6.3-astra" }, thinkingLevel: "high" }, [astra("openai-codex"), astra("openai")])).toMatchObject({
-				model: { provider: "openai", id: "gpt-6.3-astra" }, droppedModel: null,
-			});
-		});
-
-		it("guesses no key when two other providers list the id, and says the model is dropped", () => {
-			expect(planAccountSwitch({ model: { provider: "openai", id: "gpt-6.3-astra" }, thinkingLevel: "high" }, [other, astra("openai-codex"), astra("azure")])).toMatchObject({
-				model: null, droppedModel: { provider: "openai", id: "gpt-6.3-astra" }, runs: other,
-			});
-		});
-	});
-
-	it("clears an effort the model cannot take at all, and keeps Default as Default", () => {
-		expect(planAccountSwitch({ model: null, thinkingLevel: "low" }, [plain])).toMatchObject({ level: null, effort: { from: "low", to: null } });
-		expect(planAccountSwitch({ model: null, thinkingLevel: null }, [gpt])).toMatchObject({ model: null, level: null, effort: null, droppedModel: null });
-		expect(planAccountSwitch(null, [gpt])).toMatchObject({ model: null, level: null, runs: gpt });
+describe("carriedEffort", () => {
+	it("keeps an effort the model offers, clamps one it lacks the way pi does, and leaves Default alone", () => {
+		expect(carriedEffort("high", { thinkingLevels: ["low", "high"] })).toEqual({ level: "high", change: null });
+		expect(carriedEffort("high", { thinkingLevels: ["low", "medium", "max"] })).toEqual({ level: "max", change: { from: "high", to: "max" } });
+		expect(carriedEffort("low", {})).toEqual({ level: null, change: { from: "low", to: null } });
+		expect(carriedEffort(null, { thinkingLevels: ["low", "high"] })).toEqual({ level: null, change: null });
 	});
 });
 

@@ -822,7 +822,9 @@ export function startHarnessTurn(
 				// A subagent cannot ask the user: a question is its answer to the parent.
 				...(request.subagent ? [] : [{ name: ASK_USER_EXTENSION, factory: askUserExtension((call) => {
 					if (!askUser) return Promise.resolve({ ok: false, error: "Nobody can be asked in this turn" });
-					return askUser(call).finally(quiet.hold());
+					// Held before the question leaves: the answer can come before this thread runs again.
+					const answered = quiet.hold();
+					return askUser(call).finally(answered);
 				}) }]),
 				...(children
 					? [

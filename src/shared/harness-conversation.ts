@@ -4,7 +4,7 @@ import type { HarnessMcpProblem } from "./harness-mcp";
 import type { HarnessContextManifest } from "./harness-context";
 import type { HarnessContextChoicesState } from "./harness-context-choices";
 import type { HarnessContextBudgets, ModelContext } from "./harness-context-budget";
-import type { HarnessSignInKind } from "./harness-accounts";
+import type { HarnessSignIn, HarnessSignInKind } from "./harness-accounts";
 
 /**
  * What the renderer sees of a harness task's conversation (design D4, H2b, H3a): user messages,
@@ -131,11 +131,18 @@ export interface HarnessAgentMessagePart {
 /** Known sender of a delivered prompt. Absence is never evidence of a human sender. */
 export type HarnessInboxOrigin = "user" | HarnessAgentMessagePart;
 
+/** `images`: how many of the turn's images, in order, came with these words, when several messages went as one turn. */
+export interface HarnessTextPart {
+	kind: "text";
+	text: string;
+	images?: number;
+}
+
 /**
  * One piece of a user-role turn. Only the host makes an `agent-message` part, from what it recorded when it
  * delivered that message; text that merely looks like an envelope stays `text`.
  */
-export type HarnessUserPart = { kind: "text"; text: string } | HarnessAgentMessagePart | HarnessPastedPart | HarnessQuestionPart | HarnessDiscussionPart;
+export type HarnessUserPart = HarnessTextPart | HarnessAgentMessagePart | HarnessPastedPart | HarnessQuestionPart | HarnessDiscussionPart;
 
 /**
  * Text the user pasted as a chip (A2): it went to the model inside the prompt, and the host matched it against its own
@@ -269,8 +276,10 @@ export type HarnessTranscriptMessage = HarnessMessageBase &
 	(
 		| {
 				role: "user";
-				/** As pi stored it. */
+				/** As pi stored it, without {@link imageNotes}. */
 				text: string;
+				/** What pi added after the text about images it resized: recovery compares the stored prompt with it, no view shows it. */
+				imageNotes?: string;
 				/** Set when dev3 delivered this turn from its inbox and every piece matches what it recorded. */
 				parts?: HarnessUserPart[];
 				/** Images the user attached, as metadata: never their bytes. */
@@ -473,6 +482,12 @@ export interface HarnessModelOption extends HarnessModelRef {
 	chatgptAstra?: true;
 	/** Where the next turn on it cleans up and compacts; only beside `chatgptAstra`. */
 	limits?: HarnessUsageLimits;
+	/** The account's own list was read and lacks it: another chat is never moved to this account for it. */
+	unlisted?: true;
+	/** The account's own list could not be read, so nobody knows whether it serves the model. */
+	unconfirmed?: true;
+	/** No live list exists for this sign-in: a built-in catalog names the model, so access to it was never confirmed. */
+	catalogOnly?: true;
 	/** What a chat with no model picked runs on this account. No model has it when the user must pick one. */
 	isDefault?: true;
 	/** Its standard token limits and what the user's own may reach; absent with an unknown window. */
@@ -580,8 +595,8 @@ export interface HarnessComposerAccount {
 	email: string | null;
 	/** False when its last verification found no provider sign-in: it cannot run a turn. */
 	signedIn: boolean;
-	/** What it is signed in with, to name the kind beside the label. */
-	signIns?: HarnessSignInKind[];
+	/** What it is signed in with, each with its own email: one account can hold two people's sign-ins. */
+	signIns?: HarnessSignIn[];
 }
 
 export interface HarnessComposerChoice {

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { HarnessPromptImage, HarnessRecovery, HarnessTranscriptMessage } from "../../shared/harness-conversation";
-import { readInboxLog } from "./inbox";
+import { type InboxLogRecord, readInboxLog } from "./inbox";
 import { splitRecordedPrompt } from "./user-parts";
 import { pidAlive } from "./lock";
 import { sessionStamp } from "./continuation";
@@ -68,19 +68,27 @@ function failureReason(end: Extract<LedgerRecord, { type: "run-end" }> | undefin
 	return transientFailure(error) ? "provider" : "failed";
 }
 
+type UserMessage = Extract<HarnessTranscriptMessage, { role: "user" }>;
+
+/** The prompt word for word as pi stored it: one pi noted a resized image in is not the saved input, and waits for the user. */
+const storedText = (user: UserMessage) => user.text + (user.imageNotes ?? "");
+
+/** `send` trimmed a wordless message off the batch's start or end: the stored prompt does not prove it was there. */
+const trimmedBatch = (records: readonly InboxLogRecord[]) => records.length > 1 && (!records[0].chars || !records[records.length - 1].chars);
+
 /** A mixed batch can continue only as stored history. Never infer authorship from prompt text. */
 function humanTurn(dir: string, inbox: string[], steers: string[], point: ContinuationPoint, recent: HarnessTranscriptMessage[]): boolean {
 	const delivered = point.steers ?? [];
 	if (delivered.length !== steers.length || delivered.some((id, i) => id !== steers[i])) return false;
 	if (!inbox.length && !steers.length) return true;
-	const users = recent.filter(m => m.role === "user");
+	const users = recent.filter((m): m is UserMessage => m.role === "user");
 	if (users.length !== steers.length + 1 || users[0].id !== point.entryId) return false;
 	const log = readInboxLog(dir);
 	let human = !inbox.length;
 	for (const [index, ids] of [inbox, ...steers.map(id => [id])].entries()) {
 		if (!ids.length) continue;
 		const records = ids.flatMap(id => log.get(id) ?? []);
-		if (records.length !== ids.length || !splitRecordedPrompt(users[index].text, records)) return false;
+		if (records.length !== ids.length || trimmedBatch(records) || !splitRecordedPrompt(storedText(users[index]), records)) return false;
 		if (records.some(r => !r.origin && (r.user === true || r.human === true))) human = true;
 	}
 	return human;
@@ -97,13 +105,13 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 	if (!end && checkpoint && pidAlive(start.pid)) return null;
 	const since = Date.parse(checkpoint?.origin ?? start.at);
 	const recent = messages.filter((m) => Date.parse(m.at) >= since);
-	const user = recent.find((m) => m.role === "user");
+	const user = recent.find((m): m is UserMessage => m.role === "user");
 	const tail = recent[recent.length - 1];
 	// A crash between the final answer and run-end must never repeat the request.
 	if (tail?.role === "assistant" && !tail.error && !tail.stopped && !tail.blocks.some((b) => b.kind === "tool")) return null;
 	const input = checkpoint && readInput(dir, checkpoint);
 	const mismatched = checkpoint && (!input || (user && (
-		user.text !== (input.pastes.length ? composePrompt(input.text, input.pastes).prompt : input.text) ||
+		storedText(user) !== (input.pastes.length ? composePrompt(input.text, input.pastes).prompt : input.text) ||
 		(user.images?.length ?? 0) !== input.images.length
 	)));
 	const needsUser = start.continuation || start.reviewOnly || mismatched || start.question || pendingApproval(records);

@@ -239,6 +239,13 @@ export type ChatgptCatalogState = Record<string, ProviderCatalogState>;
 export const listedMaxWindow = (state: ChatgptCatalogState, provider: string, id: string): number | undefined =>
 	state[provider]?.cache?.models.find((model) => model.slug === id)?.maxContextWindow;
 
+/** The provider's own list was asked for and never read, so its models are pi's catalog plus the floor. */
+export const chatgptUnconfirmed = (state: ChatgptCatalogState, model: { provider: string }): boolean =>
+	state[model.provider]?.cache === null && state[model.provider].failedAt !== undefined;
+
+/** The provider's own list was read, so its models are the account's. */
+export const chatgptConfirmed = (state: ChatgptCatalogState, model: { provider: string }): boolean => !!state[model.provider]?.cache;
+
 async function applySource(
 	runtime: CatalogRuntime,
 	source: ChatgptCatalogSource,

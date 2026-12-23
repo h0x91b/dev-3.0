@@ -207,6 +207,8 @@ interface TaskTurn {
 	edit?: { entryId: string };
 	/** Images the user attached to this turn's prompt, checked. */
 	images?: HarnessPromptImage[];
+	/** Text pasted on it, unless queued messages brought it: then their files hold it. */
+	pastes?: string[];
 	/** The prompt's pieces when it carries pasted text, and the typed text its live row shows instead of the whole prompt. */
 	pieces?: PromptPiece[];
 	typed?: string;
@@ -566,7 +568,7 @@ export interface ConversationDeps {
 	/** Stamps the account a conversation's first turn ran on, with the label that names it once removed. */
 	saveAccount?: (ids: TaskIds, account: { accountId: string; accountLabel: string }) => Promise<void>;
 	/** Stores a switched account with its model and effort, in one write. */
-	saveChoice?: (ids: TaskIds, choice: { accountId: string; accountLabel: string; configId: string; harnessThinkingLevel: HarnessThinkingLevel | null }) => Promise<void>;
+	saveChoice?: (ids: TaskIds, choice: { accountId: string; accountLabel: string; harnessThinkingLevel: HarnessThinkingLevel | null }, configId: (current: ConversationTask) => string) => Promise<ConversationTask>;
 	/** The worktree's commit, checked again before an approved batch runs. */
 	headSha?: (worktreePath: string) => Promise<string | null>;
 	/** How long a gated batch waits for the user inside its turn; default {@link HARNESS_LIVE_CONFIRM_MS}. */
@@ -939,7 +941,7 @@ export class HarnessConversations {
 		// Marked as `turnModel` resolves it, so the chip and the Launch dialog name what a turn runs.
 		const lead = dev3DefaultModel(listed, startup);
 		return dev3ModelOrder(listed, startup).map((entry) => {
-			const { thinkingLevels, selector: _selector, unlisted: _unlisted, ...model } = entry;
+			const { thinkingLevels, selector: _selector, ...model } = entry;
 			const levels = (thinkingLevels ?? []).filter(isHarnessThinkingLevel);
 			return { ...model, ...(levels.length > 1 ? { thinkingLevels: levels } : {}), ...(entry === lead ? { isDefault: true as const } : {}) };
 		});
@@ -1030,22 +1032,25 @@ export class HarnessConversations {
 		if (!target) throw new HarnessAccountUnavailableError("This account is no longer in Settings → Accounts");
 		if (!target.signedIn) throw new HarnessAccountUnavailableError("That account is signed out: sign in again in Settings → Accounts");
 		if (model) {
-			const listed = await this.models(accountId);
-			if (!listed.some((option) => option.provider === model.provider && option.id === model.id)) {
+			const option = (await this.models(accountId)).find((entry) => entry.provider === model.provider && entry.id === model.id);
+			const moves = task.accountId !== accountId;
+			if (moves && option?.unconfirmed) throw new HarnessAccountUnavailableError(`Couldn't check whether that account has ${model.provider}/${model.id}`);
+			if (!option || (moves && option.unlisted)) {
 				throw new HarnessAccountUnavailableError(`${model.provider}/${model.id} is not available on that account`);
 			}
 		}
 		if (!this.deps.saveChoice) throw new Error("This dev3 cannot store a harness conversation's account");
-		const mode = parseDev3ConfigId(task.configId)?.mode ?? DEV3_MODE_NEVER_ASK;
-		const configId = dev3ConfigId(mode, model);
 		const previous = task.accountId ?? null;
-		await this.deps.saveChoice({ projectId: project.id, taskId: task.id }, { accountId, accountLabel: target.label, configId, harnessThinkingLevel: level });
+		// The mode is read as it is stored: permissions changed while the models were listed are kept, never loosened.
+		const saved = await this.deps.saveChoice({ projectId: project.id, taskId: task.id }, { accountId, accountLabel: target.label, harnessThinkingLevel: level }, (current) => dev3ConfigId(this.mode(current), model));
 		if (previous !== accountId) {
 			const dir = this.dir(project, task.id);
 			mkdirSync(dir, { recursive: true });
 			appendLedger(dir, { type: "account", at: new Date().toISOString(), accountId, previous });
 		}
-		return this.composer(project, { ...task, accountId, accountLabel: target.label, configId, harnessThinkingLevel: level });
+		// A first message refused for want of a model waits in the queue, as in `setModel`.
+		if (model) void this.drain(project, saved, { quiet: true }).catch(() => {});
+		return this.composer(project, saved);
 	}
 
 	/** The messages waiting in the task's inbox, oldest first; a file that can never be sent is dropped on the way. */
@@ -1695,7 +1700,7 @@ export class HarnessConversations {
 		this.assertEnabled();
 		if (!Number.isInteger(index) || index < 0 || (kind !== "image" && kind !== "pasted")) return null;
 		const dir = this.dir(project, task.id);
-		const messages = this.pendingMessages(dir, task.id, source);
+		const messages = this.pendingMessages(dir, task.id, source, kind);
 		if (!messages) return null;
 		if (kind === "image") {
 			const image = messages.flatMap((message) => message.images)[index];
@@ -1704,11 +1709,15 @@ export class HarnessConversations {
 		return messages.flatMap((message) => message.pastes)[index] ?? null;
 	}
 
-	/** The pending messages `source` names, each with its images and pasted texts, in the order the row counts them. */
-	private pendingMessages(dir: string, taskId: string, source: HarnessPendingSource): { images: HarnessPromptImage[]; pastes: string[] }[] | null {
+	/**
+	 * The pending messages `source` names, each with its images and pasted texts, in the order the row counts them. Another
+	 * agent's message carries neither, and must not hide those of the user's own in the same turn.
+	 */
+	private pendingMessages(dir: string, taskId: string, source: HarnessPendingSource, kind: "image" | "pasted"): { images: HarnessPromptImage[]; pastes: string[] }[] | null {
 		const ofInbox = (id: string) => {
 			const filed = readInboxMessage(dir, id);
-			if (!filed || filed.from !== "user") return null;
+			if (!filed) return null;
+			if (filed.from !== "user") return { images: [], pastes: [] };
 			const pastes = filed.pieces ? (splitComposedPrompt(filed.text, filed.pieces)?.pastes ?? []) : [];
 			return { images: filed.images ?? [], pastes };
 		};
@@ -1717,15 +1726,14 @@ export class HarnessConversations {
 			return message && [message];
 		}
 		if (!("run" in source) || typeof source.run !== "string") return null;
-		const start = readLedger(dir).find((record): record is Extract<LedgerRecord, { type: "run-start" }> => record.type === "run-start" && record.runId === source.run);
-		if (!start) return null;
-		if (start.inbox?.length) {
-			const batch = start.inbox.map(ofInbox);
-			return batch.every((message) => message !== null) ? (batch as { images: HarnessPromptImage[]; pastes: string[] }[]) : null;
-		}
-		// A message sent straight from the composer lives only in the turn this host runs.
+		// The turn this host runs holds what it sent: a direct send, an edit or a retry is in no inbox file.
 		const entry = this.turns.get(taskId);
-		return entry?.runId === source.run && entry.input ? [{ images: entry.input.images, pastes: entry.input.pastes }] : null;
+		const held = entry?.runId === source.run ? entry : undefined;
+		if (held && (kind === "image" || held.pastes)) return [{ images: held.images ?? [], pastes: held.pastes ?? [] }];
+		const start = readLedger(dir).find((record): record is Extract<LedgerRecord, { type: "run-start" }> => record.type === "run-start" && record.runId === source.run);
+		if (!start?.inbox?.length) return null;
+		const batch = start.inbox.map(ofInbox);
+		return batch.every((message) => message !== null) ? batch : null;
 	}
 
 	/** The conversation's totals for `/usage`, read from its session file; a running turn's reply counts once it ends. */
@@ -2341,7 +2349,7 @@ export class HarnessConversations {
 		Atomics.store(approvals, 0, options.planned ? Number(this.approvalsOn(task)) : -1);
 		const choices = readContextChoices(this.dir(project, task.id));
 		const newMessage = !compact && !approval && !options.retry && !options.planned;
-		const entry: TaskTurn = { context: { sent: newMessage ? choices.chosen : choices.applied, before: choices.applied, changes: newMessage && JSON.stringify(choices.chosen) !== JSON.stringify(choices.applied) }, lease, approvals, foreignCode: !!task.foreignCode, cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed } : {}), subagents: new Map(), running: new Map(), ended: new Map(), steers: new Map() };
+		const entry: TaskTurn = { context: { sent: newMessage ? choices.chosen : choices.applied, before: choices.applied, changes: newMessage && JSON.stringify(choices.chosen) !== JSON.stringify(choices.applied) }, lease, approvals, foreignCode: !!task.foreignCode, cancel: new AbortController(), runId: null, worker: null, extensions: NO_AGENT_EXTENSIONS, stoppedBy: null, message: [], messagesEnded: 0, live: null, settled: new Promise((resolve) => (settle = resolve)), ...(compact ? { compact } : {}), ...(edit ? { edit } : {}), ...(images.length ? { images } : {}), ...(pieces ? { pieces, typed, pastes } : {}), subagents: new Map(), running: new Map(), ended: new Map(), steers: new Map() };
 		entry.fromCards = !!inboxIds && !!parts?.length && parts.every((part) => part.kind === "discussion" || part.kind === "question");
 		const resumed = options.retry?.runId ?? options.planned?.runId;
 		const dir = this.dir(project, task.id);

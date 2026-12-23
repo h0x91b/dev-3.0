@@ -77,6 +77,7 @@ const SCENARIOS = [
 	"refusal",
 	"task-turn",
 	"conversation",
+	"account-routing",
 	"claude-default",
 	"host-in-worker",
 	"conversation-tools",
@@ -1963,7 +1964,7 @@ describe("features the chunk must carry", () => {
 	});
 
 	it("sends a user's attached image to a model that reads images, and pi's note in its place to one that does not (A1)", () => {
-		const out = output<{ data: string; vision: string; visionRaw: string[]; blind: string; blindRaw: string[]; users: unknown[]; blindUsers: unknown[]; stored: boolean }>("prompt-images");
+		const out = output<{ data: string; vision: string; visionRaw: string[]; blind: string; blindRaw: string[]; users: unknown[]; blindUsers: unknown[]; stored: boolean; tallNoted: boolean; tallUsers: unknown[] }>("prompt-images");
 		expect(out.vision).toBe("settled");
 		const visionUser = out.visionRaw.find((message) => message.includes("what is this")) ?? "";
 		expect(visionUser).toContain(`data:image/png;base64,${out.data}`);
@@ -1975,6 +1976,9 @@ describe("features the chunk must carry", () => {
 		const image = { index: 0, mimeType: "image/png", bytes: Buffer.from(out.data, "base64").length, width: 8, height: 8 };
 		expect(out.users).toEqual([{ text: "what is this", images: [image] }]);
 		expect(out.blindUsers).toEqual([{ text: "", images: [image] }]);
+		// pi notes a resize inside the stored prompt: the view shows, and matches by, the words the user sent.
+		expect(out.tallNoted).toBe(true);
+		expect(out.tallUsers).toEqual([{ text: "a tall one", sizes: [2000, 8] }]);
 	});
 });
 
@@ -2553,6 +2557,8 @@ describe("account models (H8)", () => {
 		models: string[];
 		names: Record<string, string>;
 		astraLevels: string[] | null;
+		catalogOnly: string[];
+		unconfirmed: number;
 		codexRequests: { url: string; authorization: string; accountId: string }[];
 		access: string;
 		hiddenError?: string;
@@ -2577,8 +2583,28 @@ describe("account models (H8)", () => {
 		});
 	});
 
+	it("marks a provider with no live list as named by a catalog only, and one whose list was read as neither", () => {
+		const { catalogOnly, unconfirmed } = output<AccountModels>("account-models");
+		expect(catalogOnly).toEqual(["fake"]);
+		expect(unconfirmed).toBe(0);
+	});
+
 	it("gives a turn the same list, so a model the backend hides is not configured", () => {
 		expect(output<AccountModels>("account-models").hiddenError).toMatch(/model openai-codex\/gpt-6-luna is not configured/);
+	});
+});
+
+describe("a model picked together with its account", () => {
+	it("sends each next message on the picked account's own credential and model, never the one under way", () => {
+		const { refused, steps } = output<{ refused: string | null; steps: { credential: string; model: string }[][] }>("account-routing");
+		expect(refused).toBe("openai/gpt-6.2-sol is not available on that account");
+		expect(steps).toEqual([
+			[{ credential: "token-a", model: "gpt-6.3-astra" }],
+			[{ credential: "token-b", model: "gpt-6.2-sol" }],
+			[{ credential: "sk-ant-oat01-c", model: "claude-opus-5-6" }],
+			[{ credential: "token-a", model: "gpt-6.3-astra" }],
+			[{ credential: "token-b", model: "gpt-6.3-astra" }],
+		]);
 	});
 });
 

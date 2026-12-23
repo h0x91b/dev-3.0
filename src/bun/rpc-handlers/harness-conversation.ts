@@ -61,7 +61,7 @@ async function loadHarnessTask(ids: { projectId: string; taskId: string }): Prom
 }
 
 /** One write of a task's or chat's choice. A chat keeps every field it is given: an account without its model is a route pi cannot run. */
-async function saveChoice(ids: { projectId: string; taskId: string }, patch: Partial<Pick<Task, "harnessThinkingLevel" | "accountId" | "accountLabel" | "configId">>) {
+async function saveChoice(ids: { projectId: string; taskId: string }, patch: Partial<Pick<Task, "harnessThinkingLevel" | "accountId" | "accountLabel">>) {
 	const { project } = await loadHarnessTask(ids);
 	if (!harnessChatId(ids.taskId)) {
 		await data.updateTask(project, ids.taskId, patch);
@@ -70,9 +70,24 @@ async function saveChoice(ids: { projectId: string; taskId: string }, patch: Par
 	await updateChat(project, ids.taskId, (chat) => ({
 		...chat, accountId: patch.accountId ?? chat.accountId,
 		accountLabel: patch.accountLabel ?? chat.accountLabel,
-		configId: patch.configId ?? chat.configId,
 		...("harnessThinkingLevel" in patch ? { harnessThinkingLevel: patch.harnessThinkingLevel } : {}),
 	}));
+}
+
+/** One write of a task's or chat's choice, worked out from the record as it is stored; every window hears it. */
+async function changeChoice(ids: { projectId: string; taskId: string }, change: (current: Task) => { configId: string; accountId?: string; accountLabel?: string; harnessThinkingLevel?: HarnessThinkingLevel | null }): Promise<Task> {
+	const { project } = await loadHarnessTask(ids);
+	const chatId = harnessChatId(ids.taskId);
+	if (chatId) {
+		const owner = await updateChat(project, ids.taskId, (chat, task) => ({ ...chat, ...change(conversationTask(task, chatId)) }));
+		return conversationTask(owner, chatId);
+	}
+	const { task } = await data.updateTaskWith(project, ids.taskId, (current) => {
+		if (!isDev3Variant(current)) throw new Error("Only a harness task has a conversation");
+		return { updates: change(current), result: null };
+	});
+	getPushMessage()?.("taskUpdated", { projectId: project.id, task });
+	return task;
 }
 
 /** Stores a chat's own token limits when they are still `expected`; null when another window changed them first. */
@@ -142,23 +157,10 @@ const defaultDeps: ConversationDeps = {
 	},
 	dropped: (ids, drop) => log.warn("Dropped a harness inbox file that can never be sent", { taskId: ids.taskId.slice(0, 8), ...drop }),
 	// Lazy, like the board moves: tests mock these modules partially, and a top-level import breaks them.
-	async saveConfigId(ids, change) {
-		const { project } = await loadHarnessTask(ids);
-		const chatId = harnessChatId(ids.taskId);
-		if (chatId) {
-			const owner = await updateChat(project, ids.taskId, (chat, task) => ({ ...chat, configId: change(conversationTask(task, chatId)) }));
-			return conversationTask(owner, chatId);
-		}
-		const { task } = await data.updateTaskWith(project, ids.taskId, (current) => {
-			if (!isDev3Variant(current)) throw new Error("Only a harness task has a conversation");
-			return { updates: { configId: change(current) }, result: null };
-		});
-		getPushMessage()?.("taskUpdated", { projectId: project.id, task });
-		return task;
-	},
+	saveConfigId: (ids, change) => changeChoice(ids, (current) => ({ configId: change(current) })),
 	saveThinkingLevel: (ids, level) => saveChoice(ids, { harnessThinkingLevel: level }),
 	saveAccount: (ids, account) => saveChoice(ids, account),
-	saveChoice: (ids, choice) => saveChoice(ids, choice),
+	saveChoice: (ids, choice, configId) => changeChoice(ids, (current) => ({ ...choice, configId: configId(current) })),
 	userIdleSeconds: async () => (await import("../user-activity")).getUserIdleSeconds(),
 	headSha: async (worktreePath) => (await import("../git")).getHeadSha(worktreePath),
 };

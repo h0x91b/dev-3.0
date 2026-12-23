@@ -267,6 +267,16 @@ export async function* linesFromEnd(path: string): AsyncGenerator<Line> {
 	}
 }
 
+/** What pi appends to a prompt about images it resized or converted, for the model: the user never wrote it. */
+const IMAGE_NOTES = /\n\n(?:\[Image: original \d+x\d+, displayed at \d+x\d+\. Multiply coordinates by \d+\.\d+ to map to original image\.\](?:\n|$)|\[Image converted from \S+ to \S+\.\](?:\n|$))+$/;
+
+/** A stored user message's text as dev3 sent it, and the notes pi put after it. */
+function userTextOf(content: unknown): { text: string; imageNotes?: string } {
+	const text = textOf(content);
+	const imageNotes = Array.isArray(content) && content.some((block) => block?.type === "image") ? IMAGE_NOTES.exec(text)?.[0] : undefined;
+	return imageNotes ? { text: text.slice(0, -imageNotes.length), imageNotes } : { text };
+}
+
 /** pi stores `/skill:name args` expanded into the skill's whole file; the user wrote, and sees, the command. */
 const EXPANDED_SKILL = /^<skill name="([^"]+)" location="[^"]*">\n[\s\S]*?\n<\/skill>(?:\n\n([\s\S]*))?$/;
 export function collapseSkillCommand(text: string): string {
@@ -279,9 +289,10 @@ export function toMessage(entry: SessionEntry, results: Map<string, HarnessToolR
 	if (entry.type !== "message" || !message) return null;
 	const base = { id: entry.id as string, at: entry.timestamp ?? "" };
 	if (message.role === "user") {
-		const text = collapseSkillCommand(textOf(message.content));
+		const { text: sent, ...notes } = userTextOf(message.content);
+		const text = collapseSkillCommand(sent);
 		const images = imagesOf(message.content);
-		return text || images.length ? { ...base, role: "user", text, ...(images.length ? { images } : {}) } : null;
+		return text || images.length ? { ...base, role: "user", text, ...notes, ...(images.length ? { images } : {}) } : null;
 	}
 	if (message.role !== "assistant") return null;
 	const timed = typeof message.timestamp === "number" ? thinkingTimes().get(message.timestamp) : undefined;
@@ -773,7 +784,7 @@ export async function readUserMessageText(dir: string, sessionId: string, entryI
 		if (head?.id !== entryId) continue;
 		const entry = parseLine(line, true);
 		if (head.type !== "message" || entry?.message?.role !== "user") return null;
-		return { text: collapseSkillCommand(textOf(entry.message.content)), at: entry.timestamp ?? "" };
+		return { text: collapseSkillCommand(userTextOf(entry.message.content).text), at: entry.timestamp ?? "" };
 	}
 	return null;
 }
