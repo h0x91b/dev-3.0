@@ -221,7 +221,7 @@ describe("liveAgentPaneIds — which panes really run an agent", () => {
 		["codex", "node /x/codex"],
 	])("native: counts %s started again by hand in the shell under the launch script", async (agentCmd, args) => {
 		launchedTree(600, "/bin/zsh", args);
-		const restarted = task([{ ...pane("pane-1", null), agentCmd }], { terminalBackend: "native" } as Partial<Task>);
+		const restarted = task([{ ...pane("pane-1", "conv-a"), agentCmd }], { terminalBackend: "native" } as Partial<Task>);
 		expect(await liveAgentPaneIds(restarted)).toEqual(["pane-1"]);
 		expect(await taskMainAgentLiveness(restarted)).toBe("alive");
 		// Its conversation may be a new one: the recorded session must not be claimed for it.
