@@ -173,6 +173,21 @@ describe("a key whose release never arrives", () => {
 		advance(UNSOLICITED_DIALOG_IDLE_MS + 1_000);
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
+
+	it("lets an Option hold count for 10 minutes and any other key for 3", () => {
+		down("AltLeft", { altKey: true });
+		down("KeyA", { altKey: true });
+		advance(HELD_KEY_MAX_MS + 1_000);
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
+		up("AltLeft", { altKey: true });
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
+
+		down("AltRight", { altKey: true });
+		advance(OPTION_HOLD_MAX_MS - 1_000);
+		expect(isWorkKeyHeld(Date.now())).toBe(true);
+		advance(2_000);
+		expect(isWorkKeyHeld(Date.now())).toBe(false);
+	});
 });
 
 describe("keys that are not held work", () => {
@@ -429,24 +444,6 @@ describe("the host's word that Option is down", () => {
 		noteHostOptionDown(false, Date.now());
 		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(0);
 		expect(userInput.lastWorkInputAt).toBe(0);
-	});
-
-	it("lets an Option hold count for 10 minutes and any other key for 3", () => {
-		down("AltLeft", { altKey: true });
-		down("KeyA");
-		advance(HELD_KEY_MAX_MS - 1_000);
-		up("AltLeft", { altKey: true });
-		down("AltLeft", { altKey: true });
-		advance(2_000);
-		expect(isWorkKeyHeld(Date.now())).toBe(true);
-		up("AltLeft", { altKey: true });
-		expect(isWorkKeyHeld(Date.now())).toBe(false);
-
-		down("AltRight", { altKey: true });
-		advance(OPTION_HOLD_MAX_MS - 1_000);
-		expect(isWorkKeyHeld(Date.now())).toBe(true);
-		advance(2_000);
-		expect(isWorkKeyHeld(Date.now())).toBe(false);
 	});
 
 	it("counts a release of a live hold as input", () => {

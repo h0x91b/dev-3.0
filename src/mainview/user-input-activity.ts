@@ -131,9 +131,9 @@ const HOLD_RELEASE_MIN_MS = 1_000;
 /** When a key (or the host's Option) held {@link HOLD_RELEASE_MIN_MS} or more was last let go. 0 = none since load. */
 let lastHoldReleaseAt = 0;
 
-/** A release of a hold; `opensWindow` only for one that lasted, so short Option or letter taps never keep a launch dialog off. */
-function stampHoldRelease(now: number, opensWindow: boolean): void {
-	if (opensWindow) lastHoldReleaseAt = now;
+/** A release of a hold held `heldMs`; only one that lasted opens the window, so short Option or letter taps never keep a launch dialog off. */
+function stampHoldRelease(now: number, heldMs: number): void {
+	if (heldMs >= HOLD_RELEASE_MIN_MS) lastHoldReleaseAt = now;
 	stampRelease(now);
 }
 
@@ -146,7 +146,7 @@ function dropHolds(shouldDrop: (code: string, since: number) => boolean, reason:
 		logHoldEnd(code, since, now, reason);
 		if (now - since < holdCapMs(code)) oldestLive = Math.min(oldestLive ?? since, since);
 	}
-	if (oldestLive !== null) stampHoldRelease(now, now - oldestLive >= HOLD_RELEASE_MIN_MS);
+	if (oldestLive !== null) stampHoldRelease(now, now - oldestLive);
 }
 
 /** Milliseconds until `windowMs` has passed since a held key was last released; 0 = no such release within it. */
@@ -233,7 +233,7 @@ export function noteHostOptionDown(down: boolean, askedAt: number): void {
 	if (since === undefined) return;
 	heldKeys.delete(HOST_OPTION);
 	logHoldEnd(HOST_OPTION, since, now, "host-release");
-	stampHoldRelease(now, askedAt - since >= HOLD_RELEASE_MIN_MS);
+	stampHoldRelease(now, askedAt - since);
 }
 
 /** Nobody is asking the host any more, so its hold means nothing: not a release, the quiet window is not restarted. */
