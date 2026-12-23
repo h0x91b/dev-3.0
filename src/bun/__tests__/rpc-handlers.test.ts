@@ -19572,7 +19572,7 @@ describe("triggerColumnAgentIfNeeded", () => {
 
 		expect(agents.resolveCommandForAgent).toHaveBeenCalledWith(
 			"builtin-claude",
-			"claude-auto-opus5-xhigh",
+			"claude-auto-opus56-xhigh",
 			expect.objectContaining({
 				taskDescription: expect.stringContaining("Review all changes on this branch"),
 			}),
@@ -19647,7 +19647,7 @@ describe("triggerColumnAgentIfNeeded", () => {
 
 		expect(agents.resolveCommandForAgent).toHaveBeenCalledWith(
 			"builtin-claude",
-			"claude-auto-opus5-xhigh",
+			"claude-auto-opus56-xhigh",
 			expect.anything(),
 			expect.anything(),
 		);

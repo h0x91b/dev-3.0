@@ -5,7 +5,7 @@ import type { TaskType } from "./task-type";
 
 export interface ColumnAgentConfig {
 	agentId: string; // e.g. "builtin-claude"
-	configId: string; // e.g. "claude-auto-opus5-xhigh"
+	configId: string; // e.g. "claude-auto-opus56-xhigh"
 	prompt: string; // prompt sent to the agent
 	/** AWS profile entry for a Bedrock agent; absent → the agent's default, null → none. */
 	bedrockProfile?: string | null;
@@ -13,7 +13,7 @@ export interface ColumnAgentConfig {
 
 /** Agent + preset the "AI Review" column runs when a project never configured one. */
 export const DEFAULT_REVIEW_AGENT_ID = "builtin-claude";
-export const DEFAULT_REVIEW_CONFIG_ID = "claude-auto-opus5-xhigh";
+export const DEFAULT_REVIEW_CONFIG_ID = "claude-auto-opus56-xhigh";
 
 /** Roles whose turns leave no diff of their own to review: a coordinator writes no code, a pr-review task reviews someone else's branch (#2127). */
 const AUTO_REVIEW_EXEMPT_TYPES: ReadonlySet<TaskType> = new Set(["coordinator", "pr-review", "board-cleanup"]);

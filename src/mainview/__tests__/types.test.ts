@@ -559,7 +559,7 @@ describe("DEFAULT_AGENTS", () => {
 		const modelOrder = codex!.configurations
 			.map((config) => config.model)
 			.filter((model, index, models) => model != null && models.indexOf(model) === index);
-		expect(modelOrder).toEqual(["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.5"]);
+		expect(modelOrder).toEqual(["gpt-6.3-astra", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-luna", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.5"]);
 
 		const modesFor = (model: string) => codex!.configurations
 			.filter((config) => config.model === model)
@@ -568,7 +568,7 @@ describe("DEFAULT_AGENTS", () => {
 			"Bypass [Medium] — Default", "Bypass [Low]", "Bypass [High]", "Bypass [X-High]", "Bypass [Max]", "Bypass [Ultra]",
 			"Standard [Medium]", "Standard [Low]", "Standard [High]", "Standard [X-High]", "Standard [Max]", "Standard [Ultra]",
 		]);
-		for (const model of ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra"]) {
+		for (const model of ["gpt-6.2-astra", "gpt-6-astra", "gpt-6-sol"]) {
 			expect(modesFor(model)).toEqual([
 				"Bypass [Medium]", "Bypass [Low]", "Bypass [High]", "Bypass [X-High]", "Bypass [Max]", "Bypass [Ultra]",
 				"Standard [Medium]", "Standard [Low]", "Standard [High]", "Standard [X-High]", "Standard [Max]", "Standard [Ultra]",
@@ -578,7 +578,7 @@ describe("DEFAULT_AGENTS", () => {
 			"Bypass [Medium]", "Bypass [Low]", "Bypass [High]", "Bypass [X-High]", "Bypass [Max]", "Bypass [Ultra]",
 			"Standard [Medium]", "Standard [Low]", "Standard [High]", "Standard [X-High]", "Standard [Max]", "Standard [Ultra]",
 		]);
-		expect(modesFor("gpt-6-sol")).toEqual([
+		expect(modesFor("gpt-6.2-sol")).toEqual([
 			"Bypass [Medium]", "Bypass [Low]", "Bypass [High]", "Bypass [X-High]", "Bypass [Max]", "Bypass [Ultra]",
 			"Standard [Medium]", "Standard [Low]", "Standard [High]", "Standard [X-High]", "Standard [Max]", "Standard [Ultra]",
 			"Plan [High]", "Plan → Bypass [High]",
@@ -596,10 +596,12 @@ describe("DEFAULT_AGENTS", () => {
 			"Bypass [Low]", "Bypass [Medium]", "Bypass [High]", "Bypass [X-High]", "Bypass [Max]", "Bypass [Ultra]",
 			"Standard [Low]", "Standard [Medium]", "Standard [High]", "Standard [X-High]", "Standard [Max]", "Standard [Ultra]",
 		]);
-		expect(modesFor("gpt-5.6-terra")).toEqual([
-			"Bypass [Medium]", "Bypass [High]", "Bypass [X-High]",
-			"Standard [Medium]", "Standard [High]",
-		]);
+		for (const model of ["gpt-6.1-terra", "gpt-5.6-terra"]) {
+			expect(modesFor(model)).toEqual([
+				"Bypass [Medium]", "Bypass [High]", "Bypass [X-High]",
+				"Standard [Medium]", "Standard [High]",
+			]);
+		}
 		expect(modesFor("gpt-5.5")).toEqual([
 			"Bypass [Medium]", "Bypass [High]",
 			"Standard [Medium]", "Standard [High]",

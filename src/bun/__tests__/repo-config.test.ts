@@ -931,7 +931,7 @@ describe("resolveProjectEnv with global agentEnvDefaults", () => {
 });
 
 describe("saveConfigToWinningLayer", () => {
-	const REVIEW = { "review-by-ai": { agentId: "builtin-claude", configId: "claude-auto-opus5-xhigh", prompt: "" } };
+	const REVIEW = { "review-by-ai": { agentId: "builtin-claude", configId: "claude-auto-opus56-xhigh", prompt: "" } };
 
 	function writeConfig(file: string, content: object) {
 		mkdirSync(join(TEST_DIR, ".dev3"), { recursive: true });
@@ -986,7 +986,7 @@ describe("resolveProjectConfig — removed column-agent presets", () => {
 
 		const resolved = await resolveProjectConfig(makeProject());
 
-		expect(resolved.builtinColumnAgents?.["review-by-ai"].configId).toBe("claude-auto-opus5-xhigh");
+		expect(resolved.builtinColumnAgents?.["review-by-ai"].configId).toBe("claude-auto-opus56-xhigh");
 	});
 });
 

@@ -423,6 +423,35 @@ export const DEFAULT_AGENTS: CodingAgent[] = [
 				["medium", "low", "high", "xhigh", "max", "ultra"],
 				["medium", "low", "high", "xhigh", "max", "ultra"],
 			),
+			// Sol-only workflows follow the popular Bypass and Standard modes.
+			{
+				id: "codex-plan",
+				name: "GPT-6.2 Sol Plan [High]",
+				model: "gpt-6.2-sol",
+				groupLabel: "GPT-6.2 Sol",
+				modeLabel: "Plan [High]",
+				version: 9,
+				appendPrompt: "First, produce a concrete implementation plan with risks and checkpoints. Do not start making code changes until that plan is complete.",
+				additionalArgs: ["-p", "dev3", "-a", "on-request", "--no-alt-screen", "-c", 'default_permissions="dev3"', "-c", 'model_reasoning_effort="high"'],
+			},
+			{
+				id: "codex-plan-then-bypass",
+				name: "GPT-6.2 Sol Plan → Bypass [High]",
+				model: "gpt-6.2-sol",
+				groupLabel: "GPT-6.2 Sol",
+				modeLabel: "Plan → Bypass [High]",
+				version: 9,
+				appendPrompt: "First, produce a concrete implementation plan with risks and checkpoints. Do not start making code changes until that plan is complete.",
+				additionalArgs: ["-p", "dev3", "-a", "on-request", "--no-alt-screen", "--sandbox", "danger-full-access", "-c", 'model_reasoning_effort="high"'],
+			},
+			// --- GPT-6.1 Terra (writing, visual understanding, computer use) ---
+			...createCodexReasoningPresets(
+				"gpt-6.1-terra",
+				"GPT-6.1 Terra",
+				"codex-6.1-terra",
+				["medium", "high", "xhigh"],
+				["medium", "high"],
+			),
 			// --- GPT-6.1 Sol ---
 			...createCodexReasoningPresets(
 				"gpt-6.1-sol",
@@ -447,27 +476,6 @@ export const DEFAULT_AGENTS: CodingAgent[] = [
 				["medium", "low", "high", "xhigh", "max", "ultra"],
 				["medium", "low", "high", "xhigh", "max", "ultra"],
 			),
-			// Sol-only workflows follow the popular Bypass and Standard modes.
-			{
-				id: "codex-plan",
-				name: "GPT-6 Sol Plan [High]",
-				model: "gpt-6-sol",
-				groupLabel: "GPT-6 Sol",
-				modeLabel: "Plan [High]",
-				version: 8,
-				appendPrompt: "First, produce a concrete implementation plan with risks and checkpoints. Do not start making code changes until that plan is complete.",
-				additionalArgs: ["-p", "dev3", "-a", "on-request", "--no-alt-screen", "-c", 'default_permissions="dev3"', "-c", 'model_reasoning_effort="high"'],
-			},
-			{
-				id: "codex-plan-then-bypass",
-				name: "GPT-6 Sol Plan → Bypass [High]",
-				model: "gpt-6-sol",
-				groupLabel: "GPT-6 Sol",
-				modeLabel: "Plan → Bypass [High]",
-				version: 8,
-				appendPrompt: "First, produce a concrete implementation plan with risks and checkpoints. Do not start making code changes until that plan is complete.",
-				additionalArgs: ["-p", "dev3", "-a", "on-request", "--no-alt-screen", "--sandbox", "danger-full-access", "-c", 'model_reasoning_effort="high"'],
-			},
 			// --- GPT-6 Luna (focused, high-volume tasks) ---
 			...createCodexReasoningPresets(
 				"gpt-6-luna",

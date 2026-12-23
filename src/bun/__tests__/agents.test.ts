@@ -707,7 +707,7 @@ describe("mergeWithDefaults — preserves user-defined order", () => {
 		// An explicit Sol pick keeps its model and the user's own override.
 		expect(updated.configurations.find((config) => config.id === "codex-6-sol-high-bypass"))
 			.toMatchObject({ model: "gpt-6-sol", envVars: { KEEP: "1" } });
-		expect(updated.configurations.find((config) => config.id === "codex-plan")?.model).toBe("gpt-6-sol");
+		expect(updated.configurations.find((config) => config.id === "codex-plan")?.model).toBe("gpt-6.2-sol");
 	});
 
 	it("moves the one-release GPT-6 Sol default straight to GPT-6.3 Astra Medium", () => {
@@ -776,6 +776,7 @@ describe("mergeWithDefaults — preserves user-defined order", () => {
 			"gpt-6.3-astra": "GPT-6.3 Astra",
 			"gpt-6.2-astra": "GPT-6.2 Astra",
 			"gpt-6.2-sol": "GPT-6.2 Sol",
+			"gpt-6.1-terra": "GPT-6.1 Terra",
 			"gpt-6.1-sol": "GPT-6.1 Sol",
 			"gpt-6-sol": "GPT-6 Sol",
 			"gpt-6-astra": "GPT-6 Astra",

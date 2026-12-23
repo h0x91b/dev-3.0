@@ -5,6 +5,7 @@ import { api } from "../../rpc";
 import { openFolderPicker, openFolderPickerMulti } from "../../folder-picker";
 import { I18nProvider } from "../../i18n";
 import type { Project, Task } from "../../../shared/types";
+import { DEFAULT_AGENTS } from "../../../shared/types";
 import type { AppAction, Route } from "../../state";
 import { toast } from "../../toast";
 import type { Context } from "cordis";
@@ -1603,6 +1604,18 @@ describe("AI Review column fields", () => {
 			}));
 		});
 		await vi.waitFor(() => expect(screen.queryByText("You have unsaved changes")).not.toBeInTheDocument());
+	});
+
+	it("offers no superseded preset, except the one already saved", async () => {
+		(api.request.getAgents as ReturnType<typeof vi.fn>).mockResolvedValue(DEFAULT_AGENTS);
+		const saved = { agentId: "builtin-claude", configId: "claude-auto-opus5-xhigh", prompt: "" };
+		await renderProjectSettings(mockProject, { builtinColumnAgents: { "review-by-ai": saved } });
+		await goToProjectTab();
+		const select = screen.getByLabelText("Configuration") as HTMLSelectElement;
+		await vi.waitFor(() => expect(select).toHaveValue("claude-auto-opus5-xhigh"));
+		const ids = [...select.options].map((option) => option.value);
+		expect(ids).toContain("claude-auto-opus56-xhigh");
+		expect(ids).not.toContain("claude-auto-opus5-high");
 	});
 
 	it("discards all three fields back to A without saving", async () => {
