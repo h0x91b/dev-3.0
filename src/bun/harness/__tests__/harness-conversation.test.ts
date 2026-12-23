@@ -17,20 +17,21 @@ import {
 	HarnessConversations,
 	MAX_PUSHED_ERROR_CHARS,
 	MAX_PUSHED_PROMPT_CHARS,
-	TOOL_PROGRESS_MS,
 	APPROVAL_TTL_MS,
 	APPROVED_PROMPT,
-	APPROVAL_DETAIL_LIMIT,
 	DENIED_PROMPT,
 	HarnessQueueItemGoneError,
 	HarnessQueueWaitsError,
 	type ConversationDeps,
 } from "../conversation";
+import { APPROVAL_DETAIL_LIMIT } from "../approval-view";
+import { type SubagentDetails, subagentHandle } from "../subagents";
+import { TOOL_PROGRESS_MS } from "../tool-progress";
 import { argsHash } from "../approvals";
 import { visibleApprovalText } from "../../../shared/visible-text";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
 import { enqueueInbox, INBOX_DIR, MAX_INBOX_MESSAGE_CHARS, MAX_INBOX_MESSAGES, readInbox } from "../inbox";
-import { appendLedger, readLedger } from "../ledger";
+import { appendLedger, type LedgerRecord, readLedger } from "../ledger";
 import type { HarnessAskCall, HarnessAskReply } from "../ask-user";
 import { handClock } from "./fixtures/hand-clock";
 import { tokensOf } from "../context-tokens";
@@ -51,14 +52,14 @@ vi.mock("../transcript", async (importOriginal) => {
 });
 
 markDev3HostThread();
-import { CONTEXT_MANIFEST_EVENT, CONTEXT_SKILLS_EVENT, type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_EVENT_TASK_CHARS } from "../protocol";
+import { CONTEXT_MANIFEST_EVENT, CONTEXT_SKILLS_EVENT, type HarnessConfirmMessage, type HarnessEvent, type HarnessSpend, type HarnessTurnRequest, type HarnessTurnResult } from "../protocol";
 
 let dev3Home: string;
 let pushes: HarnessConversationEvent[];
 let boardChanges: { projectId: string; taskId: string; change: HarnessTurnChange }[];
 let reconciled: string[];
 let requests: HarnessTurnRequest[];
-let steered: { runId: string; id: string; text: string; from?: "agent" }[];
+let steered: { runId: string; id: string; text: string; from?: "agent"; spend?: HarnessSpend[] }[];
 let release: () => void;
 /** The running turn's event sink, as the host handed it to the worker. */
 let emit: (event: HarnessEvent) => void = () => {};
@@ -191,6 +192,9 @@ function service(
 	});
 	return { conversations, abort, answerConfirm };
 }
+
+const subagentStarted = (id: string, sessionId: string): LedgerRecord => ({ type: "subagent-started", at: "2026-12-18T00:00:00.000Z", id, runId: "run-1", toolCallId: "call_s", handle: subagentHandle(id), label: "probe", role: "worker", sessionId, pid: process.pid, instance: "gone" });
+const subagentEnded = (id: string, notice: string, usage: SubagentDetails["usage"]): LedgerRecord => ({ type: "subagent-ended", at: "2026-12-18T00:00:01.000Z", id, notice, details: { subagentId: id, toolCallId: "call_s", label: "probe", role: "worker", outcome: "settled", usage, durationMs: 5, queuedMs: 0, notRun: [] } });
 
 /** What the stream pushes, the turn's numbers (`turn-stats`, tested on their own) left out. */
 const streamPushes = () => pushes.filter((push) => push.kind !== "turn-stats");
@@ -1188,80 +1192,45 @@ describe("harness conversations", () => {
 		]);
 	});
 
-	it("pushes a subagent's start, its own tool calls and its end, each field checked, and reads its transcript live and once stored (H9 slice 3)", async () => {
-		const child = (event: HarnessEvent, subagentId = "run-1:sub:1"): HarnessEvent => ({ type: "subagent_event", subagentId, event });
-		const usage = { input: 3, output: 2, cacheRead: 0, cacheWrite: 0, cost: 0.5, priced: true, billing: "api" };
-		const { conversations } = service({}, undefined, null, {
-			deltas: [],
-			events: [
-				{ type: "subagent_start", subagentId: "run-1:sub:1", toolCallId: "call_s", label: "scan\u202Elogs", role: "admin", model: "fake\u202E/m", task: "find\u202Eit\n  then report", startedAt: "2026-12-18T00:00:00.000Z", sessionId: "dev3-t-sub-1" },
-				child({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "child text" } }),
-				child({ type: "tool_execution_start", toolCallId: "c1", toolName: "bash", args: { command: "ls" } }),
-				child({ type: "tool_execution_update", toolCallId: "c1", toolName: "bash", partialResult: { content: [{ type: "text", text: "a b" }] } }),
-				child({ type: "tool_execution_start", toolCallId: "c1/1", parentToolCallId: "c1", toolName: "read", args: {} }),
-				child({ type: "tool_execution_end", toolCallId: "c1", toolName: "bash", isError: false, durationMs: 340, result: { content: [{ type: "text", text: "a b" }] } }),
-				{ type: "subagent_event", event: { type: "tool_execution_start", toolCallId: "x" } },
-				{ type: "subagent_end", subagentId: "run-1:sub:1", outcome: "settled", usage: { ...usage, cost: -1, billing: "card" }, durationMs: 1200 },
-				// The provider repeats its call id; the second child still has its own id.
-				{ type: "subagent_start", subagentId: "run-1:sub:2", toolCallId: "call_s", label: "two", role: "scout", task: "t", startedAt: "2026-12-18T00:00:01.000Z", sessionId: "dev3-t-sub-2" },
-				child({ type: "tool_execution_start", toolCallId: "c2", toolName: "bash", args: { command: "make" } }, "run-1:sub:2"),
-				child({ type: "tool_execution_update", toolCallId: "c2", toolName: "bash", partialResult: { content: [{ type: "text", text: "1" }] } }, "run-1:sub:2"),
-				child({ type: "tool_execution_update", toolCallId: "c2", toolName: "bash", partialResult: { content: [{ type: "text", text: "1 2" }] } }, "run-1:sub:2"),
-				{ type: "subagent_end", subagentId: "run-1:sub:2", outcome: "exploded", usage, durationMs: 5 },
-			],
-		});
-		const { runId } = await conversations.send(project, task, "go");
-		await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "subagent-ended")).toHaveLength(2));
-		// A tail still throttled when its child ended never follows the end (review 2676 N2).
-		await new Promise((resolve) => setTimeout(resolve, TOOL_PROGRESS_MS * 2));
-		const ids = { projectId: project.id, taskId: task.id, runId };
-		expect(pushes.filter((push) => push.kind.startsWith("subagent-"))).toEqual([
-			// The task keeps its lines; only what would hide or reorder text is made visible (review 2676 N4).
-			{ ...ids, kind: "subagent-started", subagentId: "run-1:sub:1", toolCallId: "call_s", label: "scan⟨U+202E⟩logs", role: "worker", model: "fake⟨U+202E⟩/m", modelLabel: null, task: "find⟨U+202E⟩it\n  then report", startedAt: "2026-12-18T00:00:00.000Z" },
-			{ ...ids, kind: "subagent-tool-started", subagentId: "run-1:sub:1", toolCallId: "c1", name: "bash", args: { command: "ls" } },
-			{ ...ids, kind: "subagent-tool-progress", subagentId: "run-1:sub:1", toolCallId: "c1", tail: "a b" },
-			{ ...ids, kind: "subagent-tool-ended", subagentId: "run-1:sub:1", toolCallId: "c1", result: { text: "a b", isError: false, durationMs: 340, exitCode: 0 } },
-			{ ...ids, kind: "subagent-ended", subagentId: "run-1:sub:1", outcome: "settled", usage: { ...usage, cost: 0, billing: "api" }, durationMs: 1200 },
-			{ ...ids, kind: "subagent-started", subagentId: "run-1:sub:2", toolCallId: "call_s", label: "two", role: "scout", model: null, modelLabel: null, task: "t", startedAt: "2026-12-18T00:00:01.000Z" },
-			{ ...ids, kind: "subagent-tool-started", subagentId: "run-1:sub:2", toolCallId: "c2", name: "bash", args: { command: "make" } },
-			{ ...ids, kind: "subagent-tool-progress", subagentId: "run-1:sub:2", toolCallId: "c2", tail: "1" },
-			// An outcome outside the closed set reads as an error (review 2676 N3).
-			{ ...ids, kind: "subagent-ended", subagentId: "run-1:sub:2", outcome: "error", usage, durationMs: 5 },
-		]);
-		// Live: the child's session is found by the id its start event named, before the parent's result exists.
+	it("reads a subagent's transcript by its start record while it works, and one an older dev3 ran from the parent's stored result (H9 slice 3)", async () => {
+		const { conversations } = service();
 		const header = JSON.stringify({ type: "session", version: 3, id: "s", timestamp: "2026-12-18T00:00:00.000Z", cwd: "/wt" });
 		const line = (id: string, parentId: string | null, role: string, content: unknown, extra: object = {}) =>
 			JSON.stringify({ type: "message", id, parentId, timestamp: "2026-12-18T00:00:01.000Z", message: { role, content, ...extra } });
 		mkdirSync(join(taskDir(), "subagents"), { recursive: true });
-		writeFileSync(join(taskDir(), "subagents", "2026-12-18T00-00-00-000Z_dev3-t-sub-1.jsonl"), `${[header, line("u", null, "user", "find it")].join("\n")}\n`);
-		expect((await conversations.subagentTranscript(project, task, "run-1:sub:1"))?.messages.map((message) => message.role === "user" && message.text)).toEqual(["find it"]);
-		expect(await conversations.subagentTranscript(project, task, "call_unknown")).toBeNull();
-		release();
-		await settledPushes();
-		// Stored: the turn is over, so the parent's `subagent` result names the file.
+		const child = (session: string, text: string) => writeFileSync(join(taskDir(), "subagents", `2026-12-18T00-00-00-000Z_${session}.jsonl`), `${[header, line("u", null, "user", text)].join("\n")}\n`);
+		child("dev3-t-sub-1", "find it");
+		child("dev3-t-sub-old", "an older one");
+		appendLedger(taskDir(), subagentStarted("run-1:sub:1", "dev3-t-sub-1"));
 		const parent = harnessSessionId(task.id, readLedger(taskDir()));
 		writeFileSync(
 			join(taskDir(), `2026-12-18T00-00-00-000Z_${parent}.jsonl`),
-			`${[header, line("p", null, "user", "go"), line("r", "p", "toolResult", [], { toolCallId: "call_s", toolName: "subagent", details: { subagentId: "run-1:sub:1", toolCallId: "call_s", sessionFile: "subagents/2026-12-18T00-00-00-000Z_dev3-t-sub-1.jsonl" } })].join("\n")}\n`,
+			`${[header, line("p", null, "user", "go"), line("r", "p", "toolResult", [], { toolCallId: "call_s", toolName: "subagent", details: { subagentId: "run-0:sub:1", toolCallId: "call_s", sessionFile: "subagents/2026-12-18T00-00-00-000Z_dev3-t-sub-old.jsonl" } })].join("\n")}\n`,
 		);
-		expect((await conversations.subagentTranscript(project, task, "run-1:sub:1"))?.messages).toHaveLength(1);
+		const read = async (id: string) => (await conversations.subagentTranscript(project, task, id))?.messages.map((message) => message.role === "user" && message.text);
+		expect(await read("run-1:sub:1")).toEqual(["find it"]);
+		expect(await read("run-0:sub:1")).toEqual(["an older one"]);
+		expect(await conversations.subagentTranscript(project, task, "call_unknown")).toBeNull();
 	});
 
-	it("keeps a subagent's task within its size once its invisible characters are made visible (review 2676 R3)", async () => {
+	it("marks a subagent call that started one, so its card reads as a launch and not as a result", async () => {
 		const { conversations } = service({}, undefined, null, {
 			deltas: [],
-			events: [{ type: "subagent_start", subagentId: "run-1:sub:1", toolCallId: "c", label: "l", role: "worker", task: "\u202E".repeat(SUBAGENT_EVENT_TASK_CHARS), startedAt: "2026-12-18T00:00:00.000Z", sessionId: "s" }],
+			events: [
+				{ type: "tool_execution_start", toolCallId: "call_s", toolName: "subagent", args: { task: "t" } },
+				{ type: "tool_execution_end", toolCallId: "call_s", toolName: "subagent", isError: false, result: { content: [{ type: "text", text: "at work" }], details: { started: { subagentId: "run-1:sub:1", handle: subagentHandle("run-1:sub:1"), label: "probe", role: "scout" } } } },
+			],
 		});
 		await conversations.send(project, task, "go");
-		await vi.waitFor(() => expect(pushes.some((push) => push.kind === "subagent-started")).toBe(true));
-		const started = pushes.find((push) => push.kind === "subagent-started");
-		expect(started?.kind === "subagent-started" && started.task.length).toBe(SUBAGENT_EVENT_TASK_CHARS);
-		expect(started?.kind === "subagent-started" && started.task.startsWith("⟨U+202E⟩")).toBe(true);
+		await vi.waitFor(() => expect(pushes.some((push) => push.kind === "tool-ended")).toBe(true));
+		const ended = pushes.find((push) => push.kind === "tool-ended");
+		expect(ended).toMatchObject({ toolCallId: "call_s", result: { subagentStarted: { subagentId: "run-1:sub:1", handle: subagentHandle("run-1:sub:1"), label: "probe", role: "scout" } } });
+		expect(ended?.kind === "tool-ended" && ended.result.subagent).toBeUndefined();
 		release();
 		await settledPushes();
 	});
 
-	it("gives the parent's subagent result its child's summary as soon as it ends (H9 slice 4)", async () => {
+	it("reads the child's summary from a result an older dev3 stored in the call itself (H9 slice 4)", async () => {
 		const details = { subagentId: "run-1:sub:1", toolCallId: "call_s", label: "probe", role: "worker", outcome: "aborted", usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: 0, priced: false, billing: "api" }, durationMs: 9, notRun: [] };
 		const { conversations } = service({}, undefined, null, {
 			deltas: [],
@@ -3054,32 +3023,6 @@ describe("harness conversations", () => {
 					await ended(1);
 				});
 
-				it("labels a subagent's confirm with its id and label, shown as visible text (H9)", async () => {
-					const fromChild: HarnessConfirmMessage = { ...asked(), subagent: { subagentId: "call_7", label: "scan\u202Elogs" } };
-					const { conversations, answerConfirm } = service({ liveConfirmMs: 60_000 }, undefined, null, { confirm: fromChild });
-					await conversations.send(project, task, "clean up");
-					await vi.waitFor(() => expect(approvalPushes()).toHaveLength(1));
-					const approval = (await conversations.conversation(project, task)).approval;
-					expect(approval?.subagent).toEqual({ id: "call_7", label: "scan⟨U+202E⟩logs" });
-					const binding = { parkedAt: approval?.parkedAt ?? "", argsHashes: calls.map((call) => call.argsHash) };
-					await expect(conversations.decide(project, task, binding, true)).resolves.toEqual({ decided: true });
-					// The answer goes to the parent's run: the worker hands it to the child waiting on that confirm.
-					expect(answerConfirm).toHaveBeenCalledWith(requests[0].runId, { confirmId: "k1", argsHashes: binding.argsHashes, run: true });
-					release();
-					await ended(1);
-				});
-
-				it("names the subagent in the board's reason, and moves the card back once its confirm parks: only the subagent ended (review 2674 W1, N3)", async () => {
-					const fromChild: HarnessConfirmMessage = { ...asked(), subagent: { subagentId: "call_7", label: "scan logs" } };
-					const { conversations } = service({}, undefined, null, { confirm: fromChild });
-					await conversations.send(project, task, "clean up");
-					await vi.waitFor(() => expect(boardChanges[boardChanges.length - 1]?.change).toEqual({ kind: "confirm", approval: "subagent “scan logs”: bash: rm -rf build (+1 more)" }));
-					confirmTo?.({ type: "confirm-closed", confirmId: "k1", outcome: "parked", subagent: { subagentId: "call_7", label: "scan logs" } });
-					await vi.waitFor(() => expect(boardChanges.map((change) => change.change.kind)).toEqual(["started", "confirm", "started"]));
-					release();
-					await ended(1);
-				});
-
 				it("offers no Run for a call whose arguments do not hash back, and Don't run still answers", async () => {
 					const tampered = [stored[0], { ...stored[1], arguments: { command: "rm -rf /" } }];
 					const { conversations, answerConfirm } = service({}, undefined, null, { confirm: asked(tampered) });
@@ -3724,9 +3667,11 @@ describe("turn stats (parity W1)", () => {
 		expect(after.runningStats).toBeUndefined();
 	});
 
-	it("counts the turn's own tool calls and a subagent's tokens, leaves a subscription's cost out, and shows a compaction", async () => {
+	it("counts the turn's own tool calls and the subagents whose results it took, leaves a subscription's cost out, and shows a compaction", async () => {
 		writeSession([reply("p1", "u1", usageOf(100, 0, 0, 1))]);
-		const subagent = { input: 4, output: 1, cacheRead: 0, cacheWrite: 0, cost: 0.25, priced: true, billing: "api" };
+		const subagent = { input: 4, output: 1, cacheRead: 0, cacheWrite: 0, cost: 0.25, priced: true, billing: "api" as const };
+		appendLedger(taskDir(), subagentStarted("run-1:sub:1", "s1"));
+		appendLedger(taskDir(), subagentEnded("run-1:sub:1", "notice-1", subagent));
 		const { conversations } = service({ signIns: () => [{ provider: "anthropic", type: "oauth" }] }, undefined, null, {
 			endMessage: { provider: "anthropic", usage: usageOf(10, 1, 0, 0.5) },
 			events: [
@@ -3734,13 +3679,18 @@ describe("turn stats (parity W1)", () => {
 				{ type: "tool_execution_end", toolCallId: "t2", toolName: "bash", result: { content: [] }, isError: true },
 				// A call codemode makes inside its own is not the turn's.
 				{ type: "tool_execution_end", toolCallId: "n1", parentToolCallId: "t1", toolName: "read", result: { content: [] }, isError: false },
-				{ type: "subagent_end", subagentId: "s1", outcome: "settled", usage: subagent, durationMs: 5 },
 			],
 		});
 		await sendAfterBaseline(conversations);
-		append(reply("a1", "p1", usageOf(10, 1, 0, 0.5)), { type: "message", id: "r1", parentId: "a1", timestamp: "t", message: { role: "toolResult", toolCallId: "t3", toolName: "subagent", content: [], details: { subagentId: "s1", usage: subagent } } });
+		// The worker stores a result's spend beside the message that brings it.
+		await vi.waitFor(() => expect(steered).toHaveLength(1));
+		expect(lastStats().stats.subagentTokens).toBe(0);
+		takeSteer("notice-1");
+		const [spend] = steered[0].spend ?? [];
+		expect(spend).toMatchObject({ provider: "dev3:api-key", usage: { totalTokens: 5, cost: { total: 0.25 } } });
+		append(reply("a1", "p1", usageOf(10, 1, 0, 0.5)), { type: "usage", id: "r1", parentId: "a1", timestamp: "t", kind: "dev3-subagent", ...spend });
 		release();
-		await settledPushes();
+		await vi.waitFor(() => expect(pushes.some((push) => push.kind === "turn-ended")).toBe(true));
 		expect(lastStats().stats).toMatchObject({ toolCalls: 2, failedToolCalls: 1, modelCalls: 1, subagentTokens: 5, tokens: { input: 14, output: 2 }, costUsd: 0.25 });
 	});
 

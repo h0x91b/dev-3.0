@@ -673,4 +673,9 @@ export const harnessConversationHandlers = {
 		const { task } = await harnessTask(params);
 		return { outcome: await conversations.abortToolCall(task.id, params.runId, params.toolCallId, params.subagentId) };
 	},
+	async stopHarnessSubagent(params: { projectId: string; taskId: string; subagentId?: string }) {
+		const { task } = await harnessTask(params);
+		if (params.subagentId !== undefined && typeof params.subagentId !== "string") throw new Error("A subagent is named by its id");
+		return conversations.stopSubagents(task, params.subagentId);
+	},
 };

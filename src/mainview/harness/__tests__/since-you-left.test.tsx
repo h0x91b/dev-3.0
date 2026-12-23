@@ -30,6 +30,14 @@ describe("sinceYouLeft", () => {
 		expect(sinceYouLeft(loaded(messages), "old", "a3")).toEqual({ replies: 2, files: ["src/a.ts"], subagents: ["scan logs"], lastReply: "Fixed; tests pass.", partial: false });
 	});
 
+	it("names a subagent once whether it started, finished or did both while the user was away", () => {
+		const usage = { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, cost: 0, priced: true, billing: "api" as const };
+		const launch = (id: string, label: string) => ({ kind: "tool" as const, id, name: "subagent", args: { label }, result: { text: "started", isError: false, subagentStarted: { handle: id, subagentId: `run:${id}`, label, role: "worker" as const } } });
+		const ended = (id: string, label: string): HarnessTranscriptMessage => ({ id: `m-${id}`, at: AT, role: "user", text: "", parts: [{ kind: "subagent", handle: id, toolCallId: id, answer: "ok", subagent: { subagentId: `run:${id}`, cardId: `run:${id}`, label, role: "worker", model: null, modelLabel: null, outcome: "settled", usage, durationMs: 1, notRun: 0 } }] });
+		const messages = [reply("a0", [launch("s0", "before")]), reply("a1", [launch("s1", "scan"), launch("s2", "still at work")]), ended("s1", "scan"), ended("s0", "before"), reply("a2", [text("Done.")])];
+		expect(sinceYouLeft(loaded(messages), "a0", "a2")).toMatchObject({ subagents: ["scan", "still at work", "before"] });
+	});
+
 	it("counts only messages that say something as replies: tool-only steps, stopped and failed turns are not", () => {
 		const messages = [
 			user("u0"),

@@ -1,0 +1,61 @@
+/* A button that sits above its panel at rest: a rim light, a cast shadow and a press. The kit's plain button is
+   `surface-elevated`, which in dark is darker than a dialog's `surface-overlay`, so it reads as a field or as
+   disabled. For the second-rank actions of a dialog, a settings row or a docked card. */
+.raised-action {
+	--raised-lift: 0 1px 2px rgb(0 0 0 / 0.45), 0 4px 10px -3px rgb(0 0 0 / 0.5);
+	border-color: rgb(var(--border-active));
+	background: rgb(var(--surface-overlay-hover));
+	/* The rim light carries the lift on dark, where a cast shadow is barely visible. */
+	box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.09), var(--raised-lift);
+	transition-property: background-color, border-color, box-shadow, transform;
+	transition-duration: 160ms;
+	transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+/* The shadow token exists only inside the kit, hence its fallback. `:where()` keeps the light rules at the same specificity, so :active below still wins over :hover. */
+:where([data-theme="light"]) .raised-action {
+	--raised-lift: 0 1px 2px rgb(var(--dev3-shadow, 15 23 42) / 0.14), 0 4px 10px -3px rgb(var(--dev3-shadow, 15 23 42) / 0.2);
+	background: rgb(var(--surface-elevated));
+}
+.raised-action:disabled { box-shadow: none; }
+/* The one main action beside them: the kit primary's fill with the same lift. */
+.raised-action.raised-action-primary, :where([data-theme="light"]) .raised-action.raised-action-primary {
+	border-color: rgb(var(--accent-fill));
+	background: rgb(var(--accent-fill));
+	box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.22), var(--raised-lift);
+	color: #fff;
+}
+.raised-action.raised-action-primary:disabled { box-shadow: none; }
+@media (hover: hover) {
+	.raised-action:not(:disabled):hover {
+		border-color: rgb(var(--accent) / 0.75);
+		background: color-mix(in srgb, rgb(var(--accent)) 12%, rgb(var(--surface-overlay-hover)));
+	}
+	:where([data-theme="light"]) .raised-action:not(:disabled):hover {
+		background: color-mix(in srgb, rgb(var(--accent)) 7%, rgb(var(--surface-elevated)));
+	}
+}
+/* A tap leaves :hover behind on a touch screen: drop the kit's hover lift there. */
+@media (hover: none) {
+	.raised-action:not(:disabled):hover { border-color: rgb(var(--border-active)); transform: none; }
+}
+.raised-action:not(:disabled):active {
+	border-color: rgb(var(--accent));
+	background: color-mix(in srgb, rgb(var(--accent)) 18%, rgb(var(--surface-elevated)));
+	box-shadow: none;
+	transform: scale(0.96);
+}
+@media (hover: hover) {
+	.raised-action.raised-action-primary:not(:disabled):hover { background: rgb(var(--accent-fill-hover)); }
+}
+.raised-action.raised-action-primary:not(:disabled):is(:hover, :active) { border-color: rgb(var(--accent-fill)); }
+.raised-action.raised-action-primary:not(:disabled):active {
+	background: rgb(var(--accent-fill-hover));
+	box-shadow: none;
+}
+@media (pointer: coarse) {
+	.raised-action { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.raised-action { transition-duration: 0ms; }
+	.raised-action:not(:disabled):is(:hover, :active) { transform: none; }
+}

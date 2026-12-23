@@ -34,13 +34,13 @@ import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeS
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
-import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
+import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSpend, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { skillLifecycle, SKILLS_EXTENSION, type SkillSessionWriter } from "./skill-lifecycle";
 import { turnSkills } from "./skill-catalog";
 import { harnessContextFiles, type InstructionSkip, readUserGlobalInstructions, renderUserGlobalInstructions } from "./instruction-files";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
-import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SUBAGENT_ROLES, SubagentPool, subagentExtension } from "./subagents";
+import { SCOUT_TOOLS, SUBAGENT_EXTENSION, SUBAGENT_ROLES, type HarnessSubagentHost, subagentExtension } from "./subagents";
 import { systemSections, systemSectionsExtension, withdrawnProfileExtension } from "./system-sections";
 import { PROFILE_SECTION } from "./system-cut";
 import { loadProfileSection } from "../user-profile-store";
@@ -49,7 +49,7 @@ import type { HarnessToolAbortOutcome } from "../../shared/harness-conversation"
 import { contextManifest, contextSkillItems } from "./context-manifest";
 import { responseStyleInstruction, responseStyleReminder } from "../../shared/harness-response-style";
 import { holdsProfileRecords, profileReminder } from "../../shared/user-profile";
-import { branchForEdit, undoUnsentEdit } from "./edit";
+import { branchForEdit, SUBAGENT_USAGE_KIND, undoUnsentEdit } from "./edit";
 import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-tool";
 import { DISCUSSION_EXTENSION, discussionExtension, type HarnessDiscussionHost } from "./discussion-tool";
 import { askUserIdle, TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
@@ -81,8 +81,8 @@ export interface HarnessTurnHandle {
 	steer(steer: HarnessSteer): boolean;
 	/** Takes steer `id` back unless pi already drained it; synchronous, so pi's own drain can never land halfway. */
 	cancelSteer(id: string): "cancelled" | "taken";
-	/** The user's Abort of one running call, of this turn or of its live child `subagentId`; the turn goes on. */
-	abortToolCall(toolCallId: string, subagentId?: string): HarnessToolAbortOutcome;
+	/** The user's Abort of one running call; the turn goes on. */
+	abortToolCall(toolCallId: string): HarnessToolAbortOutcome;
 }
 
 /** The compaction settings an account's own pi settings may hold. */
@@ -344,7 +344,7 @@ export interface HarnessTurnHooks {
 	prepareRuntime?: (runtime: Awaited<ReturnType<PiModule["ModelRuntime"]["create"]>>) => Promise<void>;
 	/** The largest window the account's own list names for a model (GPT-6.3 Astra on ChatGPT). */
 	listedMaxWindow?: (provider: string, id: string) => number | undefined;
-	/** Shared with the turn's subagents: one live confirm open at a time. Absent: the turn makes its own. */
+	/** Shared by a conversation's runs, its subagents' too: one live confirm open at a time. Absent: the turn makes its own. */
 	confirmQueue?: ConfirmQueue;
 	/** Answers a `task_watch` call on the host; without it, or without `request.taskWatch`, the tool does not exist. */
 	callTaskWatch?: (call: HarnessTaskWatchHostCall) => Promise<HarnessTaskWatchReply>;
@@ -354,6 +354,8 @@ export interface HarnessTurnHooks {
 	callOffer?: HarnessOfferHost["call"];
 	/** Stores a `reply_in_discussion` answer on the host. */
 	replyInDiscussion?: HarnessDiscussionHost;
+	/** Starts a subagent on the host, beside this turn; without it, or in a subagent's own turn, the tool does not exist. */
+	launchSubagent?: HarnessSubagentHost;
 }
 
 /**
@@ -376,7 +378,7 @@ export function startHarnessTurn(
 	onEvent: (event: HarnessEvent) => void,
 	hooks: HarnessTurnHooks = {},
 ): HarnessTurnHandle {
-	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, callTaskWatch, askUser, callOffer, replyInDiscussion } = hooks;
+	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, callTaskWatch, askUser, callOffer, replyInDiscussion, launchSubagent } = hooks;
 	const confirmQueue = hooks.confirmQueue ?? new ConfirmQueue();
 	const startedAt = performance.now();
 	/** When the turn began, for the meter: this run, unless it goes on with an earlier one's turn. */
@@ -424,6 +426,8 @@ export function startHarnessTurn(
 	let steering: Promise<void> = Promise.resolve();
 	/** Steers sent while the session loads: pi takes them with the prompt, at the loop's first poll. */
 	const early: HarnessSteer[] = [];
+	/** Spend to keep in the session with a message, by its steer's id; the prompt's own under "". A resumed prompt is stored already, with its spend. */
+	const spends = new Map<string, HarnessSpend[]>(request.spend?.length && !request.resumeEntryId && !request.continuation && !request.planned ? [["", request.spend]] : []);
 	/** Steers the user did not type, and whether a batch parked for the user: from then on none of them reaches pi. */
 	const agentSteers = new Set<string>();
 	let waitsForUser = false;
@@ -438,7 +442,7 @@ export function startHarnessTurn(
 	let mcp: TurnMcp | null = null;
 	let discovery: ToolDiscovery | null = null;
 	// A subagent's turn starts none of its own (depth 1).
-	const children = request.subagent ? null : new SubagentPool(undefined, request.planned?.leaf);
+	const launch = request.subagent ? undefined : launchSubagent;
 	const aborts = new ToolCallAborts();
 	let subscriptions: ReadonlySet<string> = new Set();
 	let resolveDone!: (result: HarnessTurnResult) => void;
@@ -491,10 +495,8 @@ export function startHarnessTurn(
 			resolveDone(result);
 			return;
 		}
-		// The turn is over only once no child of it runs or holds a session (an abort ends the parent first).
-		const closing = Promise.all([closeSession(session, SHUTDOWN_GRACE_MS), children?.drain(SHUTDOWN_GRACE_MS)]).then(([closeError]) => {
+		const closing = closeSession(session, SHUTDOWN_GRACE_MS).then((closeError) => {
 			if (closeError) result.error ??= closeError;
-			if (children?.hung) result.childrenHung = true;
 		});
 		// A hung turn is dropped, not awaited: its session closes in the background.
 		if (outcome === "interrupted") resolveDone(result);
@@ -826,47 +828,19 @@ export function startHarnessTurn(
 					const answered = quiet.hold();
 					return askUser(call).finally(answered);
 				}) }]),
-				...(children
+				...(launch
 					? [
 							{
 								name: SUBAGENT_EXTENSION,
 								factory: subagentExtension({
-									parent: request,
-									pool: children,
+									launch: (call) => launch(call).finally(quiet.hold()),
+									parentModel: request.model,
 									parentSessionFile: () => sessionFile,
-									emit: onEvent,
-									aborts,
 									thinkingLevels: (wanted) => {
 										const known = modelRuntime.getModel(wanted.provider, wanted.id);
 										return known ? pi.getSupportedThinkingLevels(known) : undefined;
 									},
 									modelLabel: (wanted) => modelRuntime.getModel(wanted.provider, wanted.id)?.name,
-									startChild: (child, onChildEvent, source) => {
-										// Every hook, decided once: a new one fails to compile here until it says what a child gets (review 2665 D3).
-										const childHooks: { [K in keyof Required<HarnessTurnHooks>]: HarnessTurnHooks[K] } = {
-											onSession,
-											onBatch: undefined,
-											whileLoadingCode,
-											prepareRuntime,
-											listedMaxWindow: hooks.listedMaxWindow,
-											// Shared: one card open at a time across the turn and its children.
-											confirmQueue,
-											// Wrapped: the child asks through the parent's card, labelled with who is asking.
-											onConfirm: onConfirm ? (message: HarnessConfirmMessage) => {
-												if (message.type === "confirm") mark("partial");
-												onConfirm({ ...message, subagent: source });
-											} : undefined,
-											// Never: watching delegated tasks is the coordinator's own job, not a one-shot child's.
-											callTaskWatch: undefined,
-											// Never: a child's question is its answer to the parent.
-											askUser: undefined,
-											// Never: a button that speaks for the user is the user's own chat's to offer.
-											callOffer: undefined,
-											// Never: the threads belong to the conversation, and a child sees none.
-											replyInDiscussion: undefined,
-										};
-										return startHarnessTurn(pi, agentDir, child, onChildEvent, childHooks);
-									},
 								}),
 							},
 						]
@@ -1053,7 +1027,7 @@ export function startHarnessTurn(
 						mcpServers: mcp?.launches.map((launch) => launch.name) ?? [],
 						mcpProblems: tools.problems(true),
 						mcpSecrets: request.mcpSecrets ?? [],
-						subagentRoles: children ? SUBAGENT_ROLES : [],
+						subagentRoles: launch ? SUBAGENT_ROLES : [],
 						extensions: request.trustedExtensions ?? [],
 						messages: [
 							...(request.responseStyle ? [{ part: "response-style" as const, text: responseStyleInstruction(request.responseStyle) }] : []),
@@ -1129,6 +1103,8 @@ export function startHarnessTurn(
 				steerPendingPoint = true;
 				onEvent({ type: STEER_DELIVERED, steerId });
 			}
+			// pi stores the message right after this returns, in the same step: the spend is kept exactly when the results are.
+			if (event.type === "message_end" && message?.role === "user" && session) keepSpend(session, message);
 			const projected = projectSessionEvent(event as unknown as { type: string } & Record<string, unknown>);
 			if (!projected) return;
 			retries.event(projected);
@@ -1252,7 +1228,18 @@ export function startHarnessTurn(
 		else finish(aborted ? "aborted" : "settled");
 	};
 
+	/** What the subagents whose results `message` carries spent, as the session's own `usage` entries. */
+	function keepSpend(live: AgentSession, message: object): void {
+		const steerId = steerIds.get(message);
+		const key = steerId ?? "";
+		const spent = spends.get(key);
+		if (!spent) return;
+		spends.delete(key);
+		for (const { provider, model, usage } of spent) live.sessionManager.appendUsage(SUBAGENT_USAGE_KIND, provider, model, usage);
+	}
+
 	function queueSteer(live: AgentSession, steer: HarnessSteer): void {
+		if (steer.spend?.length) spends.set(steer.id, steer.spend);
 		steering = steering.then(async () => {
 			if (finished || aborted || recalled.has(steer.id)) return;
 			// Every waiting steer lands at the next step together, as typed; never pi's one-per-step default.
@@ -1325,8 +1312,6 @@ export function startHarnessTurn(
 			aborted = true;
 			cancel.abort();
 			nextStep?.();
-			// Children first, with half the grace: the parent's stop is theirs too, and it waits for them.
-			void children?.stopAll(graceMs / 2);
 			if (!session) {
 				finish("aborted");
 				return "aborted";
@@ -1358,14 +1343,13 @@ export function startHarnessTurn(
 		cancelSteer(id) {
 			return unqueueSteer(id) ? "cancelled" : "taken";
 		},
-		abortToolCall(toolCallId, subagentId) {
+		abortToolCall(toolCallId) {
 			if (finished) return "not-running";
-			if (subagentId) return children?.abortToolCall(subagentId, toolCallId) ?? "not-running";
 			return aborts.abort(toolCallId);
 		},
 		answerConfirm(answer) {
 			const now = waiting;
-			if (!now || now.confirmId !== answer.confirmId) return children?.answerConfirm(answer) ?? false;
+			if (!now || now.confirmId !== answer.confirmId) return false;
 			const same = now.argsHashes.length === answer.argsHashes.length && now.argsHashes.every((hash, index) => hash === answer.argsHashes[index]);
 			if (!same) return false;
 			now.settle(answer.run ? "run" : "deny");

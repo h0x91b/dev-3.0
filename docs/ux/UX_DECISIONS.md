@@ -43,9 +43,7 @@ else, so never compact them by deleting it.
 
 2026-10-16 — Account sign-in runs in a modal terminal, not a copied command (yaml `modal.observed`): Escape stays with the CLI, X hides, Cancel ends. Why: decisions/2026/10/16/embedded-account-login-terminal.md.
 
-## 2026-10-14 — Agent toast bursts stack as a deck
-
-Bible §5.7, yaml `surfaces.toast`: a replacing agent toast shows what it covered as a ≤2-layer deck in the stack gap plus an exact `+N earlier` tab — covered, not unread; it resets when the slot empties. Why: decisions/2026/10/14/agent-toast-burst-deck.md.
+2026-10-14 — Agent toast bursts stack as a ≤2-layer deck with an exact `+N earlier` tab (bible §5.7, yaml `surfaces.toast`). Why: decisions/2026/10/14/agent-toast-burst-deck.md.
 
 ## 2026-10-08 — The navigation palette gains three modes (projects / tasks / combined)
 
@@ -68,10 +66,6 @@ Bible §5.10 / yaml `simplify_mode`: fresh-only onboarding, calm persisted invit
 ## 2026-09-12 — Traffic terminal is an observation
 
 Bible 5.9 + yaml; `decisions/2026/09/12/traffic-terminal-snapshot-is-text.md`.
-
-2026-09-14 — Add-agent/Setup-Dev-Server hide-list corrections. Superseded 2026-09-15 by the per-control rework — bible §5.10.
-
-2026-09-14 — Simplify mode's hide-list widened to inspector power tools. Superseded 2026-09-15 — bible §5.10.
 
 2026-09-14 — Simplify mode subsumes Advanced Experience (single-boolean design). Superseded 2026-09-15 by the per-control preset rework — bible §5.10.
 
@@ -772,3 +766,4 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-22 — `Discuss inline` on a reply's text: a margin card (under the block when narrow), answers only there, Resolve folds it to a marker. Rejected: in the stream, a side panel. `margin-discussions`.
 2026-12-22 — Docked questions: also a sheet or picture choice, ≤65%. `question-sheets-and-pictures`.
 2026-12-22 — User profile: own Settings category; each agent change is one toast opening it. Rejected: a confirm queue. `profile-notice-level-scale`.
+2026-12-23 — Subagents at work: one strip docked above the composer (role, task, status; Details, Stop); an ended one leaves it for one result card in the stream. Rejected: cards that scroll away. `async-subagents`.

@@ -22,7 +22,7 @@ import { returnLostSteers } from "./lost-steers";
 import { inboxLedgerState, removeInboxMessages } from "./inbox";
 import { LEDGER_FILE, type PlannedRestart, appendLedger, harnessSessionId, latestRun, type HarnessStoppedBy, type LedgerRecord, type PromptPiece, newestLedgerPiVersion, readLedger, returnedSteers, unfinishedRuns, accountReplayBoundary, type HarnessRunRoute } from "./ledger";
 import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
-import type { HarnessConfirmMessage, HarnessEvent, HarnessSystemPart, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
+import type { HarnessConfirmMessage, HarnessEvent, HarnessSpend, HarnessSystemPart, HarnessTurnDecision, HarnessTurnRequest, HarnessTurnResult } from "./protocol";
 import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessTurnStats } from "../../shared/harness-conversation";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
@@ -30,6 +30,7 @@ import type { HarnessQuestionNote } from "./question-note";
 import { adoptLegacyQuestion } from "./questions";
 import type { HarnessOfferHost } from "./offer-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
+import type { HarnessSubagentCall, HarnessSubagentReply } from "./subagents";
 import type { HarnessTaskWatchHost } from "./task-watch-tool";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
 
@@ -115,13 +116,14 @@ export interface HarnessTaskTurn {
 	 * What the turn's opening note says about the agent's questions, decided under the lock from the ledger as it is
 	 * then: the notices it tells, and the questions an edit leaves behind. A throw starts nothing.
 	 */
-	question?: (records: LedgerRecord[]) => { note?: HarnessQuestionNote; told?: string[]; dropped?: string[]; droppedDiscussions?: string[] };
+	question?: (records: LedgerRecord[]) => { note?: HarnessQuestionNote; told?: string[]; dropped?: string[]; droppedDiscussions?: string[]; droppedSubagents?: string[]; spend?: HarnessSpend[] };
 	/** The host's answer to the turn's `ask_user` and `withdraw_question` calls. */
 	onAskUser?: (runId: string, call: HarnessAskCall) => Promise<HarnessAskReply>;
 	/** Stores what the turn's `reply_in_discussion` says. */
 	onDiscussion?: (runId: string, call: HarnessDiscussionCall) => Promise<HarnessDiscussionReply>;
-	/** The turn's numbers as it ends: recorded in its `run-end` for the view's turn footer. */
-	/** Awaited before the run-end is written: the caller may read the session once more for the final numbers. */
+	/** Starts what the turn's `subagent` call asks for, beside it, from the turn's own request. */
+	onSubagent?: (request: HarnessTurnRequest, call: HarnessSubagentCall) => Promise<HarnessSubagentReply>;
+	/** The turn's numbers as it ends: recorded in its `run-end` for the view's turn footer. Awaited before the run-end is written: the caller may read the session once more for the final numbers. */
 	stats?: () => HarnessTurnStats | undefined | Promise<HarnessTurnStats | undefined>;
 	/** Who asked the turn to stop, if anyone: recorded in its `run-end`, the one source of a held queue. */
 	stoppedBy?: () => HarnessStoppedBy | null;
@@ -282,6 +284,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(question.told?.length ? { told: question.told } : {}),
 			...(question.dropped?.length ? { droppedQuestions: question.dropped } : {}),
 			...(question.droppedDiscussions?.length ? { droppedDiscussions: question.droppedDiscussions } : {}),
+			...(question.droppedSubagents?.length ? { droppedSubagents: question.droppedSubagents } : {}),
 			...(turn.route ? { route: turn.route } : {}),
 			...(turn.modelPicked ? { modelPicked: true as const } : {}),
 		});
@@ -291,49 +294,51 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		turn.cancel?.addEventListener("abort", resume);
 		if (turn.cancel?.aborted) cancelled();
 		let observedWork = false;
+		const request: HarnessTurnRequest = {
+			runId,
+			taskId: turn.task.id,
+			cwd: turn.task.worktreePath,
+			sessionDir: dir,
+			sessionId,
+			...(checkpoint ? { checkpoint: true as const, worktreeIdentity: identity } : {}),
+			...(planned ? { planned: { ...planned, crashBoundary: previous?.boundary?.point }, retries: previous?.retries } : {}),
+			...(retry?.continuation ? { continuation: retry.continuation } : {}),
+			...(retry?.checkpoint ? { retrySince: retry.checkpoint.origin } : {}),
+			...(retry?.entryId ? { resumeEntryId: retry.entryId } : {}),
+			...(retry?.automatic ? { retries: retry.attempt } : {}),
+			prompt: retry?.continuation ? "" : turn.prompt,
+			...(!retry?.continuation && turn.images?.length ? { images: turn.images } : {}),
+			...(turn.compact ? { compact: turn.compact } : {}),
+			...(turn.edit ? { edit: turn.edit } : {}),
+			model: turn.model,
+			...(turn.thinkingLevel ? { thinkingLevel: turn.thinkingLevel } : {}),
+			...(replayBefore !== null ? { dropReplayBefore: replayBefore } : {}),
+			...(turn.contextLimits ? { contextLimits: turn.contextLimits } : {}),
+			...(turn.contextBudget ? { contextBudget: turn.contextBudget } : {}),
+			foreignCode: turn.task.foreignCode === true,
+			projectTrusted: turn.projectTrusted,
+			taskEnv: { DEV3_TASK_ID: turn.task.id, ...turn.taskEnv },
+			extensionPaths: turn.extensionPaths,
+			skillPaths: [harnessSkillsDir(turn.dev3Home)],
+			...(turn.trustedExtensions?.length ? { trustedExtensions: turn.trustedExtensions } : {}),
+			...(turn.mcp?.servers.length ? { mcpServers: turn.mcp.servers, mcpSecrets: turn.mcp.secrets } : {}),
+			...(turn.approvals ? { approvals: turn.approvals, ...(turn.liveConfirmMs ? { liveConfirmMs: turn.liveConfirmMs } : {}) } : {}),
+			...(turn.contextChoices ? { contextChoices: turn.contextChoices } : {}),
+			...(decision ? { decision } : {}),
+			appendSystemPrompt: turn.appendSystemPrompt,
+			...(turn.handoffSummary ? { handoffSummary: turn.handoffSummary } : {}),
+			...(turn.responseStyle ? { responseStyle: turn.responseStyle } : {}),
+			...(turn.progress ? { progress: turn.progress } : {}),
+			...(turn.progressReminders === false ? { progressReminders: false as const } : {}),
+			...(question.note ? { questionNote: question.note } : {}),
+			...(turn.taskWatch ? { taskWatch: { digest: true } } : {}),
+			...(turn.messageOffers && !turn.task.foreignCode ? { messageOffers: true as const } : {}),
+			defaultTools: turn.defaultTools,
+			newestLedgerPiVersion: newestLedgerPiVersion(records),
+			...(question.spend?.length ? { spend: question.spend } : {}),
+		};
 		const dispatch = () => turn.worker.runTurn(
-			{
-				runId,
-				taskId: turn.task.id,
-				cwd: turn.task.worktreePath,
-				sessionDir: dir,
-				sessionId,
-				...(checkpoint ? { checkpoint: true as const, worktreeIdentity: identity } : {}),
-				...(planned ? { planned: { ...planned, crashBoundary: previous?.boundary?.point }, retries: previous?.retries } : {}),
-				...(retry?.continuation ? { continuation: retry.continuation } : {}),
-				...(retry?.checkpoint ? { retrySince: retry.checkpoint.origin } : {}),
-				...(retry?.entryId ? { resumeEntryId: retry.entryId } : {}),
-				...(retry?.automatic ? { retries: retry.attempt } : {}),
-				prompt: retry?.continuation ? "" : turn.prompt,
-				...(!retry?.continuation && turn.images?.length ? { images: turn.images } : {}),
-				...(turn.compact ? { compact: turn.compact } : {}),
-				...(turn.edit ? { edit: turn.edit } : {}),
-				model: turn.model,
-				...(turn.thinkingLevel ? { thinkingLevel: turn.thinkingLevel } : {}),
-				...(replayBefore !== null ? { dropReplayBefore: replayBefore } : {}),
-				...(turn.contextLimits ? { contextLimits: turn.contextLimits } : {}),
-				...(turn.contextBudget ? { contextBudget: turn.contextBudget } : {}),
-				foreignCode: turn.task.foreignCode === true,
-				projectTrusted: turn.projectTrusted,
-				taskEnv: { DEV3_TASK_ID: turn.task.id, ...turn.taskEnv },
-				extensionPaths: turn.extensionPaths,
-				skillPaths: [harnessSkillsDir(turn.dev3Home)],
-				...(turn.trustedExtensions?.length ? { trustedExtensions: turn.trustedExtensions } : {}),
-				...(turn.mcp?.servers.length ? { mcpServers: turn.mcp.servers, mcpSecrets: turn.mcp.secrets } : {}),
-				...(turn.approvals ? { approvals: turn.approvals, ...(turn.liveConfirmMs ? { liveConfirmMs: turn.liveConfirmMs } : {}) } : {}),
-				...(turn.contextChoices ? { contextChoices: turn.contextChoices } : {}),
-				...(decision ? { decision } : {}),
-				appendSystemPrompt: turn.appendSystemPrompt,
-				...(turn.handoffSummary ? { handoffSummary: turn.handoffSummary } : {}),
-				...(turn.responseStyle ? { responseStyle: turn.responseStyle } : {}),
-				...(turn.progress ? { progress: turn.progress } : {}),
-				...(turn.progressReminders === false ? { progressReminders: false as const } : {}),
-				...(question.note ? { questionNote: question.note } : {}),
-				...(turn.taskWatch ? { taskWatch: { digest: true } } : {}),
-				...(turn.messageOffers && !turn.task.foreignCode ? { messageOffers: true as const } : {}),
-				defaultTools: turn.defaultTools,
-				newestLedgerPiVersion: newestLedgerPiVersion(records),
-			},
+			request,
 			(event) => {
 				if (event.type === "tool_execution_start" || (event.type === "message_update" && (event.assistantMessageEvent as { delta?: string })?.delta)) observedWork = true;
 				turn.onEvent?.(event);
@@ -372,6 +377,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			turn.onAskUser ? (call) => turn.onAskUser!(runId, call) : undefined,
 			turn.messageOffers?.call,
 			turn.onDiscussion ? (call) => turn.onDiscussion!(runId, call) : undefined,
+			turn.onSubagent ? (call) => turn.onSubagent!(request, call) : undefined,
 		);
 		const delay = retry?.automatic && retry.due ? Math.max(0, retry.due - Date.now()) : 0;
 		const delayed = delay && retry && turn.cancel ? { attempt: retry.attempt, due: retry.due, signal: turn.cancel } : null;
