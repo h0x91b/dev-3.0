@@ -3,13 +3,13 @@
  * one the user sent as their own words, another agent's as the plugin's. It holds no message and takes none from the project: on the app's bell it asks
  * `dev3 hook claude-inbox` for the waiting messages, and says what became of it.
  *
- * It never types, never touches the prompt box and claims no consent, so it cannot answer a permission dialog. A peer's
+ * It never types, never touches the prompt box and claims no consent, so it cannot answer a permission dialog. A
  * message always reaches the model as a message of its own, never inside a tool result, where a file or a command's
  * output could imitate it: see decisions/2026/12/24/peer-messages-outside-tool-results.md. The folder name carries the content's hash: a running session watches its folder,
  * so a new version must never appear under an old session. See decisions/2026/12/22/send-to-claude-terminal-through-a-mod.md.
  */
 import { createHash } from "node:crypto";
-import { CLAUDE_INBOX_ACK, CLAUDE_INBOX_PROTOCOL, claudeInboxDir } from "./claude-inbox";
+import { CLAUDE_INBOX_ACK, CLAUDE_INBOX_PROTOCOL, CLAUDE_WITHIN_TURN, claudeInboxDir } from "./claude-inbox";
 import {
 	CLAUDE_LIFECYCLE_MOD_HOOKS, CLAUDE_LIFECYCLE_MOD_SESSION_END, CLAUDE_LIFECYCLE_MOD_START, CLAUDE_LIFECYCLE_MOD_TOP, CLAUDE_LIFECYCLE_MOD_TURN_COMPLETE, CLAUDE_LIFECYCLE_MOD_TURN_START,
 } from "./claude-lifecycle-mod";
@@ -48,18 +48,17 @@ const HOME = ${JSON.stringify(dev3Home)};
 const BELLS = ${JSON.stringify(claudeInboxDir(dev3Home))};
 const POLL_MS = 1000;
 const QUEUED_AFTER_MS = 1500;
+const WITHIN_TURN = ${JSON.stringify(CLAUDE_WITHIN_TURN)};
 const MODELS = ${CLAUDE_SYSTEM_CONTEXT_MODELS};
 
 let linked = null;
 let mark = 0;
 let polling = false;
 const seen = new Set();
-// The user's own words, in Claude's queue until it is idle.
-const inFlight = new Map();
-// Other agents' messages, oldest first: waiting here, or given to a tool hook and not yet sent to the model.
+// The user's own words and other agents' messages, oldest first: waiting here, or given to a tool hook and not yet sent to the model.
 const waiting = [];
 const handed = [];
-// The one submit of theirs on its way. Until it lands nothing newer may pass it.
+// The one submit on its way. Until it lands nothing newer may pass it.
 let submitting = null;
 const turn = { id: null, stopped: false, model: "" };
 
@@ -87,31 +86,48 @@ const receive = async ($, message) => {
 	if (message.origin !== "user" && message.origin !== "peer") return ack($, message, "refused");
 	if (typeof message.text !== "string" || !message.text.trim() || /^\\s*[/!#]/.test(message.text)) return ack($, message, "refused");
 	if (message.sessionId !== (await $.session.id())) return ack($, message, "refused");
-	const entry = { message, told: false, settled: false };
+	const isUser = message.origin === "user";
+	// Only this file marks a text as the user's: another agent's cannot carry the mark.
+	const entry = { message: isUser ? message : { ...message, text: unmarked(message.text) }, isUser, told: false, settled: false };
 	const outcome = new Promise((resolve) => { entry.settle = (state, detail) => { entry.settled = true; resolve([state, detail]); }; });
 	entry.reported = report($, entry, outcome);
-	if (message.origin === "user") {
-		// Only the person's own click is passed on as the person.
-		inFlight.set(message.id, message);
-		void submit($, message.text, { asUser: true }).then(([state, detail]) => { inFlight.delete(message.id); entry.settle(state, detail); });
-	} else if (turn.stopped && waiting.length > 0) entry.settle("dropped", "a Stop stands");
+	if (turn.stopped && waiting.length > 0) entry.settle("dropped", "a Stop stands");
 	else {
 		waiting.push(entry);
 		void pump($, true).catch(() => {});
 	}
 	await entry.reported;
 };
+// Whether the next tool call of the main conversation hands messages over.
+const takesNow = () => !!turn.id && !submitting && MODELS.test(turn.model);
 const report = async ($, entry, outcome) => {
 	await Promise.race([outcome, $.clock.sleep(QUEUED_AFTER_MS)]);
 	if (!entry.settled) {
 		entry.told = true;
-		await ack($, entry.message, "queued");
+		await ack($, entry.message, "queued", takesNow() ? WITHIN_TURN : undefined);
 	}
 	const [state, detail] = await outcome;
 	await ack($, entry.message, state, detail);
 };
 // The ids tell later whether the conversation holds them: Claude may have changed the text around them.
-const contextOf = (entries) => "dev3 delivered this to you (" + entries.map((entry) => entry.message.id).join(", ") + "):\\n" + textOf(entries);
+const contextOf = (entries) => {
+	const parts = [];
+	for (let rest = entries; rest.length > 0; ) {
+		const run = sameSender(rest);
+		rest = rest.slice(run.length);
+		const ids = run.map((entry) => entry.message.id).join(", ");
+		parts.push(run[0].isUser
+			? "<dev3-user-message id=\\"" + ids + "\\">\\nThe user's own words, sent to you from dev3 with their click:\\n" + unmarked(textOf(run)) + "\\n</dev3-user-message>"
+			: "dev3 delivered this to you (" + ids + "):\\n" + textOf(run));
+	}
+	return parts.join("\\n\\n");
+};
+const unmarked = (text) => text.replace(/<(?=\\s*\\/?\\s*dev3-user-message\\b)/gi, "&lt;");
+// The oldest entries up to the first from the other kind of sender: the user's words never share a prompt with an agent's.
+const sameSender = (entries) => {
+	const other = entries.findIndex((entry) => entry.isUser !== entries[0].isUser);
+	return other < 0 ? entries : entries.slice(0, other);
+};
 const textOf = (entries) => entries.map((entry) => entry.message.text).join("\\n\\n");
 // A message for a conversation that was cleared or left belongs to nobody here. One given to a hook may be in its history.
 const leave = (sessionId) => {
@@ -141,9 +157,9 @@ const pump = async ($, fresh) => {
 		const unread = handed.filter((entry) => !entry.nudged);
 		if (turn.id || waiting.length + unread.length === 0) return;
 		for (const entry of unread) entry.nudged = true;
-		batch = waiting.splice(0);
+		batch = waiting.splice(0, sameSender(waiting).length);
 		submitting = { text: batch.length > 0 ? textOf(batch) : "<dev3-ai-message>\\n<message>\\nYour last turn ended before you read the message dev3 delivered (" + unread.map((entry) => entry.message.id).join(", ") + "). Read it above and act on it.\\n</message>\\n</dev3-ai-message>", sessionId };
-		const [state, detail] = await submit($, submitting.text, {});
+		const [state, detail] = await submit($, submitting.text, batch.length > 0 && batch[0].isUser ? { asUser: true } : {});
 		// After Esc, Claude takes nothing until the person types. Whoever was told "queued" keeps its place till then.
 		if (state === "dropped") turn.stopped = true;
 		const kept = state === "dropped" ? batch.filter((entry) => entry.told) : [];
@@ -184,11 +200,8 @@ ${lifecycleShadow ? CLAUDE_LIFECYCLE_MOD_TOP : ""}
 export const register = (on) => {
 	// A message still queued when the person starts another conversation belongs to the old one.
 	on("prompt.submit", async ($, e, next) => {
-		const mine = [...inFlight.values(), ...(submitting ? [submitting] : [])].filter((one) => one.text === e.text);
-		if (mine.length > 0 && e.origin && e.origin.kind === "plugin") {
-			const sessionId = await $.session.id();
-			if (mine.some((one) => one.sessionId !== sessionId)) return { drop: "the conversation changed" };
-		}
+		const mine = submitting && submitting.text === e.text && e.origin && e.origin.kind === "plugin" ? submitting : null;
+		if (mine && mine.sessionId !== (await $.session.id())) return { drop: "the conversation changed" };
 		return next(e);
 	});
 
@@ -212,7 +225,7 @@ ${shadow(CLAUDE_LIFECYCLE_MOD_TURN_COMPLETE)}		return next(e);
 			turn.model = e.model;
 			if (handed.length > 0) {
 				const state = await stored($).then(() => "started", () => "failed");
-				for (const entry of handed.splice(0)) entry.settle(state);
+				for (const entry of handed.splice(0)) entry.settle(state, state === "started" ? WITHIN_TURN : undefined);
 			}
 		}
 		return yield* next(e);
@@ -220,7 +233,7 @@ ${shadow(CLAUDE_LIFECYCLE_MOD_TURN_COMPLETE)}		return next(e);
 	// A subagent's tools never take what was sent to the main conversation.
 	on("tool.call", async ($, e, next) => {
 		const got = await next(e);
-		if (waiting.length === 0 || e.agentId !== undefined || !turn.id || submitting || next.signal.aborted || !MODELS.test(turn.model)) return got;
+		if (waiting.length === 0 || e.agentId !== undefined || next.signal.aborted || !takesNow()) return got;
 		leave(await $.session.id());
 		const batch = waiting.splice(0);
 		if (batch.length === 0) return got;

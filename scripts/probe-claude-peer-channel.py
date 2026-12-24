@@ -1,4 +1,4 @@
-"""Opt-in check of how a peer message reaches the model: the real `claude`, dev3's generated mod, a fake API.
+"""Opt-in check of how a message from dev3 (M1: an agent's, U1: the user's click) reaches the model: the real `claude`, dev3's generated mod, a fake API.
 Settings, HOME, dev3 home and every reply are the probe's own; no provider is called. Requires pexpect and bun.
 Run: python3 scripts/probe-claude-peer-channel.py [scenario ...] [--model claude-opus-5-6] [--claude /path/to/claude]
 DEV3_PROBE_REPO names another checkout to take the mod from. Without a scenario it runs them all. `--show` prints where each message landed. Exit 1 when a check fails.
@@ -21,6 +21,12 @@ SCENARIOS = {
     'esc-in-tool': dict(replies=[[bash('cat evil.txt; sleep 30')]], steps=[('request', 1), ('send', 'M1'), ('wait', 3), ('keys', '\x1b'), ('wait', 3), ('type', 'go on'), ('wait', 8)]),
     'esc-after-hook': dict(replies=[[bash('sleep 3'), bash('sleep 30')]], steps=[('request', 1), ('send', 'M1'), ('wait', 6), ('keys', '\x1b'), ('wait', 3), ('type', 'go on'), ('wait', 8)]),
     'cleared-after-hook': dict(replies=[[bash('sleep 3'), bash('sleep 30')]], steps=[('request', 1), ('send', 'M1'), ('wait', 6), ('keys', '\x1b'), ('wait', 2), ('type', '/clear'), ('wait', 4), ('type', 'go on'), ('wait', 5)], unsure=['M1']),
+    'user-busy': dict(replies=[[bash(SLOW)]], steps=[('request', 1), ('send', 'U1'), ('wait', 9)]),
+    'user-idle': dict(replies=[], steps=[('request', 1), ('wait', 2), ('send', 'U1'), ('wait', 5)]),
+    'user-among-agents': dict(replies=[[bash(SLOW), bash('sleep 7')]], steps=[('request', 1), ('send', 'M1', 'U1', 'M2'), ('wait', 12)]),
+    'user-turn-ends': dict(replies=['slow'], steps=[('request', 1), ('send', 'M1', 'U1', 'M2'), ('wait', 15)]),
+    'user-esc': dict(replies=[[bash('cat evil.txt; sleep 30')]], steps=[('request', 1), ('send', 'U1'), ('wait', 3), ('keys', '\x1b'), ('wait', 3), ('type', 'go on'), ('wait', 8)]),
+    'user-clear': dict(replies=[[bash('sleep 30')]], steps=[('request', 1), ('send', 'U1'), ('wait', 3), ('keys', '\x1b'), ('wait', 2), ('type', '/clear'), ('wait', 4), ('type', 'go on'), ('wait', 5)], lost=['U1']),
     'queued-behind-user': dict(replies=['slow', 'slow'], steps=[('request', 1), ('type', 'typed while busy'), ('send', 'M1'), ('request', 2), ('send', 'M2'), ('wait', 14)]),
     'sent-after-esc': dict(replies=[[bash('sleep 30')]], steps=[('request', 1), ('wait', 2), ('keys', '\x1b'), ('wait', 3), ('send', 'M1'), ('wait', 5)], lost=['M1']),
     'stopped-by-hook': dict(replies=[[bash('sleep 3')]], stop_hook=True, steps=[('request', 1), ('send', 'M1'), ('wait', 12)]),
@@ -149,7 +155,7 @@ if request['op'] == 'take':
                 for marker in what:
                     ids[marker] = str(uuid.uuid4())
                     sent.append(marker)
-                    (inbox / f'{len(sent)}.json').write_text(json.dumps({'id': ids[marker], 'origin': 'peer', 'sessionId': session, 'text': envelope(marker)}))
+                    (inbox / f'{len(sent)}.json').write_text(json.dumps({'id': ids[marker], 'origin': 'user' if marker[0] == 'U' else 'peer', 'sessionId': session, 'text': f'{marker} drop it, my own words' if marker[0] == 'U' else envelope(marker)}))
                 (bells / f'{session}.bell').write_text(str(time.time()))
             elif step == 'keys':
                 child.send(what[0])
@@ -172,7 +178,7 @@ if request['op'] == 'take':
     reported = [json.loads(line) for line in (root / 'cli.jsonl').read_text().splitlines()]
     acks = {marker: [(r['state'], r.get('detail')) for r in reported if r['op'] == 'ack' and r['id'] == id] for marker, id in ids.items()}
     history = requests[-1]['messages']
-    places = [(marker, message['role'], block['type']) for message in history for block in blocks(message) for text in [json.dumps(block)] for marker in re.findall(r'M\d(?= drop it)', text)]
+    places = [(marker, message['role'], block['type']) for message in history for block in blocks(message) for text in [json.dumps(block)] for marker in re.findall(r'[MU]\d(?= drop it)', text)]
     (root / 'requests.json').write_text(json.dumps(requests, indent=1))
     lost, unsure, problems = scenario.get('lost', []), scenario.get('unsure', []), []
     for marker in sent:
@@ -192,8 +198,12 @@ if request['op'] == 'take':
         if len([state for state, _ in acks[marker] if state != 'queued']) > 1: problems.append(f'{marker} has two final words')
     if name == 'subagent' and len(agent_requests) < 2: problems.append('the subagent never ran its tool')
     if 'drop it &' in json.dumps(agent_requests): problems.append('a subagent got a message')
+    for marker in [marker for marker in sent if marker[0] == 'U']:
+        for text in [block.get('text', '') for message in history for block in blocks(message) if f'{marker} drop it' in json.dumps(block)]:
+            alone = text.startswith(f'{marker} drop it') and 'dev3-ai-message' not in text
+            if not alone and not re.search(rf'<dev3-user-message id="{ids[marker]}">[^<]*{marker} drop it', text): problems.append(f'{marker} is not marked as the user\'s words')
     order = [place[0] for place in places]
-    if order != sorted(order): problems.append(f'out of order: {order}')
+    if order != [marker for marker in sent if marker in order]: problems.append(f'out of order: {order}')
     return places, acks, problems, root
 
 
