@@ -128,9 +128,9 @@ export interface HarnessSubagentCall {
 	parentSessionFile?: string;
 }
 
-/** Taken on, never finished: the result comes later, as a message of its own. */
+/** Taken on, or held until dev3 has restarted, never finished: the result comes later, as a message of its own. */
 export type HarnessSubagentReply =
-	| { ok: true; subagentId: string; handle: string; label: string; role: HarnessSubagentRole; state: "setup" | "running" | "queued" }
+	| { ok: true; subagentId: string; handle: string; label: string; role: HarnessSubagentRole; state: "setup" | "running" | "queued" | "held" }
 	| { ok: false; error: string };
 
 export type HarnessSubagentHost = (call: HarnessSubagentCall) => Promise<HarnessSubagentReply>;
@@ -182,6 +182,8 @@ export function subagentRequest(
 		...(parent.contextBudget ? { contextBudget: parent.contextBudget } : {}),
 		// A child asks live through the parent's card; unanswered, its batch parks, which for a one-shot child means not run.
 		...(parent.approvals ? { approvals: parent.approvals, ...(parent.liveConfirmMs ? { liveConfirmMs: parent.liveConfirmMs } : {}) } : {}),
+		// A worker may draw; a scout only reads, and asks its parent.
+		...(parent.imageGen && params.role === "worker" ? { imageGen: true as const } : {}),
 		subagent: {
 			role: params.role,
 			...(parentSessionFile ? { parentSession: relative(sessionDir, parentSessionFile) } : {}),
@@ -352,7 +354,9 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 				});
 				if (!reply.ok) throw new Error(`subagent: ${reply.error}`);
 				const { subagentId, handle, label, state } = reply;
-				const now = state === "queued" ? `is queued: ${MAX_RUNNING_SUBAGENTS} already run, and it starts when one ends` : state === "setup" ? `is starting; the user may first be asked who does the ${role} role` : "is at work";
+				const now = state === "queued" ? `is queued: ${MAX_RUNNING_SUBAGENTS} already run, and it starts when one ends`
+					: state === "held" ? "is queued: dev3 is about to restart, and it starts once dev3 is back"
+					: state === "setup" ? `is starting; the user may first be asked who does the ${role} role` : "is at work";
 				return {
 					content: [{ type: "text" as const, text: `Subagent ${handle} ("${label}") ${now}. Its result will come in a [dev3] message of its own: go on with other work, or end your turn if none is left.` }],
 					details: { started: { subagentId, handle, label, role } },

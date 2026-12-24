@@ -3,11 +3,14 @@
  *
  *   bun contract-driver.ts <scenario> <chunkPath> <workDir>   → <workDir>/result.json
  *
+ * Imported instead of run, by `in-memory.ts`, it leaves the scenario to `observeScenario()`.
+ *
  * The vitest process is Node, and the harness is Bun Worker code, so `harness-contract.test.ts`
  * spawns this script per scenario and asserts on what it prints. Every scenario runs real pi
  * turns, through the real worker and the built chunk, against `fake-openai.ts`: no credentials,
  * no network, an isolated agent dir, and nothing under `~/.pi`.
  */
+import "./exit-with-parent";
 import type { HarnessContextBudget } from "../../../../shared/harness-context-budget";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -21,11 +24,12 @@ import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPoli
 import { wrapReminderMessage } from "../../../../shared/agent-message-envelope";
 import { type Dev3Mode, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK } from "../../../../shared/dev3-agent";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
+import { HARNESS_UI_BLOCKS_SKILL_CONTENT, HARNESS_UI_BLOCKS_SKILL_NAME } from "../../../../shared/harness-ui-blocks-skill";
 import { worktreeIdentity } from "../../continuation";
 import { appendLedger, readLedger } from "../../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../../lock";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, type HarnessWorkerStats, CONTEXT_MANIFEST_EVENT, CONTEXT_SKILLS_EVENT } from "../../protocol";
-import type { HarnessContextManifest } from "../../../../shared/harness-context";
+import type { HarnessContextItem, HarnessContextManifest } from "../../../../shared/harness-context";
 import { type HarnessContextChange, type HarnessContextChoices, type HarnessSkillChoice, NO_CONTEXT_CHOICES, pendingContextChoices, pendingCount } from "../../../../shared/harness-context-choices";
 import { runHarnessTaskTurn } from "../../run-turn";
 import { harnessSessionId } from "../../ledger";
@@ -38,12 +42,13 @@ import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
 import { harnessSkillCatalog, harnessSkillRows } from "../../skill-catalog";
 import { buildSkillTree, writeSkill } from "./skill-tree";
 import { argsHash } from "../../approvals";
-import { findHarnessSessionFile, readHarnessTranscript, readHarnessUsage } from "../../transcript";
+import { readHarnessUsage } from "../../session-usage";
+import { findHarnessSessionFile, readHarnessTranscript } from "../../transcript";
 import { readSessionHeaderVersion } from "../../versions";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
 import { DEV3_HOME } from "../../../paths";
 import { editUserProfile, loadProfileSection, loadUserProfile } from "../../../user-profile-store";
-import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
+import type { HarnessConversation, HarnessConversationEvent } from "../../../../shared/harness-conversation";
 import type { HarnessTurnChange } from "../../board";
 import type { HarnessAskCall, HarnessAskReply } from "../../ask-user";
 import { type ConversationDeps, HarnessConversations } from "../../conversation";
@@ -52,9 +57,10 @@ import { HarnessSignIns } from "../../sign-in";
 import { createHarnessAccountDir, defaultHarnessAccountsRoot, harnessAccountDefaultModel, harnessAccountDir, harnessComposerAccounts, listHarnessAccounts, registerHarnessAccount, removeHarnessAccount, setDefaultHarnessAccount } from "../../accounts";
 import { _setHarnessAutoDeps, isHarnessAccountRefused, noteHarnessAccountRefused, pickHarnessAutoAccount, releaseHarnessAutoReservation } from "../../auto-account";
 import { forgetUsageReadings, readUsageReadings, usageSink } from "../../usage-readings";
+import { RestartGate } from "../../../restart-gate";
 import { routeDev3Launch } from "../../../dev3-launch-accounts";
-import type { HarnessSignInState } from "../../../../shared/harness-accounts";
-import { BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_ASK_QUESTION, FAKE_BIG_FILE, FAKE_CHUNKS_FILE, FAKE_COMPACT_SLOW_INSTRUCTIONS, FAKE_IMAGE_REFUSAL, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { type HarnessSignInState, type PaymentKind, paymentNow } from "../../../../shared/harness-accounts";
+import { FAKE_ABORT_LONG_COMMAND, BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_ASK_QUESTION, FAKE_BIG_FILE, FAKE_CHUNKS_FILE, FAKE_COMPACT_SLOW_INSTRUCTIONS, FAKE_IMAGE_REFUSAL, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import { type FakeModelList, startFakeAnthropic } from "./fake-anthropic";
 import { JUMP_FILE, startFakeChatgpt } from "./fake-chatgpt";
 import { providerAuthScenario } from "./provider-auth-scenario";
@@ -76,8 +82,10 @@ import type { TaskWatchItem } from "../../../../shared/task-watch-attention";
 const [scenario, chunkPath, workDir] = process.argv.slice(2);
 // The driver plays the dev3 host, as configureHarnessRuntime marks it at boot.
 markDev3HostThread();
-const WORKER_PATH = resolve(import.meta.dir, "../../../workers/harness-worker.ts");
-const EXTENSIONS = resolve(import.meta.dir, "extensions");
+const WORKER_SOURCE = resolve(import.meta.dirname, "../../../workers/harness-worker.ts");
+// As a process it must stay on this machine; `in-memory.ts` has no way out of its own.
+const WORKER_PATH = import.meta.main ? resolve(import.meta.dirname, "loopback-worker.ts") : WORKER_SOURCE;
+const EXTENSIONS = resolve(import.meta.dirname, "extensions");
 const WORKTREE_CONTEXT_MARKER = "CONTRACT-WORKTREE-AGENTS-MD";
 const GLOBAL_SENTINEL = "CONTRACT-USER-GLOBAL-AGENTS-MD";
 const PROJECT_SENTINEL = "CONTRACT-PROJECT-AGENTS-MD";
@@ -130,7 +138,7 @@ function spawnWorker(
 
 /** The same worker and chunk as the other scenarios, where `configureHarnessRuntime(workDir)` looks for them. */
 function linkHostRuntime(): void {
-	for (const [file, source] of [["workers/harness-worker.js", WORKER_PATH], ["harness/pi-sdk.js", chunkPath]]) {
+	for (const [file, source] of [["workers/harness-worker.js", WORKER_SOURCE], ["harness/pi-sdk.js", chunkPath]]) {
 		const path = join(workDir, file);
 		mkdirSync(dirname(path), { recursive: true });
 		writeFileSync(path, `export * from ${JSON.stringify(pathToFileURL(source).href)};\n`);
@@ -167,6 +175,8 @@ interface TurnObservation {
 	childEvents: HarnessConversationEvent[];
 	/** Every context list the turn sent, as it crossed the wire. */
 	manifests: unknown[];
+	/** Every event type the host had when the first context list came. */
+	beforeManifest: string[];
 	/** Every newer skills list it sent after that. */
 	skills: unknown[];
 	/** `settledAfterMs`: from the request landing at the fake to the turn's result, both on this thread's clock. */
@@ -198,14 +208,17 @@ async function waitFor(condition: () => boolean, what: string, timeoutMs = 60_00
 	}
 }
 
+/** What keeps this process on this machine (`loopback-gate.ts`), for one started with an environment of its own. */
+const gateEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(BUN_OPTIONS|\w+_PROXY)$/i.test(name)));
+
 /** Runs `script` once per phase, each a dev3 process of its own on the scenario's disposable home; what each wrote, by phase. */
 async function hostPhases(script: string, phases: string[]): Promise<Record<string, unknown>> {
 	const home = process.env.HOME as string;
-	const env = { PATH: process.env.PATH, HOME: home, DEV3_HOME: join(home, ".dev3.0"), TMPDIR: join(workDir, "tmp"), DEV3_TEST_ROOT: join(workDir, "dev3") };
+	const env = { PATH: process.env.PATH, HOME: home, DEV3_HOME: join(home, ".dev3.0"), TMPDIR: join(workDir, "tmp"), DEV3_TEST_ROOT: join(workDir, "dev3"), ...gateEnv() };
 	for (const dir of [env.DEV3_HOME, env.TMPDIR, env.DEV3_TEST_ROOT, join(workDir, "project")]) mkdirSync(dir, { recursive: true });
 	const written: Record<string, unknown> = {};
 	for (const phase of phases) {
-		const child = spawnChild(process.execPath, [join(import.meta.dir, script), chunkPath, workDir, phase], { cwd: workDir, env, stdio: ["ignore", "ignore", "inherit"] });
+		const child = spawnChild(process.execPath, [join(import.meta.dirname, script), chunkPath, workDir, phase], { cwd: workDir, env, stdio: ["ignore", "ignore", "inherit"] });
 		const code = await new Promise((done) => child.on("close", done));
 		if (code !== 0) throw new Error(`${phase} exited ${code}`);
 		written[phase] = JSON.parse(readFileSync(join(workDir, `${phase}.json`), "utf8"));
@@ -218,7 +231,7 @@ function childHost(worker: HarnessAccountWorker, req: HarnessTurnRequest) {
 	const events: HarnessConversationEvent[] = [];
 	const desk = new SubagentDesk({ push: (event) => events.push(event), now: Date.now, liveConfirmMs: () => req.liveConfirmMs ?? 0 });
 	const chat: SubagentChat = {
-		projectId: "project", key: req.runId, dir: req.sessionDir, lease: () => ({ release: () => {} }),
+		projectId: "project", key: req.runId, dir: req.sessionDir, lease: () => ({ release: () => {} }), restarting: () => false, afterRestart: () => {},
 		changed: () => {}, confirm: () => {}, ended: async () => {}, subscription: () => false,
 	};
 	// The user's choice for each `spawn` word of the prompt: `<model>[:<role>][@<effort>]`, a bare model being the fake's.
@@ -254,12 +267,13 @@ async function observe(
 	const toolResults: string[] = [];
 	const children = childHost(worker, req);
 	const manifests: unknown[] = [];
+	const beforeManifest: string[] = [];
 	const skills: unknown[] = [];
 	const startedAt = performance.now();
 	const onEvent = (event: HarnessEvent) => {
 		events[event.type] = (events[event.type] ?? 0) + 1;
 		firstEventAtMs[event.type] ??= Math.round(performance.now() - startedAt);
-		if (event.type === CONTEXT_MANIFEST_EVENT) manifests.push(event.manifest);
+		if (event.type === CONTEXT_MANIFEST_EVENT && manifests.push(event.manifest) === 1) beforeManifest.push(...Object.keys(events));
 		if (event.type === CONTEXT_SKILLS_EVENT) skills.push(event.items);
 		if (event.type === "tool_execution_end") {
 			const content = ((event.result as { content?: { type: string; text?: string }[] })?.content ?? [])
@@ -285,7 +299,7 @@ async function observe(
 		raw: r.raw,
 		settledAfterMs: Math.round(settledAt - r.receivedAt),
 	}));
-	return { result, hostElapsedMs, events, firstEventAtMs, toolResults, children: children.ended(), childEvents: children.events, manifests, skills, requests };
+	return { result, hostElapsedMs, events, firstEventAtMs, toolResults, children: children.ended(), childEvents: children.events, manifests, beforeManifest, skills, requests };
 }
 
 /** An installed agent part as the host hands it to a turn: its bytes in a file named by their hash (H5b-2). */
@@ -354,7 +368,7 @@ function systemSections(system: readonly string[]): Record<string, { versions: n
 	return Object.fromEntries([...versions].map(([name, sizes]) => [name, { versions: sizes.length, active: sizes[sizes.length - 1], historical: sizes.slice(0, -1).reduce((sum, size) => sum + size, 0) }]));
 }
 
-type AskStep = string | { calls: { name: string; args: unknown }[] } | { text: string } | null;
+type AskStep = string | { calls: { name: string; args: unknown }[] } | { text: string; hang?: true } | { status: number } | null;
 type SaidMessage = { role: string; text: string };
 
 /** The real conversation host and worker on a fake provider that follows a script, one per case. */
@@ -434,6 +448,8 @@ const holdFor = (file: string) => `for i in {1..600}; do [ -f ${file} ] && break
 const scenarios: Record<string, () => Promise<unknown>> = {
 	/** What a rejected, refused or throttled sign-in does to a turn, a model list and the chat (`provider-auth.ts`). */
 	"provider-auth": () => providerAuthScenario({ workDir, worktree, chunkPath, spawnWorker: (dir, env, workerPath) => spawnWorker(env, {}, undefined, workerPath, dir) }),
+	/** One case on real sockets: how Bun reports an upgrade the provider refused, which `in-memory.ts` only imitates. */
+	"provider-auth-wire": () => providerAuthScenario({ workDir, worktree, chunkPath, spawnWorker: (dir, env, workerPath) => spawnWorker(env, {}, undefined, workerPath, dir) }, "early"),
 	/**
 	 * MCP v1 (`decisions/2026/12/21/harness-mcp-servers.md`): approved servers from dev3's own list, local fixtures only.
 	 * Sentinels sit in every env a server must not see (the account's keys, the user's shell, dev3's identity) and in
@@ -452,7 +468,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			name,
 			transport: "stdio",
 			command: process.execPath,
-			args: [resolve(import.meta.dir, "mcp-stdio-server.ts"), ...extra],
+			args: [resolve(import.meta.dirname, "mcp-stdio-server.ts"), ...extra],
 			env: [
 				{ name: "MCP_FIXTURE_REPORT", value: report },
 				{ name: "MCP_FIXTURE_TOKEN", value: "${FIXTURE_SECRET}" },
@@ -688,7 +704,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		// The first search is right even when a server is slow, and the first request does not wait for it.
 		const slow = await turn("slow", "translate", [[search("translate a text")]], { mcpServers: launches("slow", "tracker") });
 		const foreign = await turn("foreign", "theirs", [], { foreignCode: true });
-		const evolving: HarnessMcpLaunch = { name: "evolving", transport: "stdio", command: process.execPath, args: [resolve(import.meta.dir, "mcp-stdio-server.ts"), "--evolving"], cwd: process.env.HOME as string, env: { PATH: process.env.PATH ?? "" }, approval: "evolving-1" };
+		const evolving: HarnessMcpLaunch = { name: "evolving", transport: "stdio", command: process.execPath, args: [resolve(import.meta.dirname, "mcp-stdio-server.ts"), "--evolving"], cwd: process.env.HOME as string, env: { PATH: process.env.PATH ?? "" }, approval: "evolving-1" };
 		const evolved = await turn("evolved", "it changes", [[search("echo", "fixture")], [load("mcp__evolving__whoami")], [call("mcp__evolving__whoami")], [{ name: "bash", args: { command: "sleep 0.5" } }], [load("mcp__evolving__echo")], [call("mcp__evolving__echo", { text: "a", loud: true })]], { mcpServers: [evolving] });
 		await worker.terminate();
 		catalog.stop();
@@ -1392,7 +1408,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const claude = startFakeAnthropic();
 		setOwnHarnessEnabled(true);
 		configureHarnessRuntime(workDir);
-		const handoff = async (list: FakeModelList, model?: string) => {
+		const handoff = async (list: FakeModelList, model?: string, pickedOn?: PaymentKind) => {
 			const id = createHarnessAccountDir(root);
 			const dir = harnessAccountDir(root, id);
 			const credential = `sk-ant-api03-${id}`;
@@ -1403,7 +1419,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const result = await prepareHarnessHandoff(
 				{ id: "p", path: worktree } as Project,
 				{ id: `t-${id}`, worktreePath: worktree, sessionState: { panes: [{ paneId: "%1", sessionId }] } } as Task,
-				{ id: "chat", configId: model ? `dev3-never-ask|model=anthropic/${model}` : "dev3-never-ask", accountId: id, accountLabel: "Local" },
+				{ id: "chat", configId: model ? `dev3-never-ask|model=anthropic/${model}` : "dev3-never-ask", accountId: id, accountLabel: "Local", ...(pickedOn ? { harnessPayment: { accountId: id, provider: "anthropic", kind: pickedOn, at: new Date().toISOString() } } : {}) },
 			);
 			return { result, sent: claude.messages.filter((entry) => entry.credential === credential).map((entry) => entry.model) };
 		};
@@ -1417,6 +1433,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				picked: await handoff([FABLE, OPUS56, OPUS55], FABLE),
 				pickedOlder: await handoff([FABLE, OPUS56, OPUS55], OPUS55),
 				pickedOnly: await handoff([FABLE], FABLE),
+				onKeyNow: await handoff([OPUS56], OPUS56, "subscription"),
+				onItsKey: await handoff([OPUS56], OPUS56, "api"),
 			};
 		} finally {
 			await stopAllHarnessWorkers("done");
@@ -1696,7 +1714,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const start = new Date();
 		const midnight = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1).getTime();
 		const at = (seconds: number) => writeFileSync(clock, String(midnight + seconds * 1_000));
-		const clockWorker = () => spawnWorker({}, {}, undefined, resolve(import.meta.dir, "clock-worker.ts"));
+		const clockWorker = () => spawnWorker({}, {}, undefined, resolve(import.meta.dirname, "clock-worker.ts"));
 		let worker = clockWorker();
 		const turns: Record<string, { fresh: string[]; raw: string[][] }[]> = {};
 		const turn = async (sessionId: string, begins: number, calls: [number, number | null | "silent"][] | null, extra: Partial<HarnessTurnRequest> = {}) => {
@@ -1753,7 +1771,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 		const works = (seconds = 0, count = 1): Step => ({ think: "PRIVATE-THOUGHT", calls: Array.from({ length: count }, (_, index) => bash(index ? 0 : seconds)) });
 		const says = (say: string, seconds = 0): Step => ({ say, calls: [bash(seconds)] });
-		const start = () => spawnWorker({}, {}, undefined, resolve(import.meta.dir, "clock-worker.ts"));
+		const start = () => spawnWorker({}, {}, undefined, resolve(import.meta.dirname, "clock-worker.ts"));
 		let worker = start();
 		const cadence = { batches: 6, ms: 75_000 };
 		const turns: Record<string, { outcome: string; left: number; raw: string[][]; lines: string[] }[]> = {};
@@ -1975,7 +1993,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
 		models.providers.measured = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: [{ id: "fake-measured", contextWindow: WINDOW, input: ["text", "image"] }] };
 		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
-		const repo = resolve(import.meta.dir, "../../../../..");
+		const repo = resolve(import.meta.dirname, "../../../../..");
 		const read = (path: string) => readFileSync(join(repo, path), "utf8");
 		const files: Record<string, string> = {
 			"notes.md": ["harness-model-meter", "harness-context-limits", "harness-model-managed-context"].map((name) => read(`decisions/2026/12/18/${name}.md`)).join("\n"),
@@ -2107,7 +2125,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const projectFile = join(worktree, "AGENTS.md");
 		const skillFile = join(home, ".agents", "skills", "synthetic", "SKILL.md");
 		mkdirSync(dirname(skillFile), { recursive: true });
-		const writeRules = (version: number) => writeFileSync(globalFile, `USER-RULES-V${version}\n${lines("user", 200)}\n`);
+		// Three outdated copies stay under a tenth of the window and four do not, however long the scratch path is.
+		const writeRules = (version: number) => writeFileSync(globalFile, `USER-RULES-V${version}\n${lines("user", 180)}\n`);
 		const writeProject = (version: number) => writeFileSync(projectFile, `PROJECT-V${version}\n${lines("project", 600)}\n`);
 		const writeSkillFile = (version: number) => writeFileSync(skillFile, `---\nname: synthetic\ndescription: Synthetic skill, version ${version}\n---\n\nbody\n`);
 		const reset = () => { writeRules(1); writeProject(1); writeSkillFile(1); };
@@ -2474,6 +2493,95 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	/**
+	 * The `dev3-ui-blocks` catalog a style with blocks always carries: from the first request, through the agent's edit and
+	 * fold, `/compact`, pi's own compaction, a restart, a model and an account switch, and as the style changes.
+	 */
+	async "ui-blocks-catalog"() {
+		const dir = join(workDir, "harness-skills");
+		const file = join(dir, HARNESS_UI_BLOCKS_SKILL_NAME, "SKILL.md");
+		const install = (content: string) => {
+			mkdirSync(dirname(file), { recursive: true });
+			writeFileSync(file, content);
+		};
+		const older = HARNESS_UI_BLOCKS_SKILL_CONTENT.replace("One or two blocks in a reply is plenty.", "OLDER-WORDS.");
+		install(HARNESS_UI_BLOCKS_SKILL_CONTENT);
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.second = { ...models.providers.fake, models: [{ id: "fake-skill", contextWindow: 200_000 }] };
+		models.providers.tiny = { ...models.providers.fake, models: [{ id: "fake-skill", contextWindow: 9_000 }] };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		const bash = (label: string, lines = 1) => ({ name: "bash", args: { command: `for i in $(seq 1 ${lines}); do echo ${label}-output-line-$i; done` } });
+		const status = { name: "skill_status", args: { name: HARNESS_UI_BLOCKS_SKILL_NAME } };
+		const list = { name: "context_list", args: { limit: 100 } };
+		const replace = (label: string) => ({ name: "context_edit", args: { edits: [{ id: `$context:${label}`, action: "replace", text: `${label}, read` }] } });
+		let worker = spawnWorker();
+		const turn = async (sessionId: string, prompt: string, script: (typeof fake.skillScript)[number][] = [], overrides: Partial<HarnessTurnRequest> = {}) => {
+			fake.skillScript.splice(0, Number.POSITIVE_INFINITY, ...script);
+			const from = fake.requests.length;
+			const observed = await observe(worker, request({ sessionId, prompt, model: { provider: "fake", id: "fake-skill" }, responseStyle: "balanced", skillPaths: [dir], ...overrides }));
+			const sent = fake.requests.slice(from).filter((r) => r.tools.length > 0);
+			const items = (observed.skills[observed.skills.length - 1] ?? (observed.manifests[0] as HarnessContextManifest | undefined)?.items ?? []) as HarnessContextItem[];
+			return { outcome: observed.result.outcome, tools: observed.toolResults, raw: sent.map((r) => r.raw), listed: items.find((item) => item.name === HARNESS_UI_BLOCKS_SKILL_NAME)?.skill ?? null };
+		};
+		const compact = (sessionId: string, overrides: Partial<HarnessTurnRequest> = {}) => turn(sessionId, "/compact", [], { compact: {}, ...overrides });
+
+		const main = {
+			first: await turn("main", "topic one", [[bash("filler", 200)], [status]]),
+			edit: await turn("main", "clean up", [[list], [replace("filler-output")], [status]]),
+			fold: await turn("main", "fold it", [[list], [{ name: "context_fold", args: { from: "$context:turn · ", to: "$context:turn · ", done: "topic one" } }], [status]]),
+			rich: await turn("main", "richer", [], { responseStyle: "rich" }),
+		};
+		await worker.terminate();
+		worker = spawnWorker();
+		const restarted = await turn("main", "after a restart", [], { responseStyle: "rich" });
+		const otherModel = await turn("main", "another model", [], { model: { provider: "second", id: "fake-skill" } });
+		const otherAccount = await turn("main", "another account", [], { dropReplayBefore: Date.now() });
+		await compact("main");
+		const compacted = await turn("main", "after the compaction", [[status]]);
+		const again = await turn("main", "and on", []);
+
+		const limits = { soft: 0.4, hard: 0.5, models: {} };
+		const auto = await turn("auto", "fill it", [...Array.from({ length: 6 }, () => [bash("flood", 2_400)]), [status]], { contextLimits: limits });
+		const autoOrder = readFileSync(findHarnessSessionFile(sessionDir, "auto") as string, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { type: string; customType?: string })
+			.flatMap((entry) => (entry.type === "compaction" ? ["compaction"] : entry.type === "custom_message" ? [entry.customType] : []));
+
+		// A style without blocks never adds it; a change of style adds it once and takes nothing out before a cut.
+		const minimal = { responseStyle: "minimal" as const };
+		const styles = {
+			minimal: await turn("styles", "text", [], minimal),
+			balanced: await turn("styles", "blocks now"),
+			back: await turn("styles", "text again", [], minimal),
+			forth: await turn("styles", "blocks again"),
+		};
+		await compact("styles", minimal);
+		const minimalAfter = await turn("styles", "text, compacted", [[status]], minimal);
+
+		// The agent cannot let go of it; the user can, for good, and can hide it.
+		const unloaded = await turn("unload", "try", [[{ name: "skill_unload", args: { name: HARNESS_UI_BLOCKS_SKILL_NAME } }]]);
+		const out: HarnessContextChoices = { ...NO_CONTEXT_CHOICES, skills: { [HARNESS_UI_BLOCKS_SKILL_NAME]: { id: "u1", text: "unloaded", pinned: false } } };
+		const byUser = [await turn("unload", "without it", [], { contextChoices: out })];
+		await compact("unload", { contextChoices: out });
+		byUser.push(await turn("unload", "still without", [[status]], { contextChoices: out }));
+		const hidden = await turn("hidden", "hidden", [], { contextChoices: { ...NO_CONTEXT_CHOICES, hiddenSkills: [HARNESS_UI_BLOCKS_SKILL_NAME] } });
+
+		// A chat from before: no catalog, or an older text the agent read by itself.
+		await turn("before", "old build", [], { responseStyle: undefined });
+		const before = { last: fake.requests[fake.requests.length - 1].raw, next: await turn("before", "new build") };
+		install(older);
+		const oldRead = await turn("read", "old build", [[bash("filler", 200)], [{ name: "read", args: { path: file } }]], minimal);
+		install(HARNESS_UI_BLOCKS_SKILL_CONTENT);
+		const updated = [await turn("read", "new build", [[status], [list], [replace("filler-output")], [status]]), await turn("read", "and on")];
+
+		const foreign = await turn("foreign", "someone's code", [], { foreignCode: true });
+		const tiny = await turn("tiny", "no room", [], { model: { provider: "tiny", id: "fake-skill" } });
+		const from = fake.requests.length;
+		await observe(worker, request({ sessionId: "parent", prompt: "spawn fake-text", model: { provider: "fake", id: "fake-subagent" }, responseStyle: "rich", skillPaths: [dir] }));
+		const spawned = fake.requests.slice(from).map((r) => ({ model: r.model, raw: r.raw }));
+		await worker.terminate();
+		return { main, restarted, otherModel, otherAccount, compacted, again, auto, autoOrder, styles, minimalAfter, unloaded, byUser, hidden, before, oldRead, updated, foreign, tiny, spawned };
+	},
+
 	/** The Context tab's choices on a real worker and a real host: what each one makes the next request carry. */
 	async "context-choices"() {
 		const skillsDir = join(process.env.HOME as string, ".agents", "skills");
@@ -2810,6 +2918,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const pending = worker.runTurn(req, (event) => events.push(event), undefined, undefined, undefined, undefined, undefined, undefined, undefined, children.launch);
 			await waitFor(() => pidFiles.every((name) => existsSync(join(worktree, name)) && readFileSync(join(worktree, name), "utf8").trim() !== ""), "every long command's pids");
 			await waitFor(() => events.filter((event) => event.type === "tool_execution_start").length >= 4, "the batch's four calls");
+			// A busy machine writes the pid before the host hears of the call.
+			await waitFor(() => children.events.some((event) => event.kind === "subagent-tool-started"), "the subagent's call");
 			const pids = readPids();
 			const acted = await act(req.runId, events, pids, children);
 			const abortedAt = performance.now();
@@ -3058,7 +3168,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		writeFileSync(join(workDir, "store", "lib.js"), "export default 1;");
 		const sibling = trustedAgentPart("sibling", `import one from "../lib.js";\nexport default function () { return one; }\n`);
 		const siblingImport = await observe(worker, request({ trustedExtensions: [sibling] }));
-		const exampleCode = readFileSync(resolve(import.meta.dir, "../../../../../examples/agent-extension/agent.js"), "utf8");
+		const exampleCode = readFileSync(resolve(import.meta.dirname, "../../../../../examples/agent-extension/agent.js"), "utf8");
 		const example = await observe(worker, request({ trustedExtensions: [trustedAgentPart("todo-count", exampleCode)] }));
 		const broken = trustedAgentPart("broken", "export default function (pi) { throw new Error('agent part broke'); }\n");
 		const throws = await observe(worker, request({ trustedExtensions: [broken] }));
@@ -3423,7 +3533,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const turn = async (overrides: Partial<HarnessTurnRequest>) => {
 			const before = fake.requests.length;
 			const observed = await observe(worker, request({ model: { provider: "fake", id: "fake-text" }, appendSystemPrompt: [{ part: "protocol", text: PROTOCOL_SENTINEL }], ...overrides }));
-			return { outcome: observed.result.outcome, error: observed.result.error, systems: systems(before), raw: observed.requests.map((r) => r.raw.join("\n")), manifests: observed.manifests };
+			return { outcome: observed.result.outcome, error: observed.result.error, systems: systems(before), raw: observed.requests.map((r) => r.raw.join("\n")), manifests: observed.manifests, beforeManifest: observed.beforeManifest };
 		};
 		const fresh = await turn({ sessionId: "global-session" });
 		const resumed = await turn({ sessionId: "global-session", prompt: "again" });
@@ -3732,7 +3842,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	async heartbeat() {
 		const flag = join(workDir, "spin-now");
 		const spinExt = [join(extDir, "spin.ts")];
-		const worker = spawnWorker({ CONTRACT_SPIN_MS: "60000", CONTRACT_SPIN_FLAG: flag }, { heartbeatCheckMs: 2_000 });
+		const worker = spawnWorker({ CONTRACT_SPIN_MS: "60000", CONTRACT_SPIN_FLAG: flag }, { heartbeatCheckMs: 2_000, silenceLimitMs: 4_000 });
 		// The chunk load and jiti's compile of spin.ts block the worker's thread; a healthy worker survives
 		// both, and this turn leaves the extension cached for the next one.
 		const warm = await observe(worker, request({ extensionPaths: spinExt }));
@@ -3748,10 +3858,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	},
 
 	async "slow-load"() {
-		// 2 s checks convict after two silent ones, as in `heartbeat`: 1 s checks convicted a starved CI worker
+		// 2 s checks under a 4 s limit convict after two silent ones, as in `heartbeat`: 1 s checks convicted a starved CI worker
 		// outside any load. The healthy load blocks until the host has counted three, one past that limit. It runs
 		// under the product's load window: a 12 s one left ~6 s for CI stalls around the block, and CI ran out.
-		const policy = { heartbeatCheckMs: 2_000 };
+		const policy = { heartbeatCheckMs: 2_000, silenceLimitMs: 4_000 };
 		const release = join(workDir, "release-load");
 		const slow = spawnWorker({ CONTRACT_LOAD_RELEASE: release }, policy);
 		let silentChecksSurvived = -1;
@@ -4133,8 +4243,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const launch = async (variants: ReturnType<typeof variant>[]) => {
 			const routed = await routeDev3Launch(variants, {}).catch((error: Error) => error.message);
 			if (typeof routed === "string") return routed;
-			return Promise.all(routed.variants.map(async ({ accountId, configId }) => {
-				const task = { id: `t-auto-${++tasks}`, worktreePath: worktree, accountId, configId };
+			return Promise.all(routed.variants.map(async ({ accountId, configId, harnessPayment }) => {
+				const task = { id: `t-auto-${++tasks}`, worktreePath: worktree, accountId, configId, harnessPayment };
 				const { runId } = await conversations.send(project, task, `launch ${task.id}`);
 				await waitFor(() => pushes.some((push) => push.runId === runId && push.kind === "turn-ended"), `the end of ${task.id}`);
 				return names[accountId as string];
@@ -4191,10 +4301,26 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const none = [await launch([variant("auto")]), wire()];
 			forgetUsageReadings(two);
 			const signedInAgain = readUsageReadings(two);
+			// Two chats on one account: the first asks, the second asks and is refused, and only then is the first answered.
+			let answerFirst = () => {};
+			const held = new Promise<undefined>((resolve) => (answerFirst = () => resolve(undefined)));
+			claude.script = () => held;
+			claude.answers["sk-ant-oat01-two"] = { headers: limits(0.98) };
+			const first = launch([variant(two)]);
+			await waitFor(() => wire().length === 1, "the first chat's request");
+			claude.answers["sk-ant-oat01-two"] = { status: 403, headers: limits(1, { "anthropic-ratelimit-unified-status": "rejected", "anthropic-ratelimit-unified-reset": String(Math.floor(Date.now() / 1000) + 3 * 3600) }) };
+			await launch([variant(two)]);
+			answerFirst();
+			await first;
+			const known = () => ({ refused: isHarnessAccountRefused(two, "anthropic"), used: readUsageReadings(two).anthropic?.windows[0].usedPercent });
+			const afterLateAnswer = known();
+			claude.answers["sk-ant-oat01-two"] = { headers: limits(0.3) };
+			await launch([variant(two)]);
+			const overlap = { afterLateAnswer, afterNewAnswer: known() };
 			removeHarnessAccount(two, root);
 			const removed = await launch([variant(two)]);
 			const files = readFileSync(join(harnessAccountDir(root, one), "dev3-limits.json"), "utf8");
-			return { unread, pins, readings, lowest, unreliable: { old, reset, untracked, pinnedUnmeasured }, burst, mixed, spent, none, signedInAgain, removed, stored: Object.keys(JSON.parse(files)).sort() };
+			return { unread, pins, readings, lowest, unreliable: { old, reset, untracked, pinnedUnmeasured }, burst, mixed, spent, none, signedInAgain, overlap, removed, stored: Object.keys(JSON.parse(files)).sort() };
 		} finally {
 			await Promise.all(Object.values(workers).map((worker) => worker.terminate()));
 			chatgpt.stop();
@@ -4244,7 +4370,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			registerHarnessAccount(id, `account ${id.slice(0, 4)}`, root);
 			return id;
 		};
-		type Row = Pick<Task, "id" | "accountId" | "accountLabel" | "configId" | "accountPick"> & { worktreePath: string };
+		type Row = Pick<Task, "id" | "accountId" | "accountLabel" | "configId" | "accountPick" | "harnessPayment"> & { worktreePath: string };
 		const project = { id: "p-gone", path: join(workDir, "gone-project") };
 		const tasks = new Map<string, Row>();
 		const row = (stored: Partial<Row>): Row => {
@@ -4256,6 +4382,15 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const running: HarnessAccountWorker[] = [];
 		/** Who does each subagent role, as Settings keep it. */
 		let roles: SubagentRoleChoices = {};
+		const gates: RestartGate[] = [];
+		/** A dev3 goes on in the background after a turn or an opened chat: past here none of them sends anything late. */
+		const quiet = async (): Promise<void> => {
+			const working = () => gates.some((gate) => gate.working() > 0);
+			for (let still = 0; still < 5; still = working() ? 0 : still + 1) {
+				await waitFor(() => !working(), "every dev3 to have nothing at work");
+				await Bun.sleep(10);
+			}
+		};
 		/** dev3 as it starts: its workers read the sign-ins afresh. */
 		const host = (subagentLimits?: ConversationDeps["subagentLimits"]) => {
 			const workers = new Map<string, HarnessAccountWorker>();
@@ -4279,20 +4414,24 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				shared: () => roles, saveShared: async () => {},
 				auto: { pick: pickHarnessAutoAccount, release: releaseHarnessAutoReservation, noteRefused: noteHarnessAccountRefused, isRefused: isHarnessAccountRefused },
 			});
+			const restartGate = new RestartGate();
+			gates.push(restartGate);
 			const conversations: HarnessConversations = new HarnessConversations({
+				restartGate,
 				dev3Home: join(workDir, "gone-home"),
 				subagentRoutes: {
 					chat: ({ taskId }, extensionSet) => {
 						const chat = { id: taskId, choices: async () => ({}), saveChoices: async () => {}, images: async () => ({ images: [] }), setupChanged: () => {} };
 						return {
-							prepare: (spawn, signal) => routing.prepare(chat, spawn, signal), open: (route, role) => routing.open(route, role, extensionSet),
+							prepare: (spawn, signal) => routing.prepare(chat, spawn, signal), open: (route, role) => routing.open(route, role, extensionSet, chat.id),
 							unused: (childId) => routing.unused(childId), failed: (route, end) => routing.failed(route, end),
 						};
 					},
 					userSpoke: (chatId) => routing.userSpoke(chatId),
 				},
 				saveAccount: async (ids, choice) => void store(ids, () => choice),
-				saveConfigId: async (ids, change, options) => store(ids, (task) => ({ configId: change(task) }), options?.leavesAuto),
+				saveConfigId: async (ids, change, options) => store(ids, (task) => ({ configId: change(task), harnessPayment: options?.harnessPayment }), options?.leavesAuto),
+				savePayment: async (ids, harnessPayment) => store(ids, () => ({ harnessPayment })),
 				saveMode: async (ids, change) => store(ids, change),
 				saveChoice: async (ids, choice, configId, options) => store(ids, (task) => ({ ...choice, configId: configId(task) }), options?.leavesAuto),
 				harnessAccounts: async () => harnessComposerAccounts(root),
@@ -4316,6 +4455,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const before = ended().length;
 			const refused = await act().then(() => null, (error: Error) => error.message);
 			if (refused === null) await waitFor(() => ended().length > before || cardErrors.length > 0, "a turn's end or its refusal");
+			await quiet();
 			const sent = [...claude.messages, ...chatgpt.requests].map(({ credential }) => paidBy(credential));
 			return sent.length ? sent : `nothing: ${refused ?? cardErrors[0] ?? (ended()[ended().length - 1] as { error?: string }).error}`;
 		};
@@ -4323,7 +4463,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const config = (provider: string, model = OPUS) => `dev3-never-ask|model=${provider}/${model}`;
 		const route = async (accountId: string, configId: string) => {
 			const { variants: [variant] } = await routeDev3Launch([{ agentId: "builtin-dev3", configId, accountId }], {});
-			return row({ accountId: variant.accountId as string, configId, accountPick: variant.accountPick });
+			return row({ accountId: variant.accountId as string, configId, accountPick: variant.accountPick, harnessPayment: variant.harnessPayment });
 		};
 		const pin = async (kinds: Kind[], configId: string) => send(await route(account(kinds), configId));
 		const auto = async (id: string, provider: string, model = OPUS) => {
@@ -4340,7 +4480,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			writeFileSync(join(DEV3_HOME, "settings.json"), JSON.stringify({ defaultLaunchAgentId: "builtin-dev3", ...(configId ? { defaultLaunchConfigId: configId } : {}) }));
 			const todo = { id: "todo", status: "todo", title: "t", description: "d" } as unknown as Task;
 			const { task } = await adoptDev3Launch(todo, { type: "moveRequested", target: { status: "in-progress" }, taskPatch: {} } as unknown as Parameters<typeof adoptDev3Launch>[1]);
-			return send(row({ accountId: task.accountId, accountLabel: task.accountLabel, configId: task.configId }));
+			return send(row({ accountId: task.accountId, accountLabel: task.accountLabel, configId: task.configId, harnessPayment: task.harnessPayment }));
 		};
 		try {
 			const pins = {
@@ -4357,6 +4497,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				noModel: await launchDefault(["acmeKey"], null),
 			};
 
+			const allowKey = (task: Row) => host().answerPayment(project, task, { accountId: task.accountId as string, provider: "anthropic", useKey: true });
 			const chatAccount = account(["claude", "acmeKey"]);
 			const chat = row({ accountId: chatAccount, configId: config("anthropic") });
 			const failing = row({ accountId: chatAccount, configId: config("anthropic") });
@@ -4376,11 +4517,14 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				retried: await retry(failing, failedRun),
 				signedInAgain: "" as string[] | string,
 				keyOfTheSameProvider: "" as string[] | string,
+				keyAllowed: "" as string[] | string,
 			};
 			signIn(chatAccount, ["claude", "acmeKey"]);
 			chats.signedInAgain = await retry(failing, failedRun);
 			signIn(chatAccount, ["claudeKey"]);
 			chats.keyOfTheSameProvider = await send(chat);
+			await allowKey(chat);
+			chats.keyAllowed = await send(chat);
 
 			const plan = account(["claude", "acmeKey"]);
 			const task = await auto(plan, "anthropic");
@@ -4452,7 +4596,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				const runs = () => records().filter((record) => record.type === "run-end").length;
 				claude.messages.length = 0;
 				await on.send(project, chatTask, "PARENT");
-				await waitFor(() => runs() === 1, "the parent's end beside its children");
+				await waitFor(() => runs() === 1 && records().filter((record) => record.type === "subagent-routed").length === 2, "the parent's end beside its routed children");
 				// Its request is out: whatever is sent from here on is somebody else's.
 				await working.promise;
 				const queued = (await on.conversation(project, chatTask)).subagents?.active.map((child) => `${slot.name(child.label)}:${child.state}`).sort();
@@ -4469,9 +4613,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 					await waitFor(() => ends().length === 2, "the second child's end");
 				}
 				// The results wake the parent, which pays the same way or not at all.
-				await Bun.sleep(1_000);
+				await quiet();
 				const sent = claude.messages.slice(before).map(({ credential }) => paidBy(credential));
 				const view = await on.conversation(project, chatTask);
+				await quiet();
 				const kept = view.subagents?.results.map((part) => slot.name(part.subagent.label)).sort() ?? [];
 				signIn(id, ["claude", "acmeKey"]);
 				const woken = runs();
@@ -4479,7 +4624,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 					await host().send(project, chatTask, "go on");
 					await waitFor(() => runs() > woken, "the turn that brings the results");
 				}
+				await quiet();
 				const after = await host().conversation(project, chatTask);
+				await quiet();
 				claude.script = undefined;
 				return {
 					queued, sent: [...new Set(sent)], second: ends().filter((end) => slot.name(end.label) === "second").map((end) => ({ outcome: end.outcome, ...(end.error ? { error: end.error } : {}) }))[0],
@@ -4500,7 +4647,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const roleOnOwnPay = async (parentOn: "key" | "auto", role: "key" | "auto", swap: "parent" | "child" | "none", midRun = false) => {
 				const parentId = account([parentOn === "key" ? "acmeKey" : "claude"]);
 				for (const other of harnessComposerAccounts(root).accounts) if (other.id !== parentId) signIn(other.id, []);
-				const chatTask = parentOn === "auto" ? await auto(parentId, "anthropic") : row({ accountId: parentId });
+				const chatTask = parentOn === "auto" ? await auto(parentId, "anthropic") : row({ accountId: parentId, harnessPayment: paymentNow(parentId, "acme", [{ provider: "acme", type: "api_key" }]) });
 				chatTask.configId = config(parentOn === "key" ? "acme" : "anthropic");
 				const childId = account([role === "key" ? "openaiKey" : "claude"]);
 				roles = role === "key"
@@ -4534,7 +4681,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				if (!midRun) swapNow();
 				release.resolve();
 				await waitFor(() => ends().length === 2, "both children's ends");
-				await Bun.sleep(1_000);
+				await quiet();
 				claude.script = undefined;
 				chatgpt.hold = undefined;
 				const sent = [...claude.messages, ...chatgpt.requests].map(({ credential }) => paidBy(credential));
@@ -4547,10 +4694,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				keyUnderAuto: await roleOnOwnPay("auto", "key", "none"),
 				keyUnderAutoQueued: await roleOnOwnPay("auto", "key", "parent"),
 			};
-			/** The sign-in changes while Auto's turn works: its next request, then a compaction once the plan is back. */
-			const midTurn = async () => {
+			/** The sign-in changes while a turn works: its next request, then a compaction once the plan is back. */
+			const midTurn = async (from: "auto" | "pin") => {
 				const id = account(["claude"]);
-				const chatTask = await auto(id, "anthropic");
+				const chatTask = from === "auto" ? await auto(id, "anthropic") : await route(id, config("anthropic"));
 				claude.script = async (messages) => {
 					if (messages.some(({ role }) => role === "assistant")) return "went on";
 					signIn(id, ["claudeKey"]);
@@ -4564,11 +4711,33 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				const planBack = await send(chatTask);
 				claude.script = undefined;
 				await send(chatTask);
-				return { changed, error, planBack, compacted: await paid(() => host().compact(project, chatTask, "")) };
+				const compacted = await paid(() => host().compact(project, chatTask, ""));
+				signIn(id, ["claudeKey"]);
+				return { changed, error, planBack, compacted, compactedOnKey: await paid(() => host().compact(project, chatTask, "")) };
 			};
-			const midway = await midTurn();
+			const midway = { auto: await midTurn("auto"), pin: await midTurn("pin") };
+			/** The agent clears its context in a turn; `onKey`: the sign-in becomes a key before the request that carries it on. */
+			const cleanup = async (onKey: boolean) => {
+				const id = account(["claude"]);
+				const chatTask = await route(id, config("anthropic"));
+				await send(chatTask);
+				const dir = harnessTaskDataDir(join(workDir, "gone-home"), project, chatTask.id);
+				const session = () => readFileSync(join(dir, readdirSync(dir).find((name) => name.endsWith(`${harnessSessionId(chatTask.id)}.jsonl`)) as string), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+				const reply = session().find((entry) => entry.message?.role === "assistant").id;
+				let asked = 0;
+				claude.script = async () => {
+					if (asked++ > 0) return "cleaned";
+					if (onKey) signIn(id, ["claudeKey"]);
+					return [{ name: "context_edit", input: { edits: [{ id: reply, action: "drop" }] } }];
+				};
+				const sent = await send(chatTask);
+				claude.script = undefined;
+				const answer = session().find((entry) => entry.message?.role === "toolResult")?.message.content[0].text;
+				return { sent, answer };
+			};
+			const cleanups = { onPlan: await cleanup(false), onKey: await cleanup(true) };
 			return {
-				pins, defaults, chats, children, rolePay, midway,
+				pins, defaults, chats, children, rolePay, midway, cleanups,
 				auto: { first: autoFirst, signedOut, onKey, worker: { outcome: direct.outcome, error: direct.error, sent: sentDirect }, modeKeepsAuto, byHand, codex, codexToOpenai, codexToKey },
 			};
 		} finally {
@@ -4833,6 +5002,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			while (fill - measuredNow() - wrap > turnTokens + 2_000) {
 				const before = measuredNow();
 				await send(prompt(turns++, turnTokens));
+				// A turn that failed fills nothing, and this would go on for good.
+				if (measuredNow() <= before || turns > 40) throw new Error(`turn ${turns - 1} left the context at ${measuredNow()} of ${fill} tokens`);
 				wrap = measuredNow() - before - turnTokens;
 			}
 			// Pi checks its threshold when a turn ends, so an over-the-point history compacts right after its last turn.
@@ -5084,6 +5255,81 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		writeFileSync(join(agentDir, "auth.json"), "{}");
 		writeFileSync(join(agentDir, "settings.json"), "{}");
 		return { most, points, reserve, wide, small, steps, late: { ...late, compactions: compactions("late") } };
+	},
+
+	/**
+	 * Claude's default token limits over the real Anthropic route: where cleanup and compaction start and end on a 1M
+	 * window, on a 200k one, after a model switch, for a subagent, and under limits the user saved.
+	 */
+	async "claude-limits"() {
+		const claude = startFakeAnthropic();
+		const [OPUS, HAIKU] = ["claude-opus-5-6", "claude-haiku-4-5"];
+		const signIn = async (credential: string) => {
+			claude.lists[credential] = [OPUS, HAIKU];
+			const own = credential.includes("oat") ? { type: "oauth", access: credential, refresh: "r", expires: Date.now() + 86_400_000 } : { type: "api_key", key: credential };
+			writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ anthropic: own }));
+		};
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { anthropic: { baseUrl: claude.baseUrl } } }));
+		// A short history: keeping one recent token lets pi summarize it.
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		await signIn("sk-ant-api03-limits");
+		let worker = spawnWorker();
+		const windows = Object.fromEntries((await worker.models()).filter((model) => model.id === OPUS || model.id === HAIKU).map((model) => [model.id, model.contextWindow ?? null]));
+		const entries = (sessionId: string) => readFileSync(findHarnessSessionFile(sessionDir, sessionId) as string, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { type: string; customType?: string; tokensBefore?: number; data?: unknown });
+		const compactions = (sessionId: string) => entries(sessionId).filter((entry) => entry.type === "compaction").map((entry) => entry.tokensBefore ?? 0);
+		const limits = (sessionId: string) => entries(sessionId).filter((entry) => entry.customType === "dev3-context-limits").map((entry) => entry.data);
+		const send = async (sessionId: string, prompt: string, extra: Partial<HarnessTurnRequest> = {}, id = OPUS) => {
+			const from = claude.messages.length;
+			const turn = await observe(worker, request({ sessionId, prompt, model: { provider: "anthropic", id }, ...extra }));
+			return { outcome: turn.result.outcome, requests: claude.messages.slice(from) };
+		};
+		/** A chat whose first reply measures `tokens`: what compacted right after it, and the line the next message went out with. */
+		const at = async (tokens: number, extra: Partial<HarnessTurnRequest> = {}, id = OPUS) => {
+			const sessionId = `claude-${tokens}-${++runSeq}`;
+			const first = await send(sessionId, `measured:${tokens}`, extra, id);
+			const alone = compactions(sessionId);
+			const next = await send(sessionId, "next", extra, id);
+			return { outcomes: [first.outcome, next.outcome], alone, summaries: first.requests.filter((each) => each.summary).map((each) => each.model), meter: next.requests.filter((each) => !each.summary)[0]?.meter ?? null, limits: limits(sessionId), usage: (await readHarnessUsage(sessionDir, sessionId)).limits ?? null };
+		};
+		const each = async (points: number[], extra?: Partial<HarnessTurnRequest>, id?: string) => Object.fromEntries(await points.reduce<Promise<[number, Awaited<ReturnType<typeof at>>][]>>(async (done, tokens) => [...(await done), [tokens, await at(tokens, extra, id)]], Promise.resolve([])));
+		const key = await each([549_999, 550_000, 599_999, 600_000]);
+		const small = await each([159_999, 160_000, 183_616, 183_617], {}, HAIKU);
+
+		// One chat's readings in a row: the cleanup starts at 550k, stays on above 100k, and ends at it.
+		const target: (string | null)[] = [];
+		for (const tokens of [550_000, 100_001, 100_000, 549_999, 550_000]) await send("claude-target", `measured:${tokens}`).then((turn) => target.push(turn.requests[0].meter));
+		target.push((await send("claude-target", "next")).requests[0].meter);
+
+		const contextBudget: HarnessContextBudget = { target: 50_000, cleanup: 700_000, compact: 800_000, ceiling: 900_000 };
+		const saved = await each([699_999, 700_000, 799_999, 800_000], { contextBudget });
+		const percents = await each([649_999, 700_000, 900_001], { contextLimits: { soft: 0.7, hard: 0.9 } });
+
+		// A context under the compaction point plus a message that takes it past: compacted before the message goes out.
+		await send("claude-spill", "measured:590000");
+		const spilled = await send("claude-spill", `mine ${"x".repeat(80_000)}`);
+		const spill = { outcome: spilled.outcome, compactions: compactions("claude-spill").length, requests: spilled.requests.map(({ model, summary }) => ({ model, summary })) };
+
+		await send("claude-switch", "one", {}, HAIKU);
+		await send("claude-switch", "two");
+		await send("claude-switch", "three", {}, HAIKU);
+		const switched = limits("claude-switch");
+
+		const child = async (tokens: number) => {
+			const sessionId = `claude-child-${tokens}`;
+			const turn = await send(sessionId, `measured:${tokens}`, { subagent: { role: "worker" } });
+			return { outcome: turn.outcome, compactions: compactions(sessionId) };
+		};
+		const children = { under: await child(599_999), at: await child(600_000) };
+
+		await worker.terminate();
+		await signIn("sk-ant-oat01-limits");
+		worker = spawnWorker();
+		const subscription = await each([599_999, 600_000]);
+		await worker.terminate();
+		claude.stop();
+		writeFileSync(join(agentDir, "auth.json"), "{}");
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		return { windows, key, small, target, saved, percents, spill, switched, children, subscription };
 	},
 
 	/**
@@ -5449,7 +5695,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			// Whatever goes after it: the Tab, and before a fix the burst too.
 			const settle = async () => {
 				let seen = -1;
+				const deadline = performance.now() + 120_000;
 				while (seen !== runsOf(task.id).length || !runsOf(task.id).every(ended)) {
+					if (performance.now() > deadline) throw new Error("the burst's runs never ended");
 					seen = runsOf(task.id).length;
 					await Bun.sleep(1_500);
 				}
@@ -5554,7 +5802,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const sharedRun = await conversations.send(project, shared, "work on it");
 		await waitFor(() => pushes.some((p) => p.runId === sharedRun.runId && p.kind === "tool-started"), "the shared run's bash call");
 		const filed = [2, 1, 2].map((n) => ({ ...agentMessage(n), id: `scheduled-${n}` }));
-		const second = Bun.spawnSync([process.execPath, resolve(import.meta.dir, "second-host.ts"), home, JSON.stringify(project), JSON.stringify(shared), JSON.stringify(filed)], { env: process.env });
+		const second = Bun.spawnSync([process.execPath, resolve(import.meta.dirname, "second-host.ts"), home, JSON.stringify(project), JSON.stringify(shared), JSON.stringify(filed)], { env: process.env });
 		await waitFor(() => ended(sharedRun.runId), "the shared run's end");
 		await Bun.sleep(1_500);
 		// The first process's own delivery of the same scheduled message comes late: its run already took it.
@@ -5570,6 +5818,292 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 
 		await worker.terminate();
 		return { approval: approvalOut, shared: sharedOut, together, oneByOne, ask: askOut, beside: besideOut, answer: answerOut, stop: stopOut };
+	},
+
+	/**
+	 * The user's Escape with a steer pending: the foreground step stops and the same run goes on with their steers. A real
+	 * host, worker and pi; the provider's requests are the proof of what the model got, and when.
+	 */
+	async "steer-interrupt"() {
+		const PIXEL = { data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", mimeType: "image/png" };
+		const deafPath = join(workDir, "deaf-tool.js");
+		writeFileSync(deafPath, `export default function (pi) {
+	pi.registerTool({ name: "deaf", label: "Deaf", description: "takes no notice of a stop", parameters: { type: "object", properties: { ms: { type: "number" } } }, async execute(_id, params) {
+		await new Promise((done) => setTimeout(done, params.ms));
+		globalThis.deafEndedAt = performance.timeOrigin + performance.now();
+		return { content: [{ type: "text", text: "deaf finished at " + Date.now() }], details: {} };
+	} });
+}
+`);
+		const pushes: HarnessConversationEvent[] = [];
+		/** Called for every push as the host makes it: an Escape sent from here races the worker's very next step. */
+		let onPush: ((event: HarnessConversationEvent) => void) | null = null;
+		const world: ReturnType<typeof askWorld> = askWorld("interrupt", {
+			liveConfirmMs: 60_000,
+			subagentRoutes: { chat: () => fixedRoutes(async () => world.worker, {}, { model: { provider: "fake", id: "fake-abort-child" } }), userSpoke: () => {} },
+			headSha: async () => "abc",
+			turnContext: async () => ({ extensionPaths: [deafPath] }) as never,
+			push: (event) => {
+				pushes.push(event);
+				onPush?.(event);
+			},
+		});
+		const { conversations, project, script, provider, cwd } = world;
+		const startsOf = (id: string) => pushes.filter((p) => p.taskId === id && p.kind === "turn-started").length;
+		const endsOf = (id: string) => pushes.filter((p) => p.taskId === id && p.kind === "turn-ended").length;
+		type Task = ReturnType<typeof world.task>;
+		const alive = (pid: number) => {
+			try {
+				process.kill(pid, 0);
+				return true;
+			} catch {
+				return false;
+			}
+		};
+		const pid = (file: string) => Number(readFileSync(join(cwd, file), "utf8").trim());
+		const of = <K extends HarnessConversationEvent["kind"]>(task: Task, kind: K) => pushes.filter((p): p is Extract<HarnessConversationEvent, { kind: K }> => p.taskId === task.id && p.kind === kind);
+		const running = (task: Task) => of(task, "turn-started").slice(-1)[0]?.runId ?? "";
+		const steer = async (task: Task, text: string, options: Parameters<typeof conversations.steer>[3] = {}) => {
+			const sent = await conversations.steer(project, task, text, options);
+			if (sent.mode === "sent") throw new Error("the steer started a turn");
+			return sent.id;
+		};
+		const row = (item: HarnessConversation["queue"]["items"][number]) => `${item.kind}:${item.text.slice(0, 20)}${item.interrupting ? "!" : ""}${item.steering ? "~" : ""}`;
+		const queue = async (task: Task) => (await conversations.conversation(project, task)).queue.items.map(row);
+		/** Presses Escape and waits for the next request: what it answered and how long the request took to arrive. */
+		const escape = async (task: Task, ids: string[], next = provider.requests.length + 1) => {
+			const at = performance.now();
+			const outcome = await conversations.interruptForSteer(project, task, running(task), ids);
+			const answeredMs = Math.round(performance.now() - at);
+			if (outcome !== "interrupting" && outcome !== "next") return { outcome, answeredMs, requestMs: -1 };
+			await waitFor(() => provider.requests.length >= next, `the request after Escape in ${task.id}`);
+			return { outcome, answeredMs, requestMs: Math.round(provider.requests[next - 1].receivedAt - at), shown: (of(task, "queued").find((p) => p.queue.items.some((item) => item.interrupting))?.queue.items ?? []).map(row) };
+		};
+		const users = (n: number, task: Task) => world.sent[firstOf(task) + n - 1]?.filter((m) => m.role === "user").map((m) => m.text.replace(/^<dev3-ai-message>\n|\n<\/dev3-ai-message>$/g, "")) ?? [];
+		const firsts = new Map<string, number>();
+		const firstOf = (task: Task) => firsts.get(task.id) as number;
+		const begin = async (id: string, text = "work", over: Record<string, unknown> = {}) => {
+			const task = Object.assign(world.task(id), over);
+			firsts.set(task.id, provider.requests.length);
+			await conversations.send(project, task, text);
+			await waitFor(() => provider.requests.length > firstOf(task), `the first request of ${id}`);
+			return task;
+		};
+		const count = (task: Task) => provider.requests.length - firstOf(task);
+		const tool = (task: Task, calls = 1) => waitFor(() => of(task, "tool-started").length >= calls, `the tool of ${task.id}`);
+		/** How the conversation reads once stored: the roles, a stopped reply marked. */
+		const story = async (task: Task) =>
+			(await conversations.conversation(project, task)).messages.map((m) => (m.role === "user" ? `user:${m.text}${m.steered ? "~" : ""}` : m.role === "assistant" ? `agent:${m.blocks.map((b) => (b.kind === "text" ? b.text : b.kind)).join("+")}${m.stopped ? "!" : ""}` : m.role));
+		const summary = (task: Task) => ({ runs: startsOf(task.id), outcomes: of(task, "turn-ended").map((p) => p.outcome), delivered: of(task, "steer-delivered").map((p) => p.prompt) });
+		const settle = async (task: Task, runs = 1) => {
+			await waitFor(() => endsOf(task.id) >= runs, `end ${runs} of ${task.id}`);
+			await Bun.sleep(150);
+		};
+		const answered = { calls: [{ name: "bash", args: { command: "echo went-on" } }] };
+
+		// While the reply streams: two steers of the user's, a Tab for later and a peer's message beside them.
+		script.next = (n) => (n === 1 ? { text: "half a reply", hang: true } : n === 2 ? answered : { text: `reply ${n}` });
+		const stream = await begin("t-stream", "first");
+		await waitFor(() => of(stream, "assistant-delta").length > 0, "the reply to stream");
+		const body = "PEER words";
+		conversations.enqueue(project, stream, `<dev3-ai-message>\n${body}\n</dev3-ai-message>`, { origin: { kind: "agent-message", from: { kind: "task", ref: "<seq:9>", title: "Peer" }, body } });
+		conversations.queue(project, stream, "TAB words");
+		const one = await steer(stream, "STEER one");
+		const two = await steer(stream, "STEER two", { pastes: ["pasted text"], images: [PIXEL] });
+		const before = await queue(stream);
+		const streamEscape = await escape(stream, [one, two]);
+		const repeated = await conversations.interruptForSteer(project, stream, running(stream), [one, two]);
+		await settle(stream, 2);
+		const streaming = { before, escape: streamEscape, repeated, requests: count(stream), users: [1, 2, 3, 4].map((n) => users(n, stream)), images: of(stream, "steer-delivered").map((p) => p.images ?? 0), after: await queue(stream), story: await story(stream), ...summary(stream) };
+
+		// A long bash with a child process of its own, and a parallel batch: one call done, one running, one of each kind.
+		script.next = (n) => (n === 1 ? { calls: [{ name: "bash", args: { command: "echo quick" } }, { name: "bash", args: { command: FAKE_ABORT_LONG_COMMAND } }, { name: "bash", args: { command: "sleep 600" } }] } : { text: `reply ${n}` });
+		const bash = await begin("t-bash");
+		await waitFor(() => existsSync(join(cwd, "long-shell.pid")) && of(bash, "tool-ended").length > 0, "the long command");
+		await Bun.sleep(100);
+		const pids = [pid("long-shell.pid"), pid("long-child.pid")];
+		const bashEscape = await escape(bash, [await steer(bash, "STEER bash")]);
+		const pidsAfter = pids.map(alive);
+		await settle(bash);
+		const second = world.sent[firstOf(bash) + 1];
+		const batch = { escape: bashEscape, alive: pidsAfter, results: second.filter((m) => m.role === "tool").map((m) => m.text), last: second.slice(-1)[0], requests: count(bash), story: await story(bash), ...summary(bash) };
+
+		// Escape twice in a row, and one that arrives after pi took the steer: neither stops the answer to it.
+		script.next = (n) => (n === 1 ? { text: "going", hang: true } : n === 2 ? holdFor("stale-go") : { text: `reply ${n}` });
+		const stale = await begin("t-stale");
+		await waitFor(() => of(stale, "assistant-delta").length > 0, "the stale reply");
+		const staleId = await steer(stale, "STEER stale");
+		const twice = await Promise.all([conversations.interruptForSteer(project, stale, running(stale), [staleId]), conversations.interruptForSteer(project, stale, running(stale), [staleId])]);
+		await tool(stale);
+		const late = await conversations.interruptForSteer(project, stale, running(stale), [staleId]);
+		const otherRun = await conversations.interruptForSteer(project, stale, "another-run", [staleId]);
+		const queuedId = conversations.queue(project, stale, "TAB only");
+		const queueOnly = await conversations.interruptForSteer(project, stale, running(stale), [(await queuedId).id]);
+		const stillRunning = of(stale, "tool-ended").length === 0;
+		writeFileSync(join(cwd, "stale-go"), "");
+		await settle(stale, 2);
+		const staleOut = { twice, late, otherRun, queueOnly, stillRunning, requests: count(stale), ...summary(stale) };
+
+		// "Steer now" on a Tab row: Escape cuts in for what the turn took. One that comes after the run starts the next turn,
+		// which an Escape meant for the old run leaves alone.
+		script.next = (n) => (n === 1 ? { text: "going", hang: true } : n === 3 ? holdFor("tray-go") : { text: `reply ${n}` });
+		const tray = await begin("t-tray");
+		await waitFor(() => of(tray, "assistant-delta").length > 0, "the tray reply");
+		const trayRun = running(tray);
+		const trayIds = [(await conversations.queue(project, tray, "TAB one")).id, (await conversations.queue(project, tray, "TAB two")).id];
+		const steered = await conversations.flushQueue(project, tray, trayIds[0]);
+		const trayEscape = await escape(tray, steered);
+		await waitFor(() => startsOf(tray.id) === 2, "the turn of the other row");
+		await tool(tray);
+		const lateFlush = await conversations.flushQueue(project, tray, trayIds[0]);
+		const oldRun = await conversations.interruptForSteer(project, tray, trayRun, trayIds);
+		const nextRuns = of(tray, "tool-ended").length === 0;
+		writeFileSync(join(cwd, "tray-go"), "");
+		await settle(tray, 2);
+		const trayOut = { steered: steered.map((id) => trayIds.indexOf(id)), escape: trayEscape, lateFlush, oldRun, nextRuns, users: users(3, tray), left: await queue(tray), requests: count(tray), ...summary(tray) };
+
+		// A live approval waits: Escape decides nothing. The user's Run then goes ahead, and the steer after it.
+		script.next = (n) => (n === 1 ? "echo ran >> approved.txt" : { text: `reply ${n}` });
+		const gated = await begin("t-gated", "work", { configId: DEV3_MODE_ASK_CHANGES });
+		await waitFor(() => of(gated, "approval").some((p) => p.approval !== null), "the approval");
+		const gatedId = await steer(gated, "STEER gated");
+		const approvalEscape = await conversations.interruptForSteer(project, gated, running(gated), [gatedId]);
+		await Bun.sleep(200);
+		const approval = of(gated, "approval").slice(-1)[0]?.approval;
+		const undecided = { open: !!approval, ran: existsSync(join(cwd, "approved.txt")), requests: count(gated), delivered: of(gated, "steer-delivered").length };
+		const decided = await conversations.decide(project, gated, { parkedAt: approval?.parkedAt ?? "", argsHashes: (approval?.calls ?? []).map((call) => call.argsHash) }, true);
+		await settle(gated);
+		const approvalOut = { escape: approvalEscape, undecided, decided: decided.decided, ran: readFileSync(join(cwd, "approved.txt"), "utf8"), users: users(2, gated), ...summary(gated) };
+
+		// The turn blocks on a question: the same.
+		script.next = (n) => (n === 1 ? { calls: [askCall({ ...ASK_DB, async: false })] } : { text: `reply ${n}` });
+		const asking = await begin("t-asking");
+		await waitFor(() => of(asking, "questions").some((p) => p.questions.open.length > 0), "the question");
+		const askingId = await steer(asking, "STEER asking");
+		const questionEscape = await conversations.interruptForSteer(project, asking, running(asking), [askingId]);
+		const stillOpen = (await world.open(asking)).length;
+		await conversations.answer(project, asking, (await world.open(asking))[0].id, { option: 0 });
+		await settle(asking);
+		const question = { escape: questionEscape, stillOpen, requests: count(asking), ...summary(asking) };
+
+		// A retry's backoff is cut short.
+		const failing = Promise.withResolvers<void>();
+		script.next = async (n) => {
+			if (n > 1) return { text: `reply ${n}` };
+			await failing.promise;
+			return { status: 503 };
+		};
+		const backoff = await begin("t-backoff");
+		const backoffId = await steer(backoff, "STEER backoff");
+		failing.resolve();
+		await waitFor(() => of(backoff, "turn-stats").some((p) => p.stats.phase?.kind === "retrying"), "the backoff");
+		const backoffEscape = await escape(backoff, [backoffId]);
+		await settle(backoff);
+		const backoffOut = { escape: backoffEscape, requests: count(backoff), ...summary(backoff) };
+
+		// A tool that takes no notice: the next request waits for it, so two writers never overlap.
+		script.next = (n) => (n === 1 ? { calls: [{ name: "deaf", args: { ms: 1_500 } }] } : { text: `reply ${n}` });
+		const deaf = await begin("t-deaf");
+		await tool(deaf);
+		const deafEscape = await escape(deaf, [await steer(deaf, "STEER deaf")]);
+		await settle(deaf);
+		const deafResult = world.sent[firstOf(deaf) + 1].filter((m) => m.role === "tool").map((m) => m.text)[0] ?? "";
+		const requestedAt = performance.timeOrigin + provider.requests[firstOf(deaf) + 1].receivedAt;
+		const deafOut = { escape: deafEscape, overlap: requestedAt < Number(deafResult.split("at ")[1]), requests: count(deaf), ...summary(deaf) };
+
+		// The Stop button during an interrupt still stops: the steer goes back to the queue, held.
+		script.next = (n) => (n === 1 ? { calls: [{ name: "deaf", args: { ms: 800 } }] } : { text: `reply ${n}` });
+		const stopped = await begin("t-stopped");
+		await tool(stopped);
+		const stoppedOutcome = await conversations.interruptForSteer(project, stopped, running(stopped), [await steer(stopped, "STEER stopped")]);
+		conversations.abort(stopped.id);
+		await settle(stopped);
+		const heldView = (await conversations.conversation(project, stopped)).queue;
+		const heldOut = { held: heldView.held, items: await queue(stopped), requests: count(stopped), ...summary(stopped) };
+		await conversations.flushQueue(project, stopped);
+		await settle(stopped, 2);
+		const stopOut = { outcome: stoppedOutcome, whileHeld: heldOut, users: users(2, stopped), after: summary(stopped) };
+
+		// Around every step boundary: whatever the moment, one delivery, one answer, and never a stopped run.
+		const races: { outcome: string; delivered: number; answered: boolean; outcomes: string[] }[] = [];
+		for (let i = 0; i < 36; i++) {
+			script.next = (n, messages) => (messages.some((m) => m.role === "user" && m.text === `STEER race ${i}`) ? { text: "answered the steer" } : n <= 2 ? "sleep 0.05" : { text: "all done" });
+			const race = await begin(`t-race-${i}`);
+			await tool(race);
+			const id = await steer(race, `STEER race ${i}`);
+			// The first twelve at a time of their own, the rest within a few milliseconds of the call's end.
+			if (i < 12) await Bun.sleep(i * 6);
+			else {
+				await new Promise<void>((ended) => (onPush = (event) => event.taskId === race.id && event.kind === "tool-ended" && ended()));
+				onPush = null;
+				const until = performance.now() + (i - 12) * 0.2;
+				while (performance.now() < until);
+			}
+			const outcome = await conversations.interruptForSteer(project, race, running(race), [id]);
+			await waitFor(() => startsOf(race.id) === endsOf(race.id) && of(race, "steer-delivered").length + startsOf(race.id) > 1, "the race's end");
+			await Bun.sleep(30);
+			const told = world.sent.slice(firstOf(race)).filter((messages) => messages.some((m) => m.text === `STEER race ${i}`));
+			races.push({ outcome, delivered: Math.max(...told.map((messages) => messages.filter((m) => m.text === `STEER race ${i}`).length), 0), answered: (await story(race)).slice(-1)[0] === "agent:answered the steer", outcomes: of(race, "turn-ended").map((p) => p.outcome) });
+		}
+
+		// The first request not out yet: the steer goes with the run's start or right after it, once.
+		script.next = (n) => ({ text: `reply ${n}` });
+		const early = world.task("t-early");
+		firsts.set(early.id, provider.requests.length);
+		await conversations.send(project, early, "work");
+		const earlyId = await steer(early, "STEER early");
+		const earlyOutcome = await conversations.interruptForSteer(project, early, running(early), [earlyId]);
+		await settle(early);
+		const earlyOut = { outcome: earlyOutcome, last: users(count(early), early), ...summary(early) };
+
+		// Subagents are not the foreground: one started beside the call Escape stops, and one that waits for the user.
+		const child = async (id: string, asks: boolean) => {
+			for (const file of ["sub-shell.pid", "sub-child.pid"]) rmSync(join(cwd, file), { force: true });
+			const launch = { name: "subagent", args: { task: "run the slow child command", label: "slow child", role: "worker" } };
+			let parents = 0;
+			script.next = (_n, messages) => {
+				parents++;
+				if (parents === 1) return { calls: [launch, ...(asks ? [] : [{ name: "bash", args: { command: "sleep 600" } }])] };
+				if (messages.some((m) => m.text === "STEER child")) return { text: "steered" };
+				return { text: "waiting for the child", hang: true };
+			};
+			const from = world.sent.length;
+			const task = Object.assign(world.task(id), asks ? { configId: DEV3_MODE_ASK_CHANGES } : {});
+			await conversations.send(project, task, "delegate");
+			if (asks) await waitFor(() => of(task, "assistant-delta").length > 0 && of(task, "approval").some((p) => p.approval?.subagent), "the child's approval");
+			else await waitFor(() => existsSync(join(cwd, "sub-child.pid")) && of(task, "tool-started").length === 2, "the child's command");
+			const steerId = await steer(task, "STEER child");
+			const at = performance.now();
+			const outcome = await conversations.interruptForSteer(project, task, running(task), [steerId]);
+			await waitFor(() => world.sent.slice(from).some((messages) => messages.some((m) => m.text === "STEER child")), "the steer beside a child");
+			const requestMs = Math.round(performance.now() - at);
+			await waitFor(() => endsOf(task.id) === 1, "the parent's end");
+			const open = of(task, "approval").slice(-1)[0]?.approval;
+			if (asks) {
+				await conversations.decide(project, task, { parkedAt: open?.parkedAt ?? "", argsHashes: (open?.calls ?? []).map((call) => call.argsHash) }, true);
+				await waitFor(() => existsSync(join(cwd, "sub-child.pid")), "the approved child's command");
+			}
+			await Bun.sleep(100);
+			const survived = alive(pid("sub-shell.pid")) && alive(pid("sub-child.pid"));
+			process.kill(pid("sub-child.pid"));
+			await waitFor(() => endsOf(task.id) === 2, "the child's result");
+			await Bun.sleep(150);
+			const last = world.sent[world.sent.length - 1];
+			return { outcome, requestMs, childStillAsks: !!open?.subagent, survived, results: last.filter((m) => m.role === "user" && m.text.includes("<subagent-result")).length, steers: last.filter((m) => m.text === "STEER child").length, runs: startsOf(task.id), outcomes: of(task, "turn-ended").map((p) => p.outcome), ended: of(task, "subagent-ended").map((p) => p.outcome) };
+		};
+		const children = { beside: await child("t-child", false), asking: await child("t-child-asks", true) };
+
+		// The worker dies right after Escape: the steer was not taken, so it waits in the queue once.
+		script.next = (n) => (n === 1 ? { calls: [{ name: "deaf", args: { ms: 5_000 } }] } : { text: `reply ${n}` });
+		const crashed = await begin("t-crashed");
+		await tool(crashed);
+		const crashedOutcome = await conversations.interruptForSteer(project, crashed, running(crashed), [await steer(crashed, "STEER crashed")]);
+		await world.worker.terminate();
+		await settle(crashed);
+		const crash = { outcome: crashedOutcome, items: await queue(crashed), requests: count(crashed), ...summary(crashed) };
+
+		await world.stop();
+		return { streaming, batch, tray: trayOut, stale: staleOut, approval: approvalOut, question, backoff: backoffOut, deaf: deafOut, stop: stopOut, races, children, early: earlyOut, crash };
 	},
 
 	async "recall-steer"() {
@@ -6292,16 +6826,16 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return (await hostPhases("subagent-roles-host.ts", ["live"])).live;
 	},
 
-	/** Subagents beside their parent, through the conversations: `subagent-async-host.ts` holds the scripts. */
+	/** What `in-memory/async-subagents.test.ts` cannot show of `subagent-async-host.ts`: a dev3 that dies, and the worker letting sessions go. */
 	async "async-subagents"() {
-		const { live, crash, "after-crash": afterCrash } = await hostPhases("subagent-async-host.ts", ["live", "crash", "after-crash"]);
-		return { ...(live as object), crash, afterCrash };
+		const { one, crash, "after-crash": afterCrash } = await hostPhases("subagent-async-host.ts", ["one", "crash", "after-crash"]);
+		return { liveSessions: (one as { liveSessions: number }).liveSessions, crash, afterCrash };
 	},
 
 	async "host-in-worker"() {
 		// The desktop app's shape: Electrobun runs dev3 inside a Worker, so the host is not the main thread.
 		const host = async (boot: boolean): Promise<HostWorkerOutput> => {
-			const thread = new Worker(resolve(import.meta.dir, "host-worker.ts"));
+			const thread = new Worker(resolve(import.meta.dirname, "host-worker.ts"));
 			const input: HostWorkerInput = {
 				boot,
 				dev3Home: join(workDir, boot ? "booted-home" : "unbooted-home"),
@@ -6510,17 +7044,20 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	},
 };
 
-const run = scenarios[scenario];
-if (!run) {
-	console.error(`unknown scenario ${scenario}`);
-	process.exit(2);
+/** What the scenario observed. */
+export async function observeScenario(): Promise<unknown> {
+	const run = scenarios[scenario];
+	if (!run) throw new Error(`unknown scenario ${scenario}`);
+	try {
+		return await run();
+	} finally {
+		fake.stop();
+	}
 }
-try {
-	const output = await run();
+
+if (import.meta.main) {
 	// A file, not stdout: process.exit below can cut a large pipe write short.
-	writeFileSync(join(workDir, "result.json"), JSON.stringify(output, null, 2));
-} finally {
-	fake.stop();
+	writeFileSync(join(workDir, "result.json"), JSON.stringify(await observeScenario(), null, 2));
+	// A hung pi promise must not keep the driver alive.
+	process.exit(0);
 }
-// A hung pi promise must not keep the driver alive.
-process.exit(0);

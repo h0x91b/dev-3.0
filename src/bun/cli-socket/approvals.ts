@@ -3,21 +3,23 @@ import type { AgentMessageSource, Project, ResetKeptBranch, Task, TaskPriority, 
 import { agentReplyCommand, seqIsShared } from "../../shared/agent-message-envelope";
 import { type ExternalSenderRequester, isExternalSenderRequester } from "../../shared/external-senders";
 import { ACTIVE_STATUSES, DEFAULT_PRIORITY, agentLaunchAutoApproveMs, getPrimaryStopTarget, buildTaskDialogSubject, getTaskTitle, isAttachedRepoInTaskFolder, isCoordinatorTask, isOpsWorktreeTask, taskNeedsReset, taskResetConsent, taskUsesWorktree } from "../../shared/types";
-import { coordinatorDialogDefault, coordinatorLaunchDefault } from "../../shared/coordinator-launch";
-import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, dev3ConfigId, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "../../shared/dev3-agent";
+import { coordinatorDev3Default, coordinatorStartDefault } from "../../shared/coordinator-launch";
+import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "../../shared/dev3-agent";
 import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { getAllAgents } from "../agents";
 import { agentLaunchDialog, createAgentRequest, endDeclineSettling, getAgentRequestState, joinAgentRequest, setAgentLaunchDialog, setAgentRequestLaunchChoice, voidAgentRequest } from "../agent-requests";
+import { assertCompletionNotTooEarly } from "../early-completion";
 import * as data from "../data";
 import { DESTRUCTIVE_APPROVAL_TARGET, type AgentApprovalNotAttached, type AgentApprovalStatus, type DestructiveApprovalKind } from "../../shared/agent-approval";
 import type { AgentLaunchChoice, LaunchVariant } from "../../shared/types";
+import { coordinatorStartsOnDev3 } from "../coordinator-dev3-readiness";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { deliverLaunchHandoff } from "../agent-launch-handoff";
 import { getPushMessage, launchTaskWithAgentChoice, moveTask, resetTaskToTodo } from "../rpc-handlers";
 import { loadSettings } from "../settings";
 import { isHalfRemovedWorktree, WorktreeHalfRemovedError } from "../worktree-leftover";
 import { loadBoardTasks, resolveAgentMessageSource, resolveTaskAcrossProjects, resolveTaskFromParams } from "./task-resolution";
-import { type ApprovalReason, approvalReasonFromParams } from "../../shared/approval-reason";
+import { type ApprovalReason, approvalReasonFromParams, normalizeApprovalReason, withUserWords } from "../../shared/approval-reason";
 import { awaitLaunchPreparation } from "./launch-preparation";
 import { announceClosedWithoutDialog } from "./closed-without-dialog";
 import type { LaunchPreparationOutcome } from "../../shared/launch-preparation";
@@ -29,7 +31,7 @@ export function approvalStatusOf(kind: DestructiveApprovalKind, task: Task): Age
 	return {
 		kind,
 		state: known.state,
-		...(known.state === "answered" ? { approved: known.approved, ...(known.stale ? { stale: true } : {}) } : {}),
+		...(known.state === "answered" ? { approved: known.approved, ...(known.stale ? { stale: true } : {}), ...(known.newWork ? { newWork: true } : {}) } : {}),
 		taskStatus: task.status,
 		// A legacy To Do card that owns a worktree is already `todo`: only this
 		// says whether the reset actually happened.
@@ -178,7 +180,7 @@ export async function requestDestructiveApproval(
 	kind: DestructiveApprovalKind,
 	params: Record<string, unknown>,
 	signal?: AbortSignal,
-): Promise<{ approved: boolean; task?: Task; stale?: boolean; taskStatus?: TaskStatus | null; plainMove?: boolean; keptBranches?: ResetKeptBranch[] } | AgentApprovalNotAttached> {
+): Promise<{ approved: boolean; task?: Task; stale?: boolean; newWork?: boolean; taskStatus?: TaskStatus | null; plainMove?: boolean; keptBranches?: ResetKeptBranch[] } | AgentApprovalNotAttached> {
 	const { project, task } = await resolveTaskFromParams(params);
 	// A clean To Do card, a draft, a completed/cancelled task: moving it to To Do
 	// destroys nothing, so it stays the ordinary move it always was — no dialog.
@@ -198,6 +200,11 @@ export async function requestDestructiveApproval(
 		const forced = await moveTask({ taskId: task.id, projectId: project.id, newStatus: targetStatus, ...soundBatchField(params) });
 		await announceClosedWithoutDialog(params, forced);
 		return { approved: true, task: forced };
+	}
+	const userAsked = kind === "complete" ? normalizeApprovalReason(params.userAsked) : null;
+	if (kind === "complete" && params.attachOnly !== true && params.sourceTaskId === task.id && !runEnded(task.status)
+		&& getAgentRequestState("complete", task.id).state !== "pending") {
+		await assertCompletionNotTooEarly(project, task, !!userAsked);
 	}
 	const push = getPushMessage();
 	// Another task's agent asking: the dialog must name it, not this task's agent.
@@ -220,11 +227,11 @@ export async function requestDestructiveApproval(
 		// No session and no worktree: approving only moves the card, so the dialog must not threaten deletion.
 		...(kind !== "reset" && !taskNeedsReset(task) && !isAttachedRepoInTaskFolder(task) ? { nothingToDestroy: true } : {}),
 		...(source ? { requester: { taskId: source.taskId, seq: source.seq, title: source.title ?? "", senderId: null, ...(source.variantIndex != null && source.seqShared ? { variantIndex: source.variantIndex } : {}), projectId: source.projectId ?? project.id, ...(sourceBoard ? { projectName: sourceBoard } : {}), ...(sameBoard ? { sameBoard } : {}) } } : {}),
-		...approvalReasonFromParams(params, source ? { seq: source.seq, title: source.title ?? "" } : null),
+		...approvalReasonFromParams(userAsked ? { reason: withUserWords(userAsked, params.reason) } : params, source ? { seq: source.seq, title: source.title ?? "" } : null),
 		...approvalBatchField(params),
 	};
 
-	let request: { requestId: string; decision: Promise<{ approved: boolean; stale?: boolean; attachedRepo?: string | null }> };
+	let request: { requestId: string; decision: Promise<{ approved: boolean; stale?: boolean; newWork?: boolean; attachedRepo?: string | null }> };
 	if (params.attachOnly === true) {
 		const joined = joinAgentRequest(kind, task.id);
 		if (!joined) return { attached: false, status: approvalStatusOf(kind, task) };
@@ -261,12 +268,13 @@ export async function requestDestructiveApproval(
 	const ownAgentAsks = params.sourceTaskId === task.id;
 	const parked = stillAsking && ownAgentAsks && params.attachOnly !== true && await parkWhileAsking(project, task);
 
-	const { approved, stale, attachedRepo } = await request.decision;
+	const { approved, stale, newWork, attachedRepo } = await request.decision;
 	if (!approved) {
 		resetConsentByRequestId.delete(request.requestId);
 		if (kind === "complete" && !stale) settleDeclinedMergeInBackground(project, task, request.requestId);
-		if (parked && !stale) await unparkAfterDecline(project, task, askerStillWaiting(request.requestId));
+		if (parked && (!stale || newWork)) await unparkAfterDecline(project, task, askerStillWaiting(request.requestId));
 		if (!stale) return { approved: false };
+		if (newWork) return { approved: false, stale: true, newWork: true };
 		// Voided: the task finished or vanished by another path. Its live status lets
 		// the CLI tell "already where you asked" apart from "ended some other way".
 		const taskStatus = await liveTaskStatus(project, task.id);
@@ -418,9 +426,9 @@ export async function requestAgentLaunchApproval(opts: {
 	const { task, requester } = opts;
 	// Read before any await. A dialog already open for this task is joined: launching beside it would ignore its answer.
 	const skipDialog = opts.preApproved === true && getAgentRequestState("launch", task.id).state !== "pending";
-	// A coordinator's own preset is what a start nobody watches launches; the dialog preselects dev3 while it is offered.
-	const coordinatorPreset = !opts.suggested && isCoordinatorTask(task) ? await coordinatorPresets(task) : null;
-	const suggested = (opts.suggested ? await heldToForeignMode(task, opts.suggested) : coordinatorPreset?.unattended) ?? storedForeignChoice(task);
+	// A coordinator starts on its own setting, whether or not anybody watches the dialog.
+	const coordinatorChoice = !opts.suggested && isCoordinatorTask(task) ? await coordinatorStart(task) : null;
+	const suggested = (opts.suggested ? await heldToForeignMode(task, opts.suggested) : coordinatorChoice) ?? storedForeignChoice(task);
 	if (isExternalSenderRequester(requester) && opts.launcherNote) {
 		throw new Error("--handoff-file does not apply with --as-sender: a sender's launch gets no handoff note.");
 	}
@@ -429,7 +437,7 @@ export async function requestAgentLaunchApproval(opts: {
 	if (skipDialog) {
 		choice = { variants: [suggested ?? { agentId: null, configId: null }] };
 	} else {
-		const answer = await askLaunchApproval({ ...opts, suggested, preselect: coordinatorPreset?.dialog ?? null, defaultPriority });
+		const answer = await askLaunchApproval({ ...opts, suggested, defaultPriority });
 		if (!answer.approved) return answer.stale ? { approved: false, stale: true } : { approved: false };
 		// An auto-approval with no client watching carries no launch choice at all —
 		// one default variant, and the inherited priority must still apply, so it is
@@ -449,16 +457,15 @@ function storedForeignChoice(task: Task): LaunchVariant | null {
 async function heldToForeignMode(task: Task, suggested: LaunchVariant): Promise<LaunchVariant> {
 	const wanted = task.foreignCode && suggested.agentId === DEV3_AGENT_ID ? parseDev3ConfigId(suggested.configId) : null;
 	if (wanted?.mode !== DEV3_MODE_NEVER_ASK) return suggested;
-	const held = parseDev3ConfigId(storedDev3Config(task) ?? savedDev3Config(await loadSettings()));
+	const settings = await loadSettings();
+	const held = parseDev3ConfigId(storedDev3Config(task) ?? (isCoordinatorTask(task) ? coordinatorDev3Default(settings, true) : savedDev3Config(settings)));
 	return held ? { ...suggested, configId: dev3ConfigId(held.mode, wanted.model) } : suggested;
 }
 
-async function coordinatorPresets(task: Task): Promise<{ unattended: LaunchVariant | null; dialog: LaunchVariant | null }> {
+async function coordinatorStart(task: Task): Promise<LaunchVariant | null> {
 	const [agents, settings] = await Promise.all([getAllAgents(), loadSettings()]);
-	return {
-		unattended: coordinatorLaunchDefault(agents, settings),
-		dialog: coordinatorDialogDefault(agents, settings, isOwnHarnessEnabled(), task),
-	};
+	const usable = isDev3Variant(task) ? isOwnHarnessEnabled() : await coordinatorStartsOnDev3(settings, agents, task);
+	return coordinatorStartDefault(agents, settings, usable, task);
 }
 
 /** Show the launch dialog and wait for the user's answer (or the unwatched auto-approval). */
@@ -468,8 +475,6 @@ async function askLaunchApproval(opts: {
 	targetStatus: TaskStatus;
 	requester: AgentMessageSource | ExternalSenderRequester;
 	suggested: LaunchVariant | null;
-	/** What the dialog shows first when it differs from what an unwatched approval launches. */
-	preselect?: LaunchVariant | null;
 	defaultPriority: TaskPriority;
 	reason?: ApprovalReason;
 	openDependencies?: ResolvedDependency[];
@@ -512,6 +517,7 @@ async function askLaunchApproval(opts: {
 		targetStatus,
 		scratch: task.scratch === true,
 		...(task.foreignCode ? { foreignCode: true } : {}),
+		...(isCoordinatorTask(task) ? { coordinator: true } : {}),
 		...(isExternalSenderRequester(requester)
 			? { requesterSeq: 0, requesterTitle: requester.label, requesterSender: requester }
 			: { requesterSeq: requester.seq, requesterTitle: requester.title ?? "", requesterTaskId: requester.taskId, requesterProjectId: askerProjectId }),
@@ -522,7 +528,7 @@ async function askLaunchApproval(opts: {
 		...(isHarnessThinkingLevel(task.harnessThinkingLevel) ? { taskThinkingLevel: task.harnessThinkingLevel } : {}),
 		canAddVariants: canSpawnAsVariants(task),
 		autoApproveAt,
-		...(opts.preselect || suggested ? { suggested: (opts.preselect ?? suggested)! } : {}),
+		...(suggested ? { suggested } : {}),
 		...(opts.reason ? { reason: opts.reason } : {}),
 		...(opts.openDependencies?.length ? { openDependencies: opts.openDependencies.map((d) => d.seq) } : {}),
 		...(opts.queuePosition ? { queuePosition: opts.queuePosition } : {}),

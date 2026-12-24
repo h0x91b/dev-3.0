@@ -2,6 +2,7 @@
 
 Extended on 2026-10-26 by [usage collectors for major agents](../26/usage-collectors-for-major-agents.md) with Gemini, Cursor and Copilot sources and separate additive history files.
 Extended on 2026-11-01 by [usage scan reads only what history lacks](../../11/01/usage-scan-reads-only-what-history-lacks.md): the "full reads" follow-up below is addressed for transcripts.
+Partially superseded on 2026-12-24 by `decisions/2026/12/24/usage-history-sqlite-off-main-thread.md`: the history is written to a SQLite file; the JSON files are only imported. Merge rules and pricing are unchanged.
 
 ## Context
 

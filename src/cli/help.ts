@@ -331,7 +331,7 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "move",
-				usage: "dev3 task move [<id>|--task <id>[,<id>...]|--tasks-from <file|->] --status <status> [--force] [--agent <id> [--config <id>]] [--as-sender <id>] [--reason <text>] [--dry-run] [--json]",
+				usage: "dev3 task move [<id>|--task <id>[,<id>...]|--tasks-from <file|->] --status <status> [--force] [--agent <id> [--config <id>]] [--as-sender <id>] [--reason <text>] [--user-asked <words>] [--dry-run] [--json]",
 				summary: "Change a task's status / column.",
 				details: [
 					"--status <status>        Target status or custom column id (required).",
@@ -342,6 +342,10 @@ const COMMANDS: CommandHelp[] = [
 					"                         running, instead of exit 2. For generated hooks.",
 					"Built-in: todo, in-progress, user-questions, review-by-ai, review-by-user.",
 					'"completed" and "cancelled" ask the user for approval (exit 6 / 22 if declined).',
+					"Your OWN task, before the user reacted to your result: refused (exit 63), unless a",
+					"pull request merged since their last message. End your turn instead.",
+					"--user-asked <words>     Their last message closes the task: quote it (max 200 chars).",
+					"                         The dialog shows the quote. New work withdraws the request.",
 					"--force                  With --status completed only: complete NOW, asking nobody.",
 					"                         Refused unless the user, the task's automation or the task that",
 					"                         created it granted self-completion. Without the grant, drop",
@@ -1412,8 +1416,9 @@ const COMMANDS: CommandHelp[] = [
 		details: [
 			"<report-dir>          Publish the directory: its index.html plus every CSS, classic JS, raster, MP4/WebM video and MP3/M4A/WAV/OGG audio file under it.",
 			"<notes.md | .txt>     Publish Markdown or plain text as-is when the user explicitly asked for it or for no HTML (raw HTML shows as text, no --assets).",
-			"                      Text files skip the dev3 artifact template CSS. Every other human-facing report, prose-only briefs included, defaults to",
-			"                      the template: copy $DEV3_ARTIFACT_TEMPLATE_DIR (or run dev3 artifact-template), read AUTHORING.md, publish the directory.",
+			"                      Text files skip the dev3 artifact template CSS. In a dev3 Agent chat a report is the reply itself: publish only what is for",
+			"                      other people, asked for, or needs a working page. In a terminal every other human-facing report, prose-only briefs included,",
+			"                      defaults to the template. Either way: copy $DEV3_ARTIFACT_TEMPLATE_DIR (or run dev3 artifact-template), read AUTHORING.md, publish the directory.",
 			"                      With $DEV3_ARTIFACT_TEMPLATE=off (Settings, or per project) or on request, publish your own free-form .html or directory instead.",
 			"                      With $DEV3_ARTIFACT_TEMPLATE=custom the starter is the user's own template: its AUTHORING.md is the contract.",
 			"--assets <paths...>   Name local CSS, classic JS, raster, video and audio assets by hand; all following paths belong to the artifact until the next flag.",

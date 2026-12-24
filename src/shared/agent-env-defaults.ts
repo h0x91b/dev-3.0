@@ -11,19 +11,19 @@ export function expandAgentEnvDefault(value: string, project: { path: string; na
  * sets, even to "", keeps its value. A `CLAUDE_CONFIG_DIR` default built from `{projectPath}`
  * applies only when `claudeConfigDirAllowed` accepts its expansion.
  */
-export function applyAgentEnvDefaults(
+export async function applyAgentEnvDefaults(
 	projectEnv: Record<string, string>,
 	defaults: Record<string, string> | undefined,
 	project: { path: string; name: string },
 	home: string,
-	claudeConfigDirAllowed: (dir: string) => boolean,
-): Record<string, string> {
+	claudeConfigDirAllowed: (dir: string) => Promise<boolean>,
+): Promise<Record<string, string>> {
 	if (!defaults) return projectEnv;
 	const filled: Record<string, string> = {};
 	for (const [key, value] of Object.entries(defaults)) {
 		if (key in projectEnv) continue;
 		const expanded = expandAgentEnvDefault(value, project, home);
-		if (key === "CLAUDE_CONFIG_DIR" && value.includes("{projectPath}") && !claudeConfigDirAllowed(expanded)) continue;
+		if (key === "CLAUDE_CONFIG_DIR" && value.includes("{projectPath}") && !(await claudeConfigDirAllowed(expanded))) continue;
 		filled[key] = expanded;
 	}
 	return Object.keys(filled).length > 0 ? { ...filled, ...projectEnv } : projectEnv;

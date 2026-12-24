@@ -26,7 +26,7 @@ import { SubagentRolesRow } from "./SubagentRolesRow";
 /** What a `/model`, `/thinking` or the Context tab asks the chip to open on; `n` changes on every ask. */
 export interface SettingsChipOpen {
 	view: "main" | "model" | "context" | "route";
-	focus?: "effort";
+	focus?: "effort" | "account";
 	/** The model to choose an account for, with `view: "route"`. */
 	entry?: ModelEntry;
 	n: number;
@@ -97,7 +97,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	const pendingRef = useRef<Omit<SettingsChipOpen, "n"> | null>(null);
 	const effortRef = useRef<HTMLDivElement>(null);
 	const panelId = useId();
-	const focusOn = (target: SettingsChipOpen["focus"]) => requestAnimationFrame(() => (target === "effort" ? effortRef.current : null)?.focus());
+	const focusOn = (target: SettingsChipOpen["focus"]) => requestAnimationFrame(() => (target === "effort" ? effortRef.current : target === "account" ? panelRef.current?.querySelector<HTMLElement>(`[aria-labelledby="${panelId}-account"] [tabindex="0"]`) : null)?.focus());
 	/** The limits were asked for: focus moves to them once they render, which can wait for the model list. */
 	const limitsAsked = useRef(false);
 	/** How many times it opened: the MCP row counts the servers again. */

@@ -1,7 +1,10 @@
 import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import type { HarnessQuestionItem, HarnessQuestionPick } from "../../shared/harness-conversation";
+import { plainRefs } from "../../shared/task-refs";
+import { TaskRefText } from "../components/TaskRefText";
 import { useT } from "../i18n";
 import { HarnessIcon } from "./HarnessIcon";
+import { OptionLabel } from "./OptionText";
 import { ANSWER_CONTROL, AnswerField, questionHintId, type QuestionCardProps, QuestionFrame, useQuestionHint } from "./QuestionFrame";
 import { hasAnswer, NO_PICK, usePickDraft, useQuestionActions } from "./question-answer";
 import { TOUCH_TARGET } from "./touch-target";
@@ -27,7 +30,7 @@ function SheetItem({ item, index, pick, name, disabled, onChange, onKeyDown }: {
 			<legend className="mb-1.5 flex w-full gap-2 p-0 !text-sm font-medium !normal-case !tracking-normal !text-fg">
 				<span aria-hidden="true" className="w-4 shrink-0 text-end tabular-nums text-fg-3">{index + 1}</span>
 				<span className="min-w-0 whitespace-pre-wrap break-words text-pretty">
-					{item.question}
+					<TaskRefText text={item.question} pathLinks={false} />
 					{item.multiple && " "}
 					{item.multiple && <span className="text-xs font-normal text-fg-3">{t("harness.sheetMultiple")}</span>}
 				</span>
@@ -36,21 +39,23 @@ function SheetItem({ item, index, pick, name, disabled, onChange, onKeyDown }: {
 				{item.options.map((option, at) => {
 					const chosen = pick.options.includes(at);
 					return (
-						<label key={at} className={`${CHOICE} ${chosen ? "bg-accent/[0.13] text-fg ring-1 ring-inset ring-accent/60" : "text-fg-2 ring-1 ring-inset ring-edge hover:bg-raised-hover hover:text-fg"}`}>
-							<input
-								type={item.multiple ? "checkbox" : "radio"}
-								name={name}
-								checked={chosen}
-								disabled={disabled}
-								onChange={() => toggle(at)}
+						<OptionLabel
+							key={at}
+							text={option}
+							note={option === item.recommended ? t("harness.sheetRecommended") : undefined}
+							className={`${CHOICE} ${chosen ? "bg-accent/[0.13] text-fg ring-1 ring-inset ring-accent/60" : "text-fg-2 ring-1 ring-inset ring-edge hover:bg-raised-hover hover:text-fg"}`}
+							input={{
+								type: item.multiple ? "checkbox" : "radio",
+								name,
+								checked: chosen,
+								disabled,
+								onChange: () => toggle(at),
 								// A radio cannot be let go by itself: the user may want only their own words.
-								onClick={() => chosen && !item.multiple && onChange({ options: [] })}
-								className="shrink-0"
-								data-testid="harness-sheet-option"
-							/>
-							<span className="min-w-0 break-words">{option}</span>
-							{option === item.recommended && <span className="shrink-0 text-xs text-fg-3">{t("harness.sheetRecommended")}</span>}
-						</label>
+								onClick: () => chosen && !item.multiple && onChange({ options: [] }),
+								className: "shrink-0",
+								"data-testid": "harness-sheet-option",
+							}}
+						/>
 					);
 				})}
 				{!writing && (
@@ -69,7 +74,7 @@ function SheetItem({ item, index, pick, name, disabled, onChange, onKeyDown }: {
 				)}
 				{writing && (
 					<div className="flex min-w-0 basis-full">
-						<AnswerField inputRef={field} value={pick.text ?? ""} onChange={(text) => onChange({ text })} onKeyDown={onKeyDown} label={t("harness.sheetOwnWordsLabel", { question: item.question })} placeholder={t("harness.questionAnswerPlaceholder")} testId="harness-sheet-words" />
+						<AnswerField inputRef={field} value={pick.text ?? ""} onChange={(text) => onChange({ text })} onKeyDown={onKeyDown} label={t("harness.sheetOwnWordsLabel", { question: plainRefs(item.question) })} placeholder={t("harness.questionAnswerPlaceholder")} testId="harness-sheet-words" />
 					</div>
 				)}
 			</div>
@@ -133,14 +138,14 @@ export function SheetRecord({ items, picks }: { items: readonly HarnessQuestionI
 					<li key={index} className="flex min-w-0 gap-2 text-sm-plus">
 						<span aria-hidden="true" className="w-4 shrink-0 text-end tabular-nums text-fg-3">{index + 1}</span>
 						<div className="min-w-0 flex-1">
-							<p className="whitespace-pre-wrap break-words text-fg-2">{item.question}</p>
+							<p className="whitespace-pre-wrap break-words text-fg-2"><TaskRefText text={item.question} pathLinks={false} /></p>
 							{pick && (
 								<p className="mt-0.5 flex min-w-0 items-start gap-1.5 text-fg" data-testid="harness-sheet-picked">
 									<HarnessIcon name="square-check" className="mt-[3px] size-3.5 shrink-0 text-accent-emphasis" />
 									<span className="min-w-0 whitespace-pre-wrap break-words">
-										<span className="font-semibold text-accent-emphasis">{pick.options.map((option) => item.options[option]).join(", ")}</span>
+										<span className="font-semibold text-accent-emphasis"><TaskRefText text={pick.options.map((option) => item.options[option]).join(", ")} pathLinks={false} /></span>
 										{pick.options.length > 0 && pick.text ? " · " : ""}
-										{pick.text}
+										{pick.text && <TaskRefText text={pick.text} pathLinks={false} />}
 									</span>
 								</p>
 							)}

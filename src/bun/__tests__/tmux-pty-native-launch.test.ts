@@ -286,7 +286,7 @@ const WORKTREE = "/tmp/wt";
 const RUN_SCRIPT = `/tmp/dev3/${TASK_ID}/run.sh`;
 const EXPECTED_ENV = { FORCE_HYPERLINK: "1", DEV3_TASK_ID: TASK_ID, DEV3_AGENT: "claude", DEV3_ARTIFACT_DIR: "/tmp/art" };
 const SETUP_SCRIPT = `/tmp/dev3/${TASK_ID}-setup.sh`;
-const CMD_SCRIPT = `/tmp/dev3/${TASK_ID}-cmd.sh`;
+const CMD_SCRIPT = `/tmp/dev3/${TASK_ID}/cmd.sh`;
 
 // The generated wrapper scripts are the product here, so capture their bodies
 // instead of the no-op Bun.write stub the bun test setup installs.

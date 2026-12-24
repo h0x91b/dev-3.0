@@ -1,5 +1,6 @@
 import type { CliContext } from "../context";
 import { sendRequest } from "../socket-client";
+import { misreadsClaudeSavedOutput } from "../../shared/claude-saved-output";
 import { parseClaudeToolStatus } from "../../shared/claude-status-hook";
 import { claudeToolHookFields } from "./claude-tool-fields";
 
@@ -35,8 +36,12 @@ export async function handleClaudePreTool(
 			} else {
 				const status = parseClaudeToolStatus(rawInput);
 				if (status?.event === "PreToolUse") {
+					const call = claudeToolHookFields(rawInput, env);
+					// Our PermissionRequest hook refuses this call, and Claude reports no end for it: an
+					// in-flight entry would keep the next real prompt open until the turn stops.
+					if (misreadsClaudeSavedOutput(rawInput)) delete call.toolUseId;
 					response = await sendRequest(socketPath, "task.claudePreToolUse", {
-						...task, ...claudeToolHookFields(rawInput, env), ...status,
+						...task, ...call, ...status,
 					}, HOOK_REQUEST);
 				} else if (status && status.event !== "PostToolUse") {
 					response = await sendRequest(socketPath, "task.claudeToolStatus", { ...task, ...status }, HOOK_REQUEST);

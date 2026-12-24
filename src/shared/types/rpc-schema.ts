@@ -1,3 +1,4 @@
+import type { HarnessImageGenView } from "../image-gen";
 import type { UserProfile, UserProfileEdit, UserProfileNotice } from "../user-profile";
 import type { AgentClosedTaskPayload } from "../agent-closed-task";
 import type { AutoHibernateSuggestion } from "../auto-hibernate";
@@ -43,7 +44,7 @@ import type { HarnessContextChange, HarnessContextChoicesState } from "../harnes
 import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../harness-history-search";
 import type { HarnessContextBudgets } from "../harness-context-budget";
 import type { HarnessSubagentRole, RouteProblem, SubagentRolePick, SubagentRoleScope, SubagentRoleSettings, SubagentSetupAnswer, SubagentSetupItem } from "../harness-subagent-roles";
-import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
+import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
 import type { HarnessDiscussionAnchor } from "../harness-discussions";
 import type { HarnessHistoryPage, HistoryAnchor } from "../harness-history";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
@@ -125,6 +126,10 @@ export interface CliRequest {
 
 /** A teardown that left the task folder behind after git dropped its link. */
 export const CLI_FAILURE_WORKTREE_HALF_REMOVED = "worktree-half-removed";
+/** The agent asked to complete work the user has not reacted to yet. */
+export const CLI_FAILURE_COMPLETION_TOO_EARLY = "completion-too-early";
+
+export type CliFailureReason = typeof CLI_FAILURE_WORKTREE_HALF_REMOVED | typeof CLI_FAILURE_COMPLETION_TOO_EARLY;
 
 export interface CliResponse {
 	id: string;
@@ -132,7 +137,7 @@ export interface CliResponse {
 	data?: unknown;
 	error?: string;
 	/** Machine-readable cause of a failure, for the few the CLI gives their own exit code. */
-	reason?: typeof CLI_FAILURE_WORKTREE_HALF_REMOVED;
+	reason?: CliFailureReason;
 }
 
 // ---- RPC schema ----
@@ -1056,6 +1061,11 @@ export type AppRPCSchema = {
 				params: { accountId: string };
 				response: HarnessModelOption[];
 			};
+			/** Why a coordinator could not start on dev3 Agent with this mode and model now; null when it can, or while that is not known. */
+			getCoordinatorDev3Block: {
+				params: { configId: string };
+				response: import("../coordinator-launch").CoordinatorDev3Block | null;
+			};
 			/** What Auto would choose for a dev3 model right now, and what each subscription's own replies said of its limits. */
 			previewHarnessAutoAccount: {
 				params: import("../harness-usage").HarnessAutoRequest;
@@ -1082,6 +1092,11 @@ export type AppRPCSchema = {
 			setHarnessContextBudget: {
 				params: { taskId: string; projectId: string; expected: HarnessContextBudgets; next: HarnessContextBudgets };
 				response: HarnessContextBudgetSaved;
+			};
+			/** The user's answer to `HarnessComposerState.payment`: yes stores that a key may pay for this chat and sends what waits. */
+			answerHarnessPayment: {
+				params: { projectId: string; taskId: string; accountId: string; provider: string | null; useKey: boolean };
+				response: HarnessComposerState;
 			};
 			/** Who does each subagent role: for every chat, and with a chat named, that chat's own choices too. */
 			getHarnessSubagentRoles: {
@@ -1183,10 +1198,10 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; together: boolean };
 				response: { ok: true };
 			};
-			/** Send now: steers the user's queued messages (or just `id`) into the running turn; idle, sends the queue, a held one included. */
+			/** Send now: steers the user's queued messages (or just `id`) into the running turn; idle, sends the queue, a held one included. `steered`: the ids the running turn took. */
 			flushHarnessQueue: {
 				params: { taskId: string; projectId: string; id?: string };
-				response: { ok: true };
+				response: { steered: string[] };
 			};
 			/**
 			 * Answers the open `ask_user` question `questionId`: its option `option`, taken from the host's record, or the
@@ -1240,6 +1255,12 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; src: string };
 				response: { dataUrl: string | null };
 			};
+			/** Image generation as Settings shows it; null while dev3 Agent is off. */
+			getHarnessImageGen: { params: Record<string, never>; response: HarnessImageGenView | null };
+			/** The user's own change; the host refuses an account that cannot generate. */
+			setHarnessImageGen: { params: { enabled: boolean; accountId: string | null }; response: HarnessImageGenView };
+			/** A generated original from dev3's media library, by id; null when gone. */
+			readHarnessGeneratedImage: { params: { imageId: string }; response: { dataUrl: string | null } };
 			/** A Range-capable stream of a video or audio file a harness reply names, from the task's worktree only (symlinks resolved); null otherwise. */
 			getHarnessMediaUrl: {
 				params: { taskId: string; projectId: string; src: string };
@@ -1304,6 +1325,11 @@ export type AppRPCSchema = {
 			abortHarnessTurn: {
 				params: { taskId: string; projectId: string; runId?: string };
 				response: { aborted: boolean };
+			};
+			/** The composer's Escape with a steer pending: stops the run's current step so the same run takes the steers now. */
+			interruptHarnessForSteer: {
+				params: { taskId: string; projectId: string; runId: string; steerIds: string[] };
+				response: { outcome: HarnessSteerInterruptOutcome };
 			};
 			/** Aborts one running call of that turn, or of its subagent `subagentId`; the rest goes on. */
 			abortHarnessToolCall: {
@@ -1711,7 +1737,7 @@ export type AppRPCSchema = {
 			};
 			getAppVersion: {
 				params: void;
-				response: { version: string; channel: string; buildChannel: string; leanProtocolForcedByEnv: boolean };
+				response: { version: string; channel: string; buildChannel: string };
 			};
 			/** Bun, Electrobun and tmux versions this server runs, for the About dialog. */
 			getRuntimeVersions: {
@@ -3121,8 +3147,11 @@ export type AppRPCSchema = {
 			 * `clear: true` (`dev3 attention --clear`) lowers the badge and drops
 			 * every accumulated reason instead of adding one.
 			 */
-			/** `withdraw`: take back the one bell with this `reason`; `clear`: every bell on the task. */
-			cliAttention: { taskId: string; reason: string; kind?: "questions"; clear?: boolean; withdraw?: boolean };
+			/**
+			 * `withdraw`: take back the one bell with this `reason` (with `kind: "questions"`, the questions share);
+			 * `clear`: every bell on the task. `beforeMoveOf`: see `TerminalFocusAttentionPayload`.
+			 */
+			cliAttention: { taskId: string; reason: string; kind?: "questions"; beforeMoveOf?: string | null; clear?: boolean; withdraw?: boolean };
 			/** A task's count of messages waiting behind an open agent prompt changed; 0 clears it. */
 			heldAgentMessages: { taskId: string; count: number };
 			/**

@@ -6,6 +6,7 @@ import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { chunkPiVersion, type HarnessAccountWorker } from "../../account-worker";
 import { HarnessConversations } from "../../conversation";
 import { readLedger } from "../../ledger";
+import { RENEWALS_FILE } from "../../renewal-lineage";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
 import { writePng } from "./png";
 import { chatgptToken, type FakeCodexAuth, startFakeCodexAuth } from "./fake-codex-auth";
@@ -24,7 +25,8 @@ const FRESH = chatgptToken("fresh");
 
 type Provider = "openai-codex" | "openai";
 
-export async function providerAuthScenario(env: Env): Promise<Record<string, unknown>> {
+/** `only`: one case by name; every case otherwise. */
+export async function providerAuthScenario(env: Env, only?: string): Promise<Record<string, unknown>> {
 	setOwnHarnessEnabled(true);
 	const out: Record<string, unknown> = {};
 	/** Everything the host pushed or stored, in every case, searched for anything a credential is made of. */
@@ -46,7 +48,7 @@ export async function providerAuthScenario(env: Env): Promise<Record<string, unk
 		writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { [provider]: { baseUrl: provider === "openai" ? `${fake.origin}/v1` : `${fake.origin}/backend-api` } } }));
 		const workers: HarnessAccountWorker[] = [];
 		const spawn = () => {
-			const worker = env.spawnWorker(agentDir, { CONTRACT_AUTH_ORIGIN: fake.origin }, resolve(import.meta.dir, "auth-worker.ts"));
+			const worker = env.spawnWorker(agentDir, { CONTRACT_AUTH_ORIGIN: fake.origin }, resolve(import.meta.dirname, "auth-worker.ts"));
 			workers.push(worker);
 			return worker;
 		};
@@ -114,9 +116,10 @@ export async function providerAuthScenario(env: Env): Promise<Record<string, unk
 				for (const secret of [STALE, FRESH, "refresh-1", "refresh-2", "refresh-9", "refresh_token", "invalid_grant"]) if (text.includes(secret)) leaks.push(`${name}: ${where} holds ${secret.slice(0, 13)}`);
 			}
 		};
-		return { scan, fake, agentDir, cwd, store, oauth, host, spawn, calls, names, attention, stored: () => JSON.parse(readFileSync(authFile, "utf8"))[provider], effects: () => (existsSync(join(cwd, "effects.txt")) ? readFileSync(join(cwd, "effects.txt"), "utf8").trim().split("\n").length : 0), stop: async () => { for (const worker of workers) await worker.terminate(); fake.stop(); } };
+		return { scan, fake, workers, agentDir, cwd, store, oauth, host, spawn, calls, names, attention, stored: () => JSON.parse(readFileSync(authFile, "utf8"))[provider], effects: () => (existsSync(join(cwd, "effects.txt")) ? readFileSync(join(cwd, "effects.txt"), "utf8").trim().split("\n").length : 0), stop: async () => { for (const worker of workers) await worker.terminate(); fake.stop(); } };
 	};
 	const scene = async (name: string, run: (w: ReturnType<typeof world>) => Promise<unknown>, provider?: Provider) => {
+		if (only && only !== name) return;
 		const w = world(name, provider);
 		try {
 			out[name] = await run(w);
@@ -141,6 +144,17 @@ export async function providerAuthScenario(env: Env): Promise<Record<string, unk
 		const host = w.host();
 		return { first: await host.send("t", "hello"), calls: w.calls(() => true) };
 	});
+	// Image generation's own renewal: the host reads auth.json after it.
+	await scene("renew-sign-in", async (w) => {
+		const [a, b] = [w.spawn(), w.spawn()];
+		const good = await a.renewSignIn("openai-codex");
+		const untouched = w.calls();
+		w.store(w.oauth(STALE, "refresh-1", Date.now() + 1_000));
+		const ready = await Promise.all([a.renewSignIn("openai-codex"), b.renewSignIn("openai-codex")]);
+		const renewed = { calls: w.calls(), access: w.names.get(w.stored().access), refresh: w.stored().refresh };
+		w.store(w.oauth(STALE, "refresh-9", Date.now() - 1_000));
+		return { good, untouched, ready, renewed, refused: await a.renewSignIn("openai-codex") };
+	});
 	await scene("early-openai", async (w) => {
 		const host = w.host();
 		return { first: await host.send("t", "hello"), calls: w.calls(), view: await host.view("t") };
@@ -151,6 +165,17 @@ export async function providerAuthScenario(env: Env): Promise<Record<string, unk
 		const calls = w.calls((kind) => kind === "token");
 		return { outcomes: ends.map((end) => end.outcome), refreshes: calls, effects: w.effects(), rotated: w.stored().refresh };
 	});
+	// Tokens that name no account: only the noted renewal says the new one is the same sign-in.
+	await scene("two-workers", async (w) => {
+		w.names.set("opaque-old", "old").set("opaque-new", "new");
+		w.store(w.oauth("opaque-old", "refresh-1"));
+		w.fake.exchanges.set("refresh-1", { access: "opaque-new", refresh: "refresh-2" });
+		w.fake.rejectTogether = 2;
+		const [a, b] = [w.host(), w.host()];
+		const ends = await Promise.all([a.send("t1", "one"), b.send("t2", "two")]);
+		const noted = readFileSync(join(w.agentDir, RENEWALS_FILE), "utf8");
+		return { ends, calls: w.calls(), workers: w.workers.length, tokensInFile: ["opaque-old", "opaque-new", "refresh-1", "refresh-2"].filter((secret) => noted.includes(secret)) };
+	}, "openai");
 	await scene("rotated-elsewhere", async (w) => {
 		const host = w.host();
 		w.fake.beforeReject = () => {

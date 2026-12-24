@@ -16,6 +16,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, realpa
 import { open } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { shutdownCaffeinate } from "./caffeinate";
 import { spawn } from "./spawn";
 import { createLogger } from "./logger";
 import {
@@ -693,6 +694,7 @@ export async function runSelfUpdate(opts: {
 	// Give the caller's response a moment to reach the browser / CLI socket before
 	// the process disappears under it.
 	setTimeout(() => {
+		shutdownCaffeinate();
 		process.exit(strategy === "supervisor-exit" ? UPDATE_RESTART_EXIT_CODE : 0);
 	}, 750);
 

@@ -1,5 +1,7 @@
 # Harness response style travels as a conversation message, not system-prompt text
 
+> Superseded in part on 2026-12-24 by `decisions/2026/12/24/ui-blocks-catalog-always-in-context.md`: the system prompt section no longer tells the agent to read the `dev3-ui-blocks` skill. Balanced and Rich now bring its text with them.
+
 ## Context
 The user's Response style (Minimal / Balanced / Rich, `GlobalSettings.harnessResponseStyle`) tells dev3's own harness agent how much to use inline UI blocks. The protocol bodies are rendered once at module load (`renderAll`), so a per-user level needs its own injection point. It must apply from the next turn, yet never rewrite text the model has already seen in a running conversation: a changed system prompt invalidates the provider's prompt cache for the whole conversation.
 

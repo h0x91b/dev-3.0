@@ -82,7 +82,7 @@ export interface LoginProbe {
 	platform: string;
 	fileExists: (file: string) => boolean;
 	keychainHasItem: (service: string) => Promise<boolean>;
-	loginGitState: (dir: string) => ClaudeLoginGitState;
+	loginGitState: (dir: string) => Promise<ClaudeLoginGitState>;
 }
 
 const realProbe: LoginProbe = {
@@ -116,7 +116,7 @@ export async function claudeFolderNotice(project: Project, probe: LoginProbe = r
 		if (dir && value !== undefined) {
 			// Off macOS the launch drops any pin, the project's own included, whose login git would show.
 			if (probe.platform !== "darwin") {
-				const gitState = probe.loginGitState(dir);
+				const gitState = await probe.loginGitState(dir);
 				if (gitState !== "out-of-git") return { state: "refused", dir, reason: refusal(gitState) };
 			}
 			return { state: (await claudeFolderHasLogin(dir, value, probe)) ? "ready" : "no-login", dir };
@@ -126,7 +126,7 @@ export async function claudeFolderNotice(project: Project, probe: LoginProbe = r
 		const fallback = (await loadSettings()).agentEnvDefaults?.CLAUDE_CONFIG_DIR;
 		if (!fallback?.includes("{projectPath}")) return null;
 		const refusedDir = normalizeClaudeConfigDir(expandAgentEnvDefault(fallback, project, home), home, project.path);
-		return refusedDir ? { state: "refused", dir: refusedDir, reason: refusal(probe.loginGitState(refusedDir)) } : null;
+		return refusedDir ? { state: "refused", dir: refusedDir, reason: refusal(await probe.loginGitState(refusedDir)) } : null;
 	} catch (err) {
 		log.warn("Could not work out the project's Claude folder (non-fatal)", { projectId: project.id, error: String(err) });
 		return null;

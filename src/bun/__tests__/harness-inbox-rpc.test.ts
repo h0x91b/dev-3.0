@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task, TaskStatus } from "../../shared/types";
 
 vi.mock("electrobun/bun", () => ({ Utils: {}, PATHS: {}, Updater: {}, BrowserWindow: class {}, default: {} }));
@@ -30,6 +30,8 @@ import {
 import type { HarnessAccountWorker } from "../harness/account-worker";
 import type { HarnessTurnRequest } from "../harness/protocol";
 import { markDev3HostThread } from "../harness/lock";
+import { createAgentRequest } from "../agent-requests";
+import { forgetLastWord, lastWordOn } from "../task-last-word";
 
 markDev3HostThread();
 
@@ -37,6 +39,9 @@ const project = { id: "p1", path: "/projects/app" };
 const harness = (over: Partial<Task> = {}) =>
 	({ id: "t1", projectId: "p1", agentId: "builtin-dev3", status: "in-progress", worktreePath: "/wt/t1", ...over }) as Task;
 let dev3Home: string;
+
+// Sending loads the subagent routing without waiting for it: a file that ends first tears that import down half way.
+afterAll(() => vi.dynamicImportSettled());
 
 beforeEach(() => {
 	dev3Home = mkdtempSync(join(tmpdir(), "harness-inbox-rpc-"));
@@ -199,6 +204,21 @@ describe("a harness task's queue across its teardown (review 2574 B1)", () => {
 		// No account, so the send itself fails; the user's own message still lifts the hold.
 		await expect(harnessConversationHandlers.sendHarnessMessage({ projectId: "p1", taskId: "t1", text: "hi" })).rejects.toThrow();
 		await expect(enqueueHarnessPrompt(harness(), "after the user wrote")).resolves.toMatchObject({ id: expect.any(String) });
+	});
+});
+
+describe("the user's own message in a dev3 chat", () => {
+	it("is the last word on the task and withdraws its open completion request; a queued prompt is neither", async () => {
+		vi.mocked(data.getTask).mockResolvedValue(harness() as never);
+		forgetLastWord("t1");
+		const automated = { id: "t1", origin: { kind: "automation" } } as Task;
+		const { decision } = createAgentRequest("complete", "t1", "p1");
+		await enqueueHarnessPrompt(harness(), "from a peer");
+		expect(lastWordOn(automated)).toBeNull();
+		// No account, so the send fails after the user has spoken.
+		await expect(harnessConversationHandlers.sendHarnessMessage({ projectId: "p1", taskId: "t1", text: "one more thing" })).rejects.toThrow();
+		expect(lastWordOn(automated)?.by).toBe("user");
+		await expect(decision).resolves.toMatchObject({ approved: false, newWork: true });
 	});
 });
 

@@ -73,17 +73,17 @@ describe("AgentConfigPicker — models missing from the CLI catalog (#2515)", ()
 	it("asks for a Codex update when a known CLI floor explains the absence", async () => {
 		getAgentAvailableModels.mockResolvedValue({
 			status: "resolved",
-			unavailable: ["gpt-6-astra"],
-			cliTooOld: { "gpt-6-astra": { installed: "0.152.0", required: "0.153.1" } },
+			unavailable: ["gpt-6.2-astra"],
+			cliTooOld: { "gpt-6.2-astra": { installed: "0.152.0", required: "0.153.1" } },
 		});
 		const user = userEvent.setup();
 		renderPicker();
 		await waitFor(() => expect(getAgentAvailableModels).toHaveBeenCalled());
 
 		await user.click(screen.getByLabelText("Model"));
-		await waitFor(() => expect(optionRow("GPT-6 Astra").textContent).toContain("Update Codex"));
+		await waitFor(() => expect(optionRow("GPT-6.2 Astra").textContent).toContain("Update Codex"));
 
-		await user.click(optionRow("GPT-6 Astra"));
+		await user.click(optionRow("GPT-6.2 Astra"));
 		expect(toastInfo).toHaveBeenCalledWith(
 			"This model needs Codex 0.153.1 or newer, and 0.152.0 is installed. Update Codex, then try again.",
 			expect.anything(),

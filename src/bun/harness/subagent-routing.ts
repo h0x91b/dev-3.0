@@ -47,8 +47,8 @@ export interface AutoAccounts {
 	/** Never an account that pays by API key. */
 	pick: (request: AutoRequest) => Promise<{ ok: true; accountId: string } | { ok: false; why: "no-account" | "limits" | "no-reading" | "unread-models"; earliestResetAt: number | null }>;
 	release: (reservationKey: string) => void;
-	/** `untilMs`: when the provider said it may be asked again. */
-	noteRefused: (accountId: string, provider: string, untilMs?: number | null) => void;
+	/** `untilMs`: when the provider said it may be asked again. `turnStartedAt`: its sign-in may have changed since. */
+	noteRefused: (accountId: string, provider: string, untilMs?: number | null, when?: { turnStartedAt?: number }) => void;
 	isRefused: (accountId: string, provider: string) => boolean;
 }
 
@@ -56,8 +56,8 @@ export interface SubagentRoutingDeps {
 	accounts: () => Promise<HarnessComposerAccount[]>;
 	/** The account's models as the composer lists them. */
 	models: (accountId: string) => Promise<HarnessModelOption[]>;
-	/** The account's worker for a turn that loads the agent extension set `extensionSet`. */
-	worker: (accountId: string, extensionSet: string) => Promise<HarnessAccountWorker>;
+	/** A worker of the account for a turn of `chat` that loads the agent extension set `extensionSet`. */
+	worker: (accountId: string, extensionSet: string, chat: string) => Promise<HarnessAccountWorker>;
 	shared: () => SubagentRoleChoices;
 	saveShared: (change: SubagentRoleChoices) => Promise<unknown>;
 	auto: AutoAccounts;
@@ -83,7 +83,8 @@ export interface SubagentSpawn {
 	replaces?: { id: string; route?: SubagentRoute };
 }
 
-export type SubagentFailedEnd = Pick<HarnessTurnResult, "error" | "failure">;
+/** `startedAt`: when it began to work, epoch ms. */
+export type SubagentFailedEnd = Pick<HarnessTurnResult, "error" | "failure"> & { startedAt?: number };
 export type RouteFailure = "cancelled" | "unavailable" | "images";
 export type PreparedSubagent = { ok: true; route: SubagentRoute; images: HarnessPromptImage[] } | { ok: false; code: RouteFailure; message: string; problem?: RouteProblem };
 export type OpenedRoute = { ok: true; worker: HarnessAccountWorker } | { ok: false; code: "unavailable"; message: string; problem: RouteProblem };
@@ -170,11 +171,11 @@ export class SubagentRouting {
 	}
 
 	/** When its slot is free: the account may have been signed out or removed while it waited. Never another account. */
-	async open(route: SubagentRoute, role: HarnessSubagentRole, extensionSet: string): Promise<OpenedRoute> {
+	async open(route: SubagentRoute, role: HarnessSubagentRole, extensionSet: string, chat: string): Promise<OpenedRoute> {
 		try {
 			const resolved = await this.resolvePinned(route, { needsImages: role === "vision" });
 			if (!resolved.ok) return this.unavailable(role, resolved.problem);
-			return { ok: true, worker: await this.deps.worker(route.accountId, extensionSet) };
+			return { ok: true, worker: await this.deps.worker(route.accountId, extensionSet, chat) };
 		} catch (error) {
 			log.warn("Could not open a subagent's account", { role, error: String(error) });
 			return this.unavailable(role, { code: "failed" });
@@ -182,8 +183,8 @@ export class SubagentRouting {
 	}
 
 	/** A subagent failed: a refusal of the account itself keeps Auto and a restart away from it for a while. */
-	failed(route: SubagentRoute, { failure, error }: SubagentFailedEnd): void {
-		if (failure ? ACCOUNT_REFUSALS.has(failure.kind) : ACCOUNT_REFUSED.test(error ?? "")) this.deps.auto.noteRefused(route.accountId, route.model.provider, failure?.retryAt ? Date.parse(failure.retryAt) : null);
+	failed(route: SubagentRoute, { failure, error, startedAt }: SubagentFailedEnd): void {
+		if (failure ? ACCOUNT_REFUSALS.has(failure.kind) : ACCOUNT_REFUSED.test(error ?? "")) this.deps.auto.noteRefused(route.accountId, route.model.provider, failure?.retryAt ? Date.parse(failure.retryAt) : null, { turnStartedAt: startedAt });
 	}
 
 	/** A subagent with a route that never started: Auto may give its account to another. */

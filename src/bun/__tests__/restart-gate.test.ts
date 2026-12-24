@@ -118,7 +118,7 @@ describe("restart gate", () => {
 		const resumed = vi.fn();
 		a.release();
 		expect(g.admit("harness:p1:t1")).toBeNull();
-		g.whenUnsealed("harness:p1:t1", resumed);
+		g.whenReopened("harness:p1:t1", resumed);
 		await vi.waitFor(() => expect(g.isSealed()).toBe(false));
 		expect(resumed).toHaveBeenCalledOnce();
 		expect(g.state()).toMatchObject({ phase: "idle", failure: { message: "swap failed" } });

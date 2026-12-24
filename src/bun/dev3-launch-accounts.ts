@@ -5,6 +5,8 @@
 import { randomUUID } from "node:crypto";
 import { isAutoAccountId, UNPICKED_ACCOUNT_ID } from "../shared/agent-accounts";
 import { isDev3Variant, parseDev3ConfigId } from "../shared/dev3-agent";
+import { paymentNow } from "../shared/harness-accounts";
+import { pinnedDev3Account } from "../shared/launch-payment";
 import type { HarnessComposerAccount } from "../shared/harness-conversation";
 import type { LaunchVariant, Task } from "../shared/types";
 import { harnessComposerAccounts } from "./harness/accounts";
@@ -42,6 +44,19 @@ function readAccounts(): HarnessComposerAccount[] | null {
 	}
 }
 
+function withPayment<V extends RoutedVariant>(variant: V, accounts: readonly HarnessComposerAccount[] | null): V {
+	const accountId = pinnedDev3Account(variant);
+	if (!accountId || !accounts || variant.harnessPayment !== undefined) return variant;
+	const signIns = accounts.find((account) => account.id === accountId)?.signIns;
+	return { ...variant, harnessPayment: paymentNow(accountId, parseDev3ConfigId(variant.configId)?.model?.provider, signIns) };
+}
+
+/** Variants picked now for a launch that waits: each keeps what pays for its account today. */
+export function rememberPayments<V extends LaunchVariant>(variants: readonly V[]): V[] {
+	const accounts = variants.some(pinnedDev3Account) ? readAccounts() : null;
+	return variants.map((variant) => withPayment(variant, accounts));
+}
+
 /** The effort a variant that names none keeps is the task's own. */
 export async function routeDev3Launch(variants: readonly RoutedVariant[], task: Pick<Task, "harnessThinkingLevel">): Promise<RoutedLaunch> {
 	const keys: string[] = [];
@@ -58,7 +73,7 @@ export async function routeDev3Launch(variants: readonly RoutedVariant[], task: 
 			if (variant.accountId === UNPICKED_ACCOUNT_ID) throw new Dev3LaunchAccountError("Pick a dev3 account for this launch first.");
 			if (!isAutoAccountId(variant.accountId)) {
 				if (accounts) assertPinUsable(variant.accountId, accounts);
-				routed.push(variant);
+				routed.push(withPayment(variant, accounts));
 				continue;
 			}
 			const model = parseDev3ConfigId(variant.configId)?.model;

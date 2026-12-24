@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DEV3_AGENT_ID } from "../../../shared/dev3-agent";
 import { harnessConversationKey } from "../../../shared/harness-chats";
@@ -15,7 +15,7 @@ import { SESSION_PANEL_ID } from "../../task-panels/session-panel";
 import TaskPanelInstances from "../../task-panels/TaskPanelInstances";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import TaskWorkspacePane from "../TaskWorkspacePane";
-import { setFileExplorerMode } from "../../file-explorer-prefs";
+import { FILE_EXPLORER_DEFAULT_WIDTH, setFileExplorerMode, setFileExplorerWidth } from "../../file-explorer-prefs";
 import { pasteTargetKind, requestTerminalPaste } from "../../terminal-paste-request";
 
 const request = vi.hoisted(() => ({
@@ -122,11 +122,8 @@ it("keeps tmux mounted and restores separate drafts and Session docks, independe
 	expect(terminal.closest("[inert]")).toBeTruthy();
 	expect(activeDockKey(task.id)).toBe(first);
 	expect(getTaskDock(first).open).toContain(SESSION_PANEL_ID);
-	expect(screen.queryByTestId("session-panel")).toBeNull();
-	await user.click(screen.getByTestId("task-dock-show"));
-	expect(screen.getByTestId("task-dock")).toHaveAttribute("data-drawer");
+	expect(screen.getByTestId("task-dock")).not.toHaveAttribute("data-drawer");
 	expect(screen.getByTestId("session-panel")).toBeInTheDocument();
-	await user.click(screen.getByTestId("task-dock-hide"));
 	await user.click(screen.getByRole("tab", { name: "dev3 Agent 2" }));
 	expect(await composer()).toHaveValue("");
 	await user.type(await composer(), "second draft");
@@ -358,7 +355,7 @@ it("ignores a removed chat and falls back to the original terminal when the harn
 	expect(screen.getByTestId("tmux").closest("[inert]")).toBeNull();
 });
 
-const tabNames = () => screen.getAllByRole("tab").map((tab) => tab.textContent);
+const tabNames = () => within(screen.getByRole("tablist", { name: "Task conversations" })).getAllByRole("tab").map((tab) => tab.textContent);
 
 describe("a chat that took over from the terminal", () => {
 	const migrated = { ...task, primaryChatId: "second" };
@@ -515,6 +512,25 @@ describe("the file explorer beside the terminal and its chats", () => {
 		expect(screen.getByTestId("explorer-tree").dataset.yazi).toBe("true");
 		expect(pasteTargetKind(task.id)).toBe("terminal");
 		expect(screen.getAllByTestId("explorer-tree")).toHaveLength(1);
+	});
+
+	it("leaves a chat tab its room beside a wide saved dock", async () => {
+		const measured = HTMLElement.prototype.getBoundingClientRect;
+		const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			return this.hasAttribute("data-task-workspace") ? new DOMRect(0, 0, 1400, 800) : measured.call(this);
+		});
+		localStorage.setItem("dev3-conversation-dock-width", "800");
+		act(() => setFileExplorerWidth(400));
+		try {
+			mount();
+			await userEvent.setup().click(await screen.findByRole("tab", { name: "dev3 Agent 1" }));
+			await composer();
+			expect(screen.getByTestId("task-dock").style.width).toBe("440px");
+		} finally {
+			rect.mockRestore();
+			localStorage.removeItem("dev3-conversation-dock-width");
+			act(() => setFileExplorerWidth(FILE_EXPLORER_DEFAULT_WIDTH));
+		}
 	});
 
 	it("keeps the explorer, without yazi, once the terminal of a migrated task ended", async () => {

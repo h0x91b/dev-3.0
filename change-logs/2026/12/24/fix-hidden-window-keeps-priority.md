@@ -1,0 +1,1 @@
+dev-3.0 stays responsive on a busy Mac while its window is hidden: macOS no longer holds it below the priority of the tests and builds agents run. The stall log now also records the priority limit and the machine's load.

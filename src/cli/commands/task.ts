@@ -2,9 +2,9 @@ import { readFileSync } from "node:fs";
 import { withAbsolutePaths } from "../path-refs";
 import { formatPrRef, formatTaskRef, formatTaskRefFor } from "../../shared/task-refs";
 import { resolve } from "node:path";
-import { CLI_FAILURE_WORKTREE_HALF_REMOVED, type CliResponse, type Task, type TaskStatus, type TaskType, type TaskHistoryEntry, type TaskNote } from "../../shared/types";
+import { CLI_FAILURE_COMPLETION_TOO_EARLY, CLI_FAILURE_WORKTREE_HALF_REMOVED, type CliResponse, type Task, type TaskStatus, type TaskType, type TaskHistoryEntry, type TaskNote } from "../../shared/types";
 import { STATUS_LABELS, ACTIVE_STATUSES, ALL_STATUSES, DEFAULT_PRIORITY, DRAFT_TASK_ACTIVATION_ERROR, TASK_REF_UNRESOLVED_PREFIX, TASK_TYPES, getTaskTitle, getTaskOverview, normalizePriority, normalizeTaskType, taskAgentSessionLooksLive, taskCompletesManually, taskProtocolMode } from "../../shared/types";
-import { CLI_EXIT_CODE_APPROVAL_OUTCOME_UNKNOWN, CLI_EXIT_CODE_APPROVAL_STILL_PENDING, CLI_EXIT_CODE_CANCELLATION_DECLINED, CLI_EXIT_CODE_COMPLETION_DECLINED, CLI_EXIT_CODE_HIBERNATE_DECLINED, CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE, CLI_EXIT_CODE_LAUNCH_DECLINED, CLI_EXIT_CODE_LAUNCH_PREPARATION_FAILED, CLI_EXIT_CODE_RESET_DECLINED, CLI_EXIT_CODE_TASK_IS_DRAFT, CLI_EXIT_CODE_TASK_NOT_HIBERNATED, CLI_EXIT_CODE_TASK_REF_UNRESOLVED, CLI_EXIT_CODE_WORKTREE_HALF_REMOVED } from "../../shared/cli-exit-codes";
+import { CLI_EXIT_CODE_APPROVAL_OUTCOME_UNKNOWN, CLI_EXIT_CODE_APPROVAL_STILL_PENDING, CLI_EXIT_CODE_CANCELLATION_DECLINED, CLI_EXIT_CODE_COMPLETION_DECLINED, CLI_EXIT_CODE_COMPLETION_TOO_EARLY, CLI_EXIT_CODE_HIBERNATE_DECLINED, CLI_EXIT_CODE_HIBERNATE_NOTHING_TO_FREE, CLI_EXIT_CODE_LAUNCH_DECLINED, CLI_EXIT_CODE_LAUNCH_PREPARATION_FAILED, CLI_EXIT_CODE_RESET_DECLINED, CLI_EXIT_CODE_TASK_IS_DRAFT, CLI_EXIT_CODE_TASK_NOT_HIBERNATED, CLI_EXIT_CODE_TASK_REF_UNRESOLVED, CLI_EXIT_CODE_WORKTREE_HALF_REMOVED } from "../../shared/cli-exit-codes";
 import { CODEX_STOP_HOOK_FLAG, CODEX_STOP_HOOK_SUCCESS_JSON, TOLERATE_APP_OFFLINE_FLAG } from "../../shared/agent-hooks";
 import { allPullRequests } from "../../shared/task-pull-requests";
 import { sendRequest } from "../socket-client";
@@ -18,7 +18,7 @@ import { exitOnSenderError, readSenderFlag } from "./sender";
 import { readStdin } from "../stdin";
 import { singleTextInput } from "../text-input";
 import { launchAndPrepareTimeoutMs, launchApprovalTimeoutMs, withWaitHeartbeat } from "../launch-approval";
-import { readReasonFlag } from "../approval-reason";
+import { readReasonFlag, readUserAskedFlag } from "../approval-reason";
 import { BULK_FLAGS, currentApprovalBatch, currentQueuePosition, currentSoundBatch, readBulkTaskRefs, implicitTaskRef, runBulk } from "../bulk";
 import { describeDryRunTask, dryRunResolver, findCallerAmong } from "../bulk-resolve";
 import type { LaunchPreparationOutcome } from "../../shared/launch-preparation";
@@ -712,7 +712,7 @@ const COMPLETION_APPROVAL: DestructiveApprovalSpec = {
 	method: "task.requestCompletion",
 	label: "Completed",
 	intro: "Completing a task destroys its worktree and terminal session, so it requires user approval.",
-	lateOwn: "if the user approves later, the task will complete and this session will be destroyed.",
+	lateOwn: "if the user approves later, the task will complete and this session will be destroyed. New work for the task withdraws the request.",
 	lateOther: "if the user approves later, that task completes and its worktree is destroyed. This session is not the target.",
 	declined: "User declined the completion request",
 	declinedHint: "The task keeps its current status and this session stays alive.\nContinue working or ask the user what they want to change before completing.",
@@ -909,6 +909,7 @@ function reportApprovalStatus(
 ): void {
 	const target = DESTRUCTIVE_APPROVAL_TARGET[spec.kind];
 	if (status.state === "answered" && !status.approved) {
+		if (status.newWork) reportWithdrawnApproval(spec);
 		if (status.stale) return reportVoidedApproval(spec, status.taskStatus, codexStopHook);
 		exitError(spec.declined, spec.declinedHint, spec.declinedCode);
 	}
@@ -966,7 +967,7 @@ async function requestDestructiveApproval(
 	context: CliContext | null,
 	codexStopHook: boolean,
 ): Promise<void> {
-	const params: Record<string, unknown> = { taskId, ...readReasonFlag(args), ...currentApprovalBatch(), ...currentSoundBatch() };
+	const params: Record<string, unknown> = { taskId, ...readReasonFlag(args), ...readUserAskedFlag(args), ...currentApprovalBatch(), ...currentSoundBatch() };
 	const projectId = resolveProjectId(args.flags.project, context);
 	if (projectId) params.projectId = projectId;
 	// Lets the server park the target's own agent and attribute a --reason from a peer task.
@@ -994,9 +995,14 @@ async function requestDestructiveApproval(
 	if (!resp.ok && resp.reason === CLI_FAILURE_WORKTREE_HALF_REMOVED) {
 		exitError(resp.error || spec.failed, "The user approved, but the task did not move: only its cleanup is left, and it is still in its column.\nRun the same `dev3 task move` again to finish removing the folder.", CLI_EXIT_CODE_WORKTREE_HALF_REMOVED);
 	}
+	if (!resp.ok && resp.reason === CLI_FAILURE_COMPLETION_TOO_EARLY) {
+		const [error, ...next] = resp.error!.split("\n");
+		exitError(error, next.join("\n"), CLI_EXIT_CODE_COMPLETION_TOO_EARLY);
+	}
 	if (!resp.ok) exitError(resp.error || spec.failed);
-	const result = resp.data as { approved: boolean; task?: Task; plainMove?: boolean; stale?: boolean; taskStatus?: TaskStatus | null; keptBranches?: Array<{ name: string; reason: string }> };
+	const result = resp.data as { approved: boolean; task?: Task; plainMove?: boolean; stale?: boolean; newWork?: boolean; taskStatus?: TaskStatus | null; keptBranches?: Array<{ name: string; reason: string }> };
 	if (!result.approved) {
+		if (result.newWork) reportWithdrawnApproval(spec);
 		if (result.stale) return reportVoidedApproval(spec, result.taskStatus, codexStopHook);
 		exitError(spec.declined, spec.declinedHint, spec.declinedCode);
 	}
@@ -1047,6 +1053,15 @@ const KEPT_BRANCH_REASON: Record<string, string> = {
 };
 
 const STALE_APPROVAL = "The request was voided before anyone answered it";
+
+/** New work for the task withdrew the request: the agent does it first, then asks again. */
+function reportWithdrawnApproval(spec: DestructiveApprovalSpec): never {
+	exitError(
+		"New work arrived for this task, so your completion request was withdrawn",
+		"Nobody answered it and nothing changed. Read the new message, do what it asks, and request completion again only when that is done.",
+		spec.declinedCode,
+	);
+}
 
 /**
  * The app voided the request because the task finished or vanished by another
@@ -1239,7 +1254,7 @@ async function moveTask(args: ParsedArgs, socketPath: string, context: CliContex
 	// `--tolerate-app-offline` only changes the app-offline exit code, which is
 	// decided before dispatch (main.ts) — accepted and ignored here.
 	rejectUnknownFlags(args, [
-		"id", "task", "task-id", "project", "status", "if-status", "if-status-not", "handoff-file", "agent", "config", "as-sender", "reason", "force",
+		"id", "task", "task-id", "project", "status", "if-status", "if-status-not", "handoff-file", "agent", "config", "as-sender", "reason", "user-asked", "force",
 		CODEX_STOP_HOOK_FLAG.slice(2), TOLERATE_APP_OFFLINE_FLAG.slice(2), ...BULK_FLAGS, "json",
 	]);
 	const bulkRefs = await readBulkTaskRefs(args, undefined, implicitTaskRef(args, context, true));
@@ -1280,6 +1295,9 @@ async function moveTask(args: ParsedArgs, socketPath: string, context: CliContex
 	const force = args.flags.force === "true";
 	if (force && newStatus !== "completed") {
 		exitUsage("--force only applies to --status completed: it completes the task without asking the user.");
+	}
+	if ("user-asked" in args.flags && newStatus !== "completed") {
+		exitUsage("--user-asked only applies to --status completed: it quotes the words with which the user closed the task.");
 	}
 	if (force) return completeWithoutApproval(taskId, args, socketPath, context, codexStopHook);
 

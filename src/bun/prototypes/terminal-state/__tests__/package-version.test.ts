@@ -52,12 +52,12 @@ for (const loader of loaders) {
 		});
 
 		it("rejects every unreviewed package version", async () => {
-			for (const version of ["0.4.0", "0.4.1", "0.4.0-dev3.2", undefined]) {
+			for (const version of ["0.4.0", "0.4.1", "0.4.0-dev3.1", undefined]) {
 				vi.resetModules();
 				metadata.override = true;
 				metadata.version = version;
 				const { create } = await loader.load();
-				await expect(create(), String(version)).rejects.toThrow("requires ghostty-web@0.4.0-dev3.1");
+				await expect(create(), String(version)).rejects.toThrow("requires ghostty-web@0.4.0-dev3.2");
 			}
 		});
 	});

@@ -34,6 +34,7 @@ import { Utils } from "../electrobun-platform";
 import { dlopen, FFIType } from "bun:ffi";
 import type { CliToastMessageKey, RendererLogLevel, SharedArtifact, SharedImage, Task } from "../../shared/types";
 import { formatStatus, getTaskTitle } from "../../shared/types";
+import { plainRefs } from "../../shared/task-refs";
 import { createLogger } from "../logger";
 import { postNativeTaskNotification } from "../native-notifications";
 import { outboundNotify } from "../notification-transports";
@@ -174,6 +175,8 @@ export interface TerminalFocusAttentionPayload {
 	reason: string;
 	/** `questions`: the renderer words the badge itself, `reason` is empty. */
 	kind?: "questions";
+	/** A questions badge raised before its card could move: the badge outlasts updates of a card that still has this `movedAt`. */
+	beforeMoveOf?: string | null;
 }
 
 export interface TerminalFocusImagePayload {
@@ -450,6 +453,8 @@ function deliverTaskNotification(
 	}
 
 	const title = `#${task.seq} ${getTaskTitle(task)}`;
+	// Nothing in an OS notification is a link: a quoted `<seq:N>` reads as its chip does.
+	body = plainRefs(body);
 	const nativePosted = postNativeTaskNotification({
 		taskId: task.id,
 		projectId: task.projectId,

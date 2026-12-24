@@ -2,12 +2,12 @@
  * Host side of one account's long-lived harness worker (design D1, option B): spawns it with
  * the account's env, runs turns in it, and contains it:
  * - per-turn wall and idle deadlines;
- * - a heartbeat judge that ends a frozen worker (n4);
+ * - a heartbeat judge that says when a worker is silent and ends a frozen one, with its commands (n4);
  * - recycling: after an idle timeout, after `maxTurns`, or once a turn's abort hung (n2).
  * A dead worker turns every live turn into `interrupted`. Never imports pi: the worker loads it.
  */
 import type { HarnessMcpTestResult } from "../../shared/harness-mcp";
-import type { HarnessToolAbortOutcome } from "../../shared/harness-conversation";
+import type { HarnessSteerInterruptOutcome, HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 import type { HarnessMcpLaunch } from "./mcp-servers";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -15,7 +15,8 @@ import { Worker } from "node:worker_threads";
 import { isolatesUserCredentials, PI_PRIVACY_ENV, withoutUserCredentials } from "./privacy";
 import { AWS_FILE_ENV_KEYS } from "../../shared/aws-profiles";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
-import { SUBAGENT_CONFIRM_WAIT } from "./protocol";
+import { SUBAGENT_CONFIRM_WAIT, WORKER_ANSWERS, WORKER_SILENT } from "./protocol";
+import { WorkerCommands } from "./worker-commands";
 import type { HarnessSubagentCall, HarnessSubagentHost, HarnessSubagentReply } from "./subagents";
 import type {
 	HarnessEvent,
@@ -34,6 +35,7 @@ import type {
 	WorkerToHost,
 } from "./protocol";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
+import type { HarnessImageGenCall, HarnessImageGenReply } from "./image-gen-tool";
 import type { HarnessOfferCall, HarnessOfferReply } from "./offer-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionHost, HarnessDiscussionReply } from "./discussion-tool";
 import type { HarnessTaskWatchHostCall, HarnessTaskWatchReply } from "./task-watch-tool";
@@ -43,8 +45,15 @@ export interface HarnessWorkerPolicy {
 	idleTimeoutMs: number;
 	/** Recycled at its next idle moment after serving this many turns (bun keeps native high water). */
 	maxTurns: number;
-	/** How often the host judges the heartbeat; two silent checks in a row end the worker. */
+	/** How often the host judges the heartbeat. */
 	heartbeatCheckMs: number;
+	/** Silent this long, the worker's chats are shown as not responding, and a Stop no longer waits for its thread. */
+	notRespondingMs: number;
+	/**
+	 * Silent this long, the worker is ended with every chat in it. One minute is three times the longest block measured
+	 * in a healthy worker (20.7 s, load near 250), and under the load window.
+	 */
+	silenceLimitMs: number;
 	/**
 	 * While the worker loads code (the pi chunk, a turn's extensions), it may block for seconds: jiti
 	 * compiles TypeScript on its thread. Silence then ends the worker only after this long.
@@ -56,8 +65,39 @@ export const DEFAULT_WORKER_POLICY: HarnessWorkerPolicy = {
 	idleTimeoutMs: 5 * 60_000,
 	maxTurns: 200,
 	heartbeatCheckMs: 5_000,
+	notRespondingMs: 10_000,
+	silenceLimitMs: 60_000,
 	loadWindowMs: 120_000,
 };
+
+/** A thread stuck in native code ignores its end until that code returns: the host then goes on without it. */
+const TERMINATE_GRACE_MS = 2_000;
+/** A turn that has not started this long after its worker was picked, or never will, stops counting as one of its turns. */
+const HOLD_MS = 60_000;
+/** A synchronous command's share of the silence its worker is allowed. */
+const SYNC_COMMAND_SHARE = 5 / 6;
+
+/** One chat of a worker, as its host last heard of it. Never a prompt, an argument or an account name. */
+export interface HarnessChatNote {
+	taskId: string;
+	runId: string;
+	/** The last event's type, with the tool it named; null before the first. */
+	lastStep: string | null;
+	lastStepAgoMs: number;
+	runningForMs: number;
+}
+
+/** What the app log says of a worker that fell silent, and of how that ended. */
+export interface HarnessWorkerNote {
+	/** `chat-stopped`: the user's Stop, or a deadline, ended one chat of a silent worker. */
+	kind: "silent" | "answers" | "killed" | "crashed" | "chat-stopped" | "commands-ended";
+	accountId: string;
+	silentMs: number;
+	loadingCode: boolean;
+	chats: HarnessChatNote[];
+	/** `commands-ended` only. */
+	commands?: number;
+}
 
 const GONE_STATS: HarnessWorkerStats = { heapUsedMb: -1, turnsServed: -1, liveSessions: -1, liveObjects: -1 };
 
@@ -91,6 +131,9 @@ export interface HarnessAccountWorkerOptions {
 	onStrayError?: (error: string) => void;
 	/** The ChatGPT model list could not be read; `reason` is already redacted (an HTTP status or an error class). */
 	onCatalogError?: (reason: string) => void;
+	onHealth?: (note: HarnessWorkerNote) => void;
+	/** Asked when it falls idle: `surplus` ends it at once, `keep` lets it outlive its idle time. */
+	pool?: { surplus: () => boolean; keep: () => boolean };
 }
 
 /** The bundled pi's version, from the package.json the chunk build writes beside it; empty when unreadable. */
@@ -156,9 +199,20 @@ interface LiveTurn {
 	onOffer?: (call: HarnessOfferCall) => Promise<HarnessOfferReply>;
 	onDiscussion?: HarnessDiscussionHost;
 	onSubagent?: HarnessSubagentHost;
+	onImageGen?: (call: HarnessImageGenCall, signal: AbortSignal) => Promise<HarnessImageGenReply>;
+	/** Its image requests under way, by call: the user's Abort, or the turn's end, stops them. */
+	imageGen: Map<string, AbortController>;
 	resolve: (result: HarnessTurnResult) => void;
 	stopCause?: HarnessStopCause;
 	clearDeadlines: () => void;
+	taskId: string;
+	startedAt: number;
+	lastStep: string | null;
+	lastStepAt: number;
+	/** Someone asked it to stop: a silent worker does not get to answer that. */
+	stopAsked?: true;
+	/** Shared with the worker (`HarnessTurnRequest.ended`). */
+	ended: Int32Array;
 }
 
 function interruptedResult(runId: string, error: string, stopCause: HarnessStopCause): HarnessTurnResult {
@@ -206,9 +260,21 @@ export class HarnessAccountWorker {
 	private tainted = false;
 	/** Set by `retire()`: finish the live turns, then stop. */
 	private retireReason: string | null = null;
+	private takesHeld = false;
+	/** By chat, the turns given to this worker that have not started. */
+	private readonly holds = new Map<string, ReturnType<typeof setTimeout>[]>();
+	private readonly pool: HarnessAccountWorkerOptions["pool"];
 	private beatsSinceCheck = 0;
 	private silentChecks = 0;
+	private lastMessageAt = performance.now();
+	private silent = false;
+	private readonly commands = new WorkerCommands();
+	private readonly onHealth: HarnessAccountWorkerOptions["onHealth"];
+	private graceTimer: ReturnType<typeof setTimeout> | null = null;
+	private readonly gone = Promise.withResolvers<void>();
 	private codeLoads = 0;
+	/** Set while the pi chunk of a `warmUp` loads. */
+	private onWarm: (() => void) | null = null;
 	private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 	private idleTimer: ReturnType<typeof setTimeout> | null = null;
 	private statsWaiters: ((stats: HarnessWorkerStats) => void)[] = [];
@@ -222,12 +288,15 @@ export class HarnessAccountWorker {
 		this.accountId = options.accountId;
 		this.piVersion = chunkPiVersion(options.chunkPath);
 		this.policy = { ...DEFAULT_WORKER_POLICY, ...options.policy };
+		this.onHealth = options.onHealth;
+		this.pool = options.pool;
 		const workerData: HarnessWorkerData = {
 			chunkPath: options.chunkPath,
 			agentDir: options.agentDir,
 			quickjsWasmPath: options.quickjsWasmPath,
 			toolEnv: harnessToolEnv(options.baseEnv ?? process.env),
 			piOnlyEnvKeys: piOnlyEnvKeys(options.accountEnv),
+			syncCommandLimitMs: { usual: this.policy.silenceLimitMs * SYNC_COMMAND_SHARE, loading: this.policy.loadWindowMs * SYNC_COMMAND_SHARE },
 		};
 		this.worker = new Worker(options.workerPath, {
 			name: "dev3-harness",
@@ -235,8 +304,9 @@ export class HarnessAccountWorker {
 			env: harnessWorkerEnv(options.baseEnv ?? process.env, options.accountEnv, options.agentDir),
 		});
 		this.worker.on("message", (message: WorkerToHost) => {
-			this.beatsSinceCheck += 1;
-			if (message.type === "event") this.onWorkerEvent(message.runId, message.event);
+			this.heard();
+			if (message.type === "command") this.commands.note(message);
+			else if (message.type === "event") this.onWorkerEvent(message.runId, message.event);
 			else if (message.type === "batch-complete") {
 				const { runId, leaf } = message;
 				const turn = this.live.get(runId);
@@ -253,6 +323,8 @@ export class HarnessAccountWorker {
 			else if (message.type === "task-watch") this.answerTaskWatch(message.runId, message.callId, message.call);
 			else if (message.type === "ask-user") this.answerAskUser(message.runId, message.callId, message.call);
 			else if (message.type === "message-offer") this.answerOffer(message.runId, message.callId, message.call);
+			else if (message.type === "image-gen") this.answerImageGen(message.runId, message.callId, message.call);
+			else if (message.type === "image-gen-cancel") this.live.get(message.runId)?.imageGen.get(message.callId)?.abort();
 			else if (message.type === "discussion") this.answerDiscussion(message.runId, message.callId, message.call);
 			else if (message.type === "subagent") this.answerSubagent(message.runId, message.callId, message.call);
 			else if (message.type === "result") this.settle(message.runId, message.result);
@@ -260,8 +332,11 @@ export class HarnessAccountWorker {
 			else if (message.type === "models") this.settleModels(message.requestId, message.models, message.error);
 			else if (message.type === "stray-error") options.onStrayError?.(message.error);
 			else if (message.type === "catalog-error") options.onCatalogError?.(message.reason);
-			else if (message.type === "loading-code") this.codeLoads = message.depth;
-			else if (message.type === "sign-in-providers" || message.type === "sign-out" || message.type === "steer-cancelled" || message.type === "tool-aborted" || message.type === "mcp-probe") this.settleRequest(message.requestId, message);
+			else if (message.type === "loading-code") {
+				this.codeLoads = message.depth;
+				if (message.depth === 0) this.warmed();
+			}
+			else if (message.type === "sign-in-providers" || message.type === "sign-out" || message.type === "steer-cancelled" || message.type === "steer-interrupted" || message.type === "tool-aborted" || message.type === "mcp-probe" || message.type === "renew-sign-in") this.settleRequest(message.requestId, message);
 			else if (message.type === "sign-in-prompt") this.signIns.get(message.loginId)?.handlers.onPrompt(message.prompt);
 			else if (message.type === "sign-in-prompt-closed") this.signIns.get(message.loginId)?.handlers.onPromptClosed(message.promptId);
 			else if (message.type === "sign-in-event") this.signIns.get(message.loginId)?.handlers.onEvent(message.event);
@@ -270,24 +345,88 @@ export class HarnessAccountWorker {
 		this.worker.on("error", (error) => {
 			this.exitReason = `the harness worker failed: ${String((error as Error)?.stack ?? error)}`;
 		});
-		this.worker.on("exit", () => {
-			this.exited = true;
-			this.stopTimers();
-			for (const waiter of this.statsWaiters.splice(0)) waiter(GONE_STATS);
-			for (const requestId of [...this.modelWaiters.keys()]) this.settleModels(requestId, undefined, this.exitReason);
-			for (const waiter of this.requestWaiters.values()) waiter.reject(new Error(this.exitReason));
-			this.requestWaiters.clear();
-			for (const loginId of [...this.signIns.keys()]) this.settleSignIn(loginId, { ok: false, error: this.exitReason });
-			for (const runId of [...this.live.keys()]) {
-				this.settle(runId, interruptedResult(runId, this.exitReason, this.live.get(runId)?.stopCause ?? this.exitCause));
-			}
-		});
+		this.worker.on("exit", () => void this.onGone());
 		this.heartbeatTimer = setInterval(() => this.judgeHeartbeat(), this.policy.heartbeatCheckMs);
 		this.armIdleTimer();
 	}
 
 	get liveTurnCount(): number {
 		return this.live.size;
+	}
+
+	/** Its turns, those given to it and not started yet included. */
+	get load(): number {
+		let held = 0;
+		for (const each of this.holds.values()) held += each.length;
+		return this.live.size + held;
+	}
+
+	/** The chats behind `load`: one with its subagents counts once, since they cannot be split over workers. */
+	get chatCount(): number {
+		return new Set([...this.holds.keys(), ...[...this.live.values()].map(({ taskId }) => taskId)]).size;
+	}
+
+	/** Nothing waits for it, not even a model list. */
+	get idle(): boolean {
+		return this.unused && this.modelWaiters.size === 0 && this.requestWaiters.size === 0;
+	}
+
+	private get unused(): boolean {
+		return this.live.size === 0 && this.signIns.size === 0 && this.holds.size === 0;
+	}
+
+	/** Whether a turn of `chat`, or one of its subagents, runs here or is about to. */
+	serves(chat: string): boolean {
+		if (this.holds.has(chat)) return true;
+		for (const turn of this.live.values()) if (turn.taskId === chat) return true;
+		return false;
+	}
+
+	/** Counts a turn of `chat` from the moment its worker is picked: its model is still to be settled before it starts. */
+	hold(chat: string): void {
+		this.clearIdleTimer();
+		const timer = setTimeout(() => {
+			this.dropHold(chat, timer);
+			if (this.unused && !this.exited && !this.stopping) this.onIdle();
+		}, HOLD_MS);
+		this.holds.set(chat, [...(this.holds.get(chat) ?? []), timer]);
+	}
+
+	private clearHolds(): void {
+		for (const timers of this.holds.values()) for (const timer of timers) clearTimeout(timer);
+		this.holds.clear();
+	}
+
+	/** Whether `chat` had one. */
+	private dropHold(chat: string, timer = this.holds.get(chat)?.[0]): boolean {
+		if (!timer) return false;
+		clearTimeout(timer);
+		const rest = (this.holds.get(chat) ?? []).filter((each) => each !== timer);
+		if (rest.length) this.holds.set(chat, rest);
+		else this.holds.delete(chat);
+		return true;
+	}
+
+	/** Loads pi before a turn asks for it; `done` is not called when the worker ends first. */
+	warmUp(done: () => void): void {
+		this.onWarm = done;
+		this.send({ op: "load" });
+	}
+
+	/** Still loading pi after `warmUp`. */
+	get starting(): boolean {
+		return this.onWarm !== null && this.isAlive;
+	}
+
+	private warmed(): void {
+		const done = this.onWarm;
+		this.onWarm = null;
+		if (this.isAlive) done?.();
+	}
+
+	/** Its thread has said nothing for `notRespondingMs`: a new turn is better off in another worker. */
+	get notResponding(): boolean {
+		return this.silent;
 	}
 
 	/** Heartbeat checks in a row that saw no beat; the worker is ended when this reaches its limit. */
@@ -311,21 +450,25 @@ export class HarnessAccountWorker {
 		onOffer?: LiveTurn["onOffer"],
 		onDiscussion?: LiveTurn["onDiscussion"],
 		onSubagent?: LiveTurn["onSubagent"],
+		onImageGen?: LiveTurn["onImageGen"],
 	): Promise<HarnessTurnResult> {
+		const held = this.dropHold(request.taskId);
 		// Never handed to the worker: the prompt provably did not reach pi.
 		if (this.exited || this.stopping) {
 			return Promise.resolve({ ...interruptedResult(request.runId, this.exitReason, this.exitCause), promptSent: false });
 		}
-		if (this.retireReason) return Promise.resolve({ ...interruptedResult(request.runId, this.retireReason, "worker-stopped"), promptSent: false });
+		if (this.retireReason && !(held && this.takesHeld)) return Promise.resolve({ ...interruptedResult(request.runId, this.retireReason, "worker-stopped"), promptSent: false });
 		if (this.live.has(request.runId)) return Promise.reject(new Error(`harness turn ${request.runId} is already running`));
 		this.clearIdleTimer();
 		this.turnsStarted += 1;
 		const limits = { ...DEFAULT_TURN_DEADLINES, ...deadlines };
 		return new Promise((resolve) => {
-			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, onBatch, onAskUser, onOffer, onDiscussion, onSubagent, resolve, clearDeadlines: () => {} };
+			const now = performance.now();
+			const ended = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
+			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, onBatch, onAskUser, onOffer, onDiscussion, onSubagent, onImageGen, imageGen: new Map(), resolve, clearDeadlines: () => {}, taskId: request.taskId, startedAt: now, lastStep: null, lastStepAt: now, ended };
 			this.live.set(request.runId, turn);
 			this.armDeadlines(request.runId, turn, limits);
-			this.send({ op: "turn", request });
+			this.send({ op: "turn", request: { ...request, ended } });
 		});
 	}
 
@@ -362,6 +505,21 @@ export class HarnessAccountWorker {
 		});
 	}
 
+	/** A turn's `image_gen` call; a turn without a handler is refused, never hung. */
+	private answerImageGen(runId: string, callId: string, call: HarnessImageGenCall): void {
+		const turn = this.live.get(runId);
+		const controller = new AbortController();
+		turn?.imageGen.set(callId, controller);
+		const failed = (text: string, sent: boolean): HarnessImageGenReply => ({ result: { state: "failed", reason: sent ? "unknown" : "off", sent }, text: `No image: ${text}` });
+		const reply = turn?.onImageGen
+			? turn.onImageGen(call, controller.signal).catch((error: unknown) => failed(`dev3 failed (${String((error as Error)?.message ?? error).slice(0, 200)}). Do not repeat the call: tell the user.`, true))
+			: Promise.resolve(failed("not available in this conversation", false));
+		void reply.then((answer) => {
+			turn?.imageGen.delete(callId);
+			if (!this.exited) this.send({ op: "image-gen-reply", callId, reply: answer });
+		});
+	}
+
 	/** A turn's `reply_in_discussion` call; a turn without a handler is refused, never hung. */
 	private answerDiscussion(runId: string, callId: string, call: HarnessDiscussionCall): void {
 		const handler = this.live.get(runId)?.onDiscussion;
@@ -384,9 +542,28 @@ export class HarnessAccountWorker {
 		});
 	}
 
-	/** Asks the turn to stop; its result arrives through `runTurn` as `aborted` or `interrupted`. */
+	/** Asks the turn to stop; its result arrives through `runTurn` as `aborted` or `interrupted`, a silent worker or not. */
 	abort(runId: string, graceMs = DEFAULT_TURN_DEADLINES.abortGraceMs): void {
-		if (this.live.has(runId)) this.send({ op: "abort", runId, graceMs });
+		const turn = this.live.get(runId);
+		if (!turn) return;
+		turn.stopAsked = true;
+		if (!this.exited) this.send({ op: "abort", runId, graceMs });
+		if (this.silent) void this.endSilently(runId, turn);
+	}
+
+	/**
+	 * Ends one turn of a silent worker from here; its neighbours keep their chance. The thread may come back, so the turn
+	 * is fenced first (`ended`): it stores nothing more in a session its chat may already be using again.
+	 */
+	private async endSilently(runId: string, turn: LiveTurn): Promise<void> {
+		if (Atomics.exchange(turn.ended, 0, 1) !== 0) return;
+		this.report("chat-stopped", [[runId, turn]]);
+		const commands = await this.commands.end(runId);
+		if (commands) this.report("commands-ended", [[runId, turn]], commands);
+		if (this.exited || this.live.get(runId) !== turn) return;
+		// Its remains are still in the thread: the worker goes once idle.
+		this.tainted = true;
+		this.settle(runId, { ...interruptedResult(runId, "", "worker-stopped"), outcome: "aborted", error: undefined, stopCause: undefined });
 	}
 
 	/** Hands the running turn a steer; false when the turn is not running here, so the caller queues it instead. */
@@ -404,6 +581,13 @@ export class HarnessAccountWorker {
 		if (!this.live.has(runId)) return "not-running";
 		const reply = await this.request((requestId) => ({ op: "cancel-steer", requestId, runId, steerId }));
 		return reply.type === "steer-cancelled" ? reply.outcome : "not-running";
+	}
+
+	/** Stops the running turn's foreground step for the user's pending steers; a worker that dies meanwhile rejects. */
+	async interruptForSteer(runId: string, steerIds: string[]): Promise<HarnessSteerInterruptOutcome> {
+		if (!this.live.has(runId)) return "not-running";
+		const reply = await this.request((requestId) => ({ op: "interrupt-steer", requestId, runId, steerIds }));
+		return reply.type === "steer-interrupted" ? reply.outcome : "not-running";
 	}
 
 	/** The user's Abort of one running call of turn `runId`; a worker that dies meanwhile rejects. */
@@ -461,6 +645,12 @@ export class HarnessAccountWorker {
 		if (reply.type === "sign-out" && reply.error) throw new Error(reply.error);
 	}
 
+	/** Whether the provider's stored sign-in is good to send with, renewed under pi's own lock when it was about to run out. */
+	async renewSignIn(providerId: string): Promise<boolean> {
+		const reply = await this.request((requestId) => ({ op: "renew-sign-in", requestId, providerId }));
+		return reply.type === "renew-sign-in" && reply.ready;
+	}
+
 	/** Runs one sign-in; resolves when it ends. A live sign-in keeps the worker from its idle stop. */
 	signIn(
 		loginId: string,
@@ -511,7 +701,7 @@ export class HarnessAccountWorker {
 		if (!entry) return;
 		this.signIns.delete(loginId);
 		entry.resolve(result);
-		if (this.live.size === 0 && this.signIns.size === 0 && !this.exited) this.onIdle();
+		if (this.unused && !this.exited) this.onIdle();
 	}
 
 	/** The worker's JS heap after a full GC, and the turns it has finished. */
@@ -523,23 +713,77 @@ export class HarnessAccountWorker {
 		});
 	}
 
-	/** Stops the worker once its live turns finish (at once if it has none); it takes no new turn meanwhile. */
-	retire(reason: string): void {
+	/**
+	 * Stops the worker once its live turns finish (at once if it has none); it takes no new turn meanwhile, except one
+	 * it was picked for already when `takesHeld`.
+	 */
+	retire(reason: string, takesHeld = false): void {
 		this.retireReason = reason;
-		if (this.live.size === 0 && this.signIns.size === 0) void this.terminate(reason);
+		this.takesHeld = takesHeld;
+		if (!takesHeld) this.clearHolds();
+		if (takesHeld ? this.idle : this.live.size === 0 && this.signIns.size === 0) void this.terminate(reason);
+		else if (this.unused) this.armIdleTimer();
 	}
 
 	/** Ends the worker: every live turn resolves `interrupted` with `reason`. */
 	terminate(reason = "the harness worker was stopped", cause: HarnessStopCause = "worker-stopped"): Promise<void> {
 		// A second call waits for the same exit, so "all stopped" means exited, not just asked to.
 		if (this.stopped) return this.stopped;
-		if (this.exited) return Promise.resolve();
+		if (this.exited) return this.gone.promise;
 		this.stopping = true;
 		this.exitReason = reason;
 		this.exitCause = cause;
 		this.stopTimers();
-		this.stopped = this.worker.terminate().then(() => undefined);
+		for (const turn of this.live.values()) Atomics.store(turn.ended, 0, 1);
+		void this.worker.terminate();
+		this.graceTimer = setTimeout(() => void this.onGone(), TERMINATE_GRACE_MS);
+		this.stopped = this.gone.promise;
 		return this.stopped;
+	}
+
+	/** Its thread exited, or did not in time. A turn's commands end before its result is out: a retry must not meet them. */
+	private async onGone(): Promise<void> {
+		if (this.exited) return;
+		this.exited = true;
+		this.stopTimers();
+		if (this.graceTimer) clearTimeout(this.graceTimer);
+		for (const waiter of this.statsWaiters.splice(0)) waiter(GONE_STATS);
+		for (const requestId of [...this.modelWaiters.keys()]) this.settleModels(requestId, undefined, this.exitReason);
+		for (const waiter of this.requestWaiters.values()) waiter.reject(new Error(this.exitReason));
+		this.requestWaiters.clear();
+		for (const loginId of [...this.signIns.keys()]) this.settleSignIn(loginId, { ok: false, error: this.exitReason });
+		const chats = [...this.live];
+		if (chats.length && !this.stopping) this.report("crashed", chats);
+		// With no turn left, and none dropped, whatever still runs was left there on purpose.
+		if (chats.length || this.tainted) {
+			const commands = await this.commands.end();
+			if (commands) this.report("commands-ended", chats, commands);
+		}
+		for (const [runId, turn] of chats) this.settle(runId, interruptedResult(runId, this.exitReason, turn.stopCause ?? this.exitCause));
+		this.gone.resolve();
+	}
+
+	private report(kind: HarnessWorkerNote["kind"], turns: Iterable<[string, LiveTurn]> = this.live, commands?: number): void {
+		const now = performance.now();
+		const chats = [...turns].map(([runId, turn]) => ({
+			taskId: turn.taskId, runId, lastStep: turn.lastStep, lastStepAgoMs: Math.round(now - turn.lastStepAt), runningForMs: Math.round(now - turn.startedAt),
+		}));
+		this.onHealth?.({ kind, accountId: this.accountId, silentMs: Math.round(now - this.lastMessageAt), loadingCode: this.codeLoads > 0, chats, ...(commands === undefined ? {} : { commands }) });
+	}
+
+	private tellTurns(event: HarnessEvent): void {
+		for (const turn of this.live.values()) turn.onEvent?.(event);
+	}
+
+	/** Any message proves the thread runs. */
+	private heard(): void {
+		this.beatsSinceCheck += 1;
+		if (this.silent) {
+			this.silent = false;
+			this.report("answers");
+			this.tellTurns({ type: WORKER_ANSWERS });
+		}
+		this.lastMessageAt = performance.now();
 	}
 
 	private armDeadlines(runId: string, turn: LiveTurn, limits: HarnessTurnDeadlines): void {
@@ -600,27 +844,41 @@ export class HarnessAccountWorker {
 		const beats = this.beatsSinceCheck;
 		this.beatsSinceCheck = 0;
 		this.silentChecks = beats > 0 ? 0 : this.silentChecks + 1;
-		const limit =
-			this.codeLoads > 0 ? Math.max(2, Math.ceil(this.policy.loadWindowMs / this.policy.heartbeatCheckMs)) : 2;
-		if (this.silentChecks >= limit) {
-			const silentMs = this.silentChecks * this.policy.heartbeatCheckMs;
+		const silentMs = this.silentChecks * this.policy.heartbeatCheckMs;
+		const limitMs = this.codeLoads > 0 ? this.policy.loadWindowMs : this.policy.silenceLimitMs;
+		// Two checks at least: one alone may be a message that was only just late.
+		if (this.silentChecks < 2 || silentMs < Math.min(this.policy.notRespondingMs, limitMs)) return;
+		if (!this.silent) {
+			this.silent = true;
+			this.report("silent");
+			this.tellTurns({ type: WORKER_SILENT, silentMs });
+			for (const [runId, turn] of [...this.live]) if (turn.stopAsked) void this.endSilently(runId, turn);
+		}
+		if (silentMs >= limitMs) {
 			const during = this.codeLoads > 0 ? " while loading code" : "";
+			this.report("killed");
 			void this.terminate(`the harness worker stopped responding: silent for ${silentMs} ms${during}`, "unresponsive-worker");
 		}
 	}
 
 	private onWorkerEvent(runId: string, event: HarnessEvent): void {
-		this.live.get(runId)?.onEvent?.(event);
+		const turn = this.live.get(runId);
+		if (!turn) return;
+		turn.lastStep = typeof event.toolName === "string" ? `${event.type}:${event.toolName}` : event.type;
+		turn.lastStepAt = performance.now();
+		// The host has ended it: what the thread still says of it is history.
+		if (Atomics.load(turn.ended, 0) === 0) turn.onEvent?.(event);
 	}
 
 	private settle(runId: string, result: HarnessTurnResult): void {
 		const turn = this.live.get(runId);
 		if (!turn) return;
 		this.live.delete(runId);
+		for (const request of turn.imageGen.values()) request.abort();
 		turn.clearDeadlines();
 		if (result.outcome === "interrupted" && !this.exited) this.tainted = true;
 		turn.resolve(turn.stopCause && !result.stopCause ? { ...result, stopCause: turn.stopCause } : result);
-		if (this.live.size === 0 && this.signIns.size === 0 && !this.exited) this.onIdle();
+		if (this.unused && !this.exited) this.onIdle();
 	}
 
 	private onIdle(): void {
@@ -630,6 +888,8 @@ export class HarnessAccountWorker {
 			void this.terminate("recycled after a turn whose abort hung");
 		} else if (this.turnsStarted >= this.policy.maxTurns) {
 			void this.terminate(`recycled after ${this.turnsStarted} turns`);
+		} else if (this.pool?.surplus() && this.idle) {
+			void this.terminate("the pool is over its maximum");
 		} else {
 			this.armIdleTimer();
 		}
@@ -638,7 +898,9 @@ export class HarnessAccountWorker {
 	private armIdleTimer(): void {
 		this.clearIdleTimer();
 		this.idleTimer = setTimeout(() => {
-			if (this.live.size === 0 && this.signIns.size === 0) void this.terminate("stopped after its idle timeout");
+			if (!this.unused) return;
+			if (this.pool?.keep() && !this.retireReason) this.armIdleTimer();
+			else void this.terminate("stopped after its idle timeout");
 		}, this.policy.idleTimeoutMs);
 	}
 
@@ -649,6 +911,7 @@ export class HarnessAccountWorker {
 
 	private stopTimers(): void {
 		this.clearIdleTimer();
+		this.clearHolds();
 		if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
 		this.heartbeatTimer = null;
 	}

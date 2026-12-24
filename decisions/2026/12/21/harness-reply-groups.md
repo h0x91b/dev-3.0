@@ -1,5 +1,7 @@
 # Groups: side-by-side sections inside one harness reply
 
+> Superseded in part on 2026-12-24 by `decisions/2026/12/24/ui-blocks-catalog-always-in-context.md`: the skill has one group example instead of three, and the system prompt no longer lists `group`.
+
 ## Context
 Harness replies stacked every card in one column, even when the cards were independent siblings (options, findings, workstreams) and the chat pane was wide. The user wanted those siblings three across on a wide chat pane, two plus one on a medium one, and stacked on a narrow one, without newspaper columns, automatic paragraph splitting, or super-long lines. It had to follow the real chat width (inspector open or dragged, text size), not the window.
 

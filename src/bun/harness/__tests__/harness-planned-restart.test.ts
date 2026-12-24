@@ -113,7 +113,7 @@ describe("planned chat restart", () => {
 		let first = gate.admit("harness:p:a")!;
 		const slow = gate.admit("harness:p:b")!;
 		const perform = vi.fn(async () => ({ restarting: true }));
-		gate.requestRestart({ source: "update", perform });
+		gate.requestRestart({ source: "update-auto", perform });
 		const thaw = vi.fn(() => { first = gate.hold("harness:p:a"); });
 		gate.pauseBatch(first, vi.fn(), thaw);
 		held = true;

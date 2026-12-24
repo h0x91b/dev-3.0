@@ -1,5 +1,7 @@
 # The Codex default moves to GPT-6.3 Astra; older presets are flagged, not pruned
 
+Superseded in part on 2026-12-23 by `decisions/2026/12/23/hide-superseded-model-presets.md`: older presets are still never deleted, but Codex and Claude models past the latest two generations are no longer offered for new choices.
+
 ## Context
 
 On 2026-12-19 a default Codex launch (`codex-default`, then `gpt-6-astra`) failed at once under codex-cli 0.177.1:

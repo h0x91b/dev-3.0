@@ -20,7 +20,6 @@ import {
 	armedDraftFiresOn,
 	buildTaskDialogSubject,
 	DEFAULT_REVIEW_AGENT_ID,
-	DEFAULT_REVIEW_CONFIG_ID,
 	DEFAULT_REVIEW_PROMPT,
 	getPreparingStageProgress,
 	getTaskTitle,
@@ -32,6 +31,8 @@ import {
 } from "../../shared/types";
 import { completionAskAbsorbsMergeOffer, voidAgentRequestsForTask } from "../agent-requests";
 import { mainPaneEntry } from "../../shared/main-pane-entry";
+import { defaultReviewConfigId } from "../../shared/review-default";
+import { getAllAgents } from "../agents";
 import { assertLaunchAgentsInstalled } from "../agent-launch-availability";
 import { requestGracefulAgentExit } from "../agent-graceful-exit";
 import { clonePaths } from "../cow-clone";
@@ -119,6 +120,7 @@ import { headlessScriptFiles, runHeadlessScript, type HeadlessScriptFiles } from
 import { runDev3Setup } from "./dev3-setup";
 import { getMergeCompletionFingerprint } from "./merge-fingerprint";
 import { reclaimRefusalFlags } from "./reclaim-refusal";
+import { takeEarlyQuestionsBadge } from "../early-questions-badge";
 import { isRecoveredLaunch, markRecoveredLaunch, RECOVERED_LAUNCH_NOTE } from "../recovered-launch";
 import { invalidateTaskLaunches } from "../task-launch-generation";
 import { forgetLaunchedRun, launchedRun, noteLaunchedRun, PREPARED_PERSIST_FAILED_REASON } from "./launched-runs";
@@ -1085,7 +1087,7 @@ async function columnAgentConfig(
 		return {
 			config: {
 				agentId: configured?.agentId || DEFAULT_REVIEW_AGENT_ID,
-				configId: configured?.configId || DEFAULT_REVIEW_CONFIG_ID,
+				configId: configured?.configId || defaultReviewConfigId(await getAllAgents()),
 				prompt: configured?.prompt || DEFAULT_REVIEW_PROMPT,
 			},
 			paneTitle: "AI Review",
@@ -1951,7 +1953,7 @@ export async function executeLifecycleEffect(
 			emitTaskSound(effect.status, ctx.task.id, effect.batchId);
 			return {};
 		case "raiseQuestionsAttention":
-			pushCliAttention({ taskId: ctx.task.id, projectId: ctx.task.projectId, reason: "", kind: "questions" });
+			if (!takeEarlyQuestionsBadge(ctx.task.id)) pushCliAttention({ taskId: ctx.task.id, projectId: ctx.task.projectId, reason: "", kind: "questions" });
 			return {};
 		case "push":
 			pushEffect(effect, ctx);

@@ -239,8 +239,6 @@ export interface GlobalSettings {
 	 * count or "forever". Absent = 30 days. Host-owned: written only by `setLogRetention`.
 	 */
 	logRetentionDays?: LogRetentionValue;
-	/** Inject the short agent protocol at launch instead of the full one. Off unless true; `DEV3_LEAN_PROTOCOL=1` also turns it on. */
-	leanAgentProtocol?: boolean;
 	/**
 	 * Compare the session events of dev3's Claude mod with the status hooks, in a local file. Moves no card. Off unless
 	 * true; no control in Settings until the comparison is accepted (`src/bun/claude-lifecycle-shadow.ts`).
@@ -459,11 +457,18 @@ export interface GlobalSettings {
 	 */
 	coordinatorPrompt?: string;
 	/**
-	 * Agent/preset a coordinator task launches on when nobody picked one.
+	 * Terminal agent/preset a coordinator launches on while dev3 Agent is off, or when it was picked over dev3 Agent.
 	 * Absent ⇒ DEFAULT_COORDINATOR_AGENT_ID / DEFAULT_COORDINATOR_CONFIG_ID.
 	 */
 	coordinatorAgentId?: string;
 	coordinatorConfigId?: string;
+	/**
+	 * The last pick in a coordinator picker that knows dev3 Agent: `builtin-dev3`, or the same terminal agent as
+	 * `coordinatorAgentId`, which older builds read. Absent ⇒ see `coordinatorPrefersDev3`.
+	 */
+	coordinatorLaunchAgentId?: string;
+	/** The dev3 mode and model of a dev3 pick. */
+	coordinatorLaunchConfigId?: string;
 	/**
 	 * Cross-provider "favorite" agent configs shown as quick-pick chips on the
 	 * launch picker (Launch/Retry, Spawn, Bug Hunters). Thin pointers, capped at

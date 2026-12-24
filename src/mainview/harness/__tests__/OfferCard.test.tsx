@@ -54,6 +54,18 @@ describe("OfferCard", () => {
 		expect(request.sendMessageOffer).not.toHaveBeenCalled();
 	});
 
+	it("draws references in the text and in the quoted question as chips of the recipient's project", async () => {
+		request.resolveTaskPrRef.mockResolvedValue(null);
+		request.getMessageOffer.mockResolvedValue(view({ kind: "ready" }, { text: "Merge <pr:9>.", question: { text: "Ship <seq:4>?", answers: true } }));
+		render(card());
+		await ready();
+		expect(screen.getByTestId("offer-text").textContent).toBe("Merge pr:9.");
+		expect(screen.getByTestId("offer-question").querySelector('[data-task-ref="seq:4"]')).not.toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: /<pr:9>/ }));
+		await waitFor(() => expect(request.resolveTaskPrRef).toHaveBeenCalledWith(expect.objectContaining({ ref: "pr:9", contextProjectId: "p2" })));
+		expect(request.sendMessageOffer).not.toHaveBeenCalled();
+	});
+
 	it("sends once for a double click and tells the outcome", async () => {
 		let finish: (value: MessageOfferView) => void = () => {};
 		request.sendMessageOffer.mockImplementation(() => new Promise((resolve) => (finish = resolve)));

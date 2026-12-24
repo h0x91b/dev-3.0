@@ -8,13 +8,14 @@ import HarnessConversationView, { type AgentMessageProps, _resetAnswerDrafts, sa
 import { mergedToolSteps } from "../transcript-rows";
 import { HarnessReplyMarkdown, remoteImageUrl } from "../../components/pr-review/markdown";
 import { ToolCard } from "../HarnessBlocks";
-import { openContextLimits } from "../open-context-limits";
+import { openContextLimits } from "../open-composer-menu";
 import { I18nProvider } from "../../i18n";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import { HARNESS_EVENT, type HarnessLiveTurn, appendDelta, endThinking } from "../useHarnessConversation";
 import { _resetComposerMemory } from "../HarnessComposer";
 import { reloadHarnessSkills } from "../skill-list";
 import { overlayKit } from "../../ui-kit/usePopover";
+import { useFocusTrap } from "../../utils/useFocusTrap";
 import { markSeen, readLastSeen, resetLastSeenForTests, useVisit } from "../last-seen";
 import { APPROVAL_DECISION, questionDecision, showDecision } from "../DecisionDock";
 import { HARNESS_COLUMN, HARNESS_MEASURE } from "../column";
@@ -25,10 +26,12 @@ import { _resetChatTextScale, CHAT_TEXT_SCALE_KEY } from "../chat-text-size";
 const request = vi.hoisted(() => ({
 	getHarnessConversation: vi.fn(),
 	sendHarnessMessage: vi.fn(),
+	answerHarnessPayment: vi.fn(),
 	answerHarnessQuestion: vi.fn(),
 	dismissHarnessQuestion: vi.fn(),
 	decideHarnessApproval: vi.fn(),
 	abortHarnessTurn: vi.fn(),
+	interruptHarnessForSteer: vi.fn(),
 	abortHarnessToolCall: vi.fn(),
 	stopHarnessSubagent: vi.fn(),
 	getHarnessSubagentTranscript: vi.fn(async () => ({ messages: [], truncated: false })),
@@ -121,6 +124,11 @@ function push(event: EventBody) {
 	});
 }
 
+function TrappedDialog() {
+	const ref = useFocusTrap<HTMLDivElement>();
+	return <div ref={ref} role="dialog" aria-label="Over the chat" tabIndex={-1} />;
+}
+
 const NO_USAGE = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costUsd: null, subscription: false, replies: 0, freedTokens: 0, contextFreed: 0 };
 
 const input = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
@@ -137,6 +145,7 @@ beforeEach(() => {
 	request.getHarnessConversation.mockResolvedValue(conversation());
 	request.sendHarnessMessage.mockResolvedValue({ runId: "run-1" });
 	request.abortHarnessTurn.mockResolvedValue({ aborted: true });
+		request.interruptHarnessForSteer.mockResolvedValue({ outcome: "interrupting" });
 	request.abortHarnessToolCall.mockResolvedValue({ outcome: "aborting" });
 	request.answerHarnessQuestion.mockResolvedValue({ answered: true });
 	request.dismissHarnessQuestion.mockResolvedValue({ dismissed: true });
@@ -530,6 +539,19 @@ describe("HarnessConversationView", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Send" }));
 		expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("Not sent: Another turn of this task is running");
 		expect(input().value).toBe("keep me");
+	});
+
+	it.each([false, true])("returns focus to the box after a late send answer unless a dialog opened (dialog: %s)", async (covered) => {
+		let answer!: (value: { runId: string }) => void;
+		request.sendHarnessMessage.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+		renderView();
+		await screen.findByRole("heading", { name: "Start the conversation" });
+		fireEvent.change(input(), { target: { value: "hello" } });
+		fireEvent.click(screen.getByRole("button", { name: "Send" }));
+		input().blur();
+		if (covered) render(<TrappedDialog />);
+		await act(async () => answer({ runId: "run-1" }));
+		expect(document.activeElement).toBe(covered ? screen.getByRole("dialog", { name: "Over the chat" }) : input());
 	});
 
 	describe("a turn that ended before its prompt reached the model", () => {
@@ -1797,6 +1819,17 @@ describe("HarnessConversationView run states", () => {
 		expect(request.sendHarnessMessage).not.toHaveBeenCalled();
 	});
 
+	it("shows a message whose turn is still starting, or failed before the chat had it", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ runningPrompt: { text: "Still starting", at: "" } }));
+		renderView();
+		expect(await screen.findByText("Still starting")).toBeVisible();
+		cleanup();
+		request.getHarnessConversation.mockResolvedValue(conversation({ recovery: { reason: "worker", runId: "old", action: "review", retries: 0, kept: true, preview: { text: "Never stored", at: "", images: 0 } } }));
+		renderView();
+		expect(await screen.findByText("Never stored")).toBeVisible();
+		expect(screen.getByTestId("harness-interrupted")).toHaveTextContent("The last message is kept. It goes with your next one.");
+	});
+
 	describe("a provider that refused", () => {
 		const refused = { kind: "sign-in", provider: "openai-codex", credential: "oauth", status: 401, phase: "before-reply", transport: "websocket, then sse", renewal: "refused" } as const;
 		const failed = (failure: HarnessProviderFailure, over: Partial<NonNullable<HarnessConversation["recovery"]>> = {}) => conversation({
@@ -1887,6 +1920,13 @@ describe("HarnessConversationView run states", () => {
 		fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
 		await screen.findByRole("button", { name: "Stop" });
 		expect(screen.queryByTestId("harness-interrupted")).toBeNull();
+	});
+
+	it("says why dev3 stopped retrying an agent that hung twice, and still offers Retry", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, recovery: { runId: "old", reason: "worker", action: "retry", retries: 1, hungTwice: true } }));
+		renderView();
+		expect(await screen.findByRole("button", { name: "Retry" })).toBeEnabled();
+		expect(screen.getByText(/twice in a row before it reached the model, so dev3 stopped retrying/)).toBeVisible();
 	});
 
 	it("binds Retry to the failed run exactly once and leaves the draft alone", async () => {
@@ -4181,6 +4221,62 @@ describe("since you left across a task switch (review 2685 delta B1)", () => {
 	});
 });
 
+describe("a chat an API key would now pay for", () => {
+	const question = { accountId: "acc-1", provider: "anthropic", label: "Work", wasSubscription: true as const };
+	const accounts = ["acc-1", "acc-2"].map((id) => ({ id, label: id, email: null, signedIn: true, signIns: [{ provider: "fake", type: "api_key" as const }] }));
+	const asking = (payment?: HarnessComposerState["payment"], listed = accounts) => ({ ...conversation().composer, accounts: listed, payment });
+	const card = () => screen.findByTestId("harness-payment");
+
+	it("names the account and stores a yes, and the card goes", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ composer: asking(question) }));
+		request.answerHarnessPayment.mockResolvedValue(asking());
+		renderView();
+		expect(within(await card()).getByText("Work")).toHaveClass("streamer-private");
+		expect(await card()).toHaveTextContent("This chat ran on the subscription of Work.");
+		await userEvent.click(within(await card()).getByRole("button", { name: "Use the API key" }));
+		expect(request.answerHarnessPayment).toHaveBeenCalledExactlyOnceWith({ ...ids, accountId: "acc-1", provider: "anthropic", useKey: true });
+		await waitFor(() => expect(screen.queryByTestId("harness-payment")).toBeNull());
+	});
+
+	it("keeps the chat stopped after a no, with the ways to sign in or to pick another account", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ composer: asking(question) }));
+		request.answerHarnessPayment.mockResolvedValue(asking({ ...question, declined: true }));
+		const navigate = renderView();
+		await userEvent.click(within(await card()).getByRole("button", { name: "Don't use it" }));
+		await waitFor(async () => expect(await card()).toHaveTextContent("This chat is stopped"));
+		await userEvent.click(within(await card()).getByRole("button", { name: "Pick another account" }));
+		// The accounts, not the model list, with focus on the chat's own.
+		const listed = within(await screen.findByTestId("harness-account-list"));
+		await waitFor(() => expect(listed.getByRole("radio", { checked: true })).toHaveFocus());
+		await userEvent.click(within(await card()).getByRole("button", { name: "Sign in again" }));
+		expect(navigate).toHaveBeenCalledWith({ screen: "settings", section: "accounts" });
+	});
+
+	it("offers no other account when none is signed in", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ composer: asking({ ...question, declined: true }, accounts.slice(0, 1)) }));
+		renderView();
+		expect(within(await card()).queryByRole("button", { name: "Pick another account" })).toBeNull();
+	});
+
+	it("says it cannot tell who paid, and keeps the card with the reason when the answer fails", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation({ composer: asking({ ...question, wasSubscription: undefined }) }));
+		request.answerHarnessPayment.mockRejectedValue(new Error("offline"));
+		renderView();
+		expect(await card()).toHaveTextContent("dev3 has no record of what paid before");
+		await userEvent.click(within(await card()).getByRole("button", { name: "Use the API key" }));
+		expect(await within(await card()).findByRole("alert")).toHaveTextContent("offline");
+	});
+
+	it("reads the chat again when the host begins to ask", async () => {
+		request.getHarnessConversation.mockResolvedValue(conversation());
+		renderView();
+		await screen.findByTestId("harness-composer");
+		request.getHarnessConversation.mockResolvedValue(conversation({ composer: asking(question) }));
+		push({ runId: "", kind: "payment" });
+		expect(await card()).toBeInTheDocument();
+	});
+});
+
 describe("HarnessConversationView decision dock (slice 3a)", () => {
 	const question = { id: "ask-2", toolCallId: "ask-2", question: "Which database?", options: ["Postgres", "SQLite"] };
 	const calls = [{ toolCallId: "c-bash", name: "bash", argsHash: "h1", gated: true, summary: "bash: rm -rf build", detail: "rm -rf build" }];
@@ -4934,7 +5030,7 @@ describe("steering a running turn and queueing for after it", () => {
 		request.reorderHarnessQueue.mockResolvedValue({ ok: true });
 		request.updateQueuedHarnessMessage.mockResolvedValue({ updated: true });
 		request.setHarnessQueueTogether.mockResolvedValue({ ok: true });
-		request.flushHarnessQueue.mockResolvedValue({ ok: true });
+		request.flushHarnessQueue.mockResolvedValue({ steered: [] });
 	});
 
 	it("steers with Enter and queues with Tab while the agent works, and the draft empties either way", async () => {
@@ -5218,7 +5314,7 @@ describe("steering a running turn and queueing for after it", () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, queue: { ...NO_QUEUE, items, held: true } }));
 		renderView();
 		expect(await screen.findByTestId("harness-queue-tray")).toHaveAttribute("data-held", "true");
-		expect(screen.getByTestId("harness-queue-hint")).toHaveTextContent("Stop paused the queue");
+		expect(screen.getByTestId("harness-queue-hint")).toHaveTextContent("The queue is paused");
 		expect(screen.getByTestId("harness-queue-flush")).toHaveTextContent("Send now");
 		push({ runId: "", kind: "queued", count: 1, queue: { ...NO_QUEUE, items, waitsFor: "approval" } });
 		expect(screen.getByTestId("harness-queue-hint")).toHaveTextContent("Waits for the approval");
@@ -5698,6 +5794,7 @@ describe("composer keyboard: Escape stops, ↑/↓ recall, ⌃S stashes", () => 
 			key("Escape", { metaKey: true });
 			key("Escape", { repeat: true });
 			key("Escape", { isComposing: true });
+			key("Escape", { keyCode: 229 });
 			// The suggestion list takes the first Escape: one key, one effect.
 			type("/mo");
 			expect(await screen.findByTestId("harness-suggestions")).toBeInTheDocument();
@@ -5735,6 +5832,197 @@ describe("composer keyboard: Escape stops, ↑/↓ recall, ⌃S stashes", () => 
 			fireEvent.keyDown(document.body, { key: "Escape" });
 			expect(request.abortHarnessTurn).toHaveBeenCalledTimes(1);
 			outside.remove();
+		});
+
+		describe("with a steer pending", () => {
+			const steers = (...items: [string, string][]) => items.map(([id, text]) => ({ ...queueItem(id, text), kind: "steer" as const }));
+			const queued = (items: HarnessConversation["queue"]["items"]) => push({ runId: "run-1", kind: "queued", count: 0, queue: { ...NO_QUEUE, items } });
+			const interrupt = request.interruptHarnessForSteer;
+
+			it("cuts in with every steer of the user's, never a stop, and keeps the draft", async () => {
+				const peer = { ...queueItem("p1", "peer"), kind: "agent" as const, steering: true as const };
+				request.getHarnessConversation.mockResolvedValue(running({ queue: { ...NO_QUEUE, items: [queueItem("q1", "later"), peer, ...steers(["s1", "one"], ["s2", "two"])] } }));
+				renderView();
+				await screen.findByTestId("harness-stop");
+				expect(screen.getAllByTestId("harness-queue-steer-escape")).toHaveLength(1);
+				expect(screen.getByTestId("harness-stop")).not.toHaveAttribute("aria-keyshortcuts");
+				input().focus();
+				type("still typing");
+				expect(screen.getByTestId("harness-steer-hints")).toHaveTextContent("interrupt and steer now");
+				key("Escape");
+				key("Escape", { repeat: true });
+				expect(interrupt.mock.calls).toEqual([[{ ...ids, runId: "run-1", steerIds: ["s1", "s2"] }]]);
+				queued(steers(["s1", "one"], ["s2", "two"]).map((item) => ({ ...item, interrupting: true as const })));
+				expect(screen.getAllByTestId("harness-queue-steer-pending")[0]).toHaveTextContent("Interrupting the agent…");
+				expect(screen.getByTestId("harness-queue-announcement")).toHaveTextContent("Interrupting the agent…");
+				expect(input().value).toBe("still typing");
+				expect(request.abortHarnessTurn).not.toHaveBeenCalled();
+				// The Stop button is still the Stop button.
+				fireEvent.click(screen.getByTestId("harness-stop"));
+				expect(request.abortHarnessTurn).toHaveBeenCalledTimes(1);
+			});
+
+			it("takes an Escape that comes just after the steer landed as meant for it, and stops again later", async () => {
+				request.getHarnessConversation.mockResolvedValue(running({ queue: { ...NO_QUEUE, items: steers(["s1", "one"]) } }));
+				renderView();
+				await screen.findByTestId("harness-stop");
+				const now = vi.spyOn(performance, "now");
+				const start = performance.now();
+				now.mockReturnValue(start);
+				queued([]);
+				key("Escape");
+				expect(request.abortHarnessTurn).not.toHaveBeenCalled();
+				now.mockReturnValue(start + 1_100);
+				key("Escape");
+				now.mockRestore();
+				expect(request.abortHarnessTurn).toHaveBeenCalledTimes(1);
+				expect(interrupt).not.toHaveBeenCalled();
+			});
+
+			it("keeps what was typed while the steer travelled", async () => {
+				request.getHarnessConversation.mockResolvedValue(running());
+				renderView();
+				await screen.findByTestId("harness-stop");
+				const sending = Promise.withResolvers<{ mode: "steered"; id: string }>();
+				request.steerHarnessMessage.mockReturnValueOnce(sending.promise);
+				type("go left");
+				key("Enter");
+				type("go left and then");
+				// The next key may land before React's own next commit: the page holds the rest by the time the answer is handled.
+				const shown = sending.promise.then(() => Promise.resolve()).then(() => input().value);
+				sending.resolve({ mode: "steered", id: "s9" });
+				expect(await shown).toBe(" and then");
+				await act(async () => {});
+				expect(input().value).toBe(" and then");
+			});
+
+			it("waits for a steer still on its way: steered cuts in, queued leaves the run alone", async () => {
+				request.getHarnessConversation.mockResolvedValue(running());
+				renderView();
+				await screen.findByTestId("harness-stop");
+				for (const [result, calls] of [[{ mode: "steered", id: "s9" }, 1], [{ mode: "queued", id: "q9" }, 1]] as const) {
+					const sending = Promise.withResolvers<typeof result>();
+					request.steerHarnessMessage.mockReturnValueOnce(sending.promise);
+					type("go left");
+					key("Enter");
+					key("Escape");
+					expect(request.abortHarnessTurn).not.toHaveBeenCalled();
+					await act(async () => sending.resolve(result));
+					expect(interrupt).toHaveBeenCalledTimes(calls);
+				}
+				expect(interrupt).toHaveBeenCalledWith({ ...ids, runId: "run-1", steerIds: ["s9"] });
+				expect(request.abortHarnessTurn).not.toHaveBeenCalled();
+			});
+
+			describe("right after Steer now in the tray", () => {
+				/** Two queued messages, the first steered with its button or all with the header's; dev3's answer is held back. */
+				const steerNow = async (button: "harness-queue-item-flush" | "harness-queue-flush" = "harness-queue-item-flush") => {
+					request.getHarnessConversation.mockResolvedValue(running({ queue: { ...NO_QUEUE, items: [queueItem("q1", "one"), queueItem("q2", "two")] } }));
+					renderView();
+					await screen.findByTestId("harness-stop");
+					input().focus();
+					type("still typing");
+					const answer = Promise.withResolvers<{ steered: string[] }>();
+					request.flushHarnessQueue.mockReturnValueOnce(answer.promise);
+					fireEvent.click(screen.getAllByTestId(button)[0]);
+					return answer;
+				};
+				const stops = request.abortHarnessTurn;
+
+				it("waits for dev3's answer, then interrupts once for what the turn took, however often it is pressed", async () => {
+					const answer = await steerNow("harness-queue-flush");
+					for (let i = 0; i < 3; i++) key("Escape");
+					expect(interrupt).not.toHaveBeenCalled();
+					await act(async () => answer.resolve({ steered: ["q1", "q2"] }));
+					expect(interrupt.mock.calls).toEqual([[{ ...ids, runId: "run-1", steerIds: ["q1", "q2"] }]]);
+					// The turn took them before this view saw them wait: an Escape right then would stop their answer.
+					key("Escape");
+					expect(stops).not.toHaveBeenCalled();
+					expect(input().value).toBe("still typing");
+				});
+
+				it("stops nothing when dev3 refuses; the next Escape is a Stop again", async () => {
+					const answer = await steerNow();
+					key("Escape");
+					await act(async () => answer.reject(new Error("offline")));
+					expect(screen.getByTestId("harness-send-error")).toHaveTextContent("offline");
+					expect(interrupt).not.toHaveBeenCalled();
+					expect(stops).not.toHaveBeenCalled();
+					expect(screen.getAllByTestId("harness-queue-item")).toHaveLength(2);
+					key("Escape");
+					expect(stops).toHaveBeenCalledTimes(1);
+				});
+
+				it("stops nothing when the turn could not take it; the next Escape is a Stop again", async () => {
+					const answer = await steerNow();
+					key("Escape");
+					await act(async () => answer.resolve({ steered: [] }));
+					expect(interrupt).not.toHaveBeenCalled();
+					expect(stops).not.toHaveBeenCalled();
+					key("Escape");
+					expect(stops).toHaveBeenCalledTimes(1);
+				});
+
+				it("leaves the next turn alone when the message starts it", async () => {
+					const answer = await steerNow();
+					key("Escape");
+					push({ runId: "run-1", kind: "turn-ended", outcome: "completed" });
+					push({ runId: "run-2", kind: "turn-started", prompt: "one", at });
+					key("Escape");
+					await act(async () => answer.resolve({ steered: [] }));
+					key("Escape");
+					expect(interrupt).not.toHaveBeenCalled();
+					expect(stops).not.toHaveBeenCalled();
+				});
+
+				it("lets the Stop button stop while dev3 has not answered", async () => {
+					const answer = await steerNow();
+					key("Escape");
+					fireEvent.click(screen.getByTestId("harness-stop"));
+					expect(stops).toHaveBeenCalledTimes(1);
+					await act(async () => answer.resolve({ steered: ["q1"] }));
+					expect(stops).toHaveBeenCalledTimes(1);
+				});
+			});
+
+			it("decides nothing while an approval waits, and says what the steer waits for", async () => {
+				request.getHarnessConversation.mockResolvedValue(running({ queue: { ...NO_QUEUE, items: steers(["s1", "one"]) }, approval: { calls: [], parkedAt: at, expired: null, reviewable: true, live: { until: "2026-12-21T01:00:00.000Z" } } }));
+				renderView();
+				await screen.findByTestId("harness-stop");
+				expect(screen.getByTestId("harness-queue-steer-pending")).toHaveTextContent("Waits for your decision");
+				expect(screen.queryByTestId("harness-queue-steer-escape")).toBeNull();
+				key("Escape");
+				expect(interrupt).not.toHaveBeenCalled();
+				expect(request.abortHarnessTurn).not.toHaveBeenCalled();
+			});
+
+			it("reports a failed interrupt and can be pressed again; only queued rows still mean Stop", async () => {
+				request.getHarnessConversation.mockResolvedValue(running({ queue: { ...NO_QUEUE, items: steers(["s1", "one"]) } }));
+				interrupt.mockRejectedValueOnce(new Error("offline"));
+				renderView();
+				await screen.findByTestId("harness-stop");
+				key("Escape");
+				expect(await screen.findByTestId("harness-send-error")).toHaveTextContent("offline");
+				key("Escape");
+				expect(interrupt).toHaveBeenCalledTimes(2);
+				cleanup();
+				request.getHarnessConversation.mockResolvedValue(running({ queue: { ...NO_QUEUE, items: [queueItem("q1", "later"), { ...queueItem("p1", "peer"), kind: "agent", steering: true }] } }));
+				renderView();
+				await screen.findByTestId("harness-stop");
+				expect(screen.queryByTestId("harness-queue-steer-escape")).toBeNull();
+				key("Escape");
+				expect(interrupt).toHaveBeenCalledTimes(2);
+				expect(request.abortHarnessTurn).toHaveBeenCalledTimes(1);
+			});
+
+			it("says a reply was interrupted by the message after it, and stopped otherwise", async () => {
+				const cut = (id: string) => ({ ...reply(id, `half ${id}`), stopped: true as const });
+				request.getHarnessConversation.mockResolvedValue(conversation({ messages: [said("u1", "ask"), cut("a1"), said("s1", "go left", { steered: true }), cut("a2"), said("u2", "again"), reply("a3", "ok")] }));
+				renderView();
+				await screen.findByText("half a1");
+				expect(screen.getAllByText("Interrupted by your message")).toHaveLength(1);
+				expect(screen.getAllByText("Stopped")).toHaveLength(1);
+			});
 		});
 
 		it("is not taken while an overlay claims it", async () => {

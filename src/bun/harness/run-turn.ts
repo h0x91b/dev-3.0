@@ -2,6 +2,7 @@
  * One harness turn for one task, end to end on the host: the task's D2 folder, the run lock, the
  * ledger, the version refusal's input, and the deadlines. H4a's `harness` delivery arm calls this.
  */
+import type { PaymentKind } from "../../shared/harness-accounts";
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import type { HarnessMcpLaunch } from "./mcp-servers";
 import { failedAgentExtension } from "./trusted-tier";
@@ -19,6 +20,7 @@ import type { HarnessAccountWorker, HarnessTurnDeadlines } from "./account-worke
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { HarnessUnavailableError } from "./runner";
 import { returnLostSteers } from "./lost-steers";
+import { promptStored, requeuePrompt, requeueUnsentInput } from "./unsent-prompt";
 import { inboxLedgerState, removeInboxMessages } from "./inbox";
 import { LEDGER_FILE, type PlannedRestart, appendLedger, harnessSessionId, latestRun, type HarnessStoppedBy, type LedgerRecord, type PromptPiece, newestLedgerPiVersion, readLedger, returnedSteers, unfinishedRuns, accountReplayBoundary, type HarnessRunRoute } from "./ledger";
 import { acquireRunLock, DEV3_INSTANCE, LOCK_TOUCH_MS } from "./lock";
@@ -28,6 +30,7 @@ import type { HarnessTurnStats } from "../../shared/harness-conversation";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
 import type { HarnessQuestionNote } from "./question-note";
 import { adoptLegacyQuestion } from "./questions";
+import type { HarnessImageGenHost } from "./image-gen-tool";
 import type { HarnessOfferHost } from "./offer-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
 import type { HarnessSubagentCall, HarnessSubagentReply } from "./subagents";
@@ -67,6 +70,8 @@ export interface HarnessTaskTurn {
 	worker: HarnessAccountWorker;
 	prompt: string;
 	input?: RetryInput;
+	/** An edit's new text, kept if the turn dies before pi has it. */
+	unsentEdit?: RetryInput;
 	binding?: string;
 	planned?: PlannedRestart;
 	pendingSteers?: () => string[];
@@ -90,6 +95,9 @@ export interface HarnessTaskTurn {
 	route?: HarnessRunRoute;
 	modelPicked?: true;
 	subscriptionOnly?: HarnessTurnRequest["subscriptionOnly"];
+	keepSubscription?: HarnessTurnRequest["keepSubscription"];
+	/** What pays for the model as the turn starts, recorded in `run-start`. */
+	payment?: PaymentKind;
 	/** The account's context limits, read as the turn starts (H10c). */
 	contextLimits?: HarnessTurnRequest["contextLimits"];
 	/** The user's own token limits this turn runs on, read as it starts. */
@@ -140,6 +148,8 @@ export interface HarnessTaskTurn {
 	taskWatch?: HarnessTaskWatchHost;
 	/** Stores what the turn's `offer_task_message` proposes; absent, the tool does not exist. */
 	messageOffers?: HarnessOfferHost;
+	/** Image generation as this turn starts; absent, the tool does not exist. */
+	imageGen?: HarnessImageGenHost;
 	/**
 	 * What becomes of the batch the last turn parked, decided under the task's lock from the ledger as it is then
 	 * (review 2577 N1). A throw starts nothing: the lock is released and the caller hears it.
@@ -238,6 +248,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		const decision = planned ? undefined : await turn.decide?.(records);
 		if (!planned) records = adoptLegacyQuestion(dir, records);
 		const question = (planned ? undefined : turn.question?.(records)) ?? {};
+		if (!planned && !retry) await requeueUnsentInput(dir, turn.task.id, turn.input);
 		const expected = retry ?? planned;
 		if (lockLost || !lock.touch() || (expected && (turn.cancel?.aborted || latestRun(readLedger(dir))?.start.runId !== expected.runId))) throw new Error("This turn no longer owns the conversation");
 		const at = new Date().toISOString();
@@ -289,6 +300,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(turn.route ? { route: turn.route } : {}),
 			...(turn.modelPicked ? { modelPicked: true as const } : {}),
 			...(turn.subscriptionOnly ? { subscriptionOnly: true as const } : {}),
+			...(turn.payment ? { payment: turn.payment } : {}),
 		});
 		const replayBefore = turn.route ? accountReplayBoundary(records, turn.route.accountId, Date.parse(at)) : null;
 		activeRuns.set(runId, dir);
@@ -296,6 +308,8 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		turn.cancel?.addEventListener("abort", resume);
 		if (turn.cancel?.aborted) cancelled();
 		let observedWork = false;
+		// Read as the turn starts; every call checks the setting again. Unreadable is off.
+		const imageGen = turn.imageGen && !turn.task.foreignCode && !turn.compact && (await turn.imageGen.enabled().catch(() => false)) ? turn.imageGen : undefined;
 		const request: HarnessTurnRequest = {
 			runId,
 			taskId: turn.task.id,
@@ -314,6 +328,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(turn.edit ? { edit: turn.edit } : {}),
 			model: turn.model,
 			...(turn.subscriptionOnly ? { subscriptionOnly: true as const } : {}),
+			...(turn.keepSubscription ? { keepSubscription: true as const } : {}),
 			...(turn.thinkingLevel ? { thinkingLevel: turn.thinkingLevel } : {}),
 			...(replayBefore !== null ? { dropReplayBefore: replayBefore } : {}),
 			...(turn.contextLimits ? { contextLimits: turn.contextLimits } : {}),
@@ -336,6 +351,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(question.note ? { questionNote: question.note } : {}),
 			...(turn.taskWatch ? { taskWatch: { digest: true } } : {}),
 			...(turn.messageOffers && !turn.task.foreignCode ? { messageOffers: true as const } : {}),
+			...(imageGen ? { imageGen: true as const } : {}),
 			defaultTools: turn.defaultTools,
 			newestLedgerPiVersion: newestLedgerPiVersion(records),
 			...(question.spend?.length ? { spend: question.spend } : {}),
@@ -381,6 +397,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			turn.messageOffers?.call,
 			turn.onDiscussion ? (call) => turn.onDiscussion!(runId, call) : undefined,
 			turn.onSubagent ? (call) => turn.onSubagent!(request, call) : undefined,
+			imageGen ? (call, signal) => imageGen.call({ runId, worktreePath: turn.task.worktreePath, dir, attachments: request.images ?? [] }, call, signal) : undefined,
 		);
 		const delay = retry?.automatic && retry.due ? Math.max(0, retry.due - Date.now()) : 0;
 		const delayed = delay && retry && turn.cancel ? { attempt: retry.attempt, due: retry.due, signal: turn.cancel } : null;
@@ -409,6 +426,8 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		resume();
 		if (planned) result = { ...result, promptSent: true };
 		const stoppedBy = turn.stoppedBy?.() ?? null;
+		const carried = !planned && !turn.compact && !decision && !retry?.entryId && !retry?.continuation;
+		const lost = carried && result.outcome !== "settled" && result.promptSent !== false && !(await promptStored(dir, sessionId, retry?.checkpoint?.origin ?? at));
 		// Steers close first: the last usage read below must not widen the window in which one reaches an ended turn.
 		const undelivered = turn.undeliveredSteers?.() ?? [];
 		const stats = await Promise.resolve(turn.stats?.()).catch(() => undefined);
@@ -416,6 +435,10 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		if (lockLost || !lock.touch()) return { ...result, error: HARNESS_LOCK_TAKEN_OVER };
 		const mcpProblems = [...(turn.mcp?.problems ?? []), ...(result.mcp ?? [])];
 		const failed = result.outcome === "error" ? failedAgentExtension(result.extensionErrors, turn.trustedExtensions ?? []) : null;
+		// Queued messages wait again, and a stopped one returns to the composer. A direct one that failed stays in the
+		// saved input, for its Retry. An edit has no saved input: its text goes to the queue.
+		if (lost && (inboxIds.length || stoppedBy || result.outcome === "aborted")) result = { ...result, promptSent: false };
+		else if (lost && turn.edit && turn.unsentEdit) requeuePrompt(dir, turn.unsentEdit);
 		try {
 			// A worker can exit with its progress write missing. The host may still have observed output.
 			if (observedWork && (result.outcome === "interrupted" || result.outcome === "error") && !latestRun(readLedger(dir))?.marked("partial")) {

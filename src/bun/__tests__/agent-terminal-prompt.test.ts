@@ -13,6 +13,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { wrapAgentMessage } from "../../shared/agent-message-envelope";
 import { AGENT_MESSAGE_BURST_SEPARATOR } from "../../shared/agent-message-envelope";
 import {
+	carriesDev3Message,
 	TERMINAL_PROMPT_PREVIEW_MAX_CHARS,
 	isDev3EnvelopeText,
 	promptSubmissionKey,
@@ -42,6 +43,16 @@ describe("the envelope test", () => {
 		const second = wrapAgentMessage("two", { taskId: "t-2", seq: 8 }, "proj-1", "second");
 		expect(isDev3EnvelopeText(`${first}${AGENT_MESSAGE_BURST_SEPARATOR}${second}`), "burst").toBe(true);
 		expect(isDev3EnvelopeText("why does <dev3-ai-message> show up in my terminal?"), "human mention").toBe(false);
+	});
+});
+
+describe("a dev3 message under a harness's own line", () => {
+	it("is found on any line, by tag when one is named, and not in prose about the tag", () => {
+		const relayed = "The dev3-inbox plugin sent a message:\n<dev3-ai-message>\nhi\n</dev3-ai-message>";
+		expect(carriesDev3Message(relayed)).toBe(true);
+		expect(carriesDev3Message(relayed, "ai-message")).toBe(true);
+		expect(carriesDev3Message("<dev3-pr-status>\nmerged\n</dev3-pr-status>", "ai-message")).toBe(false);
+		expect(carriesDev3Message("What does a <dev3-ai-message> tag do?")).toBe(false);
 	});
 });
 

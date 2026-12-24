@@ -396,7 +396,7 @@ function EnvelopeCard({ event, projectId, taskId }: { event: EnvelopeMessageEven
 				</span>
 				<span className="sr-only">{t("harness.event.unverifiedHint")}</span>
 			</h3>
-			{event.subject && <p className="mt-1 text-sm font-medium text-fg text-pretty">{event.subject}</p>}
+			{event.subject && <p className="mt-1 text-sm font-medium text-fg text-pretty"><Refs text={event.subject} projectId={projectId} taskId={taskId} /></p>}
 			<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg-2">
 				<Refs text={event.body} projectId={projectId} taskId={taskId} />
 			</p>

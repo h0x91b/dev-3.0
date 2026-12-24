@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CHATGPT_ASTRA_WINDOW, chatgptAstraPoints, contextLimits, DEFAULT_CONTEXT_LIMITS, effectiveHard, isChatgptAstra, limitsForModel, limitsOnWindow, MIN_RESERVE_TOKENS, modelFamily, parseContextLimitsSetting, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../../shared/harness-context-limits";
+import { CHATGPT_ASTRA_WINDOW, contextLimits, DEFAULT_CONTEXT_LIMITS, effectiveHard, familyPoints, isChatgptAstra, limitsForModel, limitsOnWindow, MIN_RESERVE_TOKENS, modelFamily, parseContextLimitsSetting, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../../shared/harness-context-limits";
 import { isGatedTool } from "../approvals";
 import { NO_CLEANUP } from "../cleanup";
 import { CLEANUP_POLICY, contextExtension } from "../context-edit";
@@ -128,15 +128,15 @@ describe("GPT-6.3 Astra on a ChatGPT sign-in", () => {
 			return { window, cleanupAt: Math.round(soft * window), compactAt: Math.round(compactsAt! * window) };
 		};
 		const none = { off: false, reserve: null };
-		expect(chatgptAstraPoints({}, KEY, 600_000, none)).toEqual({ window: 600_000, cleanupAt: 350_000, compactAt: 400_000 });
+		expect(familyPoints({}, KEY, 600_000, none, true)).toEqual({ window: 600_000, cleanupAt: 350_000, compactAt: 400_000 });
 		for (const window of [600_000, 500_000, 272_000]) {
-			for (const setting of [{}, { soft: 0.5, hard: 0.6 }, { models: { [KEY]: { soft: 0.3, hard: 0.5 } } }]) expect(chatgptAstraPoints(setting, KEY, window, none)).toEqual(recorded(window, setting));
+			for (const setting of [{}, { soft: 0.5, hard: 0.6 }, { models: { [KEY]: { soft: 0.3, hard: 0.5 } } }]) expect(familyPoints(setting, KEY, window, none, true)).toEqual(recorded(window, setting));
 		}
 	});
 
 	it("takes the compaction point of the account's own pi settings, or none when they switch it off", () => {
-		expect(chatgptAstraPoints({}, KEY, 600_000, { off: false, reserve: 100_000 })).toEqual({ window: 600_000, cleanupAt: 350_000, compactAt: 500_000 });
-		expect(chatgptAstraPoints({}, KEY, 600_000, { off: true, reserve: 100_000 }).compactAt).toBeNull();
+		expect(familyPoints({}, KEY, 600_000, { off: false, reserve: 100_000 }, true)).toEqual({ window: 600_000, cleanupAt: 350_000, compactAt: 500_000 });
+		expect(familyPoints({}, KEY, 600_000, { off: true, reserve: 100_000 }, true)?.compactAt).toBeNull();
 	});
 
 	it("tells the model the token points it really runs on", () => {
@@ -144,6 +144,42 @@ describe("GPT-6.3 Astra on a ChatGPT sign-in", () => {
 		const words = cleanupWords({ soft: acting.soft, compactsAt: acting.hard, target: acting.target, repeat: true, words: METER_WORDS, cleanup: { ...NO_CLEANUP, phase: "on", reading: 360_000 } } as LineLimits, 600_000);
 		expect(words).toContain("over the 58% soft limit (350k), pi compacts at 67% (400k)");
 		expect(words).toContain("27% (160k) or less, 200k to go");
+	});
+});
+
+describe("Claude's default limits in tokens", () => {
+	const KEY = "anthropic/claude-opus-5-6";
+	const on = (key: string, window: number, setting = {}) => limitsForModel(setting, key, { contextWindow: window });
+	const FOUR = { soft: 0.55, hard: 0.6, target: 0.1, atHard: true };
+	const reserve = (window: number, setting = {}) => hardLimitOverrides([{ provider: "anthropic", id: "claude-opus-5-6", contextWindow: window }], (key, size) => on(key, size, setting))[KEY].reserveTokens;
+
+	it("apply to every Claude with a 1M window, whoever serves it", () => {
+		for (const key of [KEY, "anthropic/claude-haiku-5-5", "amazon-bedrock/us.anthropic.claude-sonnet-5-5", "openrouter/~anthropic/claude-opus-latest", "github-copilot/claude-fable-5.2"]) expect(on(key, 1_000_000)).toEqual(FOUR);
+		// pi compacts past the window less its reserve: on reaching 600,000.
+		expect(1_000_000 - reserve(1_000_000)).toBe(599_999);
+	});
+
+	it("leave a smaller Claude window and every other model on the percents, always under the window", () => {
+		for (const window of [128_000, 200_000, 616_384, 999_999]) {
+			expect(on(KEY, window)).toEqual(DEFAULT_CONTEXT_LIMITS);
+			expect(window - reserve(window)).toBeLessThan(window);
+		}
+		for (const key of ["openai/gpt-6.2-sol", "google/gemini-3-pro", "claude/other-model"]) expect(on(key, 1_000_000)).toEqual(DEFAULT_CONTEXT_LIMITS);
+		expect(on("openai/gpt-6.3-astra", 1_050_000)).toEqual({ soft: 220_000 / 1_050_000, hard: 300_000 / 1_050_000 });
+	});
+
+	it("give way to percents the user saved, for the account or for the model", () => {
+		expect(on(KEY, 1_000_000, { soft: 0.7, hard: 0.9 })).toEqual({ soft: 0.7, hard: 0.9 });
+		expect(on(KEY, 1_000_000, { soft: 0.8, hard: 0.95 })).toEqual(DEFAULT_CONTEXT_LIMITS);
+		expect(on(KEY, 1_000_000, { models: { [KEY]: { soft: 0.3, hard: 0.5 } } })).toEqual({ soft: 0.3, hard: 0.5 });
+		expect(on(KEY, 1_000_000, { models: { "anthropic/other": { soft: 0.3, hard: 0.5 } } })).toEqual(FOUR);
+		expect(familyPoints({ soft: 0.7, hard: 0.9 }, KEY, 1_000_000, { off: false, reserve: null })).toBeNull();
+	});
+
+	it("show the points a turn records", () => {
+		const recorded = meterLimits({}, (key, window) => on(key!, window!))!(KEY, 1_000_000);
+		expect(recorded).toEqual({ soft: 0.55, compactsAt: 0.6, target: 0.1 });
+		expect(familyPoints({}, KEY, 1_000_000, { off: false, reserve: null })).toEqual({ window: 1_000_000, cleanupAt: 550_000, compactAt: 600_000 });
 	});
 });
 

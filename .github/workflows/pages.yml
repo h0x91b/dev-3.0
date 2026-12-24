@@ -15,7 +15,7 @@ name: Deploy landing page
 #      the artifact and then dies with "Multiple artifacts named github-pages").
 #   4. changelog    — docs/changelog/ is generated here from GitHub Releases and
 #      change-logs/ (scripts/generate-site-changelog.ts), so each finished
-#      Release run redeploys the site and the page is never committed.
+#      `v*` Release run redeploys the site and the page is never committed.
 #   5. never fail   — if both attempts hit a transient backend error the job
 #      stays green and only emits a ::warning:: (visible in the Actions UI, no
 #      email). The site keeps serving the previous version and the next docs
@@ -50,7 +50,8 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url || steps.deploy_retry.outputs.page_url }}
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    # For a tag push `head_branch` is the tag. A `test-*` dry run publishes nothing, the site included.
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'v'))
     steps:
       - name: Checkout
         uses: actions/checkout@v4

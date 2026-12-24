@@ -16,6 +16,15 @@ vi.mock("../data", () => ({
 	updateProject: vi.fn(),
 }));
 
+const dev3Start = vi.hoisted(() => ({ block: null as string | null }));
+vi.mock("../harness/accounts", async (original) => ({
+	...await original<typeof import("../harness/accounts")>(),
+	harnessComposerAccounts: () => ({ accounts: dev3Start.block ? [] : [{ id: "a", label: "A", email: null, signedIn: true, signIns: [] }], activeId: "a" }),
+}));
+vi.mock("../rpc-handlers/harness-conversation", () => ({
+	harnessConversationHandlers: { listHarnessModels: vi.fn(async () => [{ provider: "mock", id: "x", name: "X", isDefault: true }]) },
+}));
+
 vi.mock("../git", () => ({
 	createWorktree: vi.fn(),
 	removeWorktree: vi.fn(),
@@ -687,9 +696,8 @@ describe("task.move — agent-initiated launch approval", () => {
 		expect(launchTaskWithAgentChoice).not.toHaveBeenCalled();
 	});
 
-	it("a coordinator's dialog proposes dev3 once the user turned Own harness on, but an unwatched or explicit start keeps its preset", async () => {
+	it("starts a coordinator on its setting with and without a dialog, on the terminal fallback when dev3 cannot start, and on an explicit pick", async () => {
 		const { setOwnHarnessEnabled } = await import("../harness-visibility");
-		const { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK } = await import("../../shared/dev3-agent");
 		const { DEFAULT_COORDINATOR_CONFIG_ID } = await import("../../shared/coordinator-launch");
 		const target = makeTask({ taskType: "coordinator" });
 		setupBoard(target);
@@ -698,43 +706,40 @@ describe("task.move — agent-initiated launch approval", () => {
 		vi.mocked(launchTaskWithAgentChoice).mockResolvedValue([{ ...target, status: "in-progress" as const }]);
 		vi.mocked(data.getTask).mockResolvedValue(target);
 		const req = { project: makeProject(), task: target, targetStatus: "in-progress" as const, requester: { taskId: REQUESTER_ID, seq: 3, title: "Asking task", projectId: "proj-1" } };
-		setOwnHarnessEnabled(true);
 		const base = { updateChannel: "stable", taskSortOrder: "oldest-first", agentLaunchAutoApproveMinutes: 0 };
-		vi.mocked(loadSettings).mockReturnValue({ ...base, experimentalOwnHarness: true } as never);
-		try {
-			const asked = requestAgentLaunchApproval(req);
+		const proposed = async (task: Task = target) => {
+			pushFn.mockClear();
+			const asked = requestAgentLaunchApproval({ ...req, task });
 			await vi.waitFor(() => expect(pushFn).toHaveBeenCalledWith("agentLaunchRequested", expect.anything()));
 			const [, payload] = pushFn.mock.calls.find(([name]) => name === "agentLaunchRequested") as [string, Record<string, unknown>];
-			expect(payload.suggested).toEqual({ agentId: DEV3_AGENT_ID, configId: DEV3_MODE_NEVER_ASK });
 			resolveAgentRequest(payload.requestId as string, { approved: false });
 			await asked;
-
-			pushFn.mockClear();
-			const foreign = requestAgentLaunchApproval({ ...req, task: { ...target, foreignCode: true } });
-			await vi.waitFor(() => expect(pushFn).toHaveBeenCalledWith("agentLaunchRequested", expect.objectContaining({
-				foreignCode: true, suggested: { agentId: DEV3_AGENT_ID, configId: DEV3_MODE_NEVER_ASK },
-			})));
-			resolveAgentRequest(pushFn.mock.calls.find(([name]) => name === "agentLaunchRequested")![1].requestId, { approved: false });
-			await foreign;
-
-			await requestAgentLaunchApproval({ ...req, preApproved: true });
-			expect(launchTaskWithAgentChoice).toHaveBeenLastCalledWith(expect.objectContaining({
-				choice: expect.objectContaining({ variants: [{ agentId: "builtin-claude", configId: DEFAULT_COORDINATOR_CONFIG_ID }] }),
-			}));
-			const explicit = { agentId: "builtin-codex", configId: "codex-default" };
-			await requestAgentLaunchApproval({ ...req, suggested: explicit, preApproved: true });
-			expect(launchTaskWithAgentChoice).toHaveBeenLastCalledWith(expect.objectContaining({ choice: expect.objectContaining({ variants: [explicit] }) }));
-
-			// On only by the Canary default: offered, never proposed.
+			expect(payload.coordinator).toBe(true);
+			return payload.suggested;
+		};
+		const unwatched = async (suggested?: { agentId: string; configId: string }) => {
+			vi.mocked(launchTaskWithAgentChoice).mockClear();
+			await requestAgentLaunchApproval({ ...req, ...(suggested ? { suggested } : {}), preApproved: true });
+			return vi.mocked(launchTaskWithAgentChoice).mock.calls[0][0].choice.variants[0];
+		};
+		const DEV3 = { agentId: "builtin-dev3", configId: "dev3-never-ask" };
+		const STOCK = { agentId: "builtin-claude", configId: DEFAULT_COORDINATOR_CONFIG_ID };
+		const CODEX = { agentId: "builtin-codex", configId: "codex-default" };
+		try {
 			vi.mocked(loadSettings).mockReturnValue(base as never);
-			pushFn.mockClear();
-			const unchosen = requestAgentLaunchApproval(req);
-			await vi.waitFor(() => expect(pushFn).toHaveBeenCalledWith("agentLaunchRequested", expect.objectContaining({
-				suggested: { agentId: "builtin-claude", configId: DEFAULT_COORDINATOR_CONFIG_ID },
-			})));
-			resolveAgentRequest(pushFn.mock.calls.find(([name]) => name === "agentLaunchRequested")![1].requestId, { approved: false });
-			await unchosen;
+			expect([await proposed(), await unwatched()]).toEqual([STOCK, STOCK]);
+			setOwnHarnessEnabled(true);
+			// On by the build's default alone is enough: no switch was touched.
+			expect([await proposed(), await unwatched()]).toEqual([DEV3, DEV3]);
+			expect(await proposed({ ...target, foreignCode: true })).toEqual(DEV3);
+			expect(await unwatched(CODEX)).toEqual(CODEX);
+			dev3Start.block = "no-account";
+			expect([await proposed(), await unwatched()]).toEqual([STOCK, STOCK]);
+			dev3Start.block = null;
+			vi.mocked(loadSettings).mockReturnValue({ ...base, coordinatorAgentId: "builtin-codex", coordinatorConfigId: "codex-default" } as never);
+			expect([await proposed(), await unwatched()]).toEqual([CODEX, CODEX]);
 		} finally {
+			dev3Start.block = null;
 			vi.mocked(loadSettings).mockReturnValue(base as never);
 			setOwnHarnessEnabled(false);
 		}

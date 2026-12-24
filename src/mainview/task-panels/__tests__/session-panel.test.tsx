@@ -93,6 +93,14 @@ beforeEach(() => {
 });
 
 describe("Session panel", () => {
+	it("counts the question about an API key among what waits, and names it", async () => {
+		const payment = { accountId: "acc-1", provider: "anthropic", label: "Work", wasSubscription: true as const };
+		request.getHarnessConversation.mockResolvedValue(conversation({ composer: { payment } as HarnessConversation["composer"] }));
+		renderPanel();
+		expect((await screen.findByTestId("session-payment")).textContent).toBe("Use an API key for this chat?");
+		expect(decisionCount("t1")).toBe(1);
+	});
+
 	it("lists what waits on the user and brings the approval card into focus without arming Run", async () => {
 		request.getHarnessConversation.mockResolvedValue(conversation({
 			approval: APPROVAL,
@@ -158,6 +166,16 @@ describe("Session panel", () => {
 		expect(focused.dataset.testid).toBe("harness-question");
 		expect(focused.textContent).toContain("Which fix should I ship?");
 		expect(focused.textContent).not.toContain("Old question?");
+	});
+
+	it("opens a reference in the waiting question apart from the row", async () => {
+		const waiting: HarnessQuestion = { id: "q-ref", toolCallId: "q-ref", question: "Merge <pr:7>?", options: [] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ questions: { open: [waiting], settled: [] } }));
+		request.getBranchStatus.mockResolvedValue(branch([]));
+		renderPanel();
+		const row = await screen.findByRole("button", { name: "Answer: Merge pr:7?" });
+		expect(row.querySelector("button")).toBeNull();
+		expect(row.parentElement?.querySelector('[data-task-ref="pr:7"]')).not.toBeNull();
 	});
 
 	it("fronts the waiting question's tab in the decision dock and focuses its card", async () => {

@@ -16,12 +16,14 @@
  *   so it is pointed at the shipped `codemode-worker.js` next to the chunk;
  * - image resizing runs in pi's own short-lived `image-resize-worker.js`, shipped next to the chunk;
  * - `quickjs.wasm` and `photon_rs_bg.wasm` are copied next to the chunk;
+ * - pi's `sanitizeSurrogates` runs a regex Bun interprets over every message of every request, so
+ *   it first asks the engine whether there is anything to remove;
  * - pi walks up from the chunk for a package.json (it found dev3's own), so one is written.
  */
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-const ROOT = resolve(import.meta.dir, "..");
+const ROOT = resolve(import.meta.dirname, "..");
 // `// @bun` first: Bun then skips its runtime transpiler for this file. Without it the first
 // import after every install costs ~270 MB of footprint and ~220 ms (cached afterwards).
 const BANNER =
@@ -58,6 +60,18 @@ export function useCodemodeWorkerFile(source: string): string {
 	return source.replace(dataUrl, "codemodeWorkerDataUrl ??= specifier;");
 }
 
+/**
+ * Returns text without broken characters (halves of surrogate pairs) as it is, before pi's clean-up regex sees it.
+ * `isWellFormed()` is false exactly when that regex would remove something.
+ */
+export function skipCleanText(source: string): string {
+	const head = "function sanitizeSurrogates(text) {\n";
+	const cleanUp = String.raw`  return text.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");`;
+	const count = source.split(head + cleanUp).length - 1;
+	if (count !== 1) throw new Error(`[build-harness-chunk] expected one sanitizeSurrogates as dev3 knows it, found ${count}`);
+	return source.replace(head + cleanUp, () => `${head}  if (text.isWellFormed()) return text;\n${cleanUp}`);
+}
+
 /** Builds the chunk into `outDir` (tests build their own copy). Returns pi's version, or null when pi is absent. */
 export async function buildHarnessChunk(outDir = HARNESS_OUT_DIR): Promise<string | null> {
 	rmSync(outDir, { recursive: true, force: true });
@@ -80,6 +94,7 @@ export async function buildHarnessChunk(outDir = HARNESS_OUT_DIR): Promise<strin
 	);
 	if (holders.length !== 1) throw new Error(`[build-harness-chunk] codemode worker URL found in ${holders.length} files`);
 	writeFileSync(holders[0], useCodemodeWorkerFile(readFileSync(holders[0], "utf8")));
+	writeFileSync(chunk, skipCleanText(readFileSync(chunk, "utf8")));
 
 	for (const asset of ["@silvia-odwyer/photon-node/photon_rs_bg.wasm", "quickjs-wasi/quickjs.wasm"]) {
 		const from = require.resolve(asset, { paths: [PI_PACKAGE] });

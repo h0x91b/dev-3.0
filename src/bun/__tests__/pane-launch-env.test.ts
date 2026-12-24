@@ -205,8 +205,8 @@ describe("isTaskWiringKey", () => {
 			buildPortEnv([17747, 17748, 17749]),
 			buildNamedPortEnv({ api: 17750 }),
 		];
-		// Written inline at their call sites: artifact template, dev server pane, lean protocol, pane id.
-		const inlineKeys = ["DEV3_ARTIFACT_TEMPLATE", "DEV3_ARTIFACT_TEMPLATE_DIR", "DEV3_DEV_SERVER", "DEV3_WORKTREE_ROOT", "DEV3_LEAN_PROTOCOL", "DEV3_PANE_ID"];
+		// Written inline at their call sites: artifact template, dev server pane, pane id.
+		const inlineKeys = ["DEV3_ARTIFACT_TEMPLATE", "DEV3_ARTIFACT_TEMPLATE_DIR", "DEV3_DEV_SERVER", "DEV3_WORKTREE_ROOT", "DEV3_PANE_ID"];
 		const keys = [
 			...builtEnvs.flatMap((env) => Object.keys(env)), ...inlineKeys, ...TASK_SCOPED_ENV_KEYS, ...INHERITED_TASK_ENV_KEYS,
 		].filter((key) => key.startsWith("DEV3_"));

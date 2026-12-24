@@ -153,5 +153,5 @@ COMPLETE: delivered, preserved outside the worktree; code PRs merged, no remaini
 CANCEL: evidenced duplicate/superseded/abandoned; name replacement/decision; no unpreserved work.
 KEEP: purposeful work; next step.
 INVESTIGATE: uncertainty or unpreserved work. Age, silence, review status, local commits, tests and open PRs prove nothing.
-Publish report + own durable \`dev3 note add\`: scope/time, gaps, project/id, action, evidence, preservation risk/destination, confidence, next step. Update own overview.
+Give the report + own durable \`dev3 note add\`: scope/time, gaps, project/id, action, evidence, preservation risk/destination, confidence, next step. Update own overview.
 Recommendations grant NO permission. Get exact task/action approval in chat BEFORE destructive requests: dialogs may auto-approve. Re-read selected targets, re-check preservation/runtime; stop if changed. Use normal per-task approvals; explain worktree/terminal removal. No batch closure, retry after decline or automatic self-completion.`;
