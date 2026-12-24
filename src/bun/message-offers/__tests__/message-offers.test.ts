@@ -273,7 +273,8 @@ const NEXT_SESSION = "bbbbbbbb-1111-4111-8111-111111111111";
 const pane = (over: object = {}) => ({ panes: [{ sessionId: SESSION, paneId: "%1", main: true, ...over }] }) as unknown as Task["sessionState"];
 const claudeAt = { taskId: "dst", sessionId: SESSION, paneId: "%1" };
 
-describe("a live Claude Code terminal", () => {
+describe("a live Claude Code terminal where dev3 cannot type (Windows)", () => {
+	beforeEach(() => void (typing.possible = false));
 	const connected = (over: Partial<Task> = {}) => {
 		terminal({ sessionState: pane(), ...over });
 		setClaudeInboxEndpoint(join(home.dir, "sockets", "1.sock"));
@@ -352,22 +353,7 @@ describe("a live Claude Code terminal", () => {
 		expect((await viewOffer(source, id)).state).toEqual({ kind: "unknown" });
 	});
 
-	it("has the text typed, in the same click, when its mod provably never asked for it", async () => {
-		connected();
-		const id = await offer();
-		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-		const click = sendOffer(source, id);
-		await vi.advanceTimersByTimeAsync(TAKE_TIMEOUT_MS - 1_000);
-		expect(typeIntoTerminal).not.toHaveBeenCalled();
-		await vi.advanceTimersByTimeAsync(2_000);
-		expect((await click).state.kind).toBe("typed");
-		expect(typeIntoTerminal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text, bound: author }));
-		// The mod wakes up late: nothing is left for it.
-		expect(await takeForClaude(claudeAt)).toBeNull();
-	});
-
-	it("was not sent when the session never asks where dev3 cannot type, and may be clicked again", async () => {
-		typing.possible = false;
+	it("was not sent when the session never asks, and may be clicked again", async () => {
 		connected();
 		const id = await offer();
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -429,17 +415,17 @@ describe("a live Claude Code terminal", () => {
 		expect((await sendOffer(source, id)).state).toEqual({ kind: "changed", reason: "conversation" });
 	});
 
-	it("falls back to typing once its pane has no mod, and names the other project's task by its own id", async () => {
+	it("names the other project's task by its own id, and only copies once its pane has no mod", async () => {
 		connected({ projectId: "p2" });
 		const id = await offer({ task: "dst" });
 		expect((await viewOffer(source, id)).recipient).toMatchObject({ projectName: "Billing", terminal: "direct" });
 		target().sessionState = pane({ paneId: "%2" });
-		expect(await viewOffer(source, id)).toMatchObject({ state: { kind: "ready" }, recipient: { terminal: "typed" } });
-		expect((await sendOffer(source, id)).state.kind).toBe("typed");
+		expect((await sendOffer(source, id)).recipient.terminal).toBe("manual");
+		expect(typeIntoTerminal).not.toHaveBeenCalled();
 	});
 });
 
-describe("a terminal dev3 may not type into (Windows)", () => {
+describe("a terminal dev3 can reach in no way (Windows)", () => {
 	beforeEach(() => void (typing.possible = false));
 
 	it("gets a card to copy from, and never a send, whoever asks for one", async () => {

@@ -1,7 +1,7 @@
 /**
  * An inline task button: a message the agent proposes for another task and only the user passes on, as the user. A click
- * sends it to a dev3 conversation, to a Claude Code terminal through dev3's mod, or types it into any other terminal
- * agent. Only where dev3 cannot prove which program reads the terminal (Windows) does the card just copy the text.
+ * sends it to a dev3 conversation, or types it into the task's terminal: typed text is what an agent takes as its user's own
+ * words. Where dev3 cannot prove which program reads the terminal (Windows), it goes through dev3's Claude mod or is copied.
  * The host stores the offer; the card renders this view and nothing the model wrote beside `text`.
  * See decisions/2026/12/22/inline-task-message-button.md.
  */
@@ -36,6 +36,9 @@ export type OfferBlockReason =
  */
 export type OfferNotSentReason = "busy" | "refused" | "changed" | "blocked" | "unreached" | "dropped" | "no-agent" | "prompt" | "draft" | "scrolled" | "terminal";
 
+/** What keeps a clicked message from being typed for now: it goes by itself once that is over. */
+export type OfferWaitReason = Extract<OfferNotSentReason, "busy" | "prompt" | "draft" | "scrolled">;
+
 export type OfferSentMode = "started" | "steered" | "answered";
 
 export type MessageOfferState =
@@ -43,6 +46,8 @@ export type MessageOfferState =
 	| { kind: "changed"; reason: OfferChangeReason }
 	| { kind: "blocked"; reason: OfferBlockReason }
 	| { kind: "sending" }
+	/** Clicked, and nothing typed yet. */
+	| { kind: "waiting"; reason: OfferWaitReason }
 	/** Claude works and has not read it: it goes in after the current step (`after`), else when the turn ends. May still be dropped. */
 	| { kind: "queued"; at: string; after?: "step" }
 	/** `read`: it had waited, and now the conversation holds it. */
@@ -63,7 +68,7 @@ export interface MessageOfferRecipient {
 	title: string;
 	/** Which agent of the task: a terminal agent when dev3 knows it, a dev3 conversation only when the task has several. */
 	agent: string | null;
-	/** Its agent runs in a terminal. `direct`: dev3's mod takes it. `typed`: dev3 types it. `manual`: only the user can. */
+	/** Its agent runs in a terminal. `typed`: dev3 types it. `direct`: dev3 cannot, and its Claude mod takes it. `manual`: only the user can. */
 	terminal?: "direct" | "typed" | "manual";
 }
 
