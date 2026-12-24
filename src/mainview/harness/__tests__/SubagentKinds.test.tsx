@@ -7,7 +7,7 @@ import { SubagentKindForm, NEW_KIND } from "../SubagentKindForm";
 import { SubagentKindProposalCard } from "../SubagentKindProposalCard";
 import { useKindProposals } from "../subagent-kinds";
 
-const request = vi.hoisted(() => ({ answerHarnessSubagentKindProposal: vi.fn(), getHarnessSubagentKindProposals: vi.fn(), getProjects: vi.fn() }));
+const request = vi.hoisted(() => ({ answerHarnessSubagentKindProposal: vi.fn(), getHarnessSubagentKindProposals: vi.fn(), getProjects: vi.fn(), getHarnessSubagentRoles: vi.fn(), listHarnessAccounts: vi.fn(), listHarnessModels: vi.fn() }));
 const confirm = vi.hoisted(() => vi.fn());
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 vi.mock("../../confirm", () => ({ confirm }));
@@ -23,6 +23,8 @@ beforeEach(() => {
 	onSubmit.mockResolvedValue(saved);
 	confirm.mockResolvedValue(true);
 	request.getHarnessSubagentKindProposals.mockResolvedValue([]);
+	request.getHarnessSubagentRoles.mockResolvedValue({ shared: {}, chat: {}, providers: [] });
+	request.listHarnessAccounts.mockResolvedValue({ accounts: [], defaultId: null });
 	request.getProjects.mockResolvedValue([{ id: "p", name: "Demo" }]);
 });
 
@@ -96,7 +98,7 @@ describe("SubagentKindForm", () => {
 });
 
 const proposal: SubagentKindProposal = { id: "x", at: "2026-12-24T00:00:00Z", input: { ...reviewer, instructions: "Line one.\nLine two.", projectId: "p" } };
-const card = () => render(<I18nProvider><SubagentKindProposalCard projectId="p" taskId="t" proposal={proposal} renderModel={() => null} /></I18nProvider>);
+const card = () => render(<I18nProvider><SubagentKindProposalCard projectId="p" taskId="t" proposal={proposal} /></I18nProvider>);
 const answered = (answer: object) => ({ projectId: "p", taskId: "t", proposalId: "x", answer });
 
 describe("SubagentKindProposalCard", () => {

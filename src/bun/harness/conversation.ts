@@ -73,6 +73,8 @@ import { approvalSummary, argsHash, visibleSummary } from "./approvals";
 import { answers, approvalDetail, type LiveApproval, liveApproval, sameBatch } from "./approval-view";
 import { API_KEY_SPEND_PROVIDER, SUBSCRIPTION_SPEND_PROVIDER } from "./edit";
 import { type LiveQuestion, type SubagentChat, SubagentDesk, type SubagentDeskLimits, type SubagentRoutes } from "./subagent-desk";
+import { namedSubagent } from "./subagent-kind-launch";
+import { readSubagentKinds } from "./subagent-kind-store";
 import { carriedNotices, readSubagentAnswer, type SubagentNotice, subagentNoticesOf, subagentPart, subagentsStartedAfter, subagentState } from "./subagent-state";
 import { type HarnessSubagentCall, type HarnessSubagentReply, restartNotice, subagentNotice, subagentSpend } from "./subagents";
 import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
@@ -2013,11 +2015,16 @@ export class HarnessConversations {
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry || this.closing.has(task.id)) return { ok: false, error: "not started: the turn is ending" };
 		const routes = this.subagentRoutes(project, task, entry.extensions.set);
 		if (!routes) return { ok: false, error: "not started: dev3 has no accounts to run it on" };
-		const { role, model, effort } = call.params;
-		const named = await routes.named({ role, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+		const chat = this.subagentChat(project, task);
+		const { role: name, model, effort, images, restartOf } = call.params;
+		const what = namedSubagent(name, { list: readSubagentKinds, projectId: project.id, before: restartOf ? this.subagents.startedKind(chat, restartOf) : null });
+		if (!what.ok) return what;
+		const { role, kind } = what;
+		if (kind && images?.length && role !== "vision") return { ok: false, error: `not started: "${kind.name}" takes no chat images` };
+		const named = await routes.named({ role, ...(kind ? { own: kind } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
 		if (!named.ok) return named;
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry || this.closing.has(task.id)) return { ok: false, error: "not started: the turn is ending" };
-		return this.subagents.launch(this.subagentChat(project, task), request, call, routes, named.asked);
+		return this.subagents.launch(chat, request, { ...call, params: { ...call.params, role } }, routes, named.asked, kind);
 	}
 
 	private subagentRoutes(project: StorageProject & { id: string }, task: ConversationTask, extensionSet: string): SubagentRoutes | null {
@@ -2231,7 +2238,7 @@ export class HarnessConversations {
 
 	private subagentNotice(dir: string, { notice, quiet, child, restart }: SubagentNotice): AgentNotice | null {
 		if (restart) {
-			const part = { kind: "subagent-restart" as const, subagentId: child.id, handle: child.handle, label: visibleSummary(child.label), role: child.role };
+			const part = { kind: "subagent-restart" as const, subagentId: child.id, handle: child.handle, label: visibleSummary(child.label), role: child.role, ...(child.own ? { own: child.own } : {}) };
 			return { notice, kind: "subagent-restart", part, text: () => restartNotice(child.handle, child.end.details) };
 		}
 		const part = subagentPart(dir, child);

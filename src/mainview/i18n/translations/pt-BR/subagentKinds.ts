@@ -68,6 +68,8 @@ const subagentKinds = {
 	"subagentKinds.drop": "Não adicionar",
 	"subagentKinds.noInstructions": "Nenhuma",
 	"subagentKinds.proposalGone": "Isso já foi respondido em outra janela.",
+	"subagentKinds.modelGone": "Nenhuma conta conectada tem {model}. Este subagente não inicia até você escolher outro modelo.",
+	"subagentKinds.yours": "seu",
 };
 
 export default subagentKinds;

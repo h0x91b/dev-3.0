@@ -103,7 +103,7 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 								<li key={item.key} className={ITEM} aria-labelledby={`${id}-${item.key}`} data-testid="subagent-setup-item" data-key={item.key}>
 									<div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
 										<div className="min-w-0 flex-1 basis-56">
-											<h5 id={`${id}-${item.key}`} className="text-sm font-semibold text-fg">{t(ROLE_NAME[item.role])}</h5>
+											<h5 id={`${id}-${item.key}`} className="text-sm font-semibold text-fg">{item.own?.name ?? t(ROLE_NAME[item.role])}</h5>
 											<p className="text-xs text-fg-2 text-pretty">{t(ROLE_DESCRIPTION[item.role])}</p>
 											{jobs(item)}
 										</div>

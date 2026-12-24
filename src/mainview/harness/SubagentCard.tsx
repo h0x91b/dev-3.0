@@ -21,8 +21,9 @@ import { effortLabelKey } from "./effort-labels";
 import { RestartSubagentButton } from "./RestartSubagentButton";
 import { StopSubagentButton } from "./StopSubagentButton";
 import { failureText, providerFailureHint } from "./provider-failure";
+import { ACCESS_NAME, ROLE_ACCESS } from "./subagent-kinds";
 import { ROLE_NAME, RouteProblemText } from "./subagent-roles";
-import { isSubagentRole, type SubagentAsked, type SubagentRoute } from "../../shared/harness-subagent-roles";
+import { isSubagentRole, type OwnSubagentRef, type SubagentAsked, type SubagentRoute } from "../../shared/harness-subagent-roles";
 import { useSubagentLive, type SubagentLiveTool } from "./subagent-live";
 import { SUBAGENT_STATE } from "./subagent-words";
 
@@ -35,6 +36,8 @@ export interface SubagentCardProps extends ToolCardProps {
 	elsewhere?: boolean;
 	/** Who runs it, once that is settled. */
 	route?: SubagentRoute;
+	/** One of the user's own subagents, which it runs as. */
+	own?: OwnSubagentRef;
 	/** Its result, as a message of its own. */
 	part?: HarnessSubagentPart;
 }
@@ -158,7 +161,7 @@ function joinedTools(stored: StoredTool[] | null, live: SubagentLiveTool[]): (St
 }
 
 /** Everything the card and its details show about one child, live or stored; `wantSteps` reads its stored steps. */
-function useSubagentView({ id, args, result, state, projectId, taskId, subagentId: childId, phase, elsewhere, route, part }: SubagentCardProps, wantSteps: (cardKey: string) => boolean) {
+function useSubagentView({ id, args, result, state, projectId, taskId, subagentId: childId, phase, elsewhere, route, own, part }: SubagentCardProps, wantSteps: (cardKey: string) => boolean) {
 	const t = useT();
 	const [locale] = useLocale();
 	const summary = part?.subagent ?? result?.subagent;
@@ -188,6 +191,7 @@ function useSubagentView({ id, args, result, state, projectId, taskId, subagentI
 		stoppable: verdict === "running" && phase !== undefined && !elsewhere,
 		label: summary?.label ?? live?.label ?? (typeof args.label === "string" && args.label ? args.label : t("harnessSubagent.kind")),
 		role: summary?.role ?? live?.role ?? (isSubagentRole(args.role) ? args.role : "worker"),
+		own: summary?.own ?? live?.own ?? own,
 		route: shownRoute,
 		model,
 		modelName: subagentModelName(summary?.modelLabel ?? live?.modelLabel ?? shownRoute?.modelLabel, model),
@@ -260,9 +264,9 @@ function SubagentHeadline({ view, trailing, facts = true }: { view: SubagentView
 /** Who did the work: the role the agent asked for, and what the user chose for it. */
 function SubagentFacts({ view }: { view: SubagentView }) {
 	const t = useT();
-	const { role, route, model, modelName, usage, durationMs } = view;
+	const { role, own, route, model, modelName, usage, durationMs } = view;
 	const asked = (what: SubagentAsked) => route?.asked?.includes(what) && <span className="text-fg-3"> · {t("subagentRoles.detailAsked")}</span>;
-	const rows: [TranslationKey, React.ReactNode][] = [["subagentRoles.detailRole", t(ROLE_NAME[role])]];
+	const rows: [TranslationKey, React.ReactNode][] = [["subagentRoles.detailRole", own ? <>{own.name}<span className="text-fg-3"> · {t("subagentKinds.yours")} · {t(ACCESS_NAME[ROLE_ACCESS[role]])}</span></> : t(ROLE_NAME[role])]];
 	if (model) rows.push(["subagentRoles.detailModel", <>{modelName}{modelName !== model && <span className="text-fg-3"> ({model})</span>}{asked("model")}</>]);
 	if (route) {
 		rows.push(["subagentRoles.detailAccount", <><StoredAccountName accountId={route.accountId} stored={route.accountLabel} provider={route.model.provider} />{route.auto && ` · ${t("subagentRoles.auto")}`}{route.from === "attempt" && <span className="text-fg-3"> · {t("subagentRoles.detailAttempt")}</span>}</>]);
@@ -391,8 +395,8 @@ export function subagentResultItem(part: HarnessSubagentPart, projectId: string,
 
 /** A subagent at work, as its details show it. */
 export function activeSubagentItem(child: HarnessActiveSubagent, projectId: string, taskId: string): SubagentCardProps {
-	const { subagentId, toolCallId, label, role, task, state, elsewhere, route } = child;
-	return { id: toolCallId, name: SUBAGENT_TOOL, args: { label, role, task }, state: "running", projectId, taskId, subagentId, phase: state, ...(elsewhere ? { elsewhere } : {}), ...(route ? { route } : {}) };
+	const { subagentId, toolCallId, label, role, own, task, state, elsewhere, route } = child;
+	return { id: toolCallId, name: SUBAGENT_TOOL, args: { label, role, task }, state: "running", projectId, taskId, subagentId, phase: state, ...(elsewhere ? { elsewhere } : {}), ...(own ? { own } : {}), ...(route ? { route } : {}) };
 }
 
 /**

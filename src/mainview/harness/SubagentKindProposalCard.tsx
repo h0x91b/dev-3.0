@@ -1,17 +1,19 @@
-import { type ComponentProps, Fragment, type ReactNode, useId, useRef, useState } from "react";
+import { Fragment, type ReactNode, useId, useRef, useState } from "react";
 import type { SubagentKindInput, SubagentKindProposal } from "../../shared/harness-subagent-kinds";
 import { useT } from "../i18n";
 import { api } from "../rpc";
 import { DecisionIcon, DOCKED_ACTIONS, DOCKED_CARD, DOCKED_EYEBROW, SUBAGENT_SETUP_DECISION } from "./DecisionDock";
 import { SubagentKindForm } from "./SubagentKindForm";
+import { useKindModelField } from "./SubagentKindModel";
 import { ACCESS_NAME, kindProblemText, kindRefusalText, sameAsRole } from "./subagent-kinds";
 import { TOUCH_TARGET } from "./touch-target";
 
 const CONTROL = `min-h-9 text-sm ${TOUCH_TARGET}`;
 
 /** A subagent the agent wrote. The host saves what this card shows: the click names only its id. */
-export function SubagentKindProposalCard({ projectId, taskId, proposal, renderModel }: { projectId: string; taskId: string; proposal: SubagentKindProposal } & Pick<ComponentProps<typeof SubagentKindForm>, "renderModel">) {
+export function SubagentKindProposalCard({ projectId, taskId, proposal }: { projectId: string; taskId: string; proposal: SubagentKindProposal }) {
 	const t = useT();
+	const renderModel = useKindModelField({ projectId, taskId });
 	const id = useId();
 	const [editing, setEditing] = useState(false);
 	const [sending, setSending] = useState(false);

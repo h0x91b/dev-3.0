@@ -26,8 +26,8 @@ interface SubagentKindFormProps {
 	/** Null: it was settled elsewhere, and the form has nothing left to do. */
 	onSubmit: (input: SubagentKindInput) => Promise<KindSaved | null>;
 	onClose: () => void;
-	/** The existing one's own actions, at the foot. */
-	actions?: ReactNode;
+	/** The existing one's own actions, at the foot, over what the fields hold now. */
+	actions?: (input: SubagentKindInput) => ReactNode;
 }
 
 /** Everything about one of the user's own subagents. Nothing is saved before its button, and typed text is never lost to a stray click. */
@@ -178,7 +178,7 @@ export function SubagentKindForm({ title, start, existing = false, renderModel, 
 					<div className="shrink-0 border-t border-edge/60 p-4 sm:px-6">
 						{error && <p role="alert" className="mb-3 text-sm text-danger text-pretty" data-testid="subagent-kind-error">{error}</p>}
 						<div className="flex flex-wrap items-center gap-2">
-							{actions}
+							{actions?.(input)}
 							<div className="ms-auto flex gap-2">
 								<button type="button" disabled={saving} onClick={() => void close()} className={ROLE_BUTTON}>{t("subagentKinds.cancel")}</button>
 								<button type="submit" disabled={saving || !ready} className={ROLE_BUTTON_PRIMARY} data-testid="subagent-kind-save">{t(existing ? "subagentKinds.save" : "subagentKinds.add")}</button>

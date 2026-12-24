@@ -10,6 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import { dev3ConfigId, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK } from "../../../../shared/dev3-agent";
 import type { HarnessConversationEvent } from "../../../../shared/harness-conversation";
 import { harnessConversationKey } from "../../../../shared/harness-chats";
+import { kindListText, kindsForProject } from "../../../../shared/harness-subagent-kinds";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
 import { RestartGate } from "../../../restart-gate";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
@@ -19,6 +20,7 @@ import { type ConversationDeps, HarnessConversations } from "../../conversation"
 import { harnessSessionId, readLedger } from "../../ledger";
 import { markDev3HostThread } from "../../lock";
 import type { SubagentDeskLimits } from "../../subagent-desk";
+import { readSubagentKinds, removeSubagentKind, saveSubagentKind } from "../../subagent-kind-store";
 import { findHarnessSessionFile } from "../../transcript";
 import { fixedRoutes } from "./fixed-routes";
 import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
@@ -91,6 +93,7 @@ interface Options {
 	liveConfirmMs?: number;
 	/** The same task's second conversation. */
 	id?: string;
+	turnContext?: ConversationDeps["turnContext"];
 }
 
 function chat(scenario: string, script: Script, options: Options = {}) {
@@ -121,6 +124,7 @@ function chat(scenario: string, script: Script, options: Options = {}) {
 		},
 		liveTask: async ({ taskId }) => (taskId === id ? task : null),
 		saveMode: async (_, change) => Object.assign(task, change(task)),
+		...(options.turnContext ? { turnContext: options.turnContext } : {}),
 		...(options.limits ? { subagentLimits: options.limits } : {}),
 		...(options.liveConfirmMs ? { liveConfirmMs: options.liveConfirmMs } : {}),
 	};
@@ -210,6 +214,48 @@ const live: Record<string, () => Promise<unknown>> = {
 		await until("all heard", () => it.stored().length === 3);
 		await it.idle(1);
 		return { stored: it.stored().sort(), runs: it.ends() };
+	},
+
+	/** The user's own subagent, called by its name: told of on every turn, refused by a wrong one, and gone on with after it was deleted. */
+	async own() {
+		const kind = await saveSubagentKind({ name: "Reviewer", when: "Reviews a change.", access: "read", instructions: "OWN-INSTRUCTIONS", choice: null, projectId: null });
+		if (!kind.ok) throw new Error("the subagent was not saved");
+		const call = (role: string, restartOf?: string): Reply => ({ calls: [{ name: "subagent", args: { task: "C:own:r", label: "child r", role, ...(restartOf ? { restartOf } : {}) } }] });
+		let failing = true;
+		let again = false;
+		const toldOf: number[] = [];
+		const it = chat("own", {
+			parent: (step, messages) => {
+				toldOf.push(messages.filter((message) => message.text.includes("Reviews a change.")).length);
+				const restart = /pressed Restart on subagent (sub-\w+)/.exec(messages.map((message) => message.text).join("\n"))?.[1];
+				if (restart && !again) {
+					again = true;
+					return call("Reviewer", restart);
+				}
+				return step === 0 ? call("Reviewr") : step === 1 ? call("reviewer") : { text: "waiting" };
+			},
+			child: () => (failing ? { status: 400 } : { text: "looks fine" }),
+		}, { turnContext: async () => {
+			const list = readSubagentKinds();
+			return { subagentKinds: list.status === "ok" ? kindListText(kindsForProject(list.kinds, project.id)) : null };
+		} });
+		await it.send();
+		await until("heard of the failure", () => it.stored().length === 1);
+		await it.idle(1);
+		const [first] = it.records().flatMap((record) => (record.type === "subagent-started" ? [record] : []));
+		await removeSubagentKind(kind.kind.id);
+		failing = false;
+		await it.conversations.restartSubagent(project, it.task, first.id);
+		await until("heard of the second", () => it.stored().length === 2);
+		await it.idle(2);
+		const requests = fake.requests.filter((request) => request.raw.some((message) => message.includes("C:own:r")) && !request.raw.some((message) => message.includes("P:own")));
+		return {
+			stored: it.stored(), toldOf: [...new Set(toldOf)],
+			started: it.records().flatMap((record) => (record.type === "subagent-started" ? [{ role: record.role, own: record.own?.name, goesOn: record.restartOf === first.id }] : [])),
+			refused: fake.requests.some((request) => request.raw.some((message) => message.includes("there is no subagent called"))),
+			children: requests.map((request) => ({ tools: [...request.tools].sort(), instructed: request.raw.some((message) => message.includes("OWN-INSTRUCTIONS")) })),
+			parentReadsInstructions: fake.requests.some((request) => request.raw.some((message) => message.includes("P:own")) && request.raw.some((message) => message.includes("OWN-INSTRUCTIONS"))),
+		};
 	},
 
 	/** Two slots for four children. */

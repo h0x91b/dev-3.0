@@ -5,6 +5,7 @@ import { useT } from "../i18n";
 import { api } from "../rpc";
 import { HarnessAccountsContext } from "./HarnessAccountName";
 import { ROLE_BUTTON } from "./role-buttons";
+import { OwnSubagents } from "./OwnSubagents";
 import { SubagentAccountSelect } from "./SubagentAccountSelect";
 import { type ChatIds, ROLE_DESCRIPTION, ROLE_NAME, RouteProblemText, useSubagentRoles } from "./subagent-roles";
 import { SubagentRolePicker } from "./SubagentRolePicker";
@@ -87,6 +88,7 @@ export function SubagentRoleList({ ids }: { ids: ChatIds }) {
 					);
 				})}
 			</ul>
+			{!ids && <OwnSubagents launch={launch} settings={settings} />}
 			{several.length > 0 && (
 				<section aria-labelledby={`${id}-accounts`} data-testid="subagent-accounts">
 					<h4 id={`${id}-accounts`} className="text-sm font-semibold text-fg">{t("subagentRoles.accountsTitle")}</h4>

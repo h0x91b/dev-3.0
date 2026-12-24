@@ -1,4 +1,4 @@
-import type { HarnessSubagentRole, RouteProblem, SubagentRoute } from "./harness-subagent-roles";
+import type { HarnessSubagentRole, OwnSubagentRef, RouteProblem, SubagentRoute } from "./harness-subagent-roles";
 import { type HarnessImageGenResult, IMAGE_GEN_TOOL } from "./image-gen";
 import type { ChatHandoff } from "./harness-chats";
 import type { HarnessDiscussion, HarnessDiscussionPart } from "./harness-discussions";
@@ -73,6 +73,7 @@ export interface HarnessSubagentStart {
 	handle: string;
 	label: string;
 	role: HarnessSubagentRole;
+	own?: OwnSubagentRef;
 }
 
 /** `setup`: dev3 finds who runs it, or the user is asked. `approval`: it runs, and one of its calls waits for the user. */
@@ -145,6 +146,7 @@ export interface HarnessSubagentRestartPart {
 	handle: string;
 	label: string;
 	role: HarnessSubagentRole;
+	own?: OwnSubagentRef;
 }
 
 /** A finished subagent's result, delivered to the agent as a message dev3 wrote. */
@@ -169,6 +171,7 @@ export interface HarnessSubagentSummary {
 	cardId: string;
 	label: string;
 	role: HarnessSubagentRole;
+	own?: OwnSubagentRef;
 	model: string | null;
 	/** The model's display name, when the account knew it. */
 	modelLabel: string | null;
@@ -1041,7 +1044,7 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		 * A subagent (H9) began to work, as the `subagent` call `toolCallId` of run `runId`, which may have ended by then.
 		 * `subagentId` names it in the events below and in `getHarnessSubagentTranscript`; `task` is clipped.
 		 */
-		| { kind: "subagent-started"; subagentId: string; toolCallId: string; label: string; role: HarnessSubagentRole; model: string | null; modelLabel: string | null; task: string; startedAt: string }
+		| { kind: "subagent-started"; subagentId: string; toolCallId: string; label: string; role: HarnessSubagentRole; own?: OwnSubagentRef; model: string | null; modelLabel: string | null; task: string; startedAt: string }
 		/** A subagent's own tool calls, shaped like the turn's own `tool-*` events. */
 		| { kind: "subagent-tool-started"; subagentId: string; toolCallId: string; name: string; args: Record<string, unknown> }
 		| { kind: "subagent-tool-progress"; subagentId: string; toolCallId: string; tail: string }

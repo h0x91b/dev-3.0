@@ -10,13 +10,6 @@ import { findKind, isKnownKind, KIND_ACCESS_ROLE, kindNameKey, kindsForProject, 
 import { type HarnessSubagentRole, isSubagentRole, SUBAGENT_ROLES } from "../../shared/harness-subagent-roles";
 import { SUBAGENT_DIR } from "./protocol";
 
-/** Which own subagent a child is, as its records and views name it. */
-export interface SubagentKindRef {
-	id: string;
-	/** As it was called when the child started. */
-	name: string;
-}
-
 export type NamedSubagent = { ok: true; role: HarnessSubagentRole; kind?: SubagentKind } | { ok: false; error: string };
 
 const MAX_SHOWN_NAME = 64;

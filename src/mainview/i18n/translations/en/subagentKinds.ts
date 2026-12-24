@@ -68,6 +68,8 @@ const subagentKinds = {
 	"subagentKinds.drop": "Don't add",
 	"subagentKinds.noInstructions": "None",
 	"subagentKinds.proposalGone": "This was already answered in another window.",
+	"subagentKinds.modelGone": "No signed-in account has {model}. This subagent can't start until you pick another model.",
+	"subagentKinds.yours": "yours",
 } as const;
 
 export default subagentKinds;
