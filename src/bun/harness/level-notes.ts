@@ -16,7 +16,7 @@ type LevelSet = Extract<LedgerRecord, { type: "level-set" }>;
 const HOW: Record<KnowledgeLevel, string> = {
 	newcomer: "Start with one or two lines of background and explain each term at its first use.",
 	working: "Answer normally: no beginner's introduction, and no recap of the basics.",
-	expert: "Use the terms undefined and skip the basics and the recap: give the mechanism, the numbers and the trade-offs.",
+	expert: "Use terms without defining them, and skip the basics and the recap: give the mechanism, the numbers and the trade-offs.",
 };
 
 /**

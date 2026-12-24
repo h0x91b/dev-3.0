@@ -46,7 +46,7 @@ describe("a level changed under an answer", () => {
 		const topics = [topic("be", "Backend", "expert"), topic("sql", "SQL", "newcomer"), topic("css", "CSS", "working")];
 		const note = levelNote(records, topics, { fresh: true });
 		expect(note?.told).toEqual(["1", "2"]);
-		expect(note?.text).toContain("- Backend: now expert (that answer was written for working). Use the terms undefined");
+		expect(note?.text).toContain("- Backend: now expert (that answer was written for working). Use terms without defining them");
 		expect(note?.text).toContain("- SQL: now newcomer. Start with one or two lines of background");
 		expect(note?.text).not.toMatch(/CSS|gone/);
 		// Changed again in Settings since: the profile in the prompt already says it.
