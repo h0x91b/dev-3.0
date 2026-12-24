@@ -164,17 +164,17 @@ const SKILL_CUSTOM_COLUMNS = `
   dev3 task move --status <custom-column-id>
 `;
 
-// Codex read a bare "allowed" as "wait for the user". `dev3 current` prints the
+// Codex read a bare "allowed" as "wait for the user", then "run it yourself" as "in the turn that answers". `dev3 current` prints the
 // Manual completion line only when the user owns completion (self-completion wins).
 const SKILL_COMPLETION_OWNER =
-	"Gate met → run it yourself; the dialog is their approval — never tell the user to close it by hand. Without `--force` this only asks, so a coordinator's blanket \"don't close it\" doesn't bar it. A user's hold (relayed too) or a named check or report still due does. `dev3 current` shows `Manual completion: on` → the user closes it. `cancelled` asks the same way, only if the user wants it dropped.";
+	"**An answer or report for the user is not done until they react:** deliver it and end the turn, never ask in it. Their next message closes it → add `--user-asked \"<their words>\"`. Otherwise gate met → run it yourself; never tell the user to close it by hand. Without `--force` this only asks, so a coordinator's blanket \"don't close it\" doesn't bar it. A user's hold (relayed too) or a named check or report still due does. `dev3 current` shows `Manual completion: on` → the user closes it. `cancelled` asks the same way, only if the user wants it dropped.";
 
 // What approval destroys, what must be preserved first, and whether a PR is the
 // expected route all depend on where the task runs.
 const SKILL_COMPLETION_BY_MODE: Record<ProtocolMode, { approved: string; rest: () => string }> = {
 	worktree: {
 		approved: "then this worktree and terminal session are destroyed.",
-		rest: () => `**Preservation gate (mandatory):** never move a task to \`completed\` or request approval while its work exists only in a disposable worktree. Allowed only when the result is preserved in the destination the task requires — usually a PR merged into \`main\`, possibly an external file, a task note, a shared artifact — or when the user explicitly asks to complete it. A local commit, passing tests, or an open unmerged PR is not enough. Unclear destination or unpreserved work → keep the task open and ask. ${SKILL_COMPLETION_OWNER}
+		rest: () => `**Preservation gate (mandatory):** never move a task to \`completed\` or request approval while its work exists only in a disposable worktree. Allowed only when the result is where the task requires it (usually a PR merged into \`main\`; or an external file, a task note, a shared artifact) or the user explicitly asks. A local commit, passing tests or an unmerged PR is not enough. Unclear → keep the task open and ask. ${SKILL_COMPLETION_OWNER}
 
 ${skillPrLinkInstruction()}
 
@@ -182,7 +182,7 @@ ${SKILL_MERGE_GRANT}`,
 	},
 	"shared-folder": {
 		approved: "then the terminal session closes. The folder keeps every file.",
-		rest: () => `**Preservation gate (mandatory):** request approval only when the result is where the task requires it (a commit, a file, a task note, a shared artifact, a PR in whichever repository the work belongs to) or when the user explicitly asks to complete it. The project's own closeout steps come first. Unclear destination → keep the task open and ask. ${SKILL_COMPLETION_OWNER}
+		rest: () => `**Preservation gate (mandatory):** request approval only when the result is where the task requires it (a commit, a file, a task note, a shared artifact, a PR in whichever repository the work belongs to) or the user explicitly asks. The project's own closeout steps come first. Unclear → keep the task open and ask. ${SKILL_COMPLETION_OWNER}
 
 **PRs are optional here.** This task has none of its own unless the user or the project's rules ask for one, and its PRs may live in other repositories. \`dev3 pr create\` (opens one from this folder's current branch, never a branch you create or switch to here) and \`dev3 pr watch --pr <N>\` are helpers, not requirements. A PR that needs a new branch needs its own worktree, or ask the user.
 
@@ -205,7 +205,7 @@ function skillCompletionRequest(mode: ProtocolMode, harness = false): string {
 
 - **Approved** → ${harness ? HARNESS_COMPLETION_APPROVED[mode] : `your CLI quits first (exit hooks run, 30 s bound), ${approved}`}
 - **Declined** → exit code 6, session alive: keep working or ask what to change.
-- **Timeout** → a later approval still completes it.
+- **Timeout** → a later approval still completes it; new work withdraws the request.
 
 ${rest()}
 `;
@@ -214,7 +214,7 @@ ${rest()}
 const SKILL_MANUAL_COMPLETION = `
 ### Merge completion planning
 
-A plan spanning several PRs, post-deploy checks or production commands gets \`dev3 task update --manual-completion on\` up front, so a merge does not offer to close it; turn it \`off\` once the last merge would finish the work. Ordinary single-merge tasks never need it.
+A plan spanning several PRs, post-deploy checks or production commands gets \`dev3 task update --manual-completion on\` up front, so a merge does not offer to close it; turn it \`off\` once the last merge would finish the work.
 `;
 
 const SKILL_NOTES = `
@@ -254,7 +254,7 @@ Good: \`"Fixing auth race condition in login flow; reproduced, working on the lo
 
 **Language:** English by default. Mirror the user's only when they clearly and consistently write in it in this task — never because of stray non-English text in the codebase.
 
-Set it within the first minute, in the **same pass as the title and labels**, then keep it current: **before ending any turn where the state changed materially** (fix landed, hypothesis confirmed or ruled out, scope shifted, blocker hit). Nothing material changed → do not refresh.
+Set it in the **same pass as the title and labels**, then keep it current: **before ending any turn where the state changed materially** (fix landed, hypothesis confirmed or ruled out, scope shifted, blocker hit).
 `;
 
 const SKILL_DEV_SERVER_CONTROL = `

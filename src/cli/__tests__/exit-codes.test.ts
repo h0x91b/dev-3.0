@@ -60,6 +60,7 @@ describe("CLI exit code registry", () => {
 		expect(exitCodes.CLI_EXIT_CODE_USER_PROFILE_READ_ONLY).toBe(60);
 		expect(exitCodes.CLI_EXIT_CODE_USER_PROFILE_REFUSED).toBe(61);
 		expect(exitCodes.CLI_EXIT_CODE_GLOBAL_SETTING_FORBIDDEN).toBe(62);
+		expect(exitCodes.CLI_EXIT_CODE_COMPLETION_TOO_EARLY).toBe(63);
 	});
 
 	it("tells a broken extension from one nobody has looked at", () => {

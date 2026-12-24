@@ -30,6 +30,8 @@ import {
 import type { HarnessAccountWorker } from "../harness/account-worker";
 import type { HarnessTurnRequest } from "../harness/protocol";
 import { markDev3HostThread } from "../harness/lock";
+import { createAgentRequest } from "../agent-requests";
+import { forgetLastWord, lastWordOn } from "../task-last-word";
 
 markDev3HostThread();
 
@@ -202,6 +204,21 @@ describe("a harness task's queue across its teardown (review 2574 B1)", () => {
 		// No account, so the send itself fails; the user's own message still lifts the hold.
 		await expect(harnessConversationHandlers.sendHarnessMessage({ projectId: "p1", taskId: "t1", text: "hi" })).rejects.toThrow();
 		await expect(enqueueHarnessPrompt(harness(), "after the user wrote")).resolves.toMatchObject({ id: expect.any(String) });
+	});
+});
+
+describe("the user's own message in a dev3 chat", () => {
+	it("is the last word on the task and withdraws its open completion request; a queued prompt is neither", async () => {
+		vi.mocked(data.getTask).mockResolvedValue(harness() as never);
+		forgetLastWord("t1");
+		const automated = { id: "t1", origin: { kind: "automation" } } as Task;
+		const { decision } = createAgentRequest("complete", "t1", "p1");
+		await enqueueHarnessPrompt(harness(), "from a peer");
+		expect(lastWordOn(automated)).toBeNull();
+		// No account, so the send fails after the user has spoken.
+		await expect(harnessConversationHandlers.sendHarnessMessage({ projectId: "p1", taskId: "t1", text: "one more thing" })).rejects.toThrow();
+		expect(lastWordOn(automated)?.by).toBe("user");
+		await expect(decision).resolves.toMatchObject({ approved: false, newWork: true });
 	});
 });
 

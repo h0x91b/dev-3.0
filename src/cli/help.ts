@@ -331,7 +331,7 @@ const COMMANDS: CommandHelp[] = [
 			},
 			{
 				name: "move",
-				usage: "dev3 task move [<id>|--task <id>[,<id>...]|--tasks-from <file|->] --status <status> [--force] [--agent <id> [--config <id>]] [--as-sender <id>] [--reason <text>] [--dry-run] [--json]",
+				usage: "dev3 task move [<id>|--task <id>[,<id>...]|--tasks-from <file|->] --status <status> [--force] [--agent <id> [--config <id>]] [--as-sender <id>] [--reason <text>] [--user-asked <words>] [--dry-run] [--json]",
 				summary: "Change a task's status / column.",
 				details: [
 					"--status <status>        Target status or custom column id (required).",
@@ -342,6 +342,10 @@ const COMMANDS: CommandHelp[] = [
 					"                         running, instead of exit 2. For generated hooks.",
 					"Built-in: todo, in-progress, user-questions, review-by-ai, review-by-user.",
 					'"completed" and "cancelled" ask the user for approval (exit 6 / 22 if declined).',
+					"Your OWN task, before the user reacted to your result: refused (exit 63), unless a",
+					"pull request merged since their last message. End your turn instead.",
+					"--user-asked <words>     Their last message closes the task: quote it (max 200 chars).",
+					"                         The dialog shows the quote. New work withdraws the request.",
 					"--force                  With --status completed only: complete NOW, asking nobody.",
 					"                         Refused unless the user, the task's automation or the task that",
 					"                         created it granted self-completion. Without the grant, drop",
