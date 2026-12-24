@@ -9,7 +9,7 @@
  */
 import { ANSWER_TOPICS_RULE } from "../../../shared/harness-answer-topics";
 import { PROFILE_CHECK_REMINDER, PROFILE_GONE_REMINDER, PROFILE_RATE_REMINDER } from "../../../shared/user-profile";
-import { COORDINATOR_PRIORITY_RULES } from "../../../shared/types/prompts";
+import { COORDINATOR_DIGGING_RULES, COORDINATOR_PRIORITY_RULES } from "../../../shared/types/prompts";
 import { HARNESS_PROGRESS_RULES } from "../../../shared/harness-progress";
 import { HARNESS_UI_BLOCKS_SKILL_CONTENT } from "../../../shared/harness-ui-blocks-skill";
 import { HARNESS_RESPONSE_STYLES, type HarnessResponseStyle, responseStyleInstruction, responseStyleReminder } from "../../../shared/harness-response-style";
@@ -117,6 +117,7 @@ const SCENARIOS = [
 	"meter-clock",
 	"meter-subscription",
 	"working-updates",
+	"delegation-hint",
 	"context-edit",
 	"context-cleanup",
 	"context-projection",
@@ -702,6 +703,49 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(out().compacted.outcome).toBe("settled");
 			expect(out().compacted.asked).not.toContain("the user has seen no update");
 			expect(out().shown).not.toMatch(/the user has seen no update|Working updates/);
+		});
+	});
+
+	describe("handing the digging to a subagent", () => {
+		type Turn = { outcome: string; left: number; lines: string[]; raw: string[][]; system: string; schema: string };
+		const out = () => output<{ turns: Record<string, Turn[]>; shown: string }>("delegation-hint");
+		/** Per call of a turn: whether its own line carries the hint. */
+		const hinted = (chat: string, turn = 0) => out().turns[chat][turn].lines.map((line) => /searches and reads put ~\d\d\.\dk tokens here this turn: .*hand the rest to a subagent/.test(line));
+
+		it("hints once a turn, on the first call past the threshold, and again in the next turn", () => {
+			expect(hinted("digs")).toEqual([false, false, false, true, false]);
+			expect(hinted("digs", 1)).toEqual([false, false, false, true]);
+		});
+
+		it("does not hint below the threshold, over output that is no search, once a subagent was started, or in a subagent, which has no such tool", () => {
+			for (const chat of ["below", "builds", "delegated", "child"]) expect([chat, ...new Set(hinted(chat))]).toEqual([chat, false]);
+			expect(out().turns.child[0].schema).not.toContain('"name":"subagent"');
+			expect(out().turns.digs[0].schema).toContain('"name":"subagent"');
+		});
+
+		it("says it again to a retried call, whose failed line is gone", () => {
+			expect(hinted("retried")).toEqual([false, false, false, true, true, false]);
+		});
+
+		it("sends every past line again byte for byte, asks for no extra call and shows the user nothing", () => {
+			for (const [chat, turns] of Object.entries(out().turns)) {
+				for (const turn of turns) expect([chat, turn.outcome, turn.left]).toEqual([chat, "settled", 0]);
+				const calls = turns.flatMap((turn) => turn.raw);
+				calls.slice(1).forEach((raw, index) => {
+					const before = chat === "retried" ? calls[index].slice(0, -1) : calls[index];
+					expect(raw.slice(0, before.length)).toEqual(before);
+				});
+			}
+			expect(out().shown).not.toContain("hand the rest to a subagent");
+		});
+
+		it("tells the agent when to delegate and that a scout has no shell, and a subagent neither", () => {
+			const [{ system, schema }] = out().turns.digs;
+			expect(system).toContain("If you need only the conclusion, and finding it takes more than two or three searches or reads, give it to a subagent before you start");
+			expect(system).toContain("Do it yourself when one command answers it, or when you will edit the files you read.");
+			expect(system).toContain("it sees none of this conversation");
+			expect(schema).toContain("A scout has no shell: it only reads and searches files.");
+			expect(out().turns.child[0].system).not.toContain("give it to a subagent");
 		});
 	});
 
@@ -4545,11 +4589,12 @@ describe("a coordinator's task watch through the real host (isolated ~/.dev3.0, 
 		expect(out().plainTask.digests).toEqual([]);
 	});
 
-	it("sends the priority rules in the system text of a fresh and a migrated coordinator on every turn, and of nothing else", () => {
-		for (const step of ["hello", "report", "afterAck", "migratedPrimary"]) expect(out()[step].system.split(COORDINATOR_PRIORITY_RULES), step).toHaveLength(2);
+	it("sends the priority and digging rules in the system text of a fresh and a migrated coordinator on every turn, and of nothing else", () => {
+		for (const step of ["hello", "report", "afterAck", "migratedPrimary"]) expect(out()[step].system.split(`${COORDINATOR_PRIORITY_RULES}\n\n${COORDINATOR_DIGGING_RULES}`), step).toHaveLength(2);
 		for (const step of ["migratedSide", "plainTask"]) {
 			expect(out()[step].system, step).toContain("Task Lifecycle Protocol");
 			expect(out()[step].system, step).not.toContain("== PRIORITY ==");
+			expect(out()[step].system, step).not.toContain("== DIGGING ==");
 		}
 	});
 

@@ -14,7 +14,7 @@ import { harnessProgressCadence } from "../shared/harness-progress";
 import { harnessResponseStyle } from "../shared/harness-response-style";
 import { kindListText, kindsForProject } from "../shared/harness-subagent-kinds";
 import { renderRecentNotesContext } from "../shared/recent-notes-context";
-import { artifactsDisabled, COORDINATOR_PRIORITY_RULES, isCoordinatorTask, presetPromptSourceForTaskType, taskProtocolMode } from "../shared/types";
+import { artifactsDisabled, COORDINATOR_DIGGING_RULES, COORDINATOR_PRIORITY_RULES, isCoordinatorTask, presetPromptSourceForTaskType, taskProtocolMode } from "../shared/types";
 import * as data from "./data";
 import { dev3TaskEnv, harnessClaudeDir } from "./harness-task-env";
 import type { HarnessTurnContext } from "./harness/conversation";
@@ -67,8 +67,9 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 	const progress = harnessProgressCadence(task);
 	const own = readSubagentKinds();
 	// A migration leaves the brief in the terminal and a compaction may drop it; the system text keeps the priority rules.
+	// The digging rules are here alone: only dev3's own agent has the `subagent` tool they name.
 	// A brief the user wrote governs alone, so nothing built-in is added to it.
-	const priorityRules = isCoordinatorTask(task) && speaksForTask(task, ownAgent) && presetPromptSourceForTaskType("coordinator", project, settings) === "built-in";
+	const builtInRules = isCoordinatorTask(task) && speaksForTask(task, ownAgent) && presetPromptSourceForTaskType("coordinator", project, settings) === "built-in";
 	const protocol = harnessSkillBodyFor(taskProtocolMode(project, task), artifactsDisabled(project, settings));
 	return {
 		...(progress ? { progress } : {}),
@@ -80,6 +81,6 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 		taskEnv: { ...await dev3TaskEnv(project, task, task.worktreePath, task.branchName), ...harnessSenderEnv(task.id, chatId), ...(dev3Own ? dev3AgentProofEnv(task.id) : {}) },
 		claudeDir: await harnessClaudeDir(project, task, task.worktreePath),
 		...(handoff?.summary ? { handoffSummary: handoff.summary } : {}),
-		appendSystemPrompt: [{ part: "protocol", text: priorityRules ? `${protocol}\n\n${COORDINATOR_PRIORITY_RULES}` : protocol }, ...(profile ? [{ part: "profile" as const, text: profile }] : []), ...(notes ? [{ part: "notes" as const, text: notes }] : [])],
+		appendSystemPrompt: [{ part: "protocol", text: builtInRules ? `${protocol}\n\n${COORDINATOR_PRIORITY_RULES}\n\n${COORDINATOR_DIGGING_RULES}` : protocol }, ...(profile ? [{ part: "profile" as const, text: profile }] : []), ...(notes ? [{ part: "notes" as const, text: notes }] : [])],
 	};
 }

@@ -325,23 +325,23 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 			exposure: "model-only",
 			executionMode: "parallel",
 			description:
-				`Start a fresh agent with a clean context on one self-contained piece of work. The call returns at once with the subagent's handle; its final answer comes later in a [dev3] message of its own, as soon as that subagent ends. Up to ${MAX_RUNNING_SUBAGENTS} run at a time, more wait their turn. The user's settings decide which model and account does each role. It works in the same directory, cannot ask the user, and cannot start subagents.`,
+				`Start a fresh agent with a clean context on one self-contained piece of work. The call returns at once with the subagent's handle; its final answer comes later in a [dev3] message of its own, as soon as that subagent ends. Up to ${MAX_RUNNING_SUBAGENTS} run at a time, more wait their turn. The user's settings decide which model and account does each role. It works in the same directory, cannot ask the user, and cannot start subagents. A scout has no shell: it only reads and searches files. Commands, git or GitHub need a worker, told to change nothing when the job is only to look.`,
 			promptSnippet: "Delegate a self-contained task to a subagent with a clean context",
 			promptGuidelines: [
-				"Use subagent for work that is self-contained and would flood your context (a wide search, a review, an independent change); give it everything it needs in the task, since it sees none of this conversation.",
+				"If you need only the conclusion, and finding it takes more than two or three searches or reads, give it to a subagent before you start; a self-contained change can go to one too. Ask for the answer with its evidence, not the raw output, and give it everything it needs in the task, since it sees none of this conversation. Do it yourself when one command answers it, or when you will edit the files you read.",
 				"After starting subagents, go on with work that does not depend on them. Use each result as it comes; do not wait for the slowest one first. Never sleep, poll or start a subagent again to learn its state.",
 				"When nothing is left to do until a result comes, tell the user what is still at work and end your turn: dev3 wakes you with the next result.",
 				"A vision subagent sees only the chat images you name in `images`: pass the ones the job needs and no others. Put a worktree image's path in the task.",
 				"Pass `model` or `effort` only when the user asked for one, in this chat or in a standing instruction: never on your own to save or to spend.",
 				"When a subagent fails, check what it already changed, and do not start the same work again on your own.",
-				"Parallel subagents share the working directory: give them disjoint files, or use role scout for read-only work.",
+				"Parallel subagents share the working directory: give them disjoint files, or use role scout when reading files is enough.",
 			],
 			parameters: {
 				type: "object",
 				properties: {
 					task: { type: "string", minLength: 1, description: "The complete task, with every fact the subagent needs: it sees nothing else" },
 					label: { type: "string", description: "A few words naming the task, shown to the user" },
-					role: { type: "string", minLength: 1, description: "worker: implements, with your tools and permissions; scout: gathers facts, read-only; vision: inspects images, read-only; or the name of one of the user's own subagents, when dev3 listed some" },
+					role: { type: "string", minLength: 1, description: "worker: your tools and permissions, shell included; scout: reads and searches files, no shell; vision: inspects images, no shell; or the name of one of the user's own subagents, when dev3 listed some" },
 					model: { type: "string", minLength: 1, description: "Only if the user asked: the model in their words, e.g. luna-6.1" },
 					effort: { type: "string", enum: [...HARNESS_THINKING_LEVELS], description: "Only if the user asked" },
 					images: { type: "array", items: { type: "string", pattern: CHAT_IMAGE_REF.source }, maxItems: MAX_PROMPT_IMAGES, description: "Vision only: chat images by the name before each, e.g. img-0123456789ab" },
