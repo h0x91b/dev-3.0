@@ -3,13 +3,13 @@
  * Every time of the product's policy is divided by SCALE, so a 45 s block meets its 60 s limit in seconds.
  * decisions/2026/12/24/harness-worker-silence-limit.md
  */
-import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_WORKER_POLICY, type HarnessWorkerNote } from "../account-worker";
 import type { HarnessTurnResult } from "../protocol";
+import { TestPrograms } from "./test-programs";
 
 const REPO = resolve(__dirname, "../../../..");
 const DRIVER = resolve(__dirname, "fixtures/watchdog-driver.ts");
@@ -40,13 +40,14 @@ const SCENARIOS = ["block-14s", "block-45s", "hang", ...(posix ? ["hang-native",
 const reports = new Map<string, Report>();
 let root = "";
 
-function run(args: string[], env: NodeJS.ProcessEnv = process.env): Promise<void> {
-	return new Promise((done, fail) => {
-		const child = spawn("bun", args, { cwd: REPO, env, stdio: ["ignore", "ignore", "pipe"] });
-		let stderr = "";
-		child.stderr.on("data", (chunk) => { stderr += String(chunk); });
-		child.on("close", (code) => (code === 0 ? done() : fail(new Error(`${args.join(" ")} exited ${code}: ${stderr}`))));
-	});
+const programs = new TestPrograms();
+
+async function run(args: string[], env: NodeJS.ProcessEnv = process.env): Promise<void> {
+	const { code, stderr } = await programs.run("bun", args, { cwd: REPO, env });
+	if (code !== 0) {
+		await programs.stop();
+		throw new Error(`${args.join(" ")} exited ${code}: ${stderr}`);
+	}
 }
 
 beforeAll(async () => {
@@ -62,7 +63,8 @@ beforeAll(async () => {
 	}));
 }, 240_000);
 
-afterAll(() => {
+afterAll(async () => {
+	await programs.stop();
 	if (root) rmSync(root, { recursive: true, force: true });
 });
 

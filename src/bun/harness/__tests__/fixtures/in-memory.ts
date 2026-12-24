@@ -225,6 +225,8 @@ function mockThreads(): void {
 	vi.doMock("electrobun/bun", () => ({ Utils: {}, PATHS: {}, Updater: {}, BrowserWindow: class {}, default: {} }));
 	vi.doMock("bun:ffi", () => ({ dlopen: () => ({ symbols: {} }), FFIType: {}, suffix: "dylib" }));
 	vi.doMock("bun:jsc", () => ({ heapStats: () => ({ objectTypeCounts: {} }) }));
+	// Here the fixture is no program of its own: the test run it would end with is this very process.
+	vi.doMock("./exit-with-parent", () => ({}));
 	// They patch `child_process` for the whole process: one worker's would act on every other's.
 	vi.doMock("../../worker-spawn-env", () => ({ inheritWorkerEnvInSpawns: () => {} }));
 	vi.doMock("../../worker-command-watch", async (original) => ({ ...(await original<object>()), watchWorkerCommands: () => {} }));

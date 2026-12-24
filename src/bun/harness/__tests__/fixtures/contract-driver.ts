@@ -10,6 +10,7 @@
  * turns, through the real worker and the built chunk, against `fake-openai.ts`: no credentials,
  * no network, an isolated agent dir, and nothing under `~/.pi`.
  */
+import "./exit-with-parent";
 import type { HarnessContextBudget } from "../../../../shared/harness-context-budget";
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -4991,6 +4992,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			while (fill - measuredNow() - wrap > turnTokens + 2_000) {
 				const before = measuredNow();
 				await send(prompt(turns++, turnTokens));
+				// A turn that failed fills nothing, and this would go on for good.
+				if (measuredNow() <= before || turns > 40) throw new Error(`turn ${turns - 1} left the context at ${measuredNow()} of ${fill} tokens`);
 				wrap = measuredNow() - before - turnTokens;
 			}
 			// Pi checks its threshold when a turn ends, so an over-the-point history compacts right after its last turn.
@@ -5607,7 +5610,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			// Whatever goes after it: the Tab, and before a fix the burst too.
 			const settle = async () => {
 				let seen = -1;
+				const deadline = performance.now() + 120_000;
 				while (seen !== runsOf(task.id).length || !runsOf(task.id).every(ended)) {
+					if (performance.now() > deadline) throw new Error("the burst's runs never ended");
 					seen = runsOf(task.id).length;
 					await Bun.sleep(1_500);
 				}

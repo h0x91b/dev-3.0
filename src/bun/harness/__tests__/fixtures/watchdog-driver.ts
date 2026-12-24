@@ -6,6 +6,7 @@
  *
  * `scale` divides every time of the product's policy: 1 runs the real 10 s and 60 s limits.
  */
+import "./exit-with-parent";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";

@@ -4,6 +4,7 @@
  * roles, their sheet, the pinned routes and the chat's images are the real ones; only the providers are scripted.
  * `P:<scenario>` is a parent's prompt, `C:<scenario>:<name>` a child's.
  */
+import "./exit-with-parent";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { deflateSync } from "node:zlib";

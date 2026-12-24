@@ -3,6 +3,7 @@
  *   bun second-host.ts <dev3Home> <project JSON> <task JSON> <messages JSON>
  * It delivers each message through its own `HarnessConversations`, as its scheduler would. It owns no turn and no worker.
  */
+import "./exit-with-parent";
 import { setOwnHarnessEnabled } from "../../../harness-visibility";
 import type { HarnessAgentMessagePart } from "../../../../shared/harness-conversation";
 import { type ConversationDeps, HarnessConversations } from "../../conversation";
