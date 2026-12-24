@@ -14,9 +14,10 @@ import { HARNESS_UI_BLOCKS_SKILL_CONTENT } from "../../../shared/harness-ui-bloc
 import { HARNESS_RESPONSE_STYLES, type HarnessResponseStyle, responseStyleInstruction, responseStyleReminder } from "../../../shared/harness-response-style";
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { availableParallelism, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { resolveContractScenarios } from "../../../../test-workers";
 import type { HarnessContextItem, HarnessContextManifest, HarnessContextSkill } from "../../../shared/harness-context";
 import type { HarnessContextChoicesState } from "../../../shared/harness-context-choices";
 import { type LedgerRecord, unfinishedRuns } from "../ledger";
@@ -174,7 +175,7 @@ beforeAll(async () => {
 	chunkDir = join(root, "harness");
 	const build = await run("bun", ["scripts/build-harness-chunk.ts", chunkDir], REPO);
 	if (build.code !== 0) throw new Error(`chunk build failed: ${build.stderr}`);
-	// Each is a bun process of about 500 MB: all at once they starve a 4-core runner until turns fail.
+	// Each is a bun process of about 500 MB with workers of its own: too many at once starve the machine until turns fail.
 	const waiting = [...SCENARIOS];
 	const next = async (): Promise<void> => {
 		const scenario = waiting.shift();
@@ -190,8 +191,9 @@ beforeAll(async () => {
 		results.set(scenario, JSON.parse(readFileSync(join(workDir, "result.json"), "utf8")));
 		return next();
 	};
-	await Promise.all(Array.from({ length: Math.max(8, availableParallelism() * 3) }, next));
-}, 300_000);
+	await Promise.all(Array.from({ length: resolveContractScenarios() }, next));
+	// A capped run on a machine other agents load takes over 10 minutes: at load 300, 5 minutes covered 39 scenarios.
+}, process.env.CI ? 300_000 : 1_800_000);
 
 afterAll(() => {
 	if (root) rmSync(root, { recursive: true, force: true });

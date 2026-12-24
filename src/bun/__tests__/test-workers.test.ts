@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { PRESERVED_TEST_ENV_PREFIX } from "../../../test-isolation";
 import {
+	CONTRACT_SCENARIOS_ENV,
 	DEFAULT_VM_MEMORY_LIMIT,
 	concurrentBudget,
 	concurrentShare,
+	resolveContractScenarios,
 	resolveMaxWorkers,
 	resolveVmMemoryLimit,
 } from "../../../test-workers";
@@ -117,5 +120,25 @@ describe("concurrent test worker budget", () => {
 		for (const [config, source] of vmConfigs) {
 			expect(source, config).toContain("vmMemoryLimit: resolveVmMemoryLimit()");
 		}
+	});
+});
+
+describe("harness contract scenarios at once", () => {
+	it("takes a quarter of the cores locally, from 2 to 4", () => {
+		expect([1, 2, 4, 8, 12, 16, 64].map((cores) => resolveContractScenarios({}, cores))).toEqual([2, 2, 2, 2, 3, 4, 4]);
+	});
+
+	it("keeps three per core on CI, at least 8", () => {
+		expect([2, 4, 16].map((cores) => resolveContractScenarios({ CI: "true" }, cores))).toEqual([8, 12, 48]);
+	});
+
+	it("is overridden by a variable the test sandbox lets through", () => {
+		expect(CONTRACT_SCENARIOS_ENV.startsWith(PRESERVED_TEST_ENV_PREFIX)).toBe(true);
+	});
+
+	it("lets an explicit override win on both, and ignores junk", () => {
+		expect(resolveContractScenarios({ [CONTRACT_SCENARIOS_ENV]: "3" }, 16)).toBe(3);
+		expect(resolveContractScenarios({ [CONTRACT_SCENARIOS_ENV]: "20", CI: "true" }, 4)).toBe(20);
+		for (const junk of ["", "0", "-2", "nope"]) expect(resolveContractScenarios({ [CONTRACT_SCENARIOS_ENV]: junk }, 16)).toBe(4);
 	});
 });

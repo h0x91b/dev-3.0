@@ -78,6 +78,14 @@ A run that prints `[dev3 tests] waiting for the machine-wide test CPU budget` is
 another agent's run, not hung — it starts on its own. Do not work around it with `DEV3_TEST_QUEUE=off`
 unless the holder it names is stuck.
 
+**The harness contract suite.** `harness-contract.test.ts` runs its scenarios as separate bun
+processes with real workers, and the queue counts the whole file as one token, so runs from several
+agents stack. How many scenarios run at once comes from `resolveContractScenarios()` in
+`test-workers.ts`: locally a quarter of the cores, 2 to 4; on CI three per core.
+`DEV3_TEST_CONTRACT_SCENARIOS=<n>` overrides both. The file takes about 3 minutes at 4, over 10
+on a machine other agents load, and prints nothing meanwhile: run it in the background, and do not
+raise the number to hurry it, because that starves everyone's workers into timeouts.
+
 **Locales in renderer tests.** Renderer tests load only the English dictionary; reading `ru`, `es`
 or `pt-BR` throws `This test reads the "ru" dictionary…`. A test that renders or checks another
 locale starts with `// dev3-test: real-locales`. It saves ~100 ms per file, so do not add it
