@@ -26,6 +26,7 @@ resume, a TypeScript extension, codemode, a 2600 px image, abort, 200 turns, ter
 | `quickjs.wasm` copied, set through `setEmbeddedQuickJSWasmPath` (deep import in `pi-entry.ts`) | No `node_modules` to resolve `quickjs-wasi/quickjs.wasm` from |
 | `harness/package.json` with pi's name, version and `piConfig` | pi walks up for a package.json: it found dev3's own (wrong `VERSION`), or none (`0.0.0`, which breaks D2's version ledger) |
 | `registerBunOAuthFlows` re-exported from `pi-entry.ts` and called by the worker after the import (H4d, 2026-12-12) | pi-ai loads each OAuth flow by a variable `import()` of a file next to it, which the chunk does not have: every account sign-in, and every OAuth token refresh in a turn, failed with `Cannot find module …/anthropic.js`. API keys were unaffected, which is why turns on key-based accounts passed |
+| `sanitizeSurrogates` returns well-formed text before its regex (string patch, asserted to match once; 2026-12-24) | Bun interprets that regex, because of its look-behind: 2.2 to 2.8 ms per 100,000 characters, over every message of every request. It was 21 % of the worker's CPU at 100 chats. `isWellFormed()` takes about 0.01 ms and is false exactly when the regex would remove something |
 
 ## Decision
 
@@ -45,13 +46,15 @@ resume, a TypeScript extension, codemode, a 2600 px image, abort, 200 turns, ter
 
 ## Risks
 
-- The two string patches and the deep import depend on pi's dist layout; each asserts it matched, so a pi upgrade that
+- The three string patches and the deep import depend on pi's dist layout; each asserts it matched, so a pi upgrade that
   moves them fails the build instead of shipping a broken chunk.
 - Every user carries the 15 MB, harness on or off (accepted in D1).
 - Developer ID signing and notarization stay untested here (no credentials by design); the chunk adds no Mach-O.
 
 ## Alternatives considered
 
+- `patchedDependencies` for the `sanitizeSurrogates` patch: its key names one pi-ai version, and pi-ai is not a direct
+  dependency, so an upgrade could leave the patch behind without a word. The chunk's own build stops instead.
 - `bun build --target=bun`: non-deterministically broken (above).
 - Shipping pi's `node_modules` tree: 148 MB for no gain.
 - Downloading pi on first enable: a second update channel that fails offline and behind this machine's registry.
