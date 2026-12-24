@@ -9,7 +9,9 @@ import { DecisionDock, questionDecision } from "../DecisionDock";
 import { _resetPickDrafts } from "../question-answer";
 
 const { readHarnessQuestionPicture } = vi.hoisted(() => ({ readHarnessQuestionPicture: vi.fn() }));
-vi.mock("../../rpc", () => ({ api: { request: { readHarnessQuestionPicture } }, isElectrobun: false, getRpcConnectionState: () => "connected" }));
+const openRef = vi.hoisted(() => vi.fn());
+vi.mock("../../task-ref-open", async (original) => ({ ...(await original<object>()), activateTaskPrRef: openRef }));
+vi.mock("../../rpc", () => ({ api: { request: { readHarnessQuestionPicture, previewTaskPrRef: async () => null } }, isElectrobun: false, getRpcConnectionState: () => "connected" }));
 
 const ITEMS = [
 	{ question: "Fix the race?", options: ["Fix", "Skip"], recommended: "Fix" },
@@ -39,6 +41,7 @@ beforeEach(() => {
 	// Without it everything counts as near the screen; happy-dom's own never reports anything.
 	vi.stubGlobal("IntersectionObserver", undefined);
 	_resetPickDrafts();
+	openRef.mockReset();
 	readHarnessQuestionPicture.mockReset().mockImplementation(async ({ index }: { index: number }) => ({ dataUrl: `data:image/png;base64,${index}` }));
 });
 
@@ -174,6 +177,83 @@ describe("their record in the conversation", () => {
 		expect(screen.getByTestId("harness-picture-chosen")).toHaveTextContent("Bold");
 		expect(screen.getByTestId("harness-picture-said")).toHaveTextContent("larger type");
 		await waitFor(() => expect(screen.getAllByTestId("harness-picture")).toHaveLength(2));
+	});
+});
+
+describe("references in a question", () => {
+	const REF_ITEMS = [{ question: "<seq:3304> needs a review?", options: ["Merge <pr:2925>", "Wait for <seq:a1c9fe4e/12>"], recommended: "Merge <pr:2925>" }];
+	const refSheet: HarnessQuestion = { id: "q-refs", toolCallId: "c9", question: "Two things", options: [], items: REF_ITEMS };
+	const chip = (name: RegExp) => screen.getByRole("button", { name });
+	/** A control inside a control: the browser and a screen reader each make their own sense of it. */
+	const nested = () => document.querySelectorAll(":is(button, a, label) :is(button, a), [role=tab] button");
+	const opened = () => openRef.mock.calls.map(([uri, options]) => [uri, options.contextProjectId]);
+
+	it("draws them as chips in a sheet, and opens one without choosing its option, by mouse and keyboard", async () => {
+		const { user } = show(refSheet);
+		expect(document.body.textContent).not.toContain("<seq:");
+		expect(document.body.textContent).not.toContain("<pr:");
+		expect(nested()).toHaveLength(0);
+		await user.click(chip(/<seq:3304>/));
+		await user.click(chip(/<pr:2925>/));
+		const option = screen.getByRole("radio", { name: "Merge pr:2925 recommended" });
+		option.focus();
+		await user.tab();
+		expect(chip(/<pr:2925>/)).toHaveFocus();
+		await user.keyboard("{Enter}");
+		await user.keyboard(" ");
+		expect(opened()).toEqual([["seq:3304", "p1"], ["pr:2925", "p1"], ["pr:2925", "p1"], ["pr:2925", "p1"]]);
+		for (const radio of screen.getAllByRole("radio")) expect(radio).not.toBeChecked();
+	});
+
+	it("still picks such an option from its label, and sends it", async () => {
+		const { onAnswer, user } = show(refSheet);
+		const option = screen.getByRole<HTMLInputElement>("radio", { name: "Wait for seq:a1c9fe4e/12" });
+		await user.click(option.labels![0]);
+		expect(option).toBeChecked();
+		await user.click(send());
+		expect(onAnswer.mock.calls).toEqual([["q-refs", { picks: [{ options: [1] }] }]]);
+		expect(openRef).not.toHaveBeenCalled();
+	});
+
+	it("keeps a one-click option and its chip apart", async () => {
+		const { onAnswer, user } = show({ id: "q-plain", toolCallId: "c8", question: "Which?", options: ["Ship <seq:7>", "<b>No</b>"] });
+		expect(nested()).toHaveLength(0);
+		await user.click(chip(/<seq:7>/));
+		expect(onAnswer).not.toHaveBeenCalled();
+		// Anything else in the text stays text.
+		expect(screen.getByRole("button", { name: "<b>No</b>" })).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Ship seq:7" }));
+		expect(onAnswer.mock.calls).toEqual([["q-plain", { option: 0 }]]);
+	});
+
+	it("does the same for pictures and for their record", async () => {
+		const question = { ...pictures(), options: ["As in <pr:5>", "Bold"] };
+		const { user, unmount } = show(question);
+		await user.click(chip(/<pr:5>/));
+		expect(screen.getByRole("radio", { name: "As in pr:5" })).not.toBeChecked();
+		expect(nested()).toHaveLength(0);
+		unmount();
+		render(<I18nProvider><QuestionRecord question={question} settled={{ outcome: "answered", at: null, options: question.options, pictures: 2, picks: [{ options: [0], text: "see <seq:8>" }] }} projectId="p1" taskId="t1" /><AttachmentPreviewHost /></I18nProvider>);
+		expect(nested()).toHaveLength(0);
+		await user.click(chip(/<pr:5>/));
+		await user.click(chip(/<seq:8>/));
+		expect(screen.queryByRole("dialog", { name: "As in pr:5" })).toBeNull();
+		expect(opened().map(([uri]) => uri)).toEqual(["pr:5", "pr:5", "seq:8"]);
+		await user.click(screen.getByTestId("harness-picture-chosen"));
+		expect(await screen.findByRole("dialog", { name: "As in pr:5" })).toBeInTheDocument();
+	});
+
+	it("keeps them in the answered, the plain and the withdrawn record", () => {
+		const card = (question: HarnessQuestion, settled: Partial<HarnessSettledQuestion>) => <QuestionRecord question={question} settled={{ outcome: "answered", at: null, ...settled }} projectId="p1" taskId="t1" />;
+		const { container } = render(
+			<I18nProvider>
+				{card(refSheet, { items: REF_ITEMS, picks: [{ options: [0], text: "then <seq:21>" }] })}
+				{card({ ...refSheet, items: undefined, options: ["Take <seq:22>"] }, { answer: "or <seq:23>" })}
+				{card({ ...refSheet, items: undefined }, { outcome: "withdrawn", reason: "done in <pr:24>" })}
+			</I18nProvider>,
+		);
+		expect(container.textContent).not.toMatch(/<(seq|pr):/);
+		expect([...container.querySelectorAll("[data-task-ref]")].map((each) => each.getAttribute("data-task-ref"))).toEqual(["seq:3304", "pr:2925", "seq:21", "seq:22", "seq:23", "pr:24"]);
 	});
 });
 

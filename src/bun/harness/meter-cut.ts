@@ -4,8 +4,9 @@
  * before that entry stays, as the cached prefix does. The first call after an edit pins where its cut starts in its
  * stamp: every later request, a retry and a restart leave out the same lines, and an edit from before this rule cuts none.
  */
+import { branchFacts, firstFrom } from "./branch-facts";
+import { type Fold, folded } from "./branch-fold";
 import { contentAfter, failedReply, type ProjectionEntry } from "./context-projection";
-import { messageKey } from "./context-tokens";
 
 /** What a call's stamp keeps of its cut. */
 export interface MeterCut {
@@ -24,8 +25,8 @@ type CutOf = (entry: CutEntry) => Pick<MeterCut, "from"> | null;
 
 /** Index of the first entry the newest compaction left in the context. */
 function keptFrom(branch: readonly CutEntry[]): number {
-	const compaction = branch.filter((entry) => entry.type === "compaction").pop();
-	return compaction ? branch.findIndex((entry) => entry === compaction || entry.id === compaction.firstKeptEntryId) : 0;
+	const { at, compaction } = branchFacts(branch);
+	return compaction < 0 ? 0 : Math.min(compaction, at.get(branch[compaction].firstKeptEntryId ?? "") ?? compaction);
 }
 
 /**
@@ -38,27 +39,55 @@ export function editedSinceRequest(branch: readonly CutEntry[], isStamp: (entry:
 	while (sent >= 0 && !isStamp(branch[sent]) && !(branch[sent].type === "message" && branch[sent].message?.role === "assistant")) sent--;
 	const targets = new Set(branch.slice(sent + 1).flatMap((entry) => (entry.type === "context_edit" && entry.targetId ? [entry.targetId] : [])));
 	if (sent < 0 || targets.size === 0) return null;
-	const earliest = branch.slice(keptFrom(branch), sent + 1).find((entry) => {
-		if (!entry.id || !targets.has(entry.id) || failedReply(entry.message)) return false;
-		const edits = branch.flatMap((edit, index) => (edit.type === "context_edit" && edit.targetId === entry.id ? [{ edit, index }] : []));
-		const before = edits.filter(({ index }) => index <= sent).pop()?.edit;
-		return contentAfter(entry, before) !== contentAfter(entry, edits[edits.length - 1].edit);
+	const { at, edits } = branchFacts(branch);
+	const from = keptFrom(branch);
+	const places = [...targets].flatMap((id) => at.get(id) ?? []).filter((index) => index >= from && index <= sent).sort((a, b) => a - b);
+	const earliest = places.map((index) => branch[index]).find((entry) => {
+		const made = edits.get(entry.id ?? "");
+		if (!made || failedReply(entry.message)) return false;
+		const before = made.filter(({ index }) => index <= sent).pop()?.edit;
+		return contentAfter(entry, before) !== contentAfter(entry, made[made.length - 1].edit);
 	});
 	return earliest?.id ?? null;
 }
 
-/** Keys of the replies whose line is out: each stamp's cut takes those between the entry it names and itself. `pending`: the cut of the call being made. */
-export function cutReplies(branch: readonly CutEntry[], cutOf: CutOf, pending: string | null = null): Set<string> {
-	const out = new Set<string>();
-	const cut = (from: string, end: number) => {
-		const start = branch.findIndex((entry) => entry.id === from);
-		if (start < 0) return;
-		for (const { type, message } of branch.slice(start + 1, end)) if (type === "message" && message?.role === "assistant") out.add(messageKey(message));
+/** By the reply's key, the index of the stamp that first cut the line before it. */
+type CutLines = Map<string, number>;
+const cutFolds = new WeakMap<CutOf, Fold<CutEntry, CutLines>>();
+
+function cutFold(cutOf: CutOf): Fold<CutEntry, CutLines> {
+	let fold = cutFolds.get(cutOf);
+	if (!fold) {
+		fold = {
+			start: () => new Map(),
+			add(cut, entry, end, branch) {
+				const from = cutOf(entry)?.from;
+				if (from === undefined) return;
+				const { at, replies } = branchFacts(branch);
+				const start = at.get(from);
+				if (start === undefined) return;
+				for (let next = firstFrom(replies, start + 1); next < replies.length && replies[next].index < end; next++) if (!cut.has(replies[next].key)) cut.set(replies[next].key, end);
+			},
+		};
+		cutFolds.set(cutOf, fold);
+	}
+	return fold;
+}
+
+export interface CutReplies {
+	/** Whether the line before the reply with this key is out. */
+	has: (key: string) => boolean;
+	/** The same as the branch stood once it held the entry at `index`. */
+	hadAt: (key: string, index: number) => boolean;
+}
+
+/** Which replies' lines are out: each stamp's cut takes those between the entry it names and itself. `pending`: the cut of the call being made. `cutOf`: one function, not a new one each time. */
+export function cutReplies(branch: readonly CutEntry[], cutOf: CutOf, pending: string | null = null): CutReplies {
+	const cut = folded(branch, cutFold(cutOf));
+	const { at, byKey } = branchFacts(branch);
+	const start = pending === null ? undefined : at.get(pending);
+	return {
+		has: (key) => cut.has(key) || (start !== undefined && (byKey.get(key)?.some((index) => index > start) ?? false)),
+		hadAt: (key, index) => (cut.get(key) ?? Number.POSITIVE_INFINITY) <= index,
 	};
-	branch.forEach((entry, index) => {
-		const from = cutOf(entry)?.from;
-		if (from !== undefined) cut(from, index);
-	});
-	if (pending !== null) cut(pending, branch.length);
-	return out;
 }

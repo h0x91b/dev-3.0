@@ -1140,6 +1140,20 @@ describe("task.agentHook", () => {
 		expect(push.mock.calls.filter(([name]) => name === "cliAttention")).toHaveLength(1);
 	});
 
+	it("still names the approval reply when the board refuses the move", async () => {
+		const project = makeProject();
+		const task = makeTask({ status: "in-progress" });
+		mockAtomicHookUpdate(project, task);
+		vi.mocked(moveTask).mockRejectedValueOnce(new Error("board locked"));
+
+		const response = await handleRequest(makeRequest("task.agentHook", {
+			taskId: task.id, projectId: project.id, sessionId: "locked-hold", event: "Stop", approvalHold: "Approved 0123456789ab",
+		}));
+
+		expect(response.ok).toBe(false);
+		expect(notifyFromCliDesktop).toHaveBeenCalledTimes(1);
+	});
+
 	it("leaves the badge to the lifecycle machine for a plain permission request", async () => {
 		const project = makeProject();
 		const task = makeTask({ status: "in-progress" });
@@ -1484,6 +1498,18 @@ describe("task.claudeStopFailure", () => {
 		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions", skipQuestionsBadge: true, usageLimit: expect.any(Object) }));
 		expect(pushCliAttention).not.toHaveBeenCalled(); // not suppressed → pushed live
 		expect(notifyFromCliDesktop).toHaveBeenCalledWith(expect.objectContaining({ body: LIMIT_MESSAGE }));
+	});
+
+	it("still tells the user of the failure when the board refuses the move", async () => {
+		const project = makeProject();
+		const task = makeTask({ status: "in-progress" });
+		stub(project, task);
+		vi.mocked(moveTask).mockRejectedValueOnce(new Error("board locked"));
+
+		const response = await handleRequest(makeRequest("task.claudeStopFailure", { taskId: task.id, projectId: project.id, error: "server_error" }));
+
+		expect(response.ok).toBe(false);
+		expect(notifyFromCliDesktop).toHaveBeenCalledTimes(1);
 	});
 
 	it("checks the error details when the last reply has no limit sentence", async () => {

@@ -503,7 +503,7 @@ function AgentConfigPicker({
 	const unavailableModels = useUnavailableModels(storedAgent, catalogAccountId);
 	// Provider → Model → Mode cascade: group the flat presets by model (UI-only;
 	// the leaf is still a plain configId).
-	const groups = buildPickerGroups(selectedAgent, unavailableModels);
+	const groups = buildPickerGroups(selectedAgent, unavailableModels, { keepConfigIds: [configId], pxpipeProxyEnabled });
 	// Group labels the account cannot use, with why, so the Model row can disable
 	// + caption them and the disabled-click handler can explain it.
 	const unavailableByLabel = new Map(
@@ -622,7 +622,7 @@ function AgentConfigPicker({
 		}
 		// Switching Model keeps the current Mode *kind* when the new group has it
 		// (bible §1.0 lazy-human), else falls back to its default.
-		const group = buildPickerGroups(selectedAgent).find((g) => g.label === groupLabel);
+		const group = groups.find((g) => g.label === groupLabel);
 		if (!group) return;
 		appliedFavorite.current = null;
 		const prev = (selectedAgent && findAgentConfig(selectedAgent, configId)) ?? null;

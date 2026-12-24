@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { DEV3_AGENT_ID } from "../../../shared/dev3-agent";
 import { harnessConversationKey } from "../../../shared/harness-chats";
@@ -15,7 +15,7 @@ import { SESSION_PANEL_ID } from "../../task-panels/session-panel";
 import TaskPanelInstances from "../../task-panels/TaskPanelInstances";
 import { installImmediateIntersectionObserver } from "../../test-utils/immediate-intersection";
 import TaskWorkspacePane from "../TaskWorkspacePane";
-import { setFileExplorerMode } from "../../file-explorer-prefs";
+import { FILE_EXPLORER_DEFAULT_WIDTH, setFileExplorerMode, setFileExplorerWidth } from "../../file-explorer-prefs";
 import { subscribeTaskTerminalFocus } from "../../terminal-focus-request";
 import { notifyTmuxWindowsChanged } from "../../terminal-window-nav";
 import { pasteTargetKind, requestTerminalPaste } from "../../terminal-paste-request";
@@ -137,11 +137,8 @@ it("keeps tmux mounted and restores separate drafts and Session docks, independe
 	expect(terminal.closest("[inert]")).toBeTruthy();
 	expect(activeDockKey(task.id)).toBe(first);
 	expect(getTaskDock(first).open).toContain(SESSION_PANEL_ID);
-	expect(screen.queryByTestId("session-panel")).toBeNull();
-	await user.click(screen.getByTestId("task-dock-show"));
-	expect(screen.getByTestId("task-dock")).toHaveAttribute("data-drawer");
+	expect(screen.getByTestId("task-dock")).not.toHaveAttribute("data-drawer");
 	expect(screen.getByTestId("session-panel")).toBeInTheDocument();
-	await user.click(screen.getByTestId("task-dock-hide"));
 	await user.click(screen.getByRole("tab", { name: "dev3 Agent 2" }));
 	expect(await composer()).toHaveValue("");
 	await user.type(await composer(), "second draft");
@@ -346,7 +343,10 @@ it("ignores a removed chat and falls back to the original terminal when the harn
 	expect(screen.getByTestId("tmux").closest("[inert]")).toBeNull();
 });
 
-const tabNames = () => screen.getAllByRole("tab").map((tab) => tab.textContent);
+/** The one row, never a task panel's tab list. */
+const row = () => screen.queryByRole("tablist", { name: "Agents and terminals" });
+const rowTabs = () => within(row()!).getAllByRole("tab");
+const tabNames = () => rowTabs().map((tab) => tab.textContent);
 
 describe("a chat that took over from the terminal", () => {
 	const migrated = { ...task, primaryChatId: "second" };
@@ -513,6 +513,25 @@ describe("the file explorer beside the terminal and its chats", () => {
 		expect(screen.getAllByTestId("explorer-tree")).toHaveLength(1);
 	});
 
+	it("leaves a chat tab its room beside a wide saved dock", async () => {
+		const measured = HTMLElement.prototype.getBoundingClientRect;
+		const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+			return this.hasAttribute("data-task-workspace") ? new DOMRect(0, 0, 1400, 800) : measured.call(this);
+		});
+		localStorage.setItem("dev3-conversation-dock-width", "800");
+		act(() => setFileExplorerWidth(400));
+		try {
+			mount();
+			await userEvent.setup().click(await screen.findByRole("tab", { name: "dev3 Agent 1" }));
+			await composer();
+			expect(screen.getByTestId("task-dock").style.width).toBe("440px");
+		} finally {
+			rect.mockRestore();
+			localStorage.removeItem("dev3-conversation-dock-width");
+			act(() => setFileExplorerWidth(FILE_EXPLORER_DEFAULT_WIDTH));
+		}
+	});
+
 	it("keeps the explorer, without yazi, once the terminal of a migrated task ended", async () => {
 		mount(migrated);
 		await screen.findByRole("tab", { name: "Terminal", selected: true });
@@ -538,10 +557,8 @@ function windowsAre(list: TmuxWindowEntry[]) {
 }
 
 const reread = () => act(async () => { notifyTmuxWindowsChanged(task.id); });
-const tabLabels = () => screen.getAllByRole("tab").map((tab) => tab.getAttribute("aria-label") ?? tab.textContent);
+const tabLabels = () => rowTabs().map((tab) => tab.getAttribute("aria-label") ?? tab.textContent);
 const windowTab = (name: string | RegExp) => screen.getByRole("tab", { name });
-/** The one row, never a task panel's tab list. */
-const row = () => screen.queryByRole("tablist", { name: "Agents and terminals" });
 /** The row's controls in document order: tab labels, "|" for the divider, "+". */
 const rowOrder = () => [...row()!.parentElement!.querySelectorAll('[role="tab"], [data-tab-divider], [data-window-new]')]
 	.map((el) => el.hasAttribute("data-tab-divider") ? "|" : el.hasAttribute("data-window-new") ? "+" : el.getAttribute("aria-label") ?? el.textContent);
@@ -638,7 +655,7 @@ describe("one row for chats and tmux windows", () => {
 		windowsAre([win(1, "zsh", { home: true, active: true, panes: 3 })]);
 		mount(migrated);
 		await screen.findByRole("tab", { name: "zsh, 3 panes" });
-		expect(screen.getAllByRole("tab")).toHaveLength(3);
+		expect(rowTabs()).toHaveLength(3);
 	});
 
 	it("dots any window that printed or rang while a chat is on screen, the active and home one too", async () => {
@@ -925,7 +942,7 @@ describe("one row for chats and tmux windows", () => {
 		windowsAre(two());
 		mount(migrated);
 		await screen.findByRole("tab", { name: "Carbon" });
-		expect(screen.getAllByRole("tab").filter((tab) => tab.tabIndex === 0)).toEqual([windowTab("dev3 Agent 2 Primary")]);
+		expect(rowTabs().filter((tab) => tab.tabIndex === 0)).toEqual([windowTab("dev3 Agent 2 Primary")]);
 		windowTab("dev3 Agent 1").focus();
 		await user.keyboard("{F2}{Delete}");
 		expect(screen.queryByRole("textbox", { name: /Window name/ })).toBeNull();

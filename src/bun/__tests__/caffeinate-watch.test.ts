@@ -25,7 +25,7 @@ vi.mock("../logger", () => ({
 	createLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() }),
 }));
 
-import { startSleepInhibitWatch, stopSleepInhibitWatch, shutdownCaffeinate, isCaffeinateRunning } from "../caffeinate";
+import { startSleepInhibitWatch, shutdownCaffeinate, isCaffeinateRunning } from "../caffeinate";
 import { loadSettingsSync } from "../settings";
 
 const mockSettings = vi.mocked(loadSettingsSync);
@@ -112,13 +112,5 @@ describe("sleep-inhibit watch", () => {
 		resolveReader(() => true);
 		await vi.advanceTimersByTimeAsync(60_000);
 		expect(procs).toHaveLength(1);
-	});
-
-	it("stopping the watch leaves a running inhibit process alone", async () => {
-		startSleepInhibitWatch(remoteOff);
-		await vi.advanceTimersByTimeAsync(0);
-		stopSleepInhibitWatch();
-		expect(procs[0].kill).not.toHaveBeenCalled();
-		expect(isCaffeinateRunning()).toBe(true);
 	});
 });

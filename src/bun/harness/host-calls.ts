@@ -16,14 +16,20 @@ export class HostCalls<Call, Reply> {
 		private readonly lost: (error: string) => Reply,
 		/** Absent: the host decides how long a call may take. */
 		private readonly timeoutMs?: number,
+		private readonly cancel?: (call: Omit<HostCall<Call>, "call">) => void,
 	) {}
 
-	call(runId: string, call: Call): Promise<Reply> {
+	/** `signal`: once it aborts, `cancel` tells the host, whose reply still settles the call. */
+	call(runId: string, call: Call, signal?: AbortSignal): Promise<Reply> {
 		const callId = `${runId}:${this.prefix}:${++this.next}`;
 		return new Promise((resolve) => {
 			const timer = this.timeoutMs === undefined ? undefined : setTimeout(() => this.settle(callId, this.lost("dev3 did not answer in time")), this.timeoutMs);
 			this.pending.set(callId, { runId, resolve, timer });
 			this.post({ runId, callId, call });
+			if (!signal || !this.cancel) return;
+			const stop = () => this.pending.has(callId) && this.cancel?.({ runId, callId });
+			if (signal.aborted) stop();
+			else signal.addEventListener("abort", stop, { once: true });
 		});
 	}
 

@@ -19,6 +19,7 @@ import {
 import type { HarnessModelOption } from "../../shared/harness-conversation";
 import type { TFunction, TranslationKey } from "../i18n";
 import { useLocale, useT } from "../i18n";
+import { OPEN_SETTINGS_SECTION_EVENT, type OpenSettingsSectionDetail } from "../state";
 import { overlayKit } from "../ui-kit/usePopover";
 import { formatTokens } from "./composer-commands";
 import { formatExact, limitRanges, mergeLimits } from "./context-limits";
@@ -202,6 +203,18 @@ export function HarnessContextLimits({ budgets, model, contextTokens, running, o
 					</p>
 				)}
 				{dirty && !valid && <p className="font-medium text-danger" data-testid="harness-limits-invalid">{t("harness.limitsInvalid", { tokens: exact(MIN_COMPACT_BUDGET) })}</p>}
+				{model.context.saved && !activeBudget(budgets) && !dirty && (
+					<p data-testid="harness-limits-saved">
+						{t("harness.limitsFromAccount")}{" "}
+						<button
+							type="button"
+							onClick={() => window.dispatchEvent(new CustomEvent<OpenSettingsSectionDetail>(OPEN_SETTINGS_SECTION_EVENT, { detail: { section: "accounts" } }))}
+							className="!inline !w-auto !min-h-0 !p-0 !text-xs !text-accent underline underline-offset-2 hover:!bg-transparent hover:!text-accent-emphasis"
+						>
+							{t("harness.openAccounts")}
+						</button>
+					</p>
+				)}
 				{model.context.pi.off && <p data-testid="harness-limits-pi-off">{t("harness.limitsPiOff")}</p>}
 				{!model.context.pi.off && model.context.pi.reserve !== null && !activeBudget(budgets) && !dirty && acting.compactAt !== null && <p data-testid="harness-limits-pi">{t("harness.limitsPiDecides", { tokens: exact(acting.compactAt) })}</p>}
 				{dirty && shown.compact > model.context.standard.compact && <p data-testid="harness-limits-larger">{t("harness.limitsLarger")}</p>}

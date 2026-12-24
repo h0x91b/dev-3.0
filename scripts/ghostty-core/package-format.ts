@@ -280,7 +280,7 @@ export function verifyInstalledFiles(directory: string, archive: Buffer): void {
 	const installed: string[] = [];
 	function collect(relative: string): void {
 		for (const entry of readdirSync(join(directory, relative), { withFileTypes: true })) {
-			if (!relative && /^\.bun-tag-[a-f0-9]+$/.test(entry.name)) continue;
+			if (!relative && /^\.bun-tag(-[a-f0-9]+)?$/.test(entry.name)) continue;
 			const path = relative ? `${relative}/${entry.name}` : entry.name;
 			if (entry.isDirectory()) collect(path);
 			else installed.push(path);

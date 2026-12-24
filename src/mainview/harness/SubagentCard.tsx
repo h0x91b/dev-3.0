@@ -2,6 +2,9 @@ import { HarnessIcon } from "./HarnessIcon";
 import { Fragment, memo, useCallback, useContext, useEffect, useId, useState } from "react";
 import { ToolAbortRunContext } from "./AbortToolButton";
 import { SUBAGENT_TOOL } from "../../shared/harness-conversation";
+import { harnessOwnerTaskId } from "../../shared/harness-chats";
+import { plainRefs } from "../../shared/task-refs";
+import { TaskRefText } from "../components/TaskRefText";
 import { visibleApprovalText } from "../../shared/visible-text";
 import type { HarnessActiveSubagent, HarnessBlock, HarnessSubagentPart, HarnessSubagentState, HarnessSubagentTranscript, HarnessSubagentUsage, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import { type TranslationKey, useLocale, useT } from "../i18n";
@@ -237,7 +240,7 @@ function SubagentHeadline({ view, trailing, facts = true }: { view: SubagentView
 			<span className={`flex min-w-0 items-center gap-2 ${facts ? "max-w-[60%] flex-none max-sm:max-w-none max-sm:flex-1" : "flex-1"}`}>
 				<HarnessIcon name="bot" className="size-3.5 shrink-0 text-agent" />
 				<span className={facts ? "shrink-0 rounded-full bg-agent/15 px-2 py-px text-micro font-semibold text-agent max-sm:sr-only" : "sr-only"}>{t("harnessSubagent.kind")}</span>
-				<span className="min-w-0 flex-1 truncate text-sm font-semibold text-fg" data-testid="harness-subagent-label">{label}</span>
+				<span className="min-w-0 flex-1 truncate text-sm font-semibold text-fg" data-testid="harness-subagent-label">{plainRefs(label)}</span>
 			</span>
 			{/* Verdict, facts and the open mark stay together at the end edge, whatever the facts hold. */}
 			<span className="ms-auto flex min-w-0 items-center gap-2 max-sm:shrink-0" data-testid="harness-subagent-trailing">
@@ -295,7 +298,7 @@ function SubagentBody({ view, projectId, taskId, fill = false, showFailure = tru
 			{task && (
 				<div className="min-w-0">
 					<h4 className="text-xs font-medium text-fg-3">{t("harnessSubagent.task")}</h4>
-					<p className={`mt-1 ${taskBox} whitespace-pre-wrap break-words text-xs leading-relaxed text-fg-2`} data-testid="harness-subagent-task">{task}</p>
+					<p className={`mt-1 ${taskBox} whitespace-pre-wrap break-words text-xs leading-relaxed text-fg-2`} data-testid="harness-subagent-task"><TaskRefText text={task} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} /></p>
 				</div>
 			)}
 			<SubagentFacts view={view} />
@@ -360,7 +363,7 @@ export function SubagentDetail({ fill = true, ...props }: SubagentCardProps & { 
 }
 
 /** Where a `subagent` call started its child: a line, not a card. The child shows above the message box, then as its result. */
-export function SubagentLaunch({ result, args, state }: Pick<ToolCardProps, "result" | "args" | "state">) {
+export function SubagentLaunch({ result, args, state, projectId, taskId }: Pick<ToolCardProps, "result" | "args" | "state" | "projectId" | "taskId">) {
 	const t = useT();
 	const started = result?.subagentStarted;
 	const label = started?.label ?? (typeof args.label === "string" ? args.label : "");
@@ -368,7 +371,7 @@ export function SubagentLaunch({ result, args, state }: Pick<ToolCardProps, "res
 		<p className="flex min-h-5 min-w-0 items-center gap-2 text-xs text-fg-3" data-testid="harness-subagent-launch" data-subagent-id={started?.subagentId} data-state={state}>
 			<HarnessIcon name="bot" className="size-3.5 shrink-0 text-agent" />
 			<span className="shrink-0">{t(started ? "harnessSubagent.started" : "harnessSubagent.starting")}</span>
-			<span className="min-w-0 truncate font-medium text-fg-2" title={label || undefined}>{visibleApprovalText(label)}</span>
+			<span className="min-w-0 truncate font-medium text-fg-2" title={plainRefs(label) || undefined}><TaskRefText text={visibleApprovalText(label)} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} /></span>
 		</p>
 	);
 }

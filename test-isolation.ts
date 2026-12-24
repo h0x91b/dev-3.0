@@ -111,7 +111,10 @@ export const AGENT_STORE_ENV = ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "GEMINI_CLI_H
  * suite and PID also isolate concurrently repeated runs in one worktree.
  */
 export function configureTestIsolation(suite: string, worktreeRoot = process.cwd()): string {
-	const originalTempRoot = tmpdir();
+	// Vitest loads the config again for each entry of `projects`, when TMPDIR already points into the sandbox.
+	const ownPath = deriveTestRunRoot(worktreeRoot, suite, process.pid, "");
+	const configured = process.env.DEV3_TEST_ROOT;
+	const originalTempRoot = configured?.endsWith(join("/", ownPath)) ? configured.slice(0, -ownPath.length - 1) : tmpdir();
 	const root = deriveTestRunRoot(worktreeRoot, suite, process.pid, originalTempRoot);
 	const socketRoot = deriveTestSocketRoot(worktreeRoot, suite, process.pid, originalTempRoot);
 	const home = join(root, "home");

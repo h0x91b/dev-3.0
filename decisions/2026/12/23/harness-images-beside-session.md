@@ -18,6 +18,7 @@ pi stores images as base64 inside the session file. One coordinator's file reach
 - **pi's write step** (`_persist`, not public) is wrapped on the session object. A pi without it fails the turn loudly instead of writing base64 again.
 - **Host readers** go through `parseLine`, `textOf`, `readUserMessageImage`, `readChatImages` and the conversation search.
 - **Existing chats** convert in place at the start of their next turn, under the task's run lock: images first (fsynced), then a new file with every other line byte for byte, then one rename. Any failure keeps the old file and the next turn tries again. A planned restart and a crash continuation skip it, since both check the file's identity.
+- **Copies of context edits go too.** A `context_edit` or `context_fold` result kept its whole plan in `details.drafts`, though pi writes every edit as an entry of its own. The stored list is now empty (it stays a list: `meter.ts` knows an accepted edit by it). 10 MB of the 207 MB session.
 - **Stays inline:** base64 under 4,096 characters, and base64 that would not encode back to the same text.
 
 ## Risks
@@ -31,4 +32,5 @@ pi stores images as base64 inside the session file. One coordinator's file reach
 - **A reference inside `data`:** an older dev3 would send it to the provider as a broken image.
 - **Convert every chat at startup:** a mass rewrite the user did not wait for, against the on-disk rules.
 - **Convert only new images:** existing chats would stay as large as they are.
-- **Only split the history:** does nothing for images still in context. It is still needed for the rest of the growth.
+- **Only split the history:** does nothing for images still in context.
+- **Split it as well, leaving out what the model no longer sees:** not done here. The meter, the skills, on-demand tools and image refusals replay the whole branch, so dropping entries changes what they say unless each writes a checkpoint first. With images and copies gone, opening that session takes about 150 ms of CPU instead of 350.

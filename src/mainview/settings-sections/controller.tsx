@@ -831,13 +831,6 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		[persistSettingChange],
 	);
 
-	const handleLeanProtocolToggle = useCallback(
-		(enabled: boolean) => {
-			persistSettingChange({ leanAgentProtocol: enabled });
-		},
-		[persistSettingChange],
-	);
-
 	const handleHarnessResponseStyleChange = useCallback(
 		(level: HarnessResponseStyle) => {
 			persistSettingChange({ harnessResponseStyle: level });
@@ -1030,9 +1023,14 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		[agents, persistSettingChange],
 	);
 
+	// Same split: `coordinatorAgentId` stays the terminal pick, `coordinatorLaunchAgentId` marks what was picked last.
 	const handleCoordinatorDefaultChange = useCallback(
 		(agentId: string, configId: string | null) => {
-			persistSettingChange({ coordinatorAgentId: agentId, coordinatorConfigId: configId ?? undefined });
+			if (agentId === DEV3_AGENT_ID) {
+				persistSettingChange({ coordinatorLaunchAgentId: DEV3_AGENT_ID, coordinatorLaunchConfigId: configId ?? DEV3_MODE_NEVER_ASK });
+				return;
+			}
+			persistSettingChange({ coordinatorAgentId: agentId, coordinatorConfigId: configId ?? undefined, coordinatorLaunchAgentId: agentId, coordinatorLaunchConfigId: undefined });
 		},
 		[persistSettingChange],
 	);
@@ -1146,7 +1144,6 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		handleFocusModeToggle,
 		handleFreezeDiagnosticsToggle,
 		handleInstallDev3Cli,
-		handleLeanProtocolToggle,
 		handleHarnessResponseStyleChange,
 		handleHarnessAutoCopyToggle,
 		handleLogRetentionChange,

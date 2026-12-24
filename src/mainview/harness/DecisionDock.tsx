@@ -3,7 +3,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, 
 import { useT } from "../i18n";
 import { HARNESS_COLUMN } from "./column";
 
-/** One decision the agent waits on: a parked batch (`approval`), who does its subagents' work (`subagents`) or a question (`question:<id>`). */
+/** One decision the agent waits on: a parked batch (`approval`), who does its subagents' work (`subagents`), who pays (`payment`) or a question (`question:<id>`). */
 export interface DockedDecision {
 	key: string;
 	label: string;
@@ -14,6 +14,7 @@ export interface DockedDecision {
 
 export const APPROVAL_DECISION = "approval";
 export const SUBAGENT_SETUP_DECISION = "subagents";
+export const PAYMENT_DECISION = "payment";
 export const questionDecision = (id: string): string => `question:${id}`;
 
 /** Lets a card focused from the keyboard keep its ring, which `tabindex="-1"` otherwise drops. */
@@ -30,7 +31,7 @@ export const DOCKED_ACTIONS =
 export const DOCKED_EYEBROW = "text-micro font-semibold uppercase tracking-[0.07em] text-warning-strong";
 
 export function DecisionIcon({ decisionKey, className = "size-3.5" }: { decisionKey: string; className?: string }) {
-	return <HarnessIcon name={decisionKey === APPROVAL_DECISION ? "lock-keyhole" : decisionKey === SUBAGENT_SETUP_DECISION ? "bot" : "askBubble"} className={className} />;
+	return <HarnessIcon name={decisionKey === APPROVAL_DECISION ? "lock-keyhole" : decisionKey === SUBAGENT_SETUP_DECISION ? "bot" : decisionKey === PAYMENT_DECISION ? "key" : "askBubble"} className={className} />;
 }
 
 const shows = new Map<string, (key: string | null) => boolean>();

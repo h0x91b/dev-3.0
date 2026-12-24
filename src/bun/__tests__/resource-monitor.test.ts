@@ -24,7 +24,7 @@ vi.mock("../logger", () => ({
 
 vi.mock("../caffeinate", () => ({
 	startSleepInhibitWatch: vi.fn(),
-	stopSleepInhibitWatch: vi.fn(),
+	shutdownCaffeinate: vi.fn(),
 }));
 
 // The poller must not know which platform it is on — the probe is the seam, and
@@ -76,7 +76,7 @@ import { spawn } from "../spawn";
 import { getAllSessionPanePids, clearProcessInfoCache, setNativePaneRecordsReader } from "../port-scanner";
 import { probeMemoryFacts } from "../system-memory-probe";
 import { loadProjects, loadTasksUnfiltered } from "../data";
-import { startSleepInhibitWatch, stopSleepInhibitWatch } from "../caffeinate";
+import { shutdownCaffeinate, startSleepInhibitWatch } from "../caffeinate";
 import type { MemoryFacts } from "../system-memory";
 
 const mockSpawn = spawn as unknown as ReturnType<typeof vi.fn>;
@@ -792,7 +792,7 @@ describe("resource-monitor stalled poll", () => {
 		startResourceMonitor(vi.fn());
 		expect(startSleepInhibitWatch).toHaveBeenCalledTimes(1);
 		stopResourceMonitor();
-		expect(stopSleepInhibitWatch).toHaveBeenCalled();
+		expect(shutdownCaffeinate).toHaveBeenCalled();
 	});
 });
 

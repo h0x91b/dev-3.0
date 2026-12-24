@@ -3,6 +3,7 @@
  * One reply delegates {@link BATCHES}; planned restarts (an app update) land after the batches in {@link RESTART_AFTER},
  * so it goes on under the same run id in a new process with a new worker. `same-build` runs the same reply unbroken.
  */
+import "./exit-with-parent";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -65,7 +66,7 @@ const started: string[] = [];
 const worker = new HarnessAccountWorker({
 	accountId: task.accountId, agentDir, chunkPath,
 	quickjsWasmPath: join(dirname(chunkPath), "quickjs.wasm"),
-	workerPath: resolve(import.meta.dir, "../../../workers/harness-worker.ts"),
+	workerPath: resolve(import.meta.dir, "loopback-worker.ts"),
 });
 const deps: ConversationDeps = {
 	restartGate: gate, dev3Home,
@@ -108,7 +109,11 @@ else {
 
 // Their results come after the reply that started them, each with a turn of its own if need be.
 const untold = () => { const { children, notices } = subagentState(readLedger(dir)); return notices.length + children.filter((child) => !child.end).length; };
-while (!restarts && (untold() > 0 || gate.working() > 0)) await Bun.sleep(20);
+const deadline = performance.now() + 120_000;
+while (!restarts && (untold() > 0 || gate.working() > 0)) {
+	if (performance.now() > deadline) throw new Error("the subagents' results never came back");
+	await Bun.sleep(20);
+}
 
 const session = findHarnessSessionFile(dir, harnessSessionId(task.id, readLedger(dir)));
 const stored = readFileSync(session!, "utf8");

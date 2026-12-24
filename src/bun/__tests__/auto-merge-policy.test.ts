@@ -25,7 +25,6 @@ async function shippedBodies(platform: NodeJS.Platform): Promise<Array<[string, 
 	return MODES.flatMap((mode) => [
 		...FAMILIES.flatMap((family): Array<[string, string]> => [
 			[`${family} ${mode}`, skill.skillBodyFor(family, mode)],
-			[`${family} lean ${mode}`, skill.leanSkillBodyFor(family, mode)],
 		]),
 		[`harness ${mode}`, skill.harnessSkillBodyFor(mode)] as [string, string],
 	]);
@@ -34,7 +33,7 @@ async function shippedBodies(platform: NodeJS.Platform): Promise<Array<[string, 
 describe("auto-merge policy in the shipped protocol", () => {
 	it.each(["darwin", "win32"] as const)("every body on %s arms it on an explicit word only, with the guarded fallback", async (platform) => {
 		const bodies = await shippedBodies(platform);
-		expect(bodies).toHaveLength(26);
+		expect(bodies).toHaveLength(14);
 		for (const [name, body] of bodies) {
 			expect(body, name).toContain("explicit word to ship or merge this work**, for this PR only");
 			expect(body, name).toContain('"open a PR" or "push" is not it, and a hold (leave open, draft, manual, review) wins');

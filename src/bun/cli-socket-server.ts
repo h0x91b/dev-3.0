@@ -1,9 +1,10 @@
 import { existsSync, readdirSync, unlinkSync, mkdirSync } from "node:fs";
-import { CLI_FAILURE_WORKTREE_HALF_REMOVED, type CliRequest, type CliResponse } from "../shared/types";
+import { CLI_FAILURE_COMPLETION_TOO_EARLY, CLI_FAILURE_WORKTREE_HALF_REMOVED, type CliRequest, type CliResponse } from "../shared/types";
 import { socketMetaPathFor } from "../shared/socket-meta";
 import { isCliEndpointHandle } from "../shared/cli-endpoint";
 import { setClaudeInboxEndpoint } from "./claude-inbox";
 import { DEV3_HOME } from "./paths";
+import { logCodeError } from "./handler-code-errors";
 import { cliTransportFor, startCliListener } from "./cli-listener";
 import { agentHandlers } from "./cli-socket/agent-commands";
 import { automationHandlers } from "./cli-socket/automation-commands";
@@ -106,12 +107,13 @@ export async function handleRequest(req: CliRequest, signal?: AbortSignal): Prom
 		const result = await handler(await withQualifiedTaskRef(req.params), { signal });
 		return { id: req.id, ok: true, data: result };
 	} catch (err) {
+		logCodeError(req.method, err);
 		const reason = (err as { cliReason?: unknown } | null)?.cliReason;
 		return {
 			id: req.id,
 			ok: false,
 			error: String(err instanceof Error ? err.message : err),
-			...(reason === CLI_FAILURE_WORKTREE_HALF_REMOVED ? { reason } : {}),
+			...(reason === CLI_FAILURE_WORKTREE_HALF_REMOVED || reason === CLI_FAILURE_COMPLETION_TOO_EARLY ? { reason } : {}),
 		};
 	}
 }

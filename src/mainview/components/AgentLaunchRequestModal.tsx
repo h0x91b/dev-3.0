@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { renderTaskLinks, taskLinkSlot, taskTitleSlot } from "./TaskSeqLink";
 import { findAgentConfig } from "../../shared/agent-live-models";
+import { coordinatorDev3Default } from "../../shared/coordinator-launch";
 import { DEV3_AGENT_ID, launchDefault, parseDev3ConfigId, savedDev3Config, withoutDev3Agent } from "../../shared/dev3-agent";
 import { useDev3LaunchBlocked } from "../harness/use-dev3-launch";
 import type { AgentCheckResult, AgentLaunchChoice, AgentLaunchRequest, CodingAgent, GlobalSettings, LaunchVariant, TaskPriority } from "../../shared/types";
@@ -271,6 +272,12 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 		updateVariants((prev) => prev.filter((_, i) => i !== index));
 	}
 
+	/** Another variant of a coordinator starts where the first one was proposed: on the Coordinator agent setting. */
+	function addedVariant(settings: GlobalSettings): LaunchVariant {
+		const { coordinator, suggested } = request;
+		return coordinator && suggested && agents.some((agent) => agent.id === suggested.agentId) ? { agentId: suggested.agentId, configId: suggested.configId } : defaultVariant(agents, settings);
+	}
+
 	const handleToggleFavorite = useToggleFavorite(setGlobalSettings);
 
 	// Variants may run different harnesses, so "not installed" is a property of the
@@ -509,7 +516,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 										agents={agents}
 										agentId={variant.agentId}
 										configId={variant.configId}
-										dev3StartConfigId={request.foreignCode ? savedDev3Config(globalSettings) : undefined}
+										dev3StartConfigId={request.coordinator ? coordinatorDev3Default(globalSettings, request.foreignCode) : request.foreignCode ? savedDev3Config(globalSettings) : undefined}
 										agentAvailability={agentAvailability}
 										onChange={(next) => updateVariants((prev) =>
 											prev.map((v, i) => (i === index ? { ...v, ...next } : v)),
@@ -569,7 +576,7 @@ function AgentLaunchRequestModal({ request, onRespond }: AgentLaunchRequestModal
 									type="button"
 									data-testid="agent-launch-add-variant"
 									data-row-add
-									onClick={() => updateVariants([...variants, defaultVariant(agents, globalSettings)])}
+									onClick={() => updateVariants([...variants, addedVariant(globalSettings)])}
 									disabled={launching}
 									className={`text-accent hover:text-accent-emphasis text-sm font-medium disabled:opacity-50 ${pressFeedback}`}
 								>

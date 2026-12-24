@@ -1,5 +1,7 @@
 # Context limits in tokens: one set for every dev3 chat, with an exception per chat
 
+> Superseded in part on 2026-12-24 by `decisions/2026/12/24/claude-context-limits-in-tokens.md`: without a set, Claude on a 1M window runs 100k / 550k / 600k / 1M, so its requests are no longer byte-identical to before.
+
 ## Context
 
 GPT-6.3 Astra on ChatGPT runs fixed numbers (`chatgpt-astra-token-window`), and Settings holds percents per account and model. The user wanted to change the four points where they pick the model: cleanup target, cleanup start, compaction, and the most one request may hold.

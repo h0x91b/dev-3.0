@@ -1,5 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { HarnessActiveSubagent } from "../../shared/harness-conversation";
+import { harnessOwnerTaskId } from "../../shared/harness-chats";
+import { plainRefs } from "../../shared/task-refs";
+import { TaskRefText } from "../components/TaskRefText";
 import { useT } from "../i18n";
 import { HARNESS_COLUMN } from "./column";
 import { HarnessIcon } from "./HarnessIcon";
@@ -32,7 +35,7 @@ function SubagentRow({ child, projectId, taskId, open, onToggle }: { child: Harn
 				<SubagentStateMark state={state} />
 				{/* One line; in a narrow pane the role and status go under the task. */}
 				<div className="flex min-w-0 flex-1 flex-col [@container(min-width:34rem)]:flex-row [@container(min-width:34rem)]:items-center [@container(min-width:34rem)]:gap-2">
-					<span className="min-w-0 truncate text-xs font-semibold text-fg [@container(min-width:34rem)]:order-2 [@container(min-width:34rem)]:flex-1" title={label} data-testid="harness-active-label">{label}</span>
+					<span className="min-w-0 truncate text-xs font-semibold text-fg [@container(min-width:34rem)]:order-2 [@container(min-width:34rem)]:flex-1" title={plainRefs(label)} data-testid="harness-active-label"><TaskRefText text={label} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} /></span>
 					<span className="flex min-w-0 items-center gap-1.5 text-micro [@container(min-width:34rem)]:contents">
 						<span className="shrink-0 text-agent [@container(min-width:34rem)]:order-1 [@container(min-width:34rem)]:rounded-full [@container(min-width:34rem)]:bg-agent/15 [@container(min-width:34rem)]:px-2 [@container(min-width:34rem)]:py-px [@container(min-width:34rem)]:font-semibold" data-testid="harness-active-role">{t(ROLE_NAME[role])}</span>
 						<span aria-hidden="true" className="text-fg-muted [@container(min-width:34rem)]:hidden">·</span>
@@ -44,7 +47,7 @@ function SubagentRow({ child, projectId, taskId, open, onToggle }: { child: Harn
 				<button
 					type="button"
 					className={SMALL_ACTION}
-					aria-label={t("harnessSubagent.detailsLabel", { label })}
+					aria-label={t("harnessSubagent.detailsLabel", { label: plainRefs(label) })}
 					aria-expanded={asTab ? undefined : shown}
 					aria-current={inFront || undefined}
 					title={t("harnessSubagent.details")}

@@ -23,8 +23,8 @@ vi.mock("node:worker_threads", () => ({
 		private emit(event: string, value?: unknown) {
 			for (const listener of this.listeners.get(event) ?? []) listener(value);
 		}
-		postMessage(message: { op: string; request?: { runId: string } }) {
-			if (message.op !== "turn" || !message.request) return;
+		postMessage(message: { op: string; request?: { runId: string; prompt: string } }) {
+			if (message.op !== "turn" || !message.request || message.request.prompt === "hang") return;
 			const { runId } = message.request;
 			setTimeout(() =>
 				this.emit("message", {
@@ -215,6 +215,17 @@ describe("harnessAccountWorker", () => {
 		expect(spawned.exits).toBe(exitsBefore + 1);
 	});
 
+	it("gives a new turn another worker while the account's own does not respond", () => {
+		setOwnHarnessEnabled(true);
+		configureHarnessRuntime(appRoot);
+		shipChunk();
+		const silent = harnessAccountWorker(account);
+		vi.spyOn(silent, "notResponding", "get").mockReturnValue(true);
+		const next = harnessAccountWorker(account);
+		expect(next).not.toBe(silent);
+		expect(harnessAccountWorker(account)).toBe(next);
+	});
+
 	it("replaces an account's worker when its agent dir or env changes, and keeps it otherwise", () => {
 		setOwnHarnessEnabled(true);
 		configureHarnessRuntime(appRoot);
@@ -265,5 +276,75 @@ describe("harnessAccountWorker", () => {
 		expect(next).not.toBe(first);
 		await expect(next.runTurn(turn("r2"))).resolves.toMatchObject({ outcome: "settled" });
 		await stopAllHarnessWorkers("test");
+	});
+
+	describe("with several workers", () => {
+		const turn = (runId: string, taskId: string) => ({ runId, taskId, cwd: "/w", sessionDir: "/s", sessionId: taskId, prompt: "go", foreignCode: false, taskEnv: {} });
+		const boot = (policy: Parameters<typeof configureHarnessRuntime>[1] = {}) => {
+			setOwnHarnessEnabled(true);
+			configureHarnessRuntime(appRoot, policy);
+			shipChunk();
+		};
+		afterEach(() => {
+			vi.useRealTimers();
+			return stopAllHarnessWorkers("test");
+		});
+
+		it("holds a worker for a chat until its turn starts", async () => {
+			boot();
+			const one = harnessAccountWorker({ ...account, chat: "one" });
+			expect([one.load, one.liveTurnCount, one.idle]).toEqual([1, 0, false]);
+			expect(harnessAccountWorker({ ...account, chat: "two" })).not.toBe(one);
+			const running = one.runTurn(turn("r1", "one"));
+			expect([one.load, one.liveTurnCount]).toEqual([1, 1]);
+			await running;
+			expect([one.load, one.idle]).toEqual([0, true]);
+		});
+
+		it("forgets a chat whose turn never starts", () => {
+			vi.useFakeTimers();
+			boot({ heartbeatCheckMs: 1e9 });
+			const worker = harnessAccountWorker({ ...account, chat: "one" });
+			vi.advanceTimersByTime(60_000);
+			expect([worker.load, worker.isAlive]).toEqual([0, true]);
+		});
+
+		it("lets a chat it was picked for start after its place went to another account, and then ends", async () => {
+			boot({ maxWorkers: 2 });
+			const [one, two] = ["one", "two"].map((chat) => harnessAccountWorker({ ...account, chat }));
+			harnessAccountWorker({ id: "acc-2", agentDir: "/accounts/acc-2", chat: "three" });
+			expect(liveHarnessWorkerCount()).toBe(3);
+			await expect(one.runTurn(turn("r1", "one"))).resolves.toMatchObject({ outcome: "settled" });
+			await expect(two.runTurn(turn("r2", "two"))).resolves.toMatchObject({ outcome: "settled" });
+			expect(liveHarnessWorkerCount()).toBe(2);
+		});
+
+		it("refuses a chat it was picked for once the account's sign-in changed", async () => {
+			boot();
+			const worker = harnessAccountWorker({ ...account, chat: "one" });
+			retireHarnessAccountWorker(account.id, "signed out");
+			await expect(worker.runTurn(turn("r1", "one"))).resolves.toMatchObject({ outcome: "interrupted", promptSent: false });
+			expect(liveHarnessWorkerCount()).toBe(0);
+		});
+
+		it("ends idle workers after their idle time except the last, and none with a turn", async () => {
+			boot({ idleTimeoutMs: 1_000, maxTurns: 10 });
+			const workers = ["one", "two", "three"].map((chat) => harnessAccountWorker({ ...account, chat }));
+			await Promise.all(workers.slice(0, 2).map((worker, i) => worker.runTurn(turn(`r${i}`, ["one", "two"][i]))));
+			await new Promise((resolve) => setTimeout(resolve, 1_300));
+			expect(workers.map((worker) => worker.isAlive)).toEqual([false, false, true]);
+			await workers[2].runTurn(turn("r3", "three"));
+			await new Promise((resolve) => setTimeout(resolve, 1_300));
+			expect(workers[2].isAlive).toBe(true);
+		});
+
+		it("loses only the chats of the worker that died", async () => {
+			boot();
+			const [one, two] = ["one", "two"].map((chat) => harnessAccountWorker({ ...account, chat }));
+			const [a, b] = [one.runTurn({ ...turn("r1", "one"), prompt: "hang" }), two.runTurn(turn("r2", "two"))];
+			void one.terminate("it stopped responding", "unresponsive-worker");
+			expect((await Promise.all([a, b])).map((result) => result.outcome)).toEqual(["interrupted", "settled"]);
+			expect(harnessAccountWorker({ ...account, chat: "one" })).toBe(two);
+		});
 	});
 });

@@ -9,7 +9,7 @@ import { heapStats } from "bun:jsc";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import { parentPort, workerData } from "node:worker_threads";
-import { AccountFilesRefused, configCommandRefusal, createAccountRuntime, signedInModels, signOutWithoutRuntime } from "../harness/account-dir";
+import { AccountFilesRefused, configCommandRefusal, createAccountRuntime, createExtendedRuntime, signedInModels, signOutWithoutRuntime } from "../harness/account-dir";
 import { type AnthropicCatalogState, anthropicConfirmed, anthropicUnconfirmed, anthropicUnlisted, applyAnthropicCatalog, applyAnthropicFloor } from "../harness/anthropic-catalog";
 import { applyBedrockFloor } from "../harness/bedrock-catalog";
 import { applyChatgptCatalogs, chatgptConfirmed, chatgptUnconfirmed, catalogFailureReason, type ChatgptCatalogState, listedMaxWindow } from "../harness/chatgpt-catalog";
@@ -36,11 +36,13 @@ import { runSignIn, type SignInHandle, type SignInRuntime, signInProviders } fro
 import { type HarnessTurnHandle, type PiModule, startHarnessTurn } from "../harness/turn";
 import type { HarnessAskCall, HarnessAskReply } from "../harness/ask-user";
 import { HostCalls } from "../harness/host-calls";
+import type { HarnessImageGenCall, HarnessImageGenReply } from "../harness/image-gen-tool";
 import { type HarnessOfferCall, type HarnessOfferReply, OFFER_CALL_TIMEOUT_MS } from "../harness/offer-tool";
 import { DISCUSSION_CALL_TIMEOUT_MS, type HarnessDiscussionCall, type HarnessDiscussionReply } from "../harness/discussion-tool";
 import { ConfirmQueue } from "../harness/approvals";
 import type { HarnessSubagentCall, HarnessSubagentReply } from "../harness/subagents";
 import { TaskWatchCalls } from "../harness/task-watch-tool";
+import { inRun, watchWorkerCommands } from "../harness/worker-command-watch";
 import { inheritWorkerEnvInSpawns } from "../harness/worker-spawn-env";
 
 const config = workerData as HarnessWorkerData;
@@ -48,6 +50,14 @@ const live = new Map<string, HarnessTurnHandle>();
 const taskWatchCalls = new TaskWatchCalls((message) => post(message));
 const askCalls = new HostCalls<HarnessAskCall, HarnessAskReply>("ask", (message) => post({ type: "ask-user", ...message }), (error) => ({ ok: false, error }));
 const offerCalls = new HostCalls<HarnessOfferCall, HarnessOfferReply>("offer", (message) => post({ type: "message-offer", ...message }), (error) => ({ ok: false, error }), OFFER_CALL_TIMEOUT_MS);
+/** No timeout of its own: the host's one request has it, and a call given up here could still be charged there. */
+const imageGenCalls = new HostCalls<HarnessImageGenCall, HarnessImageGenReply>(
+	"image",
+	(message) => post({ type: "image-gen", ...message }),
+	(error) => ({ result: { state: "failed", reason: "unknown", sent: true }, text: `No image: ${error}. Do not call image_gen again for it: it may already have counted against the user's limit.` }),
+	undefined,
+	(message) => post({ type: "image-gen-cancel", ...message }),
+);
 const discussionCalls = new HostCalls<HarnessDiscussionCall, HarnessDiscussionReply>("discussion", (message) => post({ type: "discussion", ...message }), (error) => ({ ok: false, error }), DISCUSSION_CALL_TIMEOUT_MS);
 const subagentCalls = new HostCalls<HarnessSubagentCall, HarnessSubagentReply>("subagent", (message) => post({ type: "subagent", ...message }), (error) => ({ ok: false, error }));
 /** One live confirm open at a time across a conversation's runs here: its turn's and its subagents'. */
@@ -60,7 +70,7 @@ let turnsServed = 0;
 /** This account's ChatGPT model lists, shared by its listings and turns (`chatgpt-catalog.ts`). */
 const chatgptCatalog: ChatgptCatalogState = {};
 const anthropicCatalog: AnthropicCatalogState = {};
-const authState = providerAuthState();
+const authState = providerAuthState(config.agentDir);
 const onCatalogError = (error: unknown) => post({ type: "catalog-error", reason: catalogFailureReason(error) });
 let sessionsCreated = 0;
 let sessionsCollected = 0;
@@ -68,17 +78,20 @@ const sessionGone = new FinalizationRegistry<undefined>(() => {
 	sessionsCollected += 1;
 });
 
-// Before pi loads: every spawn pi makes without an env must see this account's env.
-inheritWorkerEnvInSpawns({
+let codeLoads = 0;
+
+// Before pi loads: every spawn pi makes without an env must see this account's env, and the host must hear of it.
+const spawns = {
 	childProcess: createRequire(import.meta.url)("node:child_process"),
 	bun: typeof Bun === "undefined" ? undefined : Bun,
-});
+};
+inheritWorkerEnvInSpawns(spawns, process.env, () => config.syncCommandLimitMs?.[codeLoads > 0 ? "loading" : "usual"]);
+watchWorkerCommands(spawns, (note) => post({ type: "command", ...note }));
 
 function post(message: WorkerToHost): void {
 	parentPort?.postMessage(message);
 }
 
-let codeLoads = 0;
 /** Tells the host before the thread may block on loading code, so silence then is judged by the load window. */
 async function whileLoadingCode<T>(load: () => Promise<T>): Promise<T> {
 	codeLoads += 1;
@@ -133,13 +146,14 @@ async function listModels(): Promise<{ models?: HarnessModelInfo[]; error?: stri
 		return { error: String((error as Error)?.message ?? error) };
 	}
 	try {
-		const runtime = await createAccountRuntime(pi.ModelRuntime, config.agentDir);
-		const auth = catalogAuth(pi, runtime, authState);
-		await Promise.all([
-			applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: true, onError: onCatalogError, auth }),
-			applyAnthropicCatalog(runtime, anthropicCatalog, { onError: onCatalogError, auth }),
-		]);
-		applyBedrockFloor(runtime);
+		const runtime = await createExtendedRuntime(pi.ModelRuntime, config.agentDir, async (runtime) => {
+			const auth = catalogAuth(pi, runtime, authState);
+			await Promise.all([
+				applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: true, onError: onCatalogError, auth }),
+				applyAnthropicCatalog(runtime, anthropicCatalog, { onError: onCatalogError, auth }),
+			]);
+			applyBedrockFloor(runtime);
+		});
 		const available = await runtime.getAvailable();
 		const subscriptions = await subscriptionProviders(() => runtime.listCredentials());
 		const caps = readContextCaps(config.agentDir);
@@ -331,6 +345,10 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		offerCalls.reply(request.callId, request.reply);
 		return;
 	}
+	if (request.op === "image-gen-reply") {
+		imageGenCalls.reply(request.callId, request.reply);
+		return;
+	}
 	if (request.op === "discussion-reply") {
 		discussionCalls.reply(request.callId, request.reply);
 		return;
@@ -341,6 +359,11 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	}
 	if (request.op === "stats") {
 		post({ type: "stats", stats: await collectStats() });
+		return;
+	}
+	if (request.op === "load") {
+		// The turn that needs it tries again and reports why it failed.
+		await whileLoadingCode(loadPi).catch(() => (piModule = null));
 		return;
 	}
 	if (request.op === "models") {
@@ -356,6 +379,18 @@ parentPort?.on("message", async (request: HostToWorker) => {
 			result = { ok: false, error: `pi did not load: ${String((error as Error)?.message ?? error)}`, durationMs: 0 };
 		}
 		post({ type: "mcp-probe", requestId: request.requestId, result });
+		return;
+	}
+	if (request.op === "renew-sign-in") {
+		let ready = false;
+		try {
+			const pi = await whileLoadingCode(loadPi);
+			const runtime = await createAccountRuntime(pi.ModelRuntime, config.agentDir, { refreshOnCreate: false });
+			ready = await catalogAuth(pi, runtime, authState).ready(request.providerId);
+		} catch (error) {
+			if (!(error instanceof AccountFilesRefused)) piModule = null;
+		}
+		post({ type: "renew-sign-in", requestId: request.requestId, ready });
 		return;
 	}
 	if (request.op !== "turn") {
@@ -386,12 +421,12 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	}
 	// The task's own env still wins over the shell credentials handed back to its commands.
 	const taskEnv = { ...config.toolEnv, ...request.request.taskEnv };
-	const { taskId, subagent } = request.request;
+	const { taskId, subagent, ended } = request.request;
 	const shared = confirmQueues.get(taskId) ?? { queue: new ConfirmQueue(), runs: 0 };
 	shared.runs += 1;
 	confirmQueues.set(taskId, shared);
 	const forward = (event: HarnessEvent) => post({ type: "event", runId, event });
-	const handle = startHarnessTurn(
+	const handle = inRun({ runId, ended }, () => startHarnessTurn(
 		pi,
 		config.agentDir,
 		{ ...request.request, taskEnv, taskEnvUnset: config.piOnlyEnvKeys ?? [] },
@@ -415,13 +450,14 @@ parentPort?.on("message", async (request: HostToWorker) => {
 			...(request.request.taskWatch ? { callTaskWatch: (call: Parameters<TaskWatchCalls["call"]>[1]) => taskWatchCalls.call(runId, call) } : {}),
 			...(request.request.messageOffers ? { callOffer: (call: HarnessOfferCall) => offerCalls.call(runId, call) } : {}),
 			guardAuth: (runtime) => guardProviderAuth(pi, runtime, authState),
+			...(request.request.imageGen ? { generateImage: (call: HarnessImageGenCall, signal: AbortSignal | undefined) => imageGenCalls.call(runId, call, signal) } : {}),
 			prepareRuntime: async (runtime) => {
 				await applyChatgptCatalogs(runtime, chatgptCatalog, { refresh: false, onError: onCatalogError, auth: catalogAuth(pi, runtime, authState) });
 				applyAnthropicFloor(runtime);
 				applyBedrockFloor(runtime);
 			},
 		},
-	);
+	));
 	live.set(runId, handle);
 	for (const steer of queued) handle.steer(steer);
 	const result = await handle.done;
@@ -429,6 +465,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	taskWatchCalls.endRun(runId);
 	askCalls.endRun(runId);
 	offerCalls.endRun(runId);
+	imageGenCalls.endRun(runId);
 	discussionCalls.endRun(runId);
 	subagentCalls.endRun(runId);
 	shared.runs -= 1;

@@ -1,10 +1,13 @@
 import type { KeyboardEvent } from "react";
 import type { HarnessQuestionPick } from "../../shared/harness-conversation";
+import { plainRefs } from "../../shared/task-refs";
+import { hasTextRefs, TaskRefText } from "../components/TaskRefText";
 import { useT } from "../i18n";
 import { openAttachmentPreview, type PreviewItem } from "./AttachmentPreview";
 import { questionPictureUrl } from "./composer-images";
 import { HarnessIcon } from "./HarnessIcon";
 import { useNearScreen } from "./MessageImages";
+import { OptionButton, OptionLabel } from "./OptionText";
 import { ANSWER_CONTROL, AnswerField, questionHeadingId, questionHintId, type QuestionCardProps, QuestionFrame, useQuestionHint } from "./QuestionFrame";
 import { usePickDraft, useQuestionActions } from "./question-answer";
 import { READ_FAILED, useAttachmentRead } from "./read-cache";
@@ -14,7 +17,7 @@ import { TOUCH_TARGET } from "./touch-target";
 const PICTURE_BUTTON = "!flex size-full !min-h-0 cursor-zoom-in items-center justify-center !rounded-md !border-0 !bg-transparent !p-0 !shadow-none !transform-none";
 
 function pictureItems(projectId: string, taskId: string, questionId: string, options: readonly string[]): PreviewItem[] {
-	return options.map((label, index) => ({ key: `${taskId}/question/${questionId}/${index}`, kind: "image", label, read: () => questionPictureUrl(projectId, taskId, questionId, index) }));
+	return options.map((label, index) => ({ key: `${taskId}/question/${questionId}/${index}`, kind: "image", label: plainRefs(label), read: () => questionPictureUrl(projectId, taskId, questionId, index) }));
 }
 
 /** A picture that fills its frame whole, never cropped: what differs may sit at an edge. `onOpen`: a press on it opens the viewer. */
@@ -79,7 +82,7 @@ export function PictureQuestionCard({ question, onAnswer, onDismiss, running = f
 						<AnswerField value={pick.text ?? ""} onChange={(text) => change(0, { text })} onKeyDown={onKeyDown} label={t("harness.pictureRemarkLabel")} describedBy={hint ? questionHintId(question) : undefined} placeholder={t("harness.pictureRemark")} testId="harness-picture-remark" />
 					</div>
 					<button type="button" disabled={state.sending || (chosen === undefined && !remark)} onClick={send} className={`max-w-[min(100%,24rem)] ${ANSWER_CONTROL}`} data-testid="harness-picture-send">
-						<span className="truncate">{chosen === undefined ? t("harness.questionSendAnswer") : t("harness.pictureChoose", { option: question.options[chosen] })}</span>
+						<span className="truncate">{chosen === undefined ? t("harness.questionSendAnswer") : t("harness.pictureChoose", { option: items[chosen].label })}</span>
 					</button>
 				</>
 			}
@@ -90,10 +93,11 @@ export function PictureQuestionCard({ question, onAnswer, onDismiss, running = f
 					return (
 						<div key={item.key} className={`relative flex min-w-0 flex-col gap-1.5 rounded-xl p-1.5 transition-colors ${picked ? "bg-accent/[0.13] ring-2 ring-inset ring-accent/70" : "ring-1 ring-inset ring-edge hover:bg-raised-hover"}`}>
 							<Picture item={item} className="h-44 w-full" onOpen={(trigger) => openAttachmentPreview(items, index, trigger)} />
-							<label className={`flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 pe-10 ps-1 text-sm text-fg max-sm:pe-[52px] [@media(pointer:coarse)]:pe-[52px] ${TOUCH_TARGET}`}>
-								<input type="radio" name={question.id} checked={picked} disabled={state.sending} onChange={() => change(0, { options: [index] })} onClick={() => picked && change(0, { options: [] })} className="shrink-0" data-testid="harness-picture-option" />
-								<span className="min-w-0 break-words">{item.label}</span>
-							</label>
+							<OptionLabel
+								text={question.options[index]}
+								className={`flex min-h-8 min-w-0 flex-1 cursor-pointer items-center gap-2 pe-10 ps-1 text-sm text-fg max-sm:pe-[52px] [@media(pointer:coarse)]:pe-[52px] ${TOUCH_TARGET}`}
+								input={{ type: "radio", name: question.id, checked: picked, disabled: state.sending, onChange: () => change(0, { options: [index] }), onClick: () => picked && change(0, { options: [] }), className: "shrink-0", "data-testid": "harness-picture-option" }}
+							/>
 							<button
 								type="button"
 								onClick={(event) => openAttachmentPreview(items, index, event.currentTarget)}
@@ -122,28 +126,33 @@ export function PictureRecord({ projectId, taskId, questionId, options, pick }: 
 		<>
 			<ul className="dev3-ui flex flex-wrap gap-2" data-testid="harness-picture-record">
 				{items.map((item, index) => (
-					<li key={item.key} className="w-40 min-w-0">
-						<button
-							type="button"
+					<li key={item.key} className="grid w-40 min-w-0">
+						<OptionButton
+							text={options[index]}
 							onClick={(event) => openAttachmentPreview(items, index, event.currentTarget)}
 							aria-haspopup="dialog"
 							title={t("harness.pictureOpen", { option: item.label })}
 							aria-current={index === chosen ? "true" : undefined}
-							className={`ghost !flex w-full cursor-zoom-in flex-col !items-stretch gap-1 !p-1 text-start ${index === chosen ? "!bg-accent/[0.13] ring-2 ring-inset ring-accent/70" : ""}`}
+							contentClass="!flex w-full flex-col !items-stretch gap-1 !p-1 text-start"
+							className={`ghost cursor-zoom-in ${index === chosen ? "!bg-accent/[0.13] ring-2 ring-inset ring-accent/70" : ""}`}
 							data-testid={index === chosen ? "harness-picture-chosen" : "harness-picture-other"}
 						>
+							{(words) => (
+							<>
 							<Picture item={item} className="h-20 w-full" />
 							<span className={`flex min-w-0 items-center gap-1 text-xs ${index === chosen ? "font-semibold text-accent-emphasis" : "font-normal text-fg-2"}`}>
 								{index === chosen && <HarnessIcon name="square-check" className="size-3.5 shrink-0" />}
-								<span className="line-clamp-2 min-w-0 break-words">{item.label}</span>
+								<span className={`min-w-0 break-words ${hasTextRefs(options[index]) ? "" : "line-clamp-2"}`}>{words}</span>
 								{index === chosen && <span className="sr-only"> ({t("harness.questionChosen")})</span>}
 								<HarnessIcon name="zoom-in" className="ms-auto size-4 shrink-0 text-fg-2" />
 							</span>
-						</button>
+							</>
+							)}
+						</OptionButton>
 					</li>
 				))}
 			</ul>
-			{pick?.text && <p className="whitespace-pre-wrap break-words text-sm-plus text-fg" data-testid="harness-picture-said">{pick.text}</p>}
+			{pick?.text && <p className="whitespace-pre-wrap break-words text-sm-plus text-fg" data-testid="harness-picture-said"><TaskRefText text={pick.text} pathLinks={false} /></p>}
 		</>
 	);
 }

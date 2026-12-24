@@ -1,9 +1,10 @@
 /**
  * One dev3 host process of the `async-subagents` contract scenario: `bun subagent-async-host.ts <chunk> <workDir> <phase>`.
  * The real worker and conversations against the scripted provider: a prompt `P:<scenario>` is a parent, `C:<scenario>:<name>`
- * a child, and both play the script the scenario gave. `live` runs in one process; `crash` dies with children at work
+ * a child, and both play the script the scenario gave. `live`, or one of its cases by name, runs in one process; `crash` dies with children at work
  * and `after-crash` is the next dev3.
  */
+import "./exit-with-parent";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { dev3ConfigId, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK } from "../../../../shared/dev3-agent";
@@ -21,6 +22,7 @@ import type { SubagentDeskLimits } from "../../subagent-desk";
 import { findHarnessSessionFile } from "../../transcript";
 import { fixedRoutes } from "./fixed-routes";
 import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { pooledWorkers } from "./pooled-workers";
 
 const [chunkPath, workDir, phase] = process.argv.slice(2);
 const dev3Home = join(workDir, "home", ".dev3.0");
@@ -60,11 +62,12 @@ mkdirSync(worktree, { recursive: true });
 writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
 writeFileSync(join(agentDir, "auth.json"), "{}");
 
-const worker = new HarnessAccountWorker({
+const workers = pooledWorkers((pool) => new HarnessAccountWorker({
+	pool,
 	accountId: "contract", agentDir, chunkPath,
 	quickjsWasmPath: join(dirname(chunkPath), "quickjs.wasm"),
-	workerPath: resolve(import.meta.dir, "../../../workers/harness-worker.ts"),
-});
+	workerPath: resolve(import.meta.dirname, import.meta.main ? "loopback-worker.ts" : "../../../workers/harness-worker.ts"),
+}));
 const project = { id: "project", path: join(workDir, "project"), projectTrusted: true };
 const model = { provider: "fake", id: "fake-bash" };
 
@@ -107,8 +110,8 @@ function chat(scenario: string, script: Script, options: Options = {}) {
 		harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
 		defaultModel: () => model,
 		account: async (accountId) => ({ id: accountId, agentDir }),
-		worker: () => worker,
-		subagentRoutes: { chat: () => fixedRoutes(async () => worker), userSpoke: () => {} },
+		worker: workers.place,
+		subagentRoutes: { chat: () => fixedRoutes(async () => workers.place({ chat: id })), userSpoke: () => {} },
 		push: (event) => { events.push({ at: since(), event }); },
 		bundledPiVersion: () => chunkPiVersion(chunkPath),
 		turnStatus: async (_, change) => { board.push(change); },
@@ -152,7 +155,7 @@ const live: Record<string, () => Promise<unknown>> = {
 	/** Five children of different lengths and one that fails; the parent works on beside them, ends, and is woken for the rest. */
 	async five() {
 		const requests: { at: number; heard: string[] }[] = [];
-		const plan: Record<string, [number, Reply]> = { a: [3_000, { text: "answer a" }], b: [900, { text: "answer b" }], c: [6_500, { text: "answer c" }], d: [1_900, { status: 400 }], e: [200, { text: "answer e" }] };
+		const plan: Record<string, [number, Reply]> = { a: [300, { text: "answer a" }], b: [90, { text: "answer b" }], c: [650, { text: "answer c" }], d: [190, { status: 400 }], e: [20, { text: "answer e" }] };
 		const looked = Promise.withResolvers<void>();
 		const byLength = Object.keys(plan).sort((one, other) => plan[one][0] - plan[other][0]);
 		const it = chat("five", {
@@ -314,7 +317,9 @@ const live: Record<string, () => Promise<unknown>> = {
 		const main = chat("main", script("main"), { id: "isolated" });
 		const extra = chat("extra", script("extra"), { id: harnessConversationKey("isolated", "second") });
 		await Promise.all([main.send(), extra.send()]);
-		await until("both at work", () => main.kinds("subagent-tool-started").length === 1 && extra.ends() === 1);
+		await until("both at work", () => main.kinds("subagent-tool-started").length === 1 && main.ends() === 1 && extra.ends() === 1);
+		// A chat whose own turn still runs hears of the stop, an idle one does not (`stopSubagents`).
+		while ((await main.view()).runningRunId) await Bun.sleep(15);
 		main.stop();
 		await main.idle(1);
 		const left = (await extra.view()).subagents?.active.length;
@@ -494,44 +499,52 @@ function fakeTail(scenario: string): Message[] {
 	return (last?.raw ?? []).map((raw) => JSON.parse(raw) as { role: string; content: unknown }).map(({ role, content }) => ({ role, text: typeof content === "string" ? content : ((content ?? []) as { text?: string }[]).map((part) => part.text ?? "").join("\n") }));
 }
 
-const timeout = setTimeout(() => {
-	console.error(`timed out in ${phase}: ${JSON.stringify(calls.slice(-20))}`);
-	process.exit(1);
-}, 120_000);
-const done = (result: unknown) => writeFileSync(join(workDir, `${phase}.json`), JSON.stringify(result));
-
 const crashed: Script = {
 	parent: (step, messages) => (step === 0 ? spawn("crash", ["quick", "slow"]) : { text: `have ${heard(messages).length}` }),
 	child: (name) => (name === "quick" ? { text: "quick answer" } : phase === "crash" ? nap(30) : { text: "must not run again" }),
 };
-if (phase === "crash") {
-	const it = chat("crash", crashed);
-	await it.send();
-	await until("one told, one at work", () => it.stored().length === 1 && it.kinds("subagent-tool-started").length === 1);
-	await until("idle", () => it.ends() >= 2);
-	done({ stored: it.stored() });
+/** What this process's phase observed. After `crash` its children are still at work: the caller must die with them. */
+export async function runPhase(): Promise<unknown> {
+	if (phase === "crash") {
+		const it = chat("crash", crashed);
+		await it.send();
+		await until("one told, one at work", () => it.stored().length === 1 && it.kinds("subagent-tool-started").length === 1);
+		// One turn or two: on a busy machine the quick child answers before the parent's first turn ends.
+		while ((await it.view()).runningRunId) await Bun.sleep(15);
+		return { stored: it.stored() };
+	}
+	let result: unknown;
+	if (phase === "after-crash") {
+		const it = chat("crash", crashed);
+		const recovered = await it.conversations.recoverAtBoot(project, it.task);
+		await it.conversations.drain(project, it.task, { quiet: true });
+		await until("told", () => it.stored().length === 2);
+		await it.idle(1);
+		await it.conversations.drain(project, it.task, { quiet: true });
+		result = { recovered, stored: it.stored(), childCalls: calls.filter((call) => call.who !== "parent").length, active: (await it.view()).subagents?.active.length ?? 0 };
+	} else {
+		const results: Record<string, unknown> = {};
+		for (const [name, run] of Object.entries(live)) if (phase === "live" || name === phase) results[name] = await run().catch((error) => { throw new Error(`${name}: ${String((error as Error)?.stack ?? error)}`); });
+		const alive = workers.spawned.filter((worker) => worker.isAlive);
+		const sessions = async () => (await Promise.all(alive.map((worker) => worker.stats()))).reduce((sum, stats) => sum + stats.liveSessions, 0);
+		let liveSessions = await sessions();
+		// Only JSC's collector is asked: in memory, under Node, the sessions stay reachable whatever dev3 does.
+		for (let attempt = 0; attempt < 20 && phase !== "live" && liveSessions > 0; attempt++) {
+			await Bun.sleep(200);
+			liveSessions = await sessions();
+		}
+		result = { ...results, liveSessions, workers: workers.spawned.length };
+	}
+	fake.stop();
+	await workers.pool.stopAll("done");
+	return result;
+}
+
+if (import.meta.main) {
+	setTimeout(() => {
+		console.error(`timed out in ${phase}: ${JSON.stringify(calls.slice(-20))}`);
+		process.exit(1);
+	}, 120_000);
+	writeFileSync(join(workDir, `${phase}.json`), JSON.stringify(await runPhase()));
 	process.exit(0);
 }
-if (phase === "after-crash") {
-	const it = chat("crash", crashed);
-	const recovered = await it.conversations.recoverAtBoot(project, it.task);
-	await it.conversations.drain(project, it.task, { quiet: true });
-	await until("told", () => it.stored().length === 2);
-	await it.idle(1);
-	await it.conversations.drain(project, it.task, { quiet: true });
-	done({ recovered, stored: it.stored(), childCalls: calls.filter((call) => call.who !== "parent").length, active: (await it.view()).subagents?.active.length ?? 0 });
-} else {
-	const only = process.argv[5];
-	const results: Record<string, unknown> = {};
-	for (const [name, run] of Object.entries(live)) if (!only || name === only) results[name] = await run().catch((error) => { throw new Error(`${name}: ${String((error as Error)?.stack ?? error)}`); });
-	let stats = await worker.stats();
-	for (let attempt = 0; attempt < 20 && stats.liveSessions > 0; attempt++) {
-		await Bun.sleep(200);
-		stats = await worker.stats();
-	}
-	done({ ...results, liveSessions: stats.liveSessions });
-}
-clearTimeout(timeout);
-fake.stop();
-await worker.terminate();
-process.exit(0);

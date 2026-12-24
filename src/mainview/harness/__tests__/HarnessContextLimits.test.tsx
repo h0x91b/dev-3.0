@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type BudgetField, BUDGET_FIELDS, budgetOnModel, budgetProblems, type HarnessContextBudget, type HarnessContextBudgets, type ModelContext } from "../../../shared/harness-context-budget";
+import { type BudgetField, BUDGET_FIELDS, budgetOnModel, budgetProblems, type HarnessContextBudget, type HarnessContextBudgets, modelContext, type ModelContext } from "../../../shared/harness-context-budget";
 import type { HarnessModelOption } from "../../../shared/harness-conversation";
 import { I18nProvider } from "../../i18n";
 import { allowedStop, limitRanges, limitStops, mergeLimits, withBudget } from "../context-limits";
@@ -98,6 +98,53 @@ describe("the Context limits row", () => {
 		await user.keyboard("{Escape}");
 		await waitFor(() => expect(screen.getByTestId("harness-settings-context")).toHaveFocus());
 		expect(screen.getByTestId("harness-settings-chip")).toHaveAttribute("aria-expanded", "true");
+	});
+});
+
+describe("on Claude with a 1M window", () => {
+	const NO_PI = { off: false, reserve: null };
+	const OPUS = modelContext(null, "anthropic/claude-opus-5-6", { window: 1_000_000, chatgptAstra: false, pi: NO_PI });
+	const HAIKU = modelContext(null, "anthropic/claude-haiku-4-5", { window: 200_000, chatgptAstra: false, pi: NO_PI });
+	const FOUR = ["100,000", "550,000", "600,000", "1,000,000"];
+
+	it("resets limits saved for all chats, or for this one, to exactly the four defaults", async () => {
+		for (const budgets of [{ shared: SHARED, chat: null }, { shared: null, chat: OWN }]) {
+			const { user, onSave } = await openEditor({ budgets, context: OPUS });
+			expect(numbers()).not.toEqual(FOUR);
+			await user.click(reset());
+			expect(onSave).toHaveBeenCalledExactlyOnceWith(budgets, NONE);
+			await waitFor(() => expect(numbers()).toEqual(FOUR));
+			expect(screen.queryByTestId("harness-limits-acting")).toBeNull();
+			cleanup();
+		}
+	});
+
+	it("says the numbers come from the account's saved percents after a reset, with the way there, and only then", async () => {
+		const opened = vi.fn();
+		window.addEventListener("dev3:openSettingsSection", opened);
+		const context = modelContext({ soft: 0.7, hard: 0.9 }, "anthropic/claude-opus-5-6", { window: 1_000_000, chatgptAstra: false, pi: NO_PI });
+		const { user } = await openEditor({ budgets: { shared: SHARED, chat: null }, context });
+		expect(screen.queryByTestId("harness-limits-saved")).toBeNull();
+		await user.click(reset());
+		expect(await screen.findByTestId("harness-limits-saved")).toHaveTextContent("From this account's settings. Open Settings → Accounts");
+		expect(numbers()).toEqual(["350,000", "700,000", "900,000", "1,000,000"]);
+		await user.click(screen.getByRole("button", { name: "Open Settings → Accounts" }));
+		expect((opened.mock.calls[0][0] as CustomEvent).detail).toEqual({ section: "accounts" });
+		window.removeEventListener("dev3:openSettingsSection", opened);
+		cleanup();
+		await openEditor({ context: OPUS });
+		expect(screen.queryByTestId("harness-limits-saved")).toBeNull();
+	});
+
+	it("follows a model switch while nothing is saved, and keeps saved limits through one", async () => {
+		const { rerender } = render(<Chip context={HAIKU} />);
+		await userEvent.click(screen.getByTestId("harness-settings-chip"));
+		await userEvent.click(screen.getByTestId("harness-settings-context"));
+		expect(numbers()).toEqual(["80,000", "160,000", "183,616", "200,000"]);
+		rerender(<Chip context={OPUS} />);
+		expect(numbers()).toEqual(FOUR);
+		setStored({ shared: SHARED, chat: null });
+		await waitFor(() => expect(numbers()).toEqual(["100,000", "200,000", "300,000", "500,000"]));
 	});
 });
 

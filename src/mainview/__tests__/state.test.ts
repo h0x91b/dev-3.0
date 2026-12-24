@@ -825,6 +825,26 @@ describe("reducer", () => {
 		expect(state.bellReasons.get("t1")).toEqual(["Need DB credentials"]);
 	});
 
+	it("updateTask: a questions badge raised before its card could move outlasts updates of the unmoved card only", () => {
+		const waiting = { ...mockTask, id: "t1", status: "in-progress" as const, movedAt: "2026-01-01T00:00:00.000Z" };
+		const raised = reducer(boardState, { type: "addBell", taskId: "t1", reason: "Waiting for your answer", source: "question", beforeMoveOf: waiting.movedAt });
+		const updated = reducer(raised, { type: "updateTask", task: waiting });
+		expect(updated.bellCounts.get("t1")).toBe(1);
+
+		const landed = reducer(updated, { type: "updateTask", task: { ...waiting, status: "user-questions", movedAt: "2026-01-02T00:00:00.000Z" } });
+		expect(landed.bellCounts.get("t1")).toBe(1);
+		const left = reducer(landed, { type: "updateTask", task: { ...waiting, movedAt: "2026-01-03T00:00:00.000Z" } });
+		expect(left.bellCounts.has("t1")).toBe(false);
+	});
+
+	it("removeQuestionBell: takes the questions share only", () => {
+		let state = reducer(boardState, { type: "addBell", taskId: "t1", reason: "Need DB credentials" });
+		state = reducer(state, { type: "addBell", taskId: "t1", reason: "Waiting for your answer", source: "question", beforeMoveOf: null });
+		state = reducer(state, { type: "removeQuestionBell", taskId: "t1" });
+		expect(state.bellReasons.get("t1")).toEqual(["Need DB credentials"]);
+		expect(reducer(state, { type: "removeQuestionBell", taskId: "t1" })).toBe(state);
+	});
+
 	it("clearBell: forgets the questions share, so a later badge is not undercounted", () => {
 		let state = reducer(boardState, { type: "addBell", taskId: "t1", reason: "Waiting for your answer", source: "question" });
 		state = reducer(state, { type: "clearBell", taskId: "t1" });

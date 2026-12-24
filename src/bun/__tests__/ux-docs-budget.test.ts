@@ -23,9 +23,9 @@ const UX_DIR = fileURLToPath(new URL("../../../docs/ux", import.meta.url));
  * The guard earned its keep twice before it even merged: #1450 added 6 KB to the bible, then
  * #1451/#1453/#1454/#1455 added another 8 KB across the tree, and each rebase failed loudly.
  *
- * `UX_DECISIONS.md` has been folded once: the 24 entries whose reasoning now lives in
- * `decisions/` are pointers. The other 84 keep their full text because it exists nowhere
- * else — compact those by writing the record first, never by deleting the why.
+ * `UX_DECISIONS.md` has been folded twice: some entries with a record are pointers, and 35 May and
+ * June 2026 entries keep only the rule (`ux-log-reasons-2026-05-and-06`). The rest keep their
+ * text; where a why exists nowhere else, write the record first, never delete it.
  */
 /**
  * `PRODUCT_UX_BIBLE.md` went 122 → 123 for the §10 blast-radius row (a dialog that touches the

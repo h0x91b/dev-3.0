@@ -1,5 +1,7 @@
 import { useId, useRef, useState } from "react";
 import type { RouteProblem, SubagentRolePick, SubagentSetupAnswer, SubagentSetupItem } from "../../shared/harness-subagent-roles";
+import { TaskRefText } from "../components/TaskRefText";
+import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { useT } from "../i18n";
 import { api } from "../rpc";
 import { DecisionIcon, DOCKED_ACTIONS, DOCKED_CARD, DOCKED_EYEBROW, SUBAGENT_SETUP_DECISION } from "./DecisionDock";
@@ -57,7 +59,7 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 							<div className="min-w-0 flex-1">
 								<h5 id={`${id}-${item.key}`} className="text-sm font-semibold text-fg">{t(ROLE_NAME[item.role])}</h5>
 								<p className="text-xs text-fg-2 text-pretty">{t(ROLE_DESCRIPTION[item.role])}</p>
-								<p className="mt-1 break-words text-xs text-fg-2" data-testid="subagent-setup-jobs">{t.plural("subagentRoles.waiting", item.jobs.length, { jobs: item.jobs.map((job) => job.label).join(", ") })}</p>
+								<p className="mt-1 break-words text-xs text-fg-2" data-testid="subagent-setup-jobs"><TaskRefText text={t.plural("subagentRoles.waiting", item.jobs.length, { jobs: item.jobs.map((job) => job.label).join(", ") })} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} /></p>
 							</div>
 							<button type="button" disabled={sending} onClick={() => void send([{ key: item.key, pick: null }])} aria-describedby={`${id}-${item.key}`} className={`${ROLE_BUTTON} shrink-0`} data-testid="subagent-setup-cancel">
 								{t.plural("subagentRoles.cancelJobs", item.jobs.length)}

@@ -22,6 +22,7 @@ import panes from "./en/panes";
 import tour from "./en/tour";
 import fileExplorer from "./en/fileExplorer";
 import harness from "./en/harness";
+import imageGen from "./en/imageGen";
 import messageOffer from "./en/messageOffer";
 import userProfile from "./en/userProfile";
 
@@ -50,6 +51,7 @@ const en = {
 	...tour,
 	...fileExplorer,
 	...harness,
+	...imageGen,
 	...messageOffer,
 	...userProfile,
 } as const;

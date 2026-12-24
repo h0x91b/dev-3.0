@@ -23,6 +23,7 @@ import panes from "./es/panes";
 import tour from "./es/tour";
 import fileExplorer from "./es/fileExplorer";
 import harness from "./es/harness";
+import imageGen from "./es/imageGen";
 import messageOffer from "./es/messageOffer";
 import userProfile from "./es/userProfile";
 
@@ -51,6 +52,7 @@ const es: TranslationRecord & Record<string, string> = {
 	...tour,
 	...fileExplorer,
 	...harness,
+	...imageGen,
 	...messageOffer,
 	...userProfile,
 };

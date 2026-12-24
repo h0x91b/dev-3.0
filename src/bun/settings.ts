@@ -358,7 +358,6 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 		autoCleanupTaskHistory: d.autoCleanupTaskHistory === false ? false : undefined,
 		// 30 days is the default and stays absent; anything but a day count or "forever" falls back to it.
 		logRetentionDays: sanitizeLogRetention(d.logRetentionDays),
-		leanAgentProtocol: d.leanAgentProtocol === true ? true : undefined,
 		// Default-off local diagnostics — only an explicit true is a stored opt-in.
 		freezeDiagnosticsEnabled: d.freezeDiagnosticsEnabled === true ? true : undefined,
 		// Default-off local comparison; a hand edit of settings.json is the only way on for now.
@@ -385,10 +384,14 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 		coordinatorPrompt: typeof d.coordinatorPrompt === "string" && d.coordinatorPrompt.trim()
 			? d.coordinatorPrompt
 			: undefined,
-		// Unset ⇒ the built-in coordinator preset; see coordinatorLaunchDefault.
+		// Unset ⇒ dev3 Agent while it is on, else the built-in preset; see coordinatorStartDefault.
 		coordinatorAgentId: typeof d.coordinatorAgentId === "string" && d.coordinatorAgentId ? d.coordinatorAgentId : undefined,
 		coordinatorConfigId: typeof d.coordinatorConfigId === "string" && d.coordinatorConfigId
 			? resolveDefaultConfigId(d.coordinatorConfigId)
+			: undefined,
+		coordinatorLaunchAgentId: typeof d.coordinatorLaunchAgentId === "string" && d.coordinatorLaunchAgentId ? d.coordinatorLaunchAgentId : undefined,
+		coordinatorLaunchConfigId: d.coordinatorLaunchAgentId === DEV3_AGENT_ID && typeof d.coordinatorLaunchConfigId === "string" && parseDev3ConfigId(d.coordinatorLaunchConfigId)
+			? d.coordinatorLaunchConfigId
 			: undefined,
 	};
 }

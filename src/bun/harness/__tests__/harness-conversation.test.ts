@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { startManualClock, useAutoClock } from "../../../../test-auto-clock";
 import { wrapReminderMessage } from "../../../shared/agent-message-envelope";
 import { type HarnessComposerAccount, type HarnessConversationEvent, MAX_MESSAGE_CHARS, MAX_PROMPT_PASTES } from "../../../shared/harness-conversation";
 import { harnessConversationKey } from "../../../shared/harness-chats";
@@ -23,7 +24,9 @@ import {
 	HarnessQueueItemGoneError,
 	HarnessQueueWaitsError,
 	type ConversationDeps,
+	type ConversationTask,
 } from "../conversation";
+import { HarnessPaymentQuestionError } from "../chat-payment";
 import { APPROVAL_DETAIL_LIMIT } from "../approval-view";
 import { type SubagentDetails, subagentHandle } from "../subagents";
 import { TOOL_PROGRESS_MS } from "../tool-progress";
@@ -200,6 +203,8 @@ const subagentEnded = (id: string, notice: string, usage: SubagentDetails["usage
 const streamPushes = () => pushes.filter((push) => push.kind !== "turn-stats");
 
 const settledPushes = () => vi.waitFor(() => expect(pushes.filter((push) => push.kind !== "questions" && push.kind !== "context-choices").slice(-1)[0]?.kind).toBe("turn-ended"));
+
+useAutoClock();
 
 beforeEach(() => {
 	dev3Home = mkdtempSync(join(tmpdir(), "harness-conversation-"));
@@ -821,7 +826,7 @@ describe("harness conversations", () => {
 			account: async (accountId) => (ranOn.push(accountId), { id: accountId, agentDir: `/accounts/${accountId}` }),
 		});
 		await conversations.send(project, variant, "first");
-		expect(savedAccounts).toEqual([{ taskId: task.id, accountId: "acc-1", accountLabel: "One" }]);
+		expect(savedAccounts).toEqual([{ taskId: task.id, accountId: "acc-1", accountLabel: "One", harnessPayment: null }]);
 		expect(ranOn).toEqual(["acc-1"]);
 		release();
 		await settledPushes();
@@ -1280,19 +1285,22 @@ describe("harness conversations", () => {
 	});
 
 	it("pushes a running tool's output at most every TOOL_PROGRESS_MS, the newest tail last, and none after it ended", async () => {
+		startManualClock();
 		const update = (text: string): HarnessEvent => ({ type: "tool_execution_update", toolCallId: "b", toolName: "bash", partialResult: { content: [{ type: "text", text }] } });
 		const { conversations } = service({}, undefined, null, {
 			deltas: [],
 			events: [{ type: "tool_execution_start", toolCallId: "b", toolName: "bash", args: { command: "make" } }, update("1"), update("1 2"), update("1 2 3")],
 		});
 		await conversations.send(project, task, "go");
-		await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "tool-progress")).toHaveLength(2), { timeout: TOOL_PROGRESS_MS * 4 });
+		await vi.waitFor(() => expect(pushes.filter((push) => push.kind === "tool-progress")).toHaveLength(1));
+		await vi.advanceTimersByTimeAsync(TOOL_PROGRESS_MS);
+		expect(pushes.filter((push) => push.kind === "tool-progress")).toHaveLength(2);
 		const tails = pushes.flatMap((push) => (push.kind === "tool-progress" ? [push.tail] : []));
 		// The first goes out at once; the two that followed within the window collapse into the newest.
 		expect(tails).toEqual(["1", "1 2 3"]);
 		release();
 		await settledPushes();
-		await new Promise((resolve) => setTimeout(resolve, TOOL_PROGRESS_MS * 2));
+		await vi.advanceTimersByTimeAsync(TOOL_PROGRESS_MS * 2);
 		expect(pushes.filter((push) => push.kind === "tool-progress")).toHaveLength(2);
 	});
 
@@ -1337,6 +1345,7 @@ describe("harness conversations", () => {
 	});
 
 	it("drops a tool's waiting output once the tool ended, so no progress arrives after its result", async () => {
+		startManualClock();
 		const update = (text: string): HarnessEvent => ({ type: "tool_execution_update", toolCallId: "b", toolName: "bash", partialResult: { content: [{ type: "text", text }] } });
 		const { conversations } = service({}, undefined, null, {
 			deltas: [],
@@ -1349,7 +1358,7 @@ describe("harness conversations", () => {
 		});
 		await conversations.send(project, task, "go");
 		await vi.waitFor(() => expect(pushes.some((push) => push.kind === "tool-ended")).toBe(true));
-		await new Promise((resolve) => setTimeout(resolve, TOOL_PROGRESS_MS * 2));
+		await vi.advanceTimersByTimeAsync(TOOL_PROGRESS_MS * 2);
 		const tool = pushes.filter((push) => push.kind.startsWith("tool-")).map((push) => (push.kind === "tool-progress" ? `progress ${push.tail}` : push.kind));
 		expect(tool).toEqual(["tool-started", "progress 1", "tool-ended"]);
 		release();
@@ -1367,8 +1376,13 @@ describe("harness conversations", () => {
 		beforeEach(() => {
 			vi.useFakeTimers();
 			vi.setSystemTime(new Date("2026-12-21T12:17:21.063Z"));
+			// The backoff without its random part: `harness-retry.test.ts` covers that.
+			vi.spyOn(Math, "random").mockReturnValue(0);
 		});
-		afterEach(() => { vi.useRealTimers(); });
+		afterEach(() => {
+			vi.mocked(Math.random).mockRestore();
+			vi.useRealTimers();
+		});
 
 		async function orphan(target = task, prompt = text, handoffSummary?: string, inboxIds?: string[], deps: Partial<ConversationDeps> = {}) {
 			const { conversations } = service({ ...deps, turnContext: async () => ({ handoffSummary }) }, undefined, null, { deltas: [] });
@@ -1415,6 +1429,40 @@ describe("harness conversations", () => {
 			release();
 			await tick();
 			expect((await next.conversation(project, task)).recovery).toBeUndefined();
+		});
+
+		it("stops retrying when the agent hangs a second time before any model call, and says so", async () => {
+			const { conversations } = service({}, undefined, null, { deltas: [], result: { outcome: "interrupted", stopCause: "unresponsive-worker" } });
+			await conversations.send(project, task, text);
+			release();
+			await tick(1000);
+			expect(requests).toHaveLength(2);
+			release();
+			await tick(60_000);
+			expect(requests).toHaveLength(2);
+			const { recovery } = await conversations.conversation(project, task);
+			expect(recovery).toMatchObject({ action: "retry", reason: "worker", retries: 1, hungTwice: true });
+			// The person can still send it again, and that chain starts afresh.
+			expect(await conversations.retry(project, task, recovery!.runId)).toBe(true);
+			expect(requests[2]).toMatchObject({ prompt: requests[0].prompt });
+			release();
+			await tick();
+		});
+
+		it("shows a silent worker over what the turn was at, and that again once it answers", async () => {
+			const { conversations } = service();
+			await conversations.send(project, task, "work");
+			emit({ type: "compaction_start", reason: "threshold" });
+			await tick(2000);
+			const before = phase();
+			emit({ type: "dev3_worker_silent" });
+			await tick();
+			expect(phase()).toEqual({ kind: "not-responding" });
+			emit({ type: "dev3_worker_answers" });
+			await tick(2000);
+			expect(phase()).toEqual(before);
+			release();
+			await tick();
 		});
 
 		describe("a message the session never got", () => {
@@ -1988,21 +2036,22 @@ describe("harness conversations", () => {
 		]);
 	});
 
-	it("lands a turn's end after its start, however long the start's move takes", async () => {
+	it("reports a turn's end without waiting for its start's move, and a restart waits for both", async () => {
 		let finishStart!: () => void;
-		const landed: string[] = [];
+		const seen: string[] = [];
 		const turnStatus = async (_ids: unknown, change: HarnessTurnChange) => {
+			seen.push(change.kind);
 			if (change.kind === "started") await new Promise<void>((resolve) => (finishStart = resolve));
-			landed.push(change.kind);
 		};
-		const { conversations } = service({ turnStatus });
+		const gate = new RestartGate();
+		const { conversations } = service({ turnStatus, restartGate: gate });
 		await conversations.send(project, task, "go");
 		release();
 		await settledPushes();
-		await vi.waitFor(() => expect(finishStart).toBeTypeOf("function"));
-		expect(landed).toEqual([]);
+		await vi.waitFor(() => expect(seen).toEqual(["started", "ended"]));
+		expect(gate.working()).toBe(1);
 		finishStart();
-		await vi.waitFor(() => expect(landed).toEqual(["started", "ended"]));
+		await vi.waitFor(() => expect(gate.working()).toBe(0));
 	});
 
 	it("keeps moving the card after a move failed", async () => {
@@ -3445,6 +3494,16 @@ describe("harness conversations", () => {
 		});
 	});
 
+	it("says nothing about the queue while a turn runs and no message arrives", async () => {
+		const { conversations } = service();
+		await conversations.send(project, task, "quiet");
+		await vi.waitFor(() => expect(streamPushes().map((push) => push.kind)).toEqual(["turn-started", "assistant-delta"]));
+		await new Promise((resolve) => setTimeout(resolve, 5_000));
+		expect(streamPushes().map((push) => push.kind)).toEqual(["turn-started", "assistant-delta"]);
+		release();
+		await settledPushes();
+	});
+
 	it("keeps the text of a worker that answers before the turn is handed back", async () => {
 		const { conversations } = service({}, undefined, null, { synchronous: true });
 		const { runId } = await conversations.send(project, task, "quick");
@@ -4237,11 +4296,13 @@ describe.each(["another agent's message", "the agent's own reminder"])("%s steer
 	});
 
 	it("notices a message another dev3 process filed while this one runs the turn, and leaves an unsigned one queued", async () => {
+		startManualClock();
 		const { conversations } = service();
 		const { runId } = await conversations.send(project, task, "work");
 		const unsigned = enqueueInbox(taskDir(), "a hand-off").id;
 		const { id } = enqueueInbox(taskDir(), envelope(3), { origin: peer(3) });
-		await vi.waitFor(() => expect(steered).toEqual([{ runId, id, text: envelope(3), from: "agent" }]), { timeout: 3_000 });
+		await vi.advanceTimersByTimeAsync(1_000);
+		await vi.waitFor(() => expect(steered).toEqual([{ runId, id, text: envelope(3), from: "agent" }]));
 		expect(lastQueue().queue.items.map((item) => [item.id, item.steering ?? false])).toEqual([[unsigned, false], [id, true]]);
 		release();
 		await ended(1);
@@ -4488,7 +4549,7 @@ describe("switching a conversation's account", () => {
 		// Permissions tightened while the models were listed: the caller's record still says otherwise.
 		stored = { ...task, configId: "dev3-ask-changes" };
 		const next = await conversations.setAccount(project, task, "acc-2", { provider: "openai", id: "gpt-a" }, "high");
-		expect(saved).toEqual([{ accountId: "acc-2", accountLabel: "Personal", configId: dev3ConfigId("dev3-ask-changes", { provider: "openai", id: "gpt-a" }), harnessThinkingLevel: "high" }]);
+		expect(saved).toEqual([{ accountId: "acc-2", accountLabel: "Personal", configId: dev3ConfigId("dev3-ask-changes", { provider: "openai", id: "gpt-a" }), harnessThinkingLevel: "high", harnessPayment: null }]);
 		expect(next.choice).toEqual({ accountId: "acc-2", model: { provider: "openai", id: "gpt-a" }, thinkingLevel: "high" });
 		expect(next.account).toMatchObject({ id: "acc-2", label: "Personal", status: "ready" });
 		expect(readLedger(taskDir()).filter((record) => record.type === "account")).toEqual([expect.objectContaining({ accountId: "acc-2", previous: "acc-1" })]);
@@ -4645,8 +4706,9 @@ describe("a chat Auto put on a subscription", () => {
 		await expect(on("api_key").send(project, onAuto, "next")).rejects.toThrow(/no Claude subscription signed in/);
 		await expect(on("api_key", { models: () => { throw new Error("no list"); }, deltas: [] }).send(project, onAuto, "next")).rejects.toThrow(/no Claude subscription/);
 		expect(requests).toHaveLength(0);
-		// A pick a terminal agent's Auto left on the task promises nothing here.
-		await on("api_key").send(project, { ...onAuto, accountPick: { ...onAuto.accountPick, subscriptionAccountId: undefined } }, "pinned");
+		// A pick a terminal agent's Auto left on the task promises nothing here: the key the user picked pays.
+		const harnessPayment = { accountId: "acc-1", provider: "anthropic", kind: "api" as const, at: new Date().toISOString() };
+		await on("api_key").send(project, { ...onAuto, harnessPayment, accountPick: { ...onAuto.accountPick, subscriptionAccountId: undefined } }, "pinned");
 		expect(requests[0]).not.toHaveProperty("subscriptionOnly");
 		release();
 		await settledPushes();
@@ -4667,6 +4729,158 @@ describe("a chat Auto put on a subscription", () => {
 		expect(await on("api_key").recoverAtBoot(project, byHand)).toBe(false);
 		expect(requests).toHaveLength(1);
 		expect(readLedger(dir).pop()).toMatchObject({ type: "run-end", runId, outcome: "error" });
+	});
+});
+
+describe("a chat on an account the user picked, when an API key would now pay", () => {
+	const OPUS = { provider: "anthropic", id: "claude-opus-5-6" };
+	const models = () => [{ ...OPUS, name: "Opus" }];
+	const paid = (kind: "subscription" | "api", at = new Date().toISOString()) => ({ accountId: "acc-1", provider: "anthropic", kind, at });
+	const pinned: ConversationTask = { ...task, accountLabel: "Work", configId: dev3ConfigId(DEV3_MODE_ASK_CHANGES, OPUS), harnessPayment: paid("subscription") };
+	const as = (type: "oauth" | "api_key"): HarnessComposerAccount[] => [{ id: "acc-1", label: "Work", email: null, signedIn: true, signIns: [{ provider: "anthropic", type }] }];
+	/** The chat as the host stores it: an answer or a pick lands on it, as the board's record would. */
+	let chat: ConversationTask;
+	const on = (type: "oauth" | "api_key", script: FakeScript = { models, deltas: [] }) => service({
+		liveTask: async () => chat,
+		savePayment: async (_ids, harnessPayment) => (chat = { ...chat, harnessPayment }),
+		saveConfigId: async (_ids, change, options) => (chat = { ...chat, configId: change(chat), harnessPayment: options?.harnessPayment }),
+		saveChoice: async (_ids, choice, configId) => (chat = { ...chat, ...choice, configId: configId(chat) }),
+	}, as(type), "acc-1", script).conversations;
+	const boardPayments = () => boardChanges.filter(({ change }) => change.kind === "payment");
+	const answer = (conversations: HarnessConversations, useKey: boolean) => conversations.answerPayment(project, chat, { accountId: "acc-1", provider: "anthropic", useKey });
+
+	beforeEach(() => {
+		chat = pinned;
+	});
+
+	it("sends nothing, keeps the message, names the account and tells the board once", async () => {
+		const conversations = on("api_key");
+		expect(await conversations.sendOrQueue(project, chat, "next")).toEqual({ queued: expect.any(String) });
+		expect(await conversations.sendOrQueue(project, chat, "and this")).toEqual({ queued: expect.any(String) });
+		await conversations.drain(project, chat);
+		const view = await conversations.conversation(project, chat);
+		expect(requests).toHaveLength(0);
+		expect(view.queue.items.map((item) => item.text)).toEqual(["next", "and this"]);
+		expect(view.composer.payment).toEqual({ accountId: "acc-1", provider: "anthropic", label: "Work", wasSubscription: true });
+		expect(boardPayments()).toHaveLength(1);
+		expect(boardChanges.some(({ change }) => change.kind === "ended")).toBe(false);
+		expect(pushes.filter((push) => push.kind === "payment")).toHaveLength(1);
+	});
+
+	it("sends what waited once the user says yes, and does not ask again", async () => {
+		const conversations = on("api_key");
+		await conversations.sendOrQueue(project, chat, "next");
+		expect(await answer(conversations, true)).toMatchObject({ allowed: true });
+		await conversations.drain(project, chat, { respectHold: true });
+		expect(requests.map((request) => request.prompt)).toEqual(["next"]);
+		expect(requests[0]).not.toHaveProperty("keepSubscription");
+		expect(readLedger(taskDir()).find((record) => record.type === "run-start")).toMatchObject({ payment: "api" });
+		release();
+		await settledPushes();
+		expect((await conversations.composer(project, chat)).payment).toBeUndefined();
+	});
+
+	it("stays stopped after a no, with the queue whole and no new alert, and a stale answer changes nothing", async () => {
+		const conversations = on("api_key");
+		await conversations.sendOrQueue(project, chat, "next");
+		expect(await answer(conversations, false)).toMatchObject({ allowed: false, composer: { payment: { declined: true } } });
+		await conversations.sendOrQueue(project, chat, "still there?");
+		await conversations.drain(project, chat);
+		expect(requests).toHaveLength(0);
+		expect((await conversations.conversation(project, chat)).queued).toBe(2);
+		expect(boardPayments()).toHaveLength(1);
+		const before = chat;
+		expect(await conversations.answerPayment(project, chat, { accountId: "acc-2", provider: "anthropic", useKey: true })).toMatchObject({ allowed: false });
+		expect(chat).toBe(before);
+	});
+
+	it("goes on with the queue when the subscription is signed in again", async () => {
+		await on("api_key").sendOrQueue(project, chat, "next");
+		await on("oauth").drain(project, chat, { quiet: true });
+		expect(requests[0]).toMatchObject({ prompt: "next", keepSubscription: true });
+		release();
+		await settledPushes();
+	});
+
+	it("runs a key the user picked, and a move from a key to a subscription, without a question", async () => {
+		chat = { ...pinned, harnessPayment: paid("api", "2026-12-01T00:00:00.000Z") };
+		await on("api_key").send(project, chat, "on the key");
+		expect(requests[0]).not.toHaveProperty("keepSubscription");
+		release();
+		await settledPushes();
+		pushes = [];
+		await on("oauth").send(project, chat, "on the subscription");
+		expect(requests[1]).toMatchObject({ keepSubscription: true });
+		release();
+		await settledPushes();
+		// The subscription paid last: the older yes does not cover a key that replaces it.
+		await expect(on("api_key").send(project, chat, "back on a key")).rejects.toBeInstanceOf(HarnessPaymentQuestionError);
+	});
+
+	it("takes an older chat's payment from its last paid turn, and asks once when nothing tells it", async () => {
+		chat = { ...pinned, harnessPayment: undefined };
+		await expect(on("api_key").send(project, chat, "unknown")).rejects.toBeInstanceOf(HarnessPaymentQuestionError);
+		mkdirSync(taskDir(), { recursive: true });
+		const start = { type: "run-start" as const, runId: "old", at: "2026-12-01T00:00:00.000Z", pid: 1, instance: "old", route: { accountId: "acc-1", model: OPUS, thinkingLevel: null } };
+		appendLedger(taskDir(), start);
+		appendLedger(taskDir(), { type: "run-end", runId: "old", at: "2026-12-01T00:01:00.000Z", outcome: "settled", piVersion: "1.7.0", stats: { elapsedMs: 1, waitedMs: 0, modelCalls: 2, toolCalls: 0, failedToolCalls: 0, tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 }, subagentTokens: 0, costUsd: 0.02 } });
+		await on("api_key").send(project, chat, "it was the key");
+		expect(requests).toHaveLength(1);
+		release();
+		await settledPushes();
+	});
+
+	it("does not retry a reply from the subscription on the key", async () => {
+		const failed = { models, deltas: [], result: { outcome: "error" as const, error: "400 validation failed" } };
+		const { runId } = await on("oauth", failed).send(project, chat, "first");
+		release();
+		await settledPushes();
+		const conversations = on("api_key", failed);
+		await expect(conversations.retry(project, chat, runId)).rejects.toBeInstanceOf(HarnessPaymentQuestionError);
+		await answer(conversations, true);
+		expect(await conversations.retry(project, chat, runId)).toBe(true);
+		release();
+		await settledPushes();
+	});
+
+	it("keeps a planned restart waiting for the answer instead of closing it as failed", async () => {
+		const { runId } = await on("oauth").send(project, chat, "first");
+		const dir = taskDir();
+		const records = readFileSync(join(dir, "runs.jsonl"), "utf8").replace(`"pid":${process.pid}`, '"pid":2147483640');
+		release();
+		await settledPushes();
+		writeFileSync(join(dir, "runs.jsonl"), records);
+		const at = new Date().toISOString();
+		appendLedger(dir, { type: "planned-restart", at, runId, point: { format: 1, runId, piVersion: "1.7.0", leaf: "l", binding: "b", worktree: "w", file: "f", steers: [], steerDigest: "" } });
+		writeFileSync(join(dir, LOCK_FILE), JSON.stringify({ runId, pid: 2147483640, instance: "old", startedAt: at }));
+		const conversations = on("api_key");
+		expect(await conversations.recoverAtBoot(project, chat)).toBe(false);
+		expect(readLedger(dir).pop()).toMatchObject({ type: "planned-restart" });
+		expect((await conversations.composer(project, chat)).payment).toMatchObject({ accountId: "acc-1" });
+		expect(requests).toHaveLength(1);
+	});
+
+	it("refuses to edit, compact or wake for a message, and keeps the draft with the caller", async () => {
+		const conversations = on("api_key");
+		await expect(conversations.compact(project, chat, "")).rejects.toBeInstanceOf(HarnessPaymentQuestionError);
+		await expect(conversations.assertSendable(project, chat, "wake up")).rejects.toBeInstanceOf(HarnessPaymentQuestionError);
+		expect((await conversations.conversation(project, chat)).queued).toBe(0);
+	});
+
+	it("does not take another model on the same account for a yes, and takes a key account picked by hand", async () => {
+		const conversations = on("api_key", { models: () => [{ ...OPUS, name: "Opus" }, { provider: "anthropic", id: "claude-haiku-5-5", name: "Haiku" }], deltas: [] });
+		expect((await conversations.setModel(project, chat, { provider: "anthropic", id: "claude-haiku-5-5" })).payment).toMatchObject({ wasSubscription: true });
+		chat = { ...pinned, accountId: "acc-9", harnessPayment: { ...paid("subscription"), accountId: "acc-9" } };
+		expect((await conversations.setAccount(project, chat, "acc-1", OPUS, null)).payment).toBeUndefined();
+		expect(chat.harnessPayment).toMatchObject({ accountId: "acc-1", kind: "api" });
+	});
+
+	it("stores what pays with the account the first turn fixes", async () => {
+		chat = { ...pinned, accountId: undefined, accountLabel: undefined, harnessPayment: undefined };
+		await on("oauth").send(project, chat, "first");
+		expect(savedAccounts.pop()).toMatchObject({ accountId: "acc-1", harnessPayment: { kind: "subscription", provider: "anthropic" } });
+		release();
+		await settledPushes();
 	});
 });
 

@@ -2,6 +2,8 @@
  * The real harness worker with OpenAI's token endpoint moved to the fake: pi has that URL built in. Any other host that is
  * not 127.0.0.1 fails, so no case can reach a real provider.
  */
+import { threadId } from "node:worker_threads";
+
 const origin = process.env.CONTRACT_AUTH_ORIGIN;
 const real = globalThis.fetch;
 globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
@@ -11,5 +13,6 @@ globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
 	return real(input as never, init);
 }) as typeof fetch;
 
-await import("../../../workers/harness-worker");
-export {};
+// Its own copy per thread: `in-memory.ts` runs several of these in one module cache.
+const worker = new URL(`../../../workers/harness-worker.ts?thread=${threadId}`, import.meta.url).href;
+await import(/* @vite-ignore */ worker);

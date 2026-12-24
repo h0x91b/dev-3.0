@@ -13,6 +13,7 @@ import {
 	MAX_SCHEDULED_MESSAGES_PER_TASK,
 	MAX_SCHEDULED_MESSAGE_LENGTH,
 	MESSAGE_DRAFT_CHANGED_ERROR,
+	parentTaskIdOf,
 } from "../shared/types";
 import * as data from "./data";
 import { AGENT_PROMPT_CLAUDE_MOD, AGENT_PROMPT_HELD_BY_PEER, AGENT_PROMPT_QUEUED_FOR_HARNESS, AGENT_PROMPT_QUEUED_IN_CLAUDE, type AgentPromptDelivery } from "../shared/agent-prompt-delivery";
@@ -62,6 +63,8 @@ import {
 import { getPushMessage, pushAgentMessage, pushCliAttention, pushCliToast } from "./rpc-handlers";
 import { createLogger } from "./logger";
 import { restartGate } from "./restart-gate";
+import { withdrawCompletionRequest } from "./agent-requests";
+import { noteLastWord } from "./task-last-word";
 
 const log = createLogger("scheduled-message-scheduler");
 
@@ -199,6 +202,15 @@ function isPeerTraffic(message: ScheduledMessage, sender: ExternalSenderStamp | 
 	return fromCli || !!(sender || message.source || message.author || message.replyReminder || message.at || message.origin === "dev3");
 }
 
+/** Somebody's message is new work: it withdraws an open completion request. dev3's own notices and self-reminders are not. */
+function noteNewWork(task: Task, message: ScheduledMessage, outside: boolean): void {
+	const { source } = message;
+	if (message.origin === "dev3" || message.selfReminder || (message.origin !== "user" && !source && !outside)) return;
+	if (message.origin === "user") noteLastWord(task.id, "user");
+	else if (source && (source.role === "coordinator" || source.taskId === parentTaskIdOf(task))) noteLastWord(task.id, "coordinator");
+	withdrawCompletionRequest(task.id);
+}
+
 async function deliverToTarget(
 	task: Task,
 	message: ScheduledMessage,
@@ -210,7 +222,9 @@ async function deliverToTarget(
 	const arrivedAt = Date.now();
 	const release = isPeerTraffic(message, sender, fromCli) ? await takePeerTurn(task.id) : null;
 	try {
-		return await deliverInTurn(task, message, hold, sender, releaseCheck, release && { arrivedAt, release });
+		const sent = await deliverInTurn(task, message, hold, sender, releaseCheck, release && { arrivedAt, release });
+		if (sent.delivery.status !== "not-delivered") noteNewWork(task, message, !!sender || fromCli);
+		return sent;
 	} finally {
 		release?.();
 	}

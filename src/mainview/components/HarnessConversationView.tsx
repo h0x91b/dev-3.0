@@ -17,7 +17,7 @@ import { runCallMessages, runLastMessages } from "../harness/run-scope";
 import { isStopEscape, promptHistory } from "../harness/composer-keys";
 import { TurnFooter, TurnStatus } from "../harness/TurnStatus";
 import { visibleApprovalText } from "../../shared/visible-text";
-import { APPROVAL_DECISION, DecisionDock, DecisionIcon, DecisionMarker, type DockedDecision, questionDecision, SUBAGENT_SETUP_DECISION } from "../harness/DecisionDock";
+import { APPROVAL_DECISION, DecisionDock, DecisionIcon, DecisionMarker, type DockedDecision, PAYMENT_DECISION, questionDecision, SUBAGENT_SETUP_DECISION } from "../harness/DecisionDock";
 import { carryLiveItemTabs, childItemId, ItemScopeContext, itemPanelId, publishHarnessItem, liveItemScope, messageIdOf, scopedItemId, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
 import { useComposerEntryFocus } from "../harness/composer-entry-focus";
 import { harnessOwnerTaskId, type HarnessChat } from "../../shared/harness-chats";
@@ -30,7 +30,8 @@ import { toast } from "../toast";
 import { clockMinute, gutterSpeakers, gutterTimes, type RowGlyph, StreamRow } from "../harness/StreamRow";
 import { FixedToolsContext, type ToolGroupCall, ToolStep, type ToolStepChoice, type ToolStepChoices, ToolStepChoicesContext } from "../harness/ToolStep";
 import { type CallOutcome, fixedCalls } from "../harness/tool-outcome";
-import { TaskRefText } from "./TaskRefText";
+import { TaskRefScopeContext, TaskRefText } from "./TaskRefText";
+import { plainRefs } from "../../shared/task-refs";
 import type { Route } from "../state";
 import { openMcpSettings } from "../harness/mcp-settings";
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
@@ -45,6 +46,7 @@ import { filesOf, forgetSentImages, hasFiles, sentImagesOf } from "../harness/co
 import { registerStrayDrop, type StrayDropPlace } from "../harness/stray-drop";
 import { setTaskDockDrawerOpen } from "../task-panels/dock-store";
 import { MessageAttachments } from "../harness/MessageAttachments";
+import { IMAGE_GEN_TOOL } from "../../shared/image-gen";
 import { closeAttachmentPreviewOf } from "../harness/AttachmentPreview";
 import { closeExpandedChartOf } from "../harness/inline-charts/ExpandedChart";
 import { HARNESS_COLUMN, HARNESS_MEASURE } from "../harness/column";
@@ -70,8 +72,10 @@ import { PAGE_EDGE_ATTR } from "../harness/reading-anchor";
 import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
 import { type HarnessAnswerChoice, useQuestionActions } from "../harness/question-answer";
+import { PaymentQuestionCard } from "../harness/PaymentQuestionCard";
 import { SubagentSetupCard } from "../harness/SubagentSetupCard";
 import { useSubagentSetup } from "../harness/subagent-roles";
+import { OptionButton } from "../harness/OptionText";
 import { ANSWER_CONTROL, AnswerField, type QuestionCardProps, QuestionFrame, questionHintId, useQuestionHint } from "../harness/QuestionFrame";
 import { ASK_USER_TOOL, askedQuestion, mergedToolSteps, NO_OPEN, NO_SETTLED, questionAnswers } from "../harness/transcript-rows";
 
@@ -142,7 +146,7 @@ function TrafficCard({ part, projectId, taskId }: { part: HarnessAgentMessagePar
 				{from.kind === "task" && from.title && <span className="min-w-0 truncate font-medium">{from.title}</span>}
 				{role && <span className={`shrink-0 rounded-full px-1.5 py-px text-dense font-semibold uppercase tracking-wide ${tone.pill}`}>{roleKey ? t(roleKey) : role}</span>}
 			</h3>
-			{part.subject && <p className="mt-1 text-sm font-medium text-fg text-pretty">{part.subject}</p>}
+			{part.subject && <p className="mt-1 text-sm font-medium text-fg text-pretty"><TaskRefText text={part.subject} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} /></p>}
 			<p className="mt-1 whitespace-pre-wrap break-words font-mono text-chat text-fg-2">
 				<TaskRefText text={part.body} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} />
 			</p>
@@ -168,7 +172,7 @@ function QuestionNoticeCard({ part, projectId, taskId }: { part: HarnessQuestion
 }
 
 /** The user's Restart of a failed subagent, where the agent read it: dev3 asked it to look at the work again. */
-function SubagentRestartRow({ part }: { part: HarnessSubagentRestartPart }) {
+function SubagentRestartRow({ part, projectId, taskId }: { part: HarnessSubagentRestartPart; projectId: string; taskId: string }) {
 	const t = useT();
 	return (
 		<article className={`${MESSAGE_CARD} border-accent bg-accent/[0.07]`} data-testid="harness-subagent-restart" data-subagent-id={part.subagentId}>
@@ -176,7 +180,7 @@ function SubagentRestartRow({ part }: { part: HarnessSubagentRestartPart }) {
 				<HarnessIcon name="bot" className="size-3.5 shrink-0" />
 				{t("subagentRoles.restartAsked")}
 			</h3>
-			<p className="mt-1 line-clamp-2 break-words text-sm text-fg text-pretty">{part.label}</p>
+			<p className="mt-1 line-clamp-2 break-words text-sm text-fg text-pretty"><TaskRefText text={part.label} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} /></p>
 			<p className="mt-1 text-xs text-fg-3 text-pretty">{t("subagentRoles.restartAskedNote")}</p>
 		</article>
 	);
@@ -290,7 +294,7 @@ const UserMessage = memo(function UserMessage({ text, parts, at = null, day = fa
 					) : part.kind === "question" ? (
 						<QuestionNoticeCard part={part} projectId={projectId} taskId={taskId} />
 					) : part.kind === "subagent-restart" ? (
-						<SubagentRestartRow part={part} />
+						<SubagentRestartRow part={part} projectId={projectId} taskId={taskId} />
 					) : part.kind === "subagent" ? (
 						<SubagentResultCard part={part} projectId={projectId} taskId={taskId} />
 					) : part.kind !== "text" ? (
@@ -422,9 +426,7 @@ function PlainQuestionCard({ question, onAnswer, onDismiss, running = false, pro
 	const actions = (
 		<>
 			{question.options.map((option, index) => (
-				<button key={index} type="button" disabled={sending} aria-describedby={describedBy} onClick={() => void send({ option: index })} className={`max-w-full text-left break-words ${ANSWER_CONTROL}`} data-testid="harness-question-option">
-					{option}
-				</button>
+				<OptionButton key={index} text={option} disabled={sending} aria-describedby={describedBy} onClick={() => void send({ option: index })} contentClass={`flex max-w-full items-center px-3 py-2 text-left ${ANSWER_CONTROL}`} data-testid="harness-question-option" />
 			))}
 			{!writing && (
 				<button ref={other} type="button" onClick={startWriting} className={`ghost ${ANSWER_CONTROL}`} data-testid="harness-question-other">
@@ -464,6 +466,7 @@ export function QuestionRecord({ question, settled, projectId, taskId }: { quest
 	const when = settled ? clockMinute(settled.at, locale) : null;
 	const whenKey = settled ? QUESTION_WHEN[settled.outcome] : null;
 	return (
+		<TaskRefScopeContext.Provider value={{ projectId, taskId: harnessOwnerTaskId(taskId) }}>
 		<section
 			className="flex min-w-0 flex-col gap-2 rounded-xl border border-edge/55 bg-raised px-3 py-2.5"
 			aria-labelledby={headingId}
@@ -476,7 +479,7 @@ export function QuestionRecord({ question, settled, projectId, taskId }: { quest
 				<DecisionIcon decisionKey={questionDecision(question.id)} className="mt-[3px] size-3.5 shrink-0 text-fg-3" />
 				<h4 id={headingId} className="min-w-0 flex-1 whitespace-pre-wrap break-words text-sm-plus font-semibold text-fg text-pretty">
 					<span className="sr-only">{t("harness.questionHeading")}: </span>
-					<TaskRefText text={question.question} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} />
+					<TaskRefText text={question.question} pathLinks={false} />
 				</h4>
 				{when && whenKey && (
 					<time dateTime={when.iso} title={when.full} className="mt-px shrink-0 whitespace-nowrap text-micro font-medium text-fg-3" data-testid="harness-question-when">
@@ -498,7 +501,7 @@ export function QuestionRecord({ question, settled, projectId, taskId }: { quest
 						>
 							{index === chosen && <HarnessIcon name="square-check" className="size-3.5 shrink-0 text-accent-emphasis" />}
 							<span className="min-w-0">
-								{option}
+								<TaskRefText text={option} pathLinks={false} />
 								{index === chosen && <span className="sr-only"> ({t("harness.questionChosen")})</span>}
 							</span>
 						</li>
@@ -508,16 +511,17 @@ export function QuestionRecord({ question, settled, projectId, taskId }: { quest
 			{settled?.outcome === "withdrawn" && settled.reason && (
 				<div className="flex min-w-0 items-baseline gap-2 rounded-lg border-s-[3px] border-edge bg-elevated px-2.5 py-1.5" data-testid="harness-question-withdrawn">
 					<span className="shrink-0 whitespace-nowrap text-micro font-bold text-fg-2">{t("harness.questionWithdrawnLabel")}</span>
-					<span className="min-w-0 whitespace-pre-wrap break-words text-sm-plus text-fg-2">{settled.reason}</span>
+					<span className="min-w-0 whitespace-pre-wrap break-words text-sm-plus text-fg-2"><TaskRefText text={settled.reason} pathLinks={false} /></span>
 				</div>
 			)}
 			{answer !== null && chosen < 0 && (
 				<div className="flex min-w-0 items-baseline gap-2 rounded-lg border-s-[3px] border-accent bg-accent/[0.08] px-2.5 py-1.5" data-testid="harness-question-answer">
 					<span className="shrink-0 whitespace-nowrap text-micro font-bold text-accent-emphasis">{t("harness.questionYourAnswer")}</span>
-					<span className="min-w-0 whitespace-pre-wrap break-words text-sm-plus text-fg">{answer}</span>
+					<span className="min-w-0 whitespace-pre-wrap break-words text-sm-plus text-fg"><TaskRefText text={answer} pathLinks={false} /></span>
 				</div>
 			)}
 		</section>
+		</TaskRefScopeContext.Provider>
 	);
 }
 
@@ -687,7 +691,7 @@ const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projec
 			/>
 			</ItemScopeContext.Provider>
 		);
-		if (block.name === SUBAGENT_TOOL || result?.offerId) {
+		if (block.name === SUBAGENT_TOOL || block.name === IMAGE_GEN_TOOL || result?.offerId) {
 			endStep();
 			shown.push(card);
 		} else step.push({ id: block.id, state, summarized: !dropped && !!result?.contextReplacement, durationMs: result?.durationMs, scope, batch: batches?.[index], node: card });
@@ -896,7 +900,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	// The first message on screen's page, set by the window below: what is read again starts there.
 	const readFrom = useRef<() => string | undefined>(() => undefined);
 	const tailRead = useMemo(() => ({ from: () => readFrom.current() }), []);
-	const { state, live, tools, ended, liveStats, reload, setMode, setModel, setThinkingLevel, setAccount, setContextBudget } = useHarnessConversation(projectId, taskId, tailRead);
+	const { state, live, tools, ended, liveStats, reload, setComposer, setMode, setModel, setThinkingLevel, setAccount, setContextBudget } = useHarnessConversation(projectId, taskId, tailRead);
 	const subagentSetup = useSubagentSetup(projectId, taskId);
 	const [markerInView, setMarkerInView] = useState(false);
 	// The newest stored messages. What is on screen is `messages`, a window that may lie anywhere in the history.
@@ -1172,7 +1176,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		const first = endedKnown.current === null;
 		endedKnown.current ??= new Set();
 		for (const part of fresh) endedKnown.current.add(part.subagent.subagentId);
-		if (!first && fresh.length > 0) setAnnouncement(fresh.map((part) => t("harnessSubagent.announceEnd", { label: part.subagent.label, status: t(subagentEndWord(part)) })).join(" "));
+		if (!first && fresh.length > 0) setAnnouncement(fresh.map((part) => t("harnessSubagent.announceEnd", { label: plainRefs(part.subagent.label), status: t(subagentEndWord(part)) })).join(" "));
 	}, [subagents, t]);
 	// A result the agent has not read yet waits at the end; once a message brings it, that message shows it.
 	const untold = useMemo(() => {
@@ -1189,7 +1193,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		const fresh = openQuestions.filter((question) => !announced.current.has(question.id));
 		if (fresh.length === 0) return;
 		for (const question of fresh) announced.current.add(question.id);
-		setAnnouncement(fresh.map((question) => t("harness.questionAnnounce", { question: question.question })).join(" "));
+		setAnnouncement(fresh.map((question) => t("harness.questionAnnounce", { question: plainRefs(question.question) })).join(" "));
 	}, [openQuestions, t]);
 	const shownApproval = state.status === "ready" ? state.conversation.approval : null;
 	// A live confirm's calls may still run under their own ids; only a parked or decided batch is held.
@@ -1230,6 +1234,12 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	useEffect(() => {
 		if (waitingApprovalId) setAnnouncement(t("harness.approvalAnnounce", { call: waitingApprovalCall }));
 	}, [waitingApprovalId, waitingApprovalCall, t]);
+
+	const payment = readyConversation?.composer.payment ?? null;
+	const paymentAsked = payment && !payment.declined ? payment.label : null;
+	useEffect(() => {
+		if (paymentAsked) setAnnouncement(t("harness.paymentAnnounce", { account: paymentAsked }));
+	}, [paymentAsked, t]);
 
 	// The newest turn's end, still said after a reopen: one that never sent its prompt gives its window the text back
 	// (review 2595 W1), and one an agent extension failed keeps its Disable (review 2594 W4). Memoized: the composer's
@@ -1311,9 +1321,11 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const activity = liveTurn && !quietLive ? activityOf(liveTurn, tools, runningStoredTool, storedToolsRun) : null;
 	const turnClock = liveTurn && liveStats?.runId === liveTurn.runId ? liveStats : null;
 	const phase = turnClock?.stats?.phase;
-	const activityLabel = liveTurn?.compact
-		? t("harness.compacting")
-		: phase?.kind === "retrying"
+	const activityLabel = phase?.kind === "not-responding"
+		? t("harness.activityNotResponding")
+		: liveTurn?.compact
+			? t("harness.compacting")
+			: phase?.kind === "retrying"
 				? t("harness.activityRetrying", { attempt: String(phase.attempt), max: String(phase.maxAttempts), seconds: String(Math.ceil(phase.delayMs / 1000)) })
 				: phase?.kind === "compacting"
 					? t("harness.activityCompactingContext")
@@ -1357,11 +1369,12 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const decisionOpen = openQuestions.some((question) => question.waitUntil) || !!liveApproval;
 	escapeStops.current = running !== null && !decisionOpen;
 	const decisions: DockedDecision[] = [
-		...(dockedApproval ? [{ key: APPROVAL_DECISION, label: t(dockedApproval.calls.length === 1 ? "harness.approvalHeadingOne" : "harness.approvalHeading"), card: <ApprovalCard approval={dockedApproval} onDecide={decideApproval} docked /> }] : []),
+		...(payment ? [{ key: PAYMENT_DECISION, label: t(payment.declined ? "harness.paymentDeclinedHeading" : "harness.paymentHeading"), card: <PaymentQuestionCard projectId={projectId} taskId={taskId} question={payment} otherAccounts={!!composer.accounts?.some((entry) => entry.signedIn && entry.id !== payment.accountId)} onAnswered={setComposer} onSignIn={() => navigate({ screen: "settings", section: "accounts" })} /> }] : []),
+		...(dockedApproval ? [{ key: APPROVAL_DECISION, label: t(dockedApproval.calls.length === 1 ? "harness.approvalHeadingOne" : "harness.approvalHeading"), card: <ApprovalCard approval={dockedApproval} onDecide={decideApproval} projectId={projectId} taskId={taskId} docked /> }] : []),
 		...(subagentSetup.length ? [{ key: SUBAGENT_SETUP_DECISION, label: t(subagentSetup.some((item) => !item.replaces) ? "subagentRoles.setupHeading" : "subagentRoles.replaceHeading"), tall: true, card: <SubagentSetupCard projectId={projectId} taskId={taskId} items={subagentSetup} /> }] : []),
 		...openQuestions.map((question) => ({
 			key: questionDecision(question.id),
-			label: visibleApprovalText(question.question),
+			label: plainRefs(visibleApprovalText(question.question)),
 			tall: !!question.items || !!question.pictures,
 			card: (
 				<QuestionCard key={question.id} question={question} onAnswer={answerQuestion} onDismiss={dismissQuestion} running={running !== null} projectId={projectId} taskId={taskId} docked />
@@ -1470,7 +1483,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					{...replyCopy(index, run?.last ?? index)}
 				/>
 				</ToolAbortRunContext.Provider>
-				{waitsHere && pendingApproval.expired && <StreamRow><ApprovalCard approval={pendingApproval} onDecide={decideApproval} /></StreamRow>}
+				{waitsHere && pendingApproval.expired && <StreamRow><ApprovalCard approval={pendingApproval} onDecide={decideApproval} projectId={projectId} taskId={taskId} /></StreamRow>}
 			</ItemScopeContext.Provider>
 		);
 	});
@@ -1545,7 +1558,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 							{livePrompt && showLivePrompt && onlyDiscussions(livePrompt.parts) && <DiscussionTrace {...livePromptTime} parts={livePrompt.parts} onShow={discussions.show} />}
 							{livePrompt && showLivePrompt && !onlyDiscussions(livePrompt.parts) && <UserMessage {...livePromptTime} text={livePrompt.prompt} parts={livePrompt.parts} sentImages={sentImagesOf(taskId, livePrompt.runId)} imageCount={livePrompt.images} pendingRun={livePrompt.runId} projectId={projectId} taskId={taskId} />}
 							{liveRows}
-							{!hasNewer && liveApproval?.expired && <StreamRow><ApprovalCard approval={liveApproval} onDecide={decideApproval} /></StreamRow>}
+							{!hasNewer && liveApproval?.expired && <StreamRow><ApprovalCard approval={liveApproval} onDecide={decideApproval} projectId={projectId} taskId={taskId} /></StreamRow>}
 							{!hasNewer && untold.map((part) => (
 								<StreamRow key={part.subagent.subagentId} glyph="subagent">
 									<SubagentResultCard part={part} projectId={projectId} taskId={taskId} />

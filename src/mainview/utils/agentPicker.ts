@@ -3,6 +3,7 @@ import { DEFAULT_AGENTS, DEPRECATED_DEFAULT_CONFIG_REMAP } from "../../shared/ty
 import { isFavorite, orderFavorites } from "../../shared/favorites";
 import { modelRolesForAgent, type CatalogProviderKind } from "../../shared/model-catalog";
 import { unconnectedRecommendations, type RecommendedModel } from "../../shared/recommended-models";
+import { offeredConfigurations, type OfferOptions } from "../../shared/superseded-models";
 import { AGENT_CHOSEN_MODEL_SLUGS, modelReleaseDate } from "../../shared/model-release-dates";
 import { findAgentConfig, isLiveModelConfig, liveSelectorRef, parseLiveModelConfigId } from "../../shared/agent-live-models";
 import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
@@ -42,6 +43,7 @@ export const MODEL_GROUP_LABELS: Record<string, string> = {
 	"gpt-6.3-astra": "GPT-6.3 Astra",
 	"gpt-6.2-astra": "GPT-6.2 Astra",
 	"gpt-6.2-sol": "GPT-6.2 Sol",
+	"gpt-6.1-terra": "GPT-6.1 Terra",
 	"gpt-6.1-sol": "GPT-6.1 Sol",
 	"gpt-6-sol": "GPT-6 Sol",
 	"gpt-6-astra": "GPT-6 Astra",
@@ -291,15 +293,19 @@ function newestReleaseDate(configs: AgentConfiguration[]): string {
  *  `unavailableModels` (raw preset `model` slugs the account cannot select, from
  *  the `getAgentAvailableModels` probe) marks a group `unavailable` when every one
  *  of its presets pins such a model. Null/undefined — the common case, and every
- *  case where availability is unknown — marks nothing. */
+ *  case where availability is unknown — marks nothing.
+ *
+ *  Presets on superseded models are left out unless `offer` keeps them; "all" lists every preset. */
 export function buildPickerGroups(
 	agent: CodingAgent | undefined | null,
 	unavailableModels?: Pick<ReadonlySet<string>, "has"> | null,
+	offer: OfferOptions | "all" = {},
 ): PickerGroup[] {
 	if (!agent) return [];
 	const rank = curatedPresetRank(agent.id);
 	const rankOf = (config: AgentConfiguration) => rank.get(config.id) ?? Number.MAX_SAFE_INTEGER;
-	const curated = [...agent.configurations].sort((a, b) => rankOf(a) - rankOf(b));
+	const listed = offer === "all" ? agent.configurations : offeredConfigurations(agent, offer);
+	const curated = [...listed].sort((a, b) => rankOf(a) - rankOf(b));
 	const order: string[] = [];
 	const byLabel = new Map<string, AgentConfiguration[]>();
 	for (const config of curated) {

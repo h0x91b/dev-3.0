@@ -26,6 +26,7 @@ export async function maybeInvitePushEnrollment(t: TFunction): Promise<void> {
 	if (await isSubscribed()) return;
 
 	toast.info(t("push.inviteBody"), {
+		background: true,
 		durationMs: 15_000,
 		source: "settings",
 		onClick: () =>

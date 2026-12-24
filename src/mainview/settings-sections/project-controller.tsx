@@ -5,7 +5,8 @@ import { confirm } from "../confirm";
 import { confirmCustomColumnDelete } from "../utils/confirmCustomColumnDelete";
 import type { AgentCheckResult, CodingAgent, ColumnAgentConfig, Dev3RepoConfig, GitHubCliStatus, Label, Project, Task } from "../../shared/types";
 import { ACTIVE_STATUSES, GIT_WORKFLOW_NOT_A_REPO_ERROR, gitWorkflowSwitchBlocker, hasGitWorkflow, repoConfigEnabled, STORAGE_TRACKED_CONFLICT_ERROR, storageSwitchBlocker } from "../../shared/types";
-import { builtinCoordinatorPrompt, COORDINATOR_PROMPT, DEFAULT_PR_REVIEW_PROMPT, DEFAULT_REVIEW_AGENT_ID, DEFAULT_REVIEW_CONFIG_ID, DEFAULT_REVIEW_PROMPT, resolveArtifactTemplate, resolvePresetPrompt, type ProjectSettingsUpdate, type ResolvedArtifactTemplate } from "../../shared/types";
+import { defaultReviewConfigId } from "../../shared/review-default";
+import { builtinCoordinatorPrompt, COORDINATOR_PROMPT, DEFAULT_PR_REVIEW_PROMPT, DEFAULT_REVIEW_AGENT_ID, DEFAULT_REVIEW_PROMPT, resolveArtifactTemplate, resolvePresetPrompt, type ProjectSettingsUpdate, type ResolvedArtifactTemplate } from "../../shared/types";
 import { EXPLICIT_EMPTY_ARRAY_CONFIG_KEYS } from "../../shared/config-schema";
 import { reloadProjectFolders } from "../project-folders";
 import type { AppAction, Route } from "../state";
@@ -233,14 +234,15 @@ export function useProjectSettingsController({
 	// AI Review state (stored as builtinColumnAgents["review-by-ai"])
 	const reviewConfig = project?.builtinColumnAgents?.["review-by-ai"];
 	const [aiReviewAgentId, setAiReviewAgentId] = useState(reviewConfig?.agentId ?? DEFAULT_REVIEW_AGENT_ID);
-	const [aiReviewConfigId, setAiReviewConfigId] = useState(reviewConfig?.configId ?? DEFAULT_REVIEW_CONFIG_ID);
+	const [availableAgents, setAvailableAgents] = useState<CodingAgent[]>([]);
+	const savedReviewConfigId = reviewConfig?.configId || defaultReviewConfigId(availableAgents);
+	const [aiReviewConfigId, setAiReviewConfigId] = useState(savedReviewConfigId);
 	const [aiReviewPrompt, setAiReviewPrompt] = useState(reviewConfig?.prompt || DEFAULT_REVIEW_PROMPT);
 	const initialAiReviewRef = useRef({
 		agentId: reviewConfig?.agentId ?? DEFAULT_REVIEW_AGENT_ID,
-		configId: reviewConfig?.configId ?? DEFAULT_REVIEW_CONFIG_ID,
+		configId: savedReviewConfigId,
 		prompt: reviewConfig?.prompt || DEFAULT_REVIEW_PROMPT,
 	});
-	const [availableAgents, setAvailableAgents] = useState<CodingAgent[]>([]);
 	const [agentAvailability, setAgentAvailability] = useState<AgentCheckResult[]>([]);
 
 	// Review-toggle prompt: blank = inherit the global setting (itself falling back
@@ -398,21 +400,22 @@ export function useProjectSettingsController({
 	}, [aiReviewAgentId, aiReviewConfigId, aiReviewPrompt]);
 
 	// The form is seeded by useState, which only runs on mount — re-sync when the
-	// project's effective review config changes (initial load, save, push update).
+	// project's effective review config changes (initial load, save, push update), or when
+	// the loaded agents change its default.
 	// Unsaved edits win: never clobber what the user is in the middle of typing.
 	const reviewConfigKey = JSON.stringify(reviewConfig ?? null);
 	useEffect(() => {
 		if (isAiReviewDirty()) return;
 		const next = {
 			agentId: reviewConfig?.agentId ?? DEFAULT_REVIEW_AGENT_ID,
-			configId: reviewConfig?.configId ?? DEFAULT_REVIEW_CONFIG_ID,
+			configId: savedReviewConfigId,
 			prompt: reviewConfig?.prompt || DEFAULT_REVIEW_PROMPT,
 		};
 		setAiReviewAgentId(next.agentId);
 		setAiReviewConfigId(next.configId);
 		setAiReviewPrompt(next.prompt);
 		initialAiReviewRef.current = next;
-	}, [reviewConfigKey]); // eslint-disable-line react-hooks/exhaustive-deps
+	}, [reviewConfigKey, savedReviewConfigId]); // eslint-disable-line react-hooks/exhaustive-deps
 
 
 	if (!project) return null;

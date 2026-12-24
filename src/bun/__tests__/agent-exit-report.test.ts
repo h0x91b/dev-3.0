@@ -51,6 +51,13 @@ beforeEach(() => {
 });
 
 describe("the launch wrapper's exit report (#2034)", () => {
+	it("still tells the user when the board refuses the move", async () => {
+		noteAgentLaunched("task", SESSION, { startReceipts: true });
+		vi.mocked(moveTask).mockRejectedValueOnce(new Error("board locked"));
+		await expect(exited(1)).rejects.toThrow("board locked");
+		expect(pushCliAttention).toHaveBeenCalledTimes(1);
+	});
+
 	it.each([1, 0])("takes the card off Agent is Working when a launched agent exits %i before its session started", async (code) => {
 		noteAgentLaunched("task", SESSION, { startReceipts: true });
 		await expect(exited(code)).resolves.toEqual({ moved: true });

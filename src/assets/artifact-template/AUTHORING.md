@@ -4,7 +4,7 @@ Use this shell for prose-only reports too. Direct `.md`/`.txt` publishing bypass
 
 The layout is fixed; do not list or explore the directory before starting:
 
-- `AUTHORING.md` — this card. Enough for an ordinary report; read it once.
+- `AUTHORING.md` — this card; read it once.
 - `REFERENCE.md` — charts, controls, menus, dense tables, print, talking back to the agent. Read a section only when the report needs it.
 - `index.html` — the report: copy, sections, fields, table headings. **Edit this.**
 - `report.js` — report data, chart options, filters, interactions. **Edit this**; a static report may leave it an empty function.
@@ -17,7 +17,9 @@ cp -R "$DEV3_ARTIFACT_TEMPLATE_DIR" ./dev3-artifact-report      # never edit the
 dev3 show-artifact ./dev3-artifact-report --title "Report title"   # the directory: every css/js/image in it rides along
 ```
 
-For most reports, edit only `index.html` and `report.js`. Do not read or edit `app.css` or `app.js` unless the format itself must change — that keeps formatting out of your context. Delete unneeded HTML sections and their `report.js` blocks freely; the shell needs no demo data or panels. Re-running `show-artifact` with the same `--title` publishes a new **version**; never invent `report-v2.html`. Outside files go after `--assets`.
+For most reports, edit only `index.html` and `report.js`. Do not read or edit `app.css` or `app.js` unless the format itself must change. Delete unneeded HTML sections and their `report.js` blocks freely; the shell needs none. Re-running `show-artifact` with the same `--title` publishes a new **version**; never invent `report-v2.html`. Outside files go after `--assets`.
+
+**Made for sharing?** It must be clear to anyone: context first, terms explained, neutral tone, nothing from the user's profile or notes, no local-only links. Checklist: `REFERENCE.md` § Written for its readers.
 
 ## What the shell already gives you
 
@@ -62,7 +64,7 @@ Keep `data-dev3-artifact-template="v1"` on `<html>`, the dev3 icon and a `DEV3 A
 
 ## Before you publish — no browser pass by default
 
-Publish straight away. The shell already owns themes, text size, narrow-screen table stacking and print, so opening a browser, taking screenshots, or sweeping phone and desktop widths is **not** part of making or revising an ordinary report. Product UI browser checks do not apply to ordinary reports.
+Publish straight away. The shell already owns themes, text size, narrow-screen table stacking and print, so opening a browser, taking screenshots, or sweeping phone and desktop widths is **not** part of making or revising an ordinary report.
 
 What stays is seconds of work, no browser: `node --check report.js` (or `bun build report.js > /dev/null`) on every script you wrote, since one syntax error blanks the report; every `id` that `report.js` looks up exists in `index.html`; `show-artifact` exits 0 (55 = a file over a size cap).
 
@@ -75,7 +77,7 @@ Open it in a browser once, only for the part at risk, when one of these holds:
 | Someone reported it rendering wrong | reproduce, fix, confirm that defect |
 | The user asked for a check, a phone view, a print, or a size | exactly what they asked |
 
-Being new is not a trigger for a small report, and a revision that only changes text, data or rows inside existing panels never is. One width: the one that shows the risk, narrow only for a narrow-layout risk. A later version gets a pass only if its change brings a new trigger. Open `index.html` from the directory; close the browser after.
+Being new is not a trigger for a small report, and a revision that only changes text, data or rows inside existing panels never is. One width: the one that shows the risk, narrow only for a narrow-layout risk. Open `index.html` from the directory; close the browser after.
 
 ## When the report needs more — `REFERENCE.md`
 

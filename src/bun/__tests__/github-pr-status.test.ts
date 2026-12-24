@@ -371,6 +371,7 @@ describe("readPullRequestStates", () => {
 		expect(text).not.toContain("statusCheckRollup");
 		expect(text).not.toContain("reviewThreads");
 		expect([...states!.values()].map(({ number, state }) => [number, state])).toEqual([[7, "MERGED"], [8, "CLOSED"], [9, "MERGED"]]);
+		expect([...states!.values()].map(({ mergedAt }) => mergedAt)).toEqual(["2026-12-01T00:00:00Z", undefined, "2026-12-02T00:00:00Z"]);
 	});
 
 	it("keeps the PRs GitHub returned when another one is gone, and gives up on any other error", async () => {

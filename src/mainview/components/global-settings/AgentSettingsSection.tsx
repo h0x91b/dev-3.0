@@ -15,7 +15,7 @@ import type {
 } from "../../../shared/types";
 import { LLM_PROVIDER } from "../../../shared/types";
 import { ownHarnessOn } from "../../../shared/own-harness";
-import { coordinatorLaunchDefault } from "../../../shared/coordinator-launch";
+import { coordinatorFallbackName, coordinatorStartDefault } from "../../../shared/coordinator-launch";
 import { agentKey, autoAgentFamily, isKnownAgentCommand, SELECTABLE_AGENT_FAMILIES } from "../../../shared/agent-adapters/families";
 import { randomUUID } from "../../uuid";
 import { ListEditor } from "../ListEditor";
@@ -27,13 +27,14 @@ import { api } from "../../rpc";
 import { openFilePicker } from "../../folder-picker";
 import type { TFunction, TranslationKey } from "../../i18n";
 import { buildPickerGroups, getModeLeafLabel, getModelGroupLabel, installedAgentsFirst, type PickerGroup } from "../../utils/agentPicker";
+import type { OfferOptions } from "../../../shared/superseded-models";
 import { useToggleFavorite } from "../../hooks/useToggleFavorite";
 import PresetModelRoles from "./PresetModelRoles";
 import AwsProfilesEditor from "./AwsProfilesEditor";
+import { COORDINATOR_BLOCK_KEYS, useCoordinatorDev3Block } from "../../hooks/useCoordinatorDev3Block";
 import { useModelCatalog } from "../../hooks/useModelCatalog";
 import SettingsEntry from "./SettingsEntry";
 import SettingsSection from "./SettingsSection";
-import SettingsToggle from "./SettingsToggle";
 import {
 	BEDROCK_GEOS,
 	bedrockModelServedInGeo,
@@ -75,7 +76,6 @@ interface AgentSettingsSectionProps {
 	onCoordinatorDefaultChange: (agentId: string, configId: string | null) => void;
 	/** Fresh settings after a favorite toggle, so the stars re-render. */
 	onGlobalSettingsChange: (settings: GlobalSettings) => void;
-	onLeanProtocolToggle: (enabled: boolean) => void;
 	/** A preset a deep-link wants shown: selected, revealed on narrow viewports,
 	 *  and scrolled into view inside the list's own scroll box. */
 	focusPreset?: SettingsPresetTarget | null;
@@ -97,20 +97,12 @@ export default function AgentSettingsSection({
 	onDefaultConfigChange,
 	onCoordinatorDefaultChange,
 	onGlobalSettingsChange,
-	onLeanProtocolToggle,
 	focusPreset,
 	onFocusPresetHandled,
 }: AgentSettingsSectionProps) {
 	const toggleFavorite = useToggleFavorite(onGlobalSettingsChange);
-	// dev3 may be the default agent, but it has no command or presets to edit and never coordinates.
+	// dev3 may be the default or coordinator agent, but it has no command or presets to edit.
 	const agents = useMemo(() => withoutDev3Agent(launchAgents), [launchAgents]);
-	const [leanForcedByEnv, setLeanForcedByEnv] = useState(false);
-	useEffect(() => {
-		api.request
-			.getAppVersion()
-			.then((info) => setLeanForcedByEnv(info?.leanProtocolForcedByEnv === true))
-			.catch(() => {});
-	}, []);
 	const [activeAgentId, setActiveAgentId] = useState<string | null>(null);
 	const [selection, setSelection] = useState<LibrarySelection>({ kind: "agent" });
 	const [presetQuery, setPresetQuery] = useState("");
@@ -133,7 +125,12 @@ export default function AgentSettingsSection({
 	const defaultAgentConfigs = selectedDefaultAgent?.id === DEV3_AGENT_ID ? [] : selectedDefaultAgent?.configurations || [];
 	// While Own harness is off a dev3 default counts as unset: say which agent launches instead.
 	const dev3DefaultParked = globalSettings.defaultLaunchAgentId === DEV3_AGENT_ID && shownDefault.agentId !== DEV3_AGENT_ID;
-	const coordinatorDefault = coordinatorLaunchDefault(agents, globalSettings);
+	const dev3On = ownHarnessOn(globalSettings);
+	const coordinatorDefault = coordinatorStartDefault(launchAgents, globalSettings, dev3On);
+	// The picker keeps showing the choice; the note under it says why another agent starts for now.
+	const coordinatorBlock = useCoordinatorDev3Block(coordinatorDefault?.agentId === DEV3_AGENT_ID ? coordinatorDefault.configId : null);
+	const coordinatorFallback = coordinatorFallbackName(agents, globalSettings);
+	const dev3CoordinatorParked = !dev3On && globalSettings.coordinatorLaunchAgentId === DEV3_AGENT_ID;
 
 	const activeAgent = agents.find((agent) => agent.id === activeAgentId) ?? agents[0];
 	const availability = agentAvailability.find((item) => item.agentId === activeAgent?.id);
@@ -143,8 +140,14 @@ export default function AgentSettingsSection({
 	const favorites = globalSettings.favorites ?? [];
 
 	const groups = useMemo(
-		() => filterPresetGroups(activeAgent, presetQuery),
-		[activeAgent, presetQuery],
+		() => filterPresetGroups(activeAgent, presetQuery, {
+			keepConfigIds: [
+				selection.kind === "preset" ? selection.configId : null,
+				...(globalSettings.favorites ?? []).filter((fav) => fav.agentId === activeAgent?.id).map((fav) => fav.configId),
+			],
+			pxpipeProxyEnabled: globalSettings.pxpipeProxyEnabled,
+		}),
+		[activeAgent, presetQuery, selection, globalSettings.favorites, globalSettings.pxpipeProxyEnabled],
 	);
 	const matchCount = groups.reduce((sum, group) => sum + group.configs.length, 0);
 
@@ -386,11 +389,10 @@ export default function AgentSettingsSection({
 				</p>
 				<p className="text-fg-3 text-sm mb-3">
 					{t("settings.coordinatorAgentDesc")}
-					{globalSettings.experimentalOwnHarness === true && <> {t("settings.coordinatorAgentDev3Note")}</>}
 				</p>
 				<AgentConfigPicker
 					idPrefix="coordinator-agent"
-					agents={agents}
+					agents={launchAgents}
 					agentId={coordinatorDefault?.agentId ?? null}
 					configId={coordinatorDefault?.configId ?? null}
 					agentAvailability={agentAvailability}
@@ -399,6 +401,16 @@ export default function AgentSettingsSection({
 						if (next.agentId) onCoordinatorDefaultChange(next.agentId, next.configId);
 					}}
 				/>
+				{dev3CoordinatorParked && (
+					<p className="text-fg-3 text-xs mt-2" data-testid="coordinator-agent-dev3-off">
+						{t("settings.coordinatorAgentDev3Off", { agent: coordinatorFallback })}
+					</p>
+				)}
+				{coordinatorBlock && (
+					<p className="text-warning-strong text-xs mt-2" role="status" data-testid="coordinator-agent-dev3-blocked">
+						{t(COORDINATOR_BLOCK_KEYS[coordinatorBlock], { agent: coordinatorFallback })}
+					</p>
+				)}
 			</div>
 			</SettingsEntry>
 			<SettingsEntry anchor="agents-editor">
@@ -631,23 +643,6 @@ export default function AgentSettingsSection({
 				</div>
 			</div>
 			</SettingsEntry>
-			<SettingsEntry anchor="lean-agent-protocol">
-				<div>
-					<p className="block text-fg text-sm font-semibold mb-2">{t("settings.leanAgentProtocol")}</p>
-					<p className="text-fg-3 text-sm mb-3">{t("settings.leanAgentProtocolDesc")}</p>
-					<SettingsToggle
-						checked={leanForcedByEnv || globalSettings.leanAgentProtocol === true}
-						disabled={leanForcedByEnv}
-						ariaLabel={t("settings.leanAgentProtocol")}
-						onLabel={t("settings.on")}
-						offLabel={t("settings.off")}
-						onToggle={() => onLeanProtocolToggle(globalSettings.leanAgentProtocol !== true)}
-					/>
-					{leanForcedByEnv ? (
-						<p className="text-fg-muted text-xs mt-2">{t("settings.leanAgentProtocolEnvHint")}</p>
-					) : null}
-				</div>
-			</SettingsEntry>
 		</SettingsSection>
 	);
 }
@@ -767,12 +762,12 @@ function looseMatch(haystack: string, needle: string): boolean {
 	return haystack.toLowerCase().includes(needle.toLowerCase()) || strip(haystack).includes(strip(needle));
 }
 
-/** The list pane's rows: the launch picker's own Model → Mode grouping, filtered. */
-function filterPresetGroups(agent: CodingAgent | undefined, query: string): PickerGroup[] {
-	const groups = buildPickerGroups(agent);
+/** The list pane's rows: the launch picker's own Model → Mode grouping, filtered.
+ *  A search reaches every preset, so one on a superseded model can still be found and edited. */
+function filterPresetGroups(agent: CodingAgent | undefined, query: string, offer: OfferOptions): PickerGroup[] {
 	const trimmed = query.trim();
-	if (!trimmed) return groups;
-	return groups
+	if (!trimmed) return buildPickerGroups(agent, null, offer);
+	return buildPickerGroups(agent, null, "all")
 		.map((group) => ({
 			label: group.label,
 			configs: group.configs.filter((config) =>

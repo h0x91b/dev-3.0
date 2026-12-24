@@ -18,6 +18,7 @@ vi.mock("../logger", () => ({
 
 vi.mock("../claude-config-git", async (importActual) => ({
 	...(await importActual<typeof import("../claude-config-git")>()),
+	excludeTaskClaudeSettings: vi.fn(),
 	excludeTaskCodexHooks: vi.fn(),
 }));
 

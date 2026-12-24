@@ -15,6 +15,7 @@ import type { Lease } from "../restart-gate";
 import type { HarnessAccountWorker } from "./account-worker";
 import { answers, type LiveApproval, liveApproval } from "./approval-view";
 import { visibleSummary } from "./approvals";
+import type { HarnessImageGenCall, HarnessImageGenHost } from "./image-gen-tool";
 import { appendLedger, readLedger } from "./ledger";
 import { DEV3_INSTANCE } from "./lock";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_CONFIRM_WAIT, SUBAGENT_DIR, SUBAGENT_EVENT_TASK_CHARS, USAGE_LIMITS_EVENT } from "./protocol";
@@ -25,7 +26,8 @@ import type { OpenedRoute, PreparedSubagent, SubagentFailedEnd, SubagentSpawn } 
 import { DEFAULT_SUBAGENT_LIMITS, type HarnessSubagentCall, type HarnessSubagentReply, MAX_OUTSTANDING_SUBAGENTS, MAX_RUNNING_SUBAGENTS, NO_USAGE, type SubagentDetails, routedRequest, subagentHandle, subagentLabel, type SubagentLimits, subagentRequest, subagentSessionId, subagentWallMs } from "./subagents";
 import { clipToolArgs, subagentUsage, toolProgressTail, toolResultView } from "./tool-view";
 import { ToolProgress } from "./tool-progress";
-import { findHarnessSessionFile, readHarnessUsage } from "./transcript";
+import { readHarnessUsage } from "./session-usage";
+import { findHarnessSessionFile } from "./transcript";
 
 const log = createLogger("harness-subagents");
 
@@ -79,6 +81,10 @@ export interface SubagentChat {
 	confirm: (approval: HarnessApproval | null) => void;
 	/** A child's end is recorded. Resolves once its result is on its way to the agent, or waits for a later turn. */
 	ended: () => Promise<void>;
+	/** Image generation for the chat's workers, on the user's own setting; absent: none. */
+	imageGen?: HarnessImageGenHost;
+	/** The task's worktree, where a worker's source images are. */
+	worktreePath?: string;
 	/** Whether the chat's account pays the provider by subscription: for a child from before roles had accounts. */
 	subscription: (provider: string) => boolean;
 }
@@ -114,6 +120,8 @@ interface LiveChild {
 	/** Ends the wait for its route, which may be the user's to give. */
 	settingUp: AbortController;
 	noteUsage?: (event: HarnessEvent) => void;
+	/** Epoch ms; `beganAt` is for durations. */
+	turnStartedAt?: number;
 	/** Null while a restart holds it back: a child that has not begun holds no restart. */
 	lease: Lease | null;
 	/** Shared with its worker: the user's change of permissions reaches a running child at once. */
@@ -339,6 +347,7 @@ export class SubagentDesk {
 		const { role, label, toolCallId, routes } = child;
 		const route = child.route as SubagentRoute;
 		const { model, modelLabel } = routeNames(route);
+		child.turnStartedAt = this.deps.now();
 		child.noteUsage = this.deps.usageSink?.(route.accountId);
 		this.push(child, { kind: "subagent-started", subagentId: child.id, toolCallId, label: visibleSummary(label), role, model: model ? visibleSummary(model) : null, modelLabel: modelLabel ? visibleSummary(modelLabel) : null, task: shownTask(child.task), startedAt: new Date(this.deps.now()).toISOString() });
 		for (let attempt = 1; ; attempt++) {
@@ -352,13 +361,19 @@ export class SubagentDesk {
 				}
 				const { worker } = opened;
 				child.worker = worker;
-				result = await worker.runTurn(child.request, (event) => this.onEvent(child, event), { wallMs: child.wallMs, idleMs: this.limits.idleMs, abortGraceMs: this.limits.abortGraceMs }, (message) => this.onConfirm(child, message));
+				result = await worker.runTurn(child.request, (event) => this.onEvent(child, event), { wallMs: child.wallMs, idleMs: this.limits.idleMs, abortGraceMs: this.limits.abortGraceMs }, (message) => this.onConfirm(child, message), undefined, undefined, undefined, undefined, undefined, undefined, this.imageGen(child));
 			} catch (error) {
 				return unstarted(child.id, child.stop ? "aborted" : "error", String((error as Error)?.message ?? error));
 			}
 			// Its worker was being recycled and never took it: a fresh one does.
 			if (attempt > 1 || child.stop || result.promptSent !== false || result.stopCause !== "worker-stopped") return result;
 		}
+	}
+
+	/** A worker's `image_gen` call goes to the chat's own host: one journal, one setting. */
+	private imageGen({ chat, request, id }: LiveChild) {
+		const host = request.imageGen && chat.worktreePath ? chat.imageGen : undefined;
+		return host && ((call: HarnessImageGenCall, signal: AbortSignal) => host.call({ runId: id, worktreePath: chat.worktreePath as string, dir: chat.dir, attachments: [] }, call, signal));
 	}
 
 	private push(child: LiveChild, event: DistributedEvent): void {
@@ -468,7 +483,7 @@ export class SubagentDesk {
 		const beganAt = child.beganAt ?? now;
 		const deadline = result.stopCause === "wall-deadline" || result.stopCause === "idle-deadline" ? result.stopCause : undefined;
 		const settled = result.outcome === "settled";
-		if (child.route && result.outcome === "error" && !child.problem) child.routes.failed(child.route, result);
+		if (child.route && result.outcome === "error" && !child.problem) child.routes.failed(child.route, { ...result, startedAt: child.turnStartedAt });
 		const details: SubagentDetails = {
 			subagentId: child.id, toolCallId: child.toolCallId, label: child.label, role: child.role,
 			...(child.route ? { ...routeNames(child.route), route: child.route } : {}), ...(child.problem ? { problem: child.problem } : {}),

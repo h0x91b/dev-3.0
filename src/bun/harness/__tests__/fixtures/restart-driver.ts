@@ -2,6 +2,7 @@
  * Run on macOS/Linux with bash, from a throwaway environment (importing the backend writes under DEV3_TEST_ROOT):
  * `env -i PATH="$PATH" HOME=<dir>/home TMPDIR=<dir>/tmp DEV3_TEST_ROOT=<dir>/dev3 bun src/bun/harness/__tests__/fixtures/restart-driver.ts [scenario]`
  */
+import "./exit-with-parent";
 import assert from "node:assert/strict";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -53,6 +54,7 @@ async function host(root: string, scenario: string, phase: string) {
 	const { setOwnHarnessEnabled } = await import("../../../harness-visibility");
 	const { HarnessAccountWorker, chunkPiVersion } = await import("../../account-worker");
 	const { HarnessConversations } = await import("../../conversation");
+	const { pooledWorkers } = await import("./pooled-workers");
 	const { findHarnessSessionFile } = await import("../../transcript");
 	const { LEDGER_FILE, readLedger, harnessSessionId, latestRun } = await import("../../ledger");
 	markDev3HostThread();
@@ -89,12 +91,13 @@ async function host(root: string, scenario: string, phase: string) {
 	writeFileSync(join(dir, "agent/auth.json"), "{}");
 	const chunkPath = join(root, "harness", "pi-sdk.js");
 	const agentDir = join(dir, "agent");
-	let worker: InstanceType<typeof HarnessAccountWorker> | undefined;
-	const getWorker = () => worker ??= new HarnessAccountWorker({
+	// As in the app, each of the two chats has a worker of its own.
+	const workers = pooledWorkers((pool) => new HarnessAccountWorker({
+		pool,
 		accountId: task.accountId, agentDir, chunkPath,
 		quickjsWasmPath: join(root, "harness", "quickjs.wasm"),
 		workerPath: resolve(import.meta.dir, "../../../workers/harness-worker.ts"),
-	});
+	}));
 	const ended = new Map(tasks.map(t => [t.id, Promise.withResolvers<string>()]));
 	/** What a chat opened before the resume hears of the first task's run, and what its stale Send gets. */
 	const heard: { kind: string; runId: string }[] = [];
@@ -105,7 +108,7 @@ async function host(root: string, scenario: string, phase: string) {
 		harnessAccounts: async () => ({ accounts: [{ id: task.accountId, label: "Contract", email: null, signedIn: true, ...(signedOut ? { signIns: [{ provider: sending ? "fake" : "other", type: "api_key" as const }] } : {}) }], activeId: null }),
 		defaultModel: () => model,
 		account: async (id) => ({ id, agentDir }),
-		worker: getWorker,
+		worker: workers.place,
 		push: (event) => {
 			if (event.taskId === task.id && event.runId) heard.push({ kind: event.kind, runId: event.runId });
 			if (!rpc && phase === "recover" && event.taskId === task.id && event.kind === "turn-started") staleSend = conversations.sendOrQueue(project, task, "typed in a chat that missed the resume");
@@ -292,7 +295,7 @@ async function host(root: string, scenario: string, phase: string) {
 	clearTimeout(timeout);
 	fake.stop();
 	if (paused) process.exit(0);
-	await worker?.terminate();
+	await workers.pool.stopAll("done");
 }
 
 assert.ok(import.meta.main);
