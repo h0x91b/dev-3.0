@@ -98,7 +98,7 @@ describe("profile emails", () => {
 		// pi's refresh, on the account's next use, rewrites auth.json with a new token and expiry.
 		writeFileSync(join(dir, "auth.json"), JSON.stringify({ anthropic: { type: "oauth", access: "sk-ant-oat-fresh", refresh: "r2", expires: Date.now() + 3_600_000 } }));
 		expect(await fillProfiles(id, dir, attempted, fetchImpl as unknown as typeof fetch)).toBe(true);
-		expect(readProfiles(dir)).toEqual({ anthropic: { email: "me@example.com", team: null } });
+		expect(readProfiles(dir)).toMatchObject({ anthropic: { email: "me@example.com", team: null, planLabel: null } });
 		expect(fetchImpl).toHaveBeenCalledTimes(1);
 	});
 
@@ -156,6 +156,32 @@ describe("profile emails", () => {
 			expect(await fillProfiles(id, dir, new Set(), fetchImpl as unknown as typeof fetch)).toBe(false);
 			expect(fetchImpl).toHaveBeenCalledTimes(1);
 			expect(listHarnessAccounts(root).accounts[0].signIns).toEqual([{ provider: "anthropic", type: "oauth", email: "me@acme.test", team: { kind: "team", name: "Acme" } }]);
+		});
+
+		it("reads a person's plan, and never takes the organization's tier for a team seat's", async () => {
+			const planFrom = async (organization: unknown) => {
+				const { id, dir } = account(CLAUDE);
+				await fillProfiles(id, dir, new Set(), answer(organization) as unknown as typeof fetch);
+				return listHarnessAccounts(root).accounts.find((each) => each.id === id)!.signIns[0].planLabel;
+			};
+			expect(await planFrom({ organization_type: "claude_max", rate_limit_tier: "default_claude_max_5x" })).toBe("Max 5x");
+			expect(await planFrom({ name: "me@acme.test's Organization", rate_limit_tier: "default_claude_max_20x" })).toBe("Max 20x");
+			for (const organization_type of ["claude_team", "claude_enterprise", undefined]) expect(await planFrom({ name: "Acme", organization_type, rate_limit_tier: "default_claude_max_5x" })).toBeUndefined();
+			expect(await planFrom({ rate_limit_tier: "default_claude_max_5x" })).toBeUndefined();
+			expect(await planFrom({ organization_type: "claude_pro" })).toBe("Pro");
+		});
+
+		it("asks again a day later, as a plan changes under the same sign-in, and keeps what it knew when nobody answers", async () => {
+			const { id, dir } = account(CLAUDE);
+			const pro = answer({ organization_type: "claude_pro" });
+			await fillProfiles(id, dir, new Set(), pro as unknown as typeof fetch);
+			const file = join(dir, "dev3-profile.json");
+			const stored = JSON.parse(readFileSync(file, "utf8"));
+			writeFileSync(file, JSON.stringify({ ...stored, checked: { anthropic: Date.now() - 25 * 3_600_000 } }));
+			await fillProfiles(id, dir, new Set(), profileFetch(null, 500) as unknown as typeof fetch);
+			expect(listHarnessAccounts(root).accounts[0].signIns[0]).toMatchObject({ team: { kind: "personal" }, planLabel: "Pro" });
+			await fillProfiles(id, dir, new Set(), answer({ organization_type: "claude_max", rate_limit_tier: "default_claude_max_20x" }) as unknown as typeof fetch);
+			expect(listHarnessAccounts(root).accounts[0].signIns[0].planLabel).toBe("Max 20x");
 		});
 
 		it("keeps the stored email when that request fails, and does not repeat it in the same run", async () => {

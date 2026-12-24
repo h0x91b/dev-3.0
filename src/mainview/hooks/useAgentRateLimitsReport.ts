@@ -6,9 +6,13 @@ import { api } from "../rpc";
 export function useAgentRateLimitsReport(): AgentRateLimitsReport | null {
 	const [report, setReport] = useState<AgentRateLimitsReport | null>(null);
 	useEffect(() => {
-		api.request.getAgentRateLimits().then(setReport).catch(() => {
-			// backend not ready - the first push fills it in
-		});
+		// Inside the chain, so an RPC missing from a partial test mock is a caught rejection.
+		Promise.resolve()
+			.then(() => api.request.getAgentRateLimits())
+			.then((next) => next && setReport(next))
+			.catch(() => {
+				// backend not ready - the first push fills it in
+			});
 		function onUpdate(e: Event) {
 			setReport((e as CustomEvent).detail as AgentRateLimitsReport);
 		}

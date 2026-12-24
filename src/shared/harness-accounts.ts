@@ -3,6 +3,7 @@
  * accounts (pi's included). Registry and dirs live under `~/.dev3.0/harness-accounts/`.
  * See decisions/2026/12/12/dev3-harness-account-kind.md.
  */
+import { codexPlanLabel } from "./agent-accounts";
 
 /** Whose plan a sign-in runs on. A team without a name: the provider told dev3 the plan only. */
 export type SignInTeam = { kind: "personal" } | { kind: "team"; name?: string };
@@ -15,6 +16,8 @@ export interface HarnessSignIn {
 	email?: string;
 	/** Absent when the provider did not say. A team's name is masked like the email. */
 	team?: SignInTeam;
+	/** The subscription's plan ("Max 5x"), named as for a terminal agent's account; absent when the provider did not say. */
+	planLabel?: string;
 	/** The AWS profile a Bedrock sign-in uses. Masked too: it often names a company. */
 	awsProfile?: string;
 }
@@ -223,14 +226,15 @@ export function chatgptTeam(plan: unknown): SignInTeam | null {
  * Whose OAuth sign-in it is, from what it stores: an email pi kept, else the token's own claims (OpenAI keeps the email
  * and the plan under claims of its own); a Copilot sign-in on a company's GitHub names that company's domain.
  */
-function oauthOwner(credential: Record<string, unknown>): Pick<HarnessSignIn, "email" | "team"> {
+function oauthOwner(credential: Record<string, unknown>): Pick<HarnessSignIn, "email" | "team" | "planLabel"> {
 	const claims = jwtClaims(credential.access) ?? jwtClaims(credential.idToken);
 	const profile = claims?.["https://api.openai.com/profile"] as { email?: unknown } | undefined;
 	const plan = (claims?.["https://api.openai.com/auth"] as { chatgpt_plan_type?: unknown } | undefined)?.chatgpt_plan_type;
 	const email = [credential.email, profile?.email, claims?.email].find((value): value is string => typeof value === "string" && value.includes("@"));
 	const company = typeof credential.enterpriseUrl === "string" ? credential.enterpriseUrl.replace(/^https?:\/\//, "").replace(/\/.*$/, "") : "";
 	const team: SignInTeam | null = company ? { kind: "team", name: company } : chatgptTeam(plan);
-	return { ...(email ? { email } : {}), ...(team ? { team } : {}) };
+	const planLabel = typeof plan === "string" ? codexPlanLabel(plan) : null;
+	return { ...(email ? { email } : {}), ...(team ? { team } : {}), ...(planLabel ? { planLabel } : {}) };
 }
 
 function keyOwner(credential: Record<string, unknown>): Pick<HarnessSignIn, "awsProfile"> {

@@ -85,7 +85,7 @@ beforeEach(() => {
 describe("AgentConfigPicker — dev3", () => {
 	it("shows the variant's harness account, falling back to the registry default", async () => {
 		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} />);
-		expect(await screen.findByText("Home")).toBeTruthy();
+		expect(await screen.findByText("“Home”")).toBeTruthy();
 	});
 
 	it("tells two accounts of one provider apart by the sign-in's email, masked in streamer mode", async () => {
@@ -95,7 +95,7 @@ describe("AgentConfigPicker — dev3", () => {
 		});
 		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} />);
 		const label = await screen.findByTestId("dev3-account-name");
-		expect(label).toHaveTextContent(/^ChatGPT \(Codex\) · me@example\.com$/);
+		expect(label).toHaveTextContent(/^ChatGPT \(Codex\)me@example\.com/);
 		expect(within(label).getByText("me@example.com")).toHaveClass("streamer-private");
 		// A tooltip is not blurred: the email must not sit in one.
 		expect(label.getAttribute("title")).toBeNull();
@@ -128,7 +128,7 @@ describe("AgentConfigPicker — dev3", () => {
 		const user = userEvent.setup();
 		const onChange = vi.fn();
 		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} accountId="acct-work" onChange={onChange} />);
-		await screen.findByText("Work");
+		await screen.findByText("“Work”");
 		onChange.mockClear();
 
 		await user.click(screen.getByLabelText("Model"));
@@ -145,7 +145,7 @@ describe("AgentConfigPicker — dev3", () => {
 		const user = userEvent.setup();
 		const onAccountChange = vi.fn();
 		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} accountId="acct-work" onAccountChange={onAccountChange} />);
-		await screen.findByText("Work");
+		await screen.findByText("“Work”");
 
 		await user.click(screen.getByLabelText("Harness"));
 		await user.click(await screen.findByText("Gemini"));
@@ -174,7 +174,7 @@ describe("AgentConfigPicker — dev3", () => {
 		unmount();
 
 		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} accountId="acct-work" />);
-		await screen.findByText("Work");
+		await screen.findByText("“Work”");
 		expect(screen.queryByTestId("dev3-account-problem")).toBeNull();
 	});
 

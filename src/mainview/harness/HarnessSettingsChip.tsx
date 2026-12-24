@@ -4,6 +4,7 @@ import { HarnessPermissions } from "./HarnessPermissions";
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { defaultEffortOf, type HarnessAccountStatus, type HarnessComposerChoice, type HarnessModelRef, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import type { HarnessSignIn } from "../../shared/harness-accounts";
+import type { AgentRateLimitsReport } from "../../shared/rate-limits";
 import { useT } from "../i18n";
 import { overlayKit, usePopover } from "../ui-kit/usePopover";
 import { formatTokens } from "./composer-commands";
@@ -62,6 +63,8 @@ interface HarnessSettingsChipProps {
 	choice: HarnessComposerChoice | null;
 	/** Every dev3 harness account with the models it is known to serve, the conversation's own included. */
 	lists: readonly AccountModelList[];
+	/** What is left on the subscriptions; null until read. */
+	limits: AgentRateLimitsReport | null;
 	/** Takes an account and its model for the next messages, together; resolves with the effort it had to change, rejects with nothing changed. */
 	onRoute: (route: ModelRoute) => Promise<CarriedEffort["change"]>;
 	/** Back to the model the conversation's account starts on. */
@@ -88,7 +91,7 @@ interface HarnessSettingsChipProps {
  * every account, the accounts that serve the current one (`chat-model-first-picker` decision), the effort slider, the
  * permissions and the chat's text size. The usage has its own meter.
  */
-function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists, onRoute, onDefaultModel, running, disabled, onOpen, onThinkingLevel, contextBudgets, contextTokens = null, onContextBudget, chat, open, triggerClassName = "" }: HarnessSettingsChipProps) {
+function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists, limits, onRoute, onDefaultModel, running, disabled, onOpen, onThinkingLevel, contextBudgets, contextTokens = null, onContextBudget, chat, open, triggerClassName = "" }: HarnessSettingsChipProps) {
 	const t = useT();
 	const [view, setView] = useState<SettingsChipOpen["view"]>("main");
 	const viewRef = useRef(view);
@@ -330,6 +333,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 									checkedKey={pendingPick.asDefault || !choice?.model ? null : (currentRoute?.key ?? null)}
 									busy={switching}
 									labelledBy={`${panelId}-route`}
+									limits={limits}
 									onPick={(route) => void pickRoute(route, pendingPick.asDefault)}
 								/>
 							) : (
@@ -405,7 +409,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 								<hr />
 								<div className="popover-title" id={`${panelId}-account`}>{t("harness.account")}</div>
 								{currentEntry ? (
-									<HarnessRouteList routes={routes} accounts={accounts} checkedKey={currentRoute?.key ?? null} busy={switching} labelledBy={`${panelId}-account`} onPick={(route) => void pickRoute(route)} />
+									<HarnessRouteList routes={routes} accounts={accounts} checkedKey={currentRoute?.key ?? null} busy={switching} labelledBy={`${panelId}-account`} limits={limits} onPick={(route) => void pickRoute(route)} />
 								) : (
 									<div role="radiogroup" aria-labelledby={`${panelId}-account`} data-testid="harness-account-list">
 										<HarnessAccountRow
