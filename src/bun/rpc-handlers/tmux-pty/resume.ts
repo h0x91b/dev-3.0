@@ -24,6 +24,7 @@ import { nativeTaskPaneCommandsStrict, nativeTaskPanesAlive, stopNativeTaskPanes
 import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
 import { taskLeftWithIdleShells, taskMainAgentLiveness } from "../../scheduled-message-author";
 import { NATIVE_FIRST_PANE_ID } from "../../../shared/split-tree";
+import { isArtifactsOffEnv } from "../../../shared/artifacts-switch";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
 import type { ResumePaneMode, ResumePaneReport, ResumeUnavailableReason, TaskResumeResult } from "../../../shared/agent-resume";
 import { WAKE_SHELL_NOTICE } from "../../../shared/task-hibernate";
@@ -498,6 +499,9 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 					const cmdOpts: agents.CommandOptions = freshSessionId
 						? { sessionId: freshSessionId, accountId, accountFromStore: true, protocolMode }
 						: { resume: true, accountId, accountFromStore: true, protocolMode };
+					const artifactTemplateEnv = ensureArtifactTemplateEnv(project, task, worktreePath);
+					const artifactsOff = isArtifactsOffEnv(artifactTemplateEnv);
+					cmdOpts.artifactsOff = artifactsOff;
 					cmdOpts.projectEnv = projectEnv;
 					// Like the main pane: with no saved account Auto picks one that sees the conversation, for Claude only.
 					cmdOpts.autoRouting = await autoRoutingContext(project, reservationKey, projectEnv);
@@ -538,7 +542,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 					}
 					if (codexHome) extraEnv.CODEX_HOME = codexHome;
 					// The pane inherits the session's project env, so trust follows its CLAUDE_CONFIG_DIR too.
-					const paneEnv = { ...projectEnv, ...extraEnv };
+					const paneEnv = { ...projectEnv, ...extraEnv, ...(artifactsOff ? artifactTemplateEnv : {}) };
 					await ensureAgentTrust(worktreePath, rootProjectFor(project, task).path, resumeBaseCmd, accountId, task.foreignCode, resumeAgentFamily, paneEnv, { project: resolvedProject, task });
 					resumeCmd = await applyAgentHooksToCommand(worktreePath, resumeBaseCmd, resumeCmd, {
 						env: paneEnv,
@@ -546,7 +550,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 						family: resumeAgentFamily,
 					});
 					if (openCodeLaunch) {
-						const serverEnv = openCodeServerEnv(project, task, worktreePath, { ...paneEnv, ...ensureArtifactTemplateEnv(project, task, worktreePath) });
+						const serverEnv = openCodeServerEnv(project, task, worktreePath, { ...paneEnv, ...artifactTemplateEnv });
 						const prepared = await prepareOpenCodeLaunch({ taskId: task.id, baseCommand: resumeBaseCmd, cwd: worktreePath, env: serverEnv, spec: openCodeLaunch });
 						resumeCmd = prepared.command;
 						Object.assign(paneEnv, prepared.passwordEnv);

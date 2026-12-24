@@ -1527,7 +1527,7 @@ describe("dev servers editor", () => {
 		it("follows the global setting by default and names its current value", async () => {
 			(api.request.getGlobalSettings as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ artifactTemplate: "off" });
 			await renderProjectSettings();
-			const select = screen.getByLabelText("Artifact template") as HTMLSelectElement;
+			const select = screen.getByLabelText("dev3 artifacts") as HTMLSelectElement;
 			expect(select.value).toBe("inherit");
 			expect(within(select).getByRole("option", { name: "Global default (Free-form HTML)" })).toBeInTheDocument();
 		});
@@ -1537,15 +1537,28 @@ describe("dev servers editor", () => {
 			const mockSave = api.request.updateProjectSettings as ReturnType<typeof vi.fn>;
 			mockSave.mockClear();
 			await renderProjectSettings(mockProject, { artifactTemplate: "off" });
-			const select = screen.getByLabelText("Artifact template") as HTMLSelectElement;
+			const select = screen.getByLabelText("dev3 artifacts") as HTMLSelectElement;
 			expect(select.value).toBe("off");
 			await user.selectOptions(select, "inherit");
 			expect(mockSave).toHaveBeenCalledWith({ projectId: "proj-1", artifactTemplate: "inherit" });
 		});
 
+		it("turns dev3 artifacts off for one project, and names an inherited Off with what it means", async () => {
+			const user = userEvent.setup();
+			const mockSave = api.request.updateProjectSettings as ReturnType<typeof vi.fn>;
+			mockSave.mockClear();
+			(api.request.getGlobalSettings as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ artifactTemplate: "disabled" });
+			await renderProjectSettings();
+			const select = screen.getByLabelText("dev3 artifacts") as HTMLSelectElement;
+			expect(within(select).getByRole("option", { name: "Global default (Off)" })).toBeInTheDocument();
+			expect(screen.getByText(/Agents are not told to make dev3 artifacts/)).toBeInTheDocument();
+			await user.selectOptions(select, "Off");
+			expect(mockSave).toHaveBeenCalledWith({ projectId: "proj-1", artifactTemplate: "disabled" });
+		});
+
 		it("offers My template and shows the folder field once a project picks it", async () => {
 			await renderProjectSettings(mockProject, { artifactTemplate: "custom", artifactTemplatePath: "/tmp/tpl" });
-			const select = screen.getByLabelText("Artifact template") as HTMLSelectElement;
+			const select = screen.getByLabelText("dev3 artifacts") as HTMLSelectElement;
 			expect(within(select).getByRole("option", { name: "My template" })).toBeInTheDocument();
 			expect(screen.getByLabelText("Template folder")).toHaveValue("/tmp/tpl");
 		});

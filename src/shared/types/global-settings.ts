@@ -279,8 +279,9 @@ export interface GlobalSettings {
 	 * Which starter agents build human-facing reports from. Absent = the bundled
 	 * dev3 template. `"off"` = free-form HTML; `"custom"` = the user's own folder
 	 * ({@link artifactTemplatePath}). Reaches agents as `DEV3_ARTIFACT_TEMPLATE`.
+	 * `"disabled"` = no dev3 artifacts: agents are not told about them (`DEV3_ARTIFACTS=off`).
 	 */
-	artifactTemplate?: "off" | "custom";
+	artifactTemplate?: "off" | "custom" | "disabled";
 	/** The user's own starter folder for `"custom"`. Absent = `~/.dev3.0/artifact-template-custom`, seeded from the dev3 template. */
 	artifactTemplatePath?: string;
 	/**

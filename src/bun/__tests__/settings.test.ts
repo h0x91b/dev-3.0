@@ -240,11 +240,11 @@ describe("saveSettings", () => {
 		expect(chosen.playSoundOnTaskReview).toBe(false);
 	});
 
-	// The dev3 template is the default, so only the two other modes are stored.
+	// The dev3 template is the default, so only the other modes are stored.
 	it("keeps only the non-default artifactTemplate modes and a non-blank folder", async () => {
 		expect((await loadSettings()).artifactTemplate).toBeUndefined();
 
-		for (const mode of ["off", "custom"] as const) {
+		for (const mode of ["off", "custom", "disabled"] as const) {
 			writeFileSync(settingsPath, JSON.stringify(makeSettings({ artifactTemplate: mode }), null, 2), "utf-8");
 			expect((await loadSettings()).artifactTemplate).toBe(mode);
 		}

@@ -222,6 +222,15 @@ describe("a turn's loader and a stable prompt", () => {
 		expect(turnSkills({ cwd: worktree, foreignCode: false }, extra, home).map((each) => each.name)).toEqual(["a", "project:a", "from-extension"]);
 	});
 
+	it("leaves the artifact skills to the user alone when the task's env has dev3 artifacts off", () => {
+		for (const name of ["dev3-artifact", "dev3-share-artifact", "tdd"]) skill(shared(), name);
+		const hiddenIn = (taskEnv?: Record<string, string>) =>
+			turnSkills({ cwd: worktree, foreignCode: false, taskEnv }, [], home).filter((each) => each.disableModelInvocation && !each.name.includes(":")).map((each) => each.name);
+		expect(hiddenIn({ DEV3_ARTIFACTS: "off" })).toEqual(["dev3-artifact", "dev3-share-artifact"]);
+		expect(hiddenIn({ DEV3_ARTIFACT_TEMPLATE: "off" })).toEqual([]);
+		expect(hiddenIn()).toEqual([]);
+	});
+
 	it("takes a missing folder or a broken link as absent, not as a failed read", () => {
 		link(join(base, "gone"), join(own(), "broken"));
 		expect(catalog()).toEqual({ skills: [], unreadable: [], invalid: [] });

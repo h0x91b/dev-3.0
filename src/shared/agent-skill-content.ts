@@ -322,8 +322,30 @@ Full workflow as a skill: \`/dev3-artifact\`.
 
 `;
 
+const ARTIFACTS_OFF_RULES = `The user turned dev3 artifacts off for this project. Do not make, publish or suggest one, whatever another dev3 text or skill says, and never argue for one. Another artifact or report tool the user, the project or you have is fine.`;
+const ARTIFACTS_OFF_EXCEPTION = "Only when the user asks for a dev3 artifact by name: `dev3 show-artifact --help`.";
+
+const SKILL_ARTIFACTS_OFF_TERMINAL = `
+## dev3 artifacts are off
+
+${ARTIFACTS_OFF_RULES} None at hand → answer in the conversation, or write the file you were asked for. ${ARTIFACTS_OFF_EXCEPTION}
+`;
+
+const SKILL_ARTIFACTS_OFF_CHAT = `
+## dev3 artifacts are off
+
+**Your reply is the report**: what a person reads here goes in the reply itself, with inline blocks, charts and media, however long. ${ARTIFACTS_OFF_RULES} ${ARTIFACTS_OFF_EXCEPTION}
+`;
+
+/** The task prompt of an agent that gets no protocol at launch, with the same rule; an empty prompt stays empty. */
+export const withArtifactsOffNotice = (prompt: string): string =>
+	prompt.trim() ? `${prompt}\n${SKILL_ARTIFACTS_OFF_TERMINAL}` : prompt;
+
+/** For installed files, which every project shares: the reader checks its own env. */
+export const ARTIFACTS_BY_ENV_NOTICE = `**\`$DEV3_ARTIFACTS\` is \`off\` → the user turned dev3 artifacts off for this project.** Then ignore everything here about making, publishing or sharing them, unless the user asks for a dev3 artifact by name.`;
+
 // A terminal draws no report inline, so there the artifact is what the user must be shown; dev3 Agent's report is its reply.
-const skillGetAttention = (surface: "terminal" | "chat"): string => `
+const skillGetAttention = (surface: "terminal" | "chat", artifactsOff: boolean): string => `
 ## Getting the user's attention
 
 These auto-target your current task:
@@ -331,10 +353,10 @@ These auto-target your current task:
 - \`dev3 attention "reason"\` — red badge on the card until the user opens the task. Default for anything that needs them. \`--clear\` lowers it once the cause is resolved.
 - \`dev3 notify "message" [--level info|success|error] [--duration <seconds>]\` — clickable in-app toast (2s–30s). \`--desktop\` instead sends a native OS notification; never combine the two flags.
 - \`dev3 show-image <path> [--caption "..."] [<path> ...]\` — **show actual images** (screenshots, \`agent-browser\` captures, charts; \`show-media\` plays MP4/WebM video and MP3/M4A/WAV/OGG audio ≤300 MB there); **each \`--caption\` annotates the file it follows** (\`before.png --caption "bug" --vs after.png --caption "fix"\` = A/B compare). Show pixels instead of describing them.
-- \`dev3 show-artifact <report-dir | file.html> [--assets <file...>] [--title "..."]\` — **show an HTML artifact**.
-- \`dev3 ui state\` — focused task/project, app foreground, user idle time (\`userActivity\`). Check BEFORE pinging.
+${artifactsOff ? "" : `- \`dev3 show-artifact <report-dir | file.html> [--assets <file...>] [--title "..."]\` — **show an HTML artifact**.
+`}- \`dev3 ui state\` — focused task/project, app foreground, user idle time (\`userActivity\`). Check BEFORE pinging.
 
-MUST ping, one per logical event and never per step: **blocked** → \`attention "the question"\`; **finished** something important → \`notify --level success\`; something **broke** → \`notify --level error\`; an **image worth seeing**${surface === "terminal" ? " or a report → proactive \`show-image\` / \`show-artifact\`" : " → proactive \`show-image\`"}. SHOULD, only on long runs with the user likely away: a major milestone, or a go/no-go before a risky action. Never ping routine tool calls or anything already on screen.
+MUST ping, one per logical event and never per step: **blocked** → \`attention "the question"\`; **finished** something important → \`notify --level success\`; something **broke** → \`notify --level error\`; an **image worth seeing**${surface === "terminal" && !artifactsOff ? " or a report → proactive \`show-image\` / \`show-artifact\`" : " → proactive \`show-image\`"}. SHOULD, only on long runs with the user likely away: a major milestone, or a go/no-go before a risky action. Never ping routine tool calls or anything already on screen.
 
 Channel, from \`ui state\`: focused here → skip it, or \`attention\` only; active elsewhere → a toast, \`attention\` for blockers; idle/away or app backgrounded → \`notify --desktop\` and/or a badge.
 
@@ -557,8 +579,8 @@ const shellNote = (family: SkillFamily): string =>
 const skillCore = (mode: ProtocolMode): string =>
 	skillHeader(mode) + skillBugHunterIsolation(mode) + skillSessionStartChecklist(mode) + skillBranchNaming(mode) + SKILL_TITLE_GENERATION;
 
-const renderFull = (family: SkillFamily, mode: ProtocolMode): string =>
-	skillCore(mode) + SKILL_REVIEW_TASK_AND_DESCRIPTION + SKILL_STATUS[family](mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_ASK_TO_LAUNCH + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + SKILL_PEEK + SKILL_DEV_SERVER_CONTROL + skillArtifacts(ARTIFACT_FORMAT_RULES) + skillGetAttention("terminal") + SKILL_PANES + SKILL_PROJECT_CONFIG_REDIRECT + SKILL_VENT_FEEDBACK + shellNote(family) + SKILL_MANUAL_COMPLETION;
+const renderFull = (family: SkillFamily, mode: ProtocolMode, artifactsOff = false): string =>
+	skillCore(mode) + SKILL_REVIEW_TASK_AND_DESCRIPTION + SKILL_STATUS[family](mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_ASK_TO_LAUNCH + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + SKILL_PEEK + SKILL_DEV_SERVER_CONTROL + (artifactsOff ? SKILL_ARTIFACTS_OFF_TERMINAL : skillArtifacts(ARTIFACT_FORMAT_RULES)) + skillGetAttention("terminal", artifactsOff) + SKILL_PANES + SKILL_PROJECT_CONFIG_REDIRECT + SKILL_VENT_FEEDBACK + shellNote(family) + SKILL_MANUAL_COMPLETION;
 
 // dev3's own harness: no terminal, so no panes or peek, and its turns move the card.
 function skillStatusHarness(mode: ProtocolMode): string {
@@ -596,8 +618,8 @@ Real charts and diagrams draw inline too, in the user's theme: a \`mermaid\` fen
 For anything else read the \`dev3-charts\` skill, again if its text has left the conversation.
 `;
 
-const renderHarness = (mode: ProtocolMode): string =>
-	skillCore(mode) + SKILL_REVIEW_TASK_AND_DESCRIPTION + skillStatusHarness(mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_ASK_TO_LAUNCH_HARNESS + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + skillArtifacts(ARTIFACT_CHAT_RULES) + SKILL_INLINE_UI_BLOCKS_HARNESS + SKILL_INLINE_CHARTS_HARNESS + skillGetAttention("chat") + SKILL_PROJECT_CONFIG_REDIRECT + SKILL_VENT_FEEDBACK + SKILL_LONG_WAIT_HARNESS + SKILL_MANUAL_COMPLETION;
+const renderHarness = (mode: ProtocolMode, artifactsOff = false): string =>
+	skillCore(mode) + SKILL_REVIEW_TASK_AND_DESCRIPTION + skillStatusHarness(mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_ASK_TO_LAUNCH_HARNESS + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + (artifactsOff ? SKILL_ARTIFACTS_OFF_CHAT : skillArtifacts(ARTIFACT_CHAT_RULES)) + SKILL_INLINE_UI_BLOCKS_HARNESS + SKILL_INLINE_CHARTS_HARNESS + skillGetAttention("chat", artifactsOff) + SKILL_PROJECT_CONFIG_REDIRECT + SKILL_VENT_FEEDBACK + SKILL_LONG_WAIT_HARNESS + SKILL_MANUAL_COMPLETION;
 
 // Rendered once at module load, like the constants below always were: the PR
 // section reads `process.platform`, and a launch must not see a different body.
@@ -605,12 +627,14 @@ const FULL_BODIES = Object.fromEntries(
 	(Object.keys(SKILL_STATUS) as SkillFamily[]).map((f) => [f, { worktree: renderFull(f, "worktree"), "shared-folder": renderFull(f, "shared-folder") }]),
 ) as Record<SkillFamily, Record<ProtocolMode, string>>;
 
-/** The full protocol for one agent family, rendered for where its task runs. */
-export const skillBodyFor = (family: SkillFamily, mode: ProtocolMode = "worktree"): string => FULL_BODIES[family][mode];
+/** The full protocol for one agent family, rendered for where its task runs and whether its project has dev3 artifacts. */
+export const skillBodyFor = (family: SkillFamily, mode: ProtocolMode = "worktree", artifactsOff = false): string =>
+	artifactsOff ? renderFull(family, mode, true) : FULL_BODIES[family][mode];
 
 const HARNESS_BODIES: Record<ProtocolMode, string> = { worktree: renderHarness("worktree"), "shared-folder": renderHarness("shared-folder") };
 /** The protocol a dev3 harness turn gets in its system prompt (H4c). */
-export const harnessSkillBodyFor = (mode: ProtocolMode = "worktree"): string => HARNESS_BODIES[mode];
+export const harnessSkillBodyFor = (mode: ProtocolMode = "worktree", artifactsOff = false): string =>
+	artifactsOff ? renderHarness(mode, true) : HARNESS_BODIES[mode];
 
 export const CLAUDE_SKILL_BODY = skillBodyFor("claude");
 export const CODEX_SKILL_BODY = skillBodyFor("codex");

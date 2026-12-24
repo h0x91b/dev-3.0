@@ -24,9 +24,10 @@ import { agentInstallCommand } from "../../../shared/agent-install";
 import { AgentNotInstalledError, launchBinaryFor, resolveAgentLaunchBinary } from "../../agent-launch-availability";
 import { claudeModFlag, setupAgentHooks } from "../../agent-hooks";
 import { dropClaudeInboxLinkOf } from "../../../shared/claude-inbox";
-import { CLAUDE_STATUSLINE_SETTINGS_PATH } from "../../rate-limit-monitor";
 import { withClaudeMessageRule } from "../../agent-system-prompt-file";
 import { commandLoadsClaudeMod, noteClaudeModLaunch } from "../../claude-mod-launch";
+import { isArtifactsOffEnv } from "../../../shared/artifacts-switch";
+import { CLAUDE_NO_ARTIFACTS_SETTINGS_PATH, CLAUDE_STATUSLINE_SETTINGS_PATH } from "../../rate-limit-monitor";
 import { quoteIfUnsafe } from "../../../shared/agent-adapters/shell";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
 import { tmux, DEFAULT_TMUX_SOCKET, TmuxError, taskSessionName } from "../../tmux";
@@ -310,12 +311,13 @@ export async function applyAgentHooksToCommand(
 ): Promise<string> {
 	try {
 		dropClaudeInboxLinkOf(command);
-		const managedArg = `--settings ${quoteIfUnsafe(CLAUDE_STATUSLINE_SETTINGS_PATH)}`;
+		const managedFile = isArtifactsOffEnv(options?.env) ? CLAUDE_NO_ARTIFACTS_SETTINGS_PATH : CLAUDE_STATUSLINE_SETTINGS_PATH;
+		const managedArg = `--settings ${quoteIfUnsafe(managedFile)}`;
 		const passesManaged = command.includes(managedArg);
 		const launch = await setupAgentHooks(worktreePath, baseCommand, {
 			...options,
 			program: command.split(/\s/, 1)[0],
-			...(passesManaged ? { claudeSettingsFile: CLAUDE_STATUSLINE_SETTINGS_PATH } : {}),
+			...(passesManaged ? { claudeSettingsFile: managedFile } : {}),
 		});
 		let next = command;
 		if (launch?.claudeSettingsFile) {
@@ -677,6 +679,7 @@ async function launchTaskPtyOnce(
 			setupPending: runSetup && !!project.setupScript.trim(),
 			reconnect: skipSessionPersist,
 			protocolMode: taskProtocolMode(project, task),
+			artifactsOff: isArtifactsOffEnv(artifactTemplateEnv),
 			...(opts?.projectLogin ? { projectLogin: true } : {}),
 		};
 		let freshSessionId: string | null = null;
@@ -1282,6 +1285,7 @@ export async function launchColumnAgent(
 	let openCodeLaunch: agents.ResolvedAgentCommand["openCodeLaunch"];
 	let openCodeSessionId: string | null = null;
 	const projectEnv = await repoConfig.resolveProjectEnv(rootProject, worktreePath, { foreignCode: task.foreignCode });
+	const artifactTemplateEnv = ensureArtifactTemplateEnv(project, task, worktreePath);
 	const reservationKey = `${task.id}:column:${crypto.randomUUID()}`;
 
 	try {
@@ -1289,6 +1293,7 @@ export async function launchColumnAgent(
 		// the default, which routes when the default is Auto.
 		const resolved = await agents.resolveCommandForAgent(agentId, configId, ctx, {
 			skipSystemPrompt: true,
+			artifactsOff: isArtifactsOffEnv(artifactTemplateEnv),
 			// Names the session, so that how it was launched can be looked up when a message is addressed to it.
 			sessionId: crypto.randomUUID(),
 			projectEnv,
@@ -1315,7 +1320,7 @@ export async function launchColumnAgent(
 		...AGENT_ENV_DEFAULTS,
 		...projectEnv,
 		...buildAgentEnv(extraEnv, task.id),
-		...ensureArtifactTemplateEnv(project, task, worktreePath),
+		...artifactTemplateEnv,
 	};
 	await ensureAgentTrust(worktreePath, rootProject.path, resolvedBaseCmd, launchAccountId, task.foreignCode, resolvedAgentFamily, env, { project: rootProject, task });
 	tmuxCmd = await applyAgentHooksToCommand(worktreePath, resolvedBaseCmd, tmuxCmd, {

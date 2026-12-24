@@ -2,7 +2,7 @@ import { getTaskTitle, hasGitWorkflow, repoConfigEnabled, type ArtifactTemplateM
 import AutomationsPanel from "../components/AutomationsPanel";
 import SettingsSection from "../components/global-settings/SettingsSection";
 import ArtifactTemplateFolderField from "../components/global-settings/ArtifactTemplateFolderField";
-import { ARTIFACT_TEMPLATE_MODE_LABELS } from "../components/global-settings/BehaviorSettingsSection";
+import { ARTIFACT_TEMPLATE_MODE_HINTS, ARTIFACT_TEMPLATE_MODE_LABELS, ARTIFACT_TEMPLATE_MODES } from "../components/global-settings/BehaviorSettingsSection";
 import ProjectSpacesField from "../components/ProjectSpacesField";
 import { ConfigForm } from "../components/project-settings/ConfigForm";
 import { CustomColumnRow } from "../components/project-settings/CustomColumnRow";
@@ -219,6 +219,7 @@ function BuiltinBoardTab() {
 				<select
 					id="project-artifact-template"
 					aria-label={t("projectSettings.artifactTemplate")}
+					aria-describedby="project-artifact-template-hint"
 					value={project.artifactTemplate ?? "inherit"}
 					onChange={(e) => void handleArtifactTemplateChange({ artifactTemplate: e.target.value as ArtifactTemplateMode | "inherit" })}
 					className="w-full sm:w-auto px-3 py-2 bg-raised border border-edge rounded-lg text-fg text-sm outline-none focus:border-accent/40 transition-colors"
@@ -226,10 +227,13 @@ function BuiltinBoardTab() {
 					<option value="inherit">
 						{t("projectSettings.artifactTemplateInherit", { value: t(ARTIFACT_TEMPLATE_MODE_LABELS[globalArtifactTemplate.mode]) })}
 					</option>
-					{(["on", "off", "custom"] as const).map((mode) => (
+					{ARTIFACT_TEMPLATE_MODES.map((mode) => (
 						<option key={mode} value={mode}>{t(ARTIFACT_TEMPLATE_MODE_LABELS[mode])}</option>
 					))}
 				</select>
+				<p id="project-artifact-template-hint" className="text-fg-3 text-sm">
+					{t(ARTIFACT_TEMPLATE_MODE_HINTS[project.artifactTemplate ?? globalArtifactTemplate.mode])}
+				</p>
 				{project.artifactTemplate === "custom" && (
 					<div className="mt-4">
 						<ArtifactTemplateFolderField

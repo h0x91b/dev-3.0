@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { withAbsolutePaths } from "../path-refs";
 import type { Task } from "../../shared/types";
 import { STATUS_LABELS, getTaskTitle, hasGitWorkflow, taskCompletesManually, taskProtocolMode } from "../../shared/types";
+import { ARTIFACTS_OFF_HINT, projectArtifactsOff } from "../artifacts-off";
 import { detectContext, detectContextDiagnostics, readProjectDirect, readTaskDirect, type ProjectDirect } from "../context";
 import { sendRequest } from "../socket-client";
 import { spaceFields } from "../spaces";
@@ -88,6 +89,7 @@ export async function handleCurrent(socketPath: string | null, opts: { brief?: b
 				if (task.selfCompletion === true) fields.push(["Self-completion:", SELF_COMPLETION_HINT]);
 				else if (taskCompletesManually(task)) fields.push(["Manual completion:", MANUAL_COMPLETION_HINT]);
 				fields.push(...workspaceFields(project, task, task.worktreePath, task.branchName));
+				fields.push(...artifactFields(context.projectId));
 				const createdBy = describeTaskOrigin(task);
 				if (createdBy) fields.push(["Created by:", createdBy]);
 				const epic = describeTaskEpic(task);
@@ -157,6 +159,7 @@ export async function handleCurrent(socketPath: string | null, opts: { brief?: b
 			? null
 			: (worktreePath ? liveBranchName(worktreePath) : null) ?? (task.branchName as string | undefined);
 		fields.push(...workspaceFields(project, task as Pick<Task, "ownWorktree">, worktreePath, offlineBranch));
+		fields.push(...artifactFields(context.projectId));
 		fields.push(...spaceFields(context.projectId));
 
 		fields.push(["", ""]);
@@ -201,6 +204,11 @@ export async function handleCurrent(socketPath: string | null, opts: { brief?: b
 	printCustomColumns(project);
 
 	process.stdout.write(`\nCLI build: v${BUILD_VERSION} (${BUILD_COMMIT}) ${BUILD_TIME}\n`);
+}
+
+/** Said only when dev3 artifacts are off: an ordinary project prints nothing new. */
+function artifactFields(projectId: string): Array<[string, string]> {
+	return projectArtifactsOff(projectId) ? [["dev3 artifacts:", ARTIFACTS_OFF_HINT]] : [];
 }
 
 /** A task running in the project folder of a gitless git project. Operations boards say so on their own. */

@@ -3,7 +3,7 @@
  * its pane (dev3's defaults, the project's env, the task's identity, the artifact starter, its ports, `dev3` on PATH).
  */
 import type { Project, Task } from "../shared/types";
-import { ensureArtifactTemplateEnv } from "./artifact-template";
+import { artifactsOff, ensureArtifactTemplateEnv } from "./artifact-template";
 import { createLogger } from "./logger";
 import { rootProjectFor } from "./ops-worktree";
 import { allocatePorts, buildPortEnv } from "./port-pool";
@@ -30,7 +30,8 @@ export async function dev3TaskEnv(
 	// Foreign code (a PR review) never supplies its own env or port count: the resolver reads only the root's config then.
 	const resolved = await resolveOperationalProjectConfig(rootProject, worktreePath, { foreignCode: task.foreignCode });
 	const portCount = resolved.portCount ?? 0;
-	const key = `${task.id}\0${worktreePath}\0${portCount}`;
+	// Turning artifacts on or off reaches the next turn, so it is part of what was provisioned.
+	const key = `${task.id}\0${worktreePath}\0${portCount}\0${artifactsOff(project)}`;
 	let stable = opts?.fresh ? undefined : provisioned.get(key);
 	if (!stable) {
 		stable = provisionStable(project, task, worktreePath, portCount, () => provisioned.delete(key));
