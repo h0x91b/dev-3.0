@@ -461,11 +461,11 @@ describe("a caller that holds its program", () => {
 		expect(writes).toEqual([]);
 	});
 
-	it("reports the written prefix as partial when held before a later stage, and writes nothing more", async () => {
+	it("reports the written prefix as uncertain when held before a later stage, and writes nothing more", async () => {
 		const { writes } = bound();
 		const mayType = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
 		const outcome = await deliverNativePaneInput(task(), program(submitStages("deploy", 1)), mayType);
-		expect(outcome).toMatchObject({ status: "partial", acceptedThrough: 1, uncertainStep: null, reason: "held-by-caller" });
+		expect(outcome).toMatchObject({ status: "indeterminate", possiblyAcceptedThrough: 1, reason: "held-by-caller" });
 		expect(writes).toEqual(["deploy"]);
 	});
 
@@ -474,7 +474,7 @@ describe("a caller that holds its program", () => {
 		const asked: string[] = [];
 		const first = deliverNativePaneInput(task(), program(submitStages("deploy", 1)), () => asked.push("first") === 1);
 		const second = deliverNativePaneInput(task(), program(TEXT), () => asked.push("second") > 0);
-		await expect(first).resolves.toMatchObject({ status: "partial", reason: "held-by-caller" });
+		await expect(first).resolves.toMatchObject({ status: "indeterminate", reason: "held-by-caller" });
 		await second;
 		expect(asked).toEqual(["first", "first", "second"]);
 		expect(writes).toEqual(["deploy", "hello"]);

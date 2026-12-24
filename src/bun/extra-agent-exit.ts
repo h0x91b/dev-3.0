@@ -317,13 +317,13 @@ async function typeExitCommand(task: Task, target: AgentExitTarget, exit: Pendin
 			stages: program,
 			attempt: 1,
 		}, { mayType: () => !exit.cancelled && !paneBusy(exit) });
+		if (outcome.status !== "delivered" && outcome.reason === "held-by-caller") {
+			exit.typed = false;
+			return exit.cancelled ? "cancelled" : "busy";
+		}
 		if (outcome.status === "delivered" || outcome.status === "indeterminate") {
 			clearTimeout(exit.deadlineTimer);
 			return "typed";
-		}
-		if (outcome.reason === "held-by-caller") {
-			exit.typed = false;
-			return exit.cancelled ? "cancelled" : "busy";
 		}
 		log.warn("quit command not delivered", { taskId: task.id.slice(0, 8), paneId, status: outcome.status, reason: outcome.reason, detail: outcome.detail });
 	} catch (error) {

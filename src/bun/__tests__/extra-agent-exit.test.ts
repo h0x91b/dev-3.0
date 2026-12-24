@@ -79,12 +79,12 @@ const QUIT = ["ctrl-c", "/exit", "enter"];
 const TYPING_MS = EXIT_PROGRAM_INTERRUPT_GAP_MS + EXIT_PROGRAM_SUBMIT_GAP_MS;
 
 /** Delivers like an executor: each stage after its delay, `mayType` asked first. Returns the keys that went out. */
-function typeByStage(): string[] {
+function typeByStage(heldAfterStart: "partial" | "indeterminate" = "partial"): string[] {
 	const keys: string[] = [];
 	vi.mocked(deliverPaneInput).mockImplementation(async (_task, program, opts) => {
 		for (const [index, stage] of program.stages.entries()) {
 			if (stage.delayBeforeMs) await new Promise((resolve) => setTimeout(resolve, stage.delayBeforeMs));
-			if (!opts?.mayType?.()) return { status: index ? "partial" : "not-started", reason: "held-by-caller" } as never;
+			if (!opts?.mayType?.()) return { status: index ? heldAfterStart : "not-started", reason: "held-by-caller" } as never;
 			keys.push(...stage.steps.map((step) => (step.kind === "text" ? step.text : step.key)));
 		}
 		return { status: "delivered" } as never;
@@ -1060,10 +1060,11 @@ describe("an open prompt holds the exit", () => {
 	});
 
 	it.each([
-		["after Ctrl-C", QUIT.slice(0, 1), 0],
-		["before Enter", QUIT.slice(0, 2), EXIT_PROGRAM_INTERRUPT_GAP_MS],
-	])("holds the rest of the quit command when a prompt opens %s, and types it all again once the prompt closes", async (_when, before, elapsed) => {
-		const keys = typeByStage();
+		["after Ctrl-C", QUIT.slice(0, 1), 0, "partial"],
+		["before Enter", QUIT.slice(0, 2), EXIT_PROGRAM_INTERRUPT_GAP_MS, "partial"],
+		["before Enter in a pane that confirms no write", QUIT.slice(0, 2), EXIT_PROGRAM_INTERRUPT_GAP_MS, "indeterminate"],
+	] as const)("holds the rest of the quit command when a prompt opens %s, and types it all again once the prompt closes", async (_when, before, elapsed, held) => {
+		const keys = typeByStage(held);
 		await report("Stop");
 		schedule(PANE, false);
 		await advance(elapsed);

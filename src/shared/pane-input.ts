@@ -141,7 +141,7 @@ export const PANE_INPUT_REASON_SCHEMA = {
 	"read-only": { on: ["not-started"], retryable: true },
 	"executor-saturated": { on: ["not-started"], retryable: true },
 	// The caller's own gate closed before a stage; nothing of that stage or a later one went out.
-	"held-by-caller": { on: ["not-started", "partial"], retryable: true },
+	"held-by-caller": { on: ["not-started", "partial", "indeterminate"], retryable: true },
 	"invalid-input": { on: ["not-started"], retryable: false },
 	"duplicate-mismatch": { on: ["not-started"], retryable: false },
 	"deadline-exceeded": { on: ["not-started", "partial", "indeterminate"], retryable: false },

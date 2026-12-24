@@ -252,9 +252,9 @@ function checkWritable(
 }
 
 /**
- * Write the program's stages, one coalesced `write` per stage, guarded before each stage and never
- * after: nothing here can confirm a write, so the first dispatched byte turns the verdict
- * indeterminate. A stop the caller asked for is the one `partial`: nothing later went out.
+ * Write the program's stages, one coalesced `write` per stage, guarded before each
+ * stage and never after: nothing here can confirm a write, so the first dispatched
+ * byte turns the whole verdict indeterminate.
  */
 async function writeProgram(
 	terminal: NativeTaskTerminal,
@@ -264,13 +264,6 @@ async function writeProgram(
 ): Promise<PaneInputOutcome> {
 	const v = verdicts(program);
 	let dispatched = 0;
-	const held = (): PaneInputOutcome => {
-		const reason = "held-by-caller";
-		const detail = "the caller held the program before a stage";
-		if (dispatched === 0) return v.notStarted(reason, detail);
-		const base = { deliveryId: program.deliveryId, backend: "native" as const, paneId: program.incarnation.paneId };
-		return { ...base, status: "partial", acceptedThrough: dispatched, uncertainStep: null, reason, detail };
-	};
 	const overBudget = (where: string): PaneInputOutcome =>
 		dispatched === 0
 			? v.notStarted("deadline-exceeded", `the program's budget ran out ${where}`)
@@ -295,7 +288,10 @@ async function writeProgram(
 		}
 		if (monotonicNowMs() > execution.deadlineAtMs) return overBudget("before a stage");
 		// Nothing may await between this and the write.
-		if (mayType && !mayType()) return held();
+		if (mayType && !mayType()) {
+			const detail = "the caller held the program before a stage";
+			return dispatched === 0 ? v.notStarted("held-by-caller", detail) : v.unsure(dispatched, "held-by-caller", detail);
+		}
 
 		try {
 			terminal.write(stage.steps.map(nativeStepBytes).join(""));

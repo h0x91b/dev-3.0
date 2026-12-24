@@ -2,6 +2,8 @@
 
 Superseded in part on 2026-12-14 by `decisions/2026/12/14/lone-agent-becomes-main.md`: a dead main still never promotes an extra while two or more remain, but a lone surviving agent now becomes the main.
 
+Superseded in part on 2026-12-24 by `decisions/2026/12/23/dev3-chat-handoff-make-main-and-close.md`: an open prompt also holds the exit, and `deliverPaneInput` asks `mayType` before each stage, so a queued quit no longer runs into a new turn. A native pane owned by another app process is checked only once, before the forward; the native close window stays.
+
 ## Context
 Extra "+ Agent" panes had no way to end their own session; the user closed each pane by hand. `dev3 agent exit` runs inside the agent's turn, so the pane cannot be killed at once (that cuts the CLI call) and `/exit` cannot be typed at once (a busy agent loses it).
 
