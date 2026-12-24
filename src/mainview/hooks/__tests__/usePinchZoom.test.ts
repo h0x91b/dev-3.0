@@ -10,6 +10,17 @@ describe("clampTransform", () => {
 	});
 });
 
+describe("clampTransform with a letterboxed picture", () => {
+	it("pans only as far as the picture itself, not its empty margins", () => {
+		// A 50px wide picture in a 200px stage still fits at 2x, so it stays centred sideways.
+		expect(clampTransform({ scale: 2, x: 80, y: 80 }, 200, 100, MAX_SCALE, { width: 50, height: 100 })).toEqual({ scale: 2, x: 0, y: 50 });
+	});
+
+	it("allows more than the default maximum when told to", () => {
+		expect(clampTransform({ scale: 9, x: 0, y: 0 }, 200, 100, 12).scale).toBe(9);
+	});
+});
+
 describe("zoomAt", () => {
 	it("keeps the anchored point fixed while zooming in from identity", () => {
 		const px = 40, py = -20, target = 2;

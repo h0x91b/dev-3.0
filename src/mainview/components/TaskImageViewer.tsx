@@ -11,7 +11,9 @@ import { isMac, isRemote } from "../utils/platform";
 import { useT } from "../i18n";
 import HelpSpot from "./HelpSpot";
 import { toast } from "../toast";
-import { usePinchZoom, useSharedZoom, IDENTITY } from "../hooks/usePinchZoom";
+import { usePinchZoom, useSharedZoom, stepZoom, IDENTITY, ZOOM_STEP } from "../hooks/usePinchZoom";
+import { useStageZoom } from "../hooks/useStageZoom";
+import ZoomControls from "./ZoomControls";
 import MediaCompareStage, { MediaCompareToolbar, type CompareMarking } from "./MediaCompareStage";
 import { compareCandidates, compareKind, defaultComparePair, entryIndexOf, followerTarget, loopAround, mediaEntries, type CompareLayout, type CompareSide, type LoopRange } from "../utils/media-compare";
 import { useFocusTrap } from "../utils/useFocusTrap";
@@ -214,9 +216,6 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const [imageDraft, setImageDraft] = useState(false);
 	const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
 	const imgRef = useRef<HTMLImageElement | null>(null);
-	// The drawn picture's box relative to the stage, re-measured whenever the
-	// image or the layout changes; the overlay sits exactly on it.
-	const [pictureBox, setPictureBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
 	const thumbStripRef = useRef<HTMLDivElement>(null);
 	const playerRef = useRef<HTMLMediaElement | null>(null);
 	// The video element as state: the transport bar and the frame-rate meter
@@ -306,11 +305,14 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const comparing = compare !== null && compareB !== null && currentCompareKind !== null;
 	const canCompare = compareChoices.length > 0;
 	// Aspect-driven display mode: tall captures scroll vertically ("width"),
-	// everything else is centred + contained ("fit") and gets pinch-to-zoom.
+	// everything else is centred + contained ("fit"). Both zoom, marking or not.
 	const isTall = natural ? natural.h / natural.w >= TALL_RATIO : false;
 	const fit: "fit" | "width" = fitOverride ?? (isTall ? "width" : "fit");
 	const annotate = canComment && clip !== "audio" && annotatePref;
-	const zoom = usePinchZoom(fit === "fit" && !commentMode && !annotate && !isClip);
+	const { zoom: stageZoom, pictureBox, measure: measurePicture, holdPoint } = useStageZoom(stageRef, imgRef, fit === "width", natural?.w ?? null);
+	const zoom = usePinchZoom(!isClip, stageZoom, !annotate ? "pan" : markTool === "point" ? "touch-pan" : "none");
+	const canZoom = Boolean(current) && (comparing || (!isClip && Boolean(urls[current.id]) && urls[current.id] !== "__error__" && !isRemoved));
+	const zoomStep = useCallback((factor: number | null) => stepZoom(comparing ? compareZoom : stageZoom, factor), [comparing, compareZoom, stageZoom]);
 	const imageComments = useMemo(
 		() => (current ? review.comments.filter((comment) => comment.anchor.kind === "image-region" && comment.anchor.imageId === current.id) : []),
 		[current, review.comments],
@@ -531,6 +533,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	// The first marker opens the aside, which narrows the stage and rescales a fit-width picture under an
 	// unchanged scroll offset. Remember where the marked spot sat on screen so it can be put back there.
 	const markAnchorRef = useRef<{ y: number; screenY: number } | null>(null);
+	// The same for a zoomed fitted picture, which is moved by its transform instead of a scroll offset.
+	const zoomAnchorRef = useRef<{ point: { x: number; y: number }; at: { left: number; top: number } } | null>(null);
 	const spotOnScreen = useCallback((y: number) => {
 		const img = imgRef.current;
 		if (!img) return null;
@@ -540,15 +544,20 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	useLayoutEffect(() => {
 		const anchor = markAnchorRef.current;
 		markAnchorRef.current = null;
+		const zoomAnchor = zoomAnchorRef.current;
+		zoomAnchorRef.current = null;
+		if (zoomAnchor && commentMode) holdPoint(zoomAnchor.point, zoomAnchor.at);
 		const stage = stageRef.current;
 		if (!anchor || !commentMode || !stage) return;
 		const now = spotOnScreen(anchor.y);
 		if (now !== null) stage.scrollTop += now - anchor.screenY;
-	}, [commentMode, spotOnScreen]);
+	}, [commentMode, spotOnScreen, holdPoint]);
 	const addImageMark = useCallback((shape: MarkerShape & { side?: CompareSide }) => {
 		if (!commentMode && fit === "width" && !shape.side) {
 			const screenY = spotOnScreen(shape.y);
 			if (screenY !== null) markAnchorRef.current = { y: shape.y, screenY };
+		} else if (!commentMode && !shape.side && pictureBox) {
+			zoomAnchorRef.current = { point: { x: shape.x, y: shape.y }, at: { left: pictureBox.left + shape.x * pictureBox.width, top: pictureBox.top + shape.y * pictureBox.height } };
 		}
 		if (!imageDraft) { setActiveCommentId(null); draftFromMarkRef.current = true; }
 		setImageDraft(true);
@@ -556,7 +565,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		setDraftMarks((prev) => [...prev, numberedMarker(prev, shape)]);
 		setSelectedMark(null);
 		focusStage();
-	}, [imageDraft, focusStage, commentMode, fit, spotOnScreen]);
+	}, [imageDraft, focusStage, commentMode, fit, spotOnScreen, pictureBox]);
 	// The open draft's text as typed in its composer, so removing its last marker can tell an empty draft.
 	const draftTextRef = useRef("");
 	const onDraftText = useCallback((text: string) => { draftTextRef.current = text; }, []);
@@ -629,7 +638,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const comparePlacing = clip === "video" ? framePlacing && pausedTime !== null : annotate;
 	// Undo reaches only markers on screen: a video draft's sit on its own frame.
 	const canUndoMark = annotate && (clip === "video" ? showDraftMarks : draftMarks.length > 0);
-	// Images show their stored markers in comment mode only: shown markers switch zoom off.
+	// Images show their stored markers in comment mode only.
 	const compareMarking: CompareMarking | undefined = canComment && comparing ? {
 		visible: comparePlacing || ((compareDraftShown || compareSavedShown) && (clip === "video" || commentMode)),
 		placing: comparePlacing,
@@ -648,14 +657,6 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		onActivate: (id) => { activateCompareComment(id); setCommentMode(true); },
 	} : undefined;
 
-	const measurePicture = useCallback(() => {
-		const img = imgRef.current;
-		const stage = stageRef.current;
-		if (!img || !stage) { setPictureBox(null); return; }
-		const rect = pictureContentRect(img, fit === "width");
-		const host = stage.getBoundingClientRect();
-		setPictureBox({ left: rect.left - host.left + stage.scrollLeft, top: rect.top - host.top + stage.scrollTop, width: rect.width, height: rect.height });
-	}, [fit]);
 	useEffect(() => {
 		measurePicture();
 		const stage = stageRef.current;
@@ -669,9 +670,6 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			stage.removeEventListener("scroll", measurePicture);
 		};
 	}, [measurePicture, natural, fullscreen, commentMode, urls, index]);
-	useEffect(() => {
-		if (commentMode || annotate) zoom.reset();
-	}, [commentMode, annotate, zoom.reset]);
 	const setStage = useCallback((el: HTMLDivElement | null) => {
 		stageRef.current = el;
 		zoom.setNode(el);
@@ -837,6 +835,11 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 				if (video && matchesShortcut(e, "media-compare-audio", bare)) { consume(); setCompare((c) => (c ? { ...c, audible: c.audible === "a" ? "b" : "a" } : c)); return; }
 				if (video && matchesShortcut(e, "media-compare-loop", bare)) { consume(); toggleCompareLoop(); return; }
 			}
+			if (canZoom) {
+				if (matchesShortcut(e, "media-zoom-in", bare)) { consume(); zoomStep(ZOOM_STEP); return; }
+				if (matchesShortcut(e, "media-zoom-out", bare)) { consume(); zoomStep(1 / ZOOM_STEP); return; }
+				if (matchesShortcut(e, "media-zoom-reset", bare)) { consume(); zoomStep(null); return; }
+			}
 			const reviewKeys = canComment;
 			if (video) {
 				// The viewer is itself a dialog, which the matcher reads as "typing"; text
@@ -892,7 +895,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			window.removeEventListener("keydown", onKey, { capture: true });
 			window.removeEventListener("keyup", onKeyUp, { capture: true });
 		};
-	}, [go, selectEntry, onClose, entryIndex, entries.length, fullscreen, fps, canComment, clip, commentAtPlayhead, frameHold, toggleAnnotate, chooseMarkTool, canCompare, compare, comparing, toggleCompare, swapCompare, toggleCompareLoop, canUndoMark, undoMark, strokeWidth, setStrokeWidth, markTool]);
+	}, [go, selectEntry, onClose, entryIndex, entries.length, fullscreen, fps, canComment, clip, commentAtPlayhead, frameHold, toggleAnnotate, chooseMarkTool, canCompare, compare, comparing, toggleCompare, swapCompare, toggleCompareLoop, canUndoMark, undoMark, strokeWidth, setStrokeWidth, markTool, canZoom, zoomStep]);
 
 	useEffect(() => {
 		thumbStripRef.current?.querySelector<HTMLElement>(`[data-thumb-index="${entryIndex}"]`)?.scrollIntoView({ inline: "center", block: "nearest" });
@@ -1269,7 +1272,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						<Tooltip content={fit === "width" ? t("imageViewer.fitScreen") : t("imageViewer.fitWidth")}>
 							<button
 								type="button"
-								onClick={() => setFitOverride(fit === "width" ? "fit" : "width")}
+								onClick={() => { zoom.reset(); setFitOverride(fit === "width" ? "fit" : "width"); }}
 								aria-label={fit === "width" ? t("imageViewer.fitScreen") : t("imageViewer.fitWidth")}
 								className={iconBtn}
 							>
@@ -1409,8 +1412,6 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						onPickA={pickCompareA}
 						onPickB={(bId) => setCompare((c) => (c ? { ...c, bId } : c))}
 						onSwap={swapCompare}
-						zoomed={compareZoom.t.scale > 1}
-						onResetZoom={() => { compareZoom.setAnimated(true); compareZoom.setT(IDENTITY); }}
 						durations={currentCompareKind === "video" ? compareDurations : null}
 					/>
 				)}
@@ -1459,8 +1460,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 					<div
 						ref={setStage}
 						onContextMenu={openMenu}
-						style={{ touchAction: isClip ? "manipulation" : fit === "width" ? "pan-y" : "none" }}
-						className={`absolute inset-0 ${fit === "width" ? "overflow-y-auto overflow-x-hidden p-3" : "overflow-hidden p-4 flex items-center justify-center"}`}
+						style={{ touchAction: isClip ? "manipulation" : fit === "width" ? "pan-x pan-y" : "none" }}
+						className={`absolute inset-0 ${fit === "width" ? `overflow-y-auto p-3 ${zoom.zoomed ? "overflow-x-auto" : "overflow-x-hidden"}` : "overflow-hidden p-4 flex items-center justify-center"}`}
 					>
 						{isRemoved ? (
 							<div data-testid="viewer-media-removed" className="flex max-w-md flex-col items-center gap-2 text-center text-fg-3">
@@ -1510,10 +1511,14 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 								alt={current.name}
 								data-testid="viewer-main-image"
 								onLoad={(e) => { setNatural({ w: e.currentTarget.naturalWidth || 1, h: e.currentTarget.naturalHeight || 1 }); measurePicture(); }}
-								style={fit === "fit" ? { transform: zoom.transform, transition: zoom.animated ? "transform 150ms ease-out" : "none" } : undefined}
+								// Drawn markers follow the zoom at once, so the picture must not lag behind them.
+								style={fit === "fit"
+									? { transform: zoom.transform, transition: zoom.animated && draftMarks.length === 0 && imageComments.length === 0 ? "transform 150ms ease-out" : "none" }
+									: { width: `calc(min(100%, 1400px) * ${stageZoom.t.scale})` }}
+								onTransitionEnd={measurePicture}
 								className={`select-none ${
 									fit === "width"
-										? "block mx-auto w-full max-w-[1400px] h-auto"
+										? `block mx-auto max-w-none h-auto ${zoom.zoomed ? "cursor-grab" : ""}`
 										: `w-full h-full object-contain will-change-transform ${zoom.zoomed ? "cursor-grab" : "cursor-zoom-in"}`
 								}`}
 								draggable={false}
@@ -1587,6 +1592,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						</>
 					)}
 					</>)}
+					{canZoom && <ZoomControls zoom={comparing ? compareZoom : stageZoom} />}
 				</div>
 				{clip === "video" && videoEl && currentUrl && !isError && !clipError && (
 					<VideoReviewBar

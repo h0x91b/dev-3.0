@@ -320,6 +320,8 @@ export default function ReviewMarkerLayer({ box, draft, saved, onActivate, placi
 			// The point tool leaves one-finger panning to the browser; a deliberately picked drag tool needs the finger.
 			style={{ left: box.left, top: box.top, width: box.width, height: box.height, touchAction: placing ? (tool === "point" ? "pan-x pan-y" : "none") : undefined }}
 			onPointerDown={placing ? (e) => {
+				// A second finger means a pinch: the marker the first one began is dropped.
+				if (tapRef.current || strokeRef.current || drag) { tapRef.current = null; strokeRef.current = null; setDrag(null); setStrokeTick((n) => n + 1); return; }
 				if (e.button !== 0 || e.target !== e.currentTarget) return;
 				const start = normalisedSpot(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY);
 				if (!start) return;

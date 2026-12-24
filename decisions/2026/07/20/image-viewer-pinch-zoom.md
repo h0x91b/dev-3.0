@@ -1,5 +1,7 @@
 # 141 — Pinch-zoom / pan in the shared-image viewer via Pointer Events
 
+> Superseded in part by `decisions/2026/12/24/image-viewer-zoom-while-annotating.md`: zoom also works while annotating, in comment mode and in `width` mode.
+
 ## Context
 On mobile / remote-browser the shared-image lightbox (`TaskImageViewer`) only offered
 fit/width toggling. Small screens made captures unreadable with no way to zoom into detail.

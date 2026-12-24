@@ -4,6 +4,7 @@ import { useT } from "../i18n";
 import { paletteShortcutKeys } from "../keymap";
 import { isMac, isRemote } from "../utils/platform";
 import { usePinchZoom, type SharedZoom } from "../hooks/usePinchZoom";
+import { zoomedBox } from "../hooks/useStageZoom";
 import { primeFirstFrame } from "../utils/video-first-frame";
 import type { ReviewMarker, ReviewMarkerKind } from "../../shared/review";
 import ReviewMarkerLayer, { containedPictureBox, type MarkerShape, type SavedMarks, type StageBox } from "./ReviewMarkerLayer";
@@ -212,10 +213,9 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 	// URLs the engine could not play: a black pane would read as a black frame. Keyed by URL,
 	// so a re-minted URL for the same clip gets its chance.
 	const [undecodable, setUndecodable] = useState<ReadonlySet<string>>(() => new Set());
-	// Markers are drawn on the unzoomed picture, so zoom is off while any are shown.
-	const markersShown = Boolean(marking?.visible);
-	const zoomA = usePinchZoom(!markersShown, zoom);
-	const zoomB = usePinchZoom(!markersShown, zoom);
+	const press = !marking?.placing ? "pan" : marking.tool === "point" ? "touch-pan" : "none";
+	const zoomA = usePinchZoom(true, zoom, press);
+	const zoomB = usePinchZoom(true, zoom, press);
 	const bindMaster = useCallback((node: HTMLVideoElement | null) => {
 		setMaster(node);
 		attachMaster(node);
@@ -237,7 +237,7 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 		};
 	}, [master, follower]);
 
-	const mediaStyle = { transform: zoomA.transform, transition: zoomA.animated ? "transform 150ms ease-out" : "none" };
+	const mediaStyle = { transform: zoomA.transform, transition: zoomA.animated && !marking?.visible ? "transform 150ms ease-out" : "none" };
 	const mediaClass = "absolute inset-0 h-full w-full object-contain select-none will-change-transform";
 	const renderMedia = (side: CompareSide) => {
 		const item = side === "a" ? a : b;
@@ -291,7 +291,7 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 
 	const markerLayer = (side: CompareSide, size: { width: number; height: number }, clipPath?: string) => {
 		if (!marking?.visible) return null;
-		const box: StageBox = containedPictureBox({ left: 0, top: 0, width: size.width, height: size.height }, natural[side] ?? null);
+		const box: StageBox = zoomedBox(containedPictureBox({ left: 0, top: 0, width: size.width, height: size.height }, natural[side] ?? null), zoom.t, size.width, size.height);
 		return (
 			<div
 				data-compare-markers={side}
@@ -398,10 +398,8 @@ function WipeFrame({ fraction, onFraction, zoomed, frameDrag, setNode, onFrameNo
 	});
 	const pct = Math.round(fraction * 100);
 	return (
-		<div ref={(node) => { frameRef.current = node; onFrameNode(node); }} className="relative h-full w-full overflow-hidden rounded-lg bg-black">
+		<div ref={(node) => { frameRef.current = node; onFrameNode(node); setNode(node); }} style={{ touchAction: "none" }} className="relative h-full w-full overflow-hidden rounded-lg bg-black">
 			<div
-				ref={setNode}
-				style={{ touchAction: "none" }}
 				className={`absolute inset-0 ${zoomed ? "cursor-grab" : frameDrag ? "cursor-ew-resize" : ""}`}
 				{...dragHandlers(false)}
 			>
@@ -459,8 +457,6 @@ interface MediaCompareToolbarProps {
 	onPickA: (id: string) => void;
 	onPickB: (id: string) => void;
 	onSwap: () => void;
-	zoomed: boolean;
-	onResetZoom: () => void;
 	/** Both durations once known, for the "lengths differ" note. */
 	durations: { a: number; b: number } | null;
 }
@@ -486,7 +482,7 @@ function VersionPicker({ item, choices, onPick, label, testId }: { item: SharedI
 
 /** The strip above the compare stage: layout, which versions are A and B, swap, sound and loop. */
 export function MediaCompareToolbar(props: MediaCompareToolbarProps) {
-	const { kind, layout, onLayout, audible, onAudible, loop, onToggleLoop, a, b, candidates, aCandidates, onPickA, onPickB, onSwap, zoomed, onResetZoom, durations } = props;
+	const { kind, layout, onLayout, audible, onAudible, loop, onToggleLoop, a, b, candidates, aCandidates, onPickA, onPickB, onSwap, durations } = props;
 	const t = useT();
 	const keys = (id: string) => paletteShortcutKeys(id, isMac(), isRemote());
 	const withKeys = (text: string, id: string) => {
@@ -560,11 +556,6 @@ export function MediaCompareToolbar(props: MediaCompareToolbarProps) {
 				</>
 			)}
 
-			{zoomed && (
-				<button type="button" onClick={onResetZoom} data-testid="compare-reset-zoom" className={iconBtn}>
-					{t("imageViewer.compareResetZoom")}
-				</button>
-			)}
 			{lengthsDiffer && (
 				<span data-testid="compare-lengths" className="text-fg-3 tabular-nums">
 					{t("imageViewer.compareLengths", { a: formatCompareTime(durations.a), b: formatCompareTime(durations.b) })}
