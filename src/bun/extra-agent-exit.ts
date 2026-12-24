@@ -18,6 +18,7 @@ import { mainPaneEntry } from "../shared/main-pane-entry";
 import type { CodingAgent, PaneSessionEntry, Project, Task } from "../shared/types";
 import { agentPidsUnder, readAgentProcessEvidence, resolveAgentExitTargets, waitForPanesToEmpty, type AgentExitTarget } from "./agent-graceful-exit";
 import { addressedAgentRefusal } from "./agent-message-target";
+import { agentPromptLedger } from "./agent-prompt-ledger";
 import { buildResumeCommand, getAllAgents } from "./agents";
 import { AGENT_ACTOR } from "./board-operations/types";
 import { boardPorts } from "./board-operations/runtime";
@@ -174,7 +175,7 @@ export function scheduleExtraAgentExit(
 		if (report?.event === "Stop" && report.at > exit.requestedAt) armSettle(exit, 0);
 	} else if (hurry) {
 		hurryExit(exit);
-	} else if (report?.event === "Stop") {
+	} else if (report?.event === "Stop" && !paneBusy(exit)) {
 		begin(exit, "idle");
 	}
 	return { scheduled: true, already: false, wait: exit.phase === "running" ? "now" : pendingWait(exit) };
@@ -193,7 +194,22 @@ function pendingWait(exit: PendingExit): ExtraAgentExitWait {
 	return lastTurn.has(exitKey(exit.taskId, exit.paneId)) ? "turn-end" : "unknown";
 }
 
-const lastEventIsPrompt = (exit: PendingExit) => lastTurn.get(exitKey(exit.taskId, exit.paneId))?.event === "UserPromptSubmit";
+/** Nothing may be typed: the turn is open, or a prompt is up (a background subagent's outlives the Stop). */
+const paneBusy = (exit: PendingExit) => lastTurn.get(exitKey(exit.taskId, exit.paneId))?.event === "UserPromptSubmit"
+	|| agentPromptLedger.isPromptOpen(exit.taskId, exit.paneId);
+
+/** Start a waiting exit whose turn has ended (for `self`, after the request) once nothing holds its pane. */
+function resumeIfIdle(exit: PendingExit): void {
+	const report = lastTurn.get(exitKey(exit.taskId, exit.paneId));
+	const turnOver = report?.event === "Stop" && (!exit.self || report.at > exit.requestedAt);
+	if (exit.phase === "waiting" && turnOver && !paneBusy(exit)) armSettle(exit, EXTRA_AGENT_EXIT_SETTLE_MS);
+}
+
+// A prompt that closes after the Stop brings no further turn event to start the exit.
+agentPromptLedger.onPromptClosed((taskId, paneId) => {
+	const exit = pending.get(exitKey(taskId, paneId));
+	if (exit) resumeIfIdle(exit);
+});
 
 /** How long the pane's scheduled exit may still wait before its pane is closed hard; the full deadline when none is pending. */
 export function extraAgentExitDeadlineMs(taskId: string, paneId: string): number {
@@ -203,7 +219,7 @@ export function extraAgentExitDeadlineMs(taskId: string, paneId: string): number
 
 /** `--now`: ask an agent with no reported turn to quit at once; a reported turn is never cut. */
 function hurryExit(exit: PendingExit): void {
-	if (!lastEventIsPrompt(exit)) begin(exit, "idle");
+	if (!paneBusy(exit)) begin(exit, "idle");
 }
 
 /** A turn ended: type after a short settle, unless a new prompt arrives first. */
@@ -212,7 +228,7 @@ function armSettle(exit: PendingExit, delayMs: number): void {
 	const fire = () => {
 		exit.settleTimer = null;
 		if (exit.phase !== "settling") return;
-		if (lastEventIsPrompt(exit)) exit.phase = "waiting";
+		if (paneBusy(exit)) exit.phase = "waiting";
 		else begin(exit, "turn-ended");
 	};
 	if (delayMs > 0) exit.settleTimer = setTimeout(fire, delayMs);
@@ -239,9 +255,11 @@ function afterRun(exit: PendingExit, outcome: "finished" | "wait-again"): void {
 	}
 	// A teardown that cancelled the run has already dropped the exit: nothing is re-armed.
 	if (exit.cancelled) return;
-	// A new turn began before anything was typed: wait for its Stop, under the original deadline.
+	// A new turn or an open prompt held it before anything was typed: wait, under the original deadline.
 	exit.phase = "waiting";
 	if (Date.now() >= exit.deadlineAt) begin(exit, "deadline");
+	// The prompt may have closed while the run was on its way back: no event would follow.
+	else resumeIfIdle(exit);
 }
 
 type LabelledEntry = Pick<PaneSessionEntry, "agentCmd" | "agentId" | "configId">;
@@ -287,7 +305,7 @@ async function typeExitCommand(task: Task, target: AgentExitTarget, exit: Pendin
 		return "not-typed";
 	}
 	if (exit.cancelled) return "cancelled";
-	if (lastEventIsPrompt(exit)) return "busy";
+	if (paneBusy(exit)) return "busy";
 	exit.typed = true;
 	try {
 		const outcome = await deliverPaneInput(task, {
@@ -391,6 +409,8 @@ async function stopKeepingPane(exit: PendingExit, target: AgentExitTarget, left:
 	if (evidence && agentPidsUnder(target, evidence).length === 0) return;
 	const { stopFormerPrimary } = await import("./stop-former-primary");
 	await stopFormerPrimary(exit.projectId, exit.taskId, exit.paneId);
+	// The note that follows makes clients re-read the pane: the signalled agent must be gone by then.
+	await waitForPanesToEmpty([target]);
 }
 
 /** Never throws: the caller is a timer, and every outcome is in the log. */
@@ -440,7 +460,7 @@ async function runExit(exit: PendingExit, trigger: ExitTrigger): Promise<"finish
 		const refusal = await exitBindingRefusal(latest, exit.paneId, exit.binding);
 		if (stopped(exit, "before the close")) return "finished";
 		if (refusal) return await dropped(refusal);
-		if (trigger !== "deadline" && !typed && lastEventIsPrompt(exit)) return "wait-again";
+		if (trigger !== "deadline" && !typed && paneBusy(exit)) return "wait-again";
 		const listed = latest.sessionState?.panes.some((pane) => pane.paneId === exit.paneId);
 		if (listed ? isFormerMain(latest, exit.paneId) : wasFormerMain) {
 			try {

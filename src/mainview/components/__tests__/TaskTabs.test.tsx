@@ -365,6 +365,22 @@ it("confirms the exact former primary pane and hides its actions after it exits"
 	expect(screen.queryByRole("button", { name: "Make primary" })).toBeNull();
 });
 
+it("drops the terminal agent's actions once the task record shows it was stopped", async () => {
+	const primary = { ...task, primaryChatId: "second" };
+	const { rerender, dispatch } = mount(primary);
+	await screen.findByRole("button", { name: "Stop agent" });
+	request.taskPaneState.mockResolvedValue({ agentPanes: [] });
+	const stopped = { ...primary, updatedAt: "2026-01-01T00:00:00.000Z" };
+	rerender(
+		<I18nProvider>
+			<TaskPanelInstances tasks={[stopped]} />
+			<TaskWorkspacePane {...ids} tasks={[stopped]} projects={[]} navigate={vi.fn()} dispatch={dispatch} inlineDiffRequest={null} onCloseInlineDiff={vi.fn()} />
+		</I18nProvider>,
+	);
+	await waitFor(() => expect(screen.queryByRole("button", { name: "Stop agent" })).toBeNull());
+	expect(screen.queryByRole("button", { name: "Make primary" })).toBeNull();
+});
+
 it("ignores a removed chat and falls back to the original terminal when the harness is disabled", async () => {
 	focusHarnessChat(task.id, "removed");
 	mount();

@@ -14,6 +14,7 @@ One rule decides every race: the newest choice of main agent wins, and an agent 
 - "Still main" means no chat is primary and the pane is `mainPaneEntry`, both when the exit is scheduled and right before it runs.
 - The running exit first reads the task under the tasks-file lock, so a role change still being saved is seen. A later one is refused, because `setMainAgentPane` re-checks the pending exit under the same lock.
 - A former main agent (a chat is primary, the pane is `mainPaneEntry`) quits but dev3 does not close its pane: the last pane ends the terminal session. `runExit` types the quit command and falls back to `stopFormerPrimary`, which signals only the verified process.
+- A scheduled exit types nothing while the pane shows a prompt, even after a Stop; the prompt closing starts it, under the same deadline.
 - With a chat primary, closing the terminal's main pane hands no role on, for a terminal successor too.
 - With no running source agent the dialog offers no close.
 

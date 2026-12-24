@@ -51,6 +51,7 @@ import { taskTerminalBackendIdentity } from "../task-terminal-backend";
 import { stopFormerPrimary } from "../stop-former-primary";
 import { invalidateMainAgentChoices } from "../main-agent";
 import { setOwnHarnessEnabled } from "../harness-visibility";
+import { agentPromptLedger } from "../agent-prompt-ledger";
 
 const task = { id: "task-1", projectId: "project-1", sessionState: { panes: [{ paneId: "%5", main: false, sessionId: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee" }] } } as Task;
 const PANE = "%5";
@@ -876,6 +877,8 @@ describe("a former main agent keeps its pane", () => {
 		await advance(EXTRA_AGENT_EXIT_DEADLINE_MS);
 		expect(deliverPaneInput).not.toHaveBeenCalled();
 		expect(stopFormerPrimary).toHaveBeenCalledTimes(1);
+		// The signalled agent is waited for before the note that makes clients re-read the pane.
+		expect(waitForPanesToEmpty).toHaveBeenCalledWith([target]);
 		expectPaneKept();
 	});
 
@@ -941,5 +944,65 @@ describe("a former main agent keeps its pane", () => {
 		await finishTurn();
 		expect(stopFormerPrimary).not.toHaveBeenCalled();
 		expectPaneKept();
+	});
+});
+
+describe("an open prompt holds the exit", () => {
+	beforeEach(() => agentPromptLedger.reset());
+	afterEach(() => agentPromptLedger.reset());
+
+	// A background subagent's permission menu: the main turn's Stop leaves it on screen.
+	const openPrompt = () => agentPromptLedger.claudePermissionRequest({ taskId: task.id, sessionId: SESSION, toolName: "Bash", paneId: PANE, agentId: "background" });
+	const closePrompt = () => agentPromptLedger.closePane(task.id, PANE);
+
+	it("types nothing into a pane that stopped with a prompt open, and types once it closes", async () => {
+		await report("Stop");
+		openPrompt();
+		schedule(PANE, false);
+		await advance(10_000);
+		expect(deliverPaneInput).not.toHaveBeenCalled();
+		closePrompt();
+		await advance(EXTRA_AGENT_EXIT_SETTLE_MS);
+		expect(deliverPaneInput).toHaveBeenCalledTimes(1);
+	});
+
+	it("holds a Stop that arrives with a prompt open until the prompt closes", async () => {
+		schedule(PANE, true);
+		openPrompt();
+		await advance(10);
+		await report("Stop");
+		await advance(10_000);
+		expect(deliverPaneInput).not.toHaveBeenCalled();
+		closePrompt();
+		await advance(EXTRA_AGENT_EXIT_SETTLE_MS);
+		expect(deliverPaneInput).toHaveBeenCalledTimes(1);
+	});
+
+	it("waits for the Stop when the prompt closes in the middle of a turn", async () => {
+		await report("UserPromptSubmit");
+		schedule(PANE, false);
+		openPrompt();
+		closePrompt();
+		await advance(10_000);
+		expect(deliverPaneInput).not.toHaveBeenCalled();
+		await report("Stop");
+		await advance(EXTRA_AGENT_EXIT_SETTLE_MS);
+		expect(deliverPaneInput).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not sleep until the deadline when the prompt closes as the run gives up", async () => {
+		let held: { mockRestore(): void } | undefined;
+		vi.mocked(pinTaskPane).mockImplementationOnce(async () => {
+			// Open for the run's last check only: closed again before the run reports back.
+			held = vi.spyOn(agentPromptLedger, "isPromptOpen").mockReturnValueOnce(true);
+			return { ok: true, incarnation: INCARNATION } as never;
+		});
+		await report("Stop");
+		schedule(PANE, false);
+		await advance(0);
+		expect(deliverPaneInput).not.toHaveBeenCalled();
+		await advance(EXTRA_AGENT_EXIT_SETTLE_MS);
+		expect(deliverPaneInput).toHaveBeenCalledTimes(1);
+		held?.mockRestore();
 	});
 });
