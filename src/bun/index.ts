@@ -78,6 +78,7 @@ import { runningLinuxBundleRoot } from "./linux-update/apply";
 import { buildSourceLabel, makeTitle } from "./app-utils";
 import { buildApplicationMenu, getMenuContext, MENU_ACTIONS, onMenuContextChange, type MenuContext } from "../shared/application-menu";
 import { openLogsDirectory } from "./menu-actions";
+import { disableAppNap } from "./app-nap";
 import { startLoopMonitor } from "./loop-monitor";
 import { configureHandoffWorker } from "./conversation-handoff-runner";
 import { configureHistorySearchWorker } from "./harness/history-search";
@@ -680,6 +681,9 @@ await startRemoteAccessServerGuarded({
 		getPushMessage()?.("qrTokenConsumed", {});
 	},
 });
+
+// Agents live in this process: a hidden window must not slow them down.
+void disableAppNap();
 
 // Diagnostic: log whenever the Bun event loop is blocked for >500ms.
 // Silent during normal operation — only fires on stalls (e.g. accidental
