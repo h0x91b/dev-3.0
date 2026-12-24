@@ -167,11 +167,20 @@ describe("OfferCard", () => {
 			expect(button).toHaveAccessibleDescription(/straight into its Claude session. It does not answer permission prompts/);
 			expect(screen.queryByTestId("offer-copy")).toBeNull();
 			fireEvent.click(button);
-			await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Not taken up yet."));
+			await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Waits for the end of the agent's current turn."));
 			expect(screen.getByTestId("offer-status")).not.toHaveClass("text-success-strong");
 			expect(screen.queryByTestId("offer-send")).toBeNull();
 			expect(copyText).not.toHaveBeenCalled();
 			expect(openTask).not.toHaveBeenCalled();
+		});
+
+		it.each<[MessageOfferState, string]>([
+			[{ kind: "queued", at: "", after: "step" }, "Sent. The agent reads it after its current step."],
+			[{ kind: "sent", mode: "started", at: "", read: true }, "Read by the agent."],
+		])("tells a working Claude's progress as it is: %j", async (state, says) => {
+			request.getMessageOffer.mockResolvedValue(inTerminal("direct", state));
+			render(card());
+			await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(says));
 		});
 
 		it("sends to a terminal with no direct connection with the same one button, and does not call it accepted", async () => {

@@ -40,8 +40,8 @@ export async function closeFocusedPane(taskId: string): Promise<void> {
 
 /**
  * The server refuses only the session's last pane. On tmux `panes` lists the active
- * window alone, so a lone pane there still closes — with its window — when others exist.
+ * window alone, so there a lone pane closes when the host says `close`: others exist.
  */
 function closeWouldSucceed(state: TaskPaneState): boolean {
-	return state.panes.length > 1 || taskPaneSupports(state, "closeWindow");
+	return state.panes.length > 1 || (state.backend === "tmux" && taskPaneSupports(state, "close"));
 }

@@ -1,24 +1,31 @@
 import { useId, useRef, useState } from "react";
-import { type HarnessSubagentRole, type RouteProblem, SUBAGENT_ROLES, type SubagentRolePick, roleChoice } from "../../shared/harness-subagent-roles";
+import { harnessProviderName } from "../../shared/harness-accounts";
+import { type RouteProblem, SUBAGENT_ROLES, type SubagentRoleView } from "../../shared/harness-subagent-roles";
 import { useT } from "../i18n";
 import { api } from "../rpc";
 import { HarnessAccountsContext } from "./HarnessAccountName";
-import { ROLE_BUTTON, ROLE_BUTTON_PRIMARY } from "./role-buttons";
-import { type ChatIds, ROLE_DESCRIPTION, ROLE_NAME, RoleChoiceSummary, RouteProblemText, useSubagentRoles } from "./subagent-roles";
+import { ROLE_BUTTON } from "./role-buttons";
+import { SubagentAccountSelect } from "./SubagentAccountSelect";
+import { type ChatIds, ROLE_DESCRIPTION, ROLE_NAME, RouteProblemText, useSubagentRoles } from "./subagent-roles";
 import { SubagentRolePicker } from "./SubagentRolePicker";
+import { useDev3Launch } from "./use-dev3-launch";
 import { useHarnessAccounts } from "./use-harness-accounts";
 
-/** The three roles and who does each: the choices every chat shares, or with `ids` one chat's own over them. Nothing is saved before Save. */
+const ROW = "flex min-w-0 flex-col gap-2 p-3";
+const LINE = "flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2";
+
+/**
+ * Every role's model and effort: the ones all chats share, or with `ids` one chat's own over them. A pick is saved at
+ * once. The shared list also holds the account of each provider that has several.
+ */
 export function SubagentRoleList({ ids }: { ids: ChatIds }) {
 	const t = useT();
 	const id = useId();
-	const { settings, setSettings, reload } = useSubagentRoles(ids);
 	const accounts = useHarnessAccounts(true)?.accounts ?? [];
-	const [editing, setEditing] = useState<HarnessSubagentRole | null>(null);
-	const [pick, setPick] = useState<SubagentRolePick | null>(null);
-	const [failure, setFailure] = useState<{ role: HarnessSubagentRole; problem: RouteProblem | string } | null>(null);
-	const [saving, setSaving] = useState(false);
-	const buttons = useRef<Partial<Record<HarnessSubagentRole, HTMLButtonElement | null>>>({});
+	const { settings, setSettings, reload } = useSubagentRoles(ids);
+	const launch = useDev3Launch(true, { configId: null });
+	const [failure, setFailure] = useState<{ row: string; problem: RouteProblem | string } | null>(null);
+	const saving = useRef(false);
 
 	if (settings === "failed") {
 		return (
@@ -30,90 +37,80 @@ export function SubagentRoleList({ ids }: { ids: ChatIds }) {
 	}
 	if (!settings) return <p className="text-sm text-fg-3">{t("subagentRoles.loading")}</p>;
 
-	const close = (role: HarnessSubagentRole) => {
-		setEditing(null);
-		setFailure(null);
-		requestAnimationFrame(() => buttons.current[role]?.focus());
-	};
-	const save = async (role: HarnessSubagentRole, next: SubagentRolePick | null) => {
-		setSaving(true);
+	const save = async (row: string, send: () => Promise<{ settings: SubagentRoleView } | { problem: RouteProblem }>) => {
+		if (saving.current) return;
+		saving.current = true;
 		setFailure(null);
 		try {
-			const result = await api.request.setHarnessSubagentRole({ ...(ids ?? {}), scope: ids ? "chat" : "shared", role, pick: next });
-			if ("problem" in result) setFailure({ role, problem: result.problem });
-			else {
-				setSettings(result.settings);
-				close(role);
-			}
+			const result = await send();
+			if ("problem" in result) setFailure({ row, problem: result.problem });
+			else setSettings(result.settings);
 		} catch (err) {
-			setFailure({ role, problem: t("subagentRoles.saveFailed", { error: String((err as Error)?.message ?? err) }) });
+			setFailure({ row, problem: t("subagentRoles.saveFailed", { error: String((err as Error)?.message ?? err) }) });
 		} finally {
-			setSaving(false);
+			saving.current = false;
 		}
 	};
-
+	const problem = (row: string) => failure?.row === row && (
+		<p role="alert" className="text-xs text-danger text-pretty" data-testid={`subagent-${row}-problem`}>
+			{typeof failure.problem === "string" ? failure.problem : <HarnessAccountsContext.Provider value={accounts}><RouteProblemText problem={failure.problem} /></HarnessAccountsContext.Provider>}
+		</p>
+	);
+	const { shared, chat } = settings;
+	const several = ids ? [] : settings.providers.filter((each) => each.options.length > 1);
 	return (
-		<HarnessAccountsContext.Provider value={accounts}>
-		<ul className="divide-y divide-edge rounded-xl border border-edge">
-			{SUBAGENT_ROLES.map((role) => {
-				const found = roleChoice(settings, role);
-				const own = ids ? !!settings.chat[role] : !!settings.shared[role];
-				return (
-					<li key={role} className="flex min-w-0 flex-col gap-3 p-3" data-testid={`subagent-role-${role}`} data-from={found?.from}>
-						<div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-2">
-							<div className="min-w-0 flex-1 basis-56">
-								<p id={`${id}-${role}`} className="text-sm font-semibold text-fg">{t(ROLE_NAME[role])}</p>
-								<p className="text-xs text-fg-3 text-pretty">{t(ROLE_DESCRIPTION[role])}</p>
-								<p className="mt-1.5 text-sm text-fg-2" data-testid={`subagent-role-${role}-choice`}>
-									{found ? <RoleChoiceSummary choice={found.choice} accounts={accounts} /> : t("subagentRoles.notChosen")}
-								</p>
-								{ids && found && <p className="text-xs text-fg-3">{t(own ? "subagentRoles.fromChat" : "subagentRoles.fromShared")}</p>}
-							</div>
-							{editing !== role && (
-								<div className="flex shrink-0 flex-wrap gap-2">
-									{own && (
-										<button type="button" disabled={saving} aria-describedby={`${id}-${role}`} className={ROLE_BUTTON} onClick={() => void save(role, null)} data-testid={`subagent-role-${role}-reset`}>
-											{t(ids ? "subagentRoles.reset" : "subagentRoles.clear")}
-										</button>
-									)}
-									<button
-										type="button"
-										ref={(element) => {
-											buttons.current[role] = element;
-										}}
-										disabled={saving}
-										aria-describedby={`${id}-${role}`}
-										className={ROLE_BUTTON}
-										onClick={() => {
-											setPick(null);
-											setFailure(null);
-											setEditing(role);
-										}}
-										data-testid={`subagent-role-${role}-change`}
-									>
-										{t(found ? (ids && !own ? "subagentRoles.override" : "subagentRoles.change") : "subagentRoles.choose")}
-									</button>
+		<div className="flex min-w-0 flex-col gap-5">
+			<ul className="divide-y divide-edge rounded-xl border border-edge">
+				{SUBAGENT_ROLES.map((role) => {
+					const choice = (ids ? chat : shared)[role] ?? null;
+					const inherited = ids ? shared[role] : undefined;
+					const inheritedName = inherited && (inherited.modelLabel ?? inherited.model.id);
+					return (
+						<li key={role} className={ROW} data-testid={`subagent-role-${role}`}>
+							<div role="group" aria-labelledby={`${id}-${role}`} className={LINE}>
+								<div className="min-w-0 flex-1 basis-56">
+									<p id={`${id}-${role}`} className="text-sm font-semibold text-fg">{t(ROLE_NAME[role])}</p>
+									<p className="text-xs text-fg-3 text-pretty">{t(ROLE_DESCRIPTION[role])}</p>
 								</div>
-							)}
-						</div>
-						{editing === role && (
-							<div role="group" aria-labelledby={`${id}-${role}`} className="flex min-w-0 flex-col gap-3">
-								<SubagentRolePicker role={role} idPrefix={`${id}-${role}`} value={found?.choice ?? null} onChange={setPick} busy={saving} />
-								<div className="flex flex-wrap gap-2">
-									<button type="button" disabled={!pick || saving} onClick={() => void save(role, pick)} className={ROLE_BUTTON_PRIMARY} data-testid={`subagent-role-${role}-save`}>{t("subagentRoles.save")}</button>
-									<button type="button" disabled={saving} onClick={() => close(role)} className={ROLE_BUTTON}>{t("subagentRoles.cancel")}</button>
-								</div>
+								<SubagentRolePicker
+									launch={launch}
+									role={role}
+									idPrefix={`${id}-${role}`}
+									value={choice}
+									none={inheritedName ? t("subagentRoles.inherit", { model: inheritedName }) : t("subagentRoles.rowNone")}
+									providers={settings.providers}
+									onChange={(pick) => void save(`role-${role}`, () => api.request.setHarnessSubagentRole({ ...(ids ?? {}), scope: ids ? "chat" : "shared", role, pick }))}
+								/>
 							</div>
-						)}
-						{failure?.role === role && (
-							<p role="alert" className="text-xs text-danger text-pretty" data-testid={`subagent-role-${role}-problem`}>
-								{typeof failure.problem === "string" ? failure.problem : <RouteProblemText problem={failure.problem} />}
-							</p>
-						)}
-					</li>
-				);
-			})}
-		</ul>
-		</HarnessAccountsContext.Provider>
+							{problem(`role-${role}`)}
+						</li>
+					);
+				})}
+			</ul>
+			{several.length > 0 && (
+				<section aria-labelledby={`${id}-accounts`} data-testid="subagent-accounts">
+					<h4 id={`${id}-accounts`} className="text-sm font-semibold text-fg">{t("subagentRoles.accountsTitle")}</h4>
+					<p className="mb-2 mt-0.5 text-sm text-fg-3 text-pretty">{t("subagentRoles.accountsDesc")}</p>
+					<ul className="divide-y divide-edge rounded-xl border border-edge">
+						{several.map(({ provider, options, chosen }) => (
+							<li key={provider} className={ROW}>
+								<div className={LINE}>
+									<p className="min-w-0 flex-1 basis-56 text-sm font-semibold text-fg">{harnessProviderName(provider)}</p>
+									<SubagentAccountSelect
+										id={`${id}-account-${provider}`}
+										ariaLabel={t("subagentRoles.accountOf", { provider: harnessProviderName(provider) })}
+										provider={provider}
+										options={options}
+										value={chosen}
+										onChange={(accountId) => void save(`account-${provider}`, () => api.request.setHarnessSubagentAccount({ provider, accountId }))}
+									/>
+								</div>
+								{problem(`account-${provider}`)}
+							</li>
+						))}
+					</ul>
+				</section>
+			)}
+		</div>
 	);
 }

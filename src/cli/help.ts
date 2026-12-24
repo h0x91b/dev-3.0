@@ -1422,6 +1422,7 @@ const COMMANDS: CommandHelp[] = [
 			"                      defaults to the template. Either way: copy $DEV3_ARTIFACT_TEMPLATE_DIR (or run dev3 artifact-template), read AUTHORING.md, publish the directory.",
 			"                      With $DEV3_ARTIFACT_TEMPLATE=off (Settings, or per project) or on request, publish your own free-form .html or directory instead.",
 			"                      With $DEV3_ARTIFACT_TEMPLATE=custom the starter is the user's own template: its AUTHORING.md is the contract.",
+			"                      With $DEV3_ARTIFACTS=off the user turned dev3 artifacts off for this project: publish only when they ask for one by name.",
 			"--assets <paths...>   Name local CSS, classic JS, raster, video and audio assets by hand; all following paths belong to the artifact until the next flag.",
 			"                      A bundled video or audio file is capped at 16 MB, and all of them together at 48 MB; poster images count as ordinary rasters.",
 			"                      A player or link to a local media file that is not bundled or not a supported format stops the publish, naming the fix.",

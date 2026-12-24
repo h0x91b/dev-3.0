@@ -141,6 +141,7 @@ vi.mock("../tmux-pty", () => ({
 
 import { taskPanesHandlers } from "../task-panes";
 import { ptyWsUrl } from "../../pty-server-access";
+import { _resetHarnessVisibility, setOwnHarnessEnabled } from "../../harness-visibility";
 
 // ── Shared fixtures ──────────────────────────────────────────────────────────
 
@@ -860,6 +861,40 @@ describe("tmuxCloseWindow", () => {
 		expect(await taskPanesHandlers.tmuxCloseWindow({ taskId: TASK_ID, force: true })).toEqual({ closed: false, reason: "lastWindow" });
 		expect(mocks.tmuxKillWindow).not.toHaveBeenCalled();
 	});
+
+	it.each([
+		["a chat is primary", { ...tmuxTask, primaryChatId: "first" }],
+		["a dev3 task", { ...tmuxTask, agentId: "builtin-dev3" }],
+	])("closes the last window when %s, still asking first for an agent's", async (_name, task) => {
+		setOwnHarnessEnabled(true);
+		mocks.getTask.mockResolvedValue(task);
+		mocks.tmuxListPanes.mockResolvedValue([{ windowId: "@1", windowActive: true, paneId: "%1", agent: true }]);
+		try {
+			expect(await taskPanesHandlers.tmuxCloseWindow({ taskId: TASK_ID })).toEqual({ closed: false, reason: "agentWindow", windowId: "@1" });
+			expect(mocks.tmuxKillWindow).not.toHaveBeenCalled();
+			expect(await taskPanesHandlers.tmuxCloseWindow({ taskId: TASK_ID, windowId: "@1", force: true })).toEqual({ closed: true });
+			expect(mocks.tmuxKillWindow).toHaveBeenCalledWith("@1", { socket: "dev3-sock" });
+		} finally {
+			_resetHarnessVisibility();
+		}
+	});
+
+	it("asks for an untagged pane the task records as an agent's, not for a parked one", async () => {
+		setOwnHarnessEnabled(true);
+		const recorded = (pane: object) => ({ ...tmuxTask, primaryChatId: "first", sessionState: { panes: [{ paneId: "%1", ...pane }] } });
+		mocks.tmuxListPanes.mockResolvedValue([{ windowId: "@1", windowActive: true, paneId: "%1", agent: false }]);
+		try {
+			mocks.getTask.mockResolvedValue(recorded({ main: true }));
+			expect(await taskPanesHandlers.tmuxCloseWindow({ taskId: TASK_ID })).toEqual({ closed: false, reason: "agentWindow", windowId: "@1" });
+			expect(mocks.tmuxKillWindow).not.toHaveBeenCalled();
+			expect(await taskPanesHandlers.tmuxCloseWindow({ taskId: TASK_ID, windowId: "@1", force: true })).toEqual({ closed: true });
+
+			mocks.getTask.mockResolvedValue(recorded({ main: true, parked: true }));
+			expect(await taskPanesHandlers.tmuxCloseWindow({ taskId: TASK_ID })).toEqual({ closed: true });
+		} finally {
+			_resetHarnessVisibility();
+		}
+	});
 });
 
 describe("tmuxRenameWindow", () => {
@@ -896,6 +931,15 @@ describe("taskPaneState closeWindow capability", () => {
 		});
 		const two = await taskPanesHandlers.taskPaneState({ taskId: TASK_ID });
 		expect(two.capabilities).toContain("closeWindow");
+	});
+
+	it("is offered on the only window of a secondary terminal, whose lone pane still does not close", async () => {
+		mocks.getTask.mockResolvedValue({ ...tmuxTask, agentId: "builtin-dev3" });
+		mocks.getTmuxLayout.mockResolvedValue({ ...twoPane80TmuxLayout, panes: [twoPane80TmuxLayout.panes[0]] });
+		mocks.readPaneLayout.mockResolvedValue({ count: 1, activeIndex: 0, zoomed: false, paneIds: ["%1"], labels: ["Agent"] });
+		const state = await taskPanesHandlers.taskPaneState({ taskId: TASK_ID });
+		expect(state.capabilities).toContain("closeWindow");
+		expect(state.capabilities).not.toContain("close");
 	});
 });
 

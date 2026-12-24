@@ -1,7 +1,7 @@
 // The task terminal's line-length limit: the preference and the width math.
 // The limit narrows the terminal's box, so the PTY really gets fewer columns.
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import type { SplitNode } from "../shared/split-tree";
 import { getCachedGlobalSettings, patchGlobalSettings } from "./global-settings-cache";
 
@@ -47,15 +47,37 @@ export function hasSideBySideSplit(node: SplitNode): boolean {
 	return node.orientation === "horizontal" || hasSideBySideSplit(node.first) || hasSideBySideSplit(node.second);
 }
 
-// Both memories only spare a reopened terminal a second resize before the first reading lands.
+// Both memories spare a reopened terminal a second resize before its first reading lands. The
+// side-by-side one is also live: whoever reads the tmux windows tells the terminal through it.
 const sideBySideByTask = new Map<string, boolean>();
+const sideBySideListeners = new Set<() => void>();
+
+function subscribeSideBySide(listener: () => void): () => void {
+	sideBySideListeners.add(listener);
+	return () => sideBySideListeners.delete(listener);
+}
 
 export function lastKnownSideBySide(taskId: string): boolean {
 	return sideBySideByTask.get(taskId) ?? false;
 }
 
 export function rememberSideBySide(taskId: string, sideBySide: boolean): void {
+	if (sideBySide === lastKnownSideBySide(taskId)) return;
 	sideBySideByTask.set(taskId, sideBySide);
+	for (const listener of sideBySideListeners) listener();
+}
+
+export function useKnownSideBySide(taskId: string): boolean {
+	return useSyncExternalStore(subscribeSideBySide, () => lastKnownSideBySide(taskId));
+}
+
+/** For whoever polls the task's tmux windows; an empty list says nothing about the layout. */
+export function useRememberTmuxSideBySide(taskId: string, windows: readonly { sideBySide: boolean }[]): void {
+	// All windows share one tmux size, so the answer must not change with the active tab.
+	const sideBySide = windows.length > 0 ? windows.some((w) => w.sideBySide) : undefined;
+	useEffect(() => {
+		if (sideBySide !== undefined) rememberSideBySide(taskId, sideBySide);
+	}, [taskId, sideBySide]);
 }
 
 let cellWidthMemory: number | null = null;

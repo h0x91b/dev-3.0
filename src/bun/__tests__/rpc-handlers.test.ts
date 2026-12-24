@@ -21138,10 +21138,10 @@ describe("handlers.tmuxWindowNavigate", () => {
 	const SEP = "\t";
 	const HOST = "mybox";
 
-	// One list-windows row: window_id, index, active, panes, activity, bell, host_short, window_name, @dev3_window_name, pane_title.
+	// One list-windows row: window_id, index, active, panes, activity, bell, host_short, host, window_name, @dev3_window_name, window_layout, pane_title.
 	function row(id: string, active: string, name: string, title = HOST, extra: { panes?: number; activity?: number; bell?: string; customName?: string; layout?: string } = {}): string {
 		const index = id.slice(1);
-		return [id, index, active, String(extra.panes ?? 1), String(extra.activity ?? 100), extra.bell ?? "0", HOST, name, extra.customName ?? "", extra.layout ?? "0000,80x24,0,0,1", title].join(SEP);
+		return [id, index, active, String(extra.panes ?? 1), String(extra.activity ?? 100), extra.bell ?? "0", HOST, HOST, name, extra.customName ?? "", extra.layout ?? "0000,80x24,0,0,1", title].join(SEP);
 	}
 	const lay = (...rows: string[]) => rows.join("\n");
 
@@ -21195,6 +21195,7 @@ describe("handlers.tmuxWindowNavigate", () => {
 		);
 		const res = await handlers.tmuxWindowNavigate({ taskId: TASK_ID });
 		expect(res.windows.filter((w) => w.home).map((w) => w.windowId)).toEqual(["@3"]);
+		expect(res.windows.map((w) => w.paneIds)).toEqual([["%1"], ["%2"], ["%3"]]);
 	});
 
 	it("passes background signals through (panes, activity, bell)", async () => {

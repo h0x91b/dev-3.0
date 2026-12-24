@@ -158,6 +158,29 @@ export function UsageBar({ percent, className }: { percent: number; className: s
 	);
 }
 
+/** One mini bar per window, stacked, each filled to its own usage; `null` is an unlimited account's full bar. */
+export function LimitMiniBars({ windows }: { windows: (RateLimitWindow | null)[] }) {
+	return (
+		<span aria-hidden="true" className="flex w-7 shrink-0 flex-col gap-[0.0625rem]">
+			{windows.map((w) => {
+				const percent = w ? Math.round(w.usedPercent) : 100;
+				const clamped = Math.max(0, Math.min(100, percent));
+				return (
+					<span
+						key={w?.id ?? "unlimited"}
+						className={`relative block w-full overflow-hidden rounded-full bg-fg/15 ${windows.length > 1 ? "h-[0.125rem]" : "h-[0.1875rem]"}`}
+					>
+						<span
+							className={`absolute inset-y-0 left-0 rounded-full transition-[width] duration-500 ${w ? severityFill(percent) : "bg-success"}`}
+							style={{ width: `${clamped}%`, minWidth: clamped > 0 ? "0.125rem" : undefined }}
+						/>
+					</span>
+				);
+			})}
+		</span>
+	);
+}
+
 /**
  * One limit window as a single dense line: `label · bar · % · reset`, the same
  * grammar the launch account picker uses. It replaced a two-line "text over a

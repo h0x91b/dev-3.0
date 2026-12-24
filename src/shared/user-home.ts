@@ -1,4 +1,5 @@
 import { homedir, tmpdir, userInfo } from "node:os";
+import { isQaScope } from "./qa-scope";
 
 /**
  * The user's home directory, as dev3 spells it.
@@ -38,9 +39,11 @@ export function resolveUserHome(
  * The home directory of the account the process runs as, from the account database.
  * Unlike `resolveUserHome` it ignores `$HOME`: a launcher may point that at a private
  * directory, while the machine-wide `~/.dev3.0/bin/dev3` lives in the account's own.
- * Falls back to `resolveUserHome` when the platform has no account entry.
+ * Falls back to `resolveUserHome` when the platform has no account entry, and always in a QA
+ * scope: nothing there may reach the real home (`shared/qa-scope.ts`).
  */
 export function resolveAccountHome(account: () => string = () => userInfo().homedir): string {
+	if (isQaScope()) return resolveUserHome();
 	try {
 		const home = account()?.trim();
 		if (home) return normalizeHome(home);

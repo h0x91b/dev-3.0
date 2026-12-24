@@ -151,7 +151,7 @@ const help = {
 	"help.settings.devtools.body": "Terminal keymap presets and the dev3 CLI installation status.",
 	"help.settings.rateLimits.title": "Rate-limit tracking",
 	"help.settings.rateLimits.body":
-		"Show live Claude/Codex rate-limit usage in the header, so you see a limit coming before it stalls your agents. The percent turns yellow near the cap; toggle it off if you don't want the indicator.",
+		"Show live Claude/Codex rate-limit usage in the header, and a Claude subscription's limits in dev3 Agent chats, so you see a limit coming before it stalls your agents. The percent turns yellow near the cap; toggle it off if you don't want the indicator.",
 	"help.settings.pxpipe.title": "Token-saving proxy",
 	"help.settings.pxpipe.body":
 		"An experimental local proxy (pxpipe) that renders bulky context as images to cut input tokens — often ~2× cheaper, a little slower. Off by default; enabling it unlocks the \"Fable 5 (cost trick)\" preset.",

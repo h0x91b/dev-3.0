@@ -14,7 +14,7 @@ describe("a model whose provider the account no longer has", () => {
 		chats: Record<"first" | "next" | "restarted" | "retried" | "signedInAgain" | "keyOfTheSameProvider" | "keyAllowed", Paid>;
 		auto: { first: Paid; signedOut: Paid; onKey: { send: Paid; retry: Paid; wake: string }; worker: object; modeKeepsAuto: boolean; byHand: object; codex: Paid; codexToOpenai: Paid; codexToKey: Paid };
 		children: Record<string, object>;
-		rolePay: Record<string, { sent: Partial<Record<string, number>>; ends: string[] }>;
+		rolePay: Record<string, { payer: string[]; sent: Partial<Record<string, number>>; ends: string[] }>;
 		midway: Record<string, object>;
 		cleanups: Record<"onPlan" | "onKey", { sent: Paid; answer: string }>;
 	});
@@ -65,33 +65,33 @@ describe("a model whose provider the account no longer has", () => {
 
 	it("starts a subagent that waited past its parent's end on the subscription, and still asks for it", () => {
 		expect(gone().children.plan).toEqual({
-			queued: ["first:running", "second:queued"], sent: ["claude"], second: { outcome: "settled" }, question: { from: "second", ranUnasked: false }, ran: true,
+			queued: ["first:running", "second:queued"], sent: ["claude"], second: { outcome: "settled" }, question: { from: "second", ranUnasked: false }, payer: [], ran: true,
 			kept: [], heard: ["first", "second"], mode: "dev3-ask-changes",
 		});
 	});
 
 	it.each([
-		["sameProviderKey", "by API key, and the user chose it on a subscription"],
-		["otherKey", "signed out of Claude"],
-		["pinOtherKey", "signed out of Claude"],
-	])("sends nothing for a waiting subagent, nor for the turn its result wakes, once the subscription is gone (%s), and loses no result", (left, error) => {
+		["sameProviderKey", { outcome: "aborted", error: expect.stringContaining("The user cancelled") }, ["api-key: api"]],
+		["otherKey", { outcome: "error", error: expect.stringContaining("signed out of Claude") }, []],
+		["pinOtherKey", { outcome: "error", error: expect.stringContaining("signed out of Claude") }, []],
+	])("sends nothing for a waiting subagent, nor for the turn its result wakes, once the subscription is gone (%s), and loses no result", (left, second, payer) => {
 		expect(gone().children[left]).toEqual({
-			queued: ["first:running", "second:queued"], sent: [], second: { outcome: "error", error: expect.stringContaining(error) }, question: null, ran: false,
+			queued: ["first:running", "second:queued"], sent: [], second, question: null, payer, ran: false,
 			kept: ["first", "second"], heard: ["first", "second"], mode: "dev3-ask-changes",
 		});
 	});
 
 	// `sent` counts requests by who paid; the chat's own number depends on how its children's results arrive.
-	it("holds a role on Auto to a subscription under a chat that pays by key", () => {
-		expect(gone().rolePay.autoUnderKey).toEqual({ sent: { acmeKey: expect.any(Number), claude: 2 }, ends: ["first settled", "second settled"] });
+	it("holds a role on a subscription to it under a chat that pays by key", () => {
+		expect(gone().rolePay.planUnderKey).toEqual({ payer: [], sent: { acmeKey: expect.any(Number), claude: 2 }, ends: ["first settled", "second settled"] });
 	});
 
-	it("sends nothing for a waiting role on Auto whose sign-in became a key, though its chat pays by key", () => {
-		expect(gone().rolePay.autoUnderKeyQueued).toEqual({ sent: { acmeKey: expect.any(Number), claude: 1 }, ends: ["first settled", expect.stringMatching(/^second error: .*by API key, and the user chose it on a subscription/)] });
+	it("asks before a key pays for a waiting role whose sign-in became one, though its chat pays by key", () => {
+		expect(gone().rolePay.planUnderKeyQueued).toEqual({ payer: ["api-key: api"], sent: { acmeKey: expect.any(Number), claude: 1 }, ends: ["first settled", expect.stringMatching(/^second aborted: The user cancelled/)] });
 	});
 
-	it("sends no further request of a running role on Auto once its sign-in becomes a key", () => {
-		expect(gone().rolePay.autoUnderKeyMidRun).toEqual({ sent: { acmeKey: expect.any(Number), claude: 2 }, ends: ["first settled", expect.stringMatching(/^second error: This subagent's role runs on a subscription only, .*no longer on one/)] });
+	it("sends no further request of a running role once its sign-in becomes a key", () => {
+		expect(gone().rolePay.planUnderKeyMidRun).toEqual({ payer: [], sent: { acmeKey: expect.any(Number), claude: 2 }, ends: ["first settled", expect.stringMatching(/^second error: This subagent's role runs on a subscription only, .*no longer on one/)] });
 	});
 
 	it("runs a role the user put on a key under a chat on Auto, also once that chat's own subscription is gone", () => {

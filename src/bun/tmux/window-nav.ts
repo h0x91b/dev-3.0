@@ -13,10 +13,10 @@ const STATUS_GLYPH_PREFIX = /^[^\p{L}\p{N}\s]\s+/u;
  * it (tmux defaults it to the hostname, which names nothing), else the window
  * name (tmux auto-renames it after the running command), else "".
  */
-export function windowLabel(row: Pick<WindowRow, "title" | "hostShort" | "name">): string {
+export function windowLabel(row: Pick<WindowRow, "title" | "hostShort" | "host" | "name">): string {
 	const title = row.title.trim().replace(STATUS_GLYPH_PREFIX, "").trim();
-	const host = row.hostShort.trim();
-	if (title && title !== host) return title;
+	// macOS hands tmux the full name ("mac.local") as the default title, Linux often the short one.
+	if (title && title !== row.hostShort.trim() && title !== row.host.trim()) return title;
 	return row.name.trim();
 }
 
@@ -37,10 +37,10 @@ function hasLeftRightSplit(layout: string): boolean {
 
 export function buildWindowEntries(
 	rows: readonly WindowRow[],
-	agentPanes: readonly AgentPaneRow[],
+	panes: readonly AgentPaneRow[],
 	lastAgentPaneId: string | null,
 ): TmuxWindowEntry[] {
-	const home = homeWindowId(agentPanes, lastAgentPaneId);
+	const home = homeWindowId(panes, lastAgentPaneId);
 	return rows.map((row) => ({
 		windowId: row.windowId,
 		index: row.index,
@@ -48,6 +48,7 @@ export function buildWindowEntries(
 		...(row.customName.trim() ? { customName: row.customName.trim() } : {}),
 		active: row.active,
 		home: row.windowId === home,
+		paneIds: panes.filter((p) => p.windowId === row.windowId).map((p) => p.paneId),
 		panes: row.panes,
 		sideBySide: hasLeftRightSplit(row.layout),
 		activity: row.activity,

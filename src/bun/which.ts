@@ -1,3 +1,4 @@
+import { qaAgentsFirst } from "../shared/qa-scope";
 import { spawn, spawnSync } from "./spawn";
 
 async function whichNodeAsync(command: string): Promise<string | null> {
@@ -48,9 +49,9 @@ const bunWhich =
 // but that patch is invisible to Bun.which().  Passing { PATH } explicitly
 // makes Bun.which() honour the resolved PATH.
 export const which: (command: string) => Promise<string | null> = bunWhich
-	? async (command) => bunWhich(command, { PATH: process.env.PATH ?? "" })
+	? async (command) => bunWhich(command, { PATH: qaAgentsFirst(process.env.PATH) ?? "" })
 	: whichNodeAsync;
 
 export const whichSync: (command: string) => string | null = bunWhich
-	? (command) => bunWhich(command, { PATH: process.env.PATH ?? "" })
+	? (command) => bunWhich(command, { PATH: qaAgentsFirst(process.env.PATH) ?? "" })
 	: whichNodeSync;

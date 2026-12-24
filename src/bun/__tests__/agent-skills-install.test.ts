@@ -1,4 +1,5 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { ARTIFACTS_BY_ENV_NOTICE } from "../../shared/agent-skill-content";
 import { readUserGlobalInstructions } from "../harness/instruction-files";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -244,7 +245,7 @@ describe("installAgentSkills", () => {
 		await mod.installAgentSkills();
 
 		expect(readFileSync(join(claudeSkillDir, "SKILL.md"), "utf-8")).toBe(mod.getClaudeSkillContent());
-		expect(readFileSync(join(claudeSkillDir, "PROTOCOL.md"), "utf-8")).toBe(mod.CLAUDE_SKILL_BODY);
+		expect(readFileSync(join(claudeSkillDir, "PROTOCOL.md"), "utf-8")).toBe(`${ARTIFACTS_BY_ENV_NOTICE}\n\n${mod.CLAUDE_SKILL_BODY}`);
 		expect(readFileSync(join(tempHome, ".cursor/skills/dev3/SKILL.md"), "utf-8")).toBe(
 			mod.buildGenericSkillContent(undefined, flag === "1"),
 		);

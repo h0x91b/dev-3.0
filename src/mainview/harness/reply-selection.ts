@@ -1,7 +1,7 @@
 
 /** Marks the root of an agent reply whose text may be quoted into a review comment. */
 export const REPLY_QUOTE_ATTR = "data-reply-quote";
-/** Set on a reply still streaming: its DOM is replaced under any selection, so it offers nothing. */
+/** Set on a reply still streaming: its text may be copied and quoted as it stands, but nothing can be anchored to it. */
 export const REPLY_STREAMING_ATTR = "data-reply-streaming";
 /** The stored message a reply's text is from; absent while it is not stored yet, so nothing can be anchored to it. */
 export const REPLY_ENTRY_ATTR = "data-reply-entry";
@@ -128,20 +128,16 @@ export interface ChatSelection {
 	quotable: boolean;
 }
 
-function finished(root: HTMLElement): boolean {
-	return root.getAttribute(REPLY_STREAMING_ATTR) !== "true";
-}
-
 /**
  * The selection as chat text, or null when it offers nothing: empty, collapsed, outside
- * `scroller`, spanning more than one message (a tool card or another message would ride
- * along), or inside a reply that is still streaming.
+ * `scroller`, or spanning more than one message (a tool card or another message would ride
+ * along).
  */
 export function readChatSelection(selection: Selection | null, scroller: HTMLElement | null): ChatSelection | null {
 	if (!scroller || !selection || selection.rangeCount === 0 || selection.isCollapsed) return null;
 	const range = selection.getRangeAt(0);
 	const root = chatTextRootOf(range.startContainer);
-	if (!root || root !== chatTextRootOf(range.endContainer) || !scroller.contains(root) || !finished(root)) return null;
+	if (!root || root !== chatTextRootOf(range.endContainer) || !scroller.contains(root)) return null;
 	const excerpt = rangeQuoteText(range);
 	return excerpt ? { excerpt, range, root, quotable: root.hasAttribute(REPLY_QUOTE_ATTR) } : null;
 }
@@ -155,11 +151,11 @@ export interface ChatTextBlock {
 	quotable: boolean;
 }
 
-/** The text block under a right-click, or null where the menu does not apply: controls, hidden chrome, a streaming reply. */
+/** The text block under a right-click, or null where the menu does not apply: controls, hidden chrome. */
 export function chatTextBlockAt(target: Node | null, scroller: HTMLElement | null): ChatTextBlock | null {
 	const element = target instanceof Element ? target : target?.parentElement ?? null;
 	const root = chatTextRootOf(element);
-	if (!element || !root || !scroller?.contains(root) || !finished(root)) return null;
+	if (!element || !root || !scroller?.contains(root)) return null;
 	for (let node: Element | null = element; node && node !== root.parentElement; node = node.parentElement) if (isUnseen(node)) return null;
 	const nearest = element.closest(TEXT_BLOCK);
 	const block = nearest && root.contains(nearest) ? nearest : root;

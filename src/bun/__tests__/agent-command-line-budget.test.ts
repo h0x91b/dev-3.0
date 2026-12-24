@@ -92,7 +92,7 @@ describe("the protocol body fits the budget", () => {
 				const mod = await import("../../shared/agent-skill-content");
 				const body = (mod as unknown as Record<string, string>)[`${name.toUpperCase()}_SKILL_BODY`] ?? "";
 				expect(body.length).toBeGreaterThan(0);
-				expect(body.length).toBeLessThanOrEqual(AGENT_SKILL_BODY_LIMIT);
+				expect(body.length + (name === "claude" ? mod.CLAUDE_MESSAGE_RULE.length : 0)).toBeLessThanOrEqual(AGENT_SKILL_BODY_LIMIT);
 			});
 			it(`${name} shared-folder on ${platform}`, async () => {
 				asPlatform(platform);

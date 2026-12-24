@@ -85,7 +85,7 @@ export const AGENT_PROMPT_QUEUED_FOR_HARNESS = "harness-inbox";
 /** The `reason` of every other verdict on a message handed to a Claude session through dev3's mod. Never typed. */
 export const AGENT_PROMPT_CLAUDE_MOD = "claude-mod";
 
-/** The `reason` of a `held` verdict for that session: Claude has the message and reads it at its next step. */
+/** The `reason` of a `held` verdict for that session: Claude has it and gets it into its conversation after the current tool call, or when its turn ends. */
 export const AGENT_PROMPT_QUEUED_IN_CLAUDE = "claude-queue";
 
 /** A `held` message that no longer needs this app process: it is on disk, or in the agent's own queue. */

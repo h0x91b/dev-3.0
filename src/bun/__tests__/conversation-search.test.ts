@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { searchConversations, type EngineTask } from "../conversation-search";
 import { claudeEncodePath, reconstructWorktreePath } from "../../shared/conversation-search-core";
 import { harnessTaskDataDir } from "../../shared/project-storage";
+import { discussionText } from "../harness/discussions";
+import { appendLedger } from "../harness/ledger";
 
 const PROJECT = { path: "/test-proj" };
 const wtPath = (taskId: string) => reconstructWorktreePath(dev3Home, PROJECT, { id: taskId });
@@ -344,7 +346,7 @@ describe("searchConversations", () => {
 			[
 				JSON.stringify({ type: "session", id: `dev3-${id}` }),
 				entry("user", [{ type: "text", text: "rename the flaky lockfile helper" }]),
-				entry("assistant", [{ type: "thinking", thinking: "secret plan about zebras" }, { type: "text", text: "Renamed the lockfile helper." }]),
+				entry("assistant", [{ type: "thinking", thinking: "secret plan about zebras" }, { type: "text", text: "Renamed the lockfile helper.\n\n<!-- dev3-topics: Kubernetes -->" }]),
 				entry("toolResult", [{ type: "text", text: "zebras in a tool result" }]),
 			].join("\n") + "\n",
 		);
@@ -358,6 +360,24 @@ describe("searchConversations", () => {
 		expect(results.map((r) => r.taskId)).toEqual([id]);
 		expect(results[0].transcriptPaths).toEqual([join(folder, `2026-12-12T10-00-00-000Z_dev3-${id}.jsonl`)]);
 		expect(search("zebras", "builtin-dev3")).toEqual([]);
+		// Nor the hidden line that names the answer's profile topics.
+		expect(search("kubernetes", "builtin-dev3")).toEqual([]);
 		expect(search("lockfile helper", "builtin-claude")).toEqual([]);
+	});
+
+	it("does not find a discussion the user removed, before its text is erased", () => {
+		const id = "dev3task-b";
+		const folder = harnessTaskDataDir(dev3Home, PROJECT, id);
+		mkdirSync(folder, { recursive: true });
+		const at = "2026-12-24T10:00:00.000Z";
+		const anchor = { entryId: "a1", quote: "pelican timeout", before: "", after: "", nth: 0 };
+		const opened = { type: "discussion-opened", at, id: "d-1", anchor, anchorAt: at, text: "why pelican", notice: "n1" } as const;
+		const text = discussionText({ id: "d-1", anchor, messages: [{ id: "n1", at, from: "user", text: "why pelican" }] }, 0);
+		writeFileSync(join(folder, `2026-12-24T10-00-00-000Z_dev3-${id}.jsonl`), `${JSON.stringify({ type: "message", message: { role: "user", content: [{ type: "text", text }] } })}\n`);
+		appendLedger(folder, opened);
+		const search = () => searchConversations({ query: "pelican", tasks: [task(id, { agentId: "builtin-dev3" })], project: PROJECT, currentTaskId: null, currentGroupId: null, home, dev3Home });
+		expect(search()).toHaveLength(1);
+		appendLedger(folder, { type: "discussion-removed", at, id: "d-1" });
+		expect(search()).toEqual([]);
 	});
 });

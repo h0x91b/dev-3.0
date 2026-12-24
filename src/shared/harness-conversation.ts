@@ -2,6 +2,7 @@ import type { HarnessSubagentRole, RouteProblem, SubagentRoute } from "./harness
 import { type HarnessImageGenResult, IMAGE_GEN_TOOL } from "./image-gen";
 import type { ChatHandoff } from "./harness-chats";
 import type { HarnessDiscussion, HarnessDiscussionPart } from "./harness-discussions";
+import type { HarnessAnswerTopic } from "./harness-answer-topics";
 import type { HarnessMcpProblem } from "./harness-mcp";
 import type { HarnessProviderFailure } from "./harness-provider-failure";
 import type { HarnessContextManifest } from "./harness-context";
@@ -42,7 +43,7 @@ export interface HarnessToolResult {
 	lines?: number;
 	/** The user aborted this call while it ran: `text` is its partial output, and the model was told not to rerun it. */
 	userAborted?: true;
-	/** An `offer_task_message` call's stored offer: its card asks the host for everything it shows. */
+	/** The stored card of an `offer_task_message` or `show_permission_requests` call: it asks the host for everything it shows. */
 	offerId?: string;
 	/** An `image_gen` call's image, or why there is none. */
 	imageGen?: HarnessImageGenResult;
@@ -925,6 +926,8 @@ export interface HarnessConversation {
 	runStats: Record<string, HarnessTurnStats>;
 	/** Approved MCP servers the ended runs could not use, by run id (ledger `run-end.mcp`); absent from an older host. */
 	runMcp?: Record<string, HarnessMcpProblem[]>;
+	/** The profile topics the ended runs' answers named (ledger `run-end.topics`), by run id; absent from an older host. */
+	runTopics?: Record<string, HarnessAnswerTopic[]>;
 	/** The last turn started and never ended, and no dev3 runs it now: it died with the dev3 that ran it. */
 	interrupted: boolean;
 	/** A newer dev3 continued this conversation: this one refuses its turns, so the composer is disabled. */
@@ -994,6 +997,8 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "thinking-done"; durationMs: number }
 		/** One assistant message finished; the next delta starts a new one. */
 		| { kind: "assistant-done" }
+		/** The message that finished as the run's `ended`-th is stored as `entryId`: it can be named before the turn ends. */
+		| { kind: "assistant-stored"; entryId: string; ended: number }
 		/** `args` are clipped like a stored tool block's. */
 		| { kind: "tool-started"; toolCallId: string; name: string; args: Record<string, unknown> }
 		/** The end of the tool's output so far; each one replaces the last. */

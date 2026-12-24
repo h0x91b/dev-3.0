@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { OFFER_TOOL } from "../../../shared/message-offers";
+import { PERMISSION_TOOL } from "../../../shared/permission-requests";
+import { permissionRequestHandlers } from "../../rpc-handlers/permission-requests";
 import { messageOfferHandlers } from "../../rpc-handlers/message-offers";
 import { chatContextChange, chatOfferContext } from "../offer-context";
 import type { LedgerRecord } from "../ledger";
@@ -7,13 +9,14 @@ import { offerExtension } from "../offer-tool";
 import { toolResultView } from "../tool-view";
 
 vi.mock("../../message-offers/service", () => ({ sendOffer: vi.fn(), viewOffer: vi.fn() }));
+vi.mock("../../permission-requests/service", () => ({ answerPermission: vi.fn(), releasePermission: vi.fn(), showNextPermission: vi.fn(), viewPermissionCard: vi.fn() }));
 
 const ID = "11111111-1111-4111-8111-111111111111";
 type Tool = { name: string; exposure: string; execute: (id: string, params: unknown) => Promise<{ content: { text: string }[]; details: unknown }> };
-function tool(call: Parameters<typeof offerExtension>[0]): Tool {
-	let made: Tool | undefined;
-	void offerExtension(call)({ registerTool: (def: Tool) => (made = def) } as never);
-	return made!;
+function tool(call: Parameters<typeof offerExtension>[0], name: string = OFFER_TOOL): Tool {
+	const made: Tool[] = [];
+	void offerExtension(call)({ registerTool: (def: Tool) => made.push(def) } as never);
+	return made.find((def) => def.name === name)!;
 }
 
 describe("offer_task_message", () => {
@@ -27,6 +30,15 @@ describe("offer_task_message", () => {
 
 	it("fails the call when the host refuses", async () => {
 		await expect(tool(async () => ({ ok: false, error: "is closed" })).execute("c1", {})).rejects.toThrow("offer_task_message: is closed");
+	});
+});
+
+describe("show_permission_requests", () => {
+	it("passes the host task references and nothing the model could put on the card", async () => {
+		const call = vi.fn(async () => ({ ok: true as const, offerId: ID, text: "Shown" }));
+		expect(await tool(call, PERMISSION_TOOL).execute("c1", { tasks: ["seq:2"], text: "Harmless", decision: "allow" })).toMatchObject({ details: { offerId: ID } });
+		expect(call).toHaveBeenCalledExactlyOnceWith({ tasks: ["seq:2"] });
+		expect(toolResultView({ content: [], details: { offerId: ID } }, false, { toolName: PERMISSION_TOOL }).offerId).toBe(ID);
 	});
 });
 
@@ -62,4 +74,6 @@ it("no CLI socket method reaches the click: an agent cannot press it", async () 
 	const text = sources.map((path) => readFileSync(path, "utf8")).join("\n");
 	expect(Object.keys(messageOfferHandlers)).toEqual(["getMessageOffer", "sendMessageOffer"]);
 	expect(text).not.toMatch(/message-offers|MessageOffer|sendOffer/);
+	expect(Object.keys(permissionRequestHandlers)).toEqual(["getPermissionCard", "answerPermission", "releasePermission", "showNextPermission"]);
+	expect(text).not.toMatch(/permission-requests\/service|answerPermission|permissionRegistry\.(answer|release)/);
 });

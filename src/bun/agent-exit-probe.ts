@@ -1,16 +1,25 @@
+import type { ObservedAgent } from "./agent-loss";
+import { agentLoss } from "./agent-loss-live";
+import { latestAgentLaunch } from "./agent-session-receipts";
 import { terminalIsSecondary } from "./harness-sender";
 import type { Project, Task } from "../shared/types";
-import { ACTIVE_STATUSES } from "../shared/types";
+import { ACTIVE_STATUSES, isCoordinatorTask, taskSeqLabel } from "../shared/types";
 import * as data from "./data";
 import { createLogger } from "./logger";
 import { getPushMessage } from "./rpc-handlers";
+import { nativeTaskPanesAlive } from "./native-task-panes";
+import { taskTerminalBackendIdentity } from "./task-terminal-backend";
+import { DEFAULT_TMUX_SOCKET, taskSessionName, tmux } from "./tmux";
 import { type MainAgentLiveness, type ProcessTable, processTable, taskMainAgentLiveness } from "./scheduled-message-author";
 
 const log = createLogger("agent-exit-probe");
 
 const TICK_INTERVAL_MS = 60_000;
+/** After an agent crashed: long enough for the others of a mass kill to go down too. */
+const SOON_MS = 5_000;
 
 let timer: ReturnType<typeof setInterval> | null = null;
+let soon: ReturnType<typeof setTimeout> | null = null;
 let tickInFlight = false;
 
 /** What one probe pass does to a task's {@link Task.agentExitedAt}. */
@@ -57,6 +66,41 @@ export function stopAgentExitProbe(): void {
 		clearInterval(timer);
 		timer = null;
 	}
+	if (soon) clearTimeout(soon);
+	soon = null;
+}
+
+/** An agent just crashed: look at all of them now instead of up to a minute later. Does nothing where the probe is off. */
+export function probeAgentExitsSoon(): void {
+	if (!timer || soon) return;
+	soon = setTimeout(() => {
+		soon = null;
+		if (tickInFlight) probeAgentExitsSoon();
+		else void tick();
+	}, SOON_MS);
+}
+
+/** Proof only: a tmux that does not answer says nothing about its sessions. */
+async function terminalGone(task: Task): Promise<boolean> {
+	try {
+		if (taskTerminalBackendIdentity(task) === "native") return !await nativeTaskPanesAlive(task.id);
+		return !await tmux.hasSession(taskSessionName(task.id), { socket: task.tmuxSocket ?? DEFAULT_TMUX_SOCKET });
+	} catch {
+		return false;
+	}
+}
+
+async function observed(project: Project, task: Task, liveness: MainAgentLiveness | null): Promise<ObservedAgent> {
+	const base = {
+		agent: { taskId: task.id, projectId: project.id, seqLabel: taskSeqLabel(task) },
+		coordinator: isCoordinatorTask(task),
+		working: task.status === "in-progress",
+	};
+	if (liveness === "alive") return { ...base, health: "alive" };
+	const gone = liveness !== "exited" && agentLoss.wasAlive(task.id) && await terminalGone(task);
+	if (liveness !== "exited" && !gone) return { ...base, health: "unknown" };
+	const launch = latestAgentLaunch(task.id)?.record;
+	return { ...base, health: "dead", terminalGone: gone, exitCode: launch?.exitedAt != null ? launch.exitCode : null };
 }
 
 async function tick(): Promise<void> {
@@ -68,13 +112,18 @@ async function tick(): Promise<void> {
 		let table: ProcessTable | undefined;
 		const sharedTable = async () => (table ??= await processTable());
 		const projects = [...await data.loadProjects(), ...await data.loadVirtualProjects()];
+		const pass: ObservedAgent[] = [];
+		let complete = true;
 		for (const project of projects) {
 			try {
-				await tickProject(project, sharedTable);
+				complete = await tickProject(project, sharedTable, pass) && complete;
 			} catch (err) {
+				complete = false;
 				log.error("Agent exit probe failed for project", { projectId: project.id, error: String(err) });
 			}
 		}
+		// A task missing from a partial pass would read as finished and drop out of the notice.
+		if (complete) agentLoss.observe(pass);
 	} catch (err) {
 		log.error("Agent exit probe failed", { error: String(err) });
 	} finally {
@@ -82,7 +131,9 @@ async function tick(): Promise<void> {
 	}
 }
 
-async function tickProject(project: Project, sharedTable: () => Promise<ProcessTable>): Promise<void> {
+/** Adds every candidate to `pass`; false when one of them could not be checked. */
+async function tickProject(project: Project, sharedTable: () => Promise<ProcessTable>, pass: ObservedAgent[]): Promise<boolean> {
+	let complete = true;
 	const tasks = await data.loadTasks(project);
 	for (const task of tasks) {
 		try {
@@ -93,12 +144,15 @@ async function tickProject(project: Project, sharedTable: () => Promise<ProcessT
 				liveness = await taskMainAgentLiveness(task);
 				decision = agentExitDecision(task, liveness);
 			}
+			if (isAgentExitCandidate(task)) pass.push(await observed(project, task, liveness));
 			if (decision === "keep") continue;
 			await applyDecision(project, task, liveness);
 		} catch (err) {
+			complete = false;
 			log.error("Agent exit check failed for task", { taskId: task.id.slice(0, 8), error: String(err) });
 		}
 	}
+	return complete;
 }
 
 /** Exported for unit tests — the locked write; it re-decides on the fresh task and its main pane. */

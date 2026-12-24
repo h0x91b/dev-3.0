@@ -15,7 +15,7 @@ import type { ExtensionFactory } from "./turn";
 import { API_KEY_SPEND_PROVIDER, SUBSCRIPTION_SPEND_PROVIDER } from "./edit";
 import { NO_CONTEXT_CHOICES } from "../../shared/harness-context-choices";
 import { CHAT_IMAGE_REF } from "../../shared/harness-chat-images";
-import { type HarnessPromptImage, MAX_PROMPT_IMAGES } from "../../shared/harness-conversation";
+import { HARNESS_THINKING_LEVELS, type HarnessPromptImage, type HarnessThinkingLevel, MAX_PROMPT_IMAGES } from "../../shared/harness-conversation";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
 import { isSubagentRole, type RouteProblem, SUBAGENT_ROLES, type SubagentRoute } from "../../shared/harness-subagent-roles";
 
@@ -63,6 +63,9 @@ export interface SubagentParams {
 	taskTruncated?: boolean;
 	label?: string;
 	role: HarnessSubagentRole;
+	/** The user's words for a model, and an effort: for this child instead of its role's own. */
+	model?: string;
+	effort?: HarnessThinkingLevel;
 	/** The chat images a `vision` child gets, by name (`chat-images.ts`): these and no others. */
 	images?: string[];
 	/** The handle of the failed child this one goes on for, once the user pressed Restart on it. */
@@ -130,7 +133,7 @@ export interface HarnessSubagentCall {
 
 /** Taken on, or held until dev3 has restarted, never finished: the result comes later, as a message of its own. */
 export type HarnessSubagentReply =
-	| { ok: true; subagentId: string; handle: string; label: string; role: HarnessSubagentRole; state: "setup" | "running" | "queued" | "held" }
+	| { ok: true; subagentId: string; handle: string; label: string; role: HarnessSubagentRole; state: "setup" | "running" | "queued" | "held"; /** The model its call named, as the account calls it. */ model?: string }
 	| { ok: false; error: string };
 
 export type HarnessSubagentHost = (call: HarnessSubagentCall) => Promise<HarnessSubagentReply>;
@@ -191,10 +194,11 @@ export function subagentRequest(
 	};
 }
 
-/** The child's turn on its route, whatever its parent runs on: no effort means the model's own default. */
+/** The child's turn on its route, whatever its parent runs on or it had before: no effort means the model's own default. */
 export function routedRequest(request: HarnessTurnRequest, route: SubagentRoute, images: readonly HarnessPromptImage[], contextLimits: HarnessTurnRequest["contextLimits"]): HarnessTurnRequest {
+	const { subscriptionOnly: _paid, thinkingLevel: _effort, images: _images, contextLimits: _limits, ...own } = request;
 	return {
-		...request,
+		...own,
 		model: route.model,
 		// The worker refuses the turn itself when no subscription of the account pays for it any more.
 		...(route.payment === "subscription" ? { subscriptionOnly: true as const } : {}),
@@ -240,7 +244,7 @@ export function restartNotice(handle: string, details: SubagentDetails): string 
 	return [
 		`${restartOpening(handle)} ("${details.label}", role ${details.role}), which ended as ${details.outcome}${why && details.stopCause !== "user-aborted" ? `: ${why}` : ""}.`,
 		`${touched} Do not just run it again. First check the current state: the files, the other subagents' results, and what you did since.`,
-		`If the work is already done or covered, start nothing and tell the user why. Otherwise start one subagent for what is left only, with role ${details.role} and restartOf "${handle}". dev3 finds who runs it, and asks the user if the first account still cannot.`,
+		`If the work is already done or covered, start nothing and tell the user why. Otherwise start one subagent for what is left only, with role ${details.role} and restartOf "${handle}". dev3 runs it on the same model as before, and asks the user if its account still cannot.`,
 	].join("\n\n");
 }
 
@@ -313,13 +317,14 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 			exposure: "model-only",
 			executionMode: "parallel",
 			description:
-				`Start a fresh agent with a clean context on one self-contained piece of work. The call returns at once with the subagent's handle; its final answer comes later in a [dev3] message of its own, as soon as that subagent ends. Up to ${MAX_RUNNING_SUBAGENTS} run at a time, more wait their turn. You choose only its role; the user decides which model and account does it. It works in the same directory, cannot ask the user, and cannot start subagents.`,
+				`Start a fresh agent with a clean context on one self-contained piece of work. The call returns at once with the subagent's handle; its final answer comes later in a [dev3] message of its own, as soon as that subagent ends. Up to ${MAX_RUNNING_SUBAGENTS} run at a time, more wait their turn. The user's settings decide which model and account does each role. It works in the same directory, cannot ask the user, and cannot start subagents.`,
 			promptSnippet: "Delegate a self-contained task to a subagent with a clean context",
 			promptGuidelines: [
 				"Use subagent for work that is self-contained and would flood your context (a wide search, a review, an independent change); give it everything it needs in the task, since it sees none of this conversation.",
 				"After starting subagents, go on with work that does not depend on them. Use each result as it comes; do not wait for the slowest one first. Never sleep, poll or start a subagent again to learn its state.",
 				"When nothing is left to do until a result comes, tell the user what is still at work and end your turn: dev3 wakes you with the next result.",
 				"A vision subagent sees only the chat images you name in `images`: pass the ones the job needs and no others. Put a worktree image's path in the task.",
+				"Pass `model` or `effort` only when the user asked for one, in this chat or in a standing instruction: never on your own to save or to spend.",
 				"When a subagent fails, check what it already changed, and do not start the same work again on your own.",
 				"Parallel subagents share the working directory: give them disjoint files, or use role scout for read-only work.",
 			],
@@ -329,6 +334,8 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 					task: { type: "string", minLength: 1, description: "The complete task, with every fact the subagent needs: it sees nothing else" },
 					label: { type: "string", description: "A few words naming the task, shown to the user" },
 					role: { type: "string", enum: [...SUBAGENT_ROLES], description: "worker: implements, with your tools and permissions; scout: gathers facts, read-only; vision: inspects images, read-only" },
+					model: { type: "string", minLength: 1, description: "Only if the user asked: the model in their words, e.g. luna-6.1" },
+					effort: { type: "string", enum: [...HARNESS_THINKING_LEVELS], description: "Only if the user asked" },
 					images: { type: "array", items: { type: "string", pattern: CHAT_IMAGE_REF.source }, maxItems: MAX_PROMPT_IMAGES, description: "Vision only: chat images by the name before each, e.g. img-0123456789ab" },
 					restartOf: { type: "string", description: "Only after the user pressed Restart: the failed subagent's handle" },
 					timeoutMinutes: { type: "number", minimum: 1, maximum: DEFAULT_SUBAGENT_LIMITS.maxWallMs / 60_000, description: "Time limit; default 20" },
@@ -340,7 +347,7 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 				const task = params.task?.trim();
 				if (!task) throw new Error("subagent needs a task: it was empty");
 				// pi's schema check already refuses these; a caller that skips it (codemode) still lands here.
-				const { role, label: named, images, restartOf, timeoutMinutes } = params;
+				const { role, label: named, model, effort, images, restartOf, timeoutMinutes } = params;
 				if (!isSubagentRole(role)) throw new Error(`subagent needs a role: ${SUBAGENT_ROLES.join(", ")}`);
 				if (images?.length && role !== "vision") throw new Error(`Only role "vision" takes chat images: ${role} got ${images.length}`);
 				const taskTruncated = task.length > MAX_TASK_CHARS;
@@ -349,16 +356,16 @@ export function subagentExtension(host: SubagentToolHost): ExtensionFactory {
 				const reply = await host.launch({
 					toolCallId,
 					// Named one by one: nothing else a call carries reaches the host.
-					params: { task: childTask, role, ...(named ? { label: named } : {}), ...(images?.length ? { images } : {}), ...(restartOf ? { restartOf } : {}), ...(timeoutMinutes !== undefined ? { timeoutMinutes } : {}), ...(taskTruncated ? { taskTruncated } : {}) },
+					params: { task: childTask, role, ...(named ? { label: named } : {}), ...(model?.trim() ? { model: model.trim() } : {}), ...(effort ? { effort } : {}), ...(images?.length ? { images } : {}), ...(restartOf ? { restartOf } : {}), ...(timeoutMinutes !== undefined ? { timeoutMinutes } : {}), ...(taskTruncated ? { taskTruncated } : {}) },
 					...(parentSessionFile ? { parentSessionFile } : {}),
 				});
 				if (!reply.ok) throw new Error(`subagent: ${reply.error}`);
-				const { subagentId, handle, label, state } = reply;
+				const { subagentId, handle, label, state, model: runsOn } = reply;
 				const now = state === "queued" ? `is queued: ${MAX_RUNNING_SUBAGENTS} already run, and it starts when one ends`
 					: state === "held" ? "is queued: dev3 is about to restart, and it starts once dev3 is back"
-					: state === "setup" ? `is starting; the user may first be asked who does the ${role} role` : "is at work";
+					: state === "setup" ? `is starting; the user may first be asked who does it` : "is at work";
 				return {
-					content: [{ type: "text" as const, text: `Subagent ${handle} ("${label}") ${now}. Its result will come in a [dev3] message of its own: go on with other work, or end your turn if none is left.` }],
+					content: [{ type: "text" as const, text: `Subagent ${handle} ("${label}") ${now}.${runsOn ? ` It runs on ${runsOn}, as asked.` : ""} Its result will come in a [dev3] message of its own: go on with other work, or end your turn if none is left.` }],
 					details: { started: { subagentId, handle, label, role } },
 				};
 			},

@@ -9,6 +9,7 @@
  */
 
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { PI_FAMILY_ARTIFACTS_OFF_SOURCE } from "./artifacts-switch";
 import { resolveDev3Home } from "./dev3-home";
 import { type Dev3CliLookup, resolveDev3CliPath } from "./dev3-cli-path";
 
@@ -128,7 +129,7 @@ export default function dev3StatusHooks(pi: any): void {
 		report(ctx, event);
 	};
 
-${spec.wiring}}
+${PI_FAMILY_ARTIFACTS_OFF_SOURCE}${spec.wiring}}
 `;
 }
 

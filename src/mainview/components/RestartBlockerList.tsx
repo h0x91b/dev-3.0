@@ -12,7 +12,7 @@ import { api } from "../rpc";
 import { useProjectPrivacy } from "../sensitive-projects";
 import { getTaskOpenMode, taskOpenRoute, type Route } from "../state";
 import BottomSheet from "./BottomSheet";
-import { DEV3_CONVERSATION_TAB } from "./Dev3TaskTabs";
+import { DEV3_CONVERSATION_TAB } from "./TaskTabs";
 import { ForwardIcon } from "./HeaderIcons";
 import HeaderFlyoutPanel from "./HeaderFlyoutPanel";
 import { CAROUSEL_MAX_WIDTH } from "./MobileBoardCarousel";

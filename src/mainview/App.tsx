@@ -52,6 +52,7 @@ import TaskWorkspaceView from "./components/TaskWorkspaceView";
 import ProjectTerminal from "./components/ProjectTerminal";
 import ProjectSettings from "./components/ProjectSettings";
 import RequirementsCheck from "./components/RequirementsCheck";
+import AgentLossBanner from "./components/AgentLossBanner";
 import GhWarningBanner, { isGhWarningDismissed } from "./components/GhWarningBanner";
 import GaugeDemo from "./components/gauges/GaugeDemo";
 import { DestinationBody } from "./destination-bodies/DestinationBody";
@@ -3674,6 +3675,7 @@ function App() {
 						tourRunning={!!tour}
 						digitsFollowSpaces={followSpaces}
 					/>
+					<AgentLossBanner />
 					{ghWarning && (
 						<GhWarningBanner
 							notInstalled={ghWarning.notInstalled}

@@ -10,9 +10,12 @@ vi.mock("../port-pool", () => ({
 	allocatePorts: vi.fn(async () => [4100, 4101]),
 	buildPortEnv: (ports: number[]) => Object.fromEntries(ports.map((port, index) => [`DEV3_PORT${index}`, String(port)])),
 }));
-vi.mock("../artifact-template", () => ({ ensureArtifactTemplateEnv: vi.fn(() => ({ DEV3_ARTIFACT_TEMPLATE_DIR: "/starter" })) }));
+vi.mock("../artifact-template", () => ({
+	ensureArtifactTemplateEnv: vi.fn(() => ({ DEV3_ARTIFACT_TEMPLATE_DIR: "/starter" })),
+	artifactsOff: vi.fn(() => false),
+}));
 
-import { ensureArtifactTemplateEnv } from "../artifact-template";
+import { artifactsOff, ensureArtifactTemplateEnv } from "../artifact-template";
 import { allocatePorts } from "../port-pool";
 import { resolveOperationalProjectConfig } from "../repo-config";
 import { dev3TaskEnv, forgetDev3TaskEnv } from "../harness-task-env";
@@ -45,6 +48,16 @@ describe("dev3TaskEnv", () => {
 		expect(ensureArtifactTemplateEnv).toHaveBeenCalledTimes(1);
 		await dev3TaskEnv(project, task, "/wt", null, { fresh: true });
 		expect(allocatePorts).toHaveBeenCalledTimes(2);
+	});
+
+	it("reads the starter again once the user turns dev3 artifacts off, so the next turn has the new env", async () => {
+		await dev3TaskEnv(project, task, "/wt", null);
+		vi.mocked(artifactsOff).mockReturnValue(true);
+		vi.mocked(ensureArtifactTemplateEnv).mockReturnValueOnce({ DEV3_ARTIFACTS: "off" });
+		const env = await dev3TaskEnv(project, task, "/wt", null);
+		expect(env.DEV3_ARTIFACTS).toBe("off");
+		expect(env.DEV3_ARTIFACT_TEMPLATE_DIR).toBeUndefined();
+		vi.mocked(artifactsOff).mockReturnValue(false);
 	});
 
 	it("starts without ports when they cannot be allocated", async () => {

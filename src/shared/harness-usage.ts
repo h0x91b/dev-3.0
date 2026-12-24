@@ -154,7 +154,6 @@ export type HarnessAutoPick =
 export interface HarnessAutoRequest {
 	model: HarnessModelRef;
 	thinkingLevel?: string | null;
-	needsImages?: boolean;
 }
 
 export type HarnessAutoPreview = HarnessAutoPick & { accounts: HarnessAutoAccount[] };

@@ -105,7 +105,7 @@ const common = {
 	"agentLaunch.initialPrompt": "Initial instructions",
 	"agentLaunch.spawnHandoff": "The new agent will also receive this task's latest conversation.",
 	"agentLaunch.spawnWindow": "Opens in a separate tab: {name}",
-	"agentLaunch.spawnJoinsDev3": "Opens in a Terminal tab beside dev3 Agent, which stays primary.",
+	"agentLaunch.spawnJoinsDev3": "Opens in a terminal tab beside dev3 Agent, which stays primary.",
 	"agentLaunch.title": "Agent wants to start this task",
 	"agentLaunch.titleScratch": "Agent wants a scratch task",
 	"agentLaunch.requestedBy": "Asked by task #{seq} — {title}",
@@ -699,6 +699,17 @@ const common = {
 	"openIn.deepLinkCopied": "Copied!",
 
 	// GitHub CLI warning banner
+	"agentLoss.title_one": "{count} agent stopped",
+	"agentLoss.title_other": "{count} agents stopped at once",
+	"agentLoss.causeSignal": "Likely cause: a command such as pkill or killall that stops programs by name.",
+	"agentLoss.causeTerminals": "Likely cause: their terminals were closed all at once.",
+	"agentLoss.causeUnknown": "dev3 could not tell why.",
+	"agentLoss.saved": "Their conversations are saved.",
+	"agentLoss.resume": "Resume all",
+	"agentLoss.resuming": "Resuming…",
+	"agentLoss.dismiss": "Dismiss",
+	"agentLoss.failed": "Couldn't resume the agents: {error}",
+
 	"ghWarning.titleNotInstalled": "GitHub CLI (gh) is not installed",
 	"ghWarning.titleNotAuthenticated": "GitHub CLI (gh) is not signed in",
 	"ghWarning.messageNotInstalled": "Some features won't work without it: automatic PR detection, task promotion to \"PR Review\", and merge detection via GitHub. Install gh and run `gh auth login` to enable them.",

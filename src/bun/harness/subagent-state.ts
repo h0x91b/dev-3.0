@@ -71,9 +71,9 @@ export function subagentState(records: LedgerRecord[]): SubagentState {
 			children.set(record.id, { ...child, startedAt: at });
 		} else if (record.type === "subagent-routed") {
 			const child = children.get(record.id);
-			if (!child || child.route) continue;
+			if (!child || child.end) continue;
 			const { model } = record.route;
-			Object.assign(child, { route: record.route, model: `${model.provider}/${model.id}`, ...(record.route.modelLabel ? { modelLabel: record.route.modelLabel } : {}) });
+			Object.assign(child, { route: record.route, modelLabel: undefined, model: `${model.provider}/${model.id}`, ...(record.route.modelLabel ? { modelLabel: record.route.modelLabel } : {}) });
 		} else if (record.type === "subagent-restart") {
 			const child = children.get(record.id);
 			if (!child?.end) continue;

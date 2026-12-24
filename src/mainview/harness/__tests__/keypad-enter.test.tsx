@@ -8,6 +8,7 @@ import { _resetComposerMemory } from "../HarnessComposer";
 import { _resetComposerPastes } from "../composer-pastes";
 
 const request = vi.hoisted(() => ({
+	getAgentRateLimits: async () => null,
 	getHarnessConversation: vi.fn(),
 	sendHarnessMessage: vi.fn(),
 	steerHarnessMessage: vi.fn(),

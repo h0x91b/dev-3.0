@@ -42,7 +42,8 @@ import { listAgentSkills as scanAgentSkills } from "../skills-catalog";
 import { spawn, spawnSync } from "../spawn";
 import { writeSystemClipboard } from "../system-clipboard";
 import { isOptionKeyDown } from "../modifier-state";
-import { getPushMessage, getUploadedImageExtension, hideAppNative, log, logRendererError, logRendererDiagnostic, setActiveContext, setAppForeground, setStreamerPrivacy, setTerminalFocus } from "./shared";
+import { permissionRegistry } from "../permission-requests/registry";
+import { getActiveContext, getPushMessage, getUploadedImageExtension, hideAppNative, log, logRendererError, logRendererDiagnostic, isAppForeground, setActiveContext, setAppForeground, setStreamerPrivacy, setTerminalFocus } from "./shared";
 import { forgetRendererClient, recordRendererHeartbeat, type RendererBeat } from "../renderer-watchdog";
 import { recordPageMemoryCounters } from "../page-memory";
 import { sanitizePageMemoryCounters } from "../../shared/page-memory";
@@ -184,6 +185,12 @@ async function hideApp(): Promise<void> {
 	hideAppNative();
 }
 
+/** The user looks at a task's terminal: a permission menu it hides while dev3 waits for a click must come back. */
+function releaseHiddenMenus(): void {
+	const { taskId } = getActiveContext();
+	if (taskId && isAppForeground()) permissionRegistry.taskInView(taskId);
+}
+
 /**
  * The renderer reports its window focus state so the backend knows whether the
  * app is in the foreground. Used to suppress notification click-to-open arming
@@ -191,6 +198,7 @@ async function hideApp(): Promise<void> {
  */
 async function setWindowForeground(params: { focused: boolean }): Promise<void> {
 	setAppForeground(params.focused);
+	releaseHiddenMenus();
 }
 
 /**
@@ -214,6 +222,7 @@ async function setTerminalFocusHandler(params: { active: boolean }): Promise<voi
  */
 async function setActiveContextHandler(params: { projectId: string | null; taskId: string | null }): Promise<void> {
 	setActiveContext(params);
+	releaseHiddenMenus();
 }
 
 /**

@@ -1,5 +1,6 @@
 import type { ClaudeToolInput } from "../agent-prompt-ledger";
 import { agentPromptLedger } from "../agent-prompt-ledger";
+import { permissionRegistry } from "../permission-requests/registry";
 import { log, type Handler } from "./shared";
 import { applyClaudeHookStatus } from "./claude-hook-status";
 import type { ClaudeToolStatusEvent } from "../../shared/claude-status-hook";
@@ -25,6 +26,13 @@ export function claudeToolInput(taskId: string, params: Record<string, unknown>)
 		paneId: text(params.paneId),
 		agentId: text(params.agentId),
 	};
+}
+
+/** A finished call settles the permission request it came from, wherever that was answered. */
+export function notePermissionCallFinished(taskId: string, params: Record<string, unknown>): void {
+	const input = claudeToolInput(taskId, params);
+	const inputDigest = text(params.inputDigest);
+	if (input && inputDigest) permissionRegistry.callFinished({ taskId, sessionId: input.sessionId, agentId: input.agentId ?? null, toolName: input.toolName, inputDigest });
 }
 
 /** The hook's owner-aware status move; returns the error it failed with, if any. */
@@ -75,6 +83,7 @@ export const claudePromptHookHandlers: Record<string, Handler> = {
 		await updateLedger(params, "PostToolUseFailure", (taskId) => {
 			const input = claudeToolInput(taskId, params);
 			if (input?.toolUseId) agentPromptLedger.claudePostToolUse(input);
+			notePermissionCallFinished(taskId, params);
 		});
 		const moved = await applyStatus(params, ctx, "PostToolUseFailure");
 		return moved.error ? { moveError: moved.error } : {};

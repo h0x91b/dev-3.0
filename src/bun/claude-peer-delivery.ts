@@ -179,11 +179,11 @@ function why(state: ClaudeInboxState, detail: string | undefined): string {
 	const raw = detail ? ` (${detail})` : "";
 	switch (state) {
 		case "dropped": return `Claude did not take the message${raw}. ${STOPPED_HINT}`;
-		case "refused": return `the session refused the message${raw}: its conversation changed`;
+		case "refused": return `the conversation it was for ended or changed first${raw}`;
 		case "altered": return `another mod in that session changed the message on its way${raw}`;
-		case "failed": return `Claude reported an error while taking the message${raw}`;
-		case "queued": return "Claude is working or shows a prompt: it reads the message at its next step";
-		case "started": return "Claude took the message";
+		case "failed": return `Claude did not confirm that it read the message${raw}`;
+		case "queued": return "Claude is working or shows a prompt: it gets the message after its current tool call, or when its turn ends";
+		case "started": return "Claude has the message in its conversation";
 	}
 }
 
@@ -234,7 +234,6 @@ export async function deliverClaudePeerMessage(
 			id: message.id,
 			target,
 			origin: "peer",
-			atNextStep: true,
 			text,
 			owner,
 			stillWanted: async () => {

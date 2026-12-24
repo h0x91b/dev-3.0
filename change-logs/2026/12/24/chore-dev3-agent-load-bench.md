@@ -1,0 +1,1 @@
+Added `bun run bench:agents`, a hand-run bench that plays up to 1000 dev3 Agent chats against a fake local model and shows what gives way first. One command ends after two minutes unless `--max-seconds` allows more.

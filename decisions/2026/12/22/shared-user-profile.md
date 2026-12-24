@@ -2,6 +2,8 @@
 
 Extended on 2026-12-22 by `decisions/2026/12/22/superseded-system-text-leaves-the-request.md`: once the profile is off or erased, no later dev3 Agent request carries an older version of it, inside a running turn too.
 
+"No line, button or undo under answers" is superseded on 2026-12-24 by `decisions/2026/12/24/profile-level-label-under-answers.md`: the user chose a quiet label with a card under dev3 Agent answers. Terminal agents still have none.
+
 Status: agreed with the user and implemented on 2026-12-22.
 
 The notification's look and wording are superseded on 2026-12-22 by `decisions/2026/12/22/profile-notice-level-scale.md`: a level scale in its own colour replaces the one-sentence text with a user icon.

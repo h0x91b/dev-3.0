@@ -394,8 +394,11 @@ export function repoConfigEnabled(project: Pick<Project, "useRepoConfig">): bool
 	return project.useRepoConfig !== false;
 }
 
-/** `on` = the bundled dev3 template, `off` = free-form HTML, `custom` = the user's own starter folder. */
-export type ArtifactTemplateMode = "on" | "off" | "custom";
+/**
+ * `on` = the bundled dev3 template, `off` = free-form HTML, `custom` = the user's own starter folder,
+ * `disabled` = agents are not told about dev3 artifacts at all. `off` predates `disabled`, hence the name.
+ */
+export type ArtifactTemplateMode = "on" | "off" | "custom" | "disabled";
 
 export interface ResolvedArtifactTemplate {
 	mode: ArtifactTemplateMode;
@@ -415,6 +418,14 @@ export function resolveArtifactTemplate(
 	if (mode !== "custom") return { mode };
 	const path = (project.artifactTemplate === "custom" ? project.artifactTemplatePath?.trim() : "") || settings?.artifactTemplatePath?.trim();
 	return { mode, path: path || undefined };
+}
+
+/** Whether agents in this project work as if dev3 had no artifacts. `dev3 show-artifact` still publishes one the user asks for. */
+export function artifactsDisabled(
+	project: Pick<Project, "artifactTemplate">,
+	settings: Pick<GlobalSettings, "artifactTemplate"> | null | undefined,
+): boolean {
+	return resolveArtifactTemplate(project, settings).mode === "disabled";
 }
 
 /**

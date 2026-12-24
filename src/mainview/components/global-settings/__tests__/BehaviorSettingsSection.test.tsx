@@ -271,4 +271,13 @@ describe("BehaviorSettingsSection — artifact template mode", () => {
 		renderSection({ artifactTemplate: "off" });
 		expect(mode("settings.artifactTemplateOff")).toHaveAttribute("aria-checked", "true");
 	});
+
+	it("turns dev3 artifacts off from the same control and explains only the mode in effect", async () => {
+		const { onArtifactTemplateChange } = renderSection({ artifactTemplate: "disabled" });
+		expect(mode("settings.artifactTemplateDisabled")).toHaveAttribute("aria-checked", "true");
+		expect(screen.getByRole("radiogroup", { name: "settings.artifactTemplate" })).toHaveAccessibleDescription("settings.artifactTemplateDisabledHint");
+		expect(screen.queryByText("settings.artifactTemplateOnHint")).not.toBeInTheDocument();
+		await userEvent.click(mode("settings.artifactTemplateOn"));
+		expect(onArtifactTemplateChange).toHaveBeenCalledWith("on");
+	});
 });

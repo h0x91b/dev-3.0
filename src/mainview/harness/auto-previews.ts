@@ -55,8 +55,8 @@ function subscribe(listener: () => void): () => void {
 	};
 }
 
-const keyOf = ({ model, thinkingLevel, needsImages }: HarnessAutoRequest) =>
-	JSON.stringify({ model: { provider: model.provider, id: model.id }, ...(thinkingLevel ? { thinkingLevel } : {}), ...(needsImages ? { needsImages } : {}) });
+const keyOf = ({ model, thinkingLevel }: HarnessAutoRequest) =>
+	JSON.stringify({ model: { provider: model.provider, id: model.id }, ...(thinkingLevel ? { thinkingLevel } : {}) });
 
 /** One preview per request, null while it is read or asked for nothing. */
 export function useAutoPreviews(requests: readonly (HarnessAutoRequest | null)[]): (HarnessAutoPreview | null)[] {

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { HarnessContextBudgets } from "../../../shared/harness-context-budget";
 import type { HarnessConversation, HarnessConversationEvent } from "../../../shared/harness-conversation";
 import { RPC_STATUS_EVENT } from "../../diagnostics";
-import { CONTEXT_BUDGET_EVENT, HARNESS_EVENT, REBASE_AFTER_MESSAGES, addSteer, useHarnessConversation } from "../useHarnessConversation";
+import { blockEntryIds, nameStored, CONTEXT_BUDGET_EVENT, HARNESS_EVENT, REBASE_AFTER_MESSAGES, addSteer, useHarnessConversation, rebaseLive } from "../useHarnessConversation";
 
 const request = vi.hoisted(() => ({ getHarnessConversation: vi.fn(), setHarnessContextBudget: vi.fn(), setHarnessModel: vi.fn() }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
@@ -130,6 +130,28 @@ describe("addSteer", () => {
 		expect(once.steers).toEqual([{ id: "s1", prompt: "left", at: "", after: 1 }]);
 		expect(once.open).toBe(false);
 		expect(addSteer(once, { id: "s1", prompt: "left", at: "" })).toBe(once);
+	});
+});
+
+describe("the stored ids of a running turn", () => {
+	const block = (text: string) => ({ kind: "text" as const, text });
+	const turn = { runId: "r1", prompt: "go", blocks: [block("a"), block("b"), block("c")], base: 4, ends: [1, 2], open: true, startedAt: "t1" };
+
+	it("gives each finished message its own id and the one still written none", () => {
+		const named = nameStored(nameStored(turn, "m6", 6), "m5", 5);
+		expect(blockEntryIds(named)).toEqual(["m5", "m6", undefined]);
+		expect(blockEntryIds(nameStored(turn, "m6", 6))).toEqual([undefined, "m6", undefined]);
+	});
+
+	it("ignores an id of a message already read back as stored, or repeated", () => {
+		expect(nameStored(turn, "m4", 4)).toBe(turn);
+		const named = nameStored(turn, "m5", 5);
+		expect(nameStored(named, "m5", 5)).toBe(named);
+	});
+
+	it("keeps the rest in step when finished messages leave for their stored rows", () => {
+		const left = rebaseLive(nameStored(nameStored(turn, "m5", 5), "m6", 6), { messages: [], runningEnded: 5 });
+		expect(blockEntryIds(left)).toEqual(["m6", undefined]);
 	});
 });
 

@@ -13,7 +13,7 @@ import { harnessSkillBodyFor } from "../shared/agent-skill-content";
 import { harnessProgressCadence } from "../shared/harness-progress";
 import { harnessResponseStyle } from "../shared/harness-response-style";
 import { renderRecentNotesContext } from "../shared/recent-notes-context";
-import { COORDINATOR_PRIORITY_RULES, isCoordinatorTask, presetPromptSourceForTaskType, taskProtocolMode } from "../shared/types";
+import { artifactsDisabled, COORDINATOR_PRIORITY_RULES, isCoordinatorTask, presetPromptSourceForTaskType, taskProtocolMode } from "../shared/types";
 import * as data from "./data";
 import { dev3TaskEnv } from "./harness-task-env";
 import type { HarnessTurnContext } from "./harness/conversation";
@@ -21,14 +21,22 @@ import type { HarnessOfferHost } from "./harness/offer-tool";
 import { createLogger } from "./logger";
 import { loadSettings } from "./settings";
 import { getUserIdleSeconds } from "./user-activity";
-import { loadProfileSection } from "./user-profile-store";
+import { loadTurnProfile } from "./user-profile-store";
 
 const log = createLogger("harness-turn-context");
 
 /** Loaded at the first call: the service reaches the terminal delivery path, which a turn itself never needs. */
 function messageOffers(ids: { projectId: string; taskId: string }): HarnessOfferHost {
-	let host: Promise<HarnessOfferHost> | undefined;
-	return { call: async (call) => (await (host ??= import("./message-offers/service").then((m) => m.offerHost(ids)))).call(call) };
+	let offers: Promise<ReturnType<typeof import("./message-offers/service").offerHost>> | undefined;
+	return {
+		async call(call) {
+			if ("tasks" in call) {
+				const { createPermissionCard } = await import("./permission-requests/service");
+				return createPermissionCard(ids, call).catch((error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : String(error) }));
+			}
+			return (await (offers ??= import("./message-offers/service").then((m) => m.offerHost(ids)))).call(call);
+		},
+	};
 }
 
 export async function harnessTurnContext(ids: { projectId: string; taskId: string }): Promise<HarnessTurnContext> {
@@ -41,7 +49,7 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 	}
 	const handoff = chatId ? chatHandoff(project, task, ids.taskId) : undefined;
 	const notes = renderRecentNotesContext(task.notes ?? []);
-	const profile = await loadProfileSection(task.foreignCode === true);
+	const { section: profile, topics: profileTopics } = await loadTurnProfile(task.foreignCode === true);
 	// This turn IS the dev3 task's own agent: it gets the proof that lets its commands speak for the task.
 	const dev3Own = isDev3Variant(task) && !chatId;
 	const ownAgent = { chatId, ...(dev3Own ? { dev3Agent: true as const } : {}) };
@@ -58,11 +66,12 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 	// A migration leaves the brief in the terminal and a compaction may drop it; the system text keeps the priority rules.
 	// A brief the user wrote governs alone, so nothing built-in is added to it.
 	const priorityRules = isCoordinatorTask(task) && speaksForTask(task, ownAgent) && presetPromptSourceForTaskType("coordinator", project, settings) === "built-in";
-	const protocol = harnessSkillBodyFor(taskProtocolMode(project, task));
+	const protocol = harnessSkillBodyFor(taskProtocolMode(project, task), artifactsDisabled(project, settings));
 	return {
 		...(progress ? { progress } : {}),
 		...(taskWatch ? { taskWatch } : {}),
 		...(task.foreignCode ? {} : { messageOffers: messageOffers(ids) }),
+		...(profileTopics.length ? { profileTopics } : {}),
 		responseStyle: harnessResponseStyle(settings.harnessResponseStyle),
 		taskEnv: { ...await dev3TaskEnv(project, task, task.worktreePath, task.branchName), ...harnessSenderEnv(task.id, chatId), ...(dev3Own ? dev3AgentProofEnv(task.id) : {}) },
 		...(handoff?.summary ? { handoffSummary: handoff.summary } : {}),

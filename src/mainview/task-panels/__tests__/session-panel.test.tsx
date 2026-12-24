@@ -16,9 +16,11 @@ import type { TaskInlineDiffRequest } from "../../components/task-inline-diff";
 import { APPROVAL_DECISION, DecisionDock, questionDecision } from "../../harness/DecisionDock";
 import { markSeen, resetLastSeenForTests, useLastSeenMarker } from "../../harness/last-seen";
 import type { TaskPanelPresentation } from "../registry";
+import { _resetHarnessChatSelectionForTests, focusHarnessChat, useDev3TaskTerminal } from "../../harness/chat-selection";
 
 const { request } = vi.hoisted(() => ({
 	request: {
+		getAgentRateLimits: async () => null,
 		getHarnessConversation: vi.fn(),
 		getBranchStatus: vi.fn(),
 		getHarnessUsage: vi.fn(),
@@ -166,6 +168,32 @@ describe("Session panel", () => {
 		expect(focused.dataset.testid).toBe("harness-question");
 		expect(focused.textContent).toContain("Which fix should I ship?");
 		expect(focused.textContent).not.toContain("Old question?");
+	});
+
+	it("brings a dev3 task's conversation in front of its joined terminal before focusing the card", async () => {
+		const joined = { ...TASK, agentId: "builtin-dev3", status: "in-progress", sessionState: { panes: [{ paneId: "%5", main: false }] } } as unknown as Task;
+		function BehindTerminal({ children }: { children: ReactNode }) {
+			const { selected } = useDev3TaskTerminal(joined);
+			return <div data-testid="behind-terminal" inert={selected}>{children}</div>;
+		}
+		const waiting: HarnessQuestion = { id: "q-new", toolCallId: "q-new", question: "Which fix should I ship?", options: ["A", "B"] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ questions: { open: [waiting], settled: [] } }));
+		request.getBranchStatus.mockResolvedValue(branch([]));
+		_resetHarnessChatSelectionForTests();
+		focusHarnessChat("t1", null);
+		renderPanel({ cards: <BehindTerminal><QuestionCard question={waiting} onAnswer={async () => true} projectId="p1" taskId="t1" /></BehindTerminal> });
+
+		const row = await screen.findByTestId("session-question");
+		const covered = screen.getByTestId("behind-terminal");
+		const card = screen.getByTestId("harness-question");
+		expect(covered).toHaveAttribute("inert");
+		let coveredAtFocus: boolean | undefined;
+		card.addEventListener("focus", () => { coveredAtFocus = covered.hasAttribute("inert"); });
+		fireEvent.click(row);
+		expect(document.activeElement).toBe(card);
+		expect(coveredAtFocus).toBe(false);
+		sessionStorage.clear();
+		_resetHarnessChatSelectionForTests();
 	});
 
 	it("opens a reference in the waiting question apart from the row", async () => {

@@ -1,3 +1,4 @@
+import type { HarnessAnswerTopic } from "./harness-answer-topics";
 import type { HarnessMcpProblem } from "./harness-mcp";
 import type { HarnessRunAccount, HarnessTranscriptMessage, HarnessTurnStats } from "./harness-conversation";
 
@@ -43,6 +44,7 @@ export interface HarnessRunFacts {
 	accounts?: Record<string, HarnessRunAccount>;
 	stats: Record<string, HarnessTurnStats>;
 	mcp?: Record<string, HarnessMcpProblem[]>;
+	topics?: Record<string, HarnessAnswerTopic[]>;
 }
 
 export type HarnessHistoryPage =

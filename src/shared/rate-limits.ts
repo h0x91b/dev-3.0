@@ -93,6 +93,8 @@ export interface AgentRateLimitsReport {
 	 *  show a row before the first reading arrives. `missingKey`: opted in, but no
 	 *  API key is stored, so no reading will ever come. */
 	usageProviders?: Array<{ id: string; label: string; source: ProviderUsageSource; missingKey?: boolean }>;
+	/** Limits of dev3 Agent's own accounts; `accountId` is a dev3 Agent account id, so they stay out of `snapshots`. */
+	dev3Agent?: AgentRateLimitSnapshot[];
 	generatedAt: number;
 }
 

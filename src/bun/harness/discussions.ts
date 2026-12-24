@@ -7,6 +7,7 @@
 import {
 	DISCUSSION_CONTEXT_CHARS,
 	DISCUSSION_TOOL,
+	discussionWaits,
 	type HarnessDiscussion,
 	type HarnessDiscussionAnchor,
 	type HarnessDiscussionMessage,
@@ -45,9 +46,25 @@ export interface DiscussionLive {
 
 const own = (message: HarnessDiscussionMessage): message is UserMessage => message.from === "user";
 
-/** Every thread of the current conversation, oldest first; one whose reply an edit removed is gone. */
+/** The threads the user removed for good, of every conversation of the task: when, and whether their text is erased. */
+export function removedDiscussions(records: readonly LedgerRecord[]): Map<string, { at: string; erased: boolean }> {
+	const removed = new Map<string, { at: string; erased: boolean }>();
+	for (const record of records) {
+		if (record.type === "discussion-removed" && !removed.has(record.id)) removed.set(record.id, { at: record.at, erased: false });
+		else if (record.type === "discussions-erased") for (const id of record.ids) removed.set(id, { at: removed.get(id)?.at ?? record.at, erased: true });
+	}
+	return removed;
+}
+
+/** Every thread of the current conversation, oldest first; one whose reply an edit removed, or the user, is gone. */
 export function discussionThreads(records: LedgerRecord[]): DiscussionThread[] {
 	const current = currentConversation(records);
+	const removed = removedDiscussions(current);
+	return threadsIn(current).filter((thread) => !removed.has(thread.id));
+}
+
+/** The threads these records tell of, removed ones too. */
+export function threadsIn(current: readonly LedgerRecord[]): DiscussionThread[] {
 	const unreached = new Set(current.flatMap((record) => (record.type === "run-end" && (record.promptSent === false || record.outcome === "refused") ? [record.runId] : [])));
 	const threads = new Map<string, DiscussionThread>();
 	const dropped = new Set<string>();
@@ -118,6 +135,18 @@ function stateOf(message: UserMessage, context: { live: DiscussionLive; starts: 
 	return end.outcome === "settled" ? { state: "silent" } : failed(end);
 }
 
+/** Whether the agent still works from one of the thread's messages, answered or not, or is about to get one. */
+function isBusy(thread: Pick<DiscussionThread, "messages" | "resolvedAt">, context: Parameters<typeof stateOf>[1]): boolean {
+	return thread.messages.some((message) => {
+		if (!own(message)) return false;
+		const taken = context.runs.get(message.notice);
+		// A resolved thread sends nothing: what never left it can go with it.
+		if (taken === undefined) return !message.answered && !thread.resolvedAt && discussionWaits({ ...message, ...stateOf(message, context) });
+		const run = lastRunOf(context.starts, context.ends, taken);
+		return context.live.runId === run || context.live.pending.has(message.notice) || (context.approval && !!context.ends.get(run)?.parked);
+	});
+}
+
 /** The threads as a view shows them, each unanswered message with where it is. */
 export function discussionsView(records: LedgerRecord[], live: DiscussionLive): HarnessDiscussion[] {
 	const threads = discussionThreads(records);
@@ -128,6 +157,7 @@ export function discussionsView(records: LedgerRecord[], live: DiscussionLive): 
 	const context = { live, starts, ends, runs: noticeRuns(current, ends), approval: !live.runId && pendingApproval(records) !== null };
 	return threads.map(({ anchorAt: _anchorAt, messages, ...thread }) => ({
 		...thread,
+		...(isBusy({ ...thread, messages }, context) ? { busy: true as const } : {}),
 		messages: messages.map((message) => {
 			const { id, at, from, text } = message;
 			return { id, at, from, text, ...(own(message) && !message.answered ? stateOf(message, context) : {}) };
@@ -186,7 +216,7 @@ export function discussionsAfter(records: LedgerRecord[], at: string): string[] 
 
 /** A short id the model can copy, unlike any this ledger used. */
 export function newDiscussionId(records: readonly LedgerRecord[], random: () => string): string {
-	const used = new Set(records.flatMap((record) => (record.type === "discussion-opened" ? [record.id] : [])));
+	const used = new Set(records.flatMap((record) => (record.type === "discussion-opened" || record.type === "discussion-removed" ? [record.id] : [])));
 	for (;;) {
 		const id = `d-${random().replaceAll("-", "").slice(0, 8)}`;
 		if (!used.has(id)) return id;

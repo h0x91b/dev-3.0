@@ -57,9 +57,9 @@ const COARSE = "(pointer: coarse)";
  * end, a search hit or another link to one message, and the way back to the newest.
  */
 export function useChatWindow({ projectId, taskId, conversation, liveRows, refreshTail, view, openStep }: ChatWindowOptions) {
-	const { sessionId, messages, truncated, runStarts, runAccounts, runStats, runMcp } = conversation ?? {};
+	const { sessionId, messages, truncated, runStarts, runAccounts, runStats, runMcp, runTopics } = conversation ?? {};
 	const tail = useMemo<ChatTail | null>(
-		() => (sessionId !== undefined && messages ? { sessionId, messages, truncated: truncated === true, runs: { starts: runStarts ?? {}, accounts: runAccounts, stats: runStats ?? {}, mcp: runMcp } } : null),
+		() => (sessionId !== undefined && messages ? { sessionId, messages, truncated: truncated === true, runs: { starts: runStarts ?? {}, accounts: runAccounts, stats: runStats ?? {}, mcp: runMcp, topics: runTopics } } : null),
 		// The run facts are read with the messages: they change together.
 		[sessionId, messages],
 	);

@@ -244,7 +244,7 @@ function SelectListbox({
 					>
 						{/* The lock is the option's state, not its content, so it survives a
 						    caller's renderOption — a custom row must not silently drop it. */}
-						<OverflowScroll className={privateValues ? "flex-1 streamer-private" : "flex-1"} fullText={privateValues ? undefined : opt.label}>
+						<OverflowScroll className={privateValues && !renderOption ? "flex-1 streamer-private" : "flex-1"} fullText={privateValues ? undefined : opt.label}>
 							{renderOption && !opt.custom ? (
 								opt.disabled ? (
 									<span className="flex items-center gap-1.5 opacity-70">
@@ -397,7 +397,7 @@ function Select({
 	inputMode?: "text" | "decimal";
 	/** Extra classes for the trigger button, such as a larger touch target. */
 	triggerClassName?: string;
-	/** Values are the user's own (profile names, paths): blurred in streamer mode wherever they show. */
+	/** Values are the user's own (profile names, paths): blurred in streamer mode wherever they show; a `renderOption` blurs its own parts. */
 	privateValues?: boolean;
 }) {
 	const [open, setOpen] = useState(false);
@@ -716,7 +716,7 @@ function Select({
 				}${triggerClassName ? ` ${triggerClassName}` : ""}`}
 			>
 				<OverflowScroll
-					className={selected ? (privateValues ? "streamer-private" : "") : "text-fg-muted"}
+					className={selected ? (privateValues && !renderOption ? "streamer-private" : "") : "text-fg-muted"}
 					fullText={selected && privateValues ? undefined : (selected?.label ?? placeholder)}
 				>
 					{selected

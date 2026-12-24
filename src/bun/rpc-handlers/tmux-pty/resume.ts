@@ -11,6 +11,7 @@ import { AUTO_ACCOUNT_ID, isAutoAccountId } from "../../../shared/agent-accounts
 import { chooseTaskCodexConversations, claimCodexChoices, CodexSelectionRefusal, isCodexPane } from "../../codex-task-selection";
 import { getAgentAdapter } from "../../../shared/agent-adapters/registry";
 import { agentKey } from "../../../shared/agent-adapters/families";
+import { assertQaScopeAgent } from "../../../shared/qa-scope";
 import * as repoConfig from "../../repo-config";
 import { resolveLaunchProject, rootProjectFor } from "../../ops-worktree";
 import { taskOwnedFolder } from "../../task-folder";
@@ -21,8 +22,9 @@ import { taskTerminalBackendIdentity } from "../../task-terminal-backend";
 import { openTaskPaneInNamedWindow } from "../../task-aux-panes";
 import { nativeTaskPaneCommandsStrict, nativeTaskPanesAlive, stopNativeTaskPanes } from "../../native-task-panes";
 import { assertTaskWorkspacePresent } from "../../task-workspace-guard";
-import { taskMainAgentLiveness } from "../../scheduled-message-author";
+import { taskLeftWithIdleShells, taskMainAgentLiveness } from "../../scheduled-message-author";
 import { NATIVE_FIRST_PANE_ID } from "../../../shared/split-tree";
+import { isArtifactsOffEnv } from "../../../shared/artifacts-switch";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
 import type { ResumePaneMode, ResumePaneReport, ResumeUnavailableReason, TaskResumeResult } from "../../../shared/agent-resume";
 import { WAKE_SHELL_NOTICE } from "../../../shared/task-hibernate";
@@ -185,7 +187,7 @@ export interface ResumeTaskOptions {
 	/** Replace the live terminal. "always" (user restart) refuses unless every conversation is restored exactly;
 	 * "if-exited" (keep-alive) acts only on a dead agent and reopens it like a plain resume. */
 	restart?: "always" | "if-exited";
-	/** Report a live terminal instead of tearing it down to relaunch. */
+	/** Report a live terminal instead of tearing it down to relaunch. One left with idle shells only counts as dead and is replaced. */
 	refuseLive?: boolean;
 	/** Refuse when any pane has no conversation id and would fall back to the harness's own latest. */
 	requireSessionIds?: boolean;
@@ -206,6 +208,11 @@ export async function taskTerminalAlive(task: Task): Promise<boolean> {
 	return taskTerminalBackendIdentity(task) === "native"
 		? nativeTaskPanesAlive(task.id)
 		: pty.tmuxSessionExists(task.id, task.tmuxSocket ?? DEFAULT_TMUX_SOCKET);
+}
+
+/** Alive with something to lose: a terminal its dead agent left with idle shells only is not in use. */
+export async function taskTerminalInUse(task: Task): Promise<boolean> {
+	return await taskTerminalAlive(task) && !await taskLeftWithIdleShells(task);
 }
 
 const TEARDOWN_WAIT_MS = 5_000;
@@ -492,6 +499,9 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 					const cmdOpts: agents.CommandOptions = freshSessionId
 						? { sessionId: freshSessionId, accountId, accountFromStore: true, protocolMode }
 						: { resume: true, accountId, accountFromStore: true, protocolMode };
+					const artifactTemplateEnv = ensureArtifactTemplateEnv(project, task, worktreePath);
+					const artifactsOff = isArtifactsOffEnv(artifactTemplateEnv);
+					cmdOpts.artifactsOff = artifactsOff;
 					cmdOpts.projectEnv = projectEnv;
 					// Like the main pane: with no saved account Auto picks one that sees the conversation, for Claude only.
 					cmdOpts.autoRouting = await autoRoutingContext(project, reservationKey, projectEnv);
@@ -527,11 +537,12 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 							await notifyStaleAccountDropped(task);
 						}
 					} else {
+						if (pane.agentCmd) assertQaScopeAgent(pane.agentCmd);
 						resumeCmd = agents.buildResumeCommand(pane.agentCmd, paneResume ?? undefined, resumeAgentFamily) ?? pane.agentCmd;
 					}
 					if (codexHome) extraEnv.CODEX_HOME = codexHome;
 					// The pane inherits the session's project env, so trust follows its CLAUDE_CONFIG_DIR too.
-					const paneEnv = { ...projectEnv, ...extraEnv };
+					const paneEnv = { ...projectEnv, ...extraEnv, ...(artifactsOff ? artifactTemplateEnv : {}) };
 					await ensureAgentTrust(worktreePath, rootProjectFor(project, task).path, resumeBaseCmd, accountId, task.foreignCode, resumeAgentFamily, paneEnv, { project: resolvedProject, task });
 					resumeCmd = await applyAgentHooksToCommand(worktreePath, resumeBaseCmd, resumeCmd, {
 						env: paneEnv,
@@ -539,7 +550,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 						family: resumeAgentFamily,
 					});
 					if (openCodeLaunch) {
-						const serverEnv = openCodeServerEnv(project, task, worktreePath, { ...paneEnv, ...ensureArtifactTemplateEnv(project, task, worktreePath) });
+						const serverEnv = openCodeServerEnv(project, task, worktreePath, { ...paneEnv, ...artifactTemplateEnv });
 						const prepared = await prepareOpenCodeLaunch({ taskId: task.id, baseCommand: resumeBaseCmd, cwd: worktreePath, env: serverEnv, spec: openCodeLaunch });
 						resumeCmd = prepared.command;
 						Object.assign(paneEnv, prepared.passwordEnv);
@@ -867,8 +878,10 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 			return { kind: "already-running", backend: taskTerminalBackendIdentity(task) };
 		}
 	}
+	let replacesTerminal = !!opts.restart;
 	if (opts.refuseLive && await taskTerminalAlive(task)) {
-		return { kind: "already-running", backend: taskTerminalBackendIdentity(task) };
+		if (!await taskLeftWithIdleShells(task)) return { kind: "already-running", backend: taskTerminalBackendIdentity(task) };
+		replacesTerminal = true;
 	}
 	const woke = task.hibernated === true;
 	const resolvedProject = await resolveLaunchProject(project, task, task.worktreePath);
@@ -968,7 +981,7 @@ async function performTaskResume(taskId: string, opts: ResumeTaskOptions): Promi
 	if (codexChoices.size) await claimCodexChoices(project, task, stored, panesBeforeChoices, codexChoices);
 	await wakeIfHibernated(project, task);
 
-	if (opts.restart) {
+	if (replacesTerminal) {
 		// Pane-exit reconciliation must not discard the conversations while the old terminal dies.
 		const priorState = task.sessionState;
 		task.sessionState = { panes: panes.map((pane, i) => ({ ...pane, sessionId: targets[i].sessionId, paneId: null, parked: true })) };

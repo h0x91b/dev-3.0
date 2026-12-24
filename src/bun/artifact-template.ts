@@ -12,7 +12,8 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { ARTIFACT_TEMPLATE_FILES, artifactTemplateDirName } from "../shared/artifact-template";
-import { taskUsesWorktree, resolveArtifactTemplate, type ArtifactTemplateMode, type GlobalSettings, type Project, type Task } from "../shared/types";
+import { ARTIFACTS_ENV_OFF } from "../shared/artifacts-switch";
+import { artifactsDisabled, taskUsesWorktree, resolveArtifactTemplate, type ArtifactTemplateMode, type GlobalSettings, type Project, type Task } from "../shared/types";
 import { taskDir } from "./git";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
@@ -182,12 +183,19 @@ export function provisionArtifactStarter(
 	return { dir: ensureArtifactTemplate(project, task, options), mode: resolved.mode };
 }
 
+/** Whether an agent launched now in this project works without dev3 artifacts. */
+export function artifactsOff(project: Pick<Project, "artifactTemplate">): boolean {
+	return artifactsDisabled(project, loadSettingsSync());
+}
+
 /**
  * The starter path plus `DEV3_ARTIFACT_TEMPLATE=off|custom`. The dev3 template
  * adds no mode variable, so a default launch keeps today's env. Free-form still
  * provisions the dev3 starter, so "use the template for this one" works.
+ * With artifacts turned off the agent gets only `DEV3_ARTIFACTS=off`.
  */
 export function ensureArtifactTemplateEnv(project: Project, task: Task, worktreePath: string): Record<string, string> {
+	if (artifactsOff(project)) return { ...ARTIFACTS_ENV_OFF };
 	// Best-effort: the starter is only needed when the agent builds a dev3 HTML
 	// artifact (a minority of tasks). A missing/broken bundle — e.g. a brew
 	// install whose formula didn't ship artifact-template — must degrade the

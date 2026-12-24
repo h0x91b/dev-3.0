@@ -12,6 +12,7 @@ import * as repoConfig from "../../repo-config";
 import { recordFavoriteUsages } from "../../settings";
 import { assertLaunchAgentsInstalled } from "../../agent-launch-availability";
 import { assertTerminalAgent } from "../../../shared/dev3-agent";
+import { isArtifactsOffEnv } from "../../../shared/artifacts-switch";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
 import { dev3TaskTempPath } from "../../temp-paths";
 import { writeNativeAgentAttribution } from "../../native-agent-attribution";
@@ -99,6 +100,7 @@ async function spawnSingleBugHunterPane(opts: {
 
 	const freshSessionId = crypto.randomUUID();
 	const projectEnv = await repoConfig.resolveProjectEnv(opts.project, opts.worktreePath, { foreignCode: opts.task.foreignCode });
+	const artifactTemplateEnv = ensureArtifactTemplateEnv(opts.project, opts.task, opts.worktreePath);
 	const cmdOptions: agents.CommandOptions = {
 		sessionId: freshSessionId,
 		accountId: opts.accountId,
@@ -109,6 +111,7 @@ async function spawnSingleBugHunterPane(opts: {
 		bedrockProfile: opts.task.bedrockProfile,
 		autoRouting: await autoRoutingContext(opts.project, `${opts.task.id}:hunter:${freshSessionId}`, projectEnv),
 		protocolMode: taskProtocolMode(opts.project, opts.task),
+		artifactsOff: isArtifactsOffEnv(artifactTemplateEnv),
 	};
 	let launchAccountId = opts.accountId;
 
@@ -159,7 +162,7 @@ async function spawnSingleBugHunterPane(opts: {
 		...AGENT_ENV_DEFAULTS,
 		...projectEnv,
 		...buildAgentEnv(extraEnv, opts.task.id),
-		...ensureArtifactTemplateEnv(opts.project, opts.task, opts.worktreePath),
+		...artifactTemplateEnv,
 	};
 	await ensureAgentTrust(opts.worktreePath, opts.project.path, resolvedBaseCmd, launchAccountId, opts.task.foreignCode, resolvedAgentFamily, env, { project: opts.project, task: opts.task });
 	tmuxCmd = await applyAgentHooksToCommand(opts.worktreePath, resolvedBaseCmd, tmuxCmd, {

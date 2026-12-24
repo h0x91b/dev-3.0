@@ -66,31 +66,20 @@ const startWatching = async ($) => {
 };
 `;
 
-/** For the module's one `session.start` hook, with a person at the prompt: Claude refuses a second hook on an event. */
+/** For the module's own hooks on these events: Claude refuses a second hook on an event. The start needs a person at the prompt. */
 export const CLAUDE_LIFECYCLE_MOD_START = "void startWatching($).catch(() => {});";
+export const CLAUDE_LIFECYCLE_MOD_TURN_START = 'note("turn-start", { turn: ordinal(e.turnId), ...loopOf(e) });';
+export const CLAUDE_LIFECYCLE_MOD_TURN_COMPLETE = 'note("turn-end", { turn: ordinal(e.turnId), ...loopOf(e), reason: e.reason });';
+/** /clear and /resume swap the conversation under a running process, with no session.start. */
+export const CLAUDE_LIFECYCLE_MOD_SESSION_END = 'note("close"); watch.sessionId = null; watch.closedAt = Date.now();';
 
 export const CLAUDE_LIFECYCLE_MOD_HOOKS = `
 	on("session.state", ($, e, next) => {
 		note("state", { status: e.status, ...(e.waitingFor ? { waitingFor: e.waitingFor } : {}) });
 		return next(e);
 	});
-	on("turn.start", ($, e, next) => {
-		note("turn-start", { turn: ordinal(e.turnId), ...loopOf(e) });
-		return next(e);
-	});
-	on("turn.complete", ($, e, next) => {
-		note("turn-end", { turn: ordinal(e.turnId), ...loopOf(e), reason: e.reason });
-		return next(e);
-	});
 	on("session.stop", ($, e, next) => {
 		note("stop", { running: e.isTurnRunning });
-		return next(e);
-	});
-	// /clear and /resume swap the conversation under a running process, with no session.start.
-	on("session.end", ($, e, next) => {
-		note("close");
-		watch.sessionId = null;
-		watch.closedAt = Date.now();
 		return next(e);
 	});
 	on("session.load", async ($, e, next) => {

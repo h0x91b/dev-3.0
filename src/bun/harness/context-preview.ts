@@ -1,3 +1,5 @@
+import { withoutTopicLine } from "../../shared/harness-answer-topics";
+
 /** Only model-visible text and a small allowlist of tool metadata may enter a listing (including its details). */
 export const PREVIEW_CHARS = 320;
 
@@ -41,8 +43,8 @@ function parts(content: unknown): Part[] {
 	return typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
 }
 
-function words(content: unknown, limit: number): string {
-	const texts = parts(content).flatMap((part) => part?.type === "text" && typeof part.text === "string" ? [part.text] : []);
+function words(content: unknown, limit: number, own = false): string {
+	const texts = parts(content).flatMap((part) => part?.type === "text" && typeof part.text === "string" ? [own ? withoutTopicLine(part.text) : part.text] : []);
 	if (!texts.length) return "";
 	if (texts.length === 1) return excerpt(summarize(texts[0]), limit);
 	return clip([texts[0], texts[texts.length - 1]].map((text) => excerpt(summarize(text), limit)).join(texts.length > 2 ? " … " : " "), limit);
@@ -71,7 +73,7 @@ function callPreview(call: Part): string {
 
 export function replyPreview(content: unknown): string {
 	const calls = parts(content).filter((part) => part?.type === "toolCall");
-	const said = words(content, PREVIEW_CHARS);
+	const said = words(content, PREVIEW_CHARS, true);
 	if (!calls.length) return said || "[no visible text]";
 	const tools = clip(calls.slice(0, 3).map(callPreview).join(", ") + (calls.length > 3 ? " …" : ""), 132);
 	return [clip(said, PREVIEW_CHARS - tools.length - 9), `calls ${tools}`].filter(Boolean).join(" · ");
@@ -87,7 +89,7 @@ export function resultPreview(name: unknown, content: unknown, call?: Part): str
 }
 
 export function turnPreview(request: unknown, outcome: unknown): string {
-	const answer = words(outcome, 144);
+	const answer = words(outcome, 144, true);
 	const suffix = answer ? ` → ${answer}` : "";
 	return (words(request, PREVIEW_CHARS - suffix.length) || "[no visible request]") + suffix;
 }

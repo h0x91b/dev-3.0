@@ -58,6 +58,8 @@ const UNGATED_TOOLS: ReadonlyMap<string, string> = new Map([
 	["task_watch", `<inline:${TASK_WATCH_EXTENSION}>`],
 	// Shows the user a card; only their click on it sends anything.
 	["offer_task_message", `<inline:${OFFER_EXTENSION}>`],
+	// Shows the user other agents' permission requests; only their click answers one.
+	["show_permission_requests", `<inline:${OFFER_EXTENSION}>`],
 	// Words for the user in a thread they opened, and nothing else.
 	["reply_in_discussion", `<inline:${DISCUSSION_EXTENSION}>`],
 ]);

@@ -7,6 +7,7 @@ import { getPushMessage, pushCliAttention } from "../rpc-handlers";
 import { recordTerminalPromptSubmission } from "../agent-terminal-prompt-log";
 import type { PromptSubmitHarness } from "../../shared/agent-terminal-prompt";
 import { agentPromptLedger } from "../agent-prompt-ledger";
+import { permissionRegistry } from "../permission-requests/registry";
 import { capturePaneSession, taskCodexHomes } from "./pane-sessions";
 import { isInteractiveCodexConversation } from "../codex-resume-home";
 import { forgetTerminalBoardBaselines } from "../coordinator-board-baselines";
@@ -93,11 +94,14 @@ async function codexTurnFailed(failure: CodexTurnFailure): Promise<void> {
 /** An agy conversation id is spliced into the resume command line, so only a plain token is taken. */
 const AGY_CONVERSATION_ID = /^[A-Za-z0-9._-]+$/;
 
+const permissionAwaits = (taskId: string, sessionId: string) => (agentId: string) => permissionRegistry.awaitsAnswer(taskId, sessionId, agentId);
+
 export const agentHandlers: Record<string, Handler> = {
 	"task.claudeTurnEnded": (params) => agentPromptLedger.run(String(params.taskId), async () => {
 		const { task } = await resolveTaskFromParams(params);
 		if (typeof params.sessionId === "string") {
 			const sessionId = params.sessionId;
+			permissionRegistry.agentStopped(task.id, sessionId, params.sessionEnded === true ? undefined : null);
 			if (params.sessionEnded === true || params.paneId || params.paneless === true) noteClaudeHook({ taskId: task.id, sessionId, event: params.sessionEnded === true ? "SessionEnd" : "Stop" });
 			await claudeApprovals.run(task.id, async () => {
 				const { task: stored } = await resolveTaskFromParams(params);
@@ -130,7 +134,7 @@ export const agentHandlers: Record<string, Handler> = {
 		}
 		if (typeof params.paneId === "string" && typeof params.sessionId === "string") {
 			claudeSessionWatches.endTurn(task.id, params.paneId, params.sessionId);
-			agentPromptLedger.claudeSessionReturned(task.id, params.sessionId);
+			agentPromptLedger.claudeSessionReturned(task.id, params.sessionId, permissionAwaits(task.id, params.sessionId));
 			noteAgentSessionActive(task.id, params.sessionId, params.paneId);
 		}
 		return { ok: true };
@@ -191,6 +195,7 @@ export const agentHandlers: Record<string, Handler> = {
 			return { moved: false };
 		}
 		if (!verdict) return { moved: false };
+		(await import("../agent-exit-probe")).probeAgentExitsSoon();
 		log.info("Launched agent exited", { taskId: task.id.slice(0, 8), verdict, exitCode });
 		// Before the card moves: the pane still shows what the agent printed.
 		const stillCurrent = await recordLaunchFailure(project, task, { exitCode, sessionId, neverStarted: verdict === "early" }, (payload) => getPushMessage()?.("taskUpdated", payload));
@@ -535,7 +540,7 @@ export const agentHandlers: Record<string, Handler> = {
 		// Claude starts a new conversation on `/clear` and switches on `/resume`;
 		// the pane's resume pointer follows whichever one this prompt went to.
 		if (harness === "claude" && sessionId) {
-			agentPromptLedger.claudeSessionReturned(task.id, sessionId);
+			agentPromptLedger.claudeSessionReturned(task.id, sessionId, permissionAwaits(task.id, sessionId));
 			noteAgentSessionActive(task.id, sessionId, typeof params.paneId === "string" && params.paneId ? params.paneId : null);
 		}
 		if (harness === "claude" && sessionId && typeof params.paneId === "string" && params.paneId) {

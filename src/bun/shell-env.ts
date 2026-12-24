@@ -1,6 +1,7 @@
 import { createLogger } from "./logger";
 import { spawn, spawnSync } from "./spawn";
 import { defaultLaunchShellPath, setPosixDefaultShell } from "../shared/platform-launch";
+import { isQaScope, qaAgentsFirst } from "../shared/qa-scope";
 import { isExecutableFile } from "./executable";
 import { loadSettingsSync } from "./settings";
 import {
@@ -377,6 +378,8 @@ export function applyFullShellEnvToProcess(shellEnv: ResolvedShellEnv, importEna
 	// Strip hostile third-party vars unconditionally — they can also arrive from
 	// the launch terminal (e.g. `bun run dev`), not just the login shell.
 	stripNeutralizedEnvVars(process.env);
+	// The shell PATH is in place by now, and macOS `path_helper` may have moved the QA stand-ins behind it.
+	if (isQaScope()) process.env.PATH = qaAgentsFirst(process.env.PATH);
 
 	if (!shellEnv.fullEnv) return;
 	if (importEnabled) {

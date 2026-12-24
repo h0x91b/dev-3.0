@@ -105,7 +105,7 @@ const common = {
 	"agentLaunch.initialPrompt": "Instrucciones iniciales",
 	"agentLaunch.spawnHandoff": "El nuevo agente también recibirá la última conversación de esta tarea.",
 	"agentLaunch.spawnWindow": "Se abrirá en una pestaña aparte: {name}",
-	"agentLaunch.spawnJoinsDev3": "Se abrirá en una pestaña Terminal junto a dev3 Agent, que sigue siendo el principal.",
+	"agentLaunch.spawnJoinsDev3": "Se abrirá en una pestaña de terminal junto a dev3 Agent, que sigue siendo el principal.",
 	"agentLaunch.title": "El agente quiere iniciar esta tarea",
 	"agentLaunch.titleScratch": "El agente pide una tarea scratch",
 	"agentLaunch.requestedBy": "Solicitado por la tarea #{seq} — {title}",
@@ -722,6 +722,17 @@ const common = {
 	"openIn.deepLinkCopied": "¡Copiado!",
 
 	// GitHub CLI warning banner
+	"agentLoss.title_one": "{count} agente se detuvo de golpe",
+	"agentLoss.title_other": "{count} agentes se detuvieron a la vez",
+	"agentLoss.causeSignal": "Causa probable: un comando como pkill o killall, que cierra programas por su nombre.",
+	"agentLoss.causeTerminals": "Causa probable: sus terminales se cerraron todas a la vez.",
+	"agentLoss.causeUnknown": "dev3 no pudo determinar la causa.",
+	"agentLoss.saved": "Sus conversaciones están guardadas.",
+	"agentLoss.resume": "Reanudar todos",
+	"agentLoss.resuming": "Reanudando…",
+	"agentLoss.dismiss": "Descartar",
+	"agentLoss.failed": "No se pudieron reanudar los agentes: {error}",
+
 	"ghWarning.titleNotInstalled": "GitHub CLI (gh) no está instalado",
 	"ghWarning.titleNotAuthenticated": "GitHub CLI (gh) no está autenticado",
 	"ghWarning.messageNotInstalled": "Algunas funciones no estarán disponibles: detección automática de PR, promoción de tareas a \"Revisión PR\" y detección de fusiones vía GitHub. Instala gh y ejecuta `gh auth login`.",

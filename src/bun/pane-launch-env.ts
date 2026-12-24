@@ -11,6 +11,8 @@ const BASE_ENV_KEYS = new Set([
 	"WSLENV", "WSL_DISTRO_NAME", "WSL_INTEROP", "TMUX_TMPDIR", "LD_LIBRARY_PATH", "COMMAND_MODE",
 	// Not from the OS, but a user's opt-out and a dev build's Vite port must survive.
 	"DO_NOT_TRACK", "VITE_PORT",
+	// The home macOS frameworks use; a QA scope redirects it together with HOME.
+	"CFFIXED_USER_HOME",
 ]);
 // DEV3_ keys are dev3's own launch settings (DEV3_HOME, DEV3_PORT*, DEV3_QA_SCOPE, ...) and stay.
 const BASE_ENV_PREFIXES = ["DEV3_", "BUN_", "LC_", "XDG_", "XPC_", "__CF", "GDK_", "GTK_", "QT_", "SDL_"];
@@ -22,10 +24,10 @@ const BASE_ENV_PREFIXES = ["DEV3_", "BUN_", "LC_", "XDG_", "XPC_", "__CF", "GDK_
  * an allowlist, so a key a pane builder adds later is dropped without a change here.
  */
 const APP_GLOBAL_DEV3_KEYS = new Set([
-	"DEV3_HOME", "DEV3_LOG_DIR", "DEV3_LOG_LEVEL", "DEV3_DEBUG", "DEV3_QA_SCOPE", "DEV3_FRESH_START",
+	"DEV3_HOME", "DEV3_LOG_DIR", "DEV3_LOG_LEVEL", "DEV3_DEBUG", "DEV3_FRESH_START",
 	"DEV3_TELEMETRY", "DEV3_CHANNEL", "DEV3_DISABLE_UPDATES", "DEV3_NATIVE_SESSIONS_DIR", "DEV3_EXPECT_HOST_EXECUTABLE",
 ]);
-const APP_GLOBAL_DEV3_PREFIXES = ["DEV3_REMOTE_", "DEV3_NATIVE_HOST_", "DEV3_TERMINAL_HOST_"];
+const APP_GLOBAL_DEV3_PREFIXES = ["DEV3_QA_", "DEV3_REMOTE_", "DEV3_NATIVE_HOST_", "DEV3_TERMINAL_HOST_"];
 
 /** The launch value of each task wiring key, from the last reset. */
 let launchTaskWiring = new Map<string, string | undefined>();
@@ -37,7 +39,7 @@ export function startedInsideDev3Pane(env: Record<string, string | undefined>): 
 	return !!socketPath && basename(socketPath) === DEFAULT_TMUX_SOCKET;
 }
 
-function isBaseKey(key: string): boolean {
+export function isBaseKey(key: string): boolean {
 	return BASE_ENV_KEYS.has(key) || BASE_ENV_PREFIXES.some((prefix) => key.startsWith(prefix));
 }
 

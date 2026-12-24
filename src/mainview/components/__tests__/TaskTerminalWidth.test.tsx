@@ -1,12 +1,12 @@
-import { render, screen, waitFor, act, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor, act, fireEvent, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, type ComponentProps, type ReactNode } from "react";
 import TaskTerminal from "../TaskTerminal";
 import { I18nProvider } from "../../i18n";
 import { api } from "../../rpc";
 import { syncGlobalSettingsCache } from "../../global-settings-cache";
 import { notifyTmuxWindowsChanged } from "../../terminal-window-nav";
-import { _resetTerminalWidthForTests, lastKnownSideBySide, limitedSheetWidth, NO_CHROME } from "../../terminal-width";
+import { _resetTerminalWidthForTests, lastKnownSideBySide, limitedSheetWidth, NO_CHROME, rememberCellWidth, rememberSideBySide } from "../../terminal-width";
 import { runPaneAction } from "../../pane-state-bus";
 import { createSplitTree, serializeSplitTree, splitPane, type SplitOrientation } from "../../../shared/split-tree";
 import type { Project, Task, TmuxWindowEntry } from "../../../shared/types";
@@ -98,7 +98,7 @@ afterAll(() => {
 });
 
 function windowEntry(sideBySide: boolean, extra: Partial<TmuxWindowEntry> = {}): TmuxWindowEntry {
-	return { windowId: "@1", index: 0, label: "", active: true, home: true, panes: 1, sideBySide, activity: 0, bell: false, ...extra };
+	return { windowId: "@1", index: 0, label: "", active: true, home: true, paneIds: [], panes: 1, sideBySide, activity: 0, bell: false, ...extra };
 }
 
 function nativeState(orientation: SplitOrientation, zoomed = false): TaskPaneState {
@@ -115,14 +115,14 @@ function nativeState(orientation: SplitOrientation, zoomed = false): TaskPaneSta
 }
 
 let taskSerial = 0;
-function renderTask(backend: "tmux" | "native" = "tmux") {
+function renderTask(backend: "tmux" | "native" = "tmux", props: Partial<ComponentProps<typeof TaskTerminal>> = {}) {
 	// A fresh id per case: the pane bus keeps delivery tickets per task.
 	const id = `width-${++taskSerial}`;
 	const task = { id, projectId: "p1", title: "Task", status: "in-progress", worktreePath: "/tmp/wt", createdAt: 0, ...(backend === "native" ? { terminalBackend: "native" } : {}) } as unknown as Task;
 	const project = { id: "p1", name: "Project", path: "/tmp/proj" } as unknown as Project;
 	render(
 		<I18nProvider>
-			<TaskTerminal projectId="p1" taskId={id} tasks={[task]} projects={[project]} navigate={vi.fn()} dispatch={vi.fn()} />
+			<TaskTerminal projectId="p1" taskId={id} tasks={[task]} projects={[project]} navigate={vi.fn()} dispatch={vi.fn()} {...props} />
 		</I18nProvider>,
 	);
 	return id;
@@ -178,6 +178,31 @@ describe("TaskTerminal line-length limit (tmux)", () => {
 		await waitFor(() => expect(sheet().style.maxWidth).toBe(""));
 		expect(screen.queryByRole("button", { name: "Full width" })).toBeNull();
 		expect(view.mounts).toBe(1);
+	});
+
+	it("puts the button into the workspace row's slot and hears about side-by-side panes from it", async () => {
+		const slot = document.body.appendChild(document.createElement("div"));
+		const id = renderTask("tmux", { workspaceTabs: true, toolbarSlot: slot });
+		await within(slot).findByRole("button", { name: "Full width" });
+		expect(sheet().style.maxWidth).toBe(LIMIT_PX);
+
+		act(() => rememberSideBySide(id, true));
+		expect(sheet().style.maxWidth).toBe("");
+		expect(slot).toBeEmptyDOMElement();
+		expect(view.mounts).toBe(1);
+		slot.remove();
+	});
+
+	it("offers no button in the row's slot before the terminal has a session", async () => {
+		rememberCellWidth(8);
+		vi.mocked(api.request.getPtyUrl).mockReturnValue(new Promise(() => {}));
+		const slot = document.body.appendChild(document.createElement("div"));
+		renderTask("tmux", { workspaceTabs: true, toolbarSlot: slot });
+		await screen.findByTestId("terminal-width-area");
+		// The limit already applies, so only the missing session holds the button back.
+		await waitFor(() => expect(sheet().style.maxWidth).toBe(LIMIT_PX));
+		expect(slot).toBeEmptyDOMElement();
+		slot.remove();
 	});
 
 	it("keeps one width across switches between a single-pane tab and a side-by-side tab", async () => {

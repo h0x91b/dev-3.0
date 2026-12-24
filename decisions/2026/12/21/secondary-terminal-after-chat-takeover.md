@@ -1,5 +1,7 @@
 # The terminal is optional once a dev3 chat is primary
 
+> Superseded in part on 2026-12-23 by `decisions/2026/12/23/one-tab-row-for-chats-and-terminals.md`: Hide terminal / Show terminal are removed, chats and tmux windows share one row, and an ended terminal is asked for with `+`.
+
 ## Context
 
 After Migrate to dev3 (or Make primary on a chat) the user saw the Terminal tab first and selected in any window that had not run the migration. Exiting the old agent's last shell replaced that tab with the terminal-only "Terminal session ended" screen offering Resume, Complete and Cancel, although the chat was working. The hidden `TaskTerminal` also called `getPtyUrl` on mount, which restores, offers recovery or launches a fresh agent when the tmux session is gone.

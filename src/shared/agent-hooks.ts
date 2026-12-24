@@ -2,6 +2,7 @@
  * Hook-building logic shared between the backend (bun/) and CLI.
  */
 
+import { PERMISSION_HOOK_TIMEOUT_S } from "./permission-requests";
 import type { ClaudeToolStatusEvent } from "./claude-status-hook";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -395,6 +396,8 @@ export const CLAUDE_POST_TOOL_FAILED_HOOK_SUBCOMMAND = "hook claude-post-tool-fa
  * Always exits 0.
  */
 export const CLAUDE_PERMISSION_HOOK_SUBCOMMAND = "hook claude-permission";
+/** Claude's PermissionRequest again: waits beside the menu for the user's click in a dev3 chat. Prints only that answer. */
+export const CLAUDE_PERMISSION_WAIT_HOOK_SUBCOMMAND = "hook claude-permission-wait";
 /** `resume` is left out: the resumed transcript already holds the block it was given. */
 export const CLAUDE_SESSION_START_MATCHER = "startup|clear|compact";
 /**
@@ -576,6 +579,12 @@ function claudePermissionCommand(questionsCmd: string, dialect: HookCliDialect):
 	return `${dialect.cli} ${CLAUDE_PERMISSION_HOOK_SUBCOMMAND} || ${questionsCmd}`;
 }
 
+/** Its own hook, so the board hears of the prompt at once. A CLI without the subcommand exits non-zero, and 2 would deny the call. */
+function claudePermissionWaitCommand(dialect: HookCliDialect): string {
+	const command = `${dialect.cli} ${CLAUDE_PERMISSION_WAIT_HOOK_SUBCOMMAND}`;
+	return dialect.posixShell ? `${command} || true` : `${command} ${TOLERATE_APP_OFFLINE_FLAG}`;
+}
+
 /**
  * True when `folder` is a working directory dev3 created and removes with the
  * task: a worktree, harness or ops folder under the dev3 home, or an in-project task dir.
@@ -650,7 +659,12 @@ function buildUnguardedClaudeHooks(
 		SubagentStop: [{ hooks: [{ type: "command", command: beforeTool, timeout: 5 }] }],
 		TeammateIdle: [{ hooks: [{ type: "command", command: beforeTool, timeout: 5 }] }],
 		PermissionRequest: [
-			{ hooks: [{ type: "command", command: claudePermissionCommand(withAppOfflineTolerance(`${dialect.cli} task move --status user-questions`, dialect), dialect), timeout: 5 }] },
+			{
+				hooks: [
+					{ type: "command", command: claudePermissionCommand(withAppOfflineTolerance(`${dialect.cli} task move --status user-questions`, dialect), dialect), timeout: 5 },
+					{ type: "command", command: claudePermissionWaitCommand(dialect), timeout: PERMISSION_HOOK_TIMEOUT_S },
+				],
+			},
 		],
 		Notification: [{
 			matcher: "permission_prompt|elicitation_dialog",

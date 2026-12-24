@@ -8,7 +8,7 @@ type Message = { role?: string; timestamp?: unknown; content?: unknown };
  * own rule on provider, api and model only, so a reply from another account of the same model would replay reasoning
  * signed or encrypted for that account (`decisions/2026/12/21/chat-account-switch.md`).
  */
-function withoutReplay(message: Message): Message {
+export function withoutReplay<T extends Message>(message: T): T {
 	if (!Array.isArray(message.content)) return message;
 	const content = (message.content as Block[]).flatMap((block): Block[] => {
 		if (block.type === "thinking") return [];
@@ -28,7 +28,7 @@ export function stripForeignReplay<T extends Message>(messages: readonly T[], be
 		if (message.role !== "assistant") return message;
 		// A reply with no time is older than any switch dev3 could record.
 		const at = typeof message.timestamp === "number" ? message.timestamp : Number.NEGATIVE_INFINITY;
-		return at < before ? (withoutReplay(message) as T) : message;
+		return at < before ? withoutReplay(message) : message;
 	});
 }
 

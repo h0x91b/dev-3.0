@@ -18,6 +18,7 @@ import { claudeInboxHandlers } from "./cli-socket/claude-inbox-commands";
 import { claudeLifecycleHandlers } from "./cli-socket/claude-lifecycle-commands";
 import { hookMailboxHandlers } from "./cli-socket/hook-mailbox-commands";
 import { claudePromptHookHandlers } from "./cli-socket/claude-prompt-hook-commands";
+import { permissionWaitHandlers } from "./cli-socket/permission-wait-commands";
 import { liveHandlers } from "./cli-socket/live-commands";
 import { messageHandlers } from "./cli-socket/message-commands";
 import { paneHandlers } from "./cli-socket/pane-commands";
@@ -75,6 +76,7 @@ const handlers: Record<string, Handler> = {
 	...agentHandlers,
 	...hookMailboxHandlers,
 	...claudePromptHookHandlers,
+	...permissionWaitHandlers,
 	...claudeInboxHandlers,
 	...claudeLifecycleHandlers,
 	...paneHandlers,

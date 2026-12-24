@@ -19,6 +19,7 @@ import { agentKey } from "../shared/agent-adapters/families";
 import { agentCommandExecutable } from "../shared/agent-command-executable";
 import { isRoutableAccountKind, type RoutableAccountKind } from "../shared/agent-accounts";
 import { DEV3_AGENT_ID, DEV3_LAUNCH_OFF_ERROR } from "../shared/dev3-agent";
+import { isQaScope, assertQaScopeAgent } from "../shared/qa-scope";
 import { isOwnHarnessEnabled } from "./harness-visibility";
 
 const log = createLogger("agent-launch-availability");
@@ -149,11 +150,22 @@ export async function findMissingLaunchAgent(
 	return null;
 }
 
+/** A QA scope refuses a real agent program here, before a task is moved or a worktree is made. */
+async function assertSyntheticAgents(launches: ReadonlyArray<{ agentId?: string | null; configId?: string | null }>): Promise<void> {
+	const [allAgents, settings] = await Promise.all([getAllAgents(), loadSettings()]);
+	for (const { agentId, configId } of launches) {
+		if (agentId === DEV3_AGENT_ID) continue;
+		const target = launchedAgent(allAgents, settings, agentId, configId);
+		if (target) assertQaScopeAgent(target.baseCmd);
+	}
+}
+
 export async function assertLaunchAgentsInstalled(
 	launches: ReadonlyArray<{ agentId?: string | null; configId?: string | null }>,
 ): Promise<void> {
 	// dev3 has no binary to find: it runs in this process, and only while the switch is on.
 	if (!isOwnHarnessEnabled() && launches.some((launch) => launch.agentId === DEV3_AGENT_ID)) throw new Error(DEV3_LAUNCH_OFF_ERROR);
+	if (isQaScope()) await assertSyntheticAgents(launches);
 	const missing = await findMissingLaunchAgent(launches);
 	if (missing) throw new AgentNotInstalledError(missing);
 }

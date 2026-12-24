@@ -26,6 +26,7 @@ import {
 	paneAgentProcess,
 	readPaneAgentIdentity,
 	resolveScheduledMessageAuthorPane,
+	taskLeftWithIdleShells,
 	taskMainAgentLiveness,
 } from "../scheduled-message-author";
 import type { PaneSessionEntry, Task } from "../../shared/types";
@@ -502,6 +503,31 @@ describe("taskMainAgentLiveness — what the keep-alive watchdog may conclude", 
 		} finally {
 			Object.defineProperty(process, "platform", platform);
 		}
+	});
+});
+
+describe("taskLeftWithIdleShells — may a resume replace this live terminal", () => {
+	const onlyMainPane = () => { panes = { "%1": 100 }; };
+
+	it("says yes to the shell a dead agent left, prompt helpers included", async () => {
+		onlyMainPane();
+		agentExits(100);
+		expect(await taskLeftWithIdleShells(task())).toBe(true);
+		procs.push({ pid: 150, ppid: 100, args: "/Users/me/.cache/gitstatus/gitstatusd-darwin-arm64 -G v1.5.4" });
+		expect(await taskLeftWithIdleShells(task())).toBe(true);
+	});
+
+	it("says no while the agent runs", async () => {
+		onlyMainPane();
+		expect(await taskLeftWithIdleShells(task())).toBe(false);
+	});
+
+	it("says no when the shell, or any other pane, runs something", async () => {
+		agentExits(100);
+		expect(await taskLeftWithIdleShells(task())).toBe(false);
+		onlyMainPane();
+		procs.push({ pid: 170, ppid: 100, args: "vim notes.md" });
+		expect(await taskLeftWithIdleShells(task())).toBe(false);
 	});
 });
 

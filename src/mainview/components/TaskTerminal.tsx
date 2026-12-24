@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { Task, Project, TaskSessionState } from "../../shared/types";
 import { getTaskTitle, isAttachedRepoInTaskFolder, isTaskAgentless, isTaskWorking, taskUsesWorktree } from "../../shared/types";
 import { mainAgentNeverStarted } from "../../shared/agent-launch-failure";
@@ -25,6 +26,7 @@ import ScrollToLatestButton from "./ScrollToLatestButton";
 const TMUX_VIEW = "tmux-view";
 import MobileWindowCarousel from "./MobileWindowCarousel";
 import TerminalWindowNav from "./TerminalWindowNav";
+import { notifyTmuxWindowsChanged } from "../terminal-window-nav";
 import TerminalWidthFrame, { TerminalWidthToggle } from "./TerminalWidthFrame";
 import { useTerminalWidthLimit } from "../hooks/useTerminalWidthLimit";
 import { hasSideBySideSplit, NO_CHROME } from "../terminal-width";
@@ -65,6 +67,12 @@ interface TaskTerminalProps {
 	/** The user asked for this terminal back: a missing session shows the resume offer instead of `onEnded`. */
 	reopened?: boolean;
 	onEnded?: () => void;
+	/** The workspace's tab row lists this terminal's windows: draw no window bar here. */
+	workspaceTabs?: boolean;
+	/** Where the workspace's tab row takes this terminal's toolbar. */
+	toolbarSlot?: HTMLElement | null;
+	/** The window the workspace's tab row sees as active. */
+	activeWindowId?: string | null;
 }
 
 const PTY_CONNECT_TIMEOUT_MS = 10_000;
@@ -101,7 +109,7 @@ function LaunchFailureBlock({ failure, showTitle = true }: { failure: NonNullabl
 	);
 }
 
-function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, hideInfoPanel, background = false, secondary = false, reopened = false, onEnded }: TaskTerminalProps) {
+function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, hideInfoPanel, background = false, secondary = false, reopened = false, onEnded, workspaceTabs = false, toolbarSlot, activeWindowId }: TaskTerminalProps) {
 	const t = useT();
 	const touchInput = !isElectrobun && isTouchPrimary();
 	// Which pane is scrolled into history, by pane id (the single tmux view uses
@@ -266,13 +274,12 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 	// Zoom lives in the shared tree so the toolbar button, the keyboard path and a
 	// reconnecting viewer all agree on which pane is zoomed.
 	const zoomedPane = nativePanes.length > 1 ? nativePaneState?.zoomedPaneId ?? null : null;
-	const [tmuxSideBySide, setTmuxSideBySide] = useState<boolean>();
 	/** Such a pane shows the "exited" screen in place of its terminal. */
 	const isExitedPane = (pane: TaskPaneInfo) => pane.alive === false || gonePaneIds.has(pane.paneId);
 	const width = useTerminalWidthLimit({
 		taskId,
 		// A zoomed side-by-side layout still counts: zoom must never make a pane narrower.
-		sideBySide: isNative ? (parsedTree ? hasSideBySideSplit(parsedTree.root) : undefined) : tmuxSideBySide,
+		sideBySide: parsedTree ? hasSideBySideSplit(parsedTree.root) : undefined,
 		chrome: isNative ? { gap: zoomedPane ? 0 : PANE_GAP, paneBorder: PANE_BORDER_PX } : NO_CHROME,
 		liveKeys: isNative
 			? nativePanes.filter((pane) => (!zoomedPane || pane.paneId === zoomedPane) && !isExitedPane(pane)).map((pane) => pane.paneId)
@@ -531,6 +538,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 		function onResumed(e: Event) {
 			if ((e as CustomEvent<{ taskId: string }>).detail?.taskId !== taskId) return;
 			setRecoverable(null);
+			setSessionAbsent(false);
 			setHibernated(false);
 			setError(null);
 			setTerminalGeneration((generation) => generation + 1);
@@ -574,7 +582,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 	}, [sessionAbsent, yieldsToChat]);
 
 	// A replaced terminal that ends hands the view back to the chat: no native "host gone" screen either.
-	const nativeEnded = secondary && isNative && absentReads >= NATIVE_ABSENT_READS;
+	const nativeEnded = yieldsToChat && isNative && absentReads >= NATIVE_ABSENT_READS;
 	useEffect(() => {
 		if (nativeEnded) endedRef.current?.();
 	}, [nativeEnded]);
@@ -713,6 +721,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 		setRestarting(true);
 		setError(null);
 		setRecoverable(null);
+		setSessionAbsent(false);
 		setHibernated(false);
 		if (!isNative) setPtyUrl(null);
 	}
@@ -725,6 +734,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 			setResumeAccount(undefined);
 			if (isNative) await fetchPaneState(taskId);
 			else setPtyUrl(url);
+			notifyTmuxWindowsChanged(taskId);
 			trackEvent("session_recovered", { action: "resume" });
 		} catch (err) {
 			console.error("[TaskTerminal] Resume session failed:", err);
@@ -746,6 +756,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 			const url = await api.request.wakeTaskShell({ taskId });
 			if (isNative) await fetchPaneState(taskId);
 			else setPtyUrl(url);
+			notifyTmuxWindowsChanged(taskId);
 			trackEvent("session_recovered", { action: "wake_shell" });
 		} catch (err) {
 			console.error("[TaskTerminal] Wake with a plain shell failed:", err);
@@ -762,6 +773,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 			const url = await api.request.restartTask({ taskId });
 			if (isNative) await fetchPaneState(taskId);
 			else setPtyUrl(url);
+			notifyTmuxWindowsChanged(taskId);
 			trackEvent("session_recovered", { action: "fresh" });
 		} catch (err) {
 			console.error("[TaskTerminal] Start fresh failed:", err);
@@ -1462,6 +1474,8 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 		</div>
 	);
 
+	// The cached cell width makes the limit known before there is a terminal to widen.
+	const widthToggle = ptyUrl && width.toggleable ? <TerminalWidthToggle taskId={taskId} fullWidth={width.fullWidth} /> : null;
 
 	return (
 		<div className="relative h-full w-full flex flex-col overflow-hidden">
@@ -1483,33 +1497,36 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 				// Narrow: a window switcher (outer) wraps the pane carousel (inner).
 				<div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
 					{completionOverlay}
-					<MobileWindowCarousel taskId={taskId} taskTitle={task ? getTaskTitle(task) : undefined} onSwitch={() => setWindowEpoch((e) => e + 1)}>
-						<MobilePaneCarousel taskId={taskId} refreshKey={windowEpoch}>{terminalArea}</MobilePaneCarousel>
+					<MobileWindowCarousel taskId={taskId} taskTitle={task ? getTaskTitle(task) : undefined} onSwitch={() => setWindowEpoch((e) => e + 1)} workspaceTabs={workspaceTabs}>
+						<MobilePaneCarousel taskId={taskId} refreshKey={workspaceTabs ? activeWindowId : windowEpoch}>{terminalArea}</MobilePaneCarousel>
 					</MobileWindowCarousel>
 					{scrollToLatestFor(TMUX_VIEW, termHandle)}
 					{setupFailedNotice}
 				</div>
 			) : (
-				<TerminalWindowNav
-					taskId={taskId}
-					agentWorking={task ? isTaskWorking(task) : false}
-					agentWaiting={task ? task.status === "user-questions" && !isTaskAgentless(task) : false}
-					taskTitle={task ? getTaskTitle(task) : undefined}
-					enabled={!!ptyUrl}
-					onSideBySide={setTmuxSideBySide}
-					toolbarEnd={width.toggleable ? <TerminalWidthToggle taskId={taskId} fullWidth={width.fullWidth} /> : null}
-				>
-					<TerminalWidthFrame areaRef={width.areaRef} sheetWidth={width.sheetWidth} onDropFiles={(files) => termHandle?.dropFiles(files)}>
-						<div className="relative isolate flex-1 min-h-0 overflow-hidden">
-							{completionOverlay}
-							{terminalArea}
-							{ptyUrl && <PaneZoomBadge taskId={taskId} />}
-							{ptyUrl && <ClosePanePicker taskId={taskId} />}
-							{scrollToLatestFor(TMUX_VIEW, termHandle)}
-							{setupFailedNotice}
-						</div>
-					</TerminalWidthFrame>
-				</TerminalWindowNav>
+				<>
+					{workspaceTabs && toolbarSlot && createPortal(widthToggle, toolbarSlot)}
+					<TerminalWindowNav
+						taskId={taskId}
+						agentWorking={task ? isTaskWorking(task) : false}
+						agentWaiting={task ? task.status === "user-questions" && !isTaskAgentless(task) : false}
+						taskTitle={task ? getTaskTitle(task) : undefined}
+						enabled={!!ptyUrl}
+						workspaceTabs={workspaceTabs}
+						toolbarEnd={workspaceTabs ? null : widthToggle}
+					>
+						<TerminalWidthFrame areaRef={width.areaRef} sheetWidth={width.sheetWidth} onDropFiles={(files) => termHandle?.dropFiles(files)}>
+							<div className="relative isolate flex-1 min-h-0 overflow-hidden">
+								{completionOverlay}
+								{terminalArea}
+								{ptyUrl && <PaneZoomBadge taskId={taskId} />}
+								{ptyUrl && <ClosePanePicker taskId={taskId} />}
+								{scrollToLatestFor(TMUX_VIEW, termHandle)}
+								{setupFailedNotice}
+							</div>
+						</TerminalWidthFrame>
+					</TerminalWindowNav>
+				</>
 			)}
 			{touchInput && termHandle && (
 				<div className={rawMode ? "hidden" : "contents"}>

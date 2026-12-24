@@ -50,6 +50,13 @@ describe("chat history search", () => {
 		expect(await ids("май")).toEqual(["a"]);
 	});
 
+	it("never finds the hidden line that names an answer's profile topics", async () => {
+		say("a", "The queue keeps the order.\n\n<!-- dev3-topics: Backend -->");
+		expect(await ids("backend")).toEqual([]);
+		expect(await ids("dev3-topics")).toEqual([]);
+		expect((await search("order")).hits[0].after).toBe(".");
+	});
+
 	it("takes regular expression characters literally", async () => {
 		user("a", "what is a.b(c)*?");
 		user("b", "what is axb");
