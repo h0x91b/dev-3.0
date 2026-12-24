@@ -1,5 +1,7 @@
 # A dev3 account is named by the sign-in that serves the model, not by its stored name
 
+> Extended by `decisions/2026/12/24/dev3-account-cards-share-the-usage-list.md`: the plan is kept too, the profile is asked for again after a day, and pickers show an account as a card.
+
 ## Context
 
 An account got its name from its first sign-in and kept it when another one was added. An account made with ChatGPT that also held a Claude subscription was offered as "ChatGPT" for Claude Opus, in every place with its own mix of label, kind and email. Accounts left out of the list were only counted.

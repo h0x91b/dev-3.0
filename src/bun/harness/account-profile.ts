@@ -1,10 +1,11 @@
 /**
  * Whose a dev3 harness sign-in is when its token does not say. A Claude subscription token is opaque, so two Claude
- * accounts looked the same; Anthropic's own profile endpoint names the email and the organization. They are kept in dev3's own file in the account dir: pi rewrites auth.json on every token refresh.
+ * accounts looked the same; Anthropic's own profile endpoint names the email, the organization and the plan. They are kept in dev3's own file in the account dir: pi rewrites auth.json on every token refresh.
  */
 import { createHash } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { claudePlanLabel } from "../../shared/agent-accounts";
 import type { SignInTeam } from "../../shared/harness-accounts";
 import { createLogger } from "../logger";
 
@@ -14,10 +15,16 @@ const PROFILE_FILE = "dev3-profile.json";
 const ANTHROPIC_PROFILE_URL = "https://api.anthropic.com/api/oauth/profile";
 const FETCH_TIMEOUT_MS = 10_000;
 
-/** One sign-in's owner. `team: null`: the provider was asked and named none. */
+/** A plan changes under the same sign-in, so an answer is asked for again after this long. */
+const PROFILE_FRESH_MS = 24 * 60 * 60_000;
+
+/** One sign-in's owner. `null`: the provider was asked and named none. */
 export interface SignInProfile {
 	email?: string;
 	team?: SignInTeam | null;
+	planLabel?: string | null;
+	/** When the provider last answered. */
+	checkedAt?: number;
 }
 
 type Profiles = Record<string, SignInProfile>;
@@ -38,27 +45,28 @@ function storedTeam(value: unknown): SignInTeam | null {
 export function readProfiles(agentDir: string): Profiles {
 	const profiles: Profiles = {};
 	try {
-		const { emails, teams } = record(JSON.parse(readFileSync(profileFile(agentDir), "utf8")));
+		const { emails, teams, plans, checked } = record(JSON.parse(readFileSync(profileFile(agentDir), "utf8")));
 		for (const [provider, email] of Object.entries(record(emails))) if (typeof email === "string" && email.includes("@")) profiles[provider] = { email };
 		for (const [provider, team] of Object.entries(record(teams))) profiles[provider] = { ...profiles[provider], team: storedTeam(team) };
+		for (const [provider, plan] of Object.entries(record(plans))) profiles[provider] = { ...profiles[provider], planLabel: typeof plan === "string" && plan ? plan : null };
+		for (const [provider, at] of Object.entries(record(checked))) if (typeof at === "number") profiles[provider] = { ...profiles[provider], checkedAt: at };
 	} catch {
 		// Never looked up, or damaged: the lookup writes it again.
 	}
 	return profiles;
 }
 
-/** `emails` keeps the shape older versions of dev3 read; one that rewrites the file drops `teams`. */
+/** `emails` keeps the shape older versions of dev3 read; one that rewrites the file drops the rest. */
 function writeProfiles(agentDir: string, profiles: Profiles): void {
 	const target = profileFile(agentDir);
 	const tmp = `${target}.${process.pid}.tmp`;
-	const emails = Object.fromEntries(Object.entries(profiles).flatMap(([provider, { email }]) => (email ? [[provider, email]] : [])));
-	const teams = Object.fromEntries(Object.entries(profiles).flatMap(([provider, { team }]) => (team !== undefined ? [[provider, team]] : [])));
-	writeFileSync(tmp, JSON.stringify({ emails, teams }, null, 2), { mode: 0o600 });
+	const each = <K extends keyof SignInProfile>(key: K) => Object.fromEntries(Object.entries(profiles).flatMap(([provider, profile]) => (profile[key] !== undefined ? [[provider, profile[key]]] : [])));
+	writeFileSync(tmp, JSON.stringify({ emails: each("email"), teams: each("team"), plans: each("planLabel"), checked: each("checkedAt") }, null, 2), { mode: 0o600 });
 	renameSync(tmp, target);
 }
 
-/** The provider answered for both: an email from before dev3 kept teams is asked about once more. */
-const answered = (profile: SignInProfile | undefined): boolean => !!profile?.email && profile.team !== undefined;
+/** The provider answered for all of it, lately: what was stored before dev3 kept teams or plans is asked about once more. */
+const answered = (profile: SignInProfile | undefined): boolean => !!profile?.email && profile.team !== undefined && profile.planLabel !== undefined && Date.now() - (profile.checkedAt ?? 0) < PROFILE_FRESH_MS;
 
 /** A new sign-in may be another person's account: what was known of the old one must not outlive it. */
 export function forgetProfiles(agentDir: string): void {
@@ -75,8 +83,16 @@ function claudeTeam(organization: unknown, email: string): SignInTeam | null {
 	return type === "claude_team" || type === "claude_enterprise" ? { kind: "team" } : null;
 }
 
+/** The answer names the organization's tier only. That is the person's plan in an organization of their own; in a team it says nothing of the seat's. */
+function claudePlan(organization: unknown, team: SignInTeam | null): string | null {
+	if (team?.kind !== "personal") return null;
+	const { rate_limit_tier: tier, organization_type: type } = record(organization);
+	if (typeof tier === "string" && tier.startsWith("default_claude_")) return claudePlanLabel(tier);
+	return type === "claude_max" ? "Max" : type === "claude_pro" ? "Pro" : null;
+}
+
 /** Providers whose OAuth token is opaque but whose profile endpoint names the account. */
-const PROFILE_LOOKUPS: Record<string, (access: string, fetchImpl: typeof fetch) => Promise<Required<SignInProfile> | null>> = {
+const PROFILE_LOOKUPS: Record<string, (access: string, fetchImpl: typeof fetch) => Promise<Required<Omit<SignInProfile, "checkedAt">> | null>> = {
 	anthropic: async (access, fetchImpl) => {
 		const response = await fetchImpl(ANTHROPIC_PROFILE_URL, {
 			headers: { Authorization: `Bearer ${access}`, "Content-Type": "application/json" },
@@ -85,7 +101,9 @@ const PROFILE_LOOKUPS: Record<string, (access: string, fetchImpl: typeof fetch) 
 		if (!response.ok) throw new Error(`profile lookup answered ${response.status}`);
 		const { account, organization } = record(await response.json());
 		const { email } = record(account);
-		return typeof email === "string" && email.includes("@") ? { email, team: claudeTeam(organization, email) } : null;
+		if (typeof email !== "string" || !email.includes("@")) return null;
+		const team = claudeTeam(organization, email);
+		return { email, team, planLabel: claudePlan(organization, team) };
 	},
 };
 
@@ -132,12 +150,12 @@ export async function fillProfiles(
 		if (expires !== undefined && expires <= Date.now()) continue;
 		attempted.add(key);
 		try {
-			const email = known[provider]?.email;
-			const profile = (await lookup(access, fetchImpl)) ?? (email ? { email, team: null } : null);
+			const before = known[provider];
+			const profile = (await lookup(access, fetchImpl)) ?? (before?.email ? { ...before, team: before.team ?? null, planLabel: before.planLabel ?? null } : null);
 			if (!profile) continue;
 			// The sign-in may have changed while the lookup ran: an old token's owner is not the new one's.
 			if (oauthAccessTokens(agentDir)[provider]?.access !== access) continue;
-			writeProfiles(agentDir, { ...readProfiles(agentDir), [provider]: profile });
+			writeProfiles(agentDir, { ...readProfiles(agentDir), [provider]: { ...profile, checkedAt: Date.now() } });
 			added = true;
 		} catch (error) {
 			log.warn("Could not look up the owner of a dev3 harness sign-in", { accountId, provider, error: String((error as Error)?.message ?? error) });

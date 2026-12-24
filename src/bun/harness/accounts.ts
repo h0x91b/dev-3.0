@@ -167,8 +167,8 @@ export function readHarnessSignIns(root: string, id: string): HarnessSignIn[] {
 	const looked = readProfiles(dir);
 	return signIns.map((signIn) => {
 		if (signIn.type !== "oauth") return signIn;
-		const { email, team } = looked[signIn.provider] ?? {};
-		return { ...(email ? { email } : {}), ...(team ? { team } : {}), ...signIn };
+		const { email, team, planLabel } = looked[signIn.provider] ?? {};
+		return { ...(email ? { email } : {}), ...(team ? { team } : {}), ...(planLabel ? { planLabel } : {}), ...signIn };
 	});
 }
 

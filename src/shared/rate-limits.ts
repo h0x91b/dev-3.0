@@ -65,7 +65,7 @@ export interface AgentRateLimitSnapshot {
 	/** Claude only: the `CLAUDE_CONFIG_DIR` a project pinned for the session that
 	 *  produced this reading. Absent for `~/.claude` and for managed accounts. */
 	configDir?: string;
-	/** Kimi only: the catalog provider whose key and base URL produced this reading. */
+	/** Kimi: the catalog provider whose key and base URL produced this reading. dev3 Agent: the provider of the sign-in that did. */
 	providerId?: string;
 	/** agy only: the signed-in account's email, shown in the local UI. For agy `accountId` is a hash of it. */
 	accountLabel?: string;
@@ -122,6 +122,11 @@ export function rateLimitLoginKey(snapshot: AgentRateLimitSnapshot): string {
 	const base = `${snapshot.source}:${snapshot.accountId ?? "system"}`;
 	if (snapshot.providerId) return `${base}:provider:${snapshot.providerId}`;
 	return snapshot.configDir ? `${base}:dir:${snapshot.configDir}` : base;
+}
+
+/** The limits of the sign-in a dev3 Agent account serves `provider` with. */
+export function findDev3AgentLimits(report: AgentRateLimitsReport | null, accountId: string | undefined, provider: string | undefined): AgentRateLimitSnapshot | null {
+	return report?.dev3Agent?.find((s) => s.accountId === accountId && s.providerId === provider) ?? null;
 }
 
 /** The reading for one login. `configDir` null means "not a pinned dir", so the

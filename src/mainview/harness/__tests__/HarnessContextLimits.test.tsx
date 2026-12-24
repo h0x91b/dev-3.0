@@ -41,6 +41,7 @@ function Chip({ budgets = NONE, context = ASTRA, tokens = null, running = false,
 				account={{ id: "a", label: "Work", status: "ready" }}
 				choice={{ accountId: "a", model: { provider: "openai", id: "gpt-6.3-astra" }, thinkingLevel: null }}
 				lists={[{ account: { id: "a", label: "Work", signedIn: true }, status: "ready", models: [model] }]}
+				limits={null}
 				onRoute={vi.fn()}
 				onDefaultModel={vi.fn()}
 				running={running}

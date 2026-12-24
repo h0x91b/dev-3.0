@@ -86,6 +86,7 @@ interface ListboxProps {
 	maxHeight?: string;
 	renderOption?: (option: SelectOption, where: "row" | "trigger") => ReactNode;
 	privateValues?: boolean;
+	blockOptions?: boolean;
 	onHover: (index: number) => void;
 	onPick: (index: number) => void;
 	onDismiss: () => void;
@@ -120,6 +121,7 @@ function SelectListbox({
 	maxHeight,
 	renderOption,
 	privateValues,
+	blockOptions,
 	onHover,
 	onPick,
 	onDismiss,
@@ -244,6 +246,7 @@ function SelectListbox({
 					>
 						{/* The lock is the option's state, not its content, so it survives a
 						    caller's renderOption — a custom row must not silently drop it. */}
+						{blockOptions && renderOption && !opt.custom ? <span className="min-w-0 flex-1">{renderOption(opt, "row")}</span> : (
 						<OverflowScroll className={privateValues && !renderOption ? "flex-1 streamer-private" : "flex-1"} fullText={privateValues ? undefined : opt.label}>
 							{renderOption && !opt.custom ? (
 								opt.disabled ? (
@@ -263,6 +266,7 @@ function SelectListbox({
 								opt.label
 							)}
 						</OverflowScroll>
+						)}
 						{isSelected && <CheckIcon />}
 					</button>
 					</Fragment>
@@ -350,6 +354,7 @@ function Select({
 	inputMode,
 	triggerClassName,
 	privateValues,
+	blockOptions,
 }: {
 	id?: string;
 	value: string;
@@ -399,6 +404,8 @@ function Select({
 	triggerClassName?: string;
 	/** Values are the user's own (profile names, paths): blurred in streamer mode wherever they show; a `renderOption` blurs its own parts. */
 	privateValues?: boolean;
+	/** `renderOption` draws blocks that wrap by themselves, a card per option, not one line of text that scrolls. */
+	blockOptions?: boolean;
 }) {
 	const [open, setOpen] = useState(false);
 	const [activeIndex, setActiveIndex] = useState(-1);
@@ -715,14 +722,14 @@ function Select({
 					open ? "border-accent" : "border-edge hover:border-edge-active"
 				}${triggerClassName ? ` ${triggerClassName}` : ""}`}
 			>
-				<OverflowScroll
+				{blockOptions && renderOption && selected && !selected.custom ? <span className="min-w-0 flex-1">{renderOption(selected, "trigger")}</span> : <OverflowScroll
 					className={selected ? (privateValues && !renderOption ? "streamer-private" : "") : "text-fg-muted"}
 					fullText={selected && privateValues ? undefined : (selected?.label ?? placeholder)}
 				>
 					{selected
 						? (renderOption && !selected.custom ? renderOption(selected, "trigger") : selected.label)
 						: (placeholder ?? "")}
-				</OverflowScroll>
+				</OverflowScroll>}
 				{chevron}
 			</button>
 			)}
@@ -741,6 +748,7 @@ function Select({
 					maxHeight={maxListHeight}
 					renderOption={renderOption}
 					privateValues={privateValues}
+					blockOptions={blockOptions}
 					onHover={setActiveIndex}
 					onPick={commitOption}
 					onDismiss={closeList}

@@ -43,7 +43,7 @@ describe("dev3 Agent account limits", () => {
 		]);
 	});
 
-	it("reads what the account's replies left, and never ChatGPT's figures as Claude's", () => {
+	it("keeps each provider's reading apart, so ChatGPT's figures never pass for Claude's", () => {
 		const both = account();
 		const chatgpt = account();
 		for (const id of [both, chatgpt]) {
@@ -51,7 +51,11 @@ describe("dev3 Agent account limits", () => {
 			usageSink(id, { root, tracking: () => true, changed: () => {} })({ type: USAGE_LIMITS_EVENT, provider: "openai-codex", windows: [{ ...FIVE_HOUR, id: "primary", usedPercent: 7 }] });
 		}
 		usageSink(both, { root, tracking: () => true, changed: () => {} })({ type: USAGE_LIMITS_EVENT, provider: "anthropic", windows: [FIVE_HOUR] });
-		expect(readAllAccountLimits(root)).toMatchObject([{ source: "claude", accountId: both, windows: [FIVE_HOUR] }]);
+		expect(readAllAccountLimits(root)).toMatchObject([
+			{ source: "codex", providerId: "openai-codex", accountId: both, windows: [{ usedPercent: 7 }] },
+			{ source: "claude", providerId: "anthropic", accountId: both, windows: [FIVE_HOUR] },
+			{ source: "codex", providerId: "openai-codex", accountId: chatgpt, windows: [{ usedPercent: 7 }] },
+		]);
 	});
 
 	it("reads a corrupt file as no reading", () => {
