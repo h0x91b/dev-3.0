@@ -4,7 +4,7 @@
  * (`.agents/skills`, `.claude/skills`), then `~/.agents/skills`. See `decisions/2026/12/22/harness-project-skills.md`.
  * pi's scan rules (`loadSkillsFromDir`) are kept, and the `project-skills` contract scenario compares the two.
  */
-import { readdirSync, realpathSync, statSync } from "node:fs";
+import { type Dirent, readdirSync, realpathSync, type Stats, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
 import ignore, { type Ignore } from "ignore";
@@ -107,13 +107,33 @@ function frontmatterOf(content: string): Record<string, unknown> | null {
 	}
 }
 
-function readSkill(filePath: string, realPath: string, scan: Scan): FoundSkill | null {
+/** What a skill file's frontmatter says, by real path, while its stamp stays: a worker's chats mostly share their skills. */
+const parsedFiles = new Map<string, { stamp: string; frontmatter: Record<string, unknown> | null }>();
+const MAX_PARSED_FILES = 5_000;
+const PARSED_FIELDS = ["name", "description", "disable-model-invocation"] as const;
+
+/** `stat` is from before the read, so a file replaced in between is read again the next time. */
+function parsedFile(realPath: string, stat: Stats): { ok: true; frontmatter: Record<string, unknown> | null } | { ok: false; reason: string } {
+	const stamp = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+	const known = parsedFiles.get(realPath);
+	if (known?.stamp === stamp) return { ok: true, frontmatter: known.frontmatter };
 	const file = readInstructionFile(realPath);
+	if (!file.ok) return file;
+	const parsed = frontmatterOf(file.content);
+	const frontmatter = parsed && Object.fromEntries(PARSED_FIELDS.map((field) => [field, parsed[field]]));
+	parsedFiles.delete(realPath);
+	parsedFiles.set(realPath, { stamp, frontmatter });
+	if (parsedFiles.size > MAX_PARSED_FILES) parsedFiles.delete(parsedFiles.keys().next().value as string);
+	return { ok: true, frontmatter };
+}
+
+function readSkill(filePath: string, realPath: string, stat: Stats, scan: Scan): FoundSkill | null {
+	const file = parsedFile(realPath, stat);
 	if (!file.ok) {
 		noteFailure(scan, filePath, file.reason);
 		return null;
 	}
-	const frontmatter = frontmatterOf(file.content);
+	const { frontmatter } = file;
 	if (!frontmatter && basename(filePath) === "SKILL.md") scan.invalid.push(filePath);
 	const description = frontmatter?.description;
 	// pi skips a skill with no description: listing one would offer a command that expands to nothing (review 2669 S2).
@@ -123,10 +143,11 @@ function readSkill(filePath: string, realPath: string, scan: Scan): FoundSkill |
 	return { declaredName, description, filePath, baseDir, realPath, disableModelInvocation: frontmatter["disable-model-invocation"] === true };
 }
 
-function addIgnoreRules(rules: Ignore, dir: string, root: string): void {
+function addIgnoreRules(rules: Ignore, dir: string, root: string, present: ReadonlyMap<string, unknown>): void {
 	const inner = relative(root, dir).split(sep).join("/");
 	const prefix = inner ? `${inner}/` : "";
 	for (const name of IGNORE_FILES) {
+		if (!present.has(name)) continue;
 		const file = readInstructionFile(join(dir, name));
 		if (!file.ok) continue;
 		for (const line of file.content.split(/\r?\n/)) {
@@ -139,27 +160,30 @@ function addIgnoreRules(rules: Ignore, dir: string, root: string): void {
 }
 
 /** pi's rules: a folder with a SKILL.md is one skill; else its subfolders are searched, and a root's own `.md` files count. */
-function scanDir(dir: string, root: string, scan: Scan, rules: Ignore = ignore()): FoundSkill[] {
-	const realDir = realRootOf(dir, (code) => noteFailure(scan, dir, code, dir === root));
+function scanDir(dir: string, root: string, scan: Scan, rules: Ignore = ignore(), known?: string): FoundSkill[] {
+	const realDir = known ?? realRootOf(dir, (code) => noteFailure(scan, dir, code, dir === root));
 	if (!realDir || scan.visited.has(realDir) || (scan.within && !isInsideDir(realDir, scan.within))) return [];
 	scan.visited.add(realDir);
-	let names: string[];
+	let entries: Map<string, Dirent>;
 	try {
-		names = readdirSync(dir).sort(byText);
+		entries = new Map(readdirSync(dir, { withFileTypes: true }).map((entry) => [entry.name, entry]));
 	} catch (error) {
 		noteFailure(scan, dir, errorCode(error), dir === root);
 		return [];
 	}
-	addIgnoreRules(rules, dir, root);
-	const kindOf = (name: string): { path: string; real: string; kind: "file" | "dir" } | null => {
+	const names = [...entries.keys()].sort(byText);
+	addIgnoreRules(rules, dir, root, entries);
+	const kindOf = (name: string): { path: string; real: string; stat: Stats; kind: "file" | "dir" } | null => {
 		const path = join(dir, name);
 		try {
 			const stat = statSync(path);
 			const kind = stat.isFile() ? "file" : stat.isDirectory() ? "dir" : null;
-			const real = realPathOf(path);
+			const entry = entries.get(name);
+			// No link: its real path is its name in the folder's, and asking the system opens every file.
+			const real = entry?.isFile() || entry?.isDirectory() ? join(realDir, name) : realPathOf(path);
 			if (!kind || (scan.within && !isInsideDir(real, scan.within))) return null;
 			const inner = relative(root, path).split(sep).join("/");
-			return rules.ignores(kind === "dir" ? `${inner}/` : inner) ? null : { path, real, kind };
+			return rules.ignores(kind === "dir" ? `${inner}/` : inner) ? null : { path, real, stat, kind };
 		} catch (error) {
 			noteFailure(scan, path, errorCode(error));
 			return null;
@@ -167,14 +191,14 @@ function scanDir(dir: string, root: string, scan: Scan, rules: Ignore = ignore()
 	};
 	if (names.includes("SKILL.md")) {
 		const own = kindOf("SKILL.md");
-		if (own?.kind === "file") return [readSkill(own.path, own.real, scan)].filter((skill) => skill !== null);
+		if (own?.kind === "file") return [readSkill(own.path, own.real, own.stat, scan)].filter((skill) => skill !== null);
 	}
 	const found: FoundSkill[] = [];
 	for (const name of names) {
 		if (name.startsWith(".") || name === "node_modules" || name === "SKILL.md") continue;
 		const entry = kindOf(name);
-		if (entry?.kind === "dir") found.push(...scanDir(entry.path, root, scan, rules));
-		else if (entry && dir === root && name.endsWith(".md")) found.push(...[readSkill(entry.path, entry.real, scan)].filter((skill) => skill !== null));
+		if (entry?.kind === "dir") found.push(...scanDir(entry.path, root, scan, rules, entry.real));
+		else if (entry && dir === root && name.endsWith(".md")) found.push(...[readSkill(entry.path, entry.real, entry.stat, scan)].filter((skill) => skill !== null));
 	}
 	return found;
 }
@@ -182,7 +206,8 @@ function scanDir(dir: string, root: string, scan: Scan, rules: Ignore = ignore()
 /**
  * Every skill a turn of this task may load. The worktree's are read only for the user's own code: its folder and every
  * file must really be inside the worktree, so a link cannot pull in a host file, and on someone else's code a link from
- * the user's folder into the worktree is refused too. Read afresh on each call; nothing is cached between tasks.
+ * the user's folder into the worktree is refused too. Folders and links are looked at on each call; only what an unchanged
+ * file says is kept.
  */
 export function harnessSkillCatalog(policy: HarnessSkillPolicy): HarnessSkillCatalog {
 	const home = policy.home ?? (process.env.HOME || homedir());

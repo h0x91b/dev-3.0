@@ -1,4 +1,4 @@
-import { cpSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, cpSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -67,6 +67,48 @@ describe("the user's and dev3's own skills", () => {
 		expect(skills.map((each) => each.name)).toEqual(["folded", "ignored-kept", "linked", "nested", "plain", "quoted", "root-note"]);
 		expect(skills.find((each) => each.name === "folded")?.description).toBe("a long plain scalar");
 		expect(skills.find((each) => each.name === "quoted")).toMatchObject({ description: "two\nlines\n", disableModelInvocation: true });
+	});
+});
+
+describe("a skill file read before", () => {
+	const listed = () => catalog().skills.map(({ name, description, disableModelInvocation }) => [name, description, disableModelInvocation]);
+
+	it("is read again after an edit, also one that keeps its length, and is gone once deleted", () => {
+		skill(shared(), "tdd", "name: tdd\ndescription: First");
+		expect(listed()).toEqual([["tdd", "First", false]]);
+		skill(shared(), "tdd", "name: tdd\ndescription: Again");
+		expect(listed()).toEqual([["tdd", "Again", false]]);
+		skill(shared(), "tdd", "name: tdd\ndescription: Again\ndisable-model-invocation: true");
+		expect(listed()).toEqual([["tdd", "Again", true]]);
+		rmSync(join(shared(), "tdd"), { recursive: true });
+		expect(listed()).toEqual([]);
+	});
+
+	it("follows a link that now leads to another file", () => {
+		const other = join(base, "elsewhere");
+		skill(other, "one", "name: linked\ndescription: One");
+		skill(other, "two", "name: linked\ndescription: Two");
+		link(join(other, "one"), join(shared(), "linked"));
+		expect(listed()).toEqual([["linked", "One", false]]);
+		rmSync(join(shared(), "linked"));
+		link(join(other, "two"), join(shared(), "linked"));
+		expect(listed()).toEqual([["linked", "Two", false]]);
+	});
+
+	it("is reported as invalid every time, and never listed", () => {
+		skill(shared(), "broken", "name: broken\ndescription: a: b: c");
+		const path = join(shared(), "broken", "SKILL.md");
+		for (let i = 0; i < 2; i++) expect(catalog()).toMatchObject({ skills: [], invalid: [path] });
+	});
+
+	it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("is left out once it may not be read", () => {
+		skill(shared(), "tdd");
+		expect(names()).toEqual(["tdd"]);
+		const path = join(shared(), "tdd", "SKILL.md");
+		chmodSync(path, 0o000);
+		expect(names()).toEqual([]);
+		chmodSync(path, 0o644);
+		expect(names()).toEqual(["tdd"]);
 	});
 });
 
