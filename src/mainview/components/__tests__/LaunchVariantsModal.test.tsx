@@ -923,7 +923,7 @@ describe("LaunchVariantsModal — dev3", () => {
 
 	it("lets a dev3 row launch on a signed-in account", async () => {
 		renderModal(makeProject(), { globalSettings: dev3Default(true), agents: [claudeAgent, DEV3_AGENT, codexAgent] });
-		await screen.findByText("Work");
+		await screen.findByText("“Work”");
 		expect(screen.queryByTestId("dev3-account-problem")).toBeNull();
 		expect(screen.getByRole("button", { name: "Launch" })).toBeEnabled();
 	});
