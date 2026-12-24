@@ -120,7 +120,7 @@ export function OwnSubagents({ launch, settings }: { launch: Dev3Launch; setting
 					onClose={() => setOpen(null)}
 					actions={edits && ((input) => (
 						<>
-							<button type="button" className={`${ROLE_BUTTON} text-danger`} onClick={() => void remove(edits)} data-testid="subagent-kind-delete">{t("subagentKinds.delete")}</button>
+							<button type="button" className={ROLE_BUTTON} onClick={() => void remove(edits)} data-testid="subagent-kind-delete">{t("subagentKinds.delete")}</button>
 							<button type="button" className={ROLE_BUTTON} onClick={() => setOpen({ start: { ...input, name: t("subagentKinds.copyName", { name: input.name.trim() }).slice(0, KIND_NAME_MAX).trim() } })} data-testid="subagent-kind-duplicate">{t("subagentKinds.duplicate")}</button>
 						</>
 					))}

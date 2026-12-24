@@ -49,7 +49,7 @@ const subagentKinds = {
 	"subagentKinds.taken": "Ya tienes un subagente llamado {name}. Elige otro nombre.",
 	"subagentKinds.modelName": "{name} también es el nombre de un modelo. Elige otro nombre.",
 	"subagentKinds.invalid": "Elige una de las opciones.",
-	"subagentKinds.damaged": "No se pudieron leer tus subagentes. Worker, Scout y Vision siguen funcionando. dev3 no cambió nada en {file}: repáralo e inténtalo de nuevo.",
+	"subagentKinds.damaged": "No se pudieron leer tus subagentes. Ejecutor, Explorador y Visión siguen funcionando. dev3 no cambió nada en {file}: repáralo e inténtalo de nuevo.",
 	"subagentKinds.retry": "Intentar de nuevo",
 	"subagentKinds.full": "Tienes {max} subagentes, el máximo. Elimina uno primero.",
 	"subagentKinds.gone": "Este subagente se eliminó en otra ventana. Copia lo que necesites y añádelo como nuevo.",
