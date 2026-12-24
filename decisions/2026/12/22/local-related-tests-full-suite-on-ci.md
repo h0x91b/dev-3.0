@@ -4,6 +4,8 @@ Superseded in part on 2026-12-22 by `decisions/2026/12/22/authorized-work-ships-
 
 Superseded in part on 2026-12-24 by `decisions/2026/12/24/no-repeat-checks-after-clean-rebase.md`: lint and affected suites are repeated after a rebase only when the new `main` commits overlap the change.
 
+Superseded in part on 2026-12-24 by `decisions/2026/12/24/quick-local-tests-only.md`: the local tests are now `bun run test:quick` alone. Contract and CI-only files are no longer run locally by path.
+
 ## Context
 
 `AGENTS.md` required the whole fast tier (`bun run test`: ~1480 files, ~400 s of CPU) before

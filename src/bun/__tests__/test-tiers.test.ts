@@ -9,7 +9,7 @@ import {
 	ciOnlyEntry,
 	tierExcludes,
 } from "../../../test-tiers";
-import TestTierReporter, { auditRequested, auditTierSamples, formatTierAudit, testTierPlugin } from "../../../test-tier-reporter";
+import TestTierReporter, { ReportGuard, auditRequested, auditTierSamples, formatTierAudit, testTierPlugin } from "../../../test-tier-reporter";
 
 const repoRoot = join(import.meta.dirname, "..", "..", "..");
 const suites = ["mainview", "bun", "cli"] as const;
@@ -122,6 +122,25 @@ describe("fast and CI-only test tiers", () => {
 		expect(again.default).not.toBe(TestTierReporter);
 		const vitest = { config: { reporters: [] as unknown[] } };
 		for (const load of [testTierPlugin, again.testTierPlugin]) load("/repo").configureVitest({ vitest });
-		expect(vitest.config.reporters).toHaveLength(1);
+		expect(vitest.config.reporters).toHaveLength(2);
+	});
+
+	it("fails a run that ends before its report, and only that one", () => {
+		const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+		const exitCodeAfter = (reported: boolean, exitCode?: number) => {
+			let exit = () => {};
+			const host = { exitCode, once: (_event: string, listener: () => void) => void (exit = listener) };
+			const guard = new ReportGuard(host as unknown as NodeJS.Process);
+			guard.onTestRunStart();
+			if (reported) guard.onTestRunEnd();
+			exit();
+			return host.exitCode;
+		};
+		expect(exitCodeAfter(true)).toBeUndefined();
+		expect(exitCodeAfter(false)).toBe(1);
+		expect(exitCodeAfter(false, 0)).toBe(1);
+		expect(exitCodeAfter(false, 130)).toBe(130);
+		expect(stderr).toHaveBeenCalledTimes(3);
+		stderr.mockRestore();
 	});
 });

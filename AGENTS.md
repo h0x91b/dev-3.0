@@ -41,6 +41,7 @@ Shape: main process `src/bun/index.ts`; renderer `src/mainview/main.tsx` → `Ap
 bun run dev          # build, package, launch: the only dev loop
 bun run start        # launch, reusing the Vite output
 bun run build        # staging build; build:prod for production
+bun run test:quick   # the tests of your change, 60 s at most: the gate before a push
 bun run lint         # type-check
 bunx vitest run --config vitest.config.bun.ts <path>...   # backend; renderer: vitest.config.ts, CLI: vitest.config.cli.ts
 ```
@@ -92,11 +93,11 @@ Default: **no tip**, and never for fixes, refactors or self-explaining UI. A tip
 
 Committing has no gate. Local work proves your change; CI proves the repo.
 
-1. **Before `git push` and before `dev3 pr create`**: `bun run lint` plus the suites affected by your change, nothing wider. That includes sibling tests of the same module, tests that read the changed file as data, contract tests, CI-only files from `test-tiers.ts` that cover it (named by path), and browser QA for a visible change. Leave a test file that takes over 5 s to CI unless your change is in its area, and name the ones you skipped.
-2. **After every rebase**: checks that already passed on your commit are not repeated when the new `main` commits touch none of the files your change touches. If they do, or you resolved conflicts, rerun only what that concerns. If your change deletes or renames a file, or removes, renames or changes an export, that counts as overlap even with no shared file: rerun `bun run lint`. Rebase on the live base before every push of a PR branch; the overlap command is in `docs/agents/delivery.md`.
+1. **Before `git push` and before `dev3 pr create`**: `bun run lint` once, not after every edit, and `bun run test:quick`: the changed tests and the tests named after changed files, 2 workers, 60 s at most. Exit 2 means time ran out with nothing failed: push, CI runs the rest. Contract, CI-only (`test-tiers.ts`) and wide suites run on CI only. A visible change also gets browser QA. **Red CI:** reproduce only the failed test, by file and name.
+2. **After every rebase**: checks that already passed on your commit are not repeated when the new `main` commits touch none of the files your change touches. If they do, or you resolved conflicts, rerun `bun run test:quick`. If your change deletes or renames a file, or removes, renames or changes an export, that counts as overlap even with no shared file: rerun `bun run lint`. Rebase on the live base before every push of a PR branch; the overlap command is in `docs/agents/delivery.md`.
 3. **Before the PR merges**: the full suite green on GitHub Actions for the PR's current head SHA. Auto-merge waits for it; a merge by hand waits for it first. CI is never a condition for opening a PR. A PR whose base is not `main` gets no `build.yml` run, and an empty checks list is not a pass.
 
-One worktree runs one lint at a time: wait for the one already running, never start a second. No blanket local run is part of any gate (`decisions/2026/12/22/local-related-tests-full-suite-on-ci.md`, `decisions/2026/12/24/no-repeat-checks-after-clean-rebase.md`). A test that deletes a store file calls `requireTestSandbox()` from `test-isolation.ts`.
+One worktree runs one lint at a time: wait for the one already running, never start a second. No blanket local run is part of any gate (`decisions/2026/12/24/quick-local-tests-only.md`, `decisions/2026/12/24/no-repeat-checks-after-clean-rebase.md`). A test that deletes a store file calls `requireTestSandbox()` from `test-isolation.ts`.
 
 ### Shipping authorized work — auto-merge from the start
 
