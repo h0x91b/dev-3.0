@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { tmpdir } from "node:os";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { createServer } from "node:net";
 import { testScopedPath, testSocketPath } from "../../../test-scoped-path";
 import {
@@ -122,6 +122,25 @@ describe("test process isolation", () => {
 				cleanupTestIsolation(root);
 			}
 		});
+	});
+
+	it("keeps one sandbox when the config loads again in the same process", () => {
+		withRestoredEnv(() => {
+			const worktree = "/repo/worktrees/guard-twice";
+			const root = configureTestIsolation("guard", worktree);
+			try {
+				const { TMPDIR, HOME } = process.env;
+				expect(configureTestIsolation("guard", worktree)).toBe(root);
+				expect(process.env).toMatchObject({ TMPDIR, HOME, DEV3_TEST_ROOT: root });
+			} finally {
+				cleanupTestIsolation(root);
+			}
+		});
+	});
+
+	it("runs every suite in a sandbox that is not inside another one", () => {
+		const root = process.env.DEV3_TEST_ROOT!;
+		expect(root.split(basename(root))).toHaveLength(2);
 	});
 
 	it("scrubs every agent-store redirect, which an absolute path would carry past the sandbox HOME", () => {
