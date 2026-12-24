@@ -4,7 +4,7 @@ import Dev3AgentSettingsSection from "../Dev3AgentSettingsSection";
 import type { GlobalSettings } from "../../../../shared/types";
 import { I18nProvider } from "../../../i18n";
 
-vi.mock("../../../rpc", () => ({ api: { request: { getHarnessImageGen: async () => null, getHarnessSubagentRoles: async () => ({ shared: {}, chat: {} }), listHarnessAccounts: async () => ({ accounts: [], defaultId: null }) } } }));
+vi.mock("../../../rpc", () => ({ api: { request: { getHarnessImageGen: async () => null, getHarnessSubagentRoles: async () => ({ shared: {}, chat: {}, providers: [] }), listHarnessAccounts: async () => ({ accounts: [], defaultId: null }) } } }));
 
 const identityT = Object.assign((key: string) => key, {
 	plural: (key: string, count: number) => key + (count === 1 ? "_one" : "_other"),
