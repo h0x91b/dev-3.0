@@ -26,6 +26,7 @@ vi.mock("../../rpc", () => ({
 			checkAgentAvailability: vi.fn().mockResolvedValue([]),
 			listHarnessAccounts: vi.fn().mockResolvedValue({ accounts: [], defaultId: null }),
 			listHarnessModels: vi.fn().mockResolvedValue([]),
+			getCoordinatorDev3Block: vi.fn().mockResolvedValue(null),
 			getAgentLiveModels: vi.fn().mockResolvedValue({ status: "resolved", models: [] }),
 			openHarnessSignIn: vi.fn().mockResolvedValue({ sessionId: "s1", phase: "choose" }),
 			getGlobalSettings: vi.fn().mockResolvedValue({
@@ -967,8 +968,24 @@ describe("LaunchVariantsModal — coordinator on dev3", () => {
 		mockedApi.request.listHarnessAccounts.mockResolvedValue({ accounts: [{ id: "acct-work", label: "Work", signIns: [{ provider: "anthropic", type: "oauth" }], createdAt: 1 }], defaultId: "acct-work" } as never);
 	});
 
+	it("falls back to the terminal agent and says why when dev3 cannot start, while a dev3 pick by hand stays", async () => {
+		const user = userEvent.setup();
+		mockedApi.request.getCoordinatorDev3Block.mockResolvedValueOnce("no-account");
+		renderModal(makeProject(), { globalSettings: makeGlobalSettings(), agents: [claudeAgent, DEV3_AGENT, codexAgent], task: coordinator });
+		expect(await screen.findByTestId("coordinator-dev3-blocked")).toHaveTextContent("No dev3 account is signed in");
+		expect(getSelectedText(getHarnessButtons()[0])).toBe("Claude");
+		await selectOption(user, getHarnessButtons()[0], "dev3 Agent");
+		expect(getSelectedText(getHarnessButtons()[0])).toBe("dev3 Agent");
+	});
+
+	it("starts on a terminal agent the user picked for coordinators, with dev3 offered", () => {
+		renderModal(makeProject(), { globalSettings: makeGlobalSettings({ ...preset, experimentalOwnHarness: true }), agents: [claudeAgent, DEV3_AGENT, codexAgent], task: coordinator });
+		expect(getSelectedText(getModelButtons()[0])).toBe("Opus 4.8");
+		expect(mockedApi.request.getCoordinatorDev3Block).not.toHaveBeenCalled();
+	});
+
 	it("preselects dev3 in Bypass permissions while it is offered, and the coordinator preset when it is not", () => {
-		const { unmount } = renderModal(makeProject(), { globalSettings: makeGlobalSettings({ ...preset, experimentalOwnHarness: true }), agents: [claudeAgent, DEV3_AGENT, codexAgent], task: coordinator });
+		const { unmount } = renderModal(makeProject(), { globalSettings: makeGlobalSettings(), agents: [claudeAgent, DEV3_AGENT, codexAgent], task: coordinator });
 		expect(getSelectedText(getHarnessButtons()[0])).toBe("dev3 Agent");
 		expect(getSelectedText(getModeButtons()[0])).toBe("Bypass permissions");
 		unmount();
@@ -1037,7 +1054,7 @@ describe("LaunchVariantsModal — coordinator on dev3", () => {
 	it("brings back the coordinator preset when the row switches to its terminal agent, and launches the visible pick", async () => {
 		const user = userEvent.setup();
 		mockedApi.request.spawnVariants.mockResolvedValue([]);
-		renderModal(makeProject(), { globalSettings: makeGlobalSettings({ ...preset, experimentalOwnHarness: true }), agents: [claudeAgent, DEV3_AGENT, codexAgent], task: coordinator });
+		renderModal(makeProject(), { globalSettings: makeGlobalSettings({ ...preset, coordinatorLaunchAgentId: DEV3_AGENT.id }), agents: [claudeAgent, DEV3_AGENT, codexAgent], task: coordinator });
 		await selectOption(user, getHarnessButtons()[0], "Claude");
 		expect(getSelectedText(getModelButtons()[0])).toBe("Opus 4.8");
 		await user.click(screen.getByRole("button", { name: "Launch" }));
@@ -1052,7 +1069,7 @@ describe("LaunchVariantsModal — coordinator on dev3", () => {
 		mockedApi.request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-text", name: "fake-text", isDefault: true }]);
 		mockedApi.request.getAgentLiveModels.mockResolvedValue({ status: "unknown" });
 		mockedApi.request.spawnVariants.mockResolvedValue([]);
-		const gs = makeGlobalSettings({ coordinatorAgentId: "qa-shell", coordinatorConfigId: "qa-default", experimentalOwnHarness: true });
+		const gs = makeGlobalSettings({ coordinatorAgentId: "qa-shell", coordinatorConfigId: "qa-default", coordinatorLaunchAgentId: DEV3_AGENT.id });
 		renderModal(makeProject(), { globalSettings: gs, agents: [shell, DEV3_AGENT, claudeAgent], task: coordinator });
 		await vi.waitFor(() => expect(getSelectedText(getModelButtons()[0])).toMatch(/^fake-text/));
 		await selectOption(user, getHarnessButtons()[0], "QA shell");

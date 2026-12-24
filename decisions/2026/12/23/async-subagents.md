@@ -1,3 +1,5 @@
+Partially superseded on 2026-12-23 by `decisions/2026/12/23/manual-restart-parks-agents.md`. A child that has not started when a person asks for a restart is kept on disk and starts after it, without holding a lease.
+
 # Subagents run beside the parent's turn, and each result comes as a message of its own
 
 ## Context

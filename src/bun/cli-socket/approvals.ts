@@ -3,14 +3,15 @@ import type { AgentMessageSource, Project, ResetKeptBranch, Task, TaskPriority, 
 import { agentReplyCommand, seqIsShared } from "../../shared/agent-message-envelope";
 import { type ExternalSenderRequester, isExternalSenderRequester } from "../../shared/external-senders";
 import { ACTIVE_STATUSES, DEFAULT_PRIORITY, agentLaunchAutoApproveMs, getPrimaryStopTarget, buildTaskDialogSubject, getTaskTitle, isAttachedRepoInTaskFolder, isCoordinatorTask, isOpsWorktreeTask, taskNeedsReset, taskResetConsent, taskUsesWorktree } from "../../shared/types";
-import { coordinatorDialogDefault, coordinatorLaunchDefault } from "../../shared/coordinator-launch";
-import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, dev3ConfigId, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "../../shared/dev3-agent";
+import { coordinatorDev3Default, coordinatorStartDefault } from "../../shared/coordinator-launch";
+import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "../../shared/dev3-agent";
 import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { getAllAgents } from "../agents";
 import { agentLaunchDialog, createAgentRequest, endDeclineSettling, getAgentRequestState, joinAgentRequest, setAgentLaunchDialog, setAgentRequestLaunchChoice, voidAgentRequest } from "../agent-requests";
 import * as data from "../data";
 import { DESTRUCTIVE_APPROVAL_TARGET, type AgentApprovalNotAttached, type AgentApprovalStatus, type DestructiveApprovalKind } from "../../shared/agent-approval";
 import type { AgentLaunchChoice, LaunchVariant } from "../../shared/types";
+import { coordinatorStartsOnDev3 } from "../coordinator-dev3-readiness";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { deliverLaunchHandoff } from "../agent-launch-handoff";
 import { getPushMessage, launchTaskWithAgentChoice, moveTask, resetTaskToTodo } from "../rpc-handlers";
@@ -418,9 +419,9 @@ export async function requestAgentLaunchApproval(opts: {
 	const { task, requester } = opts;
 	// Read before any await. A dialog already open for this task is joined: launching beside it would ignore its answer.
 	const skipDialog = opts.preApproved === true && getAgentRequestState("launch", task.id).state !== "pending";
-	// A coordinator's own preset is what a start nobody watches launches; the dialog preselects dev3 while it is offered.
-	const coordinatorPreset = !opts.suggested && isCoordinatorTask(task) ? await coordinatorPresets(task) : null;
-	const suggested = (opts.suggested ? await heldToForeignMode(task, opts.suggested) : coordinatorPreset?.unattended) ?? storedForeignChoice(task);
+	// A coordinator starts on its own setting, whether or not anybody watches the dialog.
+	const coordinatorChoice = !opts.suggested && isCoordinatorTask(task) ? await coordinatorStart(task) : null;
+	const suggested = (opts.suggested ? await heldToForeignMode(task, opts.suggested) : coordinatorChoice) ?? storedForeignChoice(task);
 	if (isExternalSenderRequester(requester) && opts.launcherNote) {
 		throw new Error("--handoff-file does not apply with --as-sender: a sender's launch gets no handoff note.");
 	}
@@ -429,7 +430,7 @@ export async function requestAgentLaunchApproval(opts: {
 	if (skipDialog) {
 		choice = { variants: [suggested ?? { agentId: null, configId: null }] };
 	} else {
-		const answer = await askLaunchApproval({ ...opts, suggested, preselect: coordinatorPreset?.dialog ?? null, defaultPriority });
+		const answer = await askLaunchApproval({ ...opts, suggested, defaultPriority });
 		if (!answer.approved) return answer.stale ? { approved: false, stale: true } : { approved: false };
 		// An auto-approval with no client watching carries no launch choice at all —
 		// one default variant, and the inherited priority must still apply, so it is
@@ -449,16 +450,15 @@ function storedForeignChoice(task: Task): LaunchVariant | null {
 async function heldToForeignMode(task: Task, suggested: LaunchVariant): Promise<LaunchVariant> {
 	const wanted = task.foreignCode && suggested.agentId === DEV3_AGENT_ID ? parseDev3ConfigId(suggested.configId) : null;
 	if (wanted?.mode !== DEV3_MODE_NEVER_ASK) return suggested;
-	const held = parseDev3ConfigId(storedDev3Config(task) ?? savedDev3Config(await loadSettings()));
+	const settings = await loadSettings();
+	const held = parseDev3ConfigId(storedDev3Config(task) ?? (isCoordinatorTask(task) ? coordinatorDev3Default(settings, true) : savedDev3Config(settings)));
 	return held ? { ...suggested, configId: dev3ConfigId(held.mode, wanted.model) } : suggested;
 }
 
-async function coordinatorPresets(task: Task): Promise<{ unattended: LaunchVariant | null; dialog: LaunchVariant | null }> {
+async function coordinatorStart(task: Task): Promise<LaunchVariant | null> {
 	const [agents, settings] = await Promise.all([getAllAgents(), loadSettings()]);
-	return {
-		unattended: coordinatorLaunchDefault(agents, settings),
-		dialog: coordinatorDialogDefault(agents, settings, isOwnHarnessEnabled(), task),
-	};
+	const usable = isDev3Variant(task) ? isOwnHarnessEnabled() : await coordinatorStartsOnDev3(settings, agents, task);
+	return coordinatorStartDefault(agents, settings, usable, task);
 }
 
 /** Show the launch dialog and wait for the user's answer (or the unwatched auto-approval). */
@@ -468,8 +468,6 @@ async function askLaunchApproval(opts: {
 	targetStatus: TaskStatus;
 	requester: AgentMessageSource | ExternalSenderRequester;
 	suggested: LaunchVariant | null;
-	/** What the dialog shows first when it differs from what an unwatched approval launches. */
-	preselect?: LaunchVariant | null;
 	defaultPriority: TaskPriority;
 	reason?: ApprovalReason;
 	openDependencies?: ResolvedDependency[];
@@ -512,6 +510,7 @@ async function askLaunchApproval(opts: {
 		targetStatus,
 		scratch: task.scratch === true,
 		...(task.foreignCode ? { foreignCode: true } : {}),
+		...(isCoordinatorTask(task) ? { coordinator: true } : {}),
 		...(isExternalSenderRequester(requester)
 			? { requesterSeq: 0, requesterTitle: requester.label, requesterSender: requester }
 			: { requesterSeq: requester.seq, requesterTitle: requester.title ?? "", requesterTaskId: requester.taskId, requesterProjectId: askerProjectId }),
@@ -522,7 +521,7 @@ async function askLaunchApproval(opts: {
 		...(isHarnessThinkingLevel(task.harnessThinkingLevel) ? { taskThinkingLevel: task.harnessThinkingLevel } : {}),
 		canAddVariants: canSpawnAsVariants(task),
 		autoApproveAt,
-		...(opts.preselect || suggested ? { suggested: (opts.preselect ?? suggested)! } : {}),
+		...(suggested ? { suggested } : {}),
 		...(opts.reason ? { reason: opts.reason } : {}),
 		...(opts.openDependencies?.length ? { openDependencies: opts.openDependencies.map((d) => d.seq) } : {}),
 		...(opts.queuePosition ? { queuePosition: opts.queuePosition } : {}),

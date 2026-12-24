@@ -28,7 +28,16 @@ describe("standard numbers", () => {
 	});
 
 	it("are the model's own percents elsewhere", () => {
-		expect(startingBudget(plain(1_000_000))).toEqual({ target: 400_000, cleanup: 800_000, compact: 950_000, ceiling: 1_000_000 });
+		const other = modelContext(null, "openai/gpt-6.2-sol", { window: 1_000_000, chatgptAstra: false, pi: NO_PI });
+		expect(startingBudget(other)).toEqual({ target: 400_000, cleanup: 800_000, compact: 950_000, ceiling: 1_000_000 });
+	});
+
+	it("are the four Claude points on a 1M window, also as what acts without a set, and percents under it", () => {
+		const claude = { target: 100_000, cleanup: 550_000, compact: 600_000, ceiling: 1_000_000 };
+		expect(startingBudget(plain(1_000_000))).toEqual(claude);
+		expect(actingBudget(null, plain(1_000_000))).toEqual({ ...claude, compactAt: 600_000, adjusted: {} });
+		expect(startingBudget(plain(200_000))).toEqual({ target: 80_000, cleanup: 160_000, compact: 183_616, ceiling: 200_000 });
+		expect([599_999, 600_000, 549_999, 550_000].map((tokens) => budgetPreview(actingBudget(null, plain(1_000_000)), tokens))).toEqual(["cleanup", "compact", null, "cleanup"]);
 	});
 
 	it("leave compaction to the account's pi settings while nothing is set, later than the standard too", () => {
@@ -39,6 +48,16 @@ describe("standard numbers", () => {
 	it("start the editor from numbers it could save, whatever pi's reserve", () => {
 		for (const reserve of [0, 1_000, 250_000]) expect(budgetProblems(startingBudget(astra({ off: false, reserve })))).toEqual({});
 	});
+});
+
+it("tells whether percents the user saved decide a model's numbers", () => {
+	const saved = (setting: object, key: string, window: number) => modelContext(setting, key, { window, chatgptAstra: false, pi: NO_PI }).saved;
+	const account = { soft: 0.7, hard: 0.9 };
+	const [CLAUDE, WIDE_ASTRA] = ["anthropic/claude-opus-5-6", "openrouter/openai/gpt-astra"];
+	expect([saved({}, CLAUDE, 1_000_000), saved({ models: { "openai/x": account } }, CLAUDE, 1_000_000)]).toEqual([undefined, undefined]);
+	expect([saved(account, CLAUDE, 1_000_000), saved(account, "openai/x", 272_000), saved({ models: { [CLAUDE]: account } }, CLAUDE, 1_000_000)]).toEqual([true, true, true]);
+	// GPT Astra's token limits replace the account's percents, so nothing saved acts there.
+	expect(saved(account, WIDE_ASTRA, 1_050_000)).toBeUndefined();
 });
 
 describe("budgetOnModel", () => {

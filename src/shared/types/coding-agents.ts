@@ -1,4 +1,4 @@
-import { DEFAULT_REVIEW_AGENT_ID, DEFAULT_REVIEW_CONFIG_ID, type ColumnAgentConfig } from "./column-agents";
+import { DEFAULT_REVIEW_AGENT_ID, type ColumnAgentConfig } from "./column-agents";
 import type { LlmProvider, ProviderConfig } from "./model-routing";
 import type { HarnessThinkingLevel } from "../harness-conversation";
 
@@ -423,6 +423,35 @@ export const DEFAULT_AGENTS: CodingAgent[] = [
 				["medium", "low", "high", "xhigh", "max", "ultra"],
 				["medium", "low", "high", "xhigh", "max", "ultra"],
 			),
+			// Sol-only workflows follow the popular Bypass and Standard modes.
+			{
+				id: "codex-plan",
+				name: "GPT-6.2 Sol Plan [High]",
+				model: "gpt-6.2-sol",
+				groupLabel: "GPT-6.2 Sol",
+				modeLabel: "Plan [High]",
+				version: 8,
+				appendPrompt: "First, produce a concrete implementation plan with risks and checkpoints. Do not start making code changes until that plan is complete.",
+				additionalArgs: ["-p", "dev3", "-a", "on-request", "--no-alt-screen", "-c", 'default_permissions="dev3"', "-c", 'model_reasoning_effort="high"'],
+			},
+			{
+				id: "codex-plan-then-bypass",
+				name: "GPT-6.2 Sol Plan → Bypass [High]",
+				model: "gpt-6.2-sol",
+				groupLabel: "GPT-6.2 Sol",
+				modeLabel: "Plan → Bypass [High]",
+				version: 8,
+				appendPrompt: "First, produce a concrete implementation plan with risks and checkpoints. Do not start making code changes until that plan is complete.",
+				additionalArgs: ["-p", "dev3", "-a", "on-request", "--no-alt-screen", "--sandbox", "danger-full-access", "-c", 'model_reasoning_effort="high"'],
+			},
+			// --- GPT-6.1 Terra (writing, visual understanding, computer use) ---
+			...createCodexReasoningPresets(
+				"gpt-6.1-terra",
+				"GPT-6.1 Terra",
+				"codex-6.1-terra",
+				["medium", "high", "xhigh"],
+				["medium", "high"],
+			),
 			// --- GPT-6.1 Sol ---
 			...createCodexReasoningPresets(
 				"gpt-6.1-sol",
@@ -447,27 +476,6 @@ export const DEFAULT_AGENTS: CodingAgent[] = [
 				["medium", "low", "high", "xhigh", "max", "ultra"],
 				["medium", "low", "high", "xhigh", "max", "ultra"],
 			),
-			// Sol-only workflows follow the popular Bypass and Standard modes.
-			{
-				id: "codex-plan",
-				name: "GPT-6 Sol Plan [High]",
-				model: "gpt-6-sol",
-				groupLabel: "GPT-6 Sol",
-				modeLabel: "Plan [High]",
-				version: 8,
-				appendPrompt: "First, produce a concrete implementation plan with risks and checkpoints. Do not start making code changes until that plan is complete.",
-				additionalArgs: ["-p", "dev3", "-a", "on-request", "--no-alt-screen", "-c", 'default_permissions="dev3"', "-c", 'model_reasoning_effort="high"'],
-			},
-			{
-				id: "codex-plan-then-bypass",
-				name: "GPT-6 Sol Plan → Bypass [High]",
-				model: "gpt-6-sol",
-				groupLabel: "GPT-6 Sol",
-				modeLabel: "Plan → Bypass [High]",
-				version: 8,
-				appendPrompt: "First, produce a concrete implementation plan with risks and checkpoints. Do not start making code changes until that plan is complete.",
-				additionalArgs: ["-p", "dev3", "-a", "on-request", "--no-alt-screen", "--sandbox", "danger-full-access", "-c", 'model_reasoning_effort="high"'],
-			},
 			// --- GPT-6 Luna (focused, high-volume tasks) ---
 			...createCodexReasoningPresets(
 				"gpt-6-luna",
@@ -753,12 +761,12 @@ export function remapColumnAgents(
 	const out: Record<string, ColumnAgentConfig> = {};
 	for (const [column, config] of Object.entries(agents)) {
 		// "claude-bypass-sonnet" was the hardcoded review default the UI stamped onto
-		// every save, so it marks "never chosen" rather than a preference — it follows
-		// the current default instead of the generic successor mapping.
+		// every save, so it marks "never chosen" rather than a preference. An empty id
+		// says so: readers fill in the current default (`defaultReviewConfigId`).
 		const wasStampedDefault = config.agentId === DEFAULT_REVIEW_AGENT_ID && config.configId === "claude-bypass-sonnet";
-		const mapped = wasStampedDefault ? DEFAULT_REVIEW_CONFIG_ID : DEPRECATED_DEFAULT_CONFIG_REMAP[config.configId];
-		if (mapped) changed = true;
-		out[column] = mapped ? { ...config, configId: mapped } : config;
+		const mapped = wasStampedDefault ? "" : DEPRECATED_DEFAULT_CONFIG_REMAP[config.configId];
+		if (mapped !== undefined) changed = true;
+		out[column] = mapped !== undefined ? { ...config, configId: mapped } : config;
 	}
 	return changed ? out : agents;
 }

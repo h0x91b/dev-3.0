@@ -1,5 +1,7 @@
 # Skill lifecycle in the dev3 Agent: append a body once, evict it only with another cut
 
+> **Extended by `decisions/2026/12/24/ui-blocks-catalog-always-in-context.md`:** one skill of dev3's own, `dev3-ui-blocks`, loads by itself, comes back after a cut without a pin, and loads again when its text changes.
+
 > **Partly superseded by `decisions/2026/12/22/harness-context-choices.md`:** an Unload the user clicks in the Context tab evicts the text with their next message. The agent's own `skill_unload` still waits for a cut, as below.
 
 ## Context

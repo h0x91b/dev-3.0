@@ -33,9 +33,9 @@ already hosts the artifact and agent-output panels in the same place, with tabs,
   (`dev3-conversation-dock-width`), written only by a drag that moved or by the keyboard; a double-click restores the
   42 %. The artifact dock's key is written on every change, so nearly every install already has one and the 42 % would
   never apply.
-- **Narrow and wide panes (dev3 conversations only).** Under 1180 px the dock is a drawer over the chat,
+- **Narrow and wide panes (dev3 conversations only).** Under 1180 px, or where a pinned Explorer leaves under 920 px, the dock is a drawer over the chat,
   min(520 px, 62 %), with no resize handle. It starts closed and its open state lives in memory per task
-  (`setTaskDockDrawerOpen`), apart from the Hide flag, so crossing 1180 px never flips the wide-screen choice. Show,
+  (`setTaskDockDrawerOpen`), apart from the Hide flag, so entering or leaving the drawer never flips the wide-screen choice. Show,
   ⌘\ and a panel the user asked for (`openTaskPanel(..., { reveal: true })`: a `+` pick, an artifact badge or toast
   click, a script or dev-server run, the palette) open it. **An agent's push never opens it over the chat** (ruling on
   the review of PR #2677): `dev3 show-artifact` fronts the tab in the closed drawer and puts a dot on the Show pill

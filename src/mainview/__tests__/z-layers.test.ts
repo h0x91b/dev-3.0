@@ -106,6 +106,13 @@ describe("renderer z-index scale", () => {
 		expect(stray).toEqual([]);
 	});
 
+	it("keeps the app's UI-kit overlays between the chat layers and the lowest dialog layer", () => {
+		const bridge = readFileSync(join(ROOT, "ui-kit/bridge.css"), "utf8");
+		const overlay = Number(bridge.match(/--dev3-z-overlay:\s*(\d+)\s*;/)?.[1]);
+		expect(overlay).toBeGreaterThan(30); // ChatSearch
+		expect(overlay).toBeLessThan(50);
+	});
+
 	it("pins exactly which surfaces stack above the toasts", () => {
 		const above: Record<string, number[]> = {};
 		for (const h of hits) if (h.value > Z_LAYER.toast) (above[h.file] ??= []).push(h.value);

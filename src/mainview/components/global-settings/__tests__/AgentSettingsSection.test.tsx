@@ -10,6 +10,7 @@ import { DEV3_AGENT, withDev3Agent } from "../../../../shared/dev3-agent";
 vi.mock("../../../rpc", () => ({
 	api: {
 		request: {
+			getCoordinatorDev3Block: vi.fn().mockResolvedValue(null),
 			checkAgentAvailability: vi.fn(() => Promise.resolve([])),
 			setAgentBinaryPath: vi.fn(() => Promise.resolve()),
 			clearAgentBinaryPath: vi.fn(() => Promise.resolve()),
@@ -23,7 +24,6 @@ vi.mock("../../../rpc", () => ({
 			toggleFavoriteAgent: vi.fn(() => Promise.resolve({})),
 			// The preset editor asks for the model catalog; an empty one keeps the
 			// roles block hidden, which is this suite's subject.
-			getAppVersion: vi.fn(() => Promise.resolve({ version: "1", channel: "stable", buildChannel: "dev", leanProtocolForcedByEnv: false })),
 			modelCatalogGet: vi.fn(() => Promise.resolve({ providers: [], models: [] })),
 		},
 	},
@@ -67,7 +67,6 @@ function renderSection(claudePatch: Partial<CodingAgent> = {}, onAgentsChange = 
 				onDefaultConfigChange={vi.fn()}
 				onCoordinatorDefaultChange={vi.fn()}
 				onGlobalSettingsChange={vi.fn()}
-				onLeanProtocolToggle={vi.fn()}
 			/>
 		</I18nProvider>,
 	);
@@ -200,7 +199,6 @@ describe("AgentSettingsSection — per-agent provider selector", () => {
 					onDefaultConfigChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
-					onLeanProtocolToggle={vi.fn()}
 					/>
 			</I18nProvider>,
 		);
@@ -294,7 +292,6 @@ describe("AgentSettingsSection — preset library", () => {
 					onDefaultConfigChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
-					onLeanProtocolToggle={vi.fn()}
 					/>
 			</I18nProvider>,
 		);
@@ -386,7 +383,6 @@ describe("AgentSettingsSection — preset library", () => {
 					onDefaultConfigChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
-					onLeanProtocolToggle={vi.fn()}
 					/>
 			</I18nProvider>,
 		);
@@ -416,7 +412,6 @@ describe("AgentSettingsSection — preset library", () => {
 					onDefaultConfigChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
-					onLeanProtocolToggle={vi.fn()}
 					/>
 			</I18nProvider>,
 		);
@@ -596,7 +591,6 @@ describe("a deep-link that names one preset", () => {
 					onDefaultConfigChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
-					onLeanProtocolToggle={vi.fn()}
 						focusPreset={{ agentId: claude.id, configId: target.id }}
 					onFocusPresetHandled={onHandled}
 				/>
@@ -627,7 +621,6 @@ describe("a deep-link that names one preset", () => {
 					onDefaultConfigChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
-					onLeanProtocolToggle={vi.fn()}
 						focusPreset={{ agentId: claude.id, configId: target.id }}
 					onFocusPresetHandled={onHandled}
 				/>
@@ -650,7 +643,6 @@ describe("a deep-link that names one preset", () => {
 					onDefaultConfigChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
-					onLeanProtocolToggle={vi.fn()}
 						focusPreset={{ agentId: claude.id, configId: "deleted-long-ago" }}
 					onFocusPresetHandled={onHandled}
 				/>
@@ -720,53 +712,8 @@ describe("AgentSettingsSection — custom executable path", () => {
 	});
 });
 
-describe("AgentSettingsSection - lean protocol toggle", () => {
-	function renderLean(settings: Partial<GlobalSettings>, onToggle = vi.fn()) {
-		render(
-			<I18nProvider>
-				<AgentSettingsSection
-					t={identityT as never}
-					agents={DEFAULT_AGENTS}
-					globalSettings={{ ...baseSettings, ...settings }}
-					onAgentsChange={vi.fn()}
-					onDefaultAgentChange={vi.fn()}
-					onDefaultConfigChange={vi.fn()}
-					onCoordinatorDefaultChange={vi.fn()}
-					onGlobalSettingsChange={vi.fn()}
-					onLeanProtocolToggle={onToggle}
-					/>
-			</I18nProvider>,
-		);
-		return onToggle;
-	}
-
-	it("is off by default and turns on through the callback", async () => {
-		const onToggle = renderLean({});
-		const toggle = screen.getByRole("switch", { name: "settings.leanAgentProtocol" });
-		expect(toggle.getAttribute("aria-checked")).toBe("false");
-		await userEvent.setup().click(toggle);
-		expect(onToggle).toHaveBeenCalledWith(true);
-	});
-
-	it("shows on when the setting is true", () => {
-		renderLean({ leanAgentProtocol: true });
-		expect(screen.getByRole("switch", { name: "settings.leanAgentProtocol" }).getAttribute("aria-checked")).toBe("true");
-	});
-
-	it("locks on with a hint when the environment forces it", async () => {
-		vi.mocked(api.request.getAppVersion).mockResolvedValueOnce({
-			version: "1", channel: "stable", buildChannel: "dev", leanProtocolForcedByEnv: true,
-		} as never);
-		renderLean({});
-		await screen.findByText("settings.leanAgentProtocolEnvHint");
-		const toggle = screen.getByRole("switch", { name: "settings.leanAgentProtocol" }) as HTMLElement;
-		expect(toggle.getAttribute("aria-checked")).toBe("true");
-		expect(toggle.tabIndex).toBe(-1);
-	});
-});
-
 describe("AgentSettingsSection — dev3", () => {
-	it("offers dev3 as the default agent but keeps it out of the preset library and the coordinator pick", async () => {
+	it("offers dev3 as the default agent but keeps it out of the preset library", async () => {
 		const user = userEvent.setup();
 		const onAgentsChange = vi.fn();
 		render(
@@ -780,7 +727,6 @@ describe("AgentSettingsSection — dev3", () => {
 					onDefaultConfigChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
-					onLeanProtocolToggle={vi.fn()}
 					/>
 			</I18nProvider>,
 		);
@@ -793,11 +739,50 @@ describe("AgentSettingsSection — dev3", () => {
 		const libraryOptions = Array.from(document.querySelectorAll("[role=option]")).map((o) => o.textContent?.trim());
 		expect(libraryOptions.length).toBeGreaterThan(0);
 		expect(libraryOptions).not.toContain(DEV3_AGENT.name);
-		await user.keyboard("{Escape}");
+	});
 
-		await user.click(document.getElementById("coordinator-agent-harness") as HTMLElement);
-		const coordinatorOptions = Array.from(document.querySelectorAll("[role=option]")).map((o) => o.textContent?.trim() ?? "");
-		expect(coordinatorOptions.some((o) => o.startsWith("dev3"))).toBe(false);
+	const renderCoordinator = (settings: Partial<GlobalSettings>, on = true) => {
+		const onCoordinatorDefaultChange = vi.fn();
+		render(
+			<I18nProvider>
+				<AgentSettingsSection
+					t={identityT as never}
+					agents={on ? withDev3Agent(DEFAULT_AGENTS) : DEFAULT_AGENTS}
+					globalSettings={{ ...baseSettings, experimentalOwnHarness: on, ...settings }}
+					onAgentsChange={vi.fn()}
+					onDefaultAgentChange={vi.fn()}
+					onDefaultConfigChange={vi.fn()}
+					onCoordinatorDefaultChange={onCoordinatorDefaultChange}
+					onGlobalSettingsChange={vi.fn()}
+				/>
+			</I18nProvider>,
+		);
+		return { onCoordinatorDefaultChange, harness: () => document.getElementById("coordinator-agent-harness") as HTMLElement };
+	};
+
+	it("starts coordinators on dev3 in Bypass, stock Claude saved earlier included, and offers every harness", async () => {
+		const user = userEvent.setup();
+		const { harness, onCoordinatorDefaultChange } = renderCoordinator({ coordinatorAgentId: "builtin-claude", coordinatorConfigId: "claude-auto-opus56-medium" });
+		expect(harness().textContent).toContain(DEV3_AGENT.name);
+		expect(document.getElementById("coordinator-agent-mode")?.textContent).toContain("Bypass permissions");
+		await user.click(harness());
+		await user.click(Array.from(document.querySelectorAll("[role=option]")).find((o) => o.textContent?.startsWith("Codex")) as HTMLElement);
+		expect(onCoordinatorDefaultChange).toHaveBeenCalledWith("builtin-codex", expect.any(String));
+	});
+
+	it("keeps showing dev3 while it cannot start, and names the agent that starts instead", async () => {
+		vi.mocked(api.request.getCoordinatorDev3Block).mockResolvedValueOnce("no-account");
+		const { harness } = renderCoordinator({});
+		expect(await screen.findByTestId("coordinator-agent-dev3-blocked")).toHaveTextContent("settings.coordinatorDev3NoAccount");
+		expect(harness().textContent).toContain(DEV3_AGENT.name);
+	});
+
+	it("with dev3 off, shows the terminal fallback, and says so only for a dev3 pick", async () => {
+		const { harness } = renderCoordinator({ coordinatorAgentId: "builtin-codex", coordinatorConfigId: "codex-default", coordinatorLaunchAgentId: DEV3_AGENT.id }, false);
+		expect(harness().textContent).toContain("Codex");
+		expect(screen.getByTestId("coordinator-agent-dev3-off")).toBeInTheDocument();
+		await userEvent.setup().click(harness());
+		expect(Array.from(document.querySelectorAll("[role=option]")).some((o) => o.textContent?.startsWith("dev3"))).toBe(false);
 	});
 });
 
@@ -813,7 +798,6 @@ describe("AgentSettingsSection — dev3", () => {
 					onDefaultConfigChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
-					onLeanProtocolToggle={vi.fn()}
 					/>
 			</I18nProvider>,
 		);
@@ -853,12 +837,22 @@ describe("AgentSettingsSection — dev3 Agent's own settings live elsewhere", ()
 					onDefaultConfigChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
-					onLeanProtocolToggle={vi.fn()}
 				/>
 			</I18nProvider>,
 		);
 		expect(document.getElementById("settings-entry-default-agent")).not.toBeNull();
 		expect(screen.queryByRole("radiogroup", { name: "settings.harnessResponseStyle" })).toBeNull();
 		expect(document.getElementById("settings-entry-harness-response-style")).toBeNull();
+	});
+});
+
+describe("AgentSettingsSection — superseded models", () => {
+	it("leaves their presets out of the library, but a search still finds them", async () => {
+		const user = userEvent.setup();
+		renderSection();
+		expect(presetRow("claude-auto-opus55-medium")).toBeTruthy();
+		expect(presetRow("claude-auto-opus5-xhigh")).toBeNull();
+		await user.type(screen.getByLabelText("settings.presetSearchLabel"), "Opus 5, X-High");
+		expect(presetRow("claude-auto-opus5-xhigh")).toBeTruthy();
 	});
 });

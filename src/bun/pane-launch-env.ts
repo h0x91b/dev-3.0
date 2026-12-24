@@ -18,7 +18,7 @@ const BASE_ENV_PREFIXES = ["DEV3_", "BUN_", "LC_", "XDG_", "XPC_", "__CF", "GDK_
 /**
  * The DEV3_ keys that describe the app instance rather than the pane that started it, so a tmux
  * server or native host the app starts may keep them. Every other DEV3_ key is per-task or
- * per-pane wiring (task identity, ports, artifact template, dev server, lean protocol, pane id):
+ * per-pane wiring (task identity, ports, artifact template, dev server, pane id):
  * an allowlist, so a key a pane builder adds later is dropped without a change here.
  */
 const APP_GLOBAL_DEV3_KEYS = new Set([

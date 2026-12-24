@@ -7,6 +7,7 @@ import {
 	normalizeTaskArg,
 	parseTaskHandle,
 	parseRefUri,
+	plainRefs,
 	projectMatchesQualifier,
 	qualifyEditedRefsFor,
 	qualifyRefsFor,
@@ -160,6 +161,13 @@ describe("parseTaskHandle", () => {
 		expect(parseTaskHandle("pr:60")).toBeNull();
 		expect(parseTaskHandle("seq:/60")).toBeNull();
 		expect(parseTaskHandle("a1c9fe4e")).toBeNull();
+	});
+});
+
+describe("plainRefs", () => {
+	it("drops only the brackets around a reference", () => {
+		expect(plainRefs("<seq:7>, <PR:a1c9fe4e/8> and seq:9, not <b>seq</b> <seq:0>")).toBe("seq:7, pr:a1c9fe4e/8 and seq:9, not <b>seq</b> <seq:0>");
+		expect(plainRefs("nothing here")).toBe("nothing here");
 	});
 });
 

@@ -9,6 +9,7 @@ import { sendRequest } from "../socket-client";
 import { installRemoteService, parseHostFlag, uninstallRemoteService } from "./remote-service";
 import { STATIC_CODE_PUBLIC_TUNNEL_WARNING, shouldWarnAboutPublicTunnel } from "../remote-static-code-notice";
 import { CLI_EXIT_CODE_APP_NOT_RUNNING } from "../../shared/cli-exit-codes";
+import { CARD_MOVE_WAIT_MS } from "../../shared/card-move-wait";
 import { readLogTail } from "../log-tail";
 import { defaultLaunchShellPath, powerShellQuote } from "../../shared/platform-launch";
 import { MIN_REMOTE_STATIC_CODE_LENGTH, remoteStaticCodeError } from "../../shared/remote-static-code";
@@ -22,6 +23,9 @@ import {
 	releaseStartLock,
 } from "../../bun/remote-state";
 import { listenHostError, isScannableAccessUrl } from "../../shared/remote-listen-host";
+
+/** The server may use all of the card-move wait before it exits; past this it is stuck. */
+const STOP_GRACE_MS = CARD_MOVE_WAIT_MS + 5_000;
 
 const REMOTE_HELP = `dev3 remote — run dev-3.0 in headless mode with a browser UI.
 
@@ -689,7 +693,7 @@ async function stopRemote(args: ParsedArgs): Promise<void> {
 	}
 
 	// Wait for graceful exit, then escalate to SIGKILL.
-	const graceMs = Date.now() + 8_000;
+	const graceMs = Date.now() + STOP_GRACE_MS;
 	while (Date.now() < graceMs) {
 		if (!isProcessAlive(state.pid)) {
 			clearRemoteState();
@@ -725,7 +729,7 @@ async function restartRemote(args: ParsedArgs): Promise<void> {
 			}
 			// ESRCH: it died between the liveness check and the signal — fall through.
 		}
-		const graceMs = Date.now() + 8_000;
+		const graceMs = Date.now() + STOP_GRACE_MS;
 		while (Date.now() < graceMs && isProcessAlive(state.pid)) {
 			await delay(200);
 		}

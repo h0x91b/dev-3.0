@@ -1,6 +1,7 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { resolveModelRate, type ModelRate } from "../shared/agent-pricing";
+import type { ModelRate } from "../shared/agent-pricing";
+import { bundledRate, createPricingResolver, type PricingRates } from "./agent-pricing-resolver";
 import { atomicWriteFile } from "./atomic-write";
 import { telemetryOptOutSync } from "./analytics-identity";
 import { DEV3_HOME } from "./paths";
@@ -12,8 +13,7 @@ const MAX_FEED_BYTES = 16 * 1024 * 1024;
 const CATALOG_REVISION = 1;
 const PROVIDERS = ["openai", "anthropic", "google", "openrouter"] as const;
 const RATE_FIELDS = ["input", "output", "cacheRead", "cacheWrite5m", "cacheWrite1h"] as const;
-type Rates = Record<string, ModelRate>;
-interface PricingCache { version: 1; catalogRevision?: number; fetchedAt: number; rates: Rates }
+interface PricingCache { version: 1; catalogRevision?: number; fetchedAt: number; rates: PricingRates }
 
 let cache: PricingCache | null = null;
 let loaded = false;
@@ -39,27 +39,13 @@ function validModelId(value: string): boolean {
 	return /^[a-zA-Z0-9][a-zA-Z0-9._/:\[\]-]{0,199}$/.test(value);
 }
 
-function canonicalNativeId(id: string): string {
-	const legacyClaude = /^claude-(\d+(?:\.\d+)?)-(opus|sonnet|haiku)(?:-(?:thinking|low|medium|high|xhigh|max))*$/.exec(id);
-	if (legacyClaude) return `claude-${legacyClaude[2]}-${legacyClaude[1].replaceAll(".", "-")}`;
-	const claude = /^(?:claude-)?(opus|sonnet|haiku)-(\d+(?:[.-]\d+)?)(?:-(?:thinking|low|medium|high|xhigh|max))*$/.exec(id);
-	if (claude) return `claude-${claude[1]}-${claude[2].replaceAll(".", "-")}`;
-	return id;
-}
-
-function bundledRate(id: string): ModelRate | null {
-	if (!id.includes("/")) return resolveModelRate(canonicalNativeId(id));
-	const prefix = /^(openai|anthropic|google|deepseek|z-ai|qwen|moonshotai)\//.exec(id);
-	return prefix ? resolveModelRate(canonicalNativeId(id.slice(prefix[0].length))) : null;
-}
-
 function readCachedRates(value: unknown): PricingCache | null {
 	const stored = object(value);
 	const rawRates = object(stored?.rates);
 	if (stored?.version !== 1 || typeof stored.fetchedAt !== "number" ||
 		!Number.isFinite(stored.fetchedAt) || stored.fetchedAt < 0) return null;
 	if (!rawRates || (stored.fetchedAt as number) > Date.now() + 5 * 60_000) return null;
-	const rates: Rates = Object.create(null);
+	const rates: PricingRates = Object.create(null);
 	for (const [key, rate] of Object.entries(rawRates)) {
 		if (PROVIDERS.some((provider) => key.startsWith(`${provider}:`)) && validModelId(key) && validRate(rate)) rates[key] = rate;
 	}
@@ -77,10 +63,10 @@ async function loadCache(): Promise<void> {
 	loaded = true;
 }
 
-function feedRates(value: unknown): Rates {
+function feedRates(value: unknown): PricingRates {
 	const feed = object(value);
 	if (!feed) throw new Error("Invalid model pricing feed");
-	const rates: Rates = Object.create(null);
+	const rates: PricingRates = Object.create(null);
 	for (const provider of PROVIDERS) {
 		const models = object(object(feed[provider])?.models);
 		if (!models) continue;
@@ -149,32 +135,22 @@ async function refresh(): Promise<void> {
 	}
 }
 
-function resolveFrom(rates: Rates): (modelId: string) => ModelRate | null {
-	return (modelId) => {
-		const id = modelId.trim().toLowerCase().replace(/\[\d+[km]\]$/, "");
-		const routedId = id.startsWith("openrouter/") ? id.slice("openrouter/".length) : id;
-		const nativePrefix = !id.startsWith("openrouter/") && /^(openai|anthropic|google)\//.exec(id);
-		const nativeId = canonicalNativeId(nativePrefix ? id.slice(nativePrefix[0].length) : id);
-		const rate = id.includes("/")
-			? rates[`openrouter:${routedId}`] ?? (nativePrefix ? rates[`${nativePrefix[1]}:${nativeId}`] : undefined)
-			: rates[`openai:${id}`] ?? rates[`anthropic:${id}`] ?? rates[`google:${id}`]
-				?? rates[`openai:${nativeId}`] ?? rates[`anthropic:${nativeId}`] ?? rates[`google:${nativeId}`];
-		return rate ?? bundledRate(routedId);
-	};
-}
-
 async function ensureCacheLoaded(): Promise<void> {
 	if (loaded) return;
 	loading ??= loadCache().finally(() => { loading = null; });
 	await loading;
 }
 
-/** Return saved prices immediately; refresh future reports without blocking on the network. */
-export async function getPricingResolver(): Promise<(modelId: string) => ModelRate | null> {
+/** Return the saved price table immediately; refresh future reports without blocking on the network. */
+export async function getPricingRates(): Promise<PricingRates> {
 	await ensureCacheLoaded();
 	const rates = cache?.rates ?? {};
 	if (!pending) pending = refresh().finally(() => { pending = null; });
-	return resolveFrom(rates);
+	return rates;
+}
+
+export async function getPricingResolver(): Promise<(modelId: string) => ModelRate | null> {
+	return createPricingResolver(await getPricingRates());
 }
 
 /**
@@ -183,5 +159,5 @@ export async function getPricingResolver(): Promise<(modelId: string) => ModelRa
  */
 export async function describePricing(): Promise<{ fetchedAt: number | null; resolve: (modelId: string) => ModelRate | null }> {
 	await ensureCacheLoaded();
-	return { fetchedAt: cache?.fetchedAt ?? null, resolve: resolveFrom(cache?.rates ?? {}) };
+	return { fetchedAt: cache?.fetchedAt ?? null, resolve: createPricingResolver(cache?.rates ?? {}) };
 }

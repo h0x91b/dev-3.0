@@ -18,10 +18,12 @@ const DEFAULT_WIDTH = 560;
 const MIN_WIDTH = 360;
 /** A dev3 task's dock until the user sizes it: compact on every monitor, the chat takes the rest. */
 export const DEV3_AUTO_WIDTH = 400;
-/** A dev3 dock never squeezes the chat under this, whatever width was saved. */
+/** What a dev3 dock leaves the chat and the resize handle, whatever width was saved. */
 export const DEV3_CHAT_MIN = 560;
 /** A dev3 pane narrower than this shows its dock as a drawer over the chat. */
 export const DEV3_DRAWER_BELOW = 1180;
+/** So does a wider pane when a pinned Explorer leaves less than this: a minimal dock beside a minimal chat. */
+const DEV3_DRAWER_BELOW_FREE = MIN_WIDTH + DEV3_CHAT_MIN;
 /** A pinned panel's column, and the dock width from which it gets one (its column plus room for the tab in front). */
 const PINNED_WIDTH = 380;
 export const PIN_FROM_WIDTH = 900;
@@ -84,10 +86,10 @@ interface TaskDockProps {
 	/** The task's record, for the panels "+" may open; a dev3 task also gets the wider default. */
 	task?: Task;
 	dev3?: boolean;
-	/** A chat sharing a task with a terminal always opens full width, with Session one click away. */
-	chatTab?: boolean;
-	/** The workspace pane's width, 0 before it is measured. A dev3 dock turns into a drawer below 1180 px. */
+	/** The workspace pane's width, 0 before it is measured. Picks a dev3 dock's column or drawer, together with `explorerWidth`. */
 	paneWidth?: number;
+	/** The part of the pane a pinned Explorer on screen takes: a dev3 dock shares only the rest with the chat. */
+	explorerWidth?: number;
 }
 
 /** The widest a dock may be in a pane `total` px wide; a dev3 dock also leaves the chat `DEV3_CHAT_MIN`. */
@@ -110,11 +112,12 @@ export function dev3DockWidth(chosen: number | null, total: number): number {
  * panel itself: it publishes the body as the task's seat, and `TaskPanelInstances`
  * moves the open panels into it.
  */
-export default function TaskDock({ taskId, covered, canDock, task, dev3 = false, chatTab = false, paneWidth = 0 }: TaskDockProps) {
+export default function TaskDock({ taskId, covered, canDock, task, dev3 = false, paneWidth = 0, explorerWidth = 0 }: TaskDockProps) {
 	const t = useT();
 	const dock = useTaskDock(taskId);
 	const hidden = useTaskDockHidden();
-	const drawer = chatTab || (dev3 && paneWidth > 0 && paneWidth < DEV3_DRAWER_BELOW);
+	const taken = dev3 ? explorerWidth : 0;
+	const drawer = dev3 && paneWidth > 0 && (paneWidth < DEV3_DRAWER_BELOW || paneWidth - taken < DEV3_DRAWER_BELOW_FREE);
 	const drawerOpen = useSyncExternalStore(subscribeTaskDocks, () => isTaskDockDrawerOpen(taskId));
 	const away = drawer ? !drawerOpen : hidden;
 	const registry = getTaskPanelsRegistry();
@@ -128,15 +131,15 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 	const [width, setWidth] = useState(() => storedWidth(widthKey) ?? DEFAULT_WIDTH);
 	const userSized = useRef(false);
 	// A terminal task's dock keeps `width` fitted to the pane; a dev3 one fits it here and keeps the user's choice.
-	const paneTotal = paneWidth || window.innerWidth;
+	const paneTotal = (paneWidth || window.innerWidth) - taken;
 	const shown = dev3 ? dev3DockWidth(userSized.current || storedWidth(DEV3_WIDTH_KEY) !== null ? width : null, paneTotal) : width;
 
 	// A wide dev3 dock gives its pinned panel (Session) a column of its own; the strip carries the rest.
 	const pinnedTab = dev3 && !drawer && shown >= PIN_FROM_WIDTH && tabs.length > 1 ? tabs.find((tab) => tab.def.pinned) : undefined;
 	const stripTabs = pinnedTab ? tabs.filter((tab) => tab !== pinnedTab) : tabs;
 	const active = resolveActiveTab(taskId, stripTabs.map((tab) => tab.def.id), dock.active);
-	// A lone panel needs no strip unless it is closable or "+" has more to open: then the strip carries them.
-	const showStrip = chatTab || stripTabs.length > 1 || stripTabs.some((tab) => tab.def.closable !== false) || addable.length > 0;
+	// A lone panel needs no strip unless it is closable or "+" has more to open. A dev3 dock always has one: it carries Hide.
+	const showStrip = dev3 || stripTabs.length > 1 || stripTabs.some((tab) => tab.def.closable !== false) || addable.length > 0;
 
 	const [owner] = useState(() => ({}));
 	const [body, setBody] = useState<HTMLDivElement | null>(null);
@@ -171,9 +174,9 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 	}, [width, widthKey, dev3]);
 
 	const clampWidth = useCallback((next: number) => {
-		const total = columnRef.current?.parentElement?.clientWidth || window.innerWidth;
+		const total = (columnRef.current?.parentElement?.clientWidth || window.innerWidth) - taken;
 		return Math.min(maxDockWidth(total, dev3), Math.max(MIN_WIDTH, next));
-	}, [dev3]);
+	}, [dev3, taken]);
 
 	/** Double-click on the handle: the default width back, and for a dev3 task the auto width. */
 	const resetWidth = useCallback(() => {
@@ -392,7 +395,7 @@ export default function TaskDock({ taskId, covered, canDock, task, dev3 = false,
 				aria-orientation="vertical"
 				aria-label={t("taskDock.resize")}
 				aria-valuemin={MIN_WIDTH}
-				aria-valuemax={Math.round(maxDockWidth(columnRef.current?.parentElement?.clientWidth || window.innerWidth, dev3))}
+				aria-valuemax={Math.round(maxDockWidth((columnRef.current?.parentElement?.clientWidth || window.innerWidth) - taken, dev3))}
 				aria-valuenow={Math.round(shown)}
 			>
 				<div className={`h-8 w-[3px] rounded-full transition-colors group-hover:bg-accent group-focus-visible:bg-accent ${resizing ? "bg-accent" : "bg-fg-muted/60"}`} />

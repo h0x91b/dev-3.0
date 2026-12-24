@@ -6,7 +6,9 @@ description: How to test and verify work in the dev-3.0 repo — which vitest co
 # verify-changes — testing and verification in dev-3.0
 
 The verification gates live in `AGENTS.md` and apply whether or not you read this file:
-locally, lint plus the suites your change affects, repeated after a rebase; on GitHub Actions,
+locally, lint plus the suites your change affects, repeated after a rebase only where new `main`
+commits overlap your change (command and exceptions: `docs/agents/delivery.md`, "Opening a PR"),
+with one lint at a time per worktree; on GitHub Actions,
 the full suite green on the PR's head before it merges (auto-merge on an authorized PR is armed
 while it runs). No gate asks for a blanket local run. Everything here is the detail behind them: which runner covers what, how to write a test that fits, and what "enough"
 means.
@@ -22,6 +24,13 @@ processes:
 | `vitest.config.bun.ts` | backend (`src/bun/`) | `bun run test:bun` |
 | `vitest.config.cli.ts` | CLI (`src/cli/`) | `bun run test:cli` |
 
+## The type check
+
+`bun run lint` uses the native TypeScript compiler with a cache in `node_modules/.cache/dev3-lint`:
+seconds, not minutes. CI keeps the classic compiler as the final judge; `CI=1 bun run lint` repeats
+its check, for the rare case where the two disagree. A second lint in the same worktree is safe: it
+shares the running one's result, or replaces it when files changed (the older one exits 1 and says so).
+
 ## Picking the affected suites
 
 The file you edited is the start, not the set:
@@ -30,6 +39,8 @@ The file you edited is the start, not the set:
 2. Siblings and consumers — `git grep -l "<ModuleName>" -- '*.test.ts' '*.test.tsx'`. Search the
    path too when you change a doc, a workflow, a script or a fixture: some tests read it as data.
 3. CI-only files covering it: check the same hits against `test-tiers.ts` and name them by path.
+   A file that takes over 5 s stays with CI unless your change is in its area; name the ones you
+   skipped in your report.
 4. Contract tests, when a shared contract moved (RPC schema, exit codes, on-disk format, prompts).
 
 ```bash
@@ -71,10 +82,33 @@ fast-tier files 1.25x over budget and `ci`-basis entries well under it; `DEV3_TE
 the same audit locally, but a loaded box reads 1.4-1.7x slow, so trust CI's numbers. Changed
 code covered by a CI-only file? Run that file by path — naming it bypasses the tier.
 
-**The machine-wide queue.** Local vitest runs from every agent share one CPU budget (`test-cpu-queue.ts`).
-A run that prints `[dev3 tests] waiting for the machine-wide test CPU budget` is queued behind
-another agent's run, not hung — it starts on its own. Do not work around it with `DEV3_TEST_QUEUE=off`
-unless the holder it names is stuck.
+**The transform cache.** Local runs keep transformed modules in `node_modules/.cache/dev3-vitest`, so the
+second run of a file is two to three times cheaper. CI does not use it. If you suspect it, compare with
+`CI=1 bunx vitest run <path>`.
+
+**Many agents, one machine.** Runs never wait for each other. A local run by path takes at most 4
+workers (`test-workers.ts`); more buys almost no wall time.
+
+**The harness contract suite.** `harness-contract.test.ts` runs its scenarios as separate bun
+processes with real workers, so runs from several agents stack. How many scenarios run at once comes from `resolveContractScenarios()` in
+`test-workers.ts`: locally a quarter of the cores, 2 to 4; on CI three per core.
+`DEV3_TEST_CONTRACT_SCENARIOS=<n>` overrides both. The file takes about 3 minutes at 4, over 10
+on a machine other agents load, and prints nothing meanwhile: run it in the background, and do not
+raise the number to hurry it, because that starves everyone's workers into timeouts.
+
+**Contract scenarios in memory.** `harness/__tests__/in-memory/*.test.ts` run scenarios of the same
+driver inside vitest: the real pi, turn, worker code and conversations, with a worker and a provider
+that are objects (`fixtures/in-memory.ts`). Put a new scenario there unless its claim needs Bun, the
+built chunk, a real socket, or a thread or process that hangs or dies: those stay in
+`harness-contract.test.ts`. They run on Node, so a Bun quirk passes there unseen. Wait for a state,
+never for a fixed time: a dev3 goes on in the background after a turn or an opened chat.
+
+**Code that really waits** (a pause before Enter, a poll for a pane): call `useAutoClock()` from
+`test-auto-clock.ts` in the `describe`. Fake timers then jump to the next due one by themselves, in
+production order, so the test costs no wall time. `startAutoClock()` does it for the rest of one
+test. Time stands still while a file call is pending, so file IO is fine; processes and sockets are
+not. Those, and checks halfway through a wait, take `startManualClock()` and step it with
+`vi.advanceTimersByTimeAsync`.
 
 **Locales in renderer tests.** Renderer tests load only the English dictionary; reading `ru`, `es`
 or `pt-BR` throws `This test reads the "ru" dictionary…`. A test that renders or checks another

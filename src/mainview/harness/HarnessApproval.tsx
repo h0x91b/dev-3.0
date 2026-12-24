@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { HarnessApproval, HarnessApprovalBinding, HarnessApprovalDecision, HarnessBlock } from "../../shared/harness-conversation";
+import { harnessOwnerTaskId } from "../../shared/harness-chats";
+import { TaskRefText } from "../components/TaskRefText";
 import { useLocale, useT } from "../i18n";
 import { clockMinute } from "./StreamRow";
 import { ToolCardChain } from "../harness-slots/tool-renderers";
@@ -10,6 +12,8 @@ interface ApprovalCardProps {
 	onDecide: (binding: HarnessApprovalBinding, run: boolean) => Promise<void>;
 	/** Shown in the decision dock: amber frame, its kind named, its buttons pinned. */
 	docked?: boolean;
+	projectId?: string;
+	taskId?: string;
 }
 
 const EXPIRED_KEY = { head: "harness.approvalExpiredHead", age: "harness.approvalExpiredAge" } as const;
@@ -19,7 +23,7 @@ const EXPIRED_KEY = { head: "harness.approvalExpiredHead", age: "harness.approva
  * neither is pre-focused, and there is no "always allow" (UX plan). Every call shows in full, as it would run
  * (review 2577 W5); a batch that cannot be shown, or that expired, offers no Run at all.
  */
-export function ApprovalCard({ approval, onDecide, docked = false }: ApprovalCardProps) {
+export function ApprovalCard({ approval, onDecide, docked = false, projectId, taskId }: ApprovalCardProps) {
 	const t = useT();
 	const [locale] = useLocale();
 	const [sending, setSending] = useState(false);
@@ -92,7 +96,7 @@ export function ApprovalCard({ approval, onDecide, docked = false }: ApprovalCar
 			)}
 			{approval.subagent && (
 				<p id={subagentId} className="mb-1 text-xs text-fg-3 text-pretty" data-testid="harness-approval-subagent">
-					{t("harness.approvalFromSubagent", { label: approval.subagent.label })}
+					<TaskRefText text={t("harness.approvalFromSubagent", { label: approval.subagent.label })} contextProjectId={projectId} taskId={taskId && harnessOwnerTaskId(taskId)} pathLinks={false} />
 				</p>
 			)}
 			<h4 id={headingId} className={docked ? "text-sm font-semibold text-fg" : "text-xs font-semibold text-fg-3"}>

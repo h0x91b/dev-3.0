@@ -1,5 +1,7 @@
 # Coordinators default to dev3 and migrate in place
 
+> Partly superseded on 2026-12-24 by `decisions/2026/12/24/coordinators-start-on-their-setting.md`: starts without a dialog use dev3 too, and the setting offers it.
+
 > Partly superseded on 2026-12-21 by `decisions/2026/12/21/chat-permissions.md`. New and migrated native coordinators default to Bypass where allowed.
 
 ## Context

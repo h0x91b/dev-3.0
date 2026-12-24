@@ -12,7 +12,7 @@ import {
 	callSummary,
 	CHANGED_AFTER_APPROVAL_REASON,
 	DENIED_BATCH_REASON,
-	DENIED_REASON,
+	DENIED_REASON, INTERRUPTED_REASON,
 	type LiveConfirm,
 	isGatedTool,
 	matchParkedCalls,
@@ -199,6 +199,15 @@ describe("approvalGate with a live confirm (H4b-2b)", () => {
 		]);
 		expect(gate.call("c0")).toBeUndefined();
 		expect(gate.call("c1")).toBeUndefined();
+		expect(gate.parked).toEqual([]);
+		gate.turnStart();
+		expect(gate.abort).not.toHaveBeenCalled();
+	});
+
+	it("blocks a batch the user's message overtook, as neither approved nor refused, and parks nothing", async () => {
+		const gate = load(async () => "interrupted");
+		await gate.assistant(batch);
+		for (const id of ["c0", "c1"]) expect(gate.call(id)).toEqual({ block: true, reason: INTERRUPTED_REASON });
 		expect(gate.parked).toEqual([]);
 		gate.turnStart();
 		expect(gate.abort).not.toHaveBeenCalled();

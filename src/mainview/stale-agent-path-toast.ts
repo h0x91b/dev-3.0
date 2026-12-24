@@ -22,6 +22,7 @@ export function showStaleAgentPathToast(detail: StaleAgentPathDetail, t: TFuncti
 	};
 	// The path stays out of the message: it names the user's home directory.
 	toast.warning(t("toast.staleAgentPath", { agent: detail.agentName, command: detail.command }), {
+		background: true,
 		source: "settings",
 		durationMs: 15_000,
 		actions: [

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const host = vi.hoisted(() => ({
-	accounts: [] as { id: string; label: string; signedIn: boolean }[],
+	accounts: [] as { id: string; label: string; signedIn: boolean; signIns?: { provider: string; type: string }[] }[],
 	picks: [] as object[],
 	asked: [] as Record<string, unknown>[],
 	released: [] as string[],
@@ -21,7 +21,8 @@ vi.mock("../harness/auto-account", () => ({
 	releaseHarnessAutoReservation: (key: string) => host.released.push(key),
 }));
 
-import { Dev3LaunchAccountError, routeDev3Launch, withRoutedDev3Launch } from "../dev3-launch-accounts";
+import { pickedEarlier } from "../../shared/launch-payment";
+import { Dev3LaunchAccountError, rememberPayments, routeDev3Launch, withRoutedDev3Launch } from "../dev3-launch-accounts";
 import { adoptDev3Launch } from "../lifecycle/default-dev3-launch";
 import type { Task } from "../../shared/types";
 
@@ -63,6 +64,19 @@ describe("a dev3 launch's accounts", () => {
 	it("does not take an unreadable registry for a removed account", async () => {
 		host.unreadable = true;
 		expect((await routeDev3Launch([dev3("a")], {})).variants).toEqual([dev3("a")]);
+	});
+
+	it("keeps with a picked account what pays for it now, also for a launch that waits", async () => {
+		const signedIn = (type: string) => [{ id: "a", label: "A", signedIn: true, signIns: [{ provider: "anthropic", type }] }];
+		host.accounts = signedIn("oauth");
+		const { variants } = await routeDev3Launch([dev3("a")], {});
+		expect(variants).toEqual([{ ...dev3("a"), harnessPayment: { accountId: "a", provider: "anthropic", kind: "subscription", at: expect.any(String) } }]);
+		const [waiting] = rememberPayments([dev3("a")]);
+		host.accounts = signedIn("api_key");
+		expect((await routeDev3Launch([waiting], {})).variants[0].harnessPayment).toMatchObject({ kind: "subscription" });
+		// Scheduled by an older dev3: what paid when it was picked is not known, and today's key is not it.
+		expect((await routeDev3Launch([pickedEarlier(dev3("a"))], {})).variants[0].harnessPayment).toBeNull();
+		expect((await routeDev3Launch([dev3("a")], {})).variants[0].harnessPayment).toMatchObject({ kind: "api" });
 	});
 
 	it("refuses Auto without a model", async () => {

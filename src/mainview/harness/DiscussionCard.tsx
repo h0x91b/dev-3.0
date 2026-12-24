@@ -1,6 +1,8 @@
 import { type KeyboardEvent, type ReactNode, type RefObject, useId, useLayoutEffect, useRef, useState } from "react";
 import { type HarnessDiscussion, type HarnessDiscussionMessage, discussionNeedsRetry, discussionWaits, MAX_DISCUSSION_TEXT_CHARS } from "../../shared/harness-discussions";
 import { type TranslationKey, useLocale, useT } from "../i18n";
+import { harnessOwnerTaskId } from "../../shared/harness-chats";
+import { TaskRefText } from "../components/TaskRefText";
 import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
 import { HarnessIcon } from "./HarnessIcon";
 import { failureText } from "./provider-failure";
@@ -58,7 +60,7 @@ function Message({ message, projectId, taskId, last, onRetry, busy }: { message:
 					{time && <time dateTime={time.iso} title={time.full} className="ms-1.5 tabular-nums text-fg-3">{time.minute}</time>}
 				</p>
 				{mine ? (
-					<p className="whitespace-pre-wrap font-mono text-sm-plus text-fg [overflow-wrap:anywhere]">{message.text}</p>
+					<p className="whitespace-pre-wrap font-mono text-sm-plus text-fg [overflow-wrap:anywhere]"><TaskRefText text={message.text} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} /></p>
 				) : (
 					<HarnessReplyMarkdown body={message.text} projectId={projectId} taskId={taskId} compact="answer" />
 				)}

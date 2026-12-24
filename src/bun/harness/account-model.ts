@@ -46,15 +46,16 @@ interface RequestAuth {
 }
 
 /**
- * Refuses every model request of a turn's runtime that no subscription pays for. pi reads the sign-in anew for each
+ * Refuses every model request of a turn's runtime that no subscription pays for, on the providers `held` names (all
+ * without it). pi reads the sign-in anew for each
  * request, so one replaced by an API key while the turn runs would pay from its next step on. pi resolves each request's
  * credential here, and `source` names the very one it is about to send: nothing can change in between.
  */
-export function holdToSubscription(runtime: RequestAuth, whose: string): void {
+export function holdToSubscription(runtime: RequestAuth, whose: string, held?: ReadonlySet<string>): void {
 	const resolve = runtime.getAuth.bind(runtime);
 	runtime.getAuth = async (target, overrides) => {
 		const auth = await resolve(target, overrides);
-		if (!auth || typeof target === "string" || (auth.source === "OAuth" && isSubscriptionSignIn(target.provider, "oauth"))) return auth;
+		if (!auth || typeof target === "string" || (held && !held.has(target.provider)) || (auth.source === "OAuth" && isSubscriptionSignIn(target.provider, "oauth"))) return auth;
 		throw new Error(`${whose} on a subscription only, and ${target.provider}/${target.id} is no longer on one on this account: nothing more was sent`);
 	};
 }

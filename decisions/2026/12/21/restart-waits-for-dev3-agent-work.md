@@ -1,3 +1,5 @@
+Partially superseded on 2026-12-23 by `decisions/2026/12/23/manual-restart-parks-agents.md`. While a restart a person asked for waits, no new turn starts, and typing or drafts hold only the restart itself.
+
 Partially superseded on 2026-12-23 by `decisions/2026/12/23/async-subagents.md`. Subagents hold leases of their own, also after their parent's turn ended.
 
 Partially superseded on 2026-12-21 by `decisions/2026/12/21/harness-planned-restart.md`. Active chats can yield their leases at a complete batch boundary.

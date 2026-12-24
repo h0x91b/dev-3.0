@@ -579,6 +579,18 @@ describe("context limits (H10c)", () => {
 		expect(points()?.compactAt).toBeNull();
 	});
 
+	it("gives a 1M Claude its default points on any provider, and the account's own percents where the user set some", () => {
+		const id = signedInAccount();
+		const models = [["anthropic", "claude-opus-5-6", 1_000_000], ["amazon-bedrock", "us.anthropic.claude-opus-5-5", 1_000_000], ["anthropic", "claude-haiku-4-5", 200_000]].map(([provider, model, contextWindow]) => ({ provider: String(provider), id: String(model), contextWindow: Number(contextWindow) }));
+		const listed = () => withContextLimits(models, id, root);
+		const points = { window: 1_000_000, cleanupAt: 550_000, compactAt: 600_000 };
+		expect(listed().map((model) => model.limits)).toEqual([points, points, undefined]);
+		expect(listed()[1].context?.standard).toEqual({ target: 100_000, cleanup: 550_000, compact: 600_000, ceiling: 1_000_000 });
+		writeHarnessContextLimits(id, { soft: 0.7, hard: 0.9 }, root);
+		expect(listed().map((model) => model.limits)).toEqual([undefined, undefined, undefined]);
+		expect(listed()[0].context?.standard).toEqual({ target: 350_000, cleanup: 700_000, compact: 900_000, ceiling: 1_000_000 });
+	});
+
 	it("tells each model what the user's own token limits may reach, and the pi settings they meet", () => {
 		const id = signedInAccount();
 		writeFileSync(join(harnessAccountDir(root, id), "settings.json"), JSON.stringify({ compaction: { modelOverrides: { "openai/sol": { reserveTokens: 50_000 } } } }));
