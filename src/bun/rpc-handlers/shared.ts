@@ -174,6 +174,8 @@ export interface TerminalFocusAttentionPayload {
 	reason: string;
 	/** `questions`: the renderer words the badge itself, `reason` is empty. */
 	kind?: "questions";
+	/** A questions badge raised before its card could move: the badge outlasts updates of a card that still has this `movedAt`. */
+	beforeMoveOf?: string | null;
 }
 
 export interface TerminalFocusImagePayload {

@@ -94,6 +94,8 @@ describe("subagentRequest", () => {
 		summarizeHandoff: "excluded",
 		// The child's own route says who pays, whatever its parent runs on (`routedRequest`).
 		subscriptionOnly: "excluded",
+		// The host's switch for one run: its worker makes the child's own.
+		ended: "excluded",
 		retries: "excluded",
 		resumeEntryId: "excluded",
 		continuation: "excluded",

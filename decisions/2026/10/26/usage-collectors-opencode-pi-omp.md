@@ -1,5 +1,7 @@
 # Usage collectors for OpenCode, pi and Oh My Pi
 
+Partially superseded on 2026-12-24 by `decisions/2026/12/24/usage-history-sqlite-off-main-thread.md`: the per-source JSON files are only imported; new records go to one SQLite file.
+
 ## Context
 
 h0x91b/dev-3.0#2064 left OpenCode, pi, Oh My Pi and custom harnesses outside Productivity Stats after five collectors shipped. Each new collector had to read a documented or verifiable local store, never estimate tokens, and reuse the retained raw-snapshot history.

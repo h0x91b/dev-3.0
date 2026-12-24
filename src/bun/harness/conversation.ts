@@ -60,7 +60,7 @@ import { type Dev3Mode, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnChange } from "./board";
-import { CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, type HarnessConfirmMessage, type HarnessEvent, type HarnessModelInfo, type HarnessSpend, type HarnessStopCause, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnOutcome, type HarnessTurnRequest, METER_CUT, STEER_DELIVERED, USAGE_LIMITS_EVENT } from "./protocol";
+import { CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, type HarnessConfirmMessage, type HarnessEvent, type HarnessModelInfo, type HarnessSpend, type HarnessStopCause, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnOutcome, type HarnessTurnRequest, METER_CUT, STEER_DELIVERED, USAGE_LIMITS_EVENT, WORKER_ANSWERS, WORKER_SILENT } from "./protocol";
 import { appendLedger, conversationGeneration, failedExtensionRun, harnessSessionId, type HarnessParked, type HarnessStoppedBy, type LedgerRecord, type PlannedRestart, latestRun, lastRunHeld, type PromptPiece, pendingApproval, readLedger, newestLedgerPiVersion, runMcpProblems, runStartsBetween, runStarts, runStats, lastRunInterrupted, unsentRun, runStartOf, runAccounts, runRoute } from "./ledger";
 import { ANTHROPIC_PROVIDER } from "./anthropic-catalog";
 import { approvalSummary, argsHash, visibleSummary } from "./approvals";
@@ -97,7 +97,8 @@ import { clipMiddle, clipToolArgs, THINKING_LIMIT, toolProgressTail, toolResultV
 import { readHistoryPage } from "./history-index";
 import { replyTurns, turnMarkdown } from "../../shared/harness-reply-markdown";
 import { type HarnessHistoryPage, type HistoryAnchor, MAX_WINDOW_CHARS, messageChars } from "../../shared/harness-history";
-import { findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript, readHarnessTranscriptFile, TRANSCRIPT_MESSAGE_LIMIT, readHarnessUsage, readStoredToolCalls, readUserMessageImage, readUserMessageText } from "./transcript";
+import { readHarnessUsage } from "./session-usage";
+import { findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript, readHarnessTranscriptFile, TRANSCRIPT_MESSAGE_LIMIT, readStoredToolCalls, readUserMessageImage, readUserMessageText } from "./transcript";
 import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../../shared/harness-history-search";
 import { cancelHistorySearch, searchHistory } from "./history-search";
 import { BUNDLED_PI_SESSION_VERSION, readSessionHeaderVersion, versionRefusal } from "./versions";
@@ -526,7 +527,7 @@ export interface ConversationDeps {
 	push: (event: HarnessConversationEvent) => void;
 	/** The bundled pi's version, or null when this build has no chunk (then nothing is refused up front). */
 	bundledPiVersion: () => string | null;
-	/** Moves the task's card for a turn that started or ended (H4a). */
+	/** Moves the task's card for a turn that started or ended (H4a), in the order it is called for one task. */
 	turnStatus: (ids: TaskIds, change: HarnessTurnChange) => Promise<void>;
 	/** Puts right a card that says a turn runs when none does here or elsewhere. */
 	reconcile: (ids: TaskIds) => Promise<void>;
@@ -643,8 +644,6 @@ export class HarnessConversations {
 	private turns = new Map<string, TaskTurn>();
 	/** The context list being written, by task. */
 	private readonly contextWrites = new Map<string, Promise<HarnessContextManifest | null>>();
-	/** Each task's board moves, chained so they land in the order the turn produced them. */
-	private boardMoves = new Map<string, Promise<void>>();
 	/** Tasks `stopTask` is tearing down: nothing new is queued or sent until `reopen`. */
 	private closing = new Set<string>();
 	/** Queued messages a starting drain already put in its turn, per task: no longer the user's to take back or edit. */
@@ -897,15 +896,11 @@ export class HarnessConversations {
 		return named;
 	}
 
+	/** `move` takes changes in as they come and keeps their order itself: an alert must not wait for an earlier board write. */
 	private board(ids: TaskIds, move: (ids: TaskIds) => Promise<void>): void {
 		// The card's move is the turn's last write: a restart waits for it too.
 		const lease = this.gate.hold(this.workKey(ids.projectId, ids.taskId));
-		const next = (this.boardMoves.get(ids.taskId) ?? Promise.resolve()).then(() => move(ids)).catch(() => {});
-		this.boardMoves.set(ids.taskId, next);
-		void next.then(() => {
-			lease.release();
-			if (this.boardMoves.get(ids.taskId) === next) this.boardMoves.delete(ids.taskId);
-		});
+		void Promise.resolve().then(() => move(ids)).catch(() => {}).then(() => lease.release());
 	}
 
 	/** What the ledger says about turns this view did not see: one cut short, or one a newer dev3 ran. */
@@ -2797,6 +2792,9 @@ export class HarnessConversations {
 				// An edit the agent queued is committed at its step's end, in the file already: the meter shows it now, not at the next reply.
 				entry.stats?.usage.refresh();
 				forgetConversationBoard(task.id);
+			} else if (event.type === WORKER_SILENT || event.type === WORKER_ANSWERS) {
+				entry.stats?.tracker.notResponding(event.type === WORKER_SILENT);
+				entry.stats?.push.now();
 			} else if (event.type === METER_CUT) {
 				entry.stats?.usage.refresh();
 			} else if (event.type === "compaction_start") {

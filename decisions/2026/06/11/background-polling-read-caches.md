@@ -1,5 +1,7 @@
 # 067 — Read caches for background polling hot paths
 
+> Superseded in part on 2026-12-24 by `decisions/2026/12/24/parsed-board-kept-in-memory.md`: the `loadTasks()` cache now also serves mutators, survives saves, hands out frozen nested values and compares bytes where a clock tick could hide a write. The `loadProjects()` cache and the other three stand.
+
 ## Context
 
 A one-hour log audit showed ~8,200 subprocess spawns/hour and 6,400+ full reads of `tasks.json` (1.4 MB for large projects). Main drivers: the 60s merge-detection poller, the renderer's 10-15s status polls, and `gh` auth resolution spawning 3 subprocesses per GitHub call. Repos with a dead remote were re-fetched every poller tick forever because the fetch cooldown was only set on success.

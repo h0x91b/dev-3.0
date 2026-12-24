@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -9,7 +9,7 @@ import {
 	ciOnlyEntry,
 	tierExcludes,
 } from "../../../test-tiers";
-import { auditRequested, auditTierSamples, formatTierAudit } from "../../../test-tier-reporter";
+import TestTierReporter, { auditRequested, auditTierSamples, formatTierAudit, testTierPlugin } from "../../../test-tier-reporter";
 
 const repoRoot = join(import.meta.dirname, "..", "..", "..");
 const suites = ["mainview", "bun", "cli"] as const;
@@ -114,5 +114,14 @@ describe("fast and CI-only test tiers", () => {
 
 	it("stays quiet when the fast tier is within budget", () => {
 		expect(formatTierAudit(auditTierSamples([]))).toEqual([]);
+	});
+
+	it("reports once for a config of several projects, each of which loads the plugin anew", async () => {
+		vi.resetModules();
+		const again = (await import("../../../test-tier-reporter")) as typeof import("../../../test-tier-reporter");
+		expect(again.default).not.toBe(TestTierReporter);
+		const vitest = { config: { reporters: [] as unknown[] } };
+		for (const load of [testTierPlugin, again.testTierPlugin]) load("/repo").configureVitest({ vitest });
+		expect(vitest.config.reporters).toHaveLength(1);
 	});
 });

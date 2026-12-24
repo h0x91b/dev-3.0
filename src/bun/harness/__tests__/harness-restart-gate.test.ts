@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { startManualClock } from "../../../../test-auto-clock";
 import type { HarnessConversationEvent } from "../../../shared/harness-conversation";
 import { harnessTaskDataDir } from "../../../shared/project-storage";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
@@ -261,6 +262,7 @@ describe("app restart waits for dev3 Agent turns", () => {
 	});
 
 	it("someone typing when the last turn ends: no restart yet, a new message still runs, then one restart once quiet", async () => {
+		startManualClock();
 		let typing = false;
 		const gate = new RestartGate({ now: Date.now, stuckMs: 60_000, untilQuiet: () => (typing ? 300 : 0) });
 		const conversations = host(gate);
@@ -282,7 +284,7 @@ describe("app restart waits for dev3 Agent turns", () => {
 		await turnRuns("t1");
 		expect(queued(p1, "t1")).toEqual([]);
 		typing = false;
-		await new Promise((resolve) => setTimeout(resolve, 700));
+		await vi.advanceTimersByTimeAsync(700);
 		expect(updater).not.toHaveBeenCalled();
 
 		running.get("t1")!.finish();
@@ -299,7 +301,7 @@ describe("a restart a person asked for starts no turn while it waits", () => {
 	/** One chat works, the other is idle with a finished turn; a draft somewhere holds the restart. */
 	async function waiting(before?: (conversations: ReturnType<typeof host>) => Promise<void>) {
 		const page = { draft: true };
-		const gate = new RestartGate({ now: Date.now, stuckMs: 60_000, draftsHeld: () => (page.draft ? 1 : 0) });
+		const gate = new RestartGate({ now: Date.now, stuckMs: 60_000, draftRecheckMs: 40, draftsHeld: () => (page.draft ? 1 : 0) });
 		const conversations = host(gate);
 		await before?.(conversations);
 		await conversations.send(p1, t1, "work");
@@ -426,7 +428,7 @@ describe("a restart a person asked for starts no turn while it waits", () => {
 
 	it("a failed update sends what waited once", async () => {
 		const page = { draft: true };
-		const gate = new RestartGate({ now: Date.now, stuckMs: 60_000, draftsHeld: () => (page.draft ? 1 : 0) });
+		const gate = new RestartGate({ now: Date.now, stuckMs: 60_000, draftRecheckMs: 40, draftsHeld: () => (page.draft ? 1 : 0) });
 		const conversations = host(gate);
 		const updater = vi.fn(async (): Promise<{ restarting: boolean }> => { throw new Error("swap failed"); });
 		gate.requestRestart({ source: "update", perform: updater });

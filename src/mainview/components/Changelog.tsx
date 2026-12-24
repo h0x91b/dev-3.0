@@ -293,7 +293,7 @@ function Changelog({ navigate, goBack, canGoBack }: ChangelogProps) {
 		} else {
 			navigate({ screen: "dashboard" });
 		}
-	});
+	}, { popup: false });
 
 	const toggleFilter = useCallback((type: EntryType) => {
 		setActiveTypes((prev) => {

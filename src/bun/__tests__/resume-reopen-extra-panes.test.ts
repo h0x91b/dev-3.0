@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { startAutoClock } from "../../../test-auto-clock";
 import type { PaneSessionEntry, Project, Task } from "../../shared/types";
 
 const restoreWindowSizing = vi.hoisted(() => vi.fn(async () => {}));
@@ -948,6 +949,7 @@ describe("a pending wait ends when the session is torn down or its panes vanish"
 	const wait = { timeoutMs: 60_000, pollMs: 5, maxPollMs: 5 };
 
 	it("tearing the task's terminal down (a restart) cancels the pending wait: no restore, no badge", async () => {
+		startAutoClock();
 		const { resumeTaskSession } = await import("../rpc-handlers/tmux-pty/resume");
 		vi.mocked(tmux.listPanes).mockResolvedValue([setupPane, mainAgentPane("%4")] as never);
 		await reopenExtras([claudeMain, codexExtra], { waitForSetup: true, setupWait: wait });

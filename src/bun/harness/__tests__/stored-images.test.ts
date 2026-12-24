@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { chatImageRef, readChatImages } from "../chat-images";
-import { keepImagesBeside, moveInlineImages, MIN_STORED_CHARS, STORED_IMAGES_DIR } from "../stored-images";
+import { keepImagesBeside, slimStoredSession, MIN_STORED_CHARS, STORED_IMAGES_DIR } from "../stored-images";
 import { readHarnessTranscriptFile, readUserMessageImage, textOf } from "../transcript";
 
 let dir = "";
@@ -126,7 +126,7 @@ describe("a chat's images live beside its session", () => {
 			writeFileSync(file, `${readFileSync(file, "utf8")}{"torn":\n`);
 			const [before, lines] = [JSON.stringify(session.buildSessionContext()), readFileSync(file, "utf8").split("\n")];
 
-			expect(await moveInlineImages(reopen(), dir)).toBe(true);
+			expect(await slimStoredSession(reopen(), dir)).toBe(true);
 			const after = readFileSync(file, "utf8").split("\n");
 			expect(after).toHaveLength(lines.length);
 			expect(after.filter((line, index) => line !== lines[index])).toHaveLength(3);
@@ -134,14 +134,27 @@ describe("a chat's images live beside its session", () => {
 			expect(files()).toHaveLength(2);
 			const again = reopen();
 			expect(JSON.stringify(again.buildSessionContext())).toBe(before);
-			expect(await moveInlineImages(again, dir)).toBe(false);
+			expect(await slimStoredSession(again, dir)).toBe(false);
 			expect(folder()).toEqual([file.slice(dir.length + 1), STORED_IMAGES_DIR].sort());
+		});
+
+		it("drops the copy of its edits a context edit's result kept, old and new, and nothing else of it", async () => {
+			const edited = (toolCallId: string) => ({ role: "toolResult", toolCallId, toolName: "context_edit", content: [{ type: "text", text: "Edited" }], details: { freedTokens: 5, drafts: [{ type: "context_edit", targetId: "a", replacement: null }] }, isError: false, timestamp: 3 }) as never;
+			const session = older();
+			session.appendMessage(edited("c2"));
+			const opened = reopen();
+			expect(await slimStoredSession(opened, dir)).toBe(true);
+			opened.appendMessage(edited("c3"));
+			const again = reopen();
+			const results = again.getEntries().flatMap((entry) => (entry.type === "message" && entry.message.role === "toolResult" && entry.message.toolName === "context_edit" ? [entry.message] : []));
+			expect(results.map(({ toolCallId, details }) => [toolCallId, details])).toEqual(["c2", "c3"].map((id) => [id, { freedTokens: 5, drafts: [] }]));
+			expect(await slimStoredSession(again, dir)).toBe(false);
 		});
 
 		it("appends to the new file after the move", async () => {
 			older();
 			const session = reopen();
-			await moveInlineImages(session, dir);
+			await slimStoredSession(session, dir);
 			session.appendMessage(user(image(png(3))));
 			expect(JSON.stringify(reopen().buildSessionContext())).toBe(JSON.stringify(session.buildSessionContext()));
 			expect(files()).toHaveLength(3);
@@ -153,7 +166,7 @@ describe("a chat's images live beside its session", () => {
 			const opened = reopen();
 			chmodSync(dir, 0o500);
 			try {
-				expect(await moveInlineImages(opened, dir)).toBe(false);
+				expect(await slimStoredSession(opened, dir)).toBe(false);
 			} finally {
 				chmodSync(dir, 0o700);
 			}

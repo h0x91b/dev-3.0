@@ -643,8 +643,11 @@ export interface HarnessUsageLimits {
 	compactAt: number | null;
 }
 
-/** What a running turn is busy with besides its calls: pi compacting the context, or waiting to retry a failed request. */
-export type HarnessTurnPhase = { kind: "compacting" } | { kind: "retrying"; attempt: number; maxAttempts: number; delayMs: number };
+/**
+ * What a running turn is busy with besides its calls: pi compacting the context, or waiting to retry a failed request.
+ * `not-responding`: its worker has been silent for a while; a Stop still works.
+ */
+export type HarnessTurnPhase = { kind: "not-responding" } | { kind: "compacting" } | { kind: "retrying"; attempt: number; maxAttempts: number; delayMs: number };
 
 /** A turn's own numbers: so far while it runs (`turn-stats`, `runningStats`), in total once it ended (`runStats`). */
 export interface HarnessTurnStats {
@@ -810,6 +813,8 @@ export interface HarnessRecovery {
 	nothingRan?: true;
 	/** The message never reached the conversation: dev3 holds it, and it goes with the user's next one. */
 	kept?: true;
+	/** dev3 stopped retrying early: the agent stopped responding twice in a row before it reached the model. */
+	hungTwice?: true;
 }
 
 export interface HarnessConversation {

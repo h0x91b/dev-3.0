@@ -9,6 +9,7 @@
  * Typing and drafts then hold only the restart itself (decisions/2026/12/23/manual-restart-parks-agents.md).
  */
 import { createLogger } from "./logger";
+import { cardMovesPending, cardMovesSettled } from "./pending-card-moves";
 import { chatOfWorkKey, IDLE_RESTART_WAIT, type RestartChat, type RestartConsent, type RestartSource, type RestartWaitState } from "../shared/restart-wait";
 
 const log = createLogger("restart-gate");
@@ -78,6 +79,8 @@ export interface RestartGateClock {
 	untilQuiet?: RestartProbes["untilQuiet"];
 	/** Windows whose unsent chat input holds the restart; those the agreement covers do not count. */
 	draftsHeld?: RestartProbes["draftsHeld"];
+	/** {@link DRAFT_RECHECK_MS} unless given. */
+	draftRecheckMs?: number;
 }
 
 export interface RestartProbes {
@@ -152,7 +155,7 @@ export class RestartGate {
 		this.pauses.add(pause);
 		this.guardTimer ??= setInterval(() => {
 			if (this.pending && !this.pending.parks && !this.sealed && this.holdNow(this.clock.now())) this.thawAll();
-		}, DRAFT_RECHECK_MS);
+		}, this.clock.draftRecheckMs ?? DRAFT_RECHECK_MS);
 		log.info("A dev3 Agent chat paused for the restart", { source: this.pending.source, paused: this.pauses.size });
 		lease.release();
 		return thaw;
@@ -313,7 +316,7 @@ export class RestartGate {
 			this.quietTimer = setTimeout(() => {
 				this.quietTimer = null;
 				this.fireWhenQuiet();
-			}, held.hold === "drafts" ? DRAFT_RECHECK_MS : Math.max(QUIET_RECHECK_MIN_MS, held.waitMs));
+			}, held.hold === "drafts" ? this.clock.draftRecheckMs ?? DRAFT_RECHECK_MS : Math.max(QUIET_RECHECK_MIN_MS, held.waitMs));
 			(this.quietTimer as { unref?: () => void }).unref?.();
 			const pages = held.hold === "drafts" ? held.pages : 0;
 			if (this.holdBy === held.hold && this.heldDrafts === pages) return;
@@ -412,7 +415,7 @@ export const restartGate = new RestartGate();
 
 /**
  * A restart through the gate, for its callers: the result when it ran now, `waiting` when work holds it off (it runs
- * by itself later) or it joined one already pending.
+ * by itself later) or it joined one already pending. Card moves still under way land first.
  */
 export async function restartWhenIdle<T extends { restarting: boolean; message?: string }>(
 	source: RestartSource,
@@ -420,7 +423,11 @@ export async function restartWhenIdle<T extends { restarting: boolean; message?:
 	gate: RestartGate = restartGate,
 	options: { discardDrafts?: boolean } = {},
 ): Promise<{ result: T } | RestartWaitAnswer> {
-	const decision = gate.requestRestart({ source, perform, discardDrafts: options.discardDrafts });
+	const performSettled = async () => {
+		if (cardMovesPending()) await cardMovesSettled();
+		return perform();
+	};
+	const decision = gate.requestRestart({ source, perform: performSettled, discardDrafts: options.discardDrafts });
 	if (decision.state === "now") return { result: await decision.result };
 	const state = gate.state();
 	return { waiting: decision.working, drafts: state.drafts, typing: state.typing, underWay: state.phase === "restarting" };

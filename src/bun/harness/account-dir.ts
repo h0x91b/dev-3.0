@@ -4,7 +4,7 @@
  * Worker-side, no pi import.
  */
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 /** pi's `SettingsStorage`: one scope's file, read and optionally rewritten under its lock. */
@@ -106,6 +106,33 @@ export function createAccountRuntime<R>(runtime: ModelRuntimeFactory<R>, agentDi
 	const refusal = configCommandRefusal(agentDir);
 	if (refusal) return Promise.reject(new AccountFilesRefused(refusal));
 	return runtime.create({ authPath: join(agentDir, "auth.json"), modelsPath: join(agentDir, "models.json"), ...options });
+}
+
+/** pi's own model lists from the network, kept beside `models.json`; pi writes `{}` when it has none. */
+function hasStoredCatalogs(agentDir: string): boolean {
+	return (statSync(join(agentDir, "models-store.json"), { throwIfNoEntry: false })?.size ?? 0) > "{}".length;
+}
+
+/**
+ * `createAccountRuntime` plus the models dev3 adds (`addModels`), without pi's pass over every provider's sign-in: pi
+ * makes one at creation and one more in the background for each `registerProvider`. Nobody is signed in on the result
+ * until the caller's one `getAvailable()`. Never shared or kept: a turn changes its runtime, and the files may change.
+ * Decision: `decisions/2026/12/24/one-sign-in-pass-per-turn.md`.
+ */
+export async function createExtendedRuntime<R extends { refresh(...args: never[]): Promise<{ aborted: boolean; errors: ReadonlyMap<string, Error> }> }>(
+	runtime: ModelRuntimeFactory<R>,
+	agentDir: string,
+	addModels: (runtime: R) => Promise<void> | void,
+): Promise<R> {
+	const created = await createAccountRuntime(runtime, agentDir, { refreshOnCreate: hasStoredCatalogs(agentDir) });
+	const { refresh } = created;
+	created.refresh = async () => ({ aborted: false, errors: new Map() });
+	try {
+		await addModels(created);
+	} finally {
+		created.refresh = refresh;
+	}
+	return created;
 }
 
 /** Where pi found a provider's credential, as `ModelRuntime.getProviderAuthStatus` reports it. */

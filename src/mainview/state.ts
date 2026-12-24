@@ -112,8 +112,10 @@ export interface AppState {
 	 * The part of a task's badge that came from entering User questions: how many
 	 * increments and the worded reason. Taken back off when the task leaves that
 	 * column, so a resumed task does not keep saying it waits for an answer.
+	 * `beforeMoveOf`: raised while the card could not move yet; it holds as long as the card has this `movedAt`.
+	 * Not restored from storage: after a restart no move is on its way.
 	 */
-	questionBells: Map<string, { count: number; reason: string }>;
+	questionBells: Map<string, { count: number; reason: string; beforeMoveOf?: string | null }>;
 	/**
 	 * The part of a badge raised by a pending completion offer, one reason per bell.
 	 * Kept out of storage: the backend replays pending offers on connect.
@@ -396,9 +398,10 @@ export type AppAction =
 	| { type: "removeProject"; projectId: string }
 	| { type: "updateProject"; project: Project }
 	| { type: "setLoading"; loading: boolean }
-	| { type: "addBell"; taskId: string; reason?: string; force?: boolean; source?: "question" | "offer" }
+	| { type: "addBell"; taskId: string; reason?: string; force?: boolean; source?: "question" | "offer"; beforeMoveOf?: string | null }
 	| { type: "clearBell"; taskId: string }
 	| { type: "removeBellReason"; taskId: string; reason: string }
+	| { type: "removeQuestionBell"; taskId: string }
 	| { type: "reconcileRestoredBells"; restored: BellMaps; activeTasks: Task[] }
 	| { type: "setPorts"; taskId: string; ports: PortInfo[] }
 	| { type: "clearPorts"; taskId: string }
@@ -443,15 +446,22 @@ function clearBellForRoute(state: BellMaps, route: Route): BellMaps {
 function dropQuestionBell(state: AppState, task: Task): AppState {
 	const share = state.questionBells.get(task.id);
 	if (!share || task.status === "user-questions") return state;
+	if (share.beforeMoveOf !== undefined && share.beforeMoveOf === (task.movedAt ?? null)) return state;
+	return removeQuestionBell(state, task.id);
+}
+
+function removeQuestionBell(state: AppState, taskId: string): AppState {
+	const share = state.questionBells.get(taskId);
+	if (!share) return state;
 	const bellCounts = new Map(state.bellCounts);
-	const remaining = (bellCounts.get(task.id) ?? 0) - share.count;
-	if (remaining > 0) bellCounts.set(task.id, remaining);
-	else bellCounts.delete(task.id);
+	const remaining = (bellCounts.get(taskId) ?? 0) - share.count;
+	if (remaining > 0) bellCounts.set(taskId, remaining);
+	else bellCounts.delete(taskId);
 	const bellReasons = new Map(state.bellReasons);
-	const reasons = (bellReasons.get(task.id) ?? []).filter((reason) => reason !== share.reason);
-	if (reasons.length > 0) bellReasons.set(task.id, reasons);
-	else bellReasons.delete(task.id);
-	return { ...state, bellCounts, bellReasons, questionBells: withoutKey(state.questionBells, task.id) };
+	const reasons = (bellReasons.get(taskId) ?? []).filter((reason) => reason !== share.reason);
+	if (reasons.length > 0) bellReasons.set(taskId, reasons);
+	else bellReasons.delete(taskId);
+	return { ...state, bellCounts, bellReasons, questionBells: withoutKey(state.questionBells, taskId) };
 }
 
 function normalizeProjectPath(path: string): string {
@@ -783,6 +793,7 @@ function reduceBoard(state: AppState, action: AppAction): AppState {
 				? new Map(state.questionBells).set(action.taskId, {
 					count: (state.questionBells.get(action.taskId)?.count ?? 0) + 1,
 					reason: trimmed,
+					...(action.beforeMoveOf !== undefined ? { beforeMoveOf: action.beforeMoveOf } : {}),
 				})
 				: state.questionBells;
 			const offerBells = action.source === "offer" && trimmed
@@ -802,6 +813,8 @@ function reduceBoard(state: AppState, action: AppAction): AppState {
 		}
 		case "clearBell":
 			return dropBell(state, action.taskId);
+		case "removeQuestionBell":
+			return removeQuestionBell(state, action.taskId);
 		case "removeBellReason": {
 			// Withdraws one bell whose cause went away (an offer answered on another
 			// client), leaving every other bell on the task ringing.

@@ -126,6 +126,8 @@ export interface HarnessTurnRequest {
 	liveConfirmMs?: number;
 	/** What becomes of the batch the last turn parked, as the host decided it after its checks. */
 	decision?: HarnessTurnDecision;
+	/** Set to 1 by the host once it ended the run itself: from then on the run stores nothing and starts no command. */
+	ended?: Int32Array;
 	/** Set on a one-shot subagent's turn (H9): no `ask_user`, no subagents of its own, its role's tools. */
 	subagent?: HarnessSubagentRun;
 	/** A coordinator's primary conversation: the `task_watch` tool, answered by the host, and the attention digest. */
@@ -253,6 +255,9 @@ export interface HarnessSteer {
 
 /** The event a turn emits when pi took steer `steerId` into its conversation, just before that user message's own events. */
 export const STEER_DELIVERED = "steer_delivered";
+/** The host's own events: the worker of this turn has sent nothing for `silentMs`, and it sends again. */
+export const WORKER_SILENT = "dev3_worker_silent";
+export const WORKER_ANSWERS = "dev3_worker_answers";
 /** A call left old meter lines out of its request, and its stamp, in the file by now, says how much they held. */
 export const METER_CUT = "dev3_meter_cut";
 
@@ -345,7 +350,15 @@ export interface HarnessWorkerStats {
 	liveObjects: number;
 }
 
+/** A process one of the worker's turns started; `exited` once it is gone itself, `closed` once nothing holds its output. */
+export interface HarnessCommandNote {
+	pid: number;
+	state: "started" | "exited" | "closed";
+	runId?: string;
+}
+
 export type WorkerToHost =
+	| ({ type: "command" } & HarnessCommandNote)
 	| { type: "batch-complete"; runId: string; leaf: string }
 	| { type: "event"; runId: string; event: HarnessEvent }
 	| { type: "result"; runId: string; result: HarnessTurnResult }
@@ -394,6 +407,8 @@ export interface HarnessWorkerData {
 	quickjsWasmPath?: string;
 	/** The shell credentials pi must not see, for the commands a turn runs (`harnessToolEnv`). */
 	toolEnv?: Record<string, string>;
+	/** How long a synchronous command may hold the thread, normally and while code loads: it ends before its worker would. */
+	syncCommandLimitMs?: { usual: number; loading: number };
 	/** Account env pi alone needs (the AWS SDK reads its files from process.env): kept from the commands a turn runs. */
 	piOnlyEnvKeys?: string[];
 }

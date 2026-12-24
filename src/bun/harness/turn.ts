@@ -7,6 +7,7 @@
  */
 import { completeBatch, dropOldCompactRequest, resumeBatch, validSession } from "./planned-restart";
 import { TurnRetries } from "./retry";
+import { runEnded } from "./worker-command-watch";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
 import { canContinue, CONTINUATION_MESSAGE, sessionStamp } from "./continuation";
 import { appendLedger } from "./ledger";
@@ -31,7 +32,7 @@ import { handoffContext } from "./handoff-context";
 import { accountReplayContext } from "./account-replay";
 import { imageRefusal, imageRefusalContext, IMAGES_LEFT_OUT_TYPE, imagesLeftOutMessage, MAX_IMAGE_RETRIES, untoldImages } from "./image-refusal";
 import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-style";
-import { AccountFilesRefused, createAccountRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
+import { AccountFilesRefused, createExtendedRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { holdToSubscription } from "./account-model";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall } from "../../shared/harness-conversation";
@@ -39,21 +40,22 @@ import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, 
 import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSpend, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
 import { UsageMeter } from "./usage-meter";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
-import { skillLifecycle, SKILLS_EXTENSION, type SkillSessionWriter } from "./skill-lifecycle";
+import { SKILL_RESTORE_TYPE, skillLifecycle, SKILLS_EXTENSION, type SkillSessionWriter } from "./skill-lifecycle";
 import { turnSkills } from "./skill-catalog";
 import { harnessContextFiles, type InstructionSkip, readUserGlobalInstructions, renderUserGlobalInstructions } from "./instruction-files";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
 import { READ_ONLY_ROLES, READ_ONLY_TOOLS, SUBAGENT_EXTENSION, type HarnessSubagentHost, subagentExtension } from "./subagents";
 import { SUBAGENT_ROLES } from "../../shared/harness-subagent-roles";
 import { chatImageNames } from "./chat-images";
-import { keepImagesBeside, moveInlineImages } from "./stored-images";
+import { keepImagesBeside, slimStoredSession } from "./stored-images";
 import { systemSections, systemSectionsExtension, withdrawnProfileExtension } from "./system-sections";
 import { PROFILE_SECTION } from "./system-cut";
 import { loadProfileSection } from "../user-profile-store";
 import { CANCELLED_TOOL_REASON, ToolCallAborts } from "./tool-abort";
 import type { HarnessSteerInterruptOutcome, HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 import { contextManifest, contextSkillItems } from "./context-manifest";
-import { responseStyleInstruction, responseStyleReminder } from "../../shared/harness-response-style";
+import { responseStyleInstruction, responseStyleReminder, responseStyleUsesBlocks } from "../../shared/harness-response-style";
+import { HARNESS_UI_BLOCKS_SKILL_NAME } from "../../shared/harness-ui-blocks-skill";
 import { holdsProfileRecords, profileReminder } from "../../shared/user-profile";
 import { branchForEdit, SUBAGENT_USAGE_KIND, undoUnsentEdit } from "./edit";
 import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-tool";
@@ -455,12 +457,13 @@ export function startHarnessTurn(
 	/** The approved batch dev3 runs ahead of the first request. */
 	let approvedStep: AbortController | null = null;
 	const cancel = new AbortController();
+	const ended = () => runEnded(request.ended);
 	const retries = new TurnRetries(request.retries);
 	let partial = false;
 	let providerError: string | undefined;
 	let imageRetries = 0;
 	const mark = (state: "partial" | "completed" | "failed" | "blocked" | "waiting" | "attempt", attempt?: number, due?: number) => {
-		if (request.checkpoint) appendLedger(request.sessionDir, { type: "recovery", runId: request.runId, at: new Date().toISOString(), state, attempt, due });
+		if (request.checkpoint && !ended()) appendLedger(request.sessionDir, { type: "recovery", runId: request.runId, at: new Date().toISOString(), state, attempt, due });
 	};
 	let mcp: TurnMcp | null = null;
 	let discovery: ToolDiscovery | null = null;
@@ -665,13 +668,14 @@ export function startHarnessTurn(
 	const run = async (): Promise<void> => {
 		let modelRuntime: Awaited<ReturnType<PiModule["ModelRuntime"]["create"]>>;
 		try {
-			modelRuntime = await createAccountRuntime(pi.ModelRuntime, agentDir);
+			modelRuntime = await createExtendedRuntime(pi.ModelRuntime, agentDir, (runtime) => prepareRuntime?.(runtime));
 		} catch (error) {
 			if (!(error instanceof AccountFilesRefused)) throw error;
 			finish("refused", error.message);
 			return;
 		}
-		await prepareRuntime?.(modelRuntime);
+		// Who is signed in, read once. Unread, no provider counts as signed in; pi keeps the reason itself.
+		await modelRuntime.getAvailable().catch(() => {});
 		providerAuth = guardAuth?.(modelRuntime);
 		if (request.summarizeHandoff) {
 			// Never open a session for the retelling. No tool, project code, extension or transcript sees it.
@@ -744,7 +748,7 @@ export function startHarnessTurn(
 			finish("error", `could not create the subagent's session file: ${code}${syscall ? ` (${syscall})` : ""}`);
 			return;
 		}
-		keepImagesBeside(sessionManager, request.sessionDir);
+		keepImagesBeside(sessionManager, request.sessionDir, ended);
 		if (request.planned && (sessionManager.getSessionId() !== request.sessionId || sessionManager.getLeafId() !== request.planned.leaf || !completeBatch(sessionManager))) {
 			finish("error", "The last tool batch could not be verified");
 			return;
@@ -764,7 +768,7 @@ export function startHarnessTurn(
 		// A planned restart and a crash continuation are checked against the very file they were written for.
 		if (existing && !request.planned && !request.continuation) {
 			const opened = sessionManager;
-			await whileLoadingCode(() => moveInlineImages(opened, request.sessionDir));
+			await whileLoadingCode(() => slimStoredSession(opened, request.sessionDir, ended));
 			if (finished) return;
 		}
 		sessionFile = sessionManager.getSessionFile();
@@ -847,7 +851,7 @@ export function startHarnessTurn(
 		const system = systemSections(systemParts);
 		const ledger: RequestLedger = { last: null };
 		// Read on use: the loader resolves the catalog only in `reload` below.
-		const skills = skillLifecycle({ catalog: () => resourceLoader.getSkills().skills, parse: pi.parseFrontmatter, cwd: request.cwd });
+		const skills = skillLifecycle({ always: responseStyleUsesBlocks(request.responseStyle) ? [HARNESS_UI_BLOCKS_SKILL_NAME] : [], catalog: () => resourceLoader.getSkills().skills, parse: pi.parseFrontmatter, cwd: request.cwd });
 		const resourceLoader: InstanceType<PiModule["DefaultResourceLoader"]> = new pi.DefaultResourceLoader({
 			cwd: request.cwd,
 			agentDir,
@@ -1095,6 +1099,12 @@ export function startHarnessTurn(
 			}
 		};
 		const usage = new UsageMeter(onEvent);
+		const payload = session.agent.onPayload;
+		session.agent.onPayload = async (body, model) => {
+			const sent = await payload?.(body, model);
+			usage.requested();
+			return sent;
+		};
 		const response = session.agent.onResponse;
 		session.agent.onResponse = (info, model) => {
 			retries.response(info);
@@ -1125,7 +1135,7 @@ export function startHarnessTurn(
 		let steerPendingPoint = false;
 		let lastLeaf: string | undefined;
 		const checkpointBoundary = () => {
-			if (!request.worktreeIdentity || request.continuation || parked || cancel.signal.aborted) return;
+			if (!request.worktreeIdentity || request.continuation || parked || cancel.signal.aborted || ended()) return;
 			// pi can take early steers before the very first stream delta.
 			if (!pointUser) {
 				const users = sessionManager.getBranch().filter(e => e.type === "message" && e.message.role === "user");
@@ -1147,7 +1157,14 @@ export function startHarnessTurn(
 		stamped = () => {
 			if ((lastLeaf || request.planned?.crashBoundary) && !steerPendingPoint) checkpointBoundary();
 		};
+		/** dev3's own skill text is on its way into the session: pi stores it after its event, so the next one lists it. */
+		let skillsArrive = false;
 		unsubscribe = session.subscribe((event) => {
+			if (skillsArrive && session) {
+				skillsArrive = false;
+				sendSkills(session);
+			}
+			if (event.type === "message_end" && event.message.role === "custom" && event.message.customType === SKILL_RESTORE_TYPE) skillsArrive = true;
 			if (event.type === "agent_start" && session) sendManifest(session);
 			if (event.type === "agent_end") stepping = false;
 			// pi announces a call before it runs its execute: an Abort in between must still reach it.

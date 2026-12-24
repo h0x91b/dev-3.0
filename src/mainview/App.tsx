@@ -874,7 +874,7 @@ function App() {
 		if (isCompletionStripMounted(taskId)) return withdrawBell;
 		const context = subject ? [`#${subject.seqLabel}`, subject.projectName, taskTitle].filter(Boolean).join(" · ") : taskTitle;
 		// The toast asks the bar's own question, so the two never read as different asks.
-		toast.info(reason, { taskId, skipOverflowBell: true, context, onClick: () => openTaskFromNotification(taskId, projectId) });
+		toast.info(reason, { background: true, taskId, skipOverflowBell: true, context, onClick: () => openTaskFromNotification(taskId, projectId) });
 		return withdrawBell;
 	};
 
@@ -1994,7 +1994,7 @@ function App() {
 	useEffect(() => {
 		const onAutoHibernate = (event: Event) => {
 			const { taskId, projectId } = (event as CustomEvent).detail;
-			toast.info(t("task.autoHibernated"), { taskId, projectId });
+			toast.info(t("task.autoHibernated"), { background: true, taskId, projectId });
 		};
 		window.addEventListener("rpc:taskAutoHibernated", onAutoHibernate);
 		return () => window.removeEventListener("rpc:taskAutoHibernated", onAutoHibernate);
@@ -2095,7 +2095,7 @@ function App() {
 	// questions (`kind: "questions"`). Carries a hoverable reason.
 	useEffect(() => {
 		function onCliAttention(e: Event) {
-			const { taskId, projectId, reason, kind, clear, withdraw } = (e as CustomEvent).detail as { taskId: string; projectId?: string; reason: string; kind?: "questions"; clear?: boolean; withdraw?: boolean };
+			const { taskId, projectId, reason, kind, beforeMoveOf, clear, withdraw } = (e as CustomEvent).detail as { taskId: string; projectId?: string; reason: string; kind?: "questions"; beforeMoveOf?: string | null; clear?: boolean; withdraw?: boolean };
 			if (!taskId) return;
 			// Clearing shows nothing, so a silenced project must not keep a stale
 			// badge lit; only raising a badge is gated on display silencing.
@@ -2105,12 +2105,12 @@ function App() {
 			}
 			// Its cause went away (a question closed unanswered): only that bell goes, the others keep ringing.
 			if (withdraw) {
-				dispatch({ type: "removeBellReason", taskId, reason });
+				dispatch(kind === "questions" ? { type: "removeQuestionBell", taskId } : { type: "removeBellReason", taskId, reason });
 				return;
 			}
 			if (isProjectSilencedForDisplay(projectId)) return;
 			dispatch(kind === "questions"
-				? { type: "addBell", taskId, reason: t("kanban.badge.waitingForAnswer"), source: "question" }
+				? { type: "addBell", taskId, reason: t("kanban.badge.waitingForAnswer"), source: "question", beforeMoveOf }
 				: { type: "addBell", taskId, reason: reason ?? "" });
 		}
 		window.addEventListener("rpc:cliAttention", onCliAttention);
@@ -2175,7 +2175,7 @@ function App() {
 					? () => void openToastTask({ taskId, projectId, seq: String(taskSeq ?? ""), title: taskTitle }, { asCard: openAsCard })
 					: undefined;
 			const context = taskToastContext(taskSeq, projectName, taskTitle);
-			toast[level](messageKey ? t(messageKey, messageParams) : message, { durationMs, onClick, context, taskId: taskId ?? undefined });
+			toast[level](messageKey ? t(messageKey, messageParams) : message, { background: true, durationMs, onClick, context, taskId: taskId ?? undefined });
 		}
 		window.addEventListener("rpc:cliToast", onCliToast);
 		return () => window.removeEventListener("rpc:cliToast", onCliToast);
@@ -2226,7 +2226,7 @@ function App() {
 				openEnd: (end) => void openToastTask(end),
 				openTraffic,
 			});
-			toast.agent(message, opts);
+			toast.agent(message, { ...opts, background: true });
 		}
 		window.addEventListener("rpc:agentMessage", onAgentMessage);
 		return () => window.removeEventListener("rpc:agentMessage", onAgentMessage);
@@ -2251,7 +2251,7 @@ function App() {
 					projectName: (id) => projectsRef.current.find((p) => p.id === id)?.name,
 					openEnd: (end) => void openToastTask(end),
 				});
-				toast[variant](message, opts);
+				toast[variant](message, { ...opts, background: true });
 			}
 		});
 		function onClosed(e: Event) {
@@ -2366,6 +2366,7 @@ function App() {
 			// navigates to the owning task and opens the viewer (honoring open-mode).
 			const context = taskToastContext(taskSeq, projectName, taskTitle);
 			toast.info(t.plural(`${noun}.toast`, newCount ?? 1), {
+				background: true,
 				context,
 				onClick: () => {
 					openTaskFromNotification(taskId, projectId);
@@ -2429,6 +2430,7 @@ function App() {
 			}
 			const context = taskToastContext(taskSeq, projectName, taskTitle);
 			toast.info(t.plural("showArtifact.toast", newCount ?? 1), {
+				background: true,
 				context,
 				onClick: () => {
 					// The click navigates to the task first, so the viewer opens docked
@@ -2634,6 +2636,7 @@ function App() {
 					? t(selfCompletion ? "app.selfCompletionAgentEnabled" : "app.selfCompletionAgentDisabled")
 					: t(manualCompletion ? "app.manualCompletionAgentEnabled" : "app.manualCompletionAgentDisabled"),
 				{
+					background: true,
 					taskId,
 					context: taskToastContext(taskSeq, projectName, taskTitle),
 					onClick: () => openTaskFromNotification(taskId, projectId),
@@ -3211,7 +3214,7 @@ function App() {
 			// where the task ended up is what stops a card moving on its own from
 			// reading as "the action did nothing".
 			const copy = columnAgentFailureCopy(payload, (status) => t(statusKey(status)));
-			toast.error(t(copy.key, copy.params), { taskId: payload.taskId, projectId: payload.projectId });
+			toast.error(t(copy.key, copy.params), { background: true, taskId: payload.taskId, projectId: payload.projectId });
 		}
 		window.addEventListener("rpc:columnAgentFailed", onColumnAgentFailed);
 		return () => window.removeEventListener("rpc:columnAgentFailed", onColumnAgentFailed);
@@ -3230,7 +3233,7 @@ function App() {
 		function onBoardCopyFailed(e: Event) {
 			const payload = (e as CustomEvent).detail as AppRPCSchema["bun"]["messages"]["boardCopyFailed"];
 			if (isProjectSilencedForDisplay(payload.projectId)) return;
-			toast.error(t(keys[payload.reason] ?? keys.other, { name: payload.projectName }), { projectId: payload.projectId });
+			toast.error(t(keys[payload.reason] ?? keys.other, { name: payload.projectName }), { background: true, projectId: payload.projectId });
 		}
 		window.addEventListener("rpc:boardCopyFailed", onBoardCopyFailed);
 		return () => window.removeEventListener("rpc:boardCopyFailed", onBoardCopyFailed);
@@ -3247,7 +3250,7 @@ function App() {
 				taskTitle: string;
 				error: string;
 			};
-			toast.error(t("kanban.taskPreparationFailed", { taskTitle, error: preparationFailureMessage(error, t) }), { taskId, projectId });
+			toast.error(t("kanban.taskPreparationFailed", { taskTitle, error: preparationFailureMessage(error, t) }), { background: true, taskId, projectId });
 		}
 		window.addEventListener("rpc:taskPreparationFailed", onTaskPreparationFailed);
 		return () => window.removeEventListener("rpc:taskPreparationFailed", onTaskPreparationFailed);
@@ -3267,7 +3270,7 @@ function App() {
 			const message = caughtUp
 				? t.plural("automations.missedToastCaughtUp", missedCount, { name: automationName })
 				: t.plural("automations.missedToast", missedCount, { name: automationName });
-			toast.warning(message, { projectId, contextDetail: automationName });
+			toast.warning(message, { background: true, projectId, contextDetail: automationName });
 		}
 		window.addEventListener("rpc:automationRunsMissed", onAutomationRunsMissed);
 		return () => window.removeEventListener("rpc:automationRunsMissed", onAutomationRunsMissed);

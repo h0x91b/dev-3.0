@@ -267,7 +267,7 @@ export async function ensureAgentTrust(
 				projectId: origin.task.projectId,
 				projectName: origin.project.name,
 			};
-			agents.ensureClaudeConfigDir(launchEnv, worktreePath, process.platform, target);
+			await agents.ensureClaudeConfigDir(launchEnv, worktreePath, process.platform, target);
 			// A folder refused before the launch never reaches the re-check above: its env carries no pin.
 			if (origin && target && launchEnv) await repoConfig.noticeRefusedProjectClaudeFolder(origin.project, launchEnv, target);
 		}

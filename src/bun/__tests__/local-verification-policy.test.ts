@@ -47,8 +47,12 @@ describe("local verification asks for affected suites, never a blanket run", () 
 	it("still requires lint, affected suites and CI on the PR head", () => {
 		expect(numberedGates).toContain("bun run lint");
 		expect(numberedGates).toMatch(/suites affected by your change/);
-		expect(numberedGates).toMatch(/After every rebase/);
 		expect(numberedGates).toMatch(/Before the PR merges.*GitHub Actions.*current head SHA.*a merge by hand waits for it first/);
+	});
+
+	it("repeats checks after a rebase only on overlap, moved exports included", () => {
+		expect(numberedGates).toMatch(/After every rebase.*not repeated when the new `main` commits touch none of the files/);
+		expect(numberedGates).toMatch(/deletes or renames a file.*changes an export.*rerun `bun run lint`/);
 	});
 
 	it("reaches Claude Code and every other agent through one file", () => {
