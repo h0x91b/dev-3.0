@@ -8,6 +8,7 @@ import { dirname } from "node:path";
 import type { HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import type { HistoryAnchor } from "../../shared/harness-history";
 import { APPROVAL_MESSAGE_TYPE } from "./approvals";
+import { ASK_USER_TOOL } from "./ask-user";
 import { IMAGES_LEFT_OUT_TYPE } from "./image-refusal";
 import { FOLD_ENTRY_TYPE, isBlockFoldRecord, isTopicFoldRecord } from "./context-fold";
 import { headOf, Line, type NewerMarks, parseLine, readBranchLines } from "./transcript";
@@ -19,6 +20,9 @@ const MAX_INDEXED_FILES = 3;
 const PAGE_BYTES = 1_000_000;
 /** Tool and thinking bodies one page carries whole; the rest are shortened, as in the newest messages. */
 const PAGE_BODY_BUDGET = 400_000;
+/** Far enough into a line to reach a tool result's name, past a long call id. */
+const RESULT_HEAD_BYTES = 2048;
+const ASK_USER_RESULT = `"toolName":"${ASK_USER_TOOL}"`;
 
 interface Entry {
 	id: string;
@@ -28,6 +32,8 @@ interface Entry {
 	/** It may show as a message of its own. */
 	shows: boolean;
 	reply: boolean;
+	/** It may hold the human's own words: a user-role message, or the result of an `ask_user` call. */
+	user?: "message" | "answer";
 	/** The entries a context edit or a fold marks. */
 	marks?: { kind: "edit" | "fold"; targets: string[] };
 }
@@ -101,6 +107,8 @@ class SessionIndex {
 			const role = head.role ?? (parsed ?? parseLine(line, true))?.message?.role;
 			entry.reply = role === "assistant";
 			entry.shows = role === "user" || role === "assistant";
+			if (role === "user") entry.user = "message";
+			else if (role === "toolResult" && line.prefix(RESULT_HEAD_BYTES).includes(ASK_USER_RESULT)) entry.user = "answer";
 		} else if (head.type === "compaction") entry.shows = true;
 		else if (head.type === "custom_message") {
 			const type = (parsed ?? parseLine(line, true))?.customType;
@@ -307,6 +315,32 @@ export async function readHistoryPage(path: string, anchor: HistoryAnchor | "tai
 		let target = messages[0]?.id;
 		for (const message of messages) if (index.placeOf(message.id) <= at) target = message.id;
 		return target === undefined ? null : { ...page, target };
+	});
+}
+
+/**
+ * The nearest message before or after a shown one whose stored line `isUsers` accepts, on the active branch; null when
+ * the anchor is not on it. Only user messages and `ask_user` results are read: an answer counts as the message that asked.
+ */
+export async function findUserMessage(path: string, anchor: { before: string } | { after: string }, isUsers: (line: Line) => boolean): Promise<{ target: string | null; more: boolean } | null> {
+	return withIndex(path, async (index, file) => {
+		const step = "after" in anchor ? 1 : -1;
+		const from = index.placeOf("after" in anchor ? anchor.after : anchor.before);
+		if (from < 0) return null;
+		let target: string | null = null;
+		for (let at = from + step; at >= 0 && at < index.branch.length; at += step) {
+			const entry = index.entryAt(at);
+			if (!entry.user) continue;
+			let shown = at;
+			if (entry.user === "answer") while (shown >= 0 && !index.entryAt(shown).reply) shown--;
+			// An answer to the anchor's own question is on screen already.
+			if (shown < 0 || (step > 0 && shown <= from)) continue;
+			const { id } = index.entryAt(shown);
+			if (id === target || !isUsers(await readLine(file, entry))) continue;
+			if (target !== null) return { target, more: true };
+			target = id;
+		}
+		return { target, more: false };
 	});
 }
 

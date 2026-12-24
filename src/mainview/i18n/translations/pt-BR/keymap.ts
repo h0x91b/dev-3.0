@@ -55,6 +55,8 @@ const keymap = {
 	"keymap.shortcut.artifactSearch": "Buscar no artefato HTML em foco",
 	"keymap.shortcut.filePreviewSearch": "Buscar na prévia de arquivo aberta",
 	"keymap.shortcut.harnessChatSearch": "Buscar em todo o chat do dev3 Agent aberto",
+	"keymap.shortcut.harnessPreviousOwnMessage": "Ir para sua mensagem anterior em um chat do dev3 Agent",
+	"keymap.shortcut.harnessNextOwnMessage": "Ir para sua próxima mensagem em um chat do dev3 Agent",
 	"keymap.shortcut.harnessEditLast": "Editar sua última mensagem, ou trazer de volta a última que você colocou na fila (chat do dev3 Agent, caixa de mensagem vazia)",
 	"keymap.shortcut.harnessHistoryPrev": "Trazer uma mensagem sua anterior como cópia editável (chat do dev3 Agent, cursor na primeira linha)",
 	"keymap.shortcut.harnessHistoryNext": "Voltar em direção ao seu rascunho pelas mensagens trazidas (chat do dev3 Agent, cursor na última linha)",

@@ -14,7 +14,7 @@ import { changeSharedBudget, readSharedBudget } from "../harness/context-budget-
 import type { HarnessContextChange } from "../../shared/harness-context-choices";
 import { parseRoleChoices, type SubagentRoleChoices } from "../../shared/harness-subagent-roles";
 import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
-import { HISTORY_PAGE_MESSAGES, type HarnessHistoryPage, type HistoryAnchor, MAX_WINDOW_MESSAGES } from "../../shared/harness-history";
+import { HISTORY_PAGE_MESSAGES, type HarnessHistoryPage, type HarnessUserMessagePlace, type HistoryAnchor, MAX_WINDOW_MESSAGES } from "../../shared/harness-history";
 import { type HarnessHistorySearchParams, MAX_HISTORY_QUERY_CHARS } from "../../shared/harness-history-search";
 import { ACTIVE_STATUSES, type HarnessSkillList, type Project, type Task } from "../../shared/types";
 import * as data from "../data";
@@ -499,6 +499,12 @@ export const harnessConversationHandlers = {
 		const anchor = historyAnchor(params.anchor);
 		if (!anchor || typeof params.sessionId !== "string") return { status: "gone" };
 		return conversations.history(project, task, params.sessionId, anchor, pageSize(params.limit) ?? HISTORY_PAGE_MESSAGES);
+	},
+	async findHarnessUserMessage(params: { projectId: string; taskId: string; sessionId: string; anchor: HistoryAnchor }): Promise<HarnessUserMessagePlace> {
+		const { project, task } = await harnessTask(params);
+		const anchor = historyAnchor(params.anchor);
+		if (!anchor || "around" in anchor || typeof params.sessionId !== "string") return { status: "gone" };
+		return conversations.findUserMessage(project, task, params.sessionId, anchor);
 	},
 	async getHarnessReplyMarkdown(params: { projectId: string; taskId: string; sessionId: string; entryId: string }) {
 		const { project, task } = await harnessTask(params);

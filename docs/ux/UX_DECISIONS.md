@@ -717,3 +717,4 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-24 — `Resolve and remove`: destructive ghost beside Resolve, anchored confirm; off while the agent works on it. Rejected: undo toast, modal. `discussion-resolve-and-remove`.
 2026-12-24 — A dev3 answer's turn line names its profile topics and level; a click opens the scale card. The user chose it over his own "no controls under answers". Rejected: one-click Too simple / Too complex, an always-visible row. `profile-level-label-under-answers`.
 2026-12-24 — Agents rate the user first; the last answer shows the guess open. Rejected: a first-run card, an empty question. `agents-rate-the-user-first`.
+2026-12-24 — dev3 chat: previous/next own message beside `Jump to latest`, in a thin row under the transcript that is always there. Rejected: floating over text, a gutter (discussions live there). `jump-between-own-messages`.

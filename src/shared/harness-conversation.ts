@@ -26,6 +26,8 @@ export interface HarnessToolResult {
 	notRun?: true;
 	/** The question an `ask_user` call asked, as its result names it. */
 	questionId?: string;
+	/** That call waited, and its result is the user's answer. */
+	answered?: true;
 	/** A `subagent` call's child, as a dev3 that ran it inside the call stored it (H9). */
 	subagent?: HarnessSubagentSummary;
 	/** A `subagent` call started this child and returned: its answer arrives later as a `HarnessSubagentPart`. */
