@@ -45,7 +45,7 @@ export function resetUnsolicitedDialogTurn(ms: number = UNSOLICITED_DIALOG_IDLE_
 	waiters.clear();
 	syncHostOptionPoll();
 	queuedAgentRequests.requests = [];
-	queuedAgentRequests.batches = [];
+	queuedAgentRequests.batchRows = [];
 	idleMs = ms;
 }
 
@@ -96,13 +96,13 @@ type QueuedRequest = { id: string; arrivedAt?: number };
 
 /**
  * Agent launch/secret requests queued on this page but not drawn; `App.tsx` keeps
- * `requests` current, `AgentBatchRequestModal` the launch rows of `batches` not on screen.
+ * `requests` current, `AgentBatchRequestModal` `batchRows`, the launch rows of batches not on screen.
  */
-export const queuedAgentRequests: { requests: QueuedRequest[]; batches: QueuedRequest[] } = { requests: [], batches: [] };
+export const queuedAgentRequests: { requests: QueuedRequest[]; batchRows: QueuedRequest[] } = { requests: [], batchRows: [] };
 
 /** The queued ids; with `now`, a launch whose bound from arrival has passed is left out: its CLI gives up soon after. */
 function queuedIds(now?: number): string[] {
-	return [...queuedAgentRequests.requests, ...queuedAgentRequests.batches]
+	return [...queuedAgentRequests.requests, ...queuedAgentRequests.batchRows]
 		.filter(({ arrivedAt }) => now === undefined || arrivedAt === undefined || now - arrivedAt < LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS)
 		.map(({ id }) => id);
 }

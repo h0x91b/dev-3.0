@@ -71,7 +71,7 @@ export function AgentBatchRequestHost({ answer, onApproved, held = false }: {
 
 	// Launch rows still waiting for the turn are held for an active user, like the launch queue.
 	useEffect(() => {
-		queuedAgentRequests.batches = batches
+		queuedAgentRequests.batchRows = batches
 			.filter((b) => !(onScreen && b === current))
 			.flatMap((b) => {
 				const rows = b.rows.filter((r) => r.kind === "launch");
@@ -79,7 +79,7 @@ export function AgentBatchRequestHost({ answer, onApproved, held = false }: {
 				return rows.map((r) => ({ id: r.requestId, arrivedAt }));
 			});
 	}, [batches, current, onScreen]);
-	useEffect(() => () => { queuedAgentRequests.batches = []; }, []);
+	useEffect(() => () => { queuedAgentRequests.batchRows = []; }, []);
 
 	if (!current || !onScreen) return null;
 	// Answering the batch is not work elsewhere; opening a task from it still is (`openTaskBySeq`).

@@ -488,7 +488,7 @@ describe("while a full-screen viewer is open", () => {
 
 	it("keeps queued launch requests from approving themselves unseen, though the user is idle", () => {
 		queuedAgentRequests.requests = [{ id: "launch-1" }];
-		queuedAgentRequests.batches = [{ id: "batch-launch-2" }];
+		queuedAgentRequests.batchRows = [{ id: "batch-launch-2" }];
 		const { rerender } = render(<Viewer />);
 		advance(UNSOLICITED_DIALOG_IDLE_MS * 10);
 		expect(agentRequestsHeldForInput()).toEqual(["launch-1", "batch-launch-2"]);
@@ -859,7 +859,7 @@ describe("a launch request after a held key is released", () => {
 	it("drops launches queued behind a secret from the held list at their own 9 minute bound, under a stuck Option, and keeps the secret", () => {
 		const arrival = Date.now();
 		queuedAgentRequests.requests = [{ id: "secret" }, { id: "launch", arrivedAt: arrival }];
-		queuedAgentRequests.batches = [{ id: "batch-launch", arrivedAt: arrival + 30_000 }];
+		queuedAgentRequests.batchRows = [{ id: "batch-launch", arrivedAt: arrival + 30_000 }];
 		holdOption();
 		render(<Probe id="secret" />);
 		advance(LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS - 1_000);
@@ -883,7 +883,7 @@ describe("a launch request after a held key is released", () => {
 
 	it("lets an older launch's bound release only that launch, not a younger one queued behind it, while the user keeps dictating", () => {
 		const startedAt = Date.now();
-		queuedAgentRequests.requests = [{ id: "a", arrivedAt: startedAt }, { id: "b", arrivedAt: startedAt + 539_000 }];
+		queuedAgentRequests.requests = [{ id: "a", arrivedAt: startedAt }];
 		render(<Probe id="a" boundedWait enabled={false} boundFrom={startedAt} />);
 		const dictateUntil = (elapsed: number) => {
 			while (Date.now() - startedAt < elapsed) {
@@ -893,13 +893,15 @@ describe("a launch request after a held key is released", () => {
 				advance(2_000);
 			}
 		};
-		dictateUntil(LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS - 10_000);
+		dictateUntil(LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS - 1_000);
+		const bArrivedAt = Date.now();
+		queuedAgentRequests.requests = [...queuedAgentRequests.requests, { id: "b", arrivedAt: bArrivedAt }];
 		expect(agentRequestsHeldForInput()).toEqual(["a", "b"]);
 		dictateUntil(LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS + 5_000);
 		expect(agentRequestsHeldForInput()).toEqual(["b"]);
-		dictateUntil(539_000 + LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS - 10_000);
+		dictateUntil(bArrivedAt - startedAt + LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS - 10_000);
 		expect(agentRequestsHeldForInput()).toEqual(["b"]);
-		dictateUntil(539_000 + LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS + 5_000);
+		dictateUntil(bArrivedAt - startedAt + LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS + 5_000);
 		expect(agentRequestsHeldForInput()).toEqual([]);
 	});
 
