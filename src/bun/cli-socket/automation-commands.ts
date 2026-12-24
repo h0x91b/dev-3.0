@@ -1,8 +1,19 @@
 import { addAutomation, deleteAutomation, loadAutomations, updateAutomation } from "../automations-data";
+import { currentDefaultAccount } from "../automation-launch";
+import { refreshAutomationOutcomes } from "../automation-outcomes";
 import * as data from "../data";
+import { DEV3_AGENT_ID, savedDev3Config } from "../../shared/dev3-agent";
+import type { AutomationDraft } from "../../shared/types";
+import { loadSettingsSync } from "../settings";
 import { getPushMessage } from "../rpc-handlers";
 import type { Handler } from "./shared";
 import { findByIdPrefix } from "./task-resolution";
+
+/** `--agent default` is the user's real default agent. A caller here may be an agent, so it never brings a consent to spend an API key. */
+function agentDraft(agentId: string | undefined, configId: string | undefined): Pick<AutomationDraft, "agentId" | "configId" | "defaultAgent" | "defaultAccountId"> {
+	if (!agentId || agentId === "default") return { agentId: null, configId: null, defaultAgent: "launch", defaultAccountId: currentDefaultAccount() };
+	return { agentId, configId: configId ?? (agentId === DEV3_AGENT_ID ? savedDev3Config(loadSettingsSync()) : null) };
+}
 
 export const automationHandlers: Record<string, Handler> = {
 
@@ -10,6 +21,7 @@ export const automationHandlers: Record<string, Handler> = {
 		const projectId = params.projectId as string;
 		if (!projectId) throw new Error("projectId is required");
 		const project = await data.getProject(projectId);
+		await refreshAutomationOutcomes(project);
 		return loadAutomations(project);
 	},
 
@@ -19,6 +31,7 @@ export const automationHandlers: Record<string, Handler> = {
 		if (!projectId) throw new Error("projectId is required");
 		if (!automationId) throw new Error("automationId is required");
 		const project = await data.getProject(projectId);
+		await refreshAutomationOutcomes(project);
 		const automations = await loadAutomations(project);
 		const automation = findByIdPrefix(automations, automationId, "automation");
 		if (!automation) throw new Error(`Automation not found: ${automationId}`);
@@ -34,8 +47,7 @@ export const automationHandlers: Record<string, Handler> = {
 			prompt: params.prompt as string,
 			rrule: params.rrule as string,
 			timezone: params.timezone as string,
-			agentId: (params.agentId as string | undefined) ?? null,
-			configId: (params.configId as string | undefined) ?? null,
+			...agentDraft(params.agentId as string | undefined, params.configId as string | undefined),
 			...(params.enabled !== undefined ? { enabled: Boolean(params.enabled) } : {}),
 			...(params.catchUp !== undefined ? { catchUp: params.catchUp as "skip" | "runOnce" } : {}),
 			...(params.selfCompletion !== undefined ? { selfCompletion: params.selfCompletion === true } : {}),
@@ -54,9 +66,10 @@ export const automationHandlers: Record<string, Handler> = {
 		const automation = findByIdPrefix(automations, automationId, "automation");
 		if (!automation) throw new Error(`Automation not found: ${automationId}`);
 		const updates: Record<string, unknown> = {};
-		for (const key of ["name", "prompt", "rrule", "timezone", "agentId", "configId", "enabled", "catchUp", "selfCompletion"] as const) {
+		for (const key of ["name", "prompt", "rrule", "timezone", "configId", "enabled", "catchUp", "selfCompletion"] as const) {
 			if (params[key] !== undefined) updates[key] = params[key];
 		}
+		if (params.agentId !== undefined) Object.assign(updates, agentDraft(params.agentId as string, params.configId as string | undefined));
 		const updated = await updateAutomation(project, automation.id, updates);
 		getPushMessage()?.("automationsUpdated", { projectId: project.id });
 		return updated;

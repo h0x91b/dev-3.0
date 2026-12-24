@@ -12321,10 +12321,28 @@ describe("createAutomationTask", () => {
 		vi.mocked(data.addTask).mockResolvedValue(created);
 		mockTaskWrites(created);
 
-		await createAutomationTask(project, { id: "auto-1", name: "Nightly", prompt: "Run it", agentId: null, configId: null });
+		await createAutomationTask(project, { id: "auto-1", name: "Nightly", prompt: "Run it" }, { agentId: null, configId: null });
 		expect(vi.mocked(data.addTask).mock.calls[0][3]).toEqual(
 			expect.objectContaining({ automationId: "auto-1", origin: { kind: "automation" } }),
 		);
+	});
+});
+
+describe("createAutomationTask on dev3 Agent", () => {
+	beforeEach(() => vi.clearAllMocks());
+
+	it("creates the task on the settled account, effort and payer", async () => {
+		const { createAutomationTask } = await import("../rpc-handlers/task-lifecycle");
+		const project = makeProject();
+		const created = makeTask({ status: "todo", worktreePath: null });
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.addTask).mockResolvedValue(created);
+		mockTaskWrites(created);
+		const payment = { accountId: "acc-1", kind: "subscription" as const, at: "2026-12-24T09:00:00.000Z" };
+
+		await createAutomationTask(project, { id: "auto-1", name: "Nightly", prompt: "Run it" }, { agentId: "builtin-dev3", configId: "dev3-ask-changes", accountId: "acc-1", harnessThinkingLevel: "high", harnessPayment: payment });
+
+		expect(vi.mocked(data.addTask).mock.calls[0][3]).toEqual(expect.objectContaining({ agentId: "builtin-dev3", configId: "dev3-ask-changes", accountId: "acc-1", harnessThinkingLevel: "high", harnessPayment: payment }));
 	});
 });
 
@@ -12338,7 +12356,7 @@ describe("createAutomationTask self-completion", () => {
 		vi.mocked(data.getProject).mockResolvedValue(project);
 		vi.mocked(data.addTask).mockResolvedValue(created);
 		mockTaskWrites(created);
-		await createAutomationTask(project, { id: "auto-1", name: "Nightly", prompt: "Run it", agentId: null, configId: null, ...automation });
+		await createAutomationTask(project, { id: "auto-1", name: "Nightly", prompt: "Run it", ...automation }, { agentId: null, configId: null });
 		return vi.mocked(data.addTask).mock.calls[0][3];
 	}
 

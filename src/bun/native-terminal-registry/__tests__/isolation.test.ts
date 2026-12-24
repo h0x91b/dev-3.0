@@ -52,7 +52,11 @@ const soakRoot = resolve(sourceRoot, "bun/native-terminal-soak");
 // `startSignature` live only in the session record, and they are what make a pinned pane
 // a strict process identity. It is its own file so the boundary is checkable rather than
 // promised — see the named-import case below.
+// dev3 Agent's background commands (seq 3314) are the eighth: on Windows each command goes into a
+// job object, and this module owns that FFI. One function only, pinned by a case below; it starts
+// no native session and reads no record.
 const SANCTIONED_PRODUCT_CALLERS = [
+	"bun/harness/command-process.ts",
 	"bun/native-host-runtime.ts",
 	"bun/native-pane-identity.ts",
 	"bun/native-task-panes.ts",
@@ -132,6 +136,12 @@ describe("native-session registry isolation", () => {
 			.map((path) => path.slice(sourceRoot.length + 1).replaceAll("\\", "/"))
 			.sort();
 		expect(importers).toEqual(SANCTIONED_PRODUCT_CALLERS);
+	});
+
+	it("lets background commands reach the job object helper and nothing else", () => {
+		const source = readFileSync(resolve(sourceRoot, "bun/harness/command-process.ts"), "utf8");
+		const reaches = source.split("\n").filter((line) => line.includes("native-terminal-registry")).map((line) => line.trim());
+		expect(reaches).toEqual(['const { createWindowsJobFor } = await import("../native-terminal-registry/windows-job");']);
 	});
 
 	// The door may READ a record and describe why one was rejected — nothing else. The

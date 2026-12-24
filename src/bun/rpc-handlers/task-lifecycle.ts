@@ -1423,7 +1423,7 @@ async function openQuickShellInner(): Promise<Task> {
 /**
  * Create the ordinary task an Automation fire produces: description = the
  * stored prompt (the agent's initial prompt), title = the automation name +
- * date, agent = the automation's choice. Preparation (worktree + PTY) runs in
+ * date, agent = `launch`, already settled by `launchAutomation`. Preparation (worktree + PTY) runs in
  * the background — same pipeline as Launch Variants — so the scheduler tick
  * returns fast and the board card shows live progress. Works for git AND
  * virtual (Operations) projects; the lifecycle preparation effect selects the
@@ -1431,12 +1431,16 @@ async function openQuickShellInner(): Promise<Task> {
  */
 export async function createAutomationTask(
 	project: Project,
-	automation: { id: string; name: string; prompt: string; agentId: string | null; configId: string | null; selfCompletion?: boolean },
+	automation: { id: string; name: string; prompt: string; selfCompletion?: boolean },
+	launch: RoutedVariant,
 ): Promise<Task> {
 	const now = new Date();
 	const createdTask = await data.addTask(project, automation.prompt, "todo", {
-		agentId: automation.agentId,
-		configId: automation.configId,
+		agentId: launch.agentId,
+		configId: launch.configId,
+		...(launch.accountId !== undefined ? { accountId: launch.accountId } : {}),
+		...(launch.bedrockProfile !== undefined ? { bedrockProfile: launch.bedrockProfile } : {}),
+		...dev3Choice(launch),
 		automationId: automation.id,
 		origin: { kind: "automation" },
 		customTitle: `${automation.name} · ${now.toISOString().slice(0, 10)}`,
@@ -1453,8 +1457,8 @@ export async function createAutomationTask(
 		preparation: {
 			launch: {
 				label: "automation",
-				agentId: automation.agentId,
-				configId: automation.configId,
+				agentId: launch.agentId,
+				configId: launch.configId,
 			},
 			awaitCompletion: false,
 			publishColumn: true,

@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { startAutoClock } from "../../../../test-auto-clock";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MessageOfferState, MessageOfferView } from "../../../shared/message-offers";
 import { ToolCardChain } from "../../harness-slots/tool-renderers";
@@ -130,6 +131,7 @@ describe("OfferCard", () => {
 	});
 
 	it("re-reads when the recipient moves on, not while it streams", async () => {
+		startAutoClock();
 		render(card());
 		await ready();
 		const event = (kind: string, taskId = "t2") => act(() => void window.dispatchEvent(new CustomEvent("rpc:harnessConversationEvent", { detail: { projectId: "p2", taskId, runId: "r", kind } })));

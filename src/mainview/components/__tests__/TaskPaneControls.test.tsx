@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from "@testing-library/react";
+import { startAutoClock } from "../../../../test-auto-clock";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import TaskPaneControls from "../task-info-panel/TaskPaneControls";
@@ -467,6 +468,7 @@ describe("TaskPaneControls", () => {
 		});
 
 		it("does not offer a choice without two agents", async () => {
+			startAutoClock();
 			vi.mocked(api.request.taskPaneState).mockResolvedValue(TMUX_TWO_PANE);
 			await openMenu();
 			await screen.findByText("Swap Panes").catch(() => null);

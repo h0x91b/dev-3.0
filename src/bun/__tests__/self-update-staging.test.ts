@@ -33,6 +33,7 @@ import {
 	UPDATE_DOWNLOAD_IDLE_TIMEOUT_MS,
 	VIEWS_DIR_AUTO_ENV,
 } from "../self-update";
+import { HTTP_REQUEST_LIMIT, HTTP_REQUEST_LIMIT_ENV } from "../../shared/http-request-limit";
 
 const mockSpawn = vi.mocked(spawn);
 const tempDirs: string[] = [];
@@ -192,6 +193,12 @@ describe("spawnDetached and the inherited views dir", () => {
 		spawnDetached("/bin/true", ["remote", "start"], { DEV3_VIEWS_DIR: "/prev/dist" }, logFile);
 
 		expect(envOfLastSpawn().DEV3_VIEWS_DIR).toBe("/prev/dist");
+	});
+
+	it("starts the new build with the raised HTTP request limit", () => {
+		spawnDetached("/bin/true", ["remote", "start"], {}, logFile);
+
+		expect(envOfLastSpawn()[HTTP_REQUEST_LIMIT_ENV]).toBe(String(HTTP_REQUEST_LIMIT));
 	});
 
 	it("leaves an operator's own views dir alone", () => {

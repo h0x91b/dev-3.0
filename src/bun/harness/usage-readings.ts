@@ -5,7 +5,7 @@
 import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isSubscriptionSignIn } from "../../shared/harness-accounts";
-import { type HarnessUsageReading, mergeUsageWindows, parseUsageWindows } from "../../shared/harness-usage";
+import { type HarnessUsageReading, mergeUsageWindows, parseUsageWindows, spentUntil } from "../../shared/harness-usage";
 import { createLogger } from "../logger";
 import { defaultHarnessAccountsRoot, harnessAccountDir, isRegisteredHarnessAccount, readHarnessSignIns } from "./accounts";
 import type { HarnessEvent } from "./protocol";
@@ -138,4 +138,11 @@ export function _resetUsageReadings(): void {
 	refusals.clear();
 	epochs.clear();
 	signInsChangedAt.clear();
+}
+
+/** Until when a subscription is known to be out, by its last reading or a refusal; null when nothing says so. */
+export function harnessAccountSpentUntil(accountId: string, provider: string, now: number = Date.now()): number | null {
+	const known = readUsageReadings(accountId)[provider];
+	const until = Math.max((known && spentUntil(known, now)) ?? 0, harnessAccountRefusedUntil(accountId, provider, now) ?? 0);
+	return until || null;
 }

@@ -12,7 +12,8 @@ vi.mock("../data", () => ({
 const stopAllHarnessWorkers = vi.hoisted(() => vi.fn(async (_reason: string) => {}));
 vi.mock("../harness/runner", () => ({ stopAllHarnessWorkers }));
 const drainAllHarnessInboxes = vi.hoisted(() => vi.fn((_tasks: readonly Task[]) => {}));
-vi.mock("../rpc-handlers/harness-conversation", () => ({ drainAllHarnessInboxes }));
+vi.mock("../rpc-handlers/harness-conversation", () => ({ drainAllHarnessInboxes, stopHarnessCommands }));
+const stopHarnessCommands = vi.hoisted(() => vi.fn());
 const closeAllHarnessSignIns = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock("../rpc-handlers/harness-accounts", () => ({ closeAllHarnessSignIns }));
 
@@ -35,6 +36,7 @@ beforeEach(() => {
 	stopAllHarnessWorkers.mockClear();
 	drainAllHarnessInboxes.mockClear();
 	closeAllHarnessSignIns.mockClear();
+	stopHarnessCommands.mockClear();
 });
 
 describe("the Own harness switch", () => {
@@ -85,6 +87,7 @@ describe("the Own harness switch", () => {
 		await applyOwnHarnessSetting(false, null);
 		expect(stopAllHarnessWorkers).toHaveBeenCalledTimes(1);
 		expect(closeAllHarnessSignIns).toHaveBeenCalledTimes(1);
+		expect(stopHarnessCommands).toHaveBeenCalledTimes(1);
 	});
 
 	it("sends what waited in the harness inboxes when turned on, and nothing when turned off (review 2574 W1)", async () => {

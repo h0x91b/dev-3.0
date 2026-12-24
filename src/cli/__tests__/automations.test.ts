@@ -123,3 +123,23 @@ describe("automation self-completion", () => {
 		});
 	});
 });
+
+describe("automation history", () => {
+	const run = { id: "r", scheduledFor: "2026-12-24T09:00:00.000Z", firedAt: "2026-12-24T09:00:10.000Z", status: "created", taskId: "task-9000-1" };
+	async function shown(automation: object): Promise<string> {
+		mockSend.mockResolvedValue(okResp({ ...AUTOMATION, agentId: null, configId: null, prompt: "p", runs: [], ...automation }));
+		await handleAutomations("show", args(["automation-1"], { project: "proj-001" }), SOCKET, null);
+		return stdoutSpy.mock.calls.map(([text]: unknown[]) => String(text)).join("");
+	}
+
+	it("says a dev3 Agent run failed, and why", async () => {
+		expect(await shown({ runs: [{ ...run, outcome: { state: "failed", detail: "boom" } }] })).toContain("created task task-900, FAILED: boom");
+	});
+	it("says why a run did not start", async () => {
+		expect(await shown({ runs: [{ ...run, status: "blocked", firedAt: null, taskId: undefined, repeats: 2, block: { reason: "signed-out" } }] })).toContain("not started (2 times in a row): Its dev3 account is signed out.");
+	});
+	it("tells the old default from the real one", async () => {
+		expect(await shown({})).toContain("(terminal default agent)");
+		expect(await shown({ defaultAgent: "launch" })).toContain("(your default agent)");
+	});
+});

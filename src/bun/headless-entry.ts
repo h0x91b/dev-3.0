@@ -35,6 +35,7 @@ import { ensureDev3CliSymlink } from "./cli-self-install";
 import { managedCliWriteAllowed } from "./managed-cli-guard";
 import { applyFullShellEnvToProcess, getUserShell, resolveShellEnv } from "./shell-env";
 import { resetEnvFromDev3Pane } from "./pane-launch-env";
+import { takeHttpRequestLimit } from "../shared/http-request-limit";
 import { startSocketServer, stopSocketServer } from "./cli-socket-server";
 import { startRemoteAccessServer, pushToBrowserClients, getServerPort, getAccessUrl, getStaticCode } from "./remote-access-server";
 import { startTunnel, stopTunnel, isTunnelBinaryAvailable, cloudflaredInstallCommand, getTunnelUrl, retryMainTunnel } from "./cloudflare-tunnel";
@@ -48,6 +49,7 @@ import { VIEWS_DIR_AUTO_ENV } from "./self-update";
 import { configureAgentUsageWorker } from "./agent-usage-scan-runner";
 import { configureHandoffWorker } from "./conversation-handoff-runner";
 import { configureHistorySearchWorker } from "./harness/history-search";
+import { configureCommandThread } from "./harness/command-thread";
 import { configureClonefileWorker } from "./cow-clone";
 import { configureWorktreeCleanupWorker } from "./worktree-cleanup-scheduler";
 import { cardMovesSettled } from "./pending-card-moves";
@@ -82,6 +84,7 @@ process.on("unhandledRejection", (reason) => {
 log.info(`=== dev-3.0 headless starting [${BUILD_TIME}] v${BUILD_VERSION} ===`);
 log.info("All data at", { dir: DEV3_HOME });
 log.info("Log files", { dir: getLogPath() });
+log.info("HTTP requests at once", { limit: takeHttpRequestLimit(process.env) });
 {
 	const removed = resetEnvFromDev3Pane(process.env);
 	if (removed.length > 0) log.info("Started inside a dev3 pane: dropped its launch env", { removed });
@@ -199,6 +202,7 @@ if (headlessViews) {
 	configureWorktreeCleanupWorker(resolve(workersDir, "worktree-cleanup-worker.js"));
 	configureHarnessRuntime(resolve(workersDir, ".."));
 	configureHistorySearchWorker(resolve(workersDir, "harness-search-worker.js"));
+	configureCommandThread(resolve(workersDir, "background-commands-worker.js"));
 	configureAgentUsageWorker(resolve(workersDir, "agent-usage-worker.js"));
 }
 
