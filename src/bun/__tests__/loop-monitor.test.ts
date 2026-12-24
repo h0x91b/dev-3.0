@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+vi.mock("node:os", async (original) => ({ ...(await original<typeof import("node:os")>()), loadavg: () => [75.4, 60, 50] }));
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { warn } = vi.hoisted(() => ({ warn: vi.fn() }));
@@ -12,6 +13,11 @@ const normal = (cpuMs: number): ThreadState => ({ cpuMs, priority: 47, maxPriori
 const napped = (cpuMs: number): ThreadState => ({ cpuMs, priority: 4, maxPriority: 4 });
 
 describe("stallCause", () => {
+	it("counts the partial nap of a hidden window as background", () => {
+		const capped: ThreadState = { cpuMs: 0, priority: 28, maxPriority: 28 };
+		expect(stallCause(1_000, capped, capped)).toBe("background");
+	});
+
 	it("blames background priority when either end of the gap had it", () => {
 		expect(stallCause(85_000, napped(0), napped(200))).toBe("background");
 		expect(stallCause(85_000, napped(0), normal(200)), "the nap ended with the stall").toBe("background");
@@ -56,7 +62,7 @@ describe("startLoopMonitor", () => {
 		await vi.advanceTimersByTimeAsync(250);
 		state = normal(900);
 		await stall(1_000);
-		expect(warn).toHaveBeenCalledExactlyOnceWith("Event loop stall detected", { stallMs: 1_000, tickMs: 250, cause: "busy", threadCpuMs: 900, priority: 47, footprintMb: 463 });
+		expect(warn).toHaveBeenCalledExactlyOnceWith("Event loop stall detected", { stallMs: 1_000, tickMs: 250, cause: "busy", threadCpuMs: 900, priority: 47, maxPriority: 63, load: 75, footprintMb: 463 });
 		expect(probe, "a short stall costs no process").not.toHaveBeenCalled();
 	});
 
