@@ -11,6 +11,7 @@ import type { HarnessImageGenCall, HarnessImageGenReply } from "./image-gen-tool
 import type { HarnessOfferCall, HarnessOfferReply } from "./offer-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
 import type { HarnessSubagentCall, HarnessSubagentReply } from "./subagents";
+import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
 import type { HarnessTaskWatchHostCall, HarnessTaskWatchReply, HarnessTaskWatchTurn } from "./task-watch-tool";
 import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
@@ -321,7 +322,9 @@ export type HostToWorker =
 	/** The host's answer to the turn's `discussion` call `callId`. */
 	| { op: "discussion-reply"; callId: string; reply: HarnessDiscussionReply }
 	/** The host's answer to the turn's `subagent` call `callId`: started, never finished. */
-	| { op: "subagent-reply"; callId: string; reply: HarnessSubagentReply };
+	| { op: "subagent-reply"; callId: string; reply: HarnessSubagentReply }
+	/** The host's answer to the turn's `background-command` call `callId`. */
+	| { op: "background-command-reply"; callId: string; reply: HarnessCommandReply };
 
 /** What a running sign-in shows the user; the provider's own words, relayed as they come. */
 export type HarnessSignInEvent =
@@ -408,7 +411,9 @@ export type WorkerToHost =
 	/** A `reply_in_discussion` call; the host answers with `discussion-reply`. */
 	| { type: "discussion"; runId: string; callId: string; call: HarnessDiscussionCall }
 	/** A `subagent` call: the host starts the child as a run of its own and answers with `subagent-reply`. */
-	| { type: "subagent"; runId: string; callId: string; call: HarnessSubagentCall };
+	| { type: "subagent"; runId: string; callId: string; call: HarnessSubagentCall }
+	/** A `bash` call for the background, or a `background_command` one; the host answers with `background-command-reply`. */
+	| { type: "background-command"; runId: string; callId: string; call: HarnessCommandCall };
 
 export const HEARTBEAT_INTERVAL_MS = 1_000;
 

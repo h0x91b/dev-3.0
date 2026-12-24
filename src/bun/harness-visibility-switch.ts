@@ -42,9 +42,10 @@ export async function applyOwnHarnessSetting(enabled: boolean, push: Push): Prom
 		for (const task of tasks) push?.("taskRemoved", { projectId: task.projectId, taskId: task.id });
 		setOwnHarnessEnabled(false);
 		await pushLaunchAgents(push);
-		// Off means nothing runs: the workers go, and with them every live turn.
+		// Off means nothing runs: the workers go, and with them every live turn and background command.
 		await (await import("./rpc-handlers/harness-accounts")).closeAllHarnessSignIns();
 		await stopAllHarnessWorkers("dev3 Agent was turned off");
+		(await import("./rpc-handlers/harness-conversation")).stopHarnessCommands();
 		return;
 	}
 	setOwnHarnessEnabled(true);

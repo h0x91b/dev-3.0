@@ -33,6 +33,7 @@ import { adoptLegacyQuestion } from "./questions";
 import type { HarnessImageGenHost } from "./image-gen-tool";
 import type { HarnessOfferHost } from "./offer-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
+import type { HarnessCommandCall, HarnessCommandReply } from "./background-bash";
 import type { HarnessSubagentCall, HarnessSubagentReply } from "./subagents";
 import type { HarnessTaskWatchHost } from "./task-watch-tool";
 import type { HarnessResponseStyle } from "../../shared/harness-response-style";
@@ -125,13 +126,15 @@ export interface HarnessTaskTurn {
 	 * What the turn's opening note says about the agent's questions, decided under the lock from the ledger as it is
 	 * then: the notices it tells, and the questions an edit leaves behind. A throw starts nothing.
 	 */
-	question?: (records: LedgerRecord[]) => { note?: HarnessQuestionNote; told?: string[]; dropped?: string[]; droppedDiscussions?: string[]; droppedSubagents?: string[]; spend?: HarnessSpend[] };
+	question?: (records: LedgerRecord[]) => { note?: HarnessQuestionNote; told?: string[]; dropped?: string[]; droppedDiscussions?: string[]; droppedSubagents?: string[]; droppedCommands?: string[]; spend?: HarnessSpend[] };
 	/** The host's answer to the turn's `ask_user` and `withdraw_question` calls. */
 	onAskUser?: (runId: string, call: HarnessAskCall) => Promise<HarnessAskReply>;
 	/** Stores what the turn's `reply_in_discussion` says. */
 	onDiscussion?: (runId: string, call: HarnessDiscussionCall) => Promise<HarnessDiscussionReply>;
 	/** Starts what the turn's `subagent` call asks for, beside it, from the turn's own request. */
 	onSubagent?: (request: HarnessTurnRequest, call: HarnessSubagentCall) => Promise<HarnessSubagentReply>;
+	/** Starts, shows or stops a background command of the chat. */
+	onCommand?: (runId: string, call: HarnessCommandCall) => Promise<HarnessCommandReply>;
 	/** The turn's numbers as it ends: recorded in its `run-end` for the view's turn footer. Awaited before the run-end is written: the caller may read the session once more for the final numbers. */
 	stats?: () => HarnessTurnStats | undefined | Promise<HarnessTurnStats | undefined>;
 	/** Who asked the turn to stop, if anyone: recorded in its `run-end`, the one source of a held queue. */
@@ -297,6 +300,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(question.dropped?.length ? { droppedQuestions: question.dropped } : {}),
 			...(question.droppedDiscussions?.length ? { droppedDiscussions: question.droppedDiscussions } : {}),
 			...(question.droppedSubagents?.length ? { droppedSubagents: question.droppedSubagents } : {}),
+			...(question.droppedCommands?.length ? { droppedCommands: question.droppedCommands } : {}),
 			...(turn.route ? { route: turn.route } : {}),
 			...(turn.modelPicked ? { modelPicked: true as const } : {}),
 			...(turn.subscriptionOnly ? { subscriptionOnly: true as const } : {}),
@@ -398,6 +402,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			turn.onDiscussion ? (call) => turn.onDiscussion!(runId, call) : undefined,
 			turn.onSubagent ? (call) => turn.onSubagent!(request, call) : undefined,
 			imageGen ? (call, signal) => imageGen.call({ runId, worktreePath: turn.task.worktreePath, dir, attachments: request.images ?? [] }, call, signal) : undefined,
+			turn.onCommand ? (call) => turn.onCommand!(runId, call) : undefined,
 		);
 		const delay = retry?.automatic && retry.due ? Math.max(0, retry.due - Date.now()) : 0;
 		const delayed = delay && retry && turn.cancel ? { attempt: retry.attempt, due: retry.due, signal: turn.cancel } : null;

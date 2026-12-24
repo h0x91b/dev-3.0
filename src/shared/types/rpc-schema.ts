@@ -1340,6 +1340,16 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; subagentId?: string };
 				response: { stopped: number };
 			};
+			/** Stops one background command of this chat, or every one; how many it reached (0 when they had ended). */
+			stopHarnessCommand: {
+				params: { taskId: string; projectId: string; commandId?: string };
+				response: { stopped: number };
+			};
+			/** The end of a running background command's output so far; null once it has ended. */
+			getHarnessCommandOutput: {
+				params: { taskId: string; projectId: string; commandId: string };
+				response: { output: string | null };
+			};
 			/** Asks the chat's agent to finish what a failed subagent left; false when it was asked already. */
 			restartHarnessSubagent: {
 				params: { taskId: string; projectId: string; subagentId: string };

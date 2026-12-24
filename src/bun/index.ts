@@ -84,6 +84,7 @@ import { bindThreadScheduling, raiseAppThread } from "./thread-scheduling";
 import { configureAgentUsageWorker } from "./agent-usage-scan-runner";
 import { configureHandoffWorker } from "./conversation-handoff-runner";
 import { configureHistorySearchWorker } from "./harness/history-search";
+import { configureCommandThread } from "./harness/command-thread";
 import { configureClonefileWorker } from "./cow-clone";
 import { configureWorktreeCleanupWorker } from "./worktree-cleanup-scheduler";
 import { configureClipboardImageWorker } from "./clipboard-image-reader";
@@ -479,6 +480,7 @@ configureClipboardImageWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "clip
 configureWorktreeCleanupWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "worktree-cleanup-worker.js"));
 configureHarnessRuntime(resolve(PATHS.VIEWS_FOLDER, ".."));
 configureHistorySearchWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "harness-search-worker.js"));
+configureCommandThread(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "background-commands-worker.js"));
 configureAgentUsageWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "agent-usage-worker.js"));
 configureFreezeDiagnostics({
 	workerPath: resolve(PATHS.VIEWS_FOLDER, "..", "freeze-diagnostics", "worker.ts"),
