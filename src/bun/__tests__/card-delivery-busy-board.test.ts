@@ -17,7 +17,7 @@ vi.mock("../file-lock", async (original) => {
 });
 vi.mock("../turn-attention", () => ({ raiseTurnAttention: vi.fn(async () => {}), withdrawTurnAttention: vi.fn() }));
 vi.mock("../rpc-handlers/harness-conversation", () => ({ drainHarnessInbox: vi.fn(async () => undefined) }));
-// What the lifecycle does with such a move, less its side effects: read, ask the guard, write under the lock.
+// What the lifecycle does with such a move, less its side effects: read, ask the guard, ask it again and write under the lock.
 vi.mock("../rpc-handlers", async () => {
 	const store = await import("../data");
 	return {
@@ -25,7 +25,7 @@ vi.mock("../rpc-handlers", async () => {
 			const project = await store.getProject(params.projectId);
 			const task = await store.getTask(project, params.taskId);
 			if (!guard(task)) return task;
-			return store.updateTask(project, task.id, { status: params.newStatus, ...(params.keepCustomColumn ? {} : { customColumnId: null }) }, { ifStatus: params.ifStatus });
+			return store.updateTask(project, task.id, { status: params.newStatus, ...(params.keepCustomColumn ? {} : { customColumnId: null }) }, { ifStatus: params.ifStatus, stillWanted: guard });
 		}),
 	};
 });

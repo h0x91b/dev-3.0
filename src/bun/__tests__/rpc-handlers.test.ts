@@ -3615,6 +3615,21 @@ describe("handlers.moveTask", () => {
 		await expect(moveTaskIf(move, (fresh) => fresh.status === "review-by-user")).resolves.toMatchObject({ status: "user-questions" });
 	});
 
+	it("asks the guard again under the board's lock, and does nothing more for a move called off there", async () => {
+		const task = makeTask({ status: "review-by-user", worktreePath: "/tmp/wt" });
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		mockTaskWrites(task);
+		let wanted = true;
+		vi.mocked(data.updateTask).mockImplementationOnce(async (_project, _id, _updates, options) => {
+			wanted = false;
+			expect(options?.stillWanted?.(task)).toBe(false);
+			return { ...task };
+		});
+		const move = { taskId: "task-1", projectId: "proj-1", newStatus: "user-questions", ifStatus: "review-by-user" } as const;
+		await expect(moveTaskIf(move, () => wanted)).resolves.toMatchObject({ status: "review-by-user" });
+		expect(data.updateTask).toHaveBeenCalledTimes(1);
+	});
+
 	it("todo → in-progress: creates worktree + PTY", async () => {
 		const project = makeProject();
 		const task = makeTask({ status: "todo", worktreePath: null });

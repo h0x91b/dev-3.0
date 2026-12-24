@@ -14,6 +14,9 @@ all of them in order, each on what the one before left, and writes the file once
 
 - **No change is reported done before the file holds it.** If the write fails, every change of that hold fails.
 - A change that throws fails alone. Its half-made edit is never seen, because tasks are frozen and arrays are copied.
+- A card status that was replaced while its write waited is not written. `updateTask` asks `stillWanted` under the lock.
+  Before, the old status could still land and the card jumped there and back; a queue that is always ready made that
+  common.
 - Every status step is kept: two moves of one card in one write leave two movements.
 - The unsaved board is handed only to the changes of that hold. If the lock goes stale meanwhile (the Mac slept), whoever
   breaks it reads and writes the file, and never leaves a change in a board that somebody else is writing.

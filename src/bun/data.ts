@@ -1341,6 +1341,8 @@ export async function updateTask(
 	options?: {
 		ifStatus?: string;
 		ifStatusNot?: string;
+		/** Asked under the lock, on the card as every write before this one left it. False writes nothing. */
+		stillWanted?: (task: Task) => boolean;
 	},
 ): Promise<Task> {
 	return withSharedTasksWrite(project, async (unsaved) => {
@@ -1348,6 +1350,7 @@ export async function updateTask(
 		const tasks = await rawLoadTasks(project, { strict: true, persistMigrations: true, unsaved });
 		const idx = tasks.findIndex((t) => t.id === taskId);
 		if (idx === -1) throw new Error(`Task not found: ${taskId}`);
+		if (options?.stillWanted && !options.stillWanted(tasks[idx])) return { ...tasks[idx] };
 		const { task: updatedTask, changed } = applyTaskUpdate(tasks, idx, updates, options);
 		if (changed) await rawSaveTasks(project, tasks, unsaved);
 		return updatedTask;

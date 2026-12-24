@@ -70,6 +70,15 @@ describe("changes that wait together", () => {
 		expect(writes.board).toBe(1);
 	});
 
+	it("ask whether a queued change is still wanted on what the one before it left, and skip it if not", async () => {
+		const asked: string[] = [];
+		const move = (status: Task["status"], wanted: boolean) => updateTask(project, IDS[0], { status }, { stillWanted: (task) => (asked.push(task.status), wanted) });
+		const [, skipped] = await Promise.all([move("in-progress", true), move("user-questions", false), move("review-by-user", true)]);
+		expect(asked).toEqual(["todo", "in-progress", "in-progress"]);
+		expect(skipped.status).toBe("in-progress");
+		expect(onDisk()[0].movements?.map(({ to }) => to)).toEqual(["in-progress", "review-by-user"]);
+	});
+
 	it("are reported done only once the file holds them, and nobody reads them before", async () => {
 		let release = () => {};
 		writes.before = () => new Promise((resolve) => { release = resolve; });
