@@ -175,16 +175,31 @@ export function restoreOf(entry: SkillEntry): SkillRestoreDetails | null {
 	return Array.isArray(details?.restored) && Array.isArray(details.told) ? (details as SkillRestoreDetails) : null;
 }
 
-function samePath(path: unknown, skill: CatalogSkill, cwd: string): boolean {
+/** Real paths already looked up for one view: a long chat's reads times a long catalog is tens of thousands of blocking lookups. */
+const realPaths = new WeakMap<SkillView, Map<string, string | null>>();
+
+function realPathIn(view: SkillView, path: string): string | null {
+	let known = realPaths.get(view);
+	if (!known) realPaths.set(view, (known = new Map()));
+	let real = known.get(path);
+	if (real === undefined) {
+		try {
+			real = realpathSync(path);
+		} catch {
+			real = null;
+		}
+		known.set(path, real);
+	}
+	return real;
+}
+
+function samePath(path: unknown, skill: CatalogSkill, view: SkillView): boolean {
 	if (typeof path !== "string" || !path) return false;
 	const given = path.replace(/^@/, "").replace(/^~(?=[\\/]|$)/, process.env.HOME || homedir());
-	const full = resolve(cwd, given);
+	const full = resolve(view.cwd, given);
 	if (full === resolve(skill.filePath)) return true;
-	try {
-		return realpathSync(full) === realpathSync(skill.filePath);
-	} catch {
-		return false;
-	}
+	const real = realPathIn(view, full);
+	return real !== null && real === realPathIn(view, skill.filePath);
 }
 
 /** The calls of the branch that read this skill's file, by id. */
@@ -193,7 +208,7 @@ export function readsOf(view: SkillView, skill: CatalogSkill): Map<string, { off
 	for (const { message } of view.branch) {
 		if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
 		for (const block of message.content as { type?: string; id?: string; name?: string; arguments?: { path?: unknown; offset?: unknown; limit?: unknown } }[]) {
-			if (block?.type === "toolCall" && block.name === "read" && typeof block.id === "string" && skill.filePath && samePath(block.arguments?.path, skill, view.cwd)) reads.set(block.id, block.arguments ?? {});
+			if (block?.type === "toolCall" && block.name === "read" && typeof block.id === "string" && skill.filePath && samePath(block.arguments?.path, skill, view)) reads.set(block.id, block.arguments ?? {});
 		}
 	}
 	return reads;
@@ -713,7 +728,7 @@ export function skillLifecycle(options: SkillLifecycleOptions): SkillLifecycle {
 			const userOnly = !!each.disableModelInvocation && !each.explicit;
 			const file: SkillFile = gone ? { refused: "its file is gone" } : readSkillFile({ ...each, byUser: true }, parse);
 			// A long chat times a long catalog is slow to replay: only a skill the chat can have met is.
-			const met = recorded.has(each.name) || inline.has(each.filePath) || (!gone && [...readPaths].some((path) => samePath(path, each, cwd))) || (!("refused" in file) && lines.has(longestLine(file.body)));
+			const met = recorded.has(each.name) || inline.has(each.filePath) || (!gone && [...readPaths].some((path) => samePath(path, each, view))) || (!("refused" in file) && lines.has(longestLine(file.body)));
 			const history = met ? skillHistory(view, { ...each, byUser: true }, file) : null;
 			const visible = history?.copies.filter((copy) => copy.state !== "gone") ?? [];
 			// The project's own skill replaced it, or it is gone: worth a row only while its text is here.

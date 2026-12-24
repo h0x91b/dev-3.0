@@ -3,7 +3,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, 
 import { useT } from "../i18n";
 import { HARNESS_COLUMN } from "./column";
 
-/** One decision the agent waits on: a parked batch (`approval`) or a question (`question:<id>`). */
+/** One decision the agent waits on: a parked batch (`approval`), who does its subagents' work (`subagents`) or a question (`question:<id>`). */
 export interface DockedDecision {
 	key: string;
 	label: string;
@@ -13,6 +13,7 @@ export interface DockedDecision {
 }
 
 export const APPROVAL_DECISION = "approval";
+export const SUBAGENT_SETUP_DECISION = "subagents";
 export const questionDecision = (id: string): string => `question:${id}`;
 
 /** Lets a card focused from the keyboard keep its ring, which `tabindex="-1"` otherwise drops. */
@@ -29,7 +30,7 @@ export const DOCKED_ACTIONS =
 export const DOCKED_EYEBROW = "text-micro font-semibold uppercase tracking-[0.07em] text-warning-strong";
 
 export function DecisionIcon({ decisionKey, className = "size-3.5" }: { decisionKey: string; className?: string }) {
-	return <HarnessIcon name={decisionKey === APPROVAL_DECISION ? "lock-keyhole" : "askBubble"} className={className} />;
+	return <HarnessIcon name={decisionKey === APPROVAL_DECISION ? "lock-keyhole" : decisionKey === SUBAGENT_SETUP_DECISION ? "bot" : "askBubble"} className={className} />;
 }
 
 const shows = new Map<string, (key: string | null) => boolean>();
@@ -55,11 +56,22 @@ export function focusDecisionCard(card: HTMLElement): void {
 /**
  * The stream's one line while something waits on the user (direction C): how many decisions, and where they are.
  * It sits at the end of the turn; a click focuses the dock's card in front, never switching the tab the user chose.
+ * `onInView` hears whether any of it is on screen, so nothing floats over it.
  */
-export function DecisionMarker({ taskId, count }: { taskId: string; count: number }) {
+export function DecisionMarker({ taskId, count, onInView }: { taskId: string; count: number; onInView?: (inView: boolean) => void }) {
 	const t = useT();
+	const line = useRef<HTMLParagraphElement>(null);
+	useEffect(() => {
+		if (!onInView || !line.current || typeof IntersectionObserver === "undefined") return;
+		const observer = new IntersectionObserver((entries) => onInView(entries[entries.length - 1].isIntersecting));
+		observer.observe(line.current);
+		return () => {
+			observer.disconnect();
+			onInView(false);
+		};
+	}, [onInView]);
 	return (
-		<p data-testid="harness-decision-marker">
+		<p ref={line} data-testid="harness-decision-marker">
 			<button
 				type="button"
 				className={`${FOCUS_RING} flex min-h-9 w-full items-center gap-2.5 rounded-[0.625rem] bg-warning/10 px-3 py-2 text-left text-sm-plus font-semibold text-warning-strong transition-colors hover:bg-warning/15 max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]`}

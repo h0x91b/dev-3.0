@@ -35,3 +35,9 @@ export { McpOAuthCredentialStore } from "../../../node_modules/@earendil-works/p
 // The ranking behind pi's own tool search; dev3's searches several queries at once and loads nothing (`harness/tool-discovery.ts`).
 export { Bm25Ranker, createToolSearchDocument } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/extensions/tool-search/tool.js";
 export { InMemoryAuthStorageBackend } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/core/auth-storage.js";
+// pi renews a sign-in only near its stored expiry. dev3 also renews one the provider rejected earlier, under the same
+// auth.json lock, and then sends the request once more (`harness/provider-auth.ts`).
+export { refreshStoredOAuthCredential } from "../../../node_modules/@earendil-works/pi-ai/dist/auth/resolve.js";
+export { resetOpenAICodexWebSocketDebugStats } from "../../../node_modules/@earendil-works/pi-ai/dist/api/openai-codex-responses.js";
+export { createAssistantMessageEventStream } from "@earendil-works/pi-ai";
+export { isVirtualModel } from "../../../node_modules/@earendil-works/pi-coding-agent/dist/core/virtual-models.js";

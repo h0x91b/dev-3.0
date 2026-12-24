@@ -73,11 +73,13 @@ vi.mock("../components/AgentConfigPicker", () => ({
 
 // The account pill has its own suite; this stub shows the value and offers one pick.
 const dev3Blocked = vi.hoisted(() => ({ value: false, rows: [] as unknown[] }));
-vi.mock("../components/AgentAccountIndicator", () => ({
+vi.mock("../harness/use-dev3-launch", () => ({
 	useDev3LaunchBlocked: (rows: unknown[]) => {
 		dev3Blocked.rows = rows;
 		return dev3Blocked.value;
 	},
+}));
+vi.mock("../components/AgentAccountIndicator", () => ({
 	default: ({ value, onSelect, allowAuto }: { value?: string | null; onSelect?: (id: string | null) => void; allowAuto?: boolean }) => (
 		<button type="button" data-testid="account-pill" data-allow-auto={String(allowAuto)} onClick={() => onSelect?.("acct-2")}>
 			{value === undefined ? "default" : value === null ? "system" : value}
@@ -588,13 +590,24 @@ describe("AgentLaunchRequestModal", () => {
 		await user.click(await screen.findByRole("button", { name: /^Priority P3/ }));
 		await user.click(await screen.findByRole("menuitemradio", { name: /P1/ }));
 
-		expect(api.request.updateAgentLaunchChoice).not.toHaveBeenCalled(); // no auto-approve deadline
+		// Kept for a dialog drawn again, deadline or not.
+		expect(api.request.updateAgentLaunchChoice).toHaveBeenLastCalledWith({ requestId: "req-1", launch: expect.objectContaining({ priority: "P1" }) });
 
 		const launch = await screen.findByTestId("agent-launch-accept");
 		await waitFor(() => expect(launch).toBeEnabled());
 		await user.click(launch);
 
 		expect(onRespond).toHaveBeenCalledWith(true, expect.objectContaining({ priority: "P1" }));
+	});
+
+	it("opens again on the draft the user left, without agents that are gone", async () => {
+		const pinned = { agentId: "builtin-dev3", configId: "dev3-ask-changes|model=anthropic/claude-opus-5-6", accountId: "acct-2", harnessThinkingLevel: "high" as const };
+		vi.mocked(api.request.getAgents).mockResolvedValueOnce([...AGENTS, { id: "builtin-dev3", name: "dev3", baseCommand: "", configurations: [] }] as never);
+		const { onRespond } = renderModal(makeRequest({ draft: { variants: [pinned, { agentId: "gone", configId: "x" }], priority: "P0" } }));
+		expect(await screen.findByRole("button", { name: /^Priority P0/ })).toBeInTheDocument();
+		await waitFor(() => expect(dev3Blocked.rows).toEqual([pinned]));
+		await userEvent.setup().click(screen.getByTestId("agent-launch-accept"));
+		expect(onRespond).toHaveBeenCalledWith(true, { variants: [pinned], priority: "P0" });
 	});
 
 	it("mirrors a priority change to the pending request so an auto-approval uses it", async () => {
@@ -964,7 +977,7 @@ describe("AgentLaunchRequestModal — dev3", () => {
 		} as never);
 	});
 
-	it("keeps the suggested model and forces Ask for foreign code", async () => {
+	it("launches a review in exactly the mode the host proposes", async () => {
 		const user = userEvent.setup();
 		const { onRespond } = renderModal(makeRequest({
 			foreignCode: true, suggested: { agentId: "builtin-dev3", configId: "dev3-never-ask|model=fake/demo" },
@@ -973,8 +986,17 @@ describe("AgentLaunchRequestModal — dev3", () => {
 		await waitFor(() => expect(accept).toBeEnabled());
 		await user.click(accept);
 		expect(onRespond).toHaveBeenCalledWith(true, expect.objectContaining({
-			variants: [{ agentId: "builtin-dev3", configId: "dev3-ask-changes|model=fake/demo" }],
+			variants: [{ agentId: "builtin-dev3", configId: "dev3-never-ask|model=fake/demo" }],
 		}));
+	});
+
+	it.each(["dev3-never-ask", "dev3-ask-changes"])("draws a review's draft again in the mode the user left: %s", async (mode) => {
+		const left = { agentId: "builtin-dev3", configId: `${mode}|model=fake/demo` };
+		const other = mode === "dev3-never-ask" ? "dev3-ask-changes" : "dev3-never-ask";
+		const { onRespond } = renderModal(makeRequest({ foreignCode: true, suggested: { ...left, configId: `${other}|model=fake/demo` }, draft: { variants: [left], priority: "P2" } }));
+		await waitFor(() => expect(screen.getByTestId("agent-launch-accept")).toBeEnabled());
+		await userEvent.setup().click(screen.getByTestId("agent-launch-accept"));
+		expect(onRespond).toHaveBeenCalledWith(true, expect.objectContaining({ variants: [left] }));
 	});
 
 	it("starts a task launch on the dev3 launch default", async () => {

@@ -378,7 +378,7 @@ The app reports usage analytics so the project can see what is actually used:
 | PostHog | Task and project actions (created, moved, merged, pushed …) plus unhandled errors, under a random per-install id. Also delivers feature flags. Live in the official release builds; a build from source has no key and stays off. |
 
 Neither channel sends your project names, task titles, file paths, prompts, diffs or terminal
-output. Autocapture runs with element text and attributes masked, and paths are stripped out of
+output. Autocapture runs with element text and attributes masked and link addresses removed, and paths are stripped out of
 crash reports before they are sent — the local log file keeps the untouched text.
 
 ### Turning it off

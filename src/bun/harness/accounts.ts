@@ -297,7 +297,7 @@ export function harnessComposerAccounts(root: string = defaultHarnessAccountsRoo
 			label: account.label,
 			email: harnessAccountEmail(account),
 			signedIn: account.signIns.length > 0,
-			signIns: account.signIns.map(({ provider, type }) => ({ provider, type })),
+			signIns: account.signIns,
 		})),
 		activeId: defaultId,
 	};

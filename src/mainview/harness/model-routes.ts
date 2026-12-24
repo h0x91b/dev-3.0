@@ -1,0 +1,157 @@
+import { harnessProviderName, type HarnessSignIn, isSubscriptionSignIn, providerFamily } from "../../shared/harness-accounts";
+import { dev3ModelOrder } from "../../shared/agent-live-models";
+import type { HarnessComposerAccount, HarnessModelOption, HarnessModelRef } from "../../shared/harness-conversation";
+import type { AccountModelList } from "./model-lists";
+import { compareVersions, gptClassOf, newestPerGptClass } from "./model-quick-list";
+
+/** One way to run a model: the account, its own key for the model, and the sign-in that pays. */
+export interface ModelRoute {
+	key: string;
+	account: HarnessComposerAccount;
+	option: HarnessModelOption;
+	/** Null when the account holds no credential of the model's provider that dev3 knows of. */
+	signIn: HarnessSignIn | null;
+	/** Who pays: any subscription is one kind, each provider's API key another. */
+	billing: string;
+}
+
+/** One model across the accounts, with every known way to run it. */
+export interface ModelEntry {
+	key: string;
+	label: string;
+	/** Tells it from another model of the same name. */
+	hint: string | null;
+	/** The provider's name, the section it is listed under. */
+	section: string;
+	/** As the chat's account lists it, else the first account that does. */
+	option: HarnessModelOption;
+	routes: ModelRoute[];
+	/** The user typed it: no list has it, so nothing but its own route is known. */
+	typed?: true;
+}
+
+/** What a chat runs now: its account and the model its next message takes there. */
+export interface CurrentRoute {
+	accountId: string;
+	model: HarnessModelRef | null;
+}
+
+/** The model's identity across accounts. */
+export const modelKey = (model: HarnessModelRef): string => `${providerFamily(model.provider)}/${model.id}`;
+
+const sameRef = (a: HarnessModelRef | null | undefined, b: HarnessModelRef | null | undefined) => !!a && !!b && a.provider === b.provider && a.id === b.id;
+
+function billingOf(provider: string, signIn: HarnessSignIn | null): string {
+	if (!signIn) return `unknown:${provider}`;
+	return isSubscriptionSignIn(provider, signIn.type) ? "subscription" : `api:${provider}`;
+}
+
+export function routeOf(account: HarnessComposerAccount, option: HarnessModelOption): ModelRoute {
+	const signIn = account.signIns?.find((entry) => entry.provider === option.provider) ?? null;
+	return { key: `${account.id}\n${option.provider}/${option.id}`, account, option, signIn, billing: billingOf(option.provider, signIn) };
+}
+
+/** A model only the chat's own account is asked for: a typed provider/id, or a pick its list lacks. */
+export function lonelyEntry(account: HarnessComposerAccount, option: HarnessModelOption): ModelEntry {
+	return { key: modelKey(option), label: option.name, hint: null, section: harnessProviderName(providerFamily(option.provider)), option, routes: [routeOf(account, option)] };
+}
+
+/**
+ * Every model a signed-in account is known to serve. On the chat's own account a list that could not be confirmed still
+ * counts, as its next message goes there anyway; another account joins only on what it answered.
+ */
+export function modelEntries(lists: readonly AccountModelList[], current: CurrentRoute | null): ModelEntry[] {
+	const own = lists.filter((list) => list.account.id === current?.accountId);
+	const entries = new Map<string, ModelEntry>();
+	for (const { account, status, models } of [...own, ...lists.filter((list) => !own.includes(list))]) {
+		const mine = account.id === current?.accountId;
+		if (!account.signedIn || (!mine && status !== "ready")) continue;
+		for (const option of models ?? []) {
+			if (!(mine && sameRef(option, current?.model)) && (option.unlisted || (option.unconfirmed && !mine))) continue;
+			const key = modelKey(option);
+			const entry = entries.get(key);
+			if (entry) entry.routes.push(routeOf(account, option));
+			else entries.set(key, lonelyEntry(account, { ...option, name: option.name || `${option.provider}/${option.id}` }));
+		}
+	}
+	const all = [...entries.values()];
+	for (const entry of all) {
+		const twins = all.filter((other) => other.label === entry.label);
+		if (twins.length > 1) entry.hint = twins.some((other) => other !== entry && other.section === entry.section) ? entry.option.id : entry.section;
+	}
+	return all;
+}
+
+/**
+ * The route a click on the model takes at once: the chat's account stays and so does who pays. Null when the user has to
+ * choose, one other route included.
+ */
+export function directRoute(entry: ModelEntry, current: CurrentRoute | null): ModelRoute | null {
+	const mine = entry.routes.filter((route) => route.account.id === current?.accountId);
+	if (!current || mine.length === 0) return null;
+	const { account } = mine[0];
+	const paid = current.model
+		? new Set([billingOf(current.model.provider, account.signIns?.find((signIn) => signIn.provider === current.model?.provider) ?? null)])
+		: new Set(account.signIns?.map((signIn) => billingOf(signIn.provider, signIn)));
+	// With no model yet, an account with one way to pay leaves nothing to choose.
+	const kept = paid.size > 1 ? [] : mine.filter((route) => paid.has(route.billing));
+	return kept.length === 1 ? kept[0] : (kept.find((route) => route.option.provider === current.model?.provider) ?? null);
+}
+
+/** What is known of the accounts that have no route for a model; without `entry`, of all accounts. */
+export interface UnroutedAccounts {
+	loading: HarnessComposerAccount[];
+	/** Could not be read, so they may serve it. */
+	unknown: HarnessComposerAccount[];
+	/** Signed out, or read and without the model; 0 without `entry`. */
+	without: number;
+}
+
+export function unroutedAccounts(lists: readonly AccountModelList[], entry: ModelEntry | null, currentAccountId: string | null): UnroutedAccounts {
+	const result: UnroutedAccounts = { loading: [], unknown: [], without: 0 };
+	const provider = entry && providerFamily(entry.option.provider);
+	for (const { account, status, models } of lists) {
+		if (entry && (account.id === currentAccountId || entry.routes.some((route) => route.account.id === account.id))) continue;
+		if (!account.signedIn) result.without += entry ? 1 : 0;
+		else if (status === "loading") result.loading.push(account);
+		else if (status === "failed" || models?.some((option) => option.unconfirmed && (!provider || providerFamily(option.provider) === provider))) result.unknown.push(account);
+		else if (entry) result.without++;
+	}
+	return result;
+}
+
+/** How many models the panel offers before "All models…" when no GPT class leads it. */
+const SHORTLIST_SIZE = 4;
+const SHORTLIST_MAX = 6;
+
+/**
+ * The quick rows: the newest of each GPT class, else the chat account's first few; the chat account's default; then, for
+ * a provider with no row yet, the model dev3 would start on.
+ */
+export function quickEntries(entries: readonly ModelEntry[], accountId: string | null): ModelEntry[] {
+	const classes = newestPerGptClass(entries.map((entry) => ({ id: entry.option.id, name: entry.option.name, entry }))).map(({ entry }) => entry);
+	const own = entries.filter((entry) => entry.routes.some((route) => route.account.id === accountId));
+	const lead = classes.length > 0 ? classes : (own.length > 0 ? own : entries).slice(0, SHORTLIST_SIZE);
+	const rows = new Set([...lead, ...own.filter((entry) => entry.routes.some((route) => route.account.id === accountId && route.option.isDefault))]);
+	for (const section of new Set(entries.map((entry) => entry.section))) {
+		if ([...rows].some((entry) => entry.section === section)) continue;
+		const models = entries.filter((entry) => entry.section === section).map((entry) => ({ ...entry.option, selector: entry.key, entry }));
+		rows.add(dev3ModelOrder(models, null)[0].entry);
+	}
+	return [...rows].slice(0, SHORTLIST_MAX);
+}
+
+/** Rows whose GPT class has a newer version among them: a late list adds the newer one below instead of moving a row. */
+export function supersededKeys(rows: readonly ModelEntry[]): Set<string> {
+	const classed = rows.flatMap((row) => {
+		const model = gptClassOf(row.option);
+		return model ? [{ row, ...model }] : [];
+	});
+	return new Set(classed.filter((old) => classed.some((other) => other.gptClass === old.gptClass && compareVersions(other.version, old.version) > 0)).map(({ row }) => row.key));
+}
+
+/** Numbers accounts with one label, whatever else differs: streamer mode blurs the emails that would tell them apart. */
+export function accountOrdinal<T extends { id: string; label: string }>(accounts: readonly T[], account: T): number | null {
+	const twins = accounts.filter((other) => other.label === account.label);
+	return twins.length > 1 ? twins.findIndex((other) => other.id === account.id) + 1 : null;
+}

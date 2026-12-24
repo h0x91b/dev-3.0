@@ -130,7 +130,7 @@ export function useReplyComments({ projectId, taskId, review: stored, scrollRef,
 							data-testid="reply-comments-send-all"
 							disabled={send.batchSending || anySending}
 							onClick={() => send.sendAll(batch)}
-							className="ms-auto inline-flex h-7 items-center gap-1.5 rounded-md border border-edge bg-base px-2 text-micro font-semibold text-fg-2 transition-colors hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted"
+							className="ms-auto inline-flex h-7 items-center gap-1.5 secondary-lift rounded-md border border-edge bg-base px-2 text-micro font-semibold text-fg-2 transition-colors hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted"
 						>
 							<span aria-hidden="true" className="text-sm-plus leading-none" style={{ fontFamily: ICON }}>{"\uf1d8"}</span>
 							<span>{send.batchSending ? t("infoPanel.diffReviewExportSendSending") : t.plural("artifactViewer.reviewSendAll", batch.length)}</span>

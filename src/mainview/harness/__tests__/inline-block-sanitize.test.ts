@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { BLOCK_CLASSES, MAX_BLOCK_SOURCE_CHARS, blockClassName, blockHref, sanitizeBlock, type BlockNode } from "../inline-blocks/sanitize";
+import { BLOCK_CLASSES, MAX_BLOCK_MEDIA, MAX_BLOCK_SOURCE_CHARS, blockClassName, blockHref, sanitizeBlock, type BlockNode } from "../inline-blocks/sanitize";
 
 /** The kept tree, written back as HTML-ish text so a test reads what survives. Never fed to a parser. */
 function show(nodes: BlockNode[]): string {
 	return nodes
 		.map((node) => {
 			if (node.kind === "text") return node.text;
+			if (node.kind === "media") return `<media ${JSON.stringify(node.media)}>`;
 			if (node.kind === "ref") return `{${node.ref.kind}:${node.ref.number}}`;
 			const attrs = Object.entries(node.attrs)
 				.map(([name, value]) => ` ${name}=${JSON.stringify(value)}`)
@@ -298,5 +299,26 @@ describe("sanitizeBlock: refusals", () => {
 
 	it("keeps a block whose only content is a rule or a bar", () => {
 		expect(sanitizeBlock("<progress value=1 max=2></progress>").ok).toBe(true);
+	});
+});
+
+describe("sanitizeBlock: <media>", () => {
+	it("keeps the address, the text and a known type, and nothing else", () => {
+		expect(kept(`<media src=" a.png " alt="A" type="video/mp4" onclick="x()" style="x" autoplay class="card" srcdoc="x">`)).toBe('<media {"src":"a.png","alt":"A","type":"video"}>');
+		expect(kept(`<media src="a.png" type="text/html">`)).toBe('<media {"src":"a.png"}>');
+	});
+
+	it("lifts what the parser nested in a self-closed one, so the text after it is not lost", () => {
+		expect(kept(`<div><media src="a.png" /><media src="b.png" /><p>after</p></div>tail`)).toBe('<div><media {"src":"a.png"}><media {"src":"b.png"}><p>after</p></div>tail');
+	});
+
+	it("drops one without an address, and keeps raw players and frames out", () => {
+		expect(kept(`x<media alt="A" />y`)).toBe("xy");
+		expect(kept(`x<img src=a.png><video src=a.mp4></video><audio src=a.mp3></audio><iframe src=a></iframe>`)).toBe("x");
+	});
+
+	it("refuses a block with more files than a gallery holds", () => {
+		expect(sanitizeBlock('<media src="a.png" />'.repeat(MAX_BLOCK_MEDIA)).ok).toBe(true);
+		expect(sanitizeBlock('<media src="a.png" />'.repeat(MAX_BLOCK_MEDIA + 1))).toEqual({ ok: false, reason: "too-large" });
 	});
 });

@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import type { LiveModel } from "../../shared/agent-live-models";
 import type { CodingAgent } from "../../shared/types";
 import { api } from "../rpc";
-import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
 
 /**
  * The models the agent CLI reports for the picker's account (omp, pi), newest
@@ -15,14 +14,6 @@ export function useLiveModels(agent: CodingAgent | undefined | null, accountId?:
 	// Keyed by agent and account: right after a switch the previous list would otherwise be offered for one render,
 	// long enough for the picker to auto-pick (or apply a favorite against) a model the new pick does not have.
 	const [answer, setAnswer] = useState<{ agentId: string; accountId: string | null; models: LiveModel[] | null } | null>(null);
-	// A dev3 harness sign-in changes which models its account serves, with the dialog still open.
-	const [signIns, setSignIns] = useState(0);
-	useEffect(() => {
-		if (agentId !== DEV3_AGENT_ID) return;
-		const bump = () => setSignIns((n) => n + 1);
-		window.addEventListener("rpc:harnessAccountsChanged", bump);
-		return () => window.removeEventListener("rpc:harnessAccountsChanged", bump);
-	}, [agentId]);
 	useEffect(() => {
 		setAnswer(null);
 		if (!agentId) return;
@@ -40,7 +31,7 @@ export function useLiveModels(agent: CodingAgent | undefined | null, accountId?:
 		return () => {
 			cancelled = true;
 		};
-	}, [agentId, accountId, signIns]);
+	}, [agentId, accountId]);
 	return answer && answer.agentId === agentId && answer.accountId === (accountId ?? null) ? answer.models : null;
 }
 

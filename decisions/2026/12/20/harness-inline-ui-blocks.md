@@ -2,6 +2,8 @@
 
 > Superseded in part on 2026-12-20 by `decisions/2026/12/20/stream-closed-elements-of-ui-blocks.md`: a streaming block now draws its closed top-level elements before the fence closes.
 
+> Extended on 2026-12-23 by `decisions/2026/12/23/inline-media-element.md`: `<media>` is the one embedded element a block may hold. Raw `<img>`, `<video>`, `<audio>` and `<iframe>` are still dropped.
+
 ## Context
 The user wanted harness agents to answer with dev3's own UI, not only Markdown. The decided form: a fenced block tagged `dev3` holding HTML that uses the UI kit classes (`decisions/2026/12/17/shared-artifact-ui-kit.md`). It is drawn inline where it appears, static for now, and limited to an allowlist. Harness replies are partly attacker-influenced, since the agent reads web pages, and they already show raw HTML as text (`remarkHtmlAsText`). So the block had to be safe by construction rather than filtered after the fact.
 

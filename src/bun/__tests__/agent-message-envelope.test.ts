@@ -41,11 +41,11 @@ describe("wrapAgentMessage", () => {
 	it("gives a coordinator receiver a reply command with the reminder choice left open, and nobody else", async () => {
 		const source = { taskId: "t-1", seq: 1310, projectId: PROJECT_A, agent: AGENT };
 		const out = wrapAgentMessage("hi", source, PROJECT_A, "s", true, true);
-		expect(out).toContain('--task seq:1310 --remind-me-in "<1h|never>" --subject');
+		expect(out).toContain('--task seq:1310 --remind-me-in "<duration|never>" --subject');
 		expect(wrapAgentMessage("hi", source, PROJECT_A, "s", true)).not.toContain("--remind-me-in");
 		// Pasted unfilled, the slot is refused rather than read as a choice.
 		const { readReplyReminderFlags } = await import("../../shared/reply-reminder");
-		expect(readReplyReminderFlags({ "remind-me-in": "<1h|never>" }).error).toContain("--remind-me-in never");
+		expect(readReplyReminderFlags({ "remind-me-in": "<duration|never>" }).error).toContain("--remind-me-in never");
 	});
 
 	it("wraps the text with the sender seq and a reply command, and nothing else", () => {
@@ -156,8 +156,20 @@ describe("wrapAgentMessage", () => {
 	it("answers a dev3 task's own conversation at the task's address, with --project across boards and the reminder slot for a coordinator", () => {
 		const source = { taskId: "t-1", seq: 116, projectId: PROJECT_A, role: "coordinator" as const, dev3Agent: true as const };
 		expect(wrapAgentMessage("hi", source, PROJECT_A)).toContain('<reply-with>dev3 message --task seq:116 --subject "what your reply is about" "your reply"</reply-with>');
-		expect(wrapAgentMessage("hi", source, PROJECT_B, undefined, false, true)).toContain('<reply-with>dev3 message --task seq:116 --project aaaaaaaa --remind-me-in "<1h|never>" --subject');
+		expect(wrapAgentMessage("hi", source, PROJECT_B, undefined, false, true)).toContain('<reply-with>dev3 message --task seq:116 --project aaaaaaaa --remind-me-in "<duration|never>" --subject');
 		expect(wrapAgentMessage("hi", { ...source, seqShared: true, variantIndex: 2 }, PROJECT_A)).toContain("--task seq:116 --variant 2 --subject");
+	});
+
+	it("prints a second command that ends the sender's reminder only when there is one", () => {
+		const id = "33333333-3333-4333-8333-333333333333";
+		const source = { taskId: "t-1", seq: 7, projectId: PROJECT_A, agent: AGENT, seqShared: true, variantIndex: 2 };
+		const out = wrapAgentMessage("hi", source, PROJECT_B, "s", false, false, id);
+		expect(out).toContain('<reply-with>dev3 message --task seq:7 --variant 2 --project aaaaaaaa');
+		expect(out).toContain(`<final-reply-with>dev3 message --task seq:7 --variant 2 --project aaaaaaaa --agent ${HANDLE} --resolve ${id} --subject "what is done" "the result"</final-reply-with>`);
+		expect(/<reply-with>.*/.exec(out)![0]).not.toContain("--resolve");
+		expect(wrapAgentMessage("hi", source, PROJECT_B, "s", true, true, id)).toContain(`--resolve ${id} --remind-me-in never --subject`);
+		expect(wrapAgentMessage("hi", source, PROJECT_B, "s")).not.toContain("final-reply-with");
+		expect(wrapAgentMessage("hi", { taskId: "t-1", seq: 7 }, PROJECT_B, "s", false, false, id)).not.toContain("reply-with");
 	});
 
 	it("offers no reply command, and no remark about the sender, when none was proven or recorded", () => {
