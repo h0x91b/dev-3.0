@@ -37,7 +37,7 @@ import { type SubagentChat, SubagentDesk, type SubagentDeskDeps } from "../../su
 import { type SubagentRoleChoices, type SubagentRoute } from "../../../../shared/harness-subagent-roles";
 import { SubagentRouting } from "../../subagent-routing";
 import { FIXED_ROUTE, fixedRoutes } from "./fixed-routes";
-import type { HarnessSubagentCall, SubagentDetails } from "../../subagents";
+import { type HarnessSubagentCall, type SubagentDetails, subagentOpening } from "../../subagents";
 import { loadSkillsFromDir } from "@earendil-works/pi-coding-agent";
 import { harnessSkillCatalog, harnessSkillRows } from "../../skill-catalog";
 import { buildSkillTree, writeSkill } from "./skill-tree";
@@ -2002,6 +2002,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const large = "word ".repeat(150_000);
 		await turn("large", [{ text: "Noted." }], { prompt: large });
 		await turn("large", [read, read, read, done]);
+		await turn("large", [done], { prompt: `${subagentOpening("sub-1")} (settled): "dig"` });
 		await turn("retried-large", [{ status: 503 }, read, done], { prompt: large });
 		await turn("large-delegated", [child, read, read, read, done], { prompt: large });
 		await turn("large-child", [read, read, done], { prompt: large, subagent: { role: "worker" } });

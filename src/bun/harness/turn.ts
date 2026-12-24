@@ -25,7 +25,7 @@ import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
 import { chatTokens, confirmedTokens, type ProjectionEntry, type RequestLedger } from "./context-projection";
 import { METER_CUSTOM_TYPE, meterExtension, type MeterStamp, meterStamp, recordMeterLimits, pinnedMeterStyles, recordMeterStyle, resumedTurnStart, span, STAMP_ENTRY_TYPE, stampOf, subscriptionProviders, tokens as tokenWords } from "./meter";
 import { countModel } from "./context-tokens";
-import { delegationDue, delegationHint, diggingOf, LARGE_CHAT_WORDS, largeChatDue } from "./delegation";
+import { bringsResult, delegationDue, delegationHint, diggingOf, LARGE_CHAT_WORDS, largeChatDue } from "./delegation";
 import { progressReminder, QuietClock, reminderDue, silenceOf, visibleUpdate } from "./progress";
 import { HARNESS_PROGRESS_RULES } from "../../shared/harness-progress";
 import { askUserExtension, type HarnessAskCall, type HarnessAskReply } from "./ask-user";
@@ -444,7 +444,7 @@ export function startHarnessTurn(
 		if (request.subagent || request.compact || !session?.getActiveToolNames().includes(SUBAGENT_TOOL)) return {};
 		const digging = diggingOf(branch as Parameters<typeof diggingOf>[0], turnAt, stampOf, countModel(session.model?.id));
 		return {
-			...(largeChatDue(digging, chat) ? { largeChat: LARGE_CHAT_WORDS } : {}),
+			...(largeChatDue(digging, chat) && !bringsResult(request.prompt) ? { largeChat: LARGE_CHAT_WORDS } : {}),
 			...(delegationDue(digging, chat) ? { delegate: delegationHint(tokenWords(digging.tokens)) } : {}),
 		};
 	};

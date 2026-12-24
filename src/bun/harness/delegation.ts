@@ -98,6 +98,9 @@ export const delegationDue = ({ tokens, delegated, hinted }: Digging, chatTokens
 
 export const largeChatDue = ({ answered }: Digging, chatTokens: number): boolean => chatTokens >= LARGE_CHAT && !answered;
 
+/** A turn dev3 starts to bring back a subagent's or a command's result: nobody asks for a new dig in it. */
+export const bringsResult = (prompt: string): boolean => /^\[dev3\] (?:Subagent|Background command) \S+ ended\b/.test(prompt);
+
 export const LARGE_CHAT_WORDS =
 	"this chat is large and all of it is sent again with every call: searches, log digging and audits go to a subagent before you start, unless one command answers it";
 

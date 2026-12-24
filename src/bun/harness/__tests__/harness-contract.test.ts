@@ -729,6 +729,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(opened("large")).toEqual([true]);
 			expect(opened("large", 1)).toEqual([true, false, false, false]);
 			expect(hinted("large", 1)).toEqual([false, false, true, false]);
+			expect(opened("large", 2)).toEqual([false]);
 			expect(opened("retried-large")).toEqual([true, true, false]);
 			expect(opened("large-delegated")).toEqual([true, false, false, false, false]);
 			expect(hinted("large-delegated")).toEqual([false, false, false, false, false]);
