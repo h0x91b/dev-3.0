@@ -250,6 +250,7 @@ const harness = {
 	"harness.limitWhyDev3": "The provider names no maximum, so dev3 stops at its own.",
 	"harness.limitWhyRefused": "The provider refused larger requests.",
 	"harness.limitWhyPi": "This account's pi settings reserve more room (reserveTokens), so it compacts earlier.",
+	"harness.limitsFromAccount": "From this account's settings.",
 	"harness.limitsPiOff": "Automatic compaction is off in this account's pi settings, so “Compact at” does nothing here.",
 	"harness.limitsPiDecides": "Now this account's pi settings (reserveTokens) compact at {tokens}. Once you apply limits, they can only make it earlier.",
 	"harness.limitsOwn": "Only in this chat",

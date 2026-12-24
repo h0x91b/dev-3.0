@@ -9,7 +9,7 @@ On a ChatGPT sign-in GPT-6.3 Astra has a 600k window but compacts at 400k (`chat
 ## Decision
 
 - **Denominator.** `fullAt` (`ComposerUsageMeter.tsx`) is the compaction point where one is known, else the window. The composer's pie and words, the panel's ring and figures, and the Session and Context tabs all use it, and the words say "until compaction", never "free". The 600k window and the 350k cleanup point are separate lines. Arcs still fill with what is used (`context-gauge-fills-with-used`); past the point the arc stops at 100%, the rest at 0, and the used count stays true.
-- **Source.** The last turn's record wins while it is on the model's window. Before a first turn (a model switch) `listHarnessModels` carries `limits`, resolved by `chatgptAstraPoints` from the same settings a turn uses. It also resolves pi's own `reserveTokens`, which a record leaves null. A test pins it to `meterLimits`.
+- **Source.** The last turn's record wins while it is on the model's window. Before a first turn (a model switch) `listHarnessModels` carries `limits`, resolved by `familyPoints` (first `chatgptAstraPoints`; since 2026-12-24 also for Claude on a 1M window, `claude-context-limits-in-tokens`) from the same settings a turn uses. It also resolves pi's own `reserveTokens`, which a record leaves null. A test pins it to `meterLimits`.
 - **Scope.** Only a listing with `limits`, so only this model: a record left by an Astra turn never reaches another model with an equally large window.
 
 ## Risks

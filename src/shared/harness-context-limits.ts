@@ -38,7 +38,9 @@ const fraction = (value: unknown, fallback: number) => (typeof value === "number
 export function contextLimits(given: Partial<HarnessContextLimits> = {}, defaults: HarnessContextLimits = DEFAULT_CONTEXT_LIMITS, exact = false): HarnessContextLimits {
 	const round = exact ? (value: number) => value : hundredths;
 	const soft = round(clamp(fraction(given.soft, defaults.soft), SOFT_RANGE[0], SOFT_RANGE[1]));
-	const hard = round(clamp(fraction(given.hard, defaults.hard), soft + MIN_GAP, HARD_MAX));
+	// 0.55 + 0.05 is a hair over 0.6: a point exactly the gap above must stay the number it was set to.
+	const wanted = fraction(given.hard, defaults.hard);
+	const hard = round(Math.min(HARD_MAX, wanted >= soft + MIN_GAP - 1e-9 ? wanted : soft + MIN_GAP));
 	return { soft, hard };
 }
 
@@ -56,6 +58,10 @@ export interface ModelFamilyLimits {
 	targetTokens?: number;
 	/** pi compacts on reaching `hardTokens`, not one token later. */
 	atHard?: true;
+	/** The smallest window the limits apply on; absent: the smallest pi can compact at `hardTokens` on. */
+	minWindow?: number;
+	/** The account's own percents, once the user set any, replace the whole family. */
+	accountFirst?: true;
 }
 
 /**
@@ -81,24 +87,28 @@ export function isChatgptAstra(model: { provider: string; id: string }, subscrip
 export const MODEL_FAMILY_LIMITS: readonly ModelFamilyLimits[] = [
 	// Input and cache cost double past 272k tokens, so 70/85 of a 1.05M window would run all of compaction's lead-in at the higher price.
 	{ family: "GPT Astra", matches: (id) => id.toLowerCase().includes("astra"), softTokens: 220_000, hardTokens: 300_000 },
+	// The user's own points for a 1M window, whichever provider serves it; a smaller Claude window cannot hold them and keeps the percents.
+	{ family: "Claude", matches: (id) => id.toLowerCase().includes("claude"), softTokens: 550_000, hardTokens: 600_000, targetTokens: 100_000, atHard: true, minWindow: 1_000_000, accountFirst: true },
 ];
 
 /**
  * The family whose token limits a `provider/id` model runs on in a window: only one where pi, after its reserve floor,
  * can still compact at the family's hard limit. So the 272k listings of GPT Astra run on the account's values. With
- * `chatgptAstra` only that route's own limits count, never the family of the other Astra listings.
+ * `chatgptAstra` only that route's own limits count, never the family of the other Astra listings. `setting`: the
+ * account's values, which an `accountFirst` family gives way to.
  */
-export function modelFamily(modelKey: string | null, contextWindow: number | null | undefined, chatgptAstra = false): ModelFamilyLimits | null {
+export function modelFamily(modelKey: string | null, contextWindow: number | null | undefined, chatgptAstra = false, setting?: HarnessContextLimitsSetting | null): ModelFamilyLimits | null {
 	const slash = modelKey?.indexOf("/") ?? -1;
 	if (!modelKey || slash < 0 || !contextWindow) return null;
 	const id = modelKey.slice(slash + 1);
 	const families = chatgptAstra ? [CHATGPT_ASTRA_LIMITS] : MODEL_FAMILY_LIMITS;
-	return families.find((family) => family.matches(id) && contextWindow >= familyMinWindow(family)) ?? null;
+	const accountSet = setting?.soft !== undefined || setting?.hard !== undefined;
+	return families.find((family) => family.matches(id) && contextWindow >= familyMinWindow(family) && !(family.accountFirst && accountSet)) ?? null;
 }
 
-/** The smallest window a family's limits apply on: its hard limit plus pi's reserve floor. */
+/** The smallest window a family's limits apply on: its own, else its hard limit plus pi's reserve floor. */
 export function familyMinWindow(family: ModelFamilyLimits): number {
-	return family.hardTokens + MIN_RESERVE_TOKENS;
+	return family.minWindow ?? family.hardTokens + MIN_RESERVE_TOKENS;
 }
 
 /** What the account's own pi settings say about compaction: switched off, or a `reserveTokens` that wins over dev3's hard limit. */
@@ -108,11 +118,13 @@ export interface PiOwnCompaction {
 }
 
 /**
- * The token points the next turn on GPT-6.3 Astra (ChatGPT) runs with, before any turn recorded them (`recordMeterLimits`):
- * the same limits, plus the compaction point the account's own pi settings set, which a record leaves null.
+ * The token points the next turn runs with on a model whose family names all of them, cleanup target included; null for
+ * any other. The same limits as `recordMeterLimits`, plus the compaction point the account's own pi settings set, which a
+ * record leaves null.
  */
-export function chatgptAstraPoints(setting: HarnessContextLimitsSetting, modelKey: string, window: number, pi: PiOwnCompaction): HarnessUsageLimits {
-	const set = limitsForModel(setting, modelKey, { contextWindow: window, chatgptAstra: true });
+export function familyPoints(setting: HarnessContextLimitsSetting, modelKey: string, window: number, pi: PiOwnCompaction, chatgptAstra = false): HarnessUsageLimits | null {
+	if (!chatgptAstra && !modelFamily(modelKey, window, false, setting)?.targetTokens) return null;
+	const set = limitsForModel(setting, modelKey, { contextWindow: window, chatgptAstra });
 	if (pi.off || pi.reserve !== null) {
 		return { window, cleanupAt: Math.round(set.soft * window), compactAt: pi.off || pi.reserve === null ? null : Math.max(1, window - pi.reserve) };
 	}
@@ -137,12 +149,13 @@ export interface ModelLimitsOptions {
 
 /**
  * The limits one model runs with, field by field: its own override, else its family's built-in token limits as a share
- * of a window large enough for them, else the account's values, else the defaults, clamped.
+ * of a window large enough for them, else the account's values, else the defaults, clamped. An `accountFirst` family
+ * comes after the account's values instead.
  */
 export function limitsForModel(setting: HarnessContextLimitsSetting | null | undefined, modelKey: string | null, options: ModelLimitsOptions = {}): HarnessContextLimits {
 	const { contextWindow, defaults = DEFAULT_CONTEXT_LIMITS, families = true, chatgptAstra = false } = options;
 	const own = modelKey ? setting?.models?.[modelKey] : undefined;
-	const family = families ? modelFamily(modelKey, contextWindow, chatgptAstra) : null;
+	const family = families ? modelFamily(modelKey, contextWindow, chatgptAstra, setting) : null;
 	const fromFamily = family && contextWindow ? { soft: family.softTokens / contextWindow, hard: family.hardTokens / contextWindow } : undefined;
 	// Overrides and family values resolve exactly (Settings keeps a token-converted value exact); account values in whole percents.
 	const limits = contextLimits({ soft: own?.soft ?? fromFamily?.soft ?? wholePercent(setting?.soft), hard: own?.hard ?? fromFamily?.hard ?? wholePercent(setting?.hard) }, defaults, true);
@@ -150,6 +163,12 @@ export function limitsForModel(setting: HarnessContextLimitsSetting | null | und
 	const target = family?.targetTokens && contextWindow && limits.soft === fromFamily?.soft ? family.targetTokens / contextWindow : null;
 	const atHard = family?.atHard && limits.hard === fromFamily?.hard;
 	return { ...limits, ...(target !== null ? { target } : {}), ...(atHard ? { atHard } : {}) };
+}
+
+/** Whether percents the user saved decide any of a model's limits: its own override, or the account's where no family replaces them. */
+export function limitsSaved(setting: HarnessContextLimitsSetting | null | undefined, modelKey: string, contextWindow: number, chatgptAstra = false): boolean {
+	const has = (limits: Partial<HarnessContextLimits> | null | undefined) => limits?.soft !== undefined || limits?.hard !== undefined;
+	return has(setting?.models?.[modelKey]) || (has(setting) && !modelFamily(modelKey, contextWindow, chatgptAstra, setting));
 }
 
 const finiteOrNothing = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);

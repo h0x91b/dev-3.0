@@ -3,7 +3,7 @@
  * hold. Neither is kept per model; {@link budgetOnModel} fits a set to the model a turn runs, on the host, in the worker
  * and in the composer alike. The stored numbers never change to suit a smaller model.
  */
-import { CHATGPT_ASTRA_WINDOW, type HarnessContextLimits, type HarnessContextLimitsSetting, limitsForModel, limitsOnWindow, MIN_RESERVE_TOKENS, type PiOwnCompaction, reserveTokensFor } from "./harness-context-limits";
+import { CHATGPT_ASTRA_WINDOW, type HarnessContextLimits, type HarnessContextLimitsSetting, limitsForModel, limitsOnWindow, limitsSaved, MIN_RESERVE_TOKENS, type PiOwnCompaction, reserveTokensFor } from "./harness-context-limits";
 
 export interface HarnessContextBudget {
 	/** A cleanup ends at or under it. */
@@ -90,6 +90,8 @@ export type AdjustReason = WindowSource | "pi";
 /** One model as an account runs it: dev3's standard limits, what custom ones may reach, and the account's pi settings. */
 export interface ModelContext {
 	standard: HarnessContextBudget;
+	/** `standard` comes from percents the user saved for the account or the model, so no reset in a chat changes it. */
+	saved?: true;
 	most: number;
 	mostFrom: WindowSource;
 	pi: PiOwnCompaction;
@@ -116,7 +118,8 @@ export function modelContext(
 	facts: { window: number; chatgptAstra: boolean; most?: number; mostFrom?: WindowSource; pi: PiOwnCompaction },
 ): ModelContext {
 	const limits = limitsForModel(setting, modelKey, { contextWindow: facts.window, chatgptAstra: facts.chatgptAstra });
-	return { standard: standardBudget(limits, facts.window), most: facts.most ?? facts.window, mostFrom: facts.mostFrom ?? "window", pi: facts.pi };
+	const saved = limitsSaved(setting, modelKey, facts.window, facts.chatgptAstra);
+	return { standard: standardBudget(limits, facts.window), ...(saved ? { saved } : {}), most: facts.most ?? facts.window, mostFrom: facts.mostFrom ?? "window", pi: facts.pi };
 }
 
 /** The numbers a turn runs with. */

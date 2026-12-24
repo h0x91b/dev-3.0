@@ -64,7 +64,7 @@ import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-
 import { DISCUSSION_EXTENSION, discussionExtension, type HarnessDiscussionHost } from "./discussion-tool";
 import { askUserIdle, TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
 import { type ActingBudget, astraMost, budgetOnModel, limitsOfBudget, modelContext } from "../../shared/harness-context-budget";
-import { type HarnessContextLimits, isChatgptAstra, limitsForModel, limitsOnWindow, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
+import { type HarnessContextLimits, isChatgptAstra, limitsForModel, limitsOnWindow, modelFamily, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
 import type { SoftLimit } from "./meter";
 
 export type PiModule = typeof import("./pi-entry");
@@ -822,8 +822,9 @@ export function startHarnessTurn(
 		};
 		const runsOwnWindow = (model: { provider: string; id: string }) => request.contextBudget !== undefined || onAstra(model);
 		const limitsNow = meterLimits(request, limitsFor, ownCompaction);
-		// This route's window is dev3's own and may drop during a turn: the entry keeps which one its limits belong to.
-		const meterNow = limitsNow && ((modelKey: string | null, contextWindow: number | null): SoftLimit => ({ ...limitsNow(modelKey, contextWindow), ...(contextWindow !== null && (request.contextBudget || astraKey(modelKey)) ? { window: contextWindow } : {}) }));
+		/** The model runs on token counts, not percents: its limits entry names their window, which on ChatGPT's Astra may drop during a turn. */
+		const inTokens = (modelKey: string | null, contextWindow: number) => request.contextBudget !== undefined || astraKey(modelKey) || !!modelFamily(modelKey, contextWindow, false, request.contextLimits)?.targetTokens;
+		const meterNow = limitsNow && ((modelKey: string | null, contextWindow: number | null): SoftLimit => ({ ...limitsNow(modelKey, contextWindow), ...(contextWindow !== null && inTokens(modelKey, contextWindow) ? { window: contextWindow } : {}) }));
 		const meterBefore = meterLimits(request, (modelKey, contextWindow) => limitsForModel(request.contextLimits, modelKey, { contextWindow, defaults: PRE_RECORD_CONTEXT_LIMITS, families: false }), ownCompaction);
 		const settingsOverrides = {
 			...PI_PRIVACY_SETTINGS,
@@ -1000,7 +1001,7 @@ export function startHarnessTurn(
 		if (request.approvals) guardTools(session);
 		watchSteps(session);
 		if (session.model) session.agent.state.model = onWindow(session.model);
-		guardRequestSize(pi, session, runsOwnWindow);
+		guardRequestSize(pi, session, (model) => inTokens(`${model.provider}/${model.id}`, model.contextWindow));
 		/** Pins the limits the meter's next lines are written with: the turn's model on its window. */
 		const pinMeterLimits = (live: AgentSession) => {
 			if (!meterNow || !meterBefore || !live.model) return;
