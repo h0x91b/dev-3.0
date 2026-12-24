@@ -18,6 +18,7 @@ import { dev3DefaultModel, dev3ModelOrder } from "../../shared/agent-live-models
 import type {
 	HarnessPaymentQuestion,
 	HarnessComposerAccount,
+	HarnessRunAccount,
 	HarnessComposerChoice,
 	HarnessComposerState,
 	HarnessConversation,
@@ -731,7 +732,7 @@ export class HarnessConversations {
 		const label = found?.label ?? task.accountLabel ?? null;
 		// dev3 stamps a label with every account it fixes; an id it never fixed came from a pre-#2578 composer.json.
 		const status = found ? (found.signedIn ? "ready" : "signed-out") : task.accountLabel ? "removed" : "not-harness";
-		const account = { id: accountId, label, email: found?.email ?? null, signedIn: found?.signedIn === true, status, signIns: found?.signIns } as const;
+		const account = { id: accountId, label, ...(found?.named ? { named: found.named } : {}), signedIn: found?.signedIn === true, status, signIns: found?.signIns } as const;
 		if (status !== "ready") return { ...permissions, account, choice: null, accounts };
 		const chosen = parseDev3ConfigId(task.configId)?.model ?? this.deps.defaultModel(accountId);
 		const held = chosen ? null : this.heldModel(project, task, accountId);
@@ -957,13 +958,13 @@ export class HarnessConversations {
 		return turn ? turnMarkdown(written, turn) : null;
 	}
 
-	/** `runAccounts` as labels: the registry's, else the one stored with the conversation, else nothing to name it by. */
-	private runAccountLabels(ledger: LedgerRecord[], task: ConversationTask, accounts: HarnessComposerState["accounts"], shown?: ReadonlySet<string>): Record<string, string> {
+	/** `runAccounts` with a stored name: the registry's, else the one kept with the conversation, else nothing to name it by. */
+	private runAccountLabels(ledger: LedgerRecord[], task: ConversationTask, accounts: HarnessComposerState["accounts"], shown?: ReadonlySet<string>): Record<string, HarnessRunAccount> {
 		const labels = new Map((accounts ?? []).map((account) => [account.id, account.label]));
-		const named: Record<string, string> = {};
-		for (const [runId, accountId] of Object.entries(runAccounts(ledger, shown))) {
-			const label = labels.get(accountId) ?? (accountId === task.accountId ? task.accountLabel : null);
-			if (label) named[runId] = label;
+		const named: Record<string, HarnessRunAccount> = {};
+		for (const [runId, run] of Object.entries(runAccounts(ledger, shown))) {
+			const label = labels.get(run.accountId) ?? (run.accountId === task.accountId ? task.accountLabel : null);
+			if (label) named[runId] = { ...run, label };
 		}
 		return named;
 	}

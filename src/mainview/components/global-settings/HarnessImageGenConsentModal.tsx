@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
-import type { HarnessImageGenAccount } from "../../../shared/image-gen";
+import { type HarnessImageGenAccount, IMAGE_GEN_PROVIDER } from "../../../shared/image-gen";
+import HarnessAccountName from "../../harness/HarnessAccountName";
 import { useT } from "../../i18n";
 import { useEscapeClaim } from "../../hooks/useEscapeClaim";
 import { useFocusTrap } from "../../utils/useFocusTrap";
@@ -41,7 +42,7 @@ export default function HarnessImageGenConsentModal({ account, onCancel, onConfi
 				<dl className="rounded-xl bg-elevated px-3.5 py-3 space-y-2.5 text-sm">
 					<div>
 						<dt className="text-fg-3 text-xs">{t("imageGen.consent.account")}</dt>
-						<dd className="text-fg streamer-private break-words">{account.label}{account.email && account.email !== account.label ? ` · ${account.email}` : ""}</dd>
+						<dd className="text-fg break-words"><HarnessAccountName account={account} provider={IMAGE_GEN_PROVIDER} /></dd>
 						{account.workspace && <dd className="text-warning-strong">{t("imageGen.setting.workspace")}</dd>}
 					</div>
 					<div>

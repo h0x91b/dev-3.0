@@ -74,7 +74,7 @@ const workers = Object.fromEntries(ACCOUNTS.map((id) => [id, new HarnessAccountW
 })])) as Record<AccountId, HarnessAccountWorker>;
 
 /** Both accounts carry one name: only the id tells them apart. */
-const accounts: HarnessComposerAccount[] = ACCOUNTS.map((id) => ({ id, label: "me@example.com", email: null, signedIn: true, signIns: [{ provider: "fake", type: "api_key" as const }] }));
+const accounts: HarnessComposerAccount[] = ACCOUNTS.map((id) => ({ id, label: "me@example.com", signedIn: true, signIns: [{ provider: "fake", type: "api_key" as const }] }));
 const refused = new Set<string>();
 const routing = new SubagentRouting({
 	accounts: async () => accounts.map((account) => ({ ...account })),
@@ -119,7 +119,7 @@ function chat(scenario: string, on: AccountId, script: Script, limits: Partial<S
 	const records = () => (existsSync(dir) ? readLedger(dir) : []);
 	const conversations = new HarnessConversations({
 		restartGate: gate, dev3Home,
-		harnessAccounts: async () => ({ accounts: accounts.map(({ id, label, email, signedIn }) => ({ id, label, email, signedIn })), activeId: null }),
+		harnessAccounts: async () => ({ accounts: accounts.map(({ id, label, signedIn }) => ({ id, label, signedIn })), activeId: null }),
 		defaultModel: (id) => lead(id as AccountId),
 		account: async (id) => ({ id, agentDir: agentDir(id) }),
 		worker: (account) => workers[account.id as AccountId],

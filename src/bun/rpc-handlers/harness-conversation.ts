@@ -157,7 +157,7 @@ export function bundledVersionOf(chunkPath: string): string | null {
 const defaultDeps: ConversationDeps = {
 	dev3Home: DEV3_HOME,
 	harnessAccounts: async () => {
-		void import("./harness-accounts").then((m) => m.lookUpMissingHarnessEmails());
+		void import("./harness-accounts").then((m) => m.lookUpHarnessOwners());
 		return harnessComposerAccounts();
 	},
 	contextLimits: (accountId) => readHarnessContextLimits(accountId),

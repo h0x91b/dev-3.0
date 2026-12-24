@@ -43,7 +43,7 @@ function conversation(messages: HarnessConversation["messages"] = []): HarnessCo
 		extensionFailure: null,
 		unsentTurn: null,
 		runStats: {},
-		composer: { account: { id: "acc-1", label: "Work", email: null, signedIn: true, status: "ready" }, choice: { accountId: "acc-1", model: { provider: "fake", id: "m" }, thinkingLevel: null } },
+		composer: { account: { id: "acc-1", label: "Work", signedIn: true, status: "ready" }, choice: { accountId: "acc-1", model: { provider: "fake", id: "m" }, thinkingLevel: null } },
 	} as unknown as HarnessConversation;
 }
 

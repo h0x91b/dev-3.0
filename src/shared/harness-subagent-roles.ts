@@ -56,13 +56,20 @@ export interface SubagentRoute {
 	from: SubagentRoleScope | "attempt";
 }
 
-/** Why a route cannot do its work. `account` is the user's own name for it: shown to them, never told to an agent. */
+/** The account a problem is about: shown to the user by its sign-in for `provider`, never told to an agent. `account` is its stored name; results from before v1.69 have only that. */
+export interface ProblemAccount {
+	account: string;
+	accountId?: string;
+	provider?: string;
+}
+
+/** Why a route cannot do its work. */
 export type RouteProblem =
 	| { code: "removed" | "failed" }
-	| { code: "signed-out"; account: string; provider: string }
-	| { code: "refused"; account: string }
-	| { code: "model" | "api-key"; account: string; model: string }
-	| { code: "effort"; account: string; model: string; effort: HarnessThinkingLevel }
+	| ({ code: "signed-out"; provider: string } & ProblemAccount)
+	| ({ code: "refused" } & ProblemAccount)
+	| ({ code: "model" | "api-key"; model: string } & ProblemAccount)
+	| ({ code: "effort"; model: string; effort: HarnessThinkingLevel } & ProblemAccount)
 	| { code: "images" | "auto-none" | "auto-no-data"; model: string }
 	| { code: "auto-limits"; model: string; resetsAt: number | null };
 

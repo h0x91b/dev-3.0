@@ -8,7 +8,7 @@ import type { HarnessAccountsState, HarnessSignInMethod, HarnessSignInState } fr
 import type { HarnessContextLimitsSetting, HarnessContextLimitsState } from "../../shared/harness-context-limits";
 import { listAwsProfiles } from "../aws-profiles";
 import { isOwnHarnessEnabled } from "../harness-visibility";
-import { fillProfileEmails, forgetProfileEmails } from "../harness/account-profile";
+import { fillProfiles, forgetProfiles } from "../harness/account-profile";
 import {
 	defaultHarnessAccountsRoot,
 	harnessAccountDir,
@@ -35,7 +35,7 @@ function defaultDeps(): SignInDeps {
 			retireHarnessAccountWorker(accountId, "a sign-in was added to its dev3 harness account");
 			forgetUsageReadings(accountId, deps.root);
 			getPushMessage()?.("harnessAccountsChanged", {});
-			relookUpEmails(accountId);
+			relookUpOwners(accountId);
 		},
 	};
 }
@@ -44,43 +44,43 @@ let deps = defaultDeps();
 let signIns = new HarnessSignIns(deps);
 let fetchProfile: typeof fetch = fetch;
 /** `account:provider:token` keys already looked up this run: a failing lookup is not repeated on every list. */
-const emailLookups = new Set<string>();
+const ownerLookups = new Set<string>();
 
 /** Test-only. */
 export function _setHarnessAccountsDeps(next: Partial<SignInDeps>, fetchImpl?: typeof fetch): void {
 	deps = { ...defaultDeps(), ...next };
 	signIns = new HarnessSignIns(deps);
 	fetchProfile = fetchImpl ?? fetch;
-	emailLookups.clear();
+	ownerLookups.clear();
 }
 
 /**
- * Names the email of every sign-in whose token carries none, in the background; the views reload
+ * Names the owner of every sign-in whose token carries none, in the background; the views reload
  * once one lands. Resolves when every lookup is done (tests wait on it).
  */
-export function lookUpMissingHarnessEmails(): Promise<void> {
+export function lookUpHarnessOwners(): Promise<void> {
 	// Queued, so a caller waiting on it also waits for a lookup an earlier call started.
-	emailQueue = emailQueue.then(fillMissingEmails, fillMissingEmails);
-	return emailQueue;
+	ownerQueue = ownerQueue.then(fillMissingOwners, fillMissingOwners);
+	return ownerQueue;
 }
-let emailQueue: Promise<void> = Promise.resolve();
+let ownerQueue: Promise<void> = Promise.resolve();
 
-async function fillMissingEmails(): Promise<void> {
+async function fillMissingOwners(): Promise<void> {
 	let accounts: string[];
 	try {
 		accounts = listHarnessAccounts(deps.root).accounts.map((a) => a.id);
 	} catch {
 		return;
 	}
-	const added = await Promise.all(accounts.map((id) => fillProfileEmails(id, harnessAccountDir(deps.root, id), emailLookups, fetchProfile)));
+	const added = await Promise.all(accounts.map((id) => fillProfiles(id, harnessAccountDir(deps.root, id), ownerLookups, fetchProfile)));
 	if (added.some(Boolean)) getPushMessage()?.("harnessAccountsChanged", {});
 }
 
-/** A sign-in landed: it may be another person's account, so the account's emails are looked up again. */
-function relookUpEmails(accountId: string): void {
-	forgetProfileEmails(harnessAccountDir(deps.root, accountId));
-	for (const key of [...emailLookups]) if (key.startsWith(`${accountId}:`)) emailLookups.delete(key);
-	void lookUpMissingHarnessEmails();
+/** A sign-in landed: it may be another person's account, so its owners are looked up again. */
+function relookUpOwners(accountId: string): void {
+	forgetProfiles(harnessAccountDir(deps.root, accountId));
+	for (const key of [...ownerLookups]) if (key.startsWith(`${accountId}:`)) ownerLookups.delete(key);
+	void lookUpHarnessOwners();
 }
 
 /** The own harness went off: every open sign-in ends with it. */
@@ -104,7 +104,7 @@ function changed(): HarnessAccountsState {
 export const harnessAccountsHandlers = {
 	async listHarnessAccounts(): Promise<HarnessAccountsState> {
 		requireOn();
-		void lookUpMissingHarnessEmails();
+		void lookUpHarnessOwners();
 		return listHarnessAccounts(deps.root);
 	},
 	async renameHarnessAccount(params: { accountId: string; label: string }): Promise<HarnessAccountsState> {

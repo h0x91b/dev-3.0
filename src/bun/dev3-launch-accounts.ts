@@ -31,7 +31,7 @@ export interface RoutedLaunch {
 function assertPinUsable(accountId: string, accounts: readonly HarnessComposerAccount[]): void {
 	const account = accounts.find((entry) => entry.id === accountId);
 	if (!account) throw new Dev3LaunchAccountError("The dev3 account picked for this launch was removed. Pick another account.");
-	if (!account.signedIn) throw new Dev3LaunchAccountError(`The dev3 account ${account.label} is signed out. Sign in again or pick another account.`);
+	if (!account.signedIn) throw new Dev3LaunchAccountError("The dev3 account picked for this launch is signed out. Sign in again or pick another account.");
 }
 
 function readAccounts(): HarnessComposerAccount[] | null {

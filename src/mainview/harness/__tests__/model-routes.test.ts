@@ -11,7 +11,7 @@ const option = (ref: string, name: string, extra: Partial<HarnessModelOption> = 
 const oauth = (provider: string): HarnessSignIn => ({ provider, type: "oauth" });
 const key = (provider: string): HarnessSignIn => ({ provider, type: "api_key" });
 const list = (id: string, signIns: HarnessSignIn[], models: HarnessModelOption[] | null, status: HarnessListStatus = "ready", account: Partial<HarnessComposerAccount> = {}): AccountModelList => ({
-	account: { id, label: id, email: null, signedIn: true, signIns, ...account },
+	account: { id, label: id, signedIn: true, signIns, ...account },
 	status,
 	models,
 });
@@ -53,7 +53,8 @@ describe("modelEntries", () => {
 		const unrouted = unroutedAccounts([C, ...lists], entry, "a");
 		expect(unrouted.loading.map((account) => account.id)).toEqual(["loading"]);
 		expect(unrouted.unknown.map((account) => account.id)).toEqual(["failed", "unsure"]);
-		expect(unrouted.without).toBe(2);
+		expect(unrouted.without.map(({ account, reason }) => [account.id, reason])).toEqual([["out", "signed-out"], ["lacks", "no-model"]]);
+		expect(unroutedAccounts([A], entry, null).without).toEqual([{ account: A.account, reason: "no-sign-in" }]);
 	});
 
 	it("keeps the chat's own unconfirmed models and its unlisted pick, but offers it no other unlisted one", () => {
