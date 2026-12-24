@@ -267,21 +267,21 @@ interface Hold {
 
 const holds = new Map<string, Hold>();
 
-/** Panes a hold is typing into, and panes the user's own click is typing into: neither may cut into the other. */
+/** Panes a hold is typing into, and panes claimed by a user's click or an agent's quit command: neither may cut into the other. */
 const releasing = new Map<string, Hold>();
-const userTyping = new Set<string>();
+const claimed = new Set<string>();
 const typingEndedListeners = new Set<(taskId: string, paneId: string) => void>();
 
-/** Whether a message is on its way into this pane: its text may be in the box with the Enter still to come. */
-export function isMessageBeingTyped(taskId: string, paneId: string): boolean {
+/** Whether dev3 is typing into this pane: text may be in the box with the Enter still to come. */
+export function isPaneBeingTyped(taskId: string, paneId: string): boolean {
 	return (["tmux", "native"] as const).some((backend) => {
 		const key = agentMessageHoldKey(backend, taskId, paneId);
-		return userTyping.has(key) || releasing.has(key);
+		return claimed.has(key) || releasing.has(key);
 	});
 }
 
-/** Told once {@link isMessageBeingTyped} may be false again. */
-export function onMessageTypingEnded(listener: (taskId: string, paneId: string) => void): void {
+/** Told once {@link isPaneBeingTyped} may be false again. */
+export function onPaneTypingEnded(listener: (taskId: string, paneId: string) => void): void {
 	typingEndedListeners.add(listener);
 }
 
@@ -295,12 +295,17 @@ function announceTypingEnded(key: string): void {
  * dev3 is already typing there or a stranded turn sits in the box: an Enter would submit both as one.
  */
 export async function withPaneToType<T>(key: string, type: () => Promise<T>): Promise<T | null> {
-	if (userTyping.has(key) || releasing.has(key) || hasStrandedAgentMessage(key)) return null;
-	userTyping.add(key);
+	return hasStrandedAgentMessage(key) ? null : withPaneClaimed(key, type);
+}
+
+/** {@link withPaneToType} for keys that clear the box first, so a stranded turn does not refuse them. */
+export async function withPaneClaimed<T>(key: string, type: () => Promise<T>): Promise<T | null> {
+	if (claimed.has(key) || releasing.has(key)) return null;
+	claimed.add(key);
 	try {
 		return await type();
 	} finally {
-		userTyping.delete(key);
+		claimed.delete(key);
 		announceTypingEnded(key);
 	}
 }
@@ -809,7 +814,7 @@ async function release(key: string, hold: Hold): Promise<void> {
 		return;
 	}
 	if (holds.get(key) !== hold || hold.stranded) return;
-	if (userTyping.has(key)) {
+	if (claimed.has(key) || releasing.has(key)) {
 		// Not `rearm`: a spent ceiling would retry with no delay.
 		if (hold.timer) clearTimeout(hold.timer);
 		hold.timer = setTimeout(() => void release(key, hold), AGENT_MESSAGE_HOLD_IDLE_MS);
@@ -1091,5 +1096,5 @@ export function resetAgentMessageHolds(): void {
 	pendingHookClaims.clear();
 	lastHumanInputAt.clear();
 	releasing.clear();
-	userTyping.clear();
+	claimed.clear();
 }

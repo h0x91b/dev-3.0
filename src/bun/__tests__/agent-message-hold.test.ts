@@ -27,6 +27,7 @@ import {
 	type HeldMessageBatch,
 	agentMessageHeldBehindPrompt,
 	claimHeldAgentMessagesForHook,
+	isPaneBeingTyped,
 	onPromptHeldAgentMessageCount,
 	promptHeldAgentMessageCount,
 	sendHeldAgentMessagesNow,
@@ -452,6 +453,25 @@ describe("leftovers never overwrite a hold that started during the release", () 
 // A turn whose text landed but whose Enter was refused leaves agent text in the box,
 // and the user may type a draft behind it. Any Enter dev3 sends would submit that draft,
 // so the turn is stranded: only a prompt-submit hook containing the landed text frees it.
+describe("one release at a time per pane", () => {
+	it("a message whose window ends while another is typing waits, and the pane stays marked as typed into", async () => {
+		let land = (_result: HeldDeliveryResult) => {};
+		holdAgentMessage(KEY, { ...message(), deliver: () => new Promise<HeldDeliveryResult>((resolve) => { land = resolve; }) }, {});
+		await vi.advanceTimersByTimeAsync(AGENT_MESSAGE_HOLD_IDLE_MS);
+		const later = message();
+		holdAgentMessage(KEY, later, {});
+		await vi.advanceTimersByTimeAsync(AGENT_MESSAGE_HOLD_IDLE_MS);
+		expect(later.deliver).not.toHaveBeenCalled();
+		expect(isPaneBeingTyped("task-1", "%1")).toBe(true);
+
+		land("landed");
+		await vi.advanceTimersByTimeAsync(0);
+		expect(isPaneBeingTyped("task-1", "%1")).toBe(false);
+		await vi.advanceTimersByTimeAsync(AGENT_MESSAGE_HOLD_IDLE_MS);
+		expect(later.submit).toHaveBeenCalledTimes(1);
+	});
+});
+
 describe("a stranded turn is never submitted by dev3", () => {
 	const A = "<dev3-ai-message>first peer report, long enough to match</dev3-ai-message>";
 	const B = "<dev3-ai-message>second peer report, long enough to match</dev3-ai-message>";

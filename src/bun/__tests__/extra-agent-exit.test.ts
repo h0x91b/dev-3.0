@@ -1138,8 +1138,37 @@ describe("a message being typed holds the exit", () => {
 		const giveUp = startTyping();
 		schedule(PANE, false);
 		await advance(10_000);
+		expect(deliverPaneInput).not.toHaveBeenCalled();
 		giveUp();
-		await advance(EXTRA_AGENT_EXIT_SETTLE_MS);
+		await advance(EXTRA_AGENT_EXIT_SETTLE_MS - 10);
+		expect(deliverPaneInput).not.toHaveBeenCalled();
+		await advance(10);
 		expect(deliverPaneInput).toHaveBeenCalledTimes(1);
+	});
+
+	it("settles again when typing begins and ends inside the settle", async () => {
+		schedule(PANE, false);
+		await report("Stop");
+		await advance(EXTRA_AGENT_EXIT_SETTLE_MS - 900);
+		const pressEnter = startTyping();
+		await advance(850);
+		pressEnter();
+		await advance(100);
+		expect(deliverPaneInput).not.toHaveBeenCalled();
+		await report("UserPromptSubmit");
+		await advance(10_000);
+		expect(deliverPaneInput).not.toHaveBeenCalled();
+	});
+
+	it("keeps messages out of the pane while the quit command goes in", async () => {
+		const keys = typeByStage();
+		await report("Stop");
+		schedule(PANE, false);
+		await advance(EXIT_PROGRAM_INTERRUPT_GAP_MS);
+		const type = vi.fn(async () => "typed");
+		expect(await withPaneToType(agentMessageHoldKey("tmux", task.id, PANE), type)).toBeNull();
+		await advance(TYPING_MS);
+		expect(type).not.toHaveBeenCalled();
+		expect(keys).toEqual(QUIT);
 	});
 });
