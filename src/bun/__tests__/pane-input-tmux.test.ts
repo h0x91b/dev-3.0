@@ -14,6 +14,7 @@ vi.mock("../logger", () => ({
 
 import { tmux } from "../tmux";
 import { executeTmuxPaneInput, tmuxStepPayload } from "../pane-input-tmux";
+import { PaneInputLedger } from "../pane-input-ledger";
 import {
 	PANE_INPUT_KEYS,
 	PANE_INPUT_LIMITS,
@@ -210,6 +211,52 @@ describe("a false guard means nothing was sent", () => {
 			uncertainStep: null,
 			reason: "incarnation-changed",
 		});
+	});
+});
+
+describe("a caller that holds its program", () => {
+	/** Queue one program on a fresh ledger, the way the delivery path does. */
+	function queue(ledger: PaneInputLedger, deliveryId: string, stages: PaneInputStage[], mayType: () => boolean) {
+		const queued = program(stages, { deliveryId });
+		return ledger.run(queued, (admitted) => executeTmuxPaneInput(queued, SOCKET, admitted, mayType));
+	}
+
+	it("sends nothing and reports not-started when held before the first stage", async () => {
+		const outcome = await executeTmuxPaneInput(program(TEXT), SOCKET, execution(), () => false);
+		expect(outcome).toMatchObject({ status: "not-started", reason: "held-by-caller", retryableAsNewDelivery: true });
+		expect(tmux.sendKeysGuarded).not.toHaveBeenCalled();
+	});
+
+	it("reports the accepted prefix as partial when held before a later stage, and sends nothing more", async () => {
+		const mayType = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+		const outcome = await executeTmuxPaneInput(program(submitStages("hi", 1)), SOCKET, execution(), mayType);
+		expect(outcome).toMatchObject({ status: "partial", acceptedThrough: 1, uncertainStep: null, reason: "held-by-caller" });
+		expect(tmux.sendKeysGuarded).toHaveBeenCalledTimes(1);
+	});
+
+	it("starts the next queued delivery only after the held program ended", async () => {
+		const ledger = new PaneInputLedger();
+		const asked: string[] = [];
+		const first = queue(ledger, "held-first", submitStages("hi", 1), () => asked.push("first") === 1);
+		const second = queue(ledger, "held-second", TEXT, () => asked.push("second") > 0);
+		await expect(first).resolves.toMatchObject({ status: "partial", reason: "held-by-caller" });
+		await expect(second).resolves.toMatchObject({ status: "delivered" });
+		expect(asked).toEqual(["first", "first", "second"]);
+	});
+
+	it("asks a queued program when it runs, not when it was queued", async () => {
+		const ledger = new PaneInputLedger();
+		let open = true;
+		let asked = 0;
+		// The gate of the queued program closes while the first one is still running.
+		const first = queue(ledger, "closing-first", submitStages("hi", 1), () => {
+			if (++asked === 2) open = false;
+			return true;
+		});
+		const second = queue(ledger, "closing-second", TEXT, () => open);
+		await expect(first).resolves.toMatchObject({ status: "delivered" });
+		await expect(second).resolves.toMatchObject({ status: "not-started", reason: "held-by-caller" });
+		expect(tmux.sendKeysGuarded).toHaveBeenCalledTimes(2);
 	});
 });
 

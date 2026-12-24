@@ -84,8 +84,15 @@ export async function pinTaskPane(task: Task, paneId: string): Promise<PaneInput
 	};
 }
 
-/** Run one pinned program against its pane. */
-export async function deliverPaneInput(task: Task, request: PaneInputProgram): Promise<PaneInputOutcome> {
+/**
+ * Run one pinned program against its pane. `mayType` is asked before each stage and is never part
+ * of the program: false stops it there as `held-by-caller`, still inside the pane's queue slot.
+ */
+export async function deliverPaneInput(
+	task: Task,
+	request: PaneInputProgram,
+	opts: { mayType?: () => boolean } = {},
+): Promise<PaneInputOutcome> {
 	const backend = taskTerminalBackendIdentity(task);
 	// Own the request before anything awaits: the caller keeps its object and may mutate it.
 	const decoded = decodePaneInputProgram(request);
@@ -101,13 +108,14 @@ export async function deliverPaneInput(task: Task, request: PaneInputProgram): P
 		return refuse(program, backend, `task runs on the ${backend} backend, but the program is pinned to ${program.incarnation.backend}`);
 	}
 
-	if (backend === "native") return deliverNativePaneInput(task, program);
+	const { mayType } = opts;
+	if (backend === "native") return deliverNativePaneInput(task, program, mayType);
 	// Size is checked BEFORE admission, so a giant invalid program cannot consume a
 	// ledger record or its retained canonical copy.
 	const oversized = validatePaneInputSize(program, tmuxStepPayload);
 	if (oversized) return refuse(program, backend, oversized);
 	const socket = task.tmuxSocket ?? DEFAULT_TMUX_SOCKET;
-	return runPaneInputProgramOnce(program, (execution) => executeTmuxPaneInput(program, socket, execution));
+	return runPaneInputProgramOnce(program, (execution) => executeTmuxPaneInput(program, socket, execution, mayType));
 }
 
 /** Pin the pane, build the program, deliver it. */

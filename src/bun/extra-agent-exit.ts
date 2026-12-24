@@ -285,8 +285,8 @@ export async function extraAgentLabel(entry: LabelledEntry): Promise<string> {
 type TypeOutcome = "typed" | "not-typed" | "busy" | "cancelled";
 
 /**
- * One stage per delivery, each behind its own busy check: a prompt that opens between two stages
- * would take the later keys as its answer. A busy pane leaves the retry to start at Ctrl-C.
+ * The pane is checked before the delivery and again by the executor before each stage: a prompt
+ * that opens mid-program would take the later keys as its answer. A retry starts at Ctrl-C.
  */
 async function typeExitCommand(task: Task, target: AgentExitTarget, exit: PendingExit): Promise<TypeOutcome> {
 	const { entry, paneId } = target;
@@ -301,38 +301,36 @@ async function typeExitCommand(task: Task, target: AgentExitTarget, exit: Pendin
 		log.info("the agent already left its pane, nothing to type", { taskId: task.id.slice(0, 8), paneId });
 		return "not-typed";
 	}
-	// Pinning awaits, so it comes first, outside the stages.
+	// Pinning awaits, so it comes first: nothing may await between the checks below and the keystrokes.
 	const pin = await pinTaskPane(task, paneId).catch((error): { ok: false; detail: string } => ({ ok: false, detail: String(error) }));
 	if (!pin.ok) {
 		log.warn("quit command not delivered", { taskId: task.id.slice(0, 8), paneId, detail: pin.detail });
 		return "not-typed";
 	}
-	for (const { delayBeforeMs = 0, ...stage } of program) {
-		if (delayBeforeMs > 0) await new Promise<void>((resolve) => setTimeout(resolve, delayBeforeMs));
-		// Nothing may await between these checks and the keystrokes.
-		if (exit.cancelled) return "cancelled";
-		if (paneBusy(exit)) {
+	if (exit.cancelled) return "cancelled";
+	if (paneBusy(exit)) return "busy";
+	exit.typed = true;
+	try {
+		const outcome = await deliverPaneInput(task, {
+			deliveryId: newPaneInputDeliveryId("extra-agent-exit"),
+			incarnation: pin.incarnation,
+			stages: program,
+			attempt: 1,
+		}, { mayType: () => !exit.cancelled && !paneBusy(exit) });
+		if (outcome.status === "delivered" || outcome.status === "indeterminate") {
+			clearTimeout(exit.deadlineTimer);
+			return "typed";
+		}
+		if (outcome.reason === "held-by-caller") {
 			exit.typed = false;
-			return "busy";
+			return exit.cancelled ? "cancelled" : "busy";
 		}
-		exit.typed = true;
-		try {
-			const outcome = await deliverPaneInput(task, {
-				deliveryId: newPaneInputDeliveryId("extra-agent-exit"),
-				incarnation: pin.incarnation,
-				stages: [stage],
-				attempt: 1,
-			});
-			if (outcome.status === "delivered" || outcome.status === "indeterminate") continue;
-			log.warn("quit command not delivered", { taskId: task.id.slice(0, 8), paneId, status: outcome.status, reason: outcome.reason, detail: outcome.detail });
-		} catch (error) {
-			log.warn("quit command could not be sent", { taskId: task.id.slice(0, 8), paneId, error: String(error) });
-		}
-		exit.typed = false;
-		return "not-typed";
+		log.warn("quit command not delivered", { taskId: task.id.slice(0, 8), paneId, status: outcome.status, reason: outcome.reason, detail: outcome.detail });
+	} catch (error) {
+		log.warn("quit command could not be sent", { taskId: task.id.slice(0, 8), paneId, error: String(error) });
 	}
-	clearTimeout(exit.deadlineTimer);
-	return "typed";
+	exit.typed = false;
+	return "not-typed";
 }
 
 async function waitForAgentToLeave(task: Task, target: AgentExitTarget): Promise<boolean> {

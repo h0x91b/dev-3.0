@@ -252,17 +252,25 @@ function checkWritable(
 }
 
 /**
- * Write the program's stages, one coalesced `write` per stage, guarded before each
- * stage and never after: nothing here can confirm a write, so the first dispatched
- * byte turns the whole verdict indeterminate.
+ * Write the program's stages, one coalesced `write` per stage, guarded before each stage and never
+ * after: nothing here can confirm a write, so the first dispatched byte turns the verdict
+ * indeterminate. A stop the caller asked for is the one `partial`: nothing later went out.
  */
 async function writeProgram(
 	terminal: NativeTaskTerminal,
 	program: PaneInputProgram,
 	execution: PaneInputExecution,
+	mayType?: () => boolean,
 ): Promise<PaneInputOutcome> {
 	const v = verdicts(program);
 	let dispatched = 0;
+	const held = (): PaneInputOutcome => {
+		const reason = "held-by-caller";
+		const detail = "the caller held the program before a stage";
+		if (dispatched === 0) return v.notStarted(reason, detail);
+		const base = { deliveryId: program.deliveryId, backend: "native" as const, paneId: program.incarnation.paneId };
+		return { ...base, status: "partial", acceptedThrough: dispatched, uncertainStep: null, reason, detail };
+	};
 	const overBudget = (where: string): PaneInputOutcome =>
 		dispatched === 0
 			? v.notStarted("deadline-exceeded", `the program's budget ran out ${where}`)
@@ -286,6 +294,8 @@ async function writeProgram(
 				: v.unsure(dispatched, "lease-lost", `${writable.detail} — the stages already written cannot be confirmed`);
 		}
 		if (monotonicNowMs() > execution.deadlineAtMs) return overBudget("before a stage");
+		// Nothing may await between this and the write.
+		if (mayType && !mayType()) return held();
 
 		try {
 			terminal.write(stage.steps.map(nativeStepBytes).join(""));
@@ -394,7 +404,11 @@ function validateOwnerOutcome(program: PaneInputProgram, outcome: unknown): Pane
  * resolved ONCE, the program is forwarded whole at most once, and a failure after
  * dispatch is never retried here.
  */
-export async function deliverNativePaneInput(task: Task, program: PaneInputProgram): Promise<PaneInputOutcome> {
+export async function deliverNativePaneInput(
+	task: Task,
+	program: PaneInputProgram,
+	mayType?: () => boolean,
+): Promise<PaneInputOutcome> {
 	const oversized = validatePaneInputSize(program, nativeStepBytes);
 	if (oversized) return rejectProgram(program, oversized);
 
@@ -417,7 +431,7 @@ export async function deliverNativePaneInput(task: Task, program: PaneInputProgr
 			return runPaneInputProgramOnce(program, async (execution) => {
 				const writable = checkWritable(terminal, program.incarnation);
 				if (!writable.ok) return v.notStarted(writable.reason, writable.detail);
-				return writeProgram(terminal, program, execution);
+				return writeProgram(terminal, program, execution, mayType);
 			});
 
 		case "vacant":
@@ -430,6 +444,8 @@ export async function deliverNativePaneInput(task: Task, program: PaneInputProgr
 		case "peer": {
 			// Forward the WHOLE program, never the bytes, and never write locally too. The
 			// owner records the delivery id, so a probe reports the original's fate.
+			// The gate cannot cross processes: it is asked once, here, for the whole program.
+			if (mayType && !mayType()) return v.notStarted("held-by-caller", "the caller held the program before the forward");
 			try {
 				const reply = await forwardToOwner<unknown>(
 					owner,
