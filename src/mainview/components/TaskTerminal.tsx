@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { Task, Project, TaskSessionState } from "../../shared/types";
 import { getTaskTitle, isAttachedRepoInTaskFolder, isTaskAgentless, isTaskWorking, taskUsesWorktree } from "../../shared/types";
 import { mainAgentNeverStarted } from "../../shared/agent-launch-failure";
@@ -26,6 +27,9 @@ const TMUX_VIEW = "tmux-view";
 import MobileWindowCarousel from "./MobileWindowCarousel";
 import TerminalWindowNav from "./TerminalWindowNav";
 import { notifyTmuxWindowsChanged, subscribeTmuxWindowsChanged } from "../terminal-window-nav";
+import TerminalWidthFrame, { TerminalWidthToggle } from "./TerminalWidthFrame";
+import { useTerminalWidthLimit } from "../hooks/useTerminalWidthLimit";
+import { hasSideBySideSplit, NO_CHROME } from "../terminal-width";
 import PaneZoomBadge from "./PaneZoomBadge";
 import ClosePanePicker from "./ClosePanePicker";
 import NativeViewerBar from "./NativeViewerBar";
@@ -41,7 +45,7 @@ import ResumeAccountPicker, { savedResumeAccount } from "./ResumeAccountPicker";
 import { CAROUSEL_MAX_WIDTH } from "./MobileBoardCarousel";
 import { isElectrobun } from "../rpc";
 import { isTouchPrimary } from "../utils/platform";
-import type { TaskPaneState } from "../../shared/task-panes";
+import type { TaskPaneInfo, TaskPaneState } from "../../shared/task-panes";
 import { focusPane, getPaneRects, restoreSplitTree, serializeSplitTree, setSplitRatio, type SplitDirection } from "../../shared/split-tree";
 import NativePaneDividers from "./NativePaneDividers";
 import { publishNativePaneFocus } from "../native-pane-focus";
@@ -65,10 +69,16 @@ interface TaskTerminalProps {
 	onEnded?: () => void;
 	/** The workspace's tab row lists this terminal's windows: draw no window bar here. */
 	workspaceTabs?: boolean;
+	/** Where the workspace's tab row takes this terminal's toolbar. */
+	toolbarSlot?: HTMLElement | null;
 }
 
 const PTY_CONNECT_TIMEOUT_MS = 10_000;
 const NATIVE_PANE_POLL_MS = 2500;
+/** ~1px visual gap between native pane tiles, as a share of the area. */
+const PANE_GAP = 0.003;
+/** A native tile draws a 1px border on each side. */
+const PANE_BORDER_PX = 2;
 /** How many consecutive session-absent reads turn the spinner into the restart offer. */
 const NATIVE_ABSENT_READS = 2;
 /** How long a "give the terminal the keyboard" wish waits for a pane to attach. */
@@ -97,7 +107,7 @@ function LaunchFailureBlock({ failure, showTitle = true }: { failure: NonNullabl
 	);
 }
 
-function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, hideInfoPanel, background = false, secondary = false, reopened = false, onEnded, workspaceTabs = false }: TaskTerminalProps) {
+function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, hideInfoPanel, background = false, secondary = false, reopened = false, onEnded, workspaceTabs = false, toolbarSlot }: TaskTerminalProps) {
 	const t = useT();
 	const touchInput = !isElectrobun && isTouchPrimary();
 	// Which pane is scrolled into history, by pane id (the single tmux view uses
@@ -260,6 +270,23 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 	const [focusedPaneRefusedReason, setFocusedPaneRefusedReason] = useState<NativeViewerStatus["refusedReason"]>(undefined);
 	/** Whether ANY process holds the lease; undefined until the host reports it. */
 	const [focusedPaneWriterAttached, setFocusedPaneWriterAttached] = useState<boolean | undefined>(undefined);
+
+	const parsedTree = isNative && nativePaneState?.layout ? restoreSplitTree(nativePaneState.layout) : null;
+	const nativePanes = nativePaneState?.panes ?? [];
+	// Zoom lives in the shared tree so the toolbar button, the keyboard path and a
+	// reconnecting viewer all agree on which pane is zoomed.
+	const zoomedPane = nativePanes.length > 1 ? nativePaneState?.zoomedPaneId ?? null : null;
+	/** Such a pane shows the "exited" screen in place of its terminal. */
+	const isExitedPane = (pane: TaskPaneInfo) => pane.alive === false || gonePaneIds.has(pane.paneId);
+	const width = useTerminalWidthLimit({
+		taskId,
+		// A zoomed side-by-side layout still counts: zoom must never make a pane narrower.
+		sideBySide: parsedTree ? hasSideBySideSplit(parsedTree.root) : undefined,
+		chrome: isNative ? { gap: zoomedPane ? 0 : PANE_GAP, paneBorder: PANE_BORDER_PX } : NO_CHROME,
+		liveKeys: isNative
+			? nativePanes.filter((pane) => (!zoomedPane || pane.paneId === zoomedPane) && !isExitedPane(pane)).map((pane) => pane.paneId)
+			: [TMUX_VIEW],
+	});
 
 	// Pane ids seen in the previous pane-state frame, so the next one can tell a
 	// pane that JUST opened from one that was already there.
@@ -1116,9 +1143,8 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 	// ── Native multi-pane rendering ─────────────────────────────────────────────
 	if (isNative) {
 		// Build pane rects from the split tree for absolute positioning.
-		const parsedTree = nativePaneState?.layout ? restoreSplitTree(nativePaneState.layout) : null;
 		const rects = parsedTree ? getPaneRects(parsedTree) : new Map();
-		const panes = nativePaneState?.panes ?? [];
+		const panes = nativePanes;
 
 		// Focused pane: clicking a pane updates client-local focus.
 		const focusPaneId = nativeFocusPaneId;
@@ -1186,7 +1212,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 			// when the coordinator reports it dead and when this viewer could not
 			// attach, so every viewer lands on the same state rather than one of them
 			// staring at a live-looking canvas.
-			if (paneInfo && (paneInfo.alive === false || gonePaneIds.has(paneId))) {
+			if (paneInfo && isExitedPane(paneInfo)) {
 				const paneIndex = (paneInfo.index ?? 0) + 1;
 				return (
 					<div className="h-full w-full flex flex-col items-center justify-center gap-3 bg-raised">
@@ -1220,6 +1246,8 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 							native={isNative}
 							onSessionLost={() => markPaneGone(paneId)}
 							onFocusDirection={(direction) => handleFocusDirection(paneId, direction)}
+							onFitMetrics={(metrics) => width.reportFit(paneId, metrics)}
+							maxColumns={width.maxColumns}
 							touchComposeMode={touchInput && !rawMode}
 							onScrolledIntoHistory={scrollSignalFor(paneId)}
 						/>
@@ -1309,11 +1337,6 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 		}
 
 		// Wide: absolute-positioned panes from SplitTree rects — stable keys, no remounting on sibling changes.
-		const GAP = 0.003; // ~1px visual gap between panes
-
-		// Zoom lives in the shared tree so the toolbar button, the keyboard path and a
-		// reconnecting viewer all agree on which pane is zoomed.
-		const zoomedPane = panes.length > 1 ? nativePaneState?.zoomedPaneId ?? null : null;
 
 		return (
 			<div className="relative h-full w-full flex flex-col overflow-hidden">
@@ -1331,78 +1354,80 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 						onTakeControl={() => paneHandlesRef.current.get(focusPaneId)?.claimWriter()}
 					/>
 				)}
-				{zoomedPane ? (
-					// Zoom mode: render only the focused pane.
-					<div className="relative isolate flex-1 min-h-0 overflow-hidden">
-						{completionOverlay}
-						<div
-							key={zoomedPane}
-							data-pane-id={zoomedPane}
-							data-zoomed="true"
-							className="absolute inset-0 border border-accent/60 ring-1 ring-accent/30 overflow-hidden"
-							onClick={() => handleFocusPane(zoomedPane)}
-						>
-							{renderNativePane(zoomedPane)}
+				<TerminalWidthFrame areaRef={width.areaRef} sheetWidth={width.sheetWidth} onDropFiles={(files) => paneHandlesRef.current.get(zoomedPane ?? focusPaneId ?? "")?.dropFiles(files)}>
+					{zoomedPane ? (
+						// Zoom mode: render only the focused pane.
+						<div className="relative isolate flex-1 min-h-0 overflow-hidden">
+							{completionOverlay}
+							<div
+								key={zoomedPane}
+								data-pane-id={zoomedPane}
+								data-zoomed="true"
+								className="absolute inset-0 border border-accent/60 ring-1 ring-accent/30 overflow-hidden"
+								onClick={() => handleFocusPane(zoomedPane)}
+							>
+								{renderNativePane(zoomedPane)}
+							</div>
+							<button
+								className="absolute top-2 right-2 z-10 px-2 py-1 rounded text-dense font-medium bg-accent/20 text-accent border border-accent/40 hover:bg-accent/30 transition-colors"
+								onClick={() => {
+									runPaneAction(taskId, { kind: "zoom", mode: "off" })
+										.then(setNativePaneState)
+										.catch(() => {});
+								}}
+								aria-label={t("panes.unzoom")}
+							>
+								{t("panes.unzoom")}
+							</button>
 						</div>
-						<button
-							className="absolute top-2 right-2 z-10 px-2 py-1 rounded text-dense font-medium bg-accent/20 text-accent border border-accent/40 hover:bg-accent/30 transition-colors"
-							onClick={() => {
-								runPaneAction(taskId, { kind: "zoom", mode: "off" })
-									.then(setNativePaneState)
-									.catch(() => {});
-							}}
-							aria-label={t("panes.unzoom")}
-						>
-							{t("panes.unzoom")}
-						</button>
-					</div>
-				) : panes.length > 0 ? (
-					// Tiled mode: render all panes by rect.
-					<div className="relative isolate flex-1 min-h-0 overflow-hidden">
-						{completionOverlay}
-						{panes.map((pane) => {
-							const rect = rects.get(pane.paneId) ?? { x: 0, y: 0, width: 1, height: 1 };
-							const isFocused = pane.paneId === focusPaneId;
-							return (
-								<div
-									key={pane.paneId}
-									data-pane-id={pane.paneId}
-									data-focused={isFocused ? "true" : "false"}
-									className={`absolute overflow-hidden border ${
-										isFocused ? "border-accent/60 ring-1 ring-accent/30" : "border-edge"
-									}`}
-									style={{
-										left: `${(rect.x + GAP / 2) * 100}%`,
-										top: `${(rect.y + GAP / 2) * 100}%`,
-										width: `${Math.max(0, rect.width - GAP) * 100}%`,
-										height: `${Math.max(0, rect.height - GAP) * 100}%`,
-									}}
-									onClick={() => handleFocusPane(pane.paneId)}
-								>
-									{renderNativePane(pane.paneId)}
-								</div>
-							);
-						})}
-						{parsedTree && panes.length > 1 && (
-							<NativePaneDividers
-								tree={parsedTree}
-								paneIndexById={new Map(panes.map((p) => [p.paneId, (p.index ?? 0) + 1]))}
-								onCommitRatio={handleCommitRatio}
-							/>
-						)}
-						<ClosePanePicker taskId={taskId} />
-						{scrollToLatestFor(focusPaneId ?? "", focusedPaneHandle)}
-					</div>
-				) : (
-					// No panes yet (loading).
-					<div className="flex items-center justify-center flex-1">
-						<div className="flex items-center gap-3">
-							<div className="w-2 h-2 rounded-full bg-accent animate-pulse" />
-							<span className="text-fg-3 text-sm">{t("terminal.connecting")}</span>
+					) : panes.length > 0 ? (
+						// Tiled mode: render all panes by rect.
+						<div className="relative isolate flex-1 min-h-0 overflow-hidden">
+							{completionOverlay}
+							{panes.map((pane) => {
+								const rect = rects.get(pane.paneId) ?? { x: 0, y: 0, width: 1, height: 1 };
+								const isFocused = pane.paneId === focusPaneId;
+								return (
+									<div
+										key={pane.paneId}
+										data-pane-id={pane.paneId}
+										data-focused={isFocused ? "true" : "false"}
+										className={`absolute overflow-hidden border ${
+											isFocused ? "border-accent/60 ring-1 ring-accent/30" : "border-edge"
+										}`}
+										style={{
+											left: `${(rect.x + PANE_GAP / 2) * 100}%`,
+											top: `${(rect.y + PANE_GAP / 2) * 100}%`,
+											width: `${Math.max(0, rect.width - PANE_GAP) * 100}%`,
+											height: `${Math.max(0, rect.height - PANE_GAP) * 100}%`,
+										}}
+										onClick={() => handleFocusPane(pane.paneId)}
+									>
+										{renderNativePane(pane.paneId)}
+									</div>
+								);
+							})}
+							{parsedTree && panes.length > 1 && (
+								<NativePaneDividers
+									tree={parsedTree}
+									paneIndexById={new Map(panes.map((p) => [p.paneId, (p.index ?? 0) + 1]))}
+									onCommitRatio={handleCommitRatio}
+								/>
+							)}
+							<ClosePanePicker taskId={taskId} />
+							{scrollToLatestFor(focusPaneId ?? "", focusedPaneHandle)}
 						</div>
-					</div>
-				)}
-				{setupFailedNotice}
+					) : (
+						// No panes yet (loading).
+						<div className="flex items-center justify-center flex-1">
+							<div className="flex items-center gap-3">
+								<div className="w-2 h-2 rounded-full bg-accent animate-pulse" />
+								<span className="text-fg-3 text-sm">{t("terminal.connecting")}</span>
+							</div>
+						</div>
+					)}
+					{setupFailedNotice}
+				</TerminalWidthFrame>
 				{touchInput && focusedPaneHandle && (
 					<div className={rawMode ? "hidden" : "contents"}>
 						<TerminalComposer handle={focusedPaneHandle} task={task} project={project} dispatch={dispatch} apiRef={composerApiRef} />
@@ -1437,6 +1462,8 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 			}}
 			onNativeStatus={handleNativeStatus}
 			onSessionUnknown={reregisterTmuxSession}
+			onFitMetrics={(metrics) => width.reportFit(TMUX_VIEW, metrics)}
+			maxColumns={narrow ? undefined : width.maxColumns}
 			touchComposeMode={touchInput && !rawMode}
 			onScrolledIntoHistory={scrollSignalFor(TMUX_VIEW)}
 		/>
@@ -1449,6 +1476,7 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 		</div>
 	);
 
+	const widthToggle = width.toggleable ? <TerminalWidthToggle taskId={taskId} fullWidth={width.fullWidth} /> : null;
 
 	return (
 		<div className="relative h-full w-full flex flex-col overflow-hidden">
@@ -1477,16 +1505,29 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 					{setupFailedNotice}
 				</div>
 			) : (
-				<TerminalWindowNav taskId={taskId} agentWorking={task ? isTaskWorking(task) : false} agentWaiting={task ? task.status === "user-questions" && !isTaskAgentless(task) : false} taskTitle={task ? getTaskTitle(task) : undefined} enabled={!!ptyUrl} workspaceTabs={workspaceTabs}>
-					<div className="relative isolate flex-1 min-h-0 overflow-hidden">
-						{completionOverlay}
-						{terminalArea}
-						{ptyUrl && <PaneZoomBadge taskId={taskId} />}
-						{ptyUrl && <ClosePanePicker taskId={taskId} />}
-						{scrollToLatestFor(TMUX_VIEW, termHandle)}
-						{setupFailedNotice}
-					</div>
-				</TerminalWindowNav>
+				<>
+					{workspaceTabs && toolbarSlot && createPortal(widthToggle, toolbarSlot)}
+					<TerminalWindowNav
+						taskId={taskId}
+						agentWorking={task ? isTaskWorking(task) : false}
+						agentWaiting={task ? task.status === "user-questions" && !isTaskAgentless(task) : false}
+						taskTitle={task ? getTaskTitle(task) : undefined}
+						enabled={!!ptyUrl}
+						workspaceTabs={workspaceTabs}
+						toolbarEnd={workspaceTabs ? null : widthToggle}
+					>
+						<TerminalWidthFrame areaRef={width.areaRef} sheetWidth={width.sheetWidth} onDropFiles={(files) => termHandle?.dropFiles(files)}>
+							<div className="relative isolate flex-1 min-h-0 overflow-hidden">
+								{completionOverlay}
+								{terminalArea}
+								{ptyUrl && <PaneZoomBadge taskId={taskId} />}
+								{ptyUrl && <ClosePanePicker taskId={taskId} />}
+								{scrollToLatestFor(TMUX_VIEW, termHandle)}
+								{setupFailedNotice}
+							</div>
+						</TerminalWidthFrame>
+					</TerminalWindowNav>
+				</>
 			)}
 			{touchInput && termHandle && (
 				<div className={rawMode ? "hidden" : "contents"}>

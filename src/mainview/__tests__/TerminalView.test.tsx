@@ -12,8 +12,9 @@ import {
 	syncTerminalBidiFromGlobalSettings,
 } from "../terminal-bidi/flag";
 import { isBidiRenderInstalled, uninstallBidiRender } from "../terminal-bidi/proxy";
-import { applyTerminalFontFamily, applyTerminalFontSize } from "../terminal-font";
+import { applyTerminalFontFamily, applyTerminalFontSize, DEFAULT_TERMINAL_FONT_SIZE } from "../terminal-font";
 import { setShortcutOverrides } from "../keymap-store";
+import { ZOOM_CHANGED_EVENT } from "../zoom";
 
 // ── Hoisted mocks (must be before vi.mock factories) ─────────────────────────
 
@@ -2846,11 +2847,14 @@ describe("clearStaleSelectionOnWrite", () => {
 describe("TerminalView – native stream framing", () => {
 	const PTY_URL = "ws://localhost:1234/pty?session=t1";
 
-	async function renderNative(onNativeStatus?: (status: { role: NativeStreamRole; refused: boolean }) => void) {
+	async function renderNative(
+		onNativeStatus?: (status: { role: NativeStreamRole; refused: boolean }) => void,
+		onFitMetrics?: ComponentProps<typeof TerminalView>["onFitMetrics"],
+	) {
 		await act(async () => {
 			render(
 				<I18nProvider>
-					<TerminalView ptyUrl={PTY_URL} taskId="t1" projectId="p1" onNativeStatus={onNativeStatus} />
+					<TerminalView ptyUrl={PTY_URL} taskId="t1" projectId="p1" onNativeStatus={onNativeStatus} onFitMetrics={onFitMetrics} />
 				</I18nProvider>,
 			);
 			await Promise.resolve();
@@ -3062,6 +3066,11 @@ describe("TerminalView – native stream framing", () => {
 		dispatchDrop(document.querySelector("[data-terminal='true']")!, [new File(["a"], "a.txt", { type: "text/plain" })]);
 		await waitFor(() => expect(lastWebSocket?.send).toHaveBeenCalledWith("/tmp/uploads/a.txt "));
 		expect(mockTermInstance.scrollToBottom).toHaveBeenCalledTimes(2);
+
+		// The same upload, for files dropped beside the terminal.
+		lastWebSocket!.send.mockClear();
+		handle!.dropFiles([new File(["a"], "a.txt", { type: "text/plain" })]);
+		await waitFor(() => expect(lastWebSocket?.send).toHaveBeenCalledWith("/tmp/uploads/a.txt "));
 	});
 
 	it("returns to live output on typing, not on a mouse report", async () => {
@@ -3110,6 +3119,24 @@ describe("TerminalView – native stream framing", () => {
 		}));
 
 		expect(mockTermInstance.resize).toHaveBeenCalledWith(200, 50);
+	});
+
+	it("reports the cell width, and a foreign grid while it observes", async () => {
+		const renderer = mockTermInstance.renderer as { getMetrics?: () => { width: number; height: number } };
+		renderer.getMetrics = () => ({ width: 8.5, height: 16 });
+		const onFitMetrics = vi.fn();
+		await renderNative(undefined, onFitMetrics);
+		expect(onFitMetrics.mock.calls).toEqual([[{ cellWidth: 8.5, foreignGrid: false }]]);
+
+		deliver(frame({
+			t: "attach", seq: 1, role: "observer", sessionId: "s", paneId: "s:0",
+			hostPid: 1, shellPid: 2, resumed: true, cols: 200, rows: 50,
+		}));
+		expect(onFitMetrics).toHaveBeenLastCalledWith({ cellWidth: 8.5, foreignGrid: true });
+
+		deliver(frame({ t: "role", role: "writer" }));
+		expect(onFitMetrics).toHaveBeenLastCalledWith({ cellWidth: 8.5, foreignGrid: false });
+		delete renderer.getMetrics;
 	});
 
 	it("follows the writer when it reshapes the PTY mid-session", async () => {
@@ -3742,6 +3769,82 @@ describe("TerminalView – shared tmux size", () => {
 	function sent(): string[] {
 		return lastWebSocket!.send.mock.calls.map((call) => call[0] as string);
 	}
+
+	it("reports a foreign grid while it follows", async () => {
+		const renderer = mockTermInstance.renderer as { getMetrics?: () => { width: number; height: number } };
+		renderer.getMetrics = () => ({ width: 8, height: 16 });
+		const onFitMetrics = vi.fn();
+		await renderAndSetup({ onFitMetrics });
+
+		notice(22, 40, false);
+		expect(onFitMetrics).toHaveBeenLastCalledWith({ cellWidth: 8, foreignGrid: true });
+		notice(100, 30, true);
+		expect(onFitMetrics).toHaveBeenLastCalledWith({ cellWidth: 8, foreignGrid: false });
+		delete renderer.getMetrics;
+	});
+
+	it("never asks for more columns than its cap, whichever path reports the size", async () => {
+		// 800 px of 4 px cells: 200 columns uncapped.
+		const terminal = mockTermInstance as typeof mockTermInstance & { element?: HTMLElement };
+		const renderer = mockTermInstance.renderer as { getMetrics?: () => { width: number; height: number } };
+		terminal.element = document.createElement("div");
+		renderer.getMetrics = () => ({ width: 4, height: 16 });
+		const view = (maxColumns?: number) => (
+			<I18nProvider><TerminalView ptyUrl="ws://localhost:1234" taskId="t1" projectId="p1" maxColumns={maxColumns} /></I18nProvider>
+		);
+		const result = await renderAndSetup({ maxColumns: 130 });
+		// The stubbed addon is never activated; the real measuring reads the terminal off it.
+		Object.assign(fitAddonHolder.current!, { _terminal: terminal });
+		const reported = () => sent().filter((data) => data.startsWith("\x1b]resize;")).map((data) => Number(data.split(";")[1]));
+
+		act(() => { lastWebSocket!.onopen?.(new Event("open")); });
+		notice(250, 40, false);
+		Object.defineProperty(document, "hidden", { configurable: true, value: false });
+		act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+		act(() => { window.dispatchEvent(new CustomEvent("rpc:terminalHardReset")); });
+
+		expect(reported().length).toBeGreaterThanOrEqual(4);
+		expect(Math.max(...reported())).toBe(130);
+
+		// A follower's box does not change with the cap, so the change itself re-reports.
+		lastWebSocket!.send.mockClear();
+		act(() => result.rerender(view(undefined)));
+		expect(reported()).toEqual([200]);
+		delete terminal.element;
+		delete renderer.getMetrics;
+	});
+
+	it.each([
+		["zoom", () => window.dispatchEvent(new CustomEvent(ZOOM_CHANGED_EVENT, { detail: 1.5 }))],
+		["font", () => applyTerminalFontSize(18)],
+	])("on a %s change reports the new cell before it measures the box", async (_what, change) => {
+		const renderer = mockTermInstance.renderer as { getMetrics?: () => { width: number; height: number } };
+		let cell = 8;
+		renderer.getMetrics = () => ({ width: cell, height: 16 });
+		const onFitMetrics = vi.fn();
+		await renderAndSetup({ onFitMetrics });
+		const frames: FrameRequestCallback[] = [];
+		vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => frames.push(callback));
+		try {
+			onFitMetrics.mockClear();
+			mockTermInstance.resize.mockClear();
+			fitAddonHolder.current!.proposeDimensions = vi.fn(() => ({ cols: 100, rows: 30 }));
+			cell = 12;
+			await act(async () => { change(); });
+
+			expect(onFitMetrics).toHaveBeenCalledWith({ cellWidth: 12, foreignGrid: false });
+			expect(mockTermInstance.resize).not.toHaveBeenCalled();
+			act(() => { while (frames.length) frames.shift()!(0); });
+			expect(mockTermInstance.resize).toHaveBeenCalled();
+		} finally {
+			vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
+				callback(0);
+				return 1;
+			});
+			delete renderer.getMetrics;
+			applyTerminalFontSize(DEFAULT_TERMINAL_FONT_SIZE);
+		}
+	});
 
 	it("renders at the shared grid while sized elsewhere, and keeps reporting its own viewport", async () => {
 		const { pill } = await renderShared();

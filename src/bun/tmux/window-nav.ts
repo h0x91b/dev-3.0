@@ -30,6 +30,11 @@ export function homeWindowId(agentPanes: readonly AgentPaneRow[], lastAgentPaneI
 	return (last ?? agents[0])?.windowId ?? null;
 }
 
+/** A left-right split is `{...}` up to tmux 3.7 and a `"t":"h"` node in the JSON layout of tmux 3.8. */
+function hasLeftRightSplit(layout: string): boolean {
+	return layout.startsWith("{") ? layout.includes('"t":"h"') : layout.includes("{");
+}
+
 export function buildWindowEntries(
 	rows: readonly WindowRow[],
 	panes: readonly AgentPaneRow[],
@@ -45,6 +50,7 @@ export function buildWindowEntries(
 		home: row.windowId === home,
 		paneIds: panes.filter((p) => p.windowId === row.windowId).map((p) => p.paneId),
 		panes: row.panes,
+		sideBySide: hasLeftRightSplit(row.layout),
 		activity: row.activity,
 		bell: row.bell,
 	}));

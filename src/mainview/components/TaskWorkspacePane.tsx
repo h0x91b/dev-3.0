@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Dispatch, DragEvent, MutableRefObject } from "react";
 import { ACTIVE_STATUSES, type CodingAgent, type Project, type Task } from "../../shared/types";
 import { harnessConversationKey } from "../../shared/harness-chats";
@@ -120,6 +120,7 @@ function TaskWorkspacePane({
 	// Terminal agents that joined a dev3 task get terminal tabs beside its conversation, which stays primary.
 	const joined = useDev3TaskTerminal(standalone ? task : undefined);
 	const explorer = useFileExplorerPrefs();
+	const [toolbarSlot, setToolbarSlot] = useState<HTMLElement | null>(null);
 	const explorerEnabled = !immersive && !isNarrow && !!task?.worktreePath;
 	// A dev3 task draws it beside its conversation only, not beside the preparing view or a joined terminal.
 	const explorerPinned = explorerEnabled && explorer.mode === "pinned" && (!standalone || (!joined.selected && !task?.preparing));
@@ -178,6 +179,7 @@ function TaskWorkspacePane({
 						ended={!!secondary && terminal === "ended"}
 						reopened={!!secondary && reopened}
 						dispatch={dispatch}
+						onToolbarSlot={setToolbarSlot}
 					/>
 				</div>
 			)}
@@ -244,6 +246,7 @@ function TaskWorkspacePane({
 							background={!joined.selected}
 							secondary
 							workspaceTabs
+							toolbarSlot={toolbarSlot}
 							onEnded={() => markDev3TerminalEnded(task)}
 						/>
 					</div>
@@ -275,6 +278,7 @@ function TaskWorkspacePane({
 									secondary={!!secondary}
 									reopened={reopened}
 									workspaceTabs={tabbed}
+									toolbarSlot={toolbarSlot}
 									onEnded={secondary ? () => markTaskTerminalEnded(taskId, secondary.id) : undefined}
 								/>
 								{yazi.dialog}

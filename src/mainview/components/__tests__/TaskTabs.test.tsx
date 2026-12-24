@@ -17,6 +17,7 @@ import { installImmediateIntersectionObserver } from "../../test-utils/immediate
 import TaskWorkspacePane from "../TaskWorkspacePane";
 import { FILE_EXPLORER_DEFAULT_WIDTH, setFileExplorerMode, setFileExplorerWidth } from "../../file-explorer-prefs";
 import { subscribeTaskTerminalFocus } from "../../terminal-focus-request";
+import { _resetTerminalWidthForTests, lastKnownSideBySide } from "../../terminal-width";
 import { notifyTmuxWindowsChanged } from "../../terminal-window-nav";
 import { pasteTargetKind, requestTerminalPaste } from "../../terminal-paste-request";
 import { applyBuiltinPlugins } from "../../plugins/runtime";
@@ -47,7 +48,7 @@ const request = vi.hoisted(() => ({
 const confirm = vi.hoisted(() => vi.fn());
 vi.mock("../../confirm", () => ({ confirm }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false, getRpcConnectionState: () => "connected" }));
-const terminal = vi.hoisted(() => ({ props: null as null | { taskId: string; background?: boolean; secondary?: boolean; reopened?: boolean; workspaceTabs?: boolean; onEnded?: () => void }, mounts: 0 }));
+const terminal = vi.hoisted(() => ({ props: null as null | { taskId: string; background?: boolean; secondary?: boolean; reopened?: boolean; workspaceTabs?: boolean; toolbarSlot?: HTMLElement | null; onEnded?: () => void }, mounts: 0 }));
 vi.mock("../TaskTerminal", async () => {
 	const { useEffect } = await import("react");
 	const { subscribeTerminalPaste } = await import("../../terminal-paste-request");
@@ -112,6 +113,7 @@ beforeEach(async () => {
 	sessionStorage.clear();
 	_resetComposerMemory();
 	_resetHarnessChatSelectionForTests();
+	_resetTerminalWidthForTests();
 	terminal.props = null;
 	terminal.mounts = 0;
 	focusHarnessChat(task.id, null);
@@ -544,7 +546,7 @@ describe("the file explorer beside the terminal and its chats", () => {
 
 function win(index: number, label: string, extra: Partial<TmuxWindowEntry> = {}): TmuxWindowEntry {
 	// The home window holds the task's main pane unless a case says otherwise.
-	return { windowId: `@${index}`, index, label, active: false, home: false, paneIds: extra.home ? ["%3"] : [], panes: 1, activity: 100, bell: false, ...extra };
+	return { windowId: `@${index}`, index, label, active: false, home: false, paneIds: extra.home ? ["%3"] : [], panes: 1, sideBySide: false, activity: 100, bell: false, ...extra };
 }
 
 /** The tmux session as the host answers for it: a switch moves the active mark, later reads keep it. */
@@ -574,7 +576,7 @@ describe("one row for chats and tmux windows", () => {
 		mount(migrated);
 		await screen.findByRole("tab", { name: "Carbon" });
 		expect(rowOrder()).toEqual(["dev3 Agent 2Primary", "dev3 Agent 1", "|", "zsh", "Carbon", "+"]);
-		expect(screen.getAllByRole("tablist")).toHaveLength(1);
+		expect(screen.getAllByRole("tablist", { name: "Agents and terminals" })).toHaveLength(1);
 		// Home is not special when a chat leads.
 		expect(screen.queryByText("✦")).toBeNull();
 		expect(terminal.props).toMatchObject({ workspaceTabs: true });
@@ -934,6 +936,29 @@ describe("one row for chats and tmux windows", () => {
 		await user.pointer({ keys: "[MouseRight]", target: await screen.findByRole("tab", { name: "zsh" }) });
 		await user.click(screen.getByRole("menuitem", { name: "Close window" }));
 		expect(request.tmuxCloseWindow).toHaveBeenCalledWith({ taskId: task.id, windowId: "@1" });
+	});
+
+	it("remembers side-by-side panes for the terminal while a chat stays on screen", async () => {
+		follow();
+		windowsAre([win(1, "zsh", { home: true, active: true, sideBySide: true })]);
+		mount(migrated);
+		await screen.findByRole("tab", { name: "zsh" });
+		await waitFor(() => expect(lastKnownSideBySide(task.id)).toBe(true));
+		expect(windowTab("dev3 Agent 2 Primary")).toHaveAttribute("aria-selected", "true");
+	});
+
+	it("gives the terminal a toolbar slot in the row only while it is on screen", async () => {
+		const user = userEvent.setup();
+		follow();
+		windowsAre(two());
+		mount(migrated);
+		await screen.findByRole("tab", { name: "Carbon" });
+		expect(terminal.props?.toolbarSlot).toBeNull();
+		await user.click(windowTab("Carbon"));
+		await waitFor(() => expect(terminal.props?.toolbarSlot).toBeInstanceOf(HTMLElement));
+		expect(row()!.parentElement!.parentElement).toContainElement(terminal.props!.toolbarSlot!);
+		await user.click(windowTab("dev3 Agent 1"));
+		expect(terminal.props?.toolbarSlot).toBeNull();
 	});
 
 	it("moves focus over every tab with the arrows and acts on window tabs only", async () => {

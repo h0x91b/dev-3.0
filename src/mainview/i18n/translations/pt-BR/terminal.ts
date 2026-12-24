@@ -101,6 +101,8 @@ const terminal = {
 	"windowNav.rename": "Renomear {name}",
 	"windowNav.renameItem": "Renomear",
 	"windowNav.renameField": "Nome da janela — deixe vazio para o nome automático",
+	"windowNav.fullWidth": "Largura total",
+	"windowNav.fullWidthHint": "Usar a largura inteira no terminal",
 	"windowNav.switchTo": "Ir para esta janela",
 	"windowNav.home": "agente",
 	"windowNav.homeWorking": "agente, trabalhando",

@@ -3,6 +3,7 @@ import type { TmuxWindowEntry } from "../../shared/types";
 import { useT } from "../i18n";
 import { orderWindows, useTmuxWindows } from "../hooks/useTmuxWindows";
 import { requestTaskTerminalFocus } from "../terminal-focus-request";
+import { useRememberTmuxSideBySide } from "../terminal-width";
 import { openTmuxWindow } from "../terminal-window-nav";
 import { NewWindowButton, useWindowTabStrip, windowName, WindowTab, WindowTabMenu } from "./window-tabs";
 
@@ -21,6 +22,7 @@ export default function TerminalWindowNav({
 	taskTitle,
 	enabled = true,
 	workspaceTabs = false,
+	toolbarEnd,
 	children,
 }: {
 	taskId: string;
@@ -33,12 +35,15 @@ export default function TerminalWindowNav({
 	enabled?: boolean;
 	/** The workspace's tab row lists the windows: draw no bar and read nothing. */
 	workspaceTabs?: boolean;
+	/** Rendered at the right end of the tab row. */
+	toolbarEnd?: ReactNode;
 	children: ReactNode;
 }) {
 	const t = useT();
 	const { windows: listed, unseen, arrived, navigate } = useTmuxWindows(taskId, enabled && !workspaceTabs);
 	const windows = orderWindows(listed);
 	const visible = !workspaceTabs && windows.length > 0;
+	useRememberTmuxSideBySide(taskId, windows);
 
 	const select = (w: TmuxWindowEntry) => {
 		// The first click of a double-click switches; its late focus must not steal the rename field.
@@ -59,6 +64,7 @@ export default function TerminalWindowNav({
 					onSelect={select}
 					onNew={() => void openTmuxWindow(taskId).then(() => requestTaskTerminalFocus(taskId))}
 					homeTitle={taskTitle}
+					toolbarEnd={toolbarEnd}
 				/>
 			)}
 			<div className="relative flex-1 min-h-0 min-w-0 flex flex-col">{children}</div>
@@ -80,6 +86,7 @@ function WindowTabs({
 	onSelect,
 	onNew,
 	homeTitle,
+	toolbarEnd,
 }: {
 	taskId: string;
 	windows: TmuxWindowEntry[];
@@ -89,6 +96,7 @@ function WindowTabs({
 	onSelect: (w: TmuxWindowEntry) => void;
 	onNew: () => void;
 	homeTitle?: string;
+	toolbarEnd?: ReactNode;
 }) {
 	const t = useT();
 	// tmux never closes a lone window here, so it gets no ×.
@@ -120,6 +128,7 @@ function WindowTabs({
 				<WindowTabMenu strip={strip} onSelect={onSelect} />
 			</div>
 			<NewWindowButton onClick={onNew} />
+			{toolbarEnd}
 		</div>
 	);
 }

@@ -14,6 +14,7 @@ import { useT } from "../i18n";
 import { api } from "../rpc";
 import type { AppAction } from "../state";
 import { requestTaskTerminalFocus } from "../terminal-focus-request";
+import { useRememberTmuxSideBySide } from "../terminal-width";
 import { notifyTmuxWindowsChanged, openTmuxWindow } from "../terminal-window-nav";
 import { isTouchPrimary } from "../utils/platform";
 import { toast } from "../toast";
@@ -37,6 +38,8 @@ interface TaskTabsProps {
 	/** The user asked for that terminal back. */
 	reopened: boolean;
 	dispatch: Dispatch<AppAction>;
+	/** Takes the element at the row's right end where the terminal on screen puts its toolbar. */
+	onToolbarSlot: (slot: HTMLElement | null) => void;
 }
 
 const ACTION = `shrink-0 rounded-md px-2 py-1 text-xs font-medium transition-[color,background-color,transform] duration-150 motion-safe:active:scale-[0.96] disabled:opacity-50 ${TOUCH_TARGET}`;
@@ -51,7 +54,7 @@ export function agentTabId(taskId: string, id?: string): string {
  * The one tab row of a task that has dev3 chats and a terminal: chats and tmux windows as siblings,
  * the group that leads the task first. It owns the window poll, so a poll re-renders only the row.
  */
-export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, dispatch }: TaskTabsProps) {
+export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, dispatch, onToolbarSlot }: TaskTabsProps) {
 	const t = useT();
 	const agents = useAgents();
 	const [pending, setPending] = useState(false);
@@ -64,6 +67,7 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 	const terminalOnScreen = chatId === null;
 
 	const tmux = useTmuxWindows(task.id, hasWindows, { viewing: terminalOnScreen, quietHome: false });
+	useRememberTmuxSideBySide(task.id, tmux.windows);
 	const windows = ended || asleep ? [] : tmux.windows.map((w) => ({ ...w, active: terminalOnScreen && w.active }));
 	// The host found no session: a resume offer stands where the windows were.
 	const sessionGone = hasWindows && tmux.loaded && tmux.windows.length === 0;
@@ -316,6 +320,7 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 					)}
 				</div>
 			)}
+			{terminalOnScreen && <div ref={onToolbarSlot} className="flex shrink-0 empty:hidden" />}
 			<div role="status" aria-live="polite" className="sr-only">
 				{windows.length > 0 && tmux.arrived ? t("windowNav.arrived", { name: windowName(tmux.arrived, t, windowTitle(tmux.arrived)) }) : ""}
 			</div>

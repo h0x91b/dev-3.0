@@ -49,6 +49,8 @@ export function useTmuxWindows(
 	const seenActivityRef = useRef(new Map<string, number>());
 	const knownIdsRef = useRef<Set<string> | null>(null);
 	const busyRef = useRef(false);
+	/** Set when a change notice met a read in flight: the read to repeat once it ends. */
+	const rereadRef = useRef<(() => void) | null>(null);
 	const seqRef = useRef(0);
 	const viewingRef = useRef(viewing);
 	viewingRef.current = viewing;
@@ -95,7 +97,12 @@ export function useTmuxWindows(
 				// A gone session or a dropped RPC: keep the last known list until the next poll.
 				return false;
 			} finally {
-				if (seq === seqRef.current) busyRef.current = false;
+				if (seq === seqRef.current) {
+					busyRef.current = false;
+					const reread = rereadRef.current;
+					rereadRef.current = null;
+					reread?.();
+				}
 			}
 		},
 		[taskId, apply],
@@ -115,19 +122,30 @@ export function useTmuxWindows(
 		[taskId, enabled],
 	);
 
+	const poll = useCallback(() => {
+		if (typeof document === "undefined" || document.visibilityState !== "hidden") void request();
+	}, [request]);
+
 	useEffect(() => {
 		if (!enabled) return;
-		const read = () => {
-			if (typeof document === "undefined" || document.visibilityState !== "hidden") void request();
-		};
-		read();
-		const id = setInterval(read, WINDOW_POLL_MS);
-		const unsubscribe = subscribeTmuxWindowsChanged(taskId, read);
+		poll();
+		const id = setInterval(poll, WINDOW_POLL_MS);
+		const unsubscribe = subscribeTmuxWindowsChanged(taskId, () => {
+			// The read in flight may predate the change, so the notice must not be dropped.
+			if (busyRef.current) rereadRef.current = poll;
+			else poll();
+		});
 		return () => {
 			clearInterval(id);
 			unsubscribe();
+			rereadRef.current = null;
 		};
-	}, [taskId, enabled, request, viewing]);
+	}, [taskId, enabled, poll]);
+
+	// Switching to or from the terminal reads at once; apart from the effect above, so it drops no reread.
+	useEffect(() => {
+		if (enabled) poll();
+	}, [enabled, poll, viewing]);
 
 	return {
 		windows,
