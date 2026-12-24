@@ -1,11 +1,11 @@
 /**
  * Inline task buttons (`decisions/2026/12/22/inline-task-message-button.md`): the agent's tool call stores an exact
  * message bound to one recipient as it is now. The user's click sends it, once, as the user's own message: to a dev3
- * conversation, to a Claude Code terminal through dev3's mod, or, where neither reaches, by typing it into the terminal.
+ * conversation, or typed into the task's terminal once its input is free.
  */
 import { randomUUID } from "node:crypto";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
-import { MAX_OFFER_CHARS, MAX_OFFER_LINES, MAX_OFFERS_PER_TURN, type MessageOfferState, type MessageOfferView, OFFER_MAX_AGE_MS } from "../../shared/message-offers";
+import { MAX_OFFER_CHARS, MAX_OFFER_LINES, MAX_OFFERS_PER_TURN, type MessageOfferState, type MessageOfferView, OFFER_MAX_AGE_MS, type OfferNotSentReason, type OfferWaitReason } from "../../shared/message-offers";
 import { harnessTaskDataDir } from "../../shared/project-storage";
 import { formatTaskRefFor } from "../../shared/task-refs";
 import type { Project, Task } from "../../shared/types";
@@ -29,6 +29,14 @@ import { canTypeIntoTerminals, typeIntoTerminal } from "./terminal";
 const log = createLogger("message-offers");
 
 const QUESTION_CHARS = 300;
+
+/** How long a clicked message waits for a free input, and how often it looks. */
+export const OFFER_WAIT_MS = 10 * 60_000;
+export const OFFER_RETRY_MS = 2_000;
+const WAITS: ReadonlySet<OfferNotSentReason> = new Set<OfferWaitReason>(["busy", "prompt", "draft", "scrolled"]);
+
+/** Clicked offers nothing was typed of yet. In memory: a wait that a restart cut reads as unknown and never goes twice. */
+const waiting = new Map<string, OfferWaitReason>();
 
 /** The conversation whose transcript shows the card. */
 export interface OfferSource {
@@ -98,8 +106,8 @@ async function createOffer(source: OfferSource, call: HarnessOfferCall): Promise
 	if (check.verdict.kind === "blocked") throw new Error(`${name} ${BLOCKED[check.verdict.reason]}`);
 	if (check.verdict.kind === "changed") throw new Error(`${name} moved on just now: look at it again`);
 	const answers = typeof call.answers === "string" && call.answers ? call.answers : undefined;
-	const waiting = check.questions.map((question) => `${question.id} (${JSON.stringify(clip(question.text))})`).join(", ");
-	if (answers && !check.questions.some((question) => question.id === answers)) throw new Error(`${name} has no waiting question ${answers}${waiting ? `; it waits on ${waiting}` : ""}`);
+	const asked = check.questions.map((question) => `${question.id} (${JSON.stringify(clip(question.text))})`).join(", ");
+	if (answers && !check.questions.some((question) => question.id === answers)) throw new Error(`${name} has no waiting question ${answers}${asked ? `; it waits on ${asked}` : ""}`);
 	const offer: StoredOffer = {
 		version: 1, id: randomUUID(), at: new Date().toISOString(),
 		source: { projectId: source.projectId, conversationId: source.taskId },
@@ -111,9 +119,9 @@ async function createOffer(source: OfferSource, call: HarnessOfferCall): Promise
 		return { ok: true, offerId: offer.id, text: `${name} runs its agent in a terminal dev3 cannot send to on this system. The user now sees this text with a button that only copies it: they open that task, paste and send it themselves. You will not hear whether they do.` };
 	}
 	if (route === "typed") {
-		return { ok: true, offerId: offer.id, text: `The user now sees a button that sends this text to ${name}, whose agent runs in a terminal: on their click dev3 types it there and presses Enter. Nothing is sent yet, and you will not hear whether they click it or whether the agent took it.` };
+		return { ok: true, offerId: offer.id, text: `The user now sees a button that sends this text to ${name}, whose agent runs in a terminal: on their click dev3 types it there as their own words, once the input is empty, and presses Enter. Nothing is sent yet, and you will not hear whether they click it or whether the agent took it.` };
 	}
-	const open = waiting && !answers ? ` It waits on question ${waiting}: this message leaves that open. To answer it, make a new offer with \`answers\`.` : "";
+	const open = asked && !answers ? ` It waits on question ${asked}: this message leaves that open. To answer it, make a new offer with \`answers\`.` : "";
 	return { ok: true, offerId: offer.id, text: `The user now sees a button that sends this text to ${name}. Nothing is sent yet, and you will not hear whether they click it.${open}` };
 }
 
@@ -152,7 +160,8 @@ export async function viewOffer(source: OfferSource, offerId: string): Promise<M
 	const loaded = await load(source, offerId);
 	const { dir, offer, project, task } = loaded;
 	const last = lastAttempt(dir, offer.id)?.result;
-	const settled: MessageOfferState | null = !last || last.kind === "not-sent" ? null : last.kind === "queued" && !stillQueued(loaded) ? { kind: "unknown" } : last;
+	const wait = last?.kind === "sending" ? waiting.get(offer.id) : undefined;
+	const settled: MessageOfferState | null = wait ? { kind: "waiting", reason: wait } : !last || last.kind === "not-sent" ? null : last.kind === "queued" && !stillQueued(loaded) ? { kind: "unknown" } : last;
 	const now = settled ? null : await check(source, loaded);
 	const question = now?.questions.find((entry) => entry.id === offer.answers) ?? now?.questions[0];
 	const agent = task ? agentName(task, offer.target) : null;
@@ -181,7 +190,7 @@ export async function viewOffer(source: OfferSource, offerId: string): Promise<M
 /**
  * The user's click. The exclusive claim is what makes it go once: a double click, a second window or a reload finds
  * the claim and only reads the outcome. A new attempt exists only after one that provably sent nothing. An offer for a
- * terminal dev3 may not type into is never claimed or sent, whoever asks.
+ * terminal dev3 may not type into is never claimed or sent, whoever asks. Returns early when the text has to wait.
  */
 export async function sendOffer(source: OfferSource, offerId: string): Promise<MessageOfferView> {
 	const loaded = await load(source, offerId);
@@ -194,17 +203,25 @@ export async function sendOffer(source: OfferSource, offerId: string): Promise<M
 	const n = (last?.n ?? 0) + 1;
 	if (!claimAttempt(dir, offer.id, n)) return viewOffer(source, offerId);
 	announce(source, offer.id);
+	await new Promise<void>((resolve, reject) => {
+		const outcome = target.kind === "chat" ? toChat(offer, target) : toTerminal(source, offer, target, n, resolve);
+		void settle(source, offer.id, dir, n, outcome).then(resolve, reject);
+	});
+	return viewOffer(source, offerId);
+}
+
+async function settle(source: OfferSource, offerId: string, dir: string, n: number, outcome: Promise<AttemptResult | null>): Promise<void> {
 	let result: AttemptResult | null;
 	try {
-		result = target.kind === "chat" ? await toChat(offer, target) : await toTerminal(source, offer, target, loaded.task!, n);
+		result = await outcome;
 	} catch (error) {
-		log.warn("Could not tell whether an inline task button's message went", { offerId: offer.id, error: String(error) });
+		log.warn("Could not tell whether an inline task button's message went", { offerId, error: String(error) });
 		result = { kind: "unknown" };
 	}
 	// A report the session made meanwhile knows better than a wait that ran out.
-	if (result && lastAttempt(dir, offer.id)?.result.kind === "sending") await writeResult(dir, offer.id, n, result);
-	announce(source, offer.id);
-	return viewOffer(source, offerId);
+	if (result && lastAttempt(dir, offerId)?.result.kind === "sending") await writeResult(dir, offerId, n, result);
+	waiting.delete(offerId);
+	announce(source, offerId);
 }
 
 /** Kept on disk while a message is on its way to a Claude session, so its outcome finds this attempt. */
@@ -216,37 +233,66 @@ interface OfferReceipt {
 }
 
 /**
- * The mod first; keys only when it is absent or provably never took the text. An unclear direct outcome is final:
- * typing after it could say the same thing twice.
+ * Typed, for a Claude with dev3's mod too: its auto mode takes typed text as the user's word and the mod's as nobody's.
+ * `parked` is called once the text has to wait. Only a look that provably typed nothing is ever repeated.
  */
-async function toTerminal(source: OfferSource, offer: StoredOffer, target: Extract<OfferTarget, { kind: "terminal" }>, task: Task, n: number): Promise<AttemptResult | null> {
-	const direct = claudeInboxTarget(task);
-	if (direct) {
-		const result = await toClaude(source, offer, direct, n);
-		if (result?.kind !== "not-sent" || result.reason !== "unreached" || !canTypeIntoTerminals()) return result;
-	}
-	const stopWaiting = awaitSubmission({
-		taskId: task.id, sessionId: target.context.sessionId ?? null, text: offer.text,
-		submitted: () => void recordOfferAck({ kind: "offer", source, offerId: offer.id, n }, "started").catch((error) => log.warn("Could not record a confirmed message", { offerId: offer.id, error: String(error) })),
-	});
-	const typed = await typeIntoTerminal({ task, text: offer.text, bound: target.context.agent ?? null, stillWanted: stillWanted(source, offer) });
-	switch (typed.kind) {
-		case "typed": return { kind: "typed", at: new Date().toISOString() };
-		case "unsubmitted": return { kind: "unknown", unsubmitted: true };
-		case "unknown": return { kind: "unknown" };
-		case "not-sent":
-			stopWaiting();
-			return typed;
+async function toTerminal(source: OfferSource, offer: StoredOffer, target: Extract<OfferTarget, { kind: "terminal" }>, n: number, parked: () => void): Promise<AttemptResult | null> {
+	const until = Date.now() + OFFER_WAIT_MS;
+	for (;;) {
+		const { task } = await load(source, offer.id);
+		if (!task) return { kind: "not-sent", reason: "changed" };
+		if (!canTypeIntoTerminals()) {
+			const direct = claudeInboxTarget(task);
+			return direct ? toClaude(source, offer, direct, n) : { kind: "not-sent", reason: "terminal" };
+		}
+		const working = task.status === "in-progress";
+		const stopListening = awaitSubmission({
+			taskId: task.id, sessionId: target.context.sessionId ?? null, text: offer.text,
+			submitted: () => void recordTyped(source, offer.id, n, working).catch((error) => log.warn("Could not record a confirmed message", { offerId: offer.id, error: String(error) })),
+		});
+		const typed = await typeIntoTerminal({ task, text: offer.text, bound: target.context.agent ?? null, refusal: () => refusal(source, offer) });
+		if (typed.kind === "typed") return { kind: "typed", at: new Date().toISOString() };
+		if (typed.kind === "unsubmitted") return { kind: "unknown", unsubmitted: true };
+		if (typed.kind === "unknown") return { kind: "unknown" };
+		stopListening();
+		if (!WAITS.has(typed.reason) || Date.now() >= until) return typed;
+		const reason = typed.reason as OfferWaitReason;
+		if (waiting.get(offer.id) !== reason) {
+			waiting.set(offer.id, reason);
+			announce(source, offer.id);
+		}
+		parked();
+		await new Promise((resolve) => setTimeout(resolve, OFFER_RETRY_MS));
 	}
 }
 
-/** The last look at the recipient, asked as the text is about to leave. */
-const stillWanted = (source: OfferSource, offer: StoredOffer) => async () => (await check(source, await load(source, offer.id))).verdict.kind === "ready";
+/**
+ * Why the text may not leave now, or null. One that already waits outlives the end of the agent's turn, which is no news
+ * to the user who clicked; another agent or conversation still ends it.
+ */
+async function refusal(source: OfferSource, offer: StoredOffer): Promise<OfferNotSentReason | null> {
+	const { verdict } = await check(source, await load(source, offer.id));
+	if (verdict.kind === "ready") return null;
+	if (verdict.kind === "blocked" && verdict.reason === "approval-open") return "prompt";
+	return verdict.kind === "changed" && verdict.reason === "status" && waiting.has(offer.id) ? null : "changed";
+}
+
+/**
+ * The agent's prompt-submit hook reported the text. It fires at the Enter: a working agent has it in its queue then and
+ * reads it later, so this never says "read".
+ */
+async function recordTyped(source: OfferSource, offerId: string, n: number, working: boolean): Promise<void> {
+	const dir = await offersDir(source);
+	const last = lastAttempt(dir, offerId);
+	if (last?.n !== n || last.result.kind === "sent" || last.result.kind === "not-sent") return;
+	await writeResult(dir, offerId, n, { kind: "sent", mode: working ? "steered" : "started", at: new Date().toISOString() });
+	announce(source, offerId);
+}
 
 /** Null when the session itself reported the outcome (`recordOfferAck`). */
 async function toClaude(source: OfferSource, offer: StoredOffer, target: NonNullable<ReturnType<typeof claudeInboxTarget>>, n: number): Promise<AttemptResult | null> {
 	const owner: OfferReceipt = { kind: "offer", source, offerId: offer.id, n };
-	switch (await deliverToClaude({ target, origin: "user", text: offer.text, owner, stillWanted: stillWanted(source, offer) })) {
+	switch (await deliverToClaude({ target, origin: "user", text: offer.text, owner, stillWanted: async () => (await refusal(source, offer)) === null })) {
 		case "acked": return null;
 		case "missed": return { kind: "not-sent", reason: "unreached" };
 		case "withdrawn": return { kind: "not-sent", reason: "changed" };

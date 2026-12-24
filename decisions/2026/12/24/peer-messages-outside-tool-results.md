@@ -1,5 +1,7 @@
 # A peer message reaches Claude outside every tool result
 
+Superseded in part on 2026-12-24 by `decisions/2026/12/24/type-the-users-click.md`: the user's own click is typed, not sent through the mod, except on Windows. Agents' messages stay as described here.
+
 ## Context
 
 A coordinator's message to a working Claude was refused: the agent said that a message inside a tool result was not from its user, and went on for half an hour. It was right to be careful. The sender had been told that Claude "reads it at its next step".
@@ -38,7 +40,7 @@ A mod cannot add to the system prompt here: Claude's built-in security module by
 ## Risks
 
 - No live model has been tried. The probe shows what is sent, not how a model reacts.
-- Auto mode's permission classifier was not measured. Anthropic's docs say that its own requests see "user messages, your CLAUDE.md content, and tool calls". Claude's types say that a row a mod appends, which is placed like hook context, "is never the person's words, even when it quotes them". So a permission that arrives during a turn may not count, also from the user's click. As a turn of its own the click still arrives as the user's prompt.
+- Auto mode does not take text from a mod as the user's word, during a turn or in one of its own (measured later, see `type-the-users-click`).
 - A long single tool call, or a long turn on an unlisted model, delays the message until it ends.
 - The model is the one of the turn's last request. If Claude falls back to an unlisted model right after a hook took a message, that one can still land in a tool result.
 - Providers other than the Anthropic API were not measured. Bedrock and dated Vertex ids do not match the list, so they wait.

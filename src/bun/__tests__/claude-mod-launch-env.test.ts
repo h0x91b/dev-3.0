@@ -31,6 +31,8 @@ vi.mock("../cli-socket/task-resolution", async (original) => ({
 }));
 vi.mock("../agent-message-target", () => ({ resolveMainAgentTarget: vi.fn(async () => ({ ok: true, paneId: "%1", author: null })), addressedAgentRefusal: vi.fn(async () => null) }));
 vi.mock("../scheduled-message-author", () => ({ paneAgentProcess: vi.fn(async () => ({ command: world.commandLine, pid: 4242 })) }));
+const typeIntoTerminal = vi.hoisted(() => vi.fn(async (_typed: { text: string }) => ({ kind: "typed" })));
+vi.mock("../message-offers/terminal", () => ({ canTypeIntoTerminals: () => true, mainTerminalAgent: async () => null, typeIntoTerminal }));
 vi.mock("../agent-process-signature", () => ({ readAgentProcessSignature: vi.fn(async () => "4242@then"), isSameAgentProcess: vi.fn(async () => true) }));
 
 import { claudeApiProfileEnvKeys, ENV_UNSET } from "../../shared/agent-accounts";
@@ -148,7 +150,7 @@ describe.skipIf(process.platform === "win32")("a Claude launch whose account cle
 		expect(log).not.toMatch(/sk-secret|tail/);
 	});
 
-	it("carries a card's Send as the user's words and another task's message as a peer's", async () => {
+	it("carries another task's message as a peer's, and leaves a card's Send to the keyboard", async () => {
 		world.commandLine = await launch(`${claude} --session-id ${SESSION}`);
 		world.task = {
 			id: "dst", projectId: "p1", seq: 2, title: "T", status: "in-progress", agentId: "builtin-claude", worktreePath: folder, statusEnteredAt: "2026-12-22T10:00:00Z",
@@ -163,15 +165,15 @@ describe.skipIf(process.platform === "win32")("a Claude launch whose account cle
 		const source = { projectId: "p1", taskId: "src" };
 		const offer = await offerHost(source).call({ task: "seq:2", message: "You may push." });
 		if (!offer.ok) throw new Error(offer.error);
-		expect((await viewOffer(source, offer.offerId)).recipient.terminal).toBe("direct");
-		expect((await sendOffer(source, offer.offerId)).state).toMatchObject({ kind: "sent" });
+		expect((await viewOffer(source, offer.offerId)).recipient.terminal).toBe("typed");
+		expect((await sendOffer(source, offer.offerId)).state).toMatchObject({ kind: "typed" });
+		expect(typeIntoTerminal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ text: "You may push." }));
 
 		const route = await resolveClaudePeerRoute(task, { kind: "agent" }, null);
 		if (route.kind !== "mod") throw new Error(`routed to ${JSON.stringify(route)}`);
-		await session!.endTurn();
 		await deliverClaudePeerMessage(task, route, { id: crypto.randomUUID(), text: "Handing this over." });
-		expect(session!.read).toEqual(["You may push.", "Handing this over."]);
-		expect(session!.submissions.map(({ asUser }) => asUser)).toEqual([true, undefined]);
+		expect(session!.read).toEqual(["Handing this over."]);
+		expect(session!.submissions.map(({ asUser }) => asUser)).toEqual([undefined]);
 	});
 });
 

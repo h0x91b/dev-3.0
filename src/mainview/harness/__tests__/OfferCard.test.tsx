@@ -204,6 +204,20 @@ describe("OfferCard", () => {
 		});
 
 		it.each([
+			["busy", "dev3 is typing something else there"],
+			["prompt", "only you can answer"],
+			["draft", "once the input is free"],
+			["scrolled", "scrolled back"],
+		] as const)("says what a clicked message waits for (%s), with no second send", async (reason, words) => {
+			request.getMessageOffer.mockResolvedValue(inTerminal("typed", { kind: "waiting", reason }));
+			render(card());
+			await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(`Waiting: `));
+			expect(screen.getByRole("status")).toHaveTextContent(words);
+			expect(screen.getByRole("status").querySelector("button")).toHaveAccessibleName("Open task #7");
+			expect(screen.queryByTestId("offer-send")).toBeNull();
+		});
+
+		it.each([
 			["no-agent", "is not running in that terminal"],
 			["prompt", "asking something only you can answer"],
 			["draft", "unsent text"],

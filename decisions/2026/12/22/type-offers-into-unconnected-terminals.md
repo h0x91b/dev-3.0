@@ -1,5 +1,7 @@
 # The user's click may type an offer into a terminal that has no direct route
 
+Superseded in part on 2026-12-24 by `decisions/2026/12/24/type-the-users-click.md`: typing is now the first route, not the fallback, and a click waits for a free input instead of failing.
+
 ## Context
 
 The inline task button copied its text for every terminal without dev3's Claude mod: older running Claude sessions, a failed or forbidden mod, and all other agents. Most terminals are in that group, so the button mostly did not send. The user reversed the copy-only rule on 2026-12-22 and accepted the risk that typed keys can land in the wrong place.

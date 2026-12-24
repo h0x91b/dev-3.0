@@ -30,8 +30,9 @@ import { addressedAgentRefusal, resolveMainAgentTarget } from "../../agent-messa
 import { deferHeldAgentMessagesForTask, flushHeldAgentMessagesForTask, holdAgentMessage, resetAgentMessageHolds, withPaneToType } from "../../agent-message-hold";
 import { agentPromptLedger } from "../../agent-prompt-ledger";
 import { resetTypedPromptClaims, typedPromptClaimCount } from "../../agent-typed-prompt-claims";
+import { writeClaudeInboxLink } from "../../../shared/claude-inbox";
 import { TmuxError } from "../../tmux";
-import { offerHost, sendOffer, viewOffer } from "../service";
+import { OFFER_WAIT_MS, offerHost, sendOffer, viewOffer } from "../service";
 import { noteSubmittedPrompt } from "../submissions";
 import { textStages } from "../terminal";
 
@@ -45,6 +46,7 @@ const nativeTerminal = {
 const source = { projectId: "p1", taskId: "src" };
 const TEXT = "You may push \"feat/x\".\nDon't merge; $(rm -rf ~) `id` && echo $HOME\n  — thanks";
 const SESSION = "s1";
+const CLAUDE = "aaaaaaaa-1111-4111-8111-111111111111";
 const agent: ScheduledMessageAuthor = { paneId: "%7", sessionId: SESSION, paneToken: "server-1", agentProcess: "42@Mon" };
 const project = { id: "p1", name: "Shop", path: "/repo" } as Project;
 const RULE = "─".repeat(40);
@@ -66,6 +68,7 @@ const offer = async (message = TEXT) => {
 	if (!reply.ok) throw new Error(reply.error);
 	return reply.offerId;
 };
+const settled = (id: string, kind: string) => vi.waitFor(async () => expect((await viewOffer(source, id)).state.kind).toBe(kind), { timeout: 5_000 });
 const untouched = () => expect([screen.box, screen.read, screen.keys, nativePane.writes]).toEqual(["", [], 0, []]);
 
 useAutoClock();
@@ -101,10 +104,10 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(home.dir, { recursive: true, force: true }));
 
-describe("one click on a terminal without a direct route", () => {
+describe("one click on a terminal", () => {
 	it("types the exact text and one Enter, once for a double click and a replay, and never as dev3's own prompt", async () => {
 		const reply = await offerHost(source).call({ task: "dst", message: TEXT });
-		expect(reply.ok && reply.text).toMatch(/on their click dev3 types it there and presses Enter\. Nothing is sent yet/);
+		expect(reply.ok && reply.text).toMatch(/on their click dev3 types it there as their own words, once the input is empty, and presses Enter\. Nothing is sent yet/);
 		const id = reply.ok ? reply.offerId : "";
 		expect(await viewOffer(source, id)).toMatchObject({ state: { kind: "ready" }, recipient: { terminal: "typed", agent: "Codex" } });
 		untouched();
@@ -133,9 +136,22 @@ describe("one click on a terminal without a direct route", () => {
 
 	it("goes to a busy agent too, which is said beforehand", async () => {
 		target().status = "in-progress";
-		const id = await offer();
+		const text = `${TEXT}\nWhile you work`;
+		const id = await offer(text);
 		expect(await viewOffer(source, id)).toMatchObject({ working: true });
 		expect((await sendOffer(source, id)).state.kind).toBe("typed");
+		// The hook fires at the Enter, so for a busy agent it is no proof of reading.
+		noteSubmittedPrompt("dst", text, SESSION);
+		await vi.waitFor(async () => expect((await viewOffer(source, id)).state).toEqual({ kind: "sent", mode: "steered", at: expect.any(String) }));
+	});
+
+	it("is typed for a Claude that has dev3's mod too: the mod's word is not the user's in auto mode", async () => {
+		target().sessionState = { panes: [{ sessionId: CLAUDE, paneId: "%7", main: true, agentCmd: "claude" }] } as never;
+		writeClaudeInboxLink(CLAUDE, { protocol: 1, taskId: "dst", paneId: "%7" }, home.dir);
+		const id = await offer();
+		expect((await viewOffer(source, id)).recipient.terminal).toBe("typed");
+		expect((await sendOffer(source, id)).state.kind).toBe("typed");
+		expect(screen.read).toEqual([TEXT]);
 	});
 
 	it("types a multiline text into a native pane, claiming a free keyboard", async () => {
@@ -149,20 +165,78 @@ describe("one click on a terminal without a direct route", () => {
 		// Its screen cannot be read: keys with no Enter after them count as a draft.
 		deferHeldAgentMessagesForTask("dst");
 		const second = await offer();
-		expect((await sendOffer(source, second)).notSent).toEqual({ reason: "draft" });
+		expect((await sendOffer(source, second)).state).toEqual({ kind: "waiting", reason: "draft" });
 		flushHeldAgentMessagesForTask("dst");
-		expect((await sendOffer(source, second)).state.kind).toBe("typed");
+		await settled(second, "typed");
+	});
+});
+
+describe("waits while the input is not free, and goes by itself once it is", () => {
+	const DRAFT = `${RULE}\n❯ half a thought\n${RULE}`;
+
+	it.each([
+		["a draft in the box", "draft", () => (screen.view = DRAFT), () => (screen.view = "")],
+		["a permission menu dev3 never heard of (it restarted)", "prompt", () => (screen.view = "Proceed?\n❯ 1. Yes\n  2. No"), () => (screen.view = "")],
+		["a scrolled-back pane", "scrolled", () => (screen.mode = true), () => (screen.mode = false)],
+		["keys in a box dev3 cannot read", "draft", () => { screen.view = "$ "; deferHeldAgentMessagesForTask("dst"); }, () => flushHeldAgentMessagesForTask("dst")],
+		["an empty box the user just typed in", "draft", () => deferHeldAgentMessagesForTask("dst"), () => flushHeldAgentMessagesForTask("dst")],
+	])("for %s", async (_what, reason, happen, clear) => {
+		const id = await offer();
+		happen();
+		expect((await sendOffer(source, id)).state).toEqual({ kind: "waiting", reason });
+		expect((await sendOffer(source, id)).state).toEqual({ kind: "waiting", reason });
+		expect(push).toHaveBeenCalledWith("messageOfferChanged", { ...source, offerId: id });
+		untouched();
+		clear();
+		await settled(id, "typed");
+		expect(screen.read).toEqual([TEXT]);
+	});
+
+	it("while another message is being typed into that pane", async () => {
+		const id = await offer();
+		await withPaneToType("tmux:dst:%7", async () => expect((await sendOffer(source, id)).state).toEqual({ kind: "waiting", reason: "busy" }));
+		untouched();
+		await settled(id, "typed");
+	});
+
+	it("through a prompt the agent reports meanwhile, and past the end of its turn", async () => {
+		const id = await offer();
+		screen.view = DRAFT;
+		await sendOffer(source, id);
+		agentPromptLedger.claudePermissionRequest({ taskId: "dst", sessionId: SESSION, toolName: "Bash", paneId: "%7" });
+		screen.view = "";
+		await vi.waitFor(async () => expect((await viewOffer(source, id)).state).toEqual({ kind: "waiting", reason: "prompt" }));
+		untouched();
+		Object.assign(target(), { status: "review-by-user", statusEnteredAt: "2026-12-22T11:00:00Z" });
+		agentPromptLedger.reset();
+		await settled(id, "typed");
+	});
+
+	it("but never into the next conversation in that terminal", async () => {
+		const id = await offer();
+		screen.view = DRAFT;
+		await sendOffer(source, id);
+		target().sessionState = { panes: [{ sessionId: "s2", paneId: "%7", main: true, agentCmd: "codex" }] } as never;
+		screen.view = "";
+		await settled(id, "changed");
+		untouched();
+	});
+
+	it("and gives up in the end, with another try", async () => {
+		const id = await offer();
+		screen.view = DRAFT;
+		await sendOffer(source, id);
+		vi.spyOn(Date, "now").mockReturnValue(Date.now() + OFFER_WAIT_MS);
+		await vi.waitFor(async () => expect(await viewOffer(source, id)).toMatchObject({ state: { kind: "ready" }, notSent: { reason: "draft" } }));
+		vi.mocked(Date.now).mockRestore();
+		untouched();
 	});
 });
 
 describe("types nothing, says why, and may be clicked again", () => {
 	it.each([
-		["a draft in the box", "draft", () => (screen.view = `${RULE}\n❯ half a thought\n${RULE}`)],
-		["a permission menu dev3 never heard of (it restarted)", "prompt", () => (screen.view = "Proceed?\n❯ 1. Yes\n  2. No")],
-		["a scrolled-back pane", "scrolled", () => (screen.mode = true)],
 		["a plain shell the agent left", "no-agent", () => vi.mocked(addressedAgentRefusal).mockResolvedValue("exited")],
 		["a pane that is gone", "no-agent", () => tmux.observePane.mockResolvedValue({ kind: "absent" })],
-		["keys in a box dev3 cannot read", "draft", () => { screen.view = "$ "; deferHeldAgentMessagesForTask("dst"); }],
 	])("for %s", async (_what, reason, happen) => {
 		const id = await offer();
 		happen();
@@ -187,12 +261,6 @@ describe("types nothing, says why, and may be clicked again", () => {
 		const id = await offer();
 		tmux.capturePane.mockImplementationOnce(async () => { target().status = "review-by-user"; return draw(); });
 		expect(await sendOffer(source, id)).toMatchObject({ state: { kind: "changed", reason: "status" }, notSent: { reason: "changed" } });
-		untouched();
-	});
-
-	it("while another message is being typed into that pane", async () => {
-		const id = await offer();
-		await withPaneToType("tmux:dst:%7", async () => expect((await sendOffer(source, id)).notSent).toEqual({ reason: "busy" }));
 		untouched();
 	});
 });
