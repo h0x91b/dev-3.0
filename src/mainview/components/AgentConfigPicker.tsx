@@ -7,7 +7,7 @@ import { OPEN_SETTINGS_SECTION_EVENT } from "../state";
 import { toast } from "../toast";
 import AgentAccountIndicator, { agentAccountKindFor, useHarnessSignIn } from "./AgentAccountIndicator";
 import Dev3AccountField from "./Dev3AccountField";
-import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, applyLaunchRestrictions, parseDev3ConfigId } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { clampEffort, type HarnessModelRef, isHarnessThinkingLevel, sameModelOn, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { useAutoPreviews } from "../harness/auto-previews";
 import { effortLabelKey } from "../harness/effort-labels";
@@ -79,9 +79,13 @@ const FIELD_COLS_WITHOUT_HARNESS = "[@container_(min-width:34rem)]:grid-cols-[mi
 const FIELD_COLS_WITHOUT_MODE = "[@container_(min-width:34rem)]:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]";
 const FIELD_COLS_FAVORITES_WITHOUT_MODE = "[@container_(min-width:34rem)]:grid-cols-[3.75rem_minmax(0,1fr)_minmax(0,1.5fr)]";
 
+/** Model, Account and Effort side by side: a surface with neither Provider nor Mode, where several pickers may stack. */
+const FIELD_COLS_COMPACT = "[@container_(min-width:34rem)]:grid-cols-[minmax(0,1.1fr)_minmax(0,1.6fr)_minmax(0,0.8fr)]";
+const COMPACT_CELL = "col-span-full min-w-0 [@container_(min-width:34rem)]:col-span-1";
+
 /** The picker's own field rails. */
 export function pickerFieldsGridClass(withFavorites: boolean, withHarness = true, withMode = true): string {
-	if (!withHarness) return `grid gap-3 grid-cols-1 ${withMode ? FIELD_COLS_WITHOUT_HARNESS : ""}`;
+	if (!withHarness) return `grid gap-3 grid-cols-1 ${withMode ? FIELD_COLS_WITHOUT_HARNESS : FIELD_COLS_COMPACT}`;
 	if (!withMode) return `grid gap-3 grid-cols-1 ${withFavorites ? FIELD_COLS_FAVORITES_WITHOUT_MODE : FIELD_COLS_WITHOUT_MODE}`;
 	return `grid gap-3 grid-cols-1 ${withFavorites ? FIELD_COLS_WITH_FAVORITES : FIELD_COLS}`;
 }
@@ -160,10 +164,11 @@ function selectorModelName(selector: string): string {
 }
 
 interface AgentConfigPickerProps {
-	foreignCode?: boolean;
 	agents: CodingAgent[];
 	agentId: string | null;
 	configId: string | null;
+	/** What a switch to dev3 Agent starts on, instead of its built-in default: a review keeps an Ask saved in Settings. */
+	dev3StartConfigId?: string;
 	/** Fires with the full (agentId, configId) pair on any of the three fields
 	 *  changing — the parent always gets a consistent selection to persist. */
 	onChange: (next: AgentConfigSelection) => void;
@@ -246,10 +251,10 @@ interface AgentConfigPickerProps {
  * See docs/ux/feature-plans/agent-picker-provider-model-mode.md.
  */
 function AgentConfigPicker({
-	foreignCode,
 	agents,
 	agentId,
 	configId,
+	dev3StartConfigId,
 	onChange,
 	agentAvailability = [],
 	idPrefix,
@@ -577,7 +582,7 @@ function AgentConfigPicker({
 		// Auto is not tied to one registry, so it survives a switch between harnesses it can balance.
 		const autoTravels = isAutoAccountId(accountId) && nextKind !== "dev3" && isRoutableAccountKind(nextKind);
 		if (onAccountChange && accountId !== undefined && prevKind !== nextKind && !autoTravels) onAccountChange(undefined);
-		onChange(applyLaunchRestrictions({ agentId: nextAgentId, configId: nextConfigId }, foreignCode));
+		onChange({ agentId: nextAgentId, configId: nextConfigId });
 	}
 
 	/** Puts a dev3 model on the account that will run it: this one, the only other subscription, or none until the user picks. */
@@ -597,7 +602,8 @@ function AgentConfigPicker({
 		// Reset config to the new harness's default (which also picks its default
 		// Model group + Mode via decomposition on render).
 		const agent = agents.find((a) => a.id === nextAgentId);
-		const nextConfigId = agent?.defaultConfigId ?? agent?.configurations[0]?.id ?? null;
+		const ownStart = nextAgentId === DEV3_AGENT_ID ? dev3StartConfigId : undefined;
+		const nextConfigId = ownStart ?? agent?.defaultConfigId ?? agent?.configurations[0]?.id ?? null;
 		modelPickedByHand.current = false;
 		appliedFavorite.current = null;
 		emitSelection(nextAgentId, nextConfigId);
@@ -669,6 +675,8 @@ function AgentConfigPicker({
 	const labelClass = showLabels
 		? "text-xs text-fg-3 block mb-1"
 		: "text-xs text-fg-3 block mb-1 [@container_(min-width:34rem)]:sr-only";
+
+	const compact = !showHarness && !showMode;
 
 	return (
 		<div className={`[container-type:inline-size] ${className}`}>
@@ -826,11 +834,9 @@ function AgentConfigPicker({
 								value: c.id,
 								label: mode === DEV3_MODE_NEVER_ASK ? t("harness.permissionsBypass")
 									: mode === DEV3_MODE_ASK_CHANGES ? t("harness.permissionsAsk") : getModeLeafLabel(c),
-								disabled: foreignCode && mode === DEV3_MODE_NEVER_ASK,
 							};
 						})}
 						triggerClassName={isDev3 ? "!gap-1 !px-1.5 !text-xs min-h-[34px] [&_.dev3-overflow-scroll-track]:!w-auto [&_.dev3-overflow-scroll-track]:whitespace-normal" : undefined}
-						onOptionDisabledClick={isDev3 && foreignCode ? () => toast.info(t("harness.permissionsLocked")) : undefined}
 						onChange={handleModeChange}
 						// A custom modeLabel ("Auto Code Mode · X-High") outgrows the narrowest
 						// column; clipped, sibling presets become indistinguishable (#2396).
@@ -844,6 +850,7 @@ function AgentConfigPicker({
 						launch={launch}
 						preview={autoPreview}
 						labelClass="text-xs text-fg-3 block mb-1"
+						className={compact ? COMPACT_CELL : undefined}
 						onSignIn={harnessSignIn.open}
 						onPick={(nextAccountId, model) => {
 							setPendingModel(null);
@@ -857,8 +864,8 @@ function AgentConfigPicker({
 				)}
 
 				{wantsEffort && (
-					<div className="col-span-full min-w-0 flex items-center gap-2">
-						<label htmlFor={`${idPrefix}-effort`} className="text-xs text-fg-3 shrink-0">
+					<div className={compact ? COMPACT_CELL : "col-span-full min-w-0 flex items-center gap-2"}>
+						<label htmlFor={`${idPrefix}-effort`} className={compact ? labelClass : "text-xs text-fg-3 shrink-0"}>
 							{t("harness.effort")}
 						</label>
 						<div className="min-w-0 flex-1">

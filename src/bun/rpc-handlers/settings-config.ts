@@ -55,7 +55,7 @@ import { recordStorageSwitch } from "../project-storage-live";
 import { RESTART_TYPING_QUIET_MS, restartGate, restartWhenIdle } from "../restart-gate";
 import { msUntilClientsQuiet, pagesHoldingDrafts } from "../focus-tracker";
 import { isDev3Variant } from "../../shared/dev3-agent";
-import type { RestartWaitState } from "../../shared/restart-wait";
+import type { RestartChat, RestartWaitState } from "../../shared/restart-wait";
 import { extractConfigFromParams, getPushMessage, getSystemRequirements, log, pushCliToast, resolveBinaryPath, setFocusMode } from "./shared";
 import { binaryCandidatesOnPath, tmuxSearchPaths } from "./shared-pure";
 import { agentBinaryPathOverride, brokenCustomPath, enforcedCustomBinaryPaths, isExecutableFile, staleCustomPath } from "../executable";
@@ -789,14 +789,14 @@ restartGate.setProbes({
  * tasks are mid-flight right now.
  *
  * The task count is a WARNING, not a gate because this is an explicit manual
- * action. It counts terminal agents only: dev3 Agent work IS a gate (restart-gate.ts). Helper restarts preserve detached tmux agents, but a process supervisor
+ * action. It counts terminal agents only: dev3 Agent work IS a gate (restart-gate.ts), named in `chats`. Helper restarts preserve detached tmux agents, but a process supervisor
  * may terminate them, so the warning states that risk while leaving the choice live.
  *
  * `remoteActive` IS a gate, but only over the unattended countdown: nobody in a
  * browser can see a timer running on the desktop, so it must not fire under them.
  * The manual restart stays available in every state.
  */
-async function getUpdateRestartContext(): Promise<{ headless: boolean; remoteActive: boolean; workingTasks: number; agentsWorking: number }> {
+async function getUpdateRestartContext(): Promise<{ headless: boolean; remoteActive: boolean; workingTasks: number; chats: RestartChat[] }> {
 	const headless = isHeadless();
 	const { isRemoteAccessActive } = await import("../remote-access-server");
 	const remoteActive = isRemoteAccessActive();
@@ -805,13 +805,14 @@ async function getUpdateRestartContext(): Promise<{ headless: boolean; remoteAct
 		const projects = [...await data.loadProjects(), ...await data.loadVirtualProjects()];
 		for (const project of projects) {
 			const tasks = await data.loadTasks(project);
-			// dev3 Agent work is not at risk: the restart waits for it (`agentsWorking`).
-			workingTasks += tasks.filter((task) => isTaskWorking(task) && !isDev3Variant(task)).length;
+			// dev3 Agent work is not at risk: the restart waits for it (`chats`). A primary chat
+			// owns its task's status, so that task is not a terminal agent at work either.
+			workingTasks += tasks.filter((task) => isTaskWorking(task) && !isDev3Variant(task) && !task.primaryChatId).length;
 		}
 	} catch (err) {
 		log.warn("getUpdateRestartContext: could not count working tasks", { error: String(err) });
 	}
-	return { headless, remoteActive, workingTasks, agentsWorking: restartGate.working() };
+	return { headless, remoteActive, workingTasks, chats: restartGate.chats() };
 }
 
 async function saveLastRoute({ route }: { route: string }): Promise<void> {

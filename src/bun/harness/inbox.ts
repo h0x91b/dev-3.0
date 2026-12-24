@@ -7,7 +7,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type HarnessAgentMessagePart, type HarnessQuestionPart, type HarnessInboxOrigin, type HarnessPromptImage, type HarnessSubagentPart, MAX_MESSAGE_CHARS, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES } from "../../shared/harness-conversation";
+import { type HarnessAgentMessagePart, type HarnessQuestionPart, type HarnessInboxOrigin, type HarnessPromptImage, type HarnessSubagentPart, type HarnessSubagentRestartPart, MAX_MESSAGE_CHARS, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES } from "../../shared/harness-conversation";
 import type { HarnessDiscussionPart } from "../../shared/harness-discussions";
 import type { LedgerRecord, PromptPiece } from "./ledger";
 
@@ -43,6 +43,8 @@ export interface InboxMessage {
 	images?: HarnessPromptImage[];
 	/** How `text` was built from typed and pasted text, when it carries pastes. */
 	pieces?: PromptPiece[];
+	/** The user sent it while a restart kept turns from starting: until a run takes it, a stopped or failed run does not hold it. */
+	sent?: true;
 }
 
 /**
@@ -62,6 +64,8 @@ export interface InboxLogRecord {
 	discussion?: HarnessDiscussionPart;
 	/** A finished subagent's result (`subagent-state.ts`): never a row of the queue either. */
 	subagent?: HarnessSubagentPart;
+	/** The user's Restart of a failed one: never a row of the queue either. */
+	subagentRestart?: HarnessSubagentRestartPart;
 	/** Explicit human delivery (e.g. a review), separate from the editable composer queue. */
 	human?: true;
 	pieces?: PromptPiece[];
@@ -70,12 +74,13 @@ export interface InboxLogRecord {
 }
 
 /** What dev3 tells the agent outside the queue: for the user, or about a subagent. */
-export type HarnessNoticePart = HarnessQuestionPart | HarnessDiscussionPart | HarnessSubagentPart;
+export type HarnessNoticePart = HarnessQuestionPart | HarnessDiscussionPart | HarnessSubagentPart | HarnessSubagentRestartPart;
 
-export const noticePartOf = (record: InboxLogRecord | undefined): HarnessNoticePart | undefined => record?.question ?? record?.discussion ?? record?.subagent;
+export const noticePartOf = (record: InboxLogRecord | undefined): HarnessNoticePart | undefined => record?.question ?? record?.discussion ?? record?.subagent ?? record?.subagentRestart;
 
 function noticeRecord(part: HarnessNoticePart): Partial<InboxLogRecord> {
 	if (part.kind === "subagent") return { subagent: part };
+	if (part.kind === "subagent-restart") return { subagentRestart: part, human: true };
 	if (part.kind === "discussion") return { discussion: part, human: true };
 	return { question: part, ...(part.event === "answered" ? { human: true as const } : {}) };
 }
@@ -154,7 +159,7 @@ let lastStamp = 0;
 export function enqueueInbox(
 	dir: string,
 	text: string,
-	options: { id?: string; now?: Date; first?: boolean; origin?: HarnessInboxOrigin; user?: { images?: HarnessPromptImage[]; pieces?: PromptPiece[] } } = {},
+	options: { id?: string; now?: Date; first?: boolean; origin?: HarnessInboxOrigin; user?: { images?: HarnessPromptImage[]; pieces?: PromptPiece[]; sent?: boolean } } = {},
 ): InboxMessage {
 	const now = options.now ?? new Date();
 	const files = inboxFiles(dir);
@@ -178,7 +183,7 @@ export function enqueueInbox(
 		id: options.id ?? randomUUID(),
 		at: now.toISOString(),
 		text,
-		...(own ? { from: "user" as const, ...(options.user?.images?.length ? { images: options.user.images } : {}), ...(options.user?.pieces?.length ? { pieces: options.user.pieces } : {}) } : {}),
+		...(own ? { from: "user" as const, ...(options.user?.images?.length ? { images: options.user.images } : {}), ...(options.user?.pieces?.length ? { pieces: options.user.pieces } : {}), ...(options.user?.sent ? { sent: true as const } : {}) } : {}),
 	};
 	mkdirSync(inboxPath(dir), { recursive: true });
 	// Recorded before the message exists: a message with no record would show as plain text, never the reverse.
@@ -290,6 +295,7 @@ export function inboxLedgerState(records: LedgerRecord[]): { taken: Set<string>;
 		const end = ends.get(record.runId);
 		if (end?.promptSent === false) continue;
 		for (const id of record.inbox) {
+			if (returned.has(`${record.runId} ${id}`)) continue;
 			taken.add(id);
 			if (end) settled.add(id);
 		}

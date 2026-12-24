@@ -16,18 +16,21 @@ import type { HarnessStopCause, HarnessTurnOutcome } from "./protocol";
 
 /**
  * `open`: the agent's questions that wait for the user, which keep the card on them even while it works.
+ * `waits`: a subagent waits for the user, to approve a call or to choose who runs it, which keeps it there too.
  * `children`: the turn ended with subagents at work, so the task still is: their results start its next turn.
  */
 export type HarnessTurnChange =
 	/** `waits`: a subagent still asks the user, who was told of it. */
 	| { kind: "started"; open?: string[]; waits?: true }
+	/** Subagents wait until the user says who does `roles`. */
+	| { kind: "setup"; roles: string[] }
 	/** The running turn asked the user a question; it goes on, or waits for the answer. */
 	| { kind: "asked"; question: string }
 	/** The running turn asks the user before a call that can change things (H4b-2b); `started` again once answered. */
 	| { kind: "confirm"; approval: string }
-	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string; failure?: HarnessProviderFailure; open?: string[]; approval?: string; children?: true }
+	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string; failure?: HarnessProviderFailure; open?: string[]; approval?: string; children?: true; waits?: true }
 	/** `question` was answered, dismissed or withdrawn; `approval`: a batch still waits for the user's decision. */
-	| { kind: "question-closed"; question: string; open?: string[]; approval?: string; running?: true }
+	| { kind: "question-closed"; question: string; open?: string[]; approval?: string; running?: true; waits?: true }
 	/** No turn runs: what the ledger says about the last one. */
 	| { kind: "idle"; interrupted: boolean; everRan: boolean; open?: string[]; approval?: string };
 
@@ -95,6 +98,7 @@ export function harnessTurnFailure(change: Extract<HarnessTurnChange, { kind: "e
 export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus): HarnessBoardMove | null {
 	if (!ACTIVE_STATUSES.includes(status)) return null;
 	if (change.kind === "asked") return { status: "user-questions", attention: questionReason(change.question) };
+	if (change.kind === "setup") return { status: "user-questions", attention: `Choose who does the ${change.roles.join(" and ")} subagents` };
 	if (change.kind === "started") {
 		if (change.open?.length || change.waits) return { status: "user-questions" };
 		const target = getAgentHookTargetStatus("UserPromptSubmit", status, HARNESS_STOP_TARGET);
@@ -109,14 +113,14 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 		if (failure) return { status: "user-questions", attention: failure };
 		if (change.approval) return { status: "user-questions", attention: approvalReason(change.approval) };
 		// The user was told about each question as it was asked: the card stays on them with no second alert.
-		if (change.open?.length) return { status: "user-questions" };
+		if (change.open?.length || change.waits) return { status: "user-questions" };
 		if (change.children) return { status: "in-progress" };
 		const target = getAgentHookTargetStatus("Stop", status, HARNESS_STOP_TARGET);
 		return target ? { status: target } : null;
 	}
 	if (change.kind === "question-closed") {
 		// Nothing else waits on the user: the card goes where the turn, or its end, would have put it.
-		if (status !== "user-questions" || change.approval || change.open?.length) return null;
+		if (status !== "user-questions" || change.approval || change.open?.length || change.waits) return null;
 		return { status: change.running ? "in-progress" : HARNESS_STOP_TARGET };
 	}
 	// Only a card that claims a turn is running can be wrong about it.

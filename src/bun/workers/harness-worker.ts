@@ -299,6 +299,13 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		post({ type: "steer-cancelled", requestId: request.requestId, outcome: handle ? handle.cancelSteer(request.steerId) : "not-running" });
 		return;
 	}
+	if (request.op === "interrupt-steer") {
+		const handle = live.get(request.runId);
+		// Still loading: the steers go with the run's first request.
+		const outcome = handle ? await handle.interruptForSteer(request.steerIds) : loading.has(request.runId) ? "next" : "not-running";
+		post({ type: "steer-interrupted", requestId: request.requestId, outcome });
+		return;
+	}
 	if (request.op === "abort-tool") {
 		const handle = live.get(request.runId);
 		post({ type: "tool-aborted", requestId: request.requestId, outcome: handle ? handle.abortToolCall(request.toolCallId) : "not-running" });
@@ -306,6 +313,10 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	}
 	if (request.op === "confirm-answer") {
 		live.get(request.runId)?.answerConfirm(request);
+		return;
+	}
+	if (request.op === "confirm-shown") {
+		live.get(request.runId)?.showConfirm(request.confirmId, request.shown);
 		return;
 	}
 	if (request.op === "task-watch-reply") {

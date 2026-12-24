@@ -35,6 +35,8 @@ export interface FakeChatgpt {
 	models: { slug: string; context_window: number; max_context_window?: number }[] | null;
 	/** By token, an account whose list differs from `models`. */
 	lists: Record<string, string[]>;
+	/** Answers wait for this. */
+	hold?: Promise<void>;
 	stop(): void;
 }
 
@@ -87,6 +89,7 @@ export function startFakeChatgpt(): FakeChatgpt {
 				cache: [{ instructions: body.instructions, tools: body.tools }, ...body.input].map((part) => Bun.hash(JSON.stringify(part)).toString(36)),
 			};
 			requests.push(entry);
+			await fake.hold;
 			const limit = fake.limits[body.model] ?? Number.POSITIVE_INFINITY;
 			if (input > limit) {
 				entry.refused = true;

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task, TaskStatus } from "../../shared/types";
 
 vi.mock("electrobun/bun", () => ({ Utils: {}, PATHS: {}, Updater: {}, BrowserWindow: class {}, default: {} }));
@@ -37,6 +37,9 @@ const project = { id: "p1", path: "/projects/app" };
 const harness = (over: Partial<Task> = {}) =>
 	({ id: "t1", projectId: "p1", agentId: "builtin-dev3", status: "in-progress", worktreePath: "/wt/t1", ...over }) as Task;
 let dev3Home: string;
+
+// Sending loads the subagent routing without waiting for it: a file that ends first tears that import down half way.
+afterAll(() => vi.dynamicImportSettled());
 
 beforeEach(() => {
 	dev3Home = mkdtempSync(join(tmpdir(), "harness-inbox-rpc-"));

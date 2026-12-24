@@ -8,7 +8,7 @@ import { splitRecordedPrompt } from "./user-parts";
 import { pidAlive } from "./lock";
 import { sessionStamp } from "./continuation";
 import { composePrompt } from "./prompt-pastes";
-import { type ContinuationPoint, latestRun, type LedgerRecord, pendingApproval, type TurnCheckpoint } from "./ledger";
+import { type ContinuationPoint, latestRun, type LedgerRecord, pendingApproval, returnedSteers, type TurnCheckpoint } from "./ledger";
 import { MAX_RETRIES, RECOVERY_WINDOW_MS, retryDelay, transientFailure, permanentFailure } from "./retry";
 
 export interface RetryInput {
@@ -129,7 +129,12 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 	const untouched = nothingRan && failure?.phase === "before-reply" && !!user && !steers.length && !start.reviewOnly && !start.question && !pendingApproval(records);
 	const repeatable = !ambiguous && !!(user || input);
 	const action = repeatable || untouched ? "retry" : "review";
-	const view: HarnessRecovery = { runId, action, reason, retries, ...(failure ? { failure } : {}), ...(nothingRan ? { nothingRan: true as const } : {}) };
+	// The session never got the message. A direct one lives only in the saved input; a queued one waits in the queue again.
+	// A long run's prompt can be older than `messages`: its replies say it was stored.
+	const unsentInput = !recent.some((m) => m.role === "user" || m.role === "assistant") && !start.inbox?.length && !start.continuation ? input || undefined : undefined;
+	const returned = !!start.inbox?.length && (end?.promptSent === false || returnedSteers(records, runId).some((id) => start.inbox?.includes(id)));
+	const kept = returned || (!!unsentInput && action === "review");
+	const view: HarnessRecovery = { runId, action, reason, retries, ...(failure ? { failure } : {}), ...(nothingRan ? { nothingRan: true as const } : {}), ...(kept ? { kept: true as const } : {}) };
 	const age = Date.now() - since;
 	const waitingUntil = last?.state === "waiting" ? last.due : undefined;
 	const attempt = waitingUntil !== undefined ? retries : retries + 1;
@@ -149,5 +154,5 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 		runId, automatic, untouched, entryId: continuation?.entryId ?? user?.id, checkpoint, attempt, continuation,
 		due,
 	};
-	return { view, plan, input };
+	return { view, plan, input, unsentInput };
 }

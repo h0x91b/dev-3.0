@@ -1,5 +1,7 @@
 # The dev3 harness agent folds blocks and finished topics in its own context
 
+Superseded in part on 2026-12-23 by `decisions/2026/12/23/harness-images-beside-session.md`: a fold no longer stores a message's images again.
+
 ## Context
 
 The user pasted large logs into a dev3 conversation. Under H10a (`harness-model-managed-context`), the agent could not

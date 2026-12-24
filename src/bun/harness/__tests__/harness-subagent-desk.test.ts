@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,7 +7,11 @@ import type { HarnessAccountWorker } from "../account-worker";
 import { argsHash } from "../approvals";
 import { appendLedger, readLedger, type LedgerRecord } from "../ledger";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_EVENT_TASK_CHARS, USAGE_LIMITS_EVENT } from "../protocol";
-import { type SubagentChat, SubagentDesk, type SubagentDeskLimits } from "../subagent-desk";
+import type { SubagentRoute } from "../../../shared/harness-subagent-roles";
+import type { PreparedSubagent } from "../subagent-routing";
+import { FIXED_ROUTE, fixedRoutes } from "./fixtures/fixed-routes";
+import { type SubagentChat, SubagentDesk, type SubagentDeskLimits, type SubagentRoutes } from "../subagent-desk";
+import { type HeldSubagent, isSubagentHeld } from "../subagent-held";
 import { liveSubagents, lostSubagentResults, subagentAlive, subagentNoticesOf, subagentPart, subagentsStartedAfter, subagentState } from "../subagent-state";
 import { NO_USAGE, subagentHandle, subagentOpening, type SubagentDetails, type SubagentParams } from "../subagents";
 
@@ -34,9 +38,12 @@ function setup(limits: Partial<SubagentDeskLimits> = {}) {
 	const aborted: string[] = [];
 	const toolAborts: string[] = [];
 	const answered: { runId: string; run: boolean }[] = [];
+	const shown: string[] = [];
+	const limitsSeen: string[] = [];
 	const events: HarnessConversationEvent[] = [];
 	const approvals: (HarnessApproval | null)[] = [];
 	const leases = { out: 0, sealed: false };
+	const afterRestart: (() => void)[] = [];
 	const ended = vi.fn(async () => {});
 	const worker = {
 		runTurn: (request: HarnessTurnRequest, onEvent: Turn["emit"], deadlines: Turn["deadlines"], onConfirm: Turn["confirm"]) => new Promise<HarnessTurnResult>((resolve) => {
@@ -46,8 +53,9 @@ function setup(limits: Partial<SubagentDeskLimits> = {}) {
 		abort: (runId: string) => { aborted.push(runId); },
 		abortToolCall: async (runId: string, toolCallId: string) => (toolAborts.push(`${runId} ${toolCallId}`), "aborting" as const),
 		answerConfirm: (runId: string, answer: { run: boolean }) => { answered.push({ runId, run: answer.run }); },
+		showConfirm: (runId: string, confirmId: string, on: boolean) => { shown.push(`${runId} ${confirmId} ${on}`); },
 	} as unknown as HarnessAccountWorker;
-	const desk = new SubagentDesk({ push: (event) => events.push(event), now: () => Date.parse(AT), liveConfirmMs: () => 5_000, limits });
+	const desk = new SubagentDesk({ push: (event) => events.push(event), now: () => Date.parse(AT), liveConfirmMs: () => 5_000, usageSink: (accountId) => (event) => { limitsSeen.push(`${accountId} ${event.type}`); }, limits });
 	const chat = (key = "task-1", folder = dir): SubagentChat => ({
 		projectId: "p", key, dir: folder,
 		lease: () => {
@@ -56,21 +64,167 @@ function setup(limits: Partial<SubagentDeskLimits> = {}) {
 			let out = true;
 			return { release: () => { if (out) leases.out--; out = false; } };
 		},
+		restarting: () => leases.sealed,
+		afterRestart: (run) => void afterRestart.push(run),
 		changed: () => {}, confirm: (approval) => approvals.push(approval), ended, subscription: () => false,
 	});
-	const launch = (label: string, params: Partial<SubagentParams> = {}, options: { from?: HarnessTurnRequest; chat?: SubagentChat; open?: () => Promise<HarnessAccountWorker>; noteUsage?: (event: HarnessEvent) => void } = {}) =>
-		desk.launch(options.chat ?? chat(), options.from ?? parent(), { toolCallId: "call_1", params: { task: `do ${label}`, label, ...params } }, options.open ?? (async () => worker), options.noteUsage);
+	const launch = (label: string, params: Partial<SubagentParams> = {}, options: { from?: HarnessTurnRequest; chat?: SubagentChat; open?: () => Promise<HarnessAccountWorker>; routes?: Partial<SubagentRoutes> } = {}) =>
+		desk.launch(options.chat ?? chat(), options.from ?? parent(), { toolCallId: "call_1", params: { task: `do ${label}`, label, role: "worker", ...params } }, fixedRoutes(options.open ?? (async () => worker), options.routes));
 	const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
-	return { desk, turns, aborted, toolAborts, answered, events, approvals, leases, ended, chat, launch, tick, worker, ends: () => readLedger(dir).flatMap((record) => (record.type === "subagent-ended" ? [record] : [])), states: () => desk.active("task-1", dir).map((child) => `${child.label}:${child.state}`) };
+	/** The restart is over without happening: the gate opens, and what it held back goes on. */
+	const reopen = () => {
+		leases.sealed = false;
+		for (const run of afterRestart.splice(0)) run();
+	};
+	return { reopen, desk, turns, aborted, toolAborts, answered, shown, limitsSeen, events, approvals, leases, ended, chat, launch, tick, worker, ends: () => readLedger(dir).flatMap((record) => (record.type === "subagent-ended" ? [record] : [])), states: () => desk.active("task-1", dir).map((child) => `${child.label}:${child.state}`) };
 }
+
+describe("a restart holds back children that have not begun", () => {
+	const start = (worker: HarnessAccountWorker) => (_held: HeldSubagent) => ({
+		routes: fixedRoutes(async () => worker), request: { cwd: "/w", taskEnv: { FRESH: "1" } }, approvals: true,
+	});
+
+	it("answers the call at once, holds no lease and runs nothing until the restart is called off, then starts it once", async () => {
+		const { launch, leases, turns, tick, states, reopen, ends } = setup();
+		leases.sealed = true;
+		expect(launch("late")).toMatchObject({ ok: true, state: "held" });
+		await tick();
+		expect(turns).toHaveLength(0);
+		expect(leases.out).toBe(0);
+		expect(states()).toEqual(["late:setup"]);
+		reopen();
+		reopen();
+		await tick();
+		expect(turns.map((turn) => turn.request.prompt)).toEqual(["do late"]);
+		expect(isSubagentHeld(dir, turns[0].request.sessionId)).toBe(false);
+		turns[0].finish();
+		await tick();
+		expect(ends()).toHaveLength(1);
+		expect(leases.out).toBe(0);
+	});
+
+	it("does not start one that waits for a slot, and lets the running one end", async () => {
+		const { launch, leases, turns, tick, states } = setup({ running: 1 });
+		launch("a");
+		launch("b");
+		await tick();
+		leases.sealed = true;
+		turns[0].finish();
+		await tick();
+		expect(turns).toHaveLength(1);
+		expect(states()).toEqual(["b:queued"]);
+		expect(leases.out).toBe(0);
+	});
+
+	it("starts it once in the next dev3, with its work, fresh env and permissions, and never stores the old env", async () => {
+		const before = setup();
+		before.leases.sealed = true;
+		before.launch("late", {}, { from: parent({ taskEnv: { TOKEN: "s3cret" } }) });
+		const { sessionId } = subagentState(readLedger(dir)).children[0];
+		expect(readFileSync(join(dir, "subagents", `${sessionId}.held.json`), "utf8")).not.toContain("s3cret");
+
+		const next = setup();
+		expect(next.desk.dead(next.chat())).toEqual([]);
+		next.desk.adopt(next.chat(), start(next.worker));
+		next.desk.adopt(next.chat(), start(next.worker));
+		await next.tick();
+		expect(next.turns).toHaveLength(1);
+		expect(next.turns[0].request).toMatchObject({ runId: "run-1:sub:1", prompt: "do late", model: FIXED_ROUTE.model, cwd: "/w", sessionDir: join(dir, "subagents"), taskEnv: { FRESH: "1" } });
+		expect(Atomics.load(next.turns[0].request.approvals as Int32Array, 0)).toBe(1);
+		// This dev3 dies too: the child had begun, so a third one only tells of it.
+		const third = setup();
+		expect(third.desk.held(third.chat())).toEqual([]);
+		expect(third.desk.dead(third.chat())).toHaveLength(1);
+		next.turns[0].finish();
+		await next.tick();
+		expect(next.ends()).toHaveLength(1);
+	});
+
+	it("lets go of one that waits for the user to pick who runs it, and keeps what they pick for the next dev3", async () => {
+		const before = setup();
+		const picked = Promise.withResolvers<PreparedSubagent>();
+		const image = { mimeType: "image/png", data: "aW1n" };
+		before.launch("asks", { role: "vision", images: ["img-1"] }, { routes: { prepare: () => picked.promise } });
+		await before.tick();
+		expect(before.leases.out).toBe(1);
+		before.leases.sealed = true;
+		before.desk.holdWaiting();
+		expect(before.leases.out).toBe(0);
+		const route: SubagentRoute = { ...FIXED_ROUTE, accountId: "picked", model: { provider: "fake", id: "sees" }, thinkingLevel: "high" };
+		picked.resolve({ ok: true, route, images: [image] });
+		await before.tick();
+		expect(before.turns).toHaveLength(0);
+		expect(before.states()).toEqual(["asks:queued"]);
+
+		const next = setup();
+		const prepare = vi.fn(async (): Promise<PreparedSubagent> => ({ ok: true, route: FIXED_ROUTE, images: [] }));
+		next.desk.adopt(next.chat(), () => ({ routes: fixedRoutes(async () => next.worker, { prepare }), request: { cwd: "/w", taskEnv: {} }, approvals: true }));
+		await next.tick();
+		expect(prepare).not.toHaveBeenCalled();
+		expect(next.turns.map((turn) => turn.request)).toMatchObject([{ model: route.model, thinkingLevel: "high", images: [image] }]);
+		expect(readLedger(dir).filter((record) => record.type === "subagent-routed")).toHaveLength(1);
+		next.turns[0].finish();
+		await next.tick();
+		expect(next.ends()[0].details).toMatchObject({ outcome: "settled", route: { accountId: "picked" } });
+	});
+
+	it("asks again in the next dev3 when the user had not picked, and goes on in this one when the restart is called off", async () => {
+		const before = setup();
+		const picked = Promise.withResolvers<PreparedSubagent>();
+		before.launch("asks", { role: "vision", images: ["img-1"] }, { routes: { prepare: () => picked.promise } });
+		before.leases.sealed = true;
+		before.desk.holdWaiting();
+
+		const prepare = vi.fn(async (): Promise<PreparedSubagent> => ({ ok: false, code: "cancelled", message: "cancelled" }));
+		const next = setup();
+		next.desk.adopt(next.chat(), () => ({ routes: fixedRoutes(async () => next.worker, { prepare }), request: { cwd: "/w", taskEnv: {} }, approvals: true }));
+		expect(prepare).toHaveBeenCalledWith({ childId: "run-1:sub:1", label: "asks", role: "vision", images: ["img-1"] }, expect.anything());
+		await next.tick();
+		expect(next.turns).toHaveLength(0);
+
+		const stays = setup();
+		const answer = Promise.withResolvers<PreparedSubagent>();
+		const asked = vi.fn(() => answer.promise);
+		stays.launch("later", {}, { routes: { prepare: asked } });
+		stays.leases.sealed = true;
+		stays.desk.holdWaiting();
+		stays.reopen();
+		expect(stays.leases.out).toBe(1);
+		answer.resolve({ ok: true, route: FIXED_ROUTE, images: [] });
+		await stays.tick();
+		expect(asked).toHaveBeenCalledOnce();
+		expect(stays.turns).toHaveLength(1);
+	});
+
+	it("drops one the user stopped meanwhile, and says why one could not start", async () => {
+		const { desk, launch, leases, reopen, turns, tick, ends } = setup();
+		leases.sealed = true;
+		launch("stopped");
+		desk.stop("task-1", "user-aborted");
+		reopen();
+		await tick();
+		expect(turns).toHaveLength(0);
+		expect(ends()[0].details).toMatchObject({ outcome: "aborted", stopCause: "user-aborted" });
+
+		leases.sealed = true;
+		launch("moved");
+		const next = setup();
+		next.desk.adopt(next.chat(), () => ({ error: "the task's code ownership changed" }));
+		await next.tick();
+		expect(next.turns).toHaveLength(0);
+		expect(next.ends()[1].details).toMatchObject({ label: "moved", outcome: "error", error: "not started: the task's code ownership changed" });
+		expect(next.desk.held(next.chat())).toEqual([]);
+	});
+});
 
 describe("SubagentDesk launch", () => {
 	it("answers at once with the child's handle and id, on record before the answer", async () => {
 		const { launch, turns, tick, leases, states } = setup();
 		const reply = launch("probe", { role: "scout" });
-		expect(reply).toEqual({ ok: true, subagentId: "run-1:sub:1", handle: subagentHandle("run-1:sub:1"), label: "probe", role: "scout", state: "running" });
+		expect(reply).toEqual({ ok: true, subagentId: "run-1:sub:1", handle: subagentHandle("run-1:sub:1"), label: "probe", role: "scout", state: "setup" });
 		expect(readLedger(dir).map((record) => record.type)).toEqual(["subagent-started"]);
 		await tick();
+		expect(readLedger(dir).map((record) => record.type)).toEqual(["subagent-started", "subagent-routed"]);
 		expect(turns).toHaveLength(1);
 		expect(turns[0].request).toMatchObject({ runId: "run-1:sub:1", prompt: "do probe", subagent: { role: "scout" } });
 		expect(leases.out).toBe(1);
@@ -79,8 +233,9 @@ describe("SubagentDesk launch", () => {
 
 	it("runs up to its limit, queues the rest in order, and starts the next as a slot frees", async () => {
 		const { launch, turns, tick, states, ends } = setup({ running: 2 });
-		expect(["a", "b", "c", "d"].map((label) => { const reply = launch(label); return reply.ok && reply.state; })).toEqual(["running", "running", "queued", "queued"]);
+		for (const label of ["a", "b", "c", "d"]) launch(label);
 		await tick();
+		expect(states()).toEqual(["a:running", "b:running", "c:queued", "d:queued"]);
 		expect(turns).toHaveLength(2);
 		turns[1].finish();
 		await tick();
@@ -89,14 +244,10 @@ describe("SubagentDesk launch", () => {
 		expect(ends()[0].details.queuedMs).toBeLessThan(1_000);
 	});
 
-	it("refuses past the outstanding limit and during a restart, leaving nothing behind", () => {
-		const { launch, leases } = setup({ outstanding: 1 });
+	it("refuses past the outstanding limit, leaving nothing behind", () => {
+		const { launch } = setup({ outstanding: 1 });
 		launch("a");
 		expect(launch("b")).toEqual({ ok: false, error: "not started: 1 subagents already run or wait. Start more once some have ended" });
-		leases.sealed = true;
-		const other = setup();
-		other.leases.sealed = true;
-		expect(other.launch("c")).toEqual({ ok: false, error: "not started: dev3 is restarting" });
 		expect(readLedger(dir)).toHaveLength(1);
 	});
 
@@ -150,6 +301,139 @@ describe("SubagentDesk launch", () => {
 		await tick();
 		expect(turns).toHaveLength(2);
 		expect(ends()).toHaveLength(1);
+	});
+});
+
+describe("SubagentDesk routes", () => {
+	const RED: SubagentRoute = { ...FIXED_ROUTE, accountId: "red", accountLabel: "Red", model: { provider: "fake", id: "first" }, modelLabel: "First", thinkingLevel: "high", payment: "subscription" };
+	/** Routes the test settles by hand, one per child. */
+	const byHand = () => {
+		const waiting = new Map<string, { settle: (prepared: PreparedSubagent) => void; signal: AbortSignal }>();
+		const prepare: SubagentRoutes["prepare"] = ({ label }, signal) => new Promise((settle) => waiting.set(label, { settle, signal }));
+		return { prepare, settle: (label: string, route = RED) => waiting.get(label)?.settle({ ok: true, route, images: [] }), refuse: (label: string, prepared: PreparedSubagent) => waiting.get(label)?.settle(prepared), aborted: (label: string) => waiting.get(label)?.signal.aborted };
+	};
+
+	it("takes no slot for a child whose executor is not settled, and lets the others work", async () => {
+		const { launch, tick, states } = setup({ running: 1 });
+		const hand = byHand();
+		launch("waits", {}, { routes: { prepare: hand.prepare } });
+		launch("ready");
+		await tick();
+		expect(states()).toEqual(["waits:setup", "ready:running"]);
+		hand.settle("waits");
+		await tick();
+		expect(states()).toEqual(["waits:queued", "ready:running"]);
+	});
+
+	it("runs a child on its route's model, effort and images, and keeps the route on record", async () => {
+		const { launch, tick, turns, ends } = setup();
+		const images = [{ type: "image" as const, data: "AAAA", mimeType: "image/png" }];
+		launch("look", { role: "vision" }, { routes: { prepare: async () => ({ ok: true, route: RED, images }) } });
+		await tick();
+		expect(turns[0].request).toMatchObject({ model: RED.model, thinkingLevel: "high", images });
+		turns[0].finish();
+		await tick();
+		expect(ends()[0].details).toMatchObject({ model: "fake/first", modelLabel: "First", route: RED });
+		expect(liveSubagents(readLedger(dir))).toEqual([]);
+	});
+
+	it("stops the wait for the user with the child, and gives back what Auto kept for one that never started", async () => {
+		const { desk, launch, tick, turns, states } = setup();
+		const hand = byHand();
+		const unused = vi.fn();
+		launch("waits", {}, { routes: { prepare: hand.prepare, unused } });
+		await tick();
+		desk.stop("task-1", "cancelled");
+		expect(hand.aborted("waits")).toBe(true);
+		hand.settle("waits");
+		await tick();
+		expect(unused).toHaveBeenCalledWith("run-1:sub:1");
+		expect(turns).toHaveLength(0);
+		expect(states()).toEqual([]);
+	});
+
+	it("ends only the child whose route the user cancelled, and tells its parent why", async () => {
+		const { launch, tick, ends, states, ended } = setup();
+		const hand = byHand();
+		launch("cancelled", {}, { routes: { prepare: hand.prepare } });
+		launch("other");
+		await tick();
+		hand.refuse("cancelled", { ok: false, code: "cancelled", message: "the user chose nobody for the worker role" });
+		await tick();
+		expect(ends().map(({ details }) => [details.label, details.outcome, details.error])).toEqual([["cancelled", "aborted", "the user chose nobody for the worker role"]]);
+		expect(ended).toHaveBeenCalledTimes(1);
+		expect(states()).toEqual(["other:running"]);
+	});
+
+	it("frees the slot at once when the route no longer works, with the problem the user reads", async () => {
+		const { launch, tick, ends, states } = setup({ running: 1 });
+		const failed = vi.fn();
+		launch("gone", {}, { routes: { open: async () => ({ ok: false, code: "unavailable", problem: { code: "signed-out", account: "Red", provider: "fake" }, message: "its account is signed out" }), failed } });
+		launch("next");
+		await tick();
+		await tick();
+		expect(ends()[0].details).toMatchObject({ label: "gone", outcome: "error", error: "its account is signed out", problem: { code: "signed-out", account: "Red", provider: "fake" } });
+		expect(failed).not.toHaveBeenCalled();
+		expect(states()).toEqual(["next:running"]);
+	});
+
+	it("reports a provider's refusal of the route, and what the provider says of the account's limits", async () => {
+		const { launch, tick, turns, limitsSeen, ends } = setup();
+		const failed = vi.fn();
+		launch("spent", {}, { routes: { prepare: async () => ({ ok: true, route: RED, images: [] }), failed } });
+		await tick();
+		turns[0].emit({ type: USAGE_LIMITS_EVENT });
+		const failure = { kind: "usage-limit", provider: "fake", credential: "oauth", phase: "before-reply" } as const;
+		turns[0].finish({ outcome: "error", error: "429 quota exceeded", failure });
+		await tick();
+		expect(limitsSeen).toEqual([`red ${USAGE_LIMITS_EVENT}`]);
+		expect(failed).toHaveBeenCalledWith(RED, expect.objectContaining({ error: "429 quota exceeded", failure }));
+		expect(ends()[0].details.failure).toEqual(failure);
+	});
+});
+
+describe("SubagentDesk restart", () => {
+	const failedWorker = async () => {
+		const it = setup();
+		it.launch("broken");
+		await it.tick();
+		it.turns[0].finish({ outcome: "error", error: "boom" });
+		await it.tick();
+		return { ...it, handle: subagentHandle("run-1:sub:1") };
+	};
+
+	it("takes one Restart of a failed child, and none of a finished one, one at work or an unknown one", async () => {
+		const { desk, chat, launch, tick, turns } = await failedWorker();
+		launch("fine");
+		await tick();
+		expect(desk.restart(chat(), "run-1:sub:2")).toBe(false);
+		turns[1].finish();
+		await tick();
+		expect(desk.restart(chat(), "run-1:sub:2")).toBe(false);
+		expect(desk.restart(chat(), "nobody")).toBe(false);
+		expect([desk.restart(chat(), "run-1:sub:1"), desk.restart(chat(), "run-1:sub:1")]).toEqual([true, false]);
+		expect(readLedger(dir).filter((record) => record.type === "subagent-restart")).toHaveLength(1);
+	});
+
+	it("lets the agent replace a child only after the user pressed Restart, once, and in the same role", async () => {
+		const { desk, chat, launch, handle } = await failedWorker();
+		const prepare = vi.fn<SubagentRoutes["prepare"]>(async () => ({ ok: true, route: FIXED_ROUTE, images: [] }));
+		const again = (role: "worker" | "scout" = "worker") => launch("rest", { restartOf: handle, role }, { routes: { prepare } });
+		expect(again()).toEqual({ ok: false, error: `not started: the user did not ask to restart ${handle}` });
+		desk.restart(chat(), "run-1:sub:1");
+		expect(again("scout")).toMatchObject({ ok: false, error: expect.stringContaining("was a worker") });
+		expect(again()).toMatchObject({ ok: true });
+		expect(prepare.mock.calls[0][0]).toMatchObject({ replaces: { id: "run-1:sub:1", route: FIXED_ROUTE } });
+		expect(again()).toMatchObject({ ok: false, error: expect.stringContaining("already goes on with") });
+	});
+
+	it("tells the agent of a Restart once, and again only when the turn that took it was lost", async () => {
+		const { desk, chat } = await failedWorker();
+		desk.restart(chat(), "run-1:sub:1");
+		const notices = () => subagentState(readLedger(dir)).notices.filter((notice) => notice.restart);
+		expect(notices()).toHaveLength(1);
+		appendLedger(dir, { type: "run-start", runId: "run-2", at: AT, inbox: [notices()[0].notice] } as unknown as LedgerRecord);
+		expect(notices()).toHaveLength(0);
 	});
 });
 
@@ -225,14 +509,12 @@ describe("SubagentDesk ends", () => {
 	});
 
 	it("hands on what the provider says of the account's limits, as no call of the child's", async () => {
-		const { launch, turns, tick, events } = setup();
-		const noteUsage = vi.fn();
-		launch("a", {}, { noteUsage });
+		const { launch, turns, tick, events, limitsSeen } = setup();
+		launch("a");
 		await tick();
 		const pushed = events.length;
-		const usage = { type: USAGE_LIMITS_EVENT, provider: "anthropic", windows: [], answered: true };
-		turns[0].emit(usage);
-		expect(noteUsage).toHaveBeenCalledExactlyOnceWith(usage);
+		turns[0].emit({ type: USAGE_LIMITS_EVENT, provider: "anthropic", windows: [], answered: true });
+		expect(limitsSeen).toEqual([`contract ${USAGE_LIMITS_EVENT}`]);
 		expect(events).toHaveLength(pushed);
 	});
 });
@@ -291,6 +573,7 @@ describe("SubagentDesk stop", () => {
 		const { desk, launch, worker, turns, tick, ends } = setup();
 		const opened = Promise.withResolvers<HarnessAccountWorker>();
 		launch("a", {}, { open: () => opened.promise });
+		await tick();
 		desk.stop("task-1", "cancelled");
 		opened.resolve(worker);
 		await tick();
@@ -331,7 +614,7 @@ describe("SubagentDesk approvals", () => {
 		launch("cleaner");
 		await tick();
 		turns[0].confirm(ask("q1"));
-		const approval = desk.approval("task-1")!;
+		const approval = desk.asking("task-1")[0].live.approval;
 		expect(approval.subagent).toEqual({ id: "run-1:sub:1", label: "cleaner" });
 		expect(states()).toEqual(["cleaner:approval"]);
 		expect(desk.decide("task-1", { parkedAt: approval.parkedAt, argsHashes: ["other"] }, true)).toBe(false);
@@ -341,6 +624,18 @@ describe("SubagentDesk approvals", () => {
 		expect(desk.decide("task-1", { parkedAt: approval.parkedAt, argsHashes: [hash] }, false)).toBe(false);
 		turns[0].confirm({ type: "confirm-closed", confirmId: "q1", outcome: "run" } as HarnessConfirmMessage);
 		expect(approvals[approvals.length - 1]).toBeNull();
+	});
+
+	it("holds the clock of a question nobody sees, by the worker it came from", async () => {
+		const { desk, turns, launch, tick, shown } = setup();
+		launch("a");
+		launch("b");
+		await tick();
+		for (const [index, turn] of turns.entries()) turn.confirm({ type: "confirm", confirmId: `c${index}`, calls: [{ toolCallId: "t", name: "bash", summary: "bash: x", argsHash: argsHash({ command: "x" }), gated: true, args: { command: "x" } }] } as unknown as HarnessConfirmMessage);
+		const asking = desk.asking("task-1");
+		expect(asking.map(({ live }) => live.confirmId)).toEqual(["c0", "c1"]);
+		asking[1].show(false);
+		expect(shown).toEqual(["run-1:sub:2 c1 false"]);
 	});
 
 	it("asks nothing for a child that was stopped, and closes the question of one that ends", async () => {
@@ -430,14 +725,14 @@ describe("lostSubagentResults", () => {
 	};
 
 	it("sends again what only a failed run took and the session lacks", () => {
-		for (const outcome of ["error", "interrupted"] as const) expect(lostSubagentResults([...took, runEnd("r", outcome)], session("something else"))).toEqual({ again: ["a"], told: [] });
-		expect(lostSubagentResults([...took, runEnd("r", "error")], null)).toEqual({ again: ["a"], told: [] });
+		for (const outcome of ["error", "interrupted"] as const) expect(lostSubagentResults([...took, runEnd("r", outcome)], session("something else"))).toEqual({ again: ["a"], told: [], restarts: [] });
+		expect(lostSubagentResults([...took, runEnd("r", "error")], null)).toEqual({ again: ["a"], told: [], restarts: [] });
 	});
 
 	it("settles for good what the session holds, and leaves what a finished run took", () => {
-		expect(lostSubagentResults([...took, runEnd("r", "error")], session(`${subagentOpening(subagentHandle("a"))} (settled): "a"`))).toEqual({ again: [], told: ["a"] });
-		expect(lostSubagentResults([...took, runEnd("r", "settled")], null)).toEqual({ again: [], told: [] });
-		expect(lostSubagentResults([...took, runEnd("r", "error"), { type: "subagent-told", at: AT, id: "a" }], null)).toEqual({ again: [], told: [] });
+		expect(lostSubagentResults([...took, runEnd("r", "error")], session(`${subagentOpening(subagentHandle("a"))} (settled): "a"`))).toEqual({ again: [], told: ["a"], restarts: [] });
+		expect(lostSubagentResults([...took, runEnd("r", "settled")], null)).toEqual({ again: [], told: [], restarts: [] });
+		expect(lostSubagentResults([...took, runEnd("r", "error"), { type: "subagent-told", at: AT, id: "a" }], null)).toEqual({ again: [], told: [], restarts: [] });
 	});
 
 	it("returns a lost result once, under a new id", () => {

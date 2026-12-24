@@ -998,15 +998,40 @@ describe("LaunchVariantsModal — coordinator on dev3", () => {
 		expect(getSelectedText(getModeButtons()[0])).toBe("Ask before changes");
 	});
 
-	it("keeps foreign code on Ask even after switching agents", async () => {
+	it("starts a review in Bypass permissions, also after switching agents, and launches the pick", async () => {
 		const user = userEvent.setup();
 		renderModal(makeProject(), { globalSettings: makeGlobalSettings({ experimentalOwnHarness: true }), agents: [claudeAgent, DEV3_AGENT], task: { ...coordinator, foreignCode: true } });
+		expect(getSelectedText(getModeButtons()[0])).toBe("Bypass permissions");
+		await selectOption(user, getHarnessButtons()[0], "Claude");
+		await selectOption(user, getHarnessButtons()[0], "dev3 Agent");
+		expect(getSelectedText(getModeButtons()[0])).toBe("Bypass permissions");
+		await selectOption(user, getModeButtons()[0], "Ask before changes");
+		await user.click(screen.getByRole("button", { name: "Launch" }));
+		expect(mockedApi.request.spawnVariants).toHaveBeenCalledWith(expect.objectContaining({
+			variants: [expect.objectContaining({ agentId: DEV3_AGENT.id, configId: expect.stringMatching(/^dev3-ask-changes/) })],
+		}));
+	});
+
+	it.each([{ taskType: "coordinator" }, { taskType: "pr-review" }, {}] as const)("keeps an Ask saved in Settings for a review ($taskType), also after switching agents", async (kind) => {
+		const user = userEvent.setup();
+		renderModal(makeProject(), {
+			globalSettings: makeGlobalSettings({ experimentalOwnHarness: true, defaultLaunchAgentId: DEV3_AGENT.id, defaultLaunchConfigId: DEV3_MODE_ASK_CHANGES }),
+			agents: [claudeAgent, DEV3_AGENT], task: { ...baseTask, ...kind, foreignCode: true },
+		});
 		expect(getSelectedText(getModeButtons()[0])).toBe("Ask before changes");
 		await selectOption(user, getHarnessButtons()[0], "Claude");
 		await selectOption(user, getHarnessButtons()[0], "dev3 Agent");
 		expect(getSelectedText(getModeButtons()[0])).toBe("Ask before changes");
-		await user.click(getModeButtons()[0]);
-		expect(screen.getByRole("option", { name: /Bypass permissions/ })).toHaveAttribute("aria-disabled", "true");
+	});
+
+	it("reopens an old review chat on the Ask it really ran in, whatever it stored", () => {
+		const old = { ...baseTask, status: "completed" as const, taskType: "pr-review" as const, foreignCode: true, agentId: DEV3_AGENT.id, configId: "dev3-never-ask" };
+		const settings = { globalSettings: makeGlobalSettings({ experimentalOwnHarness: true }), agents: [claudeAgent, DEV3_AGENT] };
+		const { unmount } = renderModal(makeProject(), { ...settings, task: old });
+		expect(getSelectedText(getModeButtons()[0])).toBe("Ask before changes");
+		unmount();
+		renderModal(makeProject(), { ...settings, task: { ...old, foreignBypass: true } });
+		expect(getSelectedText(getModeButtons()[0])).toBe("Bypass permissions");
 	});
 
 	it("brings back the coordinator preset when the row switches to its terminal agent, and launches the visible pick", async () => {

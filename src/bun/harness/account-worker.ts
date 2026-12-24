@@ -7,7 +7,7 @@
  * A dead worker turns every live turn into `interrupted`. Never imports pi: the worker loads it.
  */
 import type { HarnessMcpTestResult } from "../../shared/harness-mcp";
-import type { HarnessToolAbortOutcome } from "../../shared/harness-conversation";
+import type { HarnessSteerInterruptOutcome, HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 import type { HarnessMcpLaunch } from "./mcp-servers";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -261,7 +261,7 @@ export class HarnessAccountWorker {
 			else if (message.type === "stray-error") options.onStrayError?.(message.error);
 			else if (message.type === "catalog-error") options.onCatalogError?.(message.reason);
 			else if (message.type === "loading-code") this.codeLoads = message.depth;
-			else if (message.type === "sign-in-providers" || message.type === "sign-out" || message.type === "steer-cancelled" || message.type === "tool-aborted" || message.type === "mcp-probe") this.settleRequest(message.requestId, message);
+			else if (message.type === "sign-in-providers" || message.type === "sign-out" || message.type === "steer-cancelled" || message.type === "steer-interrupted" || message.type === "tool-aborted" || message.type === "mcp-probe") this.settleRequest(message.requestId, message);
 			else if (message.type === "sign-in-prompt") this.signIns.get(message.loginId)?.handlers.onPrompt(message.prompt);
 			else if (message.type === "sign-in-prompt-closed") this.signIns.get(message.loginId)?.handlers.onPromptClosed(message.promptId);
 			else if (message.type === "sign-in-event") this.signIns.get(message.loginId)?.handlers.onEvent(message.event);
@@ -406,6 +406,13 @@ export class HarnessAccountWorker {
 		return reply.type === "steer-cancelled" ? reply.outcome : "not-running";
 	}
 
+	/** Stops the running turn's foreground step for the user's pending steers; a worker that dies meanwhile rejects. */
+	async interruptForSteer(runId: string, steerIds: string[]): Promise<HarnessSteerInterruptOutcome> {
+		if (!this.live.has(runId)) return "not-running";
+		const reply = await this.request((requestId) => ({ op: "interrupt-steer", requestId, runId, steerIds }));
+		return reply.type === "steer-interrupted" ? reply.outcome : "not-running";
+	}
+
 	/** The user's Abort of one running call of turn `runId`; a worker that dies meanwhile rejects. */
 	async abortToolCall(runId: string, toolCallId: string): Promise<HarnessToolAbortOutcome> {
 		if (!this.live.has(runId)) return "not-running";
@@ -416,6 +423,11 @@ export class HarnessAccountWorker {
 	/** The user's answer to the turn's live confirm; the worker ignores one that does not match what it asked. */
 	answerConfirm(runId: string, answer: HarnessConfirmAnswer): void {
 		if (this.live.has(runId)) this.send({ op: "confirm-answer", runId, ...answer });
+	}
+
+	/** Runs or holds the time a live confirm waits for its answer: only one of a chat's is shown, whatever worker asked it. */
+	showConfirm(runId: string, confirmId: string, shown: boolean): void {
+		if (this.live.has(runId)) this.send({ op: "confirm-shown", runId, confirmId, shown });
 	}
 
 	/** The models this account can run, as the worker's own pi sees them. */

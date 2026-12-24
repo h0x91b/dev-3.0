@@ -1,6 +1,7 @@
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { takeHandoffInstruction } from "./chat-selection";
 import { type ClipboardEvent, type DragEvent, type MutableRefObject, type RefObject, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { flushSync } from "react-dom";
 import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessAccountStatus, type HarnessComposerAccount, type HarnessComposerState, type HarnessMessageImage, type HarnessPastedPart, type HarnessModelRef, type HarnessQueue, type HarnessQueuedMessage, type HarnessQueueItem, type HarnessThinkingLevel, MAX_PROMPT_IMAGES, MAX_PROMPT_IMAGES_BYTES, MAX_PROMPT_PASTES } from "../../shared/harness-conversation";
 import { useT, type TranslationKey } from "../i18n";
 import { api, getRpcConnectionState } from "../rpc";
@@ -172,6 +173,8 @@ const unsettledRecalls = new Set<string>();
 const pickUps = new Map<string, Promise<void>>();
 /** A recall the wire lost is asked again; the host keeps a recalled steer until a view releases it. */
 const RECALL_RETRY_MS = [1_000, 4_000, 15_000, 60_000];
+/** How long after a steer landed Escape is still taken as meant for it. */
+const STEER_LANDED_GRACE_MS = 1_000;
 const recallKey = (taskId: string, id: string) => `${taskId}\u0000${id}`;
 const recallingOf = (taskId: string) => new Set([...recalls.keys()].filter((key) => key.startsWith(`${taskId}\u0000`)).map((key) => key.slice(taskId.length + 1)));
 
@@ -323,6 +326,8 @@ interface HarnessComposerProps {
 	questionPending?: boolean;
 	/** The agent's parked calls wait: a message sent now declines them (H4b-2a). */
 	approvalPending?: boolean;
+	/** The running turn waits for a decision of the user's. */
+	decisionOpen?: boolean;
 	/** How the last turn ended: one that never sent its prompt gives this window's message back. */
 	lastEnd?: HarnessTurnEnd | null;
 	/** The task is hibernated: the user's Send wakes it and delivers the message; nothing else here does. */
@@ -356,14 +361,14 @@ interface HarnessComposerProps {
 	findRef?: RefObject<OpenChatSearch | null>;
 	/** Set by the composer: images dropped anywhere on the conversation land in its tray. */
 	dropRef?: MutableRefObject<((files: File[], place?: StrayDropPlace) => void) | null>;
-	/** Set by the composer while a turn runs: the view's Escape stops it exactly as Stop does. */
-	stopRef?: MutableRefObject<(() => void) | null>;
+	/** Set by the composer while a turn runs: the view's Escape stops it as Stop does, or cuts in with a pending steer. */
+	escapeRef?: MutableRefObject<(() => void) | null>;
 	/** The user's own prompts in this chat, newest first: ↑ and ↓ recall them as editable copies. */
 	history?: readonly HistoryPrompt[];
 }
 const NO_HISTORY: readonly HistoryPrompt[] = [];
 
-function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, lastEnd = null, hibernated = false, onWake, terminalAgents = false, onMode, onModel, onAccount, onThinkingLevel, onContextBudget, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, onSending, onBehind, dropRef, stopRef, findRef, history = NO_HISTORY }: HarnessComposerProps) {
+function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, composer, queue = NO_QUEUE, runningRunId, newerVersion = false, questionPending = false, approvalPending = false, decisionOpen = false, lastEnd = null, hibernated = false, onWake, terminalAgents = false, onMode, onModel, onAccount, onThinkingLevel, onContextBudget, navigate, inputRef: givenInputRef, editing = null, onEditLast, onEditEnd, onSending, onBehind, dropRef, escapeRef, findRef, history = NO_HISTORY }: HarnessComposerProps) {
 	const t = useT();
 	const [text, setText] = useState(() => textDraft(taskId));
 	const [images, setImages] = useState<TrayImage[]>(() => attachmentDrafts.get(taskId)?.images ?? []);
@@ -1008,12 +1013,16 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 
 	/** After a message went out: the pre-browse draft comes back, else the box empties and takes back a stashed draft. */
 	const clearDraft = () => {
-		if (!endBrowse()) {
-			updateText("");
-			updateImages([]);
-			updatePastes([]);
+		// In the page at once: a key pressed before a later commit would bring the sent text back.
+		const browsing = flushSync(endBrowse);
+		if (!browsing) flushSync(() => {
+			// Added while the message travelled: `text`, `images` and `pastes` are what this render sent, so the rest stays.
+			const now = textRef.current;
+			updateText(now.startsWith(text) ? now.slice(text.length) : now);
+			updateImages(imagesRef.current.filter((image) => !images.includes(image)));
+			updatePastes(pastesRef.current.filter((paste) => !pastes.includes(paste)));
 			setRefused([]);
-		}
+		});
 		if (!textRef.current && !imagesRef.current.length && !pastesRef.current.length && stashedDrafts(taskId).length) restoreStashed();
 	};
 
@@ -1057,6 +1066,19 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		});
 	};
 
+	/** Steers on their way to dev3, from the box or the tray: each settles with the ids the running turn took. */
+	const steersOnWay = useRef(new Set<{ taskId: string; ids: Promise<string[]> }>());
+	/** dev3's last answer: the turn, or a new one, may have the steer before this view ever sees it wait. */
+	const steersAnswered = useRef<{ taskId: string; runId: string | null; taken: boolean; at: number } | null>(null);
+	const trackSteers = (request: Promise<string[]>) => {
+		const ids = request.then((steered) => {
+			steersAnswered.current = { taskId, runId: runningRunId ?? null, taken: steered.length > 0, at: performance.now() };
+			return steered;
+		}).catch(() => []);
+		const onWay = { taskId, ids };
+		steersOnWay.current.add(onWay);
+		void ids.then(() => steersOnWay.current.delete(onWay));
+	};
 	// The host steers it into the running turn, queues it when the turn cannot take it, or sends it when the turn ended.
 	const steer = async () => {
 		if (!canSteer) return;
@@ -1064,8 +1086,10 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		setSending(true);
 		setError(null);
 		sent.set(taskId, { text, images, pastes, runId: null });
+		const request = api.request.steerHarnessMessage({ projectId, taskId, text, ...payload() });
+		trackSteers(request.then((result) => (result.mode === "steered" ? [result.id] : [])));
 		try {
-			const result = await api.request.steerHarnessMessage({ projectId, taskId, text, ...payload() });
+			const result = await request;
 			clearDraft();
 			if (result.mode !== "queued") landed?.();
 			if (result.mode === "sent") {
@@ -1270,11 +1294,47 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			setError(String((err as Error)?.message ?? err));
 		});
 	};
+	// A steer of the user's the running turn has not taken yet: what Escape interrupts for, instead of stopping.
+	const pendingSteers = queue.items.filter((item) => item.kind === "steer").map((item) => item.id);
+	const pendingKey = pendingSteers.join(" ");
+	/** The last pending steers, and when the turn took the newest: an Escape meant for them must not stop their answer. */
+	const steersSeen = useRef<{ taskId: string; ids: string[]; landedAt: number }>({ taskId, ids: [], landedAt: 0 });
 	useEffect(() => {
-		if (!stopRef) return;
-		stopRef.current = running ? stop : null;
+		const seen = steersSeen.current;
+		const ids = pendingKey ? pendingKey.split(" ") : [];
+		const landed = seen.taskId === taskId && seen.ids.some((id) => !ids.includes(id) && !landedRecalls.has(recallKey(taskId, id)));
+		steersSeen.current = { taskId, ids, landedAt: landed ? performance.now() : seen.taskId === taskId ? seen.landedAt : 0 };
+	}, [pendingKey, taskId]);
+	const interruptFor = (runId: string, steerIds: string[]) =>
+		api.request.interruptHarnessForSteer({ projectId, taskId, runId, steerIds }).catch((err) => setError(t("harness.steerNowFailed", { error: String((err as Error)?.message ?? err) })));
+	/** One Escape waits at a time: a second press while dev3 answers means the same steers. */
+	const escapeWaits = useRef<string | null>(null);
+	// The box is untouched either way. A steer still on its way to dev3 is waited for: Escape right after Enter or "Steer now"
+	// means that one. Refused, or answered by a turn of its own, it leaves nothing to interrupt, and nothing is stopped.
+	const escape = () => {
+		if (!runningRunId) return;
+		const runId = runningRunId;
+		const onWay = [...steersOnWay.current].filter((each) => each.taskId === taskId);
+		if (onWay.length > 0) {
+			if (escapeWaits.current === runId) return;
+			escapeWaits.current = runId;
+			return void Promise.all(onWay.map((each) => each.ids)).then((taken) => {
+				if (escapeWaits.current === runId) escapeWaits.current = null;
+				const steerIds = [...new Set([...pendingSteers, ...taken.flat()])];
+				if (steerIds.length > 0) void interruptFor(runId, steerIds);
+			});
+		}
+		if (pendingSteers.length > 0) return void interruptFor(runId, pendingSteers);
+		if (steersSeen.current.landedAt && performance.now() - steersSeen.current.landedAt < STEER_LANDED_GRACE_MS) return;
+		const answered = steersAnswered.current;
+		if (answered?.taskId === taskId && (answered.taken || answered.runId !== runId) && performance.now() - answered.at < STEER_LANDED_GRACE_MS) return;
+		stop();
+	};
+	useEffect(() => {
+		if (!escapeRef) return;
+		escapeRef.current = running ? escape : null;
 		return () => {
-			stopRef.current = null;
+			escapeRef.current = null;
 		};
 	});
 
@@ -1442,7 +1502,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 					</div>
 				)}
 				<div className="relative flex flex-col">
-				<HarnessQueueTray projectId={projectId} taskId={taskId} queue={queue} running={running} asleep={hibernated} onError={setError} onRestore={restoreEdit} onRecall={recall} recalling={recallingOf(taskId)} />
+				<HarnessQueueTray projectId={projectId} taskId={taskId} queue={queue} running={running} asleep={hibernated} onError={setError} onRestore={restoreEdit} onRecall={recall} decisionOpen={decisionOpen} onSteering={trackSteers} recalling={recallingOf(taskId)} />
 				<div
 					className={`relative flex flex-col gap-1 rounded-[22px] border border-edge bg-raised p-1.5 shadow-[0_10px_30px_rgb(var(--dev3-shadow)/0.14)] transition-[border-color,box-shadow] focus-within:border-accent focus-within:ring-[3px] focus-within:ring-accent/15 ${dragging ? "ring-2 ring-accent/60" : ""}`}
 					data-testid="harness-composer-box"
@@ -1558,12 +1618,13 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 								disabled={choice ? !writable : newerVersion}
 								onOpen={refreshLists}
 								mode={composer.mode}
-								modeLocked={composer.modeLocked}
+								foreignCode={composer.foreignCode}
 								onMode={onMode}
 								onThinkingLevel={chooseThinkingLevel}
 								contextBudgets={choice ? composer.contextBudgets : undefined}
 								contextTokens={liveContext(usage)?.tokens ?? null}
 								onContextBudget={choice ? onContextBudget : undefined}
+								chat={{ projectId, taskId }}
 								open={chipOpen}
 								triggerClassName={PILL_HIT_TARGET}
 							/>
@@ -1600,7 +1661,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 									type="button"
 									onClick={stop}
 									aria-label={t("harness.stop")}
-									aria-keyshortcuts="Escape"
+									aria-keyshortcuts={pendingSteers.length ? undefined : "Escape"}
 									title={t("harness.stop")}
 									className={`flex size-8 shrink-0 items-center justify-center !rounded-full !p-0 ${ROUND_HIT_TARGET}`}
 									data-testid="harness-stop"
@@ -1612,7 +1673,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 							<button
 								type="button"
 								onClick={stop}
-								aria-keyshortcuts="Escape"
+								aria-keyshortcuts={pendingSteers.length ? undefined : "Escape"}
 								className={`flex h-8 shrink-0 items-center gap-1.5 !rounded-full !px-3 !py-0 text-sm ${PILL_HIT_TARGET}`}
 								data-testid="harness-stop"
 							>
@@ -1652,7 +1713,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 						<span aria-hidden="true"><kbd className={HINT_KEY}>↵</kbd>{t("harness.hintSteer")}</span>
 						<span aria-hidden="true"><kbd className={HINT_KEY}>⇥</kbd>{t("harness.hintQueue")}</span>
 						<span aria-hidden="true"><kbd className={HINT_KEY}>⇧↵</kbd>{t("harness.hintNewline")}</span>
-						<span aria-hidden="true"><kbd className={HINT_KEY}>Esc</kbd>{t("harness.hintStop")}</span>
+						<span aria-hidden="true"><kbd className={HINT_KEY}>Esc</kbd>{t(pendingSteers.length ? "harness.hintInterrupt" : "harness.hintStop")}</span>
 					</p>
 				)}
 				{/* The hints' place, on a phone too: it goes with the first letter typed, which must not move the chat. */}

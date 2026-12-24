@@ -2,14 +2,14 @@
  * What of a pi tool call reaches the renderer (H3a): clipped text, never pi's raw payloads. A tool's output and
  * a write's content can run to megabytes, and every push goes to every connected renderer.
  */
+import { type HarnessSubagentRole, isSubagentRole } from "../../shared/harness-subagent-roles";
 import { CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, NEVER_ASKED_REASON, PARKED_BATCH_REASON, PARKED_REASON, TOOL_REPLACED_REASON, visibleSummary } from "./approvals";
 import { OFFER_TOOL } from "../../shared/message-offers";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { SUBAGENT_TOOL } from "./protocol";
 import type { HarnessBlock, HarnessSubagentStart, HarnessSubagentSummary, HarnessSubagentUsage, HarnessToolResult, HarnessTranscriptMessage, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import { ASK_USER_TOOL, LEGACY_ASK_USER_BATCH_REASON } from "./ask-user";
-import { CANCELLED_TOOL_REASON } from "./turn";
-import { USER_ABORTED_DETAIL } from "./tool-abort";
+import { CANCELLED_TOOL_REASON, USER_ABORTED_DETAIL } from "./tool-abort";
 
 /** Results dev3's own extensions give a call they held back. */
 const NOT_RUN_REASONS: ReadonlySet<string> = new Set([
@@ -186,7 +186,6 @@ export function toolResultView(result: unknown, isError: boolean, source: ToolRe
 	};
 }
 
-const SUBAGENT_ROLE_NAMES: ReadonlySet<string> = new Set(["worker", "scout"]);
 /** A record, not a list: an outcome added to the union and left out here fails to compile (review 2676 R2). */
 const TURN_OUTCOMES: Record<HarnessTurnOutcome, true> = { settled: true, aborted: true, interrupted: true, error: true, refused: true };
 
@@ -195,8 +194,8 @@ export function wireCount(value: unknown): number {
 	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : 0;
 }
 
-export function subagentRole(value: unknown): "worker" | "scout" {
-	return SUBAGENT_ROLE_NAMES.has(value as string) ? (value as "worker" | "scout") : "worker";
+export function subagentRole(value: unknown): HarnessSubagentRole {
+	return isSubagentRole(value) ? value : "worker";
 }
 
 /** An outcome outside the closed set reads as an error (review 2676 N3). */

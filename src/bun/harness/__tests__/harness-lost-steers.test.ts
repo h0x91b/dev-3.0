@@ -79,4 +79,16 @@ describe("steers of a run dev3 died in", () => {
 		appendLedger(stopped, { type: "recovery", runId: "run", at: at(20), state: "cancelled" });
 		for (const dir of [ended, stopped]) expect(returnLostSteers(dir, "task")).toEqual([]);
 	});
+
+	it.each([[undefined, ["began", "a"]], [["the prompt"], ["a"]]])("returns the queued message it began with only when pi stored nothing: %j", (stored, returned) => {
+		const dir = mkdtempSync(join(tmpdir(), "harness-lost-steers-"));
+		enqueueInbox(dir, "the prompt", { id: "began", user: {} });
+		appendLedger(dir, { type: "run-start", runId: "run", at: at(10), pid: DEAD_PID, instance: "gone", inbox: ["began"] });
+		enqueueInbox(dir, "reminder one", { id: "a", origin });
+		appendLedger(dir, { type: "steer", runId: "run", at: at(11), inbox: "a" });
+		if (stored) writeFileSync(join(dir, "2026_dev3-task.jsonl"), `${JSON.stringify({ type: "message", id: "m", timestamp: at(12), message: { role: "user", content: stored[0] } })}\n`);
+		expect(returnLostSteers(dir, "task")).toEqual(returned);
+		expect(waiting(dir)).toEqual(returned);
+		expect(returnLostSteers(dir, "task")).toEqual([]);
+	});
 });

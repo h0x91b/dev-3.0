@@ -853,6 +853,24 @@ describe("handleRequest dispatch", () => {
 		expect(response).toMatchObject({ ok: false, error: "Unknown method: setHarnessMode" });
 	});
 
+	it("never writes a chat's mode or its bypass mark from a task request, whatever fields it carries", async () => {
+		const project = makeProject();
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		vi.mocked(data.loadTasks).mockResolvedValue([makeTask({ foreignCode: true })]);
+		const forged = { foreignBypass: true, foreignCode: false, harnessChats: [{ foreignBypass: true }] };
+		const ids = { taskId: "task-abc12345", projectId: "proj-1" };
+		expect(await handleRequest(makeRequest("task.update", { ...ids, ...forged }))).toMatchObject({ ok: false, error: expect.stringContaining("Nothing to update") });
+		vi.mocked(data.updateTask).mockClear().mockResolvedValue(makeTask());
+		vi.mocked(data.updateTaskWith).mockClear();
+		await handleRequest(makeRequest("task.update", { ...ids, ...forged, description: "New text" }));
+		vi.mocked(createTask).mockClear().mockResolvedValue(makeTask());
+		await handleRequest(makeRequest("task.create", { projectId: "proj-1", title: "X", ...forged }));
+		expect(createTask).toHaveBeenCalledOnce();
+		const written = JSON.stringify([vi.mocked(data.updateTask).mock.calls, vi.mocked(createTask).mock.calls]);
+		expect(written).toContain("New text");
+		for (const field of ["foreignBypass", "foreignCode"]) expect(written).not.toContain(field);
+	});
+
 	it("returns error for unknown method", async () => {
 		const resp = await handleRequest(makeRequest("unknown.method"));
 		expect(resp.ok).toBe(false);

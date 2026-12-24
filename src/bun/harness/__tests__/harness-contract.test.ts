@@ -67,6 +67,7 @@ const SCENARIOS = [
 	"prompt-images",
 	"image-refusal",
 	"foreign-trust",
+	"foreign-bypass",
 	"global-agents",
 	"trusted-tier",
 	"project-skills",
@@ -94,6 +95,7 @@ const SCENARIOS = [
 	"live-approvals",
 	"subagents",
 	"async-subagents",
+	"subagent-roles",
 	"subagent-restart",
 	"memory",
 	"memory-leak",
@@ -131,6 +133,7 @@ const SCENARIOS = [
 	"context-budget",
 	"luna-compact",
 	"steer",
+	"steer-interrupt",
 	"recall-steer",
 	"agent-steer",
 	"mcp",
@@ -190,6 +193,36 @@ beforeAll(async () => {
 
 afterAll(() => {
 	if (root) rmSync(root, { recursive: true, force: true });
+});
+
+describe("permissions on someone else's code", () => {
+	it("runs bypass only where a launch or the person put it, through a restart, and never on an old chat's hidden one", () => {
+		const result = output<Record<string, unknown>>("foreign-bypass");
+		const asked = { mode: "dev3-ask-changes", asked: true, ran: 0 };
+		const free = { mode: "dev3-never-ask", asked: false, ran: 1 };
+		expect(result).toEqual({
+			// A chat from before the mark: Never ask stored, Ask enforced, also after a restart.
+			old: asked,
+			oldRestarted: asked,
+			// Another model picked by hand does not turn it on.
+			oldOtherModel: asked,
+			launched: free,
+			launchedRestarted: free,
+			// Off, on, and off again by hand, each kept over a restart.
+			switchedToAsk: asked,
+			switchedToAskRestarted: asked,
+			switchedToBypass: free,
+			switchedToBypassRestarted: free,
+			neighbour: asked,
+			ordinary: free,
+			ordinaryAsk: asked,
+			// Switched while a card waits: that batch stays the person's to answer, the next one runs freely.
+			pending: { stillAsked: true, ranBeforeAnswer: 0, ranAfterDeny: 0, next: free },
+			// The rest of the foreign-code rules do not read the mode.
+			guards: { evilLoaded: false, branchInstructions: false, foreignTurns: true },
+			strayErrors: [],
+		});
+	});
 });
 
 describe("the built chunk", () => {
@@ -1681,17 +1714,10 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(out.undone).toBe(1);
 	});
 
-	it("runs a subagent at the effort its call asked for, else at the task's, and refuses one its model does not take (H9)", () => {
-		const { subagents } = output<{ subagents: { outcome: string; childEfforts: string[]; toolResults: string[]; started: string[]; childFiles: number } }>("thinking-level");
+	it("runs a subagent at its route's effort, or its model's default, and never at its parent's (H13b)", () => {
+		const { subagents } = output<{ subagents: { outcome: string; childEfforts: string[]; started: string[]; childFiles: number } }>("thinking-level");
 		expect(subagents.outcome).toBe("settled");
-		// Only the two runnable children reach the provider: the task's "low" by default, "high" when asked.
-		expect(subagents.childEfforts).toEqual(["fake-reasoning:high", "fake-reasoning:low"]);
-		expect(subagents.toolResults.filter((line) => line.startsWith("subagent (error)"))).toEqual([
-			'subagent (error): thinkingLevel "max" is not available on fake/fake-reasoning; supported levels: off, minimal, low, medium, high',
-			'subagent (error): thinkingLevel "high" is not available on fake/fake-text; supported levels: off',
-		]);
-		expect(subagents.toolResults.filter((line) => /^subagent: Subagent sub-[0-9a-f]{8} \("child \d"\) is at work/.test(line))).toHaveLength(2);
-		// A refused call takes no spawn number, starts nothing and writes no session (review 2682 N1).
+		expect(subagents.childEfforts).toEqual(["fake-reasoning:high", "fake-reasoning:medium"]);
 		expect(subagents.started).toEqual([":sub:1", ":sub:2"]);
 		expect(subagents.childFiles).toBe(2);
 	});
@@ -2114,7 +2140,7 @@ describe("the user's ~/.agents/AGENTS.md in every turn's first model request", (
 	it("sends no context list for a subagent's turn, and lists the subagent roles on the parent's", () => {
 		const { subagent } = out();
 		expect(subagent.manifests).toHaveLength(1);
-		expect(subagent.manifests[0].items.filter((item) => item.section === "agents").map((item) => item.name)).toEqual(["worker", "scout"]);
+		expect(subagent.manifests[0].items.filter((item) => item.section === "agents").map((item) => item.name)).toEqual(["worker", "scout", "vision"]);
 	});
 
 	it("marks a foreign-code turn's list, without the branch's own files", () => {
@@ -2625,6 +2651,7 @@ describe("a model whose provider the account no longer has", () => {
 		chats: Record<"first" | "next" | "restarted" | "retried" | "signedInAgain" | "keyOfTheSameProvider", Paid>;
 		auto: { first: Paid; signedOut: Paid; onKey: { send: Paid; retry: Paid; wake: string }; worker: object; modeKeepsAuto: boolean; byHand: object; codex: Paid; codexToOpenai: Paid; codexToKey: Paid };
 		children: Record<string, object>;
+		rolePay: Record<string, { sent: Partial<Record<string, number>>; ends: string[] }>;
 		midway: object;
 	}>("account-provider-gone");
 	const signedOut = (provider: string) => expect.stringMatching(new RegExp(`^nothing: This account is not signed in to ${provider}`));
@@ -2670,14 +2697,35 @@ describe("a model whose provider the account no longer has", () => {
 	});
 
 	it.each([
-		["sameProviderKey", "on a subscription only"],
-		["otherKey", "on a subscription only"],
-		["pinOtherKey", "not signed in for this account"],
+		["sameProviderKey", "by API key, and the user chose it on a subscription"],
+		["otherKey", "signed out of Claude"],
+		["pinOtherKey", "signed out of Claude"],
 	])("sends nothing for a waiting subagent, nor for the turn its result wakes, once the subscription is gone (%s), and loses no result", (left, error) => {
 		expect(gone().children[left]).toEqual({
 			queued: ["first:running", "second:queued"], sent: [], second: { outcome: "error", error: expect.stringContaining(error) }, question: null, ran: false,
 			kept: ["first", "second"], heard: ["first", "second"], mode: "dev3-ask-changes",
 		});
+	});
+
+	// `sent` counts requests by who paid; the chat's own number depends on how its children's results arrive.
+	it("holds a role on Auto to a subscription under a chat that pays by key", () => {
+		expect(gone().rolePay.autoUnderKey).toEqual({ sent: { acmeKey: expect.any(Number), claude: 2 }, ends: ["first settled", "second settled"] });
+	});
+
+	it("sends nothing for a waiting role on Auto whose sign-in became a key, though its chat pays by key", () => {
+		expect(gone().rolePay.autoUnderKeyQueued).toEqual({ sent: { acmeKey: expect.any(Number), claude: 1 }, ends: ["first settled", expect.stringMatching(/^second error: .*by API key, and the user chose it on a subscription/)] });
+	});
+
+	it("sends no further request of a running role on Auto once its sign-in becomes a key", () => {
+		expect(gone().rolePay.autoUnderKeyMidRun).toEqual({ sent: { acmeKey: expect.any(Number), claude: 2 }, ends: ["first settled", expect.stringMatching(/^second error: This subagent's role runs on a subscription only, .*no longer on one/)] });
+	});
+
+	it("runs a role the user put on a key under a chat on Auto, also once that chat's own subscription is gone", () => {
+		const { keyUnderAuto, keyUnderAutoQueued } = gone().rolePay;
+		for (const pay of [keyUnderAuto, keyUnderAutoQueued]) {
+			expect(pay.sent).toEqual({ claude: expect.any(Number), openaiKey: 2 });
+			expect(pay.ends.map((end) => end.split(" ")[1])).toEqual(["settled", "settled"]);
+		}
 	});
 });
 
@@ -2903,7 +2951,7 @@ describe("one-shot subagents (H9)", () => {
 	it("answers the call at once with a handle, and records how the child ended with its usage", () => {
 		const { basic } = out();
 		expect(basic.outcome).toBe("settled");
-		expect(basic.lastText).toMatch(/^parent got: Subagent sub-[0-9a-f]{8} \("child 0"\) is at work\. Its result will come in a \[dev3\] message of its own/);
+		expect(basic.lastText).toMatch(/^parent got: Subagent sub-[0-9a-f]{8} \("child 0"\) is starting; the user may first be asked who does the worker role\. Its result will come in a \[dev3\] message of its own/);
 		expect(basic.children).toHaveLength(1);
 		const [child] = basic.children;
 		expect(child).toMatchObject({ label: "child 0", role: "worker", model: "fake/fake-env", outcome: "settled", notRun: [] });
@@ -3019,7 +3067,11 @@ describe("subagents across an app update (issue 2918)", () => {
 
 	it("starts every child of a reply that two updates interrupt, and brings each result exactly once, as an unbroken reply does", () => {
 		// 14 children, an update, 4 + 4 + 1 + 1, another update, 4 + 4, then 4 for the next message.
-		expect([out().work, out()["first-update"], out()["second-update"], out()["same-build"]].map((phase) => [phase.results.length, phase.childRequests])).toEqual([[14, 14], [24, 10], [36, 12], [36, 36]]);
+		const updated = [out().work, out()["first-update"], out()["second-update"]];
+		expect([...updated, out()["same-build"]].map((phase) => phase.results.length)).toEqual([14, 24, 36, 36]);
+		// One launched after the update was asked for, and not begun yet, runs in the next dev3: once in all.
+		expect(updated.map((phase) => phase.childRequests).reduce((sum, requests) => sum + requests)).toBe(36);
+		expect(out()["same-build"].childRequests).toBe(36);
 		for (const phase of [out()["second-update"], out()["same-build"]]) {
 			expect(phase).toMatchObject({ outcome: "settled", next: "settled" });
 			expect(phase.results.filter((result) => result.outcome !== "settled" || result.told !== 1)).toEqual([]);
@@ -3055,6 +3107,122 @@ describe("subagents across an app update (issue 2918)", () => {
 	});
 });
 
+describe("subagents by role, each on the account the user chose (H13b)", () => {
+	type Ran = Record<string, string>;
+	interface Out {
+		team: {
+			sheet: { role: string; jobs: string[] }[]; waiting: { states: string[]; card: object; requests: number };
+			afterCancel: { ended: string[]; waiting: string[]; sheets: number }; told: string; problems: object[]; queued: string[]; ranOn: Ran; scouts: number; leaks: number; parentOn: string[]; routes: string[]; toldAccount: boolean;
+		};
+		directions: { own: Ran; other: Ran; from: string[] };
+		unavailable: { gone: Record<string, { outcome: string; problem: object | null }>; goneOn: Ran; spent: Record<string, string>; spentOn: string[]; wasRefused: string[]; spentFailure: string[] };
+		vision: { on: Ran; seen: boolean; hidden: boolean; leaks: boolean; tools: Record<string, string[]>; wrote: string[]; ended: Record<string, string> };
+		asks: { first: string; second: string; decided: boolean; ran: string; notRun: string[]; on: Ran };
+		restart: { clicks: boolean[]; sheet: object[]; work: string; on: Ran; routes: string[]; defaults: (string | null)[]; stale: boolean; second: boolean; started: number; restarted: number; rows: string[] };
+		steered: { outcome: string; ms: number; between: { states: string[]; ended: number; setup: string[] }; first: string[]; last: string[]; on: Ran; childRequests: number; ended: string[]; outcomes: string[] };
+	}
+	const out = () => output<Out>("subagent-roles");
+
+	it("leaves a subagent on another account, and one waiting for its role, alone when the user's Escape sends a steer", () => {
+		const { steered } = out();
+		expect(steered.outcome).toBe("interrupting");
+		expect(steered.ms).toBeLessThan(2_000);
+		expect(steered.between).toEqual({ states: expect.arrayContaining(["job dig:running", "job fix:setup"]), ended: 0, setup: ["worker"] });
+		expect(steered.first).toEqual(["STEER now"]);
+		// Each result reaches the parent once, on the account its own route was fixed to.
+		expect([...steered.last].sort()).toEqual(["STEER now", "dig:settled", "fix:settled"]);
+		expect(steered.on).toEqual({ dig: "blue blue-hand medium Bearer key-of-blue", fix: "blue blue-hand high Bearer key-of-blue" });
+		expect(steered.childRequests).toBe(2);
+		expect(steered.ended).toEqual(["job dig:settled:blue", "job fix:settled:blue"]);
+		expect(new Set(steered.outcomes)).toEqual(new Set(["settled"]));
+	});
+
+	it("asks once for each missing role, however many jobs wait on it, and calls no provider meanwhile", () => {
+		const { sheet, waiting } = out().team;
+		expect(sheet).toEqual([{ role: "worker", jobs: ["job w1", "job w2", "job w3"] }, { role: "scout", jobs: ["job s1", "job s2"] }]);
+		expect(waiting.states).toHaveLength(5);
+		expect(waiting.states.every((state) => state.endsWith(":setup"))).toBe(true);
+		expect(waiting).toMatchObject({ requests: 0, card: { kind: "ended", waits: true } });
+	});
+
+	it("cancels one role's jobs only, tells the parent, and does not ask again when it starts another", () => {
+		const { afterCancel, told, scouts, ranOn } = out().team;
+		expect(afterCancel).toEqual({ ended: ["job s1:aborted", "job s2:aborted", "job s3:aborted"], waiting: ["worker"], sheets: 0 });
+		expect(told).toContain("The user cancelled the scout setup");
+		expect(scouts).toBe(0);
+		expect(Object.keys(ranOn).sort()).toEqual(["w1", "w2", "w3", "w4"]);
+	});
+
+	it("runs each job on the chosen account's own provider and key, with its effort, while the parent stays where it was", () => {
+		const { ranOn, parentOn, leaks, problems } = out().team;
+		for (const name of ["w1", "w2"]) expect(ranOn[name]).toBe("blue blue-hand high Bearer key-of-blue");
+		expect(parentOn).toEqual(["red red-lead"]);
+		expect(problems).toEqual([{}, {}]);
+		expect(leaks).toBe(0);
+	});
+
+	it("keeps a queued job on the choice it was started with, and gives new work the changed one, on its model's own effort", () => {
+		const { queued, ranOn, routes } = out().team;
+		expect(queued).toEqual(["job w1:running", "job w2:running", "job w3:queued"]);
+		expect(ranOn.w3).toBe("blue blue-hand high Bearer key-of-blue");
+		expect(ranOn.w4).toBe("red red-hand medium Bearer key-of-red");
+		expect(routes).toEqual(["blue high shared", "blue high shared", "blue high shared", "red null shared"]);
+	});
+
+	it("never tells an agent the name of an account", () => {
+		expect(out().team.toldAccount).toBe(false);
+	});
+
+	it("works in the other direction too, by a chat's own choice, without touching another chat", () => {
+		expect(out().directions).toEqual({ own: { w: "red red-hand medium Bearer key-of-red" }, other: { w: "blue blue-hand medium Bearer key-of-blue" }, from: ["chat", "shared"] });
+	});
+
+	it("ends only the job whose account signed out while it waited, frees its slot, and moves nothing to the other account", () => {
+		const { gone, goneOn } = out().unavailable;
+		expect(gone).toEqual({
+			"job first": { outcome: "settled", problem: null }, "job third": { outcome: "settled", problem: null },
+			"job second": { outcome: "error", problem: { code: "signed-out", account: "me@example.com", provider: "fake" } },
+		});
+		expect(goneOn).not.toHaveProperty("second");
+	});
+
+	it("reports a spent quota as that job's own failure, with no try on another account", () => {
+		expect(out().unavailable).toMatchObject({ spent: { "job broke": "error", "job fine": "settled" }, spentOn: ["blue"], wasRefused: ["blue"], spentFailure: ["job broke: usage-limit 402 before-reply"] });
+	});
+
+	it("gives vision on another account the image its parent named, and nothing else of the chat", () => {
+		const { on, seen, hidden, leaks, ended } = out().vision;
+		expect(on.look).toMatch(/^blue /);
+		expect({ seen, hidden, leaks }).toEqual({ seen: true, hidden: false, leaks: false });
+		expect(ended["job alien"]).toBe("error: img-000000000000 is not in this chat");
+	});
+
+	it("lets scout and vision read, and write nothing even when they try", () => {
+		const { tools, wrote } = out().vision;
+		expect(tools).toEqual({ look: ["find", "grep", "ls", "read"], dig: ["find", "grep", "ls", "read"] });
+		expect(wrote).toEqual([]);
+	});
+
+	it("shows one question at a time across accounts, and a hidden one does not run out of time", () => {
+		expect(out().asks).toMatchObject({ first: "job one", second: "job two", decided: true, ran: "two\n", notRun: ["job one:1", "job two:0"], on: { one: expect.stringMatching(/^blue /), two: expect.stringMatching(/^red /) } });
+	});
+
+	it("restarts through the parent, once for two clicks, and does only what is left on a one-time replacement", () => {
+		const { clicks, sheet, work, on, routes, defaults, stale } = out().restart;
+		expect([...clicks].sort()).toEqual([false, true]);
+		expect(sheet).toEqual([{ role: "worker", replaces: true, jobs: ["job rest"] }]);
+		expect(work).toBe("part-one\npart-two\n");
+		expect(on.rest).toMatch(/^red /);
+		expect(routes).toEqual(["job half blue shared", "job rest red attempt"]);
+		expect(defaults).toEqual(["blue", null]);
+		expect(stale).toBe(false);
+	});
+
+	it("starts nothing when the parent finds the work already done, and shows both requests in the chat", () => {
+		expect(out().restart).toMatchObject({ second: true, started: 2, restarted: 2, rows: ["job half", "job rest"] });
+	});
+});
+
 describe("subagents beside their parent (H13a)", () => {
 	interface Out {
 		five: {
@@ -3068,7 +3236,7 @@ describe("subagents beside their parent (H13a)", () => {
 		"stop-idle": { stopped: unknown; runs: number; stored: string[]; card: unknown };
 		race: { ended: number; stored: string[] }[];
 		isolation: { left: number; main: string[]; extra: string[] };
-		update: { asked: { card: unknown; active: string[] }; decision: string; restartedAfterMs: number; stored: string[]; ran: boolean; causes: string[] };
+		update: { asked: { card: unknown; active: string[] }; decision: string; restartedAfterMs: number; atRestart: string[]; stored: string[]; ran: boolean; causes: string[] };
 		"asks-early": { running: boolean; changes: string[] };
 		approve: { who: string; wrong: unknown; right: unknown; ran: string; stored: string[] };
 		confirms: { asked: string[]; ran: string; stored: string[] };
@@ -3078,6 +3246,7 @@ describe("subagents beside their parent (H13a)", () => {
 		crash: { stored: string[] };
 		afterCrash: { recovered: boolean; stored: string[]; childCalls: number; active: number };
 		liveSessions: number;
+		foreign: unknown;
 	}
 	const out = () => output<Out>("async-subagents");
 	const order = ["e:settled", "b:settled", "d:error", "a:settled", "c:settled"];
@@ -3138,6 +3307,15 @@ describe("subagents beside their parent (H13a)", () => {
 		expect(one.causes).toEqual(["user-aborted", null, null]);
 	});
 
+	it("holds a child on someone else's code to its chat's effective mode, and lets the user's switch reach it", () => {
+		expect(out().foreign).toEqual({
+			// The open card stays the user's to answer: the denied call never ran, the one after it did.
+			switched: { open: true, ran: "" },
+			old: { cards: 1, ran: "1\n" },
+			launched: { cards: 0, ran: "0\n1\n" },
+		});
+	});
+
 	it("ends each child once and tells of it once when a Stop meets its finish", () => {
 		for (const round of out().race) expect(round).toMatchObject({ ended: 3, stored: ["a", "b", "c"] });
 	});
@@ -3150,9 +3328,12 @@ describe("subagents beside their parent (H13a)", () => {
 		const { update } = out();
 		expect(update.asked.active).toEqual(["child asks:approval", "child hangs:running"]);
 		// The board names the subagent that asks, so its question never reads as the agent's own (review 2674 N3).
+		// It may ask before or after its parent's turn ends, and the end must not take the question off the card.
 		expect(update.asked.card).toMatchObject({ approval: "subagent “child asks”: bash: echo never >> asked.txt" });
 		expect(update.decision).toBe("deferred");
 		expect(update.restartedAfterMs).toBeLessThan(15_000);
+		// A person asked for it: no turn tells the parent before the restart is over, then each is told once.
+		expect(update.atRestart).toEqual([]);
 		expect([...update.stored].sort()).toEqual(["asks:settled", "hangs:aborted"]);
 		expect([...update.causes].sort()).toEqual(["child asks:settled:-:1", "child hangs:aborted:idle-deadline:0"]);
 		expect(update.ran).toBe(false);
@@ -3874,6 +4055,105 @@ describe("dev3 harness Bedrock AWS profile sign-in", () => {
 		expect(out.stored).toEqual({ type: "api_key", env: { AWS_PROFILE: "contract-profile", AWS_REGION: "us-west-2", AWS_CONFIG_FILE: "/fake/contract/aws-config" } });
 		expect(out.workerEnv).toEqual({ AWS_CONFIG_FILE: "/fake/contract/aws-config" });
 		expect(out.label).toBe("Amazon Bedrock · contract-profile");
+	});
+});
+
+describe("the user's Escape with a steer pending", () => {
+	interface Escape { outcome: string; requestMs: number; shown: string[] }
+	interface Summary { runs: number; outcomes: string[]; delivered: string[]; requests: number }
+	interface Out {
+		streaming: Summary & { before: string[]; escape: Escape; repeated: string; users: string[][]; images: number[]; after: string[]; story: string[] };
+		batch: Summary & { escape: Escape; alive: boolean[]; results: string[]; last: { role: string; text: string }; story: string[] };
+		tray: Summary & { steered: number[]; escape: Escape; lateFlush: string[]; oldRun: string; nextRuns: boolean; users: string[]; left: string[] };
+		stale: Summary & { twice: string[]; late: string; otherRun: string; queueOnly: string; stillRunning: boolean };
+		approval: Summary & { escape: string; undecided: { open: boolean; ran: boolean; requests: number; delivered: number }; decided: boolean; ran: string; users: string[] };
+		question: Summary & { escape: string; stillOpen: number };
+		backoff: Summary & { escape: Escape };
+		deaf: Summary & { escape: Escape; overlap: boolean };
+		stop: { outcome: string; whileHeld: Summary & { held: boolean; items: string[] }; users: string[]; after: Summary };
+		races: { outcome: string; delivered: number; answered: boolean; outcomes: string[] }[];
+		children: Record<"beside" | "asking", { outcome: string; childStillAsks: boolean; survived: boolean; results: number; steers: number; runs: number; outcomes: string[]; ended: string[] }>;
+		early: Summary & { outcome: string; last: string[] };
+		crash: Summary & { outcome: string; items: string[] };
+	}
+	const out = () => output<Out>("steer-interrupt");
+
+	it("cuts in for a queued message steered from the tray, once, and leaves the turn that follows alone", () => {
+		const { tray } = out();
+		expect(tray).toMatchObject({ steered: [0], lateFlush: [], oldRun: "not-running", nextRuns: true, left: [], runs: 2, requests: 4, outcomes: ["settled", "settled"], delivered: ["TAB one"] });
+		expect(tray.escape.outcome).toBe("interrupting");
+		expect(tray.escape.requestMs).toBeLessThan(2_000);
+		expect(tray.users).toEqual(["work", "TAB one", "TAB two"]);
+	});
+
+	it("cuts a streaming reply short and answers every steer of the user's in the same run, in order, once", () => {
+		const { streaming } = out();
+		expect(streaming.before).toEqual(["you:TAB words", "agent:PEER words~", "steer:STEER one", "steer:STEER two"]);
+		expect(streaming.escape).toMatchObject({ outcome: "interrupting", shown: ["you:TAB words", "agent:PEER words~", "steer:STEER one!", "steer:STEER two!"] });
+		expect(streaming.repeated).toBe("taken");
+		const [first, second, third, fourth] = streaming.users;
+		expect(first).toEqual(["first"]);
+		expect(second).toEqual(["first", "STEER one", expect.stringMatching(/^STEER two\n\nPasted text[\s\S]*pasted text/)]);
+		// The peer's message takes the next natural step, the Tab row the next run: neither was let in early.
+		expect(third).toEqual([...second, "PEER words"]);
+		expect(fourth).toEqual([...third, "TAB words"]);
+		expect(streaming).toMatchObject({ requests: 4, runs: 2, outcomes: ["settled", "settled"], images: [0, 1, 0], after: [] });
+		expect(streaming.story.slice(0, 5)).toEqual(["user:first", "agent:half a reply!", "user:STEER one~", "user:STEER two~", "agent:tool"]);
+	});
+
+	it("kills a long command with its children, keeps finished results, and gives every call one", () => {
+		const { batch } = out();
+		expect(batch.escape.outcome).toBe("interrupting");
+		expect(batch.alive).toEqual([false, false]);
+		expect(batch.results).toEqual(["quick\n", expect.stringContaining("Command aborted"), expect.stringContaining("Command aborted")]);
+		expect(batch.last).toEqual({ role: "user", text: "STEER bash" });
+		expect(batch).toMatchObject({ requests: 2, runs: 1, outcomes: ["settled"], delivered: ["STEER bash"] });
+	});
+
+	it("never stops the answer: a repeated, late, foreign or queue-only Escape does nothing", () => {
+		const { stale } = out();
+		expect(stale.twice[0]).toBe("interrupting");
+		expect(["interrupting", "taken"]).toContain(stale.twice[1]);
+		expect(stale).toMatchObject({ late: "taken", otherRun: "not-running", queueOnly: "taken", stillRunning: true, runs: 2, outcomes: ["settled", "settled"], delivered: ["STEER stale"] });
+	});
+
+	it("leaves an approval and a blocking question to the user, and is neither", () => {
+		const { approval, question } = out();
+		expect(approval).toMatchObject({ escape: "waits-for-user", undecided: { open: true, ran: false, requests: 1, delivered: 0 }, decided: true, ran: "ran\n", users: ["work", "STEER gated"], runs: 1, outcomes: ["settled"] });
+		expect(question).toMatchObject({ escape: "waits-for-user", stillOpen: 1, requests: 2, runs: 1, outcomes: ["settled"], delivered: ["STEER asking"] });
+	});
+
+	it("cuts a retry's backoff short, and waits for a tool that takes no notice", () => {
+		const { backoff, deaf } = out();
+		expect(backoff).toMatchObject({ escape: { outcome: "interrupting" }, requests: 2, runs: 1, outcomes: ["settled"], delivered: ["STEER backoff"] });
+		expect(deaf).toMatchObject({ escape: { outcome: "interrupting" }, overlap: false, requests: 2, runs: 1, outcomes: ["settled"], delivered: ["STEER deaf"] });
+	});
+
+	it("yields to the Stop button, which hands the steer back to the held queue", () => {
+		const { stop } = out();
+		expect(stop.outcome).toBe("interrupting");
+		expect(stop.whileHeld).toMatchObject({ held: true, items: ["you:STEER stopped"], requests: 1, outcomes: ["aborted"], delivered: [] });
+		expect(stop.users).toEqual(["work", "STEER stopped"]);
+		expect(stop.after.outcomes).toEqual(["aborted", "settled"]);
+	});
+
+	it("delivers once and gets an answer whatever step boundary it races", () => {
+		const { races } = out();
+		expect(races).toHaveLength(36);
+		for (const race of races) expect(race).toMatchObject({ delivered: 1, answered: true });
+		expect(races.flatMap((race) => race.outcomes).filter((outcome) => outcome !== "settled")).toEqual([]);
+	});
+
+	it("leaves subagents at work, one that asks the user included", () => {
+		const { beside, asking } = out().children;
+		for (const child of [beside, asking]) expect(child).toMatchObject({ outcome: "interrupting", survived: true, results: 1, steers: 1, runs: 2, outcomes: ["settled", "settled"], ended: ["settled"] });
+		expect(asking.childStillAsks).toBe(true);
+	});
+
+	it("goes with the first request of a run still starting, and back to the queue once when the worker dies", () => {
+		const { early, crash } = out();
+		expect(early).toMatchObject({ last: ["work", "STEER early"], runs: 1, outcomes: ["settled"], delivered: ["STEER early"] });
+		expect(crash).toMatchObject({ outcome: "interrupting", items: ["you:STEER crashed"], requests: 1, outcomes: ["interrupted"], delivered: [] });
 	});
 });
 

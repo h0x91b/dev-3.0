@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
 import { harnessTaskDataDir } from "../../shared/project-storage";
 import { DEV3_MODE_ASK_CHANGES } from "../../shared/dev3-agent";
@@ -36,6 +36,9 @@ const key = (id: string) => harnessConversationKey(task.id, id);
 const dir = (id: string) => harnessTaskDataDir(DEV3_HOME, project, key(id));
 const stored = () => data.getTask(project, task.id);
 const request = (id: string) => ({ projectId: project.id, taskId: key(id) });
+
+// Sending loads the subagent routing without waiting for it: a file that ends first tears that import down half way.
+afterAll(() => vi.dynamicImportSettled());
 
 beforeEach(async () => {
 	setOwnHarnessEnabled(true);
@@ -121,7 +124,7 @@ describe("a tmux task's native conversations", () => {
 		}
 	});
 
-	it("refuses terminal, invalid and foreign-code bypass writes and reports effective restrictions", async () => {
+	it("refuses terminal and invalid mode writes, and drops bypass when the code turns out to be someone else's", async () => {
 		const ids = { projectId: project.id, taskId: task.id };
 		const mode = "dev3-never-ask";
 		await expect(harnessConversationHandlers.setHarnessMode({ ...ids, mode })).rejects.toThrow(/Only a harness/);
@@ -131,8 +134,48 @@ describe("a tmux task's native conversations", () => {
 		await harnessConversationHandlers.setHarnessMode({ ...ids, mode });
 		expect((await stored()).configId).toBe("dev3-never-ask|model=fake/one");
 		await data.updateTask(project, task.id, { foreignCode: true });
-		await expect(harnessConversationHandlers.setHarnessMode({ ...ids, mode })).rejects.toThrow(/Foreign code/);
-		expect((await harnessConversationHandlers.getHarnessConversation(ids)).composer).toMatchObject({ mode: DEV3_MODE_ASK_CHANGES, modeLocked: true });
+		const shown = async () => (await harnessConversationHandlers.getHarnessConversation(ids)).composer;
+		expect(await shown()).toMatchObject({ mode: DEV3_MODE_ASK_CHANGES, foreignCode: true });
+		// The person's own pick turns it on, and a model change keeps it.
+		await expect(harnessConversationHandlers.setHarnessMode({ ...ids, mode })).resolves.toMatchObject({ mode, foreignCode: true });
+		await harnessConversationHandlers.setHarnessModel({ ...ids, model: { provider: "fake", id: "two" } });
+		expect(await stored()).toMatchObject({ configId: "dev3-never-ask|model=fake/two", foreignBypass: true });
+		expect((await shown()).mode).toBe(mode);
+		await expect(harnessConversationHandlers.setHarnessMode({ ...ids, mode: DEV3_MODE_ASK_CHANGES })).resolves.toMatchObject({ mode: DEV3_MODE_ASK_CHANGES });
+		expect((await stored()).foreignBypass).toBeUndefined();
+	});
+
+	it("keeps the mode of chats on someone else's code apart, and never turns on a bypass hidden in an old one", async () => {
+		const mode = "dev3-never-ask" as const;
+		await data.updateTask(project, task.id, { foreignCode: true });
+		const start = async (configId: string) => (await harnessChatHandlers.addHarnessChat({ projectId: project.id, taskId: task.id, configId, handoff: false })).chatId;
+		const [bypass, ask] = [await start(mode), await start(DEV3_MODE_ASK_CHANGES)];
+		// As a build from before the mark left it: Never ask stored, Ask enforced.
+		const old = await start(mode);
+		const marks = async () => Object.fromEntries((await stored()).harnessChats!.map((chat) => [chat.id, chat.foreignBypass]));
+		await data.updateTaskWith(project, task.id, (current) => ({ updates: { harnessChats: current.harnessChats!.map(({ foreignBypass, ...chat }) => chat.id === old ? chat : { ...chat, foreignBypass }) }, result: null }));
+		const shown = async (id: string) => (await harnessConversationHandlers.getHarnessConversation(request(id))).composer.mode;
+		expect([await shown(bypass), await shown(ask), await shown(old)]).toEqual([mode, DEV3_MODE_ASK_CHANGES, DEV3_MODE_ASK_CHANGES]);
+		// Picking a model or an effort in the old chat is not picking a mode.
+		await harnessConversationHandlers.setHarnessModel({ ...request(old), model: { provider: "fake", id: "two" } });
+		await harnessConversationHandlers.setHarnessThinkingLevel({ ...request(old), level: "high" });
+		expect(await shown(old)).toBe(DEV3_MODE_ASK_CHANGES);
+		await harnessConversationHandlers.setHarnessMode({ ...request(ask), mode });
+		expect(await marks()).toEqual({ [bypass]: true, [ask]: true, [old]: undefined });
+		expect([await shown(ask), await shown(old)]).toEqual([mode, DEV3_MODE_ASK_CHANGES]);
+		expect((await stored()).foreignBypass).toBeUndefined();
+	});
+
+	it("drops every mark when a task's own code turns out to be someone else's", async () => {
+		const { chatId } = await add();
+		await data.updateTaskWith(project, task.id, (current) => ({ updates: { foreignBypass: true, harnessChats: current.harnessChats!.map((chat) => ({ ...chat, foreignBypass: true })) }, result: null }));
+		await data.updateTask(project, task.id, { foreignCode: true });
+		const row = await stored();
+		expect([row.foreignBypass, row.harnessChats![0]]).toEqual([undefined, expect.not.objectContaining({ foreignBypass: true })]);
+		await harnessConversationHandlers.setHarnessMode({ ...request(chatId), mode: "dev3-never-ask" });
+		// Already foreign: a later write of the same fact, such as another commit pulled in, keeps the person's pick.
+		await data.updateTask(project, task.id, { foreignCode: true, branchName: "someone/new-branch" });
+		expect((await stored()).harnessChats![0].foreignBypass).toBe(true);
 	});
 
 	it("switches one chat's account, keeping the other chats and the terminal on theirs, and reads it back after a reload", async () => {
@@ -345,7 +388,9 @@ describe("Migrate to dev3", () => {
 	it.each([
 		[null, false, "dev3-never-ask"],
 		["dev3-ask-changes|model=mock/x", false, "dev3-ask-changes|model=mock/x"],
-		["dev3-never-ask|model=mock/x", true, "dev3-ask-changes|model=mock/x"],
+		["dev3-never-ask|model=mock/x", true, "dev3-never-ask|model=mock/x"],
+		["dev3-ask-changes|model=mock/x", true, "dev3-ask-changes|model=mock/x"],
+		[null, true, "dev3-never-ask"],
 	] as const)("resolves coordinator migration %s (foreign %s) under the task lock", async (configId, foreignCode, expected) => {
 		const params = { projectId: project.id, taskId: task.id, handoff: true, migrate: true, configId: null };
 		await expect(harnessChatHandlers.addHarnessChat(params)).rejects.toThrow(/mode/);
@@ -355,6 +400,7 @@ describe("Migrate to dev3", () => {
 		const finish = deferHandoff();
 		const { chatId } = await harnessChatHandlers.addHarnessChat({ ...params, configId });
 		expect(await stored()).toMatchObject({ taskType: "coordinator", configId: "original", harnessChats: [{ id: chatId, configId: expected }] });
+		expect((await stored()).harnessChats![0].foreignBypass).toBe(foreignCode && expected.startsWith("dev3-never-ask") ? true : undefined);
 		finish({ state: "failed", error: "source" });
 		await vi.waitFor(async () => expect((await stored()).harnessChats?.[0].promoteOnHandoff).toBeUndefined());
 	});

@@ -3,6 +3,7 @@
  * worker (`src/bun/workers/harness-worker.ts`). Plain data only: they cross `postMessage`.
  * Design: `decisions/2026/12/09/own-harness-design.md`, D1.
  */
+import type { HarnessSubagentRole } from "../../shared/harness-subagent-roles";
 import type { TrustedExtensionRef } from "./trusted-extensions";
 import type { HarnessQuestionNote } from "./question-note";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
@@ -10,7 +11,7 @@ import type { HarnessOfferCall, HarnessOfferReply } from "./offer-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionReply } from "./discussion-tool";
 import type { HarnessSubagentCall, HarnessSubagentReply } from "./subagents";
 import type { HarnessTaskWatchHostCall, HarnessTaskWatchReply, HarnessTaskWatchTurn } from "./task-watch-tool";
-import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessToolAbortOutcome, HarnessTurnOutcome } from "../../shared/harness-conversation";
+import type { HarnessApprovalDecision, HarnessParkedCall, HarnessPromptImage, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessTurnOutcome } from "../../shared/harness-conversation";
 import type { HarnessSignInMethod, HarnessSignInPrompt, HarnessSignInProvider } from "../../shared/harness-accounts";
 import type { HarnessContextBudget, WindowSource } from "../../shared/harness-context-budget";
 import type { HarnessContextLimitsSetting } from "../../shared/harness-context-limits";
@@ -143,7 +144,7 @@ export interface HarnessSpend {
 }
 
 /** `worker` has the parent's tools; `scout` only reads. */
-export type HarnessSubagentRole = "worker" | "scout";
+export type { HarnessSubagentRole } from "../../shared/harness-subagent-roles";
 
 /** A subagent's own event: it waits for the user (queued or asked), or stopped waiting. */
 export const SUBAGENT_CONFIRM_WAIT = "dev3_confirm_wait";
@@ -272,10 +273,14 @@ export type HostToWorker =
 	| { op: "steer"; runId: string; steer: HarnessSteer }
 	/** The user takes steer `steerId` back: answered with `steer-cancelled`, decided atomically with pi's next drain. */
 	| { op: "cancel-steer"; requestId: string; runId: string; steerId: string }
+	/** Stops the foreground step of turn `runId` for the user's pending steers `steerIds`: answered with `steer-interrupted`. */
+	| { op: "interrupt-steer"; requestId: string; runId: string; steerIds: string[] }
 	/** The user's Abort of one running call of turn `runId`: answered with `tool-aborted`. */
 	| { op: "abort-tool"; requestId: string; runId: string; toolCallId: string }
 	/** Ignored unless it names the confirm the turn is waiting on, with the same hashes in the same order. */
 	| ({ op: "confirm-answer"; runId: string } & HarnessConfirmAnswer)
+	/** The user sees that confirm now, or something else of the chat asks first: its time runs only while it is shown. */
+	| { op: "confirm-shown"; runId: string; confirmId: string; shown: boolean }
 	/** Memory and turn counters, for the recycle policy and the memory regression check. */
 	| { op: "stats" }
 	/** The models this account can run: pi's built-in list and its `models.json`, narrowed to signed-in providers. */
@@ -363,6 +368,7 @@ export type WorkerToHost =
 	| { type: "sign-in-done"; loginId: string; ok: boolean; cancelled?: boolean; error?: string }
 	| { type: "sign-out"; requestId: string; error?: string }
 	| { type: "steer-cancelled"; requestId: string; outcome: HarnessSteerCancelOutcome }
+	| { type: "steer-interrupted"; requestId: string; outcome: HarnessSteerInterruptOutcome }
 	| { type: "tool-aborted"; requestId: string; outcome: HarnessToolAbortOutcome }
 	| { type: "mcp-probe"; requestId: string; result: HarnessMcpTestResult }
 	/** A `task_watch` call the running turn's model made; the host answers with `task-watch-reply`. */

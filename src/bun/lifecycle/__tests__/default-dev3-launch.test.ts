@@ -4,7 +4,7 @@ import type { Task } from "../../../shared/types";
 const settings = vi.hoisted(() => ({ value: {} as Record<string, unknown> }));
 vi.mock("../../settings", () => ({ loadSettingsSync: () => settings.value }));
 
-import { adoptDefaultDev3Launch, stampDev3LaunchAccount } from "../default-dev3-launch";
+import { adoptDefaultDev3Launch, adoptDev3Launch, stampDev3LaunchAccount, stampForeignBypass } from "../default-dev3-launch";
 import { setOwnHarnessEnabled } from "../../harness-visibility";
 import type { LifecycleEvent } from "../events";
 
@@ -24,7 +24,7 @@ describe("a start on the Settings default when it is dev3", () => {
 		expect(adoptDefaultDev3Launch(todo, start).task.configId).toBe("dev3-never-ask");
 	});
 
-	it("defaults only starting coordinators to bypass, retaining explicit choices and foreign restrictions", () => {
+	it("defaults only starting coordinators to bypass, retaining explicit choices", () => {
 		setOwnHarnessEnabled(true);
 		settings.value = { defaultAgentId: "builtin-claude", defaultLaunchAgentId: "builtin-dev3", defaultLaunchConfigId: "dev3-ask-changes|model=mock/x" };
 		const coordinator: Task = { ...todo, taskType: "coordinator" };
@@ -35,7 +35,6 @@ describe("a start on the Settings default when it is dev3", () => {
 		});
 		expect(adoptDefaultDev3Launch(coordinator, picked(null)).event).toMatchObject({ taskPatch: { configId: "dev3-never-ask" } });
 		expect(adoptDefaultDev3Launch(coordinator, picked("dev3-ask-changes")).task.configId).toBe("dev3-ask-changes");
-		expect(adoptDefaultDev3Launch({ ...coordinator, foreignCode: true }, picked("dev3-never-ask|model=mock/x")).task.configId).toBe("dev3-ask-changes|model=mock/x");
 		const existing = { ...coordinator, agentId: "builtin-dev3", configId: "dev3-ask-changes", worktreePath: "/existing" };
 		expect(adoptDefaultDev3Launch(existing, start)).toEqual({ task: existing, event: start });
 	});
@@ -56,6 +55,68 @@ describe("a start on the Settings default when it is dev3", () => {
 		setOwnHarnessEnabled(false);
 		settings.value = { defaultAgentId: "builtin-claude", defaultLaunchAgentId: "builtin-dev3" };
 		unchanged(todo, start);
+	});
+});
+
+describe("a chat starting on someone else's code", () => {
+	const ASK = "dev3-ask-changes|model=mock/x";
+	const NEVER = "dev3-never-ask|model=mock/x";
+	const foreign: Task = { ...todo, foreignCode: true };
+	const pick = (configId: string | null, agentId = "builtin-dev3"): LifecycleEvent => ({ ...start, taskPatch: { agentId, configId } }) as LifecycleEvent;
+	const launch = (task: Task, event: LifecycleEvent) => {
+		const adopted = stampForeignBypass(adoptDefaultDev3Launch(task, event));
+		const next = { ...adopted.task, ...(adopted.event as { taskPatch?: Partial<Task> }).taskPatch };
+		return { configId: next.configId ?? null, bypass: next.foreignBypass === true };
+	};
+	const preset = (configId: string | null) => ({ defaultAgentId: "builtin-claude", ...(configId ? { defaultLaunchAgentId: "builtin-dev3", defaultLaunchConfigId: configId } : {}) });
+
+	it.each(["standard", "pr-review", "coordinator"] as const)("starts a %s task in bypass unless Settings or this launch says ask", (taskType) => {
+		setOwnHarnessEnabled(true);
+		const task = { ...foreign, taskType } as Task;
+		for (const saved of [null, ASK, NEVER]) {
+			settings.value = preset(saved);
+			expect(launch(task, pick(NEVER)), `${saved} + never`).toEqual({ configId: NEVER, bypass: true });
+			expect(launch(task, pick(ASK)), `${saved} + ask`).toEqual({ configId: ASK, bypass: false });
+			const fallback = saved ?? "dev3-never-ask";
+			expect(launch(task, pick(null)), `${saved} + nothing picked`).toEqual({ configId: fallback, bypass: fallback !== ASK });
+			if (saved) expect(launch(task, start), `${saved} + default agent`).toEqual({ configId: saved, bypass: saved !== ASK });
+		}
+	});
+
+	it("marks nothing on own code or a terminal agent", () => {
+		setOwnHarnessEnabled(true);
+		settings.value = preset(null);
+		expect(launch(todo, pick(NEVER))).toEqual({ configId: NEVER, bypass: false });
+		expect(launch(foreign, pick("claude-default", "builtin-claude"))).toEqual({ configId: "claude-default", bypass: false });
+	});
+
+	it("never loosens an old chat by reopening or moving it, only by a mode picked in the launch dialog", () => {
+		setOwnHarnessEnabled(true);
+		settings.value = preset(NEVER);
+		const old = { ...foreign, status: "completed", agentId: "builtin-dev3", configId: NEVER, worktreePath: "/wt" } as Task;
+		for (const task of [old, { ...old, status: "review-by-user" } as Task]) expect(stampForeignBypass({ task, event: start })).toEqual({ task, event: start });
+		expect(launch(old, pick(NEVER)).bypass).toBe(true);
+		expect(launch({ ...old, foreignBypass: true }, start).bypass).toBe(true);
+		expect(launch({ ...old, foreignBypass: true }, pick(ASK)).bypass).toBe(false);
+		// Back in To Do, a second start decides afresh.
+		expect(launch({ ...foreign, agentId: "builtin-dev3", configId: NEVER, foreignBypass: true }, pick(ASK))).toEqual({ configId: ASK, bypass: false });
+	});
+});
+
+describe("someone else's code on an account Auto chose", () => {
+	afterEach(() => {
+		vi.doUnmock("../../dev3-launch-accounts");
+		vi.doUnmock("../../rpc-handlers/harness-conversation");
+	});
+
+	it.each([["dev3-never-ask|model=mock/x", true], ["dev3-ask-changes|model=mock/x", false]])("starts %s in that mode on the routed account, with Auto's reason kept", async (configId, bypass) => {
+		const accountPick = { reason: { code: "only" }, at: "2026-12-23T10:00:00Z", subscriptionAccountId: "acc-1" };
+		vi.doMock("../../dev3-launch-accounts", () => ({ routeDev3Launch: async ([variant]: object[]) => ({ variants: [{ ...variant, accountId: "acc-1", accountPick }], release: () => {} }) }));
+		vi.doMock("../../rpc-handlers/harness-conversation", () => ({ dev3LaunchAccount: async (id: string) => ({ id, label: "One" }) }));
+		const { event } = await adoptDev3Launch({ ...todo, foreignCode: true }, { ...start, taskPatch: { agentId: "builtin-dev3", configId, accountId: "auto" } } as LifecycleEvent);
+		const { taskPatch } = event as { taskPatch: Partial<Task> };
+		expect(taskPatch).toMatchObject({ configId, accountId: "acc-1", accountLabel: "One", accountPick });
+		expect(taskPatch.foreignBypass === true).toBe(bypass);
 	});
 });
 

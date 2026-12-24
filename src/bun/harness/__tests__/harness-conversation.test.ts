@@ -865,7 +865,7 @@ describe("harness conversations", () => {
 	});
 
 	it("keeps the active gate when storing a mode fails", async () => {
-		const { conversations } = service({ saveConfigId: async () => { throw new Error("board unwritable"); } });
+		const { conversations } = service({ saveMode: async () => { throw new Error("board unwritable"); } });
 		const variant = { ...task, configId: "dev3-ask-changes" };
 		await conversations.send(project, variant, "hi");
 		await expect(conversations.setMode(project, variant, DEV3_MODE_NEVER_ASK)).rejects.toThrow("board unwritable");
@@ -875,12 +875,44 @@ describe("harness conversations", () => {
 		await settledPushes();
 	});
 
-	it("forces approval for a foreign-code turn even with a stored bypass mode", async () => {
+	it("asks on a foreign-code turn with a bypass stored before its mark, and runs the marked one freely", async () => {
 		const { conversations } = service();
-		await conversations.send(project, { ...task, configId: DEV3_MODE_NEVER_ASK, foreignCode: true }, "hi");
+		const foreign = { ...task, configId: DEV3_MODE_NEVER_ASK, foreignCode: true };
+		await conversations.send(project, foreign, "hi");
 		expect(requests[0].approvals).toEqual(new Int32Array([1]));
 		release();
 		await settledPushes();
+		pushes = [];
+		await conversations.send(project, { ...foreign, foreignBypass: true }, "hi");
+		expect(requests[1].approvals).toEqual(new Int32Array([0]));
+		// Only the mode is loosened: the worker still hears whose code it is.
+		expect(requests.map((request) => request.foreignCode)).toEqual([true, true]);
+		release();
+		await settledPushes();
+	});
+
+	it("turns the running gate of a foreign-code turn both ways on the person's pick", async () => {
+		let current: Record<string, unknown> & typeof task = { ...task, configId: DEV3_MODE_NEVER_ASK, foreignCode: true } as never;
+		const { conversations } = service({ saveMode: async (_ids, change) => current = { ...current, ...change(current) } });
+		await conversations.send(project, current, "hi");
+		const gate = requests[0].approvals as Int32Array;
+		expect(Atomics.load(gate, 0)).toBe(1);
+		await expect(conversations.setMode(project, current, DEV3_MODE_NEVER_ASK)).resolves.toMatchObject({ mode: DEV3_MODE_NEVER_ASK, foreignCode: true });
+		expect([Atomics.load(gate, 0), current.foreignBypass]).toEqual([0, true]);
+		await expect(conversations.setMode(project, current, DEV3_MODE_ASK_CHANGES)).resolves.toMatchObject({ mode: DEV3_MODE_ASK_CHANGES });
+		expect([Atomics.load(gate, 0), current.foreignBypass]).toEqual([1, undefined]);
+		release();
+		await settledPushes();
+	});
+
+	it("shows a running turn's own gate when its code turns out to be someone else's meanwhile", async () => {
+		const { conversations } = service();
+		const own = { ...task, configId: DEV3_MODE_NEVER_ASK };
+		await conversations.send(project, own, "hi");
+		expect((await conversations.composer(project, { ...own, foreignCode: true })).mode).toBe(DEV3_MODE_NEVER_ASK);
+		release();
+		await settledPushes();
+		expect((await conversations.composer(project, { ...own, foreignCode: true })).mode).toBe(DEV3_MODE_ASK_CHANGES);
 	});
 
 	it("reads the current mode under the run lock even for a stale send", async () => {
@@ -1383,6 +1415,128 @@ describe("harness conversations", () => {
 			release();
 			await tick();
 			expect((await next.conversation(project, task)).recovery).toBeUndefined();
+		});
+
+		describe("a message the session never got", () => {
+			const dead = { outcome: "interrupted", stopCause: "unresponsive-worker" } as const;
+			const origin = { kind: "agent-message", from: { kind: "reminder", label: "Own reminder" }, body: "from a peer" } as const;
+			const failing = (script: FakeScript = {}, deps: Partial<ConversationDeps> = {}) => service(deps, undefined, null, { deltas: [], result: { outcome: "error", error: "400 validation failed" }, ...script }).conversations;
+			const queued = async (conversations: HarnessConversations) => (await conversations.conversation(project, task)).queue;
+			const stored = (prompt: string) => writeFileSync(join(taskDir(), "fixture_dev3-t1.jsonl"), `${JSON.stringify({ type: "message", id: "u", parentId: null, timestamp: new Date().toISOString(), message: { role: "user", content: [{ type: "text", text: prompt }] } })}\n`);
+
+			/** The session file is read for real, which fake timers do not wait for. */
+			const over = () => vi.waitFor(() => expect(pushes.some((push) => push.kind === "turn-ended")).toBe(true));
+
+			it("sends the failed message ahead of the next one, whole", async () => {
+				const conversations = failing();
+				await conversations.sendOrQueue(project, task, "first", { images, pastes });
+				release();
+				await tick();
+				expect((await conversations.conversation(project, task)).recovery?.preview?.text).toBe("first");
+				expect(await conversations.sendOrQueue(project, task, "second")).toHaveProperty("queued");
+				expect(requests).toHaveLength(2);
+				expect(requests[1]).toMatchObject({ prompt: `${requests[0].prompt}\n\nsecond`, images });
+				// That turn fails too: both wait, held, and the card says they are kept.
+				release();
+				await tick();
+				expect(await queued(conversations)).toMatchObject({ held: true, items: [{ text: "first" }, { text: "second" }] });
+				expect((await conversations.conversation(project, task)).recovery).toMatchObject({ action: "review", kept: true });
+				await conversations.sendOrQueue(project, task, "third");
+				expect(requests[2].prompt).toBe(`${requests[1].prompt}\n\nthird`);
+				release();
+				await tick();
+			});
+
+			it("does not send the same message twice when the user sends it again by hand", async () => {
+				const conversations = failing();
+				for (const _ of [1, 2]) {
+					await conversations.sendOrQueue(project, task, "again");
+					release();
+					await tick();
+				}
+				expect(requests.map((request) => request.prompt)).toEqual(["again", "again"]);
+				expect((await queued(conversations)).items).toEqual([]);
+			});
+
+			it("moves it to the queue when a turn of another kind replaces it", async () => {
+				const conversations = failing();
+				await conversations.send(project, task, "first");
+				release();
+				await tick();
+				await conversations.compact(project, task, "");
+				expect((await queued(conversations)).items).toMatchObject([{ text: "first" }]);
+				release();
+				await tick();
+			});
+
+			it("puts queued messages back when the worker dies before pi stored them", async () => {
+				const conversations = failing({ result: dead });
+				enqueueInbox(taskDir(), "mine", { user: {} });
+				enqueueInbox(taskDir(), "from a peer", { origin });
+				await conversations.drain(project, task);
+				expect((await queued(conversations)).items).toEqual([]);
+				release();
+				await tick(30_000);
+				expect(requests).toHaveLength(1);
+				const view = await conversations.conversation(project, task);
+				expect(view.queue).toMatchObject({ held: true, items: [{ text: "mine" }, {}] });
+				expect(view.recovery).toMatchObject({ action: "review", kept: true });
+			});
+
+			it.each(["direct", "queued"])("never sends a stored one again: %s", async (how) => {
+				const conversations = failing({ result: dead });
+				if (how === "direct") await conversations.send(project, task, "stored");
+				else {
+					enqueueInbox(taskDir(), "stored", { user: {} });
+					await conversations.drain(project, task);
+				}
+				stored("stored");
+				appendLedger(taskDir(), { type: "recovery", runId: requests[0].runId, at: new Date().toISOString(), state: "partial" });
+				release();
+				await over();
+				expect((await conversations.conversation(project, task)).recovery).not.toHaveProperty("kept");
+				await conversations.sendOrQueue(project, task, "next");
+				expect(requests[1].prompt).toBe("next");
+				expect((await queued(conversations)).items).toEqual([]);
+				release();
+				await tick();
+			});
+
+			it("hands a message stopped before pi stored it back to the composer", async () => {
+				const conversations = failing({ abortEnds: true, result: { outcome: "aborted" } });
+				await conversations.send(project, task, "stopped");
+				conversations.abort(task.id);
+				await tick();
+				expect(pushes.filter((push) => push.kind === "turn-ended")).toMatchObject([{ notRun: true }]);
+			});
+
+			it("queues an edit's new text when the worker dies on it", async () => {
+				const conversations = failing({ result: dead });
+				mkdirSync(taskDir(), { recursive: true });
+				stored("before");
+				await tick(1000);
+				await conversations.edit(project, task, "u", "after");
+				release();
+				await over();
+				expect((await queued(conversations)).items).toMatchObject([{ text: "after" }]);
+			});
+
+			it("shows it to a view opened while the turn starts or waits, until the session holds it", async () => {
+				let open!: () => void;
+				const ready = new Promise<void>((resolve) => { open = resolve; });
+				const conversations = failing({}, { account: async (id) => { await ready; return { id, agentDir: "/a" }; } });
+				const sending = conversations.send(project, task, "hello", { images, pastes });
+				await tick();
+				const shown = { text: "hello", images: 1, parts: [{ kind: "text", text: "hello" }, { kind: "pasted" }] };
+				expect(await conversations.conversation(project, task)).toMatchObject({ runningRunId: null, runningPrompt: shown });
+				open();
+				const { runId } = await sending;
+				expect(await conversations.conversation(project, task)).toMatchObject({ runningRunId: runId, runningPrompt: shown });
+				stored("hello");
+				expect(await conversations.conversation(project, task)).not.toHaveProperty("runningPrompt");
+				release();
+				await tick();
+			});
 		});
 
 		it.each([["401 timeout", "auth"], ["400 validation failed", "rejected"], ["insufficient_quota", "rejected"]])("does not restart a permanent failure (%s)", async (error, reason) => {
@@ -3006,7 +3160,7 @@ describe("harness conversations", () => {
 				it("changes the active gate in either direction without answering or dismissing the live card", async () => {
 					let current = task;
 					const { conversations, answerConfirm } = service({
-						saveConfigId: async (_ids, change) => current = { ...current, configId: change(current) },
+						saveMode: async (_ids, change) => current = { ...current, ...change(current) },
 					}, undefined, null, { confirm: asked() });
 					await conversations.send(project, task, "clean up");
 					await vi.waitFor(() => expect(approvalPushes()).toHaveLength(1));
@@ -3086,7 +3240,7 @@ describe("harness conversations", () => {
 				let current = task;
 				const saved = service({
 					headSha: async () => head, now: () => clock,
-					saveConfigId: async (_ids, change) => current = { ...current, configId: change(current) },
+					saveMode: async (_ids, change) => current = { ...current, ...change(current) },
 				});
 				await saved.conversations.setMode(project, current, "dev3-never-ask");
 				const boot = service({ headSha: async () => head, now: () => clock });

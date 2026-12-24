@@ -204,6 +204,7 @@ export interface AgentCancellationRequest {
  * prompt by design.
  */
 export interface AgentLaunchRequest {
+	/** The task is about someone else's code: a switch to dev3 Agent in the dialog starts on the mode saved in Settings. */
 	foreignCode?: boolean;
 	/** CLI +Agent request: one pane, not a task/variant launch. */
 	spawn?: {
