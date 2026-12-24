@@ -4282,10 +4282,26 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const none = [await launch([variant("auto")]), wire()];
 			forgetUsageReadings(two);
 			const signedInAgain = readUsageReadings(two);
+			// Two chats on one account: the first asks, the second asks and is refused, and only then is the first answered.
+			let answerFirst = () => {};
+			const held = new Promise<undefined>((resolve) => (answerFirst = () => resolve(undefined)));
+			claude.script = () => held;
+			claude.answers["sk-ant-oat01-two"] = { headers: limits(0.98) };
+			const first = launch([variant(two)]);
+			await waitFor(() => wire().length === 1, "the first chat's request");
+			claude.answers["sk-ant-oat01-two"] = { status: 403, headers: limits(1, { "anthropic-ratelimit-unified-status": "rejected", "anthropic-ratelimit-unified-reset": String(Math.floor(Date.now() / 1000) + 3 * 3600) }) };
+			await launch([variant(two)]);
+			answerFirst();
+			await first;
+			const known = () => ({ refused: isHarnessAccountRefused(two, "anthropic"), used: readUsageReadings(two).anthropic?.windows[0].usedPercent });
+			const afterLateAnswer = known();
+			claude.answers["sk-ant-oat01-two"] = { headers: limits(0.3) };
+			await launch([variant(two)]);
+			const overlap = { afterLateAnswer, afterNewAnswer: known() };
 			removeHarnessAccount(two, root);
 			const removed = await launch([variant(two)]);
 			const files = readFileSync(join(harnessAccountDir(root, one), "dev3-limits.json"), "utf8");
-			return { unread, pins, readings, lowest, unreliable: { old, reset, untracked, pinnedUnmeasured }, burst, mixed, spent, none, signedInAgain, removed, stored: Object.keys(JSON.parse(files)).sort() };
+			return { unread, pins, readings, lowest, unreliable: { old, reset, untracked, pinnedUnmeasured }, burst, mixed, spent, none, signedInAgain, overlap, removed, stored: Object.keys(JSON.parse(files)).sort() };
 		} finally {
 			await Promise.all(Object.values(workers).map((worker) => worker.terminate()));
 			chatgpt.stop();

@@ -1,8 +1,9 @@
 import type { HarnessProviderFailure } from "../../../shared/harness-provider-failure";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { HarnessComposerAccount, HarnessModelOption } from "../../../shared/harness-conversation";
 import type { SubagentRoleChoices, SubagentRoute, SubagentSetupItem } from "../../../shared/harness-subagent-roles";
 import type { HarnessAccountWorker } from "../account-worker";
+import { harnessAccountRefusedUntil, isHarnessAccountRefused, noteHarnessAccountRefused, _resetUsageReadings } from "../usage-readings";
 import { type AutoAccounts, RolePickError, type RoutedChat, SubagentRouting } from "../subagent-routing";
 
 const OPUS = { provider: "anthropic", id: "opus" };
@@ -15,7 +16,7 @@ const account = (id: string, provider: string, type: "oauth" | "api_key" = "oaut
 	id, label: `Account ${id}`, email, signedIn: true, signIns: [{ provider, type, email }],
 });
 
-function setup(options: { shared?: SubagentRoleChoices; chat?: SubagentRoleChoices; auto?: AutoAccounts["pick"] } = {}) {
+function setup(options: { shared?: SubagentRoleChoices; chat?: SubagentRoleChoices; auto?: AutoAccounts["pick"]; refusals?: Pick<AutoAccounts, "noteRefused" | "isRefused"> } = {}) {
 	const state = {
 		accounts: [account("claude", "anthropic"), account("gpt", "openai")],
 		models: { claude: [opusOption], gpt: [terraOption] } as Record<string, HarnessModelOption[]>,
@@ -42,6 +43,7 @@ function setup(options: { shared?: SubagentRoleChoices; chat?: SubagentRoleChoic
 				state.until.push(untilMs);
 			},
 			isRefused: (id, provider) => state.refused.has(`${id}:${provider}`),
+			...options.refusals,
 		},
 	});
 	const chatOf = (id: string, choices: SubagentRoleChoices = {}) => {
@@ -285,6 +287,42 @@ describe("a restarted subagent", () => {
 		const { routing, routed } = setup();
 		routing.failed(failed, { error: "401 unauthorized", failure: refusal(kind) });
 		expect(await routing.prepare(routed, spawn("2", "worker", { replaces: { id: "1", route: failed } }))).toMatchObject({ ok: true, route: { accountId: "gpt" } });
+	});
+
+	describe("with the refusals dev3 keeps", () => {
+		const HOUR = 3_600_000;
+		const kept = () => setup({ refusals: { noteRefused: noteHarnessAccountRefused, isRefused: isHarnessAccountRefused } });
+		const until = (id: string) => harnessAccountRefusedUntil(id, failed.model.provider);
+		beforeEach(() => _resetUsageReadings());
+
+		it("keeps the exact reset its reply named when the end names none", () => {
+			const { routing } = kept();
+			const reset = Date.now() + 72 * HOUR;
+			noteHarnessAccountRefused("gpt", failed.model.provider, reset);
+			routing.failed(failed, { error: "You have hit your usage limit", failure: refusal("usage-limit") });
+			routing.failed(failed, { error: "403 forbidden" });
+			expect(until("gpt")).toBe(reset);
+		});
+
+		it("takes a later reset from another subagent, and refuses only the account that was refused", () => {
+			const { routing } = kept();
+			const reset = Date.now() + 72 * HOUR;
+			routing.failed(failed, { failure: refusal("usage-limit") });
+			routing.failed({ ...failed }, { failure: refusal("usage-limit", { retryAt: new Date(reset).toISOString() }) });
+			routing.failed({ ...failed }, { failure: refusal("usage-limit", { retryAt: new Date(reset - HOUR).toISOString() }) });
+			expect([until("gpt"), until("claude")]).toEqual([reset, null]);
+		});
+
+		it("never moves to an API key while its subscription is refused", async () => {
+			const { routing, routed, state } = kept();
+			state.accounts.push(account("paid", "openai", "api_key"));
+			state.models.paid = [terraOption];
+			routing.failed(failed, { failure: refusal("usage-limit") });
+			void routing.prepare(routed, spawn("2", "worker", { replaces: { id: "1", route: failed } }));
+			await settle();
+			expect(routing.setup("chat-a")).toMatchObject([{ replaces: { problem: { code: "refused" } } }]);
+			expect(state.opened).toEqual([]);
+		});
 	});
 
 	it("runs on its own route again after a failure that says nothing about the account", async () => {

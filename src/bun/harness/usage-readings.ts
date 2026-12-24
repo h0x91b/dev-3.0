@@ -52,17 +52,29 @@ function writeUsageReadings(accountId: string, root: string, { [CLAUDE]: claude,
 	renameSync(tmp, target);
 }
 
-const refusals = new Map<string, number>();
+/** `at`: when the newest refusal came. Only an answer to a request sent after it says the account is open again. */
+interface Refusal {
+	at: number;
+	until: number;
+}
+const refusals = new Map<string, Refusal>();
 const refusalKey = (accountId: string, provider: string) => `${accountId}\n${provider}`;
 
-/** The provider turned this account's subscription away. In memory: a restart forgets it, and a spent limit is in the reading. */
-export function noteHarnessAccountRefused(accountId: string, provider: string, untilMs?: number | null, now: number = Date.now()): void {
-	refusals.set(refusalKey(accountId, provider), untilMs && untilMs > now ? untilMs : now + REFUSED_MS);
+/**
+ * The provider turned this account's subscription away. In memory: a restart forgets it, and a spent limit is in the reading.
+ * Of several refusals the latest time stands. A turn from before the account's sign-ins changed says nothing of the new ones.
+ */
+export function noteHarnessAccountRefused(accountId: string, provider: string, untilMs?: number | null, { at = Date.now(), turnStartedAt }: { at?: number; turnStartedAt?: number } = {}): void {
+	if (turnStartedAt !== undefined && turnStartedAt <= (signInsChangedAt.get(accountId) ?? -Infinity)) return;
+	const key = refusalKey(accountId, provider);
+	const known = refusals.get(key);
+	const until = untilMs && untilMs > at ? untilMs : at + REFUSED_MS;
+	refusals.set(key, { at: Math.max(at, known?.at ?? at), until: Math.max(until, known?.until ?? until) });
 }
 
 /** Until when the account is out after a refusal; null when it is not. */
 export function harnessAccountRefusedUntil(accountId: string, provider: string, now: number = Date.now()): number | null {
-	const until = refusals.get(refusalKey(accountId, provider));
+	const until = refusals.get(refusalKey(accountId, provider))?.until;
 	return until !== undefined && until > now ? until : null;
 }
 
@@ -72,11 +84,13 @@ export function isHarnessAccountRefused(accountId: string, provider: string): bo
 
 /** Bumped when an account's sign-ins change: a turn still on the old credential must not report for the new one. */
 const epochs = new Map<string, number>();
+const signInsChangedAt = new Map<string, number>();
 const epochOf = (accountId: string) => epochs.get(accountId) ?? 0;
 
 /** The account's sign-ins changed, or it is gone: what was read may be another person's. */
 export function forgetUsageReadings(accountId: string, root: string = defaultHarnessAccountsRoot()): void {
 	epochs.set(accountId, epochOf(accountId) + 1);
+	signInsChangedAt.set(accountId, Date.now());
 	for (const key of [...refusals.keys()]) if (key.startsWith(`${accountId}\n`)) refusals.delete(key);
 	rmSync(fileOf(accountId, root), { force: true });
 }
@@ -99,8 +113,14 @@ export function usageSink(accountId: string, deps: UsageSinkDeps): (event: Harne
 			// A removed account's dir is gone, and an API key has no limits of its own.
 			if (!isRegisteredHarnessAccount(accountId, root)) return;
 			if (!readHarnessSignIns(root, accountId).some((signIn) => signIn.provider === provider && isSubscriptionSignIn(provider, signIn.type))) return;
-			if (event.refused === true) noteHarnessAccountRefused(accountId, provider, typeof event.refusedUntil === "number" ? event.refusedUntil : null);
-			else if (event.answered === true) refusals.delete(refusalKey(accountId, provider));
+			if (event.refused === true) {
+				noteHarnessAccountRefused(accountId, provider, typeof event.refusedUntil === "number" ? event.refusedUntil : null, typeof event.at === "number" ? { at: event.at } : {});
+			} else if (isHarnessAccountRefused(accountId, provider)) {
+				const key = refusalKey(accountId, provider);
+				// Sent before the refusal: neither its answer nor its numbers are newer than that.
+				if (typeof event.requestedAt !== "number" || event.requestedAt <= refusals.get(key)!.at) return;
+				if (event.answered === true) refusals.delete(key);
+			}
 			const windows = parseUsageWindows(event.windows);
 			if (windows.length && deps.tracking()) {
 				const readings = readUsageReadings(accountId, root);
@@ -117,4 +137,5 @@ export function usageSink(accountId: string, deps: UsageSinkDeps): (event: Harne
 export function _resetUsageReadings(): void {
 	refusals.clear();
 	epochs.clear();
+	signInsChangedAt.clear();
 }

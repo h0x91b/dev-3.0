@@ -2735,7 +2735,7 @@ describe("a model whose provider the account no longer has", () => {
 
 describe("Auto, from a launch to the wire", () => {
 	type Launch = [string[] | string, string[]];
-	const auto = () => output<{ unread: string; pins: Launch; readings: (string[] | null)[]; lowest: Launch; unreliable: Record<"old" | "reset" | "untracked" | "pinnedUnmeasured", Launch>; burst: Launch; mixed: Launch; spent: Launch; none: Launch; signedInAgain: object; removed: string; stored: string[] }>("account-auto");
+	const auto = () => output<{ unread: string; pins: Launch; readings: (string[] | null)[]; lowest: Launch; unreliable: Record<"old" | "reset" | "untracked" | "pinnedUnmeasured", Launch>; burst: Launch; mixed: Launch; spent: Launch; none: Launch; signedInAgain: object; overlap: object; removed: string; stored: string[] }>("account-auto");
 	const [ONE, TWO] = ["sk-ant-oat01-one claude-opus-5-6", "sk-ant-oat01-two claude-opus-5-6"];
 
 	it("guesses nothing while no compatible subscription has a reading", () => {
@@ -2770,6 +2770,10 @@ describe("Auto, from a launch to the wire", () => {
 	it("leaves an account its provider refused, and refuses the launch rather than take the API key", () => {
 		expect(auto().spent).toEqual([["one"], [ONE]]);
 		expect(auto().none).toEqual([expect.stringMatching(/at its limit until/), []]);
+	});
+
+	it("keeps a refusal over the late answer to an older request, until a newer request is answered", () => {
+		expect(auto().overlap).toEqual({ afterLateAnswer: { refused: true, used: 100 }, afterNewAnswer: { refused: false, used: 30 } });
 	});
 
 	it("drops the readings of changed sign-ins, and refuses a launch on a removed account", () => {

@@ -387,7 +387,7 @@ describe("SubagentDesk routes", () => {
 		turns[0].finish({ outcome: "error", error: "429 quota exceeded", failure });
 		await tick();
 		expect(limitsSeen).toEqual([`red ${USAGE_LIMITS_EVENT}`]);
-		expect(failed).toHaveBeenCalledWith(RED, expect.objectContaining({ error: "429 quota exceeded", failure }));
+		expect(failed).toHaveBeenCalledWith(RED, expect.objectContaining({ error: "429 quota exceeded", failure, startedAt: Date.parse(AT) }));
 		expect(ends()[0].details.failure).toEqual(failure);
 	});
 });
