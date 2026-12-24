@@ -2918,6 +2918,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const pending = worker.runTurn(req, (event) => events.push(event), undefined, undefined, undefined, undefined, undefined, undefined, undefined, children.launch);
 			await waitFor(() => pidFiles.every((name) => existsSync(join(worktree, name)) && readFileSync(join(worktree, name), "utf8").trim() !== ""), "every long command's pids");
 			await waitFor(() => events.filter((event) => event.type === "tool_execution_start").length >= 4, "the batch's four calls");
+			// A busy machine writes the pid before the host hears of the call.
+			await waitFor(() => children.events.some((event) => event.kind === "subagent-tool-started"), "the subagent's call");
 			const pids = readPids();
 			const acted = await act(req.runId, events, pids, children);
 			const abortedAt = performance.now();
@@ -4421,7 +4423,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 					chat: ({ taskId }, extensionSet) => {
 						const chat = { id: taskId, choices: async () => ({}), saveChoices: async () => {}, images: async () => ({ images: [] }), setupChanged: () => {} };
 						return {
-							prepare: (spawn, signal) => routing.prepare(chat, spawn, signal), open: (route, role) => routing.open(route, role, extensionSet),
+							prepare: (spawn, signal) => routing.prepare(chat, spawn, signal), open: (route, role) => routing.open(route, role, extensionSet, chat.id),
 							unused: (childId) => routing.unused(childId), failed: (route, end) => routing.failed(route, end),
 						};
 					},

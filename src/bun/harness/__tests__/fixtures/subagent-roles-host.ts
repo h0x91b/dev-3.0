@@ -131,7 +131,7 @@ function chat(scenario: string, on: AccountId, script: Script, limits: Partial<S
 					setupChanged: (items: SubagentSetupItem[]) => { sheets.push(items); asked([...new Set(items.map((item) => item.role))]); },
 				};
 				return {
-					prepare: (job, signal) => routing.prepare(routed, job, signal), open: (route, role) => routing.open(route, role, extensionSet),
+					prepare: (job, signal) => routing.prepare(routed, job, signal), open: (route, role) => routing.open(route, role, extensionSet, routed.id),
 					unused: (id) => routing.unused(id), failed: (route, end) => routing.failed(route, end),
 				};
 			},

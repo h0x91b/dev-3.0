@@ -253,7 +253,7 @@ export async function dev3LaunchAccount(pickedId: string | null | undefined): Pr
 /** The accounts and models subagent roles choose from: the composer's own. */
 export const roleAccounts = async () => (await deps.harnessAccounts()).accounts;
 export const roleModels = (accountId: string) => conversations.models(accountId);
-export const roleWorker = async (accountId: string, extensionSet: string) => deps.worker({ ...(await deps.account(accountId)), extensionSet });
+export const roleWorker = async (accountId: string, extensionSet: string, chat: string) => deps.worker({ ...(await deps.account(accountId)), extensionSet, chat });
 
 /** Changes who does a role in one chat, and leaves its other roles as they are stored now. */
 export async function saveChatRoles(ids: { projectId: string; taskId: string }, change: (current: SubagentRoleChoices) => SubagentRoleChoices): Promise<void> {

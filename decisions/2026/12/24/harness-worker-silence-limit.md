@@ -1,5 +1,7 @@
 # A silent dev3 Agent worker gets a minute, and its commands end with it
 
+> Context superseded on 2026-12-24 by `decisions/2026/12/24/harness-worker-pool.md`: an account's chats no longer share one worker, only those of a full pool do.
+
 ## Context
 All chats of one dev3 Agent account share one worker thread. On 2026-12-23 six chats died together: one of them blocked the thread for about 14 s, and the host ended the worker after two silent checks, 5 s apart. Nothing in the app log said so. The shell commands of the dead turns kept running, and the automatic retry could run the same command beside them. The chats that had not reached the model were retried three times into the same block, all at the same moments.
 

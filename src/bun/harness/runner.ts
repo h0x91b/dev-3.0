@@ -1,5 +1,5 @@
 /**
- * The only door to the harness: one worker per account and agent extension set, and none at all while
+ * The only door to the harness: a pool of workers (`worker-pool.ts`), and none at all while
  * `experimentalOwnHarness` is off. While off, nothing here spawns a worker, so the pi chunk is
  * never imported and costs only its bytes on disk (design D1, "Packaging and version").
  */
@@ -11,6 +11,7 @@ import { onExtensionsStateChanged } from "../extensions";
 import { markDev3HostThread } from "./lock";
 import { createLogger } from "../logger";
 import { workerHealthLog } from "./worker-health-log";
+import { HarnessWorkerPool, MAX_HARNESS_WORKERS, MAX_STARTING_WORKERS } from "./worker-pool";
 
 const log = createLogger("harness");
 const logCatalogError = (reason: string) => log.warn("Could not read the ChatGPT model list; using the cached or bundled one", { reason });
@@ -25,8 +26,10 @@ export interface HarnessAccount {
 	/** The account's pi config dir (`PI_CODING_AGENT_DIR`). */
 	agentDir: string;
 	env?: Record<string, string>;
-	/** The agent extensions its turns load (`TurnAgentExtensions.set`): each set gets a worker of its own. */
+	/** The agent extensions its turns load (`TurnAgentExtensions.set`): sets never share a worker. */
 	extensionSet?: string;
+	/** The conversation the worker is for: decides which one it gets, and holds it for the turn. Absent: any will do. */
+	chat?: string;
 }
 
 export class HarnessUnavailableError extends Error {
@@ -41,34 +44,15 @@ export class HarnessUnavailableError extends Error {
 
 let paths: HarnessRuntimePaths | null = null;
 let workerPolicy: Partial<HarnessWorkerPolicy> = {};
-/** By account and agent extension set: module state an extension leaves never reaches a turn that did not load it. */
-const workers = new Map<string, { accountId: string; extensionSet: string; worker: HarnessAccountWorker; config: string }>();
-
-function workerKey(account: HarnessAccount): string {
-	return JSON.stringify([account.id, account.extensionSet ?? ""]);
-}
-
-function accountEntries(accountId: string) {
-	return [...workers.entries()].filter(([, entry]) => entry.accountId === accountId);
-}
-/** Replaced after an account change, still finishing their turns. */
-const retired = new Set<HarnessAccountWorker>();
+let pool = new HarnessWorkerPool();
 let stopWatchingExtensions: (() => void) | null = null;
-
-function retireEntry(key: string, reason: string): void {
-	const entry = workers.get(key);
-	if (!entry) return;
-	workers.delete(key);
-	entry.worker.retire(reason);
-	if (entry.worker.isAlive) retired.add(entry.worker);
-}
 
 /**
  * Every worker that loaded agent extensions: their live turns finish, then they stop, so code the user disabled or
  * replaced does not idle on (review 2594 W2). The empty-set workers, a foreign turn's included, are not touched.
  */
 export function retireHarnessExtensionWorkers(reason: string): void {
-	for (const [key, entry] of [...workers]) if (entry.extensionSet) retireEntry(key, reason);
+	pool.retire(({ extensionSet }) => extensionSet !== "", reason);
 }
 
 /** What a worker was spawned with: a rotated key or a moved agent dir needs a new worker. */
@@ -78,10 +62,11 @@ function accountConfig(account: HarnessAccount): string {
 }
 
 /** `appRoot` holds `workers/` and `harness/`: the packaged `Resources/app`, or `dist/` beside the headless binary. */
-export function configureHarnessRuntime(appRoot: string, policy: Partial<HarnessWorkerPolicy> = {}): void {
+export function configureHarnessRuntime(appRoot: string, { maxWorkers = MAX_HARNESS_WORKERS, maxStartingWorkers = MAX_STARTING_WORKERS, ...policy }: Partial<HarnessWorkerPolicy> & { maxWorkers?: number; maxStartingWorkers?: number } = {}): void {
 	// Every dev3 entry (desktop, headless) configures the harness at boot; no harness worker ever does.
 	markDev3HostThread();
 	workerPolicy = policy;
+	pool.setMax(maxWorkers, maxStartingWorkers);
 	stopWatchingExtensions?.();
 	stopWatchingExtensions = onExtensionsStateChanged(() => retireHarnessExtensionWorkers("the installed agent extensions changed"));
 	paths = {
@@ -94,48 +79,35 @@ export function harnessRuntimePaths(): HarnessRuntimePaths | null {
 	return paths;
 }
 
-/** The live worker for `account`, spawned on first use. Throws while the harness is unavailable. */
+/** A live worker for `account`, spawned when none will do. Throws while the harness is unavailable. */
 export function harnessAccountWorker(account: HarnessAccount): HarnessAccountWorker {
 	if (!isOwnHarnessEnabled()) {
 		throw new HarnessUnavailableError("disabled", "dev3 Agent is off (Settings → Advanced Experience)");
 	}
 	if (!paths) throw new HarnessUnavailableError("not-configured", "The harness runtime paths were never configured");
-	const config = accountConfig(account);
-	const key = workerKey(account);
-	for (const [other, entry] of [...workers]) if (!entry.worker.isAlive) workers.delete(other);
-	const existing = workers.get(key);
-	if (existing?.worker.isAlive) {
-		const { notResponding } = existing.worker;
-		if (existing.config === config && !notResponding) return existing.worker;
-		// A silent worker keeps the turns it has, until it answers or is ended: a new one must not join them.
-		existing.worker.retire(notResponding ? "it stopped responding" : "the account's settings changed");
-		if (existing.worker.isAlive) retired.add(existing.worker);
-	}
+	const kind = { accountId: account.id, extensionSet: account.extensionSet ?? "", config: accountConfig(account) };
+	return pool.place(kind, account.chat, () => spawnWorker(account));
+}
+
+function spawnWorker(account: HarnessAccount): HarnessAccountWorker {
+	const { chunkPath, workerPath } = paths as HarnessRuntimePaths;
 	// An install without pi (the optional chunk did not build) ships an empty harness/ dir.
-	if (!existsSync(paths.chunkPath) || !existsSync(paths.workerPath)) {
-		throw new HarnessUnavailableError("chunk-missing", `The pi chunk is not in this build (${paths.chunkPath})`);
+	if (!existsSync(chunkPath) || !existsSync(workerPath)) {
+		throw new HarnessUnavailableError("chunk-missing", `The pi chunk is not in this build (${chunkPath})`);
 	}
-	const quickjs = join(dirname(paths.chunkPath), "quickjs.wasm");
-	const worker = new HarnessAccountWorker({
+	const quickjs = join(dirname(chunkPath), "quickjs.wasm");
+	return new HarnessAccountWorker({
 		accountId: account.id,
 		agentDir: account.agentDir,
 		accountEnv: account.env,
-		workerPath: paths.workerPath,
-		chunkPath: paths.chunkPath,
+		workerPath,
+		chunkPath,
 		quickjsWasmPath: existsSync(quickjs) ? quickjs : undefined,
 		policy: workerPolicy,
+		pool,
 		onCatalogError: logCatalogError,
 		onHealth: workerHealthLog(),
 	});
-	const extensionSet = account.extensionSet ?? "";
-	// One set per account at a time: the old set is what the user disabled or replaced.
-	if (extensionSet) {
-		for (const [other, entry] of [...workers]) {
-			if (entry.accountId === account.id && entry.extensionSet && entry.extensionSet !== extensionSet) retireEntry(other, "the account's agent extensions changed");
-		}
-	}
-	workers.set(key, { accountId: account.id, extensionSet, worker, config });
-	return worker;
 }
 
 /**
@@ -165,42 +137,31 @@ export function harnessSignInWorker(account: HarnessAccount): HarnessAccountWork
 
 /** The account's credentials changed on disk: live turns finish, the next turn starts a fresh worker that reads them. */
 export function retireHarnessAccountWorker(accountId: string, reason: string): void {
-	for (const [key, entry] of accountEntries(accountId)) {
-		workers.delete(key);
-		entry.worker.retire(reason);
-		if (entry.worker.isAlive) retired.add(entry.worker);
-	}
+	pool.retire((kind) => kind.accountId === accountId, reason);
 }
 
-/** The account is gone (removed): its worker stops at once, live turns end `interrupted`. */
+/** The account is gone (removed): its workers stop at once, live turns end `interrupted`. */
 export async function stopHarnessAccountWorker(accountId: string, reason: string): Promise<void> {
-	const entries = accountEntries(accountId);
-	for (const [key] of entries) workers.delete(key);
-	await Promise.all(entries.map(([, entry]) => entry.worker.terminate(reason)));
+	await pool.stop((kind) => kind.accountId === accountId, reason);
 }
 
 export function liveHarnessWorkerCount(): number {
-	for (const worker of retired) if (!worker.isAlive) retired.delete(worker);
-	return [...workers.values()].filter(({ worker }) => worker.isAlive).length + retired.size;
+	return pool.size;
 }
 
 /** Ends every account worker; their live turns resolve `interrupted` with `reason`. */
 export async function stopAllHarnessWorkers(reason: string): Promise<void> {
-	const all = [...[...workers.values()].map(({ worker }) => worker), ...retired];
-	workers.clear();
-	retired.clear();
-	await Promise.all(all.map((worker) => worker.terminate(reason)));
+	await pool.stopAll(reason);
 }
 
-/** Test-only: entries the map still holds, dead workers included, so pruning is observable. */
+/** Test-only: entries the pool still holds, dead workers included, so pruning is observable. */
 export function _harnessWorkerEntryCount(): number {
-	return workers.size;
+	return pool.entries;
 }
 
 export function _resetHarnessRuntime(): void {
 	paths = null;
 	stopWatchingExtensions?.();
 	stopWatchingExtensions = null;
-	workers.clear();
-	retired.clear();
+	pool = new HarnessWorkerPool();
 }

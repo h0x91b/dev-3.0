@@ -13,6 +13,7 @@ import { dirname, join, resolve } from "node:path";
 import { DEFAULT_WORKER_POLICY, HarnessAccountWorker } from "../../account-worker";
 import type { HarnessTurnRequest, HarnessTurnResult } from "../../protocol";
 import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { pooledWorkers } from "./pooled-workers";
 
 const [scenario, chunkPath, workDir, scaleArg = "1"] = process.argv.slice(2);
 const scale = Number(scaleArg);
@@ -34,6 +35,7 @@ const BLOCK: Record<string, string> = {
 	"hang-native": "fifo",
 	"hang-sync": "sync",
 	stop: "flag",
+	pool: "flag",
 };
 const block = BLOCK[scenario];
 if (!block) throw new Error(`no scenario ${scenario}`);
@@ -58,7 +60,7 @@ writeFileSync(join(agentDir, "auth.json"), "{}");
 
 const notes: unknown[] = [];
 const quickjs = join(dirname(chunkPath), "quickjs.wasm");
-const worker = new HarnessAccountWorker({
+const spawnWorker = () => new HarnessAccountWorker({
 	accountId: "synthetic",
 	agentDir,
 	accountEnv: { WATCHDOG_BLOCK: block, WATCHDOG_RELEASE: release },
@@ -69,6 +71,10 @@ const worker = new HarnessAccountWorker({
 	policy: Object.fromEntries(Object.entries(DEFAULT_WORKER_POLICY).map(([key, value]) => [key, key.endsWith("Ms") && key !== "idleTimeoutMs" ? ms(value) : value])),
 	onHealth: (note) => notes.push(note),
 });
+const workers = pooledWorkers(spawnWorker);
+/** `pool`: each chat where dev3 would put it. Every other scenario is about chats that share one worker. */
+const worker = workers.place({ chat: "task-neighbour" });
+const workerOf = (chat: string) => (scenario === "pool" && chat !== "neighbour" ? workers.place({ chat: `task-${chat}` }) : worker);
 
 const start = performance.now();
 const now = () => Math.round(performance.now() - start);
@@ -79,7 +85,7 @@ function turn(chat: string, prompt: string, overrides: Partial<HarnessTurnReques
 		model: { provider: "fake", id: "fake-bash" }, foreignCode: false, taskEnv: {}, ...overrides,
 	};
 	mkdirSync(request.sessionDir, { recursive: true });
-	return worker.runTurn(request, (event) => events.push({ chat, type: event.type, at: now() }))
+	return workerOf(chat).runTurn(request, (event) => events.push({ chat, type: event.type, at: now() }))
 		.then((result: HarnessTurnResult) => ({ outcome: result.outcome, stopCause: result.stopCause, error: result.error, promptSent: result.promptSent, endedAt: now() }));
 }
 async function until(what: string, condition: () => boolean, timeoutMs = 100_000): Promise<void> {
@@ -133,6 +139,10 @@ if (scenario === "stop") {
 	// Only now is an ended worker's command let go: had any of it survived, it would write its end.
 	writeFileSync(finish, "");
 	await Bun.sleep(1_500);
+}
+if (scenario === "pool") {
+	const again = await turn("blocker", "BLOCKER", { runId: "again" });
+	out.pool = { workers: workers.spawned.map((each) => each.isAlive), again: again.outcome };
 }
 out.commandEnd = lines("command.end");
 out.serverRunning = running(lines("server.pid")[0]);

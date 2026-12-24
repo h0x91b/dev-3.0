@@ -270,7 +270,7 @@ What it changes:
   "Upgrade path").
 
 Design (H0, accepted on 2026-12-11): `decisions/2026/12/09/own-harness-design.md`. The pi SDK runs inside dev3's bun
-process, in one worker per account, for one turn per message, and the session is disposed after it. The transcript is
+process, in a pool of workers (`decisions/2026/12/24/harness-worker-pool.md`), for one turn per message, and the session is disposed after it. The transcript is
 pi's JSONL under a new `harness/<taskId>/` folder in the project's data dir. Output is Markdown rendered by dev3, and harness
 tasks are hidden while the setting is off. The record also maps the lifecycle and the two plugin tiers, and slices
 H1–H6.
