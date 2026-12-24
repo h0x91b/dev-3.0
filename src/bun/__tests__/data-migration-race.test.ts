@@ -118,7 +118,7 @@ beforeEach(() => {
 	fsPromises.unlink.mockImplementation(async (path: string | URL | Buffer) => {
 		delete mockFileStore[String(path)];
 	});
-	fsPromises.readFile.mockImplementation(async (path: string | URL | Buffer) => {
+	fsPromises.readFile.mockImplementation(async (path: string | URL | Buffer, encoding?: string) => {
 		await new Promise((resolve) => setTimeout(resolve, 1));
 		const key = String(path);
 		if (!(key in mockFileStore)) {
@@ -126,7 +126,7 @@ beforeEach(() => {
 			err.code = "ENOENT";
 			throw err;
 		}
-		return mockFileStore[key];
+		return encoding ? mockFileStore[key] : Buffer.from(mockFileStore[key]);
 	});
 	fsPromises.writeFile.mockImplementation(async (path: string | URL | Buffer, content: string | ArrayBuffer | SharedArrayBuffer | DataView) => {
 		await new Promise((resolve) => setTimeout(resolve, WRITE_DELAY_MS));

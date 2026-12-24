@@ -51,6 +51,12 @@ function makeTask(overrides?: Partial<Task>): Task {
 		notes: [],
 		customTitle: null,
 		customColumnId: null,
+		priority: "P3",
+		titleEditedByUser: false,
+		overview: null,
+		userOverview: null,
+		relations: [],
+		history: [],
 		...overrides,
 	};
 }

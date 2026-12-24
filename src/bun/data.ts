@@ -18,6 +18,7 @@ import { createLogger } from "./logger";
 import { DEV3_HOME, OPS_DIR } from "./paths";
 import { serializeTaskIndex, taskIndexPath } from "../shared/task-context-index";
 import { atomicWriteFile } from "./atomic-write";
+import { readBoard, resetBoardCache, writeBoard } from "./board-file-cache";
 import { detectClonePaths } from "./cow-clone";
 import { withFileLock } from "./file-lock";
 import { persistTaskBlobs, splitTaskBlobs } from "./task-blobs";
@@ -116,7 +117,8 @@ async function ensureDir(filePath: string): Promise<void> {
 
 // ---- Read cache (inode/mtime/size keyed) ----
 //
-// Background pollers re-read projects.json/tasks.json multiple times per second.
+// Background pollers re-read projects.json multiple times per second (tasks.json has
+// its own cache in board-file-cache.ts, which mutators use too).
 // Caching the parsed result and validating it with a cheap stat() avoids re-reading
 // and re-parsing megabytes of JSON when the file hasn't changed. stat() is taken
 // BEFORE readFile so a concurrent write can only over-invalidate, never serve stale.
@@ -140,7 +142,7 @@ interface FileCacheEntry<T> extends FileIdentity {
 
 const projectsCache = new Map<string, FileCacheEntry<Project>>();
 const virtualProjectsCache = new Map<string, FileCacheEntry<Project>>();
-const tasksCache = new Map<string, FileCacheEntry<Task>>();
+const legacyHarnessCache = new Map<string, FileCacheEntry<Task>>();
 
 function sameFileIdentity(a: FileIdentity, b: FileIdentity): boolean {
 	return a.ino === b.ino && a.mtimeNs === b.mtimeNs && a.size === b.size;
@@ -168,7 +170,8 @@ async function cacheLookup<T>(
 export function _resetDataCaches(): void {
 	projectsCache.clear();
 	virtualProjectsCache.clear();
-	tasksCache.clear();
+	legacyHarnessCache.clear();
+	resetBoardCache();
 }
 
 // ---- Projects (raw internal helpers — no locking) ----
@@ -665,8 +668,8 @@ function nextSeq(tasks: Task[]): number {
 	return max + 1;
 }
 
-/** Stamps the fields older records predate, in memory; what changed decides whether a mutator read persists it. */
-function backfillTaskFields(tasks: Task[]): { backfilledPriority: boolean; backfilledRelations: boolean; healedHibernated: boolean } {
+/** Stamps the fields older records predate, in memory, and names the changes a mutator read persists. */
+function backfillTaskFields(tasks: Task[]): string[] {
 	let backfilledPriority = false;
 	let backfilledRelations = false;
 	let healedHibernated = false;
@@ -704,8 +707,38 @@ function backfillTaskFields(tasks: Task[]): { backfilledPriority: boolean; backf
 		}
 		if ((task as any).history === undefined) task.history = [];
 	}
-	return { backfilledPriority, backfilledRelations, healedHibernated };
+	return [
+		...(backfilledPriority ? ["Backfilled priority for tasks"] : []),
+		...(backfilledRelations ? ["Backfilled relations for tasks"] : []),
+		...(healedHibernated ? ["Cleared stale hibernated flag on finished tasks"] : []),
+	];
 }
+
+/** Numbers tasks created before seq existed; variants of one group share theirs. */
+function backfillSeq(tasks: Task[]): string[] {
+	if (!tasks.some((t) => (t as any).seq === undefined)) return [];
+	const groupSeqMap = new Map<string, number>();
+	for (const t of tasks) {
+		if ((t as any).seq !== undefined && t.groupId) {
+			groupSeqMap.set(t.groupId, t.seq);
+		}
+	}
+
+	let current = nextSeq(tasks.filter((t) => (t as any).seq !== undefined));
+	for (const t of tasks) {
+		if ((t as any).seq !== undefined) continue;
+		if (t.groupId && groupSeqMap.has(t.groupId)) {
+			t.seq = groupSeqMap.get(t.groupId)!;
+		} else {
+			t.seq = current;
+			if (t.groupId) groupSeqMap.set(t.groupId, current);
+			current++;
+		}
+	}
+	return ["Backfilled seq for tasks"];
+}
+
+const normalizeTasks = (tasks: Task[]): string[] => [...backfillTaskFields(tasks), ...backfillSeq(tasks)];
 
 /** One task file, parsed and backfilled in memory. `dirty` means a mutator read should persist it. */
 async function readTaskFile(
@@ -713,62 +746,16 @@ async function readTaskFile(
 	options?: { strict?: boolean; persistMigrations?: boolean },
 ): Promise<{ tasks: Task[]; dirty: boolean }> {
 	const file = tasksFile(project);
-	// Mutators (strict/persistMigrations) always read fresh from disk.
-	const useCache = !options?.strict && !options?.persistMigrations;
-	let preReadStat: FileIdentity | null = null;
-	if (useCache) {
-		const { hit, stat: st } = await cacheLookup(tasksCache, file);
-		if (hit) return { tasks: hit, dirty: false };
-		preReadStat = st;
-	}
-	log.debug("Loading tasks", { projectId: project.id, file });
+	// Strict without migrations is a read-back of what is really on disk.
+	const readBack = !!options?.strict && !options.persistMigrations;
 	try {
-		const tasks = JSON.parse(await readFile(file, "utf8")) as Task[];
-		let dirty = false;
-		const { backfilledPriority, backfilledRelations, healedHibernated } = backfillTaskFields(tasks);
-
-		// Backfill seq for tasks created before seq existed
-		const needsSeq = tasks.some((t) => (t as any).seq === undefined);
-		if (needsSeq) {
-			const groupSeqMap = new Map<string, number>();
-			for (const t of tasks) {
-				if ((t as any).seq !== undefined && t.groupId) {
-					groupSeqMap.set(t.groupId, t.seq);
-				}
-			}
-
-			let current = nextSeq(tasks.filter((t) => (t as any).seq !== undefined));
-			for (const t of tasks) {
-				if ((t as any).seq !== undefined) continue;
-				if (t.groupId && groupSeqMap.has(t.groupId)) {
-					t.seq = groupSeqMap.get(t.groupId)!;
-				} else {
-					t.seq = current;
-					if (t.groupId) groupSeqMap.set(t.groupId, current);
-					current++;
-				}
-			}
-
-			if (options?.persistMigrations) {
-				log.info("Backfilled seq for tasks", { projectId: project.id });
-				dirty = true;
-			}
-		}
-
-		// Persist content-only backfills together so one mutator read causes one write.
-		// Pure cached reads never rewrite the file.
-		if (options?.persistMigrations && (backfilledPriority || backfilledRelations || healedHibernated)) {
-			if (backfilledPriority) log.info("Backfilled priority for tasks", { projectId: project.id });
-			if (backfilledRelations) log.info("Backfilled relations for tasks", { projectId: project.id });
-			if (healedHibernated) log.info("Cleared stale hibernated flag on finished tasks", { projectId: project.id });
-			dirty = true;
-		}
-
+		const { tasks, pending } = await readBoard(file, normalizeTasks, readBack);
 		log.debug(`Loaded ${tasks.length} task(s)`, { projectId: project.id });
-		if (useCache && preReadStat) {
-			tasksCache.set(file, { ...preReadStat, value: tasks.map((t) => ({ ...t })) });
-		}
-		return { tasks, dirty };
+		// Persist content-only backfills together so one mutator read causes one write.
+		// Pure reads never rewrite the file.
+		if (!options?.persistMigrations) return { tasks, dirty: false };
+		for (const message of pending) log.info(message, { projectId: project.id });
+		return { tasks, dirty: pending.length > 0 };
 	} catch (err: any) {
 		if (err.code === "ENOENT") {
 			log.debug("No tasks file yet", { projectId: project.id });
@@ -920,12 +907,12 @@ function parseLegacyHarnessFile(text: string): LegacyHarnessFile {
  */
 async function readLegacyHarnessFile(project: Project, fresh: boolean): Promise<LegacyHarnessFile | null> {
 	const file = harnessTasksFile(project);
-	const { hit, stat: st } = await cacheLookup(tasksCache, file);
+	const { hit, stat: st } = await cacheLookup(legacyHarnessCache, file);
 	if (hit && !fresh) return { records: hit as LegacyHarnessRecord[], needsEnvelope: false };
 	if (!st) return null;
 	try {
 		const legacy = parseLegacyHarnessFile(await readFile(file, "utf8"));
-		tasksCache.set(file, { ...st, value: legacy.records.map((record) => ({ ...record })) });
+		legacyHarnessCache.set(file, { ...st, value: legacy.records.map((record) => ({ ...record })) });
 		return legacy;
 	} catch (err) {
 		// Never imported, never rewritten: the file stays as it is for the user to repair.
@@ -942,7 +929,7 @@ async function stampLegacyHarnessRecords(project: Project, ids: readonly string[
 	const at = new Date().toISOString();
 	const stamped = records.map((record) => (stamp.has(record.id) && !record.importedAt ? { ...record, importedAt: at } : record));
 	await atomicWriteFile(file, JSON.stringify({ importedInto: LEGACY_HARNESS_IMPORTED_INTO, records: stamped }));
-	tasksCache.delete(file);
+	legacyHarnessCache.delete(file);
 	log.info("Imported harness tasks into tasks.json", { projectId: project.id, count: ids.length });
 }
 
@@ -977,8 +964,8 @@ async function rawLoadTasks(project: Project, options?: { strict?: boolean; pers
 	// column" value, already produced by the backfill above) is a content-only
 	// in-place rewrite — same shape as the legacy `say` cleanup migration — that
 	// keeps the file fully loadable by older app versions. We only persist on
-	// mutator reads (persistMigrations), which run under the file lock and skip
-	// the cache, so pure reads never transform cached values; the renderer falls
+	// mutator reads (persistMigrations), which run under the file lock, so pure
+	// reads never transform a value; the renderer falls
 	// back defensively regardless. Guarded on a real customColumns array so a
 	// partially-built project object can never wipe valid assignments.
 	if (options?.persistMigrations && Array.isArray(project.customColumns)) {
@@ -1022,8 +1009,7 @@ async function rawSaveTasks(
 	// Compact, not pretty-printed: indentation alone was 3.5 MB of the largest
 	// 13.9 MB file. JSON.parse is indifferent to it, so every older app version
 	// reads the file exactly as before.
-	await atomicWriteFile(file, JSON.stringify(split.tasks));
-	tasksCache.delete(file);
+	await writeBoard(file, split.tasks, normalizeTasks);
 	// Publish under the same board lock. A crash or older writer leaves a stale
 	// index that readers reject by file identity.
 	try {
@@ -1294,7 +1280,7 @@ export async function addTask(
 		// Full Disk Access / sandbox loss mid-write, or another running app instance
 		// clobbering the file. Without this guard the CLI prints "Created task <id>"
 		// (consuming a seq) for a task that is never queryable, which an agent then
-		// trusts. Re-read fresh from disk (strict bypasses the cache) and fail loudly
+		// trusts. Read the file back (strict compares its bytes with what we wrote) and fail loudly
 		// instead of returning a ghost task. See decision 082.
 		const persisted = await rawLoadTasks(project, { strict: true });
 		if (!persisted.some((t) => t.id === task.id)) {
