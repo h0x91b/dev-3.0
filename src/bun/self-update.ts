@@ -28,6 +28,7 @@ import {
 	type InstallMethod,
 	type UpdatePlan,
 } from "../shared/self-update";
+import { HTTP_REQUEST_LIMIT, HTTP_REQUEST_LIMIT_ENV } from "../shared/http-request-limit";
 import type { UpdateChannel } from "../shared/update-channel";
 import { DEV3_HOME } from "./paths";
 import { REMOTE_LOG_FILE, REMOTE_ROLLBACK_DIR, readRemoteState, writeRemoteState } from "./remote-state";
@@ -938,7 +939,7 @@ export function spawnDetached(bin: string, args: string[], env: Record<string, s
 	const inherited: Record<string, string> = {};
 	if (process.env[VIEWS_DIR_AUTO_ENV] && !env.DEV3_VIEWS_DIR) inherited.DEV3_VIEWS_DIR = "";
 	const proc = spawn([bin, ...args], {
-		env: { ...process.env, ...inherited, ...env, [VIEWS_DIR_AUTO_ENV]: "", DEV3_REMOTE_LOG_FILE: logFile },
+		env: { ...process.env, ...inherited, ...env, [VIEWS_DIR_AUTO_ENV]: "", DEV3_REMOTE_LOG_FILE: logFile, [HTTP_REQUEST_LIMIT_ENV]: String(HTTP_REQUEST_LIMIT) },
 		stdout: logFd as never,
 		stderr: logFd as never,
 		stdin: "ignore",

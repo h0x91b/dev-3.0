@@ -62,6 +62,7 @@ import { resolveUserHome } from "../shared/user-home";
 import { normalizeEnvPath } from "../shared/env-path";
 import { applyFullShellEnvToProcess, getShellRcFiles, getUserShell, resolveShellEnv } from "./shell-env";
 import { resetEnvFromDev3Pane } from "./pane-launch-env";
+import { takeHttpRequestLimit } from "../shared/http-request-limit";
 import { startSocketServer, stopSocketServer } from "./cli-socket-server";
 import { startRemoteAccessServerGuarded, setRemoteAccessStatusHook } from "./remote-access-server";
 import { writeSystemClipboard } from "./system-clipboard";
@@ -135,6 +136,9 @@ let lastBuildTime = BUILD_TIME;
 log.info(`=== dev-3.0 starting [${lastBuildTime}] ===`);
 log.info("All data at", { dir: DEV3_HOME });
 log.info("Log files", { dir: getLogPath() });
+
+const httpRequestLimit = takeHttpRequestLimit(process.env);
+log.info("HTTP requests at once", { limit: httpRequestLimit });
 
 // First: before skills install into the Claude config dir, any tmux server start, or any env read.
 {
@@ -525,7 +529,7 @@ const readiness = createRendererReadinessWatchdog({
 		// genuinely usable, so this is where the automated packaged-build proof
 		// gets its marker, carrying the measurement the budget is set against.
 		// No-op without DEV3_READY_MARKER_FILE.
-		writeAppReadyMarker(APP_VERSION, elapsedMs);
+		writeAppReadyMarker(APP_VERSION, elapsedMs, httpRequestLimit);
 	},
 	onTimeout: (timeoutMs) => failDesktopLaunch(timeoutMs),
 });

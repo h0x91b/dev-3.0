@@ -57,7 +57,7 @@ describe("build plans", () => {
 
 describe("app ready marker", () => {
 	it("describes the running process, recording an unmeasured renderer as null rather than a fake zero", () => {
-		const marker = buildAppReadyMarker("9.9.9", 1234, new Date("2026-07-25T10:00:00.000Z"));
+		const marker = buildAppReadyMarker("9.9.9", 1234, 2048, new Date("2026-07-25T10:00:00.000Z"));
 		expect(marker).toEqual({
 			ready: true,
 			pid: process.pid,
@@ -65,15 +65,16 @@ describe("app ready marker", () => {
 			platform: process.platform,
 			startedAt: "2026-07-25T10:00:00.000Z",
 			rendererReadyMs: 1234,
+			httpRequestLimit: 2048,
 		});
-		expect(buildAppReadyMarker("9.9.9", null).rendererReadyMs).toBeNull();
+		expect(buildAppReadyMarker("9.9.9", null, 2048).rendererReadyMs).toBeNull();
 	});
 
 	it("writes atomically and leaves no temp file behind", () => {
 		const dir = mkdtempSync(join(tmpdir(), "dev3-ready-marker-"));
 		try {
 			const markerPath = join(dir, "nested", "app-ready.json");
-			const written = writeAppReadyMarker("1.2.3", 900, markerPath);
+			const written = writeAppReadyMarker("1.2.3", 900, 2048, markerPath);
 			expect(written?.version).toBe("1.2.3");
 			expect(JSON.parse(readFileSync(markerPath, "utf8"))).toEqual(written);
 			expect(readdirSync(join(dir, "nested"))).toEqual(["app-ready.json"]);
@@ -83,9 +84,9 @@ describe("app ready marker", () => {
 	});
 
 	it("is a no-op without a marker path and never throws on a bad one", () => {
-		expect(writeAppReadyMarker("1.2.3", 900, undefined)).toBeNull();
-		expect(writeAppReadyMarker("1.2.3", 900, "")).toBeNull();
-		expect(writeAppReadyMarker("1.2.3", 900, join(tmpdir(), "dev3-missing\0path", "marker.json"))).toBeNull();
+		expect(writeAppReadyMarker("1.2.3", 900, 2048, undefined)).toBeNull();
+		expect(writeAppReadyMarker("1.2.3", 900, 2048, "")).toBeNull();
+		expect(writeAppReadyMarker("1.2.3", 900, 2048, join(tmpdir(), "dev3-missing\0path", "marker.json"))).toBeNull();
 	});
 
 	it("accepts only a complete Windows marker for the expected version", () => {
@@ -96,6 +97,7 @@ describe("app ready marker", () => {
 			platform: "win32",
 			startedAt: "now",
 			rendererReadyMs: 1500,
+			httpRequestLimit: 256,
 		};
 		expect(isUsableReadyMarker(good, "1.2.3")).toBe(true);
 		expect(isUsableReadyMarker(good, "1.2.4")).toBe(false);
@@ -108,6 +110,7 @@ describe("app ready marker", () => {
 		// not proof of a watched launch.
 		expect(isUsableReadyMarker({ ...good, rendererReadyMs: null }, "1.2.3")).toBe(false);
 		expect(isUsableReadyMarker({ ...good, rendererReadyMs: -1 }, "1.2.3")).toBe(false);
+		expect(isUsableReadyMarker({ ...good, httpRequestLimit: undefined }, "1.2.3")).toBe(false);
 	});
 });
 

@@ -9,6 +9,8 @@ import { sendRequest } from "../socket-client";
 import { installRemoteService, parseHostFlag, uninstallRemoteService } from "./remote-service";
 import { STATIC_CODE_PUBLIC_TUNNEL_WARNING, shouldWarnAboutPublicTunnel } from "../remote-static-code-notice";
 import { CLI_EXIT_CODE_APP_NOT_RUNNING } from "../../shared/cli-exit-codes";
+import { HTTP_REQUEST_LIMIT, HTTP_REQUEST_LIMIT_ENV } from "../../shared/http-request-limit";
+import { restartWithHttpRequestLimit } from "../http-request-limit";
 import { CARD_MOVE_WAIT_MS } from "../../shared/card-move-wait";
 import { readLogTail } from "../log-tail";
 import { defaultLaunchShellPath, powerShellQuote } from "../../shared/platform-launch";
@@ -426,6 +428,8 @@ async function startRemote(args: ParsedArgs): Promise<void> {
 		return;
 	}
 
+	restartWithHttpRequestLimit([...process.execArgv, ...computeDetachedChildArgs(process.argv, process.execPath)]);
+
 	// Foreground: boot the headless server IN-PROCESS (single-binary model, #744).
 	// `dev3` and the old standalone `dev3-server` are one binary now; the server
 	// lives behind this dynamic import so it stays out of the CLI's static startup
@@ -483,7 +487,11 @@ async function startDetached(): Promise<void> {
 		// — lives in computeDetachedChildArgs so it can be unit-tested for both the
 		// `bun run` (dev) and compiled-binary (prod) argv shapes.
 		const childArgs = computeDetachedChildArgs(process.argv, process.execPath);
-		const childEnv: NodeJS.ProcessEnv = { ...process.env, DEV3_REMOTE_LOG_FILE: REMOTE_LOG_FILE };
+		const childEnv: NodeJS.ProcessEnv = {
+			...process.env,
+			DEV3_REMOTE_LOG_FILE: REMOTE_LOG_FILE,
+			[HTTP_REQUEST_LIMIT_ENV]: String(HTTP_REQUEST_LIMIT),
+		};
 		const child = spawn(process.execPath, childArgs, {
 			stdio: ["ignore", logFd, logFd],
 			env: childEnv,
