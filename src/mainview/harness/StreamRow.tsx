@@ -4,7 +4,7 @@ import Tooltip from "../components/Tooltip";
 import { type TranslationKey, useLocale, useT } from "../i18n";
 
 /** Who a row speaks for: the gutter names it, so a stream with no bubbles still reads as a conversation. */
-export type RowGlyph = "you" | "agent" | "coordinator" | "peer" | "dev3";
+export type RowGlyph = "you" | "agent" | "coordinator" | "peer" | "subagent" | "dev3";
 
 // Literal classes, never built from a prefix: Tailwind only generates what it reads in the source.
 // One rail column carries every row's mark; from a 40rem pane a time column sits before it (bible §12.3).
@@ -19,16 +19,18 @@ const BADGE_CLASS: Record<RowGlyph, string> = {
 	agent: "bg-role-agent/15 text-role-agent",
 	coordinator: "bg-role-coordinator/15 text-role-coordinator",
 	peer: "bg-agent/15 text-agent",
+	subagent: "bg-agent/15 text-agent",
 	dev3: "bg-fg/10 text-fg-2",
 };
 
-const SPEAKER_ICON = { you: "user", agent: "bot", coordinator: "network", peer: "users" } as const;
+const SPEAKER_ICON = { you: "user", agent: "bot", coordinator: "network", peer: "users", subagent: "bot" } as const;
 
 const BADGE_NAME: Record<RowGlyph, TranslationKey> = {
 	you: "harness.you",
 	agent: "harness.agent",
 	coordinator: "createTask.taskTypeCoordinator",
 	peer: "harness.peerAgent",
+	subagent: "harnessSubagent.kind",
 	dev3: "harness.systemName",
 };
 
@@ -58,6 +60,7 @@ const MARK: Record<RowMark, { icon: Parameters<typeof HarnessIcon>[0]["name"]; t
 	actions: { icon: "terminal", tone: "bg-success/15 text-success", name: "harness.timelineActions" },
 	coordinator: { icon: "network", tone: "bg-role-coordinator/15 text-role-coordinator", name: "createTask.taskTypeCoordinator" },
 	peer: { icon: "users", tone: "bg-agent/15 text-agent", name: "harness.peerAgent" },
+	subagent: { icon: "bot", tone: "bg-agent/15 text-agent", name: "harnessSubagent.kind" },
 	dev3: { icon: "bell", tone: "bg-fg/10 text-fg-2", name: "harness.systemName" },
 };
 

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { render, waitFor } from "@testing-library/react";
 import { I18nProvider } from "../../../i18n";
 import { HarnessReplyMarkdown } from "../markdown";
@@ -18,7 +20,25 @@ function cells(container: HTMLElement) {
 		[block.dataset.replyCell, block.style.getPropertyValue("--reply-row")]);
 }
 
+// happy-dom applies no stylesheet, so the test runs the stylesheet's own selector against the rendered reply.
+// It gets `:is()` with combinators wrong, so the nested `&` is expanded to one selector per parent.
+const css = readFileSync(join(__dirname, "../reply-layout.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+function tableFloorSelector() {
+	// Only whole rules are skipped, so the match leaves neither the container nor the block that holds `& > *`.
+	const rule = /@container harness-chat \(min-width: 100rem\) \{(?:[^{}]*\{(?:[^{}]|\{[^{}]*\})*\})*?([^{}]+)\{\s*& > \* \{[^{}]*min-width:\s*0;[^{}]*\}(?:\s*&[^{}]*\{[^{}]*\})*?\s*(& >[^{}]+)\{\s*min-width:\s*min\(100%,\s*48rem\);\s*\}/.exec(css);
+	if (!rule) throw new Error("no 48rem table floor in reply-layout.css");
+	const [, parents, floor] = rule;
+	return parents.split(",").map((parent) => floor.trim().replace("&", parent.trim())).join(", ");
+}
+
 describe("wide harness reply layout", () => {
+	it.each([false, true])("floors a table with prose at the reading measure, not a table of short values (streaming %s)", (streaming) => {
+		const prose = "| Name | Note |\n| --- | --- |\n| a | A sentence longer than twenty-four characters. |";
+		const { container } = render(reply(prose + "\n\n" + table, streaming));
+		const frames = container.querySelectorAll(".dev3-reply-table");
+		expect(frames).toHaveLength(2);
+		expect(Array.from(frames, (frame) => frame.matches(tableFloorSelector()))).toEqual([true, false]);
+	});
 	it.each([false, true])("pairs adjacent lists and code without moving nodes or pairing tables (streaming %s)", (streaming) => {
 		const { container } = render(reply(body, streaming));
 		expect(cells(container)).toEqual([

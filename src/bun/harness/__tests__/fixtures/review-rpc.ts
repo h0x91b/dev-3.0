@@ -5,7 +5,7 @@ import type { ConversationDeps } from "../../conversation";
 export async function reviewRpc(project: object, task: object, deps: ConversationDeps) {
 	const { mock } = await import("bun:test");
 	const boardTask = { ...task, projectId: "project", seq: 1, title: "Review", status: "in-progress", agentId: "builtin-dev3", taskType: "coordinator" };
-	mock.module("../../../pty-server", () => ({ nativePaneTerminal: assert.fail }));
+	mock.module("../../../pty-server", () => ({ nativePaneTerminal: assert.fail, getPtyPort: assert.fail }));
 	mock.module("../../../agent-prompt-native", () => ({
 		resolveNativeAgentPane: assert.fail, sendPromptToNativeAgentPane: assert.fail, sendPromptToNativePane: assert.fail,
 	}));

@@ -26,7 +26,7 @@ import * as data from "./data";
 import { createLogger } from "./logger";
 import { DEV3_HOME } from "./paths";
 import { isSameAgentProcess, readAgentProcessSignature } from "./agent-process-signature";
-import { settleAnsweredReminders } from "./reply-reminders";
+import { settleResolvedReminders } from "./reply-reminders";
 import { paneAgentProcess } from "./scheduled-message-author";
 import { taskTerminalBackendIdentity } from "./task-terminal-backend";
 
@@ -285,9 +285,9 @@ function appendOutcome(project: Project, owner: PeerOwner, status: "delivered" |
 
 async function settleLate(owner: PeerOwner, status: "delivered" | "unconfirmed" | "not-delivered", explained: string, entry?: Pending): Promise<void> {
 	appendOutcome(await data.getProject(owner.projectId), owner, status, explained);
-	await settleAnsweredReminders(owner.projectId, owner.taskId, owner.messageId, status === "delivered")
-		.catch((err) => log.warn("Could not settle the reminders a message answered", { taskId: owner.taskId.slice(0, 8), error: String(err) }));
 	if (status === "delivered") {
+		await settleResolvedReminders(owner.projectId, owner.taskId, owner.messageId)
+			.catch((err) => log.warn("Could not end the reminder a message resolves", { taskId: owner.taskId.slice(0, 8), error: String(err) }));
 		if (owner.bodyPath) await discardMessageBody(owner.bodyPath);
 		return;
 	}
@@ -339,9 +339,8 @@ async function giveUp(id: string, receipt: ClaudeInboxReceipt, owner: PeerOwner,
 		if (!readClaudeInboxReceipt(id, DEV3_HOME)) return;
 		const told = owner.gaveUp || entry?.gaveUp;
 		if (ended && !told) await settleLate(owner, "unconfirmed", "that Claude session ended with the message in its queue, so it may not have been read");
-		else if (final) await settleAnsweredReminders(owner.projectId, owner.taskId, id, false);
 		// Most such sessions are merely busy, so this one raises no badge.
-		else if (!told) appendOutcome(await data.getProject(owner.projectId), owner, "unconfirmed", "Claude had the message in its queue and has not said that it read it");
+		else if (!final && !told) appendOutcome(await data.getProject(owner.projectId), owner, "unconfirmed", "Claude had the message in its queue and has not said that it read it");
 	} catch (err) {
 		log.warn("Could not record the outcome of a message Claude never reported on", { taskId: owner.taskId.slice(0, 8), error: String(err) });
 		if (!final) return;
@@ -352,7 +351,7 @@ async function giveUp(id: string, receipt: ClaudeInboxReceipt, owner: PeerOwner,
 	dropClaudeInboxReceipt(id, DEV3_HOME);
 }
 
-/** A reply still in Claude's queue holds back the reminder it answers, unless nobody can tell what became of it. */
+/** Claude has the message and may still say it read it: a final reply then resolves its reminder late. */
 export function replyMayStillArrive(messageId: string): boolean {
 	const receipt = readClaudeInboxReceipt(messageId, DEV3_HOME);
 	return !!receipt && !(receipt.owner as PeerOwner).gaveUp;

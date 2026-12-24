@@ -4,6 +4,7 @@ import { fireScheduledLaunch } from "./rpc-handlers/task-lifecycle";
 import { createLogger } from "./logger";
 import { AgentNotInstalledError } from "./agent-launch-availability";
 import { NoEligibleAccountError } from "./account-router";
+import { Dev3LaunchAccountError } from "./dev3-launch-accounts";
 import { getPushMessage } from "./rpc-handlers/shared-pure";
 import { isHiddenHarnessTask } from "./harness-visibility";
 import { tickLaunchAfter } from "./launch-after";
@@ -93,7 +94,7 @@ async function tickProject(project: Project): Promise<void> {
 			log.error("Scheduled launch fire failed; clearing schedule", { taskId: task.id.slice(0, 8), error: String(err) });
 			try {
 				// A refusal the user can act on (a missing harness, no account Auto may use) stays on the card.
-				const refusal = err instanceof AgentNotInstalledError || err instanceof NoEligibleAccountError;
+				const refusal = err instanceof AgentNotInstalledError || err instanceof NoEligibleAccountError || err instanceof Dev3LaunchAccountError;
 				const updated = await data.updateTask(project, task.id, {
 					scheduledLaunch: null,
 					...(refusal ? { preparationError: err.message } : {}),

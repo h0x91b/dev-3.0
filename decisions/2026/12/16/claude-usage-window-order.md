@@ -1,3 +1,5 @@
+> Amended on 2026-12-23 by `decisions/2026/12/23/claude-usage-measured-per-session.md`: a drop with an unchanged deadline is accepted when the session's own history proves a new response. The rule below now applies only to readings without that proof.
+
 # Order Claude usage by reset time
 
 ## Context

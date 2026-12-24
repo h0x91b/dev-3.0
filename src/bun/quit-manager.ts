@@ -6,6 +6,8 @@
 // as confirmed and calls `Utils.quit()` again — this second pass sails through
 // the gate because the flag is now set.
 
+import { cardMovesPending, cardMovesSettled } from "./pending-card-moves";
+
 let quitConfirmed = false;
 let updateRelaunch = false;
 
@@ -21,6 +23,22 @@ export function markQuitConfirmed(reason?: "update"): void {
 
 export function isQuitConfirmed(): boolean {
 	return quitConfirmed;
+}
+
+let heldForCardMoves = false;
+
+/**
+ * Whether this quit has to be cancelled for card moves still under way; `quitAgain` runs once they landed or their time
+ * is up. Asking to quit again meanwhile goes through at once. An update's restart has already waited (restart-gate.ts).
+ */
+export function holdQuitForCardMoves(quitAgain: () => void): boolean {
+	if (heldForCardMoves || updateRelaunch || !cardMovesPending()) return false;
+	heldForCardMoves = true;
+	void cardMovesSettled().then(() => {
+		quitConfirmed = true;
+		quitAgain();
+	});
+	return true;
 }
 
 // Set when a quit was requested while NO window was open (app lives in the dock
@@ -90,5 +108,6 @@ export function __resetQuitConfirmedForTests(): void {
 	quitConfirmed = false;
 	updateRelaunch = false;
 	quitDialogPending = false;
+	heldForCardMoves = false;
 	cancelQuitDialogWatchdog();
 }

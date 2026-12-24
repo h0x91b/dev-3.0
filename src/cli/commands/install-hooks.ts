@@ -53,8 +53,8 @@ export async function handleInstallHooks(options: { removeCursor?: boolean } = {
 
 	const claudeSymlink = writeClaudeHooks(worktreePath).skippedSymlink;
 	const codexSymlink = writeCodexHooks(worktreePath);
-	if (!claudeSymlink) excludeTaskClaudeSettings(worktreePath);
-	if (!codexSymlink) excludeTaskCodexHooks(worktreePath);
+	if (!claudeSymlink) await excludeTaskClaudeSettings(worktreePath);
+	if (!codexSymlink) await excludeTaskCodexHooks(worktreePath);
 	const ompExtensionPath = writeOmpStatusExtension();
 	const piExtensionPath = writePiStatusExtension();
 	const cursorHooks = await writeCursorHooks();

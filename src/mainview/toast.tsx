@@ -1,9 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import Tooltip from "./components/Tooltip";
 import { useNarrowViewport } from "./hooks/useNarrowViewport";
 import { useT } from "./i18n";
 import type { TranslationKey } from "./i18n";
+import { isPopupOpen, watchPopups } from "./popup-presence";
 import { clearanceListeners, clearanceNodes } from "./toast-clearance";
+import { useToastPlacement } from "./toast-placement";
 import { Z_LAYER } from "./z-layers";
 
 /**
@@ -97,6 +99,7 @@ export interface ToastEntry extends ToastOrigin, ToastDestinations {
 	earlier?: ToastBurstPair[];
 	quietWhileTaskInView?: boolean;
 	skipOverflowBell?: boolean;
+	background?: boolean;
 }
 
 export interface ToastOpts extends ToastOrigin, ToastDestinations {
@@ -110,6 +113,11 @@ export interface ToastOpts extends ToastOrigin, ToastDestinations {
 	quietWhileTaskInView?: boolean;
 	/** No bell when evicted: the caller raises its own. */
 	skipOverflowBell?: boolean;
+	/**
+	 * News the user did not just ask for (an agent, a push, a watcher), errors included. It waits
+	 * while a popup or a viewer is open. Leave it unset for the result of the user's own action.
+	 */
+	background?: boolean;
 }
 
 /** Compact source line for a task-scoped toast, e.g. "#804 · dev-3.0 · Task title". */
@@ -170,6 +178,18 @@ interface RenderedToast {
 	slotId: number;
 	/** Agent messages this toast replaced since its slot was last empty; gone with the slot. */
 	earlier?: ToastBurstPair[];
+	/** How many times the same sender raised the same message; unset for once. */
+	repeats?: number;
+	/** What a "5 new notifications" summary stands for. */
+	held?: HeldToast[];
+}
+
+/** A background toast waiting for the popup over it to close. */
+interface HeldToast {
+	view: RenderedToast;
+	remainingMs: number;
+	/** It was already on screen when the popup opened. */
+	seen: boolean;
 }
 
 const listeners = new Set<Listener>();
@@ -199,10 +219,32 @@ const MAX_VISIBLE_AGENT_TOASTS = 1;
 const MAX_PENDING_ENTRIES = 5;
 const NARROW_MAX_VISIBLE_TOASTS = 1;
 const NARROW_VIEWPORT_PX = 768;
+/** A popup that hands over to the next one leaves a gap; held toasts sit it out. */
+const POPUP_CLOSE_SETTLE_MS = 300;
+/** A menu opened and closed this fast puts the toasts it hid back as they were. */
+const BRIEF_POPUP_MS = 5_000;
+/** How many held toasts one click on their summary brings back; older ones stay in the logs. */
+const MAX_REOPENED_TOASTS = 10;
 
 /** Agent messages stay in the agent-traffic log and a `skipOverflowBell` toast has its own, so neither earns one here. */
 function bellsOnOverflow(entry: ToastEntry): boolean {
 	return !!entry.taskId && entry.variant !== "agent" && !entry.skipOverflowBell;
+}
+
+/** Same sender, same message. Agent messages have their own slot and count. */
+function repeatKey({ entry, context }: RenderedToast): string | null {
+	if (entry.variant === "agent") return null;
+	return [entry.variant, entry.taskId, entry.projectId, context, entry.message].join("\0");
+}
+
+function findRepeated<T>(items: readonly T[], view: RenderedToast, read: (item: T) => RenderedToast): T | undefined {
+	const key = repeatKey(view);
+	return key === null ? undefined : items.find((item) => !read(item).held && repeatKey(read(item)) === key);
+}
+
+/** How many events one card stands for. */
+function eventCount(view: RenderedToast): number {
+	return burstSize(view.earlier) + (view.repeats ?? 1);
 }
 
 /** Oldest agent toasts that must go so the incoming one fits its per-variant cap. */
@@ -275,6 +317,7 @@ function emit(message: string, variant: ToastVariant, opts?: ToastOpts): void {
 		privateText: opts?.privateText,
 		quietWhileTaskInView: opts?.quietWhileTaskInView,
 		skipOverflowBell: opts?.skipOverflowBell,
+		background: opts?.background,
 	};
 	// Queue while immersive fullscreen suppresses toasts, and also while no host is
 	// subscribed yet: `ToastHost` subscribes from a passive effect, so a toast raised
@@ -436,6 +479,20 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 	const resolveOriginRef = useRef(resolveOrigin);
 	const isTaskInViewRef = useRef(isTaskInView);
 	const maxVisibleToastsRef = useRef(maxVisibleToasts);
+	const heldRef = useRef<HeldToast[]>([]);
+	const popupOpenRef = useRef(false);
+	const popupSinceRef = useRef(0);
+	const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const pinnedRef = useRef<HTMLDivElement | null>(null);
+	const setPinnedNode = useCallback((node: HTMLDivElement | null) => {
+		pinnedRef.current = node;
+		setPinnedSlot(node);
+	}, []);
+	const transientRef = useRef<HTMLDivElement>(null);
+	const [popupOpen, setPopupOpen] = useState(false);
+	const [holding, setHolding] = useState(false);
+	const [pinnedFilled, setPinnedFilled] = useState(false);
+	const placement = useToastPlacement(transientRef, popupOpen && toasts.length > 0, toasts);
 	tRef.current = t;
 	overflowHandlerRef.current = onTaskOverflow;
 	resolveOriginRef.current = resolveOrigin;
@@ -503,6 +560,158 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 		});
 		if (next.some((view, index) => view !== toastsRef.current[index])) publish(next);
 	}
+
+	/** Puts a card on screen, in the place of `replacing` when it continues that one. */
+	function show(view: RenderedToast, remainingMs: number, replacing?: RenderedToast): void {
+		const { entry } = view;
+		runtimesRef.current.set(entry.id, {
+			remainingMs: Math.max(0, remainingMs),
+			startedAtMs: null,
+			timeoutId: null,
+			hovered: false,
+			focused: false,
+		});
+		const incoming = { ...view, paused: !activeRef.current };
+		const previous = toastsRef.current.map((shown) => (shown === replacing ? incoming : shown));
+		const evictedCount = replacing ? 0 : Math.max(0, previous.length - maxVisibleToastsRef.current + 1);
+		const evicted = previous.slice(0, evictedCount);
+		evicted.forEach(({ entry: evictedEntry }) => clearRuntime(evictedEntry.id));
+		publish(replacing ? previous : [...previous.slice(evictedCount), incoming]);
+		for (const { entry: evictedEntry } of evicted) {
+			if (bellsOnOverflow(evictedEntry)) overflowHandlerRef.current?.(evictedEntry);
+		}
+		startRuntime(entry.id);
+	}
+
+	/** Several cards at once, past the capacity: only for toasts the user has seen or asked back. */
+	function putBack(items: HeldToast[]): void {
+		for (const { view, remainingMs } of items) {
+			runtimesRef.current.set(view.entry.id, {
+				remainingMs, startedAtMs: null, timeoutId: null, hovered: false, focused: false,
+			});
+		}
+		publish([...items.map(({ view }) => ({ ...view, paused: !activeRef.current })), ...toastsRef.current]);
+		for (const { view } of items) startRuntime(view.entry.id);
+	}
+
+	function hold(view: RenderedToast): void {
+		const repeated = findRepeated(heldRef.current, view, (item) => item.view);
+		const next = repeated ? { ...view, repeats: eventCount(repeated.view) + 1 } : view;
+		heldRef.current = [
+			...heldRef.current.filter((item) => item !== repeated),
+			{ view: next, remainingMs: view.entry.durationMs, seen: false },
+		];
+		setHolding(true);
+	}
+
+	/** Background cards already on screen leave it when a popup opens over them. */
+	function holdShown(): void {
+		const shown = toastsRef.current.filter(({ entry }) => entry.background);
+		if (!shown.length) return;
+		for (const view of shown) {
+			pauseRuntime(view.entry.id);
+			const remainingMs = runtimesRef.current.get(view.entry.id)?.remainingMs ?? view.entry.durationMs;
+			clearRuntime(view.entry.id);
+			heldRef.current.push({ view, remainingMs, seen: true });
+		}
+		publish(toastsRef.current.filter((view) => !shown.includes(view)));
+		setHolding(true);
+	}
+
+	/** The popup is gone: one card for everything that waited, never the pile itself. */
+	function releaseHeld(): void {
+		const waited = heldRef.current;
+		heldRef.current = [];
+		setHolding(false);
+		if (!waited.length) return;
+		if (waited.every((item) => item.seen) && Date.now() - popupSinceRef.current < BRIEF_POPUP_MS) {
+			putBack(waited);
+			return;
+		}
+		const items = waited.flatMap((item) => item.view.held ?? [item]);
+		if (items.length === 1) {
+			show(items[0]!.view, items[0]!.remainingMs);
+			return;
+		}
+		for (const { view } of items) {
+			if (bellsOnOverflow(view.entry)) overflowHandlerRef.current?.(view.entry);
+		}
+		const t = tRef.current;
+		const count = items.reduce((sum, { view }) => sum + eventCount(view), 0);
+		const failed = items.some(({ view }) => view.entry.variant === "error");
+		const sticky = (item: HeldToast) => !Number.isFinite(item.view.entry.durationMs);
+		const id = ++counter;
+		const reopen = () => {
+			const waiting = items.filter(sticky);
+			const recent = items.filter((item) => !sticky(item)).slice(-Math.max(1, MAX_REOPENED_TOASTS - waiting.length));
+			putBack([...waiting, ...recent].map((item) => ({ ...item, remainingMs: item.view.entry.durationMs })));
+		};
+		show({
+			entry: {
+				id,
+				message: t.plural(failed ? "toast.heldSummaryErrors" : "toast.heldSummary", count),
+				variant: failed ? "error" : "info",
+				// It stands in for a toast that waits for the user, so it waits too.
+				durationMs: items.some(sticky) ? Number.POSITIVE_INFINITY : DEFAULT_DURATION_MS,
+				actions: [{ label: t("toast.heldShow"), onClick: reopen }],
+				clickLabel: t("toast.heldShow"),
+				background: true,
+			},
+			paused: false,
+			onClick: reopen,
+			slotId: id,
+			held: items,
+		}, items.some(sticky) ? Number.POSITIVE_INFINITY : DEFAULT_DURATION_MS);
+	}
+
+	function clearSettleTimer(): void {
+		if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+		settleTimerRef.current = null;
+	}
+
+	function syncPopup(): void {
+		if (isPopupOpen()) {
+			clearSettleTimer();
+			if (!popupOpenRef.current) {
+				popupOpenRef.current = true;
+				popupSinceRef.current = Date.now();
+				setPopupOpen(true);
+			}
+			holdShown();
+			return;
+		}
+		if (!popupOpenRef.current || settleTimerRef.current) return;
+		settleTimerRef.current = setTimeout(() => {
+			settleTimerRef.current = null;
+			if (isPopupOpen()) return;
+			popupOpenRef.current = false;
+			setPopupOpen(false);
+			releaseHeld();
+		}, POPUP_CLOSE_SETTLE_MS);
+	}
+
+	const watching = toasts.length > 0 || holding || pinnedFilled;
+	useEffect(() => {
+		if (!watching) return;
+		syncPopup();
+		const stop = watchPopups(syncPopup);
+		return () => {
+			stop();
+			clearSettleTimer();
+			popupOpenRef.current = false;
+			setPopupOpen(false);
+		};
+	}, [watching]);
+
+	useEffect(() => {
+		const slot = pinnedRef.current;
+		if (!slot) return;
+		const read = () => setPinnedFilled(slot.childElementCount > 0);
+		read();
+		const observer = new MutationObserver(read);
+		observer.observe(slot, { childList: true });
+		return () => observer.disconnect();
+	}, []);
 
 	/**
 	 * Explicit user dismissal of the whole stack. Deliberately does NOT run
@@ -582,15 +791,6 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 				entry.quietWhileTaskInView && entry.taskId && rendererIsActive()
 				&& isTaskInViewRef.current?.(entry.taskId)
 			) return;
-			const runtime: ToastRuntime = {
-				remainingMs: Math.max(0, entry.durationMs),
-				startedAtMs: null,
-				timeoutId: null,
-				hovered: false,
-				focused: false,
-			};
-			runtimesRef.current.set(entry.id, runtime);
-
 			// Resolve the origin ONCE, here — not per render. The resolver reads the
 			// current project's tasks, so a toast still on screen after the user
 			// navigated away would otherwise silently lose its source line and its
@@ -601,43 +801,52 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 			const area = entry.source ? tRef.current(`toast.source.${entry.source}` as TranslationKey) : undefined;
 			const resolvedContext = joinContext(resolved?.context ?? area, entry.contextDetail);
 
+			const view: RenderedToast = {
+				entry,
+				paused: false,
+				// Whatever the call site passed explicitly always wins — a toast about
+				// a shared image opens the lightbox, not the task.
+				context: entry.context ?? resolvedContext,
+				onClick: entry.onClick ?? resolved?.onClick,
+				slotId: entry.id,
+				earlier: entry.earlier,
+			};
+			syncPopup();
+			if (entry.background && popupOpenRef.current) {
+				hold(view);
+				return;
+			}
+
 			const superseded = supersededAgentToasts(toastsRef.current, entry);
 			superseded.forEach(({ entry: supersededEntry }) => clearRuntime(supersededEntry.id));
 			// A newer agent message takes its predecessor's slot instead of joining the
 			// bottom: removing it there slid the toast below up under a pointer aimed at
 			// the agent toast, and the click opened that one (an artifact, typically).
 			const replacing = superseded[superseded.length - 1];
-			const incoming: RenderedToast = {
-				entry,
-				paused: !activeRef.current,
-				// Whatever the call site passed explicitly always wins — a toast about
-				// a shared image opens the lightbox, not the task.
-				context: entry.context ?? resolvedContext,
-				onClick: entry.onClick ?? resolved?.onClick,
-				slotId: replacing?.slotId ?? entry.id,
-				earlier: replacing ? coverBurst(entry.earlier, replacing.entry, replacing.earlier) : entry.earlier,
-			};
-			const previous = toastsRef.current
-				.filter((view) => view === replacing || !superseded.includes(view))
-				.map((view) => (view === replacing ? incoming : view));
-			const capacity = maxVisibleToastsRef.current;
-			const evictedCount = replacing ? 0 : Math.max(0, previous.length - capacity + 1);
-			const evicted = previous.slice(0, evictedCount);
-			evicted.forEach(({ entry: evictedEntry }) => clearRuntime(evictedEntry.id));
-			const next = replacing ? previous : [...previous.slice(evictedCount), incoming];
-			publish(next);
-
-			for (const { entry: evictedEntry } of evicted) {
-				if (bellsOnOverflow(evictedEntry)) overflowHandlerRef.current?.(evictedEntry);
+			if (replacing) {
+				toastsRef.current = toastsRef.current.filter((shown) => shown === replacing || !superseded.includes(shown));
+				const earlier = superseded.reduceRight<ToastBurstPair[] | undefined>(
+					(sum, shown) => coverBurst(sum, shown.entry, shown.earlier), entry.earlier,
+				);
+				show({ ...view, slotId: replacing.slotId, earlier }, entry.durationMs, replacing);
+				return;
 			}
-			startRuntime(entry.id);
+			const repeated = findRepeated(toastsRef.current, view, (shown) => shown);
+			if (repeated) {
+				clearRuntime(repeated.entry.id);
+				show({ ...view, slotId: repeated.slotId, repeats: eventCount(repeated) + 1 }, entry.durationMs, repeated);
+				return;
+			}
+			show(view, entry.durationMs);
 		};
 		listeners.add(listener);
 		flushPendingEntries();
 		return () => {
 			listeners.delete(listener);
 			for (const id of runtimesRef.current.keys()) clearRuntime(id);
+			clearSettleTimer();
 			toastsRef.current = [];
+			heldRef.current = [];
 		};
 	}, []);
 
@@ -650,15 +859,23 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 		<div
 			data-toast-stack=""
 			className="fixed right-0 flex flex-col gap-5 overflow-y-auto overflow-x-hidden overscroll-contain px-4 pt-2 pb-4 pointer-events-none"
-			style={{ top: stackTop, maxHeight: `calc(100dvh - ${stackTop}px)`, zIndex: Z_LAYER.toast }}
+			data-over-popup={placement ? "true" : undefined}
+			// Over a popup the box hugs its cards, so its padding stands outside the chosen spot.
+			style={placement
+				? { left: placement.left - 16, right: "auto", top: placement.top - 8, zIndex: Z_LAYER.toast }
+				: { top: stackTop, maxHeight: `calc(100dvh - ${stackTop}px)`, zIndex: Z_LAYER.toast }}
 		>
 			{/* Pinned above the transient pile, separated by twice the intra-group gap so
 			    the two read as "a decision waiting for you" and "things that just
 			    happened" rather than one undifferentiated column. */}
-			<div ref={setPinnedSlot} className="flex flex-col gap-2.5 empty:hidden" />
+			<div
+				ref={setPinnedNode}
+				// The update prompt is news too: it steps aside, mounted, until the popup closes.
+				className={`flex flex-col gap-2.5 empty:hidden ${popupOpen ? "hidden" : ""}`}
+			/>
 			{toasts.length > 0 && (
-			<div className="flex flex-col gap-2.5">
-			{toasts.map(({ entry, paused, context, onClick, slotId, earlier }) => {
+			<div ref={transientRef} className="flex flex-col gap-2.5">
+			{toasts.map(({ entry, paused, context, onClick, slotId, earlier, repeats }) => {
 				const covered = burstSize(earlier);
 				return (
 					// The slot outlives each replacing card, so the deck behind a burst
@@ -671,6 +888,7 @@ export function ToastHost({ onTaskOverflow, resolveOrigin, isTaskInView }: Toast
 							context={context}
 							onClick={onClick}
 							earlier={earlier}
+							repeats={repeats}
 							dismissLabel={covered > 0 ? t.plural("toast.agent.dismissBurst", covered + 1) : t("toast.dismiss")}
 							paused={paused}
 							onDismiss={removeToast}
@@ -745,6 +963,8 @@ interface ToastCardProps {
 	onClick?: () => void;
 	/** Agent messages this card's slot replaced (see {@link RenderedToast.earlier}). */
 	earlier?: ToastBurstPair[];
+	/** See {@link RenderedToast.repeats}. */
+	repeats?: number;
 	dismissLabel: string;
 	paused: boolean;
 	onDismiss: (id: number) => void;
@@ -757,7 +977,7 @@ interface ToastCardProps {
  * right edge is the natural discard gesture. The visible X button and click
  * navigation still work; a completed drag suppresses the click that follows it.
  */
-function ToastCard({ entry, context, onClick, earlier, dismissLabel, paused, onDismiss, onInteraction }: ToastCardProps) {
+function ToastCard({ entry, context, onClick, earlier, repeats = 1, dismissLabel, paused, onDismiss, onInteraction }: ToastCardProps) {
 	const t = useT();
 	const v = VARIANT[entry.variant];
 	const covered = burstSize(earlier);
@@ -865,7 +1085,7 @@ function ToastCard({ entry, context, onClick, earlier, dismissLabel, paused, onD
 			ref={rootRef}
 			// A burst continues in place: the full slide from off-screen on every message
 			// of a twenty-message burst is noise, so only the first one makes the entrance.
-			className={`pointer-events-auto relative ${covered > 0 ? "toast-burst-in" : "animate-slide-in-right"}`}
+			className={`pointer-events-auto relative ${covered > 0 || repeats > 1 ? "toast-burst-in" : "animate-slide-in-right"}`}
 			// Stays "alert" for continuations too: a freshly mounted polite region is
 			// often not announced at all, and every message mounts a new card.
 			role="alert"
@@ -905,6 +1125,7 @@ function ToastCard({ entry, context, onClick, earlier, dismissLabel, paused, onD
 							{t.plural("toast.agent.burstSummary", covered + 1, { pairs: burstPairs.join(", ") })}
 						</span>
 					)}
+					{repeats > 1 && <span className="sr-only">{t.plural("toast.repeated", repeats)}</span>}
 					{entry.content ?? (<>
 					{entry.contextParts ? (
 						<ToastContextLinks
@@ -987,6 +1208,15 @@ function ToastCard({ entry, context, onClick, earlier, dismissLabel, paused, onD
 					/>
 				)}
 			</div>
+			{repeats > 1 && (
+				<span
+					data-toast-repeat-count
+					aria-hidden="true"
+					className="absolute -bottom-[9px] right-4 z-10 inline-flex h-[18px] items-center rounded-full bg-overlay px-1.5 text-micro font-semibold tabular-nums text-fg-2 shadow-md ring-1 ring-inset ring-edge-active"
+				>
+					×{repeats}
+				</span>
+			)}
 			{/* Hangs on the deck's bottom edge, half into the stack gap, so the count
 			    costs the card no width and the column no height. Inside the card's root
 			    so hovering it keeps the timer paused. */}

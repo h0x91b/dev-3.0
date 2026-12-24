@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task, TaskStatus } from "../../shared/types";
 
 vi.mock("electrobun/bun", () => ({ Utils: {}, PATHS: {}, Updater: {}, BrowserWindow: class {}, default: {} }));
@@ -19,7 +19,6 @@ import { harnessConversationKey } from "../../shared/harness-chats";
 import { appendLedger, harnessSessionId, readLedger } from "../harness/ledger";
 import {
 	_setHarnessConversationDeps,
-	dev3LaunchModels,
 	enqueueHarnessPrompt,
 	harnessConversationHandlers,
 	harnessTaskTakesMessages,
@@ -38,6 +37,9 @@ const project = { id: "p1", path: "/projects/app" };
 const harness = (over: Partial<Task> = {}) =>
 	({ id: "t1", projectId: "p1", agentId: "builtin-dev3", status: "in-progress", worktreePath: "/wt/t1", ...over }) as Task;
 let dev3Home: string;
+
+// Sending loads the subagent routing without waiting for it: a file that ends first tears that import down half way.
+afterAll(() => vi.dynamicImportSettled());
 
 beforeEach(() => {
 	dev3Home = mkdtempSync(join(tmpdir(), "harness-inbox-rpc-"));
@@ -238,59 +240,5 @@ describe("waking a harness task (review 2575 W2)", () => {
 		wakeHarnessTask({ projectId: "p1", taskId: "t1" });
 		await vi.waitFor(() => expect(prompts).toEqual(["queued while it slept"]));
 		await expect(enqueueHarnessPrompt(harness(), "after the wake")).resolves.toMatchObject({ id: expect.any(String) });
-	});
-});
-
-describe("the Launch dialog's dev3 Model column", () => {
-	const models = [
-		{ provider: "openai-codex", id: "gpt-6.1-sol", name: "GPT-6.1 Sol" },
-		{ provider: "anthropic", id: "claude-opus-5-5", name: "Opus 5.5", thinkingLevels: ["off", "low", "high"] },
-		{ provider: "openrouter", id: "meta/llama-5", name: "Llama 5" },
-	];
-	const listedFor: string[] = [];
-	function setDeps(over: Parameters<typeof _setHarnessConversationDeps>[0] = {}) {
-		listedFor.length = 0;
-		_setHarnessConversationDeps({
-			dev3Home,
-			harnessAccounts: async () => ({ accounts: [{ id: "a0", label: "Off", email: null, signedIn: false }, { id: "a1", label: "A", email: null, signedIn: true }], activeId: null }),
-			account: async (id) => ({ id, agentDir: `/accounts/${id}` }),
-			worker: (account) => ({ models: async () => { listedFor.push(account.id); return models; } }) as unknown as HarnessAccountWorker,
-			defaultModel: () => ({ provider: "anthropic", id: "claude-opus-5-5" }),
-			...over,
-		});
-	}
-
-	it("lists the picked account's models as provider/id selectors, its startup model first", async () => {
-		setDeps();
-		const result = await dev3LaunchModels("a9");
-		expect(listedFor).toEqual(["a9"]);
-		expect(result.status).toBe("resolved");
-		const selectors = result.status === "resolved" ? result.models.map((model) => model.selector) : [];
-		expect(selectors[0]).toBe("anthropic/claude-opus-5-5");
-		expect(selectors).toContain("openrouter/meta/llama-5");
-		// The Launch dialog's Effort row offers what a reasoning model takes.
-		const listed = result.status === "resolved" ? result.models : [];
-		expect(listed.find((model) => model.id === "claude-opus-5-5")?.thinkingLevels).toEqual(["off", "low", "high"]);
-		expect(listed.find((model) => model.id === "meta/llama-5")).not.toHaveProperty("thinkingLevels");
-	});
-
-	it("reads the registry default with no account picked, else the first one signed in", async () => {
-		setDeps({ harnessAccounts: async () => ({ accounts: [{ id: "a1", label: "A", email: null, signedIn: true }, { id: "a2", label: "B", email: null, signedIn: true }], activeId: "a2" }) });
-		await dev3LaunchModels(undefined);
-		expect(listedFor).toEqual(["a2"]);
-		setDeps();
-		await dev3LaunchModels(null);
-		expect(listedFor).toEqual(["a1"]);
-	});
-
-	it("is unknown, never an empty list, when the worker fails or Own harness is off; empty with no account at all", async () => {
-		setDeps({ worker: () => ({ models: async () => { throw new Error("worker died"); } }) as unknown as HarnessAccountWorker });
-		expect(await dev3LaunchModels("a1")).toEqual({ status: "unknown" });
-		setDeps({ harnessAccounts: async () => ({ accounts: [], activeId: null }) });
-		expect(await dev3LaunchModels(undefined)).toEqual({ status: "resolved", models: [] });
-		setOwnHarnessEnabled(false);
-		setDeps();
-		expect(await dev3LaunchModels("a1")).toEqual({ status: "unknown" });
-		expect(listedFor).toEqual([]);
 	});
 });

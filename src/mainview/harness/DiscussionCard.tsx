@@ -3,6 +3,7 @@ import { type HarnessDiscussion, type HarnessDiscussionMessage, discussionNeedsR
 import { type TranslationKey, useLocale, useT } from "../i18n";
 import { HarnessReplyMarkdown } from "../components/pr-review/markdown";
 import { HarnessIcon } from "./HarnessIcon";
+import { failureText } from "./provider-failure";
 import { clockMinute, SpeakerBadge } from "./StreamRow";
 
 const FIELD_MAX_PX = 128;
@@ -65,7 +66,7 @@ function Message({ message, projectId, taskId, last, onRetry, busy }: { message:
 					<div className="mt-1.5 flex flex-wrap items-center gap-x-2 text-xs" data-testid="harness-discussion-state" data-state={message.state}>
 						<p className={`flex min-w-0 items-center gap-1.5 [overflow-wrap:anywhere] ${waits ? "text-fg-3" : "text-warning-strong"}`}>
 							{waits ? <span aria-hidden className="harness-discussion-pulse size-1.5 shrink-0 rounded-full bg-accent" /> : <HarnessIcon name="triangle-alert" className="size-3.5 shrink-0" />}
-							<span>{message.error ? t("harness.discussionFailedWhy", { error: message.error }) : t(STATE_KEY[message.state])}</span>
+							<span>{message.error ? t("harness.discussionFailedWhy", { error: failureText(t, message) ?? message.error }) : t(STATE_KEY[message.state])}</span>
 						</p>
 						{discussionNeedsRetry(message) && (
 							<button type="button" disabled={busy} onClick={onRetry} className={`${TEXT_BUTTON} -ms-2.5 text-accent hover:bg-accent/10 hover:text-accent-emphasis disabled:text-fg-muted`} data-testid="harness-discussion-retry">

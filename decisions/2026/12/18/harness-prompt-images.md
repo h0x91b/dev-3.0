@@ -2,6 +2,8 @@
 
 Superseded in part on 2026-12-21 by `decisions/2026/12/21/harness-attachment-preview-popup.md`: thumbnails open in a centred popup on every row, live and queued included, no longer as a dock tab.
 
+Superseded in part on 2026-12-23 by `decisions/2026/12/23/harness-images-beside-session.md`: images no longer stay in the session file as base64.
+
 ## Context
 
 Direction C's attachments slice A1: the user can attach images to a message in the dev3 harness composer. pi 1.7.0 takes them as `session.prompt(text, { images })`, resizes them, stores them as base64 inside the user message in the session JSONL, and swaps them for "(image omitted: model does not support images)" when the model's catalog `input` has no `"image"`.

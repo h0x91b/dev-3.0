@@ -1,0 +1,1 @@
+The harness contract tests leave no programs behind: a failed scenario, a setup timeout or a killed test run stops every scenario it started, and each one also ends by itself once its test run is gone. One such leftover had burned a CPU core for an hour.

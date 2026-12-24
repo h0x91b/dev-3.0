@@ -94,7 +94,9 @@ describe("dev3 tasks in tasks.json (dev3-harness-is-a-launch-variant)", () => {
 		const fresh = await data.addTask(project, "native", "todo", extras);
 		const ask = await data.addTask(project, "ask", "todo", { ...extras, configId: "dev3-ask-changes" });
 		const foreign = await data.addTask(project, "foreign", "todo", { ...extras, foreignCode: true });
-		expect([fresh.configId, ask.configId, foreign.configId]).toEqual(["dev3-never-ask", "dev3-ask-changes", "dev3-ask-changes"]);
+		expect([fresh.configId, ask.configId, foreign.configId]).toEqual(["dev3-never-ask", "dev3-ask-changes", "dev3-never-ask"]);
+		writeFileSync(`${testHome}/settings.json`, JSON.stringify({ defaultLaunchAgentId: DEV3_AGENT_ID, defaultLaunchConfigId: "dev3-ask-changes" }));
+		expect((await data.addTask(project, "foreign", "todo", { ...extras, foreignCode: true })).configId).toBe("dev3-ask-changes");
 		expect((await data.getTask(project, fresh.id)).configId).toBe("dev3-never-ask");
 	});
 

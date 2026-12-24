@@ -7,6 +7,12 @@ Supersedes item 7's "fixed for its life" account and the "composer account switc
 Superseded in part on 2026-12-22 by `decisions/2026/12/22/composer-shift-arrows-select-text.md`: Shift+↑/↓ in the message
 box no longer steps the effort, it selects text.
 
+Superseded in part on 2026-12-23 by `decisions/2026/12/23/chat-model-first-picker.md`: the account list shows only accounts that
+serve the chosen model, and a switch never moves to the new account's default model (`planAccountSwitch` is gone).
+
+Superseded in part on 2026-12-23 by `decisions/2026/12/23/dev3-auto-account-by-usage.md`: a dev3 account resolves a stored
+model with `modelOnAccount`, not `sameModelOn`: only between ChatGPT's two keys, and only onto a subscription.
+
 ## 1. Context
 
 The user asked to drop the per-task account lock for native chats: switch between every signed-in account and any

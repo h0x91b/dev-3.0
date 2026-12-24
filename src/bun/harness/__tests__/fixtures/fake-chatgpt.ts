@@ -7,6 +7,8 @@
  */
 
 export interface ChatgptRequest {
+	/** The bearer token it came with: which account sent it. */
+	credential: string;
 	model: string;
 	input: number;
 	summary: boolean;
@@ -31,6 +33,10 @@ export interface FakeChatgpt {
 	named: boolean;
 	/** The list `GET /models` answers; null fails it. */
 	models: { slug: string; context_window: number; max_context_window?: number }[] | null;
+	/** By token, an account whose list differs from `models`. */
+	lists: Record<string, string[]>;
+	/** Answers wait for this. */
+	hold?: Promise<void>;
 	stop(): void;
 }
 
@@ -46,19 +52,24 @@ const itemText = (item: Item) => (item.type === "function_call" ? `${item.name ?
 export function startFakeChatgpt(): FakeChatgpt {
 	const requests: ChatgptRequest[] = [];
 	let answers = 0;
-	const fake: Omit<FakeChatgpt, "baseUrl" | "stop"> = { requests, limits: {}, named: true, models: [] };
+	const fake: Omit<FakeChatgpt, "baseUrl" | "stop"> = { requests, limits: {}, named: true, models: [], lists: {} };
 	const server = Bun.serve({
 		port: 0,
 		hostname: "127.0.0.1",
 		maxRequestBodySize: 64 * 1024 * 1024,
 		async fetch(req) {
 			const path = new URL(req.url).pathname;
+			const credential = req.headers.get("authorization")?.replace(/^Bearer /, "") ?? "";
 			if (req.method === "GET" && path.endsWith("/models")) {
+				const own = fake.lists[credential];
+				if (own) return Response.json({ models: own.map((slug) => ({ slug, context_window: 272_000, display_name: slug, visibility: "list", input_modalities: ["text"] })) });
 				if (!fake.models) return new Response("no", { status: 503 });
 				return Response.json({ models: fake.models.map((model) => ({ ...model, display_name: model.slug, visibility: "list", input_modalities: ["text", "image"] })) });
 			}
-			if (!path.endsWith("/responses")) return new Response("not found", { status: 404 });
-			const body = (await req.json()) as { model: string; input: Item[]; instructions?: string; tools?: unknown };
+			if (req.method !== "POST" || !path.endsWith("/responses")) return new Response("not found", { status: 404 });
+			const raw = new Uint8Array(await req.arrayBuffer());
+			// The Codex route compresses its requests.
+			const body = JSON.parse(new TextDecoder().decode(req.headers.get("content-encoding") === "zstd" ? Bun.zstdDecompressSync(raw) : raw)) as { model: string; input: Item[]; instructions?: string; tools?: unknown };
 			const texts = [body.instructions ?? "", ...body.input.map(itemText)];
 			const overcount = texts.reduce((sum, text) => sum + [...text.matchAll(/\bovercount:(\d+)/g)].reduce((each, match) => each + Number(match[1]), 0), 0);
 			const summary = texts.some((text) => text.startsWith("You are a context summarization assistant"));
@@ -66,6 +77,7 @@ export function startFakeChatgpt(): FakeChatgpt {
 			const users = body.input.filter((item) => item.role === "user").map(itemText);
 			const own = users.filter((text) => !text.startsWith("[dev3"));
 			const entry: ChatgptRequest = {
+				credential,
 				model: body.model,
 				input,
 				summary,
@@ -77,6 +89,7 @@ export function startFakeChatgpt(): FakeChatgpt {
 				cache: [{ instructions: body.instructions, tools: body.tools }, ...body.input].map((part) => Bun.hash(JSON.stringify(part)).toString(36)),
 			};
 			requests.push(entry);
+			await fake.hold;
 			const limit = fake.limits[body.model] ?? Number.POSITIVE_INFINITY;
 			if (input > limit) {
 				entry.refused = true;

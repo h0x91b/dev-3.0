@@ -66,7 +66,7 @@ export interface NativeSemanticState {
 const wasmPath = fileURLToPath(new URL("../../../node_modules/ghostty-web/dist/ghostty-vt.wasm", import.meta.url));
 const packagePath = fileURLToPath(new URL("../../../node_modules/ghostty-web/package.json", import.meta.url));
 
-const GHOSTTY_VERSION = "0.4.0-dev3.1" as const;
+const GHOSTTY_VERSION = "0.4.0-dev3.2" as const;
 // Persisted parser identity stays compatible with readers from earlier app versions.
 export const LIVE_PARSER_ID = "ghostty-web@0.4.0" as const;
 

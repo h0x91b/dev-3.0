@@ -1,0 +1,128 @@
+import { useLayoutEffect, useRef, useState } from "react";
+import type { HarnessActiveSubagent } from "../../shared/harness-conversation";
+import { useT } from "../i18n";
+import { HARNESS_COLUMN } from "./column";
+import { HarnessIcon } from "./HarnessIcon";
+import { childItemId, itemPanelId, openHarnessItem, useItemInFront, useItemTabsAvailable } from "./item-tabs";
+import { SMALL_ACTION } from "./small-action";
+import { StopSubagentButton } from "./StopSubagentButton";
+import { SubagentStateMark } from "./SubagentStateMark";
+import { activeSubagentItem, SubagentDetail } from "./SubagentCard";
+import { ROLE_NAME } from "./subagent-roles";
+import { SUBAGENT_STATE } from "./subagent-words";
+
+const STATE_TONE = { setup: "text-fg-3", queued: "text-fg-3", running: "text-fg-2", approval: "text-warning-strong", stopping: "text-fg-3" } as const;
+
+function SubagentRow({ child, projectId, taskId, open, onToggle }: { child: HarnessActiveSubagent; projectId: string; taskId: string; open: boolean; onToggle: () => void }) {
+	const t = useT();
+	const { subagentId, label, role, state, elsewhere } = child;
+	const asTab = useItemTabsAvailable(taskId);
+	const itemId = childItemId(subagentId);
+	const inFront = useItemInFront(taskId, itemPanelId(taskId, itemId)) && asTab;
+	const shown = open && !asTab;
+	const item = activeSubagentItem(child, projectId, taskId);
+	const onDetails = (event: React.MouseEvent<HTMLButtonElement>) => {
+		// `detail` is 0 for a click from Enter or Space: the keyboard user is taken to the tab.
+		if (asTab && openHarnessItem({ ...item, id: itemId, kind: "subagent", callId: item.id }, { from: event.currentTarget, keyboard: event.detail === 0 })) return;
+		onToggle();
+	};
+	return (
+		<li className={`flex min-w-0 flex-col rounded-lg ${inFront || shown ? "bg-accent/10" : ""}`} data-testid="harness-active-subagent" data-subagent-id={subagentId} data-state={state}>
+			<div className="flex min-h-8 min-w-0 items-center gap-2 px-2 py-0.5 max-sm:min-h-[44px] max-sm:gap-[12px] [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:gap-[12px]">
+				<SubagentStateMark state={state} />
+				{/* One line; in a narrow pane the role and status go under the task. */}
+				<div className="flex min-w-0 flex-1 flex-col [@container(min-width:34rem)]:flex-row [@container(min-width:34rem)]:items-center [@container(min-width:34rem)]:gap-2">
+					<span className="min-w-0 truncate text-xs font-semibold text-fg [@container(min-width:34rem)]:order-2 [@container(min-width:34rem)]:flex-1" title={label} data-testid="harness-active-label">{label}</span>
+					<span className="flex min-w-0 items-center gap-1.5 text-micro [@container(min-width:34rem)]:contents">
+						<span className="shrink-0 text-agent [@container(min-width:34rem)]:order-1 [@container(min-width:34rem)]:rounded-full [@container(min-width:34rem)]:bg-agent/15 [@container(min-width:34rem)]:px-2 [@container(min-width:34rem)]:py-px [@container(min-width:34rem)]:font-semibold" data-testid="harness-active-role">{t(ROLE_NAME[role])}</span>
+						<span aria-hidden="true" className="text-fg-muted [@container(min-width:34rem)]:hidden">·</span>
+						<span className={`min-w-0 truncate [@container(min-width:34rem)]:order-3 [@container(min-width:34rem)]:shrink-0 [@container(min-width:34rem)]:text-xs ${STATE_TONE[state]}`} data-testid="harness-active-state">
+							{t(elsewhere ? "harnessSubagent.elsewhere" : SUBAGENT_STATE[state])}
+						</span>
+					</span>
+				</div>
+				<button
+					type="button"
+					className={SMALL_ACTION}
+					aria-label={t("harnessSubagent.detailsLabel", { label })}
+					aria-expanded={asTab ? undefined : shown}
+					aria-current={inFront || undefined}
+					title={t("harnessSubagent.details")}
+					onMouseDown={(event) => event.preventDefault()}
+					onClick={onDetails}
+					data-testid="harness-active-details"
+				>
+					<HarnessIcon name={asTab ? "panel-right-open" : "chevron-right"} className={`size-3.5 shrink-0 transition-transform ${shown ? "rotate-90" : ""}`} />
+					<span className="hidden [@container(min-width:34rem)]:inline">{t("harnessSubagent.details")}</span>
+				</button>
+				{!elsewhere && <StopSubagentButton projectId={projectId} taskId={taskId} subagentId={subagentId} label={label} stopping={state === "stopping"} compact />}
+			</div>
+			{shown && (
+				<div className="flex min-w-0 flex-col gap-3 px-3 pb-3 pt-1 text-sm" data-testid="harness-active-body">
+					<SubagentDetail {...item} fill={false} />
+				</div>
+			)}
+		</li>
+	);
+}
+
+/**
+ * The subagents still at work, between the conversation and the message box whatever the reader scrolled to. One that
+ * ends leaves at once: its result is in the conversation. `tight`: a decision is docked above and needs the height.
+ */
+export function SubagentStrip({ active, projectId, taskId, tight, onEmpty }: { active: readonly HarnessActiveSubagent[]; projectId: string; taskId: string; tight: boolean; onEmpty: () => void }) {
+	const t = useT();
+	const [openId, setOpenId] = useState<string | null>(null);
+	const root = useRef<HTMLElement>(null);
+	/** The control that holds focus, and where: a row that leaves hands it to the row now in its place. */
+	const held = useRef<{ testId: string; index: number } | null>(null);
+	const count = active.length;
+	const ids = active.map((child) => child.subagentId).join("\n");
+	useLayoutEffect(() => {
+		const from = held.current;
+		if (!from || (document.activeElement && document.activeElement !== document.body)) return;
+		const rows = root.current?.querySelectorAll<HTMLElement>('[data-testid="harness-active-subagent"]');
+		const row = rows?.[Math.min(from.index, rows.length - 1)];
+		const next = row?.querySelector<HTMLElement>(`[data-testid="${from.testId}"]`) ?? row?.querySelector<HTMLElement>("button");
+		if (next) return next.focus({ preventScroll: true });
+		held.current = null;
+		onEmpty();
+	}, [ids, onEmpty]);
+	if (count === 0) return null;
+	const stoppable = active.filter((child) => !child.elsewhere);
+	const inlineOpen = openId !== null && active.some((child) => child.subagentId === openId);
+	return (
+		<section
+			ref={root}
+			aria-label={t("harnessSubagent.active")}
+			className={`${HARNESS_COLUMN} flex min-h-0 shrink-0 flex-col pb-1.5 pt-1 ${inlineOpen ? "max-h-[55%]" : tight ? "max-h-[18%]" : "max-h-[34%]"}`}
+			onFocus={(event) => {
+				const row = event.target.closest('[data-testid="harness-active-subagent"]');
+				held.current = { testId: event.target.dataset.testid ?? "", index: row ? [...(row.parentElement?.children ?? [])].indexOf(row) : 0 };
+			}}
+			onBlur={(event) => {
+				const from = event.target;
+				// A removed control is gone by now; one the user left is not.
+				queueMicrotask(() => {
+					if (from.isConnected && !root.current?.contains(document.activeElement)) held.current = null;
+				});
+			}}
+			data-testid="harness-subagent-strip"
+		>
+			<div className="flex min-h-0 flex-col rounded-xl border border-agent/35 bg-agent/5 p-1 [container-type:inline-size]">
+				{count > 1 && (
+					<div className="flex min-h-8 shrink-0 items-center gap-2 px-2 pb-0.5 max-sm:min-h-[44px] [@media(pointer:coarse)]:min-h-[44px]">
+						<HarnessIcon name="bot" className="size-3.5 shrink-0 text-agent" />
+						<h3 className="min-w-0 flex-1 truncate text-xs font-semibold text-fg-2">{t.plural("harnessSubagent.activeCount", count)}</h3>
+						{stoppable.length > 1 && <StopSubagentButton projectId={projectId} taskId={taskId} stopping={stoppable.every((child) => child.state === "stopping")} />}
+					</div>
+				)}
+				<ul className="flex min-h-0 flex-col gap-px overflow-y-auto overscroll-contain" tabIndex={-1} data-testid="harness-subagent-rows">
+					{active.map((child) => (
+						<SubagentRow key={child.subagentId} child={child} projectId={projectId} taskId={taskId} open={openId === child.subagentId} onToggle={() => setOpenId((current) => (current === child.subagentId ? null : child.subagentId))} />
+					))}
+				</ul>
+			</div>
+		</section>
+	);
+}

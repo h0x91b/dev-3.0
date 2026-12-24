@@ -131,6 +131,8 @@ export async function deliverAgentPrompt(
 		harness?: boolean;
 		/** Asked again when a held message is released, after the bound-agent check; a refusal drops it. */
 		releaseCheck?: AgentPromptReleaseCheck;
+		/** Called once a held terminal message was typed and submitted, or a hook took it. */
+		landed?: () => void;
 		/** The message's own id: a conversation files it once, however often its delivery is repeated. */
 		messageId?: string;
 	} = {},
@@ -155,13 +157,13 @@ export async function deliverAgentPrompt(
 		if (!bound.ok) return { status: "not-delivered", reason: "pane-absent", detail: bound.detail, paneId: "" };
 		const author = bound.author;
 		const verify = composeReleaseVerify(author ? () => addressedAgentRefusal(task, author, bound.paneId) : undefined, opts.releaseCheck);
-		if (!native) return holdMessageForPane(task, bound.paneId, prompt, opts.epilogue, verify, hookOffer(task, prompt, opts));
+		if (!native) return holdMessageForPane(task, bound.paneId, prompt, opts.epilogue, verify, hookOffer(task, prompt, opts), ...(opts.landed ? [opts.landed] : []));
 		// The native arm folds the trailer in NOW rather than at release time, so a
 		// held message carries a snapshot up to one hold window old. Its delivery is
 		// a closure that may be forwarded to whichever process owns the pane's
 		// writer lease, and a closure does not cross a process boundary — a stale
 		// trailer beats a trailer that silently vanishes on the forwarding path.
-		return sendPromptToNativePane(task, bound.paneId, await withEpilogue(prompt, opts.epilogue), { hold: true, verify, ...(opts.releaseCheck ? { localRelease: true } : {}) });
+		return sendPromptToNativePane(task, bound.paneId, await withEpilogue(prompt, opts.epilogue), { hold: true, verify, ...(opts.releaseCheck ? { localRelease: true } : {}), ...(opts.landed ? { landed: opts.landed } : {}) });
 	}
 	const gatedPane = await handoffPaneBehindPrompt(task, target, native);
 	if (gatedPane) return holdHandoffBehindPrompt(task, gatedPane, prompt, native, opts.epilogue);

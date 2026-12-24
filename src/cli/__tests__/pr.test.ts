@@ -80,6 +80,9 @@ function deps(
 		cwd: CWD,
 		platform: "darwin",
 		originTaskLinkEnabled: () => true,
+		readPipedStdin: async () => {
+			throw new Error("stdin must only be read for --description -");
+		},
 		watchUntilMerged: async () => false,
 		...overrides,
 	};
@@ -88,6 +91,12 @@ function deps(
 
 function ran(calls: Call[], command: string, firstArgs: string[]): Call | undefined {
 	return calls.find((c) => c.command === command && firstArgs.every((a, i) => c.args[i] === a));
+}
+
+/** The body handed to `gh pr create`. */
+function bodyOf(calls: Call[]): string {
+	const create = ran(calls, "gh", ["pr", "create"])!;
+	return create.args[create.args.indexOf("--body") + 1];
 }
 
 beforeEach(() => {
@@ -464,11 +473,6 @@ describe("dev3 pr create — a blocked TLS check is not a logout", () => {
 });
 
 describe("dev3 pr create — the origin-task footer", () => {
-	function bodyOf(calls: Call[]): string {
-		const create = ran(calls, "gh", ["pr", "create"])!;
-		return create.args[create.args.indexOf("--body") + 1];
-	}
-
 	it("links back to the task when run inside a task worktree", async () => {
 		const { deps: d, calls } = deps();
 
@@ -495,6 +499,38 @@ describe("dev3 pr create — the origin-task footer", () => {
 			await handlePr("create", args(description ? { title: "T", description } : { title: "T" }), context, d);
 
 			expect(bodyOf(calls), name).toBe(body);
+		}
+	});
+});
+
+describe("dev3 pr create — --description - reads stdin", () => {
+	const create = (piped: string | null, context: CliContext | null, overrides: Partial<PrDeps> = {}) => {
+		const { deps: d, calls } = deps({}, { readPipedStdin: async () => piped, ...overrides });
+		return { calls, done: handlePr("create", parseArgs(["--title", "T", "--description", "-"]), context, d) };
+	};
+
+	it("sends every line, with the footer exactly once inside a task and never when turned off", async () => {
+		const markdown = "First line\n\n- Second line\n";
+
+		const linked = create(markdown, ctx());
+		await linked.done;
+		const body = bodyOf(linked.calls);
+		expect(body.startsWith("First line\n\n- Second line\n\n---\n")).toBe(true);
+		expect(body.split("Origin task in dev3")).toHaveLength(2);
+
+		const optedOut = create(markdown, ctx(), { originTaskLinkEnabled: () => false });
+		await optedOut.done;
+		expect(bodyOf(optedOut.calls)).toBe("First line\n\n- Second line");
+	});
+
+	it("refuses a terminal, an empty stdin and a blank one without running anything", async () => {
+		for (const [piped, message] of [[null, "stdin is a terminal"], ["", "stdin was empty"], [" \n\n", "stdin was empty"]] as const) {
+			const { calls, done } = create(piped, ctx());
+
+			await expect(done, message).rejects.toThrow("EXIT_3");
+
+			expect(calls, message).toEqual([]);
+			expect(stderrOutput, message).toContain(message);
 		}
 	});
 });

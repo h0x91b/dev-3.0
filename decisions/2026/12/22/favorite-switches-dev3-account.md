@@ -1,5 +1,8 @@
 # A dev3 favorite switches to an account that serves its provider
 
+> **Superseded 2026-12-23** by `decisions/2026/12/23/dev3-auto-account-by-usage.md`: a favorite keeps its account when that
+> serves the model, else moves only to the one other subscription that does; any other choice is asked for.
+
 ## Context
 
 `decisions/2026/12/21/favorites-carry-dev3-effort.md` kept the selection and showed a toast when the chosen dev3 account did not list a favorite's model. A user with a Bedrock default and Claude subscription accounts then could never apply an `anthropic/...` favorite without first switching the account by hand, though the app knows which accounts sign in to `anthropic`.

@@ -112,8 +112,18 @@ describe("posthog autocapture masking", () => {
 			expect.objectContaining({
 				disable_session_recording: true,
 				disable_surveys: true,
+				disable_product_tours: true,
+				disable_conversations: true,
+				capture_heatmaps: false,
 			}),
 		);
+	});
+
+	// Console logs reach the vendor without passing `before_send`, and the server alone can start them.
+	it("drops every console log the server asks for", async () => {
+		await loadClient();
+		const { logs } = posthogJs.init.mock.calls[0]![1] as { logs: { beforeSend: (record: { body: string }) => unknown } };
+		expect(logs.beforeSend({ body: "anything" })).toBeNull();
 	});
 
 	it("leaves exception capture to the server-side config instead of forcing it on", async () => {

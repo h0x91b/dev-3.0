@@ -5,7 +5,7 @@ import { contextSummary, fullAt, liveContext } from "../harness/ComposerUsageMet
 import { formatTokens } from "../harness/composer-commands";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { useNextHarnessModel } from "../harness/model-lists";
-import { openContextLimits } from "../harness/open-context-limits";
+import { openContextLimits } from "../harness/open-composer-menu";
 import { useHarnessSkills } from "../harness/skill-list";
 import { useHarnessUsage } from "../harness/usage-live";
 import { HARNESS_EVENT, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
@@ -78,7 +78,7 @@ function ContextBody({ projectId, taskId, worktreePath, foreignTask }: { project
 	const catalog = useHarnessSkills(projectId, taskId);
 	const composer = state.status === "ready" ? state.conversation.composer : null;
 	const { usage } = useHarnessUsage(projectId, taskId, composer?.choice?.accountId ?? null);
-	const model = useNextHarnessModel(composer?.choice ?? null, composer?.contextBudgets);
+	const model = useNextHarnessModel(composer?.choice ?? null, composer?.contextBudgets, composer?.accounts);
 	const [open, setOpen] = useState<ReadonlySet<HarnessContextSection>>(new Set());
 	const toggle = (section: HarnessContextSection) =>
 		setOpen((current) => {

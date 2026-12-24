@@ -1,4 +1,5 @@
 import posthog from "posthog-js";
+import { scrubCapturedEvent } from "./posthog-privacy";
 import { telemetryEnabled } from "./telemetry";
 
 // An opt-out outranks a configured key: the install asked for no telemetry, so a
@@ -36,6 +37,9 @@ type PostHogClient = Pick<
 // keeps the id it already had, and bun seeds itself from that same id.
 const injectedDistinctId = (window as unknown as { __DEV3_DISTINCT_ID__?: string }).__DEV3_DISTINCT_ID__;
 
+// Written by posthog-js before `save_referrer` was off; existing installs still hold them.
+const STORED_ENTRY_PAGE_KEYS = ["$initial_person_info", "$initial_referrer_info", "$initial_campaign_params"];
+
 const client: PostHogClient = telemetry && apiKey && apiHost
 	? posthog.init(apiKey, {
 		api_host: apiHost,
@@ -54,6 +58,20 @@ const client: PostHogClient = telemetry && apiKey && apiHost
 		// terminal panes. Pinned in the client, where the server cannot reach.
 		disable_session_recording: true,
 		disable_surveys: true,
+		disable_product_tours: true,
+		disable_conversations: true,
+		// Heatmaps are keyed by page address, and nothing is left of one without it.
+		capture_heatmaps: false,
+		// Masking does not cover a clicked link's address or the page's own.
+		before_send: scrubCapturedEvent,
+		// Two channels skip `before_send`. Console logs, which the server can switch on:
+		logs: { beforeSend: () => null },
+		// and flag requests, which repeat the first page address the SDK ever stored.
+		save_referrer: false,
+		save_campaign_params: false,
+		loaded: (instance) => {
+			for (const key of STORED_ENTRY_PAGE_KEYS) instance.unregister(key);
+		},
 	})
 	: {
 		capture: () => undefined,

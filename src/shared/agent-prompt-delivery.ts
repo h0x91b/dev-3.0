@@ -76,6 +76,9 @@ export function agentPromptHeld(delayMs: number, behindPrompt = false): AgentPro
  */
 export const AGENT_PROMPT_HELD_BEHIND_PROMPT = "behind-prompt";
 
+/** The `reason` of a `held` verdict whose pane another dev3 process owns: it types the text there and never tells us. */
+export const AGENT_PROMPT_HELD_BY_PEER = "peer-process";
+
 /** The `reason` of a `held` verdict for a harness task: the text waits in its inbox for the agent's next turn. */
 export const AGENT_PROMPT_QUEUED_FOR_HARNESS = "harness-inbox";
 

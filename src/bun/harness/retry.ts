@@ -9,8 +9,13 @@ export function retryAfterMs(value?: string, now = Date.now()): number {
 	return Number.isFinite(delay) ? Math.max(0, delay) : 0;
 }
 
-export function retryDelay(used: number, minimum = 0): number {
-	return Math.max(1000 * 2 ** used, minimum);
+/**
+ * `minimum` is the provider's own wait, never shortened. Up to as long again as the backoff is added at random
+ * (`random` in 0..1): chats that fail in one moment must not all come back in one.
+ */
+export function retryDelay(used: number, minimum = 0, random = Math.random()): number {
+	const backoff = 1000 * 2 ** used;
+	return Math.max(backoff, minimum) + Math.floor(backoff * random);
 }
 
 export function permanentFailure(error: string): boolean {
@@ -26,8 +31,12 @@ export class TurnRetries {
 	private local = 0;
 	private after = 0;
 	private denied = false;
+	/** Drawn once per attempt: pi asks for its settings more than once, and each answer must be the same. */
+	private jitter: number;
 
-	constructor(private used = 0) {}
+	constructor(private used = 0, private readonly random: () => number = Math.random) {
+		this.jitter = random();
+	}
 
 	response({ status, headers }: { status: number; headers: Record<string, string> }): void {
 		this.denied = status >= 400 && status < 500 && status !== 408 && status !== 429;
@@ -54,7 +63,7 @@ export class TurnRetries {
 	}
 
 	settings = () => {
-		const delay = retryDelay(this.used, this.after);
+		const delay = retryDelay(this.used, this.after, this.jitter);
 		return {
 			enabled: !this.blocked && this.used < MAX_RETRIES,
 			maxRetries: this.local + MAX_RETRIES - this.used,
@@ -72,6 +81,7 @@ export class TurnRetries {
 			this.local++;
 			event.attempt = ++this.used;
 			event.maxAttempts = MAX_RETRIES;
+			this.jitter = this.random();
 			this.after = 0;
 		}
 		if (event.type === "auto_retry_end") this.local = 0;

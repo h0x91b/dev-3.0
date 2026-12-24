@@ -65,6 +65,7 @@ export function useHeaderFlyout({ variant, isNarrow, repositionKey }: HeaderFlyo
 	const popRef = useRef<HTMLDivElement | null>(null);
 	const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const openTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const returningFocus = useRef(false);
 
 	const cancelClose = useCallback(() => {
 		if (closeTimer.current !== null) {
@@ -154,7 +155,10 @@ export function useHeaderFlyout({ variant, isNarrow, repositionKey }: HeaderFlyo
 		function onKey(e: KeyboardEvent) {
 			if (e.key !== "Escape") return;
 			close();
+			// Focus opens the panel, so handing it back must not undo the Escape.
+			returningFocus.current = true;
 			anchorRef.current?.focus();
+			returningFocus.current = false;
 		}
 		window.addEventListener("keydown", onKey, true);
 		return () => window.removeEventListener("keydown", onKey, true);
@@ -195,7 +199,7 @@ export function useHeaderFlyout({ variant, isNarrow, repositionKey }: HeaderFlyo
 			onMouseEnter: isNarrow ? undefined : scheduleOpen,
 			onMouseLeave: isNarrow ? undefined : scheduleClose,
 			onFocus: (e: FocusEvent<HTMLButtonElement>) => {
-				if (!isNarrow && e.target.matches(":focus-visible")) setOpen(true);
+				if (!isNarrow && !returningFocus.current && e.target.matches(":focus-visible")) setOpen(true);
 			},
 			"aria-expanded": open,
 			"aria-haspopup": "dialog",

@@ -5,6 +5,7 @@ import type { TaskStatus } from "../shared/types";
 import { harnessTaskDataDir, type StorageProject } from "../shared/project-storage";
 import { DEV3_AGENT_ID } from "../shared/dev3-agent";
 import { isHarnessSessionFile } from "./harness/ledger";
+import { storedImageOf } from "./harness/stored-images";
 import { claudeConfigDirs, codexSessionRoots } from "./agent-store-roots";
 import {
 	bm25Score,
@@ -416,6 +417,9 @@ const dumpLocator: TranscriptLocator = {
 	},
 };
 
+/** The words of a message, without the sentence that stands for an image kept in a file. */
+const withoutStoredImages = (content: unknown) => (Array.isArray(content) ? content.filter((block) => !storedImageOf(block)) : content);
+
 // ---- dev3: pi's session in the task's conversation folder, <projectDataDir>/harness/<taskId>/<time>_dev3-<taskId>.jsonl ----
 
 const dev3Locator: TranscriptLocator = {
@@ -438,7 +442,7 @@ const dev3Locator: TranscriptLocator = {
 			}
 			const role = entry.message?.role;
 			if (entry.type !== "message" || (role !== "user" && role !== "assistant")) continue;
-			const text = textFromBlocks(entry.message?.content, (type) => type === "text");
+			const text = textFromBlocks(withoutStoredImages(entry.message?.content), (type) => type === "text");
 			if (text.trim()) units.push(text);
 		}
 		return units;

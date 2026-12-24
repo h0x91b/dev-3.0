@@ -14,7 +14,7 @@ import { ReviewAside } from "../review/ReviewAside";
 import { ImageRegionOverlay, regionLabel, type Region } from "../review/ImageRegionOverlay";
 import { useReviewSend } from "../review/useReviewSend";
 import { useTaskReview } from "../review/useTaskReview";
-import { enginePlays } from "./FilePreviewMedia";
+import { enginePlays } from "../hooks/useStreamedMedia";
 import { isRenderableDocPath } from "./pr-review/markdown-files";
 import { useResolvedTheme } from "../hooks/useResolvedTheme";
 import { useSyntaxLines } from "./file-preview-syntax";

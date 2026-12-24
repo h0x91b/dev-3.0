@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, copyFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, copyFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -35,6 +35,8 @@ async function input(name: string, source: { url: string; sha256: string }): Pro
 async function run(command: string[], cwd: string, stdin?: string): Promise<string> {
 	const child = Bun.spawn(command, {
 		cwd,
+		// Zig 0.15.2 cannot link its build runner against the macOS 26+ SDK; hide it so Zig uses its own libc.
+		env: process.platform === "darwin" ? { ...process.env, DEVELOPER_DIR: "/nonexistent" } : process.env,
 		stdin: stdin ? Bun.file(stdin) : "ignore",
 		stdout: "pipe",
 		stderr: "pipe",
@@ -88,6 +90,14 @@ if (!values.baseline) {
 		if (sha256(await readFile(path)) !== patch.sha256) throw new Error(`Checksum mismatch: ${patch.path}`);
 		await run(["patch", "-p1", "--fuzz=0", "--batch"], core, path);
 	}
+}
+if (process.platform === "darwin") {
+	// The WASM target needs no Apple SDK, but the build graph still looks one up. Skip that lookup.
+	const path = join(core, "pkg/apple-sdk/build.zig");
+	const source = await readFile(path, "utf8");
+	const signature = /(pub fn addPaths\([^)]*\) !void \{\n)/;
+	if (!signature.test(source)) throw new Error("Apple SDK lookup not found in the pinned source");
+	await writeFile(path, source.replace(signature, "$1    if (true) return;\n"));
 }
 const buildCommand = [
 	zig, "build", "lib-vt",

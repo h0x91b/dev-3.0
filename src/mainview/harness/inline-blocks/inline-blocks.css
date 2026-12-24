@@ -326,6 +326,53 @@
 .dev3-ui.dev3-block summary:hover { color: rgb(var(--dev3-text-primary)); }
 .dev3-ui.dev3-block summary::marker { color: rgb(var(--dev3-text-muted)); }
 
+/* Media: neighbouring files share one grid. A lone file keeps its own proportions; in a gallery every picture has the
+   same frame, so loading one never moves the others. Players and cards need the row. */
+.dev3-ui.dev3-block .dev3-media { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; max-inline-size: 48rem; }
+.dev3-ui.dev3-block .dev3-media[data-many] { grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr)); align-items: start; }
+.dev3-ui.dev3-block .dev3-media[data-many] > :is(.dev3-media-all, .dev3-media-figure:is([data-kind="video"], [data-kind="audio"])) { grid-column: 1 / -1; }
+.dev3-ui.dev3-block .dev3-media-card {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 12px;
+	min-height: 56px;
+	padding: 10px 12px;
+	border-radius: 12px;
+	background: rgb(var(--dev3-surface-raised));
+	box-shadow: inset 0 0 0 1px rgb(var(--dev3-border) / .8);
+}
+.dev3-ui.dev3-block .dev3-media-icon { flex: none; width: 18px; height: 18px; color: rgb(var(--dev3-text-secondary)); }
+.dev3-ui.dev3-block .dev3-media-about { display: grid; flex: 1 1 9rem; min-width: 0; }
+.dev3-ui.dev3-block .dev3-media-name { overflow: hidden; min-width: 0; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+/* The host is what the reader decides on: never cut, so a long name cannot hide where it ends. */
+.dev3-ui.dev3-block .dev3-media-host { color: rgb(var(--dev3-text-secondary)); font-size: calc(.75rem * var(--dev3-text-scale, 1)); overflow-wrap: anywhere; }
+.dev3-ui.dev3-block .dev3-media-why { color: rgb(var(--dev3-text-secondary)); font-size: calc(.8125rem * var(--dev3-text-scale, 1)); text-wrap: pretty; }
+.dev3-ui.dev3-block .dev3-media-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; color: rgb(var(--dev3-text-secondary)); font-size: calc(.75rem * var(--dev3-text-scale, 1)); }
+.dev3-ui.dev3-block :is(.dev3-media-actions, .dev3-media-all, .dev3-media-caption) button { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; font-size: calc(.75rem * var(--dev3-text-scale, 1)); white-space: nowrap; }
+.dev3-ui.dev3-block .dev3-media-figure { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; }
+.dev3-ui.dev3-block .dev3-media-caption { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: min(100%, 12rem); max-width: 100%; color: rgb(var(--dev3-text-secondary)); font-size: calc(.8125rem * var(--dev3-text-scale, 1)); }
+.dev3-ui.dev3-block .dev3-media-caption .dev3-media-name { font-weight: 500; }
+/* A dialog only so a video can take the window from where it stands; closed, it is plain in-flow content. */
+.dev3-ui.dev3-block .dev3-media-stage { position: relative; display: block; inset: auto; overflow: hidden; width: 100%; max-width: 100%; height: auto; max-height: none; margin: 0; padding: 0; border: 0; border-radius: 10px; background: rgb(var(--dev3-text-primary) / .05); color: inherit; }
+.dev3-ui.dev3-block .dev3-media-stage > :is(iframe, img, video, audio) { display: block; width: 100%; height: 100%; max-width: none; margin: 0; border: 0; object-fit: contain; }
+.dev3-ui.dev3-block .dev3-media-stage > video { background: #000; }
+.dev3-ui.dev3-block .dev3-media[data-many] [data-kind="image"] > .dev3-media-stage { aspect-ratio: 4 / 3; }
+.dev3-ui.dev3-block [data-kind="audio"] > .dev3-media-stage { width: 100%; height: 54px; background: none; border-radius: 0; }
+/* Still loading: laid out, so the engine fetches it, but out of sight behind its card. */
+.dev3-ui.dev3-block [data-kind="loading"] { position: relative; }
+.dev3-ui.dev3-block [data-kind="loading"] > .dev3-media-stage { position: absolute; inset: 0; height: 100%; opacity: 0; pointer-events: none; visibility: visible; }
+.dev3-ui.dev3-block .dev3-media-open { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; border-radius: inherit; background: none; box-shadow: inset 0 0 0 1px rgb(var(--dev3-text-primary) / .1); cursor: zoom-in; }
+.dev3-ui.dev3-block .dev3-media-open:hover { transform: none; background: rgb(var(--dev3-text-primary) / .04); }
+.dev3-ui.dev3-block .dev3-media-open:focus-visible { outline-offset: -2px; }
+.dev3-ui.dev3-block .dev3-media-stage[open] { position: fixed; inset: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); width: 100vw; height: 100dvh; border-radius: 0; background: rgb(var(--dev3-surface-raised)); padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+.dev3-ui.dev3-block .dev3-media-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 6px 8px 6px 16px; }
+.dev3-ui.dev3-block .dev3-media-bar button { display: flex; flex: none; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; }
+@media (pointer: coarse) {
+	.dev3-ui.dev3-block :is(.dev3-media-actions, .dev3-media-all, .dev3-media-caption, .dev3-media-bar) :is(button, a) { min-width: 44px; min-height: 44px; }
+	.dev3-ui.dev3-block .dev3-media-actions a { display: inline-flex; align-items: center; }
+}
+
 /* While the fence is still arriving. */
 .dev3-ui.dev3-block-pending {
 	display: flex;

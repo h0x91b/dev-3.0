@@ -274,7 +274,7 @@ export function AccountQuotaLines({ snap, now }: { snap: AgentRateLimitSnapshot;
 	// Provenance rides the last quota line as a "· 15h" suffix. On its own line it
 	// cost every card a full row for four characters.
 	const age = <CapturedAgeSuffix capturedAt={snap.capturedAt} now={now} />;
-	const lastWindowIndex = monthly ? -1 : windows.length - 1;
+	const captured = monthly ? [] : windowCaptureTimes(snap, windows);
 	return (
 		<>
 			{windows.map((win, index) => (
@@ -285,7 +285,7 @@ export function AccountQuotaLines({ snap, now }: { snap: AgentRateLimitSnapshot;
 					usedPercent={win.usedPercent}
 					resetsAt={win.resetsAt}
 					now={now}
-					trailing={index === lastWindowIndex ? age : undefined}
+					trailing={captured[index] != null ? <CapturedAgeSuffix capturedAt={captured[index]} now={now} /> : undefined}
 				/>
 			))}
 			{monthly && (
@@ -339,6 +339,15 @@ export function CapturedAgeSuffix({ capturedAt, now }: { capturedAt: number; now
 			{short}
 		</span>
 	);
+}
+
+/**
+ * The capture time each window line shows. One age under the last line covers a whole reading, but a
+ * window kept from an older one must not borrow the newer age: then every line shows its own.
+ */
+export function windowCaptureTimes(snap: AgentRateLimitSnapshot, windows: RateLimitWindow[]): Array<number | null> {
+	const mixed = windows.some((w) => w.measuredAt != null && snap.capturedAt - w.measuredAt > STALE_AFTER_MS);
+	return windows.map((w, index) => (mixed ? (w.measuredAt ?? snap.capturedAt) : index === windows.length - 1 ? snap.capturedAt : null));
 }
 
 /** Compact age like "12m" or "3h" for the staleness note. */

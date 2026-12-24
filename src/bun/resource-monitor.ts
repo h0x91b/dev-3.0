@@ -5,7 +5,7 @@ import type { MemoryTaskConsumer, ResourceUsage, SystemLoadSnapshot, SystemMemor
 import { collectProcessInfo, collectDescendants, getAllSessionPanePids, listNativeTaskIds, nativeTaskPids } from "./port-scanner";
 import { DEFAULT_TMUX_SOCKET, devServerSessionForTaskSession, parseDev3SessionName, TASK_SESSION_PREFIX } from "./tmux";
 import { createLogger } from "./logger";
-import { startSleepInhibitWatch, stopSleepInhibitWatch } from "./caffeinate";
+import { shutdownCaffeinate, startSleepInhibitWatch } from "./caffeinate";
 import { probeMemoryFacts } from "./system-memory-probe";
 import { classifyPressure, groupConsumers, isSwapping, median, type RawConsumer } from "./system-memory";
 import { classifyCpu, classifyDisk, cpuBusyRatio, groupCpuConsumers, loadSnapshotWorthPushing, readDiskFacts, sumCpuTimes, type CpuTimes } from "./system-load";
@@ -495,7 +495,7 @@ export function startResourceMonitor(push: PushMessageFn): void {
 }
 
 export function stopResourceMonitor(): void {
-	stopSleepInhibitWatch();
+	shutdownCaffeinate();
 	if (watchdogTimer) {
 		clearInterval(watchdogTimer);
 		watchdogTimer = null;

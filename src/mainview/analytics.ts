@@ -8,6 +8,7 @@ import { BUILD_COMMIT } from "../shared/build-info.generated";
 import { countryForTimezone, currentTimezone } from "../shared/timezone-country";
 import type { Route } from "./state";
 import { api } from "./rpc";
+import { redactPaths } from "./redact-paths";
 import { telemetryEnabled } from "./telemetry";
 import { randomUUID } from "./uuid";
 
@@ -559,28 +560,6 @@ function extractFilename(raw: string): string {
 	} catch {
 		return raw;
 	}
-}
-
-// Absolute paths in either OS's spelling, plus the `file://` / `views://` URL
-// forms a webview error message uses. Deliberately greedy up to whitespace or a
-// quote: the point is to remove the whole path, not to parse it.
-const ABSOLUTE_PATH_PATTERN =
-	/(?:[a-z][a-z0-9+.-]*:\/\/[^\s'"`)]+)|(?:\/(?:Users|home|var|tmp|private|opt)\/[^\s'"`)]*)|(?:[A-Za-z]:\\[^\s'"`)]*)/gi;
-
-/**
- * Replace absolute paths with their last segment before an error string leaves
- * the machine.
- *
- * An app that wraps git, worktrees and filesystem operations puts paths in error
- * messages constantly, and a path carries the very thing the README promises never
- * to send: the customer's repo name, the NDA'd codename, the user's own name. The
- * basename is what makes a crash diagnosable; the directory tree above it is not.
- */
-export function redactPaths(text: string): string {
-	return text.replace(ABSOLUTE_PATH_PATTERN, (match) => {
-		const segment = match.split(/[/\\]/).filter(Boolean).pop() ?? "";
-		return segment ? `…/${segment}` : "…";
-	});
 }
 
 /** Extract the first meaningful stack frame (skip the error message line). */

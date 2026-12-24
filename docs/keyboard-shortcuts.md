@@ -37,7 +37,7 @@ this page and the website all read from it.
 | Step back toward your draft through recalled messages (dev3 Agent message box, caret on the last line) | ↓ | ↓ |
 | Edit your last message, or take back the last one you queued (in an empty dev3 Agent message box) | ⌥⇧↑ | Alt+Shift+↑ |
 | Stash the draft and clear the box; in an empty box, bring the newest stashed draft back (dev3 Agent message box) | ⌃S | Ctrl+S |
-| Stop dev3 Agent's running turn (focus in its conversation) | Esc | Esc |
+| Stop dev3 Agent's running turn; with a steer waiting, interrupt the current step and send it now (focus in its conversation) | Esc | Esc |
 | Steer the working dev3 Agent: it reads your message after its current step | ↵ | Enter |
 | Send your message, or queue it for after the run while dev3 Agent works (dev3 Agent message box with a draft) | ⇥ | Tab |
 | Move a queued message up / down (focused row of the dev3 Agent "Up next" tray) | ⌥↑ / ⌥↓ | Alt+↑ / Alt+↓ |

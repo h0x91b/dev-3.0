@@ -19,7 +19,7 @@ import { AGENT_MESSAGE_SPILL_THRESHOLD_BYTES, type Task } from "../../shared/typ
 import { PANE_INPUT_LIMITS, utf8Length } from "../../shared/pane-input";
 import { AGENT_MESSAGE_BURST_SEPARATOR, wrapAgentMessage } from "../../shared/agent-message-envelope";
 import { isDev3EnvelopeText } from "../../shared/agent-terminal-prompt";
-import { spillHeldMessageBatch, spillOversizedAgentMessage } from "../agent-message-spill";
+import { pointerSource, spillHeldMessageBatch, spillOversizedAgentMessage } from "../agent-message-spill";
 
 const task = { id: "t1", projectId: "p1" } as Task;
 
@@ -95,6 +95,20 @@ describe("the threshold is measured on the typed envelope, not the body", () => 
 
 		expect(result.spilledPath).not.toBeNull();
 		expect(await readFile(result.spilledPath!, "utf8")).toBe(body);
+	});
+
+	it("counts the second reply command, and its pointer still fits one read at its longest", async () => {
+		const agent = { paneId: "%1234", sessionId: "11111111-2222-4333-8444-555555555555", paneToken: "%1234 1790000000 123456", agentProcess: "123456@Wed Dec 23 18:00:00 2026" };
+		const source = { ...SOURCE, projectId: "aaaaaaaa-1111-2222-3333-444455556666", agent, seqShared: true, variantIndex: 12, role: "coordinator" as const };
+		const reminderId = "33333333-3333-4333-8333-333333333333";
+		const envelope = { source, subject: "s".repeat(80), reminderId };
+		const plain = utf8Length(wrapAgentMessage("", source, task.projectId, envelope.subject));
+		const body = "b".repeat(AGENT_MESSAGE_SPILL_THRESHOLD_BYTES - plain);
+		expect((await spillOversizedAgentMessage(task, body, { source, subject: envelope.subject })).spilledPath).toBeNull();
+		const spilled = await spillOversizedAgentMessage(task, body, envelope);
+		expect(spilled.spilledPath).not.toBeNull();
+		// Real task folders sit deeper than this suite's; 60 more bytes is a long home directory.
+		expect(utf8Length(wrapAgentMessage(`${spilled.text}${"p".repeat(60)}`, pointerSource(source), task.projectId, envelope.subject, false, true, reminderId))).toBeLessThanOrEqual(AGENT_MESSAGE_SPILL_THRESHOLD_BYTES);
 	});
 
 	it("leaves a body whose whole envelope fits as text, and measures the raw text when there is no envelope", async () => {

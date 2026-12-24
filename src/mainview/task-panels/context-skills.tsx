@@ -102,6 +102,8 @@ function SkillRow({ view, room, choices, taskId }: { view: SkillView; room: numb
 	const detailId = useId();
 	const { item, listed, pinned, body, here, waits } = view;
 	const { name, skill } = item;
+	/** dev3 keeps it here by itself: a pin would add nothing. */
+	const always = !!skill?.always && here && waits !== "unload";
 	const change = choices.change;
 	const setText = (text: "loaded" | "unloaded" | null) => change({ kind: "skill-text", skill: name, text });
 	const label = (action: TranslationKey) => t("contextPanel.actOn", { action: t(action), name });
@@ -127,7 +129,7 @@ function SkillRow({ view, room, choices, taskId }: { view: SkillView; room: numb
 					</span>
 					<span className="block text-micro tabular-nums text-fg-3">
 						{[skill && t(SOURCE[skill.source]), body > 0 && size(body)].filter(Boolean).join(" · ")}
-						{state && <span className={state[1]}>{` · ${t(state[0])}`}</span>}
+						{state && <span className={state[1]}>{` · ${t(always && here ? "contextPanel.skillState.always" : state[0])}`}</span>}
 					</span>
 				</RowToggle>
 				<Switch
@@ -170,7 +172,7 @@ function SkillRow({ view, room, choices, taskId }: { view: SkillView; room: numb
 					)}
 					{item.path && <p className="streamer-private break-all font-mono text-micro text-fg-3">{item.path}</p>}
 					<div className="-ml-1.5 flex flex-wrap items-center">
-						<Act
+						{!always && <Act
 							pressed={pinned}
 							disabled={frozen || tooBig || !!skill?.gone}
 							onClick={() => change(...(pinned || text ? [] : [{ kind: "skill-text" as const, skill: name, text: "loaded" as const }]), { kind: "skill-pin", skill: name, pinned: !pinned })}
@@ -178,14 +180,14 @@ function SkillRow({ view, room, choices, taskId }: { view: SkillView; room: numb
 						>
 							<PinGlyph on={pinned} />
 							{t(pinned ? "contextPanel.act.unpin" : text ? "contextPanel.act.pin" : "contextPanel.act.loadAndPin")}
-						</Act>
+						</Act>}
 						{item.path && !skill?.gone && (
 							<button type="button" onClick={() => showFile(t, item.path!, taskId)} aria-haspopup="dialog" className={`h-7 rounded-md px-1.5 text-xs font-medium text-accent hover:bg-raised-hover hover:text-accent-emphasis ${RING}`} data-testid="context-open-file">
 								{t("contextPanel.openFile")}
 							</button>
 						)}
 					</div>
-					<p className="text-fg-3 text-pretty">{tooBig ? t("contextPanel.skills.pinTooBig", { needs: formatTokens(body), left: formatTokens(Math.max(0, room)) }) : t("contextPanel.skills.pinHelp")}</p>
+					<p className="text-fg-3 text-pretty">{always ? t("contextPanel.skills.alwaysHelp") : tooBig ? t("contextPanel.skills.pinTooBig", { needs: formatTokens(body), left: formatTokens(Math.max(0, room)) }) : t("contextPanel.skills.pinHelp")}</p>
 				</div>
 			)}
 		</li>

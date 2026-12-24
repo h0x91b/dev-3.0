@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { startAutoClock } from "../../../test-auto-clock";
 import type { PaneSessionEntry, Project, Task } from "../../shared/types";
 
 const restoreWindowSizing = vi.hoisted(() => vi.fn(async () => {}));
@@ -68,6 +69,10 @@ vi.mock("../tmux", () => ({
 	taskSessionName: (id: string) => `dev3-${id}`,
 	tmux: { listPanes: vi.fn(async () => []), killPane: vi.fn(async () => undefined), killSession: vi.fn(async () => undefined) },
 }));
+vi.mock("../launch-script-paths", () => ({
+	launchRunScriptPath: vi.fn((taskId: string) => `/tmp/${taskId}-run.sh`),
+	setupAgentScriptPath: vi.fn((taskId: string) => `/tmp/${taskId}-cmd.sh`),
+}));
 vi.mock("../temp-paths", () => ({ dev3TaskTempPath: (_id: string, name: string) => `/tmp/${name}` }));
 vi.mock("../task-aux-panes", () => ({ openTaskPaneInNamedWindow: vi.fn(async () => ({ backend: "tmux", paneId: "%30" })) }));
 vi.mock("../task-terminal-backend", () => ({ taskTerminalBackendIdentity: vi.fn(() => "tmux") }));
@@ -95,8 +100,6 @@ vi.mock("../rpc-handlers/tmux-pty/task-launch", () => ({
 	applyAgentHooksToCommand: vi.fn(async (_wt: string, _base: string, cmd: string) => cmd),
 	notifyStaleAccountDropped: vi.fn(),
 	openCodeServerEnv: vi.fn((_project: unknown, _task: unknown, _worktree: string, env: Record<string, string>) => env),
-	launchRunScriptPath: vi.fn((taskId: string) => `/tmp/${taskId}-run.sh`),
-	setupAgentScriptPath: vi.fn((taskId: string) => `/tmp/${taskId}-cmd.sh`),
 }));
 vi.mock("../rpc-handlers/tmux-pty/task-state", () => ({
 	findTaskAcrossProjects: vi.fn(),
@@ -948,6 +951,7 @@ describe("a pending wait ends when the session is torn down or its panes vanish"
 	const wait = { timeoutMs: 60_000, pollMs: 5, maxPollMs: 5 };
 
 	it("tearing the task's terminal down (a restart) cancels the pending wait: no restore, no badge", async () => {
+		startAutoClock();
 		const { resumeTaskSession } = await import("../rpc-handlers/tmux-pty/resume");
 		vi.mocked(tmux.listPanes).mockResolvedValue([setupPane, mainAgentPane("%4")] as never);
 		await reopenExtras([claudeMain, codexExtra], { waitForSetup: true, setupWait: wait });

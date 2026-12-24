@@ -1,5 +1,7 @@
 # 082 — Verify task-create persistence before reporting success
 
+> Superseded in part on 2026-12-24 by `decisions/2026/12/24/parsed-board-kept-in-memory.md`: the read-back compares the bytes on disk with the bytes written instead of parsing the file again. The guarantee stands.
+
 ## Context
 Agent vents reported that `dev3 task create` printed `Created task <id> (seq N)` and exited 0,
 but the task never appeared in `dev3 tasks list` / `dev3 task show` — the seq was consumed yet

@@ -25,6 +25,7 @@ export function showAgentsStoreNoticeToast(notice: AgentsStoreNotice, t: TFuncti
 
 function toastOptions(t: TFunction): ToastOpts {
 	return {
+		background: true,
 		source: "settings",
 		durationMs: Number.POSITIVE_INFINITY,
 		actions: [

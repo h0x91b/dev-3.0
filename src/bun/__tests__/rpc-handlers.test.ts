@@ -3,6 +3,7 @@ import { mainPaneEntry } from "../../shared/main-pane-entry";
 import { planMainHalfLayout } from "../../shared/main-half-layout";
 import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from "vitest";
 import { mkdir, rm } from "node:fs/promises";
+import { useAutoClock } from "../../../test-auto-clock";
 import { presetPromptForTaskType, withPresetPrompt } from "../../shared/types";
 import type { GlobalSettings, Project, Task, TaskDiffResponse } from "../../shared/types";
 import { LOCAL_MERGE_SHARED_FOLDER_ERROR, MAX_TASK_NOTES_KEPT, OWN_WORKTREE_NOT_A_REPO_ERROR, buildTaskDialogSubject, getPreparingStageProgress, resolveTaskCompareBaseBranch } from "../../shared/types";
@@ -527,6 +528,7 @@ vi.mock("bun:ffi", () => ({
 	CString: class {},
 }));
 
+import { noteEarlyQuestionsBadge } from "../early-questions-badge";
 import * as data from "../data";
 import { clearResourceMonitorBoost, isResourceMonitorBoosted } from "../resource-monitor";
 import * as git from "../git";
@@ -604,6 +606,7 @@ const {
 	runCleanupScript,
 	portableReadKey,
 	launchTaskWithAgentChoice,
+	moveTaskIf,
 } = await import("../rpc-handlers");
 const { splitExtraAgentPane } = await import("../extra-agent-split");
 const { setNativeMainHalf } = mockNativePanes;
@@ -3600,6 +3603,17 @@ describe("handlers.moveTask", () => {
 		vi.mocked(loadSettings).mockResolvedValue({ updateChannel: "stable", taskSortOrder: "oldest-first" } as any);
 	});
 
+	it("calls off a guarded move on the task as it is when its turn comes, and makes one the guard allows", async () => {
+		const task = makeTask({ status: "review-by-user", worktreePath: "/tmp/wt" });
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		mockTaskWrites(task);
+		const move = { taskId: "task-1", projectId: "proj-1", newStatus: "user-questions", ifStatus: "review-by-user" } as const;
+
+		await expect(moveTaskIf(move, (fresh) => fresh.status !== "review-by-user")).resolves.toMatchObject({ status: "review-by-user" });
+		expect(data.updateTask).not.toHaveBeenCalled();
+		await expect(moveTaskIf(move, (fresh) => fresh.status === "review-by-user")).resolves.toMatchObject({ status: "user-questions" });
+	});
+
 	it("todo → in-progress: creates worktree + PTY", async () => {
 		const project = makeProject();
 		const task = makeTask({ status: "todo", worktreePath: null });
@@ -4055,6 +4069,11 @@ describe("handlers.moveTask", () => {
 
 		await handlers.moveTask({ taskId: "task-1", projectId: "proj-1", newStatus: "user-questions" });
 		expect(push).toHaveBeenCalledWith("cliAttention", { taskId: "task-1", projectId: "proj-1", reason: "", kind: "questions" });
+
+		push.mockClear();
+		noteEarlyQuestionsBadge("task-1");
+		await handlers.moveTask({ taskId: "task-1", projectId: "proj-1", newStatus: "user-questions" });
+		expect(push, "the badge went up before the move").not.toHaveBeenCalledWith("cliAttention", expect.anything());
 
 		push.mockClear();
 		await handlers.moveTask({ taskId: "task-1", projectId: "proj-1", newStatus: "user-questions", clientPlayedSound: true });
@@ -5813,7 +5832,18 @@ describe("activateTask", () => {
 // handlers.spawnVariants
 // ================================================================
 
+/** These mocks do not know sibling cards, so saving one retries: keep the retries, drop their 1 s and 3 s pauses. */
+function retryPreparedSavesAtOnce(): void {
+	beforeEach(async () => {
+		(await import("../lifecycle/executor")).setPreparedPersistTimingForTests({ delays: [0, 0, 0], timeoutMs: 20_000, resaveDelayMs: 15_000 });
+	});
+	afterEach(async () => {
+		(await import("../lifecycle/executor")).setPreparedPersistTimingForTests(null);
+	});
+}
+
 describe("handlers.spawnVariants", () => {
+	retryPreparedSavesAtOnce();
 	beforeEach(() => vi.clearAllMocks());
 
 	// Variant #1 transforms the source task in place via data.updateTaskWith —
@@ -5880,6 +5910,28 @@ describe("handlers.spawnVariants", () => {
 			scheduledLaunch: { at: new Date(resetAt).toISOString(), targetStatus: "in-progress", variants },
 		});
 		expect(git.createWorktree).not.toHaveBeenCalled();
+	});
+
+	it("starts none of the variants when one dev3 account is gone, and leaves the card in To Do", async () => {
+		vi.spyOn(await import("../harness/accounts"), "harnessComposerAccounts").mockReturnValueOnce({ accounts: [], activeId: null });
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		vi.mocked(data.getTask).mockResolvedValue(makeTask({ status: "todo", worktreePath: null, branchName: null }));
+		const dev3 = { agentId: "builtin-dev3", configId: "dev3-never-ask|model=fake/fake-reasoning" };
+		await expect(handlers.spawnVariants({ taskId: "task-1", projectId: "proj-1", targetStatus: "in-progress", variants: [dev3, { ...dev3, accountId: "gone" }] })).rejects.toThrow(/was removed/);
+		for (const write of [data.updateTask, data.updateTaskWith, data.addTask, git.createWorktree]) expect(write).not.toHaveBeenCalled();
+	});
+
+	it("keeps an agent's launch request open when its dev3 account cannot run, so the dialog can offer another", async () => {
+		const requests = await import("../agent-requests");
+		vi.spyOn(await import("../harness/accounts"), "harnessComposerAccounts").mockReturnValueOnce({ accounts: [], activeId: null });
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		vi.mocked(data.getTask).mockResolvedValue(makeTask({ status: "todo" }));
+		const { requestId } = requests.createAgentRequest("launch", "task-1", "proj-1");
+		const launch = (accountId?: string) => ({ variants: [{ agentId: "builtin-dev3", configId: "dev3-never-ask|model=fake/fake-reasoning", ...(accountId ? { accountId } : {}) }] });
+		await expect(handlers.respondToAgentLaunchRequest({ requestId, approved: true, launch: launch("gone") })).rejects.toThrow(/was removed/);
+		expect(requests.pendingLaunchTarget(requestId)).not.toBeNull();
+		await handlers.respondToAgentLaunchRequest({ requestId, approved: true, launch: launch() });
+		expect(requests.pendingLaunchTarget(requestId)).toBeNull();
 	});
 
 	// A harness the host cannot find must refuse the launch with the To Do card
@@ -6786,6 +6838,7 @@ describe("handlers.spawnVariants", () => {
 });
 
 describe("handlers.addAttempts", () => {
+	retryPreparedSavesAtOnce();
 	beforeEach(() => vi.clearAllMocks());
 
 	it("gives each added dev3 attempt its own effort, on the new task and on its launch (review 2680 S2)", async () => {
@@ -7264,14 +7317,15 @@ describe("handlers.addAttempts", () => {
 		await vi.waitFor(() => {
 			expect(git.createWorktree).toHaveBeenCalledTimes(2);
 		});
+		// Both writes land after the worktree calls, in the background: wait for each.
 		// Failed attempt → reverted to todo.
-		expect(data.updateTask).toHaveBeenCalledWith(
+		await vi.waitFor(() => expect(data.updateTask).toHaveBeenCalledWith(
 			project,
 			"attempt-2",
 			expect.objectContaining({ status: "todo", preparing: false, worktreePath: null, branchName: null }),
-		);
+		));
 		// Succeeded attempt → stays in-progress with its worktree.
-		expect(data.updateTask).toHaveBeenCalledWith(
+		await vi.waitFor(() => expect(data.updateTask).toHaveBeenCalledWith(
 			project,
 			"attempt-3",
 			expect.objectContaining({
@@ -7279,7 +7333,7 @@ describe("handlers.addAttempts", () => {
 				worktreePath: "/tmp/attempt-3",
 				branchName: "dev3/a3",
 			}),
-		);
+		));
 	});
 });
 
@@ -8971,29 +9025,32 @@ describe("handlers.getPtyUrl", () => {
 		});
 	});
 
-	it.each([
-		["reconnecting to a live tmux session", true, expect.stringContaining("/gone")],
-		["launching a fresh session", false, expect.any(String)],
-	])("shows the user why the terminal is dead when %s fails", async (_label, tmuxAlive, message) => {
-		const project = makeProject();
-		const task = makeTask({ status: "in-progress", worktreePath: "/tmp/wt" });
-		const push = vi.fn();
-		setPushMessage(push);
-		vi.mocked(pty.hasSession).mockReturnValue(false);
-		vi.mocked(pty.tmuxSessionExists).mockResolvedValue(tmuxAlive);
-		vi.mocked(pty.createSession).mockImplementation(() => {}); // the session never appears
-		vi.mocked(pty.getPtyPort).mockReturnValue(9999);
-		vi.mocked(data.loadProjects).mockResolvedValue([project]);
-		vi.mocked(data.getTask).mockResolvedValue(task);
-		vi.mocked(repoConfig.resolveProjectConfig).mockRejectedValueOnce(new Error("Custom executable for agent \"Claude Code\" not found or not executable: /gone"));
+	describe("a terminal that never appears", () => {
+		useAutoClock();
+		it.each([
+			["reconnecting to a live tmux session", true, expect.stringContaining("/gone")],
+			["launching a fresh session", false, expect.any(String)],
+		])("shows the user why the terminal is dead when %s fails", async (_label, tmuxAlive, message) => {
+			const project = makeProject();
+			const task = makeTask({ status: "in-progress", worktreePath: "/tmp/wt" });
+			const push = vi.fn();
+			setPushMessage(push);
+			vi.mocked(pty.hasSession).mockReturnValue(false);
+			vi.mocked(pty.tmuxSessionExists).mockResolvedValue(tmuxAlive);
+			vi.mocked(pty.createSession).mockImplementation(() => {}); // the session never appears
+			vi.mocked(pty.getPtyPort).mockReturnValue(9999);
+			vi.mocked(data.loadProjects).mockResolvedValue([project]);
+			vi.mocked(data.getTask).mockResolvedValue(task);
+			vi.mocked(repoConfig.resolveProjectConfig).mockRejectedValueOnce(new Error("Custom executable for agent \"Claude Code\" not found or not executable: /gone"));
 
-		await handlers.getPtyUrl({ taskId: "task-1" });
+			await handlers.getPtyUrl({ taskId: "task-1" });
 
-		expect(push).toHaveBeenCalledWith("cliToast", expect.objectContaining({
-			taskId: task.id,
-			level: "error",
-			message,
-		}));
+			expect(push).toHaveBeenCalledWith("cliToast", expect.objectContaining({
+				taskId: task.id,
+				level: "error",
+				message,
+			}));
+		});
 	});
 
 	it("resolves project config before restoring a PTY session", async () => {
@@ -10617,6 +10674,7 @@ describe("handlers.rebaseTask", () => {
 // ================================================================
 
 describe("handlers.rebaseTaskViaAgent", () => {
+	useAutoClock();
 	/**
 	 * The guarded sends this handoff performed. One stage is ONE `if-shell` command
 	 * list, so counting these counts stages that actually reached the server.
@@ -10724,6 +10782,7 @@ describe("handlers.rebaseTaskViaAgent", () => {
 // ================================================================
 
 describe("handlers.commitTaskViaAgent", () => {
+	useAutoClock();
 	/**
 	 * The guarded sends this handoff performed. One stage is ONE `if-shell` command
 	 * list, so counting these counts stages that actually reached the server.
@@ -14844,6 +14903,7 @@ describe("resumeTask resumes the Codex conversations the selection engine chose"
 // the conversation ran on in %6; %5's exit then dropped the only entry, the wake
 // screen had nothing to resume, and a fresh start picked the default account.
 describe("Codex conversation survives pane-exit reconciliation into a wake", () => {
+	useAutoClock();
 	let restoreResolve: () => void;
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -15371,6 +15431,7 @@ describe("native handlePaneExited OpenCode lookup", () => {
 });
 
 describe("the last agent's conversation survives its pane exit", () => {
+	useAutoClock();
 	const WORKTREE = "/tmp/last-agent-wt";
 	const STORE = `${process.env.HOME}/.claude/projects/${claudeEncodePath(WORKTREE)}`;
 	const idA = "1160218f-85f5-4a45-8032-ced3af5a5aaa";
@@ -15531,6 +15592,7 @@ describe("the last agent's conversation survives its pane exit", () => {
 // PR #2049 review: the saved panes kept the dead session's paneIds, so closing one
 // split in the woken shell dropped every saved conversation (before 2, after 0).
 describe("wakeTaskShell parks the saved panes", () => {
+	useAutoClock();
 	beforeEach(() => vi.clearAllMocks());
 	const saved = [
 		{ agentCmd: "claude", agentId: "builtin-claude", configId: "claude-default", sessionId: "s-main", paneId: "%9001" },
@@ -20490,6 +20552,7 @@ describe("toggleTaskWatch", () => {
 });
 
 describe("handlers.createPullRequest", () => {
+	useAutoClock();
 	/**
 	 * The guarded sends this handoff performed. One stage is ONE `if-shell` command
 	 * list, so counting these counts stages that actually reached the server.
@@ -21324,6 +21387,24 @@ describe("handlers.getUpdateRestartContext", () => {
 		const result = await handlers.getUpdateRestartContext();
 
 		expect(result.workingTasks).toBe(2);
+	});
+
+	it("leaves out dev3 Agent work, which it lists as chats instead", async () => {
+		const { restartGate } = await import("../restart-gate");
+		restartGate.resetForTests();
+		vi.mocked(data.loadProjects).mockResolvedValue([makeProject()]);
+		vi.mocked(data.loadVirtualProjects).mockResolvedValue([]);
+		vi.mocked(data.loadTasks).mockResolvedValue([
+			makeTask({ id: "terminal", status: "in-progress" }),
+			makeTask({ id: "own", status: "in-progress", agentId: "builtin-dev3" }),
+			makeTask({ id: "led-by-chat", status: "in-progress", primaryChatId: "c1" }),
+		]);
+		const turn = restartGate.admit("harness:proj-1:led-by-chat_chat_c1");
+		const delivery = restartGate.hold("pane-turn:terminal:%1");
+
+		expect(await handlers.getUpdateRestartContext()).toMatchObject({ workingTasks: 1, chats: [{ projectId: "proj-1", taskId: "led-by-chat", chatId: "c1" }] });
+		turn?.release();
+		delivery.release();
 	});
 });
 

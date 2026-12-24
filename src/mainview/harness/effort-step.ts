@@ -1,20 +1,20 @@
-import { HARNESS_THINKING_LEVELS, type HarnessComposerChoice, type HarnessModelOption, type HarnessThinkingLevel, sameModelOn } from "../../shared/harness-conversation";
+import { HARNESS_THINKING_LEVELS, type HarnessComposerAccount, type HarnessComposerChoice, type HarnessModelOption, type HarnessThinkingLevel, modelOnAccount } from "../../shared/harness-conversation";
 
 /** A model's levels lowest first, whatever order they came in. */
 export function sortedLevels(levels: readonly HarnessThinkingLevel[]): HarnessThinkingLevel[] {
 	return [...levels].sort((a, b) => HARNESS_THINKING_LEVELS.indexOf(a) - HARNESS_THINKING_LEVELS.indexOf(b));
 }
 
-/** The model the next turn runs: the pick as the account keys it (`sameModelOn`, as the turn does), else the account's default; undefined when it has none. */
-export function nextModelOf(choice: HarnessComposerChoice | null | undefined, models: HarnessModelOption[] | null | undefined): HarnessModelOption | undefined {
+/** The model the next turn runs: the pick as the account keys it (`modelOnAccount`, as the turn does), else the account's default; undefined when it has none. */
+export function nextModelOf(choice: HarnessComposerChoice | null | undefined, models: HarnessModelOption[] | null | undefined, accounts: readonly HarnessComposerAccount[] | null | undefined): HarnessModelOption | undefined {
 	if (!choice) return undefined;
 	if (!choice.model) return models?.find((model) => model.isDefault);
-	return models ? sameModelOn(models, choice.model) : undefined;
+	return models ? modelOnAccount(models, choice.model, accounts?.find((account) => account.id === choice.accountId)?.signIns) : undefined;
 }
 
 /** The account has models but none it may default to: nothing goes until the user picks one. */
 export function mustPickModel(choice: HarnessComposerChoice | null | undefined, models: HarnessModelOption[] | null | undefined): boolean {
-	return !!choice && !choice.model && !!models?.length && !nextModelOf(choice, models);
+	return !!choice && !choice.model && !!models?.length && !nextModelOf(choice, models, null);
 }
 
 /**

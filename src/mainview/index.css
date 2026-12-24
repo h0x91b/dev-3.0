@@ -191,6 +191,11 @@ html {
 	--border-default: 75 84 108;
 	--border-active: 95 107 135;
 
+	/* Secondary buttons that would otherwise sit darker than their panel (.secondary-lift). */
+	--secondary-fill: rgb(var(--border-active) / 0.17);
+	--secondary-fill-hover: rgb(var(--border-active) / 0.3);
+	--secondary-edge: rgb(var(--border-active) / 0.85);
+
 	/* ---- Accent / Danger / Success ---- */
 	--accent: 69 150 254;
 	--accent-hover: 28 119 241;    /* accent fills: deeper, keeps white ink readable */
@@ -386,6 +391,9 @@ html {
 	/* ---- Borders (darkened so border-default clears |Lc| ≥ 15 on base/raised) ---- */
 	--border-default: 183 191 207;
 	--border-active: 150 163 185;
+
+	--secondary-fill: rgb(var(--surface-overlay));
+	--secondary-fill-hover: rgb(var(--surface-overlay-hover));
 
 	/* ---- Accent / Danger / Success ----
 	   Every one sits at the sRGB chroma ceiling for its lightness: as saturated
@@ -692,6 +700,22 @@ body, #root {
 		--glass-blur-float: none;
 		--glass-blur-scrim: none;
 	}
+}
+
+/* ---- Secondary button on a panel, dialog or diff ----
+   `bg-base` and `bg-raised` are darker than those surfaces, so an enabled button looked disabled.
+   Fill and edge only: the disabled look stays with the button's own utilities. */
+.secondary-lift:not(:disabled) {
+	background-color: var(--secondary-fill);
+	border-color: var(--secondary-edge);
+}
+.secondary-lift:not(:disabled):hover {
+	background-color: var(--secondary-fill-hover);
+	border-color: rgb(var(--border-active));
+}
+/* A borderless button gets the line inside, so its size does not change. */
+.secondary-lift:not(.border, :disabled) {
+	box-shadow: inset 0 0 0 1px var(--secondary-edge);
 }
 
 /* ---- Column glow overlay ---- */

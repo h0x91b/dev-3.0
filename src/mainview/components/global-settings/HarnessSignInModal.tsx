@@ -28,7 +28,7 @@ const SECONDARY = "ghost px-3.5 text-sm";
 const PRIMARY_LINK = "button primary px-3.5 text-sm";
 
 /** A small action next to a field or a code: raised like the choices, so it does not read as another field. */
-const SMALL_ACTION = "sign-in-action inline-flex items-center gap-1.5 px-2.5 py-1 text-xs";
+const SMALL_ACTION = "raised-action inline-flex items-center gap-1.5 px-2.5 py-1 text-xs";
 
 /** Icons for the method ids the bundled runtime asks with; any other method shows a key. */
 const METHOD_ICONS: Record<string, HarnessIconName> = {

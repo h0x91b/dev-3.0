@@ -26,6 +26,7 @@ export async function maybeShowArtifactFreezeNotice(t: TFunction): Promise<void>
 	if (!notice) return;
 
 	toast.info(t("settings.artifactPopupAutoEnabled"), {
+		background: true,
 		durationMs: 30_000,
 		source: "settings",
 		onClick: () =>
