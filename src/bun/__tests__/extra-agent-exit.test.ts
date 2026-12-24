@@ -51,6 +51,7 @@ import { taskTerminalBackendIdentity } from "../task-terminal-backend";
 import { stopFormerPrimary } from "../stop-former-primary";
 import { invalidateMainAgentChoices } from "../main-agent";
 import { setOwnHarnessEnabled } from "../harness-visibility";
+import { agentMessageHoldKey, resetAgentMessageHolds, withPaneToType } from "../agent-message-hold";
 import { agentPromptLedger } from "../agent-prompt-ledger";
 import { EXIT_PROGRAM_INTERRUPT_GAP_MS, EXIT_PROGRAM_SUBMIT_GAP_MS } from "../../shared/agent-adapters/common";
 
@@ -1102,5 +1103,43 @@ describe("an open prompt holds the exit", () => {
 		expect(keys).toEqual(QUIT.slice(0, 1));
 		expect(taskPanesHandlers.taskPaneAction).not.toHaveBeenCalled();
 		expect(addNote).not.toHaveBeenCalled();
+	});
+});
+
+describe("a message being typed holds the exit", () => {
+	beforeEach(() => resetAgentMessageHolds());
+	afterEach(() => resetAgentMessageHolds());
+
+	/** The user's click between its paste and its Enter; the returned call presses the Enter. */
+	function startTyping(): () => void {
+		let enter = () => {};
+		void withPaneToType(agentMessageHoldKey("tmux", task.id, PANE), () => new Promise<void>((resolve) => { enter = resolve; }));
+		return enter;
+	}
+
+	it("sends no Ctrl-C between the paste and its Enter, and quits after the turn the message starts", async () => {
+		await report("Stop");
+		const pressEnter = startTyping();
+		schedule(PANE, false);
+		await advance(10_000);
+		expect(deliverPaneInput).not.toHaveBeenCalled();
+		pressEnter();
+		await advance(10);
+		await report("UserPromptSubmit");
+		await advance(10_000);
+		expect(deliverPaneInput).not.toHaveBeenCalled();
+		await report("Stop");
+		await advance(EXTRA_AGENT_EXIT_SETTLE_MS);
+		expect(deliverPaneInput).toHaveBeenCalledTimes(1);
+	});
+
+	it("quits a moment after typing that ended with no turn", async () => {
+		await report("Stop");
+		const giveUp = startTyping();
+		schedule(PANE, false);
+		await advance(10_000);
+		giveUp();
+		await advance(EXTRA_AGENT_EXIT_SETTLE_MS);
+		expect(deliverPaneInput).toHaveBeenCalledTimes(1);
 	});
 });

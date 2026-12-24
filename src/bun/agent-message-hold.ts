@@ -270,6 +270,25 @@ const holds = new Map<string, Hold>();
 /** Panes a hold is typing into, and panes the user's own click is typing into: neither may cut into the other. */
 const releasing = new Map<string, Hold>();
 const userTyping = new Set<string>();
+const typingEndedListeners = new Set<(taskId: string, paneId: string) => void>();
+
+/** Whether a message is on its way into this pane: its text may be in the box with the Enter still to come. */
+export function isMessageBeingTyped(taskId: string, paneId: string): boolean {
+	return (["tmux", "native"] as const).some((backend) => {
+		const key = agentMessageHoldKey(backend, taskId, paneId);
+		return userTyping.has(key) || releasing.has(key);
+	});
+}
+
+/** Told once {@link isMessageBeingTyped} may be false again. */
+export function onMessageTypingEnded(listener: (taskId: string, paneId: string) => void): void {
+	typingEndedListeners.add(listener);
+}
+
+function announceTypingEnded(key: string): void {
+	const taskId = taskOfKey(key);
+	if (taskId) for (const listener of typingEndedListeners) listener(taskId, paneOfKey(key));
+}
 
 /**
  * Runs `type` with this pane kept from held messages, which wait another quiet window. Null, and nothing runs, while
@@ -282,6 +301,7 @@ export async function withPaneToType<T>(key: string, type: () => Promise<T>): Pr
 		return await type();
 	} finally {
 		userTyping.delete(key);
+		announceTypingEnded(key);
 	}
 }
 
@@ -804,6 +824,7 @@ async function release(key: string, hold: Hold): Promise<void> {
 	} finally {
 		lease.release();
 		if (releasing.get(key) === hold) releasing.delete(key);
+		announceTypingEnded(key);
 	}
 }
 

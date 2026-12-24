@@ -17,6 +17,7 @@ import type { ExtraAgentExitWait } from "../shared/agent-exit";
 import { mainPaneEntry } from "../shared/main-pane-entry";
 import type { CodingAgent, PaneSessionEntry, Project, Task } from "../shared/types";
 import { agentPidsUnder, readAgentProcessEvidence, resolveAgentExitTargets, waitForPanesToEmpty, type AgentExitTarget } from "./agent-graceful-exit";
+import { isMessageBeingTyped, onMessageTypingEnded } from "./agent-message-hold";
 import { addressedAgentRefusal } from "./agent-message-target";
 import { agentPromptLedger } from "./agent-prompt-ledger";
 import { buildResumeCommand, getAllAgents } from "./agents";
@@ -194,9 +195,13 @@ function pendingWait(exit: PendingExit): ExtraAgentExitWait {
 	return lastTurn.has(exitKey(exit.taskId, exit.paneId)) ? "turn-end" : "unknown";
 }
 
-/** Nothing may be typed: the turn is open, or a prompt is up (a background subagent's outlives the Stop). */
+/**
+ * Nothing may be typed: the turn is open, a prompt is up (a background subagent's outlives the Stop),
+ * or a message is being typed, which Ctrl-C would clear before its Enter.
+ */
 const paneBusy = (exit: PendingExit) => lastTurn.get(exitKey(exit.taskId, exit.paneId))?.event === "UserPromptSubmit"
-	|| agentPromptLedger.isPromptOpen(exit.taskId, exit.paneId);
+	|| agentPromptLedger.isPromptOpen(exit.taskId, exit.paneId)
+	|| isMessageBeingTyped(exit.taskId, exit.paneId);
 
 /** Start a waiting exit whose turn has ended (for `self`, after the request) once nothing holds its pane. */
 function resumeIfIdle(exit: PendingExit): void {
@@ -205,11 +210,14 @@ function resumeIfIdle(exit: PendingExit): void {
 	if (exit.phase === "waiting" && turnOver && !paneBusy(exit)) armSettle(exit, EXTRA_AGENT_EXIT_SETTLE_MS);
 }
 
-// A prompt that closes after the Stop brings no further turn event to start the exit.
-agentPromptLedger.onPromptClosed((taskId, paneId) => {
+function resumePaneExit(taskId: string, paneId: string): void {
 	const exit = pending.get(exitKey(taskId, paneId));
 	if (exit) resumeIfIdle(exit);
-});
+}
+
+// Neither end brings a turn event of its own. After a typed message the settle lets its turn be reported first.
+agentPromptLedger.onPromptClosed(resumePaneExit);
+onMessageTypingEnded(resumePaneExit);
 
 /** How long the pane's scheduled exit may still wait before its pane is closed hard; the full deadline when none is pending. */
 export function extraAgentExitDeadlineMs(taskId: string, paneId: string): number {
