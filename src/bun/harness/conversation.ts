@@ -614,6 +614,7 @@ export interface HarnessTurnContext {
 	/** The user's profile topics, unless the label under answers is off. */
 	profileTopics?: readonly ProfileTopic[];
 	taskEnv?: Record<string, string>;
+	claudeDir?: string;
 	appendSystemPrompt?: HarnessSystemPart[];
 	handoffSummary?: string;
 	responseStyle?: HarnessResponseStyle;
@@ -2080,7 +2081,7 @@ export class HarnessConversations {
 			this.subagents.adopt(chat, (held) => held.request.foreignCode !== !!live.foreignCode ? { error: "the task's code ownership changed" } : !routes ? { error: "dev3 has no accounts to run it on" } : {
 				routes,
 				request: {
-					cwd, taskEnv: { DEV3_TASK_ID: task.id, ...context?.taskEnv, DEV3_SUBAGENT: "1" },
+					cwd, taskEnv: { DEV3_TASK_ID: task.id, ...context?.taskEnv, DEV3_SUBAGENT: "1" }, claudeDir: context?.claudeDir,
 					trustedExtensions: extensions.extensions.map((ext) => ({ id: ext.id, name: ext.name, path: ext.path, sha256: ext.agentSha256 })),
 				},
 				approvals: this.approvalsOn(live),

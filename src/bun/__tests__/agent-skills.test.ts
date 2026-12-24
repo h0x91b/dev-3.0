@@ -1298,6 +1298,12 @@ describe("ask-dev3 skill routing", () => {
 		expect(section("dev3 Agent: a chat instead of a terminal (beta)")).not.toMatch(/(off|on) by default\b(?!\))/);
 	});
 
+	it("says a dev3 Agent reads the user's Claude folder", () => {
+		const reads = section("dev3 Agent: a chat instead of a terminal (beta)").split("\n").find((line) => line.includes("**What it reads.**"));
+		for (const path of ["~/.claude/CLAUDE.md", "~/.claude/rules", "~/.claude/skills", "CLAUDE_CONFIG_DIR"]) expect(reads).toContain(path);
+		expect(reads).not.toContain("is not offered");
+	});
+
 });
 
 

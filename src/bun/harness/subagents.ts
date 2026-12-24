@@ -181,6 +181,7 @@ export function subagentRequest(
 		foreignCode: parent.foreignCode,
 		...(parent.projectTrusted !== undefined ? { projectTrusted: parent.projectTrusted } : {}),
 		taskEnv: { ...parent.taskEnv, DEV3_SUBAGENT: "1" },
+		...(parent.claudeDir ? { claudeDir: parent.claudeDir } : {}),
 		...(parent.taskEnvUnset ? { taskEnvUnset: parent.taskEnvUnset } : {}),
 		...(parent.extensionPaths ? { extensionPaths: parent.extensionPaths } : {}),
 		...(parent.trustedExtensions ? { trustedExtensions: parent.trustedExtensions } : {}),

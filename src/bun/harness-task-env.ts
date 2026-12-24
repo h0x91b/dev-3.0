@@ -2,7 +2,9 @@
  * What a dev3 task's own processes see, the setup script and the agent's bash alike: the env a terminal launch gives
  * its pane (dev3's defaults, the project's env, the task's identity, the artifact starter, its ports, `dev3` on PATH).
  */
+import { homedir } from "node:os";
 import type { Project, Task } from "../shared/types";
+import { claudeUserDir } from "./harness/claude-files";
 import { artifactsOff, ensureArtifactTemplateEnv } from "./artifact-template";
 import { createLogger } from "./logger";
 import { rootProjectFor } from "./ops-worktree";
@@ -44,6 +46,17 @@ export async function dev3TaskEnv(
 		...buildAgentEnv({}, task.id),
 		...(await stable),
 	};
+}
+
+/** The project's env a task's turn runs under (its config, the global agent defaults), with nothing provisioned. */
+export async function dev3TaskProjectEnv(project: Project, task: Task, worktreePath: string): Promise<Record<string, string>> {
+	const rootProject = rootProjectFor(project, task);
+	return envOfResolvedProject(await resolveOperationalProjectConfig(rootProject, worktreePath, { foreignCode: task.foreignCode }), rootProject);
+}
+
+/** The Claude folder a task's turn and its `/skill:` list both read: the project's env over dev3's own, as a terminal Claude launch resolves it. */
+export async function harnessClaudeDir(project: Project, task: Task, worktreePath: string, home = process.env.HOME || homedir()): Promise<string> {
+	return claudeUserDir(home, { ...process.env, ...(await dev3TaskProjectEnv(project, task, worktreePath)) }, worktreePath);
 }
 
 /** Drops what {@link dev3TaskEnv} provisioned for a task, so a task torn down and prepared again gets its ports anew. */
