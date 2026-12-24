@@ -575,7 +575,6 @@ function TaskTerminal({ projectId, taskId, tasks, projects, navigate, dispatch, 
 			// A linked worktree in the task's own folder is removed on close: show the unsaved-work dialog.
 			confirm: isAttachedRepoInTaskFolder(task),
 			revertOnFailure: false,
-			afterOptimistic: () => navigate(taskClosedHomeRoute(projectId, getTaskOpenMode())),
 		});
 	}
 

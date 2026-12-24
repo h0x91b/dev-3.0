@@ -8,7 +8,7 @@ export const HARNESS_CONTEXT_SECTIONS = ["system", "instructions", "skills", "to
 export type HarnessContextSection = (typeof HARNESS_CONTEXT_SECTIONS)[number];
 
 /** Parts dev3 itself adds or knows by role; the tab translates them. Anything else carries its own `name`. */
-export const HARNESS_CONTEXT_PARTS = ["pi-base", "protocol", "profile", "notes", "user-global", "subagent-preamble", "response-style", "handoff"] as const;
+export const HARNESS_CONTEXT_PARTS = ["pi-base", "protocol", "progress", "profile", "notes", "user-global", "subagent-preamble", "response-style", "handoff"] as const;
 export type HarnessContextPart = (typeof HARNESS_CONTEXT_PARTS)[number];
 
 /** Files the loader leaves out on purpose; the tab explains these and shows any other reason (an I/O error) raw. */

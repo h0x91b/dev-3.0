@@ -1843,14 +1843,14 @@ function TaskDiffFileSection({
 						aria-pressed={mdPreview}
 						aria-label={t("infoPanel.diffMdPreviewFile", { file: file.displayPath })}
 						title={t("infoPanel.diffMdPreviewFile", { file: file.displayPath })}
-						className={`task-anim inline-flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors ${mdPreview ? "border-accent/30 bg-accent/10 text-accent hover:bg-accent/20" : "border-edge bg-base text-fg-2 hover:bg-elevated-hover"}`}
+						className={`task-anim inline-flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors ${mdPreview ? "border-accent/30 bg-accent/10 text-accent hover:bg-accent/20" : "secondary-lift text-fg-2"}`}
 					>
 						<EyeIcon className="w-[0.95rem] h-[0.95rem] flex-shrink-0" />
 						<span>{t("infoPanel.diffMdPreview")}</span>
 					</button>
 				)}
 
-				<label className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs font-semibold cursor-pointer transition-colors ${isRead ? "border-success/30 bg-success/10 text-success" : "border-edge bg-base text-fg-2 hover:bg-elevated-hover"}`}>
+				<label className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs font-semibold cursor-pointer transition-colors ${isRead ? "border-success/30 bg-success/10 text-success" : "secondary-lift text-fg-2"}`}>
 					<input
 						type="checkbox"
 						checked={isRead}
@@ -1871,7 +1871,7 @@ function TaskDiffFileSection({
 					onClick={onToggleExpanded}
 					aria-label={expanded ? t("infoPanel.diffCollapseFile", { file: file.displayPath }) : t("infoPanel.diffExpandFile", { file: file.displayPath })}
 					aria-expanded={expanded}
-					className="inline-flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md border border-edge bg-base text-base-sm leading-none text-fg-2 hover:bg-elevated-hover transition-colors"
+					className="inline-flex h-7 w-7 flex-shrink-0 items-center justify-center secondary-lift rounded-md border text-base-sm leading-none text-fg-2 transition-colors"
 				>
 					{expanded ? "\u25BE" : "\u25B8"}
 				</button>
@@ -3800,7 +3800,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 						disabled={searchMatches.length === 0}
 						aria-label={t("infoPanel.diffSearchPrev")}
 						title={t("infoPanel.diffSearchPrev")}
-						className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-edge bg-base text-fg-2 transition-colors hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted"
+						className="inline-flex h-7 w-7 items-center justify-center secondary-lift rounded-md border border-edge bg-base text-fg-2 transition-colors hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted"
 					>
 						{"▲"}
 					</button>
@@ -3810,7 +3810,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 						disabled={searchMatches.length === 0}
 						aria-label={t("infoPanel.diffSearchNext")}
 						title={t("infoPanel.diffSearchNext")}
-						className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-edge bg-base text-fg-2 transition-colors hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted"
+						className="inline-flex h-7 w-7 items-center justify-center secondary-lift rounded-md border border-edge bg-base text-fg-2 transition-colors hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted"
 					>
 						{"▼"}
 					</button>
@@ -3824,7 +3824,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 					}}
 					aria-label={t("infoPanel.diffSearchClose")}
 					title={t("infoPanel.diffSearchClose")}
-					className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-edge bg-base text-fg-2 transition-colors hover:bg-elevated-hover"
+					className="inline-flex h-7 w-7 shrink-0 items-center justify-center secondary-lift rounded-md border text-fg-2 transition-colors"
 				>
 					{"✕"}
 				</button>
@@ -3996,7 +3996,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 									aria-label={t("infoPanel.diffFilesCollapse")}
 									title={t("infoPanel.diffFilesCollapse")}
 									data-testid="diff-files-collapse-button"
-									className="mb-2 inline-flex h-7 w-full items-center justify-center gap-2 rounded-md border border-edge bg-base/60 text-micro font-semibold uppercase tracking-wider text-fg-3 transition-colors hover:bg-elevated-hover hover:text-fg"
+									className="mb-2 inline-flex h-7 w-full items-center justify-center gap-2 secondary-lift rounded-md border text-micro font-semibold uppercase tracking-wider text-fg-3 transition-colors hover:text-fg"
 								>
 									<span
 										aria-hidden="true"
@@ -4066,7 +4066,7 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 															className={`inline-flex h-7 items-center justify-center gap-1.5 rounded-md border px-2 text-micro font-semibold transition-colors ${
 																reviewSendState === "sent"
 																	? "border-success/40 bg-success/10 text-success"
-																	: "border-edge bg-base text-fg-2 hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted"
+																	: "secondary-lift border-edge bg-base text-fg-2 hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted"
 															}`}
 														>
 															<span
@@ -4185,13 +4185,13 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 									<div className="grid grid-cols-2 gap-2">
 										<button
 											onClick={() => setAllFilesExpanded(!allFilesExpanded)}
-											className="inline-flex h-7 items-center justify-center rounded-md border border-edge bg-base px-2 text-dense font-medium text-fg-2 transition-colors hover:bg-elevated-hover"
+											className="inline-flex h-7 items-center justify-center secondary-lift rounded-md border px-2 text-dense font-medium text-fg-2 transition-colors"
 										>
 											{allFilesExpanded ? t("infoPanel.diffCollapseAll") : t("infoPanel.diffExpandAll")}
 										</button>
 										<button
 											onClick={() => setAllFilesRead(!allFilesRead)}
-											className="inline-flex h-7 items-center justify-center rounded-md border border-edge bg-base px-2 text-dense font-medium text-fg-2 transition-colors hover:bg-elevated-hover"
+											className="inline-flex h-7 items-center justify-center secondary-lift rounded-md border px-2 text-dense font-medium text-fg-2 transition-colors"
 										>
 											{allFilesRead ? t("infoPanel.diffMarkAllUnread") : t("infoPanel.diffMarkAllRead")}
 										</button>
@@ -4224,13 +4224,13 @@ function TaskDiffViewer({ task, project, request, onBack, navigationGuardRef }: 
 						<div className="mb-3 grid grid-cols-2 gap-2">
 							<button
 								onClick={() => setAllFilesExpanded(!allFilesExpanded)}
-								className="inline-flex h-9 items-center justify-center rounded-md border border-edge bg-base px-2 text-xs font-medium text-fg-2 transition-colors hover:bg-elevated-hover"
+								className="inline-flex h-9 items-center justify-center secondary-lift rounded-md border px-2 text-xs font-medium text-fg-2 transition-colors"
 							>
 								{allFilesExpanded ? t("infoPanel.diffCollapseAll") : t("infoPanel.diffExpandAll")}
 							</button>
 							<button
 								onClick={() => setAllFilesRead(!allFilesRead)}
-								className="inline-flex h-9 items-center justify-center rounded-md border border-edge bg-base px-2 text-xs font-medium text-fg-2 transition-colors hover:bg-elevated-hover"
+								className="inline-flex h-9 items-center justify-center secondary-lift rounded-md border px-2 text-xs font-medium text-fg-2 transition-colors"
 							>
 								{allFilesRead ? t("infoPanel.diffMarkAllUnread") : t("infoPanel.diffMarkAllRead")}
 							</button>

@@ -12,7 +12,7 @@ import {
 	resolveTaskCompareBaseBranch,
 } from "../../../shared/types";
 import { isLivePullRequest } from "../../utils/taskPrBadge";
-import { getTaskOpenMode, taskClosedHomeRoute, type AppAction, type Route } from "../../state";
+import type { AppAction } from "../../state";
 import { api } from "../../rpc";
 import { useT, type TranslationKey } from "../../i18n";
 import type { AgentPromptDelivery } from "../../../shared/agent-prompt-delivery";
@@ -29,7 +29,6 @@ interface UseTaskBranchStatusParams {
 	task: Task;
 	project: Project;
 	dispatch: Dispatch<AppAction>;
-	navigate: (route: Route) => void;
 	isTaskActive: boolean;
 	/**
 	 * When false the hook is inert: no status polling, no git-op refresh
@@ -51,7 +50,6 @@ export function useTaskBranchStatus({
 	task,
 	project,
 	dispatch,
-	navigate,
 	isTaskActive,
 	enabled = true,
 }: UseTaskBranchStatusParams) {
@@ -165,14 +163,6 @@ export function useTaskBranchStatus({
 		setErrorEntry(null);
 	}, []);
 
-	// A merge offer can be answered after this task view is gone (from the dialog or
-	// another surface); only a view still on screen sends the user home.
-	const viewMountedRef = useRef(true);
-	useEffect(() => {
-		viewMountedRef.current = true;
-		return () => { viewMountedRef.current = false; };
-	}, []);
-
 	const completeTask = useCallback(() => {
 		void moveTaskToStatus({
 			task,
@@ -182,11 +172,8 @@ export function useTaskBranchStatus({
 			t,
 			confirm: false,
 			revertOnFailure: false,
-			// Land on the user's home surface: fullscreen open-mode → the board,
-			// split open-mode → the split task view with nothing selected.
-			afterOptimistic: () => { if (viewMountedRef.current) navigate(taskClosedHomeRoute(project.id, getTaskOpenMode())); },
 		});
-	}, [dispatch, navigate, project, task, t]);
+	}, [dispatch, project, task, t]);
 
 	// Offers the "Branch Merged → complete the task?" offer when the branch is
 	// fully merged into its base. `force` is set when the user explicitly clicks

@@ -5,6 +5,7 @@ import { useState } from "react";
 const getAgentLiveModels = vi.fn();
 const openHarnessSignIn = vi.fn();
 const listHarnessAccounts = vi.fn();
+const listHarnessModels = vi.fn();
 const toastInfo = vi.fn();
 vi.mock("../../toast", () => ({ toast: { info: (...args: unknown[]) => toastInfo(...args), error: vi.fn(), success: vi.fn() } }));
 vi.mock("../../rpc", () => ({
@@ -18,6 +19,7 @@ vi.mock("../../rpc", () => ({
 			modelCatalogGet: vi.fn().mockResolvedValue({ providers: [], models: [] }),
 			getAgentLiveModels: (...args: unknown[]) => getAgentLiveModels(...args),
 			listHarnessAccounts: (...args: unknown[]) => listHarnessAccounts(...args),
+			listHarnessModels: (...args: unknown[]) => listHarnessModels(...args),
 			openHarnessSignIn: (...args: unknown[]) => openHarnessSignIn(...args),
 		},
 	},
@@ -30,8 +32,8 @@ vi.mock("../ConnectProviderModal", () => ({ default: () => <div data-testid="con
 import AgentConfigPicker, { type AgentConfigSelection } from "../AgentConfigPicker";
 import { clampEffort } from "../../../shared/harness-conversation";
 import type { HarnessThinkingLevel } from "../../../shared/harness-conversation";
+import { _resetHarnessModels } from "../../harness/model-lists";
 import { I18nProvider } from "../../i18n";
-import { setStreamerMode } from "../../streamer-mode";
 import { DEV3_AGENT } from "../../../shared/dev3-agent";
 import type { CodingAgent, FavoriteAgentConfig } from "../../../shared/types";
 
@@ -66,8 +68,15 @@ function Harness({ initial, accountId, onChange, onAccountChange }: { initial: A
 	);
 }
 
+const option = ({ selector: _selector, ...model }: Record<string, unknown>) => model;
+/** Every dev3 account lists these. */
+const serve = (models: Array<Record<string, unknown>>) => void listHarnessModels.mockResolvedValue(models.map(option));
+
 beforeEach(() => {
-	getAgentLiveModels.mockReset().mockResolvedValue({ status: "resolved", models: [{ selector: "anthropic/fable-5", provider: "anthropic", id: "fable-5", name: "Fable 5" }] });
+	_resetHarnessModels();
+	getAgentLiveModels.mockReset().mockResolvedValue({ status: "unknown" });
+	listHarnessModels.mockReset();
+	serve([{ provider: "anthropic", id: "fable-5", name: "Fable 5" }]);
 	openHarnessSignIn.mockReset().mockResolvedValue({ sessionId: "s1", phase: "choose" });
 	listHarnessAccounts.mockReset().mockResolvedValue(accounts);
 	toastInfo.mockReset();
@@ -85,50 +94,31 @@ describe("AgentConfigPicker — dev3", () => {
 			defaultId: "acct-home",
 		});
 		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} />);
-		const label = await screen.findByTestId("dev3-account-label");
-		expect(label).toHaveTextContent(/^ChatGPT \(Codex\) · me@example\.com$/);
-		expect(label).toHaveClass("streamer-private");
+		const label = await screen.findByTestId("dev3-account-details");
+		expect(label).toHaveTextContent(/^me@example\.com$/);
+		expect(screen.getByTestId("dev3-account-name")).toHaveTextContent(/^ChatGPT \(Codex\)$/);
+		expect(within(label).getByText("me@example.com")).toHaveClass("streamer-private");
 		// A tooltip is not blurred: the email must not sit in one.
 		expect(label.getAttribute("title")).toBeNull();
 	});
 
-	it("keeps a row's email out of the popover's native tooltip in streamer mode (review 2661 S1)", async () => {
-		const user = userEvent.setup();
-		listHarnessAccounts.mockResolvedValue({
-			accounts: [{ id: "acct-home", label: "ChatGPT", signIns: [{ provider: "openai-codex", type: "oauth", email: "me@example.com" }], createdAt: 2 }],
-			defaultId: "acct-home",
-		});
-		const emailTooltip = () => document.querySelector('[role="menu"] [title*="me@example.com"]');
-		try {
-			setStreamerMode(true);
-			render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} />);
-			await user.click(await screen.findByTestId("agent-account-trigger"));
-			const menu = await screen.findByRole("menu");
-			expect(within(menu).getByText("ChatGPT (Codex) · me@example.com")).toHaveClass("streamer-private");
-			expect(emailTooltip()).toBeNull();
-			act(() => setStreamerMode(false));
-			expect(emailTooltip()).not.toBeNull();
-		} finally {
-			setStreamerMode(false);
-		}
-	});
-
 	it("asks the chosen harness account for its models", async () => {
 		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} accountId="acct-work" />);
-		await waitFor(() => expect(getAgentLiveModels).toHaveBeenCalledWith({ agentId: DEV3_AGENT.id, accountId: "acct-work" }));
+		await waitFor(() => expect(listHarnessModels).toHaveBeenCalledWith({ accountId: "acct-work" }));
 	});
 
 	it("picks the model marked as the account's default, wherever it is listed, and names none when there is none", async () => {
 		const model = (id: string, name: string) => ({ selector: `anthropic/${id}`, provider: "anthropic", id, name });
 		const fable = model("claude-fable-5-2", "Claude Fable 5.2");
 		const onChange = vi.fn();
-		getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [fable, { ...model("claude-opus-5-5", "Claude Opus 5.5"), isDefault: true }] });
+		serve([fable, { ...model("claude-opus-5-5", "Claude Opus 5.5"), isDefault: true }]);
 		const { unmount } = render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} accountId="acct-work" onChange={onChange} />);
 		await waitFor(() => expect(onChange).toHaveBeenCalledWith({ agentId: DEV3_AGENT.id, configId: "dev3-never-ask|model=anthropic/claude-opus-5-5" }));
 		expect(screen.queryByText(/neither Opus 5.6 nor Opus 5.5/)).toBeNull();
 		unmount();
 		onChange.mockClear();
-		getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [fable] });
+		_resetHarnessModels();
+		serve([fable]);
 		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} accountId="acct-work" onChange={onChange} />);
 		expect(await screen.findByText(/neither Opus 5.6 nor Opus 5.5/)).toBeInTheDocument();
 		expect(screen.getByLabelText("Model")).toHaveTextContent("Choose a model");
@@ -169,7 +159,7 @@ describe("AgentConfigPicker — dev3", () => {
 		listHarnessAccounts.mockResolvedValue({ accounts: [], defaultId: null });
 		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} />);
 
-		const reason = await screen.findByTestId("dev3-account-needed");
+		const reason = await screen.findByTestId("dev3-account-problem");
 		await user.click(within(reason).getByRole("button", { name: "Add account" }));
 
 		await waitFor(() => expect(openHarnessSignIn).toHaveBeenCalledWith({ accountId: null }));
@@ -180,13 +170,13 @@ describe("AgentConfigPicker — dev3", () => {
 		const user = userEvent.setup();
 		listHarnessAccounts.mockResolvedValue({ accounts: [...accounts.accounts, { id: "acct-new", label: "New", signIns: [], createdAt: 3 }], defaultId: "acct-home" });
 		const { unmount } = render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} accountId="acct-new" />);
-		await user.click(within(await screen.findByTestId("dev3-account-needed")).getByRole("button", { name: "Sign in" }));
+		await user.click(within(await screen.findByTestId("dev3-account-problem")).getByRole("button", { name: "Sign in" }));
 		await waitFor(() => expect(openHarnessSignIn).toHaveBeenCalledWith({ accountId: "acct-new" }));
 		unmount();
 
 		render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" }} accountId="acct-work" />);
 		await screen.findByText("Work");
-		expect(screen.queryByTestId("dev3-account-needed")).toBeNull();
+		expect(screen.queryByTestId("dev3-account-problem")).toBeNull();
 	});
 
 	describe("Effort (H8 item 4)", () => {
@@ -228,7 +218,7 @@ describe("AgentConfigPicker — dev3", () => {
 
 		it("offers Default and the picked model's levels, and hands the pick back", async () => {
 			const user = userEvent.setup();
-			getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [reasoning, plain] });
+			serve([reasoning, plain]);
 			const onLevel = vi.fn();
 			render(<EffortHarness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask|model=anthropic/fable-5" }} onLevel={onLevel} />);
 			const effort = await screen.findByLabelText("Effort");
@@ -242,7 +232,7 @@ describe("AgentConfigPicker — dev3", () => {
 
 		it("saves a favorite with its effort and applies the saved effort back (favorites)", async () => {
 			const user = userEvent.setup();
-			getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [reasoning, plain] });
+			serve([reasoning, plain]);
 			const onLevel = vi.fn();
 			const onToggleFavorite = vi.fn();
 			const live = "dev3-never-ask|model=anthropic/fable-5";
@@ -268,7 +258,7 @@ describe("AgentConfigPicker — dev3", () => {
 
 		it("names a dev3 favorite's model while another harness is selected (favorites)", async () => {
 			const user = userEvent.setup();
-			getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [reasoning] });
+			serve([reasoning]);
 			const live = "dev3-never-ask|model=anthropic/fable-5";
 			render(
 				<EffortHarness
@@ -279,7 +269,7 @@ describe("AgentConfigPicker — dev3", () => {
 			);
 			await user.click(screen.getByRole("button", { name: "Favorites" }));
 			expect(await screen.findByRole("menuitemradio", { name: "dev3 Agent · Fable 5 · Never ask · High" })).toBeInTheDocument();
-			expect(getAgentLiveModels).toHaveBeenCalledWith(expect.objectContaining({ agentId: DEV3_AGENT.id }));
+			expect(listHarnessModels).toHaveBeenCalledWith({ accountId: "acct-work" });
 		});
 
 		describe("applying a favorite on an account that keys its model differently (review 2842 point 1)", () => {
@@ -289,7 +279,7 @@ describe("AgentConfigPicker — dev3", () => {
 			for (const [from, to] of [["openai", "openai-codex"], ["openai-codex", "openai"]]) {
 				it(`applies a ${from} favorite as ${to}'s same model with its effort, and still recognizes it`, async () => {
 					const user = userEvent.setup();
-					getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [model(to, "gpt-6.2", "GPT-6.2"), model(to, "gpt-6.3-astra", "GPT-6.3 Astra")] });
+					serve([model(to, "gpt-6.2", "GPT-6.2"), model(to, "gpt-6.3-astra", "GPT-6.3 Astra")]);
 					const onSelect = vi.fn();
 					const onLevel = vi.fn();
 					render(
@@ -316,7 +306,7 @@ describe("AgentConfigPicker — dev3", () => {
 			it("keeps the selection and says so when the account does not list the favorite's model (the Bedrock account repro)", async () => {
 				const user = userEvent.setup();
 				const astra = model("amazon-bedrock", "global.openai.gpt-6.3-astra", "GPT-6.3 Astra (Global)");
-				getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [astra, model("amazon-bedrock", "global.anthropic.claude-opus-5-5", "Claude Opus 5.5 (Global)")] });
+				serve([astra, model("amazon-bedrock", "global.anthropic.claude-opus-5-5", "Claude Opus 5.5 (Global)")]);
 				const onSelect = vi.fn();
 				const onLevel = vi.fn();
 				const initial = { agentId: DEV3_AGENT.id, configId: `dev3-never-ask|model=${astra.selector}` };
@@ -361,9 +351,9 @@ describe("AgentConfigPicker — dev3", () => {
 			function lateList() {
 				let arrive!: (models: unknown[]) => void;
 				const list = new Promise((resolve) => {
-					arrive = (models) => resolve({ status: "resolved", models });
+					arrive = (models) => resolve((models as Array<Record<string, unknown>>).map(option));
 				});
-				getAgentLiveModels.mockImplementation(({ agentId }: { agentId: string }) => (agentId === claude.id ? Promise.resolve({ status: "unknown" }) : list));
+				listHarnessModels.mockReturnValue(list);
 				return async (models: unknown[]) => {
 					arrive(models);
 					await settle();
@@ -390,27 +380,25 @@ describe("AgentConfigPicker — dev3", () => {
 					expect(toastInfo).not.toHaveBeenCalled();
 				});
 
-				it(`from ${name}: puts the selection back and says so when the account does not list the model`, async () => {
+				it(`from ${name}: keeps the pick and blocks it with the reason when no account lists the model`, async () => {
 					const arrive = lateList();
 					const onSelect = vi.fn();
 					render(<EffortHarness initial={initial} onLevel={() => {}} onSelect={onSelect} favorites={[favorite]} />);
 					await applyFavorite(/gpt-6.3-astra/);
 					await arrive([newest]);
-					expect(toastInfo).toHaveBeenCalledTimes(1);
-					expect(toastInfo).toHaveBeenCalledWith(expect.stringContaining("gpt-6.3-astra"));
-					expect(onSelect).toHaveBeenLastCalledWith(initial);
+					expect(screen.getByTestId("dev3-account-problem")).toHaveTextContent("None of your accounts offers gpt-6.3-astra.");
+					expect(onSelect).toHaveBeenLastCalledWith({ agentId: DEV3_AGENT.id, configId: favorite.configId });
 					expect(onSelect).not.toHaveBeenCalledWith(expect.objectContaining({ configId: expect.stringContaining("gpt-6.2") }));
 				});
 			}
 
-			it("does not guess between two other provider keys", async () => {
+			it("never takes another provider's model of the same id for the favorite", async () => {
 				const arrive = lateList();
 				const onSelect = vi.fn();
 				render(<EffortHarness initial={starts[0][1]} onLevel={() => {}} onSelect={onSelect} favorites={[favorite]} />);
 				await applyFavorite(/gpt-6.3-astra/);
 				await arrive([astra, model("azure", "gpt-6.3-astra", "GPT-6.3 Astra")]);
-				expect(toastInfo).toHaveBeenCalledTimes(1);
-				expect(onSelect).toHaveBeenLastCalledWith(starts[0][1]);
+				expect(onSelect).toHaveBeenLastCalledWith({ agentId: DEV3_AGENT.id, configId: "dev3-never-ask|model=openai-codex/gpt-6.3-astra" });
 			});
 
 			it("keeps an applied favorite without a model when the list arrives", async () => {
@@ -422,26 +410,28 @@ describe("AgentConfigPicker — dev3", () => {
 				expect(onSelect).toHaveBeenLastCalledWith({ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" });
 			});
 
-			it("says so, and picks no other model, when a reloaded list no longer has the applied favorite", async () => {
-				getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [newest, astra] });
+			it("keeps the pick and says why it cannot start when a reloaded list no longer has the applied favorite", async () => {
+				serve([newest, astra]);
 				const onSelect = vi.fn();
 				render(<EffortHarness initial={starts[0][1]} onLevel={() => {}} onSelect={onSelect} favorites={[favorite]} />);
 				await applyFavorite(/Astra/i);
 				await settle();
 				expect(toastInfo).not.toHaveBeenCalled();
-				getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [newest] });
+				serve([newest]);
 				act(() => void window.dispatchEvent(new CustomEvent("rpc:harnessAccountsChanged")));
 				await settle();
-				expect(toastInfo).toHaveBeenCalledTimes(1);
-				expect(onSelect).toHaveBeenLastCalledWith({ agentId: DEV3_AGENT.id, configId: "dev3-never-ask" });
+				expect(screen.getByTestId("dev3-account-problem")).toHaveTextContent("None of your accounts offers gpt-6.3-astra.");
+				expect(onSelect).toHaveBeenLastCalledWith({ agentId: DEV3_AGENT.id, configId: "dev3-never-ask|model=openai-codex/gpt-6.3-astra" });
 			});
 
 			describe("with favorites on two other harnesses", () => {
 				const ompFavorite: FavoriteAgentConfig = { agentId: omp.id, configId: "omp-default|model=openai/gpt-6.3-astra", uses: 0, lastUsedAt: 1 };
 				const ompFirst = model("anthropic", "fable-5", "Fable 5");
-				const lists = (ompModels: unknown[]) =>
+				const lists = (ompModels: unknown[]) => {
+					serve([newest, astra]);
 					getAgentLiveModels.mockImplementation(async ({ agentId }: { agentId: string }) =>
-						agentId === claude.id ? { status: "unknown" } : { status: "resolved", models: agentId === omp.id ? ompModels : [newest, astra] });
+						agentId === claude.id ? { status: "unknown" } : { status: "resolved", models: agentId === omp.id ? ompModels : [] });
+				};
 
 				it("never turns the second one's missing model into its first model", async () => {
 					lists([ompFirst]);
@@ -471,7 +461,7 @@ describe("AgentConfigPicker — dev3", () => {
 
 			it("saves the effort the launch would use", async () => {
 				const user = userEvent.setup();
-				getAgentLiveModels.mockReturnValue(new Promise(() => {}));
+				listHarnessModels.mockReturnValue(new Promise(() => {}));
 				const onToggleFavorite = vi.fn();
 				render(<EffortHarness initial={{ agentId: DEV3_AGENT.id, configId: live }} level="high" onLevel={() => {}} favorites={[]} onToggleFavorite={onToggleFavorite} />);
 				await user.click(screen.getByRole("button", { name: "Favorites" }));
@@ -481,7 +471,7 @@ describe("AgentConfigPicker — dev3", () => {
 
 			it("recognizes a favorite saved at that effort", async () => {
 				const user = userEvent.setup();
-				getAgentLiveModels.mockReturnValue(new Promise(() => {}));
+				listHarnessModels.mockReturnValue(new Promise(() => {}));
 				render(
 					<EffortHarness
 						initial={{ agentId: DEV3_AGENT.id, configId: live }}
@@ -498,7 +488,7 @@ describe("AgentConfigPicker — dev3", () => {
 
 		it("keeps a favorite's effort in its own non-shrinking element, outside the truncated label (review 2842 point 3)", async () => {
 			const user = userEvent.setup();
-			getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [reasoning] });
+			serve([reasoning]);
 			render(
 				<EffortHarness
 					initial={{ agentId: DEV3_AGENT.id, configId: "dev3-ask-changes|model=anthropic/fable-5" }}
@@ -516,7 +506,7 @@ describe("AgentConfigPicker — dev3", () => {
 		});
 
 		it("drops the pick for a model without levels and for another agent, so the launch keeps the task's own", async () => {
-			getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [reasoning, plain] });
+			serve([reasoning, plain]);
 			const onLevel = vi.fn();
 			const { unmount } = render(<EffortHarness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask|model=openai-codex/gpt-6" }} level="high" onLevel={onLevel} />);
 			await waitFor(() => expect(onLevel).toHaveBeenCalledWith(undefined));
@@ -535,7 +525,7 @@ describe("AgentConfigPicker — dev3", () => {
 
 			it("stores the level pi would run when the new model lacks the picked one", async () => {
 				const user = userEvent.setup();
-				getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [large, mid, small] });
+				serve([large, mid, small]);
 				const onLevel = vi.fn();
 				render(<EffortHarness initial={on(large)} level="xhigh" onLevel={onLevel} next={[on(mid)]} />);
 				expect(await screen.findByLabelText("Effort")).toHaveTextContent("Extra high");
@@ -546,7 +536,7 @@ describe("AgentConfigPicker — dev3", () => {
 
 			it("starts a kept pick on the task's own level, and comes back to it after a model without levels", async () => {
 				const user = userEvent.setup();
-				getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [large, mid, small] });
+				serve([large, mid, small]);
 				const onLevel = vi.fn();
 				render(<EffortHarness initial={on(large)} taskLevel="xhigh" onLevel={onLevel} next={[on(small), on(large)]} />);
 				await waitFor(() => expect(onLevel).toHaveBeenLastCalledWith("xhigh"));
@@ -560,7 +550,7 @@ describe("AgentConfigPicker — dev3", () => {
 			});
 
 			it("stores Default when it shows Default for a task without a level", async () => {
-				getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [large] });
+				serve([large]);
 				const onLevel = vi.fn();
 				render(<EffortHarness initial={on(large)} onLevel={onLevel} />);
 				await waitFor(() => expect(onLevel).toHaveBeenLastCalledWith(null));
@@ -577,9 +567,9 @@ describe("AgentConfigPicker — dev3", () => {
 		});
 
 		it("shows no Effort row on a surface that does not take one", async () => {
-			getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [reasoning] });
+			serve([reasoning]);
 			render(<Harness initial={{ agentId: DEV3_AGENT.id, configId: "dev3-never-ask|model=anthropic/fable-5" }} accountId="acct-work" />);
-			await waitFor(() => expect(getAgentLiveModels).toHaveBeenCalled());
+			await waitFor(() => expect(listHarnessModels).toHaveBeenCalled());
 			expect(screen.queryByLabelText("Effort")).toBeNull();
 		});
 	});

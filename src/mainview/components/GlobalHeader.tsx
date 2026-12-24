@@ -21,6 +21,7 @@ import { useCompact } from "../utils/useCompact";
 import { useEscapeKey } from "../hooks/useEscapeKey";
 import { msUntilQuiet } from "../user-input-activity";
 import { useUpdateDownloadProgress } from "../hooks/useUpdateDownloadProgress";
+import type { RestartChat } from "../../shared/restart-wait";
 import { useRestartWait } from "../hooks/useRestartWait";
 import { heartbeatClientId } from "../heartbeat-client";
 import { api, isElectrobun } from "../rpc";
@@ -28,7 +29,7 @@ import { digitKeyLabel, isMac, isRemote } from "../utils/platform";
 import { subscribeFullscreen, isFullscreenActive, isFullscreenSupported, toggleFullscreen } from "../fullscreen";
 import { toast, usePinnedToastSlot } from "../toast";
 import { confirm } from "../confirm";
-import UnsentDraftList from "./UnsentDraftList";
+import RestartBlockerList from "./RestartBlockerList";
 import TmuxSessionManager from "./TmuxSessionManager";
 import InlineRename from "./InlineRename";
 import NativeBackendMark from "./NativeBackendMark";
@@ -171,9 +172,14 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	const waitingForTyping = restartWait.phase === "waiting" && restartWait.typing;
 	// Then unsent chat input in some window holds it: only a person agreeing to lose it lets it go sooner.
 	const waitingForDrafts = restartWait.phase === "waiting" ? restartWait.drafts : 0;
+	// Only dev3's own short jobs are left: they are no chat and no task.
+	const waitingForOther = restartWait.phase === "waiting" && restartWait.working === 0 && restartWait.other > 0;
 	const waitingLabel = waitingForDrafts > 0
 		? t.plural("update.waitingDraftsBody", waitingForDrafts)
-		: waitingForTyping ? t("update.waitingTypingBody") : t.plural("update.waitingBody", waitingForAgents ?? 0);
+		: waitingForTyping ? t("update.waitingTypingBody") : waitingForOther ? t("update.waitingOtherBody") : t.plural("update.waitingBody", waitingForAgents ?? 0);
+	const waitingChip = waitingForDrafts > 0
+		? t("update.waitingDraftsChip")
+		: waitingForTyping ? t("update.waitingTypingChip") : waitingForOther ? t("update.waitingOtherChip") : t.plural("update.waitingChip", waitingForAgents ?? 0);
 	const highlightHelp = !helpDiscovered && !tourRunning && !suppressHelpCallout && HELP_ATTRACTOR_SCREENS.has(route.screen);
 	const privacy = useProjectPrivacy();
 	const { file: spacesFile } = useSpaces();
@@ -200,7 +206,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	const overflowMenuRef = useRef<HTMLDivElement>(null);
 	const [showUpdateDropdown, setShowUpdateDropdown] = useState(false);
 	const [restarting, setRestarting] = useState(false);
-	const [restartContext, setRestartContext] = useState<{ headless: boolean; remoteActive: boolean; workingTasks: number; agentsWorking?: number } | null>(null);
+	const [restartContext, setRestartContext] = useState<{ headless: boolean; remoteActive: boolean; workingTasks: number; chats?: RestartChat[] } | null>(null);
 	const mountedAtRef = useRef(Date.now());
 	const [showToast, setShowToast] = useState(false);
 	const pinnedToastSlot = usePinnedToastSlot();
@@ -336,7 +342,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	// Re-read on a slow tick WHILE THE TOAST IS UP, because the remote half of it gates
 	// an unattended restart: a phone that connects during those five minutes has to stop
 	// the timer, and a tunnel the user shuts down has to release it. Once the toast is
-	// gone this is a one-shot again — it feeds a warning on a deliberate action.
+	// gone it is read again whenever the popover opens, and kept fresh there: its counts and rows must be true now.
 	useEffect(() => {
 		if (!updateVersion) return;
 		let cancelled = false;
@@ -344,10 +350,10 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 			.then((ctx) => { if (!cancelled) setRestartContext(ctx); })
 			.catch(() => { if (!cancelled) setRestartContext(null); });
 		read();
-		if (!showToast) return () => { cancelled = true; };
+		if (!showToast && !showUpdateDropdown) return () => { cancelled = true; };
 		const id = setInterval(read, RESTART_CONTEXT_POLL_MS);
 		return () => { cancelled = true; clearInterval(id); };
-	}, [updateVersion, showToast]);
+	}, [updateVersion, showToast, showUpdateDropdown]);
 
 	// Close whichever header dropdown is open on Escape.
 	useEscapeKey(
@@ -362,7 +368,11 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	useEffect(() => {
 		if (!showUpdateDropdown && !showProjectDropdown && !showOverflowMenu) return;
 		function handleClick(e: MouseEvent) {
-			if (showUpdateDropdown && dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+			// A row's flyout (memory breakdown, the chats holding a restart) is portaled
+			// to <body>, a sheet on narrow, so it is "outside" by DOM — without this
+			// exemption the first click inside it closed the panel and unmounted both.
+			const inFlyout = (e.target as Element | null)?.closest?.("[data-header-flyout], [data-bottom-sheet]") != null;
+			if (showUpdateDropdown && dropdownRef.current && !dropdownRef.current.contains(e.target as Node) && !inFlyout) {
 				setShowUpdateDropdown(false);
 			}
 			if (showProjectDropdown && projectDropdownRef.current && !projectDropdownRef.current.contains(e.target as Node)) {
@@ -371,10 +381,6 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 			if (showSpacePicker && projectDropdownRef.current && !projectDropdownRef.current.contains(e.target as Node)) {
 				setShowSpacePicker(false);
 			}
-			// A menu row's flyout (memory breakdown, tmux sessions) is portaled to
-			// <body>, so it is "outside" the menu by DOM — without this exemption the
-			// first click inside it closed the menu and unmounted the flyout with it.
-			const inFlyout = (e.target as Element | null)?.closest?.("[data-header-flyout]") != null;
 			if (showOverflowMenu && overflowMenuRef.current && !overflowMenuRef.current.contains(e.target as Node) && !inFlyout) {
 				setShowOverflowMenu(false);
 			}
@@ -464,6 +470,10 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 	const busyLabel = downloadStatus === "downloading" ? downloadLabel : t("update.restarting");
 	// Another window's restart, or this one's once the wait is over: the chip says it runs.
 	const restartRuns = restarting || restartWait.phase === "restarting";
+
+	// On a phone the header has no room for a sentence: the wait is a spinner with the number of chats, and the popover tells the rest.
+	const waitingChipText = isNarrow ? (waitingForAgents ? String(waitingForAgents) : null) : waitingChip;
+	const chipText = restartRuns ? busyLabel : waitingForAgents !== null ? waitingChipText : t("update.readyLabel");
 
 	// Closing the prompt by any route — X, Postpone, "see all changes" — postpones:
 	// the timer is cancelled, and only the next announcement brings the prompt back.
@@ -998,7 +1008,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 								</span>
 							)
 						) : seg.isProjectDropdown ? (
-							<div className="relative flex-shrink-0 min-w-0" ref={projectDropdownRef}>
+							<div className="relative min-w-0 md:flex-shrink-0" ref={projectDropdownRef}>
 								{/* Segmented control, same grammar as the back/forward pair on the
 								    left: name half opens the board, chevron half opens the switcher. */}
 								<div className="flex items-stretch min-w-0 rounded-md border border-edge bg-raised overflow-hidden">
@@ -1021,7 +1031,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 											onClick={() => setShowProjectDropdown((v) => !v)}
 											aria-haspopup="menu"
 											aria-expanded={showProjectDropdown}
-											className={`header-anim px-1.5 py-[3px] flex items-center justify-center transition-colors ${
+											className={`header-anim px-1.5 py-[3px] flex flex-shrink-0 items-center justify-center transition-colors ${
 												showProjectDropdown ? "text-fg bg-elevated" : "text-fg-3 hover:text-fg hover:bg-elevated"
 											}`}
 											aria-label={t("header.switchProject")}
@@ -1317,7 +1327,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 								aria-label={restartRuns ? busyLabel : waitingForAgents !== null ? waitingLabel : t("update.readyTooltip", { version: updateVersion })}
 							>
 								{restartRuns || waitingForAgents !== null ? <UpdateSpinner /> : <UpdateReadyIcon className="w-4 h-4" />}
-								<span className="text-micro font-semibold tabular-nums whitespace-nowrap">{restartRuns ? busyLabel : waitingForDrafts > 0 ? t("update.waitingDraftsChip") : waitingForTyping ? t("update.waitingTypingChip") : waitingForAgents !== null ? t.plural("update.waitingChip", waitingForAgents) : t("update.readyLabel")}</span>
+								{chipText && <span className="text-micro font-semibold tabular-nums whitespace-nowrap">{chipText}</span>}
 							</button>
 					</Tooltip>
 						{showUpdateDropdown && (
@@ -1327,11 +1337,23 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 									changelog={updateChangelog}
 									restarting={restartRuns}
 									workingTasks={restartContext?.workingTasks ?? 0}
-									agentsWorking={restartContext?.agentsWorking ?? 0}
+									interruptsTerminals={restartContext?.headless ?? false}
+									agentsWorking={restartContext?.chats?.length ?? 0}
 									waitingForAgents={waitingForAgents}
-									waitingForTyping={waitingForTyping}
+									waitingText={waitingLabel}
 									waitingForDrafts={waitingForDrafts}
-									draftSpots={<UnsentDraftList tasks={tasks} navigate={navigate} onOpen={() => setShowUpdateDropdown(false)} />}
+									blockers={
+										<RestartBlockerList
+											chats={waitingForAgents !== null ? restartWait.chats : restartContext?.chats ?? []}
+											waiting={waitingForAgents !== null}
+											draftsHeld={waitingForDrafts}
+											tasks={tasks}
+											projects={projects}
+											currentProjectId={currentProjectId}
+											navigate={navigate}
+											onOpen={() => setShowUpdateDropdown(false)}
+										/>
+									}
 									onDiscardDrafts={() => void askToDiscardDrafts(waitingForDrafts)}
 									onCancelRestart={cancelRestart}
 									keepsRemoteLink={restartContext?.headless ?? false}
@@ -1801,9 +1823,9 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 								{t("update.remoteNoAutoRestart")}
 							</div>
 						)}
-						{(restartContext?.agentsWorking ?? 0) > 0 && (
+						{(restartContext?.chats?.length ?? 0) > 0 && (
 							<div className="text-fg-3 text-xs mt-2" data-testid="update-agents-wait-note">
-								{t.plural("update.agentsWorkingNote", restartContext?.agentsWorking ?? 0)}
+								{t.plural("update.agentsWorkingNote", restartContext?.chats?.length ?? 0)}
 							</div>
 						)}
 						<div className="flex items-center gap-2 mt-2.5">

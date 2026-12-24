@@ -1,5 +1,8 @@
 # Runtime telemetry opt-out, resolved by the host before the page loads
 
+> **Partly superseded 2026-12-23** by `decisions/2026/12/23/posthog-events-carry-no-urls.md`: the two
+> masking options do not cover a clicked link's address, and `redactPaths()` moved to `src/mainview/redact-paths.ts`.
+
 ## Context
 
 An outside privacy audit of the shipped v1.48.0 build found that telemetry was on,

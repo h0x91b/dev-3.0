@@ -98,9 +98,9 @@ function lastRunOf(starts: readonly RunStart[], ends: ReadonlyMap<string, RunEnd
 }
 
 const MAX_SHOWN_ERROR_CHARS = 300;
-const failed = (end?: RunEnd): Pick<HarnessDiscussionMessage, "state" | "error"> => ({ state: "failed", ...(end?.error ? { error: cut(end.error, MAX_SHOWN_ERROR_CHARS) } : {}) });
+const failed = (end?: RunEnd): Pick<HarnessDiscussionMessage, "state" | "error" | "failure"> => ({ state: "failed", ...(end?.failure ? { failure: end.failure } : {}), ...(end?.error ? { error: cut(end.error, MAX_SHOWN_ERROR_CHARS) } : {}) });
 
-function stateOf(message: UserMessage, context: { live: DiscussionLive; starts: RunStart[]; ends: Map<string, RunEnd>; runs: Map<string, string>; approval: boolean }): Pick<HarnessDiscussionMessage, "state" | "error"> {
+function stateOf(message: UserMessage, context: { live: DiscussionLive; starts: RunStart[]; ends: Map<string, RunEnd>; runs: Map<string, string>; approval: boolean }): Pick<HarnessDiscussionMessage, "state" | "error" | "failure"> {
 	const { live, starts, ends, runs, approval } = context;
 	const taken = runs.get(message.notice);
 	if (taken === undefined) {

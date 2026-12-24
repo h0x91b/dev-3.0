@@ -205,7 +205,6 @@ function TaskHeaderFrame({
 		task,
 		project,
 		dispatch,
-		navigate,
 		isTaskActive,
 		enabled: hasGit,
 	});

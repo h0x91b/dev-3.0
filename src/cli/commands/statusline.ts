@@ -14,7 +14,7 @@
  *      settings.json → user settings.json in $CLAUDE_CONFIG_DIR or ~/.claude), so injection never destroys
  *      an existing custom statusLine;
  *   3. append a compact usage segment (% used + time-to-reset per window,
- *      yellow ≥80%, red ≥95%).
+ *      yellow ≥80%, red ≥95%), unless `--capture-only` hides it.
  *
  * Never fails: any error degrades to printing whatever parts still work.
  * Works without the app running (statusLines outlive the app).
@@ -27,9 +27,11 @@ import { dirname, join } from "node:path";
 import { withFileLock } from "../../bun/file-lock";
 import { type AgentAccountIdentity, parseClaudeIdentity } from "../../shared/agent-accounts";
 import { claudeConfigLocation, claudeDumpFilePath, claudeLoginDigest, explicitClaudeConfigDir, managedClaudeAccountIdForConfigDir } from "../../shared/claude-config-dir";
+import { claudeMeasurements, observeClaudeSession, readSeenClaudeSessions, withClaudeMeasurements } from "../../shared/claude-usage-evidence";
 import { resolveDev3Home } from "../../shared/dev3-home";
 import {
 	type AgentRateLimitSnapshot,
+	type StatusLineSegmentMode,
 	formatStatusLineSegment,
 	hasReportedLimits,
 	isRateLimitSnapshotRecent,
@@ -131,7 +133,7 @@ export function runOriginalStatusLine(
 		}
 		return readCapped(outPath, ORIGINAL_STATUSLINE_MAX_OUTPUT).replace(/\s+$/, "");
 	} catch {
-		// original statusLine crashed/timed out — show only our segment
+		// original statusLine crashed: render without it
 		return "";
 	} finally {
 		// On Windows a leftover background job still holds the file (EBUSY); a stray temp dir is
@@ -238,27 +240,41 @@ export async function saveClaudeUsage(
 	}
 	// Bound contention so a stalled writer cannot hold up the user's status line.
 	return withFileLock(accountTarget, async () => {
-		const previous = readJsonFile(accountTarget) as { capturedAt?: unknown; payload?: unknown; loginDigest?: unknown } | null;
+		const previous = readJsonFile(accountTarget) as { capturedAt?: unknown; payload?: unknown; loginDigest?: unknown; measuredAt?: unknown; sessions?: unknown } | null;
 		const previousDigest = typeof previous?.loginDigest === "string" ? previous.loginDigest : undefined;
 		const changedLogin = loginDigest && previousDigest && loginDigest !== previousDigest;
-		const existing = !changedLogin && typeof previous?.capturedAt === "number"
+		const stored = !changedLogin && typeof previous?.capturedAt === "number"
 			? parseClaudeStatusLinePayload(previous.payload, previous.capturedAt)
 			: null;
-		let displayed = snapshot;
+		const existing = stored && withClaudeMeasurements(stored, previous?.measuredAt);
+		const known = readSeenClaudeSessions(previous?.sessions);
+		const observed = observeClaudeSession(known, dump.payload, snapshot, existing, dump.capturedAt);
+		const sessions = observed.sessions ?? (Object.keys(known).length ? known : undefined);
+		const reading = observed.snapshot;
+		let displayed = reading;
 		let payload = dump.payload;
 		if (existing && hasReportedLimits(existing) && isRateLimitSnapshotRecent(existing, dump.capturedAt)) {
+			const keepPrevious = (digest: string | undefined) => {
+				const adoptsLogin = digest && !previousDigest;
+				if (!observed.sessions && !adoptsLogin) return;
+				writeFileSync(accountTarget, JSON.stringify({ ...previous, ...(adoptsLogin ? { loginDigest: digest } : {}), sessions }));
+			};
 			// A session with no limits must not erase another session's recent quota.
-			if (!snapshot || !hasReportedLimits(snapshot)) return snapshot;
-			const merged = mergeClaudeWindows(snapshot, existing, dump.capturedAt);
+			if (!reading || !hasReportedLimits(reading)) {
+				keepPrevious(undefined);
+				return reading;
+			}
+			const merged = mergeClaudeWindows(reading, existing, dump.capturedAt);
 			if (!merged.accepted) {
-				if (loginDigest && !previousDigest) writeFileSync(accountTarget, JSON.stringify({ ...previous, loginDigest }));
+				keepPrevious(loginDigest);
 				return merged.snapshot;
 			}
 			displayed = merged.snapshot;
 			payload = withClaudeUsageWindows(payload, displayed.windows);
 		}
 		// The shared on-disk layout requires in-place writes, so never rename a temporary file over the dump.
-		writeFileSync(accountTarget, JSON.stringify({ ...dump, loginDigest: loginDigest ?? previousDigest, payload }));
+		const measuredAt = claudeMeasurements(displayed?.windows ?? []);
+		writeFileSync(accountTarget, JSON.stringify({ ...dump, loginDigest: loginDigest ?? previousDigest, payload, measuredAt, sessions }));
 		return displayed;
 	}, { timeout: 250, retries: 0, staleThreshold: 2_000 });
 }
@@ -286,7 +302,7 @@ async function recordClaudeStatusLine(payload: unknown, identity: AgentAccountId
 	}
 }
 
-export async function handleStatusLine(options: { account?: boolean } = {}): Promise<void> {
+export async function handleStatusLine(mode: StatusLineSegmentMode = "usage"): Promise<void> {
 	if (process.stdin.isTTY) {
 		process.stdout.write("dev3 statusline is an internal Claude Code statusLine wrapper; it expects the statusLine JSON on stdin.\n");
 		return;
@@ -308,8 +324,13 @@ export async function handleStatusLine(options: { account?: boolean } = {}): Pro
 	const original = process.env[STATUSLINE_NESTED_ENV] ? null : resolveOriginalStatusLine(projectDir);
 	const originalOut = original ? runOriginalStatusLine(original, raw, root?.workspace?.current_dir ?? projectDir) : "";
 
+	if (mode === "hidden") {
+		if (originalOut) process.stdout.write(`${originalOut}\n`);
+		return;
+	}
+
 	const usage = formatStatusLineSegment(displayed, Date.now());
-	const account = options.account ? statusLineAccountLabel(process.env, homedir(), process.cwd(), resolveDev3Home(), identity) : null;
+	const account = mode === "account" ? statusLineAccountLabel(process.env, homedir(), process.cwd(), resolveDev3Home(), identity) : null;
 	const segment = [account, usage].filter(Boolean).join(" · ");
 
 	const combined = originalOut && segment ? `${originalOut} ${segment}` : originalOut || segment;

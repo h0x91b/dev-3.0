@@ -4,6 +4,7 @@ import LaunchVariantsModal from "../LaunchVariantsModal";
 import { I18nProvider } from "../../i18n";
 import type { CodingAgent, GlobalSettings, Project, Task, TaskStatus, SystemMemorySnapshot } from "../../../shared/types";
 import type { AppAction } from "../../state";
+import { _resetHarnessModels } from "../../harness/model-lists";
 import { DEV3_AGENT, DEV3_MODE_ASK_CHANGES } from "../../../shared/dev3-agent";
 
 vi.mock("../../rpc", () => ({
@@ -24,6 +25,7 @@ vi.mock("../../rpc", () => ({
 			saveGlobalSettings: vi.fn().mockResolvedValue(undefined),
 			checkAgentAvailability: vi.fn().mockResolvedValue([]),
 			listHarnessAccounts: vi.fn().mockResolvedValue({ accounts: [], defaultId: null }),
+			listHarnessModels: vi.fn().mockResolvedValue([]),
 			getAgentLiveModels: vi.fn().mockResolvedValue({ status: "resolved", models: [] }),
 			openHarnessSignIn: vi.fn().mockResolvedValue({ sessionId: "s1", phase: "choose" }),
 			getGlobalSettings: vi.fn().mockResolvedValue({
@@ -897,6 +899,7 @@ describe("LaunchVariantsModal — dev3", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks();
+		_resetHarnessModels();
 		mockedApi.request.listHarnessAccounts.mockResolvedValue(signedIn as never);
 	});
 
@@ -911,20 +914,20 @@ describe("LaunchVariantsModal — dev3", () => {
 	it("blocks Launch while a dev3 row has no signed-in account (review-2583 W5)", async () => {
 		mockedApi.request.listHarnessAccounts.mockResolvedValue({ accounts: [], defaultId: null } as never);
 		renderModal(makeProject(), { globalSettings: dev3Default(true), agents: [claudeAgent, DEV3_AGENT, codexAgent] });
-		await screen.findByTestId("dev3-account-needed");
+		await screen.findByTestId("dev3-account-problem");
 		expect(screen.getByRole("button", { name: "Launch" })).toBeDisabled();
 	});
 
 	it("lets a dev3 row launch on a signed-in account", async () => {
 		renderModal(makeProject(), { globalSettings: dev3Default(true), agents: [claudeAgent, DEV3_AGENT, codexAgent] });
 		await screen.findByText("Work");
-		expect(screen.queryByTestId("dev3-account-needed")).toBeNull();
+		expect(screen.queryByTestId("dev3-account-problem")).toBeNull();
 		expect(screen.getByRole("button", { name: "Launch" })).toBeEnabled();
 	});
 
 	it("starts a retry on the task's effort and launches the effort picked in the row", async () => {
 		const user = userEvent.setup();
-		mockedApi.request.getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [{ selector: "anthropic/fable-5", provider: "anthropic", id: "fable-5", name: "Fable 5", isDefault: true, thinkingLevels: ["off", "low", "high"] }] });
+		mockedApi.request.listHarnessModels.mockResolvedValue([{ provider: "anthropic", id: "fable-5", name: "Fable 5", isDefault: true, thinkingLevels: ["off", "low", "high"] }] as never);
 		mockedApi.request.spawnVariants.mockResolvedValue([]);
 		renderModal(makeProject(), { globalSettings: dev3Default(true), agents: [claudeAgent, DEV3_AGENT, codexAgent], task: { ...baseTask, harnessThinkingLevel: "high" } });
 		const effort = await screen.findByLabelText("Effort");
@@ -937,7 +940,7 @@ describe("LaunchVariantsModal — dev3", () => {
 	});
 	it("brings the task's effort back when a row returns to dev3 from another agent (review 2680 delta N-a)", async () => {
 		const user = userEvent.setup();
-		mockedApi.request.getAgentLiveModels.mockResolvedValue({ status: "resolved", models: [{ selector: "anthropic/fable-5", provider: "anthropic", id: "fable-5", name: "Fable 5", isDefault: true, thinkingLevels: ["off", "low", "high"] }] });
+		mockedApi.request.listHarnessModels.mockResolvedValue([{ provider: "anthropic", id: "fable-5", name: "Fable 5", isDefault: true, thinkingLevels: ["off", "low", "high"] }] as never);
 		mockedApi.request.spawnVariants.mockResolvedValue([]);
 		renderModal(makeProject(), { globalSettings: dev3Default(true), agents: [claudeAgent, DEV3_AGENT, codexAgent], task: { ...baseTask, harnessThinkingLevel: "high" } });
 		await screen.findByLabelText("Effort");
@@ -960,6 +963,7 @@ describe("LaunchVariantsModal — coordinator on dev3", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks();
+		_resetHarnessModels();
 		mockedApi.request.listHarnessAccounts.mockResolvedValue({ accounts: [{ id: "acct-work", label: "Work", signIns: [{ provider: "anthropic", type: "oauth" }], createdAt: 1 }], defaultId: "acct-work" } as never);
 	});
 
@@ -974,12 +978,10 @@ describe("LaunchVariantsModal — coordinator on dev3", () => {
 
 	it("launches a native coordinator in the mode explicitly picked by the user", async () => {
 		const user = userEvent.setup();
-		mockedApi.request.getAgentLiveModels.mockResolvedValue({
-			status: "resolved", models: [{ selector: "fake/demo", provider: "fake", id: "demo", name: "Demo model", isDefault: true, thinkingLevels: [] }],
-		});
+		mockedApi.request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "demo", name: "Demo model", isDefault: true, thinkingLevels: [] }] as never);
 		mockedApi.request.spawnVariants.mockResolvedValue([]);
 		renderModal(makeProject(), { globalSettings: makeGlobalSettings({ experimentalOwnHarness: true }), agents: [claudeAgent, DEV3_AGENT], task: coordinator });
-		await waitFor(() => expect(getSelectedText(getModelButtons()[0])).toBe("Demo model"));
+		await waitFor(() => expect(getSelectedText(getModelButtons()[0])).toMatch(/^Demo model/));
 		expect(getSelectedText(getModeButtons()[0])).toBe("Bypass permissions");
 		await selectOption(user, getModeButtons()[0], "Ask before changes");
 		await user.click(screen.getByRole("button", { name: "Launch" }));
@@ -996,15 +998,40 @@ describe("LaunchVariantsModal — coordinator on dev3", () => {
 		expect(getSelectedText(getModeButtons()[0])).toBe("Ask before changes");
 	});
 
-	it("keeps foreign code on Ask even after switching agents", async () => {
+	it("starts a review in Bypass permissions, also after switching agents, and launches the pick", async () => {
 		const user = userEvent.setup();
 		renderModal(makeProject(), { globalSettings: makeGlobalSettings({ experimentalOwnHarness: true }), agents: [claudeAgent, DEV3_AGENT], task: { ...coordinator, foreignCode: true } });
+		expect(getSelectedText(getModeButtons()[0])).toBe("Bypass permissions");
+		await selectOption(user, getHarnessButtons()[0], "Claude");
+		await selectOption(user, getHarnessButtons()[0], "dev3 Agent");
+		expect(getSelectedText(getModeButtons()[0])).toBe("Bypass permissions");
+		await selectOption(user, getModeButtons()[0], "Ask before changes");
+		await user.click(screen.getByRole("button", { name: "Launch" }));
+		expect(mockedApi.request.spawnVariants).toHaveBeenCalledWith(expect.objectContaining({
+			variants: [expect.objectContaining({ agentId: DEV3_AGENT.id, configId: expect.stringMatching(/^dev3-ask-changes/) })],
+		}));
+	});
+
+	it.each([{ taskType: "coordinator" }, { taskType: "pr-review" }, {}] as const)("keeps an Ask saved in Settings for a review ($taskType), also after switching agents", async (kind) => {
+		const user = userEvent.setup();
+		renderModal(makeProject(), {
+			globalSettings: makeGlobalSettings({ experimentalOwnHarness: true, defaultLaunchAgentId: DEV3_AGENT.id, defaultLaunchConfigId: DEV3_MODE_ASK_CHANGES }),
+			agents: [claudeAgent, DEV3_AGENT], task: { ...baseTask, ...kind, foreignCode: true },
+		});
 		expect(getSelectedText(getModeButtons()[0])).toBe("Ask before changes");
 		await selectOption(user, getHarnessButtons()[0], "Claude");
 		await selectOption(user, getHarnessButtons()[0], "dev3 Agent");
 		expect(getSelectedText(getModeButtons()[0])).toBe("Ask before changes");
-		await user.click(getModeButtons()[0]);
-		expect(screen.getByRole("option", { name: /Bypass permissions/ })).toHaveAttribute("aria-disabled", "true");
+	});
+
+	it("reopens an old review chat on the Ask it really ran in, whatever it stored", () => {
+		const old = { ...baseTask, status: "completed" as const, taskType: "pr-review" as const, foreignCode: true, agentId: DEV3_AGENT.id, configId: "dev3-never-ask" };
+		const settings = { globalSettings: makeGlobalSettings({ experimentalOwnHarness: true }), agents: [claudeAgent, DEV3_AGENT] };
+		const { unmount } = renderModal(makeProject(), { ...settings, task: old });
+		expect(getSelectedText(getModeButtons()[0])).toBe("Ask before changes");
+		unmount();
+		renderModal(makeProject(), { ...settings, task: { ...old, foreignBypass: true } });
+		expect(getSelectedText(getModeButtons()[0])).toBe("Bypass permissions");
 	});
 
 	it("brings back the coordinator preset when the row switches to its terminal agent, and launches the visible pick", async () => {
@@ -1022,13 +1049,12 @@ describe("LaunchVariantsModal — coordinator on dev3", () => {
 	it("restores a model-less custom preset exactly, without borrowing a model dev3 listed", async () => {
 		const user = userEvent.setup();
 		const shell: CodingAgent = { id: "qa-shell", name: "QA shell", baseCommand: "qa", configurations: [{ id: "qa-default", name: "Default" }], defaultConfigId: "qa-default" };
-		mockedApi.request.getAgentLiveModels.mockImplementation(async ({ agentId }) => agentId === DEV3_AGENT.id
-			? { status: "resolved", models: [{ selector: "fake/fake-text", provider: "fake", id: "fake-text", name: "fake-text", isDefault: true, thinkingLevels: [] }] }
-			: { status: "unknown" });
+		mockedApi.request.listHarnessModels.mockResolvedValue([{ provider: "fake", id: "fake-text", name: "fake-text", isDefault: true }]);
+		mockedApi.request.getAgentLiveModels.mockResolvedValue({ status: "unknown" });
 		mockedApi.request.spawnVariants.mockResolvedValue([]);
 		const gs = makeGlobalSettings({ coordinatorAgentId: "qa-shell", coordinatorConfigId: "qa-default", experimentalOwnHarness: true });
 		renderModal(makeProject(), { globalSettings: gs, agents: [shell, DEV3_AGENT, claudeAgent], task: coordinator });
-		await vi.waitFor(() => expect(getSelectedText(getModelButtons()[0])).toBe("fake-text"));
+		await vi.waitFor(() => expect(getSelectedText(getModelButtons()[0])).toMatch(/^fake-text/));
 		await selectOption(user, getHarnessButtons()[0], "QA shell");
 		await user.click(screen.getByRole("button", { name: "Launch" }));
 		expect(mockedApi.request.spawnVariants).toHaveBeenCalledWith(
@@ -1144,6 +1170,7 @@ describe("LaunchVariantsModal — harness availability gate", () => {
 
 	beforeEach(() => {
 		vi.clearAllMocks();
+		_resetHarnessModels();
 		mockedApi.request.spawnVariants.mockResolvedValue([]);
 	});
 

@@ -3,12 +3,13 @@ import type { AgentCheckResult, CodingAgent, GlobalSettings, Project, Task, Task
 import { getTaskTitle, hasGitWorkflow, isCoordinatorTask } from "../../shared/types";
 import { isHarnessThinkingLevel, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { coordinatorDialogDefault, coordinatorLaunchDefault } from "../../shared/coordinator-launch";
-import { DEV3_AGENT_ID, applyLaunchRestrictions, launchDefault, parseDev3ConfigId } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, launchDefault, parseDev3ConfigId, savedDev3Config, storedDev3Config } from "../../shared/dev3-agent";
 import { ownHarnessOn } from "../../shared/own-harness";
 import type { ScheduleMode } from "../../shared/schedule";
 import { launchFailureHintKey } from "../../shared/launch-failure";
 import { isAgentNotInstalledError } from "../../shared/agent-install";
 import { useEscapeKey } from "../hooks/useEscapeKey";
+import { moveFocusOffRemoved, useRowKeys } from "../hooks/useRowKeys";
 import { useToggleFavorite } from "../hooks/useToggleFavorite";
 import type { AppAction } from "../state";
 import { api } from "../rpc";
@@ -20,7 +21,8 @@ import { isTopmostTrap, useFocusTrap } from "../utils/useFocusTrap";
 import { useReducedMotion } from "../utils/useReducedMotion";
 import HelpSpot from "./HelpSpot";
 import Tooltip from "./Tooltip";
-import { leaveLaunchForAccountSettings, useDev3LaunchBlocked } from "./AgentAccountIndicator";
+import { leaveLaunchForAccountSettings } from "./AgentAccountIndicator";
+import { useDev3LaunchBlocked } from "../harness/use-dev3-launch";
 import AgentConfigPicker, {
 	PICKER_HEADER_CONTAINER_CLASS,
 	pickerLabelsHeaderClass,
@@ -81,13 +83,17 @@ function LaunchVariantsModal({
 }: LaunchVariantsModalProps) {
 	const t = useT();
 
+	const dev3Offered = agents.some((agent) => agent.id === DEV3_AGENT_ID);
+	// A task on someone else's code that already holds a dev3 mode starts on it: an Ask stored there is never loosened.
+	const storedReview = task.foreignCode && dev3Offered && mode === "spawn" ? storedDev3Config(task) : null;
+
 	function makeDefaultVariant(): VariantRow {
 		// Coordinators start on dev3 while it is offered, else their own preset; everything else on the global default, then the first agent.
-		const coordinator = isCoordinatorTask(task)
-			? coordinatorDialogDefault(agents, globalSettings, agents.some((agent) => agent.id === DEV3_AGENT_ID), task)
-			: null;
+		const preset = isCoordinatorTask(task)
+			? coordinatorDialogDefault(agents, globalSettings, dev3Offered, task)
+			: storedReview ? { agentId: DEV3_AGENT_ID, configId: storedReview } : null;
 		const fallback = launchDefault(globalSettings, ownHarnessOn(globalSettings));
-		let agentId: string | null = coordinator?.agentId ?? fallback.agentId ?? null;
+		let agentId: string | null = preset?.agentId ?? fallback.agentId ?? null;
 		let agent = agentId ? agents.find((a) => a.id === agentId) : null;
 
 		// If agent not found (null, undefined, or removed), use first available
@@ -105,7 +111,7 @@ function LaunchVariantsModal({
 				? parseDev3ConfigId(fallback.configId) != null
 				: !!agent?.configurations.some((c) => c.id === fallback.configId));
 		const normalConfigId =
-			coordinator?.configId ??
+			preset?.configId ??
 			(globalConfigMatchesAgent ? fallback.configId : null) ??
 			agent?.defaultConfigId ??
 			agent?.configurations[0]?.id ??
@@ -128,16 +134,17 @@ function LaunchVariantsModal({
 		const configId = sandboxBypass?.id ?? normalConfigId;
 		// On retry (addAttempts) seed the source task's account so the attempt
 		// re-runs under the same one; a fresh todo has none → the default preselect.
-		return applyLaunchRestrictions({
+		return {
 			agentId,
 			configId,
 			accountId: task.accountId,
 			bedrockProfile: task.bedrockProfile,
 			...(isHarnessThinkingLevel(task.harnessThinkingLevel) ? { harnessThinkingLevel: task.harnessThinkingLevel } : {}),
-		}, task.foreignCode);
+		};
 	}
 
 	const [variants, setVariants] = useState<VariantRow[]>(() => [makeDefaultVariant()]);
+	const { keys: rowKeys, dropKey } = useRowKeys(variants.length);
 	const [launching, setLaunching] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [agentAvailability, setAgentAvailability] = useState<AgentCheckResult[]>([]);
@@ -247,7 +254,9 @@ function LaunchVariantsModal({
 		setVariants((prev) => [...prev, makeDefaultVariant()]);
 	}
 
-	function removeVariant(index: number) {
+	function removeVariant(index: number, button: HTMLElement) {
+		moveFocusOffRemoved(button);
+		dropKey(index);
 		setVariants((prev) => prev.filter((_, i) => i !== index));
 	}
 
@@ -514,7 +523,7 @@ function LaunchVariantsModal({
 					<div className="space-y-3">
 						{variants.map((variant, index) => (
 							<div
-								key={index}
+								key={rowKeys[index]}
 								role="group"
 								aria-label={t("launch.variantGroup", { n: String(index + 1) })}
 								className="grid grid-cols-[1.75rem_minmax(0,1fr)_1.5rem] items-start gap-3 p-3 bg-raised rounded-[1.25rem] border border-edge"
@@ -529,11 +538,12 @@ function LaunchVariantsModal({
 								{/* Provider → Model → Mode (stacks in a narrow dialog) */}
 								<AgentConfigPicker
 									idPrefix={`variant-${index}`}
+									launching={launching}
 									projectId={project.id}
 									agents={agents}
 									agentId={variant.agentId}
 									configId={variant.configId}
-									foreignCode={task.foreignCode}
+									dev3StartConfigId={task.foreignCode ? storedReview ?? savedDev3Config(globalSettings) : undefined}
 									agentAvailability={agentAvailability}
 									onChange={(next) => updateVariant(index, withCoordinatorPreset(variant, next))}
 									accountId={variant.accountId}
@@ -555,7 +565,8 @@ function LaunchVariantsModal({
 								    so the rows and the header never shift. */}
 								{variants.length > 1 && (
 									<button
-										onClick={() => removeVariant(index)}
+										data-row-remove
+										onClick={(e) => removeVariant(index, e.currentTarget)}
 										className={`flex h-[34px] w-6 items-center justify-center text-fg-muted hover:text-danger ${pressClass}`}
 										title={t("launch.removeVariant")}
 									>
@@ -635,6 +646,7 @@ function LaunchVariantsModal({
 					    the task id. A gitless project would run them all in its one folder. */}
 					{project.kind === "virtual" || hasGitWorkflow(project) ? (
 						<button
+							data-row-add
 							onClick={addVariant}
 							className={`text-accent hover:text-accent-emphasis text-sm font-medium whitespace-nowrap ${pressClass}`}
 						>

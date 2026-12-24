@@ -106,7 +106,7 @@ export function GithubThreadView({
 					className={`dev3-inline-comment__button inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-micro font-semibold transition-colors ${
 						exportSelected
 							? "border-accent/40 bg-accent/15 text-accent"
-							: "border-edge bg-base text-fg-2 hover:bg-elevated-hover"
+							: "secondary-lift text-fg-2"
 					}`}
 				>
 					<span
@@ -127,7 +127,7 @@ export function GithubThreadView({
 					className={`dev3-inline-comment__button dev3-inline-comment__button--secondary inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-micro font-semibold transition-colors ${
 						sendState === "sent"
 							? "border-success/40 bg-success/10 text-success"
-							: "border-edge bg-base text-fg-2 hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted"
+							: "secondary-lift border-edge bg-base text-fg-2 hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted"
 					}`}
 				>
 					<span aria-hidden="true" className="text-sm-plus leading-none" style={{ fontFamily: NERD_FONT }}>

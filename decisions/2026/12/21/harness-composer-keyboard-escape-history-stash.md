@@ -1,5 +1,7 @@
 # dev3 chat composer keys: Escape stops, ↑/↓ recall, ⌃S stashes
 
+Superseded in part on 2026-12-23 by `decisions/2026/12/23/escape-interrupts-for-a-pending-steer.md`: with a steer of the user's pending, Escape interrupts the step for it instead of stopping the turn.
+
 ## Context
 The user wanted the native dev3 conversation to behave like Claude Code's prompt: Escape stops a turn, ↑ walks back through what they wrote, ⌃S sets a draft aside. Plain ↑ in an empty box was already taken: it edited (rewrote) the newest message or took back the newest queued item.
 

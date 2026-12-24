@@ -16,6 +16,8 @@ import { IMAGES_LEFT_OUT_TYPE, type ImagesLeftOut } from "./image-refusal";
 import { LIMITS_ENTRY_TYPE, STAMP_ENTRY_TYPE, STYLE_ENTRY_TYPE } from "./meter";
 import { QUESTION_NOTE_TYPE, storedQuestionNote } from "./question-note";
 import { SUBAGENT_DIR, SUBAGENT_TOOL } from "./protocol";
+import { failureOf } from "./provider-auth";
+import { readStoredImage, STORED_IMAGE_KEY, storedImageOf } from "./stored-images";
 import { readThinkingTimes, type ThinkingTimes } from "./thinking-times";
 import { clipMiddle, clipToolArgs, fitTranscriptBudget, THINKING_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "./tool-view";
 
@@ -42,6 +44,7 @@ export interface SessionEntry {
 		model?: string;
 		stopReason?: string;
 		errorMessage?: string;
+		diagnostics?: { type: string; details?: unknown }[];
 		/** A reply's request start, in ms: what names it in the thinking times. A tool result's: when it was made. */
 		timestamp?: number;
 		/** pi's time for a tool call (pi 1.7 on). */
@@ -65,7 +68,7 @@ export function textOf(content: unknown): string {
 	if (typeof content === "string") return content;
 	if (!Array.isArray(content)) return "";
 	return content
-		.filter((block): block is { type: "text"; text: string } => block?.type === "text" && typeof block.text === "string")
+		.filter((block): block is { type: "text"; text: string } => block?.type === "text" && typeof block.text === "string" && !storedImageOf(block))
 		.map((block) => block.text)
 		.join("\n\n");
 }
@@ -227,11 +230,22 @@ const dropImageData = (_match: string, head: string) => `${head}"data":""`;
 // Only a user's attachment shows its size; a tool result's image is never named, so its head is not decoded.
 const USER_LINE = '"role":"user"';
 
+/** A stored image as the image it is, its bytes left in the file: what a reader of the line sees after the base64 cut. */
+function withStoredImagesNamed(entry: SessionEntry): SessionEntry {
+	const content = entry.message?.content;
+	if (!Array.isArray(content)) return entry;
+	const named = content.map((block) => {
+		const image = storedImageOf(block);
+		return image ? { type: "image", mimeType: image.mimeType, data: "", [IMAGE_FACTS]: image, [STORED_IMAGE_KEY]: image } : block;
+	});
+	return { ...entry, message: { ...entry.message, content: named } };
+}
+
 export function parseLine(line: Line, withoutImageData = false): SessionEntry | null {
 	try {
 		const text = line.whole().toString("utf8");
 		const entry = JSON.parse(withoutImageData ? text.replace(IMAGE_DATA, text.includes(USER_LINE) ? cutImageData : dropImageData) : text) as SessionEntry;
-		return entry && typeof entry.type === "string" ? entry : null;
+		return entry && typeof entry.type === "string" ? (text.includes(`"${STORED_IMAGE_KEY}"`) ? withStoredImagesNamed(entry) : entry) : null;
 	} catch {
 		// A torn last line: the write in progress, or a crash mid-write.
 		return null;
@@ -267,6 +281,16 @@ export async function* linesFromEnd(path: string): AsyncGenerator<Line> {
 	}
 }
 
+/** What pi appends to a prompt about images it resized or converted, for the model: the user never wrote it. */
+const IMAGE_NOTES = /\n\n(?:\[Image: original \d+x\d+, displayed at \d+x\d+\. Multiply coordinates by \d+\.\d+ to map to original image\.\](?:\n|$)|\[Image converted from \S+ to \S+\.\](?:\n|$))+$/;
+
+/** A stored user message's text as dev3 sent it, and the notes pi put after it. */
+function userTextOf(content: unknown): { text: string; imageNotes?: string } {
+	const text = textOf(content);
+	const imageNotes = Array.isArray(content) && content.some((block) => block?.type === "image") ? IMAGE_NOTES.exec(text)?.[0] : undefined;
+	return imageNotes ? { text: text.slice(0, -imageNotes.length), imageNotes } : { text };
+}
+
 /** pi stores `/skill:name args` expanded into the skill's whole file; the user wrote, and sees, the command. */
 const EXPANDED_SKILL = /^<skill name="([^"]+)" location="[^"]*">\n[\s\S]*?\n<\/skill>(?:\n\n([\s\S]*))?$/;
 export function collapseSkillCommand(text: string): string {
@@ -279,15 +303,17 @@ export function toMessage(entry: SessionEntry, results: Map<string, HarnessToolR
 	if (entry.type !== "message" || !message) return null;
 	const base = { id: entry.id as string, at: entry.timestamp ?? "" };
 	if (message.role === "user") {
-		const text = collapseSkillCommand(textOf(message.content));
+		const { text: sent, ...notes } = userTextOf(message.content);
+		const text = collapseSkillCommand(sent);
 		const images = imagesOf(message.content);
-		return text || images.length ? { ...base, role: "user", text, ...(images.length ? { images } : {}) } : null;
+		return text || images.length ? { ...base, role: "user", text, ...notes, ...(images.length ? { images } : {}) } : null;
 	}
 	if (message.role !== "assistant") return null;
 	const timed = typeof message.timestamp === "number" ? thinkingTimes().get(message.timestamp) : undefined;
 	const blocks = blocksOf(message.content, results, timed);
 	const failed = message.stopReason === "error";
 	const stopped = message.stopReason === "aborted";
+	const failure = failed ? failureOf(message) : undefined;
 	if (blocks.length === 0 && !failed && !stopped) return null;
 	return {
 		...base,
@@ -295,6 +321,7 @@ export function toMessage(entry: SessionEntry, results: Map<string, HarnessToolR
 		blocks,
 		...(message.provider && message.model ? { model: `${message.provider}/${message.model}` } : {}),
 		...(failed ? { error: message.errorMessage || message.stopReason } : {}),
+		...(failure ? { failure } : {}),
 		...(stopped ? { stopped: true as const } : {}),
 	};
 }
@@ -758,8 +785,10 @@ export async function readUserMessageImage(dir: string, sessionId: string, entry
 		if (head.type !== "message" || message?.role !== "user" || !Array.isArray(message.content)) return null;
 		const image = (message.content as { type?: unknown; data?: unknown; mimeType?: unknown }[]).filter((block) => block?.type === "image")[index];
 		const mimeType = image?.mimeType;
-		if (typeof image?.data !== "string" || typeof mimeType !== "string" || !(HARNESS_PROMPT_IMAGE_TYPES as readonly string[]).includes(mimeType)) return null;
-		return `data:${mimeType};base64,${image.data}`;
+		const stored = storedImageOf(image);
+		const data = stored ? readStoredImage(dir, stored) : image?.data;
+		if (typeof data !== "string" || typeof mimeType !== "string" || !(HARNESS_PROMPT_IMAGE_TYPES as readonly string[]).includes(mimeType)) return null;
+		return `data:${mimeType};base64,${data}`;
 	}
 	return null;
 }
@@ -773,7 +802,7 @@ export async function readUserMessageText(dir: string, sessionId: string, entryI
 		if (head?.id !== entryId) continue;
 		const entry = parseLine(line, true);
 		if (head.type !== "message" || entry?.message?.role !== "user") return null;
-		return { text: collapseSkillCommand(textOf(entry.message.content)), at: entry.timestamp ?? "" };
+		return { text: collapseSkillCommand(userTextOf(entry.message.content).text), at: entry.timestamp ?? "" };
 	}
 	return null;
 }

@@ -62,6 +62,8 @@ export interface ScheduledMessage {
 	replyReminder?: ReplyReminder;
 	/** Delivering this message starts that reminder, which waits on the sender's task. */
 	startsReminder?: { taskId: string; projectId: string; messageId: string };
+	/** The reply reminder this message ends once it is delivered (`dev3 message --resolve <id>`). Additive. */
+	resolves?: string;
 	/** The sending agent when it sits in this same task, where {@link source} is absent. */
 	from?: ReplySender;
 	/**
@@ -71,13 +73,13 @@ export interface ScheduledMessage {
 	selfReminder?: true;
 }
 
-/** Whose message a reminder waits for. */
+/** The one agent that can resolve a reminder. */
 export interface ReplyReminderRecipient {
 	taskId: string;
 	projectId: string;
 	seq: number;
 	variantIndex?: number | null;
-	/** Addressed with `--agent`: only that agent counts, never the task's main agent in its place. */
+	/** Addressed with `--agent`, not to the task. */
 	addressed?: boolean;
 	/** The terminal agent the message went to, when one could be proven. */
 	agent?: ScheduledMessageAuthor;
@@ -95,20 +97,18 @@ export interface ReplyReminder {
 	delayMs: number;
 	/** When the original message was accepted; absent while {@link awaitingMessageId} is set. */
 	sentAt?: string;
-	/** The scheduled message whose delivery starts the timer. Until then nothing counts as a reply. */
+	/** The scheduled message whose delivery starts the timer. Until then nothing can resolve it. */
 	awaitingMessageId?: string;
-	/** A message back is in the sender's Claude queue, unread. It ends the reminder only once Claude took it. */
-	answeredBy?: string;
+	/** Final replies on their way to the sender's agent. The first to land ends the reminder; none of them delays it. */
+	resolvingMessageIds?: string[];
 }
 
-/** Who sent a message, as far as dev3 could tell: what a reminder is matched against. */
+/** Who sent a message, as far as dev3 could prove: what `--resolve` is checked against. */
 export interface ReplySender {
 	taskId: string;
 	agent?: ScheduledMessageAuthor;
 	chatId?: string;
 	dev3Agent?: true;
-	/** The pane the CLI said it ran in; used only when no agent process could be proven. */
-	paneId?: string;
 }
 
 /**

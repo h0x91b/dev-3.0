@@ -5,7 +5,7 @@ import type { InterfaceOnboardingRequest, InterfaceOnboardingResponse } from "..
 import type { RPCSchema } from "electrobun/bun";
 import type { HarnessMcpDiscovery, HarnessMcpImportListing, HarnessMcpOverview, HarnessMcpServerInput, HarnessMcpServerView, HarnessMcpTestResult } from "../harness-mcp";
 import type { PageMemoryCounters } from "../page-memory";
-import type { RestartWaitState } from "../restart-wait";
+import type { RestartChat, RestartWaitState } from "../restart-wait";
 import type { ConversationMatch } from "../conversation-search-core";
 import type { ImportConversationsResult, ImportableConversationView } from "../conversation-import-model";
 import type { SpawnAgentResult, TaskHandoffOptions } from "../conversation-handoff-model";
@@ -42,7 +42,8 @@ import type { HarnessContextManifest } from "../harness-context";
 import type { HarnessContextChange, HarnessContextChoicesState } from "../harness-context-choices";
 import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../harness-history-search";
 import type { HarnessContextBudgets } from "../harness-context-budget";
-import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
+import type { HarnessSubagentRole, RouteProblem, SubagentRolePick, SubagentRoleScope, SubagentRoleSettings, SubagentSetupAnswer, SubagentSetupItem } from "../harness-subagent-roles";
+import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
 import type { HarnessDiscussionAnchor } from "../harness-discussions";
 import type { HarnessHistoryPage, HistoryAnchor } from "../harness-history";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
@@ -1054,6 +1055,11 @@ export type AppRPCSchema = {
 				params: { accountId: string };
 				response: HarnessModelOption[];
 			};
+			/** What Auto would choose for a dev3 model right now, and what each subscription's own replies said of its limits. */
+			previewHarnessAutoAccount: {
+				params: import("../harness-usage").HarnessAutoRequest;
+				response: import("../harness-usage").HarnessAutoPreview;
+			};
 			/** The model for the variant's next turns (null: the account's default); stored in `Task.configId`. */
 			setHarnessModel: {
 				params: { taskId: string; projectId: string; model: HarnessModelRef | null };
@@ -1075,6 +1081,26 @@ export type AppRPCSchema = {
 			setHarnessContextBudget: {
 				params: { taskId: string; projectId: string; expected: HarnessContextBudgets; next: HarnessContextBudgets };
 				response: HarnessContextBudgetSaved;
+			};
+			/** Who does each subagent role: for every chat, and with a chat named, that chat's own choices too. */
+			getHarnessSubagentRoles: {
+				params: { projectId?: string; taskId?: string };
+				response: SubagentRoleSettings;
+			};
+			/** One role's choice for every chat or one chat; `pick: null` clears it. Subagents already started keep theirs. */
+			setHarnessSubagentRole: {
+				params: { projectId?: string; taskId?: string; scope: SubagentRoleScope; role: HarnessSubagentRole; pick: SubagentRolePick | null };
+				response: { settings: SubagentRoleSettings } | { problem: RouteProblem };
+			};
+			/** The choices the chat's subagents wait for. */
+			getHarnessSubagentSetup: {
+				params: { projectId: string; taskId: string };
+				response: SubagentSetupItem[];
+			};
+			/** Answers them; with a problem in one, nothing is saved. */
+			answerHarnessSubagentSetup: {
+				params: { projectId: string; taskId: string; answers: SubagentSetupAnswer[]; scope: SubagentRoleScope };
+				response: { problems: Record<string, RouteProblem> };
 			};
 			/**
 			 * The account, model and effort for the conversation's next turns, stored together: a running turn and its retries
@@ -1156,10 +1182,10 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; together: boolean };
 				response: { ok: true };
 			};
-			/** Send now: steers the user's queued messages (or just `id`) into the running turn; idle, sends the queue, a held one included. */
+			/** Send now: steers the user's queued messages (or just `id`) into the running turn; idle, sends the queue, a held one included. `steered`: the ids the running turn took. */
 			flushHarnessQueue: {
 				params: { taskId: string; projectId: string; id?: string };
-				response: { ok: true };
+				response: { steered: string[] };
 			};
 			/**
 			 * Answers the open `ask_user` question `questionId`: its option `option`, taken from the host's record, or the
@@ -1212,6 +1238,11 @@ export type AppRPCSchema = {
 			readHarnessImage: {
 				params: { taskId: string; projectId: string; src: string };
 				response: { dataUrl: string | null };
+			};
+			/** A Range-capable stream of a video or audio file a harness reply names, from the task's worktree only (symlinks resolved); null otherwise. */
+			getHarnessMediaUrl: {
+				params: { taskId: string; projectId: string; src: string };
+				response: { url: string; path: string } | null;
 			};
 			/** One image the user attached to message `entryId`, by its place among that message's images; null when gone. */
 			readHarnessMessageImage: {
@@ -1273,10 +1304,25 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; runId?: string };
 				response: { aborted: boolean };
 			};
-			/** Aborts one running call of that turn (bash, subagent; a child's step by `subagentId`); the rest of the turn goes on. */
+			/** The composer's Escape with a steer pending: stops the run's current step so the same run takes the steers now. */
+			interruptHarnessForSteer: {
+				params: { taskId: string; projectId: string; runId: string; steerIds: string[] };
+				response: { outcome: HarnessSteerInterruptOutcome };
+			};
+			/** Aborts one running call of that turn, or of its subagent `subagentId`; the rest goes on. */
 			abortHarnessToolCall: {
 				params: { taskId: string; projectId: string; runId: string; toolCallId: string; subagentId?: string };
 				response: { outcome: HarnessToolAbortOutcome };
+			};
+			/** Stops one subagent of this chat, or every one; how many it reached (0 when they had ended). */
+			stopHarnessSubagent: {
+				params: { taskId: string; projectId: string; subagentId?: string };
+				response: { stopped: number };
+			};
+			/** Asks the chat's agent to finish what a failed subagent left; false when it was asked already. */
+			restartHarnessSubagent: {
+				params: { taskId: string; projectId: string; subagentId: string };
+				response: { restarted: boolean };
 			};
 			moveTask: {
 				// `clientPlayedSound`: the initiating renderer owns this move's sound — it
@@ -1640,8 +1686,8 @@ export type AppRPCSchema = {
 			};
 			getUpdateRestartContext: {
 				params: void;
-				/** `agentsWorking`: dev3 Agent conversations a restart would wait for. */
-				response: { headless: boolean; remoteActive: boolean; workingTasks: number; agentsWorking?: number };
+				/** `workingTasks`: terminal agents, which a restart does not wait for. `chats`: the dev3 Agent chats it would. */
+				response: { headless: boolean; remoteActive: boolean; workingTasks: number; chats?: RestartChat[] };
 			};
 			/** Whether an app restart waits for dev3 Agent work, as `restartWaitChanged` pushes it. */
 			getRestartWait: {
@@ -2844,8 +2890,13 @@ export type AppRPCSchema = {
 			messageOfferChanged: { taskId: string; projectId: string; offerId: string };
 			harnessSignInChanged: HarnessSignInState;
 			harnessAccountsChanged: Record<string, never>;
+			/** A dev3 account's own limits were read, or it was turned away over them. */
+			harnessUsageChanged: { accountId: string };
 			/** Token limits of dev3 chats were saved: open chats follow at once. */
 			harnessContextBudgetChanged: HarnessContextBudgetChange;
+			/** Who does a subagent role changed, for one chat or (null) for all. */
+			harnessSubagentRolesChanged: { taskId: string | null };
+			harnessSubagentSetupChanged: { taskId: string; items: SubagentSetupItem[] };
 			taskUpdated: { projectId: string; task: Task };
 			/** A task left `projectId`: deleted, or moved to another project (which also sends `taskUpdated`). */
 			taskRemoved: { projectId: string; taskId: string };

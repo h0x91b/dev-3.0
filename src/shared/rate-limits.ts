@@ -34,6 +34,9 @@ export interface RateLimitWindow {
 	resetsAt: number | null;
 	/** Window length in minutes, when known (Codex reports it; Claude implies it by id). */
 	windowMinutes: number | null;
+	/** Claude only: when the session that reported this window provably measured it (epoch ms).
+	 *  A retained window can be older than its snapshot's `capturedAt`. */
+	measuredAt?: number;
 }
 
 export interface MonthlyCreditLimit {
@@ -145,10 +148,18 @@ export function findAgySnapshotByEmail(
 	return report.snapshots.find((s) => s.source === "agy" && s.accountLabel?.toLowerCase() === wanted) ?? null;
 }
 
-const CLAUDE_TIMED_WINDOW_IDS: readonly string[] = ["five_hour", "seven_day"];
+export const CLAUDE_TIMED_WINDOW_IDS: readonly string[] = ["five_hour", "seven_day"];
 
-// A later reset starts a new window. Within an active window only usage can advance.
+// A provably newer measurement wins whatever it says, so a reset made on the provider's site shows at once.
+// Without proof on both sides, a later reset starts a new window and within one only usage can advance.
 function selectClaudeWindow(current: RateLimitWindow | undefined, previous: RateLimitWindow | undefined, now: number) {
+	if (current && previous && (current.measuredAt != null || previous.measuredAt != null)) {
+		const active = previous.resetsAt != null && previous.resetsAt > now;
+		if (current.measuredAt != null ? current.measuredAt > (previous.measuredAt ?? 0) : !active) {
+			return { window: { ...current, resetsAt: current.resetsAt ?? (active ? previous.resetsAt : null) }, accepted: true };
+		}
+		return { window: previous, accepted: false };
+	}
 	if (previous?.resetsAt == null || previous.resetsAt <= now) return { window: current, accepted: !!current };
 	if (!current) return { window: previous, accepted: false };
 	if (current.resetsAt != null && current.resetsAt !== previous.resetsAt) {
@@ -669,6 +680,9 @@ const ANSI_DIM = "\x1b[90m";
 const ANSI_WARN = "\x1b[33m";
 const ANSI_DANGER = "\x1b[31m";
 const ANSI_RESET = "\x1b[0m";
+
+/** What `dev3 statusline` adds after the user's own Claude statusLine; `hidden` still records usage. */
+export type StatusLineSegmentMode = "usage" | "account" | "hidden";
 
 /**
  * Render the dev3 statusLine segment for a Claude snapshot, e.g.

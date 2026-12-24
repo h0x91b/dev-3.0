@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { CANCELLED_TOOL_REASON, cancelGuard, projectSessionEvent, projectTrustFor, thinkingLevelFor } from "../turn";
+import { CANCELLED_TOOL_REASON } from "../tool-abort";
+import { cancelGuard, projectSessionEvent, projectTrustFor, thinkingLevelFor } from "../turn";
 
 describe("projectTrustFor", () => {
 	it("is false by default: nobody is there to answer a trust prompt", () => {

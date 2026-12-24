@@ -5,9 +5,12 @@ import { toast } from "../toast";
 import { useT } from "../i18n";
 import Tooltip from "../components/Tooltip";
 import { HarnessIcon } from "./HarnessIcon";
+import { SMALL_ACTION } from "./small-action";
 
 /** The running turn's id, set by the view around that turn's own message only: a stored message's rows get no Abort. */
 export const ToolAbortRunContext = createContext<string | null>(null);
+
+const FLAT = "flex h-7 shrink-0 select-none items-center gap-1 rounded-md px-1.5 text-xs font-medium text-fg-3 transition-[color,background-color,transform] duration-150 [transition-timing-function:cubic-bezier(0.2,0,0,1)] hover:bg-danger/10 hover:text-danger-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent active:scale-[0.96] aria-disabled:cursor-default aria-disabled:bg-transparent aria-disabled:text-fg-muted aria-disabled:active:scale-100 max-sm:min-w-[44px] max-sm:justify-center max-sm:h-[44px] [@media(pointer:coarse)]:h-[44px] [@media(pointer:coarse)]:min-w-[44px] [@media(pointer:coarse)]:justify-center";
 
 /** Which live call one Abort stops: the turn, the call, and for a call a subagent made, that child. */
 export interface ToolAbortTarget {
@@ -69,7 +72,7 @@ export function AbortToolButton({ projectId, taskId, target, summary, returnFocu
 				onBlur={() => (focused.current = false)}
 				aria-disabled={aborting || undefined}
 				aria-label={aborting ? t("harness.abortingTool") : t("harness.abortToolLabel", { summary })}
-				className="flex h-7 shrink-0 select-none items-center gap-1 rounded-md px-1.5 text-xs font-medium text-fg-3 transition-[color,background-color,transform] duration-150 [transition-timing-function:cubic-bezier(0.2,0,0,1)] hover:bg-danger/10 hover:text-danger-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent active:scale-[0.96] aria-disabled:cursor-default aria-disabled:bg-transparent aria-disabled:text-fg-muted aria-disabled:active:scale-100 max-sm:min-w-[44px] max-sm:justify-center max-sm:h-[44px] [@media(pointer:coarse)]:h-[44px] [@media(pointer:coarse)]:min-w-[44px] [@media(pointer:coarse)]:justify-center"
+				className={target.subagentId ? SMALL_ACTION : FLAT}
 				data-testid="harness-tool-abort"
 				data-phase={phase}
 			>

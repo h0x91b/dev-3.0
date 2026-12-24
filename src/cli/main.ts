@@ -47,6 +47,7 @@ import { handleLive } from "./commands/live";
 import { handleArtifactTemplate } from "./commands/artifact-template";
 import { handleInlineHtml } from "./commands/inline-html";
 import { handleAgyStatusLine } from "./commands/agy-statusline";
+import { handleSettings } from "./commands/settings";
 import { handleStatusLine } from "./commands/statusline";
 import { handleAgyHook } from "./commands/agy-hook";
 import { handleCodexHook } from "./commands/codex-hook";
@@ -171,7 +172,7 @@ Commands:
   dev3 pane logs <run-id> [--lines <N>]  That run's outcome (running / exit code) + the tail of what it printed
   dev3 pane close <run-id>               Close the run's pane (kills the command)
   dev3 ui state [--json]                 Show focused task/project, foreground, user idle time + the worktree's tmux layout (ASCII pane map)
-  dev3 pr create --title "..." [--description "..."] [--base <branch>] [--draft] [--assignee <login>] [--auto-merge[=squash|merge|rebase]]
+  dev3 pr create --title "..." [--description "..." | --description -] [--base <branch>] [--draft] [--assignee <login>] [--auto-merge[=squash|merge|rebase]]
                                          Push this branch and open a pull request for it via gh
                                          (needs an authenticated gh — exits 23 before pushing if not;
                                           inside a task the body links back to the originating task)
@@ -199,6 +200,8 @@ Commands:
                                          Clone a repo into the app's clone folder (or --dir) and register it
   dev3 projects get [<key>] [--project <id>] [--json]  Machine-local Project Settings switches (gitWorkflow, storageRoot, ...)
   dev3 projects set <key> <value> [--project <id>]  Change one (user or coordinator only; exit 49 otherwise)
+  dev3 settings get [<key>] [--json]    App-wide statusline switches (statusLineHideUsage, statusLineShowAccount)
+  dev3 settings set <key> on|off        Change one (user or coordinator only; exit 62 otherwise)
   dev3 spaces list [--json]             List spaces with their projects and ids
   dev3 spaces create "name" [--project <id>]...  Create a space (never empty: defaults to the current project)
   dev3 spaces set|add|remove <space>... [--project <id>]  Change a project's spaces (set REPLACES; set --no-space = none)
@@ -220,7 +223,7 @@ Statuses: todo, in-progress, user-questions, review-by-ai, review-by-user
 
 @file syntax: any argument starting with @ reads from file (e.g. @plan.md).
   Double @@ for literal @.
-  Use - for stdin on task descriptions, note content, and automation prompts.
+  Use - for stdin on task and PR descriptions, note content, and automation prompts.
 
 Options: --project <id> (override auto-detect), --task <id> / --task-id <id> (override task target), --help, --version
 
@@ -318,7 +321,9 @@ async function main(): Promise<void> {
 		// Internal: Claude Code statusLine wrapper (see commands/statusline.ts); works without the app.
 		// Runs before context detection, which parses the whole task store and is never needed here.
 		if (instanceValue !== null) resolveRequestedInstance(instanceValue);
-		return await handleStatusLine({ account: args.flags.account === "true" });
+		return await handleStatusLine(
+			args.flags["capture-only"] === "true" ? "hidden" : args.flags.account === "true" ? "account" : "usage",
+		);
 	}
 
 	const context = detectContext();
@@ -584,6 +589,8 @@ async function main(): Promise<void> {
 			// the same forwarding `task list` already does for `tasks list`.
 			case "project":
 				return await handleProjects(subcommand, args, socketPath, context);
+			case "settings":
+				return await handleSettings(subcommand, args, socketPath, context);
 			case "spaces":
 			case "space":
 				return await handleSpaces(subcommand, args, socketPath, context);

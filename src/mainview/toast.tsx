@@ -80,6 +80,8 @@ interface ToastDestinations {
 	content?: ReactNode;
 	/** Agent toasts only: the pair this message belongs to in a burst's breakdown, e.g. `#5-1 → #23`. */
 	burstKey?: string;
+	/** A personal part of the message (an account label): streamer mode blurs it in place. */
+	privateText?: string;
 }
 
 export interface ToastEntry extends ToastOrigin, ToastDestinations {
@@ -175,6 +177,19 @@ let counter = 0;
 let suppressed = false;
 const pendingEntries: ToastEntry[] = [];
 
+/** The message, its `privateText` (first occurrence) wrapped so streamer mode blurs it. */
+function ToastMessage({ message, privateText }: { message: string; privateText?: string }) {
+	const at = privateText ? message.indexOf(privateText) : -1;
+	if (!privateText || at < 0) return <>{message}</>;
+	return (
+		<>
+			{message.slice(0, at)}
+			<span className="streamer-private">{privateText}</span>
+			{message.slice(at + privateText.length)}
+		</>
+	);
+}
+
 /** Default auto-dismiss delay. Long on purpose so error messages aren't missed. */
 const DEFAULT_DURATION_MS = 30_000;
 const MAX_VISIBLE_TOASTS = 5;
@@ -257,6 +272,7 @@ function emit(message: string, variant: ToastVariant, opts?: ToastOpts): void {
 		clickLabel: opts?.clickLabel,
 		content: opts?.content,
 		burstKey: opts?.burstKey,
+		privateText: opts?.privateText,
 		quietWhileTaskInView: opts?.quietWhileTaskInView,
 		skipOverflowBell: opts?.skipOverflowBell,
 	};
@@ -907,7 +923,7 @@ function ToastCard({ entry, context, onClick, earlier, dismissLabel, paused, onD
 					<div
 						className={`text-fg text-sm leading-relaxed break-words ${onClick && !entry.actions?.length ? "group-hover:underline" : ""}`}
 					>
-						{entry.message}
+						<ToastMessage message={entry.message} privateText={entry.privateText} />
 					</div>
 					</>)}
 					{entry.actions && entry.actions.length > 0 && (

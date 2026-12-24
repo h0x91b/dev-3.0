@@ -60,4 +60,17 @@ describe("AgentLauncherBadge", () => {
 		expect(card.configLabel).toBe("Never ask · claude-sonnet-5");
 		expect(taskCardAgent({ ...task, configId: "dev3-ask-changes" }, [DEV3_AGENT]).configLabel).toBe("Ask before changing tools");
 	});
+
+	it("names the mode a chat on someone else's code really runs in", () => {
+		const never = "dev3-never-ask|model=mock/x";
+		const task = { agentId: DEV3_AGENT.id, configId: never, worktreePath: "/wt", sessionState: undefined, status: "review-by-user" as const, foreignCode: true };
+		const label = (over: object) => taskCardAgent({ ...task, ...over }, [DEV3_AGENT]).configLabel;
+		expect(label({})).toBe("Ask before changing tools · x");
+		expect(label({ foreignBypass: true })).toBe("Never ask · x");
+		expect(label({ status: "todo" })).toBe("Never ask · x");
+		// A chat that took over from the terminal answers for itself, not for the task's own record.
+		const chat = { id: "c1", configId: never, accountId: "a", accountLabel: "A" };
+		expect(label({ agentId: "builtin-claude", primaryChatId: "c1", harnessChats: [chat], foreignBypass: true })).toBe("Ask before changing tools · x");
+		expect(label({ agentId: "builtin-claude", primaryChatId: "c1", harnessChats: [{ ...chat, foreignBypass: true }] })).toBe("Never ask · x");
+	});
 });

@@ -90,6 +90,17 @@ describe("toast service", () => {
 		expect(screen.getByRole("alert")).toBeInTheDocument();
 	});
 
+	it("wraps a message's private part so streamer mode blurs it, and nothing else", async () => {
+		render(<ToastHost />);
+		act(() => {
+			toast.info("Switched to the Claude Max account to apply Claude Opus 5.5.", { privateText: "Claude Max" });
+		});
+		const name = await screen.findByText("Claude Max");
+		expect(name).toHaveClass("streamer-private");
+		expect(name.parentElement).toHaveTextContent("Switched to the Claude Max account to apply Claude Opus 5.5.");
+		expect(name.parentElement).not.toHaveClass("streamer-private");
+	});
+
 	it("stacks multiple toasts", async () => {
 		render(<ToastHost />);
 		act(() => {
