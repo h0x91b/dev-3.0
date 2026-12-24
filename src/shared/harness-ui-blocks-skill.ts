@@ -170,6 +170,12 @@ export const HARNESS_UI_BLOCK_RECIPES: readonly { title: string; html: string }[
 </div>`,
 	},
 	{
+		title: "Media gallery",
+		html: `<media src="shots/before.png" alt="Settings before the change" />
+<media src="shots/after.png" alt="Settings after the change" />
+<media src="https://cdn.example.com/runs/812/demo?sig=4f1c" type="video" alt="Screen recording of the new flow" />`,
+	},
+	{
 		title: "Data table",
 		html: `<table>
   <caption>Slowest suites this week</caption>
@@ -186,7 +192,7 @@ const recipes = HARNESS_UI_BLOCK_RECIPES.map(({ title, html }) => `### ${title}\
 
 export const HARNESS_UI_BLOCKS_SKILL_CONTENT = `---
 name: ${HARNESS_UI_BLOCKS_SKILL_NAME}
-description: "The full catalog of dev3's inline UI blocks: a fenced block tagged dev3 holding static HTML with kit classes, drawn inline in your reply. Read it before writing a block: status summaries, stats, callouts, checklists, steps, key-value facts, pills, groups of side-by-side sections, comparison and data tables, progress bars."
+description: "The full catalog of dev3's inline UI blocks: a fenced block tagged dev3 holding static HTML with kit classes, drawn inline in your reply. Read it before writing a block: status summaries, stats, callouts, checklists, steps, key-value facts, pills, groups of side-by-side sections, comparison and data tables, progress bars, and inline pictures, galleries, video and audio from a link or a worktree file."
 ---
 
 # dev3 inline UI blocks
@@ -198,7 +204,7 @@ One or two blocks in a reply is plenty.
 ## Fence rules
 
 - Tag the fence \`dev3\`, put HTML inside, and never put \`\`\` inside the block (it ends the fence early).
-- Static only: no \`<script>\`, \`<style>\`, \`style=\`, \`on*=\` handlers, images, iframes, SVG, forms or buttons.
+- Static only: no \`<script>\`, \`<style>\`, \`style=\`, \`on*=\` handlers, iframes, SVG, forms or buttons. Pictures, video and audio go through \`<media>\` (below), never \`<img>\`, \`<video>\` or \`<audio>\`.
 - Anything off the allowlist is removed without a trace: unknown tags keep their text, unknown classes and attributes
   vanish. A block with nothing left, or over ~24 KB, is shown as its source instead.
 - Links: \`<a href>\` with \`https:\` or \`http:\` only; they open in a new tab. A link is always plain underlined text (no class, never inside a pill), and its host is shown after it unless the text already names it.
@@ -208,10 +214,10 @@ One or two blocks in a reply is plenty.
 
 ## Allowed tags
 
-\`div span p br hr section header footer h2 h3 h4 strong b em i u s small sub sup abbr code kbd pre blockquote a ul ol li dl dt dd table caption thead tbody tfoot tr th td progress details summary\`
+\`div span p br hr section header footer h2 h3 h4 strong b em i u s small sub sup abbr code kbd pre blockquote a ul ol li dl dt dd table caption thead tbody tfoot tr th td progress details summary media\`
 
 Attributes: \`class\`, \`title\`, \`aria-label\`, \`dir\` anywhere; \`href\` on \`a\`; \`start\` on \`ol\`; \`colspan\`/\`rowspan\` on cells;
-\`scope\` on \`th\`; \`value\`/\`max\` on \`progress\`; \`open\` on \`details\`.
+\`scope\` on \`th\`; \`value\`/\`max\` on \`progress\`; \`open\` on \`details\`; \`src\`, \`alt\`, \`type\` on \`media\`.
 
 ## Class catalog
 
@@ -239,6 +245,24 @@ Attributes: \`class\`, \`title\`, \`aria-label\`, \`dir\` anywhere; \`href\` on 
 | tones on \`progress\` | progress | \`success\\|warning\\|danger\`; default accent |
 
 A plain \`<table>\` gets a frame and scrolls sideways when it is wider than the reply.
+
+## Media
+
+One element shows a picture, a video or a sound: \`<media src="…" alt="What it shows" />\`.
+
+- \`src\`, always quoted: an \`https:\` link, or a path relative to the worktree (\`shots/after.png\`). \`alt\` is the name the
+  user reads before loading it, under it and in the viewer, so always write it.
+- \`type="image|video|audio"\` only when the link's name does not say (a signed or extensionless URL). It is a hint: the
+  file's real type wins.
+- Neighbouring \`<media>\` elements become one gallery. A picture opens in the viewer with zoom and previous/next; video
+  and audio play in place and never start on their own.
+- A web file is only a card naming its host until the user clicks Load. Do not say "as you can see" about it, and put
+  what matters in words too. A worktree file shows at once, so prefer one when you have the file.
+- Give the final address: a link that redirects to another host is refused (a GitHub attachment link does), as are \`http:\`,
+  bare IPs, local network names, \`data:\` and \`file:\`. A dev-server page is a link, not media. A signed link stops working
+  when it expires; save the file into the worktree if it should last.
+- A worktree picture over 4 MB is not shown. At most 24 files in a block. Not inside a link, \`summary\` or a pill.
+- \`dev3 show-image\` and \`show-media\` still are how to call the user to a file outside the chat.
 
 ## Groups
 

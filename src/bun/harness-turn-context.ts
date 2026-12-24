@@ -13,7 +13,7 @@ import { harnessSkillBodyFor } from "../shared/agent-skill-content";
 import { harnessProgressCadence } from "../shared/harness-progress";
 import { harnessResponseStyle } from "../shared/harness-response-style";
 import { renderRecentNotesContext } from "../shared/recent-notes-context";
-import { taskProtocolMode } from "../shared/types";
+import { COORDINATOR_PRIORITY_RULES, isCoordinatorTask, presetPromptSourceForTaskType, taskProtocolMode } from "../shared/types";
 import * as data from "./data";
 import { dev3TaskEnv } from "./harness-task-env";
 import type { HarnessTurnContext } from "./harness/conversation";
@@ -55,6 +55,10 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 		userIdleSeconds: getUserIdleSeconds,
 	});
 	const progress = harnessProgressCadence(task);
+	// A migration leaves the brief in the terminal and a compaction may drop it; the system text keeps the priority rules.
+	// A brief the user wrote governs alone, so nothing built-in is added to it.
+	const priorityRules = isCoordinatorTask(task) && speaksForTask(task, ownAgent) && presetPromptSourceForTaskType("coordinator", project, settings) === "built-in";
+	const protocol = harnessSkillBodyFor(taskProtocolMode(project, task));
 	return {
 		...(progress ? { progress } : {}),
 		...(taskWatch ? { taskWatch } : {}),
@@ -62,6 +66,6 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 		responseStyle: harnessResponseStyle(settings.harnessResponseStyle),
 		taskEnv: { ...await dev3TaskEnv(project, task, task.worktreePath, task.branchName), ...harnessSenderEnv(task.id, chatId), ...(dev3Own ? dev3AgentProofEnv(task.id) : {}) },
 		...(handoff?.summary ? { handoffSummary: handoff.summary } : {}),
-		appendSystemPrompt: [{ part: "protocol", text: harnessSkillBodyFor(taskProtocolMode(project, task)) }, ...(profile ? [{ part: "profile" as const, text: profile }] : []), ...(notes ? [{ part: "notes" as const, text: notes }] : [])],
+		appendSystemPrompt: [{ part: "protocol", text: priorityRules ? `${protocol}\n\n${COORDINATOR_PRIORITY_RULES}` : protocol }, ...(profile ? [{ part: "profile" as const, text: profile }] : []), ...(notes ? [{ part: "notes" as const, text: notes }] : [])],
 	};
 }

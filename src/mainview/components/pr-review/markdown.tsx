@@ -1,5 +1,5 @@
 import { harnessOwnerTaskId } from "../../../shared/harness-chats";
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { createMermaidPlugin } from "@streamdown/mermaid";
 import type { MermaidConfig } from "mermaid";
 import remarkBreaks from "remark-breaks";
@@ -13,7 +13,7 @@ import {
 import { useResolvedTheme } from "../../hooks/useResolvedTheme";
 import { useT } from "../../i18n";
 import { MarkdownImage, MarkdownImageProvider } from "./markdown-images";
-import { api } from "../../rpc";
+import { ReplyFilesContext, useReplyFiles } from "./reply-files";
 import { createSourceLineComponents } from "./markdown-source-lines";
 import { isDrivePath, isRelativeUrl, remarkProtectRelativeUrls, safeLinkHref, unprotect } from "./markdown-urls";
 import { escapePathEmphasis, parsePathLinkUrl, remarkBarePathLinks, remarkBareTaskRefs, remarkHtmlAsText } from "./markdown-task-text";
@@ -167,45 +167,15 @@ function ClickToLoadImage({ url, alt }: { url: URL; alt: string | undefined }) {
 	);
 }
 
-/** At most this many distinct worktree images are read for one reply (review 2572 W4). */
-export const MAX_IMAGES_PER_REPLY = 40;
-
-/** One reply's worktree images: read by the host, at most `MAX_IMAGES_PER_REPLY`, and only for as long as the reply is shown. */
-interface ReplyImages {
-	read(src: string): Promise<string | null>;
-}
-
-const ReplyImagesContext = createContext<ReplyImages | null>(null);
-
-/** A fresh reader per reply, so a later reply naming the same file shows the file as it is now (review 2572 W3). */
-function useReplyImages(projectId: string, taskId: string): ReplyImages {
-	return useMemo(() => {
-		const reads = new Map<string, Promise<string | null>>();
-		return {
-			read(src) {
-				let read = reads.get(src);
-				if (read) return read;
-				if (reads.size >= MAX_IMAGES_PER_REPLY) return Promise.resolve(null);
-				read = api.request
-					.readHarnessImage({ projectId, taskId, src })
-					.then((result) => result.dataUrl)
-					.catch(() => null);
-				reads.set(src, read);
-				return read;
-			},
-		};
-	}, [projectId, taskId]);
-}
-
 /** A file the reply names: the host reads it only from inside the task's worktree, symlinks resolved (review 2572 B1). */
 function WorktreeImage({ src, alt }: { src: string; alt: string | undefined }) {
 	const t = useT();
-	const images = useContext(ReplyImagesContext);
+	const images = useContext(ReplyFilesContext);
 	const [dataUrl, setDataUrl] = useState<string | null | undefined>(undefined);
 	useEffect(() => {
 		if (!images) return setDataUrl(null);
 		let current = true;
-		void images.read(src).then((url) => current && setDataUrl(url));
+		void images.readImage(src).then((url) => current && setDataUrl(url));
 		return () => {
 			current = false;
 		};
@@ -442,7 +412,7 @@ export function HarnessReplyMarkdown({
 }) {
 	const rendererConfig = useMarkdownRendererConfig();
 	const scope = useMemo(() => ({ projectId, taskId: harnessOwnerTaskId(taskId) }), [projectId, taskId]);
-	const images = useReplyImages(projectId, taskId);
+	const images = useReplyFiles(projectId, taskId);
 	const Nested = useMemo(() => function NestedReplyMarkdown({ body: nested }: { body: string }) {
 		return <HarnessReplyMarkdown body={String(nested ?? "")} projectId={projectId} taskId={taskId} extensionBlocks={false} />;
 	}, [projectId, taskId]);
@@ -465,7 +435,7 @@ export function HarnessReplyMarkdown({
 	}, [streaming ? null : body, streaming, quotable, rendererConfig.theme, code.key]);
 	return (
 		<TaskRefScopeContext.Provider value={scope}>
-			<ReplyImagesContext.Provider value={images}>
+			<ReplyFilesContext.Provider value={images}>
 				<div
 					className={`dev3-pr-md dev3-task-desc-md dev3-reply-md min-w-0 leading-relaxed ${compact ? `dev3-reply-compact text-xs ${COMPACT_TONE[compact]}` : "font-mono text-chat text-fg"}`}
 					ref={reply}
@@ -474,7 +444,7 @@ export function HarnessReplyMarkdown({
 				>
 					<MarkdownContent body={escapePathEmphasis(body)} rendererConfig={rendererConfig} taskText streaming={streaming} gatedImages codeFrames codeRenderers={renderers} codeRenderersKey={`dev3:${code.key}`} />
 				</div>
-			</ReplyImagesContext.Provider>
+			</ReplyFilesContext.Provider>
 		</TaskRefScopeContext.Provider>
 	);
 }

@@ -25,10 +25,11 @@ import { readNewTaskTerminalBackendPreference } from "./terminal-backend-prefere
 import { protectedStateFile, snapshotStateFile, writeHourlySnapshot } from "./state-backup";
 import { projectSlug } from "./git";
 import { isHiddenHarnessTask, isOwnHarnessEnabled, rememberHarnessTaskIds } from "./harness-visibility";
-import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, type Dev3Mode, isDev3Variant, parseDev3ConfigId } from "../shared/dev3-agent";
+import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, dev3ConfigId, type Dev3Mode, isDev3Variant, parseDev3ConfigId, savedDev3Config } from "../shared/dev3-agent";
 import { listHarnessAccounts } from "./harness/accounts";
 import { coordinatorDev3Config } from "../shared/coordinator-launch";
 import { legacyHarnessApprovalsOn } from "./harness-approvals-setting";
+import { loadSettingsSync } from "./settings";
 
 const log = createLogger("data");
 
@@ -1234,7 +1235,7 @@ export async function addTask(
 			variantIndex,
 			agentId: extras?.agentId ?? null,
 			configId: extras && isDev3Variant(extras) && isCoordinatorTask(extras)
-				? coordinatorDev3Config(extras.configId, extras.foreignCode)
+				? coordinatorDev3Config(extras.configId ?? (extras.foreignCode ? savedDev3Config(loadSettingsSync()) : null))
 				: extras?.configId ?? null,
 			...(extras?.accountId !== undefined ? { accountId: extras.accountId } : {}),
 			...(extras?.bedrockProfile !== undefined ? { bedrockProfile: extras.bedrockProfile } : {}),
@@ -1670,6 +1671,15 @@ function applyTaskUpdate(
 	if ("origin" in updates) {
 		const { origin: _origin, ...rest } = updates;
 		updates = rest;
+	}
+	// Bypass never carries over to code found to be someone else's later: only a launch or the person marks it.
+	if (updates.foreignCode && !currentTask.foreignCode) {
+		const { harnessChats } = currentTask;
+		updates = {
+			foreignBypass: undefined,
+			...(harnessChats?.some((chat) => chat.foreignBypass) ? { harnessChats: harnessChats.map(({ foreignBypass: _mark, ...chat }) => chat) } : {}),
+			...updates,
+		};
 	}
 	// A started dev3 task stays one: a launch path that stamps a terminal agent's pick would turn its conversation into a
 	// terminal task with no session. Unstarted, nothing runs yet, so the Launch dialog may pick any agent for it.

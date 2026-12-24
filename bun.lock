@@ -20,7 +20,7 @@
         "echarts": "6.1.0",
         "electrobun": "1.18.1",
         "fuzzysort": "^3.1.0",
-        "ghostty-web": "file:patches/ghostty-web/ghostty-web-0.4.0-dev3.1.tgz",
+        "ghostty-web": "file:patches/ghostty-web/ghostty-web-0.4.0-dev3.2.tgz",
         "ignore": "7.0.8",
         "js-toml": "1.1.0",
         "marked": "^18.0.6",
@@ -774,7 +774,7 @@
 
     "get-uri": ["get-uri@6.0.5", "", { "dependencies": { "basic-ftp": "^5.0.2", "data-uri-to-buffer": "^6.0.2", "debug": "^4.3.4" } }, "sha512-b1O07XYq8eRuVzBNgJLstU6FYc1tS6wnMtF1I1D9lE8LxZSOGZ7LhxN54yPP6mGw5f2CkXY2BQUL9Fx41qvcIg=="],
 
-    "ghostty-web": ["ghostty-web@patches/ghostty-web/ghostty-web-0.4.0-dev3.1.tgz", {}, "sha512-xqJBc45WYFLAe70gB4kK+xhYIF5NTmwfkZrR/JmFV8qWujjDEQ0M9PSgfEmbv9yWzS5pOtTBVxjpXNmBWgqTjw=="],
+    "ghostty-web": ["ghostty-web@patches/ghostty-web/ghostty-web-0.4.0-dev3.2.tgz", {}, "sha512-Dp0Jp/E+hozMqp+qtIOUDVhOMaw07ej7ZWmdOAlkcYBug4JivhGzoRklQC7uJ4bYhHd076Ms3BeEx3Oq5IRebg=="],
 
     "glob-parent": ["glob-parent@6.0.2", "", { "dependencies": { "is-glob": "^4.0.3" } }, "sha512-XxwI8EOhVQgWp6iDL+3b0r86f4d6AX6zSU55HfB4ydCEuXLXc5FcYeOu+nnGftS4TEju/11rt4KJPTMgbfmv4A=="],
 

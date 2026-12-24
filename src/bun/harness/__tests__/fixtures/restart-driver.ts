@@ -27,12 +27,20 @@ async function host(root: string, scenario: string, phase: string) {
 	const streaming = scenario === "stream" || scenario === "final";
 	const final = scenario === "final";
 	const stop = scenario === "stop";
-	const changed = scenario === "changed";
+	const signedOut = scenario === "signed-out";
+	const changed = scenario === "changed" || signedOut;
 	const resumes = !final && !stop && !changed;
 	const reminder = scenario === "reminder";
-	const steer = scenario === "steer" || reminder;
+	// Escape hands a pending steer over in the middle of the batch: the stopped batch is where the chat pauses.
+	const escape = scenario.startsWith("held-escape");
+	const steer = scenario === "steer" || reminder || escape;
 	const oldCompact = scenario === "old-compact";
-	const staying = scenario === "cancel" || scenario === "failure";
+	// A person asked, then a draft waits in another window and somebody keeps clicking: only the restart waits for them.
+	const held = scenario.startsWith("held");
+	const cancels = scenario === "cancel" || scenario === "held-cancel" || scenario === "held-escape-cancel";
+	const staying = cancels || scenario === "failure" || scenario === "held-failure";
+	const page = { busy: held };
+	const ran = escape ? 6 : 8;
 	const barrier = Promise.withResolvers<void>();
 	const deltas = new Set<string>();
 	const dev3Home = join(dir, "home", ".dev3.0");
@@ -58,7 +66,7 @@ async function host(root: string, scenario: string, phase: string) {
 	const tasks = [task, { ...task, id: harnessConversationKey(task.id, "other") }];
 	const { RestartGate } = await import("../../../restart-gate");
 	const { enqueueInbox } = await import("../../inbox");
-	const gate = new RestartGate();
+	const gate = new RestartGate({ now: Date.now, stuckMs: 60_000, untilQuiet: () => page.busy && Math.floor(Date.now() / 400) % 2 ? 100 : 0, draftsHeld: () => page.busy ? 1 : 0 });
 	const data = (id: string) => harnessTaskDataDir(dev3Home, project, id);
 	// Both resumed chats must run their next fresh batch under the saved bypass mode.
 	const probeMode = scenario === "batch" && phase === "recover";
@@ -75,6 +83,8 @@ async function host(root: string, scenario: string, phase: string) {
 	} });
 	const models = JSON.parse(fakeModelsJson(fake.baseUrl));
 	models.providers.fake.models[0].input = ["text", "image"];
+	// The restart comes back to an account without the provider, and another one with a key and the same model ids.
+	if (signedOut && !sending) models.providers = { other: models.providers.fake };
 	writeFileSync(join(dir, "agent/models.json"), JSON.stringify(models));
 	writeFileSync(join(dir, "agent/auth.json"), "{}");
 	const chunkPath = join(root, "harness", "pi-sdk.js");
@@ -92,7 +102,7 @@ async function host(root: string, scenario: string, phase: string) {
 	const deps: ConversationDeps = {
 		restartGate: gate,
 		dev3Home,
-		harnessAccounts: async () => ({ accounts: [{ id: task.accountId, label: "Contract", email: null, signedIn: true }], activeId: null }),
+		harnessAccounts: async () => ({ accounts: [{ id: task.accountId, label: "Contract", email: null, signedIn: true, ...(signedOut ? { signIns: [{ provider: sending ? "fake" : "other", type: "api_key" as const }] } : {}) }], activeId: null }),
 		defaultModel: () => model,
 		account: async (id) => ({ id, agentDir }),
 		worker: getWorker,
@@ -159,11 +169,15 @@ async function host(root: string, scenario: string, phase: string) {
 		const blocker = scenario === "waiting-crash" || stop ? gate.hold("still-working") : null;
 		const ready = Promise.withResolvers<void>();
 		gate.requestRestart({ source: "update", async perform() {
-			assert.notEqual(scenario, "cancel");
+			assert.ok(!cancels);
+			assert.ok(!page.busy);
 			ready.resolve();
 			return { restarting: !staying };
 		} });
 		barrier.resolve();
+		const steered = (t: typeof task) => readLedger(data(t.id)).flatMap(r => r.type === "steer" ? [r.inbox] : []);
+		const interrupt = () => Promise.all(tasks.map(t => conversations.interruptForSteer(project, t, latestRun(readLedger(data(t.id)))!.start.runId, steered(t))));
+		if (escape) assert.deepEqual(await interrupt(), ["interrupting", "interrupting"]);
 		release(1);
 		if (scenario === "cancel") {
 			while (gate.working() !== 1) await Bun.sleep(10);
@@ -183,10 +197,25 @@ async function host(root: string, scenario: string, phase: string) {
 			for (const result of ended.values()) assert.equal(await result.promise, "aborted");
 			blocker.release();
 		}
-		if (scenario !== "cancel") await ready.promise;
+		if (held) {
+			while (gate.working() !== 0) await Bun.sleep(10);
+			// Longer than both rechecks of the gate (1 s): neither the draft nor the clicks thaw a parked chat.
+			await Bun.sleep(3_000);
+			assert.equal(gate.state().phase, "waiting");
+			assert.equal(fake.requests.length, 2);
+			assert.equal(counts().length, ran);
+			if (escape) assert.deepEqual(await interrupt(), ["next", "next"]);
+			const typed = conversations.queue(project, task, "typed while it waits");
+			await Bun.sleep(300);
+			assert.equal(fake.requests.length, 2);
+			conversations.takeQueued(project, task, typed.id);
+			if (cancels) assert.ok(gate.cancel());
+			page.busy = false;
+		}
+		if (!cancels) await ready.promise;
 		if (staying || final) await settle();
 	} else {
-		if (changed && phase === "recover") {
+		if (changed && !signedOut && phase === "recover") {
 			const dir = data(task.id);
 			const path = findHarnessSessionFile(dir, harnessSessionId(task.id, readLedger(dir)))!;
 			writeFileSync(path, "\n", { flag: "a" });
@@ -218,7 +247,7 @@ async function host(root: string, scenario: string, phase: string) {
 		}
 	}
 	const resumed = scenario === "batch" && !sending;
-	assert.equal(counts().length, final ? 0 : resumed ? 10 : 8);
+	assert.equal(counts().length, final ? 0 : resumed ? 10 : ran);
 	assert.equal(new Set(counts()).size, counts().length);
 	assert.equal(fake.requests.length, staying || probeMode ? 4 : phase === "reopen" || (!resumes && !sending) ? 0 : 2);
 	const paused = sending && !staying && !final && !stop;
@@ -232,13 +261,13 @@ async function host(root: string, scenario: string, phase: string) {
 			const { readInboxLog } = await import("../../inbox");
 			assert.ok(readInboxLog(data(t.id)).get(starts[0].inbox![0])?.human);
 		}
-		assert.equal(ledger.filter(r => r.type === "planned-restart").length, crash || final || stop || scenario === "cancel" ? 0 : 1);
+		assert.equal(ledger.filter(r => r.type === "planned-restart").length, crash || final || stop || cancels ? 0 : 1);
 		if (paused) assert.ok(run.planned);
 		else assert.equal(run.end?.outcome, stop ? "aborted" : changed ? "error" : "settled");
 		const file = findHarnessSessionFile(data(t.id), harnessSessionId(t.id, ledger))!;
 		const rows = readFileSync(file, "utf8").trim().split("\n").map(line => JSON.parse(line));
 		assert.equal(rows.filter(r => r.message?.role === "toolResult").length, final ? 0 : resumed ? 3 : 2);
-		assert.equal(rows.filter(r => r.message?.role === "user").length, steer && !sending ? 2 : 1);
+		assert.equal(rows.filter(r => r.message?.role === "user").length, steer && (!sending || staying) ? 2 : 1);
 		const answers = rows.filter(r => r.message?.role === "assistant");
 		// The turn's clock runs on through the restart: every call's stamp names one start.
 		const stamps = rows.filter(r => r.customType === "dev3-meter-stamp");
@@ -247,13 +276,13 @@ async function host(root: string, scenario: string, phase: string) {
 		assert.equal(answers.length, paused || final || changed ? 1 : resumed ? 3 : 2);
 		assert.equal(answers.filter(r => r.message.stopReason === "aborted").length, stop ? 1 : 0);
 	}
-	if (phase === "recover" && steer) for (const t of tasks) {
+	if ((phase === "recover" || staying) && steer) for (const t of tasks) {
 		assert.equal(fake.requests.filter(req => req.raw.some(line => line.includes((reminder ? "follow-up for " + t.id + "\\n" : '"follow-up for ' + t.id + '"')))).length, 1);
 	}
 	if (phase === "recover" && resumes) assert.equal(fake.requests.filter(req => req.tools.includes("task_watch")).length, probeMode ? 2 : 1);
 	if (phase === "recover" && resumes) assert.equal(fake.requests.filter(req => req.raw.join("").includes("image_url")).length, probeMode ? 2 : 1);
 	if (phase === "recover") for (const req of fake.requests) {
-		assert.equal(req.raw.filter(line => JSON.parse(line).role === "tool" && line.includes("result-")).length, 2);
+		assert.equal(req.raw.filter(line => JSON.parse(line).role === "tool" && line.includes("result-")).length, escape ? 1 : 2);
 		assert.equal(req.raw.filter(line => line.includes(prompt)).length, 1);
 		assert.equal(req.raw.filter(line => line.includes("You were interrupted mid-task")).length, crash ? 1 : 0);
 		assert.equal(req.raw.filter(line => JSON.parse(line).role === "user" && !line.includes("[dev3 meter]")).length, steer || crash || oldCompact ? 2 : 1);
@@ -274,10 +303,10 @@ else {
 		for (const key of Object.keys(process.env)) delete process.env[key];
 		Object.assign(process.env, { HOME: root, PATH: "/usr/bin:/bin", SHELL: "/bin/bash", TMPDIR: root, DEV3_TEST_ROOT: root });
 		assert.ok(await buildHarnessChunk(join(root, "harness")));
-		for (const scenario of ["stop", "changed", "batch", "crash", "waiting-crash", "steer", "reminder", "old-compact", "stream", "final", "cancel", "failure"].filter((each) => !process.argv[2] || each === process.argv[2])) {
+		for (const scenario of ["stop", "changed", "signed-out", "batch", "crash", "waiting-crash", "steer", "reminder", "old-compact", "stream", "final", "cancel", "failure", "held", "held-cancel", "held-failure", "held-escape", "held-escape-cancel"].filter((each) => !process.argv[2] || each === process.argv[2])) {
 			const dir = join(root, scenario);
 			for (const name of ["project", "worktree", "agent", "home/.dev3.0", "tmp", "dev3"]) mkdirSync(join(dir, name), { recursive: true });
-			for (const phase of scenario === "cancel" || scenario === "failure" ? ["send"] : ["send", "recover", "reopen"]) {
+			for (const phase of ["cancel", "failure", "held-cancel", "held-failure", "held-escape-cancel"].includes(scenario) ? ["send"] : ["send", "recover", "reopen"]) {
 				const { spawn } = await import("../../../spawn");
 				const proc = spawn([process.execPath, import.meta.path, root, scenario, phase], {
 					cwd: dir, env: { HOME: join(dir, "home"), DEV3_HOME: join(dir, "home/.dev3.0"), TMPDIR: join(dir, "tmp"), DEV3_TEST_ROOT: join(dir, "dev3") },

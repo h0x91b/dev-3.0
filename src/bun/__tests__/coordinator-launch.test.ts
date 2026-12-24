@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { DEFAULT_AGENTS } from "../../shared/types";
 import { coordinatorDialogDefault, coordinatorLaunchDefault, migrationDev3Mode, DEFAULT_COORDINATOR_CONFIG_ID } from "../../shared/coordinator-launch";
-import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK, effectiveDev3Mode } from "../../shared/dev3-agent";
 
 describe("coordinatorLaunchDefault", () => {
 	it("ships Claude on Auto (Fable 5.1, Medium) — a preset that really exists", () => {
@@ -40,10 +40,39 @@ describe("coordinatorDialogDefault", () => {
 		expect(coordinatorDialogDefault(DEFAULT_AGENTS, chosen, true)).toEqual({ agentId: DEV3_AGENT_ID, configId: DEV3_MODE_NEVER_ASK });
 		const own = { ...chosen, defaultLaunchAgentId: DEV3_AGENT_ID, defaultLaunchConfigId: "dev3-ask-changes|model=mock/model/1" };
 		expect(coordinatorDialogDefault(DEFAULT_AGENTS, own, true)?.configId).toBe("dev3-never-ask|model=mock/model/1");
-		expect(coordinatorDialogDefault(DEFAULT_AGENTS, own, true, { foreignCode: true })?.configId).toBe(own.defaultLaunchConfigId);
 		expect(coordinatorDialogDefault(DEFAULT_AGENTS, own, true, { agentId: DEV3_AGENT_ID, configId: DEV3_MODE_ASK_CHANGES })?.configId).toBe(DEV3_MODE_ASK_CHANGES);
 		expect(migrationDev3Mode(own, false)).toBe(own.defaultLaunchConfigId);
 		expect(migrationDev3Mode(terminal, false)).toBe(DEV3_MODE_ASK_CHANGES);
-		expect(migrationDev3Mode({ ...own, defaultLaunchConfigId: DEV3_MODE_NEVER_ASK }, false, true)).toBe(DEV3_MODE_ASK_CHANGES);
+	});
+
+	it("starts a review on the mode saved in Settings, else on bypass, and a chat being reopened on the mode it really runs in", () => {
+		const chosen = { ...terminal, experimentalOwnHarness: true };
+		const ask = { ...chosen, defaultLaunchAgentId: DEV3_AGENT_ID, defaultLaunchConfigId: "dev3-ask-changes|model=mock/x" };
+		const never = { ...ask, defaultLaunchConfigId: "dev3-never-ask|model=mock/x" };
+		for (const coordinator of [false, true]) {
+			expect(migrationDev3Mode(chosen, coordinator, true)).toBe(DEV3_MODE_NEVER_ASK);
+			expect(migrationDev3Mode(ask, coordinator, true)).toBe(ask.defaultLaunchConfigId);
+			expect(migrationDev3Mode(never, coordinator, true)).toBe(never.defaultLaunchConfigId);
+		}
+		const dialog = (settings: typeof chosen, task: object) => coordinatorDialogDefault(DEFAULT_AGENTS, settings, true, { foreignCode: true, ...task })?.configId;
+		expect(dialog(chosen, {})).toBe(DEV3_MODE_NEVER_ASK);
+		expect(dialog(ask, {})).toBe(ask.defaultLaunchConfigId);
+		const old = { agentId: DEV3_AGENT_ID, configId: DEV3_MODE_NEVER_ASK };
+		expect(dialog(chosen, { ...old, status: "completed" })).toBe(DEV3_MODE_ASK_CHANGES);
+		expect(dialog(chosen, { ...old, status: "completed", foreignBypass: true })).toBe(DEV3_MODE_NEVER_ASK);
+		expect(dialog(chosen, { ...old, status: "todo" })).toBe(DEV3_MODE_NEVER_ASK);
+	});
+});
+
+describe("effectiveDev3Mode", () => {
+	it.each([
+		["foreign, bypass stored before the mark existed", { configId: "dev3-never-ask|model=mock/x", foreignCode: true }, DEV3_MODE_ASK_CHANGES],
+		["foreign, bypass with the mark", { configId: "dev3-never-ask|model=mock/x", foreignCode: true, foreignBypass: true }, DEV3_MODE_NEVER_ASK],
+		["foreign, the mark beside a stored ask", { configId: DEV3_MODE_ASK_CHANGES, foreignCode: true, foreignBypass: true }, DEV3_MODE_ASK_CHANGES],
+		["foreign, the mark beside a mode it cannot read", { configId: "dev3-newer-mode", foreignCode: true, foreignBypass: true }, DEV3_MODE_ASK_CHANGES],
+		["own code, bypass", { configId: DEV3_MODE_NEVER_ASK }, DEV3_MODE_NEVER_ASK],
+		["own code, ask", { configId: DEV3_MODE_ASK_CHANGES, foreignBypass: true }, DEV3_MODE_ASK_CHANGES],
+	] as const)("%s", (_label, chat, mode) => {
+		expect(effectiveDev3Mode(chat)).toBe(mode);
 	});
 });

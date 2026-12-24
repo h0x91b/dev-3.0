@@ -20,6 +20,7 @@ const NETWORK_FAILURES: RegExp[] = [
 	/\bECONNRESET\b/,
 	/NSURLErrorDomain Code=-100[15]\b/, // stapler / notarytool: request timed out, connection lost
 	/The network connection was lost/,
+	/A timestamp was expected but was not found/, // codesign: Apple's timestamp server gave no answer
 	/\bHTTP 50[0234]\b/, // gh release upload: "HTTP 502: Server Error"
 	/failed to download (pricing|model parameters) data\b/, // bifrost's datasheet fetch at boot
 ];
