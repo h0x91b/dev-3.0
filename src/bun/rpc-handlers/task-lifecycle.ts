@@ -20,7 +20,8 @@ import { loadSettingsSync, recordFavoriteUsages } from "../settings";
 import { emitTaskSound, takeResetBranchOutcome } from "../lifecycle/executor";
 import { getPushMessage, isActive, log, pushCliAttention } from "./shared";
 import { autoLaunchDeferral } from "../account-router";
-import { dispatchLifecycleEvent, removeLifecycleActor } from "../lifecycle/service";
+import { dispatchGuardedLifecycleEvent, dispatchLifecycleEvent, removeLifecycleActor } from "../lifecycle/service";
+import type { LifecycleEvent } from "../lifecycle/events";
 import { AGENT_ALREADY_RUNNING_CANCEL_ERROR, cancelPreparationEvent } from "../lifecycle/launched-runs";
 import { assertKnownLabelIds, labelPatch } from "../board-operations/labels";
 import { isScratchPlaceholderDescription, planTitleAndDescription, updateTaskMetadata, withoutUnchanged } from "../board-operations/task-metadata";
@@ -374,7 +375,7 @@ function getSourceTaskBranch(task: Task, project: Project): string | undefined {
 	return undefined;
 }
 
-export async function moveTask(params: {
+interface MoveTaskParams {
 	taskId: string;
 	projectId: string;
 	newStatus?: TaskStatus;
@@ -395,14 +396,16 @@ export async function moveTask(params: {
 	enforceAllowedTransition?: boolean;
 	/** A deliberate start from outside the task — see `explicitLaunch` on the event. */
 	explicitLaunch?: boolean;
-}): Promise<Task> {
+}
+
+function moveRequest(params: MoveTaskParams): Extract<LifecycleEvent, { type: "moveRequested" }> {
 	if (params.newStatus === undefined && params.customColumnId === undefined) {
 		throw new Error("A lifecycle move requires a status or custom column");
 	}
 	if (params.keepCustomColumn && params.customColumnId !== undefined) {
 		throw new Error("keepCustomColumn keeps the card's own column: it takes no customColumnId");
 	}
-	return dispatchLifecycleEvent(params.projectId, params.taskId, {
+	return {
 		type: "moveRequested",
 		target: params.newStatus === undefined
 			? { customColumnId: params.customColumnId }
@@ -422,7 +425,16 @@ export async function moveTask(params: {
 		usageLimit: params.usageLimit,
 		enforceAllowedTransition: params.enforceAllowedTransition,
 		explicitLaunch: params.explicitLaunch,
-	});
+	};
+}
+
+export async function moveTask(params: MoveTaskParams): Promise<Task> {
+	return dispatchLifecycleEvent(params.projectId, params.taskId, moveRequest(params));
+}
+
+/** A move that `guard` can still call off on the task as read when its turn comes, behind the moves asked for before it. */
+export async function moveTaskIf(params: MoveTaskParams, guard: (task: Task) => boolean): Promise<Task> {
+	return dispatchGuardedLifecycleEvent(params.projectId, params.taskId, moveRequest(params), async (task) => guard(task));
 }
 
 /**

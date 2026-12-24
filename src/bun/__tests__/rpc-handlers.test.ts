@@ -605,6 +605,7 @@ const {
 	runCleanupScript,
 	portableReadKey,
 	launchTaskWithAgentChoice,
+	moveTaskIf,
 } = await import("../rpc-handlers");
 const { splitExtraAgentPane } = await import("../extra-agent-split");
 const { setNativeMainHalf } = mockNativePanes;
@@ -3599,6 +3600,17 @@ describe("handlers.moveTask", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		vi.mocked(loadSettings).mockResolvedValue({ updateChannel: "stable", taskSortOrder: "oldest-first" } as any);
+	});
+
+	it("calls off a guarded move on the task as it is when its turn comes, and makes one the guard allows", async () => {
+		const task = makeTask({ status: "review-by-user", worktreePath: "/tmp/wt" });
+		vi.mocked(data.getProject).mockResolvedValue(makeProject());
+		mockTaskWrites(task);
+		const move = { taskId: "task-1", projectId: "proj-1", newStatus: "user-questions", ifStatus: "review-by-user" } as const;
+
+		await expect(moveTaskIf(move, (fresh) => fresh.status !== "review-by-user")).resolves.toMatchObject({ status: "review-by-user" });
+		expect(data.updateTask).not.toHaveBeenCalled();
+		await expect(moveTaskIf(move, (fresh) => fresh.status === "review-by-user")).resolves.toMatchObject({ status: "user-questions" });
 	});
 
 	it("todo → in-progress: creates worktree + PTY", async () => {

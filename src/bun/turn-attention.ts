@@ -22,12 +22,11 @@ export function withdrawTurnAttention(task: Task, reason: string): void {
 	getPushMessage()?.("cliAttention", { taskId: task.id, reason, withdraw: true });
 }
 
-/** Parks a task whose turn failed in Has Questions and raises its attention. */
+/** Raises the attention of a task whose turn failed, then parks it in Has Questions: a busy board must not eat the alert. */
 export async function parkFailedTurn(project: Project, task: Task, reason: string, usageLimit: Task["usageLimit"]): Promise<Task> {
-	let updated = task;
+	await raiseTurnAttention(project, task, reason);
 	if (usageLimit || task.status !== "user-questions" || task.customColumnId != null) {
-		updated = await moveTask({ taskId: task.id, projectId: project.id, newStatus: "user-questions", ifStatus: task.status, skipQuestionsBadge: true, usageLimit });
+		return moveTask({ taskId: task.id, projectId: project.id, newStatus: "user-questions", ifStatus: task.status, skipQuestionsBadge: true, usageLimit });
 	}
-	await raiseTurnAttention(project, updated, reason);
-	return updated;
+	return task;
 }
