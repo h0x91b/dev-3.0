@@ -1098,6 +1098,12 @@ export function startHarnessTurn(
 			}
 		};
 		const usage = new UsageMeter(onEvent);
+		const payload = session.agent.onPayload;
+		session.agent.onPayload = async (body, model) => {
+			const sent = await payload?.(body, model);
+			usage.requested();
+			return sent;
+		};
 		const response = session.agent.onResponse;
 		session.agent.onResponse = (info, model) => {
 			retries.response(info);

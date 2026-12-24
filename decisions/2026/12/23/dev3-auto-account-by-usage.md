@@ -15,6 +15,11 @@ which one pays. There was no Auto: usage was measured only for terminal agents' 
 - **A reading is fresh for 5 hours**, the short window of both providers, while at least one of its windows is still
   open. A spent window counts at any age until its reset. A reply that leaves a window out keeps the old one with its own
   age. A sign-in change deletes the readings, and a turn still on the old credential cannot write new ones.
+- **Only a newer request ends a refusal.** Chats and subagents share an account, so a reply asked for before a refusal can
+  end after it. The worker stamps when each request went out (pi's `onPayload`) and when a refusal came. An answer ends the
+  refusal only if its request went out later; an older one, or one without a time, changes nothing, its windows included.
+  Of several refusals the latest reset stands, so one that names no reset never shortens a known one to 15 minutes. A
+  subagent that began before the account's sign-ins changed cannot refuse the new ones.
 - **Auto** (`harness/auto-account.ts`) looks at subscriptions that list the exact provider, model and effort. One
   candidate runs unless it is known to be spent. With several, only fresh ones with room compete, through the terminal
   agents' `routeAccount`: lowest use, reservations for launches started together, stable ties. No measured candidate with

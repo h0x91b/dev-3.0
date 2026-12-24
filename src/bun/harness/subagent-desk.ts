@@ -115,6 +115,8 @@ interface LiveChild {
 	/** Ends the wait for its route, which may be the user's to give. */
 	settingUp: AbortController;
 	noteUsage?: (event: HarnessEvent) => void;
+	/** Epoch ms; `beganAt` is for durations. */
+	turnStartedAt?: number;
 	/** Null while a restart holds it back: a child that has not begun holds no restart. */
 	lease: Lease | null;
 	/** Shared with its worker: the user's change of permissions reaches a running child at once. */
@@ -340,6 +342,7 @@ export class SubagentDesk {
 		const { role, label, toolCallId, routes } = child;
 		const route = child.route as SubagentRoute;
 		const { model, modelLabel } = routeNames(route);
+		child.turnStartedAt = this.deps.now();
 		child.noteUsage = this.deps.usageSink?.(route.accountId);
 		this.push(child, { kind: "subagent-started", subagentId: child.id, toolCallId, label: visibleSummary(label), role, model: model ? visibleSummary(model) : null, modelLabel: modelLabel ? visibleSummary(modelLabel) : null, task: shownTask(child.task), startedAt: new Date(this.deps.now()).toISOString() });
 		for (let attempt = 1; ; attempt++) {
@@ -469,7 +472,7 @@ export class SubagentDesk {
 		const beganAt = child.beganAt ?? now;
 		const deadline = result.stopCause === "wall-deadline" || result.stopCause === "idle-deadline" ? result.stopCause : undefined;
 		const settled = result.outcome === "settled";
-		if (child.route && result.outcome === "error" && !child.problem) child.routes.failed(child.route, result);
+		if (child.route && result.outcome === "error" && !child.problem) child.routes.failed(child.route, { ...result, startedAt: child.turnStartedAt });
 		const details: SubagentDetails = {
 			subagentId: child.id, toolCallId: child.toolCallId, label: child.label, role: child.role,
 			...(child.route ? { ...routeNames(child.route), route: child.route } : {}), ...(child.problem ? { problem: child.problem } : {}),

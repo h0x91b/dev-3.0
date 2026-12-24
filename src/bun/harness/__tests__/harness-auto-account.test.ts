@@ -107,7 +107,7 @@ describe("several compatible subscriptions", () => {
 
 	it("skips one its provider just refused", async () => {
 		setup({ a: { used: 10 }, b: { used: 60 } });
-		noteHarnessAccountRefused("a", "anthropic", NOW + HOUR, NOW);
+		noteHarnessAccountRefused("a", "anthropic", NOW + HOUR, { at: NOW });
 		expect(await pick()).toMatchObject({ ok: true, accountId: "b" });
 	});
 });
