@@ -1,11 +1,12 @@
 /**
  * One dev3 host process of the `subagent-roles` contract scenario: `bun subagent-roles-host.ts <chunk> <workDir> live [only]`.
- * Two accounts, each with its own worker, sign-in and provider server, so a request's server says who paid for it. The
- * roles, their sheet, the pinned routes and the chat's images are the real ones; only the providers are scripted.
+ * Three accounts, each with its own worker, sign-in and provider server, so a request's server says who paid for it:
+ * red alone on its provider, blue and green on one, where the saved choice is blue and green joins where a scenario
+ * signs it in. `hold` and `back` are one dev3 that restarts and the next. The roles, their sheet, the pinned routes and the chat's images are the real ones; only the providers are scripted.
  * `P:<scenario>` is a parent's prompt, `C:<scenario>:<name>` a child's.
  */
 import "./exit-with-parent";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { deflateSync } from "node:zlib";
 import { dev3ConfigId, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK } from "../../../../shared/dev3-agent";
@@ -21,7 +22,7 @@ import { HarnessConversations } from "../../conversation";
 import { harnessSessionId, readLedger } from "../../ledger";
 import { markDev3HostThread } from "../../lock";
 import type { SubagentDeskLimits } from "../../subagent-desk";
-import { readSharedRoles, saveSharedRoles } from "../../subagent-role-store";
+import { readSharedRoles, readSubagentAccounts, saveSharedRoles, saveSubagentAccounts, SUBAGENT_ACCOUNTS_FILE, SUBAGENT_ROLES_FILE } from "../../subagent-role-store";
 import { SubagentRouting } from "../../subagent-routing";
 import { type FakeRequestLog, startFakeOpenAI } from "./fake-openai";
 
@@ -41,16 +42,18 @@ interface Script {
 }
 const scripts = new Map<string, Script>();
 
-const ACCOUNTS = ["red", "blue"] as const;
+const ACCOUNTS = ["red", "blue", "green"] as const;
 type AccountId = (typeof ACCOUNTS)[number];
-/** Each account's own models: `<id>-lead` starts work, `<id>-hand` does it, reads images and has efforts. */
-const lead = (id: AccountId) => ({ provider: "fake", id: `${id}-lead` });
-const hand = (id: AccountId) => ({ provider: "fake", id: `${id}-hand` });
+const LINE = { red: "red", blue: "blue", green: "blue" } as const;
+const providerOf = (id: AccountId) => `fake-${LINE[id]}`;
+/** Each provider's own models: `<line>-lead` starts work, `<line>-hand` does it, reads images and has efforts. */
+const lead = (id: AccountId) => ({ provider: providerOf(id), id: `${LINE[id]}-lead` });
+const hand = (id: AccountId) => ({ provider: providerOf(id), id: `${LINE[id]}-hand` });
 const worktree = join(workDir, "worktree");
 mkdirSync(worktree, { recursive: true });
 
 const fakes = Object.fromEntries(ACCOUNTS.map((id) => [id, startFakeOpenAI({
-	scripted: [`${id}-lead`, `${id}-hand`],
+	scripted: [lead(id).id, hand(id).id],
 	bashReply: async (_, messages) => {
 		const first = messages.map((message) => (message.role === "user" ? /\b([PC]):([\w-]+)(?::([\w-]+))?/.exec(message.text) : null)).find(Boolean);
 		const script = first && scripts.get(first[2]);
@@ -64,7 +67,7 @@ const agentDir = (id: string) => join(workDir, `agent-${id}`);
 for (const id of ACCOUNTS) {
 	mkdirSync(agentDir(id), { recursive: true });
 	const model = (name: string, over = {}) => ({ id: name, name: name.toUpperCase(), contextWindow: 128_000, ...over });
-	writeFileSync(join(agentDir(id), "models.json"), JSON.stringify({ providers: { fake: { baseUrl: fakes[id].baseUrl, api: "openai-completions", apiKey: `key-of-${id}`, models: [model(`${id}-lead`, { input: ["text", "image"] }), model(`${id}-hand`, { input: ["text", "image"], reasoning: true })] } } }));
+	writeFileSync(join(agentDir(id), "models.json"), JSON.stringify({ providers: { [providerOf(id)]: { baseUrl: fakes[id].baseUrl, api: "openai-completions", apiKey: `key-of-${id}`, models: [model(lead(id).id, { input: ["text", "image"] }), model(hand(id).id, { input: ["text", "image"], reasoning: true })] } } }));
 	writeFileSync(join(agentDir(id), "auth.json"), "{}");
 }
 const workers = Object.fromEntries(ACCOUNTS.map((id) => [id, new HarnessAccountWorker({
@@ -73,18 +76,25 @@ const workers = Object.fromEntries(ACCOUNTS.map((id) => [id, new HarnessAccountW
 	workerPath: resolve(import.meta.dir, "loopback-worker.ts"),
 })])) as Record<AccountId, HarnessAccountWorker>;
 
-/** Both accounts carry one name: only the id tells them apart. */
-const accounts: HarnessComposerAccount[] = ACCOUNTS.map((id) => ({ id, label: "me@example.com", signedIn: true, signIns: [{ provider: "fake", type: "api_key" as const }] }));
+const signInsOf = (id: AccountId) => [{ provider: providerOf(id), type: "api_key" as const }];
+/** All accounts carry one name: only the id tells them apart. */
+const accounts: HarnessComposerAccount[] = ACCOUNTS.map((id) => ({ id, label: "me@example.com", signedIn: id !== "green", signIns: signInsOf(id) }));
 const refused = new Set<string>();
+const sign = (id: AccountId, signedIn: boolean) => Object.assign(accounts.find((each) => each.id === id) as HarnessComposerAccount, { signedIn, signIns: signedIn ? signInsOf(id) : [] });
 const routing = new SubagentRouting({
 	accounts: async () => accounts.map((account) => ({ ...account })),
-	models: async (id) => [{ provider: "fake", id: `${id}-lead`, name: `${id} lead` }, { provider: "fake", id: `${id}-hand`, name: `${id} hand`, images: true, thinkingLevels: ["low", "medium", "high"] }],
+	models: async (id) => [{ ...lead(id as AccountId), name: `${LINE[id as AccountId]} lead` }, { ...hand(id as AccountId), name: `${LINE[id as AccountId]} hand`, images: true, thinkingLevels: ["low", "medium", "high"] }],
 	worker: async (id) => workers[id as AccountId],
 	shared: () => readSharedRoles(),
 	saveShared: (change) => saveSharedRoles(change),
-	auto: { pick: async () => ({ ok: false, why: "no-reading", earliestResetAt: null }), release: () => {}, noteRefused: (id) => { refused.add(id); }, isRefused: (id) => refused.has(id) },
+	chosenAccounts: () => readSubagentAccounts(),
+	saveAccounts: (change) => saveSubagentAccounts(change),
+	limits: { out: (id) => (refused.has(id) ? { until: null, spent: true } : null), noteRefused: (id) => { refused.add(id); }, roomiest: async () => null },
 });
-const pick = (id: AccountId, thinkingLevel: SubagentRolePick["thinkingLevel"] = null): SubagentRolePick => ({ accountId: id, model: hand(id), thinkingLevel });
+const pick = (id: AccountId, thinkingLevel: SubagentRolePick["thinkingLevel"] = null): SubagentRolePick => ({ model: hand(id), thinkingLevel });
+/** These accounts pay by key, which nothing starts on unasked: the user agreed to red and blue before. */
+const agreed = () => saveSubagentAccounts(Object.fromEntries((["red", "blue"] as const).map((id) => [providerOf(id), { accountId: id, payment: "api" as const }])));
+if (phase !== "back") await agreed();
 const project = { id: "project", path: join(workDir, "project"), projectTrusted: true };
 
 const spawn = (scenario: string, jobs: (readonly [name: string, role: string, more?: object])[]): Reply => ({ calls: jobs.map(([name, role, more]) => ({ name: "subagent", args: { task: `C:${scenario}:${name}`, label: `job ${name}`, role, ...more } })) });
@@ -132,7 +142,7 @@ function chat(scenario: string, on: AccountId, script: Script, limits: Partial<S
 				};
 				return {
 					prepare: (job, signal) => routing.prepare(routed, job, signal), open: (route, role) => routing.open(route, role, extensionSet, routed.id),
-					unused: (id) => routing.unused(id), failed: (route, end) => routing.failed(route, end),
+					named: (call) => routing.named(routed, call), failed: (route, end) => routing.failed(route, end),
 				};
 			},
 			userSpoke: (id) => routing.userSpoke(id),
@@ -148,7 +158,7 @@ function chat(scenario: string, on: AccountId, script: Script, limits: Partial<S
 	const view = () => conversations.conversation(project, task);
 	const ended = () => records().flatMap((record) => (record.type === "subagent-ended" ? [record.details] : []));
 	return {
-		conversations, task, events, board, sheets, records, view, ended,
+		conversations, task, gate, events, board, sheets, records, view, ended,
 		choose: (role: "worker" | "scout" | "vision", id: AccountId) => routing.choiceFrom(pick(id), role).then((choice) => { own = { ...own, [role]: choice }; }),
 		own: () => own,
 		send: (text = `P:${scenario}`, images?: HarnessPromptImage[]) => conversations.send(project, task, text, images ? { images } : {}),
@@ -206,7 +216,7 @@ const live: Record<string, () => Promise<unknown>> = {
 		const sheet = it.setup().map(({ role, jobs }) => ({ role, jobs: jobs.map((job) => job.label) }));
 		await until("the parent's turn is over", () => conversationsIdle(it.records()));
 		const waiting = { states: await it.states(), card: it.board[it.board.length - 1], requests: childRequests("team").length };
-		await routing.answer("team", [{ key: "role:scout", pick: null }], "shared");
+		await routing.answer("team", [{ key: "role:scout" }], "shared");
 		await it.over(3);
 		await until("two workers left waiting", async () => (await it.states()).length === 3);
 		const afterCancel = { ended: it.ended().map((each) => `${each.label}:${each.outcome}`), waiting: it.setup().map((item) => item.role), sheets: it.sheets.filter((items) => items.some((item) => item.role === "scout" && item.jobs.some((job) => job.label === "job s3"))).length };
@@ -253,13 +263,11 @@ const live: Record<string, () => Promise<unknown>> = {
 		}, { running: 1 });
 		await it.send();
 		await until("one works, two wait", async () => (await it.states()).filter((state) => state.endsWith("queued")).length === 2);
-		accounts[1].signedIn = false;
-		accounts[1].signIns = [];
+		sign("blue", false);
 		hold.resolve();
 		await it.over(3);
 		await it.idle();
-		accounts[1].signedIn = true;
-		accounts[1].signIns = accounts[0].signIns;
+		sign("blue", true);
 		const spent = chat("spent", "red", { parent: (step) => (step === 0 ? spawn("spent", [["broke", "worker"], ["fine", "scout"]]) : { text: "noted" }), child: (name) => (name === "broke" ? { status: 402 } : { text: "did fine" }) });
 		await spent.send();
 		await spent.over(2);
@@ -371,6 +379,83 @@ const live: Record<string, () => Promise<unknown>> = {
 		};
 	},
 
+	/** The parent names a model and an effort for one call; names a model nobody has; and restarts the named one after it failed. */
+	async called() {
+		await saveSharedRoles({ worker: await routing.choiceFrom(pick("blue"), "worker") });
+		const before = JSON.stringify(readSharedRoles());
+		let answers: string[] = [];
+		let restarted = false;
+		const it = chat("called", "blue", {
+			parent: (step, messages) => {
+				if (step === 0) return spawn("called", [["named", "worker", { model: "hand red", effort: "high" }], ["plain", "worker"], ["typo", "worker", { model: "red-foot" }], ["loud", "worker", { effort: "xhigh" }]]);
+				if (step === 1) answers = messages.filter((message) => message.role === "tool").map((message) => message.text);
+				const [, handle] = /The user pressed Restart on subagent (sub-\w+)/.exec(lastTold(messages)) ?? [];
+				if (!handle || restarted) return { text: "noted" };
+				restarted = true;
+				return spawn("called", [["rest", "worker", { restartOf: handle }]]);
+			},
+			child: (name) => (name === "named" ? { status: 400 } : { text: `did ${name}` }),
+		});
+		await it.send();
+		await it.over(2);
+		await it.idle();
+		const failed = it.ended().find((each) => each.label === "job named");
+		await it.conversations.restartSubagent(project, it.task, failed?.subagentId as string);
+		await it.over(3);
+		await it.idle();
+		return {
+			on: ranOn("called"), routes: Object.fromEntries(it.ended().map((each) => [each.label, `${each.route?.from} ${each.route?.asked?.join(" ") ?? "-"}`])),
+			answers, unchanged: JSON.stringify(readSharedRoles()) === before,
+		};
+	},
+
+	/** Two accounts of one provider, and roles an older dev3 saved on both: one question, then all of them run on the answer. */
+	async carried() {
+		sign("green", true);
+		const [rolesFile, accountsFile] = [SUBAGENT_ROLES_FILE, SUBAGENT_ACCOUNTS_FILE].map((name) => join(dev3Home, name));
+		const old = (id: AccountId) => ({ accountId: id, accountLabel: "me@example.com", ...pick(id), modelLabel: "blue hand", payment: "api" });
+		rmSync(accountsFile, { force: true });
+		writeFileSync(rolesFile, JSON.stringify({ roles: { worker: old("green"), scout: old("blue") } }));
+		const it = chat("carried", "red", { parent: (step) => (step === 0 ? spawn("carried", [["w", "worker"], ["s", "scout"]]) : { text: "noted" }), child: (name) => ({ text: `did ${name}` }) });
+		await it.send();
+		await it.asked(2);
+		const sheet = it.setup().map(({ key, account }) => ({ key, why: account?.why.code, suggested: account?.suggested, options: account?.options.map((option) => option.accountId) }));
+		const before = childRequests("carried").length;
+		await routing.answer("carried", [{ key: sheet[0].key, accountId: "green" }], "shared");
+		await it.over(2);
+		await it.idle();
+		const stored = JSON.parse(readFileSync(rolesFile, "utf8")).roles as Record<string, { accountId: string; payment: string }>;
+		sign("green", false);
+		await agreed();
+		return { sheet, before, on: ranOn("carried"), olderBuildReads: Object.fromEntries(Object.entries(stored).map(([role, { accountId, payment }]) => [role, `${accountId} ${payment}`])) };
+	},
+
+	/** The provider's account runs out while a second worker waits for its slot: that one asks, a scout elsewhere works on, and one answer moves it. */
+	async spare() {
+		sign("green", true);
+		await saveSharedRoles({ worker: await routing.choiceFrom(pick("blue"), "worker"), scout: await routing.choiceFrom(pick("red"), "scout") });
+		const hold = Promise.withResolvers<void>();
+		const it = chat("spare", "red", {
+			parent: (step) => (step === 0 ? spawn("spare", [["first", "worker"], ["second", "worker"], ["third", "scout"]]) : { text: "noted" }),
+			child: async (name) => { if (name === "first") await hold.promise; return { text: `did ${name}` }; },
+		}, { running: 1 });
+		await it.send();
+		await until("one works, two wait", async () => (await it.states()).filter((state) => state.endsWith("queued")).length === 2);
+		refused.add("blue");
+		hold.resolve();
+		await it.asked(1);
+		await it.over(2);
+		const asked = { why: it.setup()[0].account?.why.code, ended: it.ended().map((each) => each.label).sort(), requests: childRequests("spare").filter(({ name }) => name === "second").length };
+		await routing.answer("spare", [{ key: it.setup()[0].key, accountId: "green" }], "shared");
+		await it.over(3);
+		await it.idle();
+		refused.clear();
+		const chosen = readSubagentAccounts()[providerOf("blue")]?.accountId;
+		sign("green", false);
+		await agreed();
+		return { asked, on: ranOn("spare"), chosen };
+	},
+
 	/** The user's Escape with a steer pending, beside a scout at work on the other account and a worker nobody is chosen for yet. */
 	async steered() {
 		await saveSharedRoles({ worker: null, scout: await routing.choiceFrom(pick("red"), "scout") });
@@ -410,8 +495,36 @@ const live: Record<string, () => Promise<unknown>> = {
 	},
 };
 
+/** A named model whose subagent dev3's restart holds back before it began: the next dev3 runs it on what was named. */
+const heldScript = (gate: () => RestartGate, restarting: () => void): Script => ({
+	parent: (step) => {
+		if (step > 0) return { text: "noted" };
+		gate().requestRestart({ source: "update", async perform() { restarting(); return { restarting: true }; } });
+		return spawn("held", [["later", "worker", { model: "red hand", effort: "high" }]]);
+	},
+	child: (name) => ({ text: `did ${name}` }),
+});
+const acrossRestart: Record<string, () => Promise<unknown>> = {
+	async hold() {
+		await saveSharedRoles({ worker: await routing.choiceFrom(pick("blue"), "worker") });
+		const restarting = Promise.withResolvers<void>();
+		const it: ReturnType<typeof chat> = chat("held", "blue", heldScript(() => it.gate, restarting.resolve));
+		await it.send();
+		await restarting.promise;
+		return { ended: it.ended().length, requests: childRequests("held").length };
+	},
+	async back() {
+		const it: ReturnType<typeof chat> = chat("held", "blue", heldScript(() => it.gate, () => {}));
+		await it.conversations.recoverAtBoot(project, it.task);
+		await it.over(1);
+		await it.idle();
+		return { on: ranOn("held"), routes: it.ended().map((each) => `${each.outcome} ${each.route?.from} ${each.route?.asked?.join(" ")}`) };
+	},
+};
+
 const results: Record<string, unknown> = {};
-for (const [name, run] of Object.entries(live)) if (!only || name === only) results[name] = await run().catch((error) => { throw new Error(`${name}: ${String((error as Error)?.stack ?? error)}`); });
+if (phase in acrossRestart) Object.assign(results, await acrossRestart[phase]());
+else for (const [name, run] of Object.entries(live)) if (!only || name === only) results[name] = await run().catch((error) => { throw new Error(`${name}: ${String((error as Error)?.stack ?? error)}`); });
 writeFileSync(join(workDir, `${phase}.json`), JSON.stringify(results));
 clearTimeout(timeout);
 for (const id of ACCOUNTS) {

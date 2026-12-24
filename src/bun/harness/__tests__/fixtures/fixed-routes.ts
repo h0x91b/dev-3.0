@@ -9,7 +9,7 @@ export function fixedRoutes(worker: () => Promise<HarnessAccountWorker>, over: P
 	return {
 		prepare: async () => ({ ok: true, route: { ...FIXED_ROUTE, ...route }, images: [] }),
 		open: async () => ({ ok: true, worker: await worker() }),
-		unused: () => {}, failed: () => {}, contextLimits: () => undefined,
+		named: async ({ model, effort }) => ({ ok: true, ...(model || effort ? { asked: {} } : {}) }), failed: () => {}, contextLimits: () => undefined,
 		...over,
 	};
 }

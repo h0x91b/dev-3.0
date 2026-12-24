@@ -41,7 +41,6 @@ type Candidates = { subscriptions: HarnessComposerAccount[]; candidates: Harness
 
 const serves = (option: HarnessModelOption, request: HarnessAutoRequest) =>
 	option.provider === request.model.provider && option.id === request.model.id && !option.unlisted && !option.unconfirmed
-	&& (!request.needsImages || option.images === true)
 	&& (!request.thinkingLevel || (option.thinkingLevels ?? ["off"]).some((level) => level === request.thinkingLevel));
 
 async function candidatesFor(request: HarnessAutoRequest): Promise<Candidates> {
@@ -153,6 +152,15 @@ export async function pickHarnessAutoAccount(request: HarnessAutoRequest & { res
 /** What Auto would choose now, and what it knows of each account; reserves nothing. */
 export async function previewHarnessAutoAccount(request: HarnessAutoRequest): Promise<HarnessAutoPreview> {
 	return decide(request, await candidatesFor(request), null);
+}
+
+/** Until when an account is known to refuse a provider's subscription work, and whether a spent limit is why. */
+export function harnessAccountOut(accountId: string, provider: string): { until: number | null; spent: boolean } | null {
+	const now = deps.now();
+	const reading = deps.reading(accountId, provider);
+	const spent = reading && spentUntil(reading, now);
+	const refused = harnessAccountRefusedUntil(accountId, provider, now);
+	return spent || refused ? { until: Math.max(spent ?? 0, refused ?? 0), spent: !!spent } : null;
 }
 
 /** The start it was reserved for never happened. */

@@ -77,17 +77,10 @@ const FIELD_COLS_WITH_FAVORITES =
 	"[@container_(min-width:34rem)]:grid-cols-[3.75rem_minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1fr)]";
 const FIELD_COLS = "[@container_(min-width:34rem)]:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)_minmax(0,1fr)]";
 const FIELD_COLS_WITHOUT_HARNESS = "[@container_(min-width:34rem)]:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]";
-const FIELD_COLS_WITHOUT_MODE = "[@container_(min-width:34rem)]:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]";
-const FIELD_COLS_FAVORITES_WITHOUT_MODE = "[@container_(min-width:34rem)]:grid-cols-[3.75rem_minmax(0,1fr)_minmax(0,1.5fr)]";
-
-/** Model, Account and Effort side by side: a surface with neither Provider nor Mode, where several pickers may stack. */
-const FIELD_COLS_COMPACT = "[@container_(min-width:34rem)]:grid-cols-[minmax(0,1.1fr)_minmax(0,1.6fr)_minmax(0,0.8fr)]";
-const COMPACT_CELL = "col-span-full min-w-0 [@container_(min-width:34rem)]:col-span-1";
 
 /** The picker's own field rails. */
-export function pickerFieldsGridClass(withFavorites: boolean, withHarness = true, withMode = true): string {
-	if (!withHarness) return `grid gap-3 grid-cols-1 ${withMode ? FIELD_COLS_WITHOUT_HARNESS : FIELD_COLS_COMPACT}`;
-	if (!withMode) return `grid gap-3 grid-cols-1 ${withFavorites ? FIELD_COLS_FAVORITES_WITHOUT_MODE : FIELD_COLS_WITHOUT_MODE}`;
+export function pickerFieldsGridClass(withFavorites: boolean, withHarness = true): string {
+	if (!withHarness) return `grid gap-3 grid-cols-1 ${FIELD_COLS_WITHOUT_HARNESS}`;
 	return `grid gap-3 grid-cols-1 ${withFavorites ? FIELD_COLS_WITH_FAVORITES : FIELD_COLS}`;
 }
 
@@ -203,10 +196,6 @@ interface AgentConfigPickerProps {
 	showFavorites?: boolean;
 	/** Show the Harness field. Off where the surface fixes the agent (Migrate to dev3). */
 	showHarness?: boolean;
-	/** Show the Mode field. Off where the surface has no mode of its own (a subagent role runs under its chat's). */
-	showMode?: boolean;
-	/** dev3 only: offer just the models and accounts that read images. */
-	needsImages?: boolean;
 	/** Current favorites (from GlobalSettings). Only read when `showFavorites`. */
 	favorites?: FavoriteAgentConfig[];
 	/** Toggle a favorite (add or remove) for the given combo; `effort` is dev3's Effort row. The parent
@@ -264,8 +253,6 @@ function AgentConfigPicker({
 	pxpipeProxyEnabled = false,
 	showFavorites = false,
 	showHarness = true,
-	showMode = true,
-	needsImages = false,
 	favorites = [],
 	onToggleFavorite,
 	accountId,
@@ -332,10 +319,10 @@ function AgentConfigPicker({
 	const launch = useDev3Launch(
 		isDev3 || dev3FavoriteInMenu,
 		isDev3 ? { accountId, configId } : { configId: null },
-		{ ownOnly: !onAccountChange, needsImages },
+		{ ownOnly: !onAccountChange },
 	);
 	const picksAccount = isDev3 && !!onAccountChange;
-	const [autoPreview] = useAutoPreviews([picksAccount && launch.model ? { model: launch.model, thinkingLevel, needsImages } : null]);
+	const [autoPreview] = useAutoPreviews([picksAccount && launch.model ? { model: launch.model, thinkingLevel } : null]);
 	// Whether the launch's own account answered yet: until then nothing is decided about its models.
 	const ownList = launch.lists.find((list) => list.account.id === launch.current.account?.id);
 	const ownRead = ownList?.account.signedIn ? ownList.status !== "loading" : launch.settled;
@@ -677,11 +664,9 @@ function AgentConfigPicker({
 		? "text-xs text-fg-3 block mb-1"
 		: "text-xs text-fg-3 block mb-1 [@container_(min-width:34rem)]:sr-only";
 
-	const compact = !showHarness && !showMode;
-
 	return (
 		<div className={`[container-type:inline-size] ${className}`}>
-			<div className={pickerFieldsGridClass(showFavorites, showHarness, showMode)}>
+			<div className={pickerFieldsGridClass(showFavorites, showHarness)}>
 				{/* Favorites — a compact leading column (peer to Provider/Model/Mode).
 				    The narrow star trigger opens the FavoritesMenu popover; the star
 				    fills when the current combo is saved. Always present (even with 0
@@ -822,7 +807,7 @@ function AgentConfigPicker({
 				</div>
 
 				{/* Mode */}
-				{showMode && <div className="min-w-0">
+				<div className="min-w-0">
 					<label htmlFor={`${idPrefix}-mode`} className={labelClass}>
 						{t("launch.mode")}
 					</label>
@@ -843,7 +828,7 @@ function AgentConfigPicker({
 						// column; clipped, sibling presets become indistinguishable (#2396).
 						growList
 					/>
-				</div>}
+				</div>
 
 				{picksAccount && (
 					<Dev3AccountField
@@ -851,7 +836,6 @@ function AgentConfigPicker({
 						launch={launch}
 						preview={autoPreview}
 						labelClass="text-xs text-fg-3 block mb-1"
-						className={compact ? COMPACT_CELL : undefined}
 						onSignIn={harnessSignIn.open}
 						onPick={(nextAccountId, model) => {
 							setPendingModel(null);
@@ -865,8 +849,8 @@ function AgentConfigPicker({
 				)}
 
 				{wantsEffort && (
-					<div className={compact ? COMPACT_CELL : "col-span-full min-w-0 flex items-center gap-2"}>
-						<label htmlFor={`${idPrefix}-effort`} className={compact ? labelClass : "text-xs text-fg-3 shrink-0"}>
+					<div className="col-span-full min-w-0 flex items-center gap-2">
+						<label htmlFor={`${idPrefix}-effort`} className="text-xs text-fg-3 shrink-0">
 							{t("harness.effort")}
 						</label>
 						<div className="min-w-0 flex-1">

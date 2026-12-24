@@ -12,14 +12,14 @@ import { SMALL_ACTION } from "./small-action";
 import { StopAllButton, StopSubagentButton } from "./StopSubagentButton";
 import { SubagentStateMark } from "./SubagentStateMark";
 import { activeSubagentItem, SubagentDetail } from "./SubagentCard";
-import { ROLE_NAME } from "./subagent-roles";
+import { RouteSummary, ROLE_NAME } from "./subagent-roles";
 import { SUBAGENT_STATE } from "./subagent-words";
 
 const STATE_TONE = { setup: "text-fg-3", queued: "text-fg-3", running: "text-fg-2", approval: "text-warning-strong", stopping: "text-fg-3" } as const;
 
 function SubagentRow({ child, projectId, taskId, open, onToggle }: { child: HarnessActiveSubagent; projectId: string; taskId: string; open: boolean; onToggle: () => void }) {
 	const t = useT();
-	const { subagentId, label, role, state, elsewhere } = child;
+	const { subagentId, label, role, state, elsewhere, route } = child;
 	const asTab = useItemTabsAvailable(taskId);
 	const itemId = childItemId(subagentId);
 	const inFront = useItemInFront(taskId, itemPanelId(taskId, itemId)) && asTab;
@@ -40,7 +40,9 @@ function SubagentRow({ child, projectId, taskId, open, onToggle }: { child: Harn
 					<span className="flex min-w-0 items-center gap-1.5 text-micro [@container(min-width:34rem)]:contents">
 						<span className="shrink-0 text-agent [@container(min-width:34rem)]:order-1 [@container(min-width:34rem)]:rounded-full [@container(min-width:34rem)]:bg-agent/15 [@container(min-width:34rem)]:px-2 [@container(min-width:34rem)]:py-px [@container(min-width:34rem)]:font-semibold" data-testid="harness-active-role">{t(ROLE_NAME[role])}</span>
 						<span aria-hidden="true" className="text-fg-muted [@container(min-width:34rem)]:hidden">·</span>
-						<span className={`min-w-0 truncate [@container(min-width:34rem)]:order-3 [@container(min-width:34rem)]:shrink-0 [@container(min-width:34rem)]:text-xs ${STATE_TONE[state]}`} data-testid="harness-active-state">
+						{route && <RouteSummary route={route} className="min-w-0 truncate text-fg-3 [@container(min-width:34rem)]:order-3 [@container(min-width:34rem)]:max-w-[45%] [@container(min-width:34rem)]:text-xs" />}
+						{route && <span aria-hidden="true" className="text-fg-muted [@container(min-width:34rem)]:hidden">·</span>}
+						<span className={`shrink-0 truncate [@container(min-width:34rem)]:order-4 [@container(min-width:34rem)]:text-xs ${STATE_TONE[state]}`} data-testid="harness-active-state">
 							{t(elsewhere ? "harnessSubagent.elsewhere" : SUBAGENT_STATE[state])}
 						</span>
 					</span>

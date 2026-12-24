@@ -185,9 +185,9 @@ const defaultDeps: ConversationDeps = {
 		chat: (ids, extensionSet, asked) => {
 			const routes = import("./harness-subagent-roles").then((m) => m.subagentRoutesOf(ids, extensionSet, asked));
 			return {
+				named: async (...args) => (await routes).named(...args),
 				prepare: async (...args) => (await routes).prepare(...args),
 				open: async (...args) => (await routes).open(...args),
-				unused: (...args) => void routes.then((each) => each.unused(...args)),
 				failed: (...args) => void routes.then((each) => each.failed(...args)),
 			};
 		},

@@ -1994,7 +1994,11 @@ export class HarnessConversations {
 		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry || this.closing.has(task.id)) return { ok: false, error: "not started: the turn is ending" };
 		const routes = this.subagentRoutes(project, task, entry.extensions.set);
 		if (!routes) return { ok: false, error: "not started: dev3 has no accounts to run it on" };
-		return this.subagents.launch(this.subagentChat(project, task), request, call, routes);
+		const { role, model, effort } = call.params;
+		const named = await routes.named({ role, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+		if (!named.ok) return named;
+		if (entry.stoppedBy || entry.closed || this.turns.get(task.id) !== entry || this.closing.has(task.id)) return { ok: false, error: "not started: the turn is ending" };
+		return this.subagents.launch(this.subagentChat(project, task), request, call, routes, named.asked);
 	}
 
 	private subagentRoutes(project: StorageProject & { id: string }, task: ConversationTask, extensionSet: string): SubagentRoutes | null {

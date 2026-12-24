@@ -1,64 +1,94 @@
-import { useEffect, useRef, useState } from "react";
-import { isAutoAccountId } from "../../shared/agent-accounts";
-import { DEV3_AGENT, DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, dev3ConfigId } from "../../shared/dev3-agent";
-import type { HarnessThinkingLevel } from "../../shared/harness-conversation";
-import type { HarnessSubagentRole, SubagentRolePick } from "../../shared/harness-subagent-roles";
-import AgentConfigPicker from "../components/AgentConfigPicker";
-import { useAutoPreviews } from "./auto-previews";
-import { dev3LaunchProblem, useDev3Launch } from "./use-dev3-launch";
+import { providerFamily } from "../../shared/harness-accounts";
+import { type HarnessThinkingLevel, isHarnessThinkingLevel } from "../../shared/harness-conversation";
+import type { HarnessSubagentRole, SubagentProvider, SubagentRolePick } from "../../shared/harness-subagent-roles";
+import Select from "../components/Select";
+import { useT } from "../i18n";
+import { effortLabelKey } from "./effort-labels";
+import { type ModelEntry, modelKey } from "./model-routes";
+import { TOUCH_TARGET } from "./touch-target";
+import type { Dev3Launch } from "./use-dev3-launch";
 
-const AGENTS = [DEV3_AGENT];
+const NOBODY = "";
+const DEFAULT_EFFORT = "default";
 
-interface Draft {
-	accountId: string | null | undefined;
-	configId: string | null;
-	thinkingLevel: HarnessThinkingLevel | null;
+const canDo = (role: HarnessSubagentRole, entry: ModelEntry) => role !== "vision" || entry.routes.some((route) => route.option.images);
+
+/** What the first question for a role starts on: the default account's own default model, or null while no list came. */
+export function suggestedPick(role: HarnessSubagentRole, { entries, current }: Dev3Launch): SubagentRolePick | null {
+	const able = entries.filter((entry) => canDo(role, entry));
+	const own = able.flatMap((entry) => entry.routes.filter((route) => route.account.id === current.account?.id));
+	const option = (own.find((route) => route.option.isDefault) ?? own[0])?.option ?? able[0]?.option;
+	return option ? { model: { provider: option.provider, id: option.id }, thinkingLevel: null } : null;
 }
 
 interface SubagentRolePickerProps {
+	/** Every signed-in account's models. */
+	launch: Dev3Launch;
 	role: HarnessSubagentRole;
-	value: SubagentRolePick | null;
-	/** Null while the fields name nobody who can do the role's work; the Account field says why. */
+	/** `modelLabel` names a model no account lists now. */
+	value: (SubagentRolePick & { modelLabel?: string }) | null;
 	onChange: (pick: SubagentRolePick | null) => void;
 	idPrefix: string;
-	busy?: boolean;
-	/** The pick is used at once: Auto must have an account with room now. A saved one may wait for its limits to reset. */
-	startsNow?: boolean;
+	/** The row that takes the choice back; without it the field starts empty and cannot be emptied again. */
+	none?: string;
+	/** Names the accounts whose lists say what a model can do. */
+	providers: readonly SubagentProvider[];
 }
 
-/** The task launch picker, for one subagent role: model, account and effort. A subagent has no mode of its own, so that field is left out. */
-export function SubagentRolePicker({ role, value, onChange, idPrefix, busy = false, startsNow = false }: SubagentRolePickerProps) {
-	const [draft, setDraft] = useState<Draft>({ accountId: value?.accountId, configId: dev3ConfigId(DEV3_MODE_NEVER_ASK, value?.model ?? null), thinkingLevel: value?.thinkingLevel ?? null });
-	const { thinkingLevel } = draft;
-	const needsImages = role === "vision";
-	const launch = useDev3Launch(true, draft, { needsImages });
-	const { model } = launch;
-	const [preview] = useAutoPreviews([model ? { model, thinkingLevel, needsImages } : null]);
-	const problem = dev3LaunchProblem(launch, preview);
-	const laterAuto = !startsNow && problem === "auto" && preview?.ok === false && preview.why !== "no-account";
-	const accountId = isAutoAccountId(draft.accountId) ? draft.accountId : launch.current.account?.id;
-	const key = accountId && model && (!problem || laterAuto) ? JSON.stringify([accountId, model.provider, model.id, thinkingLevel]) : null;
-	const report = useRef(onChange);
-	report.current = onChange;
-	useEffect(() => {
-		report.current(key && accountId && model ? { accountId, model, thinkingLevel } : null);
-		// eslint-disable-next-line react-hooks/exhaustive-deps -- `key` holds every value sent
-	}, [key]);
+/** One role's model and effort. The account is the provider's, chosen elsewhere. */
+export function SubagentRolePicker({ launch, role, value, onChange, idPrefix, none, providers }: SubagentRolePickerProps) {
+	const t = useT();
+	const able = launch.entries.filter((entry) => canDo(role, entry));
+	/** The model as the provider's own account runs it, else on a subscription. */
+	const optionOf = (entry: ModelEntry) => {
+		const chosen = providers.find((each) => each.provider === providerFamily(entry.option.provider))?.chosen;
+		return (entry.routes.find((route) => route.account.id === chosen) ?? entry.routes.find((route) => route.billing === "subscription"))?.option ?? entry.option;
+	};
+	const key = value ? modelKey(value.model) : NOBODY;
+	const picked = able.find((entry) => entry.key === key);
+	const levels = picked ? (optionOf(picked).thinkingLevels ?? []).filter(isHarnessThinkingLevel) : [];
+	const { thinkingLevel = null } = value ?? {};
+	const shownLevels: (HarnessThinkingLevel | null)[] = [null, ...levels, ...(thinkingLevel && !levels.includes(thinkingLevel) ? [thinkingLevel] : [])];
+	const pickModel = (next: string) => {
+		const entry = able.find((each) => each.key === next);
+		if (!entry) return next === NOBODY && value ? onChange(null) : undefined;
+		const { provider, id, thinkingLevels } = optionOf(entry);
+		onChange({ model: { provider, id }, thinkingLevel: thinkingLevel && thinkingLevels?.includes(thinkingLevel) ? thinkingLevel : null });
+	};
 	return (
-		<AgentConfigPicker
-			agents={AGENTS}
-			agentId={DEV3_AGENT_ID}
-			configId={draft.configId}
-			onChange={({ configId }) => setDraft((current) => ({ ...current, configId }))}
-			accountId={draft.accountId}
-			onAccountChange={(next) => setDraft((current) => ({ ...current, accountId: next }))}
-			thinkingLevel={thinkingLevel}
-			onThinkingLevelChange={(level) => setDraft((current) => ({ ...current, thinkingLevel: level ?? null }))}
-			idPrefix={idPrefix}
-			showHarness={false}
-			showMode={false}
-			needsImages={needsImages}
-			launching={busy}
-		/>
+		<div className="flex min-w-0 flex-1 basis-80 flex-wrap gap-2">
+			<div className="min-w-0 flex-[2] basis-44">
+				<Select
+					id={`${idPrefix}-model`}
+					ariaLabel={t("launch.model")}
+					value={key}
+					placeholder={t("harness.modelChoose")}
+					options={[
+						...(none ? [{ value: NOBODY, label: none }] : []),
+						...able.map((entry) => ({ value: entry.key, label: entry.hint && entry.hint !== entry.section ? `${entry.label} · ${entry.hint}` : entry.label, section: entry.section })),
+						...(value && !picked ? [{ value: key, label: value.modelLabel ?? value.model.id }] : []),
+					]}
+					onChange={pickModel}
+					growList
+					searchable
+					matchOn="label"
+					searchPlaceholder={t("launch.searchModels")}
+					emptyLabel={t("launch.modelNoMatch")}
+					triggerClassName={`min-h-9 ${TOUCH_TARGET}`}
+				/>
+			</div>
+			{value && shownLevels.length > 1 && (
+				<div className="min-w-0 flex-1 basis-32">
+					<Select
+						id={`${idPrefix}-effort`}
+						ariaLabel={t("harness.effort")}
+						value={thinkingLevel ?? DEFAULT_EFFORT}
+						options={shownLevels.map((level) => ({ value: level ?? DEFAULT_EFFORT, label: level ? t(effortLabelKey(level)) : t("subagentRoles.effortDefault") }))}
+						onChange={(next) => onChange({ model: value.model, thinkingLevel: isHarnessThinkingLevel(next) ? next : null })}
+						triggerClassName={`min-h-9 ${TOUCH_TARGET}`}
+					/>
+				</div>
+			)}
+		</div>
 	);
 }
