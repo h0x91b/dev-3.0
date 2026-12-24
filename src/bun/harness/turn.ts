@@ -34,6 +34,7 @@ import { imageRefusal, imageRefusalContext, IMAGES_LEFT_OUT_TYPE, imagesLeftOutM
 import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-style";
 import { AccountFilesRefused, createExtendedRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { holdToSubscription } from "./account-model";
+import { modelLookup } from "./model-lookup";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, APPROVED_INTERRUPTED_TEXT, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
@@ -789,8 +790,9 @@ export function startHarnessTurn(
 		const caps = readContextCaps(agentDir);
 		const withCap = <M extends { provider: string; id: string; contextWindow: number }>(model: M): M => (onAstra(model) ? cappedModel(model, caps) : model);
 		const ownCompaction = (settingsManager.getGlobalSettings().compaction ?? {}) as OwnCompactionSettings;
+		const accountModels = modelLookup(modelRuntime);
 		/** The window a model runs on without the user's own token limits, from the account's list: a session's copy may already be lowered. */
-		const standardWindow = (model: { provider: string; id: string; contextWindow: number }) => withCap(modelRuntime.getModel(model.provider, model.id) ?? model).contextWindow;
+		const standardWindow = (model: { provider: string; id: string; contextWindow: number }) => withCap(accountModels.get(model.provider, model.id) ?? model).contextWindow;
 		/** The user's own token limits as they act on a model; null without any. */
 		const budgetFor = (model: { provider: string; id: string; contextWindow: number }): ActingBudget | null => {
 			if (!request.contextBudget) return null;
@@ -807,7 +809,7 @@ export function startHarnessTurn(
 		};
 		const limitsFor = (modelKey: string | null, contextWindow: number | null): HarnessContextLimits => {
 			const slash = modelKey?.indexOf("/") ?? -1;
-			const model = request.contextBudget && modelKey && slash > 0 ? modelRuntime.getModel(modelKey.slice(0, slash), modelKey.slice(slash + 1)) : undefined;
+			const model = request.contextBudget && modelKey && slash > 0 ? accountModels.get(modelKey.slice(0, slash), modelKey.slice(slash + 1)) : undefined;
 			const budget = model && budgetFor(model);
 			return budget ? limitsOfBudget(budget) : limitsForModel(request.contextLimits, modelKey, { contextWindow, chatgptAstra: astraKey(modelKey) });
 		};
@@ -822,7 +824,7 @@ export function startHarnessTurn(
 			retry: { provider: { maxRetries: 0 } },
 			...(request.defaultTools ? { defaultTools: request.defaultTools } : {}),
 			// The hard limit: pi's auto-compaction fires past `hard` of each model's window, whichever model the turn uses.
-			compaction: { modelOverrides: hardLimitOverrides(modelRuntime.getModels().map(onWindow), limitsFor, ownCompaction) },
+			compaction: { modelOverrides: accountModels.forAll((models) => hardLimitOverrides(models.map(onWindow), limitsFor, ownCompaction)) },
 		};
 		pinSettingsOverrides(settingsManager, settingsOverrides);
 		settingsManager.getRetrySettings = retries.settings;
