@@ -95,7 +95,7 @@ export function AnswerTopics({ topics, newest, reveal, opening }: { topics: read
 					<span className="truncate">{main.topic.name}</span>
 					{level && <span className="shrink-0">: {t(`userProfile.answer.level.${level}`)}</span>}
 				</span>
-				{more > 0 && <span className="shrink-0 tabular-nums text-fg-3">+{more}</span>}
+				{more > 0 && <span className="shrink-0 tabular-nums">+{more}</span>}
 			</button>
 			{open && <TopicsCard shown={shown} newest={newest} opening={opening} changes={changes} setChanges={setChanges} trigger={trigger} onClose={() => setOpen(false)} />}
 		</>
