@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { openTmuxWindow } from "./terminal-window-nav";
+import { runPaneAction } from "./pane-state-bus";
 import { Terminal, FitAddon } from "ghostty-web";
 import { useT } from "./i18n";
 import { toast } from "./toast";
@@ -245,6 +246,8 @@ export interface TerminalHandle {
 	claimWriter: () => void;
 	/** Return to the live tail: leave tmux copy-mode, or scroll ghostty's own buffer to the bottom. */
 	scrollToBottom: () => void;
+	/** Upload files and type their paths, as a drop on the canvas does. */
+	dropFiles: (files: File[]) => void;
 }
 
 /** Set once the user has seen the one-time "select text to copy" hint toast. */
@@ -295,6 +298,15 @@ interface TerminalViewProps {
 	 * client-local, so the host moves it; without this the server's tmux pane moves.
 	 */
 	onFocusDirection?: (direction: SplitDirection) => void;
+	/** What the fit works with, on change only: the cell width, and whether the grid is another viewer's. */
+	onFitMetrics?: (metrics: TerminalFitMetrics) => void;
+	/** The most columns this viewer asks for, whatever its box would hold. */
+	maxColumns?: number;
+}
+
+export interface TerminalFitMetrics {
+	cellWidth: number;
+	foreignGrid: boolean;
 }
 
 /** tmux's default prefix, ⌃B — the dev3 server never changes it (tmux/config.ts). */
@@ -330,7 +342,7 @@ const TMUX_MULTI_CLICK_MS = 350;
  */
 const NATIVE_SCROLLBACK_BYTES = 50_000_000;
 
-function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, native, onSessionLost, onSessionUnknown, touchComposeMode, onScrolledIntoHistory, onFocusDirection }: TerminalViewProps) {
+function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, native, onSessionLost, onSessionUnknown, touchComposeMode, onScrolledIntoHistory, onFocusDirection, onFitMetrics, maxColumns }: TerminalViewProps) {
 	const t = useT();
 	// Rebuild budget for a dead ghostty renderer (see recoverFromRendererCrash).
 	const [terminalGeneration, setTerminalGeneration] = useState(0);
@@ -400,6 +412,12 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 	/** Re-fit on a settled layout — see the assignment for why two frames are needed. */
 	const refitAfterLayoutRef = useRef<(() => void) | null>(null);
 	const onNativeStatusRef = useRef(onNativeStatus);
+	const onFitMetricsRef = useRef(onFitMetrics);
+	onFitMetricsRef.current = onFitMetrics;
+	const maxColumnsRef = useRef(maxColumns);
+	maxColumnsRef.current = maxColumns;
+	// A follower's box does not change with the cap, so its reported size would go stale.
+	useEffect(() => refitRef.current?.(), [maxColumns]);
 	const onFocusDirectionRef = useRef(onFocusDirection);
 	onFocusDirectionRef.current = onFocusDirection;
 	onNativeStatusRef.current = onNativeStatus;
@@ -820,6 +838,14 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 		}
 		tmuxStreamRef.current = false;
 		let fitAddon: FitAddon | null = null;
+		let reportedFit = "";
+		function reportFit() {
+			const foreignGrid = (!!ptyGeometryRef.current && nativeRoleRef.current === "observer") || sharedSizeRef.current?.sizing === false;
+			const cellWidth = termRef.current?.renderer?.getMetrics?.()?.width;
+			if (!cellWidth || `${cellWidth}:${foreignGrid}` === reportedFit) return;
+			reportedFit = `${cellWidth}:${foreignGrid}`;
+			onFitMetricsRef.current?.({ cellWidth, foreignGrid });
+		}
 		let ws: WebSocket | null = null;
 		let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 		let reconnectAttempt = 0;
@@ -916,7 +942,13 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 
 			debugLog("terminal", "[TerminalView] Terminal created, loading FitAddon...");
 			fitAddon = new FitAddon();
-			fitAddon.proposeDimensions = proposeDimensionsWithoutScrollbarReserve.bind(fitAddon);
+			const measure = proposeDimensionsWithoutScrollbarReserve.bind(fitAddon);
+			// Capped here, so every size this viewer sends obeys it.
+			fitAddon.proposeDimensions = () => {
+				const dims = measure();
+				const max = maxColumnsRef.current;
+				return dims && max ? { ...dims, cols: Math.min(dims.cols, max) } : dims;
+			};
 			fitAddonRef.current = fitAddon;
 			term.loadAddon(fitAddon);
 
@@ -1321,6 +1353,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 					trail.note("dpr", `${lastDpr}->${window.devicePixelRatio}`);
 					lastDpr = window.devicePixelRatio;
 				}
+				reportFit();
 				const pty = ptyGeometryRef.current;
 				if (pty && nativeRoleRef.current === "observer") {
 					try {
@@ -1392,6 +1425,8 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 			 */
 			refitAfterLayoutRef.current = () => {
 				if (disposed) return;
+				// Reported first, so the owner has resized the box by the time it is measured.
+				reportFit();
 				requestAnimationFrame(() => {
 					if (disposed) return;
 					requestAnimationFrame(() => refitToContainer());
@@ -1437,6 +1472,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 						if (disposed) return;
 						try {
 							fitAddon!.fit();
+							reportFit();
 							// Touch compose mode: never grab focus on entry — opening a
 							// task must not summon the on-screen keyboard. The composer
 							// (or the ⌨ raw toggle) asks for the keyboard explicitly.
@@ -1488,6 +1524,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 
 							// Expose terminal handle for external input (ExtraKeyBar, TerminalComposer)
 							onReady?.({
+								dropFiles: (files: File[]) => void dropFilesRef.current(files),
 								scrollToBottom: () => {
 									void exitCopyModeIfNeeded();
 									try { term.scrollToBottom(); } catch { /* disposed */ }
@@ -2539,7 +2576,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 				run();
 			};
 			const pane = (action: TaskPaneAction) =>
-				fire(() => void api.request.taskPaneAction({ taskId, action }).catch(() => {}));
+				fire(() => void runPaneAction(taskId, action).catch(() => {}));
 
 			if (matchesShortcut(e, "pane-close", ctx)) fire(() => void closeFocusedPane(taskId).catch(() => {}));
 			else if (matchesShortcut(e, "pane-split-vertical", ctx)) pane({ kind: "splitV" });
@@ -2675,7 +2712,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 					term.options.fontSize = scaledTerminalFontSize((e as CustomEvent).detail);
 					// refit, never fitAddon.fit(): it reports through term.onResize, which a
 					// follower suppresses, and it fits a follower/observer to its own container.
-					refitRef.current?.();
+					refitAfterLayoutRef.current?.();
 				} catch { /* disposed */ }
 			}
 		}
@@ -2698,7 +2735,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 					// would otherwise re-apply the font the user already moved off.
 					term.options.fontFamily = terminalFontStack();
 					term.options.fontSize = scaledTerminalFontSize();
-					refitRef.current?.();
+					refitAfterLayoutRef.current?.();
 				} catch { /* disposed */ }
 			};
 			Promise.all([
@@ -2854,6 +2891,10 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 		return () => container.removeEventListener("paste", onPaste, { capture: true });
 	}, [projectId, taskId, t, copyModePending, exitCopyModeIfNeeded, sendPlacedInput]);
 
+	// The handle is made once at mount; the drop must see the current props and translator.
+	const dropFilesRef = useRef(dropFiles);
+	dropFilesRef.current = dropFiles;
+
 	function handleDragOver(e: React.DragEvent<HTMLDivElement>) {
 		e.preventDefault();
 		e.stopPropagation();
@@ -2862,8 +2903,10 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 	async function handleDrop(e: React.DragEvent<HTMLDivElement>) {
 		e.preventDefault();
 		e.stopPropagation();
+		await dropFiles(Array.from(e.dataTransfer.files));
+	}
 
-		const files = Array.from(e.dataTransfer.files);
+	async function dropFiles(files: File[]) {
 		if (files.length === 0) return;
 
 		const paths = await Promise.all(
