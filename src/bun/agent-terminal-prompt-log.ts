@@ -16,6 +16,7 @@
 import type { Project, Task } from "../shared/types";
 import {
 	type PromptSubmitHarness,
+	carriesDev3Message,
 	isDev3EnvelopeText,
 	looksMachineGenerated,
 	normalizeSubmittedPrompt,
@@ -24,10 +25,12 @@ import {
 } from "../shared/agent-terminal-prompt";
 import { releaseStrandedAgentMessagesOnSubmission } from "./agent-message-hold";
 import { appendAgentMessageLog } from "./agent-message-log";
+import { withdrawCompletionRequest } from "./agent-requests";
 import { claimDev3TypedPrompt } from "./agent-typed-prompt-claims";
 import { createLogger } from "./logger";
 import { noteSubmittedPrompt } from "./message-offers/submissions";
 import { releaseMergeOfferHoldOnSubmission } from "./pr-watch-runner";
+import { noteLastWord } from "./task-last-word";
 
 const log = createLogger("agent-terminal-prompt");
 
@@ -102,6 +105,8 @@ export function recordTerminalPromptSubmission(
 	releaseStrandedAgentMessagesOnSubmission(task.id, prompt);
 	releaseMergeOfferHoldOnSubmission(project, task.id, prompt);
 	noteSubmittedPrompt(task.id, prompt, submission.sessionId);
+	// Accepted before the agent asked, read only now: still new work the open request knows nothing of.
+	if (carriesDev3Message(prompt, "ai-message")) withdrawCompletionRequest(task.id);
 	const text = normalizeSubmittedPrompt(prompt);
 	if (!text) return "empty";
 	if (isDev3EnvelopeText(text)) return "envelope";
@@ -113,6 +118,10 @@ export function recordTerminalPromptSubmission(
 	if (claimDev3TypedPrompt(task.id, text, now.getTime())) return "dev3-typed";
 
 	const key = promptSubmissionKey(harness, submission.sessionId, submission.submissionId);
+	if (!(key && seenSubmissions.has(key)) && !carriesDev3Message(text)) {
+		noteLastWord(task.id, "user", now.getTime());
+		withdrawCompletionRequest(task.id);
+	}
 	// No identity means no way to tell a redelivered hook from a second prompt.
 	// Writing anyway would double-count a turn in the graph, which is the exact
 	// failure this feature was asked not to introduce.

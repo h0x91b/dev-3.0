@@ -11,6 +11,8 @@ vi.mock("bun:ffi", () => ({ dlopen: vi.fn(), FFIType: {} }));
 vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../paths", async (original) => ({ ...(await original<object>()), DEV3_HOME: TEST_HOME, OPS_DIR: `${TEST_HOME}/ops` }));
 // The real lock, given up after 40 ms instead of 15 s.
+// Runs twenty times faster, like every long timer here.
+vi.mock("../file-lock-limits", async (original) => ({ ...(await original<object>()), LOCK_PATIENCE_MS: 1_000 }));
 vi.mock("../file-lock", async (original) => {
 	const real = await original<typeof import("../file-lock")>();
 	return { ...real, withFileLock: <T>(file: string, fn: () => Promise<T>) => real.withFileLock(file, fn, { timeout: 40, retries: 0, staleThreshold: 60_000 }) };
@@ -19,7 +21,7 @@ vi.mock("../cli-socket/pane-sessions", () => ({ capturePaneSession: vi.fn(async 
 vi.mock("../agent-terminal-prompt-log", () => ({ recordTerminalPromptSubmission: vi.fn(() => "suppressed") }));
 vi.mock("../task-sessions", () => ({ rememberTaskSession: vi.fn() }));
 vi.mock("../codex-resume-home", () => ({ isInteractiveCodexConversation: vi.fn(async () => true) }));
-// What the lifecycle does with such a move, less its other side effects: read, ask the guard, write under the lock, badge.
+// What the lifecycle does with such a move, less its other side effects: read, ask the guard, ask it again and write under the lock, badge.
 vi.mock("../rpc-handlers", async () => {
 	const store = await import("../data");
 	const { takeEarlyQuestionsBadge } = await import("../early-questions-badge");
@@ -31,7 +33,7 @@ vi.mock("../rpc-handlers", async () => {
 		if (!guard(task) || !move.ifStatus.split(",").includes(task.status)) return task;
 		const updated = await store.updateTask(project, task.id, {
 			status: move.newStatus, ...(move.keepCustomColumn ? {} : { customColumnId: null }), ...(move.usageLimit ? { usageLimit: move.usageLimit } : {}),
-		}, { ifStatus: move.ifStatus });
+		}, { ifStatus: move.ifStatus, stillWanted: guard });
 		if (updated.status === "user-questions" && task.status !== "user-questions" && !move.skipQuestionsBadge && !takeEarlyQuestionsBadge(task.id)) shared.pushCliAttention({ taskId: task.id, projectId: task.projectId, reason: "", kind: "questions" });
 		return updated;
 	});
@@ -172,6 +174,19 @@ describe("a terminal agent's hook while the board is locked", () => {
 		unlock();
 		await allSettled();
 		expect(card()).toMatchObject({ status: "in-progress", movedAt: LONG_AGO });
+	});
+
+	it("never writes a status that was called off while its write waited for the lock", async () => {
+		await lock();
+		await claude.permission();
+		// The late try has read the card and passed its check: its write waits for the lock when the answer comes.
+		await vi.waitFor(() => expect(vi.mocked(moveTaskIf).mock.calls.length).toBeGreaterThan(1), { interval: 1 });
+		await new Promise((resolve) => realSetTimeout(resolve, 5));
+		await claude.post();
+		unlock();
+		await allSettled();
+		expect(card()).toMatchObject({ status: "in-progress", movedAt: LONG_AGO });
+		expect(card().movements ?? []).toEqual([]);
 	});
 
 	it("sends a review agent back to its own column after an answer it got meanwhile", async () => {

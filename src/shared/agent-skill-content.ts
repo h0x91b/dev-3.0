@@ -164,17 +164,17 @@ const SKILL_CUSTOM_COLUMNS = `
   dev3 task move --status <custom-column-id>
 `;
 
-// Codex read a bare "allowed" as "wait for the user". `dev3 current` prints the
+// Codex read a bare "allowed" as "wait for the user", then "run it yourself" as "in the turn that answers". `dev3 current` prints the
 // Manual completion line only when the user owns completion (self-completion wins).
 const SKILL_COMPLETION_OWNER =
-	"Gate met → run it yourself; the dialog is their approval — never tell the user to close it by hand. Without `--force` this only asks, so a coordinator's blanket \"don't close it\" doesn't bar it. A user's hold (relayed too) or a named check or report still due does. `dev3 current` shows `Manual completion: on` → the user closes it. `cancelled` asks the same way, only if the user wants it dropped.";
+	"**An answer or report for the user is not done until they react:** deliver it and end the turn, never ask in it. Their next message closes it → add `--user-asked \"<their words>\"`. Otherwise gate met → run it yourself; never tell the user to close it by hand. Without `--force` this only asks, so a coordinator's blanket \"don't close it\" doesn't bar it. A user's hold (relayed too) or a named check or report still due does. `dev3 current` shows `Manual completion: on` → the user closes it. `cancelled` asks the same way, only if the user wants it dropped.";
 
 // What approval destroys, what must be preserved first, and whether a PR is the
 // expected route all depend on where the task runs.
 const SKILL_COMPLETION_BY_MODE: Record<ProtocolMode, { approved: string; rest: () => string }> = {
 	worktree: {
 		approved: "then this worktree and terminal session are destroyed.",
-		rest: () => `**Preservation gate (mandatory):** never move a task to \`completed\` or request approval while its work exists only in a disposable worktree. Allowed only when the result is preserved in the destination the task requires — usually a PR merged into \`main\`, possibly an external file, a task note, a shared artifact — or when the user explicitly asks to complete it. A local commit, passing tests, or an open unmerged PR is not enough. Unclear destination or unpreserved work → keep the task open and ask. ${SKILL_COMPLETION_OWNER}
+		rest: () => `**Preservation gate (mandatory):** never move a task to \`completed\` or request approval while its work exists only in a disposable worktree. Allowed only when the result is where the task requires it (usually a PR merged into \`main\`; or an external file, a task note, a shared artifact) or the user explicitly asks. A local commit, passing tests or an unmerged PR is not enough. Unclear → keep the task open and ask. ${SKILL_COMPLETION_OWNER}
 
 ${skillPrLinkInstruction()}
 
@@ -182,7 +182,7 @@ ${SKILL_MERGE_GRANT}`,
 	},
 	"shared-folder": {
 		approved: "then the terminal session closes. The folder keeps every file.",
-		rest: () => `**Preservation gate (mandatory):** request approval only when the result is where the task requires it (a commit, a file, a task note, a shared artifact, a PR in whichever repository the work belongs to) or when the user explicitly asks to complete it. The project's own closeout steps come first. Unclear destination → keep the task open and ask. ${SKILL_COMPLETION_OWNER}
+		rest: () => `**Preservation gate (mandatory):** request approval only when the result is where the task requires it (a commit, a file, a task note, a shared artifact, a PR in whichever repository the work belongs to) or the user explicitly asks. The project's own closeout steps come first. Unclear → keep the task open and ask. ${SKILL_COMPLETION_OWNER}
 
 **PRs are optional here.** This task has none of its own unless the user or the project's rules ask for one, and its PRs may live in other repositories. \`dev3 pr create\` (opens one from this folder's current branch, never a branch you create or switch to here) and \`dev3 pr watch --pr <N>\` are helpers, not requirements. A PR that needs a new branch needs its own worktree, or ask the user.
 
@@ -205,7 +205,7 @@ function skillCompletionRequest(mode: ProtocolMode, harness = false): string {
 
 - **Approved** → ${harness ? HARNESS_COMPLETION_APPROVED[mode] : `your CLI quits first (exit hooks run, 30 s bound), ${approved}`}
 - **Declined** → exit code 6, session alive: keep working or ask what to change.
-- **Timeout** → a later approval still completes it.
+- **Timeout** → a later approval still completes it; new work withdraws the request.
 
 ${rest()}
 `;
@@ -214,7 +214,7 @@ ${rest()}
 const SKILL_MANUAL_COMPLETION = `
 ### Merge completion planning
 
-A plan spanning several PRs, post-deploy checks or production commands gets \`dev3 task update --manual-completion on\` up front, so a merge does not offer to close it; turn it \`off\` once the last merge would finish the work. Ordinary single-merge tasks never need it.
+A plan spanning several PRs, post-deploy checks or production commands gets \`dev3 task update --manual-completion on\` up front, so a merge does not offer to close it; turn it \`off\` once the last merge would finish the work.
 `;
 
 const SKILL_NOTES = `
@@ -254,7 +254,7 @@ Good: \`"Fixing auth race condition in login flow; reproduced, working on the lo
 
 **Language:** English by default. Mirror the user's only when they clearly and consistently write in it in this task — never because of stray non-English text in the codebase.
 
-Set it within the first minute, in the **same pass as the title and labels**, then keep it current: **before ending any turn where the state changed materially** (fix landed, hypothesis confirmed or ruled out, scope shifted, blocker hit). Nothing material changed → do not refresh.
+Set it in the **same pass as the title and labels**, then keep it current: **before ending any turn where the state changed materially** (fix landed, hypothesis confirmed or ruled out, scope shifted, blocker hit).
 `;
 
 const SKILL_DEV_SERVER_CONTROL = `
@@ -268,49 +268,68 @@ A project can declare **several dev servers by name**: every subcommand takes on
 
 Output: \`<taskDir>/logs/dev-server*.log\`, fresh per start; \`logs [--lines N]\` tails it.
 `;
-/** When a report becomes a dev3 HTML artifact. Shared verbatim by the protocol and the `dev3-artifact` skill. */
-export const ARTIFACT_FORMAT_RULES = `Any report a human reads defaults to the dev3 template, text-only summaries and daily briefs included. Other meanings win: Claude Artifacts, CI/build artifacts, package outputs.
+/** Whoever asked for it, a shared artifact is written for its readers. Carried by the protocol and both artifact skills. */
+export const ARTIFACT_READERS_RULE = `**An artifact for sharing must be clear to anyone:** ignore the user profile, private notes, response style and chat tone. Context first; terms and inside names explained; no slang or swearing, links that work only on this machine, or private data not meant for publication. Readers' language; unknown → fit the document's purpose or ask.`;
 
-- **Copy the starter and publish its directory.**
-- An explicit ask for Markdown, plain text or no HTML overrides the default: write that, publish the \`.md\`/\`.txt\` directly (no template CSS), and do not ask to choose again. A \`.md\` report path in a brief says where to save it, not how to show it.
-- \`$DEV3_ARTIFACT_TEMPLATE=off\` or asking for a page without the dev3 template → free-form HTML: no starter or contract; publish your own page. Asking for the template wins. \`=custom\`: the user's own starter; its \`AUTHORING.md\` is the contract.
+const ARTIFACT_OTHER_MEANINGS = "Other meanings win: Claude Artifacts, CI/build artifacts, package outputs.";
+
+const ARTIFACT_COMMON_RULES = `- ${ARTIFACT_READERS_RULE}
+- \`$DEV3_ARTIFACT_TEMPLATE=off\` or asking for a page without the dev3 template → free-form HTML: publish your own page. Asking for the template wins. \`=custom\`: the user's own starter; its \`AUTHORING.md\` is the contract.
 `;
+
+/** When a dev3 Agent chat makes an artifact: it draws blocks, charts and media in the reply, a terminal cannot. */
+export const ARTIFACT_CHAT_RULES = `**Your reply is the report.** Whatever a person reads here (status, report, summary, daily brief, comparison, mock-ups, questions) goes in the reply itself, with inline blocks, charts and media, however long. Never publish an artifact with the same content beside it. Make one only when:
+
+- it is for other people: to share, send or post;
+- the user asks for an artifact or a page ("write it up" or "make a report" alone is not that);
+- it must work as a page: filters, a form, live data.
+
+Then the reply only says what it is. The user's explicit wish always wins. A \`.md\` report path in a brief says where to save it, not how to show it; a report for another agent stays a plain file. ${ARTIFACT_OTHER_MEANINGS}
+
+${ARTIFACT_COMMON_RULES}`;
+
+/** When an agent in a terminal makes one. The `dev3-artifact` skill carries both variants verbatim. */
+export const ARTIFACT_FORMAT_RULES = `Any report a human reads defaults to the dev3 template, text-only summaries and daily briefs included. ${ARTIFACT_OTHER_MEANINGS}
+
+- An explicit ask for Markdown, plain text or no HTML overrides the default: write that, publish the \`.md\`/\`.txt\` directly, and do not ask to choose again. A \`.md\` report path in a brief says where to save it, not how to show it.
+${ARTIFACT_COMMON_RULES}`;
 
 /** How to make and publish one. Shared verbatim by the protocol and the `dev3-artifact` skill. */
 export const ARTIFACT_AUTHORING_STEPS = `\`$DEV3_ARTIFACT_TEMPLATE_DIR\` is the pristine starter; never edit it. If unset, \`dev3 artifact-template\` creates \`./dev3-artifact-report\` instead. dev3 layout: \`AUTHORING.md\` is the card, \`REFERENCE.md\` has optional depth, \`index.html\` + \`report.js\` are editable, \`app.css\` + \`app.js\` are the shell, \`dev3-icon.png\` is the brand asset.
 
 1. \`cp -R "$DEV3_ARTIFACT_TEMPLATE_DIR" ./dev3-artifact-report\`.
-2. Read the copied \`AUTHORING.md\`; edit \`index.html\` and \`report.js\`. Do not read the shell files for ordinary reports. \`REFERENCE.md\` only as needed. Keep data local; CDN libraries and live fetch work.
+2. Read the copied \`AUTHORING.md\`; edit \`index.html\` and \`report.js\`. Do not read the shell files for ordinary reports.
 3. \`dev3 show-artifact ./dev3-artifact-report --title "Report title"\` bundles its assets; extras go after \`--assets\`. A dev3-template report needs its \`data-dev3-artifact-template="v1"\`, shell and brand asset.
 
 Publish directly: an ordinary report or revision needs no browser pass or screenshots; \`AUTHORING.md\` § Before you publish lists exceptions.
 
-The same \`--title\` or stable \`--artifact-id <slug>\` adds a VERSION. Never invent \`report-v2.html\`; \`--new\` is for a different report. A link outside dev3: \`/dev3-share-artifact\` (gist).
+The same \`--title\` or stable \`--artifact-id <slug>\` adds a VERSION. \`--new\` is for a different report. A link outside dev3: \`/dev3-share-artifact\` (gist).
 
 \`dev3 live\`: one **Live Artifact** per task, edited in place (REFERENCE.md § Live pages).
 `;
 
-const SKILL_ARTIFACTS = `
+const skillArtifacts = (rules: string): string => `
 ## dev3 HTML artifacts
 
-${ARTIFACT_FORMAT_RULES}
+${rules}
 ${ARTIFACT_AUTHORING_STEPS}
 Full workflow as a skill: \`/dev3-artifact\`.
 
 `;
 
-const SKILL_GET_ATTENTION = `
+// A terminal draws no report inline, so there the artifact is what the user must be shown; dev3 Agent's report is its reply.
+const skillGetAttention = (surface: "terminal" | "chat"): string => `
 ## Getting the user's attention
 
 These auto-target your current task:
 
-- \`dev3 attention "reason"\` — red badge on the card until the user opens the task (reasons accumulate, up to 5). Default for anything that needs them. \`--clear\` lowers it the moment the cause is resolved and they never came.
-- \`dev3 notify "message" [--level info|success|error] [--duration <seconds>]\` — clickable in-app toast (2s–30s). \`--desktop\` instead sends a native OS notification visible with the app backgrounded; never combine the two flags.
-- \`dev3 show-image <path> [--caption "..."] [<path> ...]\` — **show actual images** (screenshots, \`agent-browser\` captures, charts; \`show-media\` plays MP4/WebM video and MP3/M4A/WAV/OGG audio ≤300 MB there); **each \`--caption\` annotates the file it follows** (\`before.png --caption "bug" --vs after.png --caption "fix"\` = A/B compare). Show relevant pixels instead of describing them or leaving a path.
+- \`dev3 attention "reason"\` — red badge on the card until the user opens the task. Default for anything that needs them. \`--clear\` lowers it once the cause is resolved.
+- \`dev3 notify "message" [--level info|success|error] [--duration <seconds>]\` — clickable in-app toast (2s–30s). \`--desktop\` instead sends a native OS notification; never combine the two flags.
+- \`dev3 show-image <path> [--caption "..."] [<path> ...]\` — **show actual images** (screenshots, \`agent-browser\` captures, charts; \`show-media\` plays MP4/WebM video and MP3/M4A/WAV/OGG audio ≤300 MB there); **each \`--caption\` annotates the file it follows** (\`before.png --caption "bug" --vs after.png --caption "fix"\` = A/B compare). Show pixels instead of describing them.
 - \`dev3 show-artifact <report-dir | file.html> [--assets <file...>] [--title "..."]\` — **show an HTML artifact**.
 - \`dev3 ui state\` — focused task/project, app foreground, user idle time (\`userActivity\`). Check BEFORE pinging.
 
-MUST ping, one per logical event and never per step: **blocked** → \`attention "the question"\`; **finished** something important → \`notify --level success\`; something **broke** → \`notify --level error\`; an **image worth seeing** or an interactive report → proactive \`show-image\` / \`show-artifact\`. SHOULD, only on long runs with the user likely away: a major milestone, or a go/no-go before a risky action. Never ping routine tool calls or anything already on screen.
+MUST ping, one per logical event and never per step: **blocked** → \`attention "the question"\`; **finished** something important → \`notify --level success\`; something **broke** → \`notify --level error\`; an **image worth seeing**${surface === "terminal" ? " or a report → proactive \`show-image\` / \`show-artifact\`" : " → proactive \`show-image\`"}. SHOULD, only on long runs with the user likely away: a major milestone, or a go/no-go before a risky action. Never ping routine tool calls or anything already on screen.
 
 Channel, from \`ui state\`: focused here → skip it, or \`attention\` only; active elsewhere → a toast, \`attention\` for blockers; idle/away or app backgrounded → \`notify --desktop\` and/or a badge.
 
@@ -524,7 +543,7 @@ const skillCore = (mode: ProtocolMode): string =>
 	skillHeader(mode) + skillBugHunterIsolation(mode) + skillSessionStartChecklist(mode) + skillBranchNaming(mode) + SKILL_TITLE_GENERATION;
 
 const renderFull = (family: SkillFamily, mode: ProtocolMode): string =>
-	skillCore(mode) + SKILL_REVIEW_TASK_AND_DESCRIPTION + SKILL_STATUS[family](mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_ASK_TO_LAUNCH + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + SKILL_PEEK + SKILL_DEV_SERVER_CONTROL + SKILL_ARTIFACTS + SKILL_GET_ATTENTION + SKILL_PANES + SKILL_PROJECT_CONFIG_REDIRECT + SKILL_VENT_FEEDBACK + shellNote(family) + SKILL_MANUAL_COMPLETION;
+	skillCore(mode) + SKILL_REVIEW_TASK_AND_DESCRIPTION + SKILL_STATUS[family](mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_ASK_TO_LAUNCH + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + SKILL_PEEK + SKILL_DEV_SERVER_CONTROL + skillArtifacts(ARTIFACT_FORMAT_RULES) + skillGetAttention("terminal") + SKILL_PANES + SKILL_PROJECT_CONFIG_REDIRECT + SKILL_VENT_FEEDBACK + shellNote(family) + SKILL_MANUAL_COMPLETION;
 
 // dev3's own harness: no terminal, so no panes or peek, and its turns move the card.
 function skillStatusHarness(mode: ProtocolMode): string {
@@ -545,7 +564,7 @@ A command that waits for the user's approval can block 13+ minutes: run it with 
 export const SKILL_INLINE_UI_BLOCKS_HARNESS = `
 ## Inline UI blocks
 
-You respond inside a graphical application, not a terminal: a fenced block tagged \`dev3\` holding static HTML with kit classes renders as dev3's own UI inline, and \`<media src="…" alt="what it shows" />\` in one shows a picture, video or sound. Anything off the allowlist is stripped. The tags, classes and limits are the \`dev3-ui-blocks\` skill; while the response style uses blocks, dev3 itself keeps its text in this conversation. A long HTML report is still an artifact, not a block.
+You respond inside a graphical application, not a terminal: a fenced block tagged \`dev3\` holding static HTML with kit classes renders as dev3's own UI inline, and \`<media src="…" alt="what it shows" />\` in one shows a picture, video or sound. Anything off the allowlist is stripped. The tags, classes and limits are the \`dev3-ui-blocks\` skill; while the response style uses blocks, dev3 itself keeps its text in this conversation.
 
 How much to use blocks is the user's response style: a \`[dev3] Response style\` message in the conversation, the newest one applies. Until one arrives, prefer blocks for structured information and keep prose for explanations.
 `;
@@ -559,11 +578,11 @@ Real charts and diagrams draw inline too, in the user's theme: a \`mermaid\` fen
 {"title":{"text":"What it shows, unit"},"xAxis":{"type":"category","data":["A","B","C"]},"yAxis":{"type":"value"},"series":[{"type":"line","data":[3,5,4]}]}
 \`\`\`
 
-For anything else read the \`dev3-charts\` skill, again if its text has left the conversation. A dashboard or many charts is an artifact.
+For anything else read the \`dev3-charts\` skill, again if its text has left the conversation.
 `;
 
 const renderHarness = (mode: ProtocolMode): string =>
-	skillCore(mode) + SKILL_REVIEW_TASK_AND_DESCRIPTION + skillStatusHarness(mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_ASK_TO_LAUNCH_HARNESS + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + SKILL_ARTIFACTS + SKILL_INLINE_UI_BLOCKS_HARNESS + SKILL_INLINE_CHARTS_HARNESS + SKILL_GET_ATTENTION + SKILL_PROJECT_CONFIG_REDIRECT + SKILL_VENT_FEEDBACK + SKILL_LONG_WAIT_HARNESS + SKILL_MANUAL_COMPLETION;
+	skillCore(mode) + SKILL_REVIEW_TASK_AND_DESCRIPTION + skillStatusHarness(mode) + SKILL_OVERVIEW + SKILL_SCRATCH_TASK + SKILL_ASK_TO_LAUNCH_HARNESS + SKILL_NOTES + SKILL_CONVERSATION_SEARCH + skillArtifacts(ARTIFACT_CHAT_RULES) + SKILL_INLINE_UI_BLOCKS_HARNESS + SKILL_INLINE_CHARTS_HARNESS + skillGetAttention("chat") + SKILL_PROJECT_CONFIG_REDIRECT + SKILL_VENT_FEEDBACK + SKILL_LONG_WAIT_HARNESS + SKILL_MANUAL_COMPLETION;
 
 // Rendered once at module load, like the constants below always were: the PR
 // section reads `process.platform`, and a launch must not see a different body.

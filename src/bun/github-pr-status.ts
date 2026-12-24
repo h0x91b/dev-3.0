@@ -323,6 +323,8 @@ export interface PullRequestStateSummary {
 	url: string;
 	title: string | null;
 	state: "OPEN" | "MERGED" | "CLOSED";
+	/** Present once merged. */
+	mergedAt?: string;
 }
 
 /** Most PRs read in one request; a task's ledger never comes close. */
@@ -359,7 +361,7 @@ export async function readPullRequestStates(project: Selection, cwd: string, num
 				const raw = data.repository?.[`pr${n}`];
 				if (!raw || raw.number !== n || !["OPEN", "MERGED", "CLOSED"].includes(raw.state)) continue;
 				const state = raw.mergedAt ? "MERGED" : raw.state as PullRequestStateSummary["state"];
-				states.set(n, { number: n, url: raw.url, title: raw.title || null, state });
+				states.set(n, { number: n, url: raw.url, title: raw.title || null, state, ...(raw.mergedAt ? { mergedAt: raw.mergedAt } : {}) });
 			}
 			return states;
 		}, 15_000);

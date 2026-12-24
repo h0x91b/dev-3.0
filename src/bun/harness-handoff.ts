@@ -77,10 +77,11 @@ async function prepareHeld(project: Project, task: Task, chat: HarnessChat, sour
 		stage = "summary";
 		const taskId = harnessConversationKey(task.id, chat.id);
 		const runId = randomUUID();
-		const abort = () => worker.abort(runId);
+		const runner = harnessAccountWorker({ ...account, chat: taskId });
+		const abort = () => runner.abort(runId);
 		signal?.addEventListener("abort", abort, { once: true });
 		try {
-			const result = await worker.runTurn({
+			const result = await runner.runTurn({
 				runId,
 				taskId,
 				cwd: task.worktreePath,

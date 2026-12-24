@@ -150,6 +150,8 @@ export interface LifecycleExecutionContext {
 	task: Task;
 	event: LifecycleEvent;
 	nextState: LifecycleState;
+	/** Asked again under the board's lock when the card's column is written: the wait for that lock can outlast the wish. */
+	stillWanted?: (task: Task) => boolean;
 	hooks: LifecycleExecutorHooks;
 	completedDiffStats?: CompletedDiffStats;
 	stateTask?: Task;
@@ -1754,11 +1756,14 @@ export async function executeLifecycleEffect(
 					...(effect.guards?.ifStatus ? { ifStatus: effect.guards.ifStatus } : {}),
 					...(effect.guards?.ifStatusNot ? { ifStatusNot: effect.guards.ifStatusNot } : {}),
 				};
+			const { stillWanted } = ctx;
+			let calledOff = false;
+			const options = { ...guards, ...(stillWanted ? { stillWanted: (current: Task) => !(calledOff = !stillWanted(current)) } : {}) };
 			const expectedRunId = effect.expectedRunId;
 			const write = (): Promise<Task | null> => expectedRunId
 				? writeIfRunCurrent(ctx.project, ctx.task.id, expectedRunId, updates)
-				: Object.keys(guards).length > 0
-					? data.updateTask(ctx.project, ctx.task.id, updates, guards)
+				: Object.keys(options).length > 0
+					? data.updateTask(ctx.project, ctx.task.id, updates, options)
 					: data.updateTask(ctx.project, ctx.task.id, updates);
 			const stuckTask = ctx.task;
 			const written = effect.retry
@@ -1770,7 +1775,7 @@ export async function executeLifecycleEffect(
 				return { stop: true };
 			}
 			const persisted = written;
-			const accepted = persisted.status === effect.column.status
+			const accepted = !calledOff && persisted.status === effect.column.status
 				&& (persisted.customColumnId ?? null) === effect.column.customColumnId;
 			if (!accepted) {
 				ctx.task = persisted;

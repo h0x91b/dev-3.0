@@ -433,9 +433,12 @@ export async function moveTask(params: MoveTaskParams): Promise<Task> {
 	return dispatchLifecycleEvent(params.projectId, params.taskId, moveRequest(params));
 }
 
-/** A move that `guard` can still call off on the task as read when its turn comes, behind the moves asked for before it. */
+/**
+ * A move that `guard` can still call off: on the task as read when its turn comes, behind the moves asked for before
+ * it, and once more under the board's lock, right before the write.
+ */
 export async function moveTaskIf(params: MoveTaskParams, guard: (task: Task) => boolean): Promise<Task> {
-	return dispatchGuardedLifecycleEvent(params.projectId, params.taskId, moveRequest(params), async (task) => guard(task));
+	return dispatchGuardedLifecycleEvent(params.projectId, params.taskId, moveRequest(params), async (task) => guard(task), guard);
 }
 
 /**

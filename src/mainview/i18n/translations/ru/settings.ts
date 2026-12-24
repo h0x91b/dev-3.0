@@ -242,6 +242,8 @@ const settings = {
 	"settings.terminalShellResolved": "Запускается {path}",
 	"settings.terminalShellMissing": "{shell} не установлен на этой машине — используется {path}.",
 	"settings.terminalShellNotInstalled": "не установлен",
+	"settings.terminalLineLimit": "Ограничивать длину строки терминала",
+	"settings.terminalLineLimitDesc": "130 символов в строке на широких экранах; задача, где хотя бы в одной вкладке панели стоят рядом, занимает всю ширину.",
 	"settings.dimInactivePanes": "Затемнять неактивные панели",
 	"settings.dimInactivePanesDesc": "Приглушать все панели, кроме той, в которой вы печатаете, чтобы активная была заметна. Только для терминалов tmux.",
 	"settings.paneTitles": "Заголовки панелей",

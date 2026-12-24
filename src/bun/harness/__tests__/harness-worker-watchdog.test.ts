@@ -34,10 +34,11 @@ interface Report {
 	answersAgain: boolean;
 	alive: boolean;
 	notes: HarnessWorkerNote[];
+	pool?: { workers: boolean[]; again: string };
 }
 
 const posix = process.platform !== "win32";
-const SCENARIOS = ["block-14s", "block-45s", "hang", ...(posix ? ["hang-native", "hang-sync"] : []), "stop"];
+const SCENARIOS = ["block-14s", "block-45s", "hang", ...(posix ? ["hang-native", "hang-sync"] : []), "stop", "pool"];
 const reports = new Map<string, Report>();
 /** The other machines each scenario asked for, and was refused. */
 const reachedOut: Record<string, string[]> = {};
@@ -129,6 +130,16 @@ describe("a worker that never comes back", () => {
 		expect(report.syncLate).toBe(false);
 		expect([report.neighbour.outcome, report.blocker.outcome, report.alive]).toEqual(["settled", "settled", true]);
 	});
+});
+
+it("leaves a chat in another worker of the account alone when one hangs, and the ended chat goes on", () => {
+	const report = reports.get("pool")!;
+	expect(report.blocker).toMatchObject({ outcome: "interrupted", stopCause: "unresponsive-worker" });
+	expect(report.neighbour.outcome).toBe("settled");
+	expect(report.commandEnd).toEqual(["child", "shell"]);
+	expect(report.pool).toEqual({ workers: [true, false], again: "settled" });
+	const killed = report.notes.find((note) => note.kind === "killed")!;
+	expect(killed.chats.map((chat) => chat.taskId)).toEqual(["task-blocker"]);
 });
 
 it("stops one chat of a silent worker at once, with its command, and leaves the other", () => {

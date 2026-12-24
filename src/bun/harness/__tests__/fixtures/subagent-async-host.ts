@@ -22,6 +22,7 @@ import type { SubagentDeskLimits } from "../../subagent-desk";
 import { findHarnessSessionFile } from "../../transcript";
 import { fixedRoutes } from "./fixed-routes";
 import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
+import { pooledWorkers } from "./pooled-workers";
 
 const [chunkPath, workDir, phase] = process.argv.slice(2);
 const dev3Home = join(workDir, "home", ".dev3.0");
@@ -61,11 +62,12 @@ mkdirSync(worktree, { recursive: true });
 writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
 writeFileSync(join(agentDir, "auth.json"), "{}");
 
-const worker = new HarnessAccountWorker({
+const workers = pooledWorkers((pool) => new HarnessAccountWorker({
+	pool,
 	accountId: "contract", agentDir, chunkPath,
 	quickjsWasmPath: join(dirname(chunkPath), "quickjs.wasm"),
 	workerPath: resolve(import.meta.dirname, import.meta.main ? "loopback-worker.ts" : "../../../workers/harness-worker.ts"),
-});
+}));
 const project = { id: "project", path: join(workDir, "project"), projectTrusted: true };
 const model = { provider: "fake", id: "fake-bash" };
 
@@ -108,8 +110,8 @@ function chat(scenario: string, script: Script, options: Options = {}) {
 		harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
 		defaultModel: () => model,
 		account: async (accountId) => ({ id: accountId, agentDir }),
-		worker: () => worker,
-		subagentRoutes: { chat: () => fixedRoutes(async () => worker), userSpoke: () => {} },
+		worker: workers.place,
+		subagentRoutes: { chat: () => fixedRoutes(async () => workers.place({ chat: id })), userSpoke: () => {} },
 		push: (event) => { events.push({ at: since(), event }); },
 		bundledPiVersion: () => chunkPiVersion(chunkPath),
 		turnStatus: async (_, change) => { board.push(change); },
@@ -507,7 +509,8 @@ export async function runPhase(): Promise<unknown> {
 		const it = chat("crash", crashed);
 		await it.send();
 		await until("one told, one at work", () => it.stored().length === 1 && it.kinds("subagent-tool-started").length === 1);
-		await until("idle", () => it.ends() >= 2);
+		// One turn or two: on a busy machine the quick child answers before the parent's first turn ends.
+		while ((await it.view()).runningRunId) await Bun.sleep(15);
 		return { stored: it.stored() };
 	}
 	let result: unknown;
@@ -522,16 +525,18 @@ export async function runPhase(): Promise<unknown> {
 	} else {
 		const results: Record<string, unknown> = {};
 		for (const [name, run] of Object.entries(live)) if (phase === "live" || name === phase) results[name] = await run().catch((error) => { throw new Error(`${name}: ${String((error as Error)?.stack ?? error)}`); });
-		let stats = await worker.stats();
+		const alive = workers.spawned.filter((worker) => worker.isAlive);
+		const sessions = async () => (await Promise.all(alive.map((worker) => worker.stats()))).reduce((sum, stats) => sum + stats.liveSessions, 0);
+		let liveSessions = await sessions();
 		// Only JSC's collector is asked: in memory, under Node, the sessions stay reachable whatever dev3 does.
-		for (let attempt = 0; attempt < 20 && phase !== "live" && stats.liveSessions > 0; attempt++) {
+		for (let attempt = 0; attempt < 20 && phase !== "live" && liveSessions > 0; attempt++) {
 			await Bun.sleep(200);
-			stats = await worker.stats();
+			liveSessions = await sessions();
 		}
-		result = { ...results, liveSessions: stats.liveSessions };
+		result = { ...results, liveSessions, workers: workers.spawned.length };
 	}
 	fake.stop();
-	await worker.terminate();
+	await workers.pool.stopAll("done");
 	return result;
 }
 

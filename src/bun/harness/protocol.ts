@@ -293,6 +293,8 @@ export type HostToWorker =
 	| { op: "confirm-shown"; runId: string; confirmId: string; shown: boolean }
 	/** Memory and turn counters, for the recycle policy and the memory regression check. */
 	| { op: "stats" }
+	/** Load the pi chunk now; `loading-code` 0 says it is done, loaded or not. */
+	| { op: "load" }
 	/** The models this account can run: pi's built-in list and its `models.json`, narrowed to signed-in providers. */
 	| { op: "models"; requestId: string }
 	/** The providers this runtime can sign in to, and how. */

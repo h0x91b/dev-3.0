@@ -56,8 +56,8 @@ export interface SubagentRoutingDeps {
 	accounts: () => Promise<HarnessComposerAccount[]>;
 	/** The account's models as the composer lists them. */
 	models: (accountId: string) => Promise<HarnessModelOption[]>;
-	/** The account's worker for a turn that loads the agent extension set `extensionSet`. */
-	worker: (accountId: string, extensionSet: string) => Promise<HarnessAccountWorker>;
+	/** A worker of the account for a turn of `chat` that loads the agent extension set `extensionSet`. */
+	worker: (accountId: string, extensionSet: string, chat: string) => Promise<HarnessAccountWorker>;
 	shared: () => SubagentRoleChoices;
 	saveShared: (change: SubagentRoleChoices) => Promise<unknown>;
 	auto: AutoAccounts;
@@ -171,11 +171,11 @@ export class SubagentRouting {
 	}
 
 	/** When its slot is free: the account may have been signed out or removed while it waited. Never another account. */
-	async open(route: SubagentRoute, role: HarnessSubagentRole, extensionSet: string): Promise<OpenedRoute> {
+	async open(route: SubagentRoute, role: HarnessSubagentRole, extensionSet: string, chat: string): Promise<OpenedRoute> {
 		try {
 			const resolved = await this.resolvePinned(route, { needsImages: role === "vision" });
 			if (!resolved.ok) return this.unavailable(role, resolved.problem);
-			return { ok: true, worker: await this.deps.worker(route.accountId, extensionSet) };
+			return { ok: true, worker: await this.deps.worker(route.accountId, extensionSet, chat) };
 		} catch (error) {
 			log.warn("Could not open a subagent's account", { role, error: String(error) });
 			return this.unavailable(role, { code: "failed" });

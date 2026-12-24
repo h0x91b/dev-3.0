@@ -88,7 +88,7 @@ describe("a role with a choice", () => {
 		const prepared = await routing.prepare(routed, spawn("1", "worker"));
 		state.shared = { worker: claude };
 		if (!prepared.ok) throw new Error("not prepared");
-		expect(await routing.open(prepared.route, "worker", "set")).toMatchObject({ ok: true, worker: { id: "gpt" } });
+		expect(await routing.open(prepared.route, "worker", "set", "chat")).toMatchObject({ ok: true, worker: { id: "gpt" } });
 	});
 
 	it("fails without another account when its own is signed out before the start", async () => {
@@ -96,7 +96,7 @@ describe("a role with a choice", () => {
 		const prepared = await routing.prepare(routed, spawn("1", "worker"));
 		state.accounts[1] = { ...state.accounts[1], signedIn: false, signIns: [] };
 		if (!prepared.ok) throw new Error("not prepared");
-		expect(await routing.open(prepared.route, "worker", "")).toMatchObject({ ok: false, code: "unavailable", problem: { code: "signed-out", account: "Account gpt" } });
+		expect(await routing.open(prepared.route, "worker", "", "chat")).toMatchObject({ ok: false, code: "unavailable", problem: { code: "signed-out", account: "Account gpt" } });
 		expect(state.opened).toEqual([]);
 	});
 

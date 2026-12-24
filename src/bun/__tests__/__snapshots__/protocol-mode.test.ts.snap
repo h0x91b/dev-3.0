@@ -77,9 +77,9 @@ Do NOT call \`dev3 task move\` for status changes — hooks handle it. On projec
 
 - **Approved** → your CLI quits first (exit hooks run, 30 s bound), then the terminal session closes. The folder keeps every file.
 - **Declined** → exit code 6, session alive: keep working or ask what to change.
-- **Timeout** → a later approval still completes it.
+- **Timeout** → a later approval still completes it; new work withdraws the request.
 
-**Preservation gate (mandatory):** request approval only when the result is where the task requires it (a commit, a file, a task note, a shared artifact, a PR in whichever repository the work belongs to) or when the user explicitly asks to complete it. The project's own closeout steps come first. Unclear destination → keep the task open and ask. Gate met → run it yourself; the dialog is their approval — never tell the user to close it by hand. Without \`--force\` this only asks, so a coordinator's blanket "don't close it" doesn't bar it. A user's hold (relayed too) or a named check or report still due does. \`dev3 current\` shows \`Manual completion: on\` → the user closes it. \`cancelled\` asks the same way, only if the user wants it dropped.
+**Preservation gate (mandatory):** request approval only when the result is where the task requires it (a commit, a file, a task note, a shared artifact, a PR in whichever repository the work belongs to) or the user explicitly asks. The project's own closeout steps come first. Unclear → keep the task open and ask. **An answer or report for the user is not done until they react:** deliver it and end the turn, never ask in it. Their next message closes it → add \`--user-asked "<their words>"\`. Otherwise gate met → run it yourself; never tell the user to close it by hand. Without \`--force\` this only asks, so a coordinator's blanket "don't close it" doesn't bar it. A user's hold (relayed too) or a named check or report still due does. \`dev3 current\` shows \`Manual completion: on\` → the user closes it. \`cancelled\` asks the same way, only if the user wants it dropped.
 
 **PRs are optional here.** This task has none of its own unless the user or the project's rules ask for one, and its PRs may live in other repositories. \`dev3 pr create\` (opens one from this folder's current branch, never a branch you create or switch to here) and \`dev3 pr watch --pr <N>\` are helpers, not requirements. A PR that needs a new branch needs its own worktree, or ask the user.
 
@@ -95,7 +95,7 @@ Good: \`"Fixing auth race condition in login flow; reproduced, working on the lo
 
 **Language:** English by default. Mirror the user's only when they clearly and consistently write in it in this task — never because of stray non-English text in the codebase.
 
-Set it within the first minute, in the **same pass as the title and labels**, then keep it current: **before ending any turn where the state changed materially** (fix landed, hypothesis confirmed or ruled out, scope shifted, blocker hit). Nothing material changed → do not refresh.
+Set it in the **same pass as the title and labels**, then keep it current: **before ending any turn where the state changed materially** (fix landed, hypothesis confirmed or ruled out, scope shifted, blocker hit).
 
 ## Scratch tasks
 
@@ -178,19 +178,19 @@ Output: \`<taskDir>/logs/dev-server*.log\`, fresh per start; \`logs [--lines N]\
 
 Any report a human reads defaults to the dev3 template, text-only summaries and daily briefs included. Other meanings win: Claude Artifacts, CI/build artifacts, package outputs.
 
-- **Copy the starter and publish its directory.**
-- An explicit ask for Markdown, plain text or no HTML overrides the default: write that, publish the \`.md\`/\`.txt\` directly (no template CSS), and do not ask to choose again. A \`.md\` report path in a brief says where to save it, not how to show it.
-- \`$DEV3_ARTIFACT_TEMPLATE=off\` or asking for a page without the dev3 template → free-form HTML: no starter or contract; publish your own page. Asking for the template wins. \`=custom\`: the user's own starter; its \`AUTHORING.md\` is the contract.
+- An explicit ask for Markdown, plain text or no HTML overrides the default: write that, publish the \`.md\`/\`.txt\` directly, and do not ask to choose again. A \`.md\` report path in a brief says where to save it, not how to show it.
+- **An artifact for sharing must be clear to anyone:** ignore the user profile, private notes, response style and chat tone. Context first; terms and inside names explained; no slang or swearing, links that work only on this machine, or private data not meant for publication. Readers' language; unknown → fit the document's purpose or ask.
+- \`$DEV3_ARTIFACT_TEMPLATE=off\` or asking for a page without the dev3 template → free-form HTML: publish your own page. Asking for the template wins. \`=custom\`: the user's own starter; its \`AUTHORING.md\` is the contract.
 
 \`$DEV3_ARTIFACT_TEMPLATE_DIR\` is the pristine starter; never edit it. If unset, \`dev3 artifact-template\` creates \`./dev3-artifact-report\` instead. dev3 layout: \`AUTHORING.md\` is the card, \`REFERENCE.md\` has optional depth, \`index.html\` + \`report.js\` are editable, \`app.css\` + \`app.js\` are the shell, \`dev3-icon.png\` is the brand asset.
 
 1. \`cp -R "$DEV3_ARTIFACT_TEMPLATE_DIR" ./dev3-artifact-report\`.
-2. Read the copied \`AUTHORING.md\`; edit \`index.html\` and \`report.js\`. Do not read the shell files for ordinary reports. \`REFERENCE.md\` only as needed. Keep data local; CDN libraries and live fetch work.
+2. Read the copied \`AUTHORING.md\`; edit \`index.html\` and \`report.js\`. Do not read the shell files for ordinary reports.
 3. \`dev3 show-artifact ./dev3-artifact-report --title "Report title"\` bundles its assets; extras go after \`--assets\`. A dev3-template report needs its \`data-dev3-artifact-template="v1"\`, shell and brand asset.
 
 Publish directly: an ordinary report or revision needs no browser pass or screenshots; \`AUTHORING.md\` § Before you publish lists exceptions.
 
-The same \`--title\` or stable \`--artifact-id <slug>\` adds a VERSION. Never invent \`report-v2.html\`; \`--new\` is for a different report. A link outside dev3: \`/dev3-share-artifact\` (gist).
+The same \`--title\` or stable \`--artifact-id <slug>\` adds a VERSION. \`--new\` is for a different report. A link outside dev3: \`/dev3-share-artifact\` (gist).
 
 \`dev3 live\`: one **Live Artifact** per task, edited in place (REFERENCE.md § Live pages).
 
@@ -201,13 +201,13 @@ Full workflow as a skill: \`/dev3-artifact\`.
 
 These auto-target your current task:
 
-- \`dev3 attention "reason"\` — red badge on the card until the user opens the task (reasons accumulate, up to 5). Default for anything that needs them. \`--clear\` lowers it the moment the cause is resolved and they never came.
-- \`dev3 notify "message" [--level info|success|error] [--duration <seconds>]\` — clickable in-app toast (2s–30s). \`--desktop\` instead sends a native OS notification visible with the app backgrounded; never combine the two flags.
-- \`dev3 show-image <path> [--caption "..."] [<path> ...]\` — **show actual images** (screenshots, \`agent-browser\` captures, charts; \`show-media\` plays MP4/WebM video and MP3/M4A/WAV/OGG audio ≤300 MB there); **each \`--caption\` annotates the file it follows** (\`before.png --caption "bug" --vs after.png --caption "fix"\` = A/B compare). Show relevant pixels instead of describing them or leaving a path.
+- \`dev3 attention "reason"\` — red badge on the card until the user opens the task. Default for anything that needs them. \`--clear\` lowers it once the cause is resolved.
+- \`dev3 notify "message" [--level info|success|error] [--duration <seconds>]\` — clickable in-app toast (2s–30s). \`--desktop\` instead sends a native OS notification; never combine the two flags.
+- \`dev3 show-image <path> [--caption "..."] [<path> ...]\` — **show actual images** (screenshots, \`agent-browser\` captures, charts; \`show-media\` plays MP4/WebM video and MP3/M4A/WAV/OGG audio ≤300 MB there); **each \`--caption\` annotates the file it follows** (\`before.png --caption "bug" --vs after.png --caption "fix"\` = A/B compare). Show pixels instead of describing them.
 - \`dev3 show-artifact <report-dir | file.html> [--assets <file...>] [--title "..."]\` — **show an HTML artifact**.
 - \`dev3 ui state\` — focused task/project, app foreground, user idle time (\`userActivity\`). Check BEFORE pinging.
 
-MUST ping, one per logical event and never per step: **blocked** → \`attention "the question"\`; **finished** something important → \`notify --level success\`; something **broke** → \`notify --level error\`; an **image worth seeing** or an interactive report → proactive \`show-image\` / \`show-artifact\`. SHOULD, only on long runs with the user likely away: a major milestone, or a go/no-go before a risky action. Never ping routine tool calls or anything already on screen.
+MUST ping, one per logical event and never per step: **blocked** → \`attention "the question"\`; **finished** something important → \`notify --level success\`; something **broke** → \`notify --level error\`; an **image worth seeing** or a report → proactive \`show-image\` / \`show-artifact\`. SHOULD, only on long runs with the user likely away: a major milestone, or a go/no-go before a risky action. Never ping routine tool calls or anything already on screen.
 
 Channel, from \`ui state\`: focused here → skip it, or \`attention\` only; active elsewhere → a toast, \`attention\` for blockers; idle/away or app backgrounded → \`notify --desktop\` and/or a badge.
 
@@ -260,7 +260,7 @@ Read a long output Claude saved under \`tool-results/\` with Read or through std
 
 ### Merge completion planning
 
-A plan spanning several PRs, post-deploy checks or production commands gets \`dev3 task update --manual-completion on\` up front, so a merge does not offer to close it; turn it \`off\` once the last merge would finish the work. Ordinary single-merge tasks never need it.
+A plan spanning several PRs, post-deploy checks or production commands gets \`dev3 task update --manual-completion on\` up front, so a merge does not offer to close it; turn it \`off\` once the last merge would finish the work.
 "
 `;
 
@@ -350,9 +350,9 @@ Do NOT call \`dev3 task move\` for status changes — hooks handle it. On projec
 
 - **Approved** → your CLI quits first (exit hooks run, 30 s bound), then this worktree and terminal session are destroyed.
 - **Declined** → exit code 6, session alive: keep working or ask what to change.
-- **Timeout** → a later approval still completes it.
+- **Timeout** → a later approval still completes it; new work withdraws the request.
 
-**Preservation gate (mandatory):** never move a task to \`completed\` or request approval while its work exists only in a disposable worktree. Allowed only when the result is preserved in the destination the task requires — usually a PR merged into \`main\`, possibly an external file, a task note, a shared artifact — or when the user explicitly asks to complete it. A local commit, passing tests, or an open unmerged PR is not enough. Unclear destination or unpreserved work → keep the task open and ask. Gate met → run it yourself; the dialog is their approval — never tell the user to close it by hand. Without \`--force\` this only asks, so a coordinator's blanket "don't close it" doesn't bar it. A user's hold (relayed too) or a named check or report still due does. \`dev3 current\` shows \`Manual completion: on\` → the user closes it. \`cancelled\` asks the same way, only if the user wants it dropped.
+**Preservation gate (mandatory):** never move a task to \`completed\` or request approval while its work exists only in a disposable worktree. Allowed only when the result is where the task requires it (usually a PR merged into \`main\`; or an external file, a task note, a shared artifact) or the user explicitly asks. A local commit, passing tests or an unmerged PR is not enough. Unclear → keep the task open and ask. **An answer or report for the user is not done until they react:** deliver it and end the turn, never ask in it. Their next message closes it → add \`--user-asked "<their words>"\`. Otherwise gate met → run it yourself; never tell the user to close it by hand. Without \`--force\` this only asks, so a coordinator's blanket "don't close it" doesn't bar it. A user's hold (relayed too) or a named check or report still due does. \`dev3 current\` shows \`Manual completion: on\` → the user closes it. \`cancelled\` asks the same way, only if the user wants it dropped.
 
 **Open the PR with \`dev3 pr create --title "..." --description "..."\`, never \`gh\` by hand** — it pushes the branch, targets the task's own base branch, and a logged-out \`gh\` exits 23 before pushing. \`x509: OSStatus -26276\` from any \`gh\` (exit 28 here) is the agent sandbox blocking macOS TLS, not a logout: never advise \`gh auth login\`; ask the user to approve one unsandboxed run. Never poll gh or set timers: \`dev3 pr watch --until merged [--pr <N>]\` (any open PR; \`pr create\` arms its own) wakes you on red CI, merge or close; \`--until ci\` only if green needs a turn. **It links the PR back to this task itself**, with the right id and the user's opt-out honoured — never hand-write that footer.
 
@@ -368,7 +368,7 @@ Good: \`"Fixing auth race condition in login flow; reproduced, working on the lo
 
 **Language:** English by default. Mirror the user's only when they clearly and consistently write in it in this task — never because of stray non-English text in the codebase.
 
-Set it within the first minute, in the **same pass as the title and labels**, then keep it current: **before ending any turn where the state changed materially** (fix landed, hypothesis confirmed or ruled out, scope shifted, blocker hit). Nothing material changed → do not refresh.
+Set it in the **same pass as the title and labels**, then keep it current: **before ending any turn where the state changed materially** (fix landed, hypothesis confirmed or ruled out, scope shifted, blocker hit).
 
 ## Scratch tasks
 
@@ -451,19 +451,19 @@ Output: \`<taskDir>/logs/dev-server*.log\`, fresh per start; \`logs [--lines N]\
 
 Any report a human reads defaults to the dev3 template, text-only summaries and daily briefs included. Other meanings win: Claude Artifacts, CI/build artifacts, package outputs.
 
-- **Copy the starter and publish its directory.**
-- An explicit ask for Markdown, plain text or no HTML overrides the default: write that, publish the \`.md\`/\`.txt\` directly (no template CSS), and do not ask to choose again. A \`.md\` report path in a brief says where to save it, not how to show it.
-- \`$DEV3_ARTIFACT_TEMPLATE=off\` or asking for a page without the dev3 template → free-form HTML: no starter or contract; publish your own page. Asking for the template wins. \`=custom\`: the user's own starter; its \`AUTHORING.md\` is the contract.
+- An explicit ask for Markdown, plain text or no HTML overrides the default: write that, publish the \`.md\`/\`.txt\` directly, and do not ask to choose again. A \`.md\` report path in a brief says where to save it, not how to show it.
+- **An artifact for sharing must be clear to anyone:** ignore the user profile, private notes, response style and chat tone. Context first; terms and inside names explained; no slang or swearing, links that work only on this machine, or private data not meant for publication. Readers' language; unknown → fit the document's purpose or ask.
+- \`$DEV3_ARTIFACT_TEMPLATE=off\` or asking for a page without the dev3 template → free-form HTML: publish your own page. Asking for the template wins. \`=custom\`: the user's own starter; its \`AUTHORING.md\` is the contract.
 
 \`$DEV3_ARTIFACT_TEMPLATE_DIR\` is the pristine starter; never edit it. If unset, \`dev3 artifact-template\` creates \`./dev3-artifact-report\` instead. dev3 layout: \`AUTHORING.md\` is the card, \`REFERENCE.md\` has optional depth, \`index.html\` + \`report.js\` are editable, \`app.css\` + \`app.js\` are the shell, \`dev3-icon.png\` is the brand asset.
 
 1. \`cp -R "$DEV3_ARTIFACT_TEMPLATE_DIR" ./dev3-artifact-report\`.
-2. Read the copied \`AUTHORING.md\`; edit \`index.html\` and \`report.js\`. Do not read the shell files for ordinary reports. \`REFERENCE.md\` only as needed. Keep data local; CDN libraries and live fetch work.
+2. Read the copied \`AUTHORING.md\`; edit \`index.html\` and \`report.js\`. Do not read the shell files for ordinary reports.
 3. \`dev3 show-artifact ./dev3-artifact-report --title "Report title"\` bundles its assets; extras go after \`--assets\`. A dev3-template report needs its \`data-dev3-artifact-template="v1"\`, shell and brand asset.
 
 Publish directly: an ordinary report or revision needs no browser pass or screenshots; \`AUTHORING.md\` § Before you publish lists exceptions.
 
-The same \`--title\` or stable \`--artifact-id <slug>\` adds a VERSION. Never invent \`report-v2.html\`; \`--new\` is for a different report. A link outside dev3: \`/dev3-share-artifact\` (gist).
+The same \`--title\` or stable \`--artifact-id <slug>\` adds a VERSION. \`--new\` is for a different report. A link outside dev3: \`/dev3-share-artifact\` (gist).
 
 \`dev3 live\`: one **Live Artifact** per task, edited in place (REFERENCE.md § Live pages).
 
@@ -474,13 +474,13 @@ Full workflow as a skill: \`/dev3-artifact\`.
 
 These auto-target your current task:
 
-- \`dev3 attention "reason"\` — red badge on the card until the user opens the task (reasons accumulate, up to 5). Default for anything that needs them. \`--clear\` lowers it the moment the cause is resolved and they never came.
-- \`dev3 notify "message" [--level info|success|error] [--duration <seconds>]\` — clickable in-app toast (2s–30s). \`--desktop\` instead sends a native OS notification visible with the app backgrounded; never combine the two flags.
-- \`dev3 show-image <path> [--caption "..."] [<path> ...]\` — **show actual images** (screenshots, \`agent-browser\` captures, charts; \`show-media\` plays MP4/WebM video and MP3/M4A/WAV/OGG audio ≤300 MB there); **each \`--caption\` annotates the file it follows** (\`before.png --caption "bug" --vs after.png --caption "fix"\` = A/B compare). Show relevant pixels instead of describing them or leaving a path.
+- \`dev3 attention "reason"\` — red badge on the card until the user opens the task. Default for anything that needs them. \`--clear\` lowers it once the cause is resolved.
+- \`dev3 notify "message" [--level info|success|error] [--duration <seconds>]\` — clickable in-app toast (2s–30s). \`--desktop\` instead sends a native OS notification; never combine the two flags.
+- \`dev3 show-image <path> [--caption "..."] [<path> ...]\` — **show actual images** (screenshots, \`agent-browser\` captures, charts; \`show-media\` plays MP4/WebM video and MP3/M4A/WAV/OGG audio ≤300 MB there); **each \`--caption\` annotates the file it follows** (\`before.png --caption "bug" --vs after.png --caption "fix"\` = A/B compare). Show pixels instead of describing them.
 - \`dev3 show-artifact <report-dir | file.html> [--assets <file...>] [--title "..."]\` — **show an HTML artifact**.
 - \`dev3 ui state\` — focused task/project, app foreground, user idle time (\`userActivity\`). Check BEFORE pinging.
 
-MUST ping, one per logical event and never per step: **blocked** → \`attention "the question"\`; **finished** something important → \`notify --level success\`; something **broke** → \`notify --level error\`; an **image worth seeing** or an interactive report → proactive \`show-image\` / \`show-artifact\`. SHOULD, only on long runs with the user likely away: a major milestone, or a go/no-go before a risky action. Never ping routine tool calls or anything already on screen.
+MUST ping, one per logical event and never per step: **blocked** → \`attention "the question"\`; **finished** something important → \`notify --level success\`; something **broke** → \`notify --level error\`; an **image worth seeing** or a report → proactive \`show-image\` / \`show-artifact\`. SHOULD, only on long runs with the user likely away: a major milestone, or a go/no-go before a risky action. Never ping routine tool calls or anything already on screen.
 
 Channel, from \`ui state\`: focused here → skip it, or \`attention\` only; active elsewhere → a toast, \`attention\` for blockers; idle/away or app backgrounded → \`notify --desktop\` and/or a badge.
 
@@ -533,6 +533,6 @@ Read a long output Claude saved under \`tool-results/\` with Read or through std
 
 ### Merge completion planning
 
-A plan spanning several PRs, post-deploy checks or production commands gets \`dev3 task update --manual-completion on\` up front, so a merge does not offer to close it; turn it \`off\` once the last merge would finish the work. Ordinary single-merge tasks never need it.
+A plan spanning several PRs, post-deploy checks or production commands gets \`dev3 task update --manual-completion on\` up front, so a merge does not offer to close it; turn it \`off\` once the last merge would finish the work.
 "
 `;

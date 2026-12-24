@@ -362,6 +362,11 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		post({ type: "stats", stats: await collectStats() });
 		return;
 	}
+	if (request.op === "load") {
+		// The turn that needs it tries again and reports why it failed.
+		await whileLoadingCode(loadPi).catch(() => (piModule = null));
+		return;
+	}
 	if (request.op === "models") {
 		post({ type: "models", requestId: request.requestId, ...(await listModels()) });
 		return;

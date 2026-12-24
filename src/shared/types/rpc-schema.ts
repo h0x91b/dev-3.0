@@ -125,6 +125,10 @@ export interface CliRequest {
 
 /** A teardown that left the task folder behind after git dropped its link. */
 export const CLI_FAILURE_WORKTREE_HALF_REMOVED = "worktree-half-removed";
+/** The agent asked to complete work the user has not reacted to yet. */
+export const CLI_FAILURE_COMPLETION_TOO_EARLY = "completion-too-early";
+
+export type CliFailureReason = typeof CLI_FAILURE_WORKTREE_HALF_REMOVED | typeof CLI_FAILURE_COMPLETION_TOO_EARLY;
 
 export interface CliResponse {
 	id: string;
@@ -132,7 +136,7 @@ export interface CliResponse {
 	data?: unknown;
 	error?: string;
 	/** Machine-readable cause of a failure, for the few the CLI gives their own exit code. */
-	reason?: typeof CLI_FAILURE_WORKTREE_HALF_REMOVED;
+	reason?: CliFailureReason;
 }
 
 // ---- RPC schema ----

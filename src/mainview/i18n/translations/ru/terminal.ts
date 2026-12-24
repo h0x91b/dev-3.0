@@ -105,6 +105,8 @@ const terminal = {
 	"windowNav.rename": "Переименовать {name}",
 	"windowNav.renameItem": "Переименовать",
 	"windowNav.renameField": "Имя окна — оставьте пустым для автоматического имени",
+	"windowNav.fullWidth": "Вся ширина",
+	"windowNav.fullWidthHint": "Растянуть терминал на всю ширину",
 	"windowNav.switchTo": "Перейти в это окно",
 	"windowNav.home": "агент",
 	"windowNav.homeWorking": "агент, работает",

@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import SpawnAgentModal from "../SpawnAgentModal";
 import { I18nProvider } from "../../i18n";
 import { subscribeTaskTerminalFocus } from "../../terminal-focus-request";
+import { subscribeTmuxWindowsChanged } from "../../terminal-window-nav";
 import type { CodingAgent, GlobalSettings, Project, Task } from "../../../shared/types";
 import type { TaskPaneState } from "../../../shared/task-panes";
 import { PANE_STATE_EVENT } from "../../pane-state-bus";
@@ -176,6 +177,16 @@ describe("SpawnAgentModal", () => {
 		});
 		const configBtn = document.getElementById("spawn-mode") as HTMLButtonElement;
 		expect(configBtn?.textContent?.trim()).toBe("Default");
+	});
+
+	it("has the task's windows re-read once the agent pane exists", async () => {
+		const reread = vi.fn();
+		const unsubscribe = subscribeTmuxWindowsChanged("t1", reread);
+		renderModal(vi.fn());
+		await vi.waitFor(() => expect(screen.getByTestId("spawn-agent-submit")).toBeEnabled());
+		await userEvent.setup().click(screen.getByTestId("spawn-agent-submit"));
+		await vi.waitFor(() => expect(reread).toHaveBeenCalled());
+		unsubscribe();
 	});
 
 	it("calls spawnAgentInTask on Spawn click", async () => {

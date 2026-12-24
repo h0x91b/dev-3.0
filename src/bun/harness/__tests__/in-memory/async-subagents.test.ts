@@ -27,6 +27,7 @@ describe("subagents beside their parent (H13a)", () => {
 		lost: { waited: number; runs: number; stored: string[]; lastHeard: string[] };
 		edit: { stored: string[]; active: number; results: number };
 		foreign: unknown;
+		workers: number;
 	}
 	const out = () => observed as Out;
 	const order = ["e:settled", "b:settled", "d:error", "a:settled", "c:settled"];
@@ -136,5 +137,9 @@ describe("subagents beside their parent (H13a)", () => {
 
 	it("leaves nothing of an edited message's children on the new branch", () => {
 		expect(out().edit).toMatchObject({ stored: [], active: 0, results: 0 });
+	});
+
+	it("gives two chats at once a worker each, and a chat's children none of their own", () => {
+		expect(out().workers).toBe(2);
 	});
 });
