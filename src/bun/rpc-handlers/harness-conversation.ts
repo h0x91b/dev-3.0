@@ -326,6 +326,11 @@ export function stopHarnessTaskTurn(taskId: string): Promise<void> {
 	return conversations.stopTask(taskId);
 }
 
+/** dev3 Agent was turned off: the background commands of every chat stop. */
+export function stopHarnessCommands(): void {
+	conversations.stopAllCommands();
+}
+
 /** The task is activated again: its queue, held since `stopHarnessTaskTurn`, may drain. */
 export function reopenHarnessTask(taskId: string): void {
 	conversations.reopen(taskId);
@@ -759,6 +764,15 @@ export const harnessConversationHandlers = {
 		const { task } = await harnessTask(params);
 		if (params.subagentId !== undefined && typeof params.subagentId !== "string") throw new Error("A subagent is named by its id");
 		return conversations.stopSubagents(task, params.subagentId);
+	},
+	async stopHarnessCommand(params: { projectId: string; taskId: string; commandId?: string }) {
+		const { task } = await harnessTask(params);
+		if (params.commandId !== undefined && typeof params.commandId !== "string") throw new Error("A background command is named by its id");
+		return conversations.stopCommands(task, params.commandId);
+	},
+	async getHarnessCommandOutput(params: { projectId: string; taskId: string; commandId: string }) {
+		const { task } = await harnessTask(params);
+		return { output: await conversations.commandOutput(task, params.commandId) };
 	},
 	async restartHarnessSubagent(params: { projectId: string; taskId: string; subagentId: string }) {
 		const { project, task } = await harnessTask(params);

@@ -41,6 +41,7 @@ import { type HarnessOfferCall, type HarnessOfferReply, OFFER_CALL_TIMEOUT_MS } 
 import { DISCUSSION_CALL_TIMEOUT_MS, type HarnessDiscussionCall, type HarnessDiscussionReply } from "../harness/discussion-tool";
 import { ConfirmQueue } from "../harness/approvals";
 import type { HarnessSubagentCall, HarnessSubagentReply } from "../harness/subagents";
+import type { HarnessCommandCall, HarnessCommandReply } from "../harness/background-bash";
 import { TaskWatchCalls } from "../harness/task-watch-tool";
 import { inRun, watchWorkerCommands } from "../harness/worker-command-watch";
 import { inheritWorkerEnvInSpawns } from "../harness/worker-spawn-env";
@@ -60,6 +61,7 @@ const imageGenCalls = new HostCalls<HarnessImageGenCall, HarnessImageGenReply>(
 );
 const discussionCalls = new HostCalls<HarnessDiscussionCall, HarnessDiscussionReply>("discussion", (message) => post({ type: "discussion", ...message }), (error) => ({ ok: false, error }), DISCUSSION_CALL_TIMEOUT_MS);
 const subagentCalls = new HostCalls<HarnessSubagentCall, HarnessSubagentReply>("subagent", (message) => post({ type: "subagent", ...message }), (error) => ({ ok: false, error }));
+const commandCalls = new HostCalls<HarnessCommandCall, HarnessCommandReply>("command", (message) => post({ type: "background-command", ...message }), (error) => ({ ok: false, error }));
 /** One live confirm open at a time across a conversation's runs here: its turn's and its subagents'. */
 const confirmQueues = new Map<string, { queue: ConfirmQueue; runs: number }>();
 /** Turns waiting for pi to load. An abort that arrives meanwhile is kept, not dropped. */
@@ -357,6 +359,10 @@ parentPort?.on("message", async (request: HostToWorker) => {
 		subagentCalls.reply(request.callId, request.reply);
 		return;
 	}
+	if (request.op === "background-command-reply") {
+		commandCalls.reply(request.callId, request.reply);
+		return;
+	}
 	if (request.op === "stats") {
 		post({ type: "stats", stats: await collectStats() });
 		return;
@@ -446,6 +452,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 				askUser: (call: HarnessAskCall) => askCalls.call(runId, call),
 				replyInDiscussion: (call: HarnessDiscussionCall) => discussionCalls.call(runId, call),
 				launchSubagent: (call: HarnessSubagentCall) => subagentCalls.call(runId, call),
+				runCommand: (call: HarnessCommandCall) => commandCalls.call(runId, call),
 			}),
 			...(request.request.taskWatch ? { callTaskWatch: (call: Parameters<TaskWatchCalls["call"]>[1]) => taskWatchCalls.call(runId, call) } : {}),
 			...(request.request.messageOffers ? { callOffer: (call: HarnessOfferCall) => offerCalls.call(runId, call) } : {}),
@@ -468,6 +475,7 @@ parentPort?.on("message", async (request: HostToWorker) => {
 	imageGenCalls.endRun(runId);
 	discussionCalls.endRun(runId);
 	subagentCalls.endRun(runId);
+	commandCalls.endRun(runId);
 	shared.runs -= 1;
 	if (shared.runs === 0) confirmQueues.delete(taskId);
 	turnsServed += 1;

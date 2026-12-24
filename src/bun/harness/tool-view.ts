@@ -40,7 +40,7 @@ export const SHORTENED_LIMIT = 600;
 
 /** The args each known tool's card renders; the rest (an edit's `edits`, say) never reaches the renderer. */
 const SHOWN_ARGS: Record<string, readonly string[]> = {
-	bash: ["command", "timeout"],
+	bash: ["command", "timeout", "background"],
 	read: ["path", "offset", "limit"],
 	edit: ["path"],
 	write: ["path", "content"],

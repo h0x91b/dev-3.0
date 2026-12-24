@@ -345,6 +345,12 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, subagents } } : current));
 				return;
 			}
+			// So do background commands.
+			if (event.kind === "commands") {
+				const { commands } = event;
+				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, commands } } : current));
+				return;
+			}
 			// What one of them does feeds `subagent-live.ts`: it names the run that started it, which may be long over.
 			if (event.kind.startsWith("subagent-")) return;
 			if (event.kind !== "queued" && event.kind !== "restarted" && retired.current.has(event.runId)) return;

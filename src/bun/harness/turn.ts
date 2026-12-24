@@ -62,6 +62,7 @@ import { branchForEdit, SUBAGENT_USAGE_KIND, undoUnsentEdit } from "./edit";
 import { type HarnessImageGenCall, type HarnessImageGenReply, IMAGE_GEN_EXTENSION, imageGenExtension } from "./image-gen-tool";
 import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-tool";
 import { DISCUSSION_EXTENSION, discussionExtension, type HarnessDiscussionHost } from "./discussion-tool";
+import { BACKGROUND_EXTENSION, backgroundExtension, type HarnessCommandHost, withBackground } from "./background-bash";
 import { askUserIdle, TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
 import { type ActingBudget, astraMost, budgetOnModel, limitsOfBudget, modelContext } from "../../shared/harness-context-budget";
 import { type HarnessContextLimits, isChatgptAstra, limitsForModel, limitsOnWindow, modelFamily, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
@@ -376,6 +377,8 @@ export interface HarnessTurnHooks {
 	generateImage?: (call: HarnessImageGenCall, signal: AbortSignal | undefined) => Promise<HarnessImageGenReply>;
 	/** Stores a `reply_in_discussion` answer on the host. */
 	replyInDiscussion?: HarnessDiscussionHost;
+	/** Runs background commands on the host; without it, or in a subagent's own turn, `bash` has no such flag. */
+	runCommand?: HarnessCommandHost;
 	/** Starts a subagent on the host, beside this turn; without it, or in a subagent's own turn, the tool does not exist. */
 	launchSubagent?: HarnessSubagentHost;
 }
@@ -400,7 +403,7 @@ export function startHarnessTurn(
 	onEvent: (event: HarnessEvent) => void,
 	hooks: HarnessTurnHooks = {},
 ): HarnessTurnHandle {
-	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, guardAuth, callTaskWatch, askUser, callOffer, generateImage, replyInDiscussion, launchSubagent } = hooks;
+	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, guardAuth, callTaskWatch, askUser, callOffer, generateImage, replyInDiscussion, launchSubagent, runCommand } = hooks;
 	const confirmQueue = hooks.confirmQueue ?? new ConfirmQueue();
 	const startedAt = performance.now();
 	/** When the turn began, for the meter: this run, unless it goes on with an earlier one's turn. */
@@ -476,6 +479,8 @@ export function startHarnessTurn(
 	let discovery: ToolDiscovery | null = null;
 	// A subagent's turn starts none of its own (depth 1).
 	const launch = request.subagent ? undefined : launchSubagent;
+	// Nobody could wake a subagent for a command that outlives it.
+	const commands = request.subagent || request.compact ? undefined : runCommand;
 	const aborts = new ToolCallAborts();
 	let subscriptions: ReadonlySet<string> = new Set();
 	let resolveDone!: (result: HarnessTurnResult) => void;
@@ -912,6 +917,7 @@ export function startHarnessTurn(
 							},
 						]
 					: []),
+				...(commands ? [{ name: BACKGROUND_EXTENSION, factory: backgroundExtension((call) => commands(call).finally(quiet.hold())) }] : []),
 				...(request.approvals ? [{ name: "dev3-approval-gate", factory: approvalGate((calls) => {
 							parked = bindParkedMcp(calls, mcp?.launches ?? []);
 							holdAgentSteers();
@@ -973,9 +979,8 @@ export function startHarnessTurn(
 			finish("error", `model ${request.model.provider}/${request.model.id} is not configured for this account`);
 			return;
 		}
-		const bash = pi.createBashTool(request.cwd, {
-			spawnHook: (context) => ({ ...context, env: bashEnv(context.env, request) }),
-		});
+		const bashOptions = { spawnHook: <C extends { env: NodeJS.ProcessEnv }>(context: C) => ({ ...context, env: bashEnv(context.env, request) }) };
+		const bash = commands ? withBackground(pi, request.cwd, bashOptions, commands) : pi.createBashTool(request.cwd, bashOptions);
 		const created = await pi.createAgentSession({
 			cwd: request.cwd,
 			agentDir,
