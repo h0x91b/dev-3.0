@@ -10,6 +10,7 @@ const NETWORK_LINES = [
 	' output: [ null, "Processing: /Users/runner/work/dev-3.0/dev-3.0/build/canary-macos-x64/dev-3.0-canary.app\\nerror is Error Domain=NSURLErrorDomain Code=-1005 \\"The network connection was lost.\\"', // 42396871249
 	'Error: HTTPError(statusCode: nil, error: Error Domain=NSURLErrorDomain Code=-1001 "The request timed out."', // 40661864794
 	'  code: "ECONNRESET"', // 40669536003
+	"/Users/runner/work/dev-3.0/dev-3.0/build/stable-macos-x64/dev-3.0.app/Contents/MacOS/libasar.dylib: A timestamp was expected but was not found.", // 50981346593
 	"::error::uploading canary-win-x64-dev-3.0-canary.zip failed: HTTP 502: Server Error (https://api.github.com/repos/h0x91b/dev-3.0/releases/assets/709022182)", // 41814991416
 	'"message":"failed to initialize pricing manager: failed to sync pricing data: failed to load pricing data from URL and no existing data available: failed to download pricing data: HTTP 503"', // 41222745880
 	"failed to sync model parameters data: failed to load model parameters from URL and no existing data in database: failed to download model parameters data: Get \"https://getbifrost.ai/datasheet/model-parameters\": read: connection reset by peer", // bifrost v1.6.10 params.go wording; no captured run
@@ -20,6 +21,8 @@ const NOT_NETWORK_LINES = [
 	'Cannot find an overload for "ExtractToDirectory" and the argument count: "3".', // 44875201105
 	"AssertionError: expected +0 to be 6 // Object.is equality", // 32879370320
 	"hdiutil: create failed - No space left on device", // 32976325705
+	"/Users/runner/work/dev-3.0/dev-3.0/build/stable-macos-x64/dev-3.0.app/Contents/MacOS/launcher: code object is not signed at all", // 50981346593, without the timestamp line that caused it
+	"error: The specified item could not be found in the keychain.", // a missing signing identity, not captured from a run
 	"Failed to download core dependencies: 404 Not Found", // a missing release is not transient
 ];
 
@@ -77,6 +80,37 @@ describe("retryOnNetworkFailure", () => {
 		expect(h.calls()).toBe(5);
 		expect(h.slept).toHaveLength(4);
 		expect(h.warnings[h.warnings.length - 1]).toMatch(/persisted through 5 attempts — giving up/);
+	});
+
+	// Release run 50981346593: electrobun swallows the timestamp error and exits on the unsigned
+	// launcher it leaves behind, so the cause sits above the final error.
+	const TIMESTAMP_FAILURE = [
+		"Signing libasar.dylib with identifier libasar",
+		"build/stable-macos-x64/dev-3.0.app/Contents/MacOS/libasar.dylib: A timestamp was expected but was not found.",
+		"Signing main executable (launcher)",
+		"build/stable-macos-x64/dev-3.0.app/Contents/MacOS/launcher: code object is not signed at all",
+		"In subcomponent: build/stable-macos-x64/dev-3.0.app/Contents/MacOS/libasar.dylib",
+	].join("\n");
+
+	it("retries a missing Apple timestamp that follows a notary timeout", async () => {
+		const h = harness([[1, NETWORK_LINES[5]], [1, TIMESTAMP_FAILURE], [0, "done"]]);
+		expect(await h.run()).toBe(0);
+		expect(h.calls()).toBe(3);
+		expect(h.warnings[1]).toMatch(/attempt 2\/5 failed on the network \(.*A timestamp was expected but was not found/);
+	});
+
+	it("stops after 5 attempts when the Apple timestamp never arrives", async () => {
+		const h = harness([[1, TIMESTAMP_FAILURE]]);
+		expect(await h.run()).toBe(1);
+		expect(h.calls()).toBe(5);
+		expect(h.slept).toHaveLength(4);
+	});
+
+	it("does not retry the same signing failure without the timestamp line", async () => {
+		const h = harness([[1, TIMESTAMP_FAILURE.replace(/^.*A timestamp was expected.*\n/m, "")]]);
+		expect(await h.run()).toBe(1);
+		expect(h.calls()).toBe(1);
+		expect(h.slept).toEqual([]);
 	});
 
 	it("does not retry a success", async () => {
