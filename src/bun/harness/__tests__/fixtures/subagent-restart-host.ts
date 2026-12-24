@@ -66,7 +66,7 @@ const started: string[] = [];
 const worker = new HarnessAccountWorker({
 	accountId: task.accountId, agentDir, chunkPath,
 	quickjsWasmPath: join(dirname(chunkPath), "quickjs.wasm"),
-	workerPath: resolve(import.meta.dir, "../../../workers/harness-worker.ts"),
+	workerPath: resolve(import.meta.dir, "loopback-worker.ts"),
 });
 const deps: ConversationDeps = {
 	restartGate: gate, dev3Home,

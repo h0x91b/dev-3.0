@@ -70,7 +70,7 @@ for (const id of ACCOUNTS) {
 const workers = Object.fromEntries(ACCOUNTS.map((id) => [id, new HarnessAccountWorker({
 	accountId: id, agentDir: agentDir(id), chunkPath,
 	quickjsWasmPath: join(dirname(chunkPath), "quickjs.wasm"),
-	workerPath: resolve(import.meta.dir, "../../../workers/harness-worker.ts"),
+	workerPath: resolve(import.meta.dir, "loopback-worker.ts"),
 })])) as Record<AccountId, HarnessAccountWorker>;
 
 /** Both accounts carry one name: only the id tells them apart. */
