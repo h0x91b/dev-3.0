@@ -25,7 +25,8 @@ const FRESH = chatgptToken("fresh");
 
 type Provider = "openai-codex" | "openai";
 
-export async function providerAuthScenario(env: Env): Promise<Record<string, unknown>> {
+/** `only`: one case by name; every case otherwise. */
+export async function providerAuthScenario(env: Env, only?: string): Promise<Record<string, unknown>> {
 	setOwnHarnessEnabled(true);
 	const out: Record<string, unknown> = {};
 	/** Everything the host pushed or stored, in every case, searched for anything a credential is made of. */
@@ -47,7 +48,7 @@ export async function providerAuthScenario(env: Env): Promise<Record<string, unk
 		writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { [provider]: { baseUrl: provider === "openai" ? `${fake.origin}/v1` : `${fake.origin}/backend-api` } } }));
 		const workers: HarnessAccountWorker[] = [];
 		const spawn = () => {
-			const worker = env.spawnWorker(agentDir, { CONTRACT_AUTH_ORIGIN: fake.origin }, resolve(import.meta.dir, "auth-worker.ts"));
+			const worker = env.spawnWorker(agentDir, { CONTRACT_AUTH_ORIGIN: fake.origin }, resolve(import.meta.dirname, "auth-worker.ts"));
 			workers.push(worker);
 			return worker;
 		};
@@ -118,6 +119,7 @@ export async function providerAuthScenario(env: Env): Promise<Record<string, unk
 		return { scan, fake, workers, agentDir, cwd, store, oauth, host, spawn, calls, names, attention, stored: () => JSON.parse(readFileSync(authFile, "utf8"))[provider], effects: () => (existsSync(join(cwd, "effects.txt")) ? readFileSync(join(cwd, "effects.txt"), "utf8").trim().split("\n").length : 0), stop: async () => { for (const worker of workers) await worker.terminate(); fake.stop(); } };
 	};
 	const scene = async (name: string, run: (w: ReturnType<typeof world>) => Promise<unknown>, provider?: Provider) => {
+		if (only && only !== name) return;
 		const w = world(name, provider);
 		try {
 			out[name] = await run(w);

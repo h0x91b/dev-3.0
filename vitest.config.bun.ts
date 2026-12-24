@@ -10,6 +10,8 @@ import { resolveMaxWorkers, resolveVmMemoryLimit } from "./test-workers";
 const repoRoot = fileURLToPath(new URL(".", import.meta.url));
 configureTestIsolation("bun", repoRoot);
 
+const IN_MEMORY_HARNESS = "harness/__tests__/in-memory/**/*.test.ts";
+
 export default defineConfig({
 	plugins: [testTierPlugin(repoRoot), transformCachePlugin(repoRoot)],
 	test: {
@@ -24,5 +26,10 @@ export default defineConfig({
 		experimental: transformCache(repoRoot),
 		setupFiles: ["./test-setup.ts"],
 		globalSetup: [fileURLToPath(new URL("./test-global-setup.ts", import.meta.url))],
+		projects: [
+			{ extends: true, test: { name: "bun", exclude: [IN_MEMORY_HARNESS] } },
+			// pi's own modules do not link inside a vm context.
+			{ extends: true, test: { name: "harness-in-memory", include: [IN_MEMORY_HARNESS], pool: "forks" } },
+		],
 	},
 });
