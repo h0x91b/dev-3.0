@@ -1,0 +1,1 @@
+A new version, stable or Canary, now comes out for every platform at once or not at all. Before, one failed build could leave some platforms on the new version and others without it, and a macOS or Linux build that had failed could still be published, with a macOS disk image that missed Apple's notarization.

@@ -6,32 +6,25 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { readWorkflow, stepScript } from "./helpers/workflow-yaml";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const workflow = (os: string) => readFileSync(join(ROOT, `.github/workflows/release-build-${os}.yml`), "utf8");
 const tempDirs: string[] = [];
 
 afterEach(() => {
 	for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-/** The `run:` script of one named step, dedented the way YAML would hand it to the shell. */
-function runScript(yaml: string, name: string): string {
-	const step = yaml.split(/^ {6}- /m).find((block) => block.startsWith(`name: ${name}\n`));
-	if (!step) throw new Error(`no step named "${name}"`);
-	const block = /^ {8}run: \|\n((?: {10}.*\n|\s*\n)+)/m.exec(`${step}\n`)?.[1];
-	const script = block ? block.replace(/^ {10}/gm, "") : /^ {8}run: (.+)$/m.exec(step)?.[1];
-	if (!script) throw new Error(`step "${name}" has no run script`);
-	return script
+const runScript = (os: string, name: string) =>
+	stepScript(readWorkflow(`release-build-${os}.yml`), name)
 		.replaceAll("${{ inputs.channel }}", "stable")
 		.replaceAll("${{ inputs.arch }}", "x64")
 		.replaceAll("./scripts/create-release-artifacts.sh", join(ROOT, "scripts/create-release-artifacts.sh"));
-}
 
 function runJob(os: "macos" | "linux", outcome: "succeeds" | "fails after creating the archive") {
 	const dir = mkdtempSync(join(tmpdir(), "dev3-release-build-"));
@@ -64,7 +57,7 @@ function runJob(os: "macos" | "linux", outcome: "succeeds" | "fails after creati
 	let failedStep: string | null = null;
 	for (const name of ["Build release", "Create release artifacts"]) {
 		// `bash -e` is GitHub's default shell for a `run:` step.
-		const step = spawnSync("bash", ["-e", "-c", runScript(workflow(os), name)], {
+		const step = spawnSync("bash", ["-e", "-c", runScript(os, name)], {
 			cwd: dir,
 			encoding: "utf8",
 			env: { ...process.env, PATH: `${bin}${delimiter}${process.env.PATH}` },
@@ -77,6 +70,9 @@ function runJob(os: "macos" | "linux", outcome: "succeeds" | "fails after creati
 	}
 	return { failedStep, log, manifest: existsSync(join(dir, `artifacts-${os}-x64/stable-${os}-x64-update.json`)) };
 }
+
+// Each case runs two real build steps with several spawns.
+vi.setConfig({ testTimeout: 30_000 });
 
 describe.each(["macos", "linux"] as const)("a %s release build", (os) => {
 	it("goes red when electrobun fails after creating the archive", () => {
@@ -92,7 +88,7 @@ describe.each(["macos", "linux"] as const)("a %s release build", (os) => {
 	});
 });
 
-// The runner's default Windows shell is PowerShell, which reports only the LAST command's exit code.
+// Its effect is proven under a real PowerShell in release-build-powershell.test.ts.
 it("the Windows release build stops at the first failing command", () => {
-	expect(runScript(workflow("windows"), "Build release").trim().split("\n")[0]).toBe("$PSNativeCommandUseErrorActionPreference = $true");
+	expect(runScript("windows", "Build release").trim().split("\n")[0]).toBe("$PSNativeCommandUseErrorActionPreference = $true");
 });

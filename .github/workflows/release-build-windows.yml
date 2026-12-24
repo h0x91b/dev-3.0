@@ -23,8 +23,10 @@ name: Release build (Windows)
 # proof), so there is nothing missing here — adding a Windows branch to that script is its own
 # change, with `dev3 self-install` on Windows to think about.
 #
-# EVERY INPUT IS REQUIRED, NO DEFAULTS. A default publishes the wrong channel, or publishes at
-# all from a dry run, with every test still green.
+# EVERY INPUT IS REQUIRED, NO DEFAULTS: a default builds the wrong channel with every test green.
+#
+# THIS FILE ONLY BUILDS. It never writes to the bucket, a release or the tap: both callers publish
+# all platforms in one last job, through scripts/publish-release.ts.
 
 on:
   workflow_call:
@@ -42,24 +44,11 @@ on:
         required: true
         type: string
       tag:
-        description: "Tag or ref being built, used for the versioned S3 prefix"
+        description: "Tag or ref being built, used for the download link in the Windows release notes"
         required: true
         type: string
-      publish:
-        # THE MOST DANGEROUS INPUT IN THIS FILE, for the reason spelled out at length in
-        # release-build-linux.yml: a reusable workflow cannot read its caller's `needs`, and a
-        # job output is a STRING, so a raw `false` arrives truthy and every dry run becomes a
-        # live publish to the feed real users poll, while the run stays green.
-        description: "Whether to upload to S3. Pass an explicit boolean comparison, never a raw output string."
-        required: true
-        type: boolean
 
-# NO `bestEffort` INPUT, UNLIKE THE LINUX SIBLING, and its absence is the feature. Windows used to
-# take one so release.yml could tolerate a broken build; Arseny made Windows first-class ("теперь
-# надо фейлить всё"), canary was already fail-closed, and an input every caller pins to `false` is
-# just an escape hatch waiting to be flipped back. A Windows failure now fails its caller — the
-# hourly canary and a tagged release alike. See
-# decisions/2026/08/14/windows-failure-fails-the-release.md.
+# A Windows failure fails its caller, like every other platform.
 
 jobs:
   build:
@@ -201,30 +190,6 @@ jobs:
       - name: Create release artifacts
         shell: bash
         run: bash ./scripts/create-release-artifacts.sh win ${{ inputs.arch }} ${{ inputs.channel }}
-
-      - name: Upload artifacts to S3
-        if: inputs.publish
-        shell: bash
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_REGION: eu-west-1
-        run: |
-          TAG="${{ inputs.tag }}"
-          # No canary archive on Windows: the only thing `dev3 update` reads from a canary archive is a
-          # CLI tarball, and Windows ships none. Stable keeps its versioned copy for the release notes.
-          if [ "${{ inputs.channel }}" != "canary" ]; then
-            aws s3 sync "./artifacts-win-${{ inputs.arch }}/" "s3://h0x91b-releases/dev-3.0/$TAG/"
-          fi
-          # THE MANIFEST GOES LAST, AND IT IS THE ONLY FILE CLIENTS DISCOVER BUILDS THROUGH.
-          # Measured on run 31091740061: one sync of the whole directory uploaded
-          # `*-update.json` FIRST on 4 of 4 platforms, advertising a tarball not yet at the root
-          # path for 2.25-2.99s. Splitting the root sync in two closes that window; a client
-          # polling between the two syncs reads the PREVIOUS manifest, which is correct.
-          aws s3 sync "./artifacts-win-${{ inputs.arch }}/" "s3://h0x91b-releases/dev-3.0/" \
-            --exclude "*-update.json"
-          aws s3 cp "./artifacts-win-${{ inputs.arch }}/${{ inputs.channel }}-win-${{ inputs.arch }}-update.json" \
-            "s3://h0x91b-releases/dev-3.0/"
 
       - name: Upload artifacts for release job
         uses: actions/upload-artifact@v5

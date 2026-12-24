@@ -11,20 +11,16 @@
  *      canary tag inside either glob would start a full stable release on every publish,
  *      including the Homebrew cask edit.
  *
- * Scope follows the property: the pure rules are asserted against the module, the shell
- * decisions against the script that makes them, and the job wiring against the workflow.
+ * The pure rules are asserted against the module, the shell decisions against the script; the job
+ * wiring is in workflow-release-publishing.test.ts.
  */
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { CANARY_PLATFORMS } from "../../shared/canary-publish";
 import {
-	CANARY_LEDGER_ASSET,
 	CANARY_RELEASE_TAG,
 	classifyCanaryArtifact,
-	mergeCanaryLedger,
-	parseCanaryLedger,
 	platformOfArtifact,
 	renderCanaryReleaseBody,
 	type CanaryAssetEntry,
@@ -32,7 +28,6 @@ import {
 
 const read = (path: string) => readFileSync(fileURLToPath(new URL(path, import.meta.url)), "utf8");
 
-const CANARY_WORKFLOW = read("../../../.github/workflows/canary-publish.yml");
 const RELEASE_WORKFLOW = read("../../../.github/workflows/release.yml");
 const SCRIPT = read("../../../scripts/publish-canary-release.ts");
 
@@ -115,43 +110,9 @@ describe("what may be attached to the canary release", () => {
 	});
 });
 
-/**
- * THE MERGE IS WHY THE LEDGER EXISTS. A canary run rebuilds only the platforms whose own feed
- * is behind, so the release legitimately holds a Windows zip from one commit next to a DMG
- * from an older one. Windows trees are not byte-reproducible either — one sha built three
- * times gave three different zips — so a row must name the RUN, not just the commit.
- */
-describe("the ledger of which run produced which file", () => {
-	it("replaces the row for a file this run rebuilt and keeps rows for platforms it did not build", () => {
-		const merged = mergeCanaryLedger(
-			{ assets: [entry({ runId: "1", sha: "aaaaaaaaa1", builtAt: "2026-08-13T00:00:00.000Z" })] },
-			[entry({ runId: "2", sha: "bbbbbbbbb2" })],
-		);
-		expect(merged.assets).toHaveLength(1);
-		expect(merged.assets[0]).toMatchObject({ runId: "2", sha: "bbbbbbbbb2" });
-
-		const partial = mergeCanaryLedger(
-			{ assets: [entry({ asset: "canary-macos-arm64-dev-3.0.dmg", platform: "macos-arm64", runId: "1" })] },
-			[entry({ runId: "2" })],
-		);
-		expect(
-			partial.assets.map((a) => `${a.asset}@${a.runId}`),
-			"a platform absent from this run lost its row, so the release body would claim every attached file came from this run while the older assets are still attached and downloadable. Fix: merge by asset name instead of replacing the ledger.",
-		).toEqual(["canary-macos-arm64-dev-3.0.dmg@1", "canary-win-x64-dev-3.0-canary.zip@2"]);
-		// A first run with no ledger at all survives.
-		expect(mergeCanaryLedger(null, [entry()]).assets).toHaveLength(1);
-	});
-
-	it("treats an unreadable ledger as absent rather than throwing mid-publish", () => {
-		expect(parseCanaryLedger("<!doctype html>")).toBeNull();
-		expect(parseCanaryLedger("{}"), "a ledger with no assets array must not be trusted").toBeNull();
-		expect(parseCanaryLedger(JSON.stringify({ assets: [entry()] }))?.assets).toHaveLength(1);
-	});
-});
-
 describe("the release body", () => {
 	const body = renderCanaryReleaseBody({
-		ledger: mergeCanaryLedger(null, [entry(), entry({ asset: "canary-macos-arm64-dev-3.0.dmg", platform: "macos-arm64" })]),
+		assets: [entry(), entry({ asset: "canary-macos-arm64-dev-3.0.dmg", platform: "macos-arm64" })],
 		version: "1.44.0+canary.42ee05e8",
 		repoUrl: "https://github.com/h0x91b/dev-3.0",
 		generatedAt: "2026-08-14T12:00:00.000Z",
@@ -168,17 +129,13 @@ describe("the release body", () => {
 		expect(body).toContain("/releases/latest");
 	});
 
-	it("names the run behind every file, and never lists its own bookkeeping file", () => {
+	it("names the run behind every file", () => {
 		expect(
 			body,
 			"a row no longer links its run. Windows trees are not byte-reproducible (one sha, three runs, three different zips), so the commit alone does not identify the bytes anybody downloaded. Fix: keep the run column.",
 		).toContain("/actions/runs/31300000001");
 		expect(body).toContain("canary-win-x64-dev-3.0-canary.zip");
 		expect(body).toContain("canary-macos-arm64-dev-3.0.dmg");
-		expect(
-			body.includes(`| ${CANARY_LEDGER_ASSET} |`) || body.includes(`[\`${CANARY_LEDGER_ASSET}\`]`),
-			`${CANARY_LEDGER_ASSET} is listed as a download. It is the provenance record, not a build. Fix: filter it out of the table.`,
-		).toBe(false);
 	});
 
 	// The in-app channel switch REFUSES on every non-macOS platform (src/bun/updater.ts: the
@@ -264,58 +221,5 @@ describe("the canary release is never the default download", () => {
 			/github\.com|api\.github/.test(updater),
 			"src/bun/updater.ts now references GitHub. The canary release page is a download surface for humans; making the app read it turns release publish dates into update ordering and breaks the channel rules. Fix: the feed is BASE_URL in the bucket.",
 		).toBe(false);
-	});
-});
-
-describe("the job that refreshes the release", () => {
-	const job = /^ {2}release-page:$[\s\S]*$/m.exec(CANARY_WORKFLOW)?.[0] ?? "";
-
-	it("exists, and runs when ANY platform built, naming every platform the publisher has", () => {
-		expect(job, "canary-publish.yml has no `release-page` job, so canary builds reach the bucket and no page. Fix: restore the job.").not.toBe("");
-		const missing = CANARY_PLATFORMS.map((p) => `${p.os}-${p.arch}`).filter(
-			(key) => !job.includes(`needs.build-${key}.result == 'success'`),
-		);
-		expect(
-			missing,
-			`the release-page condition does not mention ${missing.join(", ")}. A run where only that platform built would leave the page untouched — the bucket would move and the download page would not, silently, forever. Fix: add the missing term.`,
-		).toEqual([]);
-	});
-
-	it("does not run on a quiet hour, and hangs off the build jobs rather than off decide", () => {
-		expect(
-			job,
-			"the release-page job lost its `if:`, so every quiet hour rewrites the release body with no new build behind it. Fix: keep the any-platform-succeeded condition.",
-		).toMatch(/^ {4}if:/m);
-		expect(
-			job,
-			"the condition no longer requires a SUCCESSFUL build. With `always()` and nothing else, a run whose builds all failed would still refresh the page. Fix: compare each build's `result` to 'success'.",
-		).toContain("== 'success'");
-		// The proof gates the builds, and the builds gate this. Depending on `decide` alone would
-		// let the page refresh from artifacts of a run whose Windows packaging never passed.
-		expect(
-			job,
-			"the release-page job no longer needs the build jobs, so it can run before or without them and publish whatever happens to be in the artifact store. Fix: keep every build job in `needs`.",
-		).toMatch(/needs:.*build-win-x64/);
-	});
-
-	// The run also carries the Windows proof's artifacts, including the ~400 MB unpacked launch
-	// tree. Unfiltered, `merge-multiple: true` flattens every loose .exe and .dll of it into the
-	// directory the publisher uploads from — and each one gets attached to the release.
-	it("downloads only the release build artifacts", () => {
-		expect(
-			job,
-			"the artifact download is no longer scoped by `pattern: artifacts-*`. This run also holds the Windows proof's unpacked launch tree, so an unfiltered merge attaches hundreds of loose .exe and .dll files to the public release page. Fix: restore the pattern.",
-		).toMatch(/pattern:\s*artifacts-\*/);
-	});
-
-	it("is the only job allowed to write to the repository", () => {
-		expect(
-			job,
-			"the release-page job has no `permissions: contents: write`, and the workflow default is read — every publish would fail on the tag move. Fix: grant it at job level.",
-		).toMatch(/permissions:\s*\n\s+contents:\s*write/);
-		expect(
-			/^permissions:\n {2}contents:\s*read/m.test(CANARY_WORKFLOW),
-			"the workflow-level permission is no longer `contents: read`, so every build job can edit releases and refs too. Fix: keep the default read and grant write on the one job that needs it.",
-		).toBe(true);
 	});
 });

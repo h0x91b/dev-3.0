@@ -1,5 +1,7 @@
 # A failed Windows build fails the whole release
 
+> Superseded in part on 2026-12-24 by `decisions/2026/12/24/publish-a-release-only-when-every-platform-is-ready.md`: the rule stands for every platform now, but build jobs no longer publish, so a failed build cannot leave a half-published version behind.
+
 ## Context
 
 `windows-zip-on-the-release-page.md` shipped the Windows leg of `release.yml` as best-effort:

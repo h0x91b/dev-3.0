@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 
 const SCRIPT_PATH = resolve(
@@ -18,6 +18,9 @@ afterEach(() => {
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+// Each case spawns bash and bun several times, which a loaded machine stretches past 5 s.
+vi.setConfig({ testTimeout: 30_000 });
 
 describe("create-release-artifacts.sh", () => {
 	// The channel is REQUIRED and deliberately not defaulted. It prefixes every artifact
