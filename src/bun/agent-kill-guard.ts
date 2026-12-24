@@ -156,7 +156,8 @@ verdicts=$({
   END {
     # From this script up: the shells of the tool call, then the agent that made it, then its hosts.
     for (p = self; p > 1 && depth++ < 64; p = parent[p]) {
-      if (!hosts && shell(p)) { above[p] = "tool"; continue }
+      # Linux names this script after its file, not after sh.
+      if (!hosts && (p == self || shell(p))) { above[p] = "tool"; continue }
       if (!hosts && mark[p] == task) agent = p
       hosts = 1; above[p] = "host"
     }
