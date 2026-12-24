@@ -23,7 +23,9 @@ import { guardRequestSize, requestTokens } from "./context-guard";
 import { lunaCompaction } from "./luna-compaction";
 import { CONTEXT_EXTENSION, contextExtension } from "./context-edit";
 import { confirmedTokens, type RequestLedger } from "./context-projection";
-import { METER_CUSTOM_TYPE, meterExtension, meterStamp, recordMeterLimits, pinnedMeterStyles, recordMeterStyle, resumedTurnStart, span, STAMP_ENTRY_TYPE, stampOf, subscriptionProviders } from "./meter";
+import { METER_CUSTOM_TYPE, meterExtension, meterStamp, recordMeterLimits, pinnedMeterStyles, recordMeterStyle, resumedTurnStart, span, STAMP_ENTRY_TYPE, stampOf, subscriptionProviders, tokens as tokenWords } from "./meter";
+import { countModel } from "./context-tokens";
+import { delegationDue, delegationHint, diggingOf } from "./delegation";
 import { progressReminder, QuietClock, reminderDue, silenceOf, visibleUpdate } from "./progress";
 import { HARNESS_PROGRESS_RULES } from "../../shared/harness-progress";
 import { askUserExtension, type HarnessAskCall, type HarnessAskReply } from "./ask-user";
@@ -41,7 +43,7 @@ import { modelLookup } from "./model-lookup";
 import { PI_PRIVACY_SETTINGS } from "./privacy";
 import type { HarnessParkedCall } from "../../shared/harness-conversation";
 import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, approvedTool, APPROVED_INTERRUPTED_TEXT, CALL_AGAIN_TEXT, ConfirmQueue, approvalMessage, type LiveConfirm, type LiveConfirmAnswer, matchParkedCalls, runsOnlyInItsTurn, TOOL_REPLACED_REASON, TOOL_SEARCH_EXTENSION, validatedHash, type ValidateArgs } from "./approvals";
-import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSpend, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, MESSAGE_STORED, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
+import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSpend, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, MESSAGE_STORED, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT, SUBAGENT_TOOL } from "./protocol";
 import { UsageMeter } from "./usage-meter";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { SKILL_RESTORE_TYPE, skillLifecycle, SKILLS_EXTENSION, type SkillSessionWriter } from "./skill-lifecycle";
@@ -436,6 +438,12 @@ export function startHarnessTurn(
 		if (!reminderDue(silence, sinceMark, cadence)) return null;
 		quiet.reminded();
 		return progressReminder(silence.batches, span(sinceUpdate));
+	};
+	/** The hint to hand the digging over, for the call being made; null where the agent has no `subagent` tool to do it with. */
+	const hintDelegation = (branch: readonly unknown[]): string | null => {
+		if (request.subagent || request.compact || !session?.getActiveToolNames().includes(SUBAGENT_TOOL)) return null;
+		const digging = diggingOf(branch as Parameters<typeof diggingOf>[0], turnAt, stampOf, countModel(session.model?.id));
+		return delegationDue(digging) ? delegationHint(tokenWords(digging.tokens)) : null;
 	};
 	/** Set once the turn can note where a crash may continue from. */
 	let stamped: () => void = () => {};
@@ -996,8 +1004,9 @@ export function startHarnessTurn(
 				// Last: it sees the context every other handler left, and nothing after it sees the meters.
 				{ name: METER_CUSTOM_TYPE, factory: meterExtension({ subscriptions: () => subscriptions, limits: meterNow, before: meterBefore, ledger, stamp: async (branch, call, cleaning = false) => {
 					const idle = request.taskWatch && callTaskWatch && !request.subagent ? await askUserIdle(callTaskWatch) : undefined;
+					const delegate = hintDelegation(branch);
 					const progress = remind(branch, cleaning);
-					sessionManager.appendCustomEntry(STAMP_ENTRY_TYPE, { ...meterStamp(branch, Date.now(), turnAt, idle, call), ...(progress ? { progress } : {}) });
+					sessionManager.appendCustomEntry(STAMP_ENTRY_TYPE, { ...meterStamp(branch, Date.now(), turnAt, idle, call), ...(delegate ? { delegate } : {}), ...(progress ? { progress } : {}) });
 					stamped();
 					if (call?.cut || call?.system) onEvent({ type: METER_CUT });
 				} }) },

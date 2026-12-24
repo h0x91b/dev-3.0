@@ -199,6 +199,8 @@ export interface MeterStamp extends Partial<CallCount> {
 	turnAt: number;
 	/** The reminder to update the user this call's line ends with, word for word (`progress.ts`). */
 	progress?: string;
+	/** The hint to hand the digging to a subagent, word for word (`delegation.ts`). */
+	delegate?: string;
 }
 
 export function stampOf(entry: { type: string; customType?: string; data?: unknown }): MeterStamp | null {
@@ -712,6 +714,7 @@ export function formatMeter(meter: Meter, softLimit: LineLimits | null = null, s
 	const words = softLimit && (softLimit.repeat && softLimit.words >= 5 ? cleanupWords(softLimit, meter.contextWindow, now) : softLimitWords(softLimit, meter.contextWindow));
 	if (words) parts.push(words);
 	if (style) parts.push(style);
+	if (stamp?.delegate) parts.push(stamp.delegate);
 	if (stamp?.progress) parts.push(stamp.progress);
 	return `[dev3 meter] ${parts.join(" · ")}`;
 }

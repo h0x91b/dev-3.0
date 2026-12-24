@@ -19,7 +19,7 @@ import { harnessConversationKey } from "../../shared/harness-chats";
 import { loadSettings } from "../settings";
 import { primarySender } from "../harness-sender";
 import { setOwnHarnessEnabled } from "../harness-visibility";
-import { COORDINATOR_PRIORITY_RULES, type GlobalSettings } from "../../shared/types";
+import { COORDINATOR_DIGGING_RULES, COORDINATOR_PRIORITY_RULES, type GlobalSettings } from "../../shared/types";
 
 const project = { id: "p1", path: "/repo", kind: undefined } as unknown as Project;
 const task = { id: "t1", worktreePath: "/wt", branchName: "feat/x", notes: [] } as unknown as Task;
@@ -125,14 +125,14 @@ describe("a dev3 harness turn's context", () => {
 		expect(await harnessTurnContext(ids)).not.toHaveProperty("messageOffers");
 	});
 
-	describe("a coordinator's priority rules", () => {
+	describe("a coordinator's own rules", () => {
 		const chat = { id: "c1", configId: "cfg", accountId: "a", accountLabel: "A" };
 		const protocolOf = async (over: Record<string, unknown>, chatId?: string) => {
 			vi.mocked(data.getTask).mockResolvedValue({ ...task, ...over } as unknown as Task);
 			return (await harnessTurnContext(chatId ? { ...ids, taskId: harnessConversationKey("t1", chatId) } : ids)).appendSystemPrompt?.[0]?.text ?? "";
 		};
 		const plain = harnessSkillBodyFor("worktree");
-		const withRules = `${plain}\n\n${COORDINATOR_PRIORITY_RULES}`;
+		const withRules = `${plain}\n\n${COORDINATOR_PRIORITY_RULES}\n\n${COORDINATOR_DIGGING_RULES}`;
 
 		it("are in the system text of a fresh dev3 coordinator and of the primary one was migrated to, whatever its saved brief says", async () => {
 			setOwnHarnessEnabled(true);

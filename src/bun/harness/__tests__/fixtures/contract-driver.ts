@@ -1968,6 +1968,39 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { turns, jobs, compacted: { outcome: compacted.result.outcome, asked: compacted.requests.map((r) => r.raw.join("\n")).join("\n") }, stampsWithReminder: sizes, shown: JSON.stringify((await readHarnessTranscript(sessionDir, "ignored")).messages) };
 	},
 
+	/** The hint to hand the digging to a subagent, on real requests: each read or command of the script returns some 9k tokens. */
+	async "delegation-hint"() {
+		type Step = { calls: { name: string; args: unknown }[] } | { text: string } | { status: number };
+		let script: Step[] = [];
+		const provider = startFakeOpenAI({ bashReply: async () => script.shift() ?? { text: "UNSCRIPTED" } });
+		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(provider.baseUrl));
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry: { baseDelayMs: 1 } }));
+		writeFileSync(join(worktree, "dig.txt"), "one two three four five six seven eight nine ten\n".repeat(900));
+		const read: Step = { calls: [{ name: "read", args: { path: "dig.txt" } }] };
+		const shell = (command: string): Step => ({ calls: [{ name: "bash", args: { command } }] });
+		const child: Step = { calls: [{ name: "subagent", args: { task: "look", label: "child 0", role: "scout" } }] };
+		const done: Step = { text: "All done." };
+		const worker = spawnWorker();
+		const turns: Record<string, { outcome: string; left: number; lines: string[]; raw: string[][]; system: string; schema: string }[]> = {};
+		const turn = async (sessionId: string, steps: Step[], extra: Partial<HarnessTurnRequest> = {}) => {
+			script = steps;
+			const from = provider.requests.length;
+			const { result } = await observe(worker, request({ sessionId, prompt: `${sessionId} spawn fake-text`, ...extra }));
+			const sent = provider.requests.slice(from).filter((r) => r.model === "fake-bash");
+			(turns[sessionId] ??= []).push({ outcome: result.outcome, left: script.length, lines: sent.map((r) => r.meters[r.meters.length - 1]), raw: sent.map((r) => r.raw), system: sent[0].system, schema: sent[0].schema });
+		};
+		await turn("digs", [read, read, shell("cd . && grep -n one dig.txt | head -900"), read, done]);
+		await turn("digs", [read, read, read, done]);
+		await turn("below", [read, read, done]);
+		await turn("builds", [...Array.from({ length: 4 }, () => shell("echo built; seq 1 6000")), done]);
+		await turn("delegated", [child, read, read, read, done]);
+		await turn("retried", [read, read, read, { status: 503 }, read, done]);
+		await turn("child", [read, read, read, done], { subagent: { role: "worker" } });
+		await worker.terminate();
+		provider.stop();
+		return { turns, shown: JSON.stringify((await readHarnessTranscript(sessionDir, "digs")).messages) };
+	},
+
 	/** H10a: the model lists its context, replaces an old tool result, is refused a stacked edit, then drops a whole exchange. */
 	async "context-edit"() {
 		const worker = spawnWorker();

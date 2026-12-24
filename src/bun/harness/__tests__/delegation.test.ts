@@ -1,0 +1,41 @@
+import { describe, expect, it } from "vitest";
+import { countModel } from "../context-tokens";
+import { DIGGING_THRESHOLD, delegationDue, diggingOf, readsOnly } from "../delegation";
+import { STAMP_ENTRY_TYPE, stampOf } from "../meter";
+
+type Entry = Parameters<typeof diggingOf>[0][number];
+const TURN = 1_000;
+const stamp = (delegate?: string, turnAt = TURN): Entry => ({ type: "custom", customType: STAMP_ENTRY_TYPE, data: { text: "time", day: "2026-12-24", turnAt, ...(delegate ? { delegate } : {}) } });
+const reply = (name: string, args: unknown = {}, stopReason = "toolUse"): Entry => ({ type: "message", message: { role: "assistant", stopReason, content: [{ type: "toolCall", id: "c", name, arguments: args }] } });
+const result = (words = 1_000): Entry => ({ type: "message", message: { role: "toolResult", toolCallId: "c", content: [{ type: "text", text: "word ".repeat(words) }] } });
+const dig = (...branch: Entry[]) => diggingOf(branch, TURN, stampOf, countModel(null));
+
+describe("whether a command only looks things up", () => {
+	it.each(["rg -n 'a|b; c' src", "cd /x && FOO=1 git log --oneline", "git -C /x show HEAD", "for f in *.md; do cat $f; done", "GH_TOKEN=x gh pr view 1", "sed -n 1,20p a.ts", "/usr/bin/grep x y", "rtk grep x", "dev3 conversations search x"])("counts %s", (command) => {
+		expect(readsOnly(command)).toBe(true);
+	});
+
+	it.each(["bun run test | tail -50", "git push", "git commit -m x", "dev3 peek seq:1", "echo cat", "python3 build.py", ""])("does not count %s", (command) => {
+		expect(readsOnly(command)).toBe(false);
+	});
+});
+
+describe("this turn's digging", () => {
+	it("adds up search and read results alone, and nothing of an earlier turn", () => {
+		const one = dig(stamp(), reply("read"), result()).tokens;
+		expect(one).toBeGreaterThan(900);
+		expect(dig(stamp(undefined, 5), reply("read"), result(), stamp(), reply("bash", { command: "rg x" }), result(), stamp(), reply("bash", { command: "bun run build" }), result(), stamp(), reply("edit"), result()).tokens).toBe(one);
+		expect(dig(stamp(undefined, 5), reply("read"), result()).tokens).toBe(0);
+	});
+
+	it("knows a subagent was asked for, and a hint only once its call was answered", () => {
+		expect(dig(stamp(), reply("subagent"))).toMatchObject({ delegated: true, hinted: false });
+		expect(dig(stamp("H"), reply("read", {}, "error"))).toMatchObject({ hinted: false });
+		expect(dig(stamp("H"), reply("read", {}, "error"), stamp("H"), reply("read"), stamp())).toMatchObject({ hinted: true });
+	});
+
+	it("is due at the threshold, once, and never after a subagent", () => {
+		const at = { tokens: DIGGING_THRESHOLD, delegated: false, hinted: false };
+		expect([at, { ...at, tokens: DIGGING_THRESHOLD - 1 }, { ...at, delegated: true }, { ...at, hinted: true }].map(delegationDue)).toEqual([true, false, false, false]);
+	});
+});

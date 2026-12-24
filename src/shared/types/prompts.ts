@@ -77,6 +77,13 @@ P0 highest, P1, P2 important, P3 normal or unset, P4 lowest: re-read each pass. 
 - Priority and task type are the user's call. Priority permits no start, push, merge, deploy or skipped gate or hold.`;
 
 /**
+ * Only in the system text of a dev3 Agent coordinator (`src/bun/harness-turn-context.ts`): a terminal one has other
+ * tools, so its brief never names this one. See decisions/2026/12/24/delegate-digging-to-subagents.md.
+ */
+export const COORDINATOR_DIGGING_RULES = `== DIGGING ==
+Logs, code digging and audits always go to a subagent, which brings back the answer with its evidence. You keep decisions, one-command checks and the reply. A subagent only informs you: changes and needed reviews stay tasks.`;
+
+/**
  * Preamble the Coordinator task-type preset injects into a new task's
  * description. Deliberately NOT an i18n string: every rule here was written in
  * English after a real coordinator got it wrong, an agent reads it rather than a
