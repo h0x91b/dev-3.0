@@ -16,7 +16,7 @@ import * as zlib from "node:zlib";
 import { runInNewContext } from "node:vm";
 import { setFlagsFromString } from "node:v8";
 import { closeOpenAICodexWebSocketSessions, resetOpenAICodexWebSocketDebugStats } from "@earendil-works/pi-ai/api/openai-codex-responses";
-import { vi } from "vitest";
+import { beforeAll, vi } from "vitest";
 
 interface Thread {
 	id: number;
@@ -290,6 +290,13 @@ export async function runScenarioInMemory(scenario: string, refused: string[] = 
 	} finally {
 		rmSync(workDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 	}
+}
+
+/** Runs `scenarios` one after another before the file's tests, so that they load pi once, and hands out what each observed. */
+export function scenariosInMemory<const Scenario extends string>(scenarios: readonly Scenario[]): <T>(scenario: Scenario) => T {
+	const observed = new Map<Scenario, unknown>();
+	for (const scenario of scenarios) beforeAll(async () => void observed.set(scenario, await runScenarioInMemory(scenario)), IN_MEMORY_LIMIT_MS);
+	return <T>(scenario: Scenario) => observed.get(scenario) as T;
 }
 
 /** Runs the scenarios of `subagent-async-host.ts` that need no dead process. */

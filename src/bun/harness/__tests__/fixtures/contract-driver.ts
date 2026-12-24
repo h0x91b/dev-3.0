@@ -2783,8 +2783,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			agentMessages: await variant("afold-agents", "none", [], "afold-span", false, [1, 2, 3].map(agentMessage)),
 			agentMessagesNotes: await variant("afold-agents-notes", "none", [], "afold-span", true, [1, 2, 3].map(agentMessage)),
 		};
-		// A late answer to the stopped summary request must not land: wait out the fake's hold, then count again.
-		await Bun.sleep(FAKE_SLOW_MS + 500);
+		// A late answer to the stopped summary request must not land: let the fake send it, then count again.
+		fake.releaseHeld();
+		await Bun.sleep(300);
 		const late = { compactions: entries("afold-inflight").filter((entry) => entry.type === "compaction").length, entries: entries("afold-inflight").length };
 		await worker.terminate();
 		writeFileSync(join(agentDir, "settings.json"), "{}");
