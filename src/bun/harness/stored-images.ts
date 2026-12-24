@@ -26,7 +26,7 @@ export interface StoredImage {
 }
 
 type Block = { type?: string; data?: unknown; mimeType?: unknown; [STORED_IMAGE_KEY]?: unknown };
-type Holder = { content?: unknown };
+type Holder = { content?: unknown; details?: unknown };
 type Entry = { type?: string; message?: Holder; replacement?: Holder | null; content?: unknown };
 
 const FILE_NAME = /^[0-9a-f]{64}$/;
@@ -109,8 +109,15 @@ function mapBlocks<T extends Entry>(entry: T, each: (block: Block) => unknown): 
 	return entry.type === "custom_message" ? inside(entry) : entry;
 }
 
-/** What goes into the session file: the entry without its images' bytes, once those are safely in files. */
-export const withImagesStored = <T extends Entry>(dir: string, entry: T): T => mapBlocks(entry, (block) => storeBlock(dir, block));
+/** A context edit's result without its plan: pi writes each edit of it as an entry of its own, and no reader opens this copy. */
+function withoutDrafts<T extends Entry>(entry: T): T {
+	const details = entry.type === "message" ? (entry.message?.details as { drafts?: unknown } | undefined) : undefined;
+	// Still a list: the meter knows an accepted edit by it.
+	return Array.isArray(details?.drafts) && details.drafts.length > 0 ? { ...entry, message: { ...entry.message, details: { ...details, drafts: [] } } } : entry;
+}
+
+/** What goes into the session file: the entry without its images' bytes, once those are safely in files, and without copies. */
+const storedForm = <T extends Entry>(dir: string, entry: T): T => withoutDrafts(mapBlocks(entry, (block) => storeBlock(dir, block)));
 
 function lazyImage(dir: string, block: Block): unknown {
 	const image = storedImageOf(block);
@@ -143,9 +150,9 @@ export function keepImagesBeside(manager: unknown, dir: string): void {
 	session._persist = function (this: Session, entry) {
 		// The first write of a new session takes every entry so far, not only this one.
 		const whole = this.fileEntries;
-		if (!(this as unknown as { flushed: boolean }).flushed) this.fileEntries = whole.map((each) => withImagesStored(dir, each));
+		if (!(this as unknown as { flushed: boolean }).flushed) this.fileEntries = whole.map((each) => storedForm(dir, each));
 		try {
-			persist.call(this, withImagesStored(dir, entry));
+			persist.call(this, storedForm(dir, entry));
 		} finally {
 			this.fileEntries = whole;
 		}
@@ -153,7 +160,8 @@ export function keepImagesBeside(manager: unknown, dir: string): void {
 }
 
 const NEWLINE = 0x0a;
-const INLINE_IMAGE = Buffer.from('"type":"image"');
+/** A line without either holds nothing to take out. */
+const TAKEN_OUT = [Buffer.from('"type":"image"'), Buffer.from('"drafts":[{')];
 /** How much is copied before the worker's heartbeat gets a turn. */
 const BREATH_BYTES = 16 * 1024 * 1024;
 const breathe = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -163,18 +171,19 @@ function writeAll(fd: number, bytes: Buffer): void {
 }
 
 /**
- * Moves the images an older dev3 left inside a session into files, the first time a turn opens it. Every other line
+ * Moves the images an older dev3 left inside a session into files, and drops its copies of context edits, the first
+ * time a turn opens it. Every other line
  * keeps its bytes. The new file replaces the old one in one rename, so a crash or a full disk leaves the old one
  * whole. Hold the task's run lock, and call it before anything is appended. Returns whether the file changed.
  */
-export async function moveInlineImages(manager: unknown, dir: string): Promise<boolean> {
+export async function slimStoredSession(manager: unknown, dir: string): Promise<boolean> {
 	const session = manager as Session & { getSessionFile(): string | undefined };
 	const file = session.getSessionFile();
 	if (!file) return false;
 	const moved = new Map<string, Entry>();
 	for (const entry of session.fileEntries as (Entry & { id?: string })[]) {
 		// A block that is read from its file already must not be loaded just to be looked at.
-		const stored = mapBlocks(entry, (block) => (block?.type === "image" && Object.getOwnPropertyDescriptor(block, "data")?.get ? block : storeBlock(dir, block)));
+		const stored = withoutDrafts(mapBlocks(entry, (block) => (block?.type === "image" && Object.getOwnPropertyDescriptor(block, "data")?.get ? block : storeBlock(dir, block))));
 		if (stored === entry || !entry.id) continue;
 		moved.set(entry.id, stored);
 		await breathe();
@@ -191,7 +200,7 @@ export async function moveInlineImages(manager: unknown, dir: string): Promise<b
 				const newline = old.indexOf(NEWLINE, start);
 				const end = newline < 0 ? old.length : newline;
 				const line = old.subarray(start, end);
-				if (line.includes(INLINE_IMAGE)) {
+				if (TAKEN_OUT.some((mark) => line.includes(mark))) {
 					const stored = moved.get((JSON.parse(line.toString("utf8")) as { id?: string }).id ?? "");
 					if (stored) {
 						writeAll(fd, old.subarray(copied, start));
@@ -210,7 +219,7 @@ export async function moveInlineImages(manager: unknown, dir: string): Promise<b
 		} finally {
 			closeSync(fd);
 		}
-		if (statSync(file).size !== old.length) throw new Error("The session grew while its images were moved");
+		if (statSync(file).size !== old.length) throw new Error("The session grew while it was rewritten");
 		renameSync(temp, file);
 		return true;
 	} catch {
