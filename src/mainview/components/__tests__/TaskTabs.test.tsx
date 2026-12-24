@@ -970,6 +970,20 @@ describe("one row for chats and tmux windows", () => {
 		await waitFor(() => expect(terminal.props?.activeWindowId).toBe("@2"));
 	});
 
+	it("forgets the active window when the row goes away", async () => {
+		follow();
+		windowsAre(two());
+		const view = mount(migrated);
+		await waitFor(() => expect(terminal.props?.activeWindowId).toBe("@1"));
+		view.rerender(
+			<I18nProvider>
+				<TaskWorkspacePane {...ids} tasks={[{ ...task, harnessChats: undefined }]} projects={[]} navigate={vi.fn()} dispatch={vi.fn()} inlineDiffRequest={null} onCloseInlineDiff={vi.fn()} />
+			</I18nProvider>,
+		);
+		await waitFor(() => expect(terminal.props?.activeWindowId).toBeNull());
+		expect(row()).toBeNull();
+	});
+
 	it("moves focus over every tab with the arrows and acts on window tabs only", async () => {
 		const user = userEvent.setup();
 		follow();

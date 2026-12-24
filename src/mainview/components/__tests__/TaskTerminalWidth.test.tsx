@@ -6,7 +6,7 @@ import { I18nProvider } from "../../i18n";
 import { api } from "../../rpc";
 import { syncGlobalSettingsCache } from "../../global-settings-cache";
 import { notifyTmuxWindowsChanged } from "../../terminal-window-nav";
-import { _resetTerminalWidthForTests, lastKnownSideBySide, limitedSheetWidth, NO_CHROME, rememberSideBySide } from "../../terminal-width";
+import { _resetTerminalWidthForTests, lastKnownSideBySide, limitedSheetWidth, NO_CHROME, rememberCellWidth, rememberSideBySide } from "../../terminal-width";
 import { runPaneAction } from "../../pane-state-bus";
 import { createSplitTree, serializeSplitTree, splitPane, type SplitOrientation } from "../../../shared/split-tree";
 import type { Project, Task, TmuxWindowEntry } from "../../../shared/types";
@@ -190,6 +190,18 @@ describe("TaskTerminal line-length limit (tmux)", () => {
 		expect(sheet().style.maxWidth).toBe("");
 		expect(slot).toBeEmptyDOMElement();
 		expect(view.mounts).toBe(1);
+		slot.remove();
+	});
+
+	it("offers no button in the row's slot before the terminal has a session", async () => {
+		rememberCellWidth(8);
+		vi.mocked(api.request.getPtyUrl).mockReturnValue(new Promise(() => {}));
+		const slot = document.body.appendChild(document.createElement("div"));
+		renderTask("tmux", { workspaceTabs: true, toolbarSlot: slot });
+		await screen.findByTestId("terminal-width-area");
+		// The limit already applies, so only the missing session holds the button back.
+		await waitFor(() => expect(sheet().style.maxWidth).toBe(LIMIT_PX));
+		expect(slot).toBeEmptyDOMElement();
 		slot.remove();
 	});
 

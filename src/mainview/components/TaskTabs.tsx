@@ -103,7 +103,11 @@ export function TaskTabs({ task, chats = [], chatId, primary, ended, reopened, d
 	const chatTabs = primary ? [...numbered.filter(({ id }) => id === primary.id), ...numbered.filter(({ id }) => id !== primary.id)] : numbered;
 
 	const activeWindowId = tmux.active?.windowId;
-	useEffect(() => { onActiveWindow(activeWindowId ?? null); }, [onActiveWindow, activeWindowId]);
+	useEffect(() => {
+		onActiveWindow(activeWindowId ?? null);
+		// The workspace outlives this row: the next task must not start with this one's window.
+		return () => onActiveWindow(null);
+	}, [onActiveWindow, activeWindowId]);
 	const strip = useWindowTabStrip({
 		taskId: task.id,
 		windows,
