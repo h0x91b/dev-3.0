@@ -148,8 +148,23 @@ function chat(scenario: string, script: Script, options: Options = {}) {
 	};
 }
 
-const wait = (ms: number, reply: Reply) => async () => { await Bun.sleep(ms); return reply; };
 const nap = (seconds: number) => `sleep ${seconds}`;
+
+/** Limits that pass when the test says so, not by the clock: a loaded machine reaches short real ones before the test has looked. In memory only. */
+function limitsByHand(...lengths: number[]) {
+	const { setTimeout: set, clearTimeout: clear } = globalThis;
+	const waiting = new Map<NodeJS.Timeout, () => void>();
+	globalThis.setTimeout = Object.assign((run: () => void, ms?: number, ...rest: unknown[]) => {
+		const timer = set(run, ms, ...rest) as unknown as NodeJS.Timeout;
+		if (ms !== undefined && lengths.includes(ms)) waiting.set(timer, run);
+		return timer;
+	}, set) as typeof setTimeout;
+	globalThis.clearTimeout = ((timer: NodeJS.Timeout) => { waiting.delete(timer); clear(timer); }) as typeof clearTimeout;
+	return {
+		pass: () => { for (const [timer, run] of [...waiting]) { waiting.delete(timer); clear(timer); run(); } },
+		restore: () => { Object.assign(globalThis, { setTimeout: set, clearTimeout: clear }); },
+	};
+}
 
 const live: Record<string, () => Promise<unknown>> = {
 	/** Five children of different lengths and one that fails; the parent works on beside them, ends, and is woken for the rest. */
@@ -311,7 +326,8 @@ const live: Record<string, () => Promise<unknown>> = {
 
 	/** Two chats of one task: neither hears the other's children, and stopping one leaves the other's at work. */
 	async isolation() {
-		const script = (name: string): Script => ({ parent: (step) => (step === 0 ? spawn(name, ["a"]) : { text: "waiting" }), child: () => (name === "main" ? nap(30) : wait(1_500, { text: "done" })()) });
+		const release = Promise.withResolvers<void>();
+		const script = (name: string): Script => ({ parent: (step) => (step === 0 ? spawn(name, ["a"]) : { text: "waiting" }), child: async () => (name === "main" ? nap(30) : (await release.promise, { text: "done" })) });
 		const main = chat("main", script("main"), { id: "isolated" });
 		const extra = chat("extra", script("extra"), { id: harnessConversationKey("isolated", "second") });
 		await Promise.all([main.send(), extra.send()]);
@@ -321,6 +337,7 @@ const live: Record<string, () => Promise<unknown>> = {
 		main.stop();
 		await main.idle(1);
 		const left = (await extra.view()).subagents?.active.length;
+		release.resolve();
 		await until("extra heard", () => extra.stored().length === 1);
 		await extra.idle(2);
 		return { left, main: main.stored(), extra: extra.stored(), dirs: main.dir !== extra.dir };
@@ -328,6 +345,8 @@ const live: Record<string, () => Promise<unknown>> = {
 
 	/** An app update asked for while an idle parent's child waits for the user, and one hangs: both are bounded. */
 	async update() {
+		const [confirmMs, idleMs] = [3_600_001, 3_600_002];
+		const limits = limitsByHand(confirmMs, idleMs);
 		const it = chat("update", {
 			parent: (step) => (step === 0 ? spawn("update", ["asks", "hangs"]) : { text: "waiting" }),
 			child: async (name, step) => {
@@ -335,7 +354,7 @@ const live: Record<string, () => Promise<unknown>> = {
 				await Bun.sleep(60_000);
 				return null;
 			},
-		}, { ask: true, liveConfirmMs: 1_500, limits: { idleMs: 2_500, abortGraceMs: 500 } });
+		}, { ask: true, liveConfirmMs: confirmMs, limits: { idleMs } });
 		await it.send();
 		await until("the child asks", () => it.kinds("approval").some(({ event }) => event.kind === "approval" && event.approval !== null) && it.ends() === 1);
 		const asked = { card: it.card(), active: (await it.view()).subagents?.active.map((child) => `${child.label}:${child.state}`) };
@@ -343,12 +362,15 @@ const live: Record<string, () => Promise<unknown>> = {
 		const performed = Promise.withResolvers<number>();
 		let atRestart: string[] = [];
 		const decision = it.gate.requestRestart({ source: "update", async perform() { atRestart = it.stored(); performed.resolve(since() - at); return { restarting: false }; } });
+		const early = await Promise.race([performed.promise, Bun.sleep(300)]) !== undefined;
+		limits.pass();
 		const restartedAfterMs = await performed.promise;
+		limits.restore();
 		// The update failed: what the children left wakes the parent now, not while the restart waited.
 		await until("told after the failed update", () => it.stored().length === 2);
 		await it.idle(2);
 		return {
-			asked, decision: decision.state, restartedAfterMs, atRestart, stored: it.stored(), ran: existsSync(join(worktree, "asked.txt")),
+			asked, decision: decision.state, early, restartedAfterMs, atRestart, stored: it.stored(), ran: existsSync(join(worktree, "asked.txt")),
 			causes: it.records().flatMap((record) => (record.type === "subagent-ended" ? [`${record.details.label}:${record.details.outcome}:${record.details.stopCause ?? "-"}:${record.details.notRun.length}`] : [])),
 		};
 	},
@@ -464,7 +486,7 @@ const live: Record<string, () => Promise<unknown>> = {
 				if (heard(messages).length && fail) return (fail = false, { status: 400 });
 				return { text: `have ${heard(messages).length}` };
 			},
-			child: wait(300, { text: "done" }),
+			child: async () => (await until("the parent idle", () => it.ends() === 1), { text: "done" }),
 		});
 		await it.send();
 		await until("the woken turn failed", () => it.ends() === 2);
