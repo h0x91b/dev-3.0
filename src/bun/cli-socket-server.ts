@@ -4,6 +4,7 @@ import { socketMetaPathFor } from "../shared/socket-meta";
 import { isCliEndpointHandle } from "../shared/cli-endpoint";
 import { setClaudeInboxEndpoint } from "./claude-inbox";
 import { DEV3_HOME } from "./paths";
+import { runAsCliCall } from "./agent-requests";
 import { logCodeError } from "./handler-code-errors";
 import { cliTransportFor, startCliListener } from "./cli-listener";
 import { agentHandlers } from "./cli-socket/agent-commands";
@@ -104,7 +105,7 @@ export async function handleRequest(req: CliRequest, signal?: AbortSignal): Prom
 	}
 
 	try {
-		const result = await handler(await withQualifiedTaskRef(req.params), { signal });
+		const result = await runAsCliCall(signal, async () => handler(await withQualifiedTaskRef(req.params), { signal }));
 		return { id: req.id, ok: true, data: result };
 	} catch (err) {
 		logCodeError(req.method, err);

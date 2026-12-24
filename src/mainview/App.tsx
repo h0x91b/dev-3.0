@@ -449,9 +449,9 @@ function App() {
 	// Queued but not drawn: while the user's typing is what keeps them off screen,
 	// the heartbeat tells the host, which then keeps their auto-approval from firing.
 	useEffect(() => {
-		queuedAgentRequests.requests = agentRequests.filter((request) => request !== agentRequestOnScreen).map((request) => request.requestId);
+		queuedAgentRequests.ids = agentRequests.filter((request) => request !== agentRequestOnScreen).map((request) => request.requestId);
 	}, [agentRequests, agentRequestOnScreen]);
-	useEffect(() => () => { queuedAgentRequests.requests = []; }, []);
+	useEffect(() => () => { queuedAgentRequests.ids = []; }, []);
 
 	// The bun `before-quit` gate asks us to confirm before the app actually quits
 	// (Cmd+Q, menu Quit, dock Quit). We just open the dialog; the real quit

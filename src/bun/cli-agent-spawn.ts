@@ -3,7 +3,7 @@ import { findAgentConfig } from "../shared/agent-live-models";
 import { offeredConfigurations } from "../shared/superseded-models";
 import { ACTIVE_STATUSES, agentLaunchAutoApproveMs, buildTaskDialogSubject, DEFAULT_PRIORITY, getTaskTitle } from "../shared/types";
 import type { SpawnAgentResult } from "../shared/conversation-handoff-model";
-import { createAgentRequest, getAgentRequestState, setAgentRequestLaunchChoice, setAgentLaunchDialog } from "./agent-requests";
+import { createAgentRequest, getAgentRequestState, setAgentRequestLaunchChoice, setAgentLaunchDialog, watchLaunchCaller } from "./agent-requests";
 import { launchRequesterFields, launchRequesterSummary } from "./cli-session-approval";
 import { listAgentAccounts } from "./agent-accounts";
 import { agentAccountKind, isAutoAccountId, isRoutableAccountKind } from "../shared/agent-accounts";
@@ -163,6 +163,7 @@ export async function spawnCliAgent(opts: SpawnOptions): Promise<SpawnOutcome> {
 	const existing = pendingSpawns.get(opts.task.id);
 	if (existing) {
 		if (existing.signature !== signature) throw new Error("Another agent spawn is pending for this task — wait for its answer first.");
+		watchLaunchCaller(opts.task.id);
 		return existing.result;
 	}
 	const result = performSpawn(opts);

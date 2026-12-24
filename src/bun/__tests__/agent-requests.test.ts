@@ -33,6 +33,8 @@ import {
 	forgetHeldAgentRequests,
 	isAgentRequestHeld,
 	AGENT_REQUEST_HOLD_LEASE_MS,
+	AGENT_REQUEST_ABANDON_GRACE_MS,
+	runAsCliCall,
 	_resetAgentRequestsForTests,
 } from "../agent-requests";
 import type { AgentLaunchRequest, TaskDialogSubject } from "../../shared/types";
@@ -124,6 +126,7 @@ describe("auto-approval", () => {
 		});
 
 		expect(autoApproveAt).toBe(Date.now() + 5 * 60_000);
+		markAgentRequestShown(requestId);
 		vi.advanceTimersByTime(5 * 60_000);
 
 		await expect(decision).resolves.toEqual({ approved: true, launch: undefined });
@@ -140,6 +143,7 @@ describe("auto-approval", () => {
 
 		expect(setAgentRequestLaunchChoice(requestId, launch)).toBe(true);
 		expect(setAgentRequestLaunchChoice("nope", { variants: [{ agentId: null, configId: null }] })).toBe(false);
+		markAgentRequestShown(requestId);
 		vi.advanceTimersByTime(60_000);
 
 		await expect(decision).resolves.toEqual({ approved: true, launch });
@@ -296,17 +300,133 @@ describe("the countdown measures time the user was actually given", () => {
 		expect(settled).toBe(true);
 	});
 
-	it("keeps the original deadline for a request no client ever draws, and invents none for a request without a timer", async () => {
-		// A closed window must not be able to stall the requesting agent.
-		const { decision } = createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 });
-		let settled = false;
-		void decision.then(() => { settled = true; });
-		vi.advanceTimersByTime(61_000);
-		await Promise.resolve();
-		expect(settled).toBe(true);
-
+	it("invents no countdown for a request without a timer", () => {
 		const { requestId } = createAgentRequest("launch", "task-2", "proj-1");
 		expect(markAgentRequestShown(requestId)).toBeNull();
+	});
+});
+
+// A launch the user never saw must not run, whatever the clocks say.
+describe("a launch no client has drawn", () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+	});
+
+	it("is not approved when its deadline passes, and counts the full delay from the moment it is shown", async () => {
+		const { requestId, decision } = createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 });
+		let settled = false;
+		void decision.then(() => { settled = true; });
+
+		vi.advanceTimersByTime(10 * 60_000);
+		await Promise.resolve();
+		expect(settled).toBe(false);
+
+		expect(markAgentRequestShown(requestId)! - Date.now()).toBe(60_000);
+		vi.advanceTimersByTime(59_000);
+		await Promise.resolve();
+		expect(settled).toBe(false);
+		vi.advanceTimersByTime(2_000);
+		await expect(decision).resolves.toEqual({ approved: true, launch: undefined });
+	});
+
+	it("is not approved after the page that held it lets go, until it is shown", async () => {
+		const { requestId, decision } = createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 });
+		let settled = false;
+		void decision.then(() => { settled = true; });
+
+		for (let t = 0; t < 2 * 60_000; t += 2_000) {
+			recordHeldAgentRequests("win-a", [requestId]);
+			vi.advanceTimersByTime(2_000);
+		}
+		forgetHeldAgentRequests("win-a");
+		vi.advanceTimersByTime(5 * 60_000);
+		await Promise.resolve();
+		expect(settled).toBe(false);
+	});
+
+	it("waits for its own display while the launch queued ahead of it is shown and auto-approved", async () => {
+		const first = createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 });
+		const second = createAgentRequest("launch", "task-2", "proj-1", { autoApproveAfterMs: 60_000 });
+		let secondSettled = false;
+		void second.decision.then(() => { secondSettled = true; });
+
+		markAgentRequestShown(first.requestId);
+		vi.advanceTimersByTime(61_000);
+		await expect(first.decision).resolves.toEqual({ approved: true, launch: undefined });
+		vi.advanceTimersByTime(10 * 60_000);
+		await Promise.resolve();
+		expect(secondSettled).toBe(false);
+
+		markAgentRequestShown(second.requestId);
+		vi.advanceTimersByTime(61_000);
+		await expect(second.decision).resolves.toEqual({ approved: true, launch: undefined });
+	});
+});
+
+// The CLI that asked is the only reason a request still exists: once nobody waits for the
+// answer, the dialog goes away and no agent is started.
+describe("a launch every waiting CLI has given up on", () => {
+	beforeEach(() => {
+		vi.useFakeTimers();
+	});
+
+	const asCaller = (controller: AbortController) => runAsCliCall(controller.signal, async () =>
+		createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 }));
+
+	it("is withdrawn when its only caller disconnects: removed, pushed to the clients, declined as stale", async () => {
+		const caller = new AbortController();
+		const { requestId, decision } = await asCaller(caller);
+		caller.abort();
+		vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS);
+
+		await expect(decision).resolves.toEqual({ approved: false, stale: true });
+		expect(push).toHaveBeenCalledWith("agentRequestResolved", expect.objectContaining({ requestId, kind: "launch", taskId: "task-1" }));
+		expect(getAgentRequestState("launch", "task-1")).toMatchObject({ state: "answered", approved: false, stale: true });
+		expect(pendingLaunchTarget(requestId)).toBeNull();
+	});
+
+	it("stays while a joined second caller still waits, and goes once that one leaves too", async () => {
+		const first = new AbortController();
+		const second = new AbortController();
+		const { requestId, decision } = await asCaller(first);
+		await asCaller(second);
+		let settled = false;
+		void decision.then(() => { settled = true; });
+
+		first.abort();
+		vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS * 3);
+		await Promise.resolve();
+		expect(settled).toBe(false);
+		expect(pendingLaunchTarget(requestId)).not.toBeNull();
+
+		second.abort();
+		vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS);
+		await expect(decision).resolves.toEqual({ approved: false, stale: true });
+	});
+
+	it("is kept when a retry joins within the grace period after the socket dropped", async () => {
+		const first = new AbortController();
+		const { requestId, decision } = await asCaller(first);
+		let settled = false;
+		void decision.then(() => { settled = true; });
+
+		first.abort();
+		vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS - 1_000);
+		const retry = new AbortController();
+		await asCaller(retry);
+		vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS * 3);
+		await Promise.resolve();
+		expect(settled).toBe(false);
+		expect(pendingLaunchTarget(requestId)).not.toBeNull();
+	});
+
+	it("never withdraws a request an in-process caller waits on", async () => {
+		const caller = new AbortController();
+		const { requestId } = await asCaller(caller);
+		createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 });
+		caller.abort();
+		vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS * 3);
+		expect(pendingLaunchTarget(requestId)).not.toBeNull();
 	});
 });
 
@@ -363,6 +483,7 @@ describe("a request a client holds off screen", () => {
 
 	it("approves as before once the holding page is gone — a closed window cannot stall the agent", async () => {
 		const { requestId, decision } = createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 });
+		markAgentRequestShown(requestId);
 		let settled = false;
 		void decision.then(() => { settled = true; });
 
@@ -375,6 +496,7 @@ describe("a request a client holds off screen", () => {
 
 	it("lets a hold lapse when its page stops beating (frozen, offline)", async () => {
 		const { requestId, decision } = createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 });
+		markAgentRequestShown(requestId);
 		let settled = false;
 		void decision.then(() => { settled = true; });
 
@@ -389,6 +511,7 @@ describe("a request a client holds off screen", () => {
 
 	it("gives a held request one lease to renew when its check ran late after a sleep", async () => {
 		const { requestId, decision } = createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 });
+		markAgentRequestShown(requestId);
 		let settled = false;
 		void decision.then(() => { settled = true; });
 		holdFor("win-a", [requestId], 30_000);

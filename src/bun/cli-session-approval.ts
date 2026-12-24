@@ -3,7 +3,7 @@ import type { ApprovalBatch, ApprovalQueuePosition } from "../shared/approval-ba
 import type { ApprovalReason } from "../shared/approval-reason";
 import { agentLaunchAutoApproveMs, buildTaskDialogSubject, DEFAULT_PRIORITY, getTaskTitle } from "../shared/types";
 import { type ExternalSenderRequester, isExternalSenderRequester } from "../shared/external-senders";
-import { type AgentRequestRequester, createAgentRequest, getAgentRequestState, setAgentLaunchDialog } from "./agent-requests";
+import { type AgentRequestRequester, createAgentRequest, getAgentRequestState, setAgentLaunchDialog, watchLaunchCaller } from "./agent-requests";
 import { getTask } from "./data";
 import { loadSettings } from "./settings";
 import { getPushMessage } from "./rpc-handlers/shared-pure";
@@ -119,6 +119,7 @@ export function perTaskJoiner(conflict: string): <T>(taskId: string, signature: 
 		const existing = pending.get(taskId);
 		if (existing) {
 			if (existing.signature !== signature) return Promise.reject(new Error(conflict));
+			watchLaunchCaller(taskId);
 			return existing.result as Promise<T>;
 		}
 		const result = run();

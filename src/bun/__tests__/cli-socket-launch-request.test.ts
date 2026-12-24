@@ -131,7 +131,7 @@ import * as data from "../data";
 import { moveTask, launchTaskWithAgentChoice, createScratchTask, deleteTask, getPushMessage } from "../rpc-handlers";
 import { deliverLaunchHandoff } from "../agent-launch-handoff";
 import { captureSenderAgent } from "../scheduled-message-author";
-import { resolveAgentRequest, _resetAgentRequestsForTests } from "../agent-requests";
+import { markAgentRequestShown, resolveAgentRequest, _resetAgentRequestsForTests } from "../agent-requests";
 import { loadSettings } from "../settings";
 import { validateLaunchSuggestion } from "../cli-agent-spawn";
 
@@ -929,9 +929,10 @@ describe("task.move — unanswered launch auto-approves", () => {
 			}));
 			await vi.waitFor(() => expect(pushFn).toHaveBeenCalled());
 
-			const payload = pushFn.mock.calls[0][1] as { autoApproveAt: number | null };
+			const payload = pushFn.mock.calls[0][1] as { autoApproveAt: number | null; requestId: string };
 			// The dialog needs the deadline to render a countdown that matches the timer.
 			expect(payload.autoApproveAt).toBeGreaterThan(Date.now());
+			markAgentRequestShown(payload.requestId);
 
 			await vi.advanceTimersByTimeAsync(5 * 60_000);
 			const resp = await respPromise;
@@ -1070,6 +1071,8 @@ describe("launch requests with a suggested agent/config (issue #1911)", () => {
 		}));
 		await vi.waitFor(() => expect(pushFn).toHaveBeenCalled());
 		const payload = pushFn.mock.calls[0]![1] as Record<string, unknown>;
+		// The dialog reached the screen: only a shown launch counts down to its auto-approval.
+		markAgentRequestShown(payload.requestId as string);
 		return { respPromise, payload };
 	}
 

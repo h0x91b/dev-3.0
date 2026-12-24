@@ -44,8 +44,8 @@ export function resetUnsolicitedDialogTurn(ms: number = UNSOLICITED_DIALOG_IDLE_
 	viewerHolds = 0;
 	waiters.clear();
 	syncHostOptionPoll();
-	queuedAgentRequests.requests = [];
-	queuedAgentRequests.batchRows = [];
+	queuedAgentRequests.ids = [];
+	queuedAgentRequests.batchIds = [];
 	idleMs = ms;
 }
 
@@ -93,9 +93,9 @@ function msUntilAnyTurn(now: number): number {
 
 /**
  * Agent launch/secret requests queued on this page but not drawn; `App.tsx` keeps
- * `requests` current, `AgentBatchRequestModal` `batchRows`, the launch rows of batches not on screen.
+ * `ids` current, `AgentBatchRequestModal` `batchIds`, the launch rows of batches not on screen.
  */
-export const queuedAgentRequests: { requests: string[]; batchRows: string[] } = { requests: [], batchRows: [] };
+export const queuedAgentRequests: { ids: string[]; batchIds: string[] } = { ids: [], batchIds: [] };
 
 /**
  * The queued requests this page holds for its user's sake, asked at heartbeat time.
@@ -104,12 +104,12 @@ export const queuedAgentRequests: { requests: string[]; batchRows: string[] } = 
  * Answering that stack counts as being active here, though it opens no turn.
  * A request waiting behind another dialog — one the user may have walked away from —
  * keeps its deadline, so an absent user's launches still approve themselves.
- * A queued request that was never shown is held whatever its age: its CLI times out
- * rather than auto-approve a launch the user never saw.
+ * A queued request that was never shown is held whatever its age, and the host never
+ * auto-approves a launch that was never shown: it is withdrawn once its callers give up.
  */
 export function agentRequestsHeldForInput(now: number = Date.now()): string[] {
 	if (owner !== null && !ownerHoldsQueue) return [];
-	const queued = [...queuedAgentRequests.requests, ...queuedAgentRequests.batchRows];
+	const queued = [...queuedAgentRequests.ids, ...queuedAgentRequests.batchIds];
 	// A viewer holds them whether or not the user is active: a launch must not approve itself unseen behind it.
 	if (owner === null && viewerHolds > 0) return queued;
 	const untilTurn = owner !== null ? msUntilUserIdle(now, { includeAnswers: true }) : msUntilAnyTurn(now);

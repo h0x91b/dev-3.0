@@ -20,7 +20,7 @@ function Probe({ id, enabled = true, waitForQuiet = true, boundedWait = false, b
 /** A stack of agent requests the user answers in place: it holds the queue behind it. */
 function StackProbe({ id }: { id: string }) {
 	const turn = useUnsolicitedDialogTurn(id, true, true);
-	return turn ? <div role="dialog">{id}</div> : null;
+	return turn ? <div role="dialog" data-agent-request-dialog="">{id}</div> : null;
 }
 
 /** A full-screen viewer as the lightbox and the modal artifact viewer hold the turn. */
@@ -393,7 +393,7 @@ describe("ConfirmHost with an agent's dialog", () => {
 		renderHost();
 		ask("Complete #1");
 		ask("Complete #2");
-		queuedAgentRequests.requests = ["launch-1"];
+		queuedAgentRequests.ids = ["launch-1"];
 		act(() => { screen.getByRole("dialog").dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); });
 		expect(agentRequestsHeldForInput()).toEqual(["launch-1"]);
 		advance(UNSOLICITED_DIALOG_IDLE_MS);
@@ -493,8 +493,8 @@ describe("while a full-screen viewer is open", () => {
 	});
 
 	it("keeps queued launch requests from approving themselves unseen, though the user is idle", () => {
-		queuedAgentRequests.requests = ["launch-1"];
-		queuedAgentRequests.batchRows = ["batch-launch-2"];
+		queuedAgentRequests.ids = ["launch-1"];
+		queuedAgentRequests.batchIds = ["batch-launch-2"];
 		const { rerender } = render(<Viewer />);
 		advance(UNSOLICITED_DIALOG_IDLE_MS * 10);
 		expect(agentRequestsHeldForInput()).toEqual(["launch-1", "batch-launch-2"]);
@@ -531,7 +531,7 @@ describe("a launch request while the user keeps working in the app", () => {
 
 	it("keeps the full quiet window for its first 15 s, then opens at the user's first short pause", () => {
 		typeInTerminal();
-		queuedAgentRequests.requests = ["launch"];
+		queuedAgentRequests.ids = ["launch"];
 		render(<Probe id="launch" boundedWait />);
 		// Pauses of 1.5 s: never 15 s of quiet, never the 2 s pause either.
 		keepWorking(1_500, 15_000);
@@ -557,7 +557,7 @@ describe("a launch request while the user keeps working in the app", () => {
 
 	it("stops holding the auto-approval once the bound lets the dialog through", () => {
 		typeInTerminal();
-		queuedAgentRequests.requests = ["launch", "launch-2"];
+		queuedAgentRequests.ids = ["launch", "launch-2"];
 		render(<Probe id={null} />);
 		render(<Probe id="launch" boundedWait enabled={false} />);
 		keepWorking(1_000, LAUNCH_DIALOG_MAX_WAIT_MS - 1_000);
@@ -567,7 +567,7 @@ describe("a launch request while the user keeps working in the app", () => {
 	});
 
 	it("does not shorten anything under a full-screen viewer: the dialog would draw below it", () => {
-		queuedAgentRequests.requests = ["launch"];
+		queuedAgentRequests.ids = ["launch"];
 		const { rerender } = render(<><Viewer /><Probe id="launch" boundedWait /></>);
 		advance(LAUNCH_DIALOG_MAX_WAIT_MS * 2);
 		expect(screen.queryByRole("dialog")).toBeNull();
@@ -636,7 +636,7 @@ describe("a launch request after a held key is released", () => {
 	});
 
 	it("reports the queued launch as held for input during that window, and stops after it", () => {
-		queuedAgentRequests.requests = ["launch"];
+		queuedAgentRequests.ids = ["launch"];
 		holdOption();
 		render(<Probe id="launch" boundedWait />);
 		advance(30_000);
@@ -735,7 +735,7 @@ describe("a launch request after a held key is released", () => {
 
 	it("is kept off past the 45 s cap while Option is held, and opens 15 s after its release", () => {
 		holdOption();
-		queuedAgentRequests.requests = ["launch"];
+		queuedAgentRequests.ids = ["launch"];
 		render(<Probe id="launch" boundedWait />);
 		advance(70_000);
 		expect(screen.queryByRole("dialog")).toBeNull();
@@ -853,7 +853,7 @@ describe("a launch request after a held key is released", () => {
 	});
 
 	it("keeps naming a launch whose dialog cannot open past its 9 minute bound while Option is held", () => {
-		queuedAgentRequests.requests = ["launch"];
+		queuedAgentRequests.ids = ["launch"];
 		holdOption();
 		render(<Probe id="launch" boundedWait enabled={false} />);
 		advance(LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS - 1_000);
@@ -865,8 +865,8 @@ describe("a launch request after a held key is released", () => {
 	});
 
 	it("keeps launches queued behind a secret held past 9 and 9.5 minutes under a stuck Option", () => {
-		queuedAgentRequests.requests = ["secret", "launch"];
-		queuedAgentRequests.batchRows = ["batch-launch"];
+		queuedAgentRequests.ids = ["secret", "launch"];
+		queuedAgentRequests.batchIds = ["batch-launch"];
 		holdOption();
 		render(<Probe id="secret" />);
 		advance(LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS - 1_000);
@@ -878,8 +878,8 @@ describe("a launch request after a held key is released", () => {
 	});
 
 	it("keeps a launch and a batch row queued behind a secret held past 9 and 9.5 minutes under typing every 5 s", () => {
-		queuedAgentRequests.requests = ["secret", "launch"];
-		queuedAgentRequests.batchRows = ["batch-launch"];
+		queuedAgentRequests.ids = ["secret", "launch"];
+		queuedAgentRequests.batchIds = ["batch-launch"];
 		typeInTerminal();
 		render(<Probe id="secret" />);
 		const keepTyping = (ms: number) => { for (let elapsed = 0; elapsed < ms; elapsed += 5_000) { typeInTerminal(); advance(5_000); } };
@@ -893,7 +893,7 @@ describe("a launch request after a held key is released", () => {
 
 	it("keeps every queued launch held after an older launch's 9 minute bound while the user keeps dictating, and lets go once the user is quiet", () => {
 		const startedAt = Date.now();
-		queuedAgentRequests.requests = ["a", "b"];
+		queuedAgentRequests.ids = ["a", "b"];
 		render(<Probe id="a" boundedWait enabled={false} boundFrom={startedAt} />);
 		const dictateUntil = (elapsed: number) => {
 			while (Date.now() - startedAt < elapsed) {
@@ -914,17 +914,17 @@ describe("a launch request after a held key is released", () => {
 	});
 
 	it("keeps naming a launch queued behind a stack the user answers, past its 9 minute bound, while the user keeps clicking in it", () => {
-		queuedAgentRequests.requests = ["launch"];
+		queuedAgentRequests.ids = ["launch"];
 		render(<StackProbe id="stack" />);
 		for (let elapsed = 0; elapsed < LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS + 60_000; elapsed += 5_000) {
-			click();
+			press(screen.getByRole("dialog"));
 			advance(5_000);
 			expect(agentRequestsHeldForInput()).toEqual(["launch"]);
 		}
 	});
 
 	it("keeps naming a launch past its 9 minute bound under a full-screen viewer, which still hides its dialog", () => {
-		queuedAgentRequests.requests = ["launch"];
+		queuedAgentRequests.ids = ["launch"];
 		render(<><Viewer /><Probe id="launch" boundedWait /></>);
 		advance(LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS + 1_000);
 		expect(screen.queryByRole("dialog")).toBeNull();

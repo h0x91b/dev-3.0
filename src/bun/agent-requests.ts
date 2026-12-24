@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { ApprovalBatch } from "../shared/approval-batch";
 import type { AgentLaunchChoice, AgentLaunchRequest, TaskDialogSubject } from "../shared/types";
 import type { PendingApprovalSummary } from "../shared/agent-approval";
@@ -94,6 +95,11 @@ interface PendingAgentRequest {
 	wakeGraceUsed?: boolean;
 	/** Set once a user touched the dialog: the request then only ever gets an explicit answer. */
 	heldByUser?: boolean;
+	/** Launch only: connections of the CLI calls waiting on it; when all have closed the request is withdrawn. */
+	callerSignals?: Set<AbortSignal>;
+	/** A caller with no connection (an in-process one) never gives up. */
+	unwatchedCaller?: boolean;
+	withdrawTimer?: ReturnType<typeof setTimeout>;
 	/** Last agent pick reported by a dialog; used when the timer fires. */
 	launchChoice?: AgentLaunchChoice;
 	/** What the user composed so far in the dialog, unlike `launchChoice` never what the asker suggested. */
@@ -198,6 +204,7 @@ export function createAgentRequest(
 		const existing = pendingByRequestId.get(existingId);
 		if (existing) {
 			log.info("Joining existing agent request", { kind, taskId: taskId.slice(0, 8), requestId: existingId });
+			watchCaller(existing);
 			// A retry joins the original deadline instead of extending it — otherwise
 			// an agent that re-asks every few minutes would postpone the launch forever.
 			return { requestId: existingId, decision: existing.decision, autoApproveAt: existing.autoApproveAt };
@@ -220,6 +227,7 @@ export function createAgentRequest(
 	};
 	pendingByRequestId.set(requestId, entry);
 	requestIdByKey.set(key, requestId);
+	watchCaller(entry);
 
 	if (autoApproveAt !== null) {
 		// The timer lives here, not in the dialog: the requesting CLI is blocked on
@@ -241,9 +249,8 @@ export function createAgentRequest(
  * countdown has to measure time the user was actually given.
  *
  * Only the FIRST display re-arms it: a window that reloads and re-draws the queue
- * must not be able to postpone a launch indefinitely. And a request nobody ever
- * shows keeps its original deadline, so a closed window still cannot stall the
- * requesting agent.
+ * must not be able to postpone a launch indefinitely. A launch nobody ever shows
+ * is never approved at all.
  */
 export function markAgentRequestShown(requestId: string): number | null {
 	const entry = pendingByRequestId.get(requestId);
@@ -266,7 +273,8 @@ export function markAgentRequestShown(requestId: string): number | null {
  * The deadline arrived. A request some live client still holds off screen has not
  * been in front of anybody, so it waits — the display re-arms it in full
  * ({@link markAgentRequestShown}). Once no lease names it (the page closed, froze, or
- * dropped it) the original rule applies again: nobody can stall the agent.
+ * dropped it) the original rule applies again, except that a launch no client ever drew
+ * keeps waiting: the CLI callers that give up withdraw it ({@link watchCaller}).
  */
 function scheduleAutoApproveCheck(entry: PendingAgentRequest, delayMs: number): void {
 	entry.checkDueAt = Date.now() + delayMs;
@@ -279,6 +287,12 @@ function autoApproveWhenUnheld(entry: PendingAgentRequest): void {
 		if (!entry.deadlineDeferred) log.info("Auto-approval waits — a client holds the dialog off screen", { requestId: entry.requestId, kind: entry.kind });
 		entry.deadlineDeferred = true;
 		entry.heldSinceArm = true;
+		scheduleAutoApproveCheck(entry, AGENT_REQUEST_HOLD_RECHECK_MS);
+		return;
+	}
+	// An unseen launch never approves itself: it waits for the display, which restarts the countdown.
+	if (entry.kind === "launch" && entry.shownAt === undefined) {
+		entry.deadlineDeferred = true;
 		scheduleAutoApproveCheck(entry, AGENT_REQUEST_HOLD_RECHECK_MS);
 		return;
 	}
@@ -480,6 +494,46 @@ export function completionAskAbsorbsMergeOffer(taskId: string, now = Date.now())
 	return known.state === "pending" || (known.state === "answered" && known.approved) || declineSettling(taskId, now);
 }
 
+const cliCall = new AsyncLocalStorage<{ signal: AbortSignal | undefined }>();
+
+/** Runs a CLI call's handler: the launch requests it creates or joins learn when its connection closes. */
+export function runAsCliCall<T>(signal: AbortSignal | undefined, fn: () => Promise<T>): Promise<T> {
+	return cliCall.run({ signal }, fn);
+}
+
+/** How long a launch whose callers have all gone is kept: a CLI re-attaching after a dropped socket must still find it. */
+export const AGENT_REQUEST_ABANDON_GRACE_MS = 10_000;
+
+/** Counts the current CLI call as waiting on a launch; once every counted call has closed, the launch is withdrawn. */
+function watchCaller(entry: PendingAgentRequest): void {
+	if (entry.kind !== "launch") return;
+	const signal = cliCall.getStore()?.signal;
+	if (!signal) {
+		entry.unwatchedCaller = true;
+		return;
+	}
+	clearTimeout(entry.withdrawTimer);
+	(entry.callerSignals ??= new Set()).add(signal);
+	if (signal.aborted) withdrawIfAbandoned(entry);
+	else signal.addEventListener("abort", () => withdrawIfAbandoned(entry), { once: true });
+}
+
+/** A retry joined to an operation already asking (so it never calls `createAgentRequest`) is a waiting caller too. */
+export function watchLaunchCaller(taskId: string): void {
+	const requestId = requestIdByKey.get(dedupKey("launch", taskId));
+	const entry = requestId ? pendingByRequestId.get(requestId) : undefined;
+	if (entry) watchCaller(entry);
+}
+
+function withdrawIfAbandoned(entry: PendingAgentRequest): void {
+	if (entry.unwatchedCaller || [...(entry.callerSignals ?? [])].some((signal) => !signal.aborted)) return;
+	clearTimeout(entry.withdrawTimer);
+	entry.withdrawTimer = setTimeout(() => {
+		log.info("Withdrawing agent request — every CLI waiting on it has gone", { requestId: entry.requestId, taskId: entry.taskId.slice(0, 8) });
+		resolveAgentRequest(entry.requestId, { approved: false, stale: true });
+	}, AGENT_REQUEST_ABANDON_GRACE_MS);
+}
+
 /**
  * Join the live request for a task without ever creating one. A CLI re-attaching
  * after a dropped socket must not turn "the app restarted" into a brand-new
@@ -521,6 +575,7 @@ export function resolveAgentRequest(requestId: string, decision: AgentRequestDec
 		...(decision.newWork ? { newWork: true } : {}),
 	});
 	if (entry.autoApproveTimer) clearTimeout(entry.autoApproveTimer);
+	clearTimeout(entry.withdrawTimer);
 	// Set in the same tick as the answer, so no merge poll slips in before the check starts.
 	if (entry.kind === "complete" && !decision.approved && !decision.stale) {
 		declineSettlingByTask.set(entry.taskId, { requestId, until: Date.now() + DECLINE_MERGE_SETTLE_MAX_MS });
@@ -584,6 +639,7 @@ export function voidAgentRequestsForTask(taskId: string): void {
 export function _resetAgentRequestsForTests(): void {
 	for (const entry of pendingByRequestId.values()) {
 		if (entry.autoApproveTimer) clearTimeout(entry.autoApproveTimer);
+		clearTimeout(entry.withdrawTimer);
 	}
 	pendingByRequestId.clear();
 	requestIdByKey.clear();
