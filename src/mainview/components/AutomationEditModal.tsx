@@ -10,6 +10,7 @@ import { useLocale, useT } from "../i18n";
 import HelpSpot from "./HelpSpot";
 import Select from "./Select";
 import { installedAgentsFirst } from "../utils/agentPicker";
+import { offeredConfigurations } from "../../shared/superseded-models";
 import { useFocusTrap } from "../utils/useFocusTrap";
 
 interface AutomationEditModalProps {
@@ -207,7 +208,7 @@ function AutomationEditModal({ project, automation, onClose, onSaved }: Automati
 	}
 
 	const selectedAgent = agents.find((a) => a.id === agentId);
-	const configs = selectedAgent?.configurations ?? [];
+	const configs = selectedAgent ? offeredConfigurations(selectedAgent, { keepConfigIds: [configId] }) : [];
 	const hasDays = mode !== "daily" || byDay.length > 0;
 	const canSave = name.trim().length > 0 && prompt.trim().length > 0 && hasDays && !saving;
 

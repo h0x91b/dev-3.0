@@ -8,6 +8,7 @@ import { LAUNCH_ANNOTATION_MAX_ADDED_CHARS } from "../shared/path-refs";
 import { claudeConfigDirHasSession } from "./agent-transcripts";
 import type { AgentConfiguration, AgentFamily, CodingAgent, LlmProvider, Project, ProtocolMode } from "../shared/types";
 import { DEFAULT_AGENTS, DEPRECATED_DEFAULT_CONFIG_REMAP } from "../shared/types";
+import { isUneditedPreset } from "../shared/shipped-preset";
 import { DEV3_AGENT_ID, withDev3Agent } from "../shared/dev3-agent";
 import { isOwnHarnessEnabled } from "./harness-visibility";
 export { skillInvocationPrefix } from "../shared/types";
@@ -182,6 +183,13 @@ function retiredDefaultFor(agentId: string, configId: string): RetiredPresetDefa
 	return retiredByKey.get(`${agentId}::${configId}`);
 }
 
+/** What dev3 shipped on a preset before moving it to another model without a version bump, which would reset the
+ *  user's edits too. Only a stored row that still matches this in full follows the new default. */
+const RETIRED_SHIPPED_PRESETS: Record<string, Pick<AgentConfiguration, "model" | "groupLabel" | "name">> = {
+	"codex-plan": { model: "gpt-6-sol", groupLabel: "GPT-6 Sol", name: "GPT-6 Sol Plan [High]" },
+	"codex-plan-then-bypass": { model: "gpt-6-sol", groupLabel: "GPT-6 Sol", name: "GPT-6 Sol Plan → Bypass [High]" },
+};
+
 /** Merge stored agents with defaults. Missing defaults are added; stored versions win.
  *  Stored order is preserved (user can drag-reorder agents and configs).
  *  Newly added defaults (agents or configs) are appended at the end so they
@@ -227,6 +235,9 @@ function mergeAgentWithDefault(
 	function mergeConfig(storedCfg: AgentConfiguration): AgentConfiguration {
 		const defCfg = defConfigById.get(storedCfg.id);
 		if (!defCfg) return storedCfg; // user-created config, keep as-is
+
+		const retiredPreset = RETIRED_SHIPPED_PRESETS[storedCfg.id];
+		if (retiredPreset && isUneditedPreset(storedCfg, { ...defCfg, ...retiredPreset })) return defCfg;
 
 		const storedVersion = storedCfg.version ?? 0;
 		const defVersion = defCfg.version ?? 0;

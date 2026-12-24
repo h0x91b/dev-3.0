@@ -1,4 +1,5 @@
 import type { HarnessSubagentRole, RouteProblem, SubagentRoute } from "./harness-subagent-roles";
+import { type HarnessImageGenResult, IMAGE_GEN_TOOL } from "./image-gen";
 import type { ChatHandoff } from "./harness-chats";
 import type { HarnessDiscussion, HarnessDiscussionPart } from "./harness-discussions";
 import type { HarnessMcpProblem } from "./harness-mcp";
@@ -43,6 +44,8 @@ export interface HarnessToolResult {
 	userAborted?: true;
 	/** An `offer_task_message` call's stored offer: its card asks the host for everything it shows. */
 	offerId?: string;
+	/** An `image_gen` call's image, or why there is none. */
+	imageGen?: HarnessImageGenResult;
 }
 
 /**
@@ -57,7 +60,7 @@ export type HarnessToolAbortOutcome = "aborting" | "not-running" | "stale" | "un
 export const SUBAGENT_TOOL = "subagent";
 
 /** The tools a user may abort one call of while the turn goes on. A subagent is not a call: `stopHarnessSubagent` stops it. */
-export const ABORTABLE_TOOLS: ReadonlySet<string> = new Set(["bash"]);
+export const ABORTABLE_TOOLS: ReadonlySet<string> = new Set(["bash", IMAGE_GEN_TOOL]);
 
 /** What a `subagent` call returned at once: the child it started, which goes on without it. */
 export interface HarnessSubagentStart {

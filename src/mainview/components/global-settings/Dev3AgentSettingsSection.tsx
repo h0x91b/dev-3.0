@@ -3,6 +3,7 @@ import { ownHarnessOn } from "../../../shared/own-harness";
 import type { HarnessResponseStyle } from "../../../shared/harness-response-style";
 import type { TFunction } from "../../i18n";
 import { SubagentRoleList } from "../../harness/SubagentRoleList";
+import HarnessImageGenSetting from "./HarnessImageGenSetting";
 import HarnessResponseStyleSetting from "./HarnessResponseStyleSetting";
 import SettingsEntry from "./SettingsEntry";
 import SettingsSection from "./SettingsSection";
@@ -50,6 +51,7 @@ export default function Dev3AgentSettingsSection({
 					/>
 				</div>
 			</SettingsEntry>
+			<HarnessImageGenSetting t={t} />
 		</SettingsSection>
 	);
 }

@@ -110,6 +110,7 @@ import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { clipBoardsWhole } from "../../shared/clip-boards-whole";
 import { boardRecipientKey, forgetBoardBaseline } from "../coordinator-board-baselines";
 import { chatContextChange, chatOfferContext, type ChatOfferContext, OfferContextChangedError, openQuestions } from "./offer-context";
+import type { HarnessImageGenHost } from "./image-gen-tool";
 import type { HarnessOfferHost } from "./offer-tool";
 import type { HarnessTaskWatchHost } from "./task-watch-tool";
 
@@ -562,6 +563,8 @@ export interface ConversationDeps {
 	headSha?: (worktreePath: string) => Promise<string | null>;
 	/** How long a gated batch waits for the user inside its turn; default {@link HARNESS_LIVE_CONFIRM_MS}. */
 	liveConfirmMs?: number;
+	/** Image generation for one conversation; absent: the tool does not exist. */
+	imageGen?: (ids: TaskIds) => HarnessImageGenHost;
 	/** What each turn carries beside its message: the task's env and the harness protocol (H4c). Read per turn. */
 	turnContext?: (ids: TaskIds) => Promise<HarnessTurnContext>;
 	now?: () => number;
@@ -1963,6 +1966,7 @@ export class HarnessConversations {
 				if (!this.turns.has(task.id) && this.subagents.count(task.id) === 0) this.board({ projectId: project.id, taskId: task.id }, (ids) => this.deps.reconcile(ids));
 			},
 			subscription: this.subscription(task),
+			...(this.deps.imageGen && task.worktreePath ? { imageGen: this.deps.imageGen({ projectId: project.id, taskId: task.id }), worktreePath: task.worktreePath } : {}),
 		};
 	}
 
@@ -2968,6 +2972,7 @@ export class HarnessConversations {
 		};
 		const turn = context.then((extra) => runHarnessTaskTurn({
 			...extra,
+			...(this.deps.imageGen ? { imageGen: this.deps.imageGen(ids) } : {}),
 			dev3Home: this.deps.dev3Home,
 			input: entry.input,
 			...(entry.edit ? { unsentEdit: { text: entry.typed ?? prompt, images: entry.images ?? [], pastes: entry.pastes ?? [] } } : {}),

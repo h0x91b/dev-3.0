@@ -45,7 +45,7 @@ function inside(root: string, path: string): boolean {
 }
 
 /** The file `src` names under the worktree as its real path, or null: missing, not a file, or outside once links are resolved. */
-async function worktreeFile(worktreePath: string, src: string): Promise<{ path: string; size: number } | null> {
+export async function worktreeFile(worktreePath: string, src: string): Promise<{ path: string; size: number } | null> {
 	const named = namedPath(worktreePath, src);
 	if (!named) return null;
 	const [root, target] = await Promise.all([realpath(worktreePath), realpath(named)]);

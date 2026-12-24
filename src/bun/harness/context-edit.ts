@@ -144,7 +144,7 @@ class ContextView {
 	readonly queued = new Set<string>();
 
 	readonly model: CountModel;
-	private readonly scales: ReadonlyMap<string, number>;
+	private readonly scales: Counting["scales"];
 
 	/** `held`: entries with a pinned skill's text, which stay until the skill is unloaded. */
 	constructor(entries: readonly ContextProjectedEntry[], pending: readonly ContextDraft[], private readonly held: ReadonlyMap<string, string> = new Map(), counting: Counting = NO_READINGS) {
