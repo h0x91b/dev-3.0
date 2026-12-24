@@ -450,9 +450,6 @@ describe("leftovers never overwrite a hold that started during the release", () 
 	});
 });
 
-// A turn whose text landed but whose Enter was refused leaves agent text in the box,
-// and the user may type a draft behind it. Any Enter dev3 sends would submit that draft,
-// so the turn is stranded: only a prompt-submit hook containing the landed text frees it.
 describe("one release at a time per pane", () => {
 	it("a message whose window ends while another is typing waits, and the pane stays marked as typed into", async () => {
 		let land = (_result: HeldDeliveryResult) => {};
@@ -472,6 +469,9 @@ describe("one release at a time per pane", () => {
 	});
 });
 
+// A turn whose text landed but whose Enter was refused leaves agent text in the box,
+// and the user may type a draft behind it. Any Enter dev3 sends would submit that draft,
+// so the turn is stranded: only a prompt-submit hook containing the landed text frees it.
 describe("a stranded turn is never submitted by dev3", () => {
 	const A = "<dev3-ai-message>first peer report, long enough to match</dev3-ai-message>";
 	const B = "<dev3-ai-message>second peer report, long enough to match</dev3-ai-message>";
