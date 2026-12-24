@@ -525,11 +525,11 @@ export function runWithLaunchCallers<T>(callers: LaunchCallers, run: () => Promi
 /** A call joined to an operation already running (a retry, a re-attach) waits on its request too. */
 export function addCaller(callers: LaunchCallers): void {
 	const signal = cliCall.getStore()?.signal;
+	if (callers.request) clearTimeout(callers.request.withdrawTimer);
 	if (!signal) {
 		callers.unwatched = true;
 		return;
 	}
-	if (callers.request) clearTimeout(callers.request.withdrawTimer);
 	callers.signals.add(signal);
 	if (signal.aborted) withdrawIfAbandoned(callers);
 	else signal.addEventListener("abort", () => withdrawIfAbandoned(callers), { once: true });

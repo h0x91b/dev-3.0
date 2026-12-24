@@ -428,6 +428,16 @@ describe("a launch every waiting CLI has given up on", () => {
 		vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS * 3);
 		expect(pendingLaunchTarget(requestId)).not.toBeNull();
 	});
+
+	it("keeps a request an in-process caller joins during the grace period after the last CLI left", async () => {
+		const caller = new AbortController();
+		const { requestId } = await asCaller(caller);
+		caller.abort();
+		vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS / 2);
+		createAgentRequest("launch", "task-1", "proj-1", { autoApproveAfterMs: 60_000 });
+		vi.advanceTimersByTime(AGENT_REQUEST_ABANDON_GRACE_MS * 3);
+		expect(pendingLaunchTarget(requestId)).not.toBeNull();
+	});
 });
 
 // A page holds a dialog off screen while its user types (or behind another
