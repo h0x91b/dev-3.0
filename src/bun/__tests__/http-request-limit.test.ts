@@ -1,14 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { BUN_DEFAULT_HTTP_REQUEST_LIMIT, HTTP_REQUEST_LIMIT, HTTP_REQUEST_LIMIT_ENV, takeHttpRequestLimit } from "../../shared/http-request-limit";
+import { BUN_DEFAULT_HTTP_REQUEST_LIMIT, HTTP_LIMIT_RESTARTED_ENV, HTTP_REQUEST_LIMIT, HTTP_REQUEST_LIMIT_ENV, takeHttpRequestLimit } from "../../shared/http-request-limit";
 import { launchDotEnv, restartPrelude, withRestartPrelude } from "../packaged-http-request-limit";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
 
 describe("takeHttpRequestLimit", () => {
 	it("reports the launch value and takes the variable away from every child", () => {
-		const env: Record<string, string | undefined> = { [HTTP_REQUEST_LIMIT_ENV]: "2048", HOME: "/h" };
+		const env: Record<string, string | undefined> = { [HTTP_REQUEST_LIMIT_ENV]: "2048", [HTTP_LIMIT_RESTARTED_ENV]: "77", HOME: "/h" };
 		expect(takeHttpRequestLimit(env)).toBe(2048);
 		expect(env).toEqual({ HOME: "/h" });
 	});
@@ -32,7 +32,7 @@ describe("packaged launch", () => {
 
 	function runPrelude(env: Record<string, string>, execve = vi.fn()) {
 		const consoleError = vi.fn();
-		const fake = { env, execve, execPath: "/App/MacOS/bun", argv0: "./bun", argv: ["/App/MacOS/bun", "/App/Resources/main.js"] };
+		const fake = { env, pid: 77, execve, execPath: "/App/MacOS/bun", argv0: "./bun", argv: ["/App/MacOS/bun", "/App/Resources/main.js"] };
 		new Function("process", "console", restartPrelude())(fake, { error: consoleError });
 		return { execve, consoleError };
 	}
@@ -42,8 +42,14 @@ describe("packaged launch", () => {
 		expect(execve).toHaveBeenCalledWith("/App/MacOS/bun", ["./bun", "/App/Resources/main.js"], {
 			HOME: "/h",
 			[HTTP_REQUEST_LIMIT_ENV]: String(HTTP_REQUEST_LIMIT),
+			[HTTP_LIMIT_RESTARTED_ENV]: "77",
 		});
 		expect(runPrelude({ [HTTP_REQUEST_LIMIT_ENV]: String(HTTP_REQUEST_LIMIT) }).execve).not.toHaveBeenCalled();
+	});
+
+	it("never restarts the same process twice, even when the limit did not arrive", () => {
+		expect(runPrelude({ [HTTP_LIMIT_RESTARTED_ENV]: "77" }).execve).not.toHaveBeenCalled();
+		expect(runPrelude({ [HTTP_LIMIT_RESTARTED_ENV]: "12" }).execve).toHaveBeenCalledOnce();
 	});
 
 	it("starts the app anyway when the restart fails", () => {

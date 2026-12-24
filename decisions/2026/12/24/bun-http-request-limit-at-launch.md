@@ -24,7 +24,13 @@ All on Bun 1.4.5, the packaged runtime (macOS arm64; Linux arm64 in a container)
 
 Both entry points call `takeHttpRequestLimit(process.env)` first: it logs the limit and deletes the variable, so agents and their own Bun programs do not inherit it. A `Bun.spawn` without `env` would still pass it on, which `src/bun/spawn.ts` already rules out.
 
+The limit is never a reason not to start. A failed `process.execve` throws (checked on 1.4.5 with a missing file, a refused one and an environment that is too large) and the start goes on with 256; an invalid or missing variable means 256 too. The restart marks its pid in `DEV3_HTTP_LIMIT_RESTARTED`; the pid survives `execve`, so one process restarts at most once, even if a later Bun dropped its variable.
+
 The build proves it: the packaged launcher starts the packaged Bun with a probe as its app, and the build fails unless exactly the limit is open at once. The Windows launch proof also checks the value the real app reports in its ready marker.
+
+## Number
+
+500 chats had at most 392 requests open at once with a limit of 1,024, and exactly 256 with the default. 2,048 leaves room for 1,000 chats, their subagents and long-lived MCP streams; it costs nothing until it is used. Runs at 1,000 chats may refine it.
 
 ## Risks
 
