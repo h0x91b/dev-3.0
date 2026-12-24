@@ -21,11 +21,12 @@ import { type HarnessTurnDeadlines, HarnessAccountWorker, type HarnessWorkerPoli
 import { wrapReminderMessage } from "../../../../shared/agent-message-envelope";
 import { type Dev3Mode, DEV3_MODE_ASK_CHANGES, DEV3_MODE_NEVER_ASK } from "../../../../shared/dev3-agent";
 import { harnessTaskDataDir } from "../../../../shared/project-storage";
+import { HARNESS_UI_BLOCKS_SKILL_CONTENT, HARNESS_UI_BLOCKS_SKILL_NAME } from "../../../../shared/harness-ui-blocks-skill";
 import { worktreeIdentity } from "../../continuation";
 import { appendLedger, readLedger } from "../../ledger";
 import { LOCK_FILE, markDev3HostThread } from "../../lock";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, type HarnessWorkerStats, CONTEXT_MANIFEST_EVENT, CONTEXT_SKILLS_EVENT } from "../../protocol";
-import type { HarnessContextManifest } from "../../../../shared/harness-context";
+import type { HarnessContextItem, HarnessContextManifest } from "../../../../shared/harness-context";
 import { type HarnessContextChange, type HarnessContextChoices, type HarnessSkillChoice, NO_CONTEXT_CHOICES, pendingContextChoices, pendingCount } from "../../../../shared/harness-context-choices";
 import { runHarnessTaskTurn } from "../../run-turn";
 import { harnessSessionId } from "../../ledger";
@@ -2472,6 +2473,95 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			autoOrder: autoEntries.flatMap((entry) => (entry.type === "compaction" ? ["compaction"] : entry.type === "custom_message" ? [entry.customType] : [])),
 			spoofed, budget, stale, gone, branch, stopped: stopped.outcome, resumed,
 		};
+	},
+
+	/**
+	 * The `dev3-ui-blocks` catalog a style with blocks always carries: from the first request, through the agent's edit and
+	 * fold, `/compact`, pi's own compaction, a restart, a model and an account switch, and as the style changes.
+	 */
+	async "ui-blocks-catalog"() {
+		const dir = join(workDir, "harness-skills");
+		const file = join(dir, HARNESS_UI_BLOCKS_SKILL_NAME, "SKILL.md");
+		const install = (content: string) => {
+			mkdirSync(dirname(file), { recursive: true });
+			writeFileSync(file, content);
+		};
+		const older = HARNESS_UI_BLOCKS_SKILL_CONTENT.replace("One or two blocks in a reply is plenty.", "OLDER-WORDS.");
+		install(HARNESS_UI_BLOCKS_SKILL_CONTENT);
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
+		models.providers.second = { ...models.providers.fake, models: [{ id: "fake-skill", contextWindow: 200_000 }] };
+		models.providers.tiny = { ...models.providers.fake, models: [{ id: "fake-skill", contextWindow: 9_000 }] };
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
+		const bash = (label: string, lines = 1) => ({ name: "bash", args: { command: `for i in $(seq 1 ${lines}); do echo ${label}-output-line-$i; done` } });
+		const status = { name: "skill_status", args: { name: HARNESS_UI_BLOCKS_SKILL_NAME } };
+		const list = { name: "context_list", args: { limit: 100 } };
+		const replace = (label: string) => ({ name: "context_edit", args: { edits: [{ id: `$context:${label}`, action: "replace", text: `${label}, read` }] } });
+		let worker = spawnWorker();
+		const turn = async (sessionId: string, prompt: string, script: (typeof fake.skillScript)[number][] = [], overrides: Partial<HarnessTurnRequest> = {}) => {
+			fake.skillScript.splice(0, Number.POSITIVE_INFINITY, ...script);
+			const from = fake.requests.length;
+			const observed = await observe(worker, request({ sessionId, prompt, model: { provider: "fake", id: "fake-skill" }, responseStyle: "balanced", skillPaths: [dir], ...overrides }));
+			const sent = fake.requests.slice(from).filter((r) => r.tools.length > 0);
+			const items = (observed.skills[observed.skills.length - 1] ?? (observed.manifests[0] as HarnessContextManifest | undefined)?.items ?? []) as HarnessContextItem[];
+			return { outcome: observed.result.outcome, tools: observed.toolResults, raw: sent.map((r) => r.raw), listed: items.find((item) => item.name === HARNESS_UI_BLOCKS_SKILL_NAME)?.skill ?? null };
+		};
+		const compact = (sessionId: string, overrides: Partial<HarnessTurnRequest> = {}) => turn(sessionId, "/compact", [], { compact: {}, ...overrides });
+
+		const main = {
+			first: await turn("main", "topic one", [[bash("filler", 200)], [status]]),
+			edit: await turn("main", "clean up", [[list], [replace("filler-output")], [status]]),
+			fold: await turn("main", "fold it", [[list], [{ name: "context_fold", args: { from: "$context:turn · ", to: "$context:turn · ", done: "topic one" } }], [status]]),
+			rich: await turn("main", "richer", [], { responseStyle: "rich" }),
+		};
+		await worker.terminate();
+		worker = spawnWorker();
+		const restarted = await turn("main", "after a restart", [], { responseStyle: "rich" });
+		const otherModel = await turn("main", "another model", [], { model: { provider: "second", id: "fake-skill" } });
+		const otherAccount = await turn("main", "another account", [], { dropReplayBefore: Date.now() });
+		await compact("main");
+		const compacted = await turn("main", "after the compaction", [[status]]);
+		const again = await turn("main", "and on", []);
+
+		const limits = { soft: 0.4, hard: 0.5, models: {} };
+		const auto = await turn("auto", "fill it", [...Array.from({ length: 6 }, () => [bash("flood", 2_400)]), [status]], { contextLimits: limits });
+		const autoOrder = readFileSync(findHarnessSessionFile(sessionDir, "auto") as string, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as { type: string; customType?: string })
+			.flatMap((entry) => (entry.type === "compaction" ? ["compaction"] : entry.type === "custom_message" ? [entry.customType] : []));
+
+		// A style without blocks never adds it; a change of style adds it once and takes nothing out before a cut.
+		const minimal = { responseStyle: "minimal" as const };
+		const styles = {
+			minimal: await turn("styles", "text", [], minimal),
+			balanced: await turn("styles", "blocks now"),
+			back: await turn("styles", "text again", [], minimal),
+			forth: await turn("styles", "blocks again"),
+		};
+		await compact("styles", minimal);
+		const minimalAfter = await turn("styles", "text, compacted", [[status]], minimal);
+
+		// The agent cannot let go of it; the user can, for good, and can hide it.
+		const unloaded = await turn("unload", "try", [[{ name: "skill_unload", args: { name: HARNESS_UI_BLOCKS_SKILL_NAME } }]]);
+		const out: HarnessContextChoices = { ...NO_CONTEXT_CHOICES, skills: { [HARNESS_UI_BLOCKS_SKILL_NAME]: { id: "u1", text: "unloaded", pinned: false } } };
+		const byUser = [await turn("unload", "without it", [], { contextChoices: out })];
+		await compact("unload", { contextChoices: out });
+		byUser.push(await turn("unload", "still without", [[status]], { contextChoices: out }));
+		const hidden = await turn("hidden", "hidden", [], { contextChoices: { ...NO_CONTEXT_CHOICES, hiddenSkills: [HARNESS_UI_BLOCKS_SKILL_NAME] } });
+
+		// A chat from before: no catalog, or an older text the agent read by itself.
+		await turn("before", "old build", [], { responseStyle: undefined });
+		const before = { last: fake.requests[fake.requests.length - 1].raw, next: await turn("before", "new build") };
+		install(older);
+		const oldRead = await turn("read", "old build", [[bash("filler", 200)], [{ name: "read", args: { path: file } }]], minimal);
+		install(HARNESS_UI_BLOCKS_SKILL_CONTENT);
+		const updated = [await turn("read", "new build", [[status], [list], [replace("filler-output")], [status]]), await turn("read", "and on")];
+
+		const foreign = await turn("foreign", "someone's code", [], { foreignCode: true });
+		const tiny = await turn("tiny", "no room", [], { model: { provider: "tiny", id: "fake-skill" } });
+		const from = fake.requests.length;
+		await observe(worker, request({ sessionId: "parent", prompt: "spawn fake-text", model: { provider: "fake", id: "fake-subagent" }, responseStyle: "rich", skillPaths: [dir] }));
+		const spawned = fake.requests.slice(from).map((r) => ({ model: r.model, raw: r.raw }));
+		await worker.terminate();
+		return { main, restarted, otherModel, otherAccount, compacted, again, auto, autoOrder, styles, minimalAfter, unloaded, byUser, hidden, before, oldRead, updated, foreign, tiny, spawned };
 	},
 
 	/** The Context tab's choices on a real worker and a real host: what each one makes the next request carry. */

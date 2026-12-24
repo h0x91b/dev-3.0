@@ -33,6 +33,8 @@ export interface HarnessContextSkill {
 	/** Tokens loading its file adds. */
 	load?: number;
 	pinned?: true;
+	/** dev3 keeps its text here while the response style uses inline UI, until the user takes it out. */
+	always?: true;
 	/** Off this chat's list by the user's choice. */
 	hidden?: true;
 	/** Its own file keeps it from the agent: only `/skill:` or the user's Load brings it in. */
@@ -110,7 +112,7 @@ function parseSkill(value: unknown): HarnessContextSkill | undefined {
 	if (!source || !text) return undefined;
 	const problem = clipText(raw.problem, 200);
 	const sizes = (["present", "after", "load"] as const).flatMap((key) => (count(raw[key]) ? [[key, count(raw[key])]] : []));
-	const flags = (["pinned", "hidden", "userOnly", "gone"] as const).flatMap((key) => (raw[key] === true ? [[key, true]] : []));
+	const flags = (["pinned", "always", "hidden", "userOnly", "gone"] as const).flatMap((key) => (raw[key] === true ? [[key, true]] : []));
 	return { source, text, ...Object.fromEntries([...sizes, ...flags]), ...(problem ? { problem } : {}) };
 }
 

@@ -19,6 +19,23 @@ function taughtClasses(text: string): string[] {
 		.filter((token) => /^[a-z][a-z0-9-]*$/.test(token) && !["dev3", "table", "script", "style", "a", "code", "strong", "href", "http", "https", "mailto", "dev3-ui-blocks"].includes(token));
 }
 
+const section = (name: string) => (name === "Intro" ? HARNESS_UI_BLOCKS_SKILL_CONTENT.split("## ")[0] : HARNESS_UI_BLOCKS_SKILL_CONTENT.split(`## ${name}\n`)[1].split("\n## ")[0]);
+
+/** What the text must still say, by section: the rules of the version with fifteen recipes, one pattern each. */
+const RULES: Record<string, RegExp[]> = {
+	Intro: [/at a glance/, /Reasoning stays prose/, /long, interactive or meant to be kept is a dev3 artifact/, /One or two blocks/],
+	"Fence rules": [
+		/never ``` inside/, /`<script>`, `<style>`, `style=`, `on\*=`, iframes, SVG, forms or buttons/, /never `<img>`, `<video>` or `<audio>`/, /unknown tags keep their text, unknown classes and attributes vanish/,
+		/nothing left, or over ~24 KB, shows as its source/, /`https:` or `http:` only/, /new tab/, /no class, never in a pill/, /host shown after it unless/, /`seq:12`, `pr:7`\), not in `<code>` or links/, /as soon as it closes, a table only when whole/, /matters most first/,
+	],
+	Classes: [/green when plain/, /neutral when plain/, /accent when plain/, /first `<strong>` is its heading/, /`done\|active\|failed\|skipped`/, /scrolls sideways/, /starting with `<span class="dot">/, /right-aligned figure \(on its header too\)/],
+	Media: [
+		/always quoted/, /worktree path .* shown at once/, /until the user clicks Load/, /never say "as you can see"/, /matters in words too/, /Always write `alt`/, /signed or extensionless/, /real type wins/, /form one gallery/, /previous\/next/, /never on their own/,
+		/redirects to another host \(GitHub attachments do\), `http:`, bare IPs, local network names, `data:`, `file:`/, /dev-server page is a link/, /signed link expires: save the file/, /over 4 MB/, /At most 24 files/, /Not inside a link, `summary` or pill/, /`dev3 show-image` or `show-media`/,
+	],
+	Style: [/three or more comparable numbers is an `echarts` chart \(`dev3-charts` skill\)/, /at most four stats/, /six columns or fewer/, /green done\/good, yellow needs attention, red broken, else neutral/, /Never wrap a whole answer/, /repeat in prose/],
+};
+
 describe("what the agent is taught matches what the renderer keeps", () => {
 	it.each(HARNESS_UI_BLOCK_RECIPES.map((recipe) => [recipe.title, recipe.html]))("the %s recipe loses nothing to the allowlist", (_title, html) => {
 		const block = sanitizeBlock(html);
@@ -26,21 +43,39 @@ describe("what the agent is taught matches what the renderer keeps", () => {
 		expect(block.ok && block.stripped).toBe(0);
 	});
 
-	it("every class the cheat sheet names is on the allowlist", () => {
-		const classes = taughtClasses(SKILL_INLINE_UI_BLOCKS_HARNESS);
-		expect(classes.length).toBeGreaterThan(10);
-		for (const name of classes) expect(BLOCK_CLASSES.has(name), name).toBe(true);
+	it("the class list names exactly the allowlist's classes", () => {
+		const named = new Set(taughtClasses(section("Classes").replace("A plain `<table>`", "").replaceAll("`dt`/`dd`", "").replaceAll("`li`", "").replaceAll('`<span class="dot"></span>`', "`dot`")));
+		// `wide` belongs to a group's child, so the Groups section names it, with `pair`.
+		for (const name of taughtClasses("`pair` `wide`")) if (section("Groups").includes(name)) named.add(name);
+		expect([...named].sort()).toEqual([...BLOCK_CLASSES].sort());
 	});
 
-	it("every class the skill's catalog table names is on the allowlist, and the table names them all", () => {
-		const table = HARNESS_UI_BLOCKS_SKILL_CONTENT.split("## Class catalog")[1].split("## Media")[0];
-		const rows = table.split("\n").filter((line) => line.startsWith("| `"));
-		const named = new Set(rows.flatMap((row) => taughtClasses(row.split(" | ")[0])));
-		for (const name of named) expect(BLOCK_CLASSES.has(name), name).toBe(true);
-		for (const name of BLOCK_CLASSES) expect(named.has(name) || table.includes(name), name).toBe(true);
+	it("the tag and attribute lists are the renderer's own", () => {
+		const tags = /^Tags: `([^`]+)`$/m.exec(HARNESS_UI_BLOCKS_SKILL_CONTENT)![1].split(" ");
+		for (const tag of tags.filter((each) => each !== "media")) {
+			const html = /^(caption|thead|tbody|tfoot|tr|t[hd])$/.test(tag) ? `<table><${tag}>x</${tag}></table>` : `<${tag}>x</${tag}>`;
+			const block = sanitizeBlock(tag === "a" ? '<a href="https://x.dev">x</a>' : html);
+			expect(block.ok ? block.stripped : tag === "br", tag).toBe(tag === "br" && !block.ok ? true : 0);
+		}
+		const attributes = `<ol start="2"><li class="done" title="t" aria-label="l" dir="ltr">x</li></ol><table><tr><th scope="col" colspan="2" rowspan="1">x</th></tr></table><progress value="1" max="2"></progress><details open>x</details><a href="https://x.dev">x</a><media src="a.png" alt="a" type="image" />`;
+		expect(sanitizeBlock(attributes)).toMatchObject({ ok: true, stripped: 0 });
+		for (const [, name] of attributes.matchAll(/ ([a-z-]+)(?==| *>)/g)) expect(HARNESS_UI_BLOCKS_SKILL_CONTENT, name).toContain(`\`${name}\``);
 	});
 
-	it("only the harness protocol carries the cheat sheet", () => {
+	it("keeps every rule of the long version, and stays small enough to be in every request", () => {
+		for (const [name, rules] of Object.entries(RULES)) for (const rule of rules) expect(section(name), `${name}: ${rule}`).toMatch(rule);
+		// About 1.8k tokens: each one is paid for on every request of nearly every chat. Cut words before raising it.
+		expect(HARNESS_UI_BLOCKS_SKILL_CONTENT.split(/\n---\n/)[1].trim().length).toBeLessThanOrEqual(6_800);
+	});
+
+	it("the system prompt says dev3 keeps the catalog in the chat, sends nobody to read it, and only Minimal loads it", () => {
+		expect(SKILL_INLINE_UI_BLOCKS_HARNESS).toContain("dev3 itself keeps its text in this conversation");
+		expect(SKILL_INLINE_UI_BLOCKS_HARNESS).not.toMatch(/\b(read|load) the/i);
+		expect(responseStyleInstruction("minimal")).toContain("load the `dev3-ui-blocks` skill before your first");
+		for (const level of ["balanced", "rich"] as const) expect(responseStyleInstruction(level)).not.toContain("dev3-ui-blocks");
+	});
+
+	it("only the harness protocol carries the section", () => {
 		expect(harnessSkillBodyFor("worktree")).toContain(SKILL_INLINE_UI_BLOCKS_HARNESS);
 		expect(harnessSkillBodyFor("shared-folder")).toContain(SKILL_INLINE_UI_BLOCKS_HARNESS);
 	});
@@ -50,22 +85,19 @@ describe("groups: side-by-side sections in one reply", () => {
 	const start = blockCss.indexOf(".dev3-ui.dev3-block .group {");
 	const groupCss = blockCss.slice(start, blockCss.indexOf("/* On a pane wider than prose", start));
 
-	it("the skill teaches when to group and when not, with recipes for options, findings and workstreams", () => {
-		const groups = HARNESS_UI_BLOCKS_SKILL_CONTENT.split("## Groups")[1].split("## Style")[0];
-		expect(groups).toContain("three across on a wide chat pane, two plus one on a medium one");
-		expect(groups).toMatch(/never guess the screen size/);
+	it("the skill teaches when to group and when not", () => {
+		const groups = section("Groups");
+		expect(groups).toContain("fits 3, 2 or 1 across to the pane, in source order: never guess the screen size or repeat content");
+		expect(groups).toMatch(/two or three independent siblings of one kind and similar length \(options, findings, risks, areas, workstreams, states\)/);
+		expect(groups).toMatch(/one `card`, `callout` or `section` wrapping its own heading.*never loose siblings/);
 		expect(groups).toMatch(/Steps, cause and effect.*stays prose/);
-		expect(groups).toMatch(/table, code or a long paragraph goes outside the group/i);
-		const titles = HARNESS_UI_BLOCK_RECIPES.filter((recipe) => recipe.html.startsWith('<div class="group">')).map((recipe) => recipe.title);
-		expect(titles).toEqual(["Grouped options", "Grouped findings", "Grouped workstreams"]);
-		expect(HARNESS_UI_BLOCK_RECIPES.find((recipe) => recipe.title === "Grouped pair")?.html).toMatch(/^<div class="group pair">/);
-		expect(groups).toMatch(/Exactly two .* is `<div class="group pair">`/);
-		expect(HARNESS_UI_BLOCK_RECIPES.find((recipe) => recipe.title === "Grouped pair")?.html).toMatch(/^<div class="group pair">/);
-		expect(groups).toMatch(/Exactly two .* is `<div class="group pair">`/);
+		expect(groups).toMatch(/table, code or a long paragraph goes outside, or in a child with `wide`/i);
+		expect(groups).toMatch(/Four or more: two groups or a table\. One item or a short answer: no group/);
+		expect(groups).toMatch(/Exactly two .*: `<div class="group pair">`.*opening tag, never later/);
+		expect(HARNESS_UI_BLOCK_RECIPES.find((recipe) => recipe.title === "Group")?.html).toMatch(/^<div class="group pair">/);
 	});
 
-	it("the system prompt names the class, and Balanced and Rich ask for groups while Minimal stays text-first", () => {
-		expect(SKILL_INLINE_UI_BLOCKS_HARNESS).toContain("`group` (2–3 related sections side by side");
+	it("Balanced and Rich ask for groups while Minimal stays text-first", () => {
 		for (const level of ["balanced", "rich"] as const) {
 			const text = responseStyleInstruction(level);
 			expect(text).toMatch(/related (but )?independent sections of the same kind/);
@@ -109,7 +141,7 @@ describe("stats: values line up across a visual row", () => {
 	});
 
 	it("the stat row recipe stays a canonical tile row", () => {
-		const html = HARNESS_UI_BLOCK_RECIPES.find((recipe) => recipe.title === "Stat row")!.html;
+		const html = HARNESS_UI_BLOCK_RECIPES.find((recipe) => recipe.title === "Stats")!.html;
 		for (const tile of html.match(/<div class="stat">.*?<\/div>/g)!) {
 			expect(tile.replace(/<span class="stat-(label|value|delta)( (up|down))?">[^<]*<\/span>/g, "")).toBe('<div class="stat"></div>');
 		}

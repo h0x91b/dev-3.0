@@ -304,6 +304,17 @@ describe("ContextPanel, what the next message carries", () => {
 		request.getHarnessConversation.mockResolvedValue({ ...conversation(), composer: { account: null, choice: { accountId: "acc", model: null, thinkingLevel: null } } });
 	});
 
+	it("says dev3 keeps a standing text here, offers no pin for it, and lets the user take it out", async () => {
+		request.getHarnessContext.mockResolvedValue(withSkills(skill("blocks", { source: "dev3", text: "loaded", present: 1_800, load: 1_800, always: true })));
+		renderPanel();
+		await waitFor(() => expect(row("blocks")).toHaveTextContent("always in context"));
+		fireEvent.click(within(row("blocks")).getByRole("button", { expanded: false }));
+		expect(within(row("blocks")).queryByTestId("context-skill-pin")).toBeNull();
+		expect(row("blocks")).toHaveTextContent("while the response style is Balanced or Rich");
+		fireEvent.click(await within(row("blocks")).findByRole("button", { name: "Unload: blocks" }));
+		await waitFor(() => expect(row("blocks")).toHaveTextContent("leaves with your next message"));
+	});
+
 	it("takes a loaded text out with the next message, prices it, and gives it back", async () => {
 		request.getHarnessContext.mockResolvedValue(withSkills(skill("alpha", { text: "loaded", present: 2_000, after: 30_000, load: 1_000 }), skill("beta")));
 		request.getHarnessUsage.mockResolvedValue(usage(150_000));

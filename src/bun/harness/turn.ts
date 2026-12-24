@@ -39,7 +39,7 @@ import { ASK_USER_EXTENSION, type ApprovalDetails, approvalGate, ApprovedCalls, 
 import { type HarnessConfirmAnswer, type HarnessConfirmMessage, type HarnessEvent, type HarnessSteer, type HarnessSpend, type HarnessSystemPart, type HarnessTurnDecision, type HarnessTurnRequest, type HarnessTurnResult, type HarnessTurnUsage, CONTEXT_MANIFEST_EVENT, CONTEXT_MANIFEST_FAILED_EVENT, CONTEXT_SKILLS_EVENT, METER_CUT, STEER_DELIVERED, SUBAGENT_CONFIRM_WAIT } from "./protocol";
 import { UsageMeter } from "./usage-meter";
 import { readSessionHeaderVersion, versionRefusal } from "./versions";
-import { skillLifecycle, SKILLS_EXTENSION, type SkillSessionWriter } from "./skill-lifecycle";
+import { SKILL_RESTORE_TYPE, skillLifecycle, SKILLS_EXTENSION, type SkillSessionWriter } from "./skill-lifecycle";
 import { turnSkills } from "./skill-catalog";
 import { harnessContextFiles, type InstructionSkip, readUserGlobalInstructions, renderUserGlobalInstructions } from "./instruction-files";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
@@ -53,7 +53,8 @@ import { loadProfileSection } from "../user-profile-store";
 import { CANCELLED_TOOL_REASON, ToolCallAborts } from "./tool-abort";
 import type { HarnessSteerInterruptOutcome, HarnessToolAbortOutcome } from "../../shared/harness-conversation";
 import { contextManifest, contextSkillItems } from "./context-manifest";
-import { responseStyleInstruction, responseStyleReminder } from "../../shared/harness-response-style";
+import { responseStyleInstruction, responseStyleReminder, responseStyleUsesBlocks } from "../../shared/harness-response-style";
+import { HARNESS_UI_BLOCKS_SKILL_NAME } from "../../shared/harness-ui-blocks-skill";
 import { holdsProfileRecords, profileReminder } from "../../shared/user-profile";
 import { branchForEdit, SUBAGENT_USAGE_KIND, undoUnsentEdit } from "./edit";
 import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-tool";
@@ -847,7 +848,7 @@ export function startHarnessTurn(
 		const system = systemSections(systemParts);
 		const ledger: RequestLedger = { last: null };
 		// Read on use: the loader resolves the catalog only in `reload` below.
-		const skills = skillLifecycle({ catalog: () => resourceLoader.getSkills().skills, parse: pi.parseFrontmatter, cwd: request.cwd });
+		const skills = skillLifecycle({ always: responseStyleUsesBlocks(request.responseStyle) ? [HARNESS_UI_BLOCKS_SKILL_NAME] : [], catalog: () => resourceLoader.getSkills().skills, parse: pi.parseFrontmatter, cwd: request.cwd });
 		const resourceLoader: InstanceType<PiModule["DefaultResourceLoader"]> = new pi.DefaultResourceLoader({
 			cwd: request.cwd,
 			agentDir,
@@ -1147,7 +1148,14 @@ export function startHarnessTurn(
 		stamped = () => {
 			if ((lastLeaf || request.planned?.crashBoundary) && !steerPendingPoint) checkpointBoundary();
 		};
+		/** dev3's own skill text is on its way into the session: pi stores it after its event, so the next one lists it. */
+		let skillsArrive = false;
 		unsubscribe = session.subscribe((event) => {
+			if (skillsArrive && session) {
+				skillsArrive = false;
+				sendSkills(session);
+			}
+			if (event.type === "message_end" && event.message.role === "custom" && event.message.customType === SKILL_RESTORE_TYPE) skillsArrive = true;
 			if (event.type === "agent_start" && session) sendManifest(session);
 			if (event.type === "agent_end") stepping = false;
 			// pi announces a call before it runs its execute: an Abort in between must still reach it.

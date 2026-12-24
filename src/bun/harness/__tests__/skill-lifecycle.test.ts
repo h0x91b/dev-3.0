@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { isGatedTool, runsOnlyInItsTurn } from "../approvals";
 import { type ContextDraft, type ContextProjectedEntry, listContext, planContextEdits } from "../context-edit";
-import { type CatalogSkill, describeSkill, MAX_PINNED_TOKENS, MAX_SKILL_CHARS, pinnedBudget, planSkillEviction, planSkillRestore, readSkillFile, SKILL_RESTORE_TYPE, skillHistory, skillLifecycle, SKILLS_EXTENSION, type SkillView } from "../skill-lifecycle";
+import { type CatalogSkill, describeSkill, MAX_PINNED_TOKENS, MAX_SKILL_CHARS, pinnedBudget, planSkillEviction, planSkillRestore, presentTokens, readSkillFile, SKILL_CHOICE_TYPE, SKILL_RESTORE_TYPE, skillHistory, skillLifecycle, SKILLS_EXTENSION, type SkillView } from "../skill-lifecycle";
 
 let root = "";
 beforeEach(() => {
@@ -147,6 +147,56 @@ describe("restoring after a cut", () => {
 		const message = planSkillRestore(cut, [alpha], parse, 128_000);
 		expect(message?.details).toEqual({ restored: [], told: ["alpha"] });
 		expect(message?.content).not.toContain("alpha v2");
+	});
+});
+
+describe("a standing skill", () => {
+	const standing = (skill: CatalogSkill): CatalogSkill => ({ ...skill, source: "dev3", always: true });
+	const entryOf = (id: string, message: ReturnType<typeof planSkillRestore>): Entry => ({ id, type: "custom_message", customType: SKILL_RESTORE_TYPE, content: message?.content, details: message?.details });
+	const click = (op: "load" | "unload"): Entry => ({ id: `click-${op}`, type: "custom", customType: SKILL_CHOICE_TYPE, data: { id: op, skill: "alpha", op, pinned: false } });
+
+	it("comes in with nobody loading it, once, and again when a cut takes it", () => {
+		const alpha = standing(write("alpha"));
+		const first = planSkillRestore(view([]), [alpha], parse, 128_000);
+		expect(first?.content).toContain(bodyOf("alpha"));
+		expect(first?.content).not.toContain("cleaned up");
+		const branch = [entryOf("s", first)];
+		expect(planSkillRestore(view(branch), [alpha], parse, 128_000)).toBeNull();
+		expect(planSkillRestore(view(branch, ["s"]), [alpha], parse, 128_000)?.content).toBe(first?.content);
+	});
+
+	it("brings a changed file in at once, where a pinned one is only named", () => {
+		const alpha = standing(write("alpha"));
+		const branch = [entryOf("s", planSkillRestore(view([]), [alpha], parse, 128_000))];
+		write("alpha", bodyOf("alpha", 2));
+		const next = planSkillRestore(view(branch), [alpha], parse, 128_000);
+		expect(next?.content).toContain("alpha v2");
+		expect(planSkillRestore(view([...branch, entryOf("s2", next)]), [alpha], parse, 128_000)).toBeNull();
+	});
+
+	it("stays out once the user unloaded it, until they load it, and no unload of the agent counts", () => {
+		const alpha = standing(write("alpha"));
+		expect(planSkillRestore(view([click("unload")]), [alpha], parse, 128_000)).toBeNull();
+		expect(planSkillRestore(view([click("unload"), click("load")]), [alpha], parse, 128_000)?.details.restored).toHaveLength(1);
+		expect(planSkillRestore(view([unloaded("x", alpha)]), [alpha], parse, 128_000)?.details.restored).toHaveLength(1);
+	});
+
+	it("shares one message with the pins and takes nothing from their budget; each is counted by its own size", () => {
+		const [alpha, beta] = [standing(write("alpha")), write("beta")];
+		const window = (blockOf(beta).tokens + 5) * 10;
+		const message = planSkillRestore(view([loaded("b", beta, true)], ["b"]), [alpha, beta], parse, window);
+		expect(message?.details.restored.map(({ skill }) => skill)).toEqual(["alpha", "beta"]);
+		const shown = view([loaded("b", beta, true), entryOf("s", message)], ["b"]);
+		for (const skill of [alpha, beta]) expect(presentTokens(skillHistory(shown, skill, readSkillFile(skill, parse)))).toBe(blockOf(skill).tokens);
+	});
+
+	it("is only a dev3 skill the agent may use, and never one too big for the window", () => {
+		const alpha = write("alpha");
+		const listed = (skill: CatalogSkill) => skillLifecycle({ catalog: () => [skill], always: ["alpha"], parse, cwd: root }).list({ sessionManager: { getBranch: () => [], buildSessionProjection: () => ({ entries: [] }) } })[0].state;
+		expect(listed({ ...alpha, source: "dev3" })).toMatchObject({ always: true });
+		expect(listed({ ...alpha, source: "global" })).not.toHaveProperty("always");
+		expect(listed({ ...alpha, source: "dev3", disableModelInvocation: true, explicit: true, hiddenHere: true })).not.toHaveProperty("always");
+		expect(planSkillRestore(view([]), [standing(alpha)], parse, 1_000)).toBeNull();
 	});
 });
 
