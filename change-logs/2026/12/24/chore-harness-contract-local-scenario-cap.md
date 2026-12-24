@@ -1,1 +1,1 @@
-Run at most four harness contract scenarios at once on a developer machine instead of three per CPU core, so several agents running the suite no longer freeze it; `DEV3_TEST_CONTRACT_SCENARIOS` overrides the number, and CI is unchanged.
+Runs of the harness contract suite now share the machine: one alone uses up to 1.5 scenarios per CPU core, several at once split that between them, and a swamped machine leaves a quarter of the cores, so agents testing side by side no longer freeze it; `DEV3_TEST_CONTRACT_SCENARIOS` fixes the number.
