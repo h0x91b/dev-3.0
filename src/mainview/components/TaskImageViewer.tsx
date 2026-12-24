@@ -11,7 +11,7 @@ import { isMac, isRemote } from "../utils/platform";
 import { useT } from "../i18n";
 import HelpSpot from "./HelpSpot";
 import { toast } from "../toast";
-import { usePinchZoom, useSharedZoom, stepZoom, IDENTITY, ZOOM_STEP } from "../hooks/usePinchZoom";
+import { usePinchZoom, useSharedZoom, stepZoom, clampTransform, CONTROLS_CLEARANCE, IDENTITY, MAX_SCALE, ZOOM_STEP, type SharedZoom } from "../hooks/usePinchZoom";
 import { useStageZoom } from "../hooks/useStageZoom";
 import ZoomControls from "./ZoomControls";
 import MediaCompareStage, { MediaCompareToolbar, type CompareMarking } from "./MediaCompareStage";
@@ -281,7 +281,11 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	// A/B compare: the item on stage is A; B, the layout, the heard side and the loop live here.
 	const [compare, setCompare] = useState<{ bId: string; layout: CompareLayout; audible: CompareSide; loop: LoopRange | null; muted: boolean } | null>(null);
 	const [compareDurations, setCompareDurations] = useState<{ a: number; b: number } | null>(null);
-	const compareZoom = useSharedZoom();
+	const compareBase = useSharedZoom();
+	const compareZoom = useMemo<SharedZoom>(() => ({
+		...compareBase,
+		clamp: (next, width, height) => clampTransform(next, width, height, MAX_SCALE, { width, height, below: CONTROLS_CLEARANCE }),
+	}), [compareBase]);
 
 	// Keep the active index valid when the image list changes (new arrivals).
 	useEffect(() => {
@@ -532,14 +536,14 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	}, [pendingMoment, fps, returnToDraftFrame, focusStage]);
 	// The first marker opens the aside, which narrows the stage and rescales a fit-width picture under an
 	// unchanged scroll offset. Remember where the marked spot sat on screen so it can be put back there.
-	const markAnchorRef = useRef<{ y: number; screenY: number } | null>(null);
+	const markAnchorRef = useRef<{ x: number; y: number; at: { x: number; y: number } } | null>(null);
 	// The same for a zoomed fitted picture, which is moved by its transform instead of a scroll offset.
 	const zoomAnchorRef = useRef<{ point: { x: number; y: number }; at: { left: number; top: number } } | null>(null);
-	const spotOnScreen = useCallback((y: number) => {
+	const spotOnScreen = useCallback((x: number, y: number) => {
 		const img = imgRef.current;
 		if (!img) return null;
 		const rect = pictureContentRect(img, true);
-		return rect.top + y * rect.height;
+		return { x: rect.left + x * rect.width, y: rect.top + y * rect.height };
 	}, []);
 	useLayoutEffect(() => {
 		const anchor = markAnchorRef.current;
@@ -549,13 +553,15 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 		if (zoomAnchor && commentMode) holdPoint(zoomAnchor.point, zoomAnchor.at);
 		const stage = stageRef.current;
 		if (!anchor || !commentMode || !stage) return;
-		const now = spotOnScreen(anchor.y);
-		if (now !== null) stage.scrollTop += now - anchor.screenY;
+		const now = spotOnScreen(anchor.x, anchor.y);
+		if (!now) return;
+		stage.scrollLeft += now.x - anchor.at.x;
+		stage.scrollTop += now.y - anchor.at.y;
 	}, [commentMode, spotOnScreen, holdPoint]);
 	const addImageMark = useCallback((shape: MarkerShape & { side?: CompareSide }) => {
 		if (!commentMode && fit === "width" && !shape.side) {
-			const screenY = spotOnScreen(shape.y);
-			if (screenY !== null) markAnchorRef.current = { y: shape.y, screenY };
+			const at = spotOnScreen(shape.x, shape.y);
+			if (at) markAnchorRef.current = { x: shape.x, y: shape.y, at };
 		} else if (!commentMode && !shape.side && pictureBox) {
 			zoomAnchorRef.current = { point: { x: shape.x, y: shape.y }, at: { left: pictureBox.left + shape.x * pictureBox.width, top: pictureBox.top + shape.y * pictureBox.height } };
 		}
@@ -836,8 +842,10 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 				if (video && matchesShortcut(e, "media-compare-loop", bare)) { consume(); toggleCompareLoop(); return; }
 			}
 			if (canZoom) {
-				if (matchesShortcut(e, "media-zoom-in", bare)) { consume(); zoomStep(ZOOM_STEP); return; }
-				if (matchesShortcut(e, "media-zoom-out", bare)) { consume(); zoomStep(1 / ZOOM_STEP); return; }
+				// The typed sign too: it sits on other physical keys on the number pad and non-US layouts.
+				const typed = e.ctrlKey || e.metaKey || e.altKey ? "" : e.key;
+				if (typed === "+" || matchesShortcut(e, "media-zoom-in", bare)) { consume(); zoomStep(ZOOM_STEP); return; }
+				if (typed === "-" || matchesShortcut(e, "media-zoom-out", bare)) { consume(); zoomStep(1 / ZOOM_STEP); return; }
 				if (matchesShortcut(e, "media-zoom-reset", bare)) { consume(); zoomStep(null); return; }
 			}
 			const reviewKeys = canComment;
@@ -1461,7 +1469,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 						ref={setStage}
 						onContextMenu={openMenu}
 						style={{ touchAction: isClip ? "manipulation" : fit === "width" ? "pan-x pan-y" : "none" }}
-						className={`absolute inset-0 ${fit === "width" ? `overflow-y-auto p-3 ${zoom.zoomed ? "overflow-x-auto" : "overflow-x-hidden"}` : "overflow-hidden p-4 flex items-center justify-center"}`}
+						className={`absolute inset-0 ${fit === "width" ? `overflow-y-auto p-3 ${zoom.zoomed ? "overflow-x-auto pb-16" : "overflow-x-hidden"}` : "overflow-hidden p-4 flex items-center justify-center"}`}
 					>
 						{isRemoved ? (
 							<div data-testid="viewer-media-removed" className="flex max-w-md flex-col items-center gap-2 text-center text-fg-3">

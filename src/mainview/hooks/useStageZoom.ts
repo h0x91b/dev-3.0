@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { pictureContentRect } from "../review/ImageRegionOverlay";
 import type { StageBox } from "../components/ReviewMarkerLayer";
-import { clampTransform, IDENTITY, MAX_SCALE, MIN_SCALE, useSharedZoom, type SharedZoom, type ZoomTransform } from "./usePinchZoom";
+import { clampTransform, CONTROLS_CLEARANCE, IDENTITY, MAX_SCALE, MIN_SCALE, useSharedZoom, type SharedZoom, type ZoomTransform } from "./usePinchZoom";
 
 interface StageFrame { picture: StageBox; width: number; height: number }
 
@@ -80,7 +80,7 @@ export function useStageZoom(stageRef: RefObject<HTMLElement | null>, imgRef: Re
 		// A long screenshot fits at a small fraction of its size: always allow its real pixels.
 		const max = naturalWidth && fittedWidth > 0 ? Math.max(MAX_SCALE, naturalWidth / fittedWidth) : MAX_SCALE;
 		if (scrolls) return { ...next, scale: Math.min(max, Math.max(MIN_SCALE, next.scale)) };
-		return clampTransform(next, width, height, max, picture);
+		return clampTransform(next, width, height, max, { width: picture?.width ?? width, height: picture?.height ?? height, below: CONTROLS_CLEARANCE });
 	}, [scrolls, naturalWidth]);
 
 	useLayoutEffect(() => {

@@ -12,9 +12,13 @@ default, so most people never got it. In the macOS app a pinch did nothing: WKWe
   fingers, wheel, buttons and keys still zoom; one finger pans only with the point tool.
 - A fit-width picture grows inside its scrolling stage instead of being transformed.
 - + / - / 0 are bare keys: ⌘+ and ⌘- keep scaling the whole app.
-- The maximum is 6x the fitted size, or the picture's real pixels when those are larger.
+- The maximum is 6x the fitted size, or a single picture's real pixels when those are larger. A compared
+  pair stays at 6x, because its two pictures share one zoom.
+- A zoomed picture may move 64px past its bottom edge, so nothing stays under the zoom buttons.
+- The typed + and - work beside the bound keys: the number pad and non-US layouts put them elsewhere.
 
-This replaces the "only in `fit` mode" limit of `2026/07/20/image-viewer-pinch-zoom.md`.
+This replaces the "only in `fit` mode" limit of `2026/07/20/image-viewer-pinch-zoom.md` and the "click
+instead of zoom" trade-off of `2026/12/17/media-annotate-on-by-default.md`.
 
 ## Risks
 A mouse cannot drag-pan while annotating; it pans with the wheel (Shift for sideways).

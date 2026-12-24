@@ -7,6 +7,9 @@ export const ZOOM_STEP = 1.5;
 /** How much closer each double-tap / double-click goes; at the maximum the next one returns to the fitted view. */
 export const DOUBLE_TAP_FACTOR = 2.5;
 
+/** How far past its bottom edge a zoomed picture may move, so nothing stays under the zoom buttons. */
+export const CONTROLS_CLEARANCE = 64;
+
 export interface ZoomTransform {
 	scale: number;
 	/** Translation in px, applied AFTER scaling around the element's centre. */
@@ -20,9 +23,10 @@ export const IDENTITY: ZoomTransform = { scale: 1, x: 0, y: 0 };
  * Clamp a transform: scale into [MIN_SCALE, MAX_SCALE], and translation so the
  * scaled content never drifts past the element edges (transform-origin centre).
  * `rectW`/`rectH` are the on-screen size of the zoomable element; `content` is the
- * unzoomed picture inside it when letterboxed, so panning stops at the picture.
+ * unzoomed picture inside it when letterboxed, so panning stops at the picture,
+ * or `below` px past its bottom edge.
  */
-export function clampTransform(t: ZoomTransform, rectW: number, rectH: number, maxScale = MAX_SCALE, content = { width: rectW, height: rectH }): ZoomTransform {
+export function clampTransform(t: ZoomTransform, rectW: number, rectH: number, maxScale = MAX_SCALE, content: { width: number; height: number; below?: number } = { width: rectW, height: rectH }): ZoomTransform {
 	const scale = Math.min(maxScale, Math.max(MIN_SCALE, t.scale));
 	if (scale <= MIN_SCALE) return { scale, x: 0, y: 0 };
 	const maxX = Math.max(0, (content.width * scale - rectW) / 2);
@@ -30,7 +34,7 @@ export function clampTransform(t: ZoomTransform, rectW: number, rectH: number, m
 	return {
 		scale,
 		x: Math.min(maxX, Math.max(-maxX, t.x)),
-		y: Math.min(maxY, Math.max(-maxY, t.y)),
+		y: Math.min(maxY, Math.max(-maxY - (content.below ?? 0), t.y)),
 	};
 }
 
@@ -134,7 +138,11 @@ export function usePinchZoom(enabled: boolean, shared?: SharedZoom, press: Singl
 	const tRef = useRef(t);
 	tRef.current = t;
 
+	/** Forgets the gesture under way, so it cannot move whatever comes on stage next. */
+	const dropGestureRef = useRef(() => {});
+
 	const reset = useCallback(() => {
+		dropGestureRef.current();
 		zoomRef.current.setAnimated(true);
 		zoomRef.current.setT(IDENTITY);
 	}, []);
@@ -161,6 +169,8 @@ export function usePinchZoom(enabled: boolean, shared?: SharedZoom, press: Singl
 		let lastTap: { x: number; y: number; time: number } | null = null;
 		let gestureScale: number | null = null;
 
+		dropGestureRef.current = () => { pointers.clear(); pinch = pan = tapStart = lastTap = gestureScale = null; multiTouch = false; };
+
 		const centre = () => {
 			const r = node.getBoundingClientRect();
 			return { cx: r.left + r.width / 2, cy: r.top + r.height / 2, w: r.width, h: r.height };
@@ -181,8 +191,15 @@ export function usePinchZoom(enabled: boolean, shared?: SharedZoom, press: Singl
 		/** A finger pans a scrolling surface natively; everything else is panned here. */
 		const pansHere = (e: PointerEvent) => pressRef.current !== "none" && !(zoomRef.current.read && e.pointerType === "touch");
 
+		/** A press on the surface's own scrollbar, which lies outside its client box. */
+		const onScrollbar = (e: PointerEvent) => {
+			if (e.target !== node || node.clientWidth === 0) return false;
+			const r = node.getBoundingClientRect();
+			return e.clientX - r.left >= node.clientWidth || e.clientY - r.top >= node.clientHeight;
+		};
+
 		const onDown = (e: PointerEvent) => {
-			if (!enabledRef.current || e.button > 0) return;
+			if (!enabledRef.current || e.button > 0 || onScrollbar(e)) return;
 			// A captured pointer would take the click away from a marker number or the divider.
 			if (pointers.size === 0 && e.target instanceof Element && e.target.closest("button, [role='slider']")) return;
 			if (pressRef.current === "pan") node.setPointerCapture?.(e.pointerId);
@@ -275,7 +292,9 @@ export function usePinchZoom(enabled: boolean, shared?: SharedZoom, press: Singl
 			e.preventDefault();
 			setAnimated(false);
 			const { scale, x, y } = tRef.current;
-			setT(clamp({ scale, x: x - e.deltaX * unit, y: y - e.deltaY * unit }));
+			// Not every engine turns Shift + wheel into a sideways delta itself.
+			const sideways = e.shiftKey && e.deltaX === 0;
+			setT(clamp({ scale, x: x - (sideways ? e.deltaY : e.deltaX) * unit, y: y - (sideways ? 0 : e.deltaY) * unit }));
 		};
 
 		const onGestureStart = (e: Event) => {
@@ -309,6 +328,7 @@ export function usePinchZoom(enabled: boolean, shared?: SharedZoom, press: Singl
 		node.addEventListener("touchmove", onTouch, { passive: false });
 		return () => {
 			if (nodeRef.current === node) nodeRef.current = null;
+			dropGestureRef.current = () => {};
 			node.removeEventListener("pointerdown", onDown);
 			node.removeEventListener("pointermove", onMove);
 			node.removeEventListener("pointerup", onUp);

@@ -1,7 +1,7 @@
 import { type KeyboardEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { useEscapeKey } from "../hooks/useEscapeKey";
-import { clampTransform, IDENTITY, MAX_SCALE, MIN_SCALE, usePinchZoom, useSharedZoom, zoomAt } from "../hooks/usePinchZoom";
+import { IDENTITY, MAX_SCALE, MIN_SCALE, stepZoom, usePinchZoom, useSharedZoom, ZOOM_STEP } from "../hooks/usePinchZoom";
 import { useT } from "../i18n";
 import { toast } from "../toast";
 import { copyTextToClipboard } from "../utils/clipboard";
@@ -121,7 +121,6 @@ export function AttachmentPreviewHost() {
 	return <AttachmentPreview key={state.opened} items={state.items} initialIndex={state.index} trigger={state.trigger} fallback={state.fallback} resume={state.resume} />;
 }
 
-const ZOOM_STEP = 1.5;
 const ICON_BUTTON = "ghost flex size-8 shrink-0 items-center justify-center rounded-lg p-0 text-fg-2 hover:text-fg disabled:opacity-40";
 
 const ICON_LINK = "flex size-8 shrink-0 items-center justify-center rounded-lg border border-edge text-fg-2 hover:text-fg";
@@ -217,17 +216,8 @@ function AttachmentPreview({ items, initialIndex, trigger, fallback, resume: par
 		setResume(null);
 		setIndex((at) => Math.min(items.length - 1, Math.max(0, at + step)));
 	};
-	const zoomBy = (factor: number) => {
-		const box = stage.current?.getBoundingClientRect();
-		if (!box || !showsImage) return;
-		const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, zoomState.t.scale * factor));
-		zoomState.setAnimated(true);
-		zoomState.setT(clampTransform(zoomAt(zoomState.t, 0, 0, scale), box.width, box.height));
-	};
-	const fit = () => {
-		zoomState.setAnimated(true);
-		zoomState.setT(IDENTITY);
-	};
+	const zoomBy = (factor: number) => { if (showsImage) stepZoom(zoomState, factor); };
+	const fit = () => stepZoom(zoomState, null);
 
 	const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
 		// The text's own keys: the caret moves, no attachment does.

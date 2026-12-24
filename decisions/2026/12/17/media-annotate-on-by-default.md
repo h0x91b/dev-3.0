@@ -1,5 +1,7 @@
 # Media viewer: annotating is on by default, in a strip outside the picture
 
+> Superseded in part by `decisions/2026/12/24/image-viewer-zoom-while-annotating.md`: zoom works while annotating is on, so switching it off is no longer needed to zoom.
+
 ## Context
 Users never found the media viewer's review comments or its point/box/arrow markers: the comment toggle was one icon among ten in the header, the video's marker mode was a crosshair beside the transport, and the tool picker floated over the picture's corner in black, where it read as part of the screenshot.
 

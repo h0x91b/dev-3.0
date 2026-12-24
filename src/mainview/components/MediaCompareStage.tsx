@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { SharedImage } from "../../shared/types";
 import { useT } from "../i18n";
 import { paletteShortcutKeys } from "../keymap";
 import { isMac, isRemote } from "../utils/platform";
-import { usePinchZoom, type SharedZoom } from "../hooks/usePinchZoom";
+import { clampTransform, MIN_SCALE, usePinchZoom, type SharedZoom } from "../hooks/usePinchZoom";
 import { zoomedBox } from "../hooks/useStageZoom";
 import { primeFirstFrame } from "../utils/video-first-frame";
 import type { ReviewMarker, ReviewMarkerKind } from "../../shared/review";
@@ -216,6 +216,13 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 	const press = !marking?.placing ? "pan" : marking.tool === "point" ? "touch-pan" : "none";
 	const zoomA = usePinchZoom(true, zoom, press);
 	const zoomB = usePinchZoom(true, zoom, press);
+	// The comments panel, the layout switch and fullscreen resize the panes: keep the zoom within their edges.
+	const surface = layout === "side" ? paneA : frame;
+	useLayoutEffect(() => {
+		if (zoom.t.scale <= MIN_SCALE || surface.width === 0) return;
+		const next = (zoom.clamp ?? clampTransform)(zoom.t, surface.width, surface.height);
+		if (next.x !== zoom.t.x || next.y !== zoom.t.y) zoom.setT(next);
+	}, [surface.width, surface.height, zoom]);
 	const bindMaster = useCallback((node: HTMLVideoElement | null) => {
 		setMaster(node);
 		attachMaster(node);
