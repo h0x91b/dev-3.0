@@ -132,6 +132,7 @@ describe("subagentRequest", () => {
 		appendSystemPrompt: "own",
 		// The style shapes what the user sees; a child answers its parent.
 		responseStyle: "excluded",
+		subagentKinds: "excluded",
 		// So do working updates: nobody watches a child write.
 		progress: "excluded",
 		progressReminders: "excluded",

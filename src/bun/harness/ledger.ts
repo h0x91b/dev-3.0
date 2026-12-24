@@ -5,7 +5,7 @@
  */
 import type { HarnessAnswerTopic } from "../../shared/harness-answer-topics";
 import type { KnowledgeLevel } from "../../shared/user-profile";
-import type { SubagentRoute } from "../../shared/harness-subagent-roles";
+import type { OwnSubagentRef, SubagentRoute } from "../../shared/harness-subagent-roles";
 import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
 import type { PaymentKind } from "../../shared/harness-accounts";
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
@@ -210,7 +210,7 @@ export type LedgerRecord =
 	/** What an erased `discussion-opened`, `-message` or `-replied` line became. */
 	| { type: "discussion-blank"; at: string; id: string }
 	/** A subagent the host runs beside the conversation (`subagent-state.ts`); `pid` and `instance` name the dev3 that runs it. */
-	| { type: "subagent-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; label: string; role: HarnessSubagentRole; restartOf?: string; sessionId: string; pid: number; instance: string; /** An older dev3 named it here; now the route does. */ model?: string; modelLabel?: string }
+	| { type: "subagent-started"; at: string; id: string; runId: string; toolCallId: string; handle: string; label: string; role: HarnessSubagentRole; own?: OwnSubagentRef; restartOf?: string; sessionId: string; pid: number; instance: string; /** An older dev3 named it here; now the route does. */ model?: string; modelLabel?: string }
 	/** Who runs it: a later setting never moves it. A second one is the user's, for an account that failed before it began. */
 	| { type: "subagent-routed"; at: string; id: string; route: SubagentRoute }
 	/** Another dev3 took over a child that had not begun when its own restarted (`subagent-held.ts`). */

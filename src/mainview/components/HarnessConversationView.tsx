@@ -20,7 +20,7 @@ import { runCallMessages, runLastMessages } from "../harness/run-scope";
 import { isStopEscape, promptHistory } from "../harness/composer-keys";
 import { TurnFooter, TurnStatus } from "../harness/TurnStatus";
 import { visibleApprovalText } from "../../shared/visible-text";
-import { APPROVAL_DECISION, DecisionDock, DecisionIcon, DecisionMarker, type DockedDecision, PAYMENT_DECISION, questionDecision, SUBAGENT_SETUP_DECISION } from "../harness/DecisionDock";
+import { APPROVAL_DECISION, DecisionDock, DecisionIcon, DecisionMarker, type DockedDecision, PAYMENT_DECISION, questionDecision, KIND_PROPOSAL_DECISION, SUBAGENT_SETUP_DECISION } from "../harness/DecisionDock";
 import { carryLiveItemTabs, childItemId, ItemScopeContext, itemPanelId, publishHarnessItem, liveItemScope, messageIdOf, scopedItemId, settleLiveItemTabs, storedItemIdOf, storedItemScope } from "../harness/item-tabs";
 import { useComposerEntryFocus } from "../harness/composer-entry-focus";
 import { harnessOwnerTaskId, type HarnessChat } from "../../shared/harness-chats";
@@ -77,6 +77,8 @@ import { DecisionSheetCard, SheetRecord } from "../harness/DecisionSheet";
 import { PictureQuestionCard, PictureRecord } from "../harness/PictureQuestion";
 import { type HarnessAnswerChoice, useQuestionActions } from "../harness/question-answer";
 import { PaymentQuestionCard } from "../harness/PaymentQuestionCard";
+import { SubagentKindProposalCard } from "../harness/SubagentKindProposalCard";
+import { useKindProposals } from "../harness/subagent-kinds";
 import { SubagentSetupCard } from "../harness/SubagentSetupCard";
 import { useSubagentSetup } from "../harness/subagent-roles";
 import { OptionButton } from "../harness/OptionText";
@@ -914,6 +916,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const tailRead = useMemo(() => ({ from: () => readFrom.current() }), []);
 	const { state, live, tools, ended, liveStats, reload, setComposer, setMode, setModel, setThinkingLevel, setAccount, setContextBudget } = useHarnessConversation(projectId, taskId, tailRead);
 	const subagentSetup = useSubagentSetup(projectId, taskId);
+	const kindProposals = useKindProposals(projectId, taskId);
 	const [markerInView, setMarkerInView] = useState(false);
 	// The newest stored messages. What is on screen is `messages`, a window that may lie anywhere in the history.
 	const stored = state.status === "ready" ? state.conversation.messages : null;
@@ -1421,6 +1424,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 		...(payment ? [{ key: PAYMENT_DECISION, label: t(payment.declined ? "harness.paymentDeclinedHeading" : "harness.paymentHeading"), card: <PaymentQuestionCard projectId={projectId} taskId={taskId} question={payment} otherAccounts={!!composer.accounts?.some((entry) => entry.signedIn && entry.id !== payment.accountId)} onAnswered={setComposer} onSignIn={() => navigate({ screen: "settings", section: "accounts" })} /> }] : []),
 		...(dockedApproval ? [{ key: APPROVAL_DECISION, label: t(dockedApproval.calls.length === 1 ? "harness.approvalHeadingOne" : "harness.approvalHeading"), card: <ApprovalCard approval={dockedApproval} onDecide={decideApproval} projectId={projectId} taskId={taskId} docked /> }] : []),
 		...(subagentSetup.length ? [{ key: SUBAGENT_SETUP_DECISION, label: t(subagentSetup.some((item) => !item.replaces) ? "subagentRoles.setupHeading" : "subagentRoles.replaceHeading"), tall: true, card: <SubagentSetupCard projectId={projectId} taskId={taskId} items={subagentSetup} /> }] : []),
+		...kindProposals.map((proposal) => ({ key: `${KIND_PROPOSAL_DECISION}${proposal.id}`, label: t("subagentKinds.proposalTitle", { name: proposal.input.name }), tall: true, card: <SubagentKindProposalCard projectId={projectId} taskId={taskId} proposal={proposal} /> })),
 		...openQuestions.map((question) => ({
 			key: questionDecision(question.id),
 			label: plainRefs(visibleApprovalText(question.question)),

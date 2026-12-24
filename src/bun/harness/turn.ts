@@ -34,6 +34,7 @@ import { handoffContext } from "./handoff-context";
 import { accountReplayContext } from "./account-replay";
 import { imageRefusal, imageRefusalContext, IMAGES_LEFT_OUT_TYPE, imagesLeftOutMessage, MAX_IMAGE_RETRIES, untoldImages } from "./image-refusal";
 import { RESPONSE_STYLE_EXTENSION, responseStyleExtension } from "./response-style";
+import { SUBAGENT_KIND_LIST_EXTENSION, subagentKindListExtension } from "./subagent-kind-list";
 import { AccountFilesRefused, createExtendedRuntime, signedInModels, withoutCodeSettings } from "./account-dir";
 import { holdToSubscription } from "./account-model";
 import { modelLookup } from "./model-lookup";
@@ -952,6 +953,7 @@ export function startHarnessTurn(
 				{ name: "dev3-image-refusal", factory: imageRefusalContext() },
 				...(request.handoffSummary && !request.subagent ? [{ name: "dev3-handoff", factory: handoffContext(request.handoffSummary) }] : []),
 				...(request.responseStyle && !request.subagent ? [{ name: RESPONSE_STYLE_EXTENSION, factory: responseStyleExtension(request.responseStyle) }] : []),
+				...(request.subagentKinds !== undefined && !request.subagent ? [{ name: SUBAGENT_KIND_LIST_EXTENSION, factory: subagentKindListExtension(request.subagentKinds) }] : []),
 				...(request.questionNote && !request.subagent && !request.compact ? [{ name: QUESTION_NOTE_EXTENSION, factory: questionNoteExtension(request.questionNote) }] : []),
 				...(request.levelNote && !request.subagent && !request.compact ? [{ name: LEVEL_NOTE_EXTENSION, factory: levelNoteExtension(request.levelNote) }] : []),
 				// The host offers it to a coordinator's primary conversation only; a compaction gets the tool but no digest.
@@ -1141,6 +1143,7 @@ export function startHarnessTurn(
 						extensions: request.trustedExtensions ?? [],
 						messages: [
 							...(request.responseStyle ? [{ part: "response-style" as const, text: responseStyleInstruction(request.responseStyle) }] : []),
+							...(request.subagentKinds ? [{ part: "subagent-kinds" as const, text: request.subagentKinds }] : []),
 							...(request.handoffSummary ? [{ part: "handoff" as const, text: request.handoffSummary }] : []),
 						],
 						fileSize,

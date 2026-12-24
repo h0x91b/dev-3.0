@@ -15,6 +15,7 @@ import {
 	keepsPayer,
 	roleChoice,
 	type RoutePayment,
+	type OwnSubagentRef,
 	type RouteProblem,
 	SUBAGENT_ROLES,
 	type SubagentAccount,
@@ -33,6 +34,7 @@ import {
 	type SubagentSetupAnswer,
 	type SubagentSetupItem,
 } from "../../shared/harness-subagent-roles";
+import type { SubagentKindChoice } from "../../shared/harness-subagent-kinds";
 import { createLogger } from "../logger";
 import type { HarnessProviderFailureKind } from "../../shared/harness-provider-failure";
 import type { HarnessAccountWorker } from "./account-worker";
@@ -89,6 +91,8 @@ export interface SubagentSpawn {
 	childId: string;
 	label: string;
 	role: HarnessSubagentRole;
+	/** The user's own subagent it runs as; with a choice of its own, that is its model instead of the role's. */
+	own?: OwnSubagentRef & { choice: SubagentKindChoice | null };
 	images?: readonly string[];
 	/** The model and effort its parent named, for this subagent alone. */
 	asked?: SubagentCallChoice;
@@ -105,7 +109,9 @@ export type PreparedSubagent = { ok: true; route: SubagentRoute; images: Harness
 /** `routeAgain`: only its account fails it, so the user may name another before it begins. */
 export type OpenedRoute = { ok: true; worker: HarnessAccountWorker } | { ok: false; code: "unavailable"; message: string; problem: RouteProblem; routeAgain: boolean };
 
-const CANCELLED = (role: HarnessSubagentRole) =>
+const whoIs = (role: HarnessSubagentRole, own?: OwnSubagentRef) => (own ? `"${own.name}"` : role);
+
+const CANCELLED = (role: string) =>
 	`The user cancelled the ${role} setup, so this subagent did not start. Do not start another ${role} until the user writes again: do this part yourself or leave it, and tell the user which. Other subagents are not affected.`;
 
 const STOPPED = { ok: false, code: "cancelled", message: "The subagent was stopped before it started." } as const;
@@ -201,7 +207,7 @@ export class SubagentRouting {
 	 * What a call's own model and effort mean, before anything starts: a name that fits no model, or several, or a model
 	 * that cannot do the role comes back as words for the agent, with the choices it has.
 	 */
-	async named(chat: Pick<RoutedChat, "choices">, call: { role: HarnessSubagentRole; model?: string; effort?: HarnessThinkingLevel }): Promise<{ ok: true; asked?: SubagentCallChoice } | { ok: false; error: string }> {
+	async named(chat: Pick<RoutedChat, "choices">, call: { role: HarnessSubagentRole; own?: { choice: SubagentKindChoice | null }; model?: string; effort?: HarnessThinkingLevel }): Promise<{ ok: true; asked?: SubagentCallChoice } | { ok: false; error: string }> {
 		const { role, model: name, effort } = call;
 		if (!name && !effort) return { ok: true };
 		const needsImages = role === "vision";
@@ -217,7 +223,7 @@ export class SubagentRouting {
 			option = found.model.option;
 			if (needsImages && !option.images) return { ok: false, error: `not started: ${modelChoiceText(option)} takes no images. Models that do: ${list(models.flatMap((each) => (each.option.images ? [each.option] : [])).slice(0, 8)) || "none"}.` };
 		} else {
-			const chosen = roleChoice({ shared: this.deps.shared(), chat: await chat.choices() }, role)?.choice.model;
+			const chosen = call.own?.choice?.model ?? roleChoice({ shared: this.deps.shared(), chat: await chat.choices() }, role)?.choice.model;
 			// Nobody does the role yet: the user picks a model first, and the effort is checked on that one.
 			option = chosen && models.find((each) => each.option.id === chosen.id && familyOf(each.option) === familyOf(chosen))?.option;
 		}
@@ -236,7 +242,7 @@ export class SubagentRouting {
 			for (;;) {
 				if (!wanted) {
 					const next = await this.wanted(chat, spawn, signal);
-					if (next === "cancelled") return { ok: false, code: "cancelled", message: CANCELLED(spawn.role) };
+					if (next === "cancelled") return { ok: false, code: "cancelled", message: CANCELLED(whoIs(spawn.role, spawn.own)) };
 					if (next === "stopped") return STOPPED;
 					wanted = next;
 				}
@@ -245,9 +251,9 @@ export class SubagentRouting {
 				if ("route" in settled) return { ok: true, route: settled.route, images: loaded.images };
 				const about = "ask" in settled ? { key: `account:${settled.ask.provider}`, role: spawn.role, account: settled.ask }
 					: spawn.replaces && !wanted.picked ? await this.attempt(chat, spawn, spawn.replaces.id, settled.problem) : null;
-				if (!about) return this.unavailable(spawn.role, (settled as { problem: RouteProblem }).problem);
+				if (!about) return this.unavailable(whoIs(spawn.role, spawn.own), (settled as { problem: RouteProblem }).problem);
 				const outcome = await this.ask(chat, about, spawn, signal);
-				if (outcome === "cancelled") return { ok: false, code: "cancelled", message: CANCELLED(spawn.role) };
+				if (outcome === "cancelled") return { ok: false, code: "cancelled", message: CANCELLED(whoIs(spawn.role, spawn.own)) };
 				if (outcome === "stopped") return STOPPED;
 				once = undefined;
 				if (outcome === "again") wanted = wanted.picked ? wanted : null;
@@ -256,19 +262,19 @@ export class SubagentRouting {
 			}
 		} catch (error) {
 			log.warn("Could not route a subagent", { role: spawn.role, error: String(error) });
-			return this.unavailable(spawn.role, { code: "failed" });
+			return this.unavailable(whoIs(spawn.role, spawn.own), { code: "failed" });
 		}
 	}
 
 	/** When its slot is free: the account may have been signed out, removed or used up while it waited. Never another account. */
-	async open(route: SubagentRoute, role: HarnessSubagentRole, extensionSet: string, chat: string): Promise<OpenedRoute> {
+	async open(route: SubagentRoute, role: HarnessSubagentRole, extensionSet: string, chat: string, own?: OwnSubagentRef): Promise<OpenedRoute> {
 		try {
 			const found = await this.on(route.accountId, { ...route, needsImages: role === "vision" }, route.payment);
-			if ("problem" in found) return { ...this.unavailable(role, found.problem), routeAgain: ACCOUNT_PROBLEMS.has(found.problem.code) };
+			if ("problem" in found) return { ...this.unavailable(whoIs(role, own), found.problem), routeAgain: ACCOUNT_PROBLEMS.has(found.problem.code) };
 			return { ok: true, worker: await this.deps.worker(route.accountId, extensionSet, chat) };
 		} catch (error) {
 			log.warn("Could not open a subagent's account", { role, error: String(error) });
-			return { ...this.unavailable(role, { code: "failed" }), routeAgain: false };
+			return { ...this.unavailable(whoIs(role, own), { code: "failed" }), routeAgain: false };
 		}
 	}
 
@@ -392,12 +398,12 @@ export class SubagentRouting {
 		};
 	}
 
-	private unavailable(role: HarnessSubagentRole, problem: RouteProblem): { ok: false; code: "unavailable"; message: string; problem: RouteProblem } {
+	private unavailable(who: string, problem: RouteProblem): { ok: false; code: "unavailable"; message: string; problem: RouteProblem } {
 		return {
 			ok: false,
 			code: "unavailable",
 			problem,
-			message: `No ${role} could run: ${problemText(problem)}. dev3 did not move the work to another account. Do this part yourself, or tell the user so they can change who does the ${role} role.`,
+			message: `No ${who} could run: ${problemText(problem)}. dev3 did not move the work to another account. Do this part yourself, or tell the user so they can change the model or account of ${who}.`,
 		};
 	}
 
@@ -469,7 +475,7 @@ export class SubagentRouting {
 
 	/** What the subagent is to run: the model its call names, the route it had, or its role's choice, which the user may have to make first. */
 	private async wanted(chat: RoutedChat, spawn: SubagentSpawn, signal?: AbortSignal): Promise<Wanted | "cancelled" | "stopped"> {
-		const { asked, role, replaces, queued } = spawn;
+		const { asked, own, role, replaces, queued } = spawn;
 		const needsImages = role === "vision";
 		const settings = { shared: this.deps.shared(), chat: await chat.choices() };
 		const pinned = queued ?? (asked?.model ? undefined : replaces?.route);
@@ -479,12 +485,17 @@ export class SubagentRouting {
 			return { model: pinned.model, ...(pinned.modelLabel ? { modelLabel: pinned.modelLabel } : {}), thinkingLevel: effort ?? pinned.thinkingLevel, needsImages, from: pinned.from, pinned, ...(also.length ? { asked: also } : {}) };
 		}
 		const found = roleChoice(settings, role);
+		const kept = own?.choice;
 		if (asked?.model) {
 			const effort = asked.thinkingLevel;
 			return {
-				model: asked.model, ...(asked.modelLabel ? { modelLabel: asked.modelLabel } : {}), thinkingLevel: effort ?? found?.choice.thinkingLevel ?? null, needsImages, from: "call",
+				model: asked.model, ...(asked.modelLabel ? { modelLabel: asked.modelLabel } : {}), thinkingLevel: effort ?? (kept ?? found?.choice)?.thinkingLevel ?? null, needsImages, from: "call",
 				...(effort ? {} : { effortMayYield: true }), asked: ["model", ...(effort ? ["effort" as const] : [])],
 			};
+		}
+		if (kept) {
+			const effort = asked?.thinkingLevel;
+			return { model: kept.model, ...(kept.modelLabel ? { modelLabel: kept.modelLabel } : {}), thinkingLevel: effort ?? kept.thinkingLevel, needsImages, from: "own", ...(effort ? { asked: ["effort" as const] } : {}) };
 		}
 		if (found) return this.fromChoice(found.choice, found.from, spawn);
 		const outcome = await this.ask(chat, { key: `role:${role}`, role }, spawn, signal);
@@ -550,8 +561,9 @@ export class SubagentRouting {
 	}
 
 	private async attempt(chat: RoutedChat, spawn: SubagentSpawn, failedId: string, problem: RouteProblem): Promise<Omit<Setup, "waiting">> {
-		const current = roleChoice({ shared: this.deps.shared(), chat: await chat.choices() }, spawn.role)?.choice;
-		return { key: `attempt:${failedId}`, role: spawn.role, replaces: { problem, current: current ? pickOf(current) : null } };
+		const { own } = spawn;
+		const current = own?.choice ?? roleChoice({ shared: this.deps.shared(), chat: await chat.choices() }, spawn.role)?.choice;
+		return { key: `attempt:${failedId}`, role: spawn.role, ...(own ? { own: { id: own.id, name: own.name } } : {}), replaces: { problem, current: current ? pickOf(current) : null } };
 	}
 
 	private ask(chat: RoutedChat, about: Omit<Setup, "waiting">, spawn: SubagentSpawn, signal?: AbortSignal): Promise<Outcome> {

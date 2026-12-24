@@ -5,6 +5,9 @@
 > Auto. The account follows from the model's provider. "The parent names a role and nothing else" and "Auto" below no
 > longer hold; the rest does.
 
+> **Added to** by [own-subagent-kinds](../24/own-subagent-kinds.md): `role` may also name one of the user's own
+> subagents. It runs as one of these three roles, so what a role may do still holds.
+
 ## Context
 
 A dev3 Agent parent could name a model for a child, but the child always ran on the parent's account. A person with several subscriptions could not put one model in charge and have another account's model do the work, and nothing stopped a parent from spending on a model the user never chose.

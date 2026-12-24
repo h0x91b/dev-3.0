@@ -25,6 +25,7 @@ import harness from "./en/harness";
 import imageGen from "./en/imageGen";
 import messageOffer from "./en/messageOffer";
 import permissionCard from "./en/permissionCard";
+import subagentKinds from "./en/subagentKinds";
 import userProfile from "./en/userProfile";
 
 const en = {
@@ -55,6 +56,7 @@ const en = {
 	...imageGen,
 	...messageOffer,
 	...permissionCard,
+	...subagentKinds,
 	...userProfile,
 } as const;
 

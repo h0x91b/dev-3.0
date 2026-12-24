@@ -6,8 +6,11 @@ vi.mock("../user-profile-store", () => ({ loadTurnProfile: vi.fn(async () => ({ 
 vi.mock("../settings", () => ({ loadSettings: vi.fn(async () => ({})) }));
 vi.mock("../harness-task-env", () => ({ dev3TaskEnv: vi.fn(async () => ({ DEV3_TASK_ID: "t1", DEV3_PORT0: "4100" })) }));
 
+vi.mock("../harness/subagent-kind-store", () => ({ readSubagentKinds: vi.fn(() => ({ status: "ok", kinds: [], unknown: [] })) }));
+
 import * as data from "../data";
 import { loadTurnProfile } from "../user-profile-store";
+import { readSubagentKinds } from "../harness/subagent-kind-store";
 import { dev3TaskEnv } from "../harness-task-env";
 import { harnessTurnContext } from "../harness-turn-context";
 import { BALANCED_PROGRESS } from "../../shared/harness-progress";
@@ -55,6 +58,17 @@ describe("a dev3 harness turn's context", () => {
 		vi.mocked(data.getTask).mockResolvedValue({ ...task, foreignCode: true } as unknown as Task);
 		expect((await harnessTurnContext(ids)).appendSystemPrompt?.[1]).toEqual({ part: "profile", text: "levels only" });
 		vi.mocked(loadTurnProfile).mockResolvedValue({ section: "", topics: [] });
+	});
+
+	it("names the user's own subagents of this project outside the system prompt, and says nothing while they cannot be read", async () => {
+		const kind = { id: "k", name: "Reviewer", when: "Reviews a change.", access: "read" as const, instructions: "SECRET", choice: null, projectId: null, revision: 1, updatedAt: "" };
+		vi.mocked(readSubagentKinds).mockReturnValueOnce({ status: "ok", kinds: [kind, { ...kind, id: "o", name: "Elsewhere", projectId: "p2" }], unknown: [] });
+		const context = await harnessTurnContext(ids);
+		expect(context.subagentKinds).toContain("Reviewer");
+		expect(context.subagentKinds).not.toMatch(/Elsewhere|SECRET/);
+		expect(JSON.stringify(context.appendSystemPrompt)).not.toContain("Reviewer");
+		vi.mocked(readSubagentKinds).mockReturnValueOnce({ status: "damaged" });
+		expect(await harnessTurnContext(ids)).not.toHaveProperty("subagentKinds");
 	});
 
 	it("adds the task's recent notes as their own block", async () => {
