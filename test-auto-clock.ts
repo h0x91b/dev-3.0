@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, onTestFinished, vi } from "vitest";
-import { fileWorkDone } from "./test-wait-for";
+import { clockHeld, fileWorkDone } from "./test-wait-for";
 
 function fakeTimers(): void {
 	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
@@ -16,6 +16,7 @@ async function jumpToEachTimer(): Promise<void> {
 	while (!stopped()) {
 		await fileWorkDone();
 		if (stopped()) return;
+		if (clockHeld()) continue;
 		if (vi.getTimerCount() > 0) vi.advanceTimersToNextTimer();
 		else await new Promise<void>((resolve) => realSetTimeout(resolve, 1));
 	}

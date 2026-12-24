@@ -14,6 +14,23 @@ const FILE_WORK = new Set(["FSReqPromise", "FSReqCallback", "CloseReq"]);
 
 const nextTurn = () => new Promise<void>((resolve) => realSetImmediate(resolve));
 
+let holds = 0;
+export const clockHeld = () => holds > 0;
+
+/** Lets work that is already queued run, while the automatic test clock stands still. */
+export async function settle(work: () => Promise<void>): Promise<void> {
+	holds++;
+	try {
+		await work();
+	} finally {
+		holds--;
+	}
+}
+
+export async function turns(count: number): Promise<void> {
+	for (let turn = 0; turn < count; turn++) await nextTurn();
+}
+
 /** Until no file call is pending for two turns in a row: one call often starts the next. */
 export async function fileWorkDone(maxTurns = Infinity): Promise<void> {
 	for (let quiet = 0, turn = 0; quiet < 2 && turn < maxTurns; turn++) {
@@ -35,7 +52,7 @@ export function pollWaitForFaster(vi: typeof Vi): void {
 				const result = callback();
 				if (typeof (result as PromiseLike<unknown> | null)?.then !== "function") {
 					// What made it true may still be writing; the pause between checks used to cover that.
-					if (turn > 0) await fileWorkDone(TURNS_BEFORE_PAUSE);
+					if (turn > 0) await settle(() => fileWorkDone(TURNS_BEFORE_PAUSE));
 					return result;
 				}
 				// An async check may take long, so vitest's own loop, which has the timeout, takes it over.

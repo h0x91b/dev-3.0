@@ -109,6 +109,8 @@ production order, so the test costs no wall time. `startAutoClock()` does it for
 test. Time stands still while a file call is pending, so file IO is fine; processes and sockets are
 not. Those, and checks halfway through a wait, take `startManualClock()` and step it with
 `vi.advanceTimersByTimeAsync`.
+When you move a "not yet" check to a fake clock, set the delay in the source to 0 once and make
+sure the test fails. `user-event` does not pause between actions here (`test-user-event.ts`).
 
 **Locales in renderer tests.** Renderer tests load only the English dictionary; reading `ru`, `es`
 or `pt-BR` throws `This test reads the "ru" dictionary…`. A test that renders or checks another

@@ -1,4 +1,5 @@
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { startAutoClock } from "../../../../test-auto-clock";
 import userEvent from "@testing-library/user-event";
 import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -142,7 +143,8 @@ describe("stepping", () => {
 	});
 
 	it("Enter right after typing waits for what was typed", async () => {
-		const user = userEvent.setup();
+		// A pause between keys: without the debounce each key would search by itself.
+		const user = userEvent.setup({ delay: 0 });
 		render(<Chat />);
 		await openAndType(user, "needle{Enter}");
 		await waitFor(() => expect(reveal).toHaveBeenCalledTimes(1));
@@ -195,6 +197,7 @@ describe("stepping", () => {
 
 describe("answers", () => {
 	it("drops the answer of an older query that comes last", async () => {
+		startAutoClock();
 		const user = userEvent.setup();
 		const waiting = new Map<string, (result: HarnessHistorySearchResult) => void>();
 		request.searchHarnessHistory.mockImplementation((params: HarnessHistorySearchParams) => new Promise((resolve) => waiting.set(params.query, resolve)));
@@ -226,6 +229,7 @@ describe("answers", () => {
 	});
 
 	it("keeps the pick when messages are stored after it", async () => {
+		startAutoClock();
 		const user = userEvent.setup();
 		const { rerender } = render(<Chat />);
 		await openAndType(user, "needle");
@@ -238,6 +242,7 @@ describe("answers", () => {
 	});
 
 	it("lets the pick go when the conversation restarts", async () => {
+		startAutoClock();
 		const user = userEvent.setup();
 		const { rerender } = render(<Chat />);
 		await openAndType(user, "needle");

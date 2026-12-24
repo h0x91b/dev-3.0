@@ -1,4 +1,5 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { startAutoClock } from "../../../test-auto-clock";
 import { taskLinkSlot, taskTitleSlot } from "../components/TaskSeqLink";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, vi } from "vitest";
@@ -808,6 +809,7 @@ describe("confirm service", () => {
 // pending completion request did before it learned to wait.
 describe("whenConfirmHostMounted", () => {
 	it("resolves false when no host ever mounts, instead of pretending one did", async () => {
+		startAutoClock();
 		await expect(whenConfirmHostMounted(120)).resolves.toBe(false);
 	});
 
