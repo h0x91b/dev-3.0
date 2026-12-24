@@ -1,5 +1,7 @@
 # Hold startup RPCs until the bridge socket opens; close a browser socket that drops a packet
 
+> Superseded in part on 2026-12-24 by `decisions/2026/12/24/remote-rpc-outbox.md`: `rpc-socket-send.ts` is gone. Packets wait in `src/bun/rpc-outbox.ts` instead of being dropped, so a full buffer no longer closes the socket.
+
 ## Context
 Two shipped symptoms had been patched at the edges without a root cause: App's startup `getGlobalSettings` never answered (#2151 — the placeholder was later saved over settings.json) and ProjectView's `getTasks` never settled (#2147). Both promises hung instead of rejecting, and their callers swallowed or waited on them.
 
