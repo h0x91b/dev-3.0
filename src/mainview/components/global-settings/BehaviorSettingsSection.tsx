@@ -146,7 +146,18 @@ export const ARTIFACT_TEMPLATE_MODE_LABELS: Record<ArtifactTemplateMode, Transla
 	on: "settings.artifactTemplateOn",
 	off: "settings.artifactTemplateOff",
 	custom: "settings.artifactTemplateCustom",
+	disabled: "settings.artifactTemplateDisabled",
 };
+
+/** What the mode in effect means, under the control on both screens. */
+export const ARTIFACT_TEMPLATE_MODE_HINTS: Record<ArtifactTemplateMode, TranslationKey> = {
+	on: "settings.artifactTemplateOnHint",
+	off: "settings.artifactTemplateOffHint",
+	custom: "settings.artifactTemplateCustomHint",
+	disabled: "settings.artifactTemplateDisabledHint",
+};
+
+export const ARTIFACT_TEMPLATE_MODES: readonly ArtifactTemplateMode[] = ["on", "off", "custom", "disabled"];
 
 interface BehaviorSettingsSectionProps {
 	t: TFunction;
@@ -465,8 +476,8 @@ export default function BehaviorSettingsSection({
 				<p className="text-fg-3 text-sm mb-3">
 					{t("settings.artifactTemplateDesc")}
 				</p>
-				<div role="radiogroup" aria-label={t("settings.artifactTemplate")} className="flex flex-col gap-3 sm:flex-row">
-					{(["on", "off", "custom"] as const).map((mode) => {
+				<div role="radiogroup" aria-label={t("settings.artifactTemplate")} aria-describedby="artifact-template-hint" className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+					{ARTIFACT_TEMPLATE_MODES.map((mode) => {
 						const active = (globalSettings.artifactTemplate ?? "on") === mode;
 						return (
 							<button
@@ -484,6 +495,9 @@ export default function BehaviorSettingsSection({
 						);
 					})}
 				</div>
+				<p id="artifact-template-hint" className="mt-3 text-fg-3 text-sm">
+					{t(ARTIFACT_TEMPLATE_MODE_HINTS[globalSettings.artifactTemplate ?? "on"])}
+				</p>
 				{globalSettings.artifactTemplate === "custom" && (
 					<div className="mt-4">
 						<ArtifactTemplateFolderField

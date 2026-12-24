@@ -2,6 +2,7 @@ import { selfPaneId } from "../pane-env";
 import { copilotStatusEvent } from "../../shared/agent-hooks";
 import { skillBodyFor } from "../../shared/agent-skill-content";
 import { taskProtocolMode, type ProtocolMode, type Task } from "../../shared/types";
+import { projectArtifactsOff } from "../artifacts-off";
 import { readProjectDirect, readTaskDirect, type CliContext } from "../context";
 import { sendRequest } from "../socket-client";
 import { withUserProfile } from "../user-profile-section";
@@ -99,7 +100,7 @@ export async function handleCopilotHook(
 
 	process.stdout.write(
 		event === "sessionStart"
-			? JSON.stringify({ additionalContext: withUserProfile(skillBodyFor("generic", protocolModeOf(context)), context) })
+			? JSON.stringify({ additionalContext: withUserProfile(skillBodyFor("generic", protocolModeOf(context), projectArtifactsOff(context?.projectId)), context) })
 			: "{}",
 	);
 }

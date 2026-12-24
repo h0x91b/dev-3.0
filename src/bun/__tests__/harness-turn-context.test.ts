@@ -36,6 +36,16 @@ describe("a dev3 harness turn's context", () => {
 		expect(context.appendSystemPrompt).toEqual([{ part: "protocol", text: harnessSkillBodyFor("worktree") }]);
 	});
 
+	it("drops dev3 artifacts from the next turn once the project or the global setting turns them off", async () => {
+		const protocol = async () => (await harnessTurnContext(ids)).appendSystemPrompt?.[0]?.text;
+		vi.mocked(data.getProject).mockResolvedValue({ ...project, artifactTemplate: "disabled" } as Project);
+		expect(await protocol()).toBe(harnessSkillBodyFor("worktree", true));
+		vi.mocked(data.getProject).mockResolvedValue(project);
+		expect(await protocol()).toBe(harnessSkillBodyFor("worktree"));
+		vi.mocked(loadSettings).mockResolvedValueOnce({ artifactTemplate: "disabled" } as GlobalSettings);
+		expect(await protocol()).toBe(harnessSkillBodyFor("worktree", true));
+	});
+
 	it("carries the user profile, read fresh for whose code the task runs", async () => {
 		vi.mocked(loadProfileSection).mockImplementation(async (foreign) => (foreign ? "levels only" : "levels and note"));
 		expect((await harnessTurnContext(ids)).appendSystemPrompt?.[1]).toEqual({ part: "profile", text: "levels and note" });

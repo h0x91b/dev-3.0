@@ -15,6 +15,7 @@ import {
 } from "../shared/agent-message-hold-timing";
 import {
 	AGY_SKILL_BODY,
+	ARTIFACTS_BY_ENV_NOTICE,
 	ARTIFACT_AUTHORING_STEPS,
 	ARTIFACT_CHAT_RULES,
 	ARTIFACT_FORMAT_RULES,
@@ -116,6 +117,8 @@ description: "${SKILL_DESCRIPTION}"
 user-invocable: true
 ---
 
+${ARTIFACTS_BY_ENV_NOTICE}
+
 ${CODEX_SKILL_BODY}
 ## On session start
 
@@ -138,6 +141,8 @@ description: "${SKILL_DESCRIPTION}"
 user-invocable: true
 ---
 
+${ARTIFACTS_BY_ENV_NOTICE}
+
 ${OMP_SKILL_BODY}
 ## On session start
 
@@ -158,6 +163,8 @@ description: "${COMPACT_SKILL_DESCRIPTION}"
 user-invocable: true
 ---
 
+${ARTIFACTS_BY_ENV_NOTICE}
+
 ${AGY_SKILL_BODY}
 ## On session start
 
@@ -177,6 +184,8 @@ name: dev3
 description: "${SKILL_DESCRIPTION}"
 user-invocable: true
 ---
+
+${ARTIFACTS_BY_ENV_NOTICE}
 
 ${GENERIC_SKILL_BODY}
 ## On session start
@@ -1430,7 +1439,7 @@ A starting situation that generates work, then merges onto the main flow.
 - **The dev server writes its output to a file, not only to the pane.** Everything it prints is mirrored as plain text to \`<taskDir>/logs/dev-server.log\` — beside the worktree, so it never shows up in \`git status\`. That is what lets an agent grep a stack trace, tail a failing build, or find the request that 500'd without attaching to a terminal: \`dev3 dev-server logs [--lines N]\` prints the tail, and the file itself greps (its path is in \`dev3 dev-server status\`). Each start begins a fresh log, and colours and progress-bar redraws are stripped, so it reads like a log rather than a terminal recording.
 - **Slice features small enough for a 30-second check.** The dev server pays off most when a feature is small enough that pressing the button and clicking around for ~30 seconds tells you whether it's done: the new button is there and works, nothing that should exist has vanished, it looks right. If you can't verify a feature that fast, the task was probably too big — split it.
 - **Screenshots → the agent takes them and shows them to you.** With the dev server up (or any page the agent can reach) and a browser tool at hand (agent-browser, Puppeteer, a browser MCP), just say *"take a screenshot and show it to me in dev3"* — the agent will understand: it drives the browser, captures the pixels, and pushes them into the app (\`dev3 show-image\` under the hood). Prefer pixels over prose when the change is visual.
-- **Reports: dev3 Agent answers in the chat, a terminal agent makes a dev3 artifact.** A dev3 Agent chat draws cards, tables, charts, diagrams and pictures right in the reply, so its reports, summaries and comparisons stay there. It makes an artifact when you want something to share with other people, when you ask for one, or when the page needs filters, a form or live data. A terminal has no inline blocks, so there an artifact is the normal way to show a report. An artifact is an HTML page shown right inside dev3's UI — it can embed screenshots, tables from CSVs, charts, anything dynamic. Perfect for reports and for validating what the agent did: often you don't even need to launch the dev server yourself — the agent has already screenshotted everything and presents the finished result as one page. To get one anywhere, tell the agent to *"use a dev3 artifact"*; *"no artifact"* works too.
+- **Reports: dev3 Agent answers in the chat, a terminal agent makes a dev3 artifact.** A dev3 Agent chat draws cards, tables, charts, diagrams and pictures right in the reply, so its reports, summaries and comparisons stay there. It makes an artifact when you want something to share with other people, when you ask for one, or when the page needs filters, a form or live data. A terminal has no inline blocks, so there an artifact is the normal way to show a report. An artifact is an HTML page shown right inside dev3's UI — it can embed screenshots, tables from CSVs, charts, anything dynamic. Perfect for reports and for validating what the agent did: often you don't even need to launch the dev server yourself — the agent has already screenshotted everything and presents the finished result as one page. To get one anywhere, tell the agent to *"use a dev3 artifact"*; *"no artifact"* works too. To use another artifact tool instead, turn dev3 artifacts **Off**: Settings → Tasks & Board → *dev3 artifacts* for every project, or the same setting in one project's settings. Agents then stop making them, existing ones stay, and asking for a dev3 artifact by name still works.
 - **A report can ask you a question back.** An artifact is not read-only: report code can draw a form and send what you fill in straight to the agent that published it (\`window.dev3.sendToAgent\`, documented in the artifact starter's \`AUTHORING.md\`). Pick an option, approve a variant, list the files to skip — it lands in that task's agent pane as if you had typed it, tagged with which artifact and which version you were looking at. It is one-way: the agent answers by republishing the artifact, and you switch to the new version \u2014 anything you had typed and not sent is kept, and the viewer offers to take you back to the version you were answering, where sending still works. The form is deliberately dead on any OTHER older version, in a downloaded copy, and in a tab opened outside the app.
 - **An agent needs a secret → use the private dialog.** Run \`dev3 secret run --env TOKEN -- command args...\`; the user enters the value in dev3, and only that command receives it. Never ask for a secret in chat or pass its value on the CLI. Output is discarded; only success/failure returns. The dialog shows the exact command: it must be trusted because it can save or transmit the secret. No saved credential or automatic approval.
 - **Send a report to someone outside dev3 → ask for a link.** An artifact lives inside the app, so *"share this report"* / *"give me a link"* / *"I want to look at it on my phone"* means the agent folds it into one self-contained HTML file (\`dev3 inline-html\`), publishes it as a GitHub gist — secret by default — and hands back a preview URL it has actually opened and screenshotted. That is \`/dev3-share-artifact\`; re-sharing a regenerated report updates the same gist, so a URL already pasted into an issue keeps working. It refuses to publish a page with an embedded credential and names home paths, emails and tunnel URLs before they go public. A shared report is written for any reader: your dev3 profile, notes and chat tone stay out of it.
@@ -1612,14 +1621,19 @@ const ASK_DEV3_OPENAI_YAML = `interface:
 // The rules and steps are the protocol's own fragments, so the two can never disagree;
 // this file adds only what the protocol leaves to a pointer.
 
+/** An agent whose CLI cannot hide a skill per project still reads its description. */
+const ARTIFACTS_OFF_GUARD = "Skip when $DEV3_ARTIFACTS is off, unless the user asks for a dev3 artifact by name.";
+
 const ARTIFACT_SKILL_DESCRIPTION =
 	"Make, publish and revise a dev3 HTML artifact: copy the task's artifact starter, follow its AUTHORING.md, edit index.html and report.js, then publish or add a version with dev3 show-artifact. Use it inside a dev3 task when the user asks for an artifact or a page, wants something to share with other people, or needs filters, a form or live data. For an agent in a terminal, also whenever a human will read the result (report, summary, daily brief, comparison), even if the user only says 'write it up' or names a .md path (an explicit ask for Markdown, plain text or no HTML skips it; with the template off it makes a free-form page). In a dev3 Agent chat such a report is the reply itself, not an artifact. Also to update an artifact already published. Not for Claude Artifacts, CI/build artifacts or package outputs. Sharing a report as a link outside the app is /dev3-share-artifact.";
 
 const ARTIFACT_SKILL_CONTENT = `---
 name: dev3-artifact
-description: "${ARTIFACT_SKILL_DESCRIPTION}"
+description: "${ARTIFACTS_OFF_GUARD} ${ARTIFACT_SKILL_DESCRIPTION}"
 user-invocable: true
 ---
+
+${ARTIFACTS_BY_ENV_NOTICE}
 
 # dev3 HTML artifacts — make, publish, revise
 
@@ -1691,9 +1705,11 @@ const SHARE_ARTIFACT_SKILL_DESCRIPTION =
 
 const SHARE_ARTIFACT_SKILL_CONTENT = `---
 name: dev3-share-artifact
-description: "${SHARE_ARTIFACT_SKILL_DESCRIPTION}"
+description: "${ARTIFACTS_OFF_GUARD} ${SHARE_ARTIFACT_SKILL_DESCRIPTION}"
 user-invocable: true
 ---
+
+${ARTIFACTS_BY_ENV_NOTICE}
 
 # Share an HTML artifact as a link
 
@@ -2013,7 +2029,7 @@ const SHARE_ARTIFACT_SKILL_DIRS = [
  */
 function claudeSkillFiles(): Record<(typeof CLAUDE_SKILL_NAMES)[number], Record<string, string>> {
 	return {
-		dev3: { "SKILL.md": getClaudeSkillContent(), "PROTOCOL.md": CLAUDE_SKILL_BODY },
+		dev3: { "SKILL.md": getClaudeSkillContent(), "PROTOCOL.md": `${ARTIFACTS_BY_ENV_NOTICE}\n\n${CLAUDE_SKILL_BODY}` },
 		"dev3-project-config": { "SKILL.md": CLAUDE_PROJECT_CONFIG_SKILL },
 		"dev3-tmux": { "SKILL.md": CLAUDE_TMUX_SKILL },
 		"dev3-extensions": { "SKILL.md": EXTENSIONS_SKILL_CONTENT },

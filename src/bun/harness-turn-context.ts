@@ -13,7 +13,7 @@ import { harnessSkillBodyFor } from "../shared/agent-skill-content";
 import { harnessProgressCadence } from "../shared/harness-progress";
 import { harnessResponseStyle } from "../shared/harness-response-style";
 import { renderRecentNotesContext } from "../shared/recent-notes-context";
-import { COORDINATOR_PRIORITY_RULES, isCoordinatorTask, presetPromptSourceForTaskType, taskProtocolMode } from "../shared/types";
+import { artifactsDisabled, COORDINATOR_PRIORITY_RULES, isCoordinatorTask, presetPromptSourceForTaskType, taskProtocolMode } from "../shared/types";
 import * as data from "./data";
 import { dev3TaskEnv } from "./harness-task-env";
 import type { HarnessTurnContext } from "./harness/conversation";
@@ -66,7 +66,7 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 	// A migration leaves the brief in the terminal and a compaction may drop it; the system text keeps the priority rules.
 	// A brief the user wrote governs alone, so nothing built-in is added to it.
 	const priorityRules = isCoordinatorTask(task) && speaksForTask(task, ownAgent) && presetPromptSourceForTaskType("coordinator", project, settings) === "built-in";
-	const protocol = harnessSkillBodyFor(taskProtocolMode(project, task));
+	const protocol = harnessSkillBodyFor(taskProtocolMode(project, task), artifactsDisabled(project, settings));
 	return {
 		...(progress ? { progress } : {}),
 		...(taskWatch ? { taskWatch } : {}),

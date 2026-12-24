@@ -43,7 +43,8 @@ import { ensureClaudeStatusLineSettings } from "./rate-limit-monitor";
 import { ensureAgentSystemPromptFile, profilePromptFileName } from "./agent-system-prompt-file";
 import { loadProfileSection } from "./user-profile-store";
 import { WINDOWS_COMMAND_LINE_LIMIT } from "../shared/agent-command-line-budget";
-import { skillBodyFor, withSharedFolderNotice, type SkillFamily } from "../shared/agent-skill-content";
+import { skillBodyFor, withArtifactsOffNotice, withSharedFolderNotice, type SkillFamily } from "../shared/agent-skill-content";
+import { codexArtifactsOffArgs } from "../shared/artifacts-switch";
 import { claudeAccountDir, claudeAccountForConfigDir, claudeAccountRegistered, claudeAccountSignedIntoDir, effectiveAccountId, claudeTranscriptConfigDir, getActiveClaudeConfigDir, getActiveClaudeSessionEnv, getClaudeAccountUserEnv, getActiveAgentDirSessionEnv, getActiveAgySessionEnv, getActiveCodexSessionEnv, isClaudeBackendKey, listClaudeAccountDirs, isLinkedClaudeSlot, otherAccountsEnvCleanup } from "./agent-accounts";
 import { AGY_ACCOUNT_ENV_KEYS, ENV_UNSET, claudeModelFamily, isAutoAccountId, isRoutableAccountKind, type AgentAccountKind } from "../shared/agent-accounts";
 import { isAutoAccountDefault, pickAutoAccount, type AutoAccountPick, type AutoRoutingContext } from "./account-router";
@@ -712,6 +713,8 @@ export interface CommandOptions {
 	modelRoleArgs?: string[];
 	/** Where the task runs, which picks the protocol variant. Absent → the worktree one. */
 	protocolMode?: ProtocolMode;
+	/** The project has dev3 artifacts turned off: the protocol does not teach them and their skills are hidden. */
+	artifactsOff?: boolean;
 }
 
 /**
@@ -763,15 +766,18 @@ export async function resolveAgentCommandDetails(
 	const adapter = getAgentAdapter(baseCmd, agent.agentFamily);
 
 	const profile = options?.skipSystemPrompt ? "" : options?.userProfile ?? "";
-	const bareProtocol = options?.skipSystemPrompt ? undefined : launchProtocol(adapter, options?.protocolMode ?? "worktree");
+	const bareProtocol = options?.skipSystemPrompt ? undefined : launchProtocol(adapter, options?.protocolMode ?? "worktree", options?.artifactsOff === true);
 	const protocol = bareProtocol && profile
 		? { body: `${bareProtocol.body}\n\n${profile}`, fileName: profilePromptFileName(bareProtocol.fileName, options?.foreignCode === true) }
 		: bareProtocol;
 	// The launch prompt is the first place an agent reads its description: tokens carry their path.
 	const described = { ...ctx, taskDescription: await withAbsolutePaths(ctx.taskDescription, LAUNCH_ANNOTATION_MAX_ADDED_CHARS) };
-	const noticed = !options?.skipSystemPrompt && !adapter.skillFamily && options?.protocolMode === "shared-folder"
+	const foldered = !options?.skipSystemPrompt && !adapter.skillFamily && options?.protocolMode === "shared-folder"
 		? { ...described, taskDescription: withSharedFolderNotice(described.taskDescription) }
 		: described;
+	const noticed = options?.artifactsOff && !options.skipSystemPrompt && !adapter.skillFamily && !PROFILE_FROM_HOOK_COMMANDS.has(adapter.command)
+		? { ...foldered, taskDescription: withArtifactsOffNotice(foldered.taskDescription) }
+		: foldered;
 	// No protocol channel and no SessionStart hook: the brief is the only way in, and an empty one stays empty.
 	const launchCtx = profile && !adapter.skillFamily && !PROFILE_FROM_HOOK_COMMANDS.has(adapter.command) && noticed.taskDescription.trim()
 		? { ...noticed, taskDescription: `${noticed.taskDescription}\n\n${profile}` }
@@ -790,7 +796,7 @@ export async function resolveAgentCommandDetails(
 		skipModelForProvider: providerOmitsModelFlag(options?.llmProvider),
 		// Backend routing args (e.g. Codex on Bedrock) plus the preset's model-role
 		// overrides, shell-escaped by the adapter.
-		providerArgs: launchExtraArgs(options),
+		providerArgs: launchExtraArgs(options, options?.artifactsOff && adapter.command === "codex" ? codexArtifactsOffArgs(await getCodexVersionCached(baseCmd)) : []),
 		// Codex-only: resolve the theme/profile runtime (impure) here so the pure
 		// adapter stays pure. Non-Codex agents skip it (avoids the codex --help probe).
 		codex: adapter.command === "codex" ? await codexLaunchRuntime() : undefined,
@@ -869,19 +875,21 @@ const PROFILE_LINE_MARGIN = 500;
 function launchProtocol(
 	adapter: { command: string; skillFamily?: SkillFamily },
 	mode: ProtocolMode,
+	artifactsOff: boolean,
 ): { body: string; fileName: string } | undefined {
 	if (!adapter.skillFamily) return undefined;
-	const fileName = mode === "worktree" ? adapter.command : `${adapter.command}-${mode}`;
-	return { body: skillBodyFor(adapter.skillFamily, mode), fileName };
+	const fileName = `${adapter.command}${mode === "worktree" ? "" : `-${mode}`}${artifactsOff ? "-no-artifacts" : ""}`;
+	return { body: skillBodyFor(adapter.skillFamily, mode, artifactsOff), fileName };
 }
 
 /** Every raw arg a launch adds beyond the preset's own: the selected backend's
- *  routing args, then the preset's model-role overrides. Undefined when neither
- *  applies, so nothing changes for an ordinary launch. */
-function launchExtraArgs(options: CommandOptions | undefined): string[] | undefined {
+ *  routing args, the preset's model-role overrides, then `more`. Undefined when
+ *  there are none, so nothing changes for an ordinary launch. */
+function launchExtraArgs(options: CommandOptions | undefined, more: string[]): string[] | undefined {
 	const args = [
 		...(getProviderDefinition(options?.llmProvider)?.enableArgs ?? []),
 		...(options?.modelRoleArgs ?? []),
+		...more,
 	];
 	return args.length > 0 ? args : undefined;
 }
@@ -1031,7 +1039,7 @@ function applyStatusLineOption(
 	const awsSsoRefresh = !!bedrockProfile.resolvedBedrockProfile && !bedrockProfile.bedrockProfileMissing
 		&& !claudeSettingsSetAwsAuthRefresh(launchEnv, worktreePath);
 	const segment = settings.statusLineHideUsage ? "hidden" : settings.statusLineShowAccount ? "account" : "usage";
-	const settingsFile = ensureClaudeStatusLineSettings(includeStatusLine, awsSsoRefresh, segment);
+	const settingsFile = ensureClaudeStatusLineSettings(includeStatusLine, awsSsoRefresh, segment, options?.artifactsOff === true);
 	if (!settingsFile) return options;
 	return { ...options, statuslineSettingsFile: settingsFile };
 }

@@ -4,6 +4,7 @@ import { artifactSizeProblems, formatArtifactMegabytes, formatArtifactSizeProble
 import { CLI_EXIT_CODE_ARTIFACT_TOO_LARGE } from "../../shared/cli-exit-codes";
 import { MAX_SHARED_ARTIFACT_ASSETS, SHARED_ARTIFACT_ASSET_EXTS, SHARED_MEDIA_EXTS } from "../../shared/types";
 import { resolveValue } from "../args";
+import { projectArtifactsOff } from "../artifacts-off";
 import { expandShortId, resolveProjectId, type CliContext } from "../context";
 import { exitError, exitUsage } from "../output";
 import { sendRequest } from "../socket-client";
@@ -168,6 +169,10 @@ export async function handleShowArtifact(argv: string[], socketPath: string, con
 	else process.stdout.write(`Shared artifact${version} to task ${data.taskId.slice(0, 8)}.\n`);
 	const reusedLine = artifactReuseLine(data);
 	if (reusedLine) process.stdout.write(reusedLine);
+	// Published all the same: the user may have asked for this one, and only the agent knows.
+	if (projectArtifactsOff(projectId)) {
+		process.stdout.write("Note: the user turned dev3 artifacts off for this project. Publish one only when they ask for a dev3 artifact by name.\n");
+	}
 }
 
 /** Said only when a publish stored nothing new for some large files: they are shared with an earlier version. */
