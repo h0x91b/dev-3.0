@@ -206,6 +206,13 @@ export function unseenEdits(branch: readonly ProjectionEntry[]): UnseenEdits {
 	return { anchor, targets: [...new Set(targets)] };
 }
 
+/** How big the chat is as its next call goes out: the provider's last reading, which dev3's own count may be well under, unless edits or a big new message made it old. */
+export function chatTokens(branch: readonly ProjectionEntry[], call: CallCount | undefined): number {
+	if (call?.now) return call.now.tokens;
+	const { anchor } = unseenEdits(branch);
+	return Math.max(call?.size ?? 0, anchor < 0 ? 0 : confirmedTokens(branch[anchor].message));
+}
+
 /** Where in the request the earliest unseen edit is: everything from there on is sent anew. */
 function editedFrom(messages: readonly CountedMessage[], branch: readonly ProjectionEntry[], targets: readonly number[]): number {
 	if (targets.length === 0) return Number.POSITIVE_INFINITY;

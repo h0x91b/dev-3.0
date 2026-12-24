@@ -1,5 +1,7 @@
 # dev3 Agent hands digging to a subagent: a threshold in the rule, one hint on the meter line
 
+> Partly superseded by `delegate-before-the-dig-in-large-chats.md`: the rule no longer counts searches, and the 20k threshold holds only in chats under 150k tokens.
+
 ## Context
 
 The system prompt told dev3 Agent to use a subagent for work that "would flood your context", with no measure. An agent starts with one command and runs eight: a skills audit in a coordinator chat was part of a growth from 380k to 417k tokens. The same agent started scouts for work that needed a shell and had to start workers instead.

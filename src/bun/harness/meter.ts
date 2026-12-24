@@ -201,6 +201,8 @@ export interface MeterStamp extends Partial<CallCount> {
 	progress?: string;
 	/** The hint to hand the digging to a subagent, word for word (`delegation.ts`). */
 	delegate?: string;
+	/** What a turn in a large chat starts with, word for word (`delegation.ts`). */
+	largeChat?: string;
 }
 
 export function stampOf(entry: { type: string; customType?: string; data?: unknown }): MeterStamp | null {
@@ -714,6 +716,7 @@ export function formatMeter(meter: Meter, softLimit: LineLimits | null = null, s
 	const words = softLimit && (softLimit.repeat && softLimit.words >= 5 ? cleanupWords(softLimit, meter.contextWindow, now) : softLimitWords(softLimit, meter.contextWindow));
 	if (words) parts.push(words);
 	if (style) parts.push(style);
+	if (stamp?.largeChat) parts.push(stamp.largeChat);
 	if (stamp?.delegate) parts.push(stamp.delegate);
 	if (stamp?.progress) parts.push(stamp.progress);
 	return `[dev3 meter] ${parts.join(" · ")}`;

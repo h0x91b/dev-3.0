@@ -7,6 +7,7 @@
  * (`fixtures/contract-driver.ts`) against a fake OpenAI endpoint on 127.0.0.1. A pi upgrade
  * that changes any of these behaviours fails here, not in a user's task.
  */
+import { LARGE_CHAT_WORDS } from "../delegation";
 import { ANSWER_TOPICS_RULE } from "../../../shared/harness-answer-topics";
 import { PROFILE_CHECK_REMINDER, PROFILE_GONE_REMINDER, PROFILE_RATE_REMINDER } from "../../../shared/user-profile";
 import { COORDINATOR_DIGGING_RULES, COORDINATOR_PRIORITY_RULES } from "../../../shared/types/prompts";
@@ -708,9 +709,11 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 
 	describe("handing the digging to a subagent", () => {
 		type Turn = { outcome: string; left: number; lines: string[]; raw: string[][]; system: string; schema: string };
-		const out = () => output<{ turns: Record<string, Turn[]>; shown: string }>("delegation-hint");
+		const out = () => output<{ turns: Record<string, Turn[]>; compaction: string[]; shown: string }>("delegation-hint");
 		/** Per call of a turn: whether its own line carries the hint. */
 		const hinted = (chat: string, turn = 0) => out().turns[chat][turn].lines.map((line) => /searches and reads put ~\d\d\.\dk tokens here this turn: .*hand the rest to a subagent/.test(line));
+		const START = "this chat is large and all of it is sent again with every call: searches, log digging and audits go to a subagent before you start";
+		const opened = (chat: string, turn = 0) => out().turns[chat][turn].lines.map((line) => line.includes(START));
 
 		it("hints once a turn, on the first call past the threshold, and again in the next turn", () => {
 			expect(hinted("digs")).toEqual([false, false, false, true, false]);
@@ -723,6 +726,23 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(out().turns.digs[0].schema).toContain('"name":"subagent"');
 		});
 
+		it("starts each turn of a large chat with one phrase, on its first answered call, and hints there after half as much", () => {
+			expect(opened("large")).toEqual([true]);
+			expect(opened("large", 1)).toEqual([true, false, false, false]);
+			expect(hinted("large", 1)).toEqual([false, false, true, false]);
+			expect(opened("large", 2)).toEqual([false]);
+			expect(opened("retried-large")).toEqual([true, true, false]);
+			expect(opened("large-delegated")).toEqual([true, false, false, false, false]);
+			expect(hinted("large-delegated")).toEqual([false, false, false, false, false]);
+		});
+
+		it("has no such phrase in a small chat, a large subagent or a compaction", () => {
+			for (const chat of ["digs", "below", "retried", "large-child"]) expect([chat, ...new Set(opened(chat))]).toEqual([chat, false]);
+			expect(hinted("large-child")).toEqual([false, false, false]);
+			expect(out().compaction.length).toBeGreaterThan(0);
+			for (const sent of out().compaction) expect(sent).not.toContain("this chat is large");
+		});
+
 		it("says it again to a retried call, whose failed line is gone", () => {
 			expect(hinted("retried")).toEqual([false, false, false, true, true, false]);
 		});
@@ -732,7 +752,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 				for (const turn of turns) expect([chat, turn.outcome, turn.left]).toEqual([chat, "settled", 0]);
 				const calls = turns.flatMap((turn) => turn.raw);
 				calls.slice(1).forEach((raw, index) => {
-					const before = chat === "retried" ? calls[index].slice(0, -1) : calls[index];
+					const before = chat.startsWith("retried") ? calls[index].slice(0, -1) : calls[index];
 					expect(raw.slice(0, before.length)).toEqual(before);
 				});
 			}
@@ -741,11 +761,11 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 
 		it("tells the agent when to delegate and that a scout has no shell, and a subagent neither", () => {
 			const [{ system, schema }] = out().turns.digs;
-			expect(system).toContain("If you need only the conclusion, and finding it takes more than two or three searches or reads, give it to a subagent before you start");
-			expect(system).toContain("Do it yourself when one command answers it, or when you will edit the files you read.");
+			expect(system).toContain("When you need only the conclusion and the output on the way to it will probably pass about 10k tokens, give the work to a subagent before your first search: an audit or inventory of many files, digging in logs or transcripts, tracing something across a codebase, reading several long reports, checking many PRs or tasks.");
+			expect(system).toContain("Do it yourself when one command answers it, or when you will edit those files.");
 			expect(system).toContain("it sees none of this conversation");
 			expect(schema).toContain("A scout has no shell: it only reads and searches files.");
-			expect(out().turns.child[0].system).not.toContain("give it to a subagent");
+			expect(out().turns.child[0].system).not.toContain("give the work to a subagent");
 		});
 	});
 
@@ -1306,8 +1326,9 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		type Session = { outcomes: string[]; error: string | null; lastText: string; measured: number; counts: Count[]; compactions: (number | null)[]; meter: string | null; toolResults: number };
 		type Out = Record<string, Session> & { points: Record<string, number> };
 		const out = () => output<Out>("context-boundary");
-		const words = (soft: number, at: number, target: string) =>
-			new RegExp(`over the ${soft}% soft limit, pi compacts at ${at}%: cleanup on until the context reads ${target.replace(/[().]/g, "\\$&")} or less, \\S+ to go: before more work, one large batch of context_edit/context_fold on stale bulky output and finished topics$`);
+		/** `large`: a chat past `LARGE_CHAT` also says so at the start of a turn. */
+		const words = (soft: number, at: number, target: string, large = false) =>
+			new RegExp(`over the ${soft}% soft limit, pi compacts at ${at}%: cleanup on until the context reads ${target.replace(/[().]/g, "\\$&")} or less, \\S+ to go: before more work, one large batch of context_edit/context_fold on stale bulky output and finished topics${large ? ` · ${LARGE_CHAT_WORDS}` : ""}$`);
 
 		it("compacts where pi's 16,384-token reserve floor allows, up to 95 %: 48k of 64k, 111.6k of 128k, 255.6k of 272k, 997.5k of 1.05M", () => {
 			expect(out().points).toEqual({ 64: 48_000, 128: 111_616, 272: 255_616, 1050: 997_500 });
@@ -1315,10 +1336,10 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 
 		it("does not compact just under that point, and lets the next request through with room for its answer", () => {
 			for (const [name, window, meter] of [
-				["under272", 272_000, words(80, 94, "40% (109k)")],
+				["under272", 272_000, words(80, 94, "40% (109k)", true)],
 				["under128", 128_000, words(80, 87, "40% (51.2k)")],
 				["under64", 64_000, words(70, 75, "35% (22.4k)")],
-				["under1050", 1_050_000, words(80, 95, "40% (420k)")],
+				["under1050", 1_050_000, words(80, 95, "40% (420k)", true)],
 			] as const) {
 				const run = out()[name];
 				expect(run.outcomes, name).toEqual(["settled", "settled"]);
@@ -1342,7 +1363,9 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 				expect(run.counts.some((count) => count.refused), name).toBe(false);
 				const summary = run.counts.find((count) => count.summary);
 				expect(summary && summary.input + (summary.maxTokens ?? 0), name).toBeLessThanOrEqual(summary?.window ?? 0);
-				expect(run.counts[run.counts.length - 1]?.input, name).toBeLessThan(2_200);
+				// The summary, and the first turn's own meter line as it was sent, with the large-chat phrase in the biggest one.
+				expect(run.counts[run.counts.length - 1]?.input, name).toBeLessThan(2_300);
+				expect(run.meter, name).not.toContain(LARGE_CHAT_WORDS);
 			}
 		});
 

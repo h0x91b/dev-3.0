@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { countModel } from "../context-tokens";
-import { DIGGING_THRESHOLD, delegationDue, diggingOf, readsOnly } from "../delegation";
+import { bringsResult, delegationDue, diggingOf, diggingThreshold, LARGE_CHAT, largeChatDue, readsOnly } from "../delegation";
+import { commandOpening } from "../command-state";
 import { STAMP_ENTRY_TYPE, stampOf } from "../meter";
+import { subagentOpening } from "../subagents";
 
 type Entry = Parameters<typeof diggingOf>[0][number];
 const TURN = 1_000;
@@ -34,8 +36,21 @@ describe("this turn's digging", () => {
 		expect(dig(stamp("H"), reply("read", {}, "error"), stamp("H"), reply("read"), stamp())).toMatchObject({ hinted: true });
 	});
 
-	it("is due at the threshold, once, and never after a subagent", () => {
-		const at = { tokens: DIGGING_THRESHOLD, delegated: false, hinted: false };
-		expect([at, { ...at, tokens: DIGGING_THRESHOLD - 1 }, { ...at, delegated: true }, { ...at, hinted: true }].map(delegationDue)).toEqual([true, false, false, false]);
+	it.each([[LARGE_CHAT - 1, 20_000], [LARGE_CHAT, 10_000]])("in a chat of %i tokens is due at %i, once, and never after a subagent", (chat, threshold) => {
+		expect(diggingThreshold(chat)).toBe(threshold);
+		const at = { tokens: threshold, delegated: false, hinted: false, answered: true };
+		expect([at, { ...at, tokens: threshold - 1 }, { ...at, delegated: true }, { ...at, hinted: true }].map((digging) => delegationDue(digging, chat))).toEqual([true, false, false, false]);
+	});
+
+	it("tells a turn that only brings a result from one somebody asks in", () => {
+		expect([subagentOpening("sub-1"), `${commandOpening("cmd-1")}: exit code 0`].map(bringsResult)).toEqual([true, true]);
+		expect(["Why did [dev3] Subagent sub-1 end?", "[dev3] The user answered"].map(bringsResult)).toEqual([false, false]);
+	});
+
+	it("opens a turn of a large chat until its first call is answered", () => {
+		const start = dig(stamp(undefined, 5), reply("read"), result());
+		expect([largeChatDue(start, LARGE_CHAT - 1), largeChatDue(start, LARGE_CHAT)]).toEqual([false, true]);
+		expect(largeChatDue(dig(stamp(), reply("read", {}, "error")), LARGE_CHAT)).toBe(true);
+		expect(largeChatDue(dig(stamp(), reply("read")), LARGE_CHAT)).toBe(false);
 	});
 });
