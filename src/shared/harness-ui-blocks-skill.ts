@@ -61,7 +61,7 @@ description: "The catalog of dev3's inline UI blocks: tags, classes, limits and 
 
 # dev3 inline UI blocks
 
-dev3 draws a fenced block tagged \`dev3\` as real UI in your reply, in the user's theme. Use it for state a person takes in at a glance. Reasoning stays prose. One or two blocks in a reply is plenty; a report may take more.
+dev3 draws a fenced block tagged \`dev3\` as real UI in your reply, in the user's theme. Use it for state a person takes in at a glance. Reasoning stays prose. One or two blocks in a reply is plenty. A report may take more.
 
 A report for the user stays in the reply. A dev3 artifact is only for other people, on request, or for a page with filters, a form or live data; never repeat a reply in one.
 
