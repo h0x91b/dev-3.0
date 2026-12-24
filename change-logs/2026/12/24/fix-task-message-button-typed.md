@@ -1,0 +1,1 @@
+A message you send to another task with its button now counts as your own word in Claude's auto mode: dev3 types it into that terminal instead of passing it through its Claude plugin, which auto mode does not take as yours. If the terminal has unsent text or an open prompt, the card says what it waits for and sends once the input is free, for up to 10 minutes.

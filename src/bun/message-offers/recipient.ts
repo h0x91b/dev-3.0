@@ -1,6 +1,6 @@
 /**
  * Whom an inline task button names, and whether that recipient is still what the user was shown: a dev3 conversation,
- * or a task whose agent runs in a terminal: a Claude session with dev3's mod takes it directly, any other has it typed.
+ * or a task whose agent runs in a terminal and has it typed there.
  */
 import { chatIdFromHandle, decodeAgentHandle } from "../../shared/agent-handle";
 import { isDev3Variant } from "../../shared/dev3-agent";
@@ -84,17 +84,17 @@ async function checkChat(task: Task, target: Extract<OfferTarget, { kind: "chat"
 	return { ...facts, verdict: now.approvalOpen ? { kind: "blocked", reason: "approval-open" } : { kind: "ready" } };
 }
 
-/** How a message gets into the task's terminal agent now. */
+/** How the user's click gets into the task's terminal agent now. Typed wherever dev3 can: only that counts as his words. */
 export function terminalRoute(task: Task): "direct" | "typed" | "manual" {
-	return claudeInboxTarget(task) ? "direct" : canTypeIntoTerminals() ? "typed" : "manual";
+	return canTypeIntoTerminals() ? "typed" : claudeInboxTarget(task) ? "direct" : "manual";
 }
 
 /** Where nothing is sent, what the terminal shows does not matter: only whether the task moved on. */
 function checkTerminal(task: Task, target: Extract<OfferTarget, { kind: "terminal" }>): OfferCheck {
 	const now = terminalContext(task);
 	if (now.agentId !== target.context.agentId) return changed("agent");
-	if (now.status !== target.context.status || now.since !== target.context.since) return changed("status");
 	if ((now.sessionId ?? null) !== (target.context.sessionId ?? null)) return changed("conversation");
+	if (now.status !== target.context.status || now.since !== target.context.since) return changed("status");
 	const sends = terminalRoute(task) !== "manual";
 	if (sends && promptShown(task, target.context.agent?.paneId)) return blocked("approval-open");
 	return { verdict: { kind: "ready" }, questions: [], working: sends && task.status === "in-progress" };
