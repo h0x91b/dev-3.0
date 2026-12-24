@@ -48,6 +48,12 @@ describe("TerminalPreviewPopover — attention banner", () => {
 		expect(screen.getByText("PR is ready for review")).toBeTruthy();
 	});
 
+	it("draws a reference in a reason as its chip", () => {
+		renderPopover({ taskId: "t1", projectId: "p1", attentionReasons: ["The agent asks: merge <pr:7>?"] });
+		expect(document.querySelector('[data-task-ref="pr:7"]')).not.toBeNull();
+		expect(document.body.textContent).not.toContain("<pr:7>");
+	});
+
 	it("renders all accumulated reasons", () => {
 		renderPopover({ taskId: "t1", projectId: "p1", attentionReasons: ["one", "two", "three"] });
 		expect(screen.getByText("one")).toBeTruthy();

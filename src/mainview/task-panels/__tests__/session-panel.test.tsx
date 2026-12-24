@@ -168,6 +168,16 @@ describe("Session panel", () => {
 		expect(focused.textContent).not.toContain("Old question?");
 	});
 
+	it("opens a reference in the waiting question apart from the row", async () => {
+		const waiting: HarnessQuestion = { id: "q-ref", toolCallId: "q-ref", question: "Merge <pr:7>?", options: [] };
+		request.getHarnessConversation.mockResolvedValue(conversation({ questions: { open: [waiting], settled: [] } }));
+		request.getBranchStatus.mockResolvedValue(branch([]));
+		renderPanel();
+		const row = await screen.findByRole("button", { name: "Answer: Merge pr:7?" });
+		expect(row.querySelector("button")).toBeNull();
+		expect(row.parentElement?.querySelector('[data-task-ref="pr:7"]')).not.toBeNull();
+	});
+
 	it("fronts the waiting question's tab in the decision dock and focuses its card", async () => {
 		const waiting: HarnessQuestion = { id: "q-new", toolCallId: "q-new", question: "Which fix should I ship?", options: ["A", "B"] };
 		request.getHarnessConversation.mockResolvedValue(conversation({ questions: { open: [waiting], settled: [] } }));
