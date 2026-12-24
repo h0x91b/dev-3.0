@@ -35,6 +35,7 @@ import type {
 	WorkerToHost,
 } from "./protocol";
 import type { HarnessAskCall, HarnessAskReply } from "./ask-user";
+import type { HarnessImageGenCall, HarnessImageGenReply } from "./image-gen-tool";
 import type { HarnessOfferCall, HarnessOfferReply } from "./offer-tool";
 import type { HarnessDiscussionCall, HarnessDiscussionHost, HarnessDiscussionReply } from "./discussion-tool";
 import type { HarnessTaskWatchHostCall, HarnessTaskWatchReply } from "./task-watch-tool";
@@ -194,6 +195,9 @@ interface LiveTurn {
 	onOffer?: (call: HarnessOfferCall) => Promise<HarnessOfferReply>;
 	onDiscussion?: HarnessDiscussionHost;
 	onSubagent?: HarnessSubagentHost;
+	onImageGen?: (call: HarnessImageGenCall, signal: AbortSignal) => Promise<HarnessImageGenReply>;
+	/** Its image requests under way, by call: the user's Abort, or the turn's end, stops them. */
+	imageGen: Map<string, AbortController>;
 	resolve: (result: HarnessTurnResult) => void;
 	stopCause?: HarnessStopCause;
 	clearDeadlines: () => void;
@@ -308,6 +312,8 @@ export class HarnessAccountWorker {
 			else if (message.type === "task-watch") this.answerTaskWatch(message.runId, message.callId, message.call);
 			else if (message.type === "ask-user") this.answerAskUser(message.runId, message.callId, message.call);
 			else if (message.type === "message-offer") this.answerOffer(message.runId, message.callId, message.call);
+			else if (message.type === "image-gen") this.answerImageGen(message.runId, message.callId, message.call);
+			else if (message.type === "image-gen-cancel") this.live.get(message.runId)?.imageGen.get(message.callId)?.abort();
 			else if (message.type === "discussion") this.answerDiscussion(message.runId, message.callId, message.call);
 			else if (message.type === "subagent") this.answerSubagent(message.runId, message.callId, message.call);
 			else if (message.type === "result") this.settle(message.runId, message.result);
@@ -316,7 +322,7 @@ export class HarnessAccountWorker {
 			else if (message.type === "stray-error") options.onStrayError?.(message.error);
 			else if (message.type === "catalog-error") options.onCatalogError?.(message.reason);
 			else if (message.type === "loading-code") this.codeLoads = message.depth;
-			else if (message.type === "sign-in-providers" || message.type === "sign-out" || message.type === "steer-cancelled" || message.type === "steer-interrupted" || message.type === "tool-aborted" || message.type === "mcp-probe") this.settleRequest(message.requestId, message);
+			else if (message.type === "sign-in-providers" || message.type === "sign-out" || message.type === "steer-cancelled" || message.type === "steer-interrupted" || message.type === "tool-aborted" || message.type === "mcp-probe" || message.type === "renew-sign-in") this.settleRequest(message.requestId, message);
 			else if (message.type === "sign-in-prompt") this.signIns.get(message.loginId)?.handlers.onPrompt(message.prompt);
 			else if (message.type === "sign-in-prompt-closed") this.signIns.get(message.loginId)?.handlers.onPromptClosed(message.promptId);
 			else if (message.type === "sign-in-event") this.signIns.get(message.loginId)?.handlers.onEvent(message.event);
@@ -360,6 +366,7 @@ export class HarnessAccountWorker {
 		onOffer?: LiveTurn["onOffer"],
 		onDiscussion?: LiveTurn["onDiscussion"],
 		onSubagent?: LiveTurn["onSubagent"],
+		onImageGen?: LiveTurn["onImageGen"],
 	): Promise<HarnessTurnResult> {
 		// Never handed to the worker: the prompt provably did not reach pi.
 		if (this.exited || this.stopping) {
@@ -373,7 +380,7 @@ export class HarnessAccountWorker {
 		return new Promise((resolve) => {
 			const now = performance.now();
 			const ended = new Int32Array(new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT));
-			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, onBatch, onAskUser, onOffer, onDiscussion, onSubagent, resolve, clearDeadlines: () => {}, taskId: request.taskId, startedAt: now, lastStep: null, lastStepAt: now, ended };
+			const turn: LiveTurn = { onEvent, onConfirm, onTaskWatch, onBatch, onAskUser, onOffer, onDiscussion, onSubagent, onImageGen, imageGen: new Map(), resolve, clearDeadlines: () => {}, taskId: request.taskId, startedAt: now, lastStep: null, lastStepAt: now, ended };
 			this.live.set(request.runId, turn);
 			this.armDeadlines(request.runId, turn, limits);
 			this.send({ op: "turn", request: { ...request, ended } });
@@ -410,6 +417,21 @@ export class HarnessAccountWorker {
 			: Promise.resolve<HarnessOfferReply>({ ok: false, error: "not available in this conversation" });
 		void reply.then((answer) => {
 			if (!this.exited) this.send({ op: "message-offer-reply", callId, reply: answer });
+		});
+	}
+
+	/** A turn's `image_gen` call; a turn without a handler is refused, never hung. */
+	private answerImageGen(runId: string, callId: string, call: HarnessImageGenCall): void {
+		const turn = this.live.get(runId);
+		const controller = new AbortController();
+		turn?.imageGen.set(callId, controller);
+		const failed = (text: string, sent: boolean): HarnessImageGenReply => ({ result: { state: "failed", reason: sent ? "unknown" : "off", sent }, text: `No image: ${text}` });
+		const reply = turn?.onImageGen
+			? turn.onImageGen(call, controller.signal).catch((error: unknown) => failed(`dev3 failed (${String((error as Error)?.message ?? error).slice(0, 200)}). Do not repeat the call: tell the user.`, true))
+			: Promise.resolve(failed("not available in this conversation", false));
+		void reply.then((answer) => {
+			turn?.imageGen.delete(callId);
+			if (!this.exited) this.send({ op: "image-gen-reply", callId, reply: answer });
 		});
 	}
 
@@ -536,6 +558,12 @@ export class HarnessAccountWorker {
 	async signOut(providerId: string): Promise<void> {
 		const reply = await this.request((requestId) => ({ op: "sign-out", requestId, providerId }));
 		if (reply.type === "sign-out" && reply.error) throw new Error(reply.error);
+	}
+
+	/** Whether the provider's stored sign-in is good to send with, renewed under pi's own lock when it was about to run out. */
+	async renewSignIn(providerId: string): Promise<boolean> {
+		const reply = await this.request((requestId) => ({ op: "renew-sign-in", requestId, providerId }));
+		return reply.type === "renew-sign-in" && reply.ready;
 	}
 
 	/** Runs one sign-in; resolves when it ends. A live sign-in keeps the worker from its idle stop. */
@@ -755,6 +783,7 @@ export class HarnessAccountWorker {
 		const turn = this.live.get(runId);
 		if (!turn) return;
 		this.live.delete(runId);
+		for (const request of turn.imageGen.values()) request.abort();
 		turn.clearDeadlines();
 		if (result.outcome === "interrupted" && !this.exited) this.tainted = true;
 		turn.resolve(turn.stopCause && !result.stopCause ? { ...result, stopCause: turn.stopCause } : result);

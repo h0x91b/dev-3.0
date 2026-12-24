@@ -848,6 +848,16 @@ export const SETTINGS_ENTRIES = [
 		requiresFlag: "experimentalOwnHarness",
 	},
 	{
+		id: "harness-image-gen",
+		category: "agents",
+		section: "dev3-agent",
+		titleKey: "imageGen.setting.title",
+		descriptionKey: "imageGen.setting.desc",
+		anchor: "harness-image-gen",
+		storage: "sidecar",
+		requiresFlag: "experimentalOwnHarness",
+	},
+	{
 		id: "lean-agent-protocol",
 		category: "agents",
 		section: "agents",

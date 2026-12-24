@@ -16,6 +16,11 @@
 			margin-block: 0;
 		}
 
+		/* A table with prose keeps the reading measure as its floor; a table of short values hugs its content. */
+		& > .dev3-reply-table:not(:has(table[data-prose-columns="0"])) {
+			min-width: min(100%, 48rem);
+		}
+
 		& > :is(p, ul, ol) {
 			line-height: 1.8;
 		}

@@ -59,6 +59,7 @@ import { responseStyleInstruction, responseStyleReminder, responseStyleUsesBlock
 import { HARNESS_UI_BLOCKS_SKILL_NAME } from "../../shared/harness-ui-blocks-skill";
 import { holdsProfileRecords, profileReminder } from "../../shared/user-profile";
 import { branchForEdit, SUBAGENT_USAGE_KIND, undoUnsentEdit } from "./edit";
+import { type HarnessImageGenCall, type HarnessImageGenReply, IMAGE_GEN_EXTENSION, imageGenExtension } from "./image-gen-tool";
 import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-tool";
 import { DISCUSSION_EXTENSION, discussionExtension, type HarnessDiscussionHost } from "./discussion-tool";
 import { askUserIdle, TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
@@ -368,6 +369,8 @@ export interface HarnessTurnHooks {
 	askUser?: (call: HarnessAskCall) => Promise<HarnessAskReply>;
 	/** Stores an `offer_task_message` call on the host; without it, or without `request.messageOffers`, the tool does not exist. */
 	callOffer?: HarnessOfferHost["call"];
+	/** Makes an `image_gen` call's one request on the host; without it, or without `request.imageGen`, the tool does not exist. */
+	generateImage?: (call: HarnessImageGenCall, signal: AbortSignal | undefined) => Promise<HarnessImageGenReply>;
 	/** Stores a `reply_in_discussion` answer on the host. */
 	replyInDiscussion?: HarnessDiscussionHost;
 	/** Starts a subagent on the host, beside this turn; without it, or in a subagent's own turn, the tool does not exist. */
@@ -394,7 +397,7 @@ export function startHarnessTurn(
 	onEvent: (event: HarnessEvent) => void,
 	hooks: HarnessTurnHooks = {},
 ): HarnessTurnHandle {
-	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, guardAuth, callTaskWatch, askUser, callOffer, replyInDiscussion, launchSubagent } = hooks;
+	const { onSession, whileLoadingCode = (load) => load(), onConfirm, prepareRuntime, guardAuth, callTaskWatch, askUser, callOffer, generateImage, replyInDiscussion, launchSubagent } = hooks;
 	const confirmQueue = hooks.confirmQueue ?? new ConfirmQueue();
 	const startedAt = performance.now();
 	/** When the turn began, for the meter: this run, unless it goes on with an earlier one's turn. */
@@ -653,12 +656,13 @@ export function startHarnessTurn(
 			} as never);
 			const timed = typeof outcome.durationMs === "number" ? { durationMs: outcome.durationMs } : {};
 			emit({ type: "tool_execution_end", toolCallId: id, toolName: call.name, result: outcome.result, isError: outcome.isError, ...timed });
-			const details = outcome.result.details as { patch?: unknown } | undefined;
+			const details = outcome.result.details as { patch?: unknown; imageGen?: unknown } | undefined;
+			const kept = { ...(typeof details?.patch === "string" ? { patch: details.patch } : {}), ...(details?.imageGen ? { imageGen: details.imageGen } : {}) };
 			ran.push({
 				id,
 				name: call.name,
 				args: call.arguments,
-				result: { content: outcome.result.content, ...(typeof details?.patch === "string" ? { details: { patch: details.patch } } : {}) },
+				result: { content: outcome.result.content, ...(Object.keys(kept).length ? { details: kept } : {}) },
 				isError: outcome.isError,
 				...timed,
 			});
@@ -922,6 +926,9 @@ export function startHarnessTurn(
 					: []),
 				...(replyInDiscussion && !request.subagent ? [{ name: DISCUSSION_EXTENSION, factory: discussionExtension(replyInDiscussion) }] : []),
 				...(request.messageOffers && callOffer && !request.subagent && !request.foreignCode ? [{ name: OFFER_EXTENSION, factory: offerExtension(callOffer) }] : []),
+				...(request.imageGen && generateImage && (!request.subagent || request.subagent.role === "worker") && !request.foreignCode && !request.compact
+					? [{ name: IMAGE_GEN_EXTENSION, factory: imageGenExtension(generateImage, (bytes, mimeType) => pi.resizeImage(bytes, mimeType), (tool) => aborts.wrap(tool as never) as typeof tool) }]
+					: []),
 				{ name: "codemode", factory: pi.createCodemodeExtension(), replaceable: true },
 				{ name: "mcp", factory: mcp ? tools.watchMcp(pi.createMcpExtension(mcpExtensionOptions(pi, mcp.launches, mcp.recorder))) : pi.createMcpExtension({ loadConfig: NO_MCP_CONFIG }), replaceable: true },
 				// After the MCP extension: it asks that one when its servers are ready.

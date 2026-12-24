@@ -8,11 +8,12 @@ import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
 import type { PaymentKind } from "../../shared/harness-accounts";
 import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
-import { appendFileSync, closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { type FailedAgentExtension, type HarnessParkedCall, type HarnessQuestionItem, type HarnessQuestionPick, type HarnessTurnStats, MAX_RUN_STARTS } from "../../shared/harness-conversation";
 import type { HarnessStopCause, HarnessSubagentRole, HarnessTurnOutcome } from "./protocol";
 import type { SubagentDetails } from "./subagents";
+import { readGrowingJsonl } from "./growing-jsonl";
 import { readInboxLog } from "./inbox";
 import { compareVersions } from "./versions";
 
@@ -247,20 +248,11 @@ export function appendLedger(dir: string, record: LedgerRecord): void {
 	appendFileSync(path, `${lead}${JSON.stringify(record)}\n`);
 }
 
+const isLedgerRecord = (value: unknown): value is LedgerRecord => typeof (value as { type?: unknown } | null)?.type === "string";
+
+/** Each line is parsed once per process, so records are shared between callers: never change one. */
 export function readLedger(dir: string): LedgerRecord[] {
-	const path = join(dir, LEDGER_FILE);
-	if (!existsSync(path)) return [];
-	const records: LedgerRecord[] = [];
-	for (const line of readFileSync(path, "utf8").split("\n")) {
-		if (!line.trim()) continue;
-		try {
-			const record = JSON.parse(line) as LedgerRecord;
-			if (record && typeof record.type === "string") records.push(record);
-		} catch {
-			// A torn line from a crash mid-append.
-		}
-	}
-	return records;
+	return readGrowingJsonl(join(dir, LEDGER_FILE), isLedgerRecord);
 }
 
 /** How many times the task's conversation started over. */
