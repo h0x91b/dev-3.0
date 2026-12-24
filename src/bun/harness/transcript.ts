@@ -5,10 +5,9 @@
 import { lstatSync, readdirSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
-import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessToolResult, type HarnessTranscriptMessage, type HarnessUsageLimits } from "../../shared/harness-conversation";
+import { HARNESS_PROMPT_IMAGE_TYPES, type HarnessBlock, type HarnessBlockFold, type HarnessMessageImage, type HarnessToolResult, type HarnessTranscriptMessage } from "../../shared/harness-conversation";
 import { APPROVAL_MESSAGE_TYPE, type ApprovalDetails, PARKED_BATCH_REASON, PARKED_REASON } from "./approvals";
 import { ASK_USER_TOOL, LEGACY_ASK_USER_SHOWN } from "./ask-user";
-import { tokensOf } from "./context-tokens";
 import { base64ImageFacts } from "./image-size";
 import { type BlockFoldRecord, FOLD_ENTRY_TYPE, isBlockFoldRecord, isTopicFoldRecord, type TopicFoldRecord } from "./context-fold";
 import { EDIT_ENTRY_TYPE } from "./edit";
@@ -181,7 +180,7 @@ export class Line {
  * its results with the same null edit right after them (`_omitRecoveryAttempt`), while an agent's edit is committed after
  * the newer reply that asked for it. A drop with no reply between its target and itself is pi's (review 2691 W1).
  */
-class ContextEdits<T> {
+export class ContextEdits<T> {
 	private readonly edits = new Map<string, { replacement: T | null; repliesAfter: number }>();
 	private replies = 0;
 
@@ -541,187 +540,6 @@ export async function readBranchLines(lines: AsyncIterable<Line>, dir: string, {
 		if (wanted === null) break;
 	}
 	return page(false, wanted !== null && wanted !== undefined);
-}
-
-/** A conversation's totals as the session file holds them, with cost per provider so a subscription can be left out. */
-export interface SessionUsage {
-	tokens: { input: number; output: number; cacheRead: number; cacheWrite: number };
-	contextTokens: number | null;
-	model: { provider: string; id: string } | null;
-	costByProvider: Record<string, number>;
-	/** What subagents billed to an API key spent: real money, whichever sign-in the session's own replies use (H9). */
-	apiCost: number;
-	/** A subagent ran on a subscription, so its list-price cost is left out. */
-	subagentOnSubscription: boolean;
-	replies: number;
-	/** What the agent's context edits took out, by the same rough count its tools report. */
-	freedTokens: number;
-	/** The part of `contextTokens` the agent's edits committed after that reply took out, old meter lines included, by the same rough count; 0 without a context. */
-	contextFreed: number;
-	/** The newest limits recorded with the window they belong to (`recordMeterLimits`). */
-	limits?: HarnessUsageLimits;
-}
-
-/** The token points of a limits entry that names its window; undefined for any other. */
-function usageLimits(data: unknown): HarnessUsageLimits | undefined {
-	const { soft, compactsAt, window } = (data ?? {}) as { soft?: unknown; compactsAt?: unknown; window?: unknown };
-	if (typeof soft !== "number" || typeof window !== "number") return undefined;
-	return { window, cleanupAt: Math.round(soft * window), compactAt: typeof compactsAt === "number" ? Math.round(compactsAt * window) : null };
-}
-
-type UsageRecord = { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown; totalTokens?: unknown; cost?: unknown };
-type SubagentUsageRecord = UsageRecord & { priced?: unknown; billing?: unknown };
-
-const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
-
-/** pi stores a reply's cost as `{total}`; a subagent's tool result carries its run's cost as a plain number. */
-function costOf(cost: unknown): number {
-	return typeof cost === "number" ? count(cost) : cost && typeof cost === "object" ? count((cost as { total?: unknown }).total) : 0;
-}
-
-function addTokens(usage: SessionUsage, record: UsageRecord): void {
-	usage.tokens.input += count(record.input);
-	usage.tokens.output += count(record.output);
-	usage.tokens.cacheRead += count(record.cacheRead);
-	usage.tokens.cacheWrite += count(record.cacheWrite);
-}
-
-/** Entries that record a model call of their own: summaries (review 2669 S1) and pi's `usage` entries, as the meter counts them. */
-const SPENDING_ENTRIES = new Set(["compaction", "branch_summary", "usage"]);
-
-/**
- * Sums every reply on the active branch, compacted ones included. What a codemode call, a compaction or a branch
- * summary spent goes to the reply before it, on that reply's provider; a subagent's follows its own `billing`.
- * The context is the newest answered reply's request, unknown when a compaction is newer than it.
- */
-export async function readHarnessUsage(dir: string, sessionId: string): Promise<SessionUsage> {
-	const usage: SessionUsage = { tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costByProvider: {}, apiCost: 0, subagentOnSubscription: false, replies: 0, freedTokens: 0, contextFreed: 0 };
-	const file = findHarnessSessionFile(dir, sessionId);
-	if (!file) return usage;
-	let wanted: string | null | undefined;
-	let compactedSince = false;
-	let contextFound = false;
-	let calledCost = 0;
-	let limitsFound = false;
-	let cutTokens = 0;
-	// Context edits by target, newest first, as the transcript reads them: the target comes later in this walk.
-	const contextEdits = new ContextEdits<unknown>();
-	const sinceContext = new FreedSinceContext();
-	for await (const line of linesFromEnd(file)) {
-		const { head } = headOf(line);
-		if (!head || head.type === "session") continue;
-		if (wanted !== undefined && head.id !== wanted) continue;
-		wanted = head.parentId;
-		if (head.type === "compaction" && !contextFound) compactedSince = true;
-		if (!limitsFound && head.type === "custom" && line.whole().includes(`"${LIMITS_ENTRY_TYPE}"`)) {
-			const entry = parseLine(line) as { customType?: unknown; data?: unknown } | null;
-			if (entry?.customType === LIMITS_ENTRY_TYPE) {
-				limitsFound = true;
-				const limits = usageLimits(entry.data);
-				if (limits) usage.limits = limits;
-			}
-		}
-		if (!contextFound && !compactedSince && head.type === "custom" && line.whole().includes(`"${STAMP_ENTRY_TYPE}"`)) {
-			const stamp = (parseLine(line) as { data?: { cut?: { tokens?: unknown }; system?: { tokens?: unknown } } } | null)?.data;
-			cutTokens += count(stamp?.cut?.tokens) + count(stamp?.system?.tokens);
-		}
-		let entryTokens: number | null = null;
-		if (head.type === "context_edit") {
-			const entry = parseLine(line, true);
-			if (typeof entry?.targetId === "string") {
-				const replacement = entry.replacement ? entry.replacement.content : null;
-				contextEdits.edit(entry.targetId, replacement);
-				sinceContext.edit(entry.targetId, replacement === null ? 0 : tokensOf(replacement), !contextFound && !compactedSince);
-			}
-		} else {
-			const edit = contextEdits.agentEdit(head.id);
-			// Image bytes are cut: the count sizes an image by its block, and a folded user message may carry megabytes of them.
-			if (edit || sinceContext.targets(head.id)) entryTokens = tokensOf(parseLine(line, true)?.message?.content);
-			if (edit) usage.freedTokens += Math.max(0, (entryTokens ?? 0) - (edit.replacement === null ? 0 : tokensOf(edit.replacement)));
-			if (head.type === "message" && head.role === "assistant") contextEdits.passReply();
-		}
-		if (SPENDING_ENTRIES.has(head.type) && line.whole().includes('"usage"')) {
-			const entry = parseLine(line) as (SessionEntry & { usage?: UsageRecord; provider?: unknown }) | null;
-			if (entry?.usage) {
-				addTokens(usage, entry.usage);
-				// A `usage` entry (pi's cache warm) names its provider; a summary takes the reply's before it.
-				if (entry.type === "usage" && typeof entry.provider === "string") usage.costByProvider[entry.provider] = (usage.costByProvider[entry.provider] ?? 0) + costOf(entry.usage.cost);
-				else calledCost += costOf(entry.usage.cost);
-			}
-		} else if (head.type === "message" && head.role === "toolResult" && line.whole().includes('"usage"')) {
-			const message = parseLine(line, true)?.message as (SessionEntry["message"] & { usage?: UsageRecord; toolName?: string }) | undefined;
-			// A codemode call stores its model's usage on the result, on the session's own sign-in.
-			calledCost += costOf(message?.usage?.cost);
-			// A subagent stores its run's in `details`; only dev3's subagent tool is read (review 2665 D7).
-			const child = message?.toolName === SUBAGENT_TOOL ? (message.details as { usage?: SubagentUsageRecord } | undefined)?.usage : undefined;
-			if (child) {
-				addTokens(usage, child);
-				if (child.billing === "subscription") usage.subagentOnSubscription = true;
-				else if (child.priced === false) {
-					// No prices for its model: nothing to show.
-				} else if (child.billing === "api") usage.apiCost += costOf(child.cost);
-				else calledCost += costOf(child.cost);
-			}
-		} else if (head.type === "message" && (head.role === undefined || head.role === "assistant")) {
-			const message = parseLine(line)?.message as (SessionEntry["message"] & { usage?: UsageRecord }) | undefined;
-			if (message?.role === "assistant" && message.usage) {
-				const { input, output, cacheRead, cacheWrite, totalTokens, cost } = message.usage;
-				addTokens(usage, message.usage);
-				const provider = message.provider ?? "";
-				usage.costByProvider[provider] = (usage.costByProvider[provider] ?? 0) + costOf(cost) + calledCost;
-				calledCost = 0;
-				if (usage.replies === 0 && message.provider && message.model) usage.model = { provider: message.provider, id: message.model };
-				// A reply that failed before the model answered holds no tokens: the context is the one before it.
-				const total = count(totalTokens) || count(input) + count(output) + count(cacheRead) + count(cacheWrite);
-				if (!contextFound && total > 0) {
-					contextFound = true;
-					if (!compactedSince) usage.contextTokens = total;
-				}
-				usage.replies++;
-			}
-		}
-		// After the reply branch: the measured reply is itself part of the context it measured.
-		if (entryTokens !== null) sinceContext.reach(head.id, entryTokens, contextFound);
-		if (wanted === null) break;
-	}
-	usage.contextFreed = usage.contextTokens === null ? 0 : sinceContext.freed + cutTokens;
-	return usage;
-}
-
-/**
- * What the agent's edits committed after the measured reply took out of that reply's context, read backwards: each
- * target's size then (its earlier edit, else its original) less its size after the newest edit. A target newer than
- * the measured reply was never counted in it, so it frees nothing here; neither does pi's omission of a failed attempt,
- * which always targets an entry newer than the last answered reply.
- */
-class FreedSinceContext {
-	private readonly after = new Map<string, number>();
-	freed = 0;
-
-	/** `fresh`: committed after the measured reply. An older edit of a fresh target is the size the reply saw. */
-	edit(targetId: string, tokens: number, fresh: boolean): void {
-		const after = this.after.get(targetId);
-		if (fresh) {
-			if (after === undefined) this.after.set(targetId, tokens);
-		} else if (after !== undefined) this.settle(targetId, tokens, after);
-	}
-
-	targets(id: string): boolean {
-		return this.after.has(id);
-	}
-
-	/** The target's own entry; `measured`: it is the measured reply or older. */
-	reach(id: string, tokens: number, measured: boolean): void {
-		const after = this.after.get(id);
-		if (after === undefined) return;
-		if (measured) this.settle(id, tokens, after);
-		else this.after.delete(id);
-	}
-
-	private settle(id: string, before: number, after: number): void {
-		this.freed += Math.max(0, before - after);
-		this.after.delete(id);
-	}
 }
 
 /**

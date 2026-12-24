@@ -25,7 +25,8 @@ import type { OpenedRoute, PreparedSubagent, SubagentFailedEnd, SubagentSpawn } 
 import { DEFAULT_SUBAGENT_LIMITS, type HarnessSubagentCall, type HarnessSubagentReply, MAX_OUTSTANDING_SUBAGENTS, MAX_RUNNING_SUBAGENTS, NO_USAGE, type SubagentDetails, routedRequest, subagentHandle, subagentLabel, type SubagentLimits, subagentRequest, subagentSessionId, subagentWallMs } from "./subagents";
 import { clipToolArgs, subagentUsage, toolProgressTail, toolResultView } from "./tool-view";
 import { ToolProgress } from "./tool-progress";
-import { findHarnessSessionFile, readHarnessUsage } from "./transcript";
+import { readHarnessUsage } from "./session-usage";
+import { findHarnessSessionFile } from "./transcript";
 
 const log = createLogger("harness-subagents");
 
