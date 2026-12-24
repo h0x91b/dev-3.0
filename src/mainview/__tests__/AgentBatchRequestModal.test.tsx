@@ -28,6 +28,7 @@ import { api } from "../rpc";
 import { openTaskBySeq } from "../task-ref-open";
 import { clearTaskPrRefPreviewCache } from "../task-ref-preview";
 import { resetUserInputActivity, userInput } from "../user-input-activity";
+import { UNSOLICITED_DIALOG_IDLE_MS, resetUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
 
 const CLEAN: UnsavedWork = { insertions: 0, deletions: 0, ahead: 0, unpushed: 0 } as UnsavedWork;
 const DIRTY: UnsavedWork = { insertions: 12, deletions: 3, ahead: 0, unpushed: 0 } as UnsavedWork;
@@ -177,6 +178,36 @@ describe("AgentBatchRequestModal", () => {
 		await screen.findByTestId("agent-batch-dialog");
 		act(() => { window.dispatchEvent(new CustomEvent("rpc:agentRequestResolved", { detail: { requestId: "req-0" } })); });
 		expect(screen.getAllByTestId("agent-batch-row").map((el) => el.getAttribute("data-request-id"))).toEqual(["req-1"]);
+	});
+
+	it("opens a second queued all-launch batch 9 minutes after it arrived, under a stuck Option, though the first was answered late", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		try {
+			resetUnsolicitedDialogTurn(UNSOLICITED_DIALOG_IDLE_MS);
+			const { answer } = renderHost();
+			const hibernate = (batchId: string, index: number) => row(index, 2, "launch", {
+				requestId: `${batchId}-${index}`,
+				batch: { id: batchId, size: 2, index },
+				launch: { requestId: `${batchId}-${index}`, sessionAction: { kind: "hibernate", paneCount: 1 } } as AgentLaunchRequest,
+			});
+			act(() => { for (const id of ["batch-a", "batch-b"]) for (const i of [0, 1]) addBatchRow(hibernate(id, i)); });
+			await screen.findByTestId("agent-batch-dialog");
+			expect(screen.getAllByTestId("agent-batch-row")[0]).toHaveAttribute("data-request-id", "batch-a-0");
+
+			const minutes = (n: number) => act(async () => { await vi.advanceTimersByTimeAsync(n * 60_000); });
+			await minutes(8.5);
+			fireEvent.keyDown(document.body, { key: "Alt", code: "AltLeft", altKey: true });
+			fireEvent.click(screen.getByTestId("agent-batch-approve"));
+			expect(Object.keys(answered(answer))).toEqual(["batch-a-0", "batch-a-1"]);
+			expect(screen.queryByTestId("agent-batch-dialog")).toBeNull();
+
+			await minutes(0.3);
+			expect(screen.queryByTestId("agent-batch-dialog")).toBeNull();
+			await minutes(0.5);
+			expect(screen.getAllByTestId("agent-batch-row")[0]).toHaveAttribute("data-request-id", "batch-b-0");
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	it("groups hibernates, answers them with no launch choice and holds the countdown once touched", async () => {

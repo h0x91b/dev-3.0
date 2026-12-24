@@ -304,10 +304,10 @@ describe("a host that says Option is down", () => {
 		expect(isWorkKeyHeld(Date.now())).toBe(true);
 	});
 
-	it("lets a launch dialog through only at the 10 minute Option cap when the release is lost and the host keeps saying down", async () => {
+	it("lets a launch dialog through only at its 9 minute bound when the release is lost and the host keeps saying down", async () => {
 		hostOption(true);
 		render(<Probe id="launch" boundedWait />);
-		await advance(OPTION_HOLD_MAX_MS - 1_000);
+		await advance(LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS - 1_000);
 		expect(screen.queryByRole("dialog")).toBeNull();
 		await advance(1_000 + 1_000);
 		expect(screen.getByRole("dialog")).toBeInTheDocument();

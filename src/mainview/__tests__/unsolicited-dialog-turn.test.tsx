@@ -695,15 +695,16 @@ describe("a launch request after a held key is released", () => {
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
-	it("gives a non-Option key held 5 s past the cap no 15 s window", () => {
+	it("gives a non-Option key held 4 s just before the cap no 15 s window, so the cap opens it", () => {
 		click();
 		render(<Probe id="launch" boundedWait />);
-		for (let elapsed = 0; elapsed < 43_000; elapsed += 1_000) { advance(1_000); click(); }
+		for (let elapsed = 0; elapsed < 39_000; elapsed += 1_000) { advance(1_000); click(); }
 		act(() => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "a", code: "KeyA", bubbles: true })); });
-		advance(3_000);
-		expect(screen.getByRole("dialog")).toBeInTheDocument();
-		advance(2_000);
+		advance(4_000);
 		act(() => { document.body.dispatchEvent(new KeyboardEvent("keyup", { key: "a", code: "KeyA", bubbles: true })); });
+		advance(1_500);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		advance(600);
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
@@ -771,7 +772,7 @@ describe("a launch request after a held key is released", () => {
 		expect(screen.getByRole("dialog")).toBeInTheDocument();
 	});
 
-	/** Runs the page forward in 100 ms steps, calling `act` for each, until the dialog shows or `limitMs` passes; returns the elapsed ms. */
+	/** Calls `onStep` with the elapsed ms, then advances the page `stepMs` (100 by default), until the dialog shows or `limitMs` passes; returns the elapsed ms. */
 	function runUntilShown(onStep: (elapsed: number) => void, limitMs: number, stepMs = 100): number {
 		let elapsed = 0;
 		while (elapsed < limitMs && !screen.queryByRole("dialog")) {
@@ -848,11 +849,48 @@ describe("a launch request after a held key is released", () => {
 	it("names no launch as held once its 9 minute bound has passed", () => {
 		queuedAgentRequests.ids = ["launch"];
 		holdOption();
-		render(<Probe id="launch" boundedWait />);
+		render(<Probe id="launch" boundedWait enabled={false} />);
 		advance(LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS - 1_000);
 		expect(agentRequestsHeldForInput()).toEqual(["launch"]);
 		advance(1_100);
 		expect(agentRequestsHeldForInput()).toEqual([]);
+	});
+
+	it("drops launches queued behind a secret from the held list at their own 9 minute bound, under a stuck Option, and keeps the secret", () => {
+		const arrival = Date.now();
+		queuedAgentRequests.ids = ["secret", "launch"];
+		queuedAgentRequests.idsArrivedAt = new Map([["launch", arrival]]);
+		queuedAgentRequests.batchIds = ["batch-launch"];
+		queuedAgentRequests.batchIdsArrivedAt = new Map([["batch-launch", arrival + 30_000]]);
+		holdOption();
+		render(<Probe id="secret" />);
+		advance(LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS - 1_000);
+		expect(agentRequestsHeldForInput()).toEqual(["secret", "launch", "batch-launch"]);
+		advance(1_100);
+		expect(agentRequestsHeldForInput()).toEqual(["secret", "batch-launch"]);
+		advance(30_000);
+		expect(agentRequestsHeldForInput()).toEqual(["secret"]);
+	});
+
+	it("drops a launch queued behind a secret from the held list at its 9 minute bound under typing every 5 s", () => {
+		queuedAgentRequests.ids = ["secret", "launch"];
+		queuedAgentRequests.idsArrivedAt = new Map([["launch", Date.now()]]);
+		typeInTerminal();
+		render(<Probe id="secret" />);
+		const keepTyping = (ms: number) => { for (let t = 0; t < ms; t += 5_000) { typeInTerminal(); advance(5_000); } };
+		keepTyping(LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS - 5_000);
+		expect(agentRequestsHeldForInput()).toEqual(["secret", "launch"]);
+		keepTyping(10_000);
+		expect(agentRequestsHeldForInput()).toEqual(["secret"]);
+	});
+
+	it("keeps naming a launch past its 9 minute bound under a full-screen viewer, which still hides its dialog", () => {
+		queuedAgentRequests.ids = ["launch"];
+		queuedAgentRequests.idsArrivedAt = new Map([["launch", Date.now()]]);
+		render(<><Viewer /><Probe id="launch" boundedWait /></>);
+		advance(LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS + 1_000);
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(agentRequestsHeldForInput()).toEqual(["launch"]);
 	});
 
 	it("is not held off past the cap by short Option taps repeated every 1.5 s", () => {

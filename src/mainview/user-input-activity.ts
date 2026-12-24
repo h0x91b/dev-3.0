@@ -128,32 +128,28 @@ function stampRelease(now: number): void {
 }
 
 /** When an Option hold of {@link DICTATION_HOLD_MIN_MS} or more (page or host) was last let go. 0 = none since load. */
-let lastHoldReleaseAt = 0;
+let lastDictationReleaseAt = 0;
 
-/** A release; only an Option hold of `dictationMs` >= the minimum opens the window, so taps and other keys never keep a launch dialog off. */
-function stampHoldRelease(now: number, dictationMs: number): void {
-	if (dictationMs >= DICTATION_HOLD_MIN_MS) lastHoldReleaseAt = now;
-	stampRelease(now);
-}
-
-/** Drops the holds `shouldDrop` picks and stamps one release if any was live; the longest Option hold decides the window. */
+/** Drops the holds `shouldDrop` picks; a live one restarts the quiet window, a live Option hold of 3 s or more also opens the dictation window. */
 function dropHolds(shouldDrop: (code: string, since: number) => boolean, reason: HoldEndReason, now: number): void {
 	let anyLive = false;
-	let oldestOption: number | null = null;
+	let dictation = false;
 	for (const [code, since] of heldKeys) {
 		if (!shouldDrop(code, since)) continue;
 		heldKeys.delete(code);
 		logHoldEnd(code, since, now, reason);
 		if (now - since >= holdCapMs(code)) continue;
 		anyLive = true;
-		if (isOptionHold(code)) oldestOption = Math.min(oldestOption ?? since, since);
+		if (isOptionHold(code) && now - since >= DICTATION_HOLD_MIN_MS) dictation = true;
 	}
-	if (anyLive) stampHoldRelease(now, oldestOption === null ? 0 : now - oldestOption);
+	if (!anyLive) return;
+	stampRelease(now);
+	if (dictation) lastDictationReleaseAt = now;
 }
 
-/** Milliseconds until `windowMs` has passed since a held key was last released; 0 = no such release within it. */
-export function msUntilReleaseQuiet(windowMs: number, now: number): number {
-	return lastHoldReleaseAt === 0 ? 0 : Math.max(0, lastHoldReleaseAt + windowMs - now);
+/** Milliseconds until `windowMs` has passed since a dictation-length Option hold was last released; 0 = no such release within it. */
+export function msUntilDictationQuiet(windowMs: number, now: number): number {
+	return lastDictationReleaseAt === 0 ? 0 : Math.max(0, lastDictationReleaseAt + windowMs - now);
 }
 
 function releaseKey(e: KeyboardEvent): void {
@@ -235,7 +231,10 @@ export function noteHostOptionDown(down: boolean, askedAt: number): void {
 	if (since === undefined) return;
 	heldKeys.delete(HOST_OPTION);
 	logHoldEnd(HOST_OPTION, since, now, "host-release");
-	stampHoldRelease(now, askedAt - since);
+	// An expired hold was given up on at its cap: its release is not activity.
+	if (now - since >= holdCapMs(HOST_OPTION)) return;
+	stampRelease(now);
+	if (askedAt - since >= DICTATION_HOLD_MIN_MS) lastDictationReleaseAt = now;
 }
 
 /** Nobody is asking the host any more, so its hold means nothing: not a release, the quiet window is not restarted. */
@@ -322,7 +321,7 @@ export function resetUserInputActivity(): void {
 	userInput.lastWorkInputAt = 0;
 	lastWorkEvent = null;
 	workInputBefore = 0;
-	lastHoldReleaseAt = 0;
+	lastDictationReleaseAt = 0;
 	heldKeys.clear();
 	heldKeyLog = null;
 	probeFailureLogged = false;

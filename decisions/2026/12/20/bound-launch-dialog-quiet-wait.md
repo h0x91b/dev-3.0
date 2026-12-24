@@ -1,4 +1,4 @@
-Extended on 2026-12-22 by `decisions/2026/12/22/host-option-probe-holds-agent-dialogs.md`: the 45 s cap does not open a launch while Option is held (up to the 10 min Option hold cap); after an Option hold of 3 s or more is released (the host's included), the full 15 s window applies from the release, whatever the short pause or the cap says, and a launch opens 9 min after it arrived whatever is held (the absolute bound).
+Extended on 2026-12-22 by `decisions/2026/12/22/host-option-probe-holds-agent-dialogs.md`: the 45 s cap does not open a launch while Option is held (until its 9 min bound from arrival); after an Option hold of 3 s or more is released (the host's included), the full 15 s window applies from the release, whatever the short pause or the cap says, and a launch opens 9 min after it arrived whatever is held (the absolute bound).
 
 Extended on 2026-12-21 by `decisions/2026/12/18/held-key-counts-as-activity.md`: a key held down counts as input in both steps, so a launch opens under a held key only at the 45 s cap (except Option, see the 2026-12-22 note).
 

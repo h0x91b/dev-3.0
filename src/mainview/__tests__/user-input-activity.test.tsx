@@ -1,7 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AgentRequestDialogScope from "../components/AgentRequestDialogScope";
-import { HELD_KEY_MAX_MS, OPTION_HOLD_MAX_MS, isWorkKeyHeld, msUntilQuiet, msUntilReleaseQuiet, logHostOptionProbeFailure, noteAgentRequestInput, noteHostOptionDown, resetUserInputActivity, setHeldKeyLog, userInput } from "../user-input-activity";
+import { HELD_KEY_MAX_MS, OPTION_HOLD_MAX_MS, isWorkKeyHeld, msUntilQuiet, msUntilDictationQuiet, logHostOptionProbeFailure, noteAgentRequestInput, noteHostOptionDown, resetUserInputActivity, setHeldKeyLog, userInput } from "../user-input-activity";
 import { artifactActivity, resetArtifactActivity } from "../artifact-activity";
 import { UNSOLICITED_DIALOG_IDLE_MS, agentRequestsHeldForInput, queuedAgentRequests, resetUnsolicitedDialogTurn, useUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
 
@@ -258,6 +258,24 @@ describe("a held key's age and release", () => {
 		expect(isWorkKeyHeld(Date.now())).toBe(false);
 		expect(userInput.lastWorkInputAt).toBe(0);
 	});
+
+	it("opens the post-release window for a page Option hold of 3 s, not for 2.9 s or for another key", () => {
+		down("AltLeft", { altKey: true });
+		advance(2_900);
+		up("AltLeft");
+		expect(msUntilDictationQuiet(15_000, Date.now())).toBe(0);
+
+		down("KeyA");
+		advance(5_000);
+		up("KeyA");
+		expect(msUntilDictationQuiet(15_000, Date.now())).toBe(0);
+		expect(userInput.lastWorkInputAt).toBe(Date.now());
+
+		down("AltRight", { altKey: true });
+		advance(3_000);
+		up("AltRight");
+		expect(msUntilDictationQuiet(15_000, Date.now())).toBe(15_000);
+	});
 });
 
 describe("msUntilQuiet", () => {
@@ -395,49 +413,39 @@ describe("Cmd keyup and the modifiers still down", () => {
 });
 
 describe("the host's word that Option is down", () => {
-	it("holds like a key, keeps the first press time for the cap, and restarts the quiet window on release", () => {
+	it("holds like a key, keeps the first press time for the cap, and restarts the quiet window on a live release", () => {
 		noteHostOptionDown(true, Date.now());
 		advance(OPTION_HOLD_MAX_MS - 1_000);
 		noteHostOptionDown(true, Date.now());
 		expect(isWorkKeyHeld(Date.now())).toBe(true);
-		advance(1_000);
+
+		noteHostOptionDown(false, Date.now());
+		expect(userInput.lastWorkInputAt).toBe(Date.now());
+		expect(msUntilDictationQuiet(15_000, Date.now())).toBe(15_000);
+	});
+
+	it("counts the release of a host hold that outlived its cap as nothing", () => {
+		noteHostOptionDown(true, Date.now());
+		advance(OPTION_HOLD_MAX_MS + 1_000);
 		noteHostOptionDown(true, Date.now());
 		expect(isWorkKeyHeld(Date.now())).toBe(false);
 
 		noteHostOptionDown(false, Date.now());
-		expect(userInput.lastWorkInputAt).toBe(Date.now());
-		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(15_000);
+		expect(userInput.lastWorkInputAt).toBe(0);
+		expect(msUntilDictationQuiet(15_000, Date.now())).toBe(0);
 	});
 
 	it("opens the post-release window only for a host hold of 3 s or more, like a page Option key", () => {
 		noteHostOptionDown(true, Date.now());
 		advance(2_900);
 		noteHostOptionDown(false, Date.now());
-		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(0);
+		expect(msUntilDictationQuiet(15_000, Date.now())).toBe(0);
 		expect(userInput.lastWorkInputAt).toBe(Date.now());
 
 		noteHostOptionDown(true, Date.now());
 		advance(3_000);
 		noteHostOptionDown(false, Date.now());
-		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(15_000);
-	});
-
-	it("opens the post-release window for a page Option hold of 3 s, not for 2.9 s or for another key", () => {
-		down("AltLeft", { altKey: true });
-		advance(2_900);
-		up("AltLeft");
-		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(0);
-
-		down("KeyA");
-		advance(5_000);
-		up("KeyA");
-		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(0);
-		expect(userInput.lastWorkInputAt).toBe(Date.now());
-
-		down("AltRight", { altKey: true });
-		advance(3_000);
-		up("AltRight");
-		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(15_000);
+		expect(msUntilDictationQuiet(15_000, Date.now())).toBe(15_000);
 	});
 
 	it("measures a host hold between the samples' ask times, not between their replies", () => {
@@ -446,7 +454,7 @@ describe("the host's word that Option is down", () => {
 		noteHostOptionDown(true, start);
 		advance(2_985);
 		noteHostOptionDown(false, start + 3_000);
-		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(15_000);
+		expect(msUntilDictationQuiet(15_000, Date.now())).toBe(15_000);
 	});
 
 	it("gives no window to a short host hold whose release reply came late", () => {
@@ -454,13 +462,13 @@ describe("the host's word that Option is down", () => {
 		noteHostOptionDown(true, start);
 		advance(3_100);
 		noteHostOptionDown(false, start + 2_900);
-		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(0);
+		expect(msUntilDictationQuiet(15_000, Date.now())).toBe(0);
 		expect(userInput.lastWorkInputAt).toBe(Date.now());
 	});
 
 	it("opens nothing on a host release with no hold behind it", () => {
 		noteHostOptionDown(false, Date.now());
-		expect(msUntilReleaseQuiet(15_000, Date.now())).toBe(0);
+		expect(msUntilDictationQuiet(15_000, Date.now())).toBe(0);
 		expect(userInput.lastWorkInputAt).toBe(0);
 	});
 
