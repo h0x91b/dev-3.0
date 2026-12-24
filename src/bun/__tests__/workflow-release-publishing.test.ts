@@ -79,6 +79,11 @@ describe("a dry run", () => {
 		expect(armed[0]).toMatch(/^ {8}if: needs\.prepare\.outputs\.publish == 'true'$/m);
 	});
 
+	it("does not redeploy the website, which follows every finished Release run", () => {
+		const deploy = workflowJobs(readWorkflow("pages.yml")).get("deploy") ?? "";
+		expect(deploy).toMatch(/^ {4}if: .*startsWith\(github\.event\.workflow_run\.head_branch, 'v'\)/m);
+	});
+
 	it("verifies the same files with the same command", () => {
 		const dry = steps.filter((step) => step.includes("--dry-run"));
 		expect(dry).toHaveLength(1);
