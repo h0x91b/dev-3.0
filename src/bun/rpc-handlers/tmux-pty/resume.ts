@@ -11,6 +11,7 @@ import { AUTO_ACCOUNT_ID, isAutoAccountId } from "../../../shared/agent-accounts
 import { chooseTaskCodexConversations, claimCodexChoices, CodexSelectionRefusal, isCodexPane } from "../../codex-task-selection";
 import { getAgentAdapter } from "../../../shared/agent-adapters/registry";
 import { agentKey } from "../../../shared/agent-adapters/families";
+import { assertQaScopeAgent } from "../../../shared/qa-scope";
 import * as repoConfig from "../../repo-config";
 import { resolveLaunchProject, rootProjectFor } from "../../ops-worktree";
 import { taskOwnedFolder } from "../../task-folder";
@@ -527,6 +528,7 @@ async function restoreExtraPanes({ project, resolvedProject, task, worktreePath,
 							await notifyStaleAccountDropped(task);
 						}
 					} else {
+						if (pane.agentCmd) assertQaScopeAgent(pane.agentCmd);
 						resumeCmd = agents.buildResumeCommand(pane.agentCmd, paneResume ?? undefined, resumeAgentFamily) ?? pane.agentCmd;
 					}
 					if (codexHome) extraEnv.CODEX_HOME = codexHome;

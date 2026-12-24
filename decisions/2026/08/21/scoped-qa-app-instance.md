@@ -1,5 +1,7 @@
 # A QA app instance is scoped by redirecting DEV3_HOME, not by suppressing prompts
 
+> Amended on 2026-12-24 by `decisions/2026/12/24/qa-scope-disposable-home.md`: `HOME` no longer stays real. The scope owns HOME, TMPDIR and the agent config folders, refuses real agent programs and runs headless on every platform.
+>
 > Amended on 2026-11-12 by `decisions/2026/11/12/qa-scope-own-tmux-server.md`: the tmux follow-up is closed; a scoped instance sets `TMUX_TMPDIR` and runs its own tmux server.
 
 > Amended on 2026-09-04 by `decisions/2026/09/04/dev-server-caller-env.md`: inside a task the

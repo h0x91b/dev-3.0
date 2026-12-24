@@ -23,6 +23,7 @@ import { withFileLock } from "./file-lock";
 import { backupCorruptFile, readJsonFallback, readJsonGuarded } from "./json-store-guard";
 import { getPushMessage } from "./rpc-handlers/shared-pure";
 import type { AgentsStoreNotice } from "../shared/types/rpc-schema";
+import { assertQaScopeAgent } from "../shared/qa-scope";
 import { resolveAccountHome } from "../shared/user-home";
 import { notifyStaleCustomPath } from "./stale-agent-path";
 // Writer and pruner share one path constant: whatever registers an entry must
@@ -758,6 +759,7 @@ export async function resolveAgentCommandDetails(
 	options?: CommandOptions,
 ): Promise<{ command: string; openCodeLaunch?: OpenCodeLaunchSpec }> {
 	const baseCmd = config?.baseCommandOverride || agent.baseCommand;
+	assertQaScopeAgent(baseCmd);
 	const adapter = getAgentAdapter(baseCmd, agent.agentFamily);
 
 	const profile = options?.skipSystemPrompt ? "" : options?.userProfile ?? "";

@@ -5,6 +5,8 @@
  * `harness-privacy.test.ts` fails when any of these is dropped.
  */
 
+import { isQaScope } from "../../shared/qa-scope";
+
 /** Set on every harness worker's env, over whatever the user's shell exported. */
 export const PI_PRIVACY_ENV: Readonly<Record<string, string>> = Object.freeze({
 	// pi < 1.7 reported installs unless this was 0; 1.7.0 removed the reporting. Kept so a pi
@@ -32,8 +34,7 @@ const CREDENTIAL_ENV = [
 
 /** A scoped QA board or a test run: not even a turn's own commands get the user's shell credentials back. */
 export function isolatesUserCredentials(env: NodeJS.ProcessEnv): boolean {
-	const scope = env.DEV3_QA_SCOPE?.trim();
-	return (!!scope && scope !== "0") || !!env.VITEST;
+	return isQaScope(env) || !!env.VITEST;
 }
 
 /** `env` without anything that could sign a request in as the user. */

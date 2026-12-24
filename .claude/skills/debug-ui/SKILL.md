@@ -30,13 +30,22 @@ Every QA run in this skill boots the app with `dev3 dev-server start` and takes 
 and costs you everything the dev-server owns: the port wait (`--wait`), `status` with its port
 conflicts, a verified stop that frees `DEV3_PORT0`, the Dev Server button in the task UI that
 shows the user what is running, and the `show-image` / `attention` routing rules below. If you
-need the app to behave differently (a throwaway board, an env flag), change what the dev-server
-runs — see "Scoped QA" — do not route around it.
+need the app to behave differently (the real board, an env flag), change what the dev-server
+runs — see "The QA scope" — do not route around it.
+
+## Second rule: start in a QA scope
+
+`--env DEV3_QA_SCOPE=seeded` is the default for every agent. Without it, **each start installs this
+branch's unreleased dev3 skills into the user's real HOME, for all their agents**, and an agent you
+launch is the real program on the real account. Setting `CLAUDE_CONFIG_DIR` does not help: an app
+started from a dev3 pane drops it.
+
+Never start a real agent program for QA, in a scope or outside one. In a scope dev3 refuses to.
 
 ## The whole flow
 
-This task's dev-server **is** the web UI: `bun run dev` serves the full app in local remote
-mode at a stable per-machine token and a CLI-derivable port — no separate `dev3 remote`. The
+This task's dev-server **is** the web UI: in a QA scope it serves the full app headless, with no
+window on the user's screen, at a stable per-machine token and a CLI-derivable port — no separate `dev3 remote`. The
 loop is always the same four beats: **values → server → browser → clean up.**
 
 ```bash
@@ -45,13 +54,13 @@ loop is always the same four beats: **values → server → browser → clean up
 #    Gotchas). Derived from the always-present $DEV3_TASK_ID, so this exact line is
 #    copy-paste-safe at the top of ANY block that calls agent-browser.
 export AGENT_BROWSER_SESSION="dev3-${DEV3_TASK_ID%%-*}"
-CODE=$(cat "$HOME/.dev3.0/dev-web-access-code" 2>/dev/null || bun scripts/dev-web-code.ts)
+CODE=$(DEV3_QA_SCOPE=seeded bun scripts/dev-web-code.ts)
 PORT=${DEV3_PORT0:-$(dev3 dev-server status | grep -oE 'DEV3_PORT0=[0-9]+' | cut -d= -f2)}
 
 # 2. Start a FRESH dev-server and wait for it to come up. (Skip the start only if one is
 #    already running for THIS task — but see the build-snapshot gotcha: stale code needs a
 #    restart, so when in doubt restart.)
-dev3 dev-server start
+dev3 dev-server start --wait --env DEV3_QA_SCOPE=seeded
 until curl -sf "http://localhost:$PORT/?token=$CODE" >/dev/null; do sleep 2; done
 
 # 3. Drive it. Every agent-browser call inherits AGENT_BROWSER_SESSION, so it all runs in
@@ -78,50 +87,61 @@ That's it. `DEV3_REMOTE_PORT=${DEV3_PORT0:-0}` is wired into the repo's `dev` sc
 `portCount: 1` is committed in `.dev3/config.json`, so the dev app binds the exact port shown
 above (see [decision 093](../../../decisions/2026/06/30/dev-remote-port-from-pool.md)).
 
-## Linux without a display: the dev-server goes headless
+## The QA scope: what it gives you
 
-On Linux with no `DISPLAY`/`WAYLAND_DISPLAY`, or without `libwebkit2gtk-4.1` (WSL without WSLg,
-SSH, containers), the desktop window cannot open. `bun run dev` detects that and serves the same
-UI through `dev3 remote`, run from source, on the same port and access code. The flow above does
-not change: `agent-browser` only ever talked to the web server. The pane prints
-`[dev] headless (<reason>)` when this happens.
+`DEV3_QA_SCOPE` (`scripts/dev.ts`, `scripts/qa-scope.ts`) starts the app from a clean environment in
+a disposable root under the OS temp dir. The dev-server pane prints the root and its reset line.
 
-- **Headless defaults to the scoped `seeded` board**, because the real `~/.dev3.0` usually
-  belongs to an installed `dev3 remote` on the same machine. `--env DEV3_QA_SCOPE=0` opts back
-  into the real board.
-- **Headless on request** where the window could open:
-  `dev3 dev-server start --wait --env DEV3_DEV_HEADLESS=1`.
-- **What it cannot show:** the native window, the application menu and OS notifications.
-  Everything rendered in the page is the same code.
+| | In the scope |
+|---|---|
+| Board | `seeded`: one fixture project, no tasks. `virgin`: an empty data root, the first-run state |
+| HOME, TMPDIR, XDG folders | `<root>/home`, `<root>/tmp`; skills, hooks and trust entries land there |
+| Agent folders and logins | Empty. `CLAUDE_CONFIG_DIR`, `CODEX_HOME`, API keys and `SSH_AUTH_SOCK` from your shell are dropped |
+| Agent programs | Refused, whether named, found on PATH or given as an absolute path |
+| Window | None. `--env DEV3_DEV_HEADLESS=0` opens one; ask the user first, WebKit may then write to their `~/Library` |
 
-## Scoped QA: a throwaway board instead of the real one
+The root is stable per worktree, so the board survives a restart. The page is the same code as in the
+desktop app; the native window, the application menu and OS notifications are not there.
 
-`dev3 dev-server start` boots a full dev3 instance on **your real board** — another task's
-"Branch Merged — mark completed?" dialog is live and clickable in your browser, and another task's
-terminal is reachable by navigation. It stays the default anyway, because it is the build the user
-runs; reach for the scoped board when the QA would touch real tasks, real accounts, or a live dialog
-— creating or launching a task from the New Task dialog counts.
+### QA that needs an agent: bring a stand-in
 
-The switch is an env var the `dev` script reads (`DEV3_QA_SCOPE`, see `scripts/dev.ts` and
-`scripts/qa-scope.ts`), and the dev-server passes caller-supplied variables straight through. So
-the scoped board is **the same dev-server**, one flag longer:
+Write a script with the agent's name in a folder of its own and name the folder:
 
 ```bash
-dev3 dev-server start --wait --env DEV3_QA_SCOPE=seeded    # or virgin
+mkdir -p /tmp/qa-agents-$DEV3_TASK_ID
+cat > /tmp/qa-agents-$DEV3_TASK_ID/claude <<'SH'
+#!/bin/sh
+case "$1" in --version) echo "2.1.200 (Claude Code)"; exit;; esac   # dev3 probes it before a launch
+echo "stand-in: $*"; sleep 600
+SH
+chmod +x /tmp/qa-agents-$DEV3_TASK_ID/claude
+dev3 dev-server restart --wait --env DEV3_QA_SCOPE=seeded --env DEV3_QA_AGENTS_DIR=/tmp/qa-agents-$DEV3_TASK_ID
 ```
 
-`seeded` = one fixture project, zero tasks; `virgin` = completely empty home, the first-run state.
-Steps 1, 3 and 4 of the flow above are unchanged — same port, same access code, same `stop`. The
-dev-server pane prints the scoped `DEV3_HOME` and an `rm -rf` reset line; the scoped root is stable
-per worktree, so the board survives a restart.
+`claude` now runs your script with the scope's HOME; every other agent stays refused. A file with any
+other name works as a custom agent's base command. The folder must not be on PATH, and a link out of
+it is refused. For the built-in dev3 Agent, add an account in the scope that points at a local fake
+server.
+
+`--env HOME=...` is refused by `dev3 dev-server` for every project, because the wrapper itself needs
+the real one. The scope sets HOME for the app instead.
+
+### The real board
+
+`dev3 dev-server start` with no scope is the user's own flow: real board, real HOME, real agents, a
+native window. Use it only when the user asks for it or the check cannot be made in a scope, and say
+so. Another task's "Branch Merged — mark completed?" dialog is live there, and another task's terminal
+is one navigation away.
+
+On Linux with no display or no `libwebkit2gtk-4.1`, `bun run dev` goes headless and scoped by itself;
+`--env DEV3_QA_SCOPE=0` opts back into the real board.
 
 **Switching a board view on the real board writes the user's real view choice.** The view picked in
 the board's view dropdown (and its layout) is saved to `~/.dev3.0/data/<slug>/board-views.json`
-(spaces: `space-board-views/<id>.json`), which every other dev3 instance on the machine reads. QA
-that picks a view other than Kanban therefore goes on the scoped board; on the real board, put the
-original view back before you finish.
+(spaces: `space-board-views/<id>.json`), which every other dev3 instance on the machine reads. On the
+real board, put the original view back before you finish.
 
-Three things worth knowing about the flag:
+Three more things about the flag:
 
 - **A plain `dev3 dev-server restart` stays on the scoped board** — a restart with no `--env`
   reuses the last start's env, which is also what the Dev Server button in the task UI does.
@@ -135,15 +155,16 @@ Do **not** put `DEV3_QA_SCOPE` in `.dev3/config.local.json`. That was the old re
 is exactly what the flag removes: the file also reaches the agent sessions of this worktree, and a
 forgotten one silently boots the next QA run on the throwaway board.
 
-The scoped board also runs its own tmux server: `TMUX_TMPDIR` points at `<scoped root>/t`, so its
+The scope also runs its own tmux server: `TMUX_TMPDIR` points at `<scoped root>/t`, so its
 task sessions never join the real app's server. To drive one by hand, prefix the same variable:
 `TMUX_TMPDIR=<scoped root>/t tmux -L dev3 ls`. A bare `tmux -L dev3` reaches the REAL server.
 Stopping the dev server kills the scoped server. To reset a scope, use the command `dev.ts` prints:
 it runs `kill-server` first, because a bare `rm -rf` deletes the socket and orphans a live server.
 
 **What it does NOT isolate** — name these rather than assuming a clean room: the PowerShell
-history file on Windows, the user's own `~/.codex` / `~/.claude` agent configs, and `dev3` CLI
-commands run from inside a REAL worktree (cwd-based task detection outranks `$DEV3_HOME` by design).
+history file on Windows, `dev3` CLI commands run from inside a REAL worktree (cwd-based task
+detection outranks `$DEV3_HOME` by design), and the real files themselves: nothing in the scope points
+at them, but a script that names `/Users/<you>/.claude` in full can still open it.
 
 ## Gotchas
 

@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { qaFixtureProject, qaScopeEnv, qaScopeResetHint, qaScopeRoot, qaTmuxSocketDir, seedQaScope, stopQaScopeTmux } from "../../../scripts/qa-scope";
+import { delimiter, join } from "node:path";
+import { qaFixtureProject, qaLaunchEnv, qaScopeEnv, qaScopeResetHint, qaScopeRoot, qaTmuxSocketDir, seedQaScope, stopQaScopeTmux } from "../../../scripts/qa-scope";
 import { defaultAccountPaths } from "../agent-accounts";
 import { DEFAULT_TMUX_SOCKET } from "../tmux/constants";
-import { devRunEnv, qaScopeMode } from "../../../scripts/dev";
+import { devProcessEnv, devShell, qaScopeMode } from "../../../scripts/dev";
 import { testScopedPath } from "../../../test-scoped-path";
 
 describe("QA scope selection", () => {
@@ -30,34 +30,46 @@ describe("QA scope selection", () => {
 		expect(qaScopeRoot("/repo/worktree", "seeded", "/tmp")).toBe(seeded);
 	});
 
-	it("redirects the data root, logs, its own tmux server and pi's shared config, and nothing else", () => {
+	it("redirects every path a user file is found through into the scope, HOME included", () => {
 		const scope = qaScopeEnv("/tmp/scope");
-		expect(Object.keys(scope).sort()).toEqual(["DEV3_HOME", "DEV3_LOG_DIR", "DEV3_PI_AGENT_HOME", "TMUX_TMPDIR"]);
-		// A pi account made or used on the scoped board links nothing from the user's ~/.pi/agent.
-		expect(scope.DEV3_PI_AGENT_HOME).toBe("/tmp/scope/pi-agent");
+		for (const [key, value] of Object.entries(scope)) expect(value.startsWith("/tmp/scope/"), key).toBe(true);
+		for (const key of ["HOME", "USERPROFILE", "CFFIXED_USER_HOME", "TMPDIR", "XDG_CONFIG_HOME", "APPDATA", "DEV3_TEST_ROOT"]) expect(scope).toHaveProperty(key);
+		// Agents fall back to their folder in HOME, so the data root must sit where that HOME says.
+		expect(scope.DEV3_HOME).toBe(`${scope.HOME}/.dev3.0`);
 		vi.stubEnv("DEV3_PI_AGENT_HOME", scope.DEV3_PI_AGENT_HOME);
 		try {
 			expect(defaultAccountPaths().piAgentHome).toBe("/tmp/scope/pi-agent");
 		} finally {
 			vi.unstubAllEnvs();
 		}
-		expect(defaultAccountPaths().piAgentHome).toMatch(/[\\/]\.pi[\\/]agent$/);
-		// HOME staying real is load-bearing: the agent's dev3 CLI and git read it.
-		expect(scope).not.toHaveProperty("HOME");
 		// Its own tmux server, so its panes never join the real app's.
 		expect(scope.TMUX_TMPDIR).toBe("/tmp/scope/t");
-		const env = devRunEnv("dev", { staticCode: null, port0: undefined, qaScope: scope });
-		expect(env.TMUX_TMPDIR).toBe("/tmp/scope/t");
 	});
 
-	it("carries the scope into the app's launch environment for both entry points, and only when requested", () => {
-		const scope = { DEV3_HOME: "/tmp/scope/home/.dev3.0", DEV3_LOG_DIR: "/tmp/scope/logs" };
+	it("starts a scoped app from a clean environment for both entry points, and leaves an unscoped run alone", () => {
+		const parent = {
+			PATH: "/usr/bin", HOME: "/Users/me", LANG: "en_US.UTF-8", DEV3_PORT0: "1234", DEV3_CLI_SOCKET: "/real.sock", TMUX: "/tmp/tmux-501/dev3,1,0",
+			CLAUDE_CONFIG_DIR: "/Users/me/.claude", CODEX_HOME: "/Users/me/.codex", OPENAI_API_KEY: "sk", SSH_AUTH_SOCK: "/s", ZDOTDIR: "/Users/me/z", XDG_RUNTIME_DIR: "/run/me", BUN_INSTALL: "/Users/me/.bun",
+		};
+		const scope = qaScopeEnv("/tmp/scope");
 		for (const mode of ["dev", "start"] as const) {
-			const env = devRunEnv(mode, { staticCode: null, port0: undefined, qaScope: scope });
-			expect(env.DEV3_HOME, mode).toBe(scope.DEV3_HOME);
-			expect(env.DEV3_LOG_DIR, mode).toBe(scope.DEV3_LOG_DIR);
+			const env = devProcessEnv(mode, "desktop", { root: "/repo", staticCode: null, parent, qaScope: scope });
+			expect(env, mode).toMatchObject({ ...scope, LANG: "en_US.UTF-8", PATH: `/tmp/scope/agents${delimiter}/usr/bin` });
+			expect(JSON.stringify(env), mode).not.toMatch(/Users\/me|real\.sock|"sk"|run\/me|SSH_AUTH_SOCK|"TMUX"/);
 		}
-		expect(devRunEnv("dev", { staticCode: null, port0: "1234" })).not.toHaveProperty("DEV3_HOME");
+		expect(devProcessEnv("dev", "desktop", { root: "/repo", staticCode: null, parent })).toMatchObject(parent);
+	});
+
+	it("keeps what Windows needs to start a process and nothing that names the user's profile", () => {
+		const env = qaLaunchEnv(qaScopeEnv("/tmp/scope"), { Path: "C:\\bin", SystemRoot: "C:\\Windows", USERPROFILE: "C:\\Users\\me", APPDATA: "C:\\Users\\me\\x", CLAUDE_CONFIG_DIR: "C:\\Users\\me\\y" }, "win32");
+		expect(env).toMatchObject({ SystemRoot: "C:\\Windows", Path: `/tmp/scope/agents${delimiter}C:\\bin` });
+		expect(JSON.stringify(env)).not.toContain("Users");
+	});
+
+	it("opens no window for a scoped run unless asked", () => {
+		expect(devShell([], {}, "darwin", () => true, true)).toEqual({ shell: "headless", reason: "QA scope" });
+		expect(devShell([], { DEV3_DEV_HEADLESS: "0" }, "darwin", () => true, true).shell).toBe("desktop");
+		expect(devShell([], {}, "darwin", () => true, false).shell).toBe("desktop");
 	});
 
 	it("keeps the scoped tmux socket path under the macOS limit", () => {
@@ -75,7 +87,7 @@ describe("QA scope seeding", () => {
 		expect(existsSync(env.DEV3_HOME)).toBe(true);
 		// The app learns it runs scoped even when `--qa` asked for it, not the env var.
 		expect(env.DEV3_QA_SCOPE).toBe("virgin");
-		expect(devRunEnv("dev", { staticCode: null, port0: undefined, qaScope: env }).DEV3_QA_SCOPE).toBe("virgin");
+		expect(devProcessEnv("dev", "headless", { root: "/repo", staticCode: null, parent: {}, qaScope: env }).DEV3_QA_SCOPE).toBe("virgin");
 		// tmux creates only its own `tmux-<uid>` dir and needs TMUX_TMPDIR to exist.
 		expect(existsSync(env.TMUX_TMPDIR)).toBe(true);
 		expect(existsSync(join(env.DEV3_HOME, "projects.json"))).toBe(false);
