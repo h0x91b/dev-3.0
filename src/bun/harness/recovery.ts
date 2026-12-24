@@ -9,7 +9,7 @@ import { pidAlive } from "./lock";
 import { sessionStamp } from "./continuation";
 import { composePrompt } from "./prompt-pastes";
 import { type ContinuationPoint, latestRun, type LedgerRecord, pendingApproval, returnedSteers, type TurnCheckpoint } from "./ledger";
-import { MAX_RETRIES, RECOVERY_WINDOW_MS, retryDelay, transientFailure, permanentFailure } from "./retry";
+import { MAX_HELD_WAIT_MS, MAX_RETRIES, RECOVERY_WINDOW_MS, retryDelay, transientFailure, permanentFailure } from "./retry";
 
 export interface RetryInput {
 	text: string;
@@ -119,7 +119,7 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 
 	const { checkpoint, runId } = start;
 	if (!end && checkpoint && pidAlive(start.pid)) return null;
-	const since = Date.parse(checkpoint?.origin ?? start.at);
+	const since = Date.parse(checkpoint?.origin ?? start.longRetry?.origin ?? start.at);
 	const recent = messages.filter((m) => Date.parse(m.at) >= since);
 	const user = recent.find((m): m is UserMessage => m.role === "user");
 	const tail = recent[recent.length - 1];
@@ -162,7 +162,7 @@ export function recoveryFor(dir: string, records: LedgerRecord[], messages: Harn
 		point?.file && sessionStamp(bootFile) === point.file && (!user || user.id === point.entryId) &&
 		humanTurn(dir, start.inbox ?? [], steers, point, recent) ? point : undefined;
 	const automatic = (!!continuation || repeatable) && idle >= 0 && idle <= RECOVERY_WINDOW_MS && !!input && !hungTwice && !marked("blocked") && reason !== "shutdown" && (orphan || workerLost || reason === "provider") &&
-		Number.isSafeInteger(due) && due - Date.now() <= 2_147_483_647 && age >= 0 && Number.isInteger(attempt) && attempt >= 1 && attempt <= MAX_RETRIES;
+		Number.isSafeInteger(due) && due - Date.now() <= MAX_HELD_WAIT_MS && age >= 0 && Number.isInteger(attempt) && attempt >= 1 && attempt <= MAX_RETRIES;
 	const plan: RetryPlan = {
 		runId, automatic, untouched, entryId: continuation?.entryId ?? user?.id, checkpoint, attempt, continuation,
 		due,

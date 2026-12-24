@@ -361,6 +361,8 @@ export async function drainHarnessInbox(ids: { projectId: string; taskId: string
 	if (!isOwnHarnessEnabled()) return;
 	const { project, task } = await harnessTask(ids);
 	if (boot && harnessTaskTakesMessages(task) && await conversations.recoverAtBoot(project, task)) return;
+	// A task that woke goes on waiting where it was.
+	if (harnessTaskTakesMessages(task)) conversations.resumeRetryWait(project, task);
 	await conversations.drain(project, task, { respectHold: true });
 }
 
@@ -803,6 +805,10 @@ export const harnessConversationHandlers = {
 		const { project, task } = await harnessTask(params);
 		if (!params.runId || !harnessTaskTakesMessages(task)) return { retried: false };
 		return { retried: await conversations.retry(project, task, params.runId) };
+	},
+	async stopHarnessRetry(params: { projectId: string; taskId: string; runId: string }) {
+		const { project, task } = await harnessTask(params);
+		return { stopped: conversations.stopRetryWait(project, task, params.runId) };
 	},
 	async abortHarnessTurn(params: { projectId: string; taskId: string; runId?: string }) {
 		const { task } = await harnessTask(params);

@@ -9,7 +9,7 @@ import { completeBatch, dropOldCompactRequest, resumeBatch, validSession } from 
 import { TurnRetries } from "./retry";
 import { runEnded } from "./worker-command-watch";
 import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
-import { canContinue, CONTINUATION_MESSAGE, sessionStamp } from "./continuation";
+import { beforeFailedRequests, canContinue, CONTINUATION_MESSAGE, goOnNote, RETRY_NOTE_TYPE, sessionStamp } from "./continuation";
 import { appendLedger } from "./ledger";
 import { randomUUID } from "node:crypto";
 import type { HarnessMcpLaunch } from "./mcp-servers";
@@ -468,7 +468,7 @@ export function startHarnessTurn(
 	const steerNotes = new Map<string, string>();
 	const queuedNotes = new Map<string, object>();
 	/** Spend to keep in the session with a message, by its steer's id; the prompt's own under "". A resumed prompt is stored already, with its spend. */
-	const spends = new Map<string, HarnessSpend[]>(request.spend?.length && !request.resumeEntryId && !request.continuation && !request.planned ? [["", request.spend]] : []);
+	const spends = new Map<string, HarnessSpend[]>(request.spend?.length && !request.resumeEntryId && !request.goOn && !request.continuation && !request.planned ? [["", request.spend]] : []);
 	/** Steers the user did not type, and whether a batch parked for the user: from then on none of them reaches pi. */
 	const agentSteers = new Set<string>();
 	let waitsForUser = false;
@@ -808,6 +808,10 @@ export function startHarnessTurn(
 			} catch {
 				// The next turn tries again: a disk that refuses must not stop this one.
 			}
+		}
+		if (request.goOn) {
+			const point = beforeFailedRequests(sessionManager.getBranch());
+			if (point) sessionManager.branch(point);
 		}
 		const openSession = sessionManager as unknown as OpenSession;
 		sessionFile = sessionManager.getSessionFile();
@@ -1284,6 +1288,7 @@ export function startHarnessTurn(
 				// "image size exceeds the limit of N" is no word about the context window.
 				if (session && !imageRefusal(reply.errorMessage)) learnCap(session, reply);
 				providerError = reply.stopReason === "error" ? reply.errorMessage || "The model returned an error" : undefined;
+				if (request.goOn && !providerError) retries.refill();
 				if (session && answerRefusal(session, reply)) {
 					// The run goes on without the image: this error blocks nothing.
 				} else if (providerError) mark(retries.blocked ? "blocked" : "failed", undefined, retries.retryAt);
@@ -1335,7 +1340,9 @@ export function startHarnessTurn(
 			const profile = profileReminder(section, pinnedMeterStyles(session.sessionManager));
 			recordMeterStyle(session.sessionManager, [responseStyleReminder(request.responseStyle), ...(profile ? [profile] : [])].join(" · "));
 		}
-		const goesOn = request.planned ? undefined : (request.continuation?.entryId ?? request.resumeEntryId);
+		const { goOn } = request;
+		const firstOfTurn = goOn && sessionManager.getBranch().find((entry) => entry.type === "message" && entry.message.role === "user" && Date.parse(entry.timestamp) >= Date.parse(goOn.since))?.id;
+		const goesOn = request.planned ? undefined : (request.continuation?.entryId ?? request.resumeEntryId ?? firstOfTurn);
 		if (request.planned || goesOn) turnAt = resumedTurnStart(session.sessionManager.getBranch(), goesOn, turnAt);
 		promptSent = true;
 		if (!request.compact && early.length) {
@@ -1375,6 +1382,9 @@ export function startHarnessTurn(
 		} else if (request.compact) await session.compact(request.compact.instructions || undefined);
 		else if (request.continuation) {
 			await session.sendCustomMessage({ customType: "dev3-crash-continuation", content: CONTINUATION_MESSAGE, display: true }, { triggerTurn: true });
+		} else if (goOn) {
+			const leftOut = untoldImages(session.messages, session.model, sessionManager.getBranch());
+			await session.sendCustomMessage(leftOut ? imagesLeftOutMessage(leftOut) : goOnNote(sessionManager.getBranch()), { triggerTurn: true });
 		} else if (request.resumeEntryId) {
 			const branch = session.sessionManager.getBranch();
 			const index = branch.findIndex((entry) => entry.id === request.resumeEntryId && entry.type === "message" && entry.message.role === "user");
@@ -1384,7 +1394,7 @@ export function startHarnessTurn(
 				return;
 			}
 			const leftOut = untoldImages(session.messages, session.model, sessionManager.getBranch());
-			await session.sendCustomMessage(leftOut ? imagesLeftOutMessage(leftOut) : { customType: "dev3-retry", content: "Continue answering the last user message.", display: false }, { triggerTurn: true });
+			await session.sendCustomMessage(leftOut ? imagesLeftOutMessage(leftOut) : { customType: RETRY_NOTE_TYPE, content: "Continue answering the last user message.", display: false }, { triggerTurn: true });
 		} else {
 			// A refusal an earlier turn ended on: this message goes without those images, and the user is told.
 			const leftOut = untoldImages(session.messages, session.model, sessionManager.getBranch());

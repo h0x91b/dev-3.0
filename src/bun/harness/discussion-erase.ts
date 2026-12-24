@@ -9,6 +9,7 @@ import { basename, dirname, join } from "node:path";
 import { DISCUSSION_TOOL, removedDiscussionPart } from "../../shared/harness-discussions";
 import { withoutReplay } from "./account-replay";
 import { APPROVAL_MESSAGE_TYPE } from "./approvals";
+import { RETRY_NOTE_TYPE } from "./continuation";
 import { FOLD_ENTRY_TYPE, isBlockFoldRecord, isTopicFoldRecord } from "./context-fold";
 import { discussionText, removedDiscussions, threadsIn } from "./discussions";
 import { INBOX_LOG_FILE, type InboxLogRecord, inboxTextHash, readInboxLog, removeInboxMessages } from "./inbox";
@@ -24,7 +25,7 @@ export const REMOVED_NOTE = "[dev3] The user removed the side discussion this wo
 
 /** The context tools whose results repeat text of other entries. */
 const CONTEXT_COPIES = new Set(["context_list", "context_read"]);
-const RETRY_NOTES = new Set(["dev3-retry", "dev3-crash-continuation"]);
+const RETRY_NOTES = new Set([RETRY_NOTE_TYPE, "dev3-crash-continuation"]);
 
 type Block = { type?: string; text?: unknown; id?: unknown; name?: unknown; arguments?: { discussionId?: unknown } };
 export interface StoredEntry {

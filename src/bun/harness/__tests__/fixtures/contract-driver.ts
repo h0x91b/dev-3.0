@@ -1320,6 +1320,97 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { throttled, unauthorized, exhausted, stopped, recovery };
 	},
 
+	/** The service vanishes before a turn, and after three tools of another; dev3 goes on with both once the network is back. */
+	async "long-retry"() {
+		setOwnHarnessEnabled(true);
+		const steps = join(worktree, "steps.txt");
+		const seen: { role: string; content: unknown }[][] = [];
+		let server: ReturnType<typeof Bun.serve> | null = null;
+		let port = 0;
+		let vanishAfterTools = false;
+		const up = () => {
+			server = Bun.serve({
+				port,
+				hostname: "127.0.0.1",
+				async fetch(req) {
+					const { messages } = (await req.json()) as { messages: { role: string; content: unknown }[] };
+					const tools = messages.filter(({ role }) => role === "tool").length;
+					if (vanishAfterTools && tools === 3) {
+						vanishAfterTools = false;
+						void server?.stop(true);
+						server = null;
+						return new Response("gone", { status: 503 });
+					}
+					seen.push(messages);
+					const working = JSON.stringify(messages).includes("three steps") && tools < 3;
+					const delta = working
+						? { role: "assistant", tool_calls: [{ index: 0, id: `call_${tools}`, type: "function", function: { name: "bash", arguments: JSON.stringify({ command: `echo step-${tools} >> steps.txt` }) } }] }
+						: { role: "assistant", content: "all done" };
+					const chunk = (choice: object) => `data: ${JSON.stringify({ id: "c", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, ...choice }] })}\n\n`;
+					return new Response(`${chunk({ delta, finish_reason: null })}${chunk({ delta: {}, finish_reason: working ? "tool_calls" : "stop" })}data: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+				},
+			});
+			port = server.port as number;
+		};
+		const down = async () => {
+			await server?.stop(true);
+			server = null;
+		};
+		up();
+		const providers = JSON.parse(fakeModelsJson(`http://127.0.0.1:${port}/v1`)) as object;
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(providers));
+		const worker = spawnWorker();
+		let addresses = "10.0.0.2";
+		const pushes: HarnessConversationEvent[] = [];
+		const project = { id: "p-long", path: join(workDir, "long-project") };
+		const host = new HarnessConversations({
+			dev3Home: join(workDir, "long-home"),
+			restartGate: new RestartGate(),
+			harnessAccounts: async () => ({ accounts: [{ id: "a", label: "A", signedIn: true }], activeId: "a" }),
+			defaultModel: () => ({ provider: "fake", id: "fake-text" }),
+			account: async (id) => ({ id, agentDir }),
+			worker: () => worker,
+			push: (event) => pushes.push(event),
+			bundledPiVersion: () => chunkPiVersion(chunkPath),
+			turnStatus: async () => {},
+			reconcile: async () => {},
+			liveTask: async ({ taskId }) => ({ id: taskId, worktreePath: worktree, accountId: "a" }),
+			saveAccount: async () => {},
+			networkAddresses: () => addresses,
+		});
+		const ends = (taskId: string) => pushes.filter((push) => push.kind === "turn-ended" && push.taskId === taskId).length;
+		const run = async (id: string, text: string, begin: () => Promise<void>) => {
+			const task = { id, worktreePath: worktree, accountId: "a" };
+			const dir = harnessTaskDataDir(join(workDir, "long-home"), project, id);
+			await begin();
+			await host.send(project, task, text);
+			await waitFor(() => ends(id) === 1, "the turn to fail");
+			const waits = (await host.conversation(project, task)).recovery;
+			// One try into the void first: it must leave nothing behind for the model.
+			await host.retry(project, task, waits?.runId ?? "");
+			await waitFor(() => ends(id) === 2, "the first try to fail");
+			const requestsBefore = seen.length;
+			up();
+			addresses = addresses === "10.0.0.2" ? "10.0.0.3" : "10.0.0.2";
+			await waitFor(() => ends(id) === 3, "the chat to come back");
+			const { messages, recovery } = await host.conversation(project, task);
+			return {
+				waits: { action: waits?.action, offline: waits?.wait?.offline },
+				recovered: recovery === undefined,
+				requests: seen.length - requestsBefore,
+				roles: messages.map((message) => `${message.role}${message.role === "assistant" && message.error ? ":error" : ""}`),
+				notes: JSON.stringify(seen[seen.length - 1]).match(/Continue answering|Every tool call above finished/g) ?? [],
+				asked: seen[seen.length - 1].filter(({ role, content }) => role === "user" && JSON.stringify(content).includes(text)).length,
+				runs: readLedger(dir).filter((record) => record.type === "run-start").length,
+			};
+		};
+		const before = await run("before", "say hello", down);
+		const after = await run("after", "do three steps", async () => void (vanishAfterTools = true));
+		await down();
+		await worker.terminate();
+		return { before, after, steps: readFileSync(steps, "utf8").trim().split("\n") };
+	},
+
 	async "one-turn"() {
 		const worker = spawnWorker();
 		const turn = await observe(worker, request());

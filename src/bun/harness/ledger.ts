@@ -120,6 +120,8 @@ export type LedgerRecord =
 			checkpoint?: TurnCheckpoint;
 			reviewOnly?: true;
 			continuation?: true;
+			/** This run goes on with one that failed on something that passes: `attempt` waits so far without any work done since `origin`'s turn stopped. */
+			longRetry?: { attempt: number; origin: string };
 			retries?: number;
 			/** Written up front: a newer pi that dies mid-turn must still block an older one (W8). */
 			piVersion?: string;
@@ -152,6 +154,10 @@ export type LedgerRecord =
 			/** What paid for its model as it started; absent when dev3 could not tell, or an older dev3 ran it. */
 			payment?: PaymentKind;
 	  }
+	/** Run `runId` failed on something that passes: dev3 goes on with it at `due`, or sooner (`long-retry.ts`). */
+	| { type: "retry-wait"; runId: string; at: string; attempt: number; due: number; notBefore?: number }
+	/** That wait is over with no try: the user stopped it, or the try cannot be sent. */
+	| { type: "retry-wait-over"; runId: string; at: string; by: "user" | "dev3" }
 	| {
 			type: "run-end";
 			runId: string;
@@ -449,9 +455,25 @@ export function failedExtensionRun(records: LedgerRecord[]): (FailedAgentExtensi
 	return end?.extension ? { ...end.extension, runId: last } : null;
 }
 
+/** The wait the newest run is in, until another run starts or it is called off. */
+export function openRetryWait(records: readonly LedgerRecord[]): Extract<LedgerRecord, { type: "retry-wait" }> | null {
+	for (let index = records.length - 1; index >= 0; index--) {
+		const record = records[index];
+		if (record.type === "retry-wait") return record;
+		if (record.type === "retry-wait-over" || record.type === "run-start" || record.type === "new-conversation") return null;
+	}
+	return null;
+}
+
+/** The current conversation's runs, without the long retries that did nothing: a night of them would crowd out the rest. */
+function startsShown(records: LedgerRecord[]): (readonly [string, string])[] {
+	const starts = currentConversation(records).filter((record) => record.type === "run-start");
+	return starts.flatMap(({ runId, at, longRetry }, index) => (longRetry && (starts[index + 1]?.longRetry?.attempt ?? 0) > longRetry.attempt ? [] : [[runId, at] as const]));
+}
+
 /** When each run of the current conversation started, by run id: written before pi sees the prompt. */
 export function runStarts(records: LedgerRecord[]): Record<string, string> {
-	const starts = currentConversation(records).flatMap((record) => (record.type === "run-start" ? [[record.runId, record.at] as const] : []));
+	const starts = startsShown(records);
 	return Object.fromEntries(starts.slice(-MAX_RUN_STARTS));
 }
 
@@ -462,7 +484,7 @@ const newestRuns = (records: LedgerRecord[]): ReadonlySet<string> => new Set(Obj
  * message belongs to the last run started at or before it, so the next start says where the last one's messages end.
  */
 export function runStartsBetween(records: LedgerRecord[], from: string, to: string): Record<string, string> {
-	const starts = currentConversation(records).flatMap((record) => (record.type === "run-start" ? [[record.runId, record.at] as const] : []));
+	const starts = startsShown(records);
 	let first = 0;
 	while (first + 1 < starts.length && starts[first + 1][1] <= from) first++;
 	const next = starts.findIndex(([, at]) => at > to);

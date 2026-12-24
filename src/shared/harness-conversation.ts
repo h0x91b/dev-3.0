@@ -885,6 +885,10 @@ export interface HarnessRecovery {
 	kept?: true;
 	/** dev3 stopped retrying early: the agent stopped responding twice in a row before it reached the model. */
 	hungTwice?: true;
+	/** The failure passes by itself, and Retry goes on from the stored conversation without repeating what ran. */
+	goesOn?: true;
+	/** dev3 tries again by itself at `due` (epoch ms), or sooner once the network returns. */
+	wait?: { due: number; /** No network, or nothing answered at all; otherwise the service has trouble. */ offline: boolean };
 }
 
 export interface HarnessConversation {
@@ -1013,7 +1017,9 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		 * `extension`: the agent extension whose failed load stopped the turn; the view offers to disable it.
 		 * `notRun`: the turn ended before its prompt reached the model, so the message was never sent.
 		 */
-		| { kind: "turn-ended"; outcome: string; error?: string; failure?: HarnessProviderFailure; extension?: { id: string; name: string }; notRun?: true }
+		| { kind: "turn-ended"; outcome: string; error?: string; failure?: HarnessProviderFailure; extension?: { id: string; name: string }; notRun?: true; /** dev3 goes on with it by itself later. */ retrying?: true }
+		/** The wait before dev3 tries again was called off: read the conversation again. */
+		| { kind: "retry-wait" }
 		/**
 		 * The running turn's numbers so far, each push replacing the last. `usage` is the whole session's after the newest
 		 * model call (its context included), null until the turn's first call ended.
