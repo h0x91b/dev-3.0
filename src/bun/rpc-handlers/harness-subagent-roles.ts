@@ -4,19 +4,20 @@ import {
 	isSubagentRole,
 	parseRoleChoices,
 	parseRolePick,
+	roleChoice,
 	type RouteProblem,
 	type SubagentRolePick,
 	type SubagentRoleScope,
-	type SubagentRoleSettings,
+	type SubagentRoleView,
 	type SubagentSetupAnswer,
 	type SubagentSetupItem,
 	withRoleChoice,
 } from "../../shared/harness-subagent-roles";
 import { harnessTaskDataDir } from "../../shared/project-storage";
-import { isHarnessAccountRefused, noteHarnessAccountRefused, pickHarnessAutoAccount, releaseHarnessAutoReservation } from "../harness/auto-account";
+import { harnessAccountOut, noteHarnessAccountRefused, previewHarnessAutoAccount } from "../harness/auto-account";
 import { readChatImages } from "../harness/chat-images";
 import { harnessSessionId, readLedger } from "../harness/ledger";
-import { readSharedRoles, saveSharedRoles } from "../harness/subagent-role-store";
+import { readSharedRoles, readSubagentAccounts, saveSharedRoles, saveSubagentAccounts } from "../harness/subagent-role-store";
 import { RolePickError, type RoutedChat, SubagentRouting } from "../harness/subagent-routing";
 import type { SubagentRoutes } from "../harness/subagent-desk";
 import { isOwnHarnessEnabled } from "../harness-visibility";
@@ -35,11 +36,18 @@ export const subagentRouting = new SubagentRouting({
 		await saveSharedRoles(change);
 		getPushMessage()?.("harnessSubagentRolesChanged", { taskId: null });
 	},
-	auto: {
-		pick: pickHarnessAutoAccount,
-		release: releaseHarnessAutoReservation,
+	chosenAccounts: () => readSubagentAccounts(),
+	saveAccounts: async (change) => {
+		await saveSubagentAccounts(change);
+		getPushMessage()?.("harnessSubagentRolesChanged", { taskId: null });
+	},
+	limits: {
+		out: harnessAccountOut,
 		noteRefused: noteHarnessAccountRefused,
-		isRefused: isHarnessAccountRefused,
+		roomiest: async (model) => {
+			const preview = await previewHarnessAutoAccount({ model });
+			return preview.ok ? preview.accountId : null;
+		},
 	},
 });
 
@@ -47,9 +55,9 @@ export const subagentRouting = new SubagentRouting({
 export const subagentRoutesOf = (ids: ChatIds, extensionSet: string, asked: (roles: string[]) => void): Omit<SubagentRoutes, "contextLimits"> => {
 	const chat = routedChat(ids, asked);
 	return {
+		named: (call) => subagentRouting.named(chat, call),
 		prepare: (spawn, signal) => subagentRouting.prepare(chat, spawn, signal),
 		open: (route, role) => subagentRouting.open(route, role, extensionSet, ids.taskId),
-		unused: (childId) => subagentRouting.unused(childId),
 		failed: (route, end) => subagentRouting.failed(route, end),
 	};
 };
@@ -84,33 +92,43 @@ function chatIds(params: Partial<ChatIds>): ChatIds | null {
 
 const isScope = (value: unknown): value is SubagentRoleScope => value === "shared" || value === "chat";
 
-async function settingsOf(ids: ChatIds | null): Promise<SubagentRoleSettings> {
+async function settingsOf(ids: ChatIds | null): Promise<SubagentRoleView> {
 	return subagentRouting.settings(ids ? routedChat(ids) : { choices: async () => ({}) });
 }
 
 export const harnessSubagentRoleHandlers = {
-	async getHarnessSubagentRoles(params: Partial<ChatIds>): Promise<SubagentRoleSettings> {
+	async getHarnessSubagentRoles(params: Partial<ChatIds>): Promise<SubagentRoleView> {
 		assertEnabled();
 		return settingsOf(chatIds(params));
 	},
-	async setHarnessSubagentRole(params: Partial<ChatIds> & { scope: SubagentRoleScope; role: HarnessSubagentRole; pick: SubagentRolePick | null }): Promise<{ settings: SubagentRoleSettings } | { problem: RouteProblem }> {
+	async setHarnessSubagentRole(params: Partial<ChatIds> & { scope: SubagentRoleScope; role: HarnessSubagentRole; pick: SubagentRolePick | null }): Promise<{ settings: SubagentRoleView } | { problem: RouteProblem }> {
 		assertEnabled();
 		const ids = chatIds(params);
 		const { scope, role } = params;
 		const pick = params.pick === null ? null : parseRolePick(params.pick);
-		if (!isScope(scope) || !isSubagentRole(role) || (params.pick !== null && !pick) || (scope === "chat" && !ids)) throw new Error("Name the role, where to keep it, and an account with a model");
+		if (!isScope(scope) || !isSubagentRole(role) || (params.pick !== null && !pick) || (scope === "chat" && !ids)) throw new Error("Name the role, where to keep it, and a model");
 		try {
-			const choice = pick && await subagentRouting.choiceFrom(pick, role);
-			if (scope === "chat") await saveChatRoles(ids as ChatIds, (current) => withRoleChoice(current, role, choice));
-			else await saveSharedRoles({ [role]: choice });
+			const before = roleChoice(await settingsOf(ids), role)?.choice;
+			const choice = pick && await subagentRouting.choiceFrom(pick, role, before ? { before } : {});
+			if (scope === "shared") {
+				await subagentRouting.setSharedRole(role, choice);
+				return { settings: await settingsOf(ids) };
+			}
+			await saveChatRoles(ids as ChatIds, (current) => withRoleChoice(current, role, choice));
 		} catch (error) {
 			if (error instanceof RolePickError) return { problem: error.problem };
 			throw error;
 		}
-		const changed = scope === "chat" ? (ids as ChatIds).taskId : null;
+		const changed = (ids as ChatIds).taskId;
 		getPushMessage()?.("harnessSubagentRolesChanged", { taskId: changed });
 		await subagentRouting.roleChosen(changed);
 		return { settings: await settingsOf(ids) };
+	},
+	async setHarnessSubagentAccount(params: Partial<ChatIds> & { provider: string; accountId: string }): Promise<{ settings: SubagentRoleView } | { problem: RouteProblem }> {
+		assertEnabled();
+		const { provider, accountId } = params;
+		if (typeof provider !== "string" || !provider || typeof accountId !== "string" || !accountId) throw new Error("Name a provider and an account");
+		return (await subagentRouting.setAccount(provider, accountId)) ?? { settings: await settingsOf(chatIds(params)) };
 	},
 	async getHarnessSubagentSetup(params: ChatIds): Promise<SubagentSetupItem[]> {
 		assertEnabled();
@@ -121,9 +139,10 @@ export const harnessSubagentRoleHandlers = {
 		const { task } = await harnessTask(params);
 		if (!Array.isArray(params.answers) || !isScope(params.scope)) throw new Error("An answer names each role's choice and where to keep it");
 		const answers = params.answers.map((answer): SubagentSetupAnswer => {
-			const pick = answer?.pick === null ? null : parseRolePick(answer?.pick);
-			if (typeof answer?.key !== "string" || (answer.pick !== null && !pick)) throw new Error("An answer needs an account and a model, or null to cancel");
-			return { key: answer.key, pick };
+			const pick = answer?.pick === undefined ? undefined : parseRolePick(answer.pick);
+			const { key, accountId, once } = answer ?? {};
+			if (typeof key !== "string" || pick === null || (accountId !== undefined && (typeof accountId !== "string" || !accountId))) throw new Error("An answer names a model, an account, or neither to cancel");
+			return { key, ...(pick ? { pick } : {}), ...(accountId ? { accountId } : {}), ...(once === true ? { once } : {}) };
 		});
 		return subagentRouting.answer(task.id, answers, params.scope);
 	},

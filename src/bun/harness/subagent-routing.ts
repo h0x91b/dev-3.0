@@ -1,22 +1,34 @@
 /**
- * Who does a subagent's work: turns the role an agent asked for into one account, model and effort before the subagent
- * takes a slot, asking the user when nobody was chosen yet. The account is checked again when the work starts. Nothing
- * here runs a subagent (`SubagentDesk` does), and nothing falls back to another account or to paid API use on its own.
+ * Who does a subagent's work: turns the role an agent asked for, or the model the user named in that call, into one
+ * account, model and effort before the subagent takes a slot. The account is the one chosen for the model's provider;
+ * the user is asked when there is none, or when it cannot work and another can. The account is checked again when the
+ * work starts. Nothing here runs a subagent (`SubagentDesk` does), and nothing changes who pays on its own.
  */
-import { harnessProviderName, isSubscriptionSignIn } from "../../shared/harness-accounts";
-import { type HarnessComposerAccount, type HarnessModelOption, type HarnessPromptImage, modelOnAccount } from "../../shared/harness-conversation";
+import { harnessProviderName, isSubscriptionSignIn, providerFamily } from "../../shared/harness-accounts";
+import { isAutoAccountId, UNPICKED_ACCOUNT_ID } from "../../shared/agent-accounts";
+import type { HarnessComposerAccount, HarnessModelOption, HarnessModelRef, HarnessPromptImage, HarnessThinkingLevel } from "../../shared/harness-conversation";
 import {
-	AUTO_ACCOUNT_ID,
+	type AccountAsk,
+	carriedAccount,
 	type HarnessSubagentRole,
-	isAutoChoice,
+	isOwnAccountChoice,
+	keepsPayer,
 	roleChoice,
 	type RoutePayment,
 	type RouteProblem,
+	SUBAGENT_ROLES,
+	type SubagentAccount,
+	type SubagentAccountOption,
+	type SubagentAccountQuestion,
+	type SubagentAccounts,
+	type SubagentAsked,
+	type SubagentCallChoice,
+	type SubagentProvider,
 	type SubagentRoleChoice,
 	type SubagentRoleChoices,
 	type SubagentRolePick,
 	type SubagentRoleScope,
-	type SubagentRoleSettings,
+	type SubagentRoleView,
 	type SubagentRoute,
 	type SubagentSetupAnswer,
 	type SubagentSetupItem,
@@ -25,6 +37,7 @@ import { createLogger } from "../logger";
 import type { HarnessProviderFailureKind } from "../../shared/harness-provider-failure";
 import type { HarnessAccountWorker } from "./account-worker";
 import type { HarnessTurnResult } from "./protocol";
+import { findModel, modelChoiceText, type NamedModel } from "./subagent-model-name";
 
 const log = createLogger("subagent-routing");
 
@@ -32,24 +45,19 @@ const log = createLogger("subagent-routing");
 const ACCOUNT_REFUSALS: ReadonlySet<HarnessProviderFailureKind> = new Set(["sign-in", "access", "usage-limit"]);
 /** The same, for an end dev3 could not classify. */
 const ACCOUNT_REFUSED = /\b(?:usage limit|quota exceeded|insufficient[_ ]quota|out of budget|billing|40[123]|unauthorized|forbidden|not signed in)\b/i;
+/** The account cannot do it, and another account of the same provider may. */
+const ACCOUNT_PROBLEMS: ReadonlySet<RouteProblem["code"]> = new Set(["removed", "signed-out", "refused", "limit", "model", "api-key"]);
+/** Reasons that leave every account to choose from; after any other, a subscription's work is offered subscriptions only. */
+const OPEN_ASKS: ReadonlySet<AccountAsk["code"]> = new Set(["choose", "differs", "key", "api-key"]);
 
-/** What Auto must find an account for. */
-export interface AutoRequest {
-	model: SubagentRoleChoice["model"];
-	thinkingLevel?: SubagentRoleChoice["thinkingLevel"];
-	needsImages?: boolean;
-	/** Names the launch, so its reservation can be given back. */
-	reservationKey: string;
-}
-
-/** The usage-based choice a task launch makes too, with what it knows of accounts a provider refused. */
-export interface AutoAccounts {
-	/** Never an account that pays by API key. */
-	pick: (request: AutoRequest) => Promise<{ ok: true; accountId: string } | { ok: false; why: "no-account" | "limits" | "no-reading" | "unread-models"; earliestResetAt: number | null }>;
-	release: (reservationKey: string) => void;
-	/** `untilMs`: when the provider said it may be asked again. `turnStartedAt`: its sign-in may have changed since. */
-	noteRefused: (accountId: string, provider: string, untilMs?: number | null, when?: { turnStartedAt?: number }) => void;
-	isRefused: (accountId: string, provider: string) => boolean;
+/** What dev3 knows of the limits of an account. */
+export interface AccountLimits {
+	/** Until when it is out, and whether a spent limit is why; null while it may be asked. */
+	out: (accountId: string, provider: string) => { until: number | null; spent: boolean } | null;
+	/** `untilMs`: when the provider said it may be asked again; `turnStartedAt`: when the refused turn began. */
+	noteRefused: (accountId: string, provider: string, untilMs?: number | null, options?: { turnStartedAt?: number }) => void;
+	/** The subscription with the most room for the model: what a choice starts on where the user had Auto. */
+	roomiest: (model: HarnessModelRef) => Promise<string | null>;
 }
 
 export interface SubagentRoutingDeps {
@@ -59,8 +67,11 @@ export interface SubagentRoutingDeps {
 	/** A worker of the account for a turn of `chat` that loads the agent extension set `extensionSet`. */
 	worker: (accountId: string, extensionSet: string, chat: string) => Promise<HarnessAccountWorker>;
 	shared: () => SubagentRoleChoices;
-	saveShared: (change: SubagentRoleChoices) => Promise<unknown>;
-	auto: AutoAccounts;
+	saveShared: (change: { [Role in HarnessSubagentRole]?: SubagentRoleChoice | null }) => Promise<unknown>;
+	/** The account each provider's subagents run on, as saved. */
+	chosenAccounts: () => SubagentAccounts;
+	saveAccounts: (change: SubagentAccounts) => Promise<unknown>;
+	limits: AccountLimits;
 }
 
 /** One chat as the router needs it: its own choices, read and written as they are stored now. */
@@ -79,6 +90,10 @@ export interface SubagentSpawn {
 	label: string;
 	role: HarnessSubagentRole;
 	images?: readonly string[];
+	/** The model and effort its parent named, for this subagent alone. */
+	asked?: SubagentCallChoice;
+	/** The route it had when its slot came and that account no longer worked: what it runs stays. */
+	queued?: SubagentRoute;
 	/** The failed subagent this one replaces, once the user pressed Restart on it. */
 	replaces?: { id: string; route?: SubagentRoute };
 }
@@ -87,35 +102,66 @@ export interface SubagentSpawn {
 export type SubagentFailedEnd = Pick<HarnessTurnResult, "error" | "failure"> & { startedAt?: number };
 export type RouteFailure = "cancelled" | "unavailable" | "images";
 export type PreparedSubagent = { ok: true; route: SubagentRoute; images: HarnessPromptImage[] } | { ok: false; code: RouteFailure; message: string; problem?: RouteProblem };
-export type OpenedRoute = { ok: true; worker: HarnessAccountWorker } | { ok: false; code: "unavailable"; message: string; problem: RouteProblem };
+/** `routeAgain`: only its account fails it, so the user may name another before it begins. */
+export type OpenedRoute = { ok: true; worker: HarnessAccountWorker } | { ok: false; code: "unavailable"; message: string; problem: RouteProblem; routeAgain: boolean };
 
 const CANCELLED = (role: HarnessSubagentRole) =>
 	`The user cancelled the ${role} setup, so this subagent did not start. Do not start another ${role} until the user writes again: do this part yourself or leave it, and tell the user which. Other subagents are not affected.`;
 
 const STOPPED = { ok: false, code: "cancelled", message: "The subagent was stopped before it started." } as const;
 
+/** `again`: something it depends on was settled, so its route is looked for anew. */
+type Outcome = { picked: SubagentRoleChoice; from: SubagentRoute["from"] } | { once: string } | "again" | "cancelled" | "stopped";
 interface Waiting {
 	id: string;
 	label: string;
-	settle: (outcome: { choice: SubagentRoleChoice; from: SubagentRoute["from"] } | "cancelled" | "stopped") => void;
+	settle: (outcome: Outcome) => void;
 }
 interface Setup extends Omit<SubagentSetupItem, "jobs"> {
 	waiting: Waiting[];
 	/** An answer is being checked and saved: a second click finds nothing to do. */
 	answering?: true;
 }
-type Resolved = { ok: true; route: Omit<SubagentRoute, "from"> } | { ok: false; problem: RouteProblem };
+
+/** What one subagent is to run, before an account is found for it. */
+interface Wanted {
+	model: HarnessModelRef;
+	modelLabel?: string;
+	thinkingLevel: HarnessThinkingLevel | null;
+	/** The effort is the role's while the model is not: one the model lacks gives way to its default. */
+	effortMayYield?: boolean;
+	needsImages: boolean;
+	from: SubagentRoute["from"];
+	asked?: SubagentAsked[];
+	/** The role's stored choice, when its model is the one that runs. */
+	choice?: SubagentRoleChoice;
+	/** A route it had already, which stands while it works. */
+	pinned?: SubagentRoute;
+	/** The user picked it for this start. */
+	picked?: true;
+}
+
+interface OnAccount {
+	account: HarnessComposerAccount;
+	option: HarnessModelOption;
+	payment: RoutePayment;
+	thinkingLevel: HarnessThinkingLevel | null;
+}
+type Known = { account: SubagentAccount; saved: boolean } | { why: AccountAsk };
+type Settled = { route: SubagentRoute } | { ask: SubagentAccountQuestion } | { problem: RouteProblem };
 
 /** For the agent: what is wrong, never which of the user's accounts. The view names it from the same problem. */
 function problemText(problem: RouteProblem): string {
 	switch (problem.code) {
 		case "removed": return "its account is no longer in dev3";
+		case "no-account": return `no account is signed in to ${harnessProviderName(problem.provider)}`;
 		case "signed-out": return `its account is signed out of ${harnessProviderName(problem.provider)}`;
 		case "model": return `${problem.model} is not available on its account`;
 		case "effort": return `${problem.model} has no effort "${problem.effort}" on its account`;
 		case "images": return `${problem.model} takes no images`;
 		case "api-key": return `its account now pays for ${problem.model} by API key, and the user chose it on a subscription`;
 		case "refused": return "the provider refused its account a short while ago";
+		case "limit": return `its account is at its limit${problem.until ? ` until ${new Date(problem.until).toISOString()}` : ""}`;
 		case "auto-none": return `Auto found no subscription account that serves ${problem.model}`;
 		case "auto-limits": return `every subscription account that serves ${problem.model} is at its limit`;
 		case "auto-no-data": return `Auto could not read the usage of the accounts that serve ${problem.model}`;
@@ -131,21 +177,52 @@ export class RolePickError extends Error {
 	}
 }
 
-const modelRefName = (model: SubagentRoleChoice["model"]) => `${model.provider}/${model.id}`;
+const modelRefName = (model: HarnessModelRef) => `${model.provider}/${model.id}`;
+const familyOf = (model: HarnessModelRef) => providerFamily(model.provider);
 const paymentOf = (account: HarnessComposerAccount, provider: string): RoutePayment | null => {
 	const signIn = account.signIns?.find((each) => each.provider === provider);
 	return signIn ? (isSubscriptionSignIn(provider, signIn.type) ? "subscription" : "api") : null;
 };
+const pickOf = ({ model, thinkingLevel }: SubagentRolePick): SubagentRolePick => ({ model, thinkingLevel });
+const list = (options: readonly HarnessModelOption[]) => options.map(modelChoiceText).join(", ");
 
 export class SubagentRouting {
 	private readonly setups = new Map<string, { chat: RoutedChat; items: Setup[] }>();
-	/** Roles whose setup the user cancelled, by chat: not asked about again until the user writes or chooses. */
-	private readonly declined = new Map<string, Set<HarnessSubagentRole>>();
+	/** Items the user cancelled, by chat: not asked about again until the user writes or chooses. */
+	private readonly declined = new Map<string, Set<string>>();
 
 	constructor(private readonly deps: SubagentRoutingDeps) {}
 
-	async settings(chat: Pick<RoutedChat, "choices">): Promise<SubagentRoleSettings> {
-		return { shared: this.deps.shared(), chat: await chat.choices() };
+	async settings(chat: Pick<RoutedChat, "choices">): Promise<SubagentRoleView> {
+		return { shared: this.deps.shared(), chat: await chat.choices(), providers: await this.providers() };
+	}
+
+	/**
+	 * What a call's own model and effort mean, before anything starts: a name that fits no model, or several, or a model
+	 * that cannot do the role comes back as words for the agent, with the choices it has.
+	 */
+	async named(chat: Pick<RoutedChat, "choices">, call: { role: HarnessSubagentRole; model?: string; effort?: HarnessThinkingLevel }): Promise<{ ok: true; asked?: SubagentCallChoice } | { ok: false; error: string }> {
+		const { role, model: name, effort } = call;
+		if (!name && !effort) return { ok: true };
+		const needsImages = role === "vision";
+		const models = await this.namedModels();
+		let option: HarnessModelOption | undefined;
+		if (name) {
+			const found = findModel(name, models);
+			const shown = name.slice(0, 80);
+			if (!found.ok) {
+				if (!found.close.length) return { ok: false, error: "not started: dev3 could not read the models of any signed-in account" };
+				return { ok: false, error: `not started: ${found.why === "ambiguous" ? `"${shown}" fits several models` : `no model "${shown}" on the user's accounts`}. Close choices: ${list(found.close)}. Name one of them only if it is what the user meant, else ask them.` };
+			}
+			option = found.model.option;
+			if (needsImages && !option.images) return { ok: false, error: `not started: ${modelChoiceText(option)} takes no images. Models that do: ${list(models.flatMap((each) => (each.option.images ? [each.option] : [])).slice(0, 8)) || "none"}.` };
+		} else {
+			const chosen = roleChoice({ shared: this.deps.shared(), chat: await chat.choices() }, role)?.choice.model;
+			// Nobody does the role yet: the user picks a model first, and the effort is checked on that one.
+			option = chosen && models.find((each) => each.option.id === chosen.id && familyOf(each.option) === familyOf(chosen))?.option;
+		}
+		if (effort && option && !option.thinkingLevels?.includes(effort)) return { ok: false, error: `not started: ${modelChoiceText(option)} has no effort "${effort}". It has: ${option.thinkingLevels?.join(", ") || "none to choose"}.` };
+		return { ok: true, asked: { ...(name && option ? { model: { provider: option.provider, id: option.id }, modelLabel: option.name } : {}), ...(effort ? { thinkingLevel: effort } : {}) } };
 	}
 
 	/** Before a slot is taken. Waits while the user is asked; `signal` ends that wait. Never throws. */
@@ -154,45 +231,53 @@ export class SubagentRouting {
 			if (spawn.images?.length && spawn.role !== "vision") return { ok: false, code: "images", message: `Only role "vision" takes chat images; ${spawn.role} got ${spawn.images.length}` };
 			const loaded = await chat.images(spawn.images ?? []);
 			if ("error" in loaded) return { ok: false, code: "images", message: loaded.error };
-			const chosen = spawn.replaces ? await this.replacement(chat, spawn, spawn.replaces, signal) : await this.chosen(chat, spawn, signal);
-			if (chosen === "cancelled") return { ok: false, code: "cancelled", message: CANCELLED(spawn.role) };
-			if (chosen === "stopped") return STOPPED;
-			const resolved = "route" in chosen ? ({ ok: true, route: chosen.route } as const) : await this.resolve(chosen.choice, spawn);
-			if (!resolved.ok) return this.unavailable(spawn.role, resolved.problem);
-			if (signal?.aborted) {
-				this.unused(spawn.childId);
-				return STOPPED;
+			let wanted: Wanted | null = null;
+			let once: string | undefined;
+			for (;;) {
+				if (!wanted) {
+					const next = await this.wanted(chat, spawn, signal);
+					if (next === "cancelled") return { ok: false, code: "cancelled", message: CANCELLED(spawn.role) };
+					if (next === "stopped") return STOPPED;
+					wanted = next;
+				}
+				const settled = await this.settle(wanted, once);
+				if (signal?.aborted) return STOPPED;
+				if ("route" in settled) return { ok: true, route: settled.route, images: loaded.images };
+				const about = "ask" in settled ? { key: `account:${settled.ask.provider}`, role: spawn.role, account: settled.ask }
+					: spawn.replaces && !wanted.picked ? await this.attempt(chat, spawn, spawn.replaces.id, settled.problem) : null;
+				if (!about) return this.unavailable(spawn.role, (settled as { problem: RouteProblem }).problem);
+				const outcome = await this.ask(chat, about, spawn, signal);
+				if (outcome === "cancelled") return { ok: false, code: "cancelled", message: CANCELLED(spawn.role) };
+				if (outcome === "stopped") return STOPPED;
+				once = undefined;
+				if (outcome === "again") wanted = wanted.picked ? wanted : null;
+				else if ("once" in outcome) once = outcome.once;
+				else wanted = { ...this.fromChoice(outcome.picked, outcome.from, spawn), picked: true };
 			}
-			return { ok: true, route: { ...resolved.route, from: chosen.from }, images: loaded.images };
 		} catch (error) {
 			log.warn("Could not route a subagent", { role: spawn.role, error: String(error) });
 			return this.unavailable(spawn.role, { code: "failed" });
 		}
 	}
 
-	/** When its slot is free: the account may have been signed out or removed while it waited. Never another account. */
+	/** When its slot is free: the account may have been signed out, removed or used up while it waited. Never another account. */
 	async open(route: SubagentRoute, role: HarnessSubagentRole, extensionSet: string, chat: string): Promise<OpenedRoute> {
 		try {
-			const resolved = await this.resolvePinned(route, { needsImages: role === "vision" });
-			if (!resolved.ok) return this.unavailable(role, resolved.problem);
+			const found = await this.on(route.accountId, { ...route, needsImages: role === "vision" }, route.payment);
+			if ("problem" in found) return { ...this.unavailable(role, found.problem), routeAgain: ACCOUNT_PROBLEMS.has(found.problem.code) };
 			return { ok: true, worker: await this.deps.worker(route.accountId, extensionSet, chat) };
 		} catch (error) {
 			log.warn("Could not open a subagent's account", { role, error: String(error) });
-			return this.unavailable(role, { code: "failed" });
+			return { ...this.unavailable(role, { code: "failed" }), routeAgain: false };
 		}
 	}
 
-	/** A subagent failed: a refusal of the account itself keeps Auto and a restart away from it for a while. */
+	/** A subagent failed: a refusal of the account itself keeps other subagents and a restart away from it for a while. */
 	failed(route: SubagentRoute, { failure, error, startedAt }: SubagentFailedEnd): void {
-		if (failure ? ACCOUNT_REFUSALS.has(failure.kind) : ACCOUNT_REFUSED.test(error ?? "")) this.deps.auto.noteRefused(route.accountId, route.model.provider, failure?.retryAt ? Date.parse(failure.retryAt) : null, { turnStartedAt: startedAt });
+		if (failure ? ACCOUNT_REFUSALS.has(failure.kind) : ACCOUNT_REFUSED.test(error ?? "")) this.deps.limits.noteRefused(route.accountId, route.model.provider, failure?.retryAt ? Date.parse(failure.retryAt) : null, { turnStartedAt: startedAt });
 	}
 
-	/** A subagent with a route that never started: Auto may give its account to another. */
-	unused(childId: string): void {
-		this.deps.auto.release(childId);
-	}
-
-	/** The user wrote in the chat: a role they cancelled may be asked about again. */
+	/** The user wrote in the chat: what they cancelled may be asked about again. */
 	userSpoke(chatId: string): void {
 		this.declined.delete(chatId);
 	}
@@ -202,39 +287,52 @@ export class SubagentRouting {
 	}
 
 	/**
-	 * The user's answers to the sheet, each on its own: a cancelled role ends only its jobs. `scope` says where a role's
-	 * choice is kept; a one-time replacement is kept nowhere. Every pick is checked before any is saved: with a
-	 * problem in one, nothing changes and the sheet stays.
+	 * The user's answers to the sheet, each on its own: a cancelled item ends only its jobs. `scope` says where a role's
+	 * choice is kept; an account is kept for every chat, and what is picked for one start nowhere. Every answer is checked
+	 * before any is saved: with a problem in one, nothing changes and the sheet stays.
 	 */
 	async answer(chatId: string, answers: readonly SubagentSetupAnswer[], scope: SubagentRoleScope): Promise<{ problems: Record<string, RouteProblem> }> {
 		const entry = this.setups.get(chatId);
 		if (!entry) return { problems: {} };
 		const open = answers.flatMap((answer) => {
 			const item = entry.items.find((each) => each.key === answer.key && !each.answering);
-			return item ? [{ item, pick: answer.pick }] : [];
+			return item ? [{ item, answer }] : [];
 		});
 		for (const { item } of open) item.answering = true;
 		try {
-			const picked: { item: Setup; choice: SubagentRoleChoice }[] = [];
+			const outcomes: { item: Setup; outcome: Outcome }[] = [];
 			const problems: Record<string, RouteProblem> = {};
-			for (const { item, pick } of open) {
-				if (!pick) continue;
-				try {
-					picked.push({ item, choice: await this.choiceFrom(pick, item.role) });
-				} catch (error) {
-					if (!(error instanceof RolePickError)) throw error;
-					problems[item.key] = error.problem;
+			const accounts: SubagentAccounts = {};
+			const kept: SubagentRoleChoices = {};
+			for (const { item, answer: { pick, accountId, once } } of open) {
+				if (item.account ? !accountId : !pick) {
+					outcomes.push({ item, outcome: "cancelled" });
+				} else if (item.account) {
+					const option = item.account.options.find((each) => each.accountId === accountId);
+					if (!option) problems[item.key] = { code: "removed" };
+					else if (!once) accounts[item.account.provider] = accountOf(option);
+					outcomes.push({ item, outcome: once ? { once: accountId as string } : "again" });
+				} else {
+					try {
+						const wanted = pick as SubagentRolePick;
+						const choice = await this.choiceFrom(wanted, item.role, { accountId });
+						if (accountId) accounts[familyOf(wanted.model)] = { accountId, payment: choice.payment, ...(choice.accountLabel ? { accountLabel: choice.accountLabel } : {}) };
+						if (!item.replaces) kept[item.role] = choice;
+						outcomes.push({ item, outcome: { picked: choice, from: item.replaces ? "attempt" : scope } });
+					} catch (error) {
+						if (!(error instanceof RolePickError)) throw error;
+						problems[item.key] = error.problem;
+					}
 				}
 			}
 			if (Object.keys(problems).length > 0) return { problems };
-			const kept: SubagentRoleChoices = Object.fromEntries(picked.filter(({ item }) => !item.replaces).map(({ item, choice }) => [item.role, choice]));
-			if (Object.keys(kept).length > 0) await (scope === "chat" ? entry.chat.saveChoices(kept) : this.deps.saveShared(kept));
-			for (const { item, choice } of picked) this.close(entry, item, { choice, from: item.replaces ? "attempt" : scope });
-			for (const { item, pick } of open) {
-				if (pick) continue;
-				if (!item.replaces) this.declined.set(chatId, (this.declined.get(chatId) ?? new Set()).add(item.role));
-				this.close(entry, item, "cancelled");
+			if (Object.keys(accounts).length > 0) await this.keepAccounts(accounts, entry.chat);
+			if (Object.keys(kept).length > 0) await (scope === "chat" ? entry.chat.saveChoices(kept) : this.keepShared(kept));
+			for (const { item, outcome } of outcomes) {
+				if (outcome === "cancelled" && !item.replaces) this.declined.set(chatId, (this.declined.get(chatId) ?? new Set()).add(item.key));
+				this.close(entry, item, outcome);
 			}
+			this.accountsChosen(Object.keys(accounts));
 			return { problems };
 		} finally {
 			for (const { item } of open) delete item.answering;
@@ -242,42 +340,56 @@ export class SubagentRouting {
 		}
 	}
 
+	/** Saves a role for every chat, or clears it, and starts what waited for it. */
+	async setSharedRole(role: HarnessSubagentRole, choice: SubagentRoleChoice | null): Promise<void> {
+		await this.keepShared({ [role]: choice });
+		await this.roleChosen(null);
+	}
+
+	/** The user's account for every subagent on `provider`, from the settings. */
+	async setAccount(provider: string, accountId: string): Promise<{ problem: RouteProblem } | null> {
+		const option = (await this.holders(provider)).find((each) => each.accountId === accountId);
+		if (!option) return { problem: { code: "removed" } };
+		await this.keepAccounts({ [provider]: accountOf(option) });
+		this.accountsChosen([provider]);
+		return null;
+	}
+
 	/** The user chose a role in the settings: subagents waiting for that role take it. */
 	async roleChosen(chatId: string | null): Promise<void> {
 		for (const [id, entry] of [...this.setups]) {
 			if (chatId !== null && id !== chatId) continue;
-			const settings = await this.settings(entry.chat);
-			for (const item of [...entry.items]) {
-				const found = item.replaces || item.answering ? null : roleChoice(settings, item.role);
-				if (found) this.close(entry, item, found);
-			}
+			const settings = { shared: this.deps.shared(), chat: await entry.chat.choices() };
+			for (const item of [...entry.items]) if (!item.replaces && !item.account && !item.answering && roleChoice(settings, item.role)) this.close(entry, item, "again");
 			this.changed(entry);
 		}
 		if (chatId !== null) this.declined.delete(chatId);
 		else this.declined.clear();
 	}
 
-	/** Turns a view's pick into what is stored; throws words for the view when it cannot do the role's work. */
-	async choiceFrom(pick: SubagentRolePick, role: HarnessSubagentRole): Promise<SubagentRoleChoice> {
-		if (pick.accountId === AUTO_ACCOUNT_ID) {
-			const option = await this.autoOption(pick, role === "vision");
-			if (!option) throw new RolePickError({ code: "auto-none", model: modelRefName(pick.model) });
-			return { ...pick, modelLabel: option.name, payment: "subscription" };
+	/**
+	 * Turns a view's pick into what is stored; throws words for the view when it cannot do the role's work. `accountId`:
+	 * the account picked with it; `before`: the role's choice so far, whose payer is kept until the user names an account.
+	 */
+	async choiceFrom(pick: SubagentRolePick, role: HarnessSubagentRole, { accountId, before }: { accountId?: string; before?: SubagentRoleChoice } = {}): Promise<SubagentRoleChoice> {
+		const provider = familyOf(pick.model);
+		const wanted = { ...pick, needsImages: role === "vision" };
+		const known = accountId ? null : await this.known(provider);
+		const target = accountId ?? (known && "account" in known ? known.account.accountId : null);
+		if (target) {
+			const found = await this.on(target, wanted, known && "account" in known ? known.account.payment : null, { limits: false });
+			if ("problem" in found) throw new RolePickError(found.problem);
+			return { accountId: target, accountLabel: found.account.label, ...pickOf(pick), model: { provider: found.option.provider, id: found.option.id }, modelLabel: found.option.name, payment: found.payment, byProvider: true };
 		}
-		const found = await this.onAccount(pick);
-		if ("problem" in found) throw new RolePickError(found.problem);
-		if (role === "vision" && !found.option.images) throw new RolePickError({ code: "images", model: found.option.name });
-		return { ...pick, model: { provider: found.option.provider, id: found.option.id }, accountLabel: found.account.label, modelLabel: found.option.name, payment: found.payment };
-	}
-
-	/** Some subscription account lists the model with that effort; which one does the work is Auto's own choice, later. */
-	private async autoOption(pick: SubagentRolePick, needsImages: boolean): Promise<HarnessModelOption | null> {
-		for (const account of await this.deps.accounts()) {
-			if (!account.signedIn || paymentOf(account, pick.model.provider) !== "subscription") continue;
-			const option = (await this.deps.models(account.id).catch(() => [])).find((model) => model.provider === pick.model.provider && model.id === pick.model.id && !model.unlisted && !model.unconfirmed);
-			if (option && (!pick.thinkingLevel || option.thinkingLevels?.includes(pick.thinkingLevel)) && (!needsImages || option.images)) return option;
-		}
-		return null;
+		const holders = await this.holders(provider);
+		const found = await Promise.all(holders.map((holder) => this.on(holder.accountId, wanted, null, { limits: false })));
+		const able = found.find((each): each is OnAccount => !("problem" in each));
+		if (!able) throw new RolePickError(found.flatMap((each) => ("problem" in each ? [each.problem] : []))[0] ?? { code: "no-account", provider });
+		const own = before && isOwnAccountChoice(before) && familyOf(before.model) === provider ? before : null;
+		return {
+			...(own ? { accountId: own.accountId, payment: own.payment, ...(own.accountLabel ? { accountLabel: own.accountLabel } : {}) } : { accountId: UNPICKED_ACCOUNT_ID, payment: able.payment, byProvider: true as const }),
+			...pickOf(pick), modelLabel: able.option.name,
+		};
 	}
 
 	private unavailable(role: HarnessSubagentRole, problem: RouteProblem): { ok: false; code: "unavailable"; message: string; problem: RouteProblem } {
@@ -289,27 +401,162 @@ export class SubagentRouting {
 		};
 	}
 
-	private async chosen(chat: RoutedChat, spawn: SubagentSpawn, signal?: AbortSignal) {
-		const found = roleChoice(await this.settings(chat), spawn.role);
-		if (found) return found;
-		if (this.declined.get(chat.id)?.has(spawn.role)) return "cancelled" as const;
-		return this.ask(chat, { key: `role:${spawn.role}`, role: spawn.role }, spawn, signal);
+	/** The signed-in accounts of a provider, and how each pays there: by subscription when it has one. */
+	private async holders(provider: string): Promise<SubagentAccountOption[]> {
+		return (await this.deps.accounts()).flatMap((account) => {
+			const paid = account.signedIn ? (account.signIns ?? []).filter((signIn) => providerFamily(signIn.provider) === provider) : [];
+			return paid.length ? [{ accountId: account.id, label: account.label, payment: paid.some((signIn) => isSubscriptionSignIn(signIn.provider, signIn.type)) ? "subscription" as const : "api" as const }] : [];
+		});
 	}
 
-	/** The failed subagent's own route when it works again; else the user names who does this one attempt. */
-	private async replacement(chat: RoutedChat, spawn: SubagentSpawn, failed: { id: string; route?: SubagentRoute }, signal?: AbortSignal) {
-		const set = roleChoice(await this.settings(chat), spawn.role);
-		// It failed before anyone was found to run it: the role's own choice is what may work now.
-		if (!failed.route && !set) return this.chosen(chat, spawn, signal);
-		const again = failed.route ? await this.resolvePinned(failed.route, { needsImages: spawn.role === "vision", afterRefusal: true }) : await this.resolve((set as NonNullable<typeof set>).choice, spawn);
-		if (again.ok) return { route: again.route, from: (failed.route ?? (set as NonNullable<typeof set>)).from };
-		const current = set?.choice;
-		const replaces = { problem: again.problem, current: current ? { accountId: current.accountId, model: current.model, thinkingLevel: current.thinkingLevel } : null };
-		return this.ask(chat, { key: `attempt:${failed.id}`, role: spawn.role, replaces }, spawn, signal);
+	/** The account of a provider's subagents: as saved, as the roles saved before agree on, or the only one there is. A key is never taken unasked. */
+	private async known(provider: string): Promise<Known> {
+		const saved = this.deps.chosenAccounts()[provider];
+		if (saved) return { account: saved, saved: true };
+		const holders = await this.holders(provider);
+		const carried = carriedAccount(provider, this.deps.shared(), holders.filter((holder) => holder.payment === "subscription").map(accountOf));
+		if (carried === "differ" || (!carried && holders.length > 1)) return { why: { code: "choose" } };
+		if (carried) return { account: carried, saved: false };
+		const [only] = holders;
+		if (!only) return { why: { code: "no-account", provider } };
+		return only.payment === "subscription" ? { account: accountOf(only), saved: false } : { why: { code: "key", account: only.label, accountId: only.accountId, provider } };
 	}
 
-	private ask(chat: RoutedChat, about: Omit<Setup, "waiting">, spawn: SubagentSpawn, signal?: AbortSignal) {
-		return new Promise<Parameters<Waiting["settle"]>[0]>((resolve) => {
+	/** Providers with an account to choose: several of them, or one that would pay by key and was never agreed to. */
+	private async providers(): Promise<SubagentProvider[]> {
+		const accounts = await this.deps.accounts();
+		const families = [...new Set(accounts.flatMap((account) => (account.signedIn ? (account.signIns ?? []).map((signIn) => providerFamily(signIn.provider)) : [])))];
+		return (await Promise.all(families.map(async (provider): Promise<SubagentProvider[]> => {
+			const [options, known] = await Promise.all([this.holders(provider), this.known(provider)]);
+			const account = "account" in known ? known.account : null;
+			if (options.length < 2 && account) return [];
+			const chosen = account && options.some((option) => option.accountId === account.accountId && option.payment === account.payment) ? account.accountId : null;
+			return [{ provider, options, chosen, suggested: chosen ?? this.suggested(provider, options) }];
+		}))).flat();
+	}
+
+	/** What a choice starts on: the account a role had before, in the order of the roles, else a subscription. */
+	private suggested(provider: string, options: readonly SubagentAccountOption[], own?: SubagentRoleChoice): string {
+		const shared = this.deps.shared();
+		const before = [own, ...SUBAGENT_ROLES.map((role) => shared[role])].flatMap((choice) => (choice && isOwnAccountChoice(choice) && familyOf(choice.model) === provider ? [choice.accountId] : []));
+		return before.find((id) => options.some((option) => option.accountId === id)) ?? (options.find((option) => option.payment === "subscription") ?? options[0]).accountId;
+	}
+
+	/** Every model the signed-in accounts serve now. */
+	private async namedModels(): Promise<NamedModel[]> {
+		const accounts = (await this.deps.accounts()).filter((account) => account.signedIn);
+		const lists = await Promise.all(accounts.map(async (account) => {
+			const options = await this.deps.models(account.id).catch(() => []);
+			return options.flatMap((option) => {
+				const payment = option.unlisted ? null : paymentOf(account, option.provider);
+				return payment ? [{ option, payment, accountId: account.id }] : [];
+			});
+		}));
+		const models = lists.flat();
+		const chosen = new Map(await Promise.all([...new Set(models.map(({ option }) => familyOf(option)))].map(async (provider) => {
+			const known = await this.known(provider);
+			return [provider, "account" in known ? known.account.accountId : null] as const;
+		})));
+		return models.map(({ option, payment, accountId }) => ({ option, payment, chosen: chosen.get(familyOf(option)) === accountId }));
+	}
+
+	private fromChoice(choice: SubagentRoleChoice, from: SubagentRoute["from"], { role, asked }: SubagentSpawn): Wanted {
+		return {
+			model: choice.model, ...(choice.modelLabel ? { modelLabel: choice.modelLabel } : {}), thinkingLevel: asked?.thinkingLevel ?? choice.thinkingLevel, needsImages: role === "vision", from, choice,
+			...(asked?.thinkingLevel ? { asked: ["effort" as const] } : {}),
+		};
+	}
+
+	/** What the subagent is to run: the model its call names, the route it had, or its role's choice, which the user may have to make first. */
+	private async wanted(chat: RoutedChat, spawn: SubagentSpawn, signal?: AbortSignal): Promise<Wanted | "cancelled" | "stopped"> {
+		const { asked, role, replaces, queued } = spawn;
+		const needsImages = role === "vision";
+		const settings = { shared: this.deps.shared(), chat: await chat.choices() };
+		const pinned = queued ?? (asked?.model ? undefined : replaces?.route);
+		if (pinned) {
+			const effort = queued ? undefined : asked?.thinkingLevel;
+			const also = [...new Set([...(pinned.asked ?? []), ...(effort ? ["effort" as const] : [])])];
+			return { model: pinned.model, ...(pinned.modelLabel ? { modelLabel: pinned.modelLabel } : {}), thinkingLevel: effort ?? pinned.thinkingLevel, needsImages, from: pinned.from, pinned, ...(also.length ? { asked: also } : {}) };
+		}
+		const found = roleChoice(settings, role);
+		if (asked?.model) {
+			const effort = asked.thinkingLevel;
+			return {
+				model: asked.model, ...(asked.modelLabel ? { modelLabel: asked.modelLabel } : {}), thinkingLevel: effort ?? found?.choice.thinkingLevel ?? null, needsImages, from: "call",
+				...(effort ? {} : { effortMayYield: true }), asked: ["model", ...(effort ? ["effort" as const] : [])],
+			};
+		}
+		if (found) return this.fromChoice(found.choice, found.from, spawn);
+		const outcome = await this.ask(chat, { key: `role:${role}`, role }, spawn, signal);
+		if (outcome === "again") return this.wanted(chat, spawn, signal);
+		if (outcome === "cancelled" || outcome === "stopped" || "once" in outcome) return outcome === "stopped" ? "stopped" : "cancelled";
+		return this.fromChoice(outcome.picked, outcome.from, spawn);
+	}
+
+	/** Finds the account: `once` when the user named one for this start, a pinned route's own while it works, else the provider's. */
+	private async settle(wanted: Wanted, once?: string): Promise<Settled> {
+		const provider = familyOf(wanted.model);
+		if (once) return this.routed(await this.on(once, wanted, null), { ...wanted, from: "attempt" });
+		const { pinned, choice } = wanted;
+		const own = pinned ? await this.on(pinned.accountId, wanted, pinned.payment) : null;
+		if (own && (!("problem" in own) || !ACCOUNT_PROBLEMS.has(own.problem.code))) return this.routed(own, wanted);
+		const known = await this.known(provider);
+		if ("why" in known) return this.question(provider, wanted, own && "problem" in own ? own.problem : known.why, pinned?.payment ?? null);
+		const { account, saved } = known;
+		if (own && pinned) {
+			// The user has moved the provider's subagents since: that is who does it now.
+			const moved = account.accountId !== pinned.accountId || account.payment !== pinned.payment;
+			const found = moved && (saved || account.payment === pinned.payment) ? await this.on(account.accountId, wanted, account.payment) : own;
+			return "problem" in found ? this.question(provider, wanted, own.problem, pinned.payment) : this.routed(found, wanted);
+		}
+		if (choice && isOwnAccountChoice(choice) && !keepsPayer(choice, account)) {
+			const { accountId, accountLabel } = isAutoAccountId(choice.accountId) ? account : choice;
+			const label = (await this.deps.accounts()).find((each) => each.id === accountId)?.label ?? accountLabel ?? "";
+			return this.question(provider, wanted, { code: "differs", account: label, accountId, provider }, null);
+		}
+		const found = await this.on(account.accountId, wanted, account.payment);
+		if ("problem" in found && ACCOUNT_PROBLEMS.has(found.problem.code)) return this.question(provider, wanted, found.problem, account.payment);
+		return this.routed(found, wanted);
+	}
+
+	private routed(found: OnAccount | { problem: RouteProblem }, { from, asked }: Wanted): Settled {
+		if ("problem" in found) return found;
+		const { account, option, payment, thinkingLevel } = found;
+		return { route: { accountId: account.id, accountLabel: account.label, model: { provider: option.provider, id: option.id }, modelLabel: option.name, thinkingLevel, payment, from, ...(asked?.length ? { asked } : {}) } };
+	}
+
+	/** Asks for an account that can do it now; with none to offer, `why` is the answer. */
+	private async question(provider: string, wanted: Wanted, why: AccountAsk, paidBy: RoutePayment | null): Promise<Settled> {
+		const holders = await this.holders(provider);
+		const found = await Promise.all(holders.map((holder) => this.on(holder.accountId, wanted, null)));
+		const options = holders.flatMap((holder, i): SubagentAccountOption[] => {
+			const each = found[i];
+			if ("problem" in each) return [];
+			return OPEN_ASKS.has(why.code) || paidBy === "api" || each.payment === "subscription" ? [{ ...holder, payment: each.payment }] : [];
+		});
+		if (options.length === 0) {
+			if (isProblem(why)) return { problem: why };
+			return { problem: found.flatMap((each) => ("problem" in each ? [each.problem] : []))[0] ?? { code: "no-account", provider } };
+		}
+		const roomiest = this.hadAuto(provider, wanted) ? await this.deps.limits.roomiest(wanted.model).catch(() => null) : null;
+		const suggested = options.some((option) => option.accountId === roomiest) ? (roomiest as string) : this.suggested(provider, options, why.code === "differs" ? wanted.choice : undefined);
+		return { ask: { provider, why, options, suggested } };
+	}
+
+	/** Auto was the only thing said about the provider's account so far. */
+	private hadAuto(provider: string, { choice }: Wanted): boolean {
+		const own = [choice, ...Object.values(this.deps.shared())].filter((each): each is SubagentRoleChoice => !!each && isOwnAccountChoice(each) && familyOf(each.model) === provider);
+		return own.length > 0 && own.every((each) => isAutoAccountId(each.accountId));
+	}
+
+	private async attempt(chat: RoutedChat, spawn: SubagentSpawn, failedId: string, problem: RouteProblem): Promise<Omit<Setup, "waiting">> {
+		const current = roleChoice({ shared: this.deps.shared(), chat: await chat.choices() }, spawn.role)?.choice;
+		return { key: `attempt:${failedId}`, role: spawn.role, replaces: { problem, current: current ? pickOf(current) : null } };
+	}
+
+	private ask(chat: RoutedChat, about: Omit<Setup, "waiting">, spawn: SubagentSpawn, signal?: AbortSignal): Promise<Outcome> {
+		if (!about.replaces && this.declined.get(chat.id)?.has(about.key)) return Promise.resolve("cancelled");
+		return new Promise((resolve) => {
 			if (signal?.aborted) return resolve("stopped");
 			const entry = this.setups.get(chat.id) ?? { chat, items: [] };
 			entry.chat = chat;
@@ -337,7 +584,7 @@ export class SubagentRouting {
 		});
 	}
 
-	private close(entry: { items: Setup[] }, item: Setup, outcome: Parameters<Waiting["settle"]>[0]): void {
+	private close(entry: { items: Setup[] }, item: Setup, outcome: Outcome): void {
 		entry.items = entry.items.filter((each) => each !== item);
 		for (const waiting of item.waiting) waiting.settle(outcome);
 	}
@@ -348,41 +595,69 @@ export class SubagentRouting {
 		entry.chat.setupChanged(items);
 	}
 
-	private async resolve(choice: SubagentRoleChoice, spawn: SubagentSpawn): Promise<Resolved> {
-		const needsImages = spawn.role === "vision";
-		if (!isAutoChoice(choice)) return this.resolvePinned({ ...choice, accountLabel: choice.accountLabel ?? "", modelLabel: choice.modelLabel ?? null }, { needsImages });
-		const model = choice.modelLabel ?? modelRefName(choice.model);
-		const picked = await this.deps.auto.pick({ model: choice.model, thinkingLevel: choice.thinkingLevel, needsImages, reservationKey: spawn.childId });
-		if (!picked.ok) return { ok: false, problem: picked.why === "limits" ? { code: "auto-limits", model, resetsAt: picked.earliestResetAt } : { code: picked.why === "no-account" ? "auto-none" : "auto-no-data", model } };
-		const pinned = await this.resolvePinned({ ...choice, accountId: picked.accountId, accountLabel: "", modelLabel: choice.modelLabel ?? null, payment: "subscription" }, { needsImages });
-		if (!pinned.ok) this.deps.auto.release(spawn.childId);
-		return pinned.ok ? { ok: true, route: { ...pinned.route, auto: true } } : pinned;
+	/** Whatever waits for one of these providers' accounts, in any chat, looks again. */
+	private accountsChosen(providers: readonly string[]): void {
+		if (!providers.length) return;
+		const keys = new Set(providers.map((provider) => `account:${provider}`));
+		for (const entry of [...this.setups.values()]) {
+			for (const item of [...entry.items]) if (keys.has(item.key) && !item.answering) this.close(entry, item, "again");
+			this.changed(entry);
+		}
+		for (const declined of this.declined.values()) for (const key of keys) declined.delete(key);
 	}
 
-	/** `afterRefusal`: an account its provider just refused counts as unavailable, so a restart asks instead of failing again. */
-	private async resolvePinned(route: Omit<SubagentRoute, "from">, { needsImages = false, afterRefusal = false } = {}): Promise<Resolved> {
-		const found = await this.onAccount(route);
-		if ("problem" in found) return { ok: false, problem: found.problem };
-		const { account, option, payment } = found;
-		const about = { account: account.label, accountId: account.id, provider: option.provider };
-		if (route.payment === "subscription" && payment === "api") return { ok: false, problem: { code: "api-key", ...about, model: option.name } };
-		if (needsImages && !option.images) return { ok: false, problem: { code: "images", model: option.name } };
-		if (afterRefusal && this.deps.auto.isRefused(account.id, route.model.provider)) return { ok: false, problem: { code: "refused", ...about } };
-		const { accountId, thinkingLevel, auto } = route;
-		return { ok: true, route: { accountId, accountLabel: account.label, model: { provider: option.provider, id: option.id }, modelLabel: option.name, thinkingLevel, payment, ...(auto ? { auto } : {}) } };
+	/** Saves the roles for every chat; what the ones saved before say of an account is kept first, as this may drop it. */
+	private async keepShared(change: { [Role in HarnessSubagentRole]?: SubagentRoleChoice | null }): Promise<void> {
+		await this.keepAccounts({});
+		await this.deps.saveShared(change);
 	}
 
-	private async onAccount(pick: SubagentRolePick): Promise<{ account: HarnessComposerAccount; option: HarnessModelOption; payment: RoutePayment } | { problem: RouteProblem }> {
-		const account = (await this.deps.accounts()).find((each) => each.id === pick.accountId);
+	/** Saves accounts, and gives the roles that named their own the new one: for older builds, and so nobody is asked twice. */
+	private async keepAccounts(change: SubagentAccounts, chat?: RoutedChat): Promise<void> {
+		const shared = this.deps.shared();
+		const saved = this.deps.chosenAccounts();
+		const carried: SubagentAccounts = {};
+		for (const provider of new Set(Object.values(shared).map((choice) => familyOf(choice.model)))) {
+			const known = saved[provider] || change[provider] ? null : await this.known(provider);
+			if (known && "account" in known) carried[provider] = known.account;
+		}
+		const next = { ...carried, ...change };
+		if (Object.keys(next).length === 0) return;
+		await this.deps.saveAccounts(next);
+		const moved = (choices: SubagentRoleChoices): SubagentRoleChoices => Object.fromEntries(Object.entries(choices).flatMap(([role, choice]) => {
+			const account = change[familyOf(choice.model)];
+			return account ? [[role, { ...choice, ...account, byProvider: true as const }]] : [];
+		}));
+		const forAll = moved(shared);
+		if (Object.keys(forAll).length > 0) await this.deps.saveShared(forAll);
+		const forChat = chat ? moved(await chat.choices()) : {};
+		if (chat && Object.keys(forChat).length > 0) await chat.saveChoices(forChat);
+	}
+
+	/** The model on one account. `paidBy`: how it must pay; a subscription is never traded for a key. */
+	private async on(accountId: string, wanted: Pick<Wanted, "model" | "thinkingLevel" | "needsImages" | "effortMayYield" | "modelLabel"> | (SubagentRoute & { needsImages: boolean }), paidBy: RoutePayment | null, { limits = true } = {}): Promise<OnAccount | { problem: RouteProblem }> {
+		const { model, thinkingLevel, needsImages } = wanted;
+		const account = (await this.deps.accounts()).find((each) => each.id === accountId);
 		if (!account) return { problem: { code: "removed" } };
-		const about = { account: account.label, accountId: account.id, provider: pick.model.provider };
-		const signedOut = { problem: { code: "signed-out", ...about } } as const;
-		if (!account.signedIn) return signedOut;
-		const option = modelOnAccount(await this.deps.models(account.id), pick.model, account.signIns);
-		const payment = paymentOf(account, option?.provider ?? pick.model.provider);
-		if (!payment) return signedOut;
-		if (!option || option.unlisted) return { problem: { code: "model", ...about, model: option?.name ?? modelRefName(pick.model) } };
-		if (pick.thinkingLevel && !option.thinkingLevels?.includes(pick.thinkingLevel)) return { problem: { code: "effort", ...about, model: option.name, effort: pick.thinkingLevel } };
-		return { account, option, payment };
+		const provider = familyOf(model);
+		const about = { account: account.label, accountId: account.id, provider: model.provider };
+		if (!account.signedIn || !account.signIns?.some((signIn) => providerFamily(signIn.provider) === provider)) return { problem: { code: "signed-out", ...about } };
+		const same = (await this.deps.models(account.id)).flatMap((option) => {
+			const payment = option.id === model.id && familyOf(option) === provider && !option.unlisted ? paymentOf(account, option.provider) : null;
+			return payment ? [{ option, payment }] : [];
+		});
+		const found = (paidBy === "api" ? undefined : same.find((each) => each.payment === "subscription")) ?? same.find((each) => each.option.provider === model.provider) ?? same[0];
+		if (!found) return { problem: { code: "model", ...about, model: wanted.modelLabel ?? modelRefName(model) } };
+		const { option, payment } = found;
+		if (paidBy === "subscription" && payment === "api") return { problem: { code: "api-key", ...about, model: option.name } };
+		if (needsImages && !option.images) return { problem: { code: "images", model: option.name } };
+		const has = !thinkingLevel || !!option.thinkingLevels?.includes(thinkingLevel);
+		if (!has && !("effortMayYield" in wanted && wanted.effortMayYield)) return { problem: { code: "effort", ...about, model: option.name, effort: thinkingLevel as HarnessThinkingLevel } };
+		const out = limits ? this.deps.limits.out(account.id, option.provider) : null;
+		if (out) return { problem: { code: out.spent ? "limit" : "refused", ...about, provider: option.provider, until: out.until } };
+		return { account, option, payment, thinkingLevel: has ? thinkingLevel : null };
 	}
 }
+
+const isProblem = (why: AccountAsk): why is RouteProblem => why.code !== "choose" && why.code !== "differs" && why.code !== "key";
+const accountOf = ({ accountId, label, payment }: SubagentAccountOption): SubagentAccount => ({ accountId, accountLabel: label, payment });

@@ -44,7 +44,7 @@ import type { HarnessContextManifest } from "../harness-context";
 import type { HarnessContextChange, HarnessContextChoicesState } from "../harness-context-choices";
 import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../harness-history-search";
 import type { HarnessContextBudgets } from "../harness-context-budget";
-import type { HarnessSubagentRole, RouteProblem, SubagentRolePick, SubagentRoleScope, SubagentRoleSettings, SubagentSetupAnswer, SubagentSetupItem } from "../harness-subagent-roles";
+import type { HarnessSubagentRole, RouteProblem, SubagentRolePick, SubagentRoleScope, SubagentRoleView, SubagentSetupAnswer, SubagentSetupItem } from "../harness-subagent-roles";
 import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
 import type { HarnessDiscussionAnchor } from "../harness-discussions";
 import type { HarnessHistoryPage, HistoryAnchor } from "../harness-history";
@@ -1122,12 +1122,17 @@ export type AppRPCSchema = {
 			/** Who does each subagent role: for every chat, and with a chat named, that chat's own choices too. */
 			getHarnessSubagentRoles: {
 				params: { projectId?: string; taskId?: string };
-				response: SubagentRoleSettings;
+				response: SubagentRoleView;
 			};
 			/** One role's choice for every chat or one chat; `pick: null` clears it. Subagents already started keep theirs. */
 			setHarnessSubagentRole: {
 				params: { projectId?: string; taskId?: string; scope: SubagentRoleScope; role: HarnessSubagentRole; pick: SubagentRolePick | null };
-				response: { settings: SubagentRoleSettings } | { problem: RouteProblem };
+				response: { settings: SubagentRoleView } | { problem: RouteProblem };
+			};
+			/** The account every subagent on one provider's models runs on (`providerFamily`), in every chat. */
+			setHarnessSubagentAccount: {
+				params: { projectId?: string; taskId?: string; provider: string; accountId: string };
+				response: { settings: SubagentRoleView } | { problem: RouteProblem };
 			};
 			/** The choices the chat's subagents wait for. */
 			getHarnessSubagentSetup: {

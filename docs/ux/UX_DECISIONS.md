@@ -16,6 +16,8 @@ evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it
 
 2026-12-24 — News toasts wait under a popup, then fold into one (§5.7). Record `hold-background-toasts-under-popups`.
 
+2026-12-24 — Subagent accounts: one per provider under the roles, shown only with several; at its limit the dock asks, one button switches. Record `one-subagent-account-per-provider`.
+
 2026-12-23 — Subagent roles: shared in Settings, a chat's own in a dialog, a missing one asked in the dock. Record `route-subagents-by-role`.
 
 2026-12-22 — Asleep, a dev3 chat shows a card and Send reads Wake and send. Record `user-send-wakes-a-hibernated-chat`.

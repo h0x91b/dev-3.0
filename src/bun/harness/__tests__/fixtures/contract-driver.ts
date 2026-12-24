@@ -34,7 +34,7 @@ import { type HarnessContextChange, type HarnessContextChoices, type HarnessSkil
 import { runHarnessTaskTurn } from "../../run-turn";
 import { harnessSessionId } from "../../ledger";
 import { type SubagentChat, SubagentDesk, type SubagentDeskDeps } from "../../subagent-desk";
-import { AUTO_ACCOUNT_ID, type SubagentRoleChoices, type SubagentRoute } from "../../../../shared/harness-subagent-roles";
+import { type SubagentRoleChoices, type SubagentRoute } from "../../../../shared/harness-subagent-roles";
 import { SubagentRouting } from "../../subagent-routing";
 import { FIXED_ROUTE, fixedRoutes } from "./fixed-routes";
 import type { HarnessSubagentCall, SubagentDetails } from "../../subagents";
@@ -55,7 +55,7 @@ import { type ConversationDeps, HarnessConversations } from "../../conversation"
 import { handClock } from "./hand-clock";
 import { HarnessSignIns } from "../../sign-in";
 import { createHarnessAccountDir, defaultHarnessAccountsRoot, harnessAccountDefaultModel, harnessAccountDir, harnessComposerAccounts, listHarnessAccounts, registerHarnessAccount, removeHarnessAccount, setDefaultHarnessAccount } from "../../accounts";
-import { _setHarnessAutoDeps, isHarnessAccountRefused, noteHarnessAccountRefused, pickHarnessAutoAccount, releaseHarnessAutoReservation } from "../../auto-account";
+import { _setHarnessAutoDeps, harnessAccountOut, isHarnessAccountRefused, noteHarnessAccountRefused } from "../../auto-account";
 import { forgetUsageReadings, readUsageReadings, usageSink } from "../../usage-readings";
 import { RestartGate } from "../../../restart-gate";
 import { routeDev3Launch } from "../../../dev3-launch-accounts";
@@ -4356,10 +4356,14 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			claude.answers["sk-ant-oat01-two"] = { headers: limits(0.3) };
 			await launch([variant(two)]);
 			const overlap = { afterLateAnswer, afterNewAnswer: known() };
+			// A subagent's turn says it too: the next one is asked about instead of sent.
+			const childSaid: unknown[] = [];
+			claude.answers["sk-ant-oat01-two"] = { status: 403, headers: limits(1, { "anthropic-ratelimit-unified-status": "rejected" }) };
+			await workers[two].runTurn({ ...request({ model: { provider: "anthropic", id: OPUS } }), subagent: { role: "worker" } } as HarnessTurnRequest, (event) => { if (event.type === USAGE_LIMITS_EVENT) childSaid.push([event.provider, event.refused]); });
 			removeHarnessAccount(two, root);
 			const removed = await launch([variant(two)]);
 			const files = readFileSync(join(harnessAccountDir(root, one), "dev3-limits.json"), "utf8");
-			return { unread, pins, readings, lowest, unreliable: { old, reset, untracked, pinnedUnmeasured }, burst, mixed, spent, none, signedInAgain, overlap, removed, stored: Object.keys(JSON.parse(files)).sort() };
+			return { unread, pins, readings, lowest, unreliable: { old, reset, untracked, pinnedUnmeasured }, burst, mixed, spent, none, signedInAgain, overlap, childSaid, removed, stored: Object.keys(JSON.parse(files)).sort() };
 		} finally {
 			await Promise.all(Object.values(workers).map((worker) => worker.terminate()));
 			chatgpt.stop();
@@ -4421,6 +4425,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const running: HarnessAccountWorker[] = [];
 		/** Who does each subagent role, as Settings keep it. */
 		let roles: SubagentRoleChoices = {};
+		/** The newest host's: what its subagents ask the user. */
+		let routing: SubagentRouting;
 		const gates: RestartGate[] = [];
 		/** A dev3 goes on in the background after a turn or an opened chat: past here none of them sends anything late. */
 		const quiet = async (): Promise<void> => {
@@ -4446,13 +4452,15 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				}
 				return own;
 			};
-			const routing: SubagentRouting = new SubagentRouting({
+			const own: SubagentRouting = new SubagentRouting({
 				accounts: async () => harnessComposerAccounts(root).accounts,
 				models: (id) => conversations.models(id),
 				worker: async (id) => worker({ id, agentDir: harnessAccountDir(root, id) }),
 				shared: () => roles, saveShared: async () => {},
-				auto: { pick: pickHarnessAutoAccount, release: releaseHarnessAutoReservation, noteRefused: noteHarnessAccountRefused, isRefused: isHarnessAccountRefused },
+				chosenAccounts: () => ({}), saveAccounts: async () => {},
+					limits: { out: harnessAccountOut, noteRefused: noteHarnessAccountRefused, roomiest: async () => null },
 			});
+			routing = own;
 			const restartGate = new RestartGate();
 			gates.push(restartGate);
 			const conversations: HarnessConversations = new HarnessConversations({
@@ -4462,11 +4470,11 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 					chat: ({ taskId }, extensionSet) => {
 						const chat = { id: taskId, choices: async () => ({}), saveChoices: async () => {}, images: async () => ({ images: [] }), setupChanged: () => {} };
 						return {
-							prepare: (spawn, signal) => routing.prepare(chat, spawn, signal), open: (route, role) => routing.open(route, role, extensionSet, chat.id),
-							unused: (childId) => routing.unused(childId), failed: (route, end) => routing.failed(route, end),
+							prepare: (spawn, signal) => own.prepare(chat, spawn, signal), open: (route, role) => own.open(route, role, extensionSet, chat.id),
+							named: (call) => own.named(chat, call), failed: (route, end) => own.failed(route, end),
 						};
 					},
-					userSpoke: (chatId) => routing.userSpoke(chatId),
+					userSpoke: (chatId) => own.userSpoke(chatId),
 				},
 				saveAccount: async (ids, choice) => void store(ids, () => choice),
 				saveConfigId: async (ids, change, options) => store(ids, (task) => ({ configId: change(task), harnessPayment: options?.harnessPayment }), options?.leavesAuto),
@@ -4609,9 +4617,19 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				};
 			};
 			const worker = (accountId: string, provider: string, payment: "subscription" | "api"): SubagentRoleChoices => ({ worker: { accountId, model: { provider, id: OPUS }, thinkingLevel: null, payment } });
+			/** Ends the children the user is asked about, and says about what: their account can only be paid by key now. */
+			const turnDown = async (taskId: string) => {
+				const items = routing.setup(taskId);
+				await routing.answer(taskId, items.map(({ key }) => ({ key })), "shared");
+				return items.map(({ account }) => `${account?.why.code}: ${account?.options.map(({ payment }) => payment).join(", ")}`);
+			};
+			const onlySignedIn = (id: string) => {
+				for (const other of harnessComposerAccounts(root).accounts) if (other.id !== id) signIn(other.id, []);
+			};
 			const deferredChild = async (from: "auto" | "pin", left: Kind[]) => {
 				const id = account(["claude", "acmeKey"]);
-				roles = worker(from === "auto" ? AUTO_ACCOUNT_ID : id, "anthropic", "subscription");
+				onlySignedIn(id);
+				roles = worker(id, "anthropic", "subscription");
 				const asks = `dev3-ask-changes|model=anthropic/${OPUS}`;
 				const chatTask = from === "auto" ? await auto(id, "anthropic") : row({ accountId: id });
 				chatTask.configId = asks;
@@ -4643,7 +4661,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				signIn(id, left);
 				release.resolve();
 				const asked = () => pushes.flatMap((push) => (push.taskId === chatTask.id && push.kind === "approval" && push.approval ? [push.approval] : []));
-				await waitFor(() => ends().length === 2 || asked().length > 0, "the second child's end or question");
+				await waitFor(() => ends().length === 2 || asked().length > 0 || routing.setup(chatTask.id).length > 0, "the second child's end or question");
+				const payer = await turnDown(chatTask.id);
+				if (payer.length) await waitFor(() => ends().length === 2, "the end of the child turned down");
 				let question: { from?: string; ranUnasked: boolean } | null = null;
 				if (asked().length) {
 					const [approval] = asked();
@@ -4669,7 +4689,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				claude.script = undefined;
 				return {
 					queued, sent: [...new Set(sent)], second: ends().filter((end) => slot.name(end.label) === "second").map((end) => ({ outcome: end.outcome, ...(end.error ? { error: end.error } : {}) }))[0],
-					question, ran: existsSync(file), kept, heard: after.messages.flatMap((message) => (message.role === "user" ? (message.parts ?? []).flatMap((part) => (part.kind === "subagent" ? [slot.name(part.subagent.label)] : [])) : [])).sort(),
+					question, payer, ran: existsSync(file), kept, heard: after.messages.flatMap((message) => (message.role === "user" ? (message.parts ?? []).flatMap((part) => (part.kind === "subagent" ? [slot.name(part.subagent.label)] : [])) : [])).sort(),
 					mode: chatTask.configId?.split("|")[0],
 				};
 			};
@@ -4683,15 +4703,15 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			 * A chat on one account whose worker role is on another. `swap` changes sign-ins while `second` still waits for
 			 * the slot, or, `midRun`, once `second` has sent its first request.
 			 */
-			const roleOnOwnPay = async (parentOn: "key" | "auto", role: "key" | "auto", swap: "parent" | "child" | "none", midRun = false) => {
+			const roleOnOwnPay = async (parentOn: "key" | "auto", role: "key" | "plan", swap: "parent" | "child" | "none", midRun = false) => {
 				const parentId = account([parentOn === "key" ? "acmeKey" : "claude"]);
-				for (const other of harnessComposerAccounts(root).accounts) if (other.id !== parentId) signIn(other.id, []);
+				onlySignedIn(parentId);
 				const chatTask = parentOn === "auto" ? await auto(parentId, "anthropic") : row({ accountId: parentId, harnessPayment: paymentNow(parentId, "acme", [{ provider: "acme", type: "api_key" }]) });
 				chatTask.configId = config(parentOn === "key" ? "acme" : "anthropic");
 				const childId = account([role === "key" ? "openaiKey" : "claude"]);
 				roles = role === "key"
 					? { worker: { accountId: childId, model: { provider: "openai", id: GPT }, thinkingLevel: null, payment: "api" } }
-					: worker(AUTO_ACCOUNT_ID, "anthropic", "subscription");
+					: worker(childId, "anthropic", "subscription");
 				const swapNow = () => {
 					if (swap === "child") signIn(childId, ["claudeKey"]);
 					if (swap === "parent") signIn(parentId, ["claudeKey"]);
@@ -4719,17 +4739,19 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				await waitFor(() => [...claude.messages, ...chatgpt.requests].some(({ credential }) => paidBy(credential) === (role === "key" ? "openaiKey" : "claude")), "the first child's request");
 				if (!midRun) swapNow();
 				release.resolve();
+				await waitFor(() => ends().length === 2 || routing.setup(chatTask.id).length > 0, "both children's ends, or the question who pays");
+				const payer = await turnDown(chatTask.id);
 				await waitFor(() => ends().length === 2, "both children's ends");
 				await quiet();
 				claude.script = undefined;
 				chatgpt.hold = undefined;
 				const sent = [...claude.messages, ...chatgpt.requests].map(({ credential }) => paidBy(credential));
-				return { sent: Object.fromEntries([...new Set(sent)].sort().map((kind) => [kind, sent.filter((each) => each === kind).length])), ends: ends().map((end) => `${slot.name(end.label)} ${end.outcome}${end.error ? `: ${end.error}` : ""}`).sort() };
+				return { payer, sent: Object.fromEntries([...new Set(sent)].sort().map((kind) => [kind, sent.filter((each) => each === kind).length])), ends: ends().map((end) => `${slot.name(end.label)} ${end.outcome}${end.error ? `: ${end.error}` : ""}`).sort() };
 			};
 			const rolePay = {
-				autoUnderKey: await roleOnOwnPay("key", "auto", "none"),
-				autoUnderKeyQueued: await roleOnOwnPay("key", "auto", "child"),
-				autoUnderKeyMidRun: await roleOnOwnPay("key", "auto", "child", true),
+				planUnderKey: await roleOnOwnPay("key", "plan", "none"),
+				planUnderKeyQueued: await roleOnOwnPay("key", "plan", "child"),
+				planUnderKeyMidRun: await roleOnOwnPay("key", "plan", "child", true),
 				keyUnderAuto: await roleOnOwnPay("auto", "key", "none"),
 				keyUnderAutoQueued: await roleOnOwnPay("auto", "key", "parent"),
 			};
@@ -7057,7 +7079,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 
 	/** Subagents run by role on accounts of their own: `subagent-roles-host.ts` holds the scripts. */
 	async "subagent-roles"() {
-		return (await hostPhases("subagent-roles-host.ts", ["live"])).live;
+		const { live, hold, back } = await hostPhases("subagent-roles-host.ts", ["live", "hold", "back"]);
+		return { ...(live as object), hold, back };
 	},
 
 	/** What `in-memory/async-subagents.test.ts` cannot show of `subagent-async-host.ts`: a dev3 that dies, and the worker letting sessions go. */

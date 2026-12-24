@@ -2683,7 +2683,7 @@ describe("a model picked together with its account", () => {
 
 describe("Auto, from a launch to the wire", () => {
 	type Launch = [string[] | string, string[]];
-	const auto = () => output<{ unread: string; pins: Launch; readings: (string[] | null)[]; lowest: Launch; unreliable: Record<"old" | "reset" | "untracked" | "pinnedUnmeasured", Launch>; burst: Launch; mixed: Launch; spent: Launch; none: Launch; signedInAgain: object; overlap: object; removed: string; stored: string[] }>("account-auto");
+	const auto = () => output<{ unread: string; pins: Launch; readings: (string[] | null)[]; lowest: Launch; unreliable: Record<"old" | "reset" | "untracked" | "pinnedUnmeasured", Launch>; burst: Launch; mixed: Launch; spent: Launch; none: Launch; signedInAgain: object; overlap: object; childSaid: unknown[]; removed: string; stored: string[] }>("account-auto");
 	const [ONE, TWO] = ["sk-ant-oat01-one claude-opus-5-6", "sk-ant-oat01-two claude-opus-5-6"];
 
 	it("guesses nothing while no compatible subscription has a reading", () => {
@@ -2713,6 +2713,10 @@ describe("Auto, from a launch to the wire", () => {
 
 	it("runs a GPT model on the ChatGPT sign-in of an account that also holds a Claude one", () => {
 		expect(auto().mixed).toEqual([["one"], ["chatgpt-one gpt-6.3-astra"]]);
+	});
+
+	it("hears of a spent account from a subagent's turn too", () => {
+		expect(auto().childSaid).toEqual([["anthropic", true]]);
 	});
 
 	it("leaves an account its provider refused, and refuses the launch rather than take the API key", () => {
@@ -2843,7 +2847,7 @@ describe("one-shot subagents (H9)", () => {
 	it("answers the call at once with a handle, and records how the child ended with its usage", () => {
 		const { basic } = out();
 		expect(basic.outcome).toBe("settled");
-		expect(basic.lastText).toMatch(/^parent got: Subagent sub-[0-9a-f]{8} \("child 0"\) is starting; the user may first be asked who does the worker role\. Its result will come in a \[dev3\] message of its own/);
+		expect(basic.lastText).toMatch(/^parent got: Subagent sub-[0-9a-f]{8} \("child 0"\) is starting; the user may first be asked who does it\. Its result will come in a \[dev3\] message of its own/);
 		expect(basic.children).toHaveLength(1);
 		const [child] = basic.children;
 		expect(child).toMatchObject({ label: "child 0", role: "worker", model: "fake/fake-env", outcome: "settled", notRun: [] });
@@ -3011,6 +3015,11 @@ describe("subagents by role, each on the account the user chose (H13b)", () => {
 		vision: { on: Ran; seen: boolean; hidden: boolean; leaks: boolean; tools: Record<string, string[]>; wrote: string[]; ended: Record<string, string> };
 		asks: { first: string; second: string; decided: boolean; ran: string; notRun: string[]; on: Ran };
 		restart: { clicks: boolean[]; sheet: object[]; work: string; on: Ran; routes: string[]; defaults: (string | null)[]; stale: boolean; second: boolean; started: number; restarted: number; rows: string[] };
+		called: { on: Ran; routes: Ran; answers: string[]; unchanged: boolean };
+		carried: { sheet: object[]; before: number; on: Ran; olderBuildReads: Ran };
+		spare: { asked: object; on: Ran; chosen: string };
+		hold: { ended: number; requests: number };
+		back: { on: Ran; routes: string[] };
 		steered: { outcome: string; ms: number; between: { states: string[]; ended: number; setup: string[] }; first: string[]; last: string[]; on: Ran; childRequests: number; ended: string[]; outcomes: string[] };
 	}
 	const out = () => output<Out>("subagent-roles");
@@ -3073,7 +3082,7 @@ describe("subagents by role, each on the account the user chose (H13b)", () => {
 		const { gone, goneOn } = out().unavailable;
 		expect(gone).toEqual({
 			"job first": { outcome: "settled", problem: null }, "job third": { outcome: "settled", problem: null },
-			"job second": { outcome: "error", problem: { code: "signed-out", account: "me@example.com", accountId: "blue", provider: "fake" } },
+			"job second": { outcome: "error", problem: { code: "signed-out", account: "me@example.com", accountId: "blue", provider: "fake-blue" } },
 		});
 		expect(goneOn).not.toHaveProperty("second");
 	});
@@ -3108,6 +3117,41 @@ describe("subagents by role, each on the account the user chose (H13b)", () => {
 		expect(routes).toEqual(["job half blue shared", "job rest red attempt"]);
 		expect(defaults).toEqual(["blue", null]);
 		expect(stale).toBe(false);
+	});
+
+	it("runs one call on the model and effort it names, also when it is restarted, and changes no role", () => {
+		const { on, routes, unchanged } = out().called;
+		const named = "red red-hand high Bearer key-of-red";
+		expect(on).toEqual({ named, rest: named, plain: "blue blue-hand medium Bearer key-of-blue" });
+		expect(routes).toEqual({ "job named": "call model effort", "job rest": "call model effort", "job plain": "shared -" });
+		expect(unchanged).toBe(true);
+	});
+
+	it("starts nothing for a name or an effort nobody has, and tells the agent what there is", () => {
+		const { answers } = out().called;
+		expect(answers[0]).toContain("It runs on red hand, as asked.");
+		expect(answers[1]).not.toContain("as asked");
+		expect(answers[2]).toMatch(/no model "red-foot".*red hand \(fake-red\/red-hand\)/);
+		expect(answers[3]).toContain('has no effort "xhigh". It has: low, medium, high.');
+	});
+
+	it("keeps a named model over dev3's own restart, for a subagent that had not begun", () => {
+		expect(out().hold).toEqual({ ended: 0, requests: 0 });
+		expect(out().back).toEqual({ on: { later: "red red-hand high Bearer key-of-red" }, routes: ["settled call model effort"] });
+	});
+
+	it("asks once where an older dev3 saved two accounts of one provider, and leaves it a file it can run on", () => {
+		expect(out().carried).toEqual({
+			sheet: [{ key: "account:fake-blue", why: "choose", suggested: "green", options: ["blue", "green"] }], before: 0,
+			on: { w: "green blue-hand medium Bearer key-of-green", s: "green blue-hand medium Bearer key-of-green" }, olderBuildReads: { worker: "green api", scout: "green api" },
+		});
+	});
+
+	it("holds only the subagent whose account ran out, and one answer moves it to another account of the provider", () => {
+		expect(out().spare).toEqual({
+			asked: { why: "limit", ended: ["job first", "job third"], requests: 0 }, chosen: "green",
+			on: { first: "blue blue-hand medium Bearer key-of-blue", second: "green blue-hand medium Bearer key-of-green", third: "red red-hand medium Bearer key-of-red" },
+		});
 	});
 
 	it("starts nothing when the parent finds the work already done, and shows both requests in the chat", () => {

@@ -38,7 +38,7 @@ const usage = (accountId: string, percent: number, state: "room" | "full" = "roo
 const autoPick: HarnessAutoPreview = { ok: true, accountId: "claude", label: "Claude", basis: "usage", reason: { code: "lowest-short", short: 12, nextShort: 70 } as never, accounts: [usage("mixed", 70), usage("claude", 12)] };
 
 let variant: LaunchVariant;
-function Launch({ start, showMode, needsImages, favorites }: { start: LaunchVariant; showMode?: boolean; needsImages?: boolean; favorites?: FavoriteAgentConfig[] }) {
+function Launch({ start, favorites }: { start: LaunchVariant; favorites?: FavoriteAgentConfig[] }) {
 	const [row, setRow] = useState(start);
 	variant = row;
 	return (
@@ -53,8 +53,6 @@ function Launch({ start, showMode, needsImages, favorites }: { start: LaunchVari
 				onChange={(next) => setRow((prev) => ({ ...prev, ...next }))}
 				onAccountChange={(accountId) => setRow((prev) => ({ ...prev, accountId }))}
 				onThinkingLevelChange={(harnessThinkingLevel) => setRow((prev) => ({ ...prev, harnessThinkingLevel }))}
-				{...(showMode === undefined ? {} : { showMode })}
-				{...(needsImages === undefined ? {} : { needsImages })}
 				{...(favorites ? { showFavorites: true, favorites, onToggleFavorite: () => {} } : {})}
 			/>
 		</I18nProvider>
@@ -275,16 +273,6 @@ describe("Dev3AccountField", () => {
 		await settled();
 		expect(screen.queryByTestId("dev3-account-problem")).toBeNull();
 		expect(within(await openPanel(user)).getByRole("button", { name: /Retry|Try again|Check again/ })).toBeInTheDocument();
-	});
-
-	it("hides Mode for a surface without one, and keeps models that read images when they are needed", async () => {
-		const user = userEvent.setup();
-		render(<Launch start={start({ accountId: "mixed" })} showMode={false} needsImages />);
-		await settled();
-		expect(screen.queryByLabelText("Mode")).toBeNull();
-		await user.click(screen.getByLabelText("Model"));
-		expect(await screen.findByRole("option", { name: /Opus 5\.6/ })).toBeInTheDocument();
-		expect(screen.queryByRole("option", { name: /GPT-6\.2/ })).toBeNull();
 	});
 
 	it("leaves a ChatGPT subscription's model where only an OpenAI API key serves it, until that key is picked by hand", async () => {

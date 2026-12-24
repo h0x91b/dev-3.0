@@ -22,7 +22,7 @@ import { RestartSubagentButton } from "./RestartSubagentButton";
 import { StopSubagentButton } from "./StopSubagentButton";
 import { failureText, providerFailureHint } from "./provider-failure";
 import { ROLE_NAME, RouteProblemText } from "./subagent-roles";
-import { isSubagentRole, type SubagentRoute } from "../../shared/harness-subagent-roles";
+import { isSubagentRole, type SubagentAsked, type SubagentRoute } from "../../shared/harness-subagent-roles";
 import { useSubagentLive, type SubagentLiveTool } from "./subagent-live";
 import { SUBAGENT_STATE } from "./subagent-words";
 
@@ -261,11 +261,12 @@ function SubagentHeadline({ view, trailing, facts = true }: { view: SubagentView
 function SubagentFacts({ view }: { view: SubagentView }) {
 	const t = useT();
 	const { role, route, model, modelName, usage, durationMs } = view;
+	const asked = (what: SubagentAsked) => route?.asked?.includes(what) && <span className="text-fg-3"> · {t("subagentRoles.detailAsked")}</span>;
 	const rows: [TranslationKey, React.ReactNode][] = [["subagentRoles.detailRole", t(ROLE_NAME[role])]];
-	if (model) rows.push(["subagentRoles.detailModel", <>{modelName}{modelName !== model && <span className="text-fg-3"> ({model})</span>}</>]);
+	if (model) rows.push(["subagentRoles.detailModel", <>{modelName}{modelName !== model && <span className="text-fg-3"> ({model})</span>}{asked("model")}</>]);
 	if (route) {
 		rows.push(["subagentRoles.detailAccount", <><StoredAccountName accountId={route.accountId} stored={route.accountLabel} provider={route.model.provider} />{route.auto && ` · ${t("subagentRoles.auto")}`}{route.from === "attempt" && <span className="text-fg-3"> · {t("subagentRoles.detailAttempt")}</span>}</>]);
-		rows.push(["harness.effort", route.thinkingLevel ? t(effortLabelKey(route.thinkingLevel)) : t("harness.effortDefault")]);
+		rows.push(["harness.effort", <>{route.thinkingLevel ? t(effortLabelKey(route.thinkingLevel)) : t("harness.effortDefault")}{asked("effort")}</>]);
 	}
 	if (usage && durationMs !== undefined) rows.push(["subagentRoles.detailUsage", <UsageLine usage={usage} durationMs={durationMs} />]);
 	return (
