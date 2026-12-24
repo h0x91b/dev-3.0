@@ -103,8 +103,11 @@ function zoomedTo(zoom: SharedZoom, node: HTMLElement, scale: number, px: number
 export function stepZoom(zoom: SharedZoom, factor: number | null): void {
 	const node = zoom.nodeRef.current;
 	if (!node) return;
+	const next = zoomedTo(zoom, node, factor === null ? MIN_SCALE : zoom.t.scale * factor, 0, 0);
+	// A stage that grew can leave the scale past the new maximum: zooming in must not shrink the picture.
+	if (factor !== null && factor > 1 && next.scale <= zoom.t.scale) return;
 	zoom.setAnimated(true);
-	zoom.setT(zoomedTo(zoom, node, factor === null ? MIN_SCALE : zoom.t.scale * factor, 0, 0));
+	zoom.setT(next);
 }
 
 /**

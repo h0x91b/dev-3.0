@@ -234,7 +234,8 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 		return { left: box.left + spot.x * box.width, top: box.top + spot.y * box.height };
 	};
 	useLayoutEffect(() => {
-		const resized = surfaceRef.current.width !== surface.width || surfaceRef.current.height !== surface.height;
+		const before = surfaceRef.current;
+		const resized = before.width !== surface.width || before.height !== surface.height;
 		surfaceRef.current = surface;
 		const anchor = anchorRef.current;
 		anchorRef.current = null;
@@ -244,6 +245,12 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 			const now = placeOf(anchor.side, anchor);
 			x += anchor.left - now.left;
 			y += anchor.top - now.top;
+		} else if (resized && before.width > 0) {
+			// Keep the same part of the picture in the middle.
+			const fitted = (size: { width: number; height: number }) => containedPictureBox({ left: 0, top: 0, ...size }, natural.a ?? null).width;
+			const grown = fitted(surface) / fitted(before);
+			x *= grown;
+			y *= grown;
 		}
 		const next = (zoom.clamp ?? clampTransform)({ scale: zoom.t.scale, x, y }, surface.width, surface.height);
 		if (next.x !== zoom.t.x || next.y !== zoom.t.y) zoom.setT(next);

@@ -263,6 +263,37 @@ describe("TaskImageViewer zoom", () => {
 		expect(view(image)[2]).toBe(1);
 	});
 
+	it.each([["a Nordic +", "+", "Minus", 2.25], ["a Turkish -", "-", "Equal", 1]])("follows the typed sign when its key is bound to the opposite zoom (%s)", async (_name, key, code, scale) => {
+		const { image } = await openFitted();
+		zoomIn();
+		fireEvent.keyDown(window, { key, code });
+		expect(view(image)[2]).toBeCloseTo(scale);
+	});
+
+	it("keeps the same part of a zoomed picture in the middle when the stage grows", async () => {
+		const { image, stage } = await openFitted(400);
+		for (let i = 0; i < 5; i++) zoomIn();
+		fireEvent.wheel(stage, { deltaX: 800, deltaY: 0 });
+		const middle = (width: number) => 0.5 - view(image)[0] / (width * view(image)[2]);
+		const before = middle(400);
+		stage.getBoundingClientRect = image.getBoundingClientRect = () => rect(0, 0, 800, 600);
+		resized();
+		expect(middle(800)).toBeCloseTo(before);
+	});
+
+	it("keeps the same part of a compared pair in the middle when the panes grow", async () => {
+		const { image, resize } = await openCompare();
+		Object.defineProperty(image, "naturalWidth", { value: 300, configurable: true });
+		Object.defineProperty(image, "naturalHeight", { value: 100, configurable: true });
+		fireEvent.load(image);
+		for (let i = 0; i < 3; i++) zoomIn();
+		fireEvent.wheel(screen.getByTestId("compare-pane-a"), { deltaX: 200, deltaY: 0 });
+		const middle = (width: number) => 0.5 - view(image)[0] / (width * view(image)[2]);
+		const before = middle(500);
+		resize(800);
+		expect(middle(800)).toBeCloseTo(before);
+	});
+
 	it("lets the bottom of a zoomed picture be scrolled clear of the zoom buttons", async () => {
 		const { image, stage } = await openFitted(400);
 		zoomIn();

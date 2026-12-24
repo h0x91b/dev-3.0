@@ -35,6 +35,8 @@ export function useStageZoom(stageRef: RefObject<HTMLElement | null>, imgRef: Re
 	tRef.current = t;
 	const [frame, setFrame] = useState<StageFrame | null>(null);
 	const frameRef = useRef<StageFrame | null>(null);
+	/** The frame the current x and y were made for. */
+	const shownFrameRef = useRef<StageFrame | null>(null);
 	/** A scrolling view asked for, applied once the picture has its new size. */
 	const pendingRef = useRef<ZoomTransform | null>(null);
 
@@ -92,10 +94,13 @@ export function useStageZoom(stageRef: RefObject<HTMLElement | null>, imgRef: Re
 		measure();
 	}, [t, scrolls, stageRef, scrollOrigin, measure]);
 
-	// The stage was resized (the comments panel, fullscreen): keep the zoom, but not past the picture's edge.
+	// The stage was resized (the comments panel, fullscreen): keep the same part in the middle, but not past the picture's edge.
 	useLayoutEffect(() => {
+		const before = shownFrameRef.current;
+		shownFrameRef.current = frame;
 		if (scrolls || !frame || tRef.current.scale <= MIN_SCALE) return;
-		const next = clamp(tRef.current, frame.width, frame.height);
+		const grown = before && before.picture.width > 0 ? frame.picture.width / before.picture.width : 1;
+		const next = clamp({ scale: tRef.current.scale, x: tRef.current.x * grown, y: tRef.current.y * grown }, frame.width, frame.height);
 		if (next.scale !== tRef.current.scale || next.x !== tRef.current.x || next.y !== tRef.current.y) setBase(next);
 	}, [frame, scrolls, clamp, setBase]);
 
@@ -103,6 +108,7 @@ export function useStageZoom(stageRef: RefObject<HTMLElement | null>, imgRef: Re
 		measure();
 		const now = frameRef.current;
 		if (!now || scrolls || tRef.current.scale <= MIN_SCALE) return;
+		shownFrameRef.current = now;
 		const box = zoomedBox(now.picture, tRef.current, now.width, now.height);
 		const { scale, x, y } = tRef.current;
 		setBase(clamp({ scale, x: x + at.left - box.left - point.x * box.width, y: y + at.top - box.top - point.y * box.height }, now.width, now.height));

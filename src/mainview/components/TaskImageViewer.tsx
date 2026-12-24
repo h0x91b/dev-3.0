@@ -842,11 +842,13 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 				if (video && matchesShortcut(e, "media-compare-audio", bare)) { consume(); setCompare((c) => (c ? { ...c, audible: c.audible === "a" ? "b" : "a" } : c)); return; }
 				if (video && matchesShortcut(e, "media-compare-loop", bare)) { consume(); toggleCompareLoop(); return; }
 			}
-			if (canZoom) {
-				if (matchesShortcut(e, "media-zoom-in", bare)) { consume(); zoomStep(ZOOM_STEP); return; }
-				if (matchesShortcut(e, "media-zoom-out", bare)) { consume(); zoomStep(1 / ZOOM_STEP); return; }
-				if (matchesShortcut(e, "media-zoom-reset", bare)) { consume(); zoomStep(null); return; }
-			}
+			// Non-US layouts put +, - and 0 on other physical keys, some on the opposite zoom key: the typed sign decides.
+			const typedZoom = !e.ctrlKey && !e.metaKey && !e.altKey && ["+", "-", "0"].includes(e.key) ? e.key : null;
+			// The speed menu keeps typing: digits jump to a speed there.
+			const zoomKeys = canZoom && !target?.closest("select");
+			const boundZoom = matchesShortcut(e, "media-zoom-in", bare) ? "+" : matchesShortcut(e, "media-zoom-out", bare) ? "-" : matchesShortcut(e, "media-zoom-reset", bare) ? "0" : null;
+			const zoomWith = (sign: string) => { consume(); zoomStep(sign === "0" ? null : sign === "+" ? ZOOM_STEP : 1 / ZOOM_STEP); };
+			if (zoomKeys && boundZoom) { zoomWith(typedZoom ?? boundZoom); return; }
 			const reviewKeys = canComment;
 			if (video) {
 				// The viewer is itself a dialog, which the matcher reads as "typing"; text
@@ -885,8 +887,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			}
 			const toolKey = reviewKeys && clip !== "audio" ? MARKER_TOOLS.find(({ shortcut }) => matchesShortcut(e, shortcut, { typing: false })) : undefined;
 			if (toolKey) { consume(); chooseMarkTool(toolKey.kind); return; }
-			// The number pad and non-US layouts type +, - and 0 on other physical keys; a shortcut bound to that key won above.
-			if (canZoom && ["+", "-", "0"].includes(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) { consume(); zoomStep(e.key === "0" ? null : e.key === "+" ? ZOOM_STEP : 1 / ZOOM_STEP); return; }
+			// Last, so a shortcut that owns the physical key has already won.
+			if (zoomKeys && typedZoom) { zoomWith(typedZoom); return; }
 			if (e.key === "ArrowRight") { consume(); go(1); }
 			else if (e.key === "ArrowLeft") { consume(); go(-1); }
 			else if (e.key === "Home") { consume(); if (entryIndex > 0) selectEntry(0); }
