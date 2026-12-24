@@ -38,7 +38,7 @@ export async function withWaitHeartbeat<T>(wait: Promise<T>): Promise<T> {
 	const hint = setTimeout(() => {
 		process.stderr.write(
 			`The app shows the dialog once nobody has typed, clicked or held a key in it for ${UNSOLICITED_DIALOG_IDLE_MS / 1000} seconds`
-			+ ` (a launch: a ${LAUNCH_DIALOG_SHORT_PAUSE_MS / 1000}-second pause once it has waited that long, and at ${LAUNCH_DIALOG_MAX_WAIT_MS / 1000} seconds regardless unless you hold Option; it waits ${UNSOLICITED_DIALOG_IDLE_MS / 1000} seconds after you let go of Option held for ${DICTATION_HOLD_MIN_MS / 1000} seconds or more, and opens after ${LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS / 60_000} minutes regardless)`
+			+ ` (a launch: a ${LAUNCH_DIALOG_SHORT_PAUSE_MS / 1000}-second pause once it has waited that long, and at ${LAUNCH_DIALOG_MAX_WAIT_MS / 1000} seconds regardless unless you hold Option; it waits ${UNSOLICITED_DIALOG_IDLE_MS / 1000} seconds after you let go of Option held for ${DICTATION_HOLD_MIN_MS / 1000} seconds or more, and a launch at the head of the queue opens by ${LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS / 60_000} minutes)`
 			+ " and no full-screen image or artifact viewer is open.\n",
 		);
 	}, IDLE_HINT_AFTER_MS);

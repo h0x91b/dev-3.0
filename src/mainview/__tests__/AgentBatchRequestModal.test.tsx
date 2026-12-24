@@ -194,16 +194,16 @@ describe("AgentBatchRequestModal", () => {
 			await screen.findByTestId("agent-batch-dialog");
 			expect(screen.getAllByTestId("agent-batch-row")[0]).toHaveAttribute("data-request-id", "batch-a-0");
 
-			const minutes = (n: number) => act(async () => { await vi.advanceTimersByTimeAsync(n * 60_000); });
-			await minutes(8.5);
+			const advanceMinutes = (count: number) => act(async () => { await vi.advanceTimersByTimeAsync(count * 60_000); });
+			await advanceMinutes(8.5);
 			fireEvent.keyDown(document.body, { key: "Alt", code: "AltLeft", altKey: true });
 			fireEvent.click(screen.getByTestId("agent-batch-approve"));
 			expect(Object.keys(answered(answer))).toEqual(["batch-a-0", "batch-a-1"]);
 			expect(screen.queryByTestId("agent-batch-dialog")).toBeNull();
 
-			await minutes(0.3);
+			await advanceMinutes(0.3);
 			expect(screen.queryByTestId("agent-batch-dialog")).toBeNull();
-			await minutes(0.5);
+			await advanceMinutes(0.5);
 			expect(screen.getAllByTestId("agent-batch-row")[0]).toHaveAttribute("data-request-id", "batch-b-0");
 		} finally {
 			vi.useRealTimers();

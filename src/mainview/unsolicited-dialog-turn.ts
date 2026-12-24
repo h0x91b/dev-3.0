@@ -44,8 +44,8 @@ export function resetUnsolicitedDialogTurn(ms: number = UNSOLICITED_DIALOG_IDLE_
 	viewerHolds = 0;
 	waiters.clear();
 	syncHostOptionPoll();
-	queuedAgentRequests.ids = [];
-	queuedAgentRequests.batchIds = [];
+	queuedAgentRequests.requests = [];
+	queuedAgentRequests.batches = [];
 	idleMs = ms;
 }
 
@@ -62,7 +62,7 @@ export function msUntilUserIdle(now: number = Date.now(), { includeAnswers = fal
  * released the full window applies from it. A bounded dialog takes its turn at once {@link LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS} after `boundFrom`.
  * A non-zero answer is also when to look again: the next step can come before the quiet.
  */
-export function msUntilTurn(since: number, bounded: boolean, boundFrom: number, now: number = Date.now()): number {
+export function msUntilTurn(since: number, bounded: boolean, boundFrom: number, now: number): number {
 	if (!bounded) return msUntilUserIdle(now);
 	const waited = now - since;
 	const untilBound = LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS - (now - boundFrom);
@@ -77,30 +77,34 @@ export function msUntilTurn(since: number, bounded: boolean, boundFrom: number, 
 	return Math.min(untilQuiet, Math.max(1, (shortStep ? LAUNCH_DIALOG_MAX_WAIT_MS : idleMs) - waited), untilBound);
 }
 
-/** The soonest any dialog waiting now may take a free turn; with none waiting, the plain quiet window. */
+/**
+ * The soonest any dialog waiting now may take a free turn; with none waiting, the plain quiet window.
+ * A waiter past its absolute bound is left out: its launch is released by its own bound
+ * ({@link queuedIds}), and it must not release the younger requests behind it.
+ */
 function msUntilAnyTurn(now: number): number {
-	if (waiters.size === 0) return msUntilUserIdle(now);
 	let soonest = Number.POSITIVE_INFINITY;
-	for (const { since, boundFrom, bounded } of waiters.values()) soonest = Math.min(soonest, msUntilTurn(since, bounded, boundFrom, now));
-	return soonest;
+	for (const { since, boundFrom, bounded } of waiters.values()) {
+		if (bounded && now - boundFrom >= LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS) continue;
+		soonest = Math.min(soonest, msUntilTurn(since, bounded, boundFrom, now));
+	}
+	return Number.isFinite(soonest) ? soonest : msUntilUserIdle(now);
 }
+
+/** A queued request's id; `arrivedAt` is when a launch reached the page, absent for a secret. */
+type QueuedRequest = { id: string; arrivedAt?: number };
 
 /**
  * Agent launch/secret requests queued on this page but not drawn; `App.tsx` keeps
- * `ids` current, `AgentBatchRequestModal` the launch rows of batches not on screen.
- * `*ArrivedAt` holds when each queued launch arrived; secrets have no entry.
+ * `requests` current, `AgentBatchRequestModal` the launch rows of `batches` not on screen.
  */
-export const queuedAgentRequests: { ids: string[]; batchIds: string[]; idsArrivedAt: Map<string, number>; batchIdsArrivedAt: Map<string, number> } = {
-	ids: [], batchIds: [], idsArrivedAt: new Map(), batchIdsArrivedAt: new Map(),
-};
+export const queuedAgentRequests: { requests: QueuedRequest[]; batches: QueuedRequest[] } = { requests: [], batches: [] };
 
-/** A launch whose bound from arrival has passed is no longer held: its CLI gives up soon after. */
-function queuedIdsWithinBound(now: number): string[] {
-	const { ids, batchIds, idsArrivedAt, batchIdsArrivedAt } = queuedAgentRequests;
-	return [...ids, ...batchIds].filter((id) => {
-		const arrivedAt = idsArrivedAt.get(id) ?? batchIdsArrivedAt.get(id);
-		return arrivedAt === undefined || now - arrivedAt < LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS;
-	});
+/** The queued ids; with `now`, a launch whose bound from arrival has passed is left out: its CLI gives up soon after. */
+function queuedIds(now?: number): string[] {
+	return [...queuedAgentRequests.requests, ...queuedAgentRequests.batches]
+		.filter(({ arrivedAt }) => now === undefined || arrivedAt === undefined || now - arrivedAt < LAUNCH_DIALOG_ABSOLUTE_MAX_WAIT_MS)
+		.map(({ id }) => id);
 }
 
 /**
@@ -116,10 +120,10 @@ function queuedIdsWithinBound(now: number): string[] {
 export function agentRequestsHeldForInput(now: number = Date.now()): string[] {
 	if (owner !== null && !ownerHoldsQueue) return [];
 	// A viewer holds them whether or not the user is active: a launch must not approve itself unseen behind it.
-	if (owner === null && viewerHolds > 0) return [...queuedAgentRequests.ids, ...queuedAgentRequests.batchIds];
+	if (owner === null && viewerHolds > 0) return queuedIds();
 	const untilTurn = owner !== null ? msUntilUserIdle(now, { includeAnswers: true }) : msUntilAnyTurn(now);
 	if (untilTurn === 0) return [];
-	return queuedIdsWithinBound(now);
+	return queuedIds(now);
 }
 
 function tryTakeTurn(id: string, holdsQueue: boolean, waitForQuiet = true): boolean {

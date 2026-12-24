@@ -28,7 +28,7 @@ let dock: HTMLDivElement | null = null;
 afterEach(() => {
 	dock?.remove();
 	dock = null;
-	queuedAgentRequests.ids = [];
+	queuedAgentRequests.requests = [];
 });
 
 function mountDock(): HTMLDivElement {
@@ -90,7 +90,7 @@ describe("a full-screen viewer holds unsolicited dialogs", () => {
 	});
 
 	it("keeps a queued launch request's auto-approval held while the media viewer is open", async () => {
-		queuedAgentRequests.ids = ["launch-1"];
+		queuedAgentRequests.requests = [{ id: "launch-1" }];
 		const { rerender } = render(<Page viewer={<TaskImageViewer images={[IMAGE]} initialIndex={0} onClose={vi.fn()} />} />);
 		await screen.findByTestId("image-viewer-close");
 		// The user has not typed or clicked: without the viewer this would be an absent user's request.

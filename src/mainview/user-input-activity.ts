@@ -120,31 +120,30 @@ function insideAgentRequestDialog(target: EventTarget | null): boolean {
 	return target instanceof Element && target.closest(`[${AGENT_REQUEST_DIALOG_ATTR}]`) !== null;
 }
 
-/** A release restarts the quiet window, so dictation that ends here does not open a dialog at once. */
-function stampRelease(now: number): void {
-	userInput.lastInputAt = now;
-	userInput.lastDeliberateInputAt = now;
-	userInput.lastWorkInputAt = now;
-}
-
 /** When an Option hold of {@link DICTATION_HOLD_MIN_MS} or more (page or host) was last let go. 0 = none since load. */
 let lastDictationReleaseAt = 0;
 
-/** Drops the holds `shouldDrop` picks; a live one restarts the quiet window, a live Option hold of 3 s or more also opens the dictation window. */
+/** A release restarts the quiet window, so dictation that ends here does not open a dialog at once; an Option hold of `optionHeldMs` >= the minimum also opens the dictation window. */
+function stampRelease(now: number, optionHeldMs = 0): void {
+	userInput.lastInputAt = now;
+	userInput.lastDeliberateInputAt = now;
+	userInput.lastWorkInputAt = now;
+	if (optionHeldMs >= DICTATION_HOLD_MIN_MS) lastDictationReleaseAt = now;
+}
+
+/** Drops the holds `shouldDrop` picks; a live one is a release, and the longest live Option hold decides the dictation window. */
 function dropHolds(shouldDrop: (code: string, since: number) => boolean, reason: HoldEndReason, now: number): void {
 	let anyLive = false;
-	let dictation = false;
+	let optionHeldMs = 0;
 	for (const [code, since] of heldKeys) {
 		if (!shouldDrop(code, since)) continue;
 		heldKeys.delete(code);
 		logHoldEnd(code, since, now, reason);
 		if (now - since >= holdCapMs(code)) continue;
 		anyLive = true;
-		if (isOptionHold(code) && now - since >= DICTATION_HOLD_MIN_MS) dictation = true;
+		if (isOptionHold(code)) optionHeldMs = Math.max(optionHeldMs, now - since);
 	}
-	if (!anyLive) return;
-	stampRelease(now);
-	if (dictation) lastDictationReleaseAt = now;
+	if (anyLive) stampRelease(now, optionHeldMs);
 }
 
 /** Milliseconds until `windowMs` has passed since a dictation-length Option hold was last released; 0 = no such release within it. */
@@ -233,8 +232,7 @@ export function noteHostOptionDown(down: boolean, askedAt: number): void {
 	logHoldEnd(HOST_OPTION, since, now, "host-release");
 	// An expired hold was given up on at its cap: its release is not activity.
 	if (now - since >= holdCapMs(HOST_OPTION)) return;
-	stampRelease(now);
-	if (askedAt - since >= DICTATION_HOLD_MIN_MS) lastDictationReleaseAt = now;
+	stampRelease(now, askedAt - since);
 }
 
 /** Nobody is asking the host any more, so its hold means nothing: not a release, the quiet window is not restarted. */

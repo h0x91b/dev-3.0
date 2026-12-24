@@ -53,13 +53,13 @@ export function AgentBatchRequestHost({ answer, onApproved, held = false }: {
 	const complete = current !== null && current.rows.length >= current.size;
 	const firstArrivedAt = current ? Math.min(...current.rows.map((r) => r.arrivedAt)) : undefined;
 	useEffect(() => {
-		if (!current || settledId === current.id) return;
+		if (!current || firstArrivedAt === undefined || settledId === current.id) return;
 		// Sticky once settled: a row answered elsewhere must not close a dialog the user is reading.
 		if (complete) {
 			setSettledId(current.id);
 			return;
 		}
-		const timer = setTimeout(() => setSettledId(current.id), Math.max(0, (firstArrivedAt ?? 0) + BATCH_SETTLE_MS - Date.now()));
+		const timer = setTimeout(() => setSettledId(current.id), Math.max(0, firstArrivedAt + BATCH_SETTLE_MS - Date.now()));
 		return () => clearTimeout(timer);
 	}, [current, complete, settledId, firstArrivedAt]);
 	const ready = current !== null && (complete || settledId === current.id);
@@ -71,14 +71,15 @@ export function AgentBatchRequestHost({ answer, onApproved, held = false }: {
 
 	// Launch rows still waiting for the turn are held for an active user, like the launch queue.
 	useEffect(() => {
-		const queued = batches.filter((b) => !(onScreen && b === current)).map((b) => b.rows.filter((r) => r.kind === "launch"));
-		queuedAgentRequests.batchIds = queued.flatMap((rows) => rows.map((r) => r.requestId));
-		queuedAgentRequests.batchIdsArrivedAt = new Map(queued.flatMap((rows) => {
-			const earliest = Math.min(...rows.map((r) => r.arrivedAt));
-			return rows.map((r): [string, number] => [r.requestId, earliest]);
-		}));
+		queuedAgentRequests.batches = batches
+			.filter((b) => !(onScreen && b === current))
+			.flatMap((b) => {
+				const rows = b.rows.filter((r) => r.kind === "launch");
+				const arrivedAt = Math.min(...rows.map((r) => r.arrivedAt));
+				return rows.map((r) => ({ id: r.requestId, arrivedAt }));
+			});
 	}, [batches, current, onScreen]);
-	useEffect(() => () => { queuedAgentRequests.batchIds = []; queuedAgentRequests.batchIdsArrivedAt = new Map(); }, []);
+	useEffect(() => () => { queuedAgentRequests.batches = []; }, []);
 
 	if (!current || !onScreen) return null;
 	// Answering the batch is not work elsewhere; opening a task from it still is (`openTaskBySeq`).

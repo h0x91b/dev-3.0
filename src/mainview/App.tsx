@@ -449,10 +449,9 @@ function App() {
 	// the heartbeat tells the host, which then keeps their auto-approval from firing.
 	useEffect(() => {
 		const queued = agentRequests.filter((request) => request !== agentRequestOnScreen);
-		queuedAgentRequests.ids = queued.map((request) => request.requestId);
-		queuedAgentRequests.idsArrivedAt = new Map(queued.filter((request) => !("env" in request)).map((request) => [request.requestId, request.arrivedAt]));
+		queuedAgentRequests.requests = queued.map((request) => ({ id: request.requestId, arrivedAt: "env" in request ? undefined : request.arrivedAt }));
 	}, [agentRequests, agentRequestOnScreen]);
-	useEffect(() => () => { queuedAgentRequests.ids = []; queuedAgentRequests.idsArrivedAt = new Map(); }, []);
+	useEffect(() => () => { queuedAgentRequests.requests = []; }, []);
 
 	// The bun `before-quit` gate asks us to confirm before the app actually quits
 	// (Cmd+Q, menu Quit, dock Quit). We just open the dialog; the real quit

@@ -276,7 +276,7 @@ describe("startRendererHeartbeat", () => {
 		const lastHeld = () => heartbeat.mock.calls[heartbeat.mock.calls.length - 1][0].heldRequestIds;
 
 		it("names queued requests while the user's typing keeps them off screen, and stops once the user is quiet", () => {
-			queuedAgentRequests.ids = ["req-1", "req-2"];
+			queuedAgentRequests.requests = [{ id: "req-1" }, { id: "req-2" }];
 			stop = startRendererHeartbeat("win-a");
 			expect(lastHeld()).toEqual([]);
 
@@ -289,7 +289,7 @@ describe("startRendererHeartbeat", () => {
 		});
 
 		it("keeps naming a launch for the 15 s after a held key is released, past the short step", () => {
-			queuedAgentRequests.ids = ["req-1"];
+			queuedAgentRequests.requests = [{ id: "req-1" }];
 			window.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltLeft", altKey: true }));
 			const launch = renderHook(() => useUnsolicitedDialogTurn("req-1", true, false, { boundedWait: true }));
 			stop = startRendererHeartbeat("win-a");
@@ -303,7 +303,7 @@ describe("startRendererHeartbeat", () => {
 		});
 
 		it("keeps naming a launch past its 45 s limit while Option is held", () => {
-			queuedAgentRequests.ids = ["req-1"];
+			queuedAgentRequests.requests = [{ id: "req-1" }];
 			window.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", code: "AltLeft", altKey: true }));
 			const launch = renderHook(() => useUnsolicitedDialogTurn("req-1", true, false, { boundedWait: true }));
 			stop = startRendererHeartbeat("win-a");
@@ -315,7 +315,7 @@ describe("startRendererHeartbeat", () => {
 		it("holds nothing that only waits behind another dialog, so an absent user's launch still approves itself", () => {
 			const onScreenDialog = renderHook(() => useUnsolicitedDialogTurn("confirm:1"));
 			expect(onScreenDialog.result.current).toBe(true);
-			queuedAgentRequests.ids = ["req-1"];
+			queuedAgentRequests.requests = [{ id: "req-1" }];
 			stop = startRendererHeartbeat("win-a");
 			vi.advanceTimersByTime(10 * 60_000);
 			expect(lastHeld()).toEqual([]);
