@@ -33,6 +33,7 @@ const PART_LABEL: Record<NonNullable<HarnessContextItem["part"]>, TranslationKey
 	"user-global": "contextPanel.part.userGlobal",
 	"subagent-preamble": "contextPanel.part.subagentPreamble",
 	"response-style": "contextPanel.part.responseStyle",
+	"subagent-kinds": "contextPanel.part.subagentKinds",
 	handoff: "contextPanel.part.handoff",
 };
 

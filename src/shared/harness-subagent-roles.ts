@@ -14,6 +14,13 @@ export function isSubagentRole(value: unknown): value is HarnessSubagentRole {
 	return typeof value === "string" && (SUBAGENT_ROLES as readonly string[]).includes(value);
 }
 
+/** Which of the user's own subagents a child is; its `role` is then the built-in one that one is based on. */
+export interface OwnSubagentRef {
+	id: string;
+	/** As it was called when the child started. */
+	name: string;
+}
+
 export type RoutePayment = "subscription" | "api";
 
 /** What does a role's work, as the user picked it. */
@@ -89,8 +96,8 @@ export interface SubagentRoute {
 	payment: RoutePayment;
 	/** An older dev3's Auto chose the account. */
 	auto?: true;
-	/** Which choice it came from; `call`: the model its parent named; `attempt`: the user's pick for this start only. */
-	from: SubagentRoleScope | "call" | "attempt";
+	/** Which choice it came from; `own`: the model of the user's own subagent; `call`: the model its parent named; `attempt`: the user's pick for this start only. */
+	from: SubagentRoleScope | "own" | "call" | "attempt";
 	/** What the parent asked for in its call instead of the role's own. */
 	asked?: SubagentAsked[];
 }
@@ -132,6 +139,8 @@ export interface SubagentSetupItem {
 	/** `role:<role>`, `account:<provider>`, or `attempt:<failed subagent id>`. */
 	key: string;
 	role: HarnessSubagentRole;
+	/** A replacement for one of the user's own subagents. */
+	own?: OwnSubagentRef;
 	/** The jobs that wait on this one choice, in the order they were started. */
 	jobs: { id: string; label: string }[];
 	/** A one-time replacement: why the failed subagent's own route cannot be used, and what the picker starts on. */

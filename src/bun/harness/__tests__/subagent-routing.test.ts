@@ -526,3 +526,32 @@ describe("a restarted subagent", () => {
 		expect(await routing.prepare(routed, spawn("2", "worker", { replaces: { id: "1", route: failed } }))).toMatchObject({ ok: true });
 	});
 });
+
+describe("the user's own subagent", () => {
+	const reviewer = (choice: { model: typeof OPUS; modelLabel?: string; thinkingLevel: "high" | null } | null) => ({ own: { id: "k", name: "Reviewer", choice } });
+	const onOpus = reviewer({ model: OPUS, modelLabel: "Opus", thinkingLevel: "high" });
+
+	it("runs on its own model, else on its role's, this chat's choice included", async () => {
+		const { routing, routed } = setup({ shared: { scout: claude }, chat: { scout: gpt } });
+		expect(await routing.prepare(routed, spawn("1", "scout", onOpus))).toMatchObject({ ok: true, route: { model: OPUS, thinkingLevel: "high", from: "own" } });
+		expect(await routing.prepare(routed, spawn("2", "scout", reviewer(null)))).toMatchObject({ ok: true, route: { model: TERRA, from: "chat" } });
+	});
+
+	it("takes a model named in the same request over its own, and says so", async () => {
+		const { routing, routed } = setup();
+		const { asked, ...named } = await routing.named(routed, { role: "scout", ...onOpus, model: "terra", effort: "low" }) as { ok: true; asked: object };
+		expect(named.ok).toBe(true);
+		expect(await routing.prepare(routed, spawn("1", "scout", { ...onOpus, asked }))).toMatchObject({ ok: true, route: { model: TERRA, thinkingLevel: "low", from: "call", asked: ["model", "effort"] } });
+	});
+
+	it("checks an effort named alone on its own model", async () => {
+		const { routing, routed } = setup({ shared: { scout: gpt } });
+		expect(await routing.named(routed, { role: "scout", ...onOpus, effort: "max" })).toMatchObject({ ok: false, error: expect.stringContaining("Opus") });
+	});
+
+	it("does not start when its model is gone, on no other model and under its own name", async () => {
+		const { routing, routed, state } = setup({ shared: { scout: gpt } });
+		state.models.claude = [];
+		expect(await routing.prepare(routed, spawn("1", "scout", onOpus))).toMatchObject({ ok: false, code: "unavailable", problem: { code: "model" }, message: expect.stringMatching(/No "Reviewer" could run/) });
+	});
+});

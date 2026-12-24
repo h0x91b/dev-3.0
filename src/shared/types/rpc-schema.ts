@@ -84,6 +84,7 @@ import type { AgentUsageReport, ProductivityStats } from "./usage-stats";
 import type { ClaudeFolderNotice, ClaudeFolderSwitchImpact } from "../claude-folder-notice";
 import type { MessageOfferView } from "../message-offers";
 import type { PermissionCardView, PermissionDecision } from "../permission-requests";
+import type { KindSaved, SubagentKindInput, SubagentKindList, SubagentKindProposal } from "../harness-subagent-kinds";
 
 
 /** Renderer translation keys a host-raised toast may carry; the English `message` stays its fallback. */
@@ -956,6 +957,18 @@ export type AppRPCSchema = {
 			setTaskHidden: {
 				params: { taskId: string; projectId: string; hidden: boolean };
 				response: Task[];
+			};
+			/** The user's own subagents, for every project. */
+			getHarnessSubagentKinds: { params: void; response: SubagentKindList };
+			/** With `edit`, over the copy the user started from: a newer one is not overwritten. */
+			saveHarnessSubagentKind: { params: { input: SubagentKindInput; edit?: { id: string; revision: number } }; response: KindSaved };
+			removeHarnessSubagentKind: { params: { id: string }; response: { ok: true } | { ok: false; reason: "damaged" } };
+			/** Subagents the agent of this chat wrote, waiting for the user. */
+			getHarnessSubagentKindProposals: { params: { projectId: string; taskId: string }; response: SubagentKindProposal[] };
+			/** The user's answer; `add` saves the stored card. Null: another window answered it. Never offered on the CLI socket. */
+			answerHarnessSubagentKindProposal: {
+				params: { projectId: string; taskId: string; proposalId: string; answer: { kind: "add" } | { kind: "edited"; input: SubagentKindInput } | { kind: "drop" } };
+				response: KindSaved | { ok: true; kind: null } | null;
 			};
 			/** An inline task button as its card shows it; `taskId` names the conversation that made it. */
 			getMessageOffer: {
@@ -2977,6 +2990,8 @@ export type AppRPCSchema = {
 			harnessContextBudgetChanged: HarnessContextBudgetChange;
 			/** Who does a subagent role changed, for one chat or (null) for all. */
 			harnessSubagentRolesChanged: { taskId: string | null };
+			harnessSubagentKindsChanged: Record<string, never>;
+			harnessSubagentKindProposalsChanged: { projectId: string; taskId: string; proposals: SubagentKindProposal[] };
 			harnessSubagentSetupChanged: { taskId: string; items: SubagentSetupItem[] };
 			taskUpdated: { projectId: string; task: Task };
 			/** A task left `projectId`: deleted, or moved to another project (which also sends `taskUpdated`). */

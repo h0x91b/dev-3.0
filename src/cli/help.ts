@@ -1191,6 +1191,27 @@ const COMMANDS: CommandHelp[] = [
 		],
 	},
 	{
+		name: "subagent",
+		summary: "The user's own subagents for dev3 Agent, beside Worker, Scout and Vision.",
+		subcommands: [
+			{
+				name: "propose",
+				usage: 'dev3 subagent propose --name "..." --when "..." [--access read|images|write] [--instructions "..." | --instructions-file <path>] [--this-project]',
+				summary: "Show the user a subagent you wrote for them. Only when they asked for one; they save it, never you.",
+				details: [
+					"--name               2 to 32 characters; not worker, scout, vision or one they already have.",
+					"--when               One sentence, 160 characters at most: when to use it and what it must be given.",
+					"--access             read (default): reads and searches, runs no commands, so no git diff;",
+					"                     images: the same, and takes chat images; write: changes files and runs commands.",
+					"--instructions       What it is told before every task: what to check, how, what to report.",
+					"--instructions-file  The same, read from a file.",
+					"--this-project       Offer it for this project only; otherwise for every project.",
+					"The model is the user's choice. Only a dev3 Agent chat on the user's own code may propose (exit 64).",
+				],
+			},
+		],
+	},
+	{
 		name: "user-profile",
 		summary: "The user's knowledge levels and answer preferences, shared by every agent.",
 		subcommands: [
@@ -1208,10 +1229,11 @@ const COMMANDS: CommandHelp[] = [
 			{
 				name: "set",
 				usage: 'dev3 user-profile set "<topic>" newcomer|working|expert --reason "..." [--new] [--json]',
-				summary: "Record how well the user knows a topic. It applies at once and the user is notified.",
+				summary: "Record how well the user knows a topic. It applies at once, and the user sees it and can correct it.",
 				details: [
 					"--reason  What the user asked or did. Shown to the user.",
-					"--new     Create the topic after checking that no known one fits.",
+					"--new     Create the topic after checking that no known one fits. Not needed below five topics.",
+					"A topic the user removed is refused, under any name it had (exit 61).",
 					"A level moves one step at a time and at most once a day (exit 61).",
 					"A level the user set themselves stays; yours becomes a suggestion in Settings → Profile.",
 					"Someone else's code and shells outside a task can only read (exit 60).",

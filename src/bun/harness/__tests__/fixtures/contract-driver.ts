@@ -246,7 +246,7 @@ function childHost(worker: HarnessAccountWorker, req: HarnessTurnRequest, usageS
 	const routes = fixedRoutes(async () => worker, { prepare: async (spawn) => ({ ok: true, route: routeFor(spawn.label), images: [] }) });
 	return {
 		desk, events,
-		launch: async (call: HarnessSubagentCall) => desk.launch(chat, req, call, routes),
+		launch: async (call: HarnessSubagentCall) => desk.launch(chat, req, call as Parameters<SubagentDesk["launch"]>[2], routes),
 		/** In launch order. */
 		ended: () => readLedger(req.sessionDir).flatMap((record) => (record.type === "subagent-ended" && record.id.startsWith(`${req.runId}:sub:`) ? [record.details] : [])).sort((a, b) => a.subagentId.localeCompare(b.subagentId)),
 	};

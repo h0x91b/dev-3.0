@@ -12,6 +12,7 @@ describe("subagents beside their parent (H13a)", () => {
 			independentAt: number; requests: { at: number; heard: string[] }[]; stored: string[]; endedAt: { at: number; id: string }[]; names: Record<string, string>; sizes: number[];
 			beside: { active: string[]; running: string | null; card: unknown }; after: { active: number; results: number; card: unknown }; parts: string[]; childCalls: string[]; usage: { tokens: { output: number }; replies: number };
 		};
+		own: { stored: string[]; toldOf: number[]; started: unknown[]; refused: boolean; children: { tools: string[]; instructed: boolean }[]; parentReadsInstructions: boolean };
 		instant: { stored: string[]; runs: number };
 		queue: { most: number; stored: string[]; started: number };
 		stop: { stoppedInMs: number; quiet: { card: unknown; runs: number; stored: string[]; active: number }; stored: string[]; outcomes: string[]; causes: string[] };
@@ -57,6 +58,17 @@ describe("subagents beside their parent (H13a)", () => {
 		const { usage, requests } = out().five;
 		// 5 output tokens a reply: the parent's, and the four children's that answered.
 		expect(usage).toMatchObject({ replies: requests.length, tokens: { output: 5 * (requests.length + 4) } });
+	});
+
+	it("runs the user's own subagent by its name, read-only and on their instructions, and still goes on with it once deleted", () => {
+		const { own } = out();
+		expect(own.refused).toBe(true);
+		expect(own.stored).toEqual(["r:error", "r:settled"]);
+		expect(own.started).toEqual([{ role: "scout", own: "Reviewer", goesOn: false }, { role: "scout", own: "Reviewer", goesOn: true }]);
+		expect(own.children.length).toBeGreaterThanOrEqual(2);
+		for (const child of own.children) expect(child).toEqual({ tools: ["find", "grep", "ls", "read"], instructed: true });
+		expect(own.parentReadsInstructions).toBe(false);
+		expect(own.toldOf).toContain(1);
 	});
 
 	it("delivers children as fast as their own launch, together, once each", () => {

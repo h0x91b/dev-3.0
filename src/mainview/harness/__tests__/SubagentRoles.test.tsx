@@ -17,7 +17,13 @@ const request = vi.hoisted(() => ({
 	setHarnessSubagentAccount: vi.fn(),
 	getHarnessSubagentSetup: vi.fn(),
 	answerHarnessSubagentSetup: vi.fn(),
+	getHarnessSubagentKinds: vi.fn(),
+	saveHarnessSubagentKind: vi.fn(),
+	removeHarnessSubagentKind: vi.fn(),
+	getProjects: vi.fn(),
 }));
+const confirm = vi.hoisted(() => vi.fn());
+vi.mock("../../confirm", () => ({ confirm }));
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 
 const account = (id: string, label: string, provider: string) => ({ id, label, email: null, signIns: [{ provider, type: "oauth" }] });
@@ -44,6 +50,7 @@ beforeEach(() => {
 	request.answerHarnessSubagentSetup.mockResolvedValue({ problems: {} });
 	request.getHarnessSubagentSetup.mockResolvedValue([]);
 	request.getHarnessSubagentRoles.mockResolvedValue(view());
+	request.getHarnessSubagentKinds.mockResolvedValue({ status: "ok", kinds: [], unknown: [] });
 });
 
 const card = (list = items) => render(<I18nProvider><SubagentSetupCard projectId="p" taskId="t" items={list} /></I18nProvider>);
@@ -125,6 +132,8 @@ describe("SubagentSetupCard", () => {
 		card([accountItem({ why: { code: "key", account: "Work" }, options: [{ accountId: "a2", label: "Work", payment: "api" }] })]);
 		expect(screen.getByTestId("subagent-account-why")).toHaveTextContent("Only an API key can run this on OpenAI. Pay for it by use?");
 		expect(screen.getByTestId("subagent-account-use")).not.toHaveClass("primary");
+		// The button is a flex box: text beside the account's name would lose the space between them.
+		expect(screen.getByTestId("subagent-account-use").childNodes).toHaveLength(1);
 		expect(screen.getByText(/charges this API key for every request/)).toBeInTheDocument();
 	});
 });
@@ -236,5 +245,70 @@ describe("SubagentRolesModal", () => {
 		expect(onClose).not.toHaveBeenCalled();
 		await user.click(backdrop);
 		expect(onClose).toHaveBeenCalledOnce();
+	});
+});
+
+describe("the user's own subagents", () => {
+	const reviewer = { id: "k", revision: 3, updatedAt: "", name: "Reviewer", when: "Reviews a change.", access: "read", instructions: "Look.", choice: null, projectId: null } as const;
+	const list = (...kinds: object[]) => request.getHarnessSubagentKinds.mockResolvedValue({ status: "ok", kinds, unknown: [] });
+	const inputOf = ({ id: _id, revision: _revision, updatedAt: _at, ...input }: typeof reviewer) => input;
+	beforeEach(() => {
+		request.getProjects.mockResolvedValue([]);
+		request.saveHarnessSubagentKind.mockResolvedValue({ ok: true, kind: reviewer });
+		request.removeHarnessSubagentKind.mockResolvedValue({ ok: true });
+	});
+
+	it("stand in the settings and not in a chat's own choices, which has three rows", async () => {
+		list();
+		const settings = roleList();
+		expect(await screen.findByTestId("own-subagents-empty")).toBeVisible();
+		settings.unmount();
+		roleList({ projectId: "p", taskId: "t" });
+		expect(await screen.findByTestId("subagent-role-vision")).toBeVisible();
+		expect(screen.queryByTestId("own-subagents")).not.toBeInTheDocument();
+	});
+
+	it("follow their role until a model is picked in the row, which is saved over the copy on screen", async () => {
+		list(reviewer);
+		request.getHarnessSubagentRoles.mockResolvedValue(view({ shared: { scout: terra } }));
+		roleList();
+		const row = await screen.findByTestId("own-subagent");
+		const field = within(row).getByRole("button", { name: /Model/ });
+		expect(field).toHaveTextContent("Same as Scout (Terra)");
+		await userEvent.click(field);
+		await userEvent.click(await screen.findByRole("option", { name: /Opus/ }));
+		expect(request.saveHarnessSubagentKind).toHaveBeenCalledExactlyOnceWith({ input: { ...inputOf(reviewer), choice: { ...OPUS, modelLabel: "Opus" } }, edit: { id: "k", revision: 3 } });
+	});
+
+	it("say when their model is on no account", async () => {
+		list({ ...reviewer, choice: { model: { provider: "anthropic", id: "gone" }, modelLabel: "Old", thinkingLevel: null } });
+		roleList();
+		expect(await screen.findByTestId("subagent-kind-model-problem")).toHaveTextContent("Old");
+	});
+
+	it("are duplicated and deleted from their form", async () => {
+		list(reviewer);
+		roleList();
+		await userEvent.click(await screen.findByTestId("subagent-kind-edit"));
+		await userEvent.click(screen.getByTestId("subagent-kind-duplicate"));
+		expect(screen.getByTestId("subagent-kind-name")).toHaveValue("Reviewer copy");
+		await userEvent.click(screen.getByTestId("subagent-kind-save"));
+		expect(request.saveHarnessSubagentKind).toHaveBeenCalledExactlyOnceWith({ input: { ...inputOf(reviewer), name: "Reviewer copy" } });
+		await userEvent.click(await screen.findByTestId("subagent-kind-edit"));
+		confirm.mockResolvedValue(false);
+		await userEvent.click(screen.getByTestId("subagent-kind-delete"));
+		expect(request.removeHarnessSubagentKind).not.toHaveBeenCalled();
+		confirm.mockResolvedValue(true);
+		await userEvent.click(screen.getByTestId("subagent-kind-delete"));
+		expect(request.removeHarnessSubagentKind).toHaveBeenCalledExactlyOnceWith({ id: "k" });
+		expect(screen.queryByTestId("subagent-kind-form")).not.toBeInTheDocument();
+	});
+
+	it("leave the built-in ones working when their file cannot be read", async () => {
+		request.getHarnessSubagentKinds.mockResolvedValue({ status: "damaged" });
+		roleList();
+		expect(await screen.findByTestId("own-subagents-damaged")).toHaveTextContent("harness-subagent-kinds.json");
+		expect(screen.getByTestId("subagent-role-worker")).toBeVisible();
+		expect(screen.queryByTestId("subagent-kind-new")).not.toBeInTheDocument();
 	});
 });

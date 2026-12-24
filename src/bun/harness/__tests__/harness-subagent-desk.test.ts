@@ -7,6 +7,7 @@ import type { HarnessAccountWorker } from "../account-worker";
 import { argsHash } from "../approvals";
 import { appendLedger, readLedger, type LedgerRecord } from "../ledger";
 import { type HarnessConfirmMessage, type HarnessEvent, type HarnessTurnRequest, type HarnessTurnResult, SUBAGENT_EVENT_TASK_CHARS, USAGE_LIMITS_EVENT } from "../protocol";
+import type { SubagentKind } from "../../../shared/harness-subagent-kinds";
 import type { SubagentRoute } from "../../../shared/harness-subagent-roles";
 import type { PreparedSubagent, SubagentSpawn } from "../subagent-routing";
 import { FIXED_ROUTE, fixedRoutes } from "./fixtures/fixed-routes";
@@ -68,8 +69,8 @@ function setup(limits: Partial<SubagentDeskLimits> = {}) {
 		afterRestart: (run) => void afterRestart.push(run),
 		changed: () => {}, confirm: (approval) => approvals.push(approval), ended, subscription: () => false,
 	});
-	const launch = (label: string, params: Partial<SubagentParams> = {}, options: { from?: HarnessTurnRequest; chat?: SubagentChat; open?: () => Promise<HarnessAccountWorker>; routes?: Partial<SubagentRoutes> } = {}) =>
-		desk.launch(options.chat ?? chat(), options.from ?? parent(), { toolCallId: "call_1", params: { task: `do ${label}`, label, role: "worker", ...params } }, fixedRoutes(options.open ?? (async () => worker), options.routes));
+	const launch = (label: string, params: Partial<SubagentParams> = {}, options: { from?: HarnessTurnRequest; chat?: SubagentChat; open?: () => Promise<HarnessAccountWorker>; routes?: Partial<SubagentRoutes>; kind?: SubagentKind } = {}) =>
+		desk.launch(options.chat ?? chat(), options.from ?? parent(), { toolCallId: "call_1", params: { task: `do ${label}`, label, role: "worker", ...params } }, fixedRoutes(options.open ?? (async () => worker), options.routes), undefined, options.kind);
 	const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 	/** The restart is over without happening: the gate opens, and what it held back goes on. */
 	const reopen = () => {
@@ -450,6 +451,42 @@ describe("SubagentDesk restart", () => {
 		expect(notices()).toHaveLength(1);
 		appendLedger(dir, { type: "run-start", runId: "run-2", at: AT, inbox: [notices()[0].notice] } as unknown as LedgerRecord);
 		expect(notices()).toHaveLength(0);
+	});
+});
+
+describe("the user's own subagent", () => {
+	const reviewer: SubagentKind = { id: "k", name: "Reviewer", when: "Reviews.", access: "read", instructions: "Look for bugs.", choice: { model: { provider: "p", id: "one" }, thinkingLevel: null }, projectId: null, revision: 1, updatedAt: AT };
+	const own = { id: "k", name: "Reviewer" };
+
+	it("tells it the user's instructions after dev3's rules, and is named by them on every record", async () => {
+		const { launch, turns, tick, desk, events, ends } = setup();
+		expect(launch("a", { role: "scout" }, { kind: reviewer })).toMatchObject({ ok: true, role: "scout", own });
+		await tick();
+		const [part, ...more] = turns[0].request.appendSystemPrompt ?? [];
+		expect(more).toEqual([]);
+		expect(part.text).toMatch(/one-shot subagent[\s\S]+"Reviewer"[\s\S]+Look for bugs\.$/);
+		expect(turns[0].request.subagent?.role).toBe("scout");
+		expect(desk.active("task-1", dir)[0]).toMatchObject({ role: "scout", own });
+		expect(events.find((event) => event.kind === "subagent-started")).toMatchObject({ own });
+		turns[0].finish();
+		await tick();
+		expect(ends()[0].details).toMatchObject({ role: "scout", own });
+	});
+
+	it("goes on after a Restart with what the user changed, and keeps the failed one's route only while its model stands", async () => {
+		const { launch, turns, tick, desk, chat } = setup();
+		launch("a", { role: "scout" }, { kind: reviewer });
+		await tick();
+		turns[0].finish({ outcome: "error", error: "boom" });
+		await tick();
+		const restartOf = subagentHandle("run-1:sub:1");
+		desk.restart(chat(), "run-1:sub:1");
+		expect(desk.startedKind(chat(), restartOf)).toEqual(reviewer);
+		expect(launch("rest", { role: "scout", restartOf })).toMatchObject({ ok: false, error: expect.stringContaining("was a Reviewer") });
+		const prepare = vi.fn<SubagentRoutes["prepare"]>(async () => ({ ok: true, route: FIXED_ROUTE, images: [] }));
+		const changed = { ...reviewer, access: "write" as const, choice: { model: { provider: "p", id: "two" }, thinkingLevel: null } };
+		expect(launch("rest", { role: "worker", restartOf }, { kind: changed, routes: { prepare } })).toMatchObject({ ok: true, role: "worker" });
+		expect(prepare.mock.calls[0][0].replaces).toEqual({ id: "run-1:sub:1" });
 	});
 });
 

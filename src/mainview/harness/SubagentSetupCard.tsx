@@ -103,7 +103,7 @@ export function SubagentSetupCard({ projectId, taskId, items }: { projectId: str
 								<li key={item.key} className={ITEM} aria-labelledby={`${id}-${item.key}`} data-testid="subagent-setup-item" data-key={item.key}>
 									<div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
 										<div className="min-w-0 flex-1 basis-56">
-											<h5 id={`${id}-${item.key}`} className="text-sm font-semibold text-fg">{t(ROLE_NAME[item.role])}</h5>
+											<h5 id={`${id}-${item.key}`} className="text-sm font-semibold text-fg">{item.own?.name ?? t(ROLE_NAME[item.role])}</h5>
 											<p className="text-xs text-fg-2 text-pretty">{t(ROLE_DESCRIPTION[item.role])}</p>
 											{jobs(item)}
 										</div>
@@ -188,7 +188,8 @@ function AccountQuestion({ id, question, busy, jobs, cancel, onPick }: { id: str
 			<div className="flex flex-wrap items-center gap-2">
 				{/* No main button where the answer costs money. */}
 				<button type="button" disabled={busy} onClick={() => onPick(option.accountId, false)} className={byKey ? ROLE_BUTTON : `primary ${CONTROL}`} aria-describedby={`${id}-note`} data-testid="subagent-account-use">
-					{withAccount(t(byKey ? "subagentRoles.useKey" : "subagentRoles.useAccount", { account: ACCOUNT_SLOT }), <SubagentAccountName provider={provider} option={option} />)}
+					{/* One flex item: as several, the spaces around the account's name are lost. */}
+					<span>{withAccount(t(byKey ? "subagentRoles.useKey" : "subagentRoles.useAccount", { account: ACCOUNT_SLOT }), <SubagentAccountName provider={provider} option={option} />)}</span>
 				</button>
 				<button type="button" disabled={busy} onClick={() => onPick(option.accountId, true)} className={ROLE_BUTTON} aria-describedby={`${id}-note`} data-testid="subagent-account-once">{t("subagentRoles.justOnce")}</button>
 				{cancel}

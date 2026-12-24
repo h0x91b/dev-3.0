@@ -114,6 +114,8 @@ export interface HarnessTurnRequest {
 	handoffSummary?: string;
 	/** The user's response style: sent as a conversation message when the context lacks it (`responseStyleExtension`). Omitted: none is sent. */
 	responseStyle?: HarnessResponseStyle;
+	/** The user's own subagents as the agent is told of them; null: there are none. Omitted: they could not be read, and nothing is said. */
+	subagentKinds?: string | null;
 	/** How often a long turn tells the user what it is doing (`progress.ts`). Omitted: no rules and no reminder. */
 	progress?: HarnessProgressCadence;
 	/** The turn keeps the rules, so its prompt stays the same, but its calls remind the agent of nothing. */
