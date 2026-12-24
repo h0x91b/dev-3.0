@@ -110,7 +110,7 @@ vi.mock("../repo-config", () => ({
 vi.mock("../rpc-handlers/settings-config", () => ({
 	resolveOperationalProjectConfig: mocks.resolveOperationalProjectConfig,
 }));
-vi.mock("../agents", () => ({ resolveCommandForAgent: mocks.resolveCommandForAgent }));
+vi.mock("../agents", () => ({ getAllAgents: async () => [], resolveCommandForAgent: mocks.resolveCommandForAgent }));
 vi.mock("../opencode-server", () => ({
 	prepareOpenCodeLaunch: mocks.prepareOpenCodeLaunch,
 	startOpenCodePrompt: mocks.startOpenCodePrompt,
