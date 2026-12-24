@@ -101,6 +101,8 @@ const terminal = {
 	"windowNav.rename": "Rename {name}",
 	"windowNav.renameItem": "Rename",
 	"windowNav.renameField": "Window name — leave empty for the automatic name",
+	"windowNav.fullWidth": "Full width",
+	"windowNav.fullWidthHint": "Let the terminal use the whole width",
 	"windowNav.switchTo": "Switch to this window",
 	"windowNav.home": "agent",
 	"windowNav.homeWorking": "agent, working",

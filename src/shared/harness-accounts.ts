@@ -4,12 +4,19 @@
  * See decisions/2026/12/12/dev3-harness-account-kind.md.
  */
 
-/** One provider the account is signed in to. Only the provider id and type are read: never a key or token. */
+/** Whose plan a sign-in runs on. A team without a name: the provider told dev3 the plan only. */
+export type SignInTeam = { kind: "personal" } | { kind: "team"; name?: string };
+
+/** One provider the account is signed in to, and whose sign-in it is. Never a key or token. */
 export interface HarnessSignIn {
 	provider: string;
 	type: "oauth" | "api_key";
 	/** The provider account's email, when its sign-in carries one (a ChatGPT token does). Personal: streamer-masked. */
 	email?: string;
+	/** Absent when the provider did not say. A team's name is masked like the email. */
+	team?: SignInTeam;
+	/** The AWS profile a Bedrock sign-in uses. Masked too: it often names a company. */
+	awsProfile?: string;
 }
 
 /** A sign-in without its email: enough to name what the account is signed in with. */
@@ -17,7 +24,9 @@ export type HarnessSignInKind = Pick<HarnessSignIn, "provider" | "type">;
 
 export interface HarnessAccountInfo {
 	id: string;
+	/** The stored name. Never shown on its own: `harness-account-label.ts` names an account. */
 	label: string;
+	named?: "auto" | "user";
 	signIns: HarnessSignIn[];
 	createdAt: number;
 }
@@ -184,8 +193,7 @@ export function parseHarnessSignIns(json: unknown): HarnessSignIn[] {
 	for (const [provider, credential] of Object.entries(json as Record<string, unknown>)) {
 		const type = credential && typeof credential === "object" ? (credential as { type?: unknown }).type : undefined;
 		if (type !== "oauth" && type !== "api_key") continue;
-		const email = type === "oauth" ? signInEmail(credential as Record<string, unknown>) : null;
-		signIns.push(email ? { provider, type, email } : { provider, type });
+		signIns.push({ provider, type, ...(type === "oauth" ? oauthOwner(credential as Record<string, unknown>) : keyOwner(credential as Record<string, unknown>)) });
 	}
 	return signIns;
 }
@@ -204,17 +212,30 @@ function jwtClaims(token: unknown): Record<string, unknown> | null {
 	}
 }
 
-/** An OAuth sign-in's email: a field pi stored, else the token's own claim (OpenAI keeps it under its profile claim). */
-function signInEmail(credential: Record<string, unknown>): string | null {
-	const claims = jwtClaims(credential.access) ?? jwtClaims(credential.idToken);
-	const profile = claims?.["https://api.openai.com/profile"] as { email?: unknown } | undefined;
-	const email = [credential.email, profile?.email, claims?.email].find((value) => typeof value === "string" && value.includes("@"));
-	return typeof email === "string" ? email : null;
+/** ChatGPT plans one person pays for. Any other named plan is a workspace's. */
+const PERSONAL_CHATGPT_PLANS: ReadonlySet<string> = new Set(["free", "go", "plus", "pro", "prolite", "promax"]);
+
+export function chatgptTeam(plan: unknown): SignInTeam | null {
+	return typeof plan !== "string" || !plan ? null : { kind: PERSONAL_CHATGPT_PLANS.has(plan) ? "personal" : "team" };
 }
 
-/** The email the account is signed in with, for telling two accounts of one provider apart; null when none carries one. */
-export function harnessAccountEmail(account: { signIns: readonly HarnessSignIn[] }): string | null {
-	return account.signIns.find((signIn) => signIn.email)?.email ?? null;
+/**
+ * Whose OAuth sign-in it is, from what it stores: an email pi kept, else the token's own claims (OpenAI keeps the email
+ * and the plan under claims of its own); a Copilot sign-in on a company's GitHub names that company's domain.
+ */
+function oauthOwner(credential: Record<string, unknown>): Pick<HarnessSignIn, "email" | "team"> {
+	const claims = jwtClaims(credential.access) ?? jwtClaims(credential.idToken);
+	const profile = claims?.["https://api.openai.com/profile"] as { email?: unknown } | undefined;
+	const plan = (claims?.["https://api.openai.com/auth"] as { chatgpt_plan_type?: unknown } | undefined)?.chatgpt_plan_type;
+	const email = [credential.email, profile?.email, claims?.email].find((value): value is string => typeof value === "string" && value.includes("@"));
+	const company = typeof credential.enterpriseUrl === "string" ? credential.enterpriseUrl.replace(/^https?:\/\//, "").replace(/\/.*$/, "") : "";
+	const team: SignInTeam | null = company ? { kind: "team", name: company } : chatgptTeam(plan);
+	return { ...(email ? { email } : {}), ...(team ? { team } : {}) };
+}
+
+function keyOwner(credential: Record<string, unknown>): Pick<HarnessSignIn, "awsProfile"> {
+	const profile = (credential.env as { AWS_PROFILE?: unknown } | null | undefined)?.AWS_PROFILE;
+	return typeof profile === "string" && profile.trim() ? { awsProfile: profile.trim() } : {};
 }
 
 /** A signed-in provider's name on an account row; the runtime's provider list is not at hand there. */
@@ -227,6 +248,40 @@ const PROVIDER_NAMES: Record<string, string> = {
 	"google-vertex": "Vertex AI",
 	openrouter: "OpenRouter",
 	xai: "xAI",
+	"amazon-bedrock": "Amazon Bedrock",
+	"ant-ling": "Ant Ling",
+	azure: "Azure OpenAI",
+	baseten: "Baseten",
+	cerebras: "Cerebras",
+	"cloudflare-ai-gateway": "Cloudflare AI Gateway",
+	"cloudflare-workers-ai": "Cloudflare Workers AI",
+	deepseek: "DeepSeek",
+	fireworks: "Fireworks",
+	groq: "Groq",
+	huggingface: "Hugging Face",
+	"kimi-coding": "Kimi Code",
+	meta: "Meta",
+	minimax: "MiniMax",
+	"minimax-cn": "MiniMax CN",
+	mistral: "Mistral",
+	moonshotai: "Moonshot AI",
+	"moonshotai-cn": "Moonshot AI CN",
+	nvidia: "NVIDIA",
+	opencode: "OpenCode Zen",
+	"opencode-go": "OpenCode Go",
+	"qwen-token-plan": "Qwen Token Plan Team",
+	"qwen-token-plan-cn": "Qwen Token Plan Team CN",
+	"qwen-token-plan-individual": "Qwen Token Plan Individual",
+	"qwen-token-plan-individual-cn": "Qwen Token Plan Individual CN",
+	together: "Together",
+	typesafe: "TypeSafe",
+	"vercel-ai-gateway": "Vercel AI Gateway",
+	xiaomi: "Xiaomi",
+	"xiaomi-token-plan-ams": "Xiaomi Token Plan AMS",
+	"xiaomi-token-plan-cn": "Xiaomi Token Plan CN",
+	"xiaomi-token-plan-sgp": "Xiaomi Token Plan SGP",
+	zai: "Z.AI",
+	"zai-coding-cn": "Z.AI Coding CN",
 };
 
 export function harnessProviderName(providerId: string): string {

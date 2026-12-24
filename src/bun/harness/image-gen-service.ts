@@ -4,6 +4,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { accountOwnName } from "../../shared/harness-account-label";
 import { GENERATED_IMAGE_ID, type HarnessGeneratedImage, type HarnessImageGenAccount, type HarnessImageGenFailure, type HarnessImageGenSetting, type HarnessImageGenView, imageGenView, MAX_IMAGE_GEN_PROMPT_CHARS, MAX_IMAGE_GEN_SOURCES } from "../../shared/image-gen";
 import { base64Bytes, imageDimensions } from "./image-size";
 import { IMAGE_MODEL, type ImageGenSignIn, type ImagesAnswer, imageServiceUrl, requestImage } from "./image-gen-api";
@@ -41,6 +42,12 @@ type RecordBody<T = ImageGenRecord> = T extends unknown ? Omit<T, RecordHead> : 
 type Refused = Extract<ImagesAnswer, { ok: false }>;
 
 const SENT_NOTE = "It may already have counted against the subscription's image limit. Do not call image_gen again for it, reworded or not: tell the user. Only if they then ask for the image again, call it with a prompt that differs.";
+
+/** The account as the agent hears of it: the user's own name for it, never an email or a team. */
+const called = (account: HarnessImageGenAccount): string => {
+	const name = accountOwnName(account);
+	return name && !name.includes("@") ? ` “${name}”` : "";
+};
 
 const OFF = "image generation is off. Only the user can turn it on, in Settings";
 
@@ -97,7 +104,7 @@ export class ImageGenService {
 	private async run(ids: { projectId: string; taskId: string }, turn: HarnessImageGenTurn, call: HarnessImageGenCall, key: string, signal: AbortSignal): Promise<HarnessImageGenReply> {
 		let account: HarnessImageGenAccount | undefined;
 		const failed = (reason: HarnessImageGenFailure, text: string, sent: boolean, limit: Pick<Refused, "limitId" | "resetsAt"> = {}): HarnessImageGenReply => ({
-			result: { state: "failed", reason, sent, ...(account ? { account: account.label } : {}), ...limit },
+			result: { state: "failed", reason, sent, ...(account ? { account: account.label, accountId: account.id } : {}), ...limit },
 			text: `No image: ${text}`,
 		});
 		try {
@@ -113,7 +120,7 @@ export class ImageGenService {
 			const before = this.before(turn, key, fingerprint, journal);
 			if (before) return before;
 			const signIn = await this.deps.signIn(account.id);
-			if (!signIn) throw new Refusal("account", `the ChatGPT account “${account.label}” is signed out, or its sign-in does not say which ChatGPT account it is. The user has to sign in or pick another one in Settings`);
+			if (!signIn) throw new Refusal("account", `the ChatGPT account${called(account)} is signed out, or its sign-in does not say which ChatGPT account it is. The user has to sign in or pick another one in Settings`);
 			await this.settle(account.id);
 			if (signal.aborted) return failed("cancelled", "the call was stopped before anything was sent", false);
 
@@ -126,7 +133,7 @@ export class ImageGenService {
 				const { reason, limitId, resetsAt } = answer;
 				const limit = { ...(limitId ? { limitId } : {}), ...(resetsAt ? { resetsAt } : {}) };
 				record({ state: "failed", reason, ...limit, ...(answer.requestId ? { requestId: answer.requestId } : {}) });
-				return failed(reason, this.why(answer, account.label), true, limit);
+				return failed(reason, this.why(answer, called(account)), true, limit);
 			}
 			const { transparentBackground: transparent, generationId, requestId, metadata } = answer;
 			const origin = { ...(transparent !== undefined ? { transparentBackground: transparent } : {}), ...(generationId ? { generationId } : {}) };
@@ -139,7 +146,7 @@ export class ImageGenService {
 			}
 			const image: HarnessGeneratedImage = { id: `img-${randomBytes(12).toString("hex")}`, mimeType, bytes: bytes.length, ...(imageDimensions(bytes) ?? {}) };
 			storeGeneratedImage(this.library, image, bytes, { createdAt: this.at(), prompt, inputs, ...origin, ...id, metadata, ...ids, model: IMAGE_MODEL });
-			const done = { state: "done" as const, image, inputs, account: account.label, ...(account.workspace ? { workspace: true as const } : {}), ...origin, ...id };
+			const done = { state: "done" as const, image, inputs, account: account.label, accountId: account.id, ...(account.workspace ? { workspace: true as const } : {}), ...origin, ...id };
 			record(done);
 			return this.done(done, false);
 		} catch (error) {
@@ -192,12 +199,12 @@ export class ImageGenService {
 	}
 
 	private done(entry: RecordBody<Extract<ImageGenRecord, { state: "done" }>>, replayed: boolean): HarnessImageGenReply {
-		const { image, inputs, account, workspace, transparentBackground, generationId } = entry;
+		const { image, inputs, account, accountId, workspace, transparentBackground, generationId } = entry;
 		const stored = this.readImage(image.id);
 		this.handed.add(image.id);
 		const size = image.width && image.height ? `, ${image.width}x${image.height}` : "";
 		return {
-			result: { state: "done", image, inputs, account, ...(workspace ? { workspace } : {}), ...(transparentBackground !== undefined ? { transparentBackground } : {}), ...(generationId ? { generationId } : {}), ...(replayed ? { replayed: true as const } : {}) },
+			result: { state: "done", image, inputs, account, ...(accountId ? { accountId } : {}), ...(workspace ? { workspace } : {}), ...(transparentBackground !== undefined ? { transparentBackground } : {}), ...(generationId ? { generationId } : {}), ...(replayed ? { replayed: true as const } : {}) },
 			text: stored
 				? `Image ${image.id} (${image.mimeType}${size}). The user sees it in the chat. Original: ${stored.path}. Copy it into the project only if the user asks for it there.${replayed ? " It was already generated by an identical earlier request: nothing was sent again." : ""}`
 				: `Image ${image.id} was generated, but its file is gone from dev3's media library. Nothing was sent again: tell the user.`,
@@ -208,8 +215,8 @@ export class ImageGenService {
 	private why(answer: Refused, account: string): string {
 		const said = answer.detail ? ` (${answer.detail})` : "";
 		switch (answer.reason) {
-			case "limit": return `the image limit of the ChatGPT subscription “${account}” is used up${answer.resetsAt ? ` until ${new Date(answer.resetsAt * 1000).toISOString()}` : ""}. dev3 does not switch to another account or an API key. Tell the user.`;
-			case "signed-out": return `the service refused the sign-in of “${account}”${said}. The user has to check that account.`;
+			case "limit": return `the image limit of the ChatGPT subscription${account} is used up${answer.resetsAt ? ` until ${new Date(answer.resetsAt * 1000).toISOString()}` : ""}. dev3 does not switch to another account or an API key. Tell the user.`;
+			case "signed-out": return `the service refused the ChatGPT sign-in${account}${said}. The user has to check that account.`;
 			case "rejected": return `the service refused the request${said}. Tell the user what it said.`;
 			case "cancelled": return `the call was stopped after the request had left. ${SENT_NOTE}`;
 			case "unknown": return `the request left, and no answer came back${said}. ${SENT_NOTE}`;

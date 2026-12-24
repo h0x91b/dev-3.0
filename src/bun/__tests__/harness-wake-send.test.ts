@@ -102,7 +102,7 @@ beforeEach(() => {
 	_setHarnessConversationDeps({
 		dev3Home,
 		push: () => {},
-		harnessAccounts: async () => ({ accounts: [{ id: "a1", label: "A", email: null, signedIn }], activeId: "a1" }),
+		harnessAccounts: async () => ({ accounts: [{ id: "a1", label: "A", signedIn }], activeId: "a1" }),
 		account: async (id) => {
 			if (!stored.hibernated && refuseAccount-- > 0) throw new Error("keychain is locked");
 			return { id, agentDir: "/accounts/a1" };

@@ -86,7 +86,7 @@ export function windowAround(page: StoredPage, tail: ChatTail): ChatWindow {
 /** Each message's row, counted from the first: a run of tool calls shown as one step is one row. */
 function rowNumbers(window: ChatWindow): number[] {
 	const { messages, runs } = window;
-	const switches = new Map([...modelDividers(messages), ...accountDividers(messages, new Map(Object.entries(runs.starts)), runs.accounts)]);
+	const switches = new Set([...modelDividers(messages).keys(), ...accountDividers(messages, new Map(Object.entries(runs.starts)), runs.accounts).keys()]);
 	const merged = mergedToolSteps(messages, NO_FOLDED, switches);
 	const rows: number[] = [];
 	let joinedUntil = -1;

@@ -50,7 +50,7 @@ function conversation(messages: HarnessTranscriptMessage[]): HarnessConversation
 		approval: null,
 		extensionFailure: null,
 		unsentTurn: null,
-		composer: { account: { id: "acc-1", label: "Work", email: null, signedIn: true, status: "ready" }, choice: { accountId: "acc-1", model: { provider: "fake", id: "fake" }, thinkingLevel: null } },
+		composer: { account: { id: "acc-1", label: "Work", signedIn: true, status: "ready" }, choice: { accountId: "acc-1", model: { provider: "fake", id: "fake" }, thinkingLevel: null } },
 	};
 }
 

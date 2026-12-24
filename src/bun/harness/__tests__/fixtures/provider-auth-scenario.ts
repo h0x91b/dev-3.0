@@ -61,7 +61,7 @@ export async function providerAuthScenario(env: Env, only?: string): Promise<Rec
 			const conversations = new HarnessConversations({
 				saveAccount: async () => {},
 				dev3Home: join(dir, "home"),
-				harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Work ChatGPT", email: null, signedIn: true }], activeId: "contract" }),
+				harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Work ChatGPT", signedIn: true }], activeId: "contract" }),
 				defaultModel: () => ({ provider, id: MODEL }),
 				account: async (id) => ({ id, agentDir }),
 				worker: () => worker,

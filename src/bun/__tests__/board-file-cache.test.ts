@@ -1,11 +1,15 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import type { Project, Task } from "../../shared/types";
 
-const { home, reads, frozenStat } = vi.hoisted(() => ({
+const { home, reads, frozenStat, folderFs, renamed } = vi.hoisted(() => ({
 	home: `${process.env.DEV3_TEST_ROOT}/board-file-cache`,
 	reads: { parses: 0, disk: 0 },
 	frozenStat: { value: null as unknown },
+	/** What `statfs` says of every folder; the root answers 26, as APFS does. */
+	folderFs: { type: 0 },
+	/** Runs after a rename reached the board file, before the writer hears of it. */
+	renamed: { then: null as (() => Promise<void>) | null },
 }));
 vi.mock("../paths", () => ({ DEV3_HOME: home, OPS_DIR: `${home}/ops`, SANDBOX_DIR: `${home}/sandbox` }));
 vi.mock("../logger", () => ({
@@ -14,17 +18,27 @@ vi.mock("../logger", () => ({
 		info: vi.fn(), warn: vi.fn(), error: vi.fn(),
 	}),
 }));
-vi.mock("node:fs/promises", async (original) => {
-	const actual = await original<typeof import("node:fs/promises")>();
-	const isBoard = (path: unknown) => String(path).endsWith("/tasks.json");
+vi.mock("node:fs", async (original) => {
+	const actual = await original<typeof import("node:fs")>();
 	return {
 		...actual,
-		stat: (path: string, options?: object) => (frozenStat.value && isBoard(path) ? Promise.resolve(frozenStat.value) : actual.stat(path, options as never)),
-		readFile: (path: string, options?: object) => { if (isBoard(path)) reads.disk++; return actual.readFile(path, options as never); },
+		statSync: (path: string, options?: object) => (frozenStat.value && path.endsWith("/tasks.json") ? frozenStat.value : actual.statSync(path, options as never)),
+		statfsSync: (path: string) => ({ type: path === "/" ? 26 : folderFs.type }),
+	};
+});
+vi.mock("node:fs/promises", async (original) => {
+	const actual = await original<typeof import("node:fs/promises")>();
+	return {
+		...actual,
+		rename: async (from: string, to: string) => {
+			await actual.rename(from, to);
+			if (to.endsWith("/tasks.json")) await renamed.then?.();
+		},
+		readFile: (path: string, options?: object) => { if (path.endsWith("/tasks.json")) reads.disk++; return actual.readFile(path, options as never); },
 	};
 });
 
-import { _resetDataCaches, addTask, DataFileReadError, deleteTask, loadTasks, saveTasks, updateTask, updateTaskWith } from "../data";
+import { _resetDataCaches, addTask, DataFileReadError, deleteTask, getTask, loadTasks, loadTasksUnfiltered, saveTasks, updateTask, updateTaskWith } from "../data";
 
 const project = { id: "p1", name: "cache", path: "/tmp/board-cache", defaultBaseBranch: "main", labels: [], customColumns: [] } as unknown as Project;
 const dir = `${home}/data/tmp-board-cache`;
@@ -39,6 +53,8 @@ beforeEach(() => {
 	writeFileSync(file, JSON.stringify([task("aaa", 1), task("bbb", 2), task("ccc", 3)]));
 	_resetDataCaches();
 	frozenStat.value = null;
+	folderFs.type = 0;
+	renamed.then = null;
 	reads.parses = 0;
 	reads.disk = 0;
 });
@@ -121,7 +137,8 @@ describe("a change by somebody else is never overwritten", () => {
 	it("compares the bytes while a filesystem clock tick could hide a second write", async () => {
 		await updateTask(project, "bbb", { overview: "xxxx" });
 		// ext4 hands a freed inode straight back: same inode, size and tick, other content.
-		frozenStat.value = statSync(file, { bigint: true });
+		const { dev, ino, size, mtimeNs, ctimeNs } = statSync(file, { bigint: true });
+		frozenStat.value = { dev, ino, size, mtimeNs, ctimeNs };
 		writeFileSync(file, edited("bbb", { overview: "wwww" }));
 		await updateTask(project, "aaa", { overview: "ours" });
 		expect(onDisk().map((t) => t.overview)).toEqual(["ours", "wwww", null]);
@@ -150,6 +167,64 @@ describe("a change by somebody else is never overwritten", () => {
 		reads.disk = 0;
 		await loadTasks(project);
 		expect(reads.disk).toBe(1);
+	});
+});
+
+describe("on APFS, where no two contents share a file identity", () => {
+	const { platform } = process;
+	beforeEach(() => {
+		Object.defineProperty(process, "platform", { value: "darwin" });
+		folderFs.type = 26;
+	});
+	afterEach(() => {
+		Object.defineProperty(process, "platform", { value: platform });
+	});
+
+	it("reads the file once, however soon our own writes follow each other", async () => {
+		for (const overview of ["one", "two", "three"]) {
+			await updateTask(project, "aaa", { overview });
+			expect((await loadTasks(project))[0].overview).toBe(overview);
+		}
+		expect(reads.disk).toBe(2); // The parse and the hourly backup.
+	});
+
+	it("knows our new file before our own write has noted it", async () => {
+		await updateTask(project, "aaa", { overview: "one" });
+		const inode = () => statSync(file).ino;
+		const old = inode();
+		reads.disk = 0;
+		reads.parses = 0;
+		let early: string | null | undefined;
+		renamed.then = async () => {
+			expect(inode()).not.toBe(old);
+			early = (await loadTasks(project))[0].overview;
+		};
+		await updateTask(project, "aaa", { overview: "two" });
+		expect(early).toBe("two");
+		expect(reads).toEqual({ parses: 0, disk: 0 });
+	});
+
+	it.each([
+		["another volume", () => { folderFs.type = 17; }],
+		["another system", () => { Object.defineProperty(process, "platform", { value: "linux" }); }],
+	])("still compares the bytes of a fresh file on %s", async (_name, change) => {
+		change();
+		await updateTask(project, "aaa", { overview: "one" });
+		reads.disk = 0;
+		await loadTasks(project);
+		expect(reads.disk).toBe(1);
+	});
+
+	it("does not take a file that replaced ours right after the rename for our own", async () => {
+		await updateTask(project, "bbb", { overview: "xxxx" });
+		const theirs = JSON.stringify(onDisk().map((t) => (t.id === "bbb" ? { ...t, overview: "zzzz" } : t)));
+		await updateTask(project, "aaa", { overview: "ours" });
+		// The stat after our rename already meets their file.
+		const { dev, ino, size, mtimeNs, ctimeNs } = statSync(file, { bigint: true });
+		frozenStat.value = { dev, ino: ino + 1n, size, mtimeNs, ctimeNs };
+		await updateTask(project, "aaa", { overview: "mine" });
+		writeFileSync(file, theirs);
+		expect((await loadTasks(project))[1].overview).toBe("zzzz");
 	});
 });
 
@@ -255,23 +330,44 @@ describe("a broken or missing file", () => {
 });
 
 describe("the shared copy cannot be changed by its readers", () => {
-	it("throws on a nested change and keeps a top-level change private", async () => {
-		await updateTask(project, "aaa", { overview: "ours" });
-		const [first] = await loadTasks(project);
-		expect(() => first.notes?.push({} as never)).toThrow(TypeError);
-		expect(() => { first.notes![0].content = "changed"; }).toThrow(TypeError);
-		first.title = "changed";
-		await updateTask(project, "bbb", { overview: "x" });
-		expect(onDisk()[0]).toMatchObject({ title: "aaa", notes: task("aaa", 1).notes });
+	it.each([["loadTasks", loadTasks], ["loadTasksUnfiltered", loadTasksUnfiltered]])("throws on any change to a task from %s", async (_name, load) => {
+		for (const read of ["parsed", "cached", "after our own write"]) {
+			if (read === "after our own write") await updateTask(project, "aaa", { overview: "ours" });
+			for (const loaded of await load(project)) {
+				expect(() => { loaded.title = "changed"; }).toThrow(TypeError);
+				expect(() => { delete loaded.overview; }).toThrow(TypeError);
+				expect(() => loaded.notes?.push({} as never)).toThrow(TypeError);
+				expect(() => { loaded.notes![0].content = "changed"; }).toThrow(TypeError);
+			}
+		}
+		expect((await loadTasks(project)).map((t) => t.title)).toEqual(["aaa", "bbb", "ccc"]);
 	});
 
-	it("keeps nothing of a change whose mutator threw", async () => {
+	it("gives every reader the same tasks in an array of its own", async () => {
+		const [one, two] = [await loadTasks(project), await loadTasks(project)];
+		expect(two.every((loaded, i) => loaded === one[i])).toBe(true);
+		one.reverse().pop();
+		expect((await loadTasks(project)).map((t) => t.id)).toEqual(["aaa", "bbb", "ccc"]);
+	});
+
+	it("gives a caller of one task a copy of its own, changed or not", async () => {
+		const own = [await getTask(project, "aaa"), await updateTask(project, "aaa", { overview: "ours" }), await updateTask(project, "aaa", {}), await updateTask(project, "aaa", { title: "no" }, { ifStatus: "completed" })];
+		for (const mine of own) mine.title = "changed";
+		expect(await getTask(project, "aaa")).toMatchObject({ title: "aaa", overview: "ours" });
+		await updateTask(project, "bbb", { overview: "x" });
+		expect(onDisk()[0]).toMatchObject({ title: "aaa", overview: "ours" });
+	});
+
+	it("lets no mutator write to a task, its own or a neighbour", async () => {
 		await updateTask(project, "aaa", { overview: "ours" });
-		await expect(updateTaskWith(project, "aaa", (current, all) => {
+		await expect(updateTaskWith(project, "aaa", (current) => {
 			current.title = "half";
+			return { updates: { overview: "after" }, result: null };
+		})).rejects.toThrow(TypeError);
+		await expect(updateTaskWith(project, "aaa", (_current, all) => {
 			(all as Task[])[1].title = "applied";
-			throw new Error("stop");
-		})).rejects.toThrow("stop");
+			return { updates: { overview: "after" }, result: null };
+		})).rejects.toThrow(TypeError);
 		await updateTask(project, "ccc", { overview: "x" });
 		expect(onDisk().map((t) => t.title)).toEqual(["aaa", "bbb", "ccc"]);
 	});

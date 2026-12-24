@@ -441,10 +441,10 @@ export function runStartsBetween(records: LedgerRecord[], from: string, to: stri
 }
 
 /** The account each run `runStarts` names was sent on, by run id; a run from before routes has none. */
-export function runAccounts(records: LedgerRecord[], shown = newestRuns(records)): Record<string, string> {
-	const accounts: Record<string, string> = {};
+export function runAccounts(records: LedgerRecord[], shown = newestRuns(records)): Record<string, { accountId: string; provider: string | null }> {
+	const accounts: Record<string, { accountId: string; provider: string | null }> = {};
 	for (const record of currentConversation(records)) {
-		if (record.type === "run-start" && record.route && shown.has(record.runId)) accounts[record.runId] = record.route.accountId;
+		if (record.type === "run-start" && record.route && shown.has(record.runId)) accounts[record.runId] = { accountId: record.route.accountId, provider: record.route.model?.provider ?? null };
 	}
 	return accounts;
 }

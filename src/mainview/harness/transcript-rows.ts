@@ -36,7 +36,7 @@ export interface MergedStep {
  * stores each round of calls as its own message, and mockup C shows the run as one "N tool calls" group. Keyed
  * by the leading message; a fold, a model change, a dropped reply or anything said in between starts a new row.
  */
-export function mergedToolSteps(messages: readonly HarnessTranscriptMessage[], folded: ReadonlySet<number>, dividers: ReadonlyMap<number, string>): ReadonlyMap<number, MergedStep> {
+export function mergedToolSteps(messages: readonly HarnessTranscriptMessage[], folded: ReadonlySet<number>, dividers: { has: (index: number) => boolean }): ReadonlyMap<number, MergedStep> {
 	const runs = new Map<number, MergedStep>();
 	let lead = -1;
 	messages.forEach((message, index) => {

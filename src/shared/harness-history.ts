@@ -1,5 +1,5 @@
 import type { HarnessMcpProblem } from "./harness-mcp";
-import type { HarnessTranscriptMessage, HarnessTurnStats } from "./harness-conversation";
+import type { HarnessRunAccount, HarnessTranscriptMessage, HarnessTurnStats } from "./harness-conversation";
 
 /**
  * Reading a dev3 Agent chat past its newest messages: pages in both directions and around one message, all named by
@@ -40,7 +40,7 @@ export type HistoryAnchor = { before: string } | { after: string } | { around: s
 /** What the ledger holds about the runs that wrote a page, by run id: `getHarnessConversation` names only the newest ones. */
 export interface HarnessRunFacts {
 	starts: Record<string, string>;
-	accounts?: Record<string, string>;
+	accounts?: Record<string, HarnessRunAccount>;
 	stats: Record<string, HarnessTurnStats>;
 	mcp?: Record<string, HarnessMcpProblem[]>;
 }

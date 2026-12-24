@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { isAutoAccountId } from "../../shared/agent-accounts";
 import { type LiveModel, liveSelectorRef, parseLiveModelConfigId } from "../../shared/agent-live-models";
 import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
-import { dev3FallbackAccount, type HarnessAccountInfo, type HarnessAccountsState, harnessAccountEmail } from "../../shared/harness-accounts";
+import { dev3FallbackAccount, type HarnessAccountInfo, type HarnessAccountsState } from "../../shared/harness-accounts";
 import type { HarnessComposerAccount, HarnessModelRef } from "../../shared/harness-conversation";
 import type { HarnessAutoPreview } from "../../shared/harness-usage";
 import type { LaunchVariant } from "../../shared/types";
@@ -18,7 +18,7 @@ const NO_ACCOUNTS: HarnessComposerAccount[] = [];
 const composerAccount = (account: HarnessAccountInfo): HarnessComposerAccount => ({
 	id: account.id,
 	label: account.label,
-	email: harnessAccountEmail(account),
+	...(account.named ? { named: account.named } : {}),
 	signedIn: account.signIns.length > 0,
 	signIns: account.signIns,
 });

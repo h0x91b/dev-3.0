@@ -1,11 +1,13 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
+import type { NamedAccount } from "../../shared/harness-account-label";
 import { harnessProviderName } from "../../shared/harness-accounts";
 import type { HarnessSubagentRole, RouteProblem, SubagentRoleChoice, SubagentRoleSettings, SubagentSetupItem } from "../../shared/harness-subagent-roles";
 import { isAutoChoice } from "../../shared/harness-subagent-roles";
 import { type TFunction, type TranslationKey, useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { effortLabelKey } from "./effort-labels";
-import { ACCOUNT_SLOT, withPrivateAccount } from "./HarnessRoutes";
+import HarnessAccountName, { StoredAccountName } from "./HarnessAccountName";
+import { ACCOUNT_SLOT, withAccount } from "./HarnessRoutes";
 import { accountOrdinal } from "./model-routes";
 
 /** The chat whose own choices are read; null reads only the ones every chat shares. */
@@ -73,7 +75,7 @@ export function useSubagentSetup(projectId: string, taskId: string): SubagentSet
 	return items;
 }
 
-/** Why a choice cannot do the work, in the user's words and with their own name for the account. */
+/** Why a choice cannot do the work, in the user's words, with the account named by its sign-in. */
 export function RouteProblemText({ problem }: { problem: RouteProblem }) {
 	const t = useT();
 	const [locale] = useLocale();
@@ -82,7 +84,8 @@ export function RouteProblemText({ problem }: { problem: RouteProblem }) {
 
 function routeProblemText(t: TFunction, locale: string, problem: RouteProblem): ReactNode {
 	const account = ACCOUNT_SLOT;
-	const named = (text: string) => ("account" in problem ? withPrivateAccount(text, problem.account, null) : text);
+	// Signed out of the model's provider, it goes by what it still has.
+	const named = (text: string) => ("account" in problem ? withAccount(text, <StoredAccountName accountId={problem.accountId} stored={problem.account} provider={problem.code === "signed-out" ? null : problem.provider} />) : text);
 	switch (problem.code) {
 		case "removed": return t("subagentRoles.problemRemoved");
 		case "failed": return t("subagentRoles.problemFailed");
@@ -103,17 +106,17 @@ function routeProblemText(t: TFunction, locale: string, problem: RouteProblem): 
 }
 
 /** Model, effort and account of a choice, on one line; two accounts of one name are told apart by number. */
-export function RoleChoiceSummary({ choice, accounts }: { choice: SubagentRoleChoice; accounts: readonly { id: string; label: string }[] }) {
+export function RoleChoiceSummary({ choice, accounts }: { choice: SubagentRoleChoice; accounts: readonly (NamedAccount & { id: string })[] }) {
 	const t = useT();
 	const account = accounts.find((each) => each.id === choice.accountId);
-	const ordinal = account ? accountOrdinal(accounts, account) : null;
+	const ordinal = account ? accountOrdinal(accounts, account, choice.model.provider) : null;
 	return (
 		<span className="min-w-0 break-words">
 			{choice.modelLabel ?? `${choice.model.provider}/${choice.model.id}`}
 			{" · "}
 			{choice.thinkingLevel ? t(effortLabelKey(choice.thinkingLevel)) : t("subagentRoles.effortDefault")}
 			{" · "}
-			{isAutoChoice(choice) ? t("subagentRoles.auto") : <><span className="streamer-private">{account?.label ?? choice.accountLabel ?? t("subagentRoles.accountGone")}</span>{ordinal !== null && ` (${ordinal})`}</>}
+			{isAutoChoice(choice) ? t("subagentRoles.auto") : account || choice.accountLabel ? <HarnessAccountName account={account ?? { label: choice.accountLabel! }} provider={choice.model.provider} ordinal={ordinal} /> : t("subagentRoles.accountGone")}
 		</span>
 	);
 }

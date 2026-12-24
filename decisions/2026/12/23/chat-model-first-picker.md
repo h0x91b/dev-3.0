@@ -28,7 +28,8 @@ account's default model instead.
   panel's first open, two at a time, since each list may start a worker.
 - **The host works out the stored mode from the record as it is written** (`saveChoice` takes a function), so permissions
   changed while the models were listed are kept.
-- Accounts with one label are numbered, and the number stays outside the streamer mask that hides their emails.
+- Accounts of one kind and typed name are numbered, and the number stays outside the streamer mask that hides their emails.
+  (Superseded wording: until `decisions/2026/12/24/name-accounts-by-their-sign-in.md` this went by the stored label.)
 - Arrow keys only move focus in both groups: a pick may change who pays, so it waits for Space or Enter.
 - The chip names the model itself, never "Account default"; the full list keeps that row for the chat's own account.
 

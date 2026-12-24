@@ -38,9 +38,9 @@ function Chip({ budgets = NONE, context = ASTRA, tokens = null, running = false,
 	return (
 		<I18nProvider>
 			<HarnessSettingsChip
-				account={{ id: "a", label: "Work", email: null, status: "ready" }}
+				account={{ id: "a", label: "Work", status: "ready" }}
 				choice={{ accountId: "a", model: { provider: "openai", id: "gpt-6.3-astra" }, thinkingLevel: null }}
-				lists={[{ account: { id: "a", label: "Work", email: null, signedIn: true }, status: "ready", models: [model] }]}
+				lists={[{ account: { id: "a", label: "Work", signedIn: true }, status: "ready", models: [model] }]}
 				onRoute={vi.fn()}
 				onDefaultModel={vi.fn()}
 				running={running}

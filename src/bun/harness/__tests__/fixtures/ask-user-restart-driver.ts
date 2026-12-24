@@ -64,7 +64,7 @@ async function host(root: string, scenario: Scenario, phase: string) {
 	const deps: ConversationDeps = {
 		restartGate: gate, dev3Home,
 		questionClock: { now: () => Date.now() + ahead, schedule: (run, ms) => { const timer = setTimeout(run, ms); return () => clearTimeout(timer); } },
-		harnessAccounts: async () => ({ accounts: [{ id: task.accountId, label: "Contract", email: null, signedIn: true }], activeId: null }),
+		harnessAccounts: async () => ({ accounts: [{ id: task.accountId, label: "Contract", signedIn: true }], activeId: null }),
 		defaultModel: () => model,
 		account: async (id) => ({ id, agentDir }),
 		worker: () => worker ??= new HarnessAccountWorker({

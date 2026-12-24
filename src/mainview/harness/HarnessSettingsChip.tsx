@@ -13,11 +13,13 @@ import { mustPickModel, nextModelOf } from "./effort-step";
 import type { CarriedEffort } from "./account-switch";
 import { contextLimitsSummary, HarnessContextLimits, type SaveContextLimits } from "./HarnessContextLimits";
 import HarnessModelList from "./HarnessModelList";
-import { ACCOUNT_SLOT, HarnessAccountRow, HarnessRouteList, HarnessUnroutedNotes, moveRadioFocus, withPrivateAccount } from "./HarnessRoutes";
+import { useHarnessSignIn } from "./use-harness-sign-in";
+import { ACCOUNT_SLOT, HarnessAccountRow, HarnessRouteList, HarnessUnroutedNotes, moveRadioFocus, withAccount } from "./HarnessRoutes";
 import type { AccountModelList } from "./model-lists";
 import { accountOrdinal, type CurrentRoute, directRoute, lonelyEntry, modelEntries, modelKey, type ModelEntry, type ModelRoute, quickEntries, routeOf, supersededKeys, unroutedAccounts } from "./model-routes";
 import { POPOVER_TOUCH_TARGET } from "./touch-target";
 import { ChatTextSizeControl } from "./ChatTextSizeControl";
+import HarnessAccountName from "./HarnessAccountName";
 import { HarnessIcon } from "./HarnessIcon";
 import { McpSettingsRow } from "./McpSettingsRow";
 import { SubagentRolesModal } from "./SubagentRolesModal";
@@ -55,7 +57,7 @@ interface HarnessSettingsChipProps {
 	mode?: Dev3Mode;
 	foreignCode?: boolean;
 	onMode: (mode: Dev3Mode) => Promise<void>;
-	account: { id: string; label: string | null; email: string | null; status?: HarnessAccountStatus; signIns?: HarnessSignIn[] } | null;
+	account: { id: string; label: string | null; named?: "auto" | "user"; status?: HarnessAccountStatus; signIns?: HarnessSignIn[] } | null;
 	/** Null while the conversation's account cannot run a turn: the panel then offers only another account. */
 	choice: HarnessComposerChoice | null;
 	/** Every dev3 harness account with the models it is known to serve, the conversation's own included. */
@@ -103,9 +105,10 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 	/** How many times it opened: the MCP row counts the servers again. */
 	const [opens, setOpens] = useState(0);
 	/** What the last account switch had to change, said until the panel closes or another switch. */
-	const [switched, setSwitched] = useState<{ effort: CarriedEffort["change"]; label: string; ordinal: number | null } | null>(null);
+	const [switched, setSwitched] = useState<{ effort: CarriedEffort["change"]; route: ModelRoute } | null>(null);
 	const [switching, setSwitching] = useState(false);
 	const [rolesOpen, setRolesOpen] = useState(false);
+	const signIn = useHarnessSignIn();
 	// A settings panel, not a menu: its buttons drill in, go back or set a value, and the panel stays open.
 	const { triggerRef, panelRef } = usePopover({
 		haspopup: "dialog",
@@ -207,7 +210,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 			if (asDefault && !moves) onDefaultModel();
 			else {
 				const effort = await onRoute(route);
-				if (moves) setSwitched({ effort, label: route.account.label, ordinal: accountOrdinal(accounts, route.account) });
+				if (moves) setSwitched({ effort, route });
 			}
 			if (viewRef.current === "route") backToMain("model");
 		} catch {
@@ -333,7 +336,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 								<p className="px-2.5 py-2 text-xs text-fg-2">{t("harness.routesNone")}</p>
 							)}
 							{stepRoutes.some((route) => route.option.catalogOnly) && <p className="px-2.5 py-1 text-xs text-fg-2 text-pretty" data-testid="harness-route-catalog-note">{t("harness.routeCatalogNote")}</p>}
-							<HarnessUnroutedNotes accounts={accounts} unrouted={unroutedAccounts(lists, { ...pendingPick.entry, routes: stepRoutes }, null)} />
+							<HarnessUnroutedNotes accounts={accounts} unrouted={unroutedAccounts(lists, { ...pendingPick.entry, routes: stepRoutes }, null)} model={{ label: pendingPick.entry.label, provider: pendingPick.entry.option.provider }} onSignIn={signIn.open} />
 						</div>,
 					)
 				) : view === "model" ? (
@@ -351,7 +354,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 							onCancel={() => backToMain("model")}
 							empty={t(modelsFailed ? "harness.modelsFailed" : lists.some((list) => list.account.signedIn && list.status === "loading") ? "harness.modelsLoading" : "harness.noModels")}
 						>
-							<HarnessUnroutedNotes accounts={accounts} unrouted={unroutedAccounts(lists, null, null)} />
+							<HarnessUnroutedNotes accounts={accounts} unrouted={unroutedAccounts(lists, null, null)} onSignIn={signIn.open} />
 						</HarnessModelList>,
 					)
 				) : (
@@ -396,7 +399,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 							</span>
 						</button>
 						{/* Any account still read or unreadable may add models above, whatever the chat runs now. */}
-						<HarnessUnroutedNotes accounts={accounts} unrouted={unroutedAccounts(lists, null, null)} />
+						<HarnessUnroutedNotes accounts={accounts} unrouted={unroutedAccounts(lists, null, null)} onSignIn={signIn.open} />
 						{account?.label != null && (
 							<>
 								<hr />
@@ -422,12 +425,12 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 											? switched.effort.to
 												? t("harness.accountEffortClamped", { from: t(effortLabelKey(switched.effort.from)), to: t(effortLabelKey(switched.effort.to)) })
 												: t("harness.accountEffortNone", { from: t(effortLabelKey(switched.effort.from)) })
-											: withPrivateAccount(t("harness.accountSwitched", { account: ACCOUNT_SLOT }), switched.label, switched.ordinal)}
+											: withAccount(t("harness.accountSwitched", { account: ACCOUNT_SLOT }), <HarnessAccountName account={switched.route.account} provider={switched.route.option.provider} ordinal={accountOrdinal(accounts, switched.route.account, switched.route.option.provider)} />)}
 									</div>
 								)}
 							</>
 						)}
-						{currentEntry && <HarnessUnroutedNotes accounts={accounts} unrouted={{ loading: [], unknown: [], without: unroutedAccounts(lists, currentEntry, account?.id ?? null).without }} />}
+						{currentEntry && <HarnessUnroutedNotes accounts={accounts} unrouted={{ loading: [], unknown: [], without: unroutedAccounts(lists, currentEntry, account?.id ?? null).without }} model={{ label: currentEntry.label, provider: currentEntry.option.provider }} onSignIn={signIn.open} />}
 						{choice && (
 							<>
 						{next && levels.length > 1 && (
@@ -476,6 +479,7 @@ function HarnessSettingsChip({ mode, foreignCode, onMode, account, choice, lists
 					</div>
 				)}
 			</div>
+			{signIn.modal}
 			{chat && rolesOpen && (
 				<SubagentRolesModal
 					{...chat}

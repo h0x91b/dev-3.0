@@ -75,7 +75,7 @@ async function host(root: string, scenario: Scenario, phase: string) {
 	const ended = Promise.withResolvers<string>();
 	const deps: ConversationDeps = {
 		dev3Home,
-		harnessAccounts: async () => ({ accounts: [{ id: task.accountId, label: "Contract", email: null, signedIn: true }], activeId: null }),
+		harnessAccounts: async () => ({ accounts: [{ id: task.accountId, label: "Contract", signedIn: true }], activeId: null }),
 		defaultModel: () => model,
 		account: async (id) => ({ id, agentDir }),
 		worker: () => worker.isAlive ? worker : (worker = newWorker()),

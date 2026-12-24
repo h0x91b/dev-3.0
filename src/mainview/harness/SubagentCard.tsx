@@ -1,3 +1,4 @@
+import { StoredAccountName } from "./HarnessAccountName";
 import { HarnessIcon } from "./HarnessIcon";
 import { Fragment, memo, useCallback, useContext, useEffect, useId, useState } from "react";
 import { ToolAbortRunContext } from "./AbortToolButton";
@@ -263,7 +264,7 @@ function SubagentFacts({ view }: { view: SubagentView }) {
 	const rows: [TranslationKey, React.ReactNode][] = [["subagentRoles.detailRole", t(ROLE_NAME[role])]];
 	if (model) rows.push(["subagentRoles.detailModel", <>{modelName}{modelName !== model && <span className="text-fg-3"> ({model})</span>}</>]);
 	if (route) {
-		rows.push(["subagentRoles.detailAccount", <><span className="streamer-private">{route.accountLabel}</span>{route.auto && ` · ${t("subagentRoles.auto")}`}{route.from === "attempt" && <span className="text-fg-3"> · {t("subagentRoles.detailAttempt")}</span>}</>]);
+		rows.push(["subagentRoles.detailAccount", <><StoredAccountName accountId={route.accountId} stored={route.accountLabel} provider={route.model.provider} />{route.auto && ` · ${t("subagentRoles.auto")}`}{route.from === "attempt" && <span className="text-fg-3"> · {t("subagentRoles.detailAttempt")}</span>}</>]);
 		rows.push(["harness.effort", route.thinkingLevel ? t(effortLabelKey(route.thinkingLevel)) : t("harness.effortDefault")]);
 	}
 	if (usage && durationMs !== undefined) rows.push(["subagentRoles.detailUsage", <UsageLine usage={usage} durationMs={durationMs} />]);

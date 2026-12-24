@@ -96,13 +96,13 @@ describe("data race-safe mutators", () => {
 		writeFileSync(join(dev3Home, "data", "tmp-race-test-project", "tasks.json"), JSON.stringify([task], null, 2));
 
 		const results = await Promise.all([
-			data.updateTaskWith(project, task.id, async (currentTask) => ({
+			data.updateTaskWith(project, task.id, (currentTask) => ({
 				updates: {
 					notes: [...(currentTask.notes ?? []), { id: "note-1", content: "One", source: "user", createdAt: "2026-04-15T00:00:01.000Z", updatedAt: "2026-04-15T00:00:01.000Z" }],
 				},
 				result: undefined,
 			})),
-			data.updateTaskWith(project, task.id, async (currentTask) => ({
+			data.updateTaskWith(project, task.id, (currentTask) => ({
 				updates: {
 					notes: [...(currentTask.notes ?? []), { id: "note-2", content: "Two", source: "ai", createdAt: "2026-04-15T00:00:02.000Z", updatedAt: "2026-04-15T00:00:02.000Z" }],
 				},
