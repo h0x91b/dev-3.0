@@ -11,6 +11,8 @@ vi.mock("bun:ffi", () => ({ dlopen: vi.fn(), FFIType: {} }));
 vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../paths", async (original) => ({ ...(await original<object>()), DEV3_HOME: TEST_HOME, OPS_DIR: `${TEST_HOME}/ops` }));
 // The real lock, given up after 40 ms instead of 15 s.
+// Runs twenty times faster, like every long timer here.
+vi.mock("../file-lock-limits", async (original) => ({ ...(await original<object>()), LOCK_PATIENCE_MS: 1_000 }));
 vi.mock("../file-lock", async (original) => {
 	const real = await original<typeof import("../file-lock")>();
 	return { ...real, withFileLock: <T>(file: string, fn: () => Promise<T>) => real.withFileLock(file, fn, { timeout: 40, retries: 0, staleThreshold: 60_000 }) };

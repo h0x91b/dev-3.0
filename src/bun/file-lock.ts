@@ -1,20 +1,13 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { LOCK_RETRIES, LOCK_TIMEOUT_MS } from "./file-lock-limits";
 import { createLogger } from "./logger";
 
 const log = createLogger("file-lock");
 
-const DEFAULT_TIMEOUT = 5000;
 const DEFAULT_STALE_THRESHOLD = 10000;
 const INITIAL_RETRY_DELAY = 5;
 const MAX_RETRY_DELAY = 50;
-// Extra acquisition attempts after a timeout. Under real contention (several
-// agents, pollers and CLI mutators on one tasks.json) a single 5s window is
-// occasionally lost, and the caller sees a hard failure for a purely transient
-// queue. Retrying keeps the per-attempt deadline short, so a genuinely stuck
-// holder still fails fast-ish and is visible as a warning per attempt — which
-// simply raising the timeout would hide.
-const DEFAULT_RETRIES = 2;
 
 export class FileLockTimeoutError extends Error {
 	constructor(lockPath: string, timeout: number, attempts = 1) {
@@ -49,9 +42,9 @@ export async function withFileLock<T>(
 	fn: () => Promise<T>,
 	options?: FileLockOptions,
 ): Promise<T> {
-	const timeout = options?.timeout ?? DEFAULT_TIMEOUT;
+	const timeout = options?.timeout ?? LOCK_TIMEOUT_MS;
 	const staleThreshold = options?.staleThreshold ?? DEFAULT_STALE_THRESHOLD;
-	const retries = Math.max(0, options?.retries ?? DEFAULT_RETRIES);
+	const retries = Math.max(0, options?.retries ?? LOCK_RETRIES);
 	const lockDir = filePath + ".lock";
 
 	for (let attempt = 0; ; attempt++) {

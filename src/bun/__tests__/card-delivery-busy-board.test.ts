@@ -9,7 +9,8 @@ const TEST_HOME = vi.hoisted(() => `${process.env.DEV3_TEST_ROOT}/card-delivery`
 vi.mock("electrobun/bun", () => ({ Utils: {}, PATHS: {}, Updater: {}, BrowserWindow: class {}, default: {} }));
 vi.mock("../logger", () => ({ createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }));
 vi.mock("../paths", async (original) => ({ ...(await original<object>()), DEV3_HOME: TEST_HOME, OPS_DIR: `${TEST_HOME}/ops` }));
-// The real lock, given up after 40 ms instead of 15 s.
+// The real lock and the queue for it, both given up after 40 ms instead of 15 s.
+vi.mock("../file-lock-limits", async (original) => ({ ...(await original<object>()), LOCK_PATIENCE_MS: 40 }));
 vi.mock("../file-lock", async (original) => {
 	const real = await original<typeof import("../file-lock")>();
 	return { ...real, withFileLock: <T>(file: string, fn: () => Promise<T>) => real.withFileLock(file, fn, { timeout: 40, retries: 0, staleThreshold: 60_000 }) };
