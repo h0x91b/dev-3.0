@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { countModel } from "../context-tokens";
-import { DIGGING_THRESHOLD, delegationDue, diggingOf, readsOnly } from "../delegation";
+import { delegationDue, diggingOf, diggingThreshold, LARGE_CHAT, largeChatDue, readsOnly } from "../delegation";
 import { STAMP_ENTRY_TYPE, stampOf } from "../meter";
 
 type Entry = Parameters<typeof diggingOf>[0][number];
@@ -34,8 +34,16 @@ describe("this turn's digging", () => {
 		expect(dig(stamp("H"), reply("read", {}, "error"), stamp("H"), reply("read"), stamp())).toMatchObject({ hinted: true });
 	});
 
-	it("is due at the threshold, once, and never after a subagent", () => {
-		const at = { tokens: DIGGING_THRESHOLD, delegated: false, hinted: false };
-		expect([at, { ...at, tokens: DIGGING_THRESHOLD - 1 }, { ...at, delegated: true }, { ...at, hinted: true }].map(delegationDue)).toEqual([true, false, false, false]);
+	it.each([[LARGE_CHAT - 1, 20_000], [LARGE_CHAT, 10_000]])("in a chat of %i tokens is due at %i, once, and never after a subagent", (chat, threshold) => {
+		expect(diggingThreshold(chat)).toBe(threshold);
+		const at = { tokens: threshold, delegated: false, hinted: false, answered: true };
+		expect([at, { ...at, tokens: threshold - 1 }, { ...at, delegated: true }, { ...at, hinted: true }].map((digging) => delegationDue(digging, chat))).toEqual([true, false, false, false]);
+	});
+
+	it("opens a turn of a large chat until its first call is answered", () => {
+		const start = dig(stamp(undefined, 5), reply("read"), result());
+		expect([largeChatDue(start, LARGE_CHAT - 1), largeChatDue(start, LARGE_CHAT)]).toEqual([false, true]);
+		expect(largeChatDue(dig(stamp(), reply("read", {}, "error")), LARGE_CHAT)).toBe(true);
+		expect(largeChatDue(dig(stamp(), reply("read")), LARGE_CHAT)).toBe(false);
 	});
 });

@@ -1973,7 +1973,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		type Step = { calls: { name: string; args: unknown }[] } | { text: string } | { status: number };
 		let script: Step[] = [];
 		const provider = startFakeOpenAI({ bashReply: async () => script.shift() ?? { text: "UNSCRIPTED" } });
-		writeFileSync(join(agentDir, "models.json"), fakeModelsJson(provider.baseUrl));
+		const models = JSON.parse(fakeModelsJson(provider.baseUrl));
+		// Room for a large chat: nothing is compacted on the way.
+		for (const model of models.providers.fake.models) model.contextWindow = 1_000_000;
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
 		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ retry: { baseDelayMs: 1 } }));
 		writeFileSync(join(worktree, "dig.txt"), "one two three four five six seven eight nine ten\n".repeat(900));
 		const read: Step = { calls: [{ name: "read", args: { path: "dig.txt" } }] };
@@ -1996,9 +1999,18 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		await turn("delegated", [child, read, read, read, done]);
 		await turn("retried", [read, read, read, { status: 503 }, read, done]);
 		await turn("child", [read, read, read, done], { subagent: { role: "worker" } });
+		const large = "word ".repeat(150_000);
+		await turn("large", [{ text: "Noted." }], { prompt: large });
+		await turn("large", [read, read, read, done]);
+		await turn("retried-large", [{ status: 503 }, read, done], { prompt: large });
+		await turn("large-delegated", [child, read, read, read, done], { prompt: large });
+		await turn("large-child", [read, read, done], { prompt: large, subagent: { role: "worker" } });
+		const from = provider.requests.length;
+		await observe(worker, request({ sessionId: "large", prompt: "/compact", compact: {} }));
+		const compaction = provider.requests.slice(from).map((r) => JSON.stringify([r.meters, r.raw]));
 		await worker.terminate();
 		provider.stop();
-		return { turns, shown: JSON.stringify((await readHarnessTranscript(sessionDir, "digs")).messages) };
+		return { turns, compaction, shown: JSON.stringify((await readHarnessTranscript(sessionDir, "digs")).messages) };
 	},
 
 	/** H10a: the model lists its context, replaces an old tool result, is refused a stacked edit, then drops a whole exchange. */

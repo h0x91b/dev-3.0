@@ -708,9 +708,11 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 
 	describe("handing the digging to a subagent", () => {
 		type Turn = { outcome: string; left: number; lines: string[]; raw: string[][]; system: string; schema: string };
-		const out = () => output<{ turns: Record<string, Turn[]>; shown: string }>("delegation-hint");
+		const out = () => output<{ turns: Record<string, Turn[]>; compaction: string[]; shown: string }>("delegation-hint");
 		/** Per call of a turn: whether its own line carries the hint. */
 		const hinted = (chat: string, turn = 0) => out().turns[chat][turn].lines.map((line) => /searches and reads put ~\d\d\.\dk tokens here this turn: .*hand the rest to a subagent/.test(line));
+		const START = "this chat is large and all of it is sent again with every call: searches, log digging and audits go to a subagent before you start";
+		const opened = (chat: string, turn = 0) => out().turns[chat][turn].lines.map((line) => line.includes(START));
 
 		it("hints once a turn, on the first call past the threshold, and again in the next turn", () => {
 			expect(hinted("digs")).toEqual([false, false, false, true, false]);
@@ -723,6 +725,22 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			expect(out().turns.digs[0].schema).toContain('"name":"subagent"');
 		});
 
+		it("starts each turn of a large chat with one phrase, on its first answered call, and hints there after half as much", () => {
+			expect(opened("large")).toEqual([true]);
+			expect(opened("large", 1)).toEqual([true, false, false, false]);
+			expect(hinted("large", 1)).toEqual([false, false, true, false]);
+			expect(opened("retried-large")).toEqual([true, true, false]);
+			expect(opened("large-delegated")).toEqual([true, false, false, false, false]);
+			expect(hinted("large-delegated")).toEqual([false, false, false, false, false]);
+		});
+
+		it("has no such phrase in a small chat, a large subagent or a compaction", () => {
+			for (const chat of ["digs", "below", "retried", "large-child"]) expect([chat, ...new Set(opened(chat))]).toEqual([chat, false]);
+			expect(hinted("large-child")).toEqual([false, false, false]);
+			expect(out().compaction.length).toBeGreaterThan(0);
+			for (const sent of out().compaction) expect(sent).not.toContain("this chat is large");
+		});
+
 		it("says it again to a retried call, whose failed line is gone", () => {
 			expect(hinted("retried")).toEqual([false, false, false, true, true, false]);
 		});
@@ -732,7 +750,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 				for (const turn of turns) expect([chat, turn.outcome, turn.left]).toEqual([chat, "settled", 0]);
 				const calls = turns.flatMap((turn) => turn.raw);
 				calls.slice(1).forEach((raw, index) => {
-					const before = chat === "retried" ? calls[index].slice(0, -1) : calls[index];
+					const before = chat.startsWith("retried") ? calls[index].slice(0, -1) : calls[index];
 					expect(raw.slice(0, before.length)).toEqual(before);
 				});
 			}
@@ -741,11 +759,11 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 
 		it("tells the agent when to delegate and that a scout has no shell, and a subagent neither", () => {
 			const [{ system, schema }] = out().turns.digs;
-			expect(system).toContain("If you need only the conclusion, and finding it takes more than two or three searches or reads, give it to a subagent before you start");
-			expect(system).toContain("Do it yourself when one command answers it, or when you will edit the files you read.");
+			expect(system).toContain("When you need only the conclusion and the output on the way to it will probably pass about 10k tokens, give the work to a subagent before your first search: an audit or inventory of many files, digging in logs or transcripts, tracing something across a codebase, reading several long reports, checking many PRs or tasks.");
+			expect(system).toContain("Do it yourself when one command answers it, or when you will edit those files.");
 			expect(system).toContain("it sees none of this conversation");
 			expect(schema).toContain("A scout has no shell: it only reads and searches files.");
-			expect(out().turns.child[0].system).not.toContain("give it to a subagent");
+			expect(out().turns.child[0].system).not.toContain("give the work to a subagent");
 		});
 	});
 

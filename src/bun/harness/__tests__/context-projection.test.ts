@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { type CallMade, countCall, measuredScales, type ProjectionEntry, standsTo, unseenEdits } from "../context-projection";
+import { type CallMade, chatTokens, countCall, measuredScales, type ProjectionEntry, standsTo, unseenEdits } from "../context-projection";
 import { type CountedMessage, countModel, countRequest, messageKey, textTokens } from "../context-tokens";
 
 const MODEL = countModel("gpt-5.6");
@@ -112,6 +112,18 @@ describe("what the context holds right after an edit", () => {
 		const self = filled().edit("r1", "read").reply("a4", { usage: false }).result("ok", "r4");
 		const now = self.now() as { tokens: number; margin: number };
 		expect(Math.abs(now.tokens - self.truth())).toBeLessThanOrEqual(now.margin);
+	});
+});
+
+describe("how big the chat is as a call goes out", () => {
+	it("is the provider's last reading where dev3 counts less, and dev3's count or its projection where that is newer", () => {
+		const { branch } = filled();
+		const [reading] = branch.flatMap((entry) => (entry.message?.role === "assistant" ? [Number(entry.message.usage?.totalTokens)] : [])).slice(-1);
+		expect(reading).toBeGreaterThan(1_000);
+		expect(chatTokens(branch, { size: 10 })).toBe(reading);
+		expect(chatTokens(branch, { size: reading + 5 })).toBe(reading + 5);
+		expect(chatTokens(branch, { size: reading + 5, now: { tokens: 7, margin: 0 } })).toBe(7);
+		expect(chatTokens([], { size: 10 })).toBe(10);
 	});
 });
 

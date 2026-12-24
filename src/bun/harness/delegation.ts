@@ -1,14 +1,16 @@
 /**
- * When the meter line says to hand the digging to a subagent: once a turn, after searches and reads put this much into
- * the conversation and no subagent was started. Read from the session's branch, so a restart or a compaction keeps it;
- * the words go into the call's stamp, so a sent line never changes.
- * decisions/2026/12/24/delegate-digging-to-subagents.md
+ * When the meter line says to hand the digging to a subagent: at the start of a turn in a large chat, and once a turn
+ * after searches and reads put enough into the conversation while no subagent was started. Read from the session's
+ * branch, so a restart or a compaction keeps it; the words go into the call's stamp, so a sent line never changes.
+ * decisions/2026/12/24/delegate-before-the-dig-in-large-chats.md
  */
 import { type CountedMessage, type CountModel, messageParts } from "./context-tokens";
 import { SUBAGENT_TOOL } from "./protocol";
 
-/** Tokens of search and read results in one turn. A guess to be tuned. */
-export const DIGGING_THRESHOLD = 20_000;
+/** A context this big costs more to send again, even cached, than a whole subagent costs to start. */
+export const LARGE_CHAT = 150_000;
+/** Tokens of search and read results in one turn before the hint; in a large chat, what a subagent's start, brief and answer cost. */
+export const diggingThreshold = (chatTokens: number): number => (chatTokens >= LARGE_CHAT ? 10_000 : 20_000);
 
 const READING_TOOLS: ReadonlySet<string> = new Set(["read", "grep", "find", "ls"]);
 const READING_PROGRAMS: ReadonlySet<string> = new Set(
@@ -56,11 +58,13 @@ export interface Digging {
 	delegated: boolean;
 	/** The hint went out with a call that was answered; one that failed took its line with it. */
 	hinted: boolean;
+	/** The turn has a reply already: this is not its start. */
+	answered: boolean;
 }
 
 /** `turnAt` names the turn, as its stamps do. */
 export function diggingOf(branch: readonly Entry[], turnAt: number, stampOf: StampReader, model: CountModel): Digging {
-	const digging: Digging = { tokens: 0, delegated: false, hinted: false };
+	const digging: Digging = { tokens: 0, delegated: false, hinted: false, answered: false };
 	const start = branch.findIndex((entry) => stampOf(entry)?.turnAt === turnAt);
 	if (start < 0) return digging;
 	const reading = new Set<string>();
@@ -71,7 +75,10 @@ export function diggingOf(branch: readonly Entry[], turnAt: number, stampOf: Sta
 		const { message } = entry;
 		if (entry.type !== "message" || !message) continue;
 		if (message.role === "assistant") {
-			if (message.stopReason !== "error") digging.hinted ||= hint;
+			if (message.stopReason !== "error") {
+				digging.answered = true;
+				digging.hinted ||= hint;
+			}
 			hint = false;
 			for (const call of Array.isArray(message.content) ? (message.content as Call[]) : []) {
 				if (call.type !== "toolCall") continue;
@@ -87,7 +94,12 @@ export function diggingOf(branch: readonly Entry[], turnAt: number, stampOf: Sta
 	return digging;
 }
 
-export const delegationDue = ({ tokens, delegated, hinted }: Digging): boolean => tokens >= DIGGING_THRESHOLD && !delegated && !hinted;
+export const delegationDue = ({ tokens, delegated, hinted }: Digging, chatTokens: number): boolean => tokens >= diggingThreshold(chatTokens) && !delegated && !hinted;
+
+export const largeChatDue = ({ answered }: Digging, chatTokens: number): boolean => chatTokens >= LARGE_CHAT && !answered;
+
+export const LARGE_CHAT_WORDS =
+	"this chat is large and all of it is sent again with every call: searches, log digging and audits go to a subagent before you start, unless one command answers it";
 
 export const delegationHint = (size: string): string =>
 	`searches and reads put ~${size} tokens here this turn: if more digging is left and you need only its conclusion, hand the rest to a subagent`;
