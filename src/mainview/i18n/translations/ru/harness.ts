@@ -262,6 +262,7 @@ const harness = {
 	"harness.limitWhyDev3": "Провайдер не называет максимум, поэтому действует предел dev3.",
 	"harness.limitWhyRefused": "Запросы больше провайдер отклонил.",
 	"harness.limitWhyPi": "В настройках pi этого аккаунта запас больше (reserveTokens), поэтому сжатие раньше.",
+	"harness.limitsFromAccount": "Из настроек этого аккаунта.",
 	"harness.limitsPiOff": "В настройках pi этого аккаунта автосжатие выключено: «Сжатие при» здесь не действует.",
 	"harness.limitsPiDecides": "Сейчас настройки pi этого аккаунта (reserveTokens) сжимают при {tokens}. После применения лимитов они смогут только ускорить сжатие.",
 	"harness.limitsOwn": "Только в этом чате",

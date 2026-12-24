@@ -50,6 +50,16 @@ describe("standard numbers", () => {
 	});
 });
 
+it("tells whether percents the user saved decide a model's numbers", () => {
+	const saved = (setting: object, key: string, window: number) => modelContext(setting, key, { window, chatgptAstra: false, pi: NO_PI }).saved;
+	const account = { soft: 0.7, hard: 0.9 };
+	const [CLAUDE, WIDE_ASTRA] = ["anthropic/claude-opus-5-6", "openrouter/openai/gpt-astra"];
+	expect([saved({}, CLAUDE, 1_000_000), saved({ models: { "openai/x": account } }, CLAUDE, 1_000_000)]).toEqual([undefined, undefined]);
+	expect([saved(account, CLAUDE, 1_000_000), saved(account, "openai/x", 272_000), saved({ models: { [CLAUDE]: account } }, CLAUDE, 1_000_000)]).toEqual([true, true, true]);
+	// GPT Astra's token limits replace the account's percents, so nothing saved acts there.
+	expect(saved(account, WIDE_ASTRA, 1_050_000)).toBeUndefined();
+});
+
 describe("budgetOnModel", () => {
 	it("leaves a set that fits untouched", () => {
 		expect(budgetOnModel(SET, astra())).toEqual({ ...SET, compactAt: 400_000, adjusted: {} });

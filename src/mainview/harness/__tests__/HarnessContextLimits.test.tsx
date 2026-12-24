@@ -119,6 +119,23 @@ describe("on Claude with a 1M window", () => {
 		}
 	});
 
+	it("says the numbers come from the account's saved percents after a reset, with the way there, and only then", async () => {
+		const opened = vi.fn();
+		window.addEventListener("dev3:openSettingsSection", opened);
+		const context = modelContext({ soft: 0.7, hard: 0.9 }, "anthropic/claude-opus-5-6", { window: 1_000_000, chatgptAstra: false, pi: NO_PI });
+		const { user } = await openEditor({ budgets: { shared: SHARED, chat: null }, context });
+		expect(screen.queryByTestId("harness-limits-saved")).toBeNull();
+		await user.click(reset());
+		expect(await screen.findByTestId("harness-limits-saved")).toHaveTextContent("From this account's settings. Open Settings → Accounts");
+		expect(numbers()).toEqual(["350,000", "700,000", "900,000", "1,000,000"]);
+		await user.click(screen.getByRole("button", { name: "Open Settings → Accounts" }));
+		expect((opened.mock.calls[0][0] as CustomEvent).detail).toEqual({ section: "accounts" });
+		window.removeEventListener("dev3:openSettingsSection", opened);
+		cleanup();
+		await openEditor({ context: OPUS });
+		expect(screen.queryByTestId("harness-limits-saved")).toBeNull();
+	});
+
 	it("follows a model switch while nothing is saved, and keeps saved limits through one", async () => {
 		const { rerender } = render(<Chip context={HAIKU} />);
 		await userEvent.click(screen.getByTestId("harness-settings-chip"));

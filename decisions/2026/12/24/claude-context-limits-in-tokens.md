@@ -15,7 +15,7 @@ The user set absolute defaults for Claude in dev3 Agent, on every provider that 
 
 ## Risks
 
-- With percents saved in Settings, Reset in the chat's popover gives those percents, not the four numbers: it clears token limits only. Reset in Settings clears the percents.
+- With percents saved in Settings, Reset in the chat's popover gives those percents, not the four numbers: it clears token limits only. The popover says so then ("From this account's settings") and links to Settings → Accounts. Reset in Settings clears the percents.
 - An open chat above 550,000 starts a cleanup with its next message, and one at 600,000 or more is compacted first.
 - 0.55 + 0.05 is 0.6000000000000001 in floating point, so the 5-point gap moved the limit and 600,000 did not compact. `contextLimits` now allows for that; the `claude-limits` scenario fails without it.
 - Tested on a fake Anthropic API with a key and with a subscription token. Bedrock shares the code after model lookup and was checked by model id only.

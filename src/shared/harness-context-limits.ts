@@ -165,6 +165,12 @@ export function limitsForModel(setting: HarnessContextLimitsSetting | null | und
 	return { ...limits, ...(target !== null ? { target } : {}), ...(atHard ? { atHard } : {}) };
 }
 
+/** Whether percents the user saved decide any of a model's limits: its own override, or the account's where no family replaces them. */
+export function limitsSaved(setting: HarnessContextLimitsSetting | null | undefined, modelKey: string, contextWindow: number, chatgptAstra = false): boolean {
+	const has = (limits: Partial<HarnessContextLimits> | null | undefined) => limits?.soft !== undefined || limits?.hard !== undefined;
+	return has(setting?.models?.[modelKey]) || (has(setting) && !modelFamily(modelKey, contextWindow, chatgptAstra, setting));
+}
+
 const finiteOrNothing = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
 
 function pickLimits(value: unknown): Partial<HarnessContextLimits> {
