@@ -56,7 +56,7 @@ interface LayerProps {
 	projectId: string;
 	taskId: string;
 	discussions: readonly HarnessDiscussion[];
-	/** Ids of the stored messages on screen, joined: threads on others wait until theirs come back. */
+	/** Ids of the stored messages on screen, joined, the running turn's after `live`: threads on others wait until theirs come back. */
 	shown: string;
 	draft: HarnessDiscussionAnchor | null;
 	writable: boolean;
@@ -393,6 +393,8 @@ interface UseDiscussionsOptions {
 	taskId: string;
 	discussions: readonly HarnessDiscussion[] | undefined;
 	messages: readonly HarnessTranscriptMessage[];
+	/** Messages of the running turn that are stored already and still show as its live rows. */
+	liveEntries: readonly (string | undefined)[] | undefined;
 	/** The chat takes messages: awake, and this dev3 may write to it. */
 	writable: boolean;
 	/** The conversation was read: its threads are known. */
@@ -414,7 +416,7 @@ interface UseDiscussionsOptions {
  * Discussions beside a reply's text (bible §12.3): the user selects words in a reply, asks about them, and the agent
  * answers there. The host owns every thread; this places them and sends what the user writes.
  */
-export function useDiscussions({ projectId, taskId, discussions: known, messages, writable, loaded, scrollRef, textScale, hold, settle, reload, reveal, announce, composerInput }: UseDiscussionsOptions): { layer: ReactNode; start: ((range: Range, excerpt: string) => void) | undefined; show: (discussionId: string) => void; /** The parts whose thread is still there: a removed one leaves no trace. */ standing: (parts: readonly HarnessDiscussionPart[]) => HarnessDiscussionPart[] } {
+export function useDiscussions({ projectId, taskId, discussions: known, messages, liveEntries, writable, loaded, scrollRef, textScale, hold, settle, reload, reveal, announce, composerInput }: UseDiscussionsOptions): { layer: ReactNode; start: ((range: Range, excerpt: string) => void) | undefined; show: (discussionId: string) => void; /** The parts whose thread is still there: a removed one leaves no trace. */ standing: (parts: readonly HarnessDiscussionPart[]) => HarnessDiscussionPart[] } {
 	const t = useT();
 	const discussions = known ?? NONE;
 	const [draft, setDraft] = useState<HarnessDiscussionAnchor | null>(() => newDiscussionOf(taskId)?.anchor ?? null);
@@ -423,7 +425,8 @@ export function useDiscussions({ projectId, taskId, discussions: known, messages
 	const arrived = sending !== null && draft !== null && discussions.some((each) => each.anchor.entryId === draft.entryId && each.anchor.nth === draft.nth && each.anchor.quote === draft.quote && each.messages[0]?.text === sending);
 	const [revision, setRevision] = useState(0);
 	const [focus, setFocus] = useState<{ id: string; asked: number } | null>(null);
-	const shown = useMemo(() => messages.map((message) => message.id).join(" "), [messages]);
+	// A live row that becomes the stored one changes this too: its words are then looked up in the new row.
+	const shown = useMemo(() => [...messages.map((message) => message.id), ...(liveEntries ?? []).flatMap((id) => (id ? [`live ${id}`] : []))].join(" "), [messages, liveEntries]);
 	const list = useRef(discussions);
 	list.current = discussions;
 	const bring = useCallback((id: string) => setFocus((current) => ({ id, asked: (current?.asked ?? 0) + 1 })), []);

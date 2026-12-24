@@ -261,6 +261,8 @@ export interface HarnessSteer {
 
 /** The event a turn emits when pi took steer `steerId` into its conversation, just before that user message's own events. */
 export const STEER_DELIVERED = "steer_delivered";
+/** pi wrote the assistant message that just ended to its session, as entry `entryId`. */
+export const MESSAGE_STORED = "message_stored";
 /** The host's own events: the worker of this turn has sent nothing for `silentMs`, and it sends again. */
 export const WORKER_SILENT = "dev3_worker_silent";
 export const WORKER_ANSWERS = "dev3_worker_answers";

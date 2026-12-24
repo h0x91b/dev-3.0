@@ -6397,6 +6397,84 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return { pushes, after, sessionHeaderVersion: session ? readSessionHeaderVersion(session) : null };
 	},
 
+	/**
+	 * A discussion opened while a turn still runs: two replies said, the second one's tool at work. The reply is named to the
+	 * view at once, the question reaches the agent at its next step, and the anchor holds after the end, a compaction and a restart.
+	 */
+	async "discuss-running-turn"() {
+		setOwnHarnessEnabled(true);
+		type Step = string | { say?: string; calls: { name: string; args: unknown }[] };
+		const steps: Step[] = [];
+		const own = startFakeOpenAI({
+			bashReply: async (n) => {
+				const step = own.requests[n - 1].tools.length === 0 ? "SUMMARY" : (steps.shift() ?? "ok");
+				return typeof step === "string" ? { text: step } : step;
+			},
+		});
+		const accountDir = join(workDir, "discuss-agent");
+		mkdirSync(accountDir, { recursive: true });
+		writeFileSync(join(accountDir, "models.json"), fakeModelsJson(own.baseUrl));
+		writeFileSync(join(accountDir, "auth.json"), "{}");
+		// pi keeps 20k recent tokens by default, which would leave this short history nothing to compact.
+		writeFileSync(join(accountDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		const dev3Home = join(workDir, "discuss-home");
+		const project = { id: "p-discuss", path: join(workDir, "discuss-project") };
+		const task = { id: "t-discuss", worktreePath: worktree, accountId: "contract" };
+		const pushes: HarnessConversationEvent[] = [];
+		const workers: HarnessAccountWorker[] = [];
+		/** A dev3 of its own: a second one is the first after a restart. */
+		const boot = () => {
+			const worker = spawnWorker({}, {}, undefined, WORKER_PATH, accountDir);
+			workers.push(worker);
+			return new HarnessConversations({
+				saveAccount: async () => {},
+				dev3Home,
+				harnessAccounts: async () => ({ accounts: [{ id: "contract", label: "Contract", email: null, signedIn: true }], activeId: null }),
+				defaultModel: () => ({ provider: "fake", id: "fake-bash" }),
+				account: async (id) => ({ id, agentDir: accountDir }),
+				worker: () => worker,
+				push: (event) => pushes.push(event),
+				bundledPiVersion: () => chunkPiVersion(chunkPath),
+				turnStatus: async () => {},
+				reconcile: async () => {},
+				liveTask: async () => task,
+			});
+		};
+		const gate = join(workDir, "discuss-gate");
+		const stored = () => pushes.flatMap((push) => (push.kind === "assistant-stored" ? [{ entryId: push.entryId, ended: push.ended }] : []));
+		const ended = () => pushes.filter((push) => push.kind === "turn-ended").length;
+		try {
+			let dev3 = boot();
+			steps.push(
+				{ say: "FIRST: a 30-second timeout", calls: [{ name: "bash", args: { command: "echo quick" } }] },
+				{ say: "SECOND: still working", calls: [{ name: "bash", args: { command: `while [ ! -f '${gate}' ]; do sleep 0.05; done; echo tool-finished` } }] },
+			);
+			await dev3.send(project, task, "Plan the client");
+			await waitFor(() => pushes.filter((push) => push.kind === "tool-started").length === 2 && stored().length === 2, "the second reply's tool");
+			const named = stored();
+			const midTurn = { requests: own.requests.length, ended: ended() };
+			const anchor = { entryId: named[0].entryId, quote: "30-second timeout", before: "", after: "", nth: 0 };
+			const { discussionId } = await dev3.discuss(project, task, { anchor, text: "Why 30?", messageId: crypto.randomUUID() });
+			const waiting = await dev3.conversation(project, task);
+			const interrupted = { requests: own.requests.length, ended: ended(), aborted: pushes.some((push) => push.kind === "tool-ended" && push.result.isError) };
+			steps.push({ calls: [{ name: "reply_in_discussion", args: { discussionId, text: "Peak latency", moreWork: true } }] }, "THIRD: done");
+			writeFileSync(gate, "");
+			await waitFor(() => ended() === 1, "the turn's end");
+			const settled = await dev3.conversation(project, task);
+			await dev3.compact(project, task, "");
+			await waitFor(() => ended() === 2, "the compaction");
+			const compacted = await dev3.conversation(project, task);
+			await Promise.all(workers.map((worker) => worker.terminate()));
+			dev3 = boot();
+			const restarted = await dev3.conversation(project, task);
+			return { named, midTurn, interrupted, waiting, settled, compacted, restarted, next: own.requests[2].raw, discussionId, kinds: pushes.map((push) => push.kind) };
+		} finally {
+			writeFileSync(gate, "");
+			await Promise.all(workers.map((worker) => worker.terminate()));
+			own.stop();
+		}
+	},
+
 	async "conversation-newer"() {
 		// H3b: a conversation a newer pi continued. The host says so before a send, and the worker refuses the send.
 		setOwnHarnessEnabled(true);

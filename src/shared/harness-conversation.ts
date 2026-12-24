@@ -994,6 +994,8 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		| { kind: "thinking-done"; durationMs: number }
 		/** One assistant message finished; the next delta starts a new one. */
 		| { kind: "assistant-done" }
+		/** The message that finished as the run's `ended`-th is stored as `entryId`: it can be named before the turn ends. */
+		| { kind: "assistant-stored"; entryId: string; ended: number }
 		/** `args` are clipped like a stored tool block's. */
 		| { kind: "tool-started"; toolCallId: string; name: string; args: Record<string, unknown> }
 		/** The end of the tool's output so far; each one replaces the last. */

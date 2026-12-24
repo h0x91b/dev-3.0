@@ -37,6 +37,8 @@ export interface HarnessLiveTurn {
 	/** Messages it had finished when `blocks` began, and where in `blocks` each one finished since ended. */
 	base?: number;
 	ends?: number[];
+	/** The stored id of each message in `ends`, once the host named it. */
+	entryIds?: (string | undefined)[];
 	/** The last text or thinking block is still arriving; a delta of its kind continues it. */
 	open: boolean;
 	/** When the host started it (`turn-started.at`); absent when the view opened onto it with its prompt stored (the ledger says then). */
@@ -64,6 +66,24 @@ export interface HarnessLiveSteer {
 export function addSteer(turn: HarnessLiveTurn, steer: Omit<HarnessLiveSteer, "after">): HarnessLiveTurn {
 	if (turn.steers?.some((known) => known.id === steer.id)) return turn;
 	return { ...turn, open: false, steers: [...(turn.steers ?? []), { ...steer, after: turn.blocks.length }] };
+}
+
+/** The run's `ended`-th finished message is stored as `entryId`. One this view read back as stored already needs no id here. */
+export function nameStored(turn: HarnessLiveTurn, entryId: string, ended: number): HarnessLiveTurn {
+	const at = ended - (turn.base ?? 0) - 1;
+	if (at < 0 || at >= (turn.ends?.length ?? 0) || turn.entryIds?.[at] === entryId) return turn;
+	const entryIds = [...(turn.entryIds ?? [])];
+	entryIds[at] = entryId;
+	return { ...turn, entryIds };
+}
+
+/** For each streamed block, the stored message it is part of; undefined while its message is not stored. */
+export function blockEntryIds({ blocks, ends = [], entryIds = [] }: Pick<HarnessLiveTurn, "blocks" | "ends" | "entryIds">): (string | undefined)[] {
+	let message = 0;
+	return blocks.map((_, index) => {
+		while (message < ends.length && ends[message] <= index) message++;
+		return message < ends.length ? entryIds[message] : undefined;
+	});
 }
 
 /** What the pushes said about one tool call: its running output, then its result. */
@@ -137,7 +157,7 @@ export interface TailRead {
  * finished messages as it announces them, so its count says which of the streamed blocks those are.
  */
 export function rebaseLive(turn: HarnessLiveTurn, { messages, runningEnded = 0 }: Pick<HarnessConversation, "messages" | "runningEnded">): HarnessLiveTurn {
-	const { ends = [], base = 0, startedAt, steers } = turn;
+	const { ends = [], entryIds, base = 0, startedAt, steers } = turn;
 	const stored = Math.max(0, Math.min(runningEnded - base, ends.length));
 	// Its prompt is stored before its first message: it can be there with none finished yet.
 	const prompted = stored > 0 || (startedAt !== undefined && messages.some((message) => message.role === "user" && !message.steered && message.at >= startedAt));
@@ -146,7 +166,7 @@ export function rebaseLive(turn: HarnessLiveTurn, { messages, runningEnded = 0 }
 	const has = (prompt: string, at: string) => messages.some((message) => message.role === "user" && message.at >= at && message.text === prompt);
 	const left = steers?.filter((steer) => steer.after > cut || (steer.after === cut && !has(steer.prompt, startedAt ?? ""))).map((steer) => ({ ...steer, after: steer.after - cut }));
 	const { parts: _parts, images: _images, steers: _steers, replaces: _replaces, ...kept } = turn;
-	return { ...kept, prompt: "", blocks: turn.blocks.slice(cut), ends: ends.slice(stored).map((end) => end - cut), base: base + stored, ...(left?.length ? { steers: left } : {}) };
+	return { ...kept, prompt: "", blocks: turn.blocks.slice(cut), ends: ends.slice(stored).map((end) => end - cut), ...(entryIds ? { entryIds: entryIds.slice(stored) } : {}), base: base + stored, ...(left?.length ? { steers: left } : {}) };
 }
 
 /** The tool overlay less the calls whose results are stored. */
@@ -412,6 +432,11 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 			if (event.kind === "tool-progress" || event.kind === "tool-ended") {
 				const update: HarnessToolLive = event.kind === "tool-progress" ? { tail: event.tail } : { result: event.result };
 				setTools((current) => ({ ...current, [event.toolCallId]: { ...current[event.toolCallId], ...update } }));
+				return;
+			}
+			if (event.kind === "assistant-stored") {
+				const { entryId, ended, runId } = event;
+				setLive((current) => (current && current.runId === runId ? nameStored(current, entryId, ended) : current));
 				return;
 			}
 			if (event.kind !== "assistant-delta" && event.kind !== "thinking-delta" && event.kind !== "thinking-done" && event.kind !== "assistant-done" && event.kind !== "tool-started") return;

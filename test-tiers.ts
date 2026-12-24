@@ -118,6 +118,7 @@ export const CI_ONLY_TESTS: Record<TestSuite, Record<string, CiOnlyEntry>> = {
 		"src/bun/harness/__tests__/in-memory/claude-default.test.ts": { basis: "ci", why: "4.6 s, 7 tests at 657 ms (macOS)" },
 		"src/bun/harness/__tests__/in-memory/claude-limits.test.ts": { basis: "ci", why: "4.1 s, 8 tests at 510 ms (macOS)" },
 		"src/bun/harness/__tests__/in-memory/context-budget.test.ts": { basis: "ci", why: "10.8 s, 6 tests at 1800 ms (macOS)" },
+		"src/bun/harness/__tests__/in-memory/discuss-running-turn.test.ts": { basis: "ci", why: "7.4 s, 5 tests at 1480 ms (macOS)" },
 		"src/bun/harness/__tests__/in-memory/provider-auth.test.ts": { basis: "ci", why: "4.9 s, 13 tests at 377 ms (macOS)" },
 		"src/bun/harness/__tests__/in-memory/skill-lifecycle.test.ts": { basis: "ci", why: "2.3 s, 11 tests at 209 ms (macOS)" },
 		"src/bun/harness/__tests__/in-memory/system-context.test.ts": { basis: "ci", why: "15.9 s, 11 tests at 1445 ms (macOS)" },

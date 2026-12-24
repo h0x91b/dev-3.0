@@ -369,6 +369,7 @@ const harness = {
 	"harness.chatTextCopiedMarkdown": "Copiado como Markdown",
 	"harness.chatTextComment": "Comentar en el chat",
 	"harness.chatTextDiscuss": "Debatir en el texto",
+	"harness.chatTextDiscussWaits": "Cuando el agente termine este mensaje",
 	"harness.discussionLabel": "Debate sobre «{quote}»",
 	"harness.discussionQuote": "«{quote}»",
 	"harness.discussionField": "Mensaje en este debate",
