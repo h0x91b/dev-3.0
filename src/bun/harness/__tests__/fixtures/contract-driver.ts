@@ -54,6 +54,7 @@ import { HarnessSignIns } from "../../sign-in";
 import { createHarnessAccountDir, defaultHarnessAccountsRoot, harnessAccountDefaultModel, harnessAccountDir, harnessComposerAccounts, listHarnessAccounts, registerHarnessAccount, removeHarnessAccount, setDefaultHarnessAccount } from "../../accounts";
 import { _setHarnessAutoDeps, isHarnessAccountRefused, noteHarnessAccountRefused, pickHarnessAutoAccount, releaseHarnessAutoReservation } from "../../auto-account";
 import { forgetUsageReadings, readUsageReadings, usageSink } from "../../usage-readings";
+import { RestartGate } from "../../../restart-gate";
 import { routeDev3Launch } from "../../../dev3-launch-accounts";
 import type { HarnessSignInState } from "../../../../shared/harness-accounts";
 import { FAKE_ABORT_LONG_COMMAND, BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_ASK_QUESTION, FAKE_BIG_FILE, FAKE_CHUNKS_FILE, FAKE_COMPACT_SLOW_INSTRUCTIONS, FAKE_IMAGE_REFUSAL, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
@@ -4363,6 +4364,15 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const running: HarnessAccountWorker[] = [];
 		/** Who does each subagent role, as Settings keep it. */
 		let roles: SubagentRoleChoices = {};
+		const gates: RestartGate[] = [];
+		/** A dev3 goes on in the background after a turn or an opened chat: past here none of them sends anything late. */
+		const quiet = async (): Promise<void> => {
+			const working = () => gates.some((gate) => gate.working() > 0);
+			for (let still = 0; still < 5; still = working() ? 0 : still + 1) {
+				await waitFor(() => !working(), "every dev3 to have nothing at work");
+				await Bun.sleep(10);
+			}
+		};
 		/** dev3 as it starts: its workers read the sign-ins afresh. */
 		const host = (subagentLimits?: ConversationDeps["subagentLimits"]) => {
 			const workers = new Map<string, HarnessAccountWorker>();
@@ -4386,7 +4396,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				shared: () => roles, saveShared: async () => {},
 				auto: { pick: pickHarnessAutoAccount, release: releaseHarnessAutoReservation, noteRefused: noteHarnessAccountRefused, isRefused: isHarnessAccountRefused },
 			});
+			const restartGate = new RestartGate();
+			gates.push(restartGate);
 			const conversations: HarnessConversations = new HarnessConversations({
+				restartGate,
 				dev3Home: join(workDir, "gone-home"),
 				subagentRoutes: {
 					chat: ({ taskId }, extensionSet) => {
@@ -4423,6 +4436,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const before = ended().length;
 			const refused = await act().then(() => null, (error: Error) => error.message);
 			if (refused === null) await waitFor(() => ended().length > before || cardErrors.length > 0, "a turn's end or its refusal");
+			await quiet();
 			const sent = [...claude.messages, ...chatgpt.requests].map(({ credential }) => paidBy(credential));
 			return sent.length ? sent : `nothing: ${refused ?? cardErrors[0] ?? (ended()[ended().length - 1] as { error?: string }).error}`;
 		};
@@ -4559,7 +4573,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				const runs = () => records().filter((record) => record.type === "run-end").length;
 				claude.messages.length = 0;
 				await on.send(project, chatTask, "PARENT");
-				await waitFor(() => runs() === 1, "the parent's end beside its children");
+				await waitFor(() => runs() === 1 && records().filter((record) => record.type === "subagent-routed").length === 2, "the parent's end beside its routed children");
 				// Its request is out: whatever is sent from here on is somebody else's.
 				await working.promise;
 				const queued = (await on.conversation(project, chatTask)).subagents?.active.map((child) => `${slot.name(child.label)}:${child.state}`).sort();
@@ -4576,9 +4590,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 					await waitFor(() => ends().length === 2, "the second child's end");
 				}
 				// The results wake the parent, which pays the same way or not at all.
-				await Bun.sleep(1_000);
+				await quiet();
 				const sent = claude.messages.slice(before).map(({ credential }) => paidBy(credential));
 				const view = await on.conversation(project, chatTask);
+				await quiet();
 				const kept = view.subagents?.results.map((part) => slot.name(part.subagent.label)).sort() ?? [];
 				signIn(id, ["claude", "acmeKey"]);
 				const woken = runs();
@@ -4586,7 +4601,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 					await host().send(project, chatTask, "go on");
 					await waitFor(() => runs() > woken, "the turn that brings the results");
 				}
+				await quiet();
 				const after = await host().conversation(project, chatTask);
+				await quiet();
 				claude.script = undefined;
 				return {
 					queued, sent: [...new Set(sent)], second: ends().filter((end) => slot.name(end.label) === "second").map((end) => ({ outcome: end.outcome, ...(end.error ? { error: end.error } : {}) }))[0],
@@ -4641,7 +4658,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				if (!midRun) swapNow();
 				release.resolve();
 				await waitFor(() => ends().length === 2, "both children's ends");
-				await Bun.sleep(1_000);
+				await quiet();
 				claude.script = undefined;
 				chatgpt.hold = undefined;
 				const sent = [...claude.messages, ...chatgpt.requests].map(({ credential }) => paidBy(credential));

@@ -2676,7 +2676,8 @@ describe("a model whose provider the account no longer has", () => {
 	});
 
 	it("stops a running chat, its restart and its retry until the sign-in is back; a pin says nothing of who paid at that provider", () => {
-		expect(gone().chats).toEqual({ first: ["claude"], next: signedOut("Claude"), restarted: signedOut("Claude"), retried: signedOut("Claude"), signedInAgain: ["claude"], keyOfTheSameProvider: ["claudeKey"] });
+		// The message its refused restart left in the queue goes right after the one sent, on the sign-in of that moment.
+		expect(gone().chats).toEqual({ first: ["claude"], next: signedOut("Claude"), restarted: signedOut("Claude"), retried: signedOut("Claude"), signedInAgain: ["claude"], keyOfTheSameProvider: ["claudeKey", "claudeKey"] });
 	});
 
 	it("keeps Auto on a subscription at every turn, even at the same provider, until the user picks the key by hand", () => {
