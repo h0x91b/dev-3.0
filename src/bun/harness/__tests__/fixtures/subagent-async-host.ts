@@ -284,8 +284,7 @@ const live: Record<string, () => Promise<unknown>> = {
 
 	/** Stops thrown at the moment children finish: each ends once, whoever won, and its result is told at most once. */
 	async race() {
-		const rounds: { ended: number; stored: string[]; outcomes: string[] }[] = [];
-		for (const [round, delay] of [0, 60, 110, 125, 140, 155, 200].entries()) {
+		return Promise.all([0, 60, 110, 125, 140, 155, 200].map(async (delay, round) => {
 			const name = `race-${round}`;
 			const it = chat(name, {
 				parent: (step) => (step === 0 ? spawn(name, ["a", "b", "c"]) : { text: "waiting" }),
@@ -301,12 +300,11 @@ const live: Record<string, () => Promise<unknown>> = {
 			await it.send("go on");
 			await it.idle(it.ends() + 1);
 			await until("told", () => it.stored().length === 3);
-			rounds.push({
+			return {
 				ended: it.records().filter((record) => record.type === "subagent-ended").length, stored: it.stored().map((each) => each.slice(0, 1)).sort(),
 				outcomes: it.records().flatMap((record) => (record.type === "subagent-ended" ? [record.details.outcome] : [])),
-			});
-		}
-		return rounds;
+			};
+		}));
 	},
 
 	/** Two chats of one task: neither hears the other's children, and stopping one leaves the other's at work. */
@@ -520,8 +518,9 @@ export async function runPhase(): Promise<unknown> {
 		await it.conversations.drain(project, it.task, { quiet: true });
 		result = { recovered, stored: it.stored(), childCalls: calls.filter((call) => call.who !== "parent").length, active: (await it.view()).subagents?.active.length ?? 0 };
 	} else {
-		const results: Record<string, unknown> = {};
-		for (const [name, run] of Object.entries(live)) if (phase === "live" || name === phase) results[name] = await run().catch((error) => { throw new Error(`${name}: ${String((error as Error)?.stack ?? error)}`); });
+		// Side by side: each is a chat of its own on the account's one worker, and mostly waits.
+		const asked = Object.entries(live).filter(([name]) => phase === "live" || name === phase);
+		const results = Object.fromEntries(await Promise.all(asked.map(async ([name, run]) => [name, await run().catch((error) => { throw new Error(`${name}: ${String((error as Error)?.stack ?? error)}`); })] as const)));
 		let stats = await worker.stats();
 		// Only JSC's collector is asked: in memory, under Node, the sessions stay reachable whatever dev3 does.
 		for (let attempt = 0; attempt < 20 && phase !== "live" && stats.liveSessions > 0; attempt++) {
