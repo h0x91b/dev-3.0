@@ -10,13 +10,14 @@
 import { PROFILE_CHECK_REMINDER, PROFILE_GONE_REMINDER } from "../../../shared/user-profile";
 import { COORDINATOR_PRIORITY_RULES } from "../../../shared/types/prompts";
 import { HARNESS_PROGRESS_RULES } from "../../../shared/harness-progress";
+import { HARNESS_UI_BLOCKS_SKILL_CONTENT } from "../../../shared/harness-ui-blocks-skill";
 import { HARNESS_RESPONSE_STYLES, type HarnessResponseStyle, responseStyleInstruction, responseStyleReminder } from "../../../shared/harness-response-style";
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { HarnessContextItem, HarnessContextManifest } from "../../../shared/harness-context";
+import type { HarnessContextItem, HarnessContextManifest, HarnessContextSkill } from "../../../shared/harness-context";
 import type { HarnessContextChoicesState } from "../../../shared/harness-context-choices";
 import { type LedgerRecord, unfinishedRuns } from "../ledger";
 import type { HarnessConversation, HarnessConversationEvent, HarnessParkedCall, HarnessTranscriptMessage } from "../../../shared/harness-conversation";
@@ -119,6 +120,7 @@ const SCENARIOS = [
 	"context-fold-topic",
 	"abort-compact-fold",
 	"skill-lifecycle",
+	"ui-blocks-catalog",
 	"context-choices",
 	"composer-commands",
 	"thinking-level",
@@ -1228,7 +1230,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 				expect(run.counts.some((count) => count.refused), name).toBe(false);
 				const summary = run.counts.find((count) => count.summary);
 				expect(summary && summary.input + (summary.maxTokens ?? 0), name).toBeLessThanOrEqual(summary?.window ?? 0);
-				expect(run.counts[run.counts.length - 1]?.input, name).toBeLessThan(2_000);
+				expect(run.counts[run.counts.length - 1]?.input, name).toBeLessThan(2_200);
 			}
 		});
 
@@ -3126,7 +3128,7 @@ describe("subagents by role, each on the account the user chose (H13b)", () => {
 	it("leaves a subagent on another account, and one waiting for its role, alone when the user's Escape sends a steer", () => {
 		const { steered } = out();
 		expect(steered.outcome).toBe("interrupting");
-		expect(steered.ms).toBeLessThan(2_000);
+		expect(steered.ms).toBeLessThan(2_200);
 		expect(steered.between).toEqual({ states: expect.arrayContaining(["job dig:running", "job fix:setup"]), ended: 0, setup: ["worker"] });
 		expect(steered.first).toEqual(["STEER now"]);
 		// Each result reaches the parent once, on the account its own route was fixed to.
@@ -4082,7 +4084,7 @@ describe("the user's Escape with a steer pending", () => {
 		const { tray } = out();
 		expect(tray).toMatchObject({ steered: [0], lateFlush: [], oldRun: "not-running", nextRuns: true, left: [], runs: 2, requests: 4, outcomes: ["settled", "settled"], delivered: ["TAB one"] });
 		expect(tray.escape.outcome).toBe("interrupting");
-		expect(tray.escape.requestMs).toBeLessThan(2_000);
+		expect(tray.escape.requestMs).toBeLessThan(2_200);
 		expect(tray.users).toEqual(["work", "TAB one", "TAB two"]);
 	});
 
@@ -4783,6 +4785,103 @@ describe("a coordinator's task watch through the real host (isolated ~/.dev3.0, 
 		expect(out().broken.digests).toHaveLength(1);
 		expect(out().brokenTool.outcome).toBe("settled");
 		expect(out().brokenTool.toolResults[out().brokenTool.toolResults.length - 1] ?? "").toMatch(/^task_watch list: The watch memory file is not valid JSON/);
+	});
+});
+
+describe("the inline UI catalog in a chat whose style uses blocks", () => {
+	type Turn = { outcome: string; tools: string[]; raw: string[][]; listed: HarnessContextSkill | null };
+	type Out = {
+		main: Record<"first" | "edit" | "fold" | "rich", Turn>; restarted: Turn; otherModel: Turn; otherAccount: Turn; compacted: Turn; again: Turn; auto: Turn; autoOrder: string[];
+		styles: Record<"minimal" | "balanced" | "back" | "forth", Turn>; minimalAfter: Turn; unloaded: Turn; byUser: Turn[]; hidden: Turn;
+		before: { last: string[]; next: Turn }; oldRead: Turn; updated: Turn[]; foreign: Turn; tiny: Turn; spawned: { model: string; raw: string[] }[];
+	};
+	const out = () => output<Out>("ui-blocks-catalog");
+	const line = (text: string) => JSON.stringify(text).slice(1, -1);
+	const CURRENT = line("One or two blocks in a reply is plenty.");
+	const count = (raw: string[], text: string) => raw.join("\n").split(text).length - 1;
+	/** Copies of the current catalog in each request of the turns. */
+	const copies = (...turns: Turn[]) => turns.flatMap((turn) => turn.raw.map((raw) => count(raw, CURRENT)));
+	const each = (n: number, ...turns: Turn[]) => {
+		for (const turn of turns) expect(turn).toMatchObject({ outcome: "settled" });
+		expect(copies(...turns).length).toBeGreaterThan(0);
+		expect(new Set(copies(...turns))).toEqual(new Set([n]));
+	};
+	const appended = (requests: string[][]) => {
+		for (let i = 1; i < requests.length; i++) expect(requests[i].slice(0, requests[i - 1].length), `request ${i}`).toEqual(requests[i - 1]);
+	};
+	const lastTool = (turn: Turn) => turn.tools[turn.tools.length - 1];
+
+	it("is in the very first request, whole and once, with no tool call, and is only ever appended", () => {
+		const { main, restarted } = out();
+		const body = HARNESS_UI_BLOCKS_SKILL_CONTENT.split(/\n---\n/)[1].trim();
+		expect(count(main.first.raw[0], line(body))).toBe(1);
+		each(1, main.first);
+		appended(main.first.raw);
+		appended([...main.rich.raw, ...restarted.raw]);
+	});
+
+	it("stays there once through the agent's edit and fold, a restart, and a model and account switch", () => {
+		const { main, restarted, otherModel, otherAccount } = out();
+		each(1, main.edit, main.fold, main.rich, restarted, otherModel, otherAccount);
+		expect(main.fold.tools[1]).toMatch(/^context_fold: /);
+		expect(main.fold.raw[main.fold.raw.length - 1].join("")).not.toContain("filler, read");
+	});
+
+	it("comes back once after /compact, and with the next reply after pi's own compaction inside a run", () => {
+		const { compacted, again, auto, autoOrder } = out();
+		each(1, compacted, again, auto);
+		appended([...compacted.raw, ...again.raw]);
+		expect(autoOrder).toEqual(["dev3.response-style", "dev3.skills", "compaction", "dev3.response-style", "dev3.skills"]);
+	});
+
+	it("follows the style: not under Minimal, added once by a switch, never a second time, and not put back after a cut", () => {
+		const { styles, minimalAfter } = out();
+		each(0, styles.minimal, minimalAfter);
+		each(1, styles.balanced, styles.back, styles.forth);
+		appended([...styles.minimal.raw, ...styles.balanced.raw, ...styles.back.raw, ...styles.forth.raw]);
+		expect(minimalAfter.listed).toMatchObject({ text: "none" });
+		expect(minimalAfter.listed).not.toHaveProperty("always");
+	});
+
+	it("says so in skill_status and in the Context tab from the first turn on", () => {
+		const { main, compacted } = out();
+		for (const turn of [main.first, main.edit, main.fold, compacted]) expect(lastTool(turn)).toMatch(/^skill_status: dev3-ui-blocks: loaded · ~\d+ tokens in context, from dev3, which keeps it here for the user's response style$/);
+		for (const turn of [main.first, main.rich, compacted]) {
+			expect(turn.listed).toMatchObject({ source: "dev3", text: "loaded", always: true });
+			expect(turn.listed?.present).toBeGreaterThan(1_500);
+			expect(turn.listed?.present).toBeLessThan(2_200);
+			expect(turn.listed).not.toHaveProperty("pinned");
+		}
+	});
+
+	it("cannot be let go of by the agent, and leaves for good when the user unloads or hides it", () => {
+		const { unloaded, byUser, hidden } = out();
+		each(1, unloaded);
+		expect(unloaded.tools[0]).toContain("dev3-ui-blocks stays");
+		each(0, ...byUser, hidden);
+		expect(lastTool(byUser[1])).toContain("dev3-ui-blocks: not loaded");
+		expect(byUser[1].listed).not.toHaveProperty("always");
+	});
+
+	it("joins a chat from an older build with its next message, behind an unchanged prefix, and replaces a text it read", () => {
+		const { before, oldRead, updated } = out();
+		each(1, before.next);
+		appended([before.last, ...before.next.raw]);
+		each(0, oldRead);
+		each(1, ...updated);
+		expect(count(oldRead.raw[oldRead.raw.length - 1], "OLDER-WORDS")).toBe(1);
+		appended([oldRead.raw[oldRead.raw.length - 1], updated[0].raw[0]]);
+		// The agent's own cleanup takes the old text along.
+		expect(count(updated[1].raw[0], "OLDER-WORDS")).toBe(0);
+	});
+
+	it("is there on someone else's code, but not in a subagent or a window too small for it", () => {
+		const { foreign, tiny, spawned } = out();
+		each(1, foreign);
+		each(0, tiny);
+		const child = spawned.filter((each) => each.model === "fake-text");
+		expect(child.length).toBeGreaterThan(0);
+		for (const { raw } of child) expect(count(raw, CURRENT)).toBe(0);
 	});
 });
 

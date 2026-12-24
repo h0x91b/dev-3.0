@@ -1,5 +1,7 @@
 # Inline dev3 UI blocks in harness replies
 
+> Superseded in part on 2026-12-24 by `decisions/2026/12/24/ui-blocks-catalog-always-in-context.md`: the system prompt no longer carries a class cheat sheet, and dev3 keeps the skill's text in the context of a chat whose response style uses blocks.
+
 > Superseded in part on 2026-12-20 by `decisions/2026/12/20/stream-closed-elements-of-ui-blocks.md`: a streaming block now draws its closed top-level elements before the fence closes.
 
 > Extended on 2026-12-23 by `decisions/2026/12/23/inline-media-element.md`: `<media>` is the one embedded element a block may hold. Raw `<img>`, `<video>`, `<audio>` and `<iframe>` are still dropped.

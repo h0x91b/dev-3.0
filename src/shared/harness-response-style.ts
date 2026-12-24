@@ -9,6 +9,11 @@ export const HARNESS_RESPONSE_STYLES = ["minimal", "balanced", "rich"] as const;
 export type HarnessResponseStyle = (typeof HARNESS_RESPONSE_STYLES)[number];
 export const DEFAULT_HARNESS_RESPONSE_STYLE: HarnessResponseStyle = "balanced";
 
+/** Whether a level asks for inline UI on its own: its chats always hold the `dev3-ui-blocks` catalog. Minimal loads it when a block is due. */
+export function responseStyleUsesBlocks(level: HarnessResponseStyle | undefined): boolean {
+	return level === "balanced" || level === "rich";
+}
+
 /** The custom message type that carries the level; its `details.level` names which one. */
 export const RESPONSE_STYLE_MESSAGE_TYPE = "dev3.response-style";
 
@@ -28,7 +33,7 @@ const HEAD =
 
 const MINIMAL = `You are responding inside a graphical application, but the user prefers text. Answer in ordinary prose and Markdown by default.
 
-Use a fenced \`dev3\` block only when it clearly communicates better than text: a completion summary, a set of metrics, or a comparison that would otherwise be a wide table. One block per reply at most. Never use UI for conversational replies, explanations, reasoning or code.
+Use a fenced \`dev3\` block only when it clearly communicates better than text: a completion summary, a set of metrics, or a comparison that would otherwise be a wide table. One block per reply at most; load the \`dev3-ui-blocks\` skill before your first. Never use UI for conversational replies, explanations, reasoning or code.
 
 Draw an \`echarts\` chart or a \`mermaid\` diagram only when the user asks for one or the data cannot be read as text.`;
 
