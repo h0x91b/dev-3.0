@@ -52,6 +52,26 @@ export function resolveMaxWorkers(
 	return env.CI ? undefined : concurrentBudget();
 }
 
+/** The sandbox drops every other `DEV3_*` prefix before a test can read it. */
+export const CONTRACT_SCENARIOS_ENV = "DEV3_TEST_CONTRACT_SCENARIOS";
+
+/** Scenarios `harness-contract.test.ts` runs at once locally, whatever the core count. */
+const MAX_LOCAL_CONTRACT_SCENARIOS = 4;
+
+/**
+ * Each scenario is a bun process with real workers, and the machine-wide queue counts the whole
+ * file as one token, so several agents' runs stack: a quarter of the cores each. CI has the box to itself: 3 per core.
+ */
+export function resolveContractScenarios(
+	env: NodeJS.ProcessEnv = process.env,
+	cores: number = availableParallelism(),
+): number {
+	const override = Number.parseInt(env[CONTRACT_SCENARIOS_ENV] ?? "", 10);
+	if (Number.isFinite(override) && override > 0) return override;
+	if (env.CI) return Math.max(8, cores * 3);
+	return Math.max(2, Math.min(MAX_LOCAL_CONTRACT_SCENARIOS, Math.floor(cores / 4)));
+}
+
 /**
  * vm pools recycle a worker once its V8 heap (`heapUsed`, sampled after each test file)
  * passes this. Unset, vitest allows 1/maxWorkers of the machine's TOTAL RAM per worker.
