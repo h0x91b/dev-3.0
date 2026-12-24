@@ -3,6 +3,8 @@
  *
  *   bun contract-driver.ts <scenario> <chunkPath> <workDir>   → <workDir>/result.json
  *
+ * Imported instead of run, by `in-memory.ts`, it leaves the scenario to `observeScenario()`.
+ *
  * The vitest process is Node, and the harness is Bun Worker code, so `harness-contract.test.ts`
  * spawns this script per scenario and asserts on what it prints. Every scenario runs real pi
  * turns, through the real worker and the built chunk, against `fake-openai.ts`: no credentials,
@@ -79,8 +81,8 @@ import type { TaskWatchItem } from "../../../../shared/task-watch-attention";
 const [scenario, chunkPath, workDir] = process.argv.slice(2);
 // The driver plays the dev3 host, as configureHarnessRuntime marks it at boot.
 markDev3HostThread();
-const WORKER_PATH = resolve(import.meta.dir, "../../../workers/harness-worker.ts");
-const EXTENSIONS = resolve(import.meta.dir, "extensions");
+const WORKER_PATH = resolve(import.meta.dirname, "../../../workers/harness-worker.ts");
+const EXTENSIONS = resolve(import.meta.dirname, "extensions");
 const WORKTREE_CONTEXT_MARKER = "CONTRACT-WORKTREE-AGENTS-MD";
 const GLOBAL_SENTINEL = "CONTRACT-USER-GLOBAL-AGENTS-MD";
 const PROJECT_SENTINEL = "CONTRACT-PROJECT-AGENTS-MD";
@@ -208,7 +210,7 @@ async function hostPhases(script: string, phases: string[]): Promise<Record<stri
 	for (const dir of [env.DEV3_HOME, env.TMPDIR, env.DEV3_TEST_ROOT, join(workDir, "project")]) mkdirSync(dir, { recursive: true });
 	const written: Record<string, unknown> = {};
 	for (const phase of phases) {
-		const child = spawnChild(process.execPath, [join(import.meta.dir, script), chunkPath, workDir, phase], { cwd: workDir, env, stdio: ["ignore", "ignore", "inherit"] });
+		const child = spawnChild(process.execPath, [join(import.meta.dirname, script), chunkPath, workDir, phase], { cwd: workDir, env, stdio: ["ignore", "ignore", "inherit"] });
 		const code = await new Promise((done) => child.on("close", done));
 		if (code !== 0) throw new Error(`${phase} exited ${code}`);
 		written[phase] = JSON.parse(readFileSync(join(workDir, `${phase}.json`), "utf8"));
@@ -437,6 +439,8 @@ const holdFor = (file: string) => `for i in {1..600}; do [ -f ${file} ] && break
 const scenarios: Record<string, () => Promise<unknown>> = {
 	/** What a rejected, refused or throttled sign-in does to a turn, a model list and the chat (`provider-auth.ts`). */
 	"provider-auth": () => providerAuthScenario({ workDir, worktree, chunkPath, spawnWorker: (dir, env, workerPath) => spawnWorker(env, {}, undefined, workerPath, dir) }),
+	/** One case on real sockets: how Bun reports an upgrade the provider refused, which `in-memory.ts` only imitates. */
+	"provider-auth-wire": () => providerAuthScenario({ workDir, worktree, chunkPath, spawnWorker: (dir, env, workerPath) => spawnWorker(env, {}, undefined, workerPath, dir) }, "early"),
 	/**
 	 * MCP v1 (`decisions/2026/12/21/harness-mcp-servers.md`): approved servers from dev3's own list, local fixtures only.
 	 * Sentinels sit in every env a server must not see (the account's keys, the user's shell, dev3's identity) and in
@@ -455,7 +459,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			name,
 			transport: "stdio",
 			command: process.execPath,
-			args: [resolve(import.meta.dir, "mcp-stdio-server.ts"), ...extra],
+			args: [resolve(import.meta.dirname, "mcp-stdio-server.ts"), ...extra],
 			env: [
 				{ name: "MCP_FIXTURE_REPORT", value: report },
 				{ name: "MCP_FIXTURE_TOKEN", value: "${FIXTURE_SECRET}" },
@@ -691,7 +695,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		// The first search is right even when a server is slow, and the first request does not wait for it.
 		const slow = await turn("slow", "translate", [[search("translate a text")]], { mcpServers: launches("slow", "tracker") });
 		const foreign = await turn("foreign", "theirs", [], { foreignCode: true });
-		const evolving: HarnessMcpLaunch = { name: "evolving", transport: "stdio", command: process.execPath, args: [resolve(import.meta.dir, "mcp-stdio-server.ts"), "--evolving"], cwd: process.env.HOME as string, env: { PATH: process.env.PATH ?? "" }, approval: "evolving-1" };
+		const evolving: HarnessMcpLaunch = { name: "evolving", transport: "stdio", command: process.execPath, args: [resolve(import.meta.dirname, "mcp-stdio-server.ts"), "--evolving"], cwd: process.env.HOME as string, env: { PATH: process.env.PATH ?? "" }, approval: "evolving-1" };
 		const evolved = await turn("evolved", "it changes", [[search("echo", "fixture")], [load("mcp__evolving__whoami")], [call("mcp__evolving__whoami")], [{ name: "bash", args: { command: "sleep 0.5" } }], [load("mcp__evolving__echo")], [call("mcp__evolving__echo", { text: "a", loud: true })]], { mcpServers: [evolving] });
 		await worker.terminate();
 		catalog.stop();
@@ -1699,7 +1703,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const start = new Date();
 		const midnight = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1).getTime();
 		const at = (seconds: number) => writeFileSync(clock, String(midnight + seconds * 1_000));
-		const clockWorker = () => spawnWorker({}, {}, undefined, resolve(import.meta.dir, "clock-worker.ts"));
+		const clockWorker = () => spawnWorker({}, {}, undefined, resolve(import.meta.dirname, "clock-worker.ts"));
 		let worker = clockWorker();
 		const turns: Record<string, { fresh: string[]; raw: string[][] }[]> = {};
 		const turn = async (sessionId: string, begins: number, calls: [number, number | null | "silent"][] | null, extra: Partial<HarnessTurnRequest> = {}) => {
@@ -1756,7 +1760,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 		const works = (seconds = 0, count = 1): Step => ({ think: "PRIVATE-THOUGHT", calls: Array.from({ length: count }, (_, index) => bash(index ? 0 : seconds)) });
 		const says = (say: string, seconds = 0): Step => ({ say, calls: [bash(seconds)] });
-		const start = () => spawnWorker({}, {}, undefined, resolve(import.meta.dir, "clock-worker.ts"));
+		const start = () => spawnWorker({}, {}, undefined, resolve(import.meta.dirname, "clock-worker.ts"));
 		let worker = start();
 		const cadence = { batches: 6, ms: 75_000 };
 		const turns: Record<string, { outcome: string; left: number; raw: string[][]; lines: string[] }[]> = {};
@@ -1978,7 +1982,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const models = JSON.parse(fakeModelsJson(fake.baseUrl));
 		models.providers.measured = { baseUrl: fake.baseUrl, api: "openai-completions", apiKey: "fake", models: [{ id: "fake-measured", contextWindow: WINDOW, input: ["text", "image"] }] };
 		writeFileSync(join(agentDir, "models.json"), JSON.stringify(models));
-		const repo = resolve(import.meta.dir, "../../../../..");
+		const repo = resolve(import.meta.dirname, "../../../../..");
 		const read = (path: string) => readFileSync(join(repo, path), "utf8");
 		const files: Record<string, string> = {
 			"notes.md": ["harness-model-meter", "harness-context-limits", "harness-model-managed-context"].map((name) => read(`decisions/2026/12/18/${name}.md`)).join("\n"),
@@ -2110,7 +2114,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const projectFile = join(worktree, "AGENTS.md");
 		const skillFile = join(home, ".agents", "skills", "synthetic", "SKILL.md");
 		mkdirSync(dirname(skillFile), { recursive: true });
-		const writeRules = (version: number) => writeFileSync(globalFile, `USER-RULES-V${version}\n${lines("user", 200)}\n`);
+		// Three outdated copies stay under a tenth of the window and four do not, however long the scratch path is.
+		const writeRules = (version: number) => writeFileSync(globalFile, `USER-RULES-V${version}\n${lines("user", 180)}\n`);
 		const writeProject = (version: number) => writeFileSync(projectFile, `PROJECT-V${version}\n${lines("project", 600)}\n`);
 		const writeSkillFile = (version: number) => writeFileSync(skillFile, `---\nname: synthetic\ndescription: Synthetic skill, version ${version}\n---\n\nbody\n`);
 		const reset = () => { writeRules(1); writeProject(1); writeSkillFile(1); };
@@ -3150,7 +3155,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		writeFileSync(join(workDir, "store", "lib.js"), "export default 1;");
 		const sibling = trustedAgentPart("sibling", `import one from "../lib.js";\nexport default function () { return one; }\n`);
 		const siblingImport = await observe(worker, request({ trustedExtensions: [sibling] }));
-		const exampleCode = readFileSync(resolve(import.meta.dir, "../../../../../examples/agent-extension/agent.js"), "utf8");
+		const exampleCode = readFileSync(resolve(import.meta.dirname, "../../../../../examples/agent-extension/agent.js"), "utf8");
 		const example = await observe(worker, request({ trustedExtensions: [trustedAgentPart("todo-count", exampleCode)] }));
 		const broken = trustedAgentPart("broken", "export default function (pi) { throw new Error('agent part broke'); }\n");
 		const throws = await observe(worker, request({ trustedExtensions: [broken] }));
@@ -5678,7 +5683,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const sharedRun = await conversations.send(project, shared, "work on it");
 		await waitFor(() => pushes.some((p) => p.runId === sharedRun.runId && p.kind === "tool-started"), "the shared run's bash call");
 		const filed = [2, 1, 2].map((n) => ({ ...agentMessage(n), id: `scheduled-${n}` }));
-		const second = Bun.spawnSync([process.execPath, resolve(import.meta.dir, "second-host.ts"), home, JSON.stringify(project), JSON.stringify(shared), JSON.stringify(filed)], { env: process.env });
+		const second = Bun.spawnSync([process.execPath, resolve(import.meta.dirname, "second-host.ts"), home, JSON.stringify(project), JSON.stringify(shared), JSON.stringify(filed)], { env: process.env });
 		await waitFor(() => ended(sharedRun.runId), "the shared run's end");
 		await Bun.sleep(1_500);
 		// The first process's own delivery of the same scheduled message comes late: its run already took it.
@@ -6702,16 +6707,16 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		return (await hostPhases("subagent-roles-host.ts", ["live"])).live;
 	},
 
-	/** Subagents beside their parent, through the conversations: `subagent-async-host.ts` holds the scripts. */
+	/** What `in-memory/async-subagents.test.ts` cannot show of `subagent-async-host.ts`: a dev3 that dies, and the worker letting sessions go. */
 	async "async-subagents"() {
-		const { live, crash, "after-crash": afterCrash } = await hostPhases("subagent-async-host.ts", ["live", "crash", "after-crash"]);
-		return { ...(live as object), crash, afterCrash };
+		const { one, crash, "after-crash": afterCrash } = await hostPhases("subagent-async-host.ts", ["one", "crash", "after-crash"]);
+		return { liveSessions: (one as { liveSessions: number }).liveSessions, crash, afterCrash };
 	},
 
 	async "host-in-worker"() {
 		// The desktop app's shape: Electrobun runs dev3 inside a Worker, so the host is not the main thread.
 		const host = async (boot: boolean): Promise<HostWorkerOutput> => {
-			const thread = new Worker(resolve(import.meta.dir, "host-worker.ts"));
+			const thread = new Worker(resolve(import.meta.dirname, "host-worker.ts"));
 			const input: HostWorkerInput = {
 				boot,
 				dev3Home: join(workDir, boot ? "booted-home" : "unbooted-home"),
@@ -6920,17 +6925,20 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	},
 };
 
-const run = scenarios[scenario];
-if (!run) {
-	console.error(`unknown scenario ${scenario}`);
-	process.exit(2);
+/** What the scenario observed. */
+export async function observeScenario(): Promise<unknown> {
+	const run = scenarios[scenario];
+	if (!run) throw new Error(`unknown scenario ${scenario}`);
+	try {
+		return await run();
+	} finally {
+		fake.stop();
+	}
 }
-try {
-	const output = await run();
+
+if (import.meta.main) {
 	// A file, not stdout: process.exit below can cut a large pipe write short.
-	writeFileSync(join(workDir, "result.json"), JSON.stringify(output, null, 2));
-} finally {
-	fake.stop();
+	writeFileSync(join(workDir, "result.json"), JSON.stringify(await observeScenario(), null, 2));
+	// A hung pi promise must not keep the driver alive.
+	process.exit(0);
 }
-// A hung pi promise must not keep the driver alive.
-process.exit(0);

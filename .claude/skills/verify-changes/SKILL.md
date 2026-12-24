@@ -96,6 +96,13 @@ processes with real workers, so runs from several agents stack. How many scenari
 on a machine other agents load, and prints nothing meanwhile: run it in the background, and do not
 raise the number to hurry it, because that starves everyone's workers into timeouts.
 
+**Contract scenarios in memory.** `harness/__tests__/in-memory/*.test.ts` run scenarios of the same
+driver inside vitest: the real pi, turn, worker code and conversations, with a worker and a provider
+that are objects (`fixtures/in-memory.ts`). Put a new scenario there unless its claim needs Bun, the
+built chunk, a real socket, or a thread or process that hangs or dies: those stay in
+`harness-contract.test.ts`. They run on Node, so a Bun quirk passes there unseen. Wait for a state,
+never for a fixed time: a dev3 goes on in the background after a turn or an opened chat.
+
 **Code that really waits** (a pause before Enter, a poll for a pane): call `useAutoClock()` from
 `test-auto-clock.ts` in the `describe`. Fake timers then jump to the next due one by themselves, in
 production order, so the test costs no wall time. `startAutoClock()` does it for the rest of one
