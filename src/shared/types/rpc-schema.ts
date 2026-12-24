@@ -2890,6 +2890,11 @@ export type AppRPCSchema = {
 				params: { projectId: string };
 				response: Automation[];
 			};
+			/** What a run with this agent choice would start on now, and what would keep it from starting. */
+			checkAutomationLaunch: {
+				params: { choice: import("./automations").AutomationAgentChoice };
+				response: import("./automations").AutomationLaunchCheck;
+			};
 			createAutomation: {
 				params: { projectId: string } & AutomationDraft;
 				response: Automation;
@@ -3250,6 +3255,8 @@ export type AppRPCSchema = {
 			 * startup). Surfaced as a toast — missed runs are never silently skipped.
 			 */
 			automationRunsMissed: { projectId: string; automationId: string; automationName: string; missedCount: number; caughtUp: boolean };
+			/** A scheduled run did not start, on purpose. Sent once per cause; an earlier run that waits alerts on its own card instead. */
+			automationRunBlocked: { projectId: string; automationId: string; automationName: string; block: import("./automations").AutomationBlock };
 		};
 	}>;
 	webview: RPCSchema<{

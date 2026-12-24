@@ -117,7 +117,7 @@ export function onAutoSubscription(task: { accountId?: string | null; accountPic
 	return !!task.accountId && task.accountPick?.subscriptionAccountId === task.accountId;
 }
 
-type LaunchDefaultSettings = { defaultAgentId: string; defaultConfigId: string; defaultLaunchAgentId?: string; defaultLaunchConfigId?: string };
+export type LaunchDefaultSettings = { defaultAgentId: string; defaultConfigId: string; defaultLaunchAgentId?: string; defaultLaunchConfigId?: string };
 
 /** The agent and preset a launch starts on when nothing is picked: dev3 only while Own harness is on, else the terminal default. */
 export function launchDefault(settings: LaunchDefaultSettings, ownHarnessOn: boolean): { agentId: string; configId: string } {

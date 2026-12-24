@@ -49,6 +49,15 @@ function ownedCard(ids: { projectId: string; taskId: string }): Promise<{ projec
 	});
 }
 
+/** An automation's history says how its run went; read once the card has moved, as the card is part of the answer. */
+function noteAutomationRun(project: Project, task: Task, change: HarnessTurnChange, moved: Promise<void>): void {
+	if (!task.automationId) return;
+	void moved.catch(() => {})
+		.then(() => import("./automation-outcomes"))
+		.then(({ noteAutomationTurn }) => noteAutomationTurn(project, task, change))
+		.catch((error) => log.warn("Could not note an automation run's outcome", { taskId: task.id.slice(0, 8), error: String(error) }));
+}
+
 /** Tells the user at once and asks for the card's move; the inner promise is that move's first try. */
 async function applyChange(key: string, project: Project, task: Task, change: HarnessTurnChange): Promise<{ tried: Promise<void> }> {
 	if (change.kind !== "idle") recordTaskActivity(task.id);
@@ -58,12 +67,16 @@ async function applyChange(key: string, project: Project, task: Task, change: Ha
 	// A status still on its way counts as reached: this change comes after it.
 	const waiting = waitingStatus(task);
 	const move = harnessBoardMove(change, waiting?.status ?? task.status);
-	if (!move) return { tried: Promise.resolve() };
+	if (!move) {
+		noteAutomationRun(project, task, change, Promise.resolve());
+		return { tried: Promise.resolve() };
+	}
 	const keepColumn = hookMoveKeepsCustomColumn(change.kind === "started", move.status) && (waiting?.keepColumn ?? true);
 	const { tried } = deliverStatus(task.id, { projectId: project.id, status: move.status, keepColumn, from: task, owns: (current) => ownsCard(current, key) });
 	if (move.attention) {
 		await raiseTurnAttention(project, task, move.attention).catch((error) => log.warn("Could not raise a harness turn's attention", { taskId: task.id.slice(0, 8), error: String(error) }));
 	}
+	noteAutomationRun(project, task, change, tried);
 	return { tried };
 }
 

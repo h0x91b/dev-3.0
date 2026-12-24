@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 // The scheduler imports the task-creation pipeline (which transitively pulls in
 // Electrobun); evaluateDue is pure, so stub the heavy modules out.
 vi.mock("../rpc-handlers/task-lifecycle", () => ({ createAutomationTask: vi.fn() }));
+vi.mock("../turn-attention", () => ({ raiseTurnAttention: vi.fn() }));
 vi.mock("../rpc-handlers/shared", () => ({ getPushMessage: () => undefined }));
 vi.mock("../logger", () => ({
 	createLogger: () => ({ debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() }),

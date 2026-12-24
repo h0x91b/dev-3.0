@@ -13,6 +13,7 @@ type Classification = { filtered?: string; unfiltered?: string; port?: string };
 
 const CALLERS: Record<string, Classification> = {
 	"src/bun/agent-exit-probe.ts": { filtered: "probes agents of running tasks; a hidden task runs nothing" },
+	"src/bun/automation-outcomes.ts": { filtered: "a hidden run keeps its last outcome, and nobody can answer it, so it holds back no run on the terminal default" },
 	"src/bun/auto-hibernate.ts": { filtered: "hibernation candidates; a hidden task has no terminal" },
 	"src/bun/board-copy.ts": {
 		filtered: "export: the copy may be committed, so a hidden harness task stays out of it",
