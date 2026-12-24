@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { startManualClock } from "../../../../test-auto-clock";
+import { startManualClock, useAutoClock } from "../../../../test-auto-clock";
 import { wrapReminderMessage } from "../../../shared/agent-message-envelope";
 import { type HarnessComposerAccount, type HarnessConversationEvent, MAX_MESSAGE_CHARS, MAX_PROMPT_PASTES } from "../../../shared/harness-conversation";
 import { harnessConversationKey } from "../../../shared/harness-chats";
@@ -201,6 +201,8 @@ const subagentEnded = (id: string, notice: string, usage: SubagentDetails["usage
 const streamPushes = () => pushes.filter((push) => push.kind !== "turn-stats");
 
 const settledPushes = () => vi.waitFor(() => expect(pushes.filter((push) => push.kind !== "questions" && push.kind !== "context-choices").slice(-1)[0]?.kind).toBe("turn-ended"));
+
+useAutoClock();
 
 beforeEach(() => {
 	dev3Home = mkdtempSync(join(tmpdir(), "harness-conversation-"));
@@ -3488,6 +3490,16 @@ describe("harness conversations", () => {
 			expect(() => conversations.enqueue(project, task, "hi")).toThrow();
 			expect(inboxFiles()).toEqual([]);
 		});
+	});
+
+	it("says nothing about the queue while a turn runs and no message arrives", async () => {
+		const { conversations } = service();
+		await conversations.send(project, task, "quiet");
+		await vi.waitFor(() => expect(streamPushes().map((push) => push.kind)).toEqual(["turn-started", "assistant-delta"]));
+		await new Promise((resolve) => setTimeout(resolve, 5_000));
+		expect(streamPushes().map((push) => push.kind)).toEqual(["turn-started", "assistant-delta"]);
+		release();
+		await settledPushes();
 	});
 
 	it("keeps the text of a worker that answers before the turn is handed back", async () => {
