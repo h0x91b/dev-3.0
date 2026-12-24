@@ -24,6 +24,7 @@ import type { HarnessConversation, HarnessConversationEvent, HarnessParkedCall, 
 import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
 import type { SubagentDetails } from "../subagents";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
+import { openLoopbackGate } from "./fixtures/loopback-gate";
 import { TestPrograms } from "./test-programs";
 import { FAKE_ASK_QUESTION, FAKE_HOLD_MS, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_SLOW_MS, FAKE_THINK_COMMAND, FAKE_THINKING, MEASURED_OVERHEAD_TOKENS } from "./fixtures/fake-openai";
 
@@ -147,6 +148,8 @@ let root = "";
 let chunkDir = "";
 const results = new Map<Scenario, unknown>();
 const programs = new TestPrograms();
+/** The other machines each scenario asked for, and was refused. */
+const reachedOut: Partial<Record<Scenario, string[]>> = {};
 
 function output<T>(scenario: Scenario): T {
 	const value = results.get(scenario);
@@ -169,9 +172,12 @@ beforeAll(async () => {
 		// scratch HOME that keeps the user's ~/.agents out of every turn has to be set here.
 		// Bun caches a worker's transpiled code with `process.env.HOME` written into it, so a shared cache gives every
 		// scenario the first one's HOME.
-		const env = { ...process.env, HOME: join(workDir, "home"), BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" };
+		const gate = await openLoopbackGate();
+		const env = { ...process.env, ...gate.env, HOME: join(workDir, "home"), BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" };
 		const outcome = await programs.run("bun", [DRIVER, scenario, join(chunkDir, "pi-sdk.js"), workDir], { cwd: REPO, env });
-		if (outcome.code !== 0) throw new Error(`scenario ${scenario} exited ${outcome.code}: ${outcome.stderr}`);
+		gate.close();
+		if (gate.tried.size) reachedOut[scenario] = [...gate.tried].sort();
+		if (outcome.code !== 0) throw new Error(`scenario ${scenario} exited ${outcome.code}${gate.tried.size ? `, refused ${[...gate.tried].join(", ")}` : ""}: ${outcome.stderr}`);
 		results.set(scenario, JSON.parse(readFileSync(join(workDir, "result.json"), "utf8")));
 		return next();
 	};
@@ -188,6 +194,10 @@ afterAll(async () => {
 	// A beforeAll that ran out of time leaves its scenarios running.
 	await programs.stop();
 	if (root) rmSync(root, { recursive: true, force: true });
+});
+
+it("reaches no other machine from any scenario", () => {
+	expect(reachedOut).toEqual({});
 });
 
 describe("permissions on someone else's code", () => {

@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { workerData } from "node:worker_threads";
-import "../../../workers/harness-worker";
+import "./loopback-worker";
 import type { HarnessWorkerData } from "../../protocol";
 
 const file = join((workerData as HarnessWorkerData).agentDir, "test-clock");

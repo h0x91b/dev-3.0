@@ -3,7 +3,8 @@ import { IN_MEMORY_LIMIT_MS, runScenarioInMemory } from "../fixtures/in-memory";
 
 let observed: unknown;
 beforeAll(async () => {
-	observed = await runScenarioInMemory("claude-default");
+	// A rejected subscription renews its token at an address pi has built in.
+	observed = await runScenarioInMemory("claude-default", ["platform.claude.com"]);
 }, IN_MEMORY_LIMIT_MS);
 
 describe("a direct Claude account with no model picked", () => {

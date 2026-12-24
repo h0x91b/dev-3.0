@@ -82,7 +82,9 @@ import type { TaskWatchItem } from "../../../../shared/task-watch-attention";
 const [scenario, chunkPath, workDir] = process.argv.slice(2);
 // The driver plays the dev3 host, as configureHarnessRuntime marks it at boot.
 markDev3HostThread();
-const WORKER_PATH = resolve(import.meta.dirname, "../../../workers/harness-worker.ts");
+const WORKER_SOURCE = resolve(import.meta.dirname, "../../../workers/harness-worker.ts");
+// As a process it must stay on this machine; `in-memory.ts` has no way out of its own.
+const WORKER_PATH = import.meta.main ? resolve(import.meta.dirname, "loopback-worker.ts") : WORKER_SOURCE;
 const EXTENSIONS = resolve(import.meta.dirname, "extensions");
 const WORKTREE_CONTEXT_MARKER = "CONTRACT-WORKTREE-AGENTS-MD";
 const GLOBAL_SENTINEL = "CONTRACT-USER-GLOBAL-AGENTS-MD";
@@ -136,7 +138,7 @@ function spawnWorker(
 
 /** The same worker and chunk as the other scenarios, where `configureHarnessRuntime(workDir)` looks for them. */
 function linkHostRuntime(): void {
-	for (const [file, source] of [["workers/harness-worker.js", WORKER_PATH], ["harness/pi-sdk.js", chunkPath]]) {
+	for (const [file, source] of [["workers/harness-worker.js", WORKER_SOURCE], ["harness/pi-sdk.js", chunkPath]]) {
 		const path = join(workDir, file);
 		mkdirSync(dirname(path), { recursive: true });
 		writeFileSync(path, `export * from ${JSON.stringify(pathToFileURL(source).href)};\n`);
@@ -204,10 +206,13 @@ async function waitFor(condition: () => boolean, what: string, timeoutMs = 60_00
 	}
 }
 
+/** What keeps this process on this machine (`loopback-gate.ts`), for one started with an environment of its own. */
+const gateEnv = () => Object.fromEntries(Object.entries(process.env).filter(([name]) => /^(BUN_OPTIONS|\w+_PROXY)$/i.test(name)));
+
 /** Runs `script` once per phase, each a dev3 process of its own on the scenario's disposable home; what each wrote, by phase. */
 async function hostPhases(script: string, phases: string[]): Promise<Record<string, unknown>> {
 	const home = process.env.HOME as string;
-	const env = { PATH: process.env.PATH, HOME: home, DEV3_HOME: join(home, ".dev3.0"), TMPDIR: join(workDir, "tmp"), DEV3_TEST_ROOT: join(workDir, "dev3") };
+	const env = { PATH: process.env.PATH, HOME: home, DEV3_HOME: join(home, ".dev3.0"), TMPDIR: join(workDir, "tmp"), DEV3_TEST_ROOT: join(workDir, "dev3"), ...gateEnv() };
 	for (const dir of [env.DEV3_HOME, env.TMPDIR, env.DEV3_TEST_ROOT, join(workDir, "project")]) mkdirSync(dir, { recursive: true });
 	const written: Record<string, unknown> = {};
 	for (const phase of phases) {

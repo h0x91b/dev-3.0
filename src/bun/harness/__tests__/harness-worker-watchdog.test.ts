@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { openLoopbackGate } from "./fixtures/loopback-gate";
 import { DEFAULT_WORKER_POLICY, type HarnessWorkerNote } from "../account-worker";
 import type { HarnessTurnResult } from "../protocol";
 import { TestPrograms } from "./test-programs";
@@ -38,6 +39,8 @@ interface Report {
 const posix = process.platform !== "win32";
 const SCENARIOS = ["block-14s", "block-45s", "hang", ...(posix ? ["hang-native", "hang-sync"] : []), "stop"];
 const reports = new Map<string, Report>();
+/** The other machines each scenario asked for, and was refused. */
+const reachedOut: Record<string, string[]> = {};
 let root = "";
 
 const programs = new TestPrograms();
@@ -58,7 +61,10 @@ beforeAll(async () => {
 		const dir = join(root, scenario);
 		const [home, tmp] = ["home", "tmp"].map((name) => join(dir, name));
 		for (const path of [home, tmp]) mkdirSync(path, { recursive: true });
-		await run([DRIVER, scenario, join(chunk, "pi-sdk.js"), dir, String(SCALE)], { ...process.env, HOME: home, TMPDIR: tmp, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" });
+		const gate = await openLoopbackGate();
+		await run([DRIVER, scenario, join(chunk, "pi-sdk.js"), dir, String(SCALE)], { ...process.env, ...gate.env, HOME: home, TMPDIR: tmp, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" });
+		gate.close();
+		if (gate.tried.size) reachedOut[scenario] = [...gate.tried].sort();
 		reports.set(scenario, JSON.parse(readFileSync(join(dir, "result.json"), "utf8")));
 	}));
 }, 240_000);
@@ -69,6 +75,10 @@ afterAll(async () => {
 });
 
 const kinds = (report: Report) => report.notes.map((note) => note.kind);
+
+it("reaches no other machine from any scenario", () => {
+	expect(reachedOut).toEqual({});
+});
 
 it("allows a minute of silence, and says so after ten seconds", () => {
 	expect(DEFAULT_WORKER_POLICY).toMatchObject({ heartbeatCheckMs: 5_000, notRespondingMs: 10_000, silenceLimitMs: 60_000, loadWindowMs: 120_000 });

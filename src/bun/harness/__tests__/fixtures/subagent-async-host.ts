@@ -64,7 +64,7 @@ writeFileSync(join(agentDir, "auth.json"), "{}");
 const worker = new HarnessAccountWorker({
 	accountId: "contract", agentDir, chunkPath,
 	quickjsWasmPath: join(dirname(chunkPath), "quickjs.wasm"),
-	workerPath: resolve(import.meta.dirname, "../../../workers/harness-worker.ts"),
+	workerPath: resolve(import.meta.dirname, import.meta.main ? "loopback-worker.ts" : "../../../workers/harness-worker.ts"),
 });
 const project = { id: "project", path: join(workDir, "project"), projectTrusted: true };
 const model = { provider: "fake", id: "fake-bash" };
