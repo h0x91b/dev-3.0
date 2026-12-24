@@ -470,12 +470,12 @@ export async function tmuxLayout(params: { taskId: string }): Promise<TmuxLayout
  */
 async function readWindowEntries(socket: string, tmuxSession: string): Promise<TmuxWindowEntry[]> {
 	try {
-		const [rows, agentPanes, lastAgentPane] = await Promise.all([
+		const [rows, panes, lastAgentPane] = await Promise.all([
 			tmux.listWindows(WINDOW_SWITCHER_FORMAT, { target: tmuxSession, socket }),
 			tmux.listPanes(WINDOW_PANE_FORMAT, { target: tmuxSession, scope: "session", socket }).catch(() => []),
 			tmux.showOption(tmuxSession, TMUX_LAST_AGENT_PANE_OPTION, { socket }).catch(() => ""),
 		]);
-		return buildWindowEntries(rows, agentPanes, lastAgentPane || null);
+		return buildWindowEntries(rows, panes, lastAgentPane || null);
 	} catch {
 		return [];
 	}

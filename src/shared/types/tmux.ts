@@ -43,6 +43,8 @@ export interface TmuxWindowEntry {
 	customName?: string;
 	active: boolean;
 	home: boolean;
+	/** Every pane this window holds. Not only tagged agent panes: a launch through the setup wrapper leaves no tag. */
+	paneIds: string[];
 	panes: number;
 	/** The window has a left-right split, zoomed or not. */
 	sideBySide: boolean;

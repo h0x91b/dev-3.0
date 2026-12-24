@@ -1,5 +1,5 @@
 const harness = {
-	"harness.agentTabs": "Разговоры задачи",
+	"harness.agentTabs": "Агенты и терминалы",
 	"harness.chatTab": "dev3 Agent {number}",
 	"harness.terminalTab": "Терминал",
 	"harness.dev3Tab": "dev3 Agent",
@@ -41,10 +41,6 @@ const harness = {
 	"harness.stopFormerTitle": "Остановить агента в терминале?",
 	"harness.stopFormerBody": "Сеанс агента в терминале завершится. Задача, другие панели и чаты dev3 Agent останутся открыты.",
 	"harness.stopFormerFailed": "Не удалось остановить агента в терминале. {error}",
-	"harness.hideTerminal": "Скрыть терминал",
-	"harness.hideTerminalHint": "Скрывает вкладку в этом окне. Терминал и его агент продолжают работать.",
-	"harness.showTerminal": "Показать терминал",
-	"harness.showTerminalHint": "Снова показывает вкладку терминала. Закрытую сессию можно возобновить.",
 	"harness.addChatHint": "dev3 Agent откроет чат в этой задаче и составит сводку разговора с {agent}. Первый агент продолжит работу.",
 	"harness.instructionHint": "Отправим после сводки. Оставьте поле пустым, чтобы прочитать сводку перед сменой основного агента.",
 	"harness.migrate": "Перенести в dev3 Agent",

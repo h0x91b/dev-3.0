@@ -105,7 +105,7 @@ const common = {
 	"agentLaunch.initialPrompt": "Instrucciones iniciales",
 	"agentLaunch.spawnHandoff": "El nuevo agente también recibirá la última conversación de esta tarea.",
 	"agentLaunch.spawnWindow": "Se abrirá en una pestaña aparte: {name}",
-	"agentLaunch.spawnJoinsDev3": "Se abrirá en una pestaña Terminal junto a dev3 Agent, que sigue siendo el principal.",
+	"agentLaunch.spawnJoinsDev3": "Se abrirá en una pestaña de terminal junto a dev3 Agent, que sigue siendo el principal.",
 	"agentLaunch.title": "El agente quiere iniciar esta tarea",
 	"agentLaunch.titleScratch": "El agente pide una tarea scratch",
 	"agentLaunch.requestedBy": "Solicitado por la tarea #{seq} — {title}",

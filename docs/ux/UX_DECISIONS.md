@@ -702,6 +702,7 @@ Folded: screens, not URL routes (the `Route` union in `state.ts`) — owned by `
 2026-12-22 — `Discuss inline` on a reply's text: a margin card (under the block when narrow), answers only there, Resolve folds it to a marker. Rejected: in the stream, a side panel. `margin-discussions`.
 2026-12-22 — Docked questions: also a sheet or picture choice, ≤65%. `question-sheets-and-pictures`.
 2026-12-22 — User profile: own Settings category; each agent change is one toast opening it. Rejected: a confirm queue. `profile-notice-level-scale`.
+2026-12-23 — Chats + tmux windows: one tab row. Rejected: two rows. `one-tab-row-for-chats-and-terminals`.
 2026-12-23 — Subagents at work: one strip above the composer; an ended one becomes a card in the stream. Rejected: cards that scroll away. `async-subagents`.
 2026-12-23 — `<media>` in a dev3 reply: web files are cards until Load, neighbours a gallery. Rejected: raw `<img>`, a proxy. `inline-media-element`.
 2026-12-23 — dev3 Agent launch: Model lists every account's models; Account below picks who runs it (Auto, subscriptions, API keys). `dev3-auto-account-by-usage`.

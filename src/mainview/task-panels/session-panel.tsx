@@ -1,9 +1,12 @@
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { flushSync } from "react-dom";
 import { type BranchStatus, type Project, type Task, resolveTaskCompareBaseBranch } from "../../shared/types";
 import type { HarnessComposerAccount, HarnessComposerChoice, HarnessConversation, HarnessUsage } from "../../shared/harness-conversation";
 import { plainRefs } from "../../shared/task-refs";
 import { hasTextRefs, TaskRefText } from "../components/TaskRefText";
+import { DEV3_CONVERSATION_TAB } from "../components/TaskTabs";
+import { focusHarnessChat } from "../harness/chat-selection";
 import { OVER_CONTROL } from "../harness/OptionText";
 import { useLocale, useT } from "../i18n";
 import type { TaskInlineDiffRequest } from "../components/task-inline-diff";
@@ -48,6 +51,8 @@ function decisionCard(taskId: string, decision: Decision): HTMLElement | null {
 
 /** Brings the card to the front of the decision dock, or into view where no dock shows it, and focuses the card itself. */
 export function revealDecision(taskId: string, decision: Decision): void {
+	// A dev3 task's joined terminal may cover its conversation; a hidden card takes no focus.
+	if (harnessOwnerTaskId(taskId) === taskId) flushSync(() => focusHarnessChat(taskId, DEV3_CONVERSATION_TAB));
 	if (showDecision(taskId, decision.kind === "approval" ? APPROVAL_DECISION : decision.kind === "payment" ? PAYMENT_DECISION : questionDecision(decision.questionId))) return;
 	const card = decisionCard(taskId, decision);
 	if (card) focusDecisionCard(card);

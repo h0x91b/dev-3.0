@@ -19,6 +19,8 @@ vi.mock("../../rpc", () => ({
 		getAgentRateLimits: async () => null,
 		getHarnessConversation: vi.fn(() => new Promise(() => {})),
 		getBranchStatus: vi.fn(() => new Promise(() => {})),
+		getAgents: vi.fn(() => Promise.resolve([])),
+		tmuxWindowNavigate: vi.fn(() => Promise.resolve({ windows: [] })),
 	} },
 	isElectrobun: false,
 }));

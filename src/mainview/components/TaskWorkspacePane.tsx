@@ -1,11 +1,10 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Dispatch, DragEvent, MutableRefObject } from "react";
 import { ACTIVE_STATUSES, type CodingAgent, type Project, type Task } from "../../shared/types";
 import { harnessConversationKey } from "../../shared/harness-chats";
 import { markDev3TerminalEnded, markTaskTerminalEnded, useDev3TaskTerminal, useWorkspaceChats } from "../harness/chat-selection";
 import { useAgents } from "../hooks/useAgents";
-import { DEV3_CONVERSATION_TAB, Dev3TaskTabs } from "./Dev3TaskTabs";
-import { TaskAgentTabs, agentTabId } from "./TaskAgentTabs";
+import { DEV3_CONVERSATION_TAB, TaskTabs, agentTabId } from "./TaskTabs";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import { getTaskOpenMode, taskClosedHomeRoute, type AppAction, type Route } from "../state";
 import type { NavigationGuard } from "../navigation-guard";
@@ -118,9 +117,11 @@ function TaskWorkspacePane({
 	const secondary = tabbed ? chatPrimary : undefined;
 	// Asleep it mounts only when picked: a chat's Send wakes the task, and a wake screen left behind it would be stale.
 	const terminalMounted = !secondary || (asleep ? !selected : terminal !== "ended");
-	// Terminal agents that joined a dev3 task get a Terminal tab beside its conversation, which stays primary.
+	// Terminal agents that joined a dev3 task get terminal tabs beside its conversation, which stays primary.
 	const joined = useDev3TaskTerminal(standalone ? task : undefined);
 	const explorer = useFileExplorerPrefs();
+	const [toolbarSlot, setToolbarSlot] = useState<HTMLElement | null>(null);
+	const [activeWindowId, setActiveWindowId] = useState<string | null>(null);
 	const explorerEnabled = !immersive && !isNarrow && !!task?.worktreePath;
 	// A dev3 task draws it beside its conversation only, not beside the preparing view or a joined terminal.
 	const explorerPinned = explorerEnabled && explorer.mode === "pinned" && (!standalone || (!joined.selected && !task?.preparing));
@@ -167,9 +168,22 @@ function TaskWorkspacePane({
 
 	return (
 		<div ref={workspaceRef} className="relative flex h-full w-full flex-col overflow-hidden" data-task-workspace={taskId} data-help-id={immersive ? undefined : "terminal.task"} data-tour-anchor={immersive ? undefined : "task.terminal"}>
-			{joined.shown && !inlineDiffRequest && task && <Dev3TaskTabs task={task} terminalSelected={joined.selected} />}
-			{tabbed && !inlineDiffRequest && (
-				<TaskAgentTabs key={task.id} task={task} chats={chats} selected={selected} primary={secondary} terminal={secondary ? terminal : "shown"} dispatch={dispatch} />
+			{(tabbed || joined.shown) && task && (
+				// Hidden, not unmounted, behind the diff: the row remembers which windows have unread output.
+				<div hidden={!!inlineDiffRequest} className="shrink-0">
+					<TaskTabs
+						key={task.id}
+						task={task}
+						chats={chats}
+						chatId={standalone ? (joined.selected ? null : DEV3_CONVERSATION_TAB) : (selected?.id ?? null)}
+						primary={secondary}
+						ended={!!secondary && terminal === "ended"}
+						reopened={!!secondary && reopened}
+						dispatch={dispatch}
+						onToolbarSlot={setToolbarSlot}
+						onActiveWindow={setActiveWindowId}
+					/>
+				</div>
 			)}
 			<div
 				className={inlineDiffRequest ? "hidden" : "relative flex min-h-0 min-w-0 flex-1"}
@@ -214,6 +228,7 @@ function TaskWorkspacePane({
 									hibernated={asleep}
 									review={task?.review}
 									onWake={wake}
+									shown={!joined.selected}
 								/>
 							</TerminalCompanion>
 						)}
@@ -232,6 +247,9 @@ function TaskWorkspacePane({
 							hideInfoPanel
 							background={!joined.selected}
 							secondary
+							workspaceTabs
+							toolbarSlot={toolbarSlot}
+							activeWindowId={activeWindowId}
 							onEnded={() => markDev3TerminalEnded(task)}
 						/>
 					</div>
@@ -262,6 +280,9 @@ function TaskWorkspacePane({
 									background={!!selected}
 									secondary={!!secondary}
 									reopened={reopened}
+									workspaceTabs={tabbed}
+									toolbarSlot={toolbarSlot}
+									activeWindowId={activeWindowId}
 									onEnded={secondary ? () => markTaskTerminalEnded(taskId, secondary.id) : undefined}
 								/>
 								{yazi.dialog}

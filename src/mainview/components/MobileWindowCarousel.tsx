@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "../i18n";
-import { useTmuxWindows } from "../hooks/useTmuxWindows";
-import { windowName } from "./TerminalWindowNav";
+import { orderWindows, useTmuxWindows } from "../hooks/useTmuxWindows";
+import { windowName } from "./window-tabs";
 
 /**
  * Narrow-viewport tmux WINDOW switcher — the sibling of {@link MobilePaneCarousel}.
@@ -21,16 +21,20 @@ function MobileWindowCarousel({
 	taskId,
 	taskTitle,
 	onSwitch,
+	workspaceTabs = false,
 	children,
 }: {
 	taskId: string;
 	/** Names the agent's home window, matching the tmux bar. */
 	taskTitle?: string;
 	onSwitch?: () => void;
+	/** The workspace's tab row lists the windows: draw no switcher and read nothing. */
+	workspaceTabs?: boolean;
 	children: ReactNode;
 }) {
 	const t = useT();
-	const { windows, active, home, navigate: request } = useTmuxWindows(taskId);
+	const { windows: listed, active, home, navigate: request } = useTmuxWindows(taskId, !workspaceTabs);
+	const windows = orderWindows(listed);
 	const [menuOpen, setMenuOpen] = useState(false);
 	const menuRef = useRef<HTMLDivElement>(null);
 
@@ -72,7 +76,7 @@ function MobileWindowCarousel({
 		}
 	}
 
-	const multi = windows.length > 1;
+	const multi = !workspaceTabs && windows.length > 1;
 	const showHome = !!home && !home.active;
 
 	// Touch-sized, in lockstep with the pane bar right below it.
@@ -119,12 +123,12 @@ function MobileWindowCarousel({
 							onClick={() => setMenuOpen((o) => !o)}
 							aria-haspopup="listbox"
 							aria-expanded={menuOpen}
-							aria-label={active ? `${t("windowPager.switchWindow")}: ${active.index}. ${windowName(active, t, taskTitle)}` : t("windowPager.switchWindow")}
+							aria-label={active ? `${t("windowPager.switchWindow")}: ${active.index}. ${windowName(active, t, active.home ? taskTitle : undefined)}` : t("windowPager.switchWindow")}
 							className="w-full h-11 flex items-center justify-center gap-1.5 rounded-lg px-2 text-fg-2 hover:bg-raised-hover transition-colors min-w-0"
 						>
 							<span aria-hidden="true" className="text-base-lg leading-none flex-shrink-0 text-fg-muted" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>{active?.home ? "✦" : "\u{F05C2}"}</span>
 							<span className="truncate text-sm font-medium">
-								{active ? `${active.index}. ${windowName(active, t, taskTitle)}` : ""}
+								{active ? `${active.index}. ${windowName(active, t, active.home ? taskTitle : undefined)}` : ""}
 							</span>
 							<span aria-hidden="true" className="text-micro leading-none flex-shrink-0 text-fg-muted" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>{"\u{F078}"}</span>
 						</button>
@@ -150,7 +154,7 @@ function MobileWindowCarousel({
 										}`}
 									>
 										<span aria-hidden="true" className="text-fg-muted tabular-nums w-4 flex-shrink-0">{w.home ? "✦" : w.index}</span>
-										<span className="truncate flex-1">{windowName(w, t, taskTitle)}{w.home ? ` · ${t("windowNav.home")}` : ""}</span>
+										<span className="truncate flex-1">{windowName(w, t, w.home ? taskTitle : undefined)}{w.home ? ` · ${t("windowNav.home")}` : ""}</span>
 										{w.active && (
 											<span aria-hidden="true" className="flex-shrink-0" style={{ fontFamily: "'JetBrainsMono Nerd Font Mono'" }}>{"\u{F00C}"}</span>
 										)}

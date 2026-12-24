@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import MobilePaneCarousel from "../MobilePaneCarousel";
 import { I18nProvider } from "../../i18n";
@@ -305,6 +305,34 @@ describe("MobilePaneCarousel", () => {
 				action: { kind: "zoom", mode: "on" },
 			})),
 		);
+	});
+
+	it("still zooms a window entered while the previous window's read was in flight", async () => {
+		vi.useFakeTimers();
+		try {
+			let answerFirst: (state: TaskPaneState) => void = () => {};
+			vi.mocked(api.request.taskPaneState).mockResolvedValue(makeState(2, 0, true));
+			vi.mocked(api.request.taskPaneState).mockReturnValueOnce(new Promise((resolve) => { answerFirst = resolve; }));
+			const carousel = (refreshKey: string) => (
+				<I18nProvider>
+					<MobilePaneCarousel taskId="task-1" refreshKey={refreshKey}>
+						<div data-testid="terminal-body">term</div>
+					</MobilePaneCarousel>
+				</I18nProvider>
+			);
+			const zooms = () => vi.mocked(api.request.taskPaneAction).mock.calls.filter(([{ action }]) => action.kind === "zoom").length;
+			const { rerender } = render(carousel("@1"));
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			expect(api.request.taskPaneState).toHaveBeenCalledTimes(1);
+			rerender(carousel("@2"));
+			await act(async () => { answerFirst(makeState(2, 0, true)); });
+			expect(zooms()).toBe(1);
+
+			await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+			expect(zooms()).toBe(2);
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 
 	// The poll effect depends on `navigate`; a state-derived identity for it made

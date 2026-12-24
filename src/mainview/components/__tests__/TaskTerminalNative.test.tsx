@@ -448,6 +448,14 @@ describe("TaskTerminal (native session gone)", () => {
 		expect(screen.getByText("Connecting...")).toBeInTheDocument();
 	});
 
+	it("keeps a reopened terminal on screen when its session is gone, instead of yielding to the chat", async () => {
+		vi.mocked(api.request.taskPaneState).mockResolvedValue(ABSENT);
+		const onEnded = vi.fn();
+		renderTaskTerminal(NATIVE_TASK, false, { secondary: true, reopened: true, onEnded });
+		await waitFor(() => expect(screen.getByTestId("terminal-host-gone-screen")).toBeInTheDocument(), { timeout: 6000 });
+		expect(onEnded).not.toHaveBeenCalled();
+	}, 10_000);
+
 	it("does not count a sleeping task's absent session as an ended one", async () => {
 		vi.mocked(api.request.taskPaneState).mockResolvedValue(ABSENT);
 		const onEnded = vi.fn();

@@ -95,6 +95,8 @@ interface HarnessConversationViewProps {
 	review?: ReviewComment[];
 	/** The agent a chat's handoff summarizes, when the task has exactly one kind of agent. */
 	handoffSource?: string | null;
+	/** False while the view stays mounted out of sight; showing it again counts as entering it. */
+	shown?: boolean;
 }
 
 /** Chats this window saw migrating: the host clears the mark once the summary settles, and a failure still says what it was. */
@@ -898,7 +900,7 @@ export default function HarnessConversationView(props: HarnessConversationViewPr
 	return <TaskConversation key={props.taskId} {...props} />;
 }
 
-function TaskConversation({ projectId, taskId, chat, navigate, hibernated = false, onWake, terminalAgents = false, review, handoffSource = null }: HarnessConversationViewProps) {
+function TaskConversation({ projectId, taskId, chat, navigate, hibernated = false, onWake, terminalAgents = false, review, handoffSource = null, shown }: HarnessConversationViewProps) {
 	const t = useT();
 	// The first message on screen's page, set by the window below: what is read again starts there.
 	const readFrom = useRef<() => string | undefined>(() => undefined);
@@ -940,7 +942,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	);
 	const composerInput = useRef<HTMLTextAreaElement>(null);
 	const focusComposer = useCallback(() => composerInput.current?.focus(), []);
-	useComposerEntryFocus(taskId, composerInput, state.status === "ready");
+	useComposerEntryFocus(taskId, composerInput, state.status === "ready", shown);
 	const dropImages = useRef<((files: File[], place?: StrayDropPlace) => void) | null>(null);
 	// A drop on the side panels' drawer is not attached: the drawer steps aside so the composer's note and the
 	// conversation to drop on show. Panels are portaled, so this is where such a drop arrives.
@@ -1021,6 +1023,8 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	// Escape acts on this chat's turn when focus is in it, or rests on the page after a click in it.
 	const escapeStops = useRef(false);
 	const clickedInside = useRef(false);
+	// Out of sight, the page and its keys belong to the terminal.
+	if (shown === false) clickedInside.current = false;
 	useEffect(() => {
 		const onPointer = (e: globalThis.PointerEvent) => {
 			clickedInside.current = !!viewRef.current?.contains(e.target as Node | null);
