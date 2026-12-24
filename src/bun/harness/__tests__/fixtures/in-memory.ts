@@ -10,13 +10,15 @@ import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import * as zlib from "node:zlib";
 import { runInNewContext } from "node:vm";
 import { setFlagsFromString } from "node:v8";
 import { closeOpenAICodexWebSocketSessions, resetOpenAICodexWebSocketDebugStats } from "@earendil-works/pi-ai/api/openai-codex-responses";
 import { beforeAll, vi } from "vitest";
+import type { HarnessWorkerData } from "../../protocol";
+import { clockIn } from "./test-clock";
 
 interface Thread {
 	id: number;
@@ -36,6 +38,7 @@ export const IN_MEMORY_LIMIT_MS = 300_000;
 /** Which in-memory worker the running code belongs to; none is the host. */
 const thread = new AsyncLocalStorage<Thread>();
 let instances = 0;
+const HARNESS_WORKER = resolve(__dirname, "../../../workers/harness-worker.ts");
 /** The chunk is built from this package. */
 const PI_PACKAGE = resolve(__dirname, "../../../../../node_modules/@earendil-works/pi-coding-agent");
 
@@ -56,7 +59,10 @@ class MemoryWorker extends EventEmitter {
 			},
 		});
 		this.inside = { id: ++instances, env: { ...options.env }, globals: new Map(), workerData: structuredClone(options.workerData), port, timers: new Set(), sockets: new Set() };
-		const source = `${pathToFileURL(String(path)).href}?thread=${this.inside.id}`;
+		const clocked = basename(String(path)) === "clock-worker.ts";
+		if (clocked) this.inside.globals.set("Date", class extends Date { static now = clockIn((options.workerData as HarnessWorkerData).agentDir); });
+		// Only the module named here gets a copy of its own, so it has to be the worker itself.
+		const source = `${pathToFileURL(clocked ? HARNESS_WORKER : String(path)).href}?thread=${this.inside.id}`;
 		this.booted = thread.run(this.inside, () => import(/* @vite-ignore */ source)).catch((error) => {
 			if (this.ended) return;
 			this.emit("error", error);

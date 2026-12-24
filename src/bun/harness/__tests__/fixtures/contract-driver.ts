@@ -15,7 +15,7 @@ import type { HarnessContextBudget } from "../../../../shared/harness-context-bu
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
-import { spawn as spawnChild } from "node:child_process";
+import { execFileSync, spawn as spawnChild } from "node:child_process";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { claudeTranscriptDir } from "../../../../shared/conversation-search-core";
@@ -3588,7 +3588,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			symlinkSync("AGENTS.md", join(dotfiles, "agents", "loop-b"));
 		});
 		const cyclic = await turn({});
-		swap(() => Bun.spawnSync(["mkfifo", globalFile]));
+		swap(() => execFileSync("mkfifo", [globalFile]));
 		const fifo = await turn({});
 		swap(() => mkdirSync(globalFile));
 		const directory = await turn({});
