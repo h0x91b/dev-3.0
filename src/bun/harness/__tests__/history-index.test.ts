@@ -6,9 +6,10 @@ import type { HarnessTranscriptMessage } from "../../../shared/harness-conversat
 import type { HistoryAnchor } from "../../../shared/harness-history";
 import { FOLD_ENTRY_TYPE } from "../context-fold";
 import { EDIT_ENTRY_TYPE } from "../edit";
-import { _resetHistoryIndexes, readHistoryPage } from "../history-index";
+import { _resetHistoryIndexes, findUserMessage, readHistoryPage } from "../history-index";
 import { QUESTION_NOTE_TYPE } from "../question-note";
 import { readHarnessTranscriptFile } from "../transcript";
+import { lineHasUserWords, userPartsReader } from "../user-parts";
 
 /** Writes a session the way pi does: each entry the child of the one before it, unless a test says otherwise. */
 class Session {
@@ -241,5 +242,54 @@ describe("history pages", () => {
 		s.save();
 		const reads = await Promise.all([10, 100, 200, 290].map((n) => page(s, { around: `e${n}` }, 6)));
 		expect(reads.map((read) => read.target)).toEqual(["e10", "e100", "e200", "e290"]);
+	});
+});
+
+describe("the human's messages", () => {
+	const find = (session: Session, anchor: { before: string } | { after: string }) => findUserMessage(session.path, anchor, (line) => lineHasUserWords(line, userPartsReader([], new Map())));
+	const agentMessage = '<dev3-ai-message>\n<from-task><seq:7></from-task>\n<subject>report</subject>\n<message>\nDone.\n</message>\n</dev3-ai-message>';
+	const answered = (s: Session, status: string) => {
+		const call = s.add("message", { message: { role: "assistant", content: [{ type: "toolCall", id: `q-${status}`, name: "ask_user", arguments: { question: "Which?" } }], stopReason: "toolUse" } });
+		s.add("message", { message: { role: "toolResult", toolCallId: `q-${status}`, toolName: "ask_user", content: [{ type: "text", text: `The user answered question q:\n\nThis one` }], details: { questionId: "q", status }, isError: false } });
+		return call;
+	};
+
+	it("finds the nearest one each way past hundreds of agent rows, and says when none is left", async () => {
+		const s = new Session();
+		const first = s.user("first");
+		const near = Array.from({ length: 300 }, () => [s.user(agentMessage), s.reply("noted")]).flat();
+		const second = s.user("second");
+		const last = s.reply("ok");
+		s.save();
+		expect(await find(s, { before: last })).toEqual({ target: second, more: true });
+		expect(await find(s, { before: second })).toEqual({ target: first, more: false });
+		expect(await find(s, { before: first })).toEqual({ target: null, more: false });
+		expect(await find(s, { after: near[10] })).toEqual({ target: second, more: false });
+		expect(await find(s, { after: second })).toEqual({ target: null, more: false });
+		expect(await find(s, { after: "gone" })).toBeNull();
+	});
+
+	it("stops at the human's part of a mixed turn and at an answer, on the message that asked; not at an open question", async () => {
+		const s = new Session();
+		const start = s.reply("start");
+		const mixed = s.user(`${agentMessage}\n\nand my own words`);
+		answered(s, "pending");
+		const asked = answered(s, "answered");
+		const end = s.reply("end");
+		s.save();
+		expect(await find(s, { after: start })).toEqual({ target: mixed, more: true });
+		expect(await find(s, { after: mixed })).toEqual({ target: asked, more: false });
+		expect(await find(s, { after: asked })).toEqual({ target: null, more: false });
+		expect(await find(s, { before: end })).toEqual({ target: asked, more: true });
+	});
+
+	it("leaves out a message an edit took off the branch", async () => {
+		const s = new Session();
+		const first = s.user("first");
+		s.user("replaced");
+		s.leaf = first;
+		const end = s.reply("end");
+		s.save();
+		expect(await find(s, { before: end })).toEqual({ target: first, more: false });
 	});
 });

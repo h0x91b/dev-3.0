@@ -199,3 +199,25 @@
 	outline: 2px solid rgb(var(--diff-search-highlight-from) / 0.7);
 	outline-offset: 4px;
 }
+
+/* Where a jump between the user's own messages landed: a ring that fades, or simply goes under reduced motion. */
+[data-chat-jumped] {
+	outline: 2px solid rgb(var(--accent) / 0.75);
+	outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	[data-chat-jumped] {
+		animation: dev3-chat-jumped 1.6s ease-out forwards;
+	}
+
+	@keyframes dev3-chat-jumped {
+		40% {
+			outline-color: rgb(var(--accent) / 0.75);
+		}
+
+		100% {
+			outline-color: transparent;
+		}
+	}
+}

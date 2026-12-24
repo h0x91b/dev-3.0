@@ -245,6 +245,9 @@ export const APP_SHORTCUTS: ShortcutSpec[] = [
 	{ id: "file-preview-search", primary: [mod("KeyF")], descKey: "keymap.shortcut.filePreviewSearch", category: "view", conflictGroup: "file-preview" },
 	// Only while the reader is in a dev3 Agent chat, its message box included.
 	{ id: "harness-chat-search", primary: [mod("KeyF")], descKey: "keymap.shortcut.harnessChatSearch", category: "view", conflictGroup: "harness-chat" },
+	// The pane-focus combo, free in a text field: plain, ⇧ and ⌥⇧ arrows belong to the message box, ⌥ arrows to its tray.
+	{ id: "harness-previous-own-message", primary: [mod("ArrowUp", "Alt")], descKey: "keymap.shortcut.harnessPreviousOwnMessage", category: "view", conflictGroup: "harness-chat" },
+	{ id: "harness-next-own-message", primary: [mod("ArrowDown", "Alt")], descKey: "keymap.shortcut.harnessNextOwnMessage", category: "view", conflictGroup: "harness-chat" },
 	// Only the focused review composer listens, so it cannot shadow an app combo.
 	{ id: "review-comment-send", primary: [mod("Enter")], descKey: "keymap.shortcut.reviewCommentSend", category: "create", conflictGroup: "review-composer" },
 	// Only an empty dev3 composer listens (H8 item 8). Plain ↑ is the prompt history, ⇧↑ selects text.

@@ -62,12 +62,17 @@ export type HarnessHistoryPage =
 	/** The conversation restarted, or the anchor is no longer on its active branch. */
 	| { status: "gone" };
 
+/** The nearest message with the human's own words past a loaded one; `more`: another lies past it the same way. */
+export type HarnessUserMessagePlace = { status: "ok"; target: string | null; more: boolean } | { status: "gone" };
+
 /** `superseded`: a newer reveal or a jump replaced this one. `failed`: the read failed and can be tried again. */
 export type RevealResult = "shown" | "gone" | "superseded" | "failed";
 
 export interface RevealOptions {
-	/** Called once the message's row is mounted: the range to centre, else the row itself. */
-	target?: (row: HTMLElement) => Range | null;
+	/** Called once the message's row is mounted: the place to centre, else the row itself. */
+	target?: (row: HTMLElement) => Range | Element | null;
+	/** Brings the place near the top of the view instead of its middle. */
+	toTop?: boolean;
 }
 
 /** How another part of the chat moves it. The chat view owns every scroll. */

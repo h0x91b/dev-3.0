@@ -163,7 +163,7 @@ function timing(value: unknown): number | undefined {
 /** A tool's result as a card shows it, from `tool_execution_end` or a stored `toolResult` message. */
 export function toolResultView(result: unknown, isError: boolean, source: ToolResultSource = {}): HarnessToolResult {
 	const { toolName, entryId } = source;
-	const { content, details } = (result ?? {}) as { content?: unknown; details?: { patch?: unknown; questionId?: unknown; offerId?: unknown; imageGen?: unknown; [USER_ABORTED_DETAIL]?: unknown } };
+	const { content, details } = (result ?? {}) as { content?: unknown; details?: { patch?: unknown; questionId?: unknown; status?: unknown; offerId?: unknown; imageGen?: unknown; [USER_ABORTED_DETAIL]?: unknown } };
 	const userAborted = isError && details?.[USER_ABORTED_DETAIL] === true;
 	const patch = typeof details?.patch === "string" && details.patch ? clipMiddle(details.patch, TOOL_PATCH_LIMIT) : undefined;
 	const text = contentText(content);
@@ -181,7 +181,7 @@ export function toolResultView(result: unknown, isError: boolean, source: ToolRe
 		...(notRun ? { notRun: true as const } : {}),
 		...(subagent ? { subagent } : {}),
 		...(subagentStarted ? { subagentStarted } : {}),
-		...(toolName === ASK_USER_TOOL && typeof details?.questionId === "string" ? { questionId: details.questionId } : {}),
+		...(toolName === ASK_USER_TOOL && typeof details?.questionId === "string" ? { questionId: details.questionId, ...(details.status === "answered" ? { answered: true as const } : {}) } : {}),
 		...(durationMs !== undefined ? { durationMs } : {}),
 		...(exitCode !== undefined ? { exitCode } : {}),
 		...(userAborted ? { userAborted: true as const } : {}),
