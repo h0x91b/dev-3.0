@@ -21,4 +21,17 @@ describe("an account's models by name", () => {
 		expect(lookup.get("b", "x/1")?.window).toBe(2);
 		expect(pi.getModel).toHaveBeenCalledTimes(1);
 	});
+
+	it("keeps no list past a pass: a sign-in, a new model or a changed window shows at the next look", () => {
+		let now = [{ provider: "a", id: "x", window: 1 }];
+		const lookup = modelLookup({ getModels: () => now, getModel: (provider: string, id: string) => now.find((model) => model.provider === provider && model.id === id) });
+		const all = () => lookup.forAll((models) => models.map((model) => lookup.get(model.provider, model.id)));
+		expect(all()).toEqual(now);
+		now = [{ provider: "a", id: "x", window: 2 }, { provider: "b", id: "y", window: 3 }];
+		expect([lookup.get("a", "x")?.window, lookup.get("b", "y")?.window]).toEqual([2, 3]);
+		expect(all()).toEqual(now);
+		now = [];
+		expect(lookup.get("a", "x")).toBeUndefined();
+		expect(all()).toEqual([]);
+	});
 });
