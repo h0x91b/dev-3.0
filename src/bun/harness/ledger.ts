@@ -5,7 +5,6 @@
  */
 import type { HarnessAnswerTopic } from "../../shared/harness-answer-topics";
 import type { KnowledgeLevel } from "../../shared/user-profile";
-import type { SubagentRoute } from "../../shared/harness-subagent-roles";
 import type { OwnSubagentRef, SubagentRoute } from "../../shared/harness-subagent-roles";
 import type { HarnessDiscussionAnchor } from "../../shared/harness-discussions";
 import type { PaymentKind } from "../../shared/harness-accounts";

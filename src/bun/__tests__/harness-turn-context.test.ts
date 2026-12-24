@@ -11,7 +11,6 @@ vi.mock("../harness/subagent-kind-store", () => ({ readSubagentKinds: vi.fn(() =
 import * as data from "../data";
 import { loadTurnProfile } from "../user-profile-store";
 import { readSubagentKinds } from "../harness/subagent-kind-store";
-import { loadProfileSection } from "../user-profile-store";
 import { dev3TaskEnv } from "../harness-task-env";
 import { harnessTurnContext } from "../harness-turn-context";
 import { BALANCED_PROGRESS } from "../../shared/harness-progress";
