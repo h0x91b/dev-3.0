@@ -14,7 +14,17 @@ The repo belongs to the personal `h0x91b` account and the maintainer's machine h
 
 `dev3 pr create --title "..." --description "..."` pushes the branch, opens the PR through `gh`, targets the task's own base branch and ends the description with the deep link back to the task. Never hand-write that footer. A missing or logged-out `gh` exits `23` before anything is pushed. Long body: `--description @<file>`, or `--description -` to read stdin. Use `gh` directly only for a flag `dev3 pr` does not pass through; reads (`gh pr view`, `diff`, `checks`) are fine.
 
-Rebase on the live base before `dev3 pr create` and before any push of a PR branch: `git fetch origin main && git rebase origin/main`. Then repeat the local gate: a rebase pulls in code no earlier run saw.
+Rebase on the live base before `dev3 pr create` and before any push of a PR branch. Look for overlap first, while both sides are still separate:
+
+```bash
+git fetch origin main
+comm -12 <(git diff --name-only --no-renames origin/main...HEAD | sort) <(git diff --name-only --no-renames HEAD...origin/main | sort)
+git rebase origin/main
+```
+
+- **Empty output and no conflicts:** lint and tests that already passed on the commit are not repeated. The full CI run before the merge is the proof.
+- **Files listed, or conflicts resolved:** rerun only what those files concern.
+- **Your change deletes or renames a file, or removes, renames or changes an export:** rerun `bun run lint` even when the output is empty. `main` may have started using the old name in a file you never touched.
 
 ## Merging authorized work
 
