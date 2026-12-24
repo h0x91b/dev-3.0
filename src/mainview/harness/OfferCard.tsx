@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { MessageOfferView, OfferBlockReason, OfferNotSentReason } from "../../shared/message-offers";
 import type { TranslationKey } from "../i18n";
 import { useT } from "../i18n";
+import { TaskRefText } from "../components/TaskRefText";
 import { TaskSeqLink } from "../components/TaskSeqLink";
 import { copyTextInClick } from "../utils/clipboard";
 import { HARNESS_MEASURE } from "./column";
@@ -148,11 +149,12 @@ export function OfferCard({ offerId, reserve, projectId, taskId }: { offerId: st
 				className="m-0 mt-3 cursor-text select-text whitespace-pre-wrap border-0 border-l-2 border-solid border-edge-active py-0.5 pl-3 text-sm text-fg [overflow-wrap:anywhere]"
 				data-testid="offer-text"
 			>
-				{offer.text}
+				{/* As the recipient will read it: its own project is where a bare reference points. */}
+				<TaskRefText text={offer.text} contextProjectId={recipient.projectId} taskId={taskId} pathLinks={false} />
 			</blockquote>
 			{offer.question && ready && (
 				<p id={`${id}-question`} className="mt-2 break-words text-xs text-fg-3" data-testid="offer-question">
-					{t(offer.question.answers ? "messageOffer.answersQuestion" : "messageOffer.leavesQuestion", { question: offer.question.text })}
+					<TaskRefText text={t(offer.question.answers ? "messageOffer.answersQuestion" : "messageOffer.leavesQuestion", { question: offer.question.text })} contextProjectId={recipient.projectId} taskId={taskId} pathLinks={false} />
 				</p>
 			)}
 			{failure && (ready || stuck) && <p role="alert" className="mt-2 break-words text-xs text-danger" data-testid="offer-failure">{failure}</p>}

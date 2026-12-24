@@ -2,6 +2,9 @@ import { harnessOwnerTaskId } from "../../shared/harness-chats";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type BranchStatus, type Project, type Task, resolveTaskCompareBaseBranch } from "../../shared/types";
 import type { HarnessComposerAccount, HarnessComposerChoice, HarnessConversation, HarnessUsage } from "../../shared/harness-conversation";
+import { plainRefs } from "../../shared/task-refs";
+import { hasTextRefs, TaskRefText } from "../components/TaskRefText";
+import { OVER_CONTROL } from "../harness/OptionText";
 import { useLocale, useT } from "../i18n";
 import type { TaskInlineDiffRequest } from "../components/task-inline-diff";
 import { HarnessIcon } from "../harness/HarnessIcon";
@@ -69,7 +72,7 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 	const openFile = openDiff && project ? (path: string) => openDiff(fileDiffRequest(task, project, path)) : undefined;
 	// A pending decision is the one thing to act on, so the summary never pushes it down.
 	const waitsOnUser = !!conversation && pendingDecisions(conversation) > 0;
-	const since = conversation && <SinceSection taskId={taskId} conversation={conversation} files={files} />;
+	const since = conversation && <SinceSection projectId={task.projectId} taskId={taskId} conversation={conversation} files={files} />;
 
 	return (
 		<div className="harness-session h-full min-h-0 overflow-y-auto p-4" data-testid="session-panel">
@@ -78,7 +81,7 @@ function SessionBody({ taskId, task, project, openDiff }: { taskId: string; task
 				{state.status === "failed" ? (
 					<FailedLine message={t("sessionPanel.loadFailed")} onRetry={() => void reload()} />
 				) : (
-					<WaitingSection taskId={taskId} conversation={conversation} running={running} />
+					<WaitingSection projectId={task.projectId} taskId={taskId} conversation={conversation} running={running} />
 				)}
 				{waitsOnUser && since}
 				{hasGit && <FilesSection files={files} onOpen={openFile} />}
@@ -117,7 +120,20 @@ function Row({ icon, testId, children }: { icon?: keyof typeof ICONS; testId?: s
 	);
 }
 
-function RowLink({ onClick, icon, testId, title, label, children }: { onClick: () => void; icon?: keyof typeof ICONS; testId: string; title?: string; label?: string; children: React.ReactNode }) {
+const ROW_LINK = "group -mx-1.5 flex min-w-0 items-center gap-2 rounded-md px-1.5 py-[3px] text-left text-accent transition-colors duration-150 hover:bg-raised-hover hover:text-accent-emphasis";
+const ROW_FOCUS = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60";
+
+/** `over`: the content holds chips, so the button is stretched under it instead of around it. */
+function RowLink({ onClick, icon, testId, title, label, over = false, children }: { onClick: () => void; icon?: keyof typeof ICONS; testId: string; title?: string; label?: string; over?: boolean; children: React.ReactNode }) {
+	if (over) {
+		return (
+			<div className={`relative ${ROW_LINK}`}>
+				<button type="button" onClick={onClick} data-testid={testId} title={title} aria-label={label} className={`absolute inset-0 rounded-md ${ROW_FOCUS}`} />
+				{icon && <RowIcon name={icon} />}
+				<span className={`flex min-w-0 ${OVER_CONTROL}`}>{children}</span>
+			</div>
+		);
+	}
 	return (
 		<button
 			type="button"
@@ -125,7 +141,7 @@ function RowLink({ onClick, icon, testId, title, label, children }: { onClick: (
 			data-testid={testId}
 			title={title}
 			aria-label={label}
-			className="group -mx-1.5 flex min-w-0 items-center gap-2 rounded-md px-1.5 py-[3px] text-left text-accent transition-colors duration-150 hover:bg-raised-hover hover:text-accent-emphasis focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+			className={`${ROW_LINK} ${ROW_FOCUS}`}
 		>
 			{icon && <RowIcon name={icon} />}
 			{children}
@@ -147,7 +163,7 @@ function WithCode({ text, code }: { text: (value: string) => string; code: strin
 }
 
 /** What the agent did while the user was away from this conversation; absent on a first visit or when nothing came. */
-function SinceSection({ taskId, conversation, files: branchFiles }: { taskId: string; conversation: HarnessConversation; files: BranchFiles }) {
+function SinceSection({ projectId, taskId, conversation, files: branchFiles }: { projectId: string; taskId: string; conversation: HarnessConversation; files: BranchFiles }) {
 	const t = useT();
 	const [locale] = useLocale();
 	const visit = useVisit(taskId);
@@ -155,6 +171,7 @@ function SinceSection({ taskId, conversation, files: branchFiles }: { taskId: st
 	const summary = sinceYouLeft(conversation, visit.from.id, visit.until);
 	if (!summary) return null;
 	const { replies, files, subagents, lastReply, partial } = summary;
+	const refs = (text: string) => <TaskRefText text={text} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} />;
 	const away = formatAway(visit.arrivedAt - visit.from.at, locale);
 	const stats = branchFiles.status === "ready" ? branchFiles.branch.diffFileStats : [];
 	const moreFiles = Math.max(0, files.length - SINCE_MAX_ROWS);
@@ -163,7 +180,7 @@ function SinceSection({ taskId, conversation, files: branchFiles }: { taskId: st
 		<Section title={t("sessionPanel.sinceYouLeft", { duration: away })} meta={replies > 1 ? t.plural("sessionPanel.sinceReplies", replies) : undefined} testId="session-since">
 			{lastReply && (
 				<Row icon="reply">
-					<span className="line-clamp-2 min-w-0" data-testid="session-since-reply">{lastReply}</span>
+					<span className="line-clamp-2 min-w-0" data-testid="session-since-reply">{refs(lastReply)}</span>
 				</Row>
 			)}
 			{files.slice(0, SINCE_MAX_ROWS).map((path) => {
@@ -180,7 +197,7 @@ function SinceSection({ taskId, conversation, files: branchFiles }: { taskId: st
 			{moreFiles > 0 && <MoreLine text={t.plural("sessionPanel.moreFiles", moreFiles)} />}
 			{subagents.slice(0, SINCE_MAX_ROWS).map((label, index) => (
 				<Row key={index} icon="fork">
-					<span className="min-w-0 truncate" data-testid="session-since-subagent">{t("sessionPanel.sinceSubagent", { label })}</span>
+					<span className="min-w-0 truncate" data-testid="session-since-subagent">{refs(t("sessionPanel.sinceSubagent", { label }))}</span>
 				</Row>
 			))}
 			{moreSubagents > 0 && <MoreLine text={t.plural("sessionPanel.moreSubagents", moreSubagents)} />}
@@ -194,7 +211,7 @@ function MoreLine({ text, indent = true }: { text: string; indent?: boolean }) {
 	return <p className={`pt-0.5 text-xs text-fg-3 ${indent ? "pl-[22px]" : ""}`}>{text}</p>;
 }
 
-function WaitingSection({ taskId, conversation, running }: { taskId: string; conversation: HarnessConversation | null; running: boolean }) {
+function WaitingSection({ projectId, taskId, conversation, running }: { projectId: string; taskId: string; conversation: HarnessConversation | null; running: boolean }) {
 	const t = useT();
 	if (!conversation) {
 		return (
@@ -223,10 +240,10 @@ function WaitingSection({ taskId, conversation, running }: { taskId: string; con
 				</RowLink>
 			)}
 			{questions.open.map((question) => (
-				<RowLink key={question.id} onClick={() => revealDecision(taskId, { kind: "question", questionId: question.id })} icon="question" testId="session-question" title={question.question}>
+				<RowLink key={question.id} onClick={() => revealDecision(taskId, { kind: "question", questionId: question.id })} icon="question" testId="session-question" title={plainRefs(question.question)} {...(hasTextRefs(question.question) && { over: true, label: `${t("sessionPanel.answerPrefix")} ${plainRefs(question.question)}` })}>
 					<span className="min-w-0 truncate">
 						<span className="sr-only">{t("sessionPanel.answerPrefix")} </span>
-						{question.question}
+						<TaskRefText text={question.question} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} />
 					</span>
 				</RowLink>
 			))}

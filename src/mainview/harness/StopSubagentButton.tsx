@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { plainRefs } from "../../shared/task-refs";
 import { useT } from "../i18n";
 import { api } from "../rpc";
 import { toast } from "../toast";
@@ -30,7 +31,7 @@ export function StopSubagentButton({ projectId, taskId, subagentId, label, stopp
 			type="button"
 			className={SMALL_ACTION}
 			aria-disabled={busy || undefined}
-			aria-label={subagentId ? t(busy ? "harnessSubagent.stoppingLabel" : "harnessSubagent.stopLabel", { label: label ?? "" }) : undefined}
+			aria-label={subagentId ? t(busy ? "harnessSubagent.stoppingLabel" : "harnessSubagent.stopLabel", { label: plainRefs(label ?? "") }) : undefined}
 			title={compact ? word : undefined}
 			// The draft keeps the caret: stopping one subagent is no reason to leave the message box.
 			onMouseDown={(event) => event.preventDefault()}
