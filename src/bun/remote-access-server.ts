@@ -12,7 +12,7 @@
  *   - QR code generation for easy mobile access
  */
 
-import { sendRpcPacket } from "./rpc-socket-send";
+import { RpcOutbox } from "./rpc-outbox";
 import { existsSync, statSync, readFileSync } from "node:fs";
 import { isAbsolute, join, extname, relative, resolve } from "node:path";
 import { networkInterfaces } from "node:os";
@@ -507,10 +507,21 @@ type RpcRequestHandler = (method: string, params: any) => Promise<any>;
 const rpcClients = new Set<any>();
 let requestHandler: RpcRequestHandler | null = null;
 
-function sendRpc(ws: any, packet: string, what: string): void {
-	sendRpcPacket(ws, packet, (bytes) => {
-		log.warn("RPC packet dropped under backpressure — closing the socket", { what, bytes });
+function outboxOf(ws: any): RpcOutbox {
+	const wsData = ws.data as WsData;
+	wsData.outbox ??= new RpcOutbox(ws, (waitingBytes) => {
+		log.warn("A browser page is too far behind to take more", { waitingBytes });
 	});
+	return wsData.outbox;
+}
+
+/** The only way an answer leaves: whatever its size, it waits its turn in the socket's outbox. */
+function answerRpc(ws: any, id: unknown, answer: { success: boolean; payload?: unknown; error?: string; serverMs?: number }): void {
+	const packet = JSON.stringify({ type: "response", id, ...answer });
+	outboxOf(ws).send(packet, () => JSON.stringify({
+		type: "response", id, success: false,
+		error: `The answer (${Math.round(packet.length / 1e6)} MB) is too large to send to this page now. Try again in a moment.`,
+	}));
 }
 
 async function handleRpcMessage(ws: any, raw: string | ArrayBuffer): Promise<void> {
@@ -519,7 +530,7 @@ async function handleRpcMessage(ws: any, raw: string | ArrayBuffer): Promise<voi
 
 	if (packet.type === "request") {
 		if (!requestHandler) {
-			sendRpc(ws, JSON.stringify({ type: "response", id: packet.id, success: false, error: "RPC handler not ready" }), packet.method);
+			answerRpc(ws, packet.id, { success: false, error: "RPC handler not ready" });
 			return;
 		}
 		try {
@@ -530,12 +541,9 @@ async function handleRpcMessage(ws: any, raw: string | ArrayBuffer): Promise<voi
 			const handler = requestHandler;
 			const result = await runAsRemoteRpc(() => handler(packet.method, packet.params));
 			const serverMs = Math.round((performance.now() - startedAt) * 10) / 10;
-			sendRpc(ws, JSON.stringify({ type: "response", id: packet.id, success: true, payload: result, serverMs }), packet.method);
+			answerRpc(ws, packet.id, { success: true, payload: result, serverMs });
 		} catch (err) {
-			sendRpc(ws, JSON.stringify({
-				type: "response", id: packet.id, success: false,
-				error: err instanceof Error ? err.message : String(err),
-			}), packet.method);
+			answerRpc(ws, packet.id, { success: false, error: err instanceof Error ? err.message : String(err) });
 		}
 	}
 }
@@ -545,6 +553,8 @@ async function handleRpcMessage(ws: any, raw: string | ArrayBuffer): Promise<voi
 interface WsData {
 	type: "rpc" | "pty" | "shared-proxy";
 	sessionId?: string;
+	/** For `rpc`: what this page has still to receive. */
+	outbox?: RpcOutbox;
 	pendingResize?: string;
 	/** Native viewer's resume watermark, forwarded to the PTY server. */
 	sinceSeq?: number | null;
@@ -910,10 +920,14 @@ export async function startRemoteAccessServer(options: StartOptions): Promise<vo
 					}
 				}
 			},
+			drain(ws) {
+				((ws as any).data as WsData).outbox?.flush();
+			},
 			close(ws) {
-				const wsData = (ws as any).data as { type: string };
+				const wsData = (ws as any).data as WsData;
 				if (wsData.type === "rpc") {
 					rpcClients.delete(ws);
+					wsData.outbox?.dispose();
 					log.info("Remote RPC client disconnected", { total: rpcClients.size });
 					if (rpcClients.size === 0) lastRpcClientGoneCallback?.();
 				} else if (wsData.type === "pty") {
@@ -1031,7 +1045,7 @@ export function isRemoteAccessActive(): boolean {
 export function pushToBrowserClients(name: string, payload: any): void {
 	if (rpcClients.size === 0) return;
 	const packet = JSON.stringify({ type: "message", id: name, payload });
-	for (const ws of rpcClients) sendRpc(ws, packet, name);
+	for (const ws of rpcClients) outboxOf(ws).send(packet);
 }
 
 // ── Access URL helpers ──────────────────────────────────────────────
