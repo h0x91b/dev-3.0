@@ -13,7 +13,7 @@ const opusOption: HarnessModelOption = { ...OPUS, name: "Opus", images: true, ..
 const terraOption: HarnessModelOption = { ...TERRA, name: "Terra", ...levels };
 
 const account = (id: string, provider: string, type: "oauth" | "api_key" = "oauth", email = `${id}@example.test`): HarnessComposerAccount => ({
-	id, label: `Account ${id}`, email, signedIn: true, signIns: [{ provider, type, email }],
+	id, label: `Account ${id}`, signedIn: true, signIns: [{ provider, type, email }],
 });
 
 function setup(options: { shared?: SubagentRoleChoices; chat?: SubagentRoleChoices; auto?: AutoAccounts["pick"]; refusals?: Pick<AutoAccounts, "noteRefused" | "isRefused"> } = {}) {

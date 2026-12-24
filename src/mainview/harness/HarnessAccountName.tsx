@@ -1,5 +1,8 @@
+import { createContext, useContext } from "react";
+import { type AccountLabelWords, accountLabel, accountLabelText, type NamedAccount } from "../../shared/harness-account-label";
 import { type HarnessSignInKind, harnessSignInName } from "../../shared/harness-accounts";
-import type { TFunction } from "../i18n";
+import type { HarnessRunAccount } from "../../shared/harness-conversation";
+import { type TFunction, useT } from "../i18n";
 
 /** What one sign-in is: "ChatGPT (OpenAI)", or "OpenAI API key" for a key. */
 export function harnessSignInKindText(t: TFunction, signIn: HarnessSignInKind): string {
@@ -7,37 +10,64 @@ export function harnessSignInKindText(t: TFunction, signIn: HarnessSignInKind): 
 	return signIn.type === "api_key" ? t("harnessAccounts.apiKeyOf", { provider: name }) : name;
 }
 
-/** True when `text` begins with `label` as whole words: "ChatGPT (OpenAI)" starts with "ChatGPT", "ChatGPTs" does not. */
-function startsWithLabel(text: string, label: string): boolean {
-	const [lower, prefix] = [text.toLowerCase(), label.trim().toLowerCase()];
-	return prefix !== "" && lower.startsWith(prefix) && !/[\p{L}\p{N}]/u.test(lower.charAt(prefix.length));
+export const accountLabelWords = (t: TFunction): AccountLabelWords => ({
+	apiKey: (provider) => t("harnessAccounts.apiKeyOf", { provider }),
+	awsProfile: (profile) => t("harness.accountAwsProfile", { profile }),
+	personal: t("harness.accountPersonal"),
+	team: (name) => t("harness.accountTeam", { team: name }),
+	unnamedTeam: t("harness.accountUnnamedTeam"),
+	unknown: t("harness.accountUnknown"),
+	ownName: (name) => t("harness.accountOwnName", { name }),
+});
+
+/** The account's name as plain text: only where nothing can be masked in parts, so mask the whole of it. */
+export const harnessAccountText = (t: TFunction, account: NamedAccount, provider?: string | null): string => accountLabelText(accountLabelWords(t), account, provider);
+
+/** The user's own name for the account, where a row gives it a line of its own under the facts. */
+export const accountDetail = (t: TFunction, account: NamedAccount, provider?: string | null): string | null => accountLabel(accountLabelWords(t), account, provider).ownName;
+
+interface Props {
+	account: NamedAccount;
+	/** The provider of the model it is shown for: names the sign-in that serves and pays. Without one, all of them. */
+	provider?: string | null;
+	/** Tells it from accounts that read the same (`accountOrdinal`). */
+	ordinal?: number | null;
+	/** False where the row shows the user's own name on a line of its own. */
+	ownName?: boolean;
 }
 
-/**
- * How a line names the account: its label, and what it is signed in with when that adds something. A single kind that
- * starts with the label replaces it ("ChatGPT" signed in with OpenAI reads "ChatGPT (OpenAI)"); the user's label is
- * otherwise kept as typed.
- */
-export function harnessAccountNaming(t: TFunction, label: string, signIns: readonly HarnessSignInKind[] | undefined): { name: string; kind: string | null } {
-	if (!signIns?.length) return { name: label, kind: null };
-	const kinds = signIns.map((signIn) => harnessSignInKindText(t, signIn));
-	if (kinds.length === 1 && startsWithLabel(kinds[0], label)) return { name: kinds[0], kind: null };
-	return { name: label, kind: kinds.join(" · ") };
-}
-
-/** An account's label, then what it is signed in with, then its email: the one way dev3 names a harness account in a line. */
-export default function HarnessAccountName({ t, label, email, signIns }: { t: TFunction; label: string; email: string | null | undefined; signIns: readonly HarnessSignInKind[] | undefined }) {
-	const { name, kind } = harnessAccountNaming(t, label, signIns);
+/** The one way dev3 names an account in the UI: whose sign-in serves it, then the user's own name. Masks what is personal itself. */
+export default function HarnessAccountName({ account, provider, ordinal = null, ownName = true }: Props) {
+	const t = useT();
+	const words = accountLabelWords(t);
+	const label = accountLabel(words, account, provider);
 	return (
 		<>
-			{name}
-			{kind && (
-				<span className="text-fg-muted" data-testid="harness-account-kind">
-					{" "}
-					· {kind}
+			{label.signIns.map((parts, index) => (
+				<span key={index} data-testid="harness-account-facts">
+					{index > 0 && " + "}
+					{parts.map((part, at) => (
+						<span key={at}>
+							{at > 0 && " · "}
+							<span className={part.private && "streamer-private"}>{part.text}</span>
+							{index === 0 && at === 0 && ordinal !== null && ` (${ordinal})`}
+						</span>
+					))}
 				</span>
-			)}
-			{email && email !== label && email !== name && <span className="text-fg-muted"> · {email}</span>}
+			))}
+			{ownName && label.ownName && <> · <span className="streamer-private" data-testid="harness-account-own-name">{words.ownName(label.ownName)}</span></>}
 		</>
 	);
 }
+
+/** The accounts a stored id is looked up in, so an old record names its account by today's sign-ins. */
+export const HarnessAccountsContext = createContext<readonly (NamedAccount & { id: string })[]>([]);
+
+/** An account known by its id alone; `stored` is the name kept beside the id, for one that was removed since. */
+export function StoredAccountName({ accountId, stored, provider }: { accountId?: string | null; stored: string; provider?: string | null }) {
+	const account = useContext(HarnessAccountsContext).find((each) => each.id === accountId);
+	// A record from before dev3 kept ids and providers has the name only.
+	return <HarnessAccountName account={account ?? { label: stored }} provider={provider} />;
+}
+
+export const RunAccountName = ({ run }: { run: HarnessRunAccount }) => <StoredAccountName accountId={run.accountId} stored={run.label} provider={run.provider} />;

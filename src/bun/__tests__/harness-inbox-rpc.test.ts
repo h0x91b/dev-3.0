@@ -135,7 +135,7 @@ describe("retrying only the requested harness run", () => {
 		const runTurn = vi.fn(async ({ runId }: HarnessTurnRequest) => ({ runId, outcome: "settled", piVersion: "1.7.0" }));
 		_setHarnessConversationDeps({
 			dev3Home,
-			harnessAccounts: async () => ({ accounts: [{ id: "a1", label: "A", email: null, signedIn: true }], activeId: "a1" }),
+			harnessAccounts: async () => ({ accounts: [{ id: "a1", label: "A", signedIn: true }], activeId: "a1" }),
 			account: async (id) => ({ id, agentDir: "/accounts/a1" }),
 			defaultModel: () => null, contextLimits: () => null, signIns: () => [], agentExtensions: async () => [], turnContext: async () => ({}),
 			worker: () => ({ piVersion: "1.7.0", runTurn } as unknown as HarnessAccountWorker),
@@ -237,7 +237,7 @@ describe("waking a harness task (review 2575 W2)", () => {
 		_setHarnessConversationDeps({
 			dev3Home,
 			push: () => {},
-			harnessAccounts: async () => ({ accounts: [{ id: "a1", label: "A", email: null, signedIn: true }], activeId: "a1" }),
+			harnessAccounts: async () => ({ accounts: [{ id: "a1", label: "A", signedIn: true }], activeId: "a1" }),
 			account: async (id) => ({ id, agentDir: "/accounts/a1" }),
 			worker: () => worker,
 			agentExtensions: async () => [],

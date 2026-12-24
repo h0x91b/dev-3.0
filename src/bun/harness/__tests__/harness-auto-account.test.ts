@@ -16,7 +16,7 @@ interface Setup { signIns?: HarnessSignIn[]; models?: HarnessModelOption[] | "fa
 function setup(accounts: Record<string, Setup>): void {
 	_setHarnessAutoDeps({
 		now: () => NOW,
-		accounts: async () => ({ accounts: Object.entries(accounts).map(([id, { signIns }]) => ({ id, label: "Same name", email: null, signedIn: true, signIns: signIns ?? [SUBSCRIPTION] })) }),
+		accounts: async () => ({ accounts: Object.entries(accounts).map(([id, { signIns }]) => ({ id, label: "Same name", signedIn: true, signIns: signIns ?? [SUBSCRIPTION] })) }),
 		models: async (id) => {
 			const { models = [OPUS] } = accounts[id];
 			if (models === "fails") throw new Error("no list");

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import type {
 	AgentAccount,
@@ -17,11 +17,13 @@ import { autoCandidateTotal, autoReasonText, useAutoAccountPreview } from "./aut
 import type { CodingAgent } from "../../shared/types";
 import { findAgentConfig } from "../../shared/agent-live-models";
 import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
-import { type HarnessAccountInfo, type HarnessSignInState, dev3FallbackAccount, harnessAccountEmail } from "../../shared/harness-accounts";
+import { type HarnessAccountInfo, dev3FallbackAccount } from "../../shared/harness-accounts";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { useHarnessAccounts } from "../harness/use-harness-accounts";
-import HarnessAccountName, { harnessSignInKindText } from "../harness/HarnessAccountName";
-import HarnessSignInModal from "./global-settings/HarnessSignInModal";
+import HarnessAccountName, { accountDetail, harnessAccountText } from "../harness/HarnessAccountName";
+import { accountOrdinal } from "../harness/model-routes";
+import { launchModelOf } from "../harness/use-dev3-launch";
+import { useHarnessSignIn } from "../harness/use-harness-sign-in";
 import type {
 	AgentRateLimitSnapshot,
 	AgentRateLimitsReport,
@@ -466,7 +468,7 @@ function SwitcherPopover({
 								/>
 								<span className="min-w-0 flex-1">
 									<span className="flex items-center gap-2 min-w-0">
-										<span title={row.label} className={`text-fg text-sm truncate flex-1 ${row.labelPrivate === false ? "" : "streamer-private"}`}>
+										<span title={streamer && row.labelPrivate !== false ? undefined : row.label} className={`text-fg text-sm flex-1 ${dev3 ? "min-w-0 [overflow-wrap:anywhere]" : "truncate"} ${row.labelPrivate === false ? "" : "streamer-private"}`}>
 											{row.label}
 										</span>
 										{row.isApi ? (
@@ -554,24 +556,8 @@ function SwitcherPopover({
 	);
 }
 
-/** Opens the dev3 harness sign-in in place: no trip to Settings, so nothing in the dialog is lost. */
-export function useHarnessSignIn(): { open: (account: Pick<HarnessAccountInfo, "id" | "label"> | null) => void; modal: ReactNode } {
-	const t = useT();
-	const [session, setSession] = useState<{ state: HarnessSignInState; accountLabel: string | null } | null>(null);
-	const open = useCallback((account: Pick<HarnessAccountInfo, "id" | "label"> | null) => {
-		api.request.openHarnessSignIn({ accountId: account?.id ?? null }).then(
-			(state) => setSession({ state, accountLabel: account?.label ?? null }),
-			(err) => toast.error(err instanceof Error ? err.message : String(err), { source: "settings" }),
-		);
-	}, []);
-	const modal = session ? (
-		<HarnessSignInModal key={session.state.sessionId} initial={session.state} accountLabel={session.accountLabel} onClosed={() => setSession(null)} t={t} />
-	) : null;
-	return { open, modal };
-}
-
 /** The dev3 account new launches start on, for the settings surfaces. A launch picks its own in `Dev3AccountField`. */
-function Dev3DefaultAccount() {
+function Dev3DefaultAccount({ configId }: { configId?: string | null }) {
 	const t = useT();
 	const state = useHarnessAccounts(true);
 	const signIn = useHarnessSignIn();
@@ -582,6 +568,8 @@ function Dev3DefaultAccount() {
 		setAnchor(null);
 		buttonRef.current?.focus();
 	}, []);
+	/** The chosen model's provider: with it the line names the sign-in that would pay. */
+	const provider = launchModelOf(configId)?.provider;
 	const active = state && dev3FallbackAccount(state.accounts, state.defaultId, (account) => account.signIns.length > 0);
 
 	async function select(account: HarnessAccountInfo) {
@@ -598,11 +586,8 @@ function Dev3DefaultAccount() {
 
 	const rows: PopoverRow[] = (state?.accounts ?? []).map((account) => ({
 		key: account.id,
-		label: account.label,
-		sub:
-			account.signIns.length > 0
-				? account.signIns.map((signIn) => (signIn.email ? `${harnessSignInKindText(t, signIn)} · ${signIn.email}` : harnessSignInKindText(t, signIn))).join(" · ")
-				: t("harnessAccounts.notSignedIn"),
+		label: harnessAccountText(t, { ...account, named: "auto" }),
+		sub: account.signIns.length > 0 ? accountDetail(t, account) : t("harnessAccounts.notSignedIn"),
 		planLabel: null,
 		workspaceLabel: null,
 		isApi: false,
@@ -610,8 +595,6 @@ function Dev3DefaultAccount() {
 		usage: null,
 		onSelect: () => void select(account),
 	}));
-	const label = active?.label ?? t("launch.dev3NoAccount");
-	const email = active ? harnessAccountEmail(active) : null;
 
 	return (
 		<>
@@ -626,8 +609,8 @@ function Dev3DefaultAccount() {
 				title={t("launch.accountSwitcherTooltip")}
 			>
 				<HarnessIcon name="circle-user-round" className="size-3 shrink-0" />
-				<span title={email ? undefined : label} className={`truncate ${active ? "streamer-private" : ""}`} data-testid="dev3-account-label">
-					{active ? <HarnessAccountName t={t} label={label} email={email} signIns={active.signIns} /> : label}
+				<span className="truncate" data-testid="dev3-account-label">
+					{active ? <HarnessAccountName account={active} provider={provider} ordinal={accountOrdinal(state.accounts, active, provider)} /> : t("launch.dev3NoAccount")}
 				</span>
 				<HarnessIcon name="smallDown" className="size-[0.6875rem] shrink-0 text-fg-muted" />
 			</button>
@@ -656,7 +639,7 @@ function Dev3DefaultAccount() {
  */
 export default function AgentAccountIndicator(props: Parameters<typeof TerminalAgentAccountIndicator>[0]) {
 	return props.agent?.id === DEV3_AGENT_ID
-		? <Dev3DefaultAccount />
+		? <Dev3DefaultAccount configId={props.configId} />
 		: <TerminalAgentAccountIndicator {...props} />;
 }
 

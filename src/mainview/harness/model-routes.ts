@@ -1,3 +1,4 @@
+import { type AccountLabelWords, accountLabel, type NamedAccount, signInOf } from "../../shared/harness-account-label";
 import { harnessProviderName, type HarnessSignIn, isSubscriptionSignIn, providerFamily } from "../../shared/harness-accounts";
 import { dev3ModelOrder } from "../../shared/agent-live-models";
 import type { HarnessComposerAccount, HarnessModelOption, HarnessModelRef } from "../../shared/harness-conversation";
@@ -103,19 +104,25 @@ export interface UnroutedAccounts {
 	loading: HarnessComposerAccount[];
 	/** Could not be read, so they may serve it. */
 	unknown: HarnessComposerAccount[];
-	/** Signed out, or read and without the model; 0 without `entry`. */
-	without: number;
+	/** Known not to serve it, and why; empty without `entry`. */
+	without: AccountWithout[];
+}
+
+/** `signed-out`: no sign-in at all. `no-sign-in`: none for the model's provider. `no-model`: its list was read and lacks it. */
+export interface AccountWithout {
+	account: HarnessComposerAccount;
+	reason: "signed-out" | "no-sign-in" | "no-model";
 }
 
 export function unroutedAccounts(lists: readonly AccountModelList[], entry: ModelEntry | null, currentAccountId: string | null): UnroutedAccounts {
-	const result: UnroutedAccounts = { loading: [], unknown: [], without: 0 };
+	const result: UnroutedAccounts = { loading: [], unknown: [], without: [] };
 	const provider = entry && providerFamily(entry.option.provider);
 	for (const { account, status, models } of lists) {
 		if (entry && (account.id === currentAccountId || entry.routes.some((route) => route.account.id === account.id))) continue;
-		if (!account.signedIn) result.without += entry ? 1 : 0;
+		if (!account.signedIn) entry && result.without.push({ account, reason: "signed-out" });
 		else if (status === "loading") result.loading.push(account);
 		else if (status === "failed" || models?.some((option) => option.unconfirmed && (!provider || providerFamily(option.provider) === provider))) result.unknown.push(account);
-		else if (entry) result.without++;
+		else if (entry) result.without.push({ account, reason: signInOf(account.signIns, entry.option.provider) ? "no-model" : "no-sign-in" });
 	}
 	return result;
 }
@@ -150,8 +157,18 @@ export function supersededKeys(rows: readonly ModelEntry[]): Set<string> {
 	return new Set(classed.filter((old) => classed.some((other) => other.gptClass === old.gptClass && compareVersions(other.version, old.version) > 0)).map(({ row }) => row.key));
 }
 
-/** Numbers accounts with one label, whatever else differs: streamer mode blurs the emails that would tell them apart. */
-export function accountOrdinal<T extends { id: string; label: string }>(accounts: readonly T[], account: T): number | null {
-	const twins = accounts.filter((other) => other.label === account.label);
+const BARE_WORDS: AccountLabelWords = { apiKey: (provider) => `${provider} key`, awsProfile: String, personal: "", team: String, unnamedTeam: "", unknown: "", ownName: String };
+
+/** What an account is signed in with and the user's own name for it, without whose sign-in it is. */
+function bareName(account: NamedAccount, provider: string | null): string {
+	const { signIns, ownName } = accountLabel(BARE_WORDS, account, provider);
+	return JSON.stringify([signIns.map((parts) => parts[0].text), ownName]);
+}
+
+/** Numbers accounts of one kind, whatever else differs: streamer mode blurs the emails that would tell them apart. */
+export function accountOrdinal<T extends NamedAccount & { id: string }>(accounts: readonly T[], account: T, provider: string | null = null): number | null {
+	const name = bareName(account, provider);
+	const serves = (other: NamedAccount) => !provider || !!signInOf(other.signIns, provider);
+	const twins = accounts.filter((other) => other.id === account.id || (serves(other) === serves(account) && bareName(other, provider) === name));
 	return twins.length > 1 ? twins.findIndex((other) => other.id === account.id) + 1 : null;
 }

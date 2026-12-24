@@ -2,6 +2,7 @@ import { useId, useRef, useState } from "react";
 import { type HarnessSubagentRole, type RouteProblem, SUBAGENT_ROLES, type SubagentRolePick, roleChoice } from "../../shared/harness-subagent-roles";
 import { useT } from "../i18n";
 import { api } from "../rpc";
+import { HarnessAccountsContext } from "./HarnessAccountName";
 import { ROLE_BUTTON, ROLE_BUTTON_PRIMARY } from "./role-buttons";
 import { type ChatIds, ROLE_DESCRIPTION, ROLE_NAME, RoleChoiceSummary, RouteProblemText, useSubagentRoles } from "./subagent-roles";
 import { SubagentRolePicker } from "./SubagentRolePicker";
@@ -52,6 +53,7 @@ export function SubagentRoleList({ ids }: { ids: ChatIds }) {
 	};
 
 	return (
+		<HarnessAccountsContext.Provider value={accounts}>
 		<ul className="divide-y divide-edge rounded-xl border border-edge">
 			{SUBAGENT_ROLES.map((role) => {
 				const found = roleChoice(settings, role);
@@ -112,5 +114,6 @@ export function SubagentRoleList({ ids }: { ids: ChatIds }) {
 				);
 			})}
 		</ul>
+		</HarnessAccountsContext.Provider>
 	);
 }

@@ -6,7 +6,7 @@ import { modelEntries } from "../model-routes";
 
 type SignIns = NonNullable<HarnessComposerAccount["signIns"]>;
 const account = (id: string, ...signIns: [string, "oauth" | "api_key"][]): HarnessComposerAccount => ({
-	id, label: id, email: null, signedIn: signIns.length > 0, signIns: signIns.map(([provider, type]) => ({ provider, type })) as SignIns,
+	id, label: id, signedIn: signIns.length > 0, signIns: signIns.map(([provider, type]) => ({ provider, type })) as SignIns,
 });
 const option = (provider: string, id: string, extra: Partial<HarnessModelOption> = {}): HarnessModelOption => ({ provider, id, name: id, ...extra });
 const list = (owner: HarnessComposerAccount, models: HarnessModelOption[] | null, status: HarnessListStatus = "ready"): AccountModelList => ({ account: owner, status, models });

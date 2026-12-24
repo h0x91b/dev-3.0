@@ -39,7 +39,7 @@ beforeEach(async () => {
 	vi.spyOn(data, "getProject").mockResolvedValue(project);
 	task = await data.addTask(project, "Roles", "in-progress", { agentId: DEV3_AGENT_ID, configId: DEV3_MODE_ASK_CHANGES, accountId: "gpt" });
 	_setHarnessConversationDeps({
-		harnessAccounts: async () => ({ accounts: [{ id: "gpt", label: "Sample", signedIn: true, email: null, signIns: [{ provider: "openai", type: "oauth" }] }], activeId: "gpt" }),
+		harnessAccounts: async () => ({ accounts: [{ id: "gpt", label: "Sample", signedIn: true, signIns: [{ provider: "openai", type: "oauth" }] }], activeId: "gpt" }),
 		account: async (id) => ({ id, agentDir: path }),
 		worker: () => ({ models: async () => [{ provider: "openai", id: "terra", name: "Terra", thinkingLevels: ["low", "high"] }] }) as never,
 		liveTask: async () => null, push: () => {}, reconcile: async () => {},
@@ -85,9 +85,9 @@ describe("who does a subagent role", () => {
 	describe("on Auto", () => {
 		const signIns = (type: "oauth" | "api_key") => [{ provider: "openai", type }];
 		const accounts = [
-			{ id: "busy", label: "Busy", signedIn: true, email: null, signIns: signIns("oauth") },
-			{ id: "free", label: "Free", signedIn: true, email: null, signIns: signIns("oauth") },
-			{ id: "metered", label: "Metered", signedIn: true, email: null, signIns: signIns("api_key") },
+			{ id: "busy", label: "Busy", signedIn: true, signIns: signIns("oauth") },
+			{ id: "free", label: "Free", signedIn: true, signIns: signIns("oauth") },
+			{ id: "metered", label: "Metered", signedIn: true, signIns: signIns("api_key") },
 		];
 		const models = async () => [{ provider: "openai", id: "terra", name: "Terra", thinkingLevels: ["low" as const, "high" as const] }];
 		const auto = { ...pick, accountId: AUTO_ACCOUNT_ID };
