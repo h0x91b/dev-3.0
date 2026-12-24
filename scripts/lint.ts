@@ -1,7 +1,7 @@
 /**
  * TypeScript lint wrapper.
  *
- * Runs `tsc --noEmit` and reports only errors originating from our `src/`
+ * Runs a type check (`lint-compiler.ts` picks the compiler) and reports only errors from our `src/`
  * directory. Third-party packages (e.g. electrobun) ship raw `.ts` source
  * files instead of `.d.ts` declarations, so `skipLibCheck` does not suppress
  * their errors. We own only `src/` — errors there must be zero.
@@ -10,7 +10,15 @@
  * missing binary, crash) is a lint failure too — see evaluateTscOutput.
  */
 
+import { copyFileSync, mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { evaluateTscOutput } from "../src/bun/lint-tsc-output";
+import { pickLintCompiler } from "./lint-compiler";
+import { claimLintSlot, type LintOutcome, type LintSlot, treeFingerprint } from "./lint-slot";
+
+const ROOT = resolve(import.meta.dir, "..");
+/** Inside node_modules, so `clonePaths` seeds a new worktree with the main checkout's cache. */
+const CACHE_DIR = join(ROOT, "node_modules/.cache/dev3-lint");
 
 // Ensure build-info.generated.ts exists (it's created during build,
 // but in a fresh worktree it won't be there yet).
@@ -45,25 +53,67 @@ if (!(await Bun.file(changelogBundledPath).exists())) {
 // `file.ts(12,5): error TS…`. evaluateTscOutput cannot recognise the pretty form,
 // so ANY third-party error would look like a crash and fail the run locally while
 // CI (no TTY, plain output) stayed green.
-const result = Bun.spawnSync(["bun", "x", "tsc", "--noEmit", "--pretty", "false"], {
-	stdout: "pipe",
-	stderr: "pipe",
-	env: process.env,
-});
+const TSC_FLAGS = ["--noEmit", "--pretty", "false"];
 
-const combined = [result.stdout, result.stderr]
-	.map((b) => (b ? Buffer.from(b as ArrayBuffer).toString() : ""))
-	.join("");
-
-const evaluation = evaluateTscOutput(result.exitCode ?? 1, combined);
-
-if (evaluation.failed) {
-	if (evaluation.errorLines.length > 0) {
-		process.stderr.write(evaluation.errorLines.join("\n") + "\n");
-	} else {
-		process.stderr.write(`tsc exited with code ${result.exitCode} and produced no diagnostics\n`);
-	}
-	process.exit(1);
+function finish(outcome: LintOutcome): never {
+	(outcome.failed ? process.stderr : process.stdout).write(`${outcome.text}\n`);
+	process.exit(outcome.failed ? 1 : 0);
 }
 
-console.log("TypeScript: no errors in src/");
+async function typeCheck(slot: LintSlot | undefined): Promise<LintOutcome> {
+	const compiler = pickLintCompiler(ROOT, process.env, process.platform, process.arch, Bun.which("node") ?? process.execPath);
+	const cache = join(CACHE_DIR, `${compiler.name}.tsbuildinfo`);
+	// A stopped run may leave half a file, so the compiler writes to a copy that replaces the cache at the end.
+	const draft = slot && join(CACHE_DIR, `${slot.token}.tsbuildinfo`);
+	if (draft) {
+		for (const name of readdirSync(CACHE_DIR)) {
+			if (/^[0-9a-f-]{36}\.tsbuildinfo$/.test(name)) rmSync(join(CACHE_DIR, name), { force: true });
+		}
+		try {
+			copyFileSync(cache, draft);
+		} catch {}
+	}
+	const child = Bun.spawn([...compiler.command, ...TSC_FLAGS, ...(draft ? ["--incremental", "--tsBuildInfoFile", draft] : [])], {
+		cwd: ROOT,
+		stdout: "pipe",
+		stderr: "pipe",
+		env: process.env,
+	});
+	const abandon = (code: number, line: string) => {
+		child.kill("SIGKILL");
+		if (draft) rmSync(draft, { force: true });
+		slot?.release();
+		console.error(line);
+		process.exit(code);
+	};
+	slot?.onReplaced(() => abandon(1, "Lint stopped: files changed and a newer `bun run lint` in this worktree took over. Read that one's result."));
+	process.once("SIGINT", () => abandon(130, "Lint interrupted"));
+	process.once("SIGTERM", () => abandon(143, "Lint terminated"));
+	process.once("SIGHUP", () => abandon(129, "Lint terminated"));
+
+	const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+	const evaluation = evaluateTscOutput(exitCode, stdout + stderr);
+	if (draft) {
+		// A run that crashed may have choked on the cache: drop it, so the next one starts clean.
+		const crashed = evaluation.failed && !evaluation.errorLines.some((line) => line.startsWith("src/"));
+		try {
+			if (crashed) rmSync(cache, { force: true });
+			else renameSync(draft, cache);
+		} catch {}
+		rmSync(draft, { force: true });
+	}
+	if (!evaluation.failed) return { failed: false, text: "TypeScript: no errors in src/" };
+	return {
+		failed: true,
+		text: evaluation.errorLines.join("\n") || `tsc exited with code ${exitCode} and produced no diagnostics`,
+	};
+}
+
+if (process.env.CI) finish(await typeCheck(undefined));
+
+mkdirSync(CACHE_DIR, { recursive: true });
+const claim = await claimLintSlot({ dir: CACHE_DIR, root: ROOT, fingerprint: () => treeFingerprint(ROOT) });
+if ("reused" in claim) finish(claim.reused);
+const outcome = await typeCheck(claim.slot);
+claim.slot.finish(outcome);
+finish(outcome);

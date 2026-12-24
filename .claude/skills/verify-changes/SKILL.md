@@ -24,6 +24,13 @@ processes:
 | `vitest.config.bun.ts` | backend (`src/bun/`) | `bun run test:bun` |
 | `vitest.config.cli.ts` | CLI (`src/cli/`) | `bun run test:cli` |
 
+## The type check
+
+`bun run lint` uses the native TypeScript compiler with a cache in `node_modules/.cache/dev3-lint`:
+seconds, not minutes. CI keeps the classic compiler as the final judge; `CI=1 bun run lint` repeats
+its check, for the rare case where the two disagree. A second lint in the same worktree is safe: it
+shares the running one's result, or replaces it when files changed (the older one exits 1 and says so).
+
 ## Picking the affected suites
 
 The file you edited is the start, not the set:

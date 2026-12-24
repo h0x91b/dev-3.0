@@ -1,0 +1,1 @@
+The local type check (`bun run lint`) uses the native TypeScript compiler with a cache per worktree: about 4-22 CPU seconds instead of 80, and a second run in the same worktree shares or replaces the first. CI keeps the classic compiler.
