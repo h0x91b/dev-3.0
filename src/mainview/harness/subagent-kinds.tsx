@@ -66,6 +66,26 @@ export function useSubagentKinds(): { list: SubagentKindList | "failed" | null; 
 	return { list, reload };
 }
 
+export interface KindProject {
+	id: string;
+	name: string;
+}
+
+/** The projects a subagent may be limited to; none while they load or when they cannot be read, so every project stays the choice. */
+export function useKindProjects(): KindProject[] {
+	const [projects, setProjects] = useState<KindProject[]>([]);
+	useEffect(() => {
+		let live = true;
+		Promise.resolve()
+			.then(() => api.request.getProjects())
+			.then((next) => live && setProjects((next ?? []).filter((project) => !project.deleted).map(({ id, name }) => ({ id, name }))), () => {});
+		return () => {
+			live = false;
+		};
+	}, []);
+	return projects;
+}
+
 /** The subagents this chat's agent wrote that wait for the user. */
 export function useKindProposals(projectId: string, taskId: string): SubagentKindProposal[] {
 	const [proposals, setProposals] = useState<SubagentKindProposal[]>([]);

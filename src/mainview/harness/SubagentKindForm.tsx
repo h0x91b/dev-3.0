@@ -9,7 +9,7 @@ import { handleRadioGroupKeys } from "../utils/radioGroupKeys";
 import { useFocusTrap } from "../utils/useFocusTrap";
 import { HarnessIcon } from "./HarnessIcon";
 import { ROLE_BUTTON, ROLE_BUTTON_PRIMARY } from "./role-buttons";
-import { ACCESS_DESCRIPTION, ACCESS_NAME, kindProblemText, kindRefusalText } from "./subagent-kinds";
+import { ACCESS_DESCRIPTION, ACCESS_NAME, kindProblemText, kindRefusalText, useKindProjects } from "./subagent-kinds";
 import { TOUCH_TARGET } from "./touch-target";
 
 const INPUT = "w-full min-w-0 rounded-lg border bg-raised px-2.5 py-1.5 text-sm text-fg outline-none transition-colors placeholder:text-fg-muted focus:border-accent/60 focus:ring-2 focus:ring-accent/20";
@@ -17,18 +17,11 @@ const EVERY = "";
 
 export const NEW_KIND: SubagentKindInput = { name: "", when: "", access: "read", instructions: "", choice: null, projectId: null };
 
-export interface KindProject {
-	id: string;
-	name: string;
-}
-
 interface SubagentKindFormProps {
 	title: string;
 	start: SubagentKindInput;
 	/** An existing one: Save, not Add. */
 	existing?: boolean;
-	/** The projects it may be limited to. */
-	projects: readonly KindProject[];
 	renderModel: (field: { access: SubagentKindAccess; choice: SubagentKindChoice | null; onChange: (choice: SubagentKindChoice | null) => void; idPrefix: string }) => ReactNode;
 	/** Null: it was settled elsewhere, and the form has nothing left to do. */
 	onSubmit: (input: SubagentKindInput) => Promise<KindSaved | null>;
@@ -38,10 +31,11 @@ interface SubagentKindFormProps {
 }
 
 /** Everything about one of the user's own subagents. Nothing is saved before its button, and typed text is never lost to a stray click. */
-export function SubagentKindForm({ title, start, existing = false, projects, renderModel, onSubmit, onClose, actions }: SubagentKindFormProps) {
+export function SubagentKindForm({ title, start, existing = false, renderModel, onSubmit, onClose, actions }: SubagentKindFormProps) {
 	const t = useT();
 	const id = useId();
 	const trapRef = useFocusTrap<HTMLDivElement>();
+	const projects = useKindProjects();
 	useEscapeClaim();
 	const nameRef = useRef<HTMLInputElement>(null);
 	const [input, setInput] = useState(start);

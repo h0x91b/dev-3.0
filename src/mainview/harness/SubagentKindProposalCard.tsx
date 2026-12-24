@@ -10,7 +10,7 @@ import { TOUCH_TARGET } from "./touch-target";
 const CONTROL = `min-h-9 text-sm ${TOUCH_TARGET}`;
 
 /** A subagent the agent wrote. The host saves what this card shows: the click names only its id. */
-export function SubagentKindProposalCard({ projectId, taskId, proposal, projects, renderModel }: { projectId: string; taskId: string; proposal: SubagentKindProposal } & Pick<ComponentProps<typeof SubagentKindForm>, "projects" | "renderModel">) {
+export function SubagentKindProposalCard({ projectId, taskId, proposal, renderModel }: { projectId: string; taskId: string; proposal: SubagentKindProposal } & Pick<ComponentProps<typeof SubagentKindForm>, "renderModel">) {
 	const t = useT();
 	const id = useId();
 	const [editing, setEditing] = useState(false);
@@ -71,7 +71,6 @@ export function SubagentKindProposalCard({ projectId, taskId, proposal, projects
 				<SubagentKindForm
 					title={t("subagentKinds.newTitle")}
 					start={proposal.input}
-					projects={projects}
 					renderModel={renderModel}
 					onClose={() => setEditing(false)}
 					onSubmit={async (input) => {

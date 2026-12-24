@@ -7,7 +7,7 @@ import { SubagentKindForm, NEW_KIND } from "../SubagentKindForm";
 import { SubagentKindProposalCard } from "../SubagentKindProposalCard";
 import { useKindProposals } from "../subagent-kinds";
 
-const request = vi.hoisted(() => ({ answerHarnessSubagentKindProposal: vi.fn(), getHarnessSubagentKindProposals: vi.fn() }));
+const request = vi.hoisted(() => ({ answerHarnessSubagentKindProposal: vi.fn(), getHarnessSubagentKindProposals: vi.fn(), getProjects: vi.fn() }));
 const confirm = vi.hoisted(() => vi.fn());
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false }));
 vi.mock("../../confirm", () => ({ confirm }));
@@ -23,11 +23,12 @@ beforeEach(() => {
 	onSubmit.mockResolvedValue(saved);
 	confirm.mockResolvedValue(true);
 	request.getHarnessSubagentKindProposals.mockResolvedValue([]);
+	request.getProjects.mockResolvedValue([{ id: "p", name: "Demo" }]);
 });
 
 const form = (start = NEW_KIND) => render(
 	<I18nProvider>
-		<SubagentKindForm title="New" start={start} projects={[{ id: "p", name: "Demo" }]} renderModel={({ access }) => <span data-testid="model">{access}</span>} onSubmit={onSubmit} onClose={onClose} />
+		<SubagentKindForm title="New" start={start} renderModel={({ access }) => <span data-testid="model">{access}</span>} onSubmit={onSubmit} onClose={onClose} />
 	</I18nProvider>,
 );
 
@@ -71,6 +72,15 @@ describe("SubagentKindForm", () => {
 		expect(screen.getByTestId("model")).toHaveTextContent("write");
 	});
 
+	it("can be kept to one project", async () => {
+		form(reviewer);
+		await userEvent.click(field("more"));
+		await userEvent.click(screen.getByRole("button", { name: /Available in/ }));
+		await userEvent.click(await screen.findByRole("option", { name: "Demo" }));
+		await userEvent.click(field("save"));
+		expect(onSubmit).toHaveBeenCalledWith({ ...reviewer, projectId: "p" });
+	});
+
 	it("asks before it drops typed text, and not without any", async () => {
 		confirm.mockResolvedValue(false);
 		form(reviewer);
@@ -86,7 +96,7 @@ describe("SubagentKindForm", () => {
 });
 
 const proposal: SubagentKindProposal = { id: "x", at: "2026-12-24T00:00:00Z", input: { ...reviewer, instructions: "Line one.\nLine two.", projectId: "p" } };
-const card = () => render(<I18nProvider><SubagentKindProposalCard projectId="p" taskId="t" proposal={proposal} projects={[]} renderModel={() => null} /></I18nProvider>);
+const card = () => render(<I18nProvider><SubagentKindProposalCard projectId="p" taskId="t" proposal={proposal} renderModel={() => null} /></I18nProvider>);
 const answered = (answer: object) => ({ projectId: "p", taskId: "t", proposalId: "x", answer });
 
 describe("SubagentKindProposalCard", () => {
