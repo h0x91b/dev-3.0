@@ -3,7 +3,13 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Automation, Project } from "../../../shared/types";
 import { DEFAULT_AGENTS } from "../../../shared/types";
+import { withDev3Agent } from "../../../shared/dev3-agent";
 import { I18nProvider } from "../../i18n";
+
+const { ACCOUNTS, MODEL_OPTION } = vi.hoisted(() => ({
+	ACCOUNTS: { defaultId: "acc-1", accounts: [{ id: "acc-1", label: "Synthetic", createdAt: 1, signIns: [{ provider: "anthropic", type: "oauth" }] }] },
+	MODEL_OPTION: { provider: "anthropic", id: "claude-opus-5-6", name: "Claude Opus 5.6", isDefault: true, thinkingLevels: ["low", "medium", "high"] },
+}));
 
 vi.mock("../../rpc", () => ({
 	api: {
@@ -12,6 +18,15 @@ vi.mock("../../rpc", () => ({
 			updateAutomation: vi.fn(() => Promise.resolve()),
 			getAgents: vi.fn(() => Promise.resolve([])),
 			checkAgentAvailability: vi.fn(() => Promise.resolve([])),
+			getGlobalSettings: vi.fn(() => Promise.resolve({})),
+			checkAutomationLaunch: vi.fn(),
+			getModelCatalog: vi.fn(() => Promise.resolve(null)),
+			getLiveModels: vi.fn(() => Promise.resolve(null)),
+			getUnavailableModels: vi.fn(() => Promise.resolve(null)),
+			listAgentAccounts: vi.fn(() => Promise.resolve(null)),
+			listHarnessAccounts: vi.fn(() => Promise.resolve(ACCOUNTS)),
+			listHarnessModels: vi.fn(() => Promise.resolve([MODEL_OPTION])),
+			previewHarnessAutoAccount: vi.fn(() => new Promise(() => {})),
 		},
 	},
 	isElectrobun: true,
@@ -199,32 +214,85 @@ describe("AutomationEditModal — completion", () => {
 	});
 });
 
-describe("AutomationEditModal — agent list order", () => {
-	it("lists installed agents first, keeping the configured order inside each group", async () => {
-		const agent = (id: string, name: string) => ({ id, name, baseCommand: id, isDefault: true, configurations: [], defaultConfigId: "" });
-		vi.mocked(api.request.getAgents).mockResolvedValueOnce([agent("a", "Alpha"), agent("b", "Beta"), agent("c", "Gamma")] as never);
-		vi.mocked(api.request.checkAgentAvailability).mockResolvedValueOnce([{ agentId: "a", installed: false }] as never);
+const DEV3_MODEL = "dev3-ask-changes|model=anthropic/claude-opus-5-6";
+
+describe("AutomationEditModal — who runs it", () => {
+	const onDev3 = { agentId: "builtin-dev3", configId: DEV3_MODEL, block: null, accountId: "acc-1", payer: "subscription" as const };
+
+	function renderEdit(over: Partial<Automation> = {}) {
+		return render(
+			<I18nProvider>
+				<AutomationEditModal project={project} automation={{ ...weeklyAutomation, ...over }} onClose={() => {}} onSaved={() => {}} />
+			</I18nProvider>,
+		);
+	}
+	const saved = () => vi.mocked(api.request.updateAutomation).mock.calls[0][0];
+
+	beforeEach(() => {
+		vi.mocked(api.request.getAgents).mockResolvedValue(withDev3Agent(DEFAULT_AGENTS) as never);
+		vi.mocked(api.request.checkAutomationLaunch).mockResolvedValue(onDev3);
+	});
+
+	it("starts a new automation on the default agent and names it", async () => {
 		const user = userEvent.setup();
 		renderCreate();
-		const trigger = screen.getByLabelText("Agent");
-		await user.click(trigger);
-		const listbox = document.getElementById(trigger.getAttribute("aria-controls")!) as HTMLElement;
-		await waitFor(() => {
-			const names = Array.from(listbox.querySelectorAll('[role="option"]')).map((o) => o.textContent);
-			expect(names.slice(-3)).toEqual(["Beta", "Gamma", "Alpha"]);
-		});
+		await waitFor(() => expect(screen.getByTestId("automation-agent-now")).toHaveTextContent("Runs use dev3 Agent · Claude Opus 5.6 · Ask before changes."));
+		await fillNameAndPrompt(user);
+		await user.click(screen.getByRole("button", { name: "Create" }));
+		expect(api.request.createAutomation).toHaveBeenCalledWith(expect.objectContaining({ agentId: null, defaultAgent: "launch" }));
 	});
-});
 
-describe("AutomationEditModal — superseded models", () => {
-	it("leaves them out of the preset list", async () => {
-		vi.mocked(api.request.getAgents).mockResolvedValueOnce(DEFAULT_AGENTS as never);
+	it("calls an old default the terminal default, and keeps it on Save", async () => {
+		const user = userEvent.setup();
+		renderEdit();
+		expect(screen.getByLabelText("Agent")).toHaveTextContent("Terminal default agent");
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(saved()).toMatchObject({ agentId: null, configId: null, defaultAgent: undefined });
+	});
+
+	it("does not offer the terminal default to a new automation", async () => {
 		const user = userEvent.setup();
 		renderCreate();
 		await user.click(screen.getByLabelText("Agent"));
-		await user.click(await screen.findByRole("option", { name: "Claude" }));
-		await user.click(screen.getByLabelText("Configuration"));
-		expect(screen.getByRole("option", { name: "Auto (Opus 5.5, Medium)" })).toBeInTheDocument();
-		expect(screen.queryByRole("option", { name: "Auto (Opus 5, Medium)" })).toBeNull();
+		expect(screen.queryByRole("option", { name: "Terminal default agent" })).toBeNull();
+	});
+
+	it("moves an old automation to the real default when the user picks it", async () => {
+		const user = userEvent.setup();
+		renderEdit();
+		await user.click(screen.getByLabelText("Agent"));
+		await user.click(await screen.findByRole("option", { name: "Default agent" }));
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(saved()).toMatchObject({ agentId: null, defaultAgent: "launch" });
+	});
+
+	it("offers dev3 Agent with mode, model, account and effort, and saves the pick", async () => {
+		const user = userEvent.setup();
+		renderEdit({ defaultAgent: "launch" });
+		await screen.findByText(/Runs use dev3 Agent/);
+		await user.click(screen.getByLabelText("Agent"));
+		await user.click(await screen.findByRole("option", { name: "Choose for this automation" }));
+		await user.click(await screen.findByLabelText("Effort"));
+		await user.click(await screen.findByRole("option", { name: "High" }));
+		expect(screen.getByTestId("dev3-account-field")).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(saved()).toMatchObject({ agentId: "builtin-dev3", configId: DEV3_MODEL, launch: { agentId: "builtin-dev3", configId: DEV3_MODEL, harnessThinkingLevel: "high" } });
+	});
+
+	it("says why a run would not start", async () => {
+		vi.mocked(api.request.checkAutomationLaunch).mockResolvedValue({ ...onDev3, block: { reason: "signed-out" } });
+		renderEdit({ defaultAgent: "launch" });
+		expect(await screen.findByTestId("automation-agent-blocked")).toHaveTextContent("its dev3 account is signed out");
+	});
+
+	it("saves the consent to an API key only when it is ticked", async () => {
+		vi.mocked(api.request.checkAutomationLaunch).mockResolvedValue({ ...onDev3, block: { reason: "payment" }, payer: "api" });
+		const user = userEvent.setup();
+		renderEdit({ defaultAgent: "launch" });
+		const consent = await screen.findByRole("checkbox", { name: /API key/ });
+		expect(consent).not.toBeChecked();
+		await user.click(consent);
+		await user.click(screen.getByRole("button", { name: "Save" }));
+		expect(saved().apiKeyAccountId).toBe("acc-1");
 	});
 });

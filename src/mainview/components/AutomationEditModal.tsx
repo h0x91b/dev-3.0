@@ -1,16 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
-import { withoutDev3Agent } from "../../shared/dev3-agent";
+import { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import type { AgentCheckResult, Automation, AutomationCatchUpPolicy, CodingAgent, Project } from "../../shared/types";
+import type { Automation, AutomationAgentChoice, AutomationCatchUpPolicy, Project } from "../../shared/types";
 import { AUTOMATION_TEMPLATES } from "../../shared/automation-templates";
 import { formatRRule, parseRRule, type RRuleSpec } from "../../shared/rrule";
 import { api } from "../rpc";
 import { useEscapeKey } from "../hooks/useEscapeKey";
 import { useLocale, useT } from "../i18n";
+import AutomationAgentField, { automationChoiceOf, automationChoiceReady } from "./AutomationAgentField";
 import HelpSpot from "./HelpSpot";
 import Select from "./Select";
-import { installedAgentsFirst } from "../utils/agentPicker";
-import { offeredConfigurations } from "../../shared/superseded-models";
 import { useFocusTrap } from "../utils/useFocusTrap";
 
 interface AutomationEditModalProps {
@@ -110,21 +108,14 @@ function AutomationEditModal({ project, automation, onClose, onSaved }: Automati
 	const [monthDay, setMonthDay] = useState<number>(parsedSpec?.byMonthDay[0] ?? 1);
 	const [customRRule, setCustomRRule] = useState(automation?.rrule ?? "FREQ=DAILY;BYHOUR=9;BYMINUTE=0");
 	const [timezone, setTimezone] = useState(automation?.timezone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
-	const [agentId, setAgentId] = useState<string | null>(automation?.agentId ?? null);
-	const [configId, setConfigId] = useState<string | null>(automation?.configId ?? null);
+	const [savedChoice] = useState(() => automationChoiceOf(automation));
+	const [choice, setChoice] = useState<AutomationAgentChoice>(savedChoice);
 	const [catchUp, setCatchUp] = useState<AutomationCatchUpPolicy>(automation?.catchUp ?? "skip");
 	const [selfCompletion, setSelfCompletion] = useState(automation?.selfCompletion === true);
-	const [agents, setAgents] = useState<CodingAgent[]>([]);
-	const [agentAvailability, setAgentAvailability] = useState<AgentCheckResult[]>([]);
 	const [saving, setSaving] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 
 	useEscapeKey(onClose);
-
-	useEffect(() => {
-		api.request.getAgents().then((a) => setAgents(withoutDev3Agent(a))).catch(() => {});
-		api.request.checkAgentAvailability().then(setAgentAvailability).catch(() => {});
-	}, []);
 
 	const workWeek = useMemo(() => workWeekFor(timezone.trim()), [timezone]);
 	const weekdays = useMemo(() => weekdayLabels(locale, workWeek.weekStart), [locale, workWeek.weekStart]);
@@ -180,8 +171,7 @@ function AutomationEditModal({ project, automation, onClose, onSaved }: Automati
 					prompt,
 					rrule,
 					timezone: timezone.trim(),
-					agentId,
-					configId,
+					...choice,
 					catchUp,
 					selfCompletion,
 				});
@@ -193,8 +183,7 @@ function AutomationEditModal({ project, automation, onClose, onSaved }: Automati
 					prompt,
 					rrule,
 					timezone: timezone.trim(),
-					agentId,
-					configId,
+					...choice,
 					catchUp,
 					selfCompletion,
 				});
@@ -207,10 +196,8 @@ function AutomationEditModal({ project, automation, onClose, onSaved }: Automati
 		setSaving(false);
 	}
 
-	const selectedAgent = agents.find((a) => a.id === agentId);
-	const configs = selectedAgent ? offeredConfigurations(selectedAgent, { keepConfigIds: [configId] }) : [];
 	const hasDays = mode !== "daily" || byDay.length > 0;
-	const canSave = name.trim().length > 0 && prompt.trim().length > 0 && hasDays && !saving;
+	const canSave = name.trim().length > 0 && prompt.trim().length > 0 && hasDays && automationChoiceReady(choice) && !saving;
 
 	const inputClass = "w-full bg-raised border border-edge rounded-lg px-3 py-2 text-sm text-fg placeholder-fg-muted focus:border-edge-active";
 	const labelClass = "text-xs text-fg-3 block mb-1";
@@ -397,32 +384,9 @@ function AutomationEditModal({ project, automation, onClose, onSaved }: Automati
 						</div>
 					</div>
 
+					<AutomationAgentField saved={savedChoice} choice={choice} onChange={setChoice} projectId={project.id} labelClass={labelClass} />
+
 					<div className="grid grid-cols-2 gap-3">
-						<div>
-							<label htmlFor="automation-agent" className={labelClass}>{t("launch.agent")}</label>
-							<Select
-								id="automation-agent"
-								value={agentId ?? ""}
-								options={[{ value: "", label: t("automations.agentDefault") }, ...installedAgentsFirst(agents, agentAvailability).map((a) => ({ value: a.id, label: a.name }))]}
-								onChange={(val) => {
-									const newId = val || null;
-									setAgentId(newId);
-									const agent = agents.find((a) => a.id === newId);
-									setConfigId(agent?.defaultConfigId ?? agent?.configurations[0]?.id ?? null);
-								}}
-							/>
-						</div>
-						{configs.length > 0 && (
-							<div>
-								<label htmlFor="automation-config" className={labelClass}>{t("launch.config")}</label>
-								<Select
-									id="automation-config"
-									value={configId ?? ""}
-									options={configs.map((c) => ({ value: c.id, label: c.name }))}
-									onChange={(val) => setConfigId(val || null)}
-								/>
-							</div>
-						)}
 						<div>
 							<label htmlFor="automation-completion" className={labelClass}>{t("automations.completion")}</label>
 							<Select

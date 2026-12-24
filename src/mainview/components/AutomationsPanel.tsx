@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
-import type { Automation, AutomationRun, Project } from "../../shared/types";
+import type { Automation, Project } from "../../shared/types";
 import { api } from "../rpc";
 import { useLocale, useT } from "../i18n";
 import { confirm } from "../confirm";
 import { toast } from "../toast";
 import { compactAge } from "../utils/statusAge";
+import { automationRunChip, automationRunDetail } from "../utils/automationRuns";
 import AutomationEditModal from "./AutomationEditModal";
+import { TaskSeqLink } from "./TaskSeqLink";
 
 interface AutomationsPanelProps {
 	project: Project;
@@ -16,12 +18,6 @@ function formatNextRun(iso: string | null, locale: string): string | null {
 	const d = new Date(iso);
 	if (Number.isNaN(d.getTime())) return null;
 	return d.toLocaleString(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-}
-
-function runStatusChip(run: AutomationRun, t: ReturnType<typeof useT>): { label: string; className: string } {
-	if (run.status === "created") return { label: t("automations.runCreated"), className: "text-success bg-success/10" };
-	if (run.status === "failed") return { label: t("automations.runFailed"), className: "text-danger bg-danger/10" };
-	return { label: t("automations.runMissed"), className: "text-warning-strong bg-warning/10" };
 }
 
 function AutomationsPanel({ project }: AutomationsPanelProps) {
@@ -121,6 +117,7 @@ function AutomationsPanel({ project }: AutomationsPanelProps) {
 					{automations.map((automation) => {
 						const nextRun = formatNextRun(automation.nextRunAt, locale);
 						const lastRun = automation.runs[0];
+						const lastChip = lastRun && automationRunChip(lastRun, t);
 						const expanded = expandedId === automation.id;
 						return (
 							<div key={automation.id} className="rounded-xl border border-edge bg-glass-card px-4 py-3">
@@ -140,8 +137,8 @@ function AutomationsPanel({ project }: AutomationsPanelProps) {
 									<div className="min-w-0 flex-1">
 										<div className="flex items-center gap-2">
 											<span className={`text-sm font-medium truncate ${automation.enabled ? "text-fg" : "text-fg-muted"}`}>{automation.name}</span>
-											{lastRun?.status === "failed" && (
-												<span className="text-dense px-1.5 py-0.5 rounded font-medium text-danger bg-danger/10">{t("automations.runFailed")}</span>
+											{lastChip?.alert && (
+												<span className={`shrink-0 text-dense px-1.5 py-0.5 rounded font-medium ${lastChip.className}`}>{lastChip.label}</span>
 											)}
 										</div>
 										<div className="text-xs text-fg-muted truncate font-mono">{automation.rrule} · {automation.timezone}</div>
@@ -185,16 +182,24 @@ function AutomationsPanel({ project }: AutomationsPanelProps) {
 								{expanded && automation.runs.length > 0 && (
 									<div className="mt-3 pt-3 border-t border-edge/60 space-y-1">
 										{automation.runs.map((run) => {
-											const chip = runStatusChip(run, t);
+											const chip = automationRunChip(run, t);
+											const detail = automationRunDetail(run, t, locale);
+											const task = run.block?.taskId ? run.block : run;
 											return (
-												<div key={run.id} className="flex items-center gap-2 text-xs">
-													<span className={`px-1.5 py-0.5 rounded font-medium ${chip.className}`}>{chip.label}</span>
-													<span className="text-fg-muted">
+												<div key={run.id} className="flex items-baseline gap-2 text-xs">
+													<span className={`shrink-0 px-1.5 py-0.5 rounded font-medium ${chip.className}`}>{chip.label}</span>
+													<span className="shrink-0 text-fg-muted">
 														{new Date(run.firedAt ?? run.scheduledFor).toLocaleString(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
 													</span>
-													{run.manual && <span className="text-fg-muted">· {t("automations.manualRun")}</span>}
-													{run.taskId && <span className="text-fg-muted font-mono">· {run.taskId.slice(0, 8)}</span>}
-													{run.error && <span className="text-danger truncate">· {run.error}</span>}
+													{run.manual && <span className="shrink-0 text-fg-muted">· {t("automations.manualRun")}</span>}
+													{task.taskSeq !== undefined && task.taskId
+														? <TaskSeqLink seq={task.taskSeq} projectId={project.id} taskId={task.taskId} />
+														: run.taskId && <span className="shrink-0 text-fg-muted font-mono">· {run.taskId.slice(0, 8)}</span>}
+													{(detail || run.repeats) && (
+														<span className="min-w-0 break-words text-fg-3">
+															{detail}{run.repeats && <span className="text-fg-muted"> {t.plural("automations.runRepeats", run.repeats)}</span>}
+														</span>
+													)}
 												</div>
 											);
 										})}

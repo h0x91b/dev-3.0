@@ -160,6 +160,7 @@ const pushMessageHandlers: Record<string, (payload: any) => void> = {
 	taskPrStatus: (payload) => window.dispatchEvent(new CustomEvent("rpc:taskPrStatus", { detail: payload })),
 	automationsUpdated: (payload) => window.dispatchEvent(new CustomEvent("rpc:automationsUpdated", { detail: payload })),
 	automationRunsMissed: (payload) => window.dispatchEvent(new CustomEvent("rpc:automationRunsMissed", { detail: payload })),
+	automationRunBlocked: (payload) => window.dispatchEvent(new CustomEvent("rpc:automationRunBlocked", { detail: payload })),
 	openCreateTaskModal: () => window.dispatchEvent(new CustomEvent("rpc:openCreateTaskModal")),
 	openAddProjectModal: () => window.dispatchEvent(new CustomEvent("rpc:openAddProjectModal")),
 	navigateToSettings: () => window.dispatchEvent(new CustomEvent("rpc:navigateToSettings")),

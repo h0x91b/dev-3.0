@@ -262,6 +262,12 @@ export const roleAccounts = async () => (await deps.harnessAccounts()).accounts;
 export const roleModels = (accountId: string) => conversations.models(accountId);
 export const roleWorker = async (accountId: string, extensionSet: string, chat: string) => deps.worker({ ...(await deps.account(accountId)), extensionSet, chat });
 
+/** Whether the chat holds its message until the user agrees to an API key. */
+export async function harnessPaymentAsked(ids: { projectId: string; taskId: string }): Promise<boolean> {
+	const { project, task } = await harnessTask(ids);
+	return !!(await conversations.composer(project, task)).payment;
+}
+
 /** Changes who does a role in one chat, and leaves its other roles as they are stored now. */
 export async function saveChatRoles(ids: { projectId: string; taskId: string }, change: (current: SubagentRoleChoices) => SubagentRoleChoices): Promise<void> {
 	const { project } = await loadHarnessTask(ids);
