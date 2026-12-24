@@ -98,7 +98,9 @@ raise the number to hurry it, because that starves everyone's workers into timeo
 
 **Code that really waits** (a pause before Enter, a poll for a pane): call `useAutoClock()` from
 `test-auto-clock.ts` in the `describe`. Fake timers then jump to the next due one by themselves, in
-production order, so the test costs no wall time. Not for real IO or processes.
+production order, so the test costs no wall time. `startAutoClock()` does it for the rest of one
+test. Not for real IO or processes, nor for "nothing happened yet" checks: the clock would run past
+them. Those take `startManualClock()` and step it with `vi.advanceTimersByTimeAsync`.
 
 **Locales in renderer tests.** Renderer tests load only the English dictionary; reading `ru`, `es`
 or `pt-BR` throws `This test reads the "ru" dictionary…`. A test that renders or checks another

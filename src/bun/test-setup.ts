@@ -1,6 +1,9 @@
 import { guardSharedRealm } from "../../test-realm-guard";
 import { pollWaitForFaster } from "../../test-wait-for";
 
+/** An exited process has closed its pipes; a stream that never ends makes readers wait out their timeout. */
+const endedStream = () => new ReadableStream({ start: (controller) => controller.close() });
+
 // Stub Bun global for vitest (runs in Node.js, not Bun runtime)
 // Must run before any src/bun/ module is imported.
 (globalThis as any).Bun = {
@@ -10,8 +13,8 @@ import { pollWaitForFaster } from "../../test-wait-for";
 		terminal: { close() {}, resize() {}, write() {} },
 		kill() {},
 		exited: Promise.resolve(0),
-		stdout: new ReadableStream(),
-		stderr: new ReadableStream(),
+		stdout: endedStream(),
+		stderr: endedStream(),
 	}),
 	spawnSync: () => ({ exitCode: 0, stdout: new Uint8Array(0) }),
 	write: () => Promise.resolve(0),
