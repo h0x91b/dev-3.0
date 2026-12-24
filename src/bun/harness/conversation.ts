@@ -2717,7 +2717,7 @@ export class HarnessConversations {
 				entry.mcp = { ...entry.mcp, servers: entry.mcp.servers.filter((server) => !off.has(server.name)), problems: entry.mcp.problems.filter((problem) => !off.has(problem.name)) };
 			}
 			entry.noteUsage = this.deps.usageSink?.(choice.accountId);
-			entry.worker = this.deps.worker({ ...(await this.deps.account(choice.accountId)), extensionSet: entry.extensions.set });
+			entry.worker = this.deps.worker({ ...(await this.deps.account(choice.accountId)), extensionSet: entry.extensions.set, chat: task.id });
 			// A run's own promise outlives a later move of the chat; a new message goes by the chat as it is now.
 			const subscriptionOnly = routeRun ? runStartOf(readLedger(this.dir(project, task.id)), routeRun)?.subscriptionOnly === true : onAutoSubscription(task);
 			if (subscriptionOnly) entry.subscriptionOnly = true;

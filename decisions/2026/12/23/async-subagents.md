@@ -21,7 +21,7 @@ A child is a run of its own that the **host** owns; the parent's turn only asks 
 
 ## Risks
 - A chain of wakes is bounded only by the children the agent really starts and the 24 limit.
-- Children share the account's worker thread, its rate limits and the worktree; keeping them on disjoint files is still the parent model's job.
+- Children share their chat's worker thread (`decisions/2026/12/24/harness-worker-pool.md`), its rate limits and the worktree; keeping them on disjoint files is still the parent model's job.
 - A child's spend shows once its result is delivered, not while it works.
 - While an update waits, a parent paused at a batch boundary stays paused until its children end.
 - A reused pid can make another dev3's dead child look alive, for 12 hours at most.

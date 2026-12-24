@@ -312,8 +312,9 @@ export default function (pi) {
   conversation. `ctx.ui` does not: `confirm` answers no and a notice is never shown. A tool named `bash` is ignored, one named
   `read` replaces dev3's, and two extensions with the same tool name fail the turn. Top-level variables start again every turn.
   A subagent's turn loads the part too.
-- **Its own worker.** Turns run in a worker per account and set of agent parts, so an extension's module state never
-  reaches a turn that did not load it, a PR review's included. Disabling, updating or removing one, or the kill
+- **Workers of its own.** A worker serves one account and one set of agent parts, so an extension's module state never
+  reaches a turn that did not load them, a PR review's included. One set may have several workers at once, and a chat's
+  next turn may run in another of them. Disabling, updating or removing one, or the kill
   switch, retires the workers that loaded the old set: they finish a running turn and stop.
 
 ## Installing
