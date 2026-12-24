@@ -93,6 +93,10 @@ agents stack. How many scenarios run at once comes from `resolveContractScenario
 on a machine other agents load, and prints nothing meanwhile: run it in the background, and do not
 raise the number to hurry it, because that starves everyone's workers into timeouts.
 
+**Code that really waits** (a pause before Enter, a poll for a pane): call `useAutoClock()` from
+`test-auto-clock.ts` in the `describe`. Fake timers then jump to the next due one by themselves, in
+production order, so the test costs no wall time. Not for real IO or processes.
+
 **Locales in renderer tests.** Renderer tests load only the English dictionary; reading `ru`, `es`
 or `pt-BR` throws `This test reads the "ru" dictionary…`. A test that renders or checks another
 locale starts with `// dev3-test: real-locales`. It saves ~100 ms per file, so do not add it
