@@ -6,7 +6,9 @@ description: How to test and verify work in the dev-3.0 repo — which vitest co
 # verify-changes — testing and verification in dev-3.0
 
 The verification gates live in `AGENTS.md` and apply whether or not you read this file:
-locally, lint plus the suites your change affects, repeated after a rebase; on GitHub Actions,
+locally, lint plus the suites your change affects, repeated after a rebase only where new `main`
+commits overlap your change (command and exceptions: `docs/agents/delivery.md`, "Opening a PR"),
+with one lint at a time per worktree; on GitHub Actions,
 the full suite green on the PR's head before it merges (auto-merge on an authorized PR is armed
 while it runs). No gate asks for a blanket local run. Everything here is the detail behind them: which runner covers what, how to write a test that fits, and what "enough"
 means.
