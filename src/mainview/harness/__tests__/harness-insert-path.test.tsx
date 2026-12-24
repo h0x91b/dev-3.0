@@ -8,6 +8,7 @@ import { pasteTargetKind, requestTerminalPaste, terminalPasteTarget } from "../.
 import { _resetComposerMemory } from "../HarnessComposer";
 
 const request = vi.hoisted(() => ({
+	getAgentRateLimits: async () => null,
 	getHarnessConversation: vi.fn(),
 	listHarnessModels: vi.fn(),
 	listHarnessSkills: vi.fn(),

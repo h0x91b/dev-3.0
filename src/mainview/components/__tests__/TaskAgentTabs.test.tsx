@@ -22,6 +22,7 @@ const request = vi.hoisted(() => ({
 	exitCopyModeAllPanes: vi.fn().mockResolvedValue(undefined),
 	getAgents: vi.fn(),
 	taskPaneState: vi.fn(),
+	getAgentRateLimits: async () => null,
 	getHarnessConversation: vi.fn(),
 	getTaskReview: vi.fn().mockResolvedValue(null),
 	listHarnessSkills: vi.fn().mockResolvedValue({ scope: "own:", skills: [] }),
