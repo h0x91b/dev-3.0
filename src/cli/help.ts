@@ -1191,6 +1191,27 @@ const COMMANDS: CommandHelp[] = [
 		],
 	},
 	{
+		name: "subagent",
+		summary: "The user's own subagents for dev3 Agent, beside Worker, Scout and Vision.",
+		subcommands: [
+			{
+				name: "propose",
+				usage: 'dev3 subagent propose --name "..." --when "..." [--access read|images|write] [--instructions "..." | --instructions-file <path>] [--this-project]',
+				summary: "Show the user a subagent you wrote for them. Only when they asked for one; they save it, never you.",
+				details: [
+					"--name               2 to 32 characters; not worker, scout, vision or one they already have.",
+					"--when               One sentence, 160 characters at most: when to use it and what it must be given.",
+					"--access             read (default): reads and searches, runs no commands, so no git diff;",
+					"                     images: the same, and takes chat images; write: changes files and runs commands.",
+					"--instructions       What it is told before every task: what to check, how, what to report.",
+					"--instructions-file  The same, read from a file.",
+					"--this-project       Offer it for this project only; otherwise for every project.",
+					"The model is the user's choice. Only a dev3 Agent chat on the user's own code may propose (exit 64).",
+				],
+			},
+		],
+	},
+	{
 		name: "user-profile",
 		summary: "The user's knowledge levels and answer preferences, shared by every agent.",
 		subcommands: [

@@ -99,6 +99,8 @@ const pushMessageHandlers: Record<string, (payload: any) => void> = {
 	harnessContextBudgetChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessContextBudgetChanged", { detail: payload })),
 	harnessUsageChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessUsageChanged", { detail: payload })),
 	harnessSubagentRolesChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessSubagentRolesChanged", { detail: payload })),
+	harnessSubagentKindsChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessSubagentKindsChanged", { detail: payload })),
+	harnessSubagentKindProposalsChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessSubagentKindProposalsChanged", { detail: payload })),
 	harnessSubagentSetupChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessSubagentSetupChanged", { detail: payload })),
 	harnessAccountsChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:harnessAccountsChanged", { detail: payload })),
 	autoHibernateSuggestionChanged: (payload) => window.dispatchEvent(new CustomEvent("rpc:autoHibernateSuggestionChanged", { detail: payload })),

@@ -62,6 +62,7 @@ export const CLI_EXIT_CODE_USER_PROFILE_READ_ONLY = 60;
 export const CLI_EXIT_CODE_USER_PROFILE_REFUSED = 61;
 export const CLI_EXIT_CODE_GLOBAL_SETTING_FORBIDDEN = 62;
 export const CLI_EXIT_CODE_COMPLETION_TOO_EARLY = 63;
+export const CLI_EXIT_CODE_SUBAGENT_PROPOSAL_REFUSED = 64;
 
 export const CLI_EXIT_CODE_DEFINITIONS = [
 	{
@@ -442,5 +443,11 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		code: CLI_EXIT_CODE_COMPLETION_TOO_EARLY,
 		description:
 			"`dev3 task move --status completed` came from the task's own agent before the user reacted to its result: their words opened this work, no pull request merged since, and `--user-asked` was not given. **Nobody was asked** and nothing changed. Deliver the result and end the turn; repeating the command in the same turn is refused again. Distinct from exit 6, where the user saw the request and declined.",
+	},
+	{
+		constant: "CLI_EXIT_CODE_SUBAGENT_PROPOSAL_REFUSED",
+		code: CLI_EXIT_CODE_SUBAGENT_PROPOSAL_REFUSED,
+		description:
+			"`dev3 subagent propose` was refused, so the user was shown **nothing**: the caller is not a dev3 Agent chat (a subagent, a terminal agent or a plain shell), the task runs someone else's code, a field is not valid, the name is taken, or too many proposals or subagents exist. The message says which. Distinct from exit 1 so an agent fixes the named field or stops, and never reads it as the user's refusal.",
 	},
 ] as const;
