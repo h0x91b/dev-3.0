@@ -5,6 +5,7 @@
 import { type HarnessSubagentRole, isSubagentRole } from "../../shared/harness-subagent-roles";
 import { CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, NEVER_ASKED_REASON, PARKED_BATCH_REASON, PARKED_REASON, TOOL_REPLACED_REASON, visibleSummary } from "./approvals";
 import { OFFER_TOOL } from "../../shared/message-offers";
+import { IMAGE_GEN_TOOL, parseImageGenResult } from "../../shared/image-gen";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { SUBAGENT_TOOL } from "./protocol";
 import type { HarnessBlock, HarnessSubagentStart, HarnessSubagentSummary, HarnessSubagentUsage, HarnessToolResult, HarnessTranscriptMessage, HarnessTurnOutcome } from "../../shared/harness-conversation";
@@ -43,6 +44,7 @@ const SHOWN_ARGS: Record<string, readonly string[]> = {
 	read: ["path", "offset", "limit"],
 	edit: ["path"],
 	write: ["path", "content"],
+	[IMAGE_GEN_TOOL]: ["prompt", "images", "transparentBackground"],
 };
 
 export function clipMiddle(text: string, limit: number): string {
@@ -160,7 +162,7 @@ function timing(value: unknown): number | undefined {
 /** A tool's result as a card shows it, from `tool_execution_end` or a stored `toolResult` message. */
 export function toolResultView(result: unknown, isError: boolean, source: ToolResultSource = {}): HarnessToolResult {
 	const { toolName, entryId } = source;
-	const { content, details } = (result ?? {}) as { content?: unknown; details?: { patch?: unknown; questionId?: unknown; offerId?: unknown; [USER_ABORTED_DETAIL]?: unknown } };
+	const { content, details } = (result ?? {}) as { content?: unknown; details?: { patch?: unknown; questionId?: unknown; offerId?: unknown; imageGen?: unknown; [USER_ABORTED_DETAIL]?: unknown } };
 	const userAborted = isError && details?.[USER_ABORTED_DETAIL] === true;
 	const patch = typeof details?.patch === "string" && details.patch ? clipMiddle(details.patch, TOOL_PATCH_LIMIT) : undefined;
 	const text = contentText(content);
@@ -168,6 +170,7 @@ export function toolResultView(result: unknown, isError: boolean, source: ToolRe
 	const isSubagent = toolName === SUBAGENT_TOOL;
 	const subagent = isSubagent ? subagentSummary(details, entryId) : undefined;
 	const subagentStarted = isSubagent && !isError ? subagentStart(details) : undefined;
+	const imageGen = toolName === IMAGE_GEN_TOOL ? parseImageGenResult(details?.imageGen) : undefined;
 	const durationMs = notRun ? undefined : timing(source.durationMs);
 	const exitCode = toolName === "bash" && !notRun ? bashExitCode(text, isError) : undefined;
 	return {
@@ -182,6 +185,7 @@ export function toolResultView(result: unknown, isError: boolean, source: ToolRe
 		...(exitCode !== undefined ? { exitCode } : {}),
 		...(userAborted ? { userAborted: true as const } : {}),
 		...(toolName === OFFER_TOOL && !isError && typeof details?.offerId === "string" && details.offerId.length <= 64 ? { offerId: details.offerId } : {}),
+		...(imageGen ? { imageGen } : {}),
 		...(!isSubagent && text.length > TOOL_TEXT_LIMIT ? { lines: lineCount(text) } : {}),
 	};
 }
