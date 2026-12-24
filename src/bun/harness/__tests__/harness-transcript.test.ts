@@ -9,7 +9,8 @@ import { tokensOf } from "../context-tokens";
 import { CANCELLED_TOOL_REASON } from "../tool-abort";
 import { QUESTION_NOTE_TYPE } from "../question-note";
 import { APPROVAL_MESSAGE_TYPE, CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, NEVER_ASKED_REASON, PARKED_BATCH_REASON, PARKED_REASON, TOOL_REPLACED_REASON } from "../approvals";
-import { collapseSkillCommand, findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript as readPage, readHarnessTranscriptFile, readHarnessUsage, readUserMessageImage, readUserMessageText, subagentFileIn, withoutQuestionCuts } from "../transcript";
+import { readHarnessUsage } from "../session-usage";
+import { collapseSkillCommand, findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript as readPage, readHarnessTranscriptFile, readUserMessageImage, readUserMessageText, subagentFileIn, withoutQuestionCuts } from "../transcript";
 import { SUBAGENT_DIR } from "../protocol";
 import { THINKING_TIMES_FILE } from "../thinking-times";
 

@@ -9,7 +9,7 @@
  * The pi module is never imported here: only types, which the bundler erases.
  */
 import { createHash } from "node:crypto";
-import { readFileSync, realpathSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, type Stats, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { SKILLS_EXTENSION } from "./approvals";
@@ -107,6 +107,44 @@ export function textOf(content: unknown): string {
 	return unix(content.flatMap((part: { type?: string; text?: unknown }) => (part?.type === "text" && typeof part.text === "string" ? [part.text] : [])).join("\n"));
 }
 
+/** What one version of a skill file says, before the rules of whoever asks. */
+interface StoredSkillFile {
+	stamp: string;
+	parse: ParseFrontmatter;
+	userOnly: boolean;
+	declaredName: string | null;
+	body: string;
+	sha256: string;
+	longestLine: string;
+	/** The body as the last skill that asked would load it. */
+	form?: { head: string; block: string; tokens: number };
+}
+
+/** Shared by every chat of the worker, which mostly have the same skills: each version of a file is parsed once. */
+const storedFiles = new Map<string, StoredSkillFile>();
+const MAX_STORED_FILES = 500;
+
+function storedSkillFile(path: string, stat: Stats, parse: ParseFrontmatter): StoredSkillFile {
+	const stamp = `${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+	const known = storedFiles.get(path);
+	if (known?.stamp === stamp && known.parse === parse) return known;
+	const { frontmatter, body: raw } = parse(readFileSync(path, "utf8"));
+	const body = unix(raw).trim();
+	const stored: StoredSkillFile = {
+		stamp,
+		parse,
+		userOnly: frontmatter["disable-model-invocation"] === true,
+		declaredName: typeof frontmatter.name === "string" && frontmatter.name ? frontmatter.name : null,
+		body,
+		sha256: createHash("sha256").update(body).digest("hex"),
+		longestLine: longestLine(body),
+	};
+	storedFiles.delete(path);
+	storedFiles.set(path, stored);
+	if (storedFiles.size > MAX_STORED_FILES) storedFiles.delete(storedFiles.keys().next().value as string);
+	return stored;
+}
+
 /** A skill's file as it is on disk now, or why the agent may not have it. */
 export function readSkillFile(skill: CatalogSkill, parse: ParseFrontmatter): SkillFile {
 	if (skill.disableModelInvocation && !skill.explicit && !skill.byUser) return { refused: "only the user can invoke it" };
@@ -114,16 +152,20 @@ export function readSkillFile(skill: CatalogSkill, parse: ParseFrontmatter): Ski
 		const stat = statSync(skill.filePath);
 		if (!stat.isFile()) return { refused: "its file is not a regular file" };
 		if (stat.size > MAX_SKILL_CHARS * 4) return { refused: `its file is too long to load whole (over ${MAX_SKILL_CHARS} characters); read the parts you need` };
-		const { frontmatter, body: raw } = parse(readFileSync(skill.filePath, "utf8"));
+		const stored = storedSkillFile(skill.filePath, stat, parse);
 		// The catalog was read when the turn began: a file that has since become another skill, or the user's alone, is not it.
-		if (frontmatter["disable-model-invocation"] === true && !skill.byUser) return { refused: "only the user can invoke it" };
-		if (typeof frontmatter.name === "string" && frontmatter.name && frontmatter.name !== (skill.declaredName ?? skill.name)) return { refused: "its file now names another skill" };
-		const body = unix(raw).trim();
+		if (stored.userOnly && !skill.byUser) return { refused: "only the user can invoke it" };
+		if (stored.declaredName && stored.declaredName !== (skill.declaredName ?? skill.name)) return { refused: "its file now names another skill" };
+		const { body, sha256 } = stored;
 		if (!body) return { refused: "its file has no instructions" };
 		if (body.length > MAX_SKILL_CHARS) return { refused: `its file is too long to load whole (over ${MAX_SKILL_CHARS} characters); read the parts you need` };
 		// pi's own form for `/skill:name`, so a skill reads the same however it came in.
-		const block = `<skill name="${skill.name}" location="${skill.filePath}">\nReferences are relative to ${skill.baseDir}.\n\n${body}\n</skill>`;
-		return { body, block, sha256: createHash("sha256").update(body).digest("hex"), tokens: tokensOf(block) };
+		const head = `<skill name="${skill.name}" location="${skill.filePath}">\nReferences are relative to ${skill.baseDir}.\n\n`;
+		if (stored.form?.head !== head) {
+			const block = `${head}${body}\n</skill>`;
+			stored.form = { head, block, tokens: tokensOf(block) };
+		}
+		return { body, block: stored.form.block, sha256, tokens: stored.form.tokens };
 	} catch {
 		return { refused: "its file cannot be read" };
 	}
@@ -181,43 +223,131 @@ export function restoreOf(entry: SkillEntry): SkillRestoreDetails | null {
 	return Array.isArray(details?.restored) && Array.isArray(details.told) ? (details as SkillRestoreDetails) : null;
 }
 
-/** Real paths already looked up for one view: a long chat's reads times a long catalog is tens of thousands of blocking lookups. */
-const realPaths = new WeakMap<SkillView, Map<string, string | null>>();
+type ReadArguments = { path?: unknown; offset?: unknown; limit?: unknown };
 
-function realPathIn(view: SkillView, path: string): string | null {
-	let known = realPaths.get(view);
-	if (!known) realPaths.set(view, (known = new Map()));
-	let real = known.get(path);
-	if (real === undefined) {
-		try {
-			real = realpathSync(path);
-		} catch {
-			real = null;
-		}
-		known.set(path, real);
-	}
-	return real;
+/** The `read` calls of a chat that named one path. */
+interface PathReads {
+	full: string;
+	calls: [id: string, args: ReadArguments][];
 }
 
-function samePath(path: unknown, skill: CatalogSkill, view: SkillView): boolean {
-	if (typeof path !== "string" || !path) return false;
-	const given = path.replace(/^@/, "").replace(/^~(?=[\\/]|$)/, process.env.HOME || homedir());
-	const full = resolve(view.cwd, given);
-	if (full === resolve(skill.filePath)) return true;
-	const real = realPathIn(view, full);
-	return real !== null && real === realPathIn(view, skill.filePath);
+/** An entry that can say something about a skill, with what every skill asks of it worked out once. */
+interface SkillStep {
+	entry: SkillEntry;
+	message?: SkillMessage;
+	choice: SkillChoiceRecord | null;
+	record: SkillRecord | null;
+	restore: SkillRestoreDetails | null;
+	/** The file a user's `/skill:name` message holds. */
+	invoked?: string;
+	/** What the next request carries of it; undefined once a compaction summarised it. */
+	shown?: readonly SkillMessage[];
+	raw: () => string;
+	now: () => string;
+}
+
+/** One pass over a view, shared by every skill replayed from it: a long chat times a long catalog is far too slow otherwise. */
+interface ViewIndex {
+	steps: SkillStep[];
+	edited: ReadonlySet<string>;
+	/** The calls that read this file; `markdown`: only those that named an `.md` path. */
+	readsOf: (filePath: string, markdown?: boolean) => PathReads[];
+}
+
+const viewIndexes = new WeakMap<SkillView, ViewIndex>();
+
+const realPath = (path: string): string | null => {
+	try {
+		return realpathSync(path);
+	} catch {
+		return null;
+	}
+};
+
+const once = <T>(make: () => T): (() => T) => {
+	let made: { value: T } | undefined;
+	return () => (made ??= { value: make() }).value;
+};
+
+function groupBy(reads: readonly PathReads[], key: (reads: PathReads) => string | null): Map<string, PathReads[]> {
+	const groups = new Map<string, PathReads[]>();
+	for (const each of reads) {
+		const name = key(each);
+		if (name === null) continue;
+		const group = groups.get(name);
+		if (group) group.push(each);
+		else groups.set(name, [each]);
+	}
+	return groups;
+}
+
+function indexOf(view: SkillView): ViewIndex {
+	const known = viewIndexes.get(view);
+	if (known) return known;
+	const projected = new Map(view.projection.map((entry) => [entry.sourceEntry.id, entry.messages as readonly SkillMessage[]]));
+	const edited = new Set<string>();
+	const byPath = new Map<string, PathReads>();
+	const readIds = new Set<string>();
+	for (const entry of view.branch) {
+		if (entry.type === "context_edit" && entry.targetId) edited.add(entry.targetId);
+		if (entry.message?.role !== "assistant" || !Array.isArray(entry.message.content)) continue;
+		for (const block of entry.message.content as { type?: string; id?: string; name?: string; arguments?: ReadArguments }[]) {
+			const path = block?.type === "toolCall" && block.name === "read" ? block.arguments?.path : undefined;
+			if (typeof path !== "string" || !path || typeof block.id !== "string") continue;
+			let reads = byPath.get(path);
+			if (!reads) {
+				const given = path.replace(/^@/, "").replace(/^~(?=[\\/]|$)/, process.env.HOME || homedir());
+				byPath.set(path, (reads = { full: resolve(view.cwd, given), calls: [] }));
+			}
+			reads.calls.push([block.id, block.arguments ?? {}]);
+			readIds.add(block.id);
+		}
+	}
+	const steps: SkillStep[] = [];
+	for (const entry of view.branch) {
+		const message = (entry.type === "message" ? entry.message : undefined) as SkillMessage | undefined;
+		const choice = choiceOf(entry);
+		const custom = entry.type === "custom_message";
+		if (!choice && !custom && message?.role !== "user" && message?.role !== "toolResult") continue;
+		const shown = projected.get(entry.id);
+		const record = recordOf(message);
+		const restore = custom ? restoreOf(entry) : null;
+		const raw = once(() => textOf(custom ? entry.content : message?.content));
+		const invoked = message?.role === "user" ? SKILL_BLOCK_HEAD.exec(raw())?.[1] : undefined;
+		if (!choice && !record && !restore && !shown && invoked === undefined && !(message?.role === "toolResult" && readIds.has(String(message.toolCallId)))) continue;
+		steps.push({ entry, message, choice, record, restore, invoked, shown, raw, now: once(() => (shown ?? []).map((each) => textOf(each.content)).join("\n")) });
+	}
+	const isMarkdown = (path: string) => /\.md$/i.test(path);
+	const tier = (markdown: boolean) => {
+		const reads = [...byPath].flatMap(([path, each]) => (isMarkdown(path) === markdown ? [each] : []));
+		const realOf = new Map(reads.map((each) => [each.full, undefined as string | null | undefined]));
+		const real = (full: string) => {
+			let found = realOf.get(full);
+			if (found === undefined) realOf.set(full, (found = realPath(full)));
+			return found;
+		};
+		return { byFull: groupBy(reads, (each) => each.full), byReal: once(() => groupBy(reads, (each) => real(each.full))) };
+	};
+	const tiers = [tier(true), tier(false)];
+	const realSkills = new Map<string, string | null>();
+	const index: ViewIndex = {
+		steps,
+		edited,
+		readsOf: (filePath, markdown = false) => {
+			if (byPath.size === 0) return [];
+			let real = realSkills.get(filePath);
+			if (real === undefined) realSkills.set(filePath, (real = realPath(filePath)));
+			const full = resolve(filePath);
+			return (markdown ? tiers.slice(0, 1) : tiers).flatMap(({ byFull, byReal }) => [...new Set([...(byFull.get(full) ?? []), ...(real === null ? [] : (byReal().get(real) ?? []))])]);
+		},
+	};
+	viewIndexes.set(view, index);
+	return index;
 }
 
 /** The calls of the branch that read this skill's file, by id. */
-export function readsOf(view: SkillView, skill: CatalogSkill): Map<string, { offset?: unknown; limit?: unknown }> {
-	const reads = new Map<string, { offset?: unknown; limit?: unknown }>();
-	for (const { message } of view.branch) {
-		if (message?.role !== "assistant" || !Array.isArray(message.content)) continue;
-		for (const block of message.content as { type?: string; id?: string; name?: string; arguments?: { path?: unknown; offset?: unknown; limit?: unknown } }[]) {
-			if (block?.type === "toolCall" && block.name === "read" && typeof block.id === "string" && skill.filePath && samePath(block.arguments?.path, skill, view)) reads.set(block.id, block.arguments ?? {});
-		}
-	}
-	return reads;
+export function readsOf(view: SkillView, skill: CatalogSkill): Map<string, ReadArguments> {
+	return new Map(skill.filePath ? indexOf(view).readsOf(skill.filePath).flatMap((reads) => reads.calls) : []);
 }
 
 /** The chat as the lifecycle reads it: the whole branch, and what of it the next request carries. */
@@ -229,9 +359,8 @@ export interface SkillView {
 
 /** One skill's state, replayed from the branch. Only a record, a tool's or a click's, unloads or pins; no text does. */
 export function skillHistory(view: SkillView, skill: CatalogSkill, file: SkillFile): SkillHistory {
-	const projected = new Map(view.projection.map((entry) => [entry.sourceEntry.id, entry.messages as readonly SkillMessage[]]));
+	const { steps, edited } = indexOf(view);
 	const reads = readsOf(view, skill);
-	const edited = new Set<string>();
 	const copies: SkillCopy[] = [];
 	const body = "refused" in file ? null : file.body;
 	const recognizable = body !== null && body.length >= MIN_RECOGNIZED_CHARS;
@@ -242,10 +371,7 @@ export function skillHistory(view: SkillView, skill: CatalogSkill, file: SkillFi
 	let managed = false;
 	let told = false;
 	let sha256: string | undefined;
-	for (const entry of view.branch) {
-		if (entry.type === "context_edit" && entry.targetId) edited.add(entry.targetId);
-		const message = (entry.type === "message" ? entry.message : undefined) as SkillMessage | undefined;
-		const choice = choiceOf(entry);
+	for (const { entry, message, choice, record, restore, invoked, shown, raw, now } of steps) {
 		if (choice) {
 			if (choice.skill !== skill.name || choice.refused) continue;
 			managed = true;
@@ -254,20 +380,14 @@ export function skillHistory(view: SkillView, skill: CatalogSkill, file: SkillFi
 			if (choice.op !== "pin") active = choice.op === "load";
 			continue;
 		}
-		const custom = entry.type === "custom_message";
-		if (!custom && message?.role !== "user" && message?.role !== "toolResult") continue;
 		const add = (from: CopySource, known = false, shared = false) => {
-			const shown = projected.get(entry.id);
-			const now = (shown ?? []).map((each) => textOf(each.content)).join("\n");
-			const raw = textOf(custom ? entry.content : message?.content);
-			const current = body !== null && (known || recognizable) && now.includes(body);
+			const current = body !== null && (known || recognizable) && now().includes(body);
 			if (from === "other" && !current) return;
-			const state = current ? "current" : now !== "" && now === raw ? "older" : "gone";
-			copies.push({ id: entry.id, from, state, tokens: shared && current && !("refused" in file) ? file.tokens : tokensOf(now || raw), retained: shown !== undefined, edited: edited.has(entry.id) });
+			const state = current ? "current" : now() !== "" && now() === raw() ? "older" : "gone";
+			copies.push({ id: entry.id, from, state, tokens: shared && current && !("refused" in file) ? file.tokens : tokensOf(now() || raw()), retained: shown !== undefined, edited: edited.has(entry.id) });
 			active = true;
 			told = false;
 		};
-		const record = recordOf(message);
 		if (record) {
 			if (record.skill !== skill.name) continue;
 			managed = true;
@@ -278,7 +398,6 @@ export function skillHistory(view: SkillView, skill: CatalogSkill, file: SkillFi
 			else active = true;
 			continue;
 		}
-		const restore = custom ? restoreOf(entry) : null;
 		if (restore) {
 			if (restore.restored.some((each) => each.skill === skill.name)) add(restore.by === "user" ? "panel" : "restore", true, restore.restored.length > 1);
 			if (restore.told.includes(skill.name)) told = true;
@@ -288,13 +407,11 @@ export function skillHistory(view: SkillView, skill: CatalogSkill, file: SkillFi
 		if (read) {
 			const cut = (message?.details as { truncation?: { truncated?: unknown } } | undefined)?.truncation?.truncated === true;
 			const whole = !cut && read.limit === undefined && (read.offset === undefined || read.offset === 1);
-			if (whole || (recognizable && textOf(message?.content).includes(body as string))) add("read", true);
+			if (whole || (recognizable && raw().includes(body as string))) add("read", true);
 			else partial = true;
-		} else if (message?.role === "user" && skill.filePath && SKILL_BLOCK_HEAD.exec(textOf(message.content))?.[1] === skill.filePath) add("invoked", true);
-		else if (recognizable && projected.has(entry.id)) add("other");
+		} else if (skill.filePath && invoked === skill.filePath) add("invoked", true);
+		else if (recognizable && shown) add("other");
 	}
-	// Whether a later edit is what removed a copy is known only once the whole branch is read.
-	for (const copy of copies) copy.edited = edited.has(copy.id);
 	const newest = copies.filter((copy) => copy.state !== "gone").pop();
 	const status = !active || (always && copies.length === 0) ? "not loaded" : !newest ? "evicted" : newest.state === "current" ? "loaded" : "outdated";
 	return { status, pinned: active && pinned, standing: always && active, copies, sha256, partial, managed, told };
@@ -729,19 +846,9 @@ export function skillLifecycle(given: SkillLifecycleOptions): SkillLifecycle {
 		const listed = new Set(catalog.map((skill) => skill.name));
 		// Named by a record under an explicit form (`global:x`): the skill itself is listed already unless it is shadowed.
 		const vanished = vanishedSkills(view, options.catalog()).filter((skill) => !listed.has(skill.name));
-		const readPaths = new Set<string>();
-		const inline = new Set<string>();
+		const index = indexOf(view);
+		const inline = new Set(index.steps.flatMap((step) => step.invoked || []));
 		const lines = new Set<string>();
-		for (const { message } of view.branch) {
-			if (message?.role === "assistant") {
-				for (const block of Array.isArray(message.content) ? (message.content as { type?: string; name?: string; arguments?: { path?: unknown } }[]) : []) {
-					if (block?.type === "toolCall" && block.name === "read" && typeof block.arguments?.path === "string" && /\.md$/i.test(block.arguments.path)) readPaths.add(block.arguments.path);
-				}
-			} else if (message?.role === "user") {
-				const location = SKILL_BLOCK_HEAD.exec(textOf(message.content))?.[1];
-				if (location) inline.add(location);
-			}
-		}
 		for (const entry of view.projection) for (const message of entry.messages as readonly SkillMessage[]) if (message.role !== "assistant" && message.role !== "system") for (const line of textOf(message.content).split("\n")) if (line.length >= MIN_KNOWN_LINE) lines.add(line);
 		const sizes = view.projection.map((entry) => (entry.messages as readonly SkillMessage[]).reduce((sum, message) => sum + tokensOf(message.content), 0));
 		const position = new Map(view.projection.map((entry, index) => [entry.sourceEntry.id, index]));
@@ -755,7 +862,7 @@ export function skillLifecycle(given: SkillLifecycleOptions): SkillLifecycle {
 			const userOnly = !!each.disableModelInvocation && !each.explicit;
 			const file: SkillFile = gone ? { refused: "its file is gone" } : readSkillFile({ ...each, byUser: true }, parse);
 			// A long chat times a long catalog is slow to replay: only a skill the chat can have met is.
-			const met = each.always || recorded.has(each.name) || inline.has(each.filePath) || (!gone && [...readPaths].some((path) => samePath(path, each, view))) || (!("refused" in file) && lines.has(longestLine(file.body)));
+			const met = each.always || recorded.has(each.name) || inline.has(each.filePath) || (!gone && index.readsOf(each.filePath, true).length > 0) || (!("refused" in file) && lines.has(storedFiles.get(each.filePath)?.longestLine ?? longestLine(file.body)));
 			const history = met ? skillHistory(view, { ...each, byUser: true }, file) : null;
 			const visible = history?.copies.filter((copy) => copy.state !== "gone") ?? [];
 			// The project's own skill replaced it, or it is gone: worth a row only while its text is here.
