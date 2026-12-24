@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 
 const DIR = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../.github/workflows");
 
-export const readWorkflow = (file: string) => readFileSync(join(DIR, file), "utf8");
+/** A Windows checkout has CRLF line ends, which every pattern below would miss. */
+export const readWorkflow = (file: string) => readFileSync(join(DIR, file), "utf8").replaceAll("\r\n", "\n");
 export const workflowFiles = () => readdirSync(DIR).filter((file) => /\.ya?ml$/.test(file));
 
 const withoutComments = (yaml: string) => yaml.split(/\r?\n/).filter((line) => !line.trim().startsWith("#")).join("\n");

@@ -14,6 +14,8 @@ import { readWorkflow, stepScript } from "./helpers/workflow-yaml";
 const hasPwsh = spawnSync("pwsh", ["-NoProfile", "-Command", "exit 0"]).status === 0;
 const SCRIPT = stepScript(readWorkflow("release-build-windows.yml"), "Build release").replaceAll("${{ inputs.channel }}", "stable");
 const COMMANDS = SCRIPT.trim().split("\n").filter((line) => /^bunx? /.test(line));
+/** Windows spells it `Path`; a second `PATH` beside it could lose to the real one. */
+const PATH_KEY = Object.keys(process.env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
 const dirs: string[] = [];
 afterEach(() => {
 	for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -36,7 +38,7 @@ function runStep(failing: string | null) {
 	const result = spawnSync("pwsh", ["-NoProfile", "-Command", `. '${step}'`], {
 		cwd: dir,
 		encoding: "utf8",
-		env: { ...process.env, PATH: `${dir}${delimiter}${process.env.PATH}`, STEP_LOG: log, STEP_FAILS: failing ?? "" },
+		env: { ...process.env, [PATH_KEY]: `${dir}${delimiter}${process.env[PATH_KEY]}`, STEP_LOG: log, STEP_FAILS: failing ?? "" },
 	});
 	return { status: result.status, ran: readFileSync(log, "utf8").trim().split(/\r?\n/), output: `${result.stdout}${result.stderr}` };
 }
