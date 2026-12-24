@@ -25,7 +25,8 @@ import { AgentNotInstalledError, launchBinaryFor, resolveAgentLaunchBinary } fro
 import { claudeModFlag, setupAgentHooks } from "../../agent-hooks";
 import { dropClaudeInboxLinkOf } from "../../../shared/claude-inbox";
 import { CLAUDE_STATUSLINE_SETTINGS_PATH } from "../../rate-limit-monitor";
-import { noteClaudeModLaunch } from "../../claude-mod-launch";
+import { withClaudeMessageRule } from "../../agent-system-prompt-file";
+import { commandLoadsClaudeMod, noteClaudeModLaunch } from "../../claude-mod-launch";
 import { quoteIfUnsafe } from "../../../shared/agent-adapters/shell";
 import { ensureArtifactTemplateEnv } from "../../artifact-template";
 import { tmux, DEFAULT_TMUX_SOCKET, TmuxError, taskSessionName } from "../../tmux";
@@ -333,7 +334,7 @@ export async function applyAgentHooksToCommand(
 		const firstSeparator = next.search(/\s/);
 		const flagged = firstSeparator < 0 ? `${next} ${hookFlag}` : `${next.slice(0, firstSeparator)} ${hookFlag}${next.slice(firstSeparator)}`;
 		noteClaudeModLaunch(flagged);
-		return flagged;
+		return commandLoadsClaudeMod(flagged) ? withClaudeMessageRule(flagged) : flagged;
 	} catch (err) {
 		if (agentKey(baseCommand, options?.family) === "claude") {
 			const mod = await claudeModFlag(command.split(/\s/, 1)[0]!, options?.env);

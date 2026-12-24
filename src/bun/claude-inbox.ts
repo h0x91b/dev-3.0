@@ -40,7 +40,6 @@ interface Waiting {
 	origin: ClaudeInboxOrigin;
 	text: string;
 	owner: ClaudeInboxOwner;
-	atNextStep: boolean;
 	taken: boolean;
 	stillWanted: () => Promise<boolean>;
 	finish: (outcome: ClaudeInboxDelivery | Promise<ClaudeInboxDelivery>) => void;
@@ -90,8 +89,6 @@ export async function deliverToClaude(message: {
 	text: string;
 	/** Stored on disk with the message's id: whoever hears the outcome records it for this owner. */
 	owner: ClaudeInboxOwner;
-	/** Peer only: see `ClaudeInboxMessage`. */
-	atNextStep?: boolean;
 	/** Asked once more at the moment the session takes the text. */
 	stillWanted: () => Promise<boolean>;
 }): Promise<ClaudeInboxDelivery> {
@@ -101,7 +98,7 @@ export async function deliverToClaude(message: {
 	if (!isClaudeInboxId(id) || waiting.has(id)) throw new Error("A Claude inbox message needs a UUID of its own");
 	return new Promise<ClaudeInboxDelivery>((resolve, reject) => {
 		const entry: Waiting = {
-			id, target, origin: message.origin, text: message.text, owner: message.owner, atNextStep: message.atNextStep === true && message.origin === "peer", taken: false, stillWanted: message.stillWanted,
+			id, target, origin: message.origin, text: message.text, owner: message.owner, taken: false, stillWanted: message.stillWanted,
 			finish: (outcome) => {
 				clearTimeout(entry.timer);
 				waiting.delete(id);
@@ -141,7 +138,7 @@ export async function takeForClaude(from: ClaudeInboxTarget): Promise<ClaudeInbo
 	entry.taken = true;
 	clearTimeout(entry.timer);
 	entry.timer = setTimeout(() => entry.finish("silent"), ACK_TIMEOUT_MS);
-	return { id: entry.id, origin: entry.origin, sessionId: entry.target.sessionId, text: entry.text, ...(entry.atNextStep ? { atNextStep: true as const } : {}) };
+	return { id: entry.id, origin: entry.origin, sessionId: entry.target.sessionId, text: entry.text };
 }
 
 /** The session reports on a message; its owner records it, whichever dev3 sent it. False when it is not that session's. */

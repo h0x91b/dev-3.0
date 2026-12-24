@@ -5,7 +5,7 @@ for (const drop of [false, true]) test('drop=' + drop, async ($, on) => {
   const seen: any[] = []; const reqs: any[] = []; const other: string[] = []
   const inbox: any[] = [
     { id: 'u', origin: 'user', sessionId: S, text: 'да, пушь' },
-    { id: 'p', origin: 'peer', atNextStep: true, sessionId: S, text: '<dev3-ai-message>hi' },
+    { id: 'p', origin: 'peer', sessionId: S, text: '<dev3-ai-message>hi' },
     { id: 'x', origin: 'user', sessionId: S, text: '/clear' },
     { id: 'o', origin: 'user', sessionId: 'old', text: 'no' },
   ]
