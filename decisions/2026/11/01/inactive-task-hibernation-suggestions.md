@@ -1,4 +1,5 @@
 > Superseded on 2026-12-17 by `decisions/2026/12/17/persist-auto-hibernate-snoozes.md`: snoozes now persist across restarts; pending batches stay in memory.
+> Extended on 2026-12-23 by `decisions/2026/12/23/hibernation-needs-a-live-agent-process.md`: the pane tag alone no longer proves a live agent.
 
 # Inactive-task hibernation suggestions
 
