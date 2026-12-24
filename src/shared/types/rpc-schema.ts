@@ -82,6 +82,7 @@ import type { ExplorerListing, FolderListing, ProjectFolder } from "./file-explo
 import type { AgentUsageReport, ProductivityStats } from "./usage-stats";
 import type { ClaudeFolderNotice, ClaudeFolderSwitchImpact } from "../claude-folder-notice";
 import type { MessageOfferView } from "../message-offers";
+import type { PermissionCardView, PermissionDecision } from "../permission-requests";
 
 
 /** Renderer translation keys a host-raised toast may carry; the English `message` stays its fallback. */
@@ -954,6 +955,26 @@ export type AppRPCSchema = {
 			sendMessageOffer: {
 				params: { taskId: string; projectId: string; offerId: string };
 				response: MessageOfferView;
+			};
+			/** Other tasks' permission requests as a card shows them; `taskId` names the conversation that made the card. */
+			getPermissionCard: {
+				params: { taskId: string; projectId: string; cardId: string };
+				response: PermissionCardView;
+			};
+			/** The user's click: answers the waiting hook of this request, or nothing. Never offered on the CLI socket. */
+			answerPermission: {
+				params: { taskId: string; projectId: string; cardId: string; itemId: string; decision: PermissionDecision };
+				response: PermissionCardView;
+			};
+			/** The user opens the terminal instead: a menu hidden there meanwhile comes back. */
+			releasePermission: {
+				params: { taskId: string; projectId: string; cardId: string; itemId: string };
+				response: PermissionCardView;
+			};
+			/** Shows the task's next request in the place of a settled one. */
+			showNextPermission: {
+				params: { taskId: string; projectId: string; cardId: string; itemId: string };
+				response: PermissionCardView;
 			};
 			/** A harness task's text-only transcript, its running turn and the composer's account and model. */
 			getHarnessConversation: {
@@ -2897,6 +2918,7 @@ export type AppRPCSchema = {
 		messages: {
 			harnessConversationEvent: HarnessConversationEvent;
 			messageOfferChanged: { taskId: string; projectId: string; offerId: string };
+			permissionCardChanged: { taskId: string; projectId: string; cardId: string };
 			harnessSignInChanged: HarnessSignInState;
 			harnessAccountsChanged: Record<string, never>;
 			/** A dev3 account's own limits were read, or it was turned away over them. */

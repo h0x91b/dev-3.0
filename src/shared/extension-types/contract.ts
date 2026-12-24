@@ -230,7 +230,7 @@ export interface CodeBlock {
 
 export interface ToolRenderer {
 	id: string;
-	/** Tool names, exactly as the agent calls them. `ask_user` and `offer_task_message` are refused. */
+	/** Tool names, exactly as the agent calls them. `ask_user`, `offer_task_message` and `show_permission_requests` are refused. */
 	tools: readonly string[];
 	order?: number;
 	/** A plain function, so no hooks in it. `next()` is dev3's own card, or the next renderer's. */

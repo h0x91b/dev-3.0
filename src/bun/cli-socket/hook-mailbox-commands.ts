@@ -7,7 +7,7 @@ import {
 	pendingAgentMessageHoldCount,
 } from "../agent-message-hold";
 import { agentPromptLedger } from "../agent-prompt-ledger";
-import { claudeToolInput } from "./claude-prompt-hook-commands";
+import { claudeToolInput, notePermissionCallFinished } from "./claude-prompt-hook-commands";
 import { log, type Handler } from "./shared";
 import { resolveTaskFromParams } from "./task-resolution";
 import { applyClaudeHookStatus } from "./claude-hook-status";
@@ -48,6 +48,7 @@ export const hookMailboxHandlers: Record<string, Handler> = {
 			const input = claudeToolInput(taskId ?? String(params.taskId), params);
 			if (input) agentPromptLedger.claudePostToolUse(input);
 		}
+		notePermissionCallFinished(taskId ?? String(params.taskId), params);
 		const paneId = typeof params.paneId === "string" ? params.paneId : "";
 		// Nothing held anywhere is the common case, and it costs no task lookup.
 		if (params.agentId || !paneId || pendingAgentMessageHoldCount() === 0) return out;

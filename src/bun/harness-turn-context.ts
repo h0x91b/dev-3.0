@@ -27,8 +27,16 @@ const log = createLogger("harness-turn-context");
 
 /** Loaded at the first call: the service reaches the terminal delivery path, which a turn itself never needs. */
 function messageOffers(ids: { projectId: string; taskId: string }): HarnessOfferHost {
-	let host: Promise<HarnessOfferHost> | undefined;
-	return { call: async (call) => (await (host ??= import("./message-offers/service").then((m) => m.offerHost(ids)))).call(call) };
+	let offers: Promise<ReturnType<typeof import("./message-offers/service").offerHost>> | undefined;
+	return {
+		async call(call) {
+			if ("tasks" in call) {
+				const { createPermissionCard } = await import("./permission-requests/service");
+				return createPermissionCard(ids, call).catch((error: unknown) => ({ ok: false as const, error: error instanceof Error ? error.message : String(error) }));
+			}
+			return (await (offers ??= import("./message-offers/service").then((m) => m.offerHost(ids)))).call(call);
+		},
+	};
 }
 
 export async function harnessTurnContext(ids: { projectId: string; taskId: string }): Promise<HarnessTurnContext> {

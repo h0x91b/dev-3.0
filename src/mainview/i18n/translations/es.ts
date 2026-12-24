@@ -25,6 +25,7 @@ import fileExplorer from "./es/fileExplorer";
 import harness from "./es/harness";
 import imageGen from "./es/imageGen";
 import messageOffer from "./es/messageOffer";
+import permissionCard from "./es/permissionCard";
 import userProfile from "./es/userProfile";
 
 const es: TranslationRecord & Record<string, string> = {
@@ -54,6 +55,7 @@ const es: TranslationRecord & Record<string, string> = {
 	...harness,
 	...imageGen,
 	...messageOffer,
+	...permissionCard,
 	...userProfile,
 };
 

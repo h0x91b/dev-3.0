@@ -114,6 +114,7 @@ import { harnessSubagentRoleHandlers } from "./rpc-handlers/harness-subagent-rol
 import { harnessAccountsHandlers } from "./rpc-handlers/harness-accounts";
 import { harnessMcpHandlers } from "./rpc-handlers/harness-mcp";
 import { messageOfferHandlers } from "./rpc-handlers/message-offers";
+import { permissionRequestHandlers } from "./rpc-handlers/permission-requests";
 
 export const handlers = withCodeErrorLog({
 	...secretHandlers,
@@ -124,6 +125,7 @@ export const handlers = withCodeErrorLog({
 	...harnessAccountsHandlers,
 	...harnessMcpHandlers,
 	...messageOfferHandlers,
+	...permissionRequestHandlers,
 	...appHandlers,
 	...terminalPathHandlers,
 	...fileExplorerHandlers,

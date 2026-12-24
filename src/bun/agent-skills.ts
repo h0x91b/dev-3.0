@@ -760,7 +760,7 @@ may use hooks). \`render\` runs again on every update of a streaming reply.
 | Slot | Def | Notes |
 |---|---|---|
 | \`ctx.harnessMarkdownBlocks\` | \`{ id, languages, order?, render(block) }\` | A reply's fenced block of a listed lower-case language. \`block\`: \`{ code, language, meta, complete, scope, Markdown }\`. Return \`null\` to pass it on; the end of the chain is the plain code block |
-| \`ctx.harnessToolRenderers\` | \`{ id, tools, order?, render(call, next) }\` | A tool call by name, in replies and approval records. \`call\`: \`{ id, name, args, state, output, isError, patch, tail, scope }\`. \`next()\` is the rest of the chain ending at dev3's card; \`null\`, a throw or a crash fall back to it. An element that draws nothing hides the call, so never return one. \`ask_user\` and \`offer_task_message\` are refused |
+| \`ctx.harnessToolRenderers\` | \`{ id, tools, order?, render(call, next) }\` | A tool call by name, in replies and approval records. \`call\`: \`{ id, name, args, state, output, isError, patch, tail, scope }\`. \`next()\` is the rest of the chain ending at dev3's card; \`null\`, a throw or a crash fall back to it. An element that draws nothing hides the call, so never return one. \`ask_user\`, \`offer_task_message\` and \`show_permission_requests\` are refused |
 | \`ctx.harnessPanels\` | \`{ id, title, order?, when?, component }\` | A dock tab opened by the ⇧⌘P command "Open ‹title›" (dev3 tasks with room for the dock). \`component\` gets \`{ projectId, taskId, locale, messages, running, close }\` |
 
 \`\`\`js
@@ -1003,7 +1003,7 @@ the conversation of the turn it broke, never here.
 | **Failed to load**, "… builtin: ids are reserved for dev3's own plugins" | A \`builtin:\` id, or an item registered through another context | Use your own prefix |
 | "This folder is not a dev3 extension: contributes.commands needs engines.dev3 to start at 1.2.0 …" on install | Commands declared with an older \`engines.dev3\` floor | Use \`^1.2.0\` |
 | **Failed to load**, "Command … needs a title" / "needs a run(cmd) function" | The \`register\` def is missing a valid \`title\` or \`run\` | Fix the def |
-| **Failed to load**, "… needs languages" / "needs tools" / "needs a render(…) function" / "may not render the ask_user tool" (or \`offer_task_message\`) | A conversation-slot def is invalid | Fix the def |
+| **Failed to load**, "… needs languages" / "needs tools" / "needs a render(…) function" / "may not render the ask_user tool" (or \`offer_task_message\`, \`show_permission_requests\`) | A conversation-slot def is invalid | Fix the def |
 | A fence or tool card looks like dev3's default, status **Active** | The language is not lower-case in the fence, the tool name differs, \`render\` returned \`null\`, or it threw (Settings: "Item callback failed (harness… · <id>)") | Match the names; check the console |
 | "Open ‹title›" missing from ⇧⌘P | The open task is not a dev3 task, or the panel's \`when\` did not return \`true\` | Open a dev3 task; check \`when\` |
 | Your command is missing from ⇧⌘P, status **Active** | Its \`scope\` does not fit the current screen, \`when\` did not return \`true\` (or threw: see Settings), or its plugin injects \`board\` and no board is open | Check scope and \`when\`; open a board |
