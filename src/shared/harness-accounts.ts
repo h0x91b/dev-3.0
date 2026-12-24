@@ -123,6 +123,12 @@ export function isSubscriptionSignIn(provider: string, type: string): boolean {
 	return type === "oauth" && SUBSCRIPTION_SIGN_INS.includes(provider) && !PAY_AS_YOU_GO_SIGN_INS.has(provider);
 }
 
+export const hasSubscription = (signIns: readonly HarnessSignInKind[] | undefined, provider: string): boolean =>
+	!!signIns?.some((signIn) => signIn.provider === provider && isSubscriptionSignIn(provider, signIn.type));
+
+/** ChatGPT signs in under both keys and serves the same ids on both; no other pair of providers is known to match. */
+export const providerFamily = (provider: string): string => (provider === "openai-codex" ? "openai" : provider);
+
 /** Runtime-internal providers a user would not recognise (Radius is the runtime's own message gateway). */
 const HIDDEN_PROVIDERS = new Set(["radius"]);
 

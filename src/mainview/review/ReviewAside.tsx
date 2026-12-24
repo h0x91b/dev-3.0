@@ -79,7 +79,7 @@ export function ReviewAside({
 						data-testid={`${testId}-send-all`}
 						disabled={send.batchSending || sendAllHeldLabel !== null}
 						onClick={() => send.sendAll(unsent)}
-						className="ml-auto inline-flex h-7 items-center gap-1.5 rounded-md border border-edge bg-base px-2 text-micro font-semibold text-fg-2 transition-colors hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted"
+						className="ml-auto inline-flex h-7 items-center gap-1.5 secondary-lift rounded-md border border-edge bg-base px-2 text-micro font-semibold text-fg-2 transition-colors hover:bg-elevated-hover disabled:cursor-not-allowed disabled:text-fg-muted"
 					>
 						<span aria-hidden="true" className="text-sm-plus leading-none" style={{ fontFamily: ICON }}>{""}</span>
 						<span>{sendAllHeldLabel ?? (send.batchSending ? t("infoPanel.diffReviewExportSendSending") : t.plural("artifactViewer.reviewSendAll", unsent.length))}</span>

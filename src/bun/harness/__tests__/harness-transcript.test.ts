@@ -6,7 +6,7 @@ import type { HarnessTranscriptMessage } from "../../../shared/harness-conversat
 import { clipToolArgs, fitTranscriptBudget, SHORTENED_LIMIT, TRANSCRIPT_BODY_BUDGET, THINKING_LIMIT, TOOL_PATCH_LIMIT, TOOL_TEXT_LIMIT, toolResultView } from "../tool-view";
 import { LEGACY_ASK_USER_BATCH_REASON, LEGACY_ASK_USER_SHOWN } from "../ask-user";
 import { tokensOf } from "../context-tokens";
-import { CANCELLED_TOOL_REASON } from "../turn";
+import { CANCELLED_TOOL_REASON } from "../tool-abort";
 import { QUESTION_NOTE_TYPE } from "../question-note";
 import { APPROVAL_MESSAGE_TYPE, CHANGED_AFTER_APPROVAL_REASON, DENIED_BATCH_REASON, DENIED_REASON, NEVER_ASKED_REASON, PARKED_BATCH_REASON, PARKED_REASON, TOOL_REPLACED_REASON } from "../approvals";
 import { collapseSkillCommand, findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript as readPage, readHarnessTranscriptFile, readHarnessUsage, readUserMessageImage, readUserMessageText, subagentFileIn, withoutQuestionCuts } from "../transcript";
@@ -315,6 +315,22 @@ describe("images the user attached (A1)", () => {
 			{ text: "", images: [{ index: 0, mimeType: "image/png", bytes: 3008 }] },
 		]);
 		expect(JSON.stringify(messages)).not.toContain(png.slice(0, 64));
+	});
+
+	it("leaves out the size notes pi adds to a large screenshot's message, and only those", async () => {
+		const note = (scale: string) => `[Image: original 1290x2796, displayed at 923x2000. Multiply coordinates by ${scale} to map to original image.]`;
+		const shown = async (text: string, images: unknown[] = [image()]) => {
+			const dir = session([header, user("u1", null, [{ type: "text", text }, ...images])]);
+			const [message] = await readHarnessTranscript(dir, SESSION);
+			return { text: message?.role === "user" ? message.text : null, read: (await readUserMessageText(dir, SESSION, "u1"))?.text };
+		};
+		const both = (text: string) => ({ text, read: text });
+		expect(await shown(`look\n\n${note("1.40")}\n${note("1.40")}`, [image(), image()])).toEqual(both("look"));
+		expect(await shown(`\n\n[Image converted from image/bmp to image/png.]\n${note("1.40")}`)).toEqual(both(""));
+		// The user's own words stay: a note in the middle, one with no image beside it, and pi saying it dropped an image.
+		for (const [text, images] of [[`${note("1.40")}\n\nwhat is this line?`, [image()]], [`look\n\n${note("1.40")}`, []], ["look\n\n[Image omitted: could not be resized below the inline image size limit.]", [image()]]] as const) {
+			expect(await shown(text, [...images])).toEqual(both(text));
+		}
 	});
 
 	it("indexes images among every image block, as the reader counts them, so one without a type never shifts the rest (review 2693 n3)", async () => {

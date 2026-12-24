@@ -22,6 +22,7 @@ vi.mock("../../rpc", () => ({
 			getTmuxServerNotice: vi.fn().mockResolvedValue({ versionSkew: null }),
 			isProjectTerminalRunning: vi.fn().mockResolvedValue(false),
 			getTasks: vi.fn(),
+			getAllProjectTasks: vi.fn().mockResolvedValue([]),
 			applyUpdate: vi.fn(),
 			// The update plaque asks what a restart would interrupt (and whether it keeps
 			// the remote link) as soon as an update is offered.
@@ -1166,7 +1167,7 @@ describe("GlobalHeader — update countdown", () => {
 
 	describe("a restart that waits for dev3 Agent chats", () => {
 		const chip = () => screen.getByTestId("update-chip");
-		const waitState = (working: number): RestartWaitState => ({ phase: "waiting", working, typing: false, drafts: 0, source: "update", since: 1, failure: null });
+		const waitState = (working: number): RestartWaitState => ({ phase: "waiting", working, chats: [], other: 0, typing: false, drafts: 0, source: "update", since: 1, failure: null });
 		const pushWait = (state: RestartWaitState) => act(() => { window.dispatchEvent(new CustomEvent("rpc:restartWaitChanged", { detail: state })); });
 
 		beforeEach(() => resetRestartWaitForTests());
@@ -1183,11 +1184,11 @@ describe("GlobalHeader — update countdown", () => {
 			expect(toast.info).toHaveBeenCalledWith("dev3 restarts on its own once 2 dev3 Agent chats finish their turns and nobody has typed for 30 seconds. Their turns are not cut off.", { source: "update" });
 			expect(chip()).toBeEnabled();
 			expect(chip()).toHaveAttribute("aria-busy", "true");
-			expect(chip()).toHaveTextContent("Waiting for 2 agents");
+			expect(chip()).toHaveTextContent("Waiting for 2 chats");
 			expect(screen.queryByTestId("update-prompt-pinned")).not.toBeInTheDocument();
 
 			pushWait(waitState(1));
-			expect(chip()).toHaveTextContent("Waiting for 1 agent");
+			expect(chip()).toHaveTextContent("Waiting for 1 chat");
 
 			act(() => { fireEvent.click(chip()); });
 			expect(screen.getByTestId("update-waiting-for-agents")).toHaveTextContent("once 1 dev3 Agent chat finishes");
@@ -1196,9 +1197,50 @@ describe("GlobalHeader — update countdown", () => {
 			expect(mockedApi.request.cancelPendingRestart).toHaveBeenCalledTimes(1);
 			expect(toast.info).toHaveBeenCalledWith("Restart cancelled. The update stays ready.", { source: "update" });
 
-			pushWait({ phase: "idle", working: 1, typing: false, drafts: 0, source: null, since: null, failure: null });
+			pushWait({ phase: "idle", working: 1, chats: [], other: 0, typing: false, drafts: 0, source: null, since: null, failure: null });
 			expect(chip()).toHaveTextContent("Update");
 			expect(mockedApi.request.applyUpdate).toHaveBeenCalledTimes(1);
+		});
+
+		it("lists the chats the host waits for; opening one closes the popover and leaves the restart pending", async () => {
+			const navigate = vi.fn();
+			mockedApi.request.cancelPendingRestart.mockClear();
+			mockedApi.request.discardDraftsAndRestart.mockClear();
+			mockedApi.request.applyUpdate.mockClear();
+			renderHeader({ screen: "dashboard" }, [project1], navigate, [{ id: "t1", seq: 7, projectId: "p1", title: "Fix login", status: "in-progress" } as Task], { updateVersion: "1.2.3" });
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			pushWait({ ...waitState(1), chats: [{ projectId: "p1", taskId: "t1", chatId: null }] });
+			act(() => { fireEvent.click(chip()); });
+			act(() => { fireEvent.click(screen.getByTestId("update-blockers-toggle")); });
+			act(() => { fireEvent.click(screen.getByRole("button", { name: /#7 ?Fix login.*Working/ })); });
+
+			expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1", activeTaskId: "t1" });
+			expect(screen.queryByTestId("update-blockers")).not.toBeInTheDocument();
+			expect(chip()).toHaveTextContent("Waiting for 1 chat");
+			expect(mockedApi.request.cancelPendingRestart).not.toHaveBeenCalled();
+			expect(mockedApi.request.discardDraftsAndRestart).not.toHaveBeenCalled();
+			expect(mockedApi.request.applyUpdate).not.toHaveBeenCalled();
+		});
+
+		it("dev3's own short job holds the restart without being called a chat", async () => {
+			renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" });
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			pushWait({ ...waitState(0), other: 1 });
+			expect(chip()).toHaveTextContent("Finishing up");
+			act(() => { fireEvent.click(chip()); });
+			expect(screen.getByTestId("update-waiting-for-agents")).toHaveTextContent("dev3 is finishing a short job of its own");
+			expect(screen.queryByTestId("update-blockers")).not.toBeInTheDocument();
+		});
+
+		it("reads the counts and chats again when the popover opens", async () => {
+			mockedApi.request.getUpdateRestartContext.mockResolvedValue({ headless: false, remoteActive: false, workingTasks: 8, chats: [] });
+			renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" });
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			act(() => { fireEvent.click(screen.getByText("Postpone")); });
+			mockedApi.request.getUpdateRestartContext.mockResolvedValue({ headless: false, remoteActive: false, workingTasks: 1, chats: [] });
+			act(() => { fireEvent.click(chip()); });
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			expect(screen.getByTestId("update-terminal-agents-note")).toHaveTextContent("1 terminal agent is also working. It does not hold the restart.");
 		});
 
 		it("once the chats are done it says it waits for a pause in typing, that drafts hold it too, and still cancels", async () => {
@@ -1206,7 +1248,7 @@ describe("GlobalHeader — update countdown", () => {
 			mockedApi.request.applyUpdate.mockResolvedValue({ restarting: false, waiting: 0 });
 			await act(async () => { await vi.advanceTimersByTimeAsync(301_000); });
 			expect(mockedApi.request.applyUpdate).toHaveBeenCalledWith({ automatic: true });
-			pushWait({ phase: "waiting", working: 0, typing: true, drafts: 0, source: "update-auto", since: 1, failure: null });
+			pushWait({ phase: "waiting", working: 0, chats: [], other: 0, typing: true, drafts: 0, source: "update-auto", since: 1, failure: null });
 			expect(chip()).toHaveTextContent("Waiting for a pause");
 			expect(chip()).toBeEnabled();
 
@@ -1222,13 +1264,13 @@ describe("GlobalHeader — update countdown", () => {
 			expect(screen.getByText(/Restart to Update \(\d+s\)/)).toBeInTheDocument();
 			pushWait(waitState(2));
 			expect(screen.queryByText(/Restart to Update \(\d+s\)/)).not.toBeInTheDocument();
-			expect(chip()).toHaveTextContent("Waiting for 2 agents");
+			expect(chip()).toHaveTextContent("Waiting for 2 chats");
 			await act(async () => { await vi.advanceTimersByTimeAsync(301_000); });
 			expect(mockedApi.request.applyUpdate).not.toHaveBeenCalled();
 		});
 
 		describe("unsent chat drafts", () => {
-			const draftWait = (drafts: number): RestartWaitState => ({ phase: "waiting", working: 0, typing: false, drafts, source: "update", since: 1, failure: null });
+			const draftWait = (drafts: number): RestartWaitState => ({ phase: "waiting", working: 0, chats: [], other: 0, typing: false, drafts, source: "update", since: 1, failure: null });
 			let unregister: () => void = () => {};
 			beforeEach(() => {
 				unregister = registerUnsentDraftSource(() => [{ chatKey: "t1", kind: "text" }, { chatKey: harnessConversationKey("t1", "side"), kind: "stash" }]);
@@ -1239,16 +1281,17 @@ describe("GlobalHeader — update countdown", () => {
 
 			it("says unsent text holds it, lists where in this window, opens the chat, and restarts anyway only after the user agrees", async () => {
 				const navigate = vi.fn();
-				renderHeader({ screen: "dashboard" }, [project1], navigate, [{ id: "t1", seq: 1, title: "Fix login", status: "in-progress" } as Task], { updateVersion: "1.2.3" });
+				renderHeader({ screen: "dashboard" }, [project1], navigate, [{ id: "t1", seq: 1, projectId: "p1", title: "Fix login", status: "in-progress" } as Task], { updateVersion: "1.2.3" });
 				await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 				pushWait(draftWait(2));
 				expect(chip()).toHaveTextContent("Waiting for unsent text");
 
 				act(() => { fireEvent.click(chip()); });
 				expect(screen.getByTestId("update-waiting-for-agents")).toHaveTextContent("Unsent text in dev3 Agent chats in 2 windows or tabs holds the restart");
-				const here = screen.getByTestId("update-drafts-here");
-				expect(here).toHaveTextContent("Fix login: unsent message");
-				expect(here).toHaveTextContent("Fix login, added chat: stashed draft");
+				act(() => { fireEvent.click(screen.getByTestId("update-blockers-toggle")); });
+				const rows = within(screen.getByTestId("update-blockers"));
+				expect(rows.getByRole("button", { name: /Fix login.*Unsent message/ })).toBeInTheDocument();
+				expect(rows.getByRole("button", { name: /Fix login.*Stashed draft/ })).toBeInTheDocument();
 				expect(screen.getByTestId("update-cancel-restart")).toBeEnabled();
 
 				vi.mocked(confirm).mockResolvedValueOnce(false);
@@ -1263,8 +1306,8 @@ describe("GlobalHeader — update countdown", () => {
 				expect(mockedApi.request.discardDraftsAndRestart).toHaveBeenCalledWith({ clientId: "win-a" });
 				setHeartbeatClientId(null);
 
-				act(() => { fireEvent.click(screen.getByText("Fix login: unsent message")); });
-				expect(navigate).toHaveBeenCalledWith({ screen: "task", projectId: "p1", taskId: "t1" });
+				act(() => { fireEvent.click(rows.getByRole("button", { name: /Unsent message/ })); });
+				expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1", activeTaskId: "t1" });
 			});
 
 			it("a click on Restart that meets drafts asks at once; the countdown never asks and never agrees", async () => {
@@ -1297,11 +1340,34 @@ describe("GlobalHeader — update countdown", () => {
 			});
 		});
 
+		it("on a phone the chip is a spinner with the number of chats, and a tap inside the sheet of chats keeps the popover", async () => {
+			const width = window.innerWidth;
+			const media = window.matchMedia;
+			mockViewport(375);
+			const navigate = vi.fn();
+			renderHeader({ screen: "dashboard" }, [project1], navigate, [{ id: "t1", seq: 1, projectId: "p1", title: "Fix login", status: "in-progress" } as Task], { updateVersion: "1.2.3" });
+			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+			pushWait({ ...waitState(1), chats: [{ projectId: "p1", taskId: "t1", chatId: null }] });
+			expect(chip().textContent).toBe("1");
+			expect(chip()).toHaveAccessibleName(/once 1 dev3 Agent chat finishes/);
+
+			act(() => { fireEvent.click(chip()); });
+			act(() => { fireEvent.click(screen.getByTestId("update-blockers-toggle")); });
+			const row = within(screen.getByTestId("update-blockers")).getByRole("button", { name: /Fix login/ });
+			act(() => { fireEvent.mouseDown(row); fireEvent.click(row); });
+			expect(navigate).toHaveBeenCalledWith({ screen: "project", projectId: "p1", activeTaskId: "t1" });
+			expect(screen.queryByTestId("update-waiting-for-agents")).toBeNull();
+			pushWait({ ...waitState(0), other: 1 });
+			expect(chip().textContent).toBe("");
+			mockViewport(width);
+			window.matchMedia = media;
+		});
+
 		it("a request that joins a restart already under way shows it running, not waiting", async () => {
 			renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" });
 			mockedApi.request.applyUpdate.mockResolvedValue({ restarting: false, waiting: 0 });
 			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-			pushWait({ phase: "restarting", working: 0, typing: false, drafts: 0, source: "update-cli", since: 1, failure: null });
+			pushWait({ phase: "restarting", working: 0, chats: [], other: 0, typing: false, drafts: 0, source: "update-cli", since: 1, failure: null });
 			expect(chip()).toHaveTextContent("Restarting...");
 			expect(chip()).toBeDisabled();
 		});
@@ -1315,14 +1381,14 @@ describe("GlobalHeader — update countdown", () => {
 		});
 
 		it("warns before the click that the restart will wait, and tells a failure after the wait", async () => {
-			mockedApi.request.getUpdateRestartContext.mockResolvedValue({ headless: false, remoteActive: false, workingTasks: 0, agentsWorking: 3 });
+			mockedApi.request.getUpdateRestartContext.mockResolvedValue({ headless: false, remoteActive: false, workingTasks: 0, chats: ["a", "b", "c"].map((taskId) => ({ projectId: "p1", taskId, chatId: null })) });
 			renderHeader({ screen: "dashboard" }, [project1], vi.fn(), [], { updateVersion: "1.2.3" });
 			await act(async () => { await vi.advanceTimersByTimeAsync(0); });
 			expect(screen.getByTestId("update-agents-wait-note")).toHaveTextContent("3 dev3 Agent chats are working. The restart waits for them to finish");
 
-			pushWait({ phase: "restarting", working: 0, typing: false, drafts: 0, source: "update", since: 1, failure: null });
+			pushWait({ phase: "restarting", working: 0, chats: [], other: 0, typing: false, drafts: 0, source: "update", since: 1, failure: null });
 			expect(chip()).toHaveTextContent("Restarting...");
-			pushWait({ phase: "idle", working: 0, typing: false, drafts: 0, source: null, since: null, failure: { message: "swap failed", at: Date.now() + 10 } });
+			pushWait({ phase: "idle", working: 0, chats: [], other: 0, typing: false, drafts: 0, source: null, since: null, failure: { message: "swap failed", at: Date.now() + 10 } });
 			expect(toast.error).toHaveBeenCalledWith("Couldn't apply the update: swap failed", { source: "update" });
 			expect(chip()).toHaveTextContent("Update");
 		});

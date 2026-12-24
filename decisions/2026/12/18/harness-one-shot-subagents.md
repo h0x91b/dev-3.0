@@ -1,3 +1,7 @@
+> Superseded in part on 2026-12-23 by `decisions/2026/12/23/async-subagents.md`: a child runs beside the parent's turn on the host's own terms, and its result comes as a message. Where, Contract's limit of 4, Lifecycle, the approval route and Events below describe the earlier design; roles, depth, models, effort and storage stand.
+>
+> Superseded in part on 2026-12-23 by `decisions/2026/12/23/route-subagents-by-role.md`: Models, Effort and the two-role list below no longer hold. The user chooses the model, account and effort of each of three roles, and a child may run on another account's worker.
+
 # One-shot subagents in dev3's own harness run as a child pi session in the parent's turn
 
 ## Context

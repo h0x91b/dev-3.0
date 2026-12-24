@@ -256,7 +256,8 @@ export function ToolHeadline({ name, args, result, state, wrap = false }: Pick<T
 /** A framed block with a small heading and an optional action on its right: the command, the arguments, the output. */
 function DetailFrame({ label, action, children, testId }: { label: string; action?: ReactNode; children: ReactNode; testId?: string }) {
 	return (
-		<section className="min-w-0 overflow-hidden rounded-lg bg-raised shadow-[0_0_0_1px_rgb(var(--border-default)/0.5)]" data-testid={testId}>
+		// `shrink-0`: in the tab's flex column a clipping frame would shrink and cut its text instead of letting the tab scroll.
+		<section className="min-w-0 shrink-0 overflow-hidden rounded-lg bg-raised shadow-[0_0_0_1px_rgb(var(--border-default)/0.5)]" data-testid={testId}>
 			<header className="flex min-h-8 items-center justify-between gap-2 border-b border-edge/30 py-0.5 pl-3 pr-1">
 				<h4 className="text-micro font-semibold uppercase tracking-wide text-fg-3">{label}</h4>
 				{action}

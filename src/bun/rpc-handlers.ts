@@ -107,6 +107,7 @@ import { secretHandlers } from "./rpc-handlers/secrets";
 import { heldAgentMessageHandlers } from "./rpc-handlers/held-agent-messages";
 import { harnessChatHandlers } from "./rpc-handlers/harness-chats";
 import { harnessConversationHandlers } from "./rpc-handlers/harness-conversation";
+import { harnessSubagentRoleHandlers } from "./rpc-handlers/harness-subagent-roles";
 import { harnessAccountsHandlers } from "./rpc-handlers/harness-accounts";
 import { harnessMcpHandlers } from "./rpc-handlers/harness-mcp";
 import { messageOfferHandlers } from "./rpc-handlers/message-offers";
@@ -114,6 +115,7 @@ import { messageOfferHandlers } from "./rpc-handlers/message-offers";
 export const handlers = {
 	...secretHandlers,
 	...harnessConversationHandlers,
+	...harnessSubagentRoleHandlers,
 	...harnessChatHandlers,
 	...harnessAccountsHandlers,
 	...harnessMcpHandlers,

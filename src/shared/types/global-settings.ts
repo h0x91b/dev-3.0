@@ -367,6 +367,9 @@ export interface GlobalSettings {
 	/** Prefix dev3's Claude statusLine segment with the session's account label (email
 	 *  when it has none). Default off; needs `agentRateLimitTracking`, which injects the wrapper. */
 	statusLineShowAccount?: boolean;
+	/** Drop dev3's whole segment from Claude's statusLine; usage is still captured. Default off;
+	 *  wins over `statusLineShowAccount`. */
+	statusLineHideUsage?: boolean;
 	/**
 	 * Harnesses whose default for new launches is "Auto" — the usage-balanced
 	 * router — instead of the registry's specific default account. The registry

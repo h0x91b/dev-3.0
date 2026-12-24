@@ -14,8 +14,12 @@ export const EDIT_ENTRY_TYPE = "dev3-edit";
 export const EDIT_UNDONE_ENTRY_TYPE = "dev3-edit-undone";
 /** pi `usage` entries carrying what the replaced branch spent, so `/usage` and the meter still count it. */
 export const EDIT_USAGE_KIND = "dev3-edit";
+/** The kind of the entries that keep a finished subagent's spend in its parent's session, beside its result. */
+export const SUBAGENT_USAGE_KIND = "dev3-subagent";
 /** The provider a subagent's API-key spend is carried under: no sign-in has that name, so it always counts as billed. */
 export const API_KEY_SPEND_PROVIDER = "dev3:api-key";
+/** The same for one on a subscription: its tokens count, its cost is never a bill. */
+export const SUBSCRIPTION_SPEND_PROVIDER = "dev3:subscription";
 
 interface Usage {
 	input?: unknown;

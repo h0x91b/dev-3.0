@@ -2,6 +2,9 @@ import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import Dev3AgentSettingsSection from "../Dev3AgentSettingsSection";
 import type { GlobalSettings } from "../../../../shared/types";
+import { I18nProvider } from "../../../i18n";
+
+vi.mock("../../../rpc", () => ({ api: { request: { getHarnessSubagentRoles: async () => ({ shared: {}, chat: {} }), listHarnessAccounts: async () => ({ accounts: [], defaultId: null }) } } }));
 
 const identityT = Object.assign((key: string) => key, {
 	plural: (key: string, count: number) => key + (count === 1 ? "_one" : "_other"),
@@ -17,6 +20,7 @@ const baseSettings: GlobalSettings = {
 function renderSection(settings: Partial<GlobalSettings>, onChange = vi.fn(), onAutoCopy = vi.fn()) {
 	const view = render(
 		<Dev3AgentSettingsSection t={identityT as never} globalSettings={{ ...baseSettings, ...settings }} onResponseStyleChange={onChange} onAutoCopyToggle={onAutoCopy} />,
+		{ wrapper: I18nProvider },
 	);
 	return { onChange, onAutoCopy, ...view };
 }
@@ -34,6 +38,12 @@ describe("Dev3AgentSettingsSection", () => {
 		const entry = document.getElementById("settings-entry-harness-response-style");
 		expect(entry).not.toBeNull();
 		expect(within(entry as HTMLElement).getByRole("radiogroup", { name: "settings.harnessResponseStyle" })).toBeTruthy();
+	});
+
+	it("lists the three subagent roles under their own anchor", async () => {
+		renderSection({ experimentalOwnHarness: true });
+		const entry = document.getElementById("settings-entry-harness-subagent-roles") as HTMLElement;
+		for (const role of ["worker", "scout", "vision"]) expect(await within(entry).findByTestId(`subagent-role-${role}`)).toBeTruthy();
 	});
 
 	it("shows Balanced when nothing is stored, and a pick reports its level", async () => {

@@ -30,7 +30,7 @@ vi.mock("node:worker_threads", () => ({
 				this.emit("message", {
 					type: "result",
 					runId,
-					result: { runId, outcome: "settled", extensionErrors: [], piVersion: "1.7.0", contextMessages: 2, lastText: "", activeTools: [], durationMs: 1, ...(runId.startsWith("hung-") ? { childrenHung: true } : {}) },
+					result: { runId, outcome: "settled", extensionErrors: [], piVersion: "1.7.0", contextMessages: 2, lastText: "", activeTools: [], durationMs: 1 },
 				}),
 			);
 		}
@@ -250,20 +250,6 @@ describe("harnessAccountWorker", () => {
 		await expect(live).resolves.toMatchObject({ outcome: "settled" });
 		expect(first.isAlive).toBe(false);
 		expect(liveHarnessWorkerCount()).toBe(1);
-		await stopAllHarnessWorkers("test");
-	});
-
-	it("recycles a worker after a settled turn whose subagent never stopped (review 2665 W3)", async () => {
-		setOwnHarnessEnabled(true);
-		configureHarnessRuntime(appRoot);
-		shipChunk();
-		const turn = (runId: string) => ({ runId, taskId: "t", cwd: "/w", sessionDir: "/s", sessionId: "s", prompt: "go", foreignCode: false, taskEnv: {} });
-		const first = harnessAccountWorker(account);
-		await expect(first.runTurn(turn("r1"))).resolves.toMatchObject({ outcome: "settled" });
-		expect(harnessAccountWorker(account)).toBe(first);
-		await expect(first.runTurn(turn("hung-r2"))).resolves.toMatchObject({ outcome: "settled", childrenHung: true });
-		const next = harnessAccountWorker(account);
-		expect(next).not.toBe(first);
 		await stopAllHarnessWorkers("test");
 	});
 

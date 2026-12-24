@@ -10,10 +10,13 @@ import * as data from "../data";
 import { loadProfileSection } from "../user-profile-store";
 import { dev3TaskEnv } from "../harness-task-env";
 import { harnessTurnContext } from "../harness-turn-context";
+import { BALANCED_PROGRESS } from "../../shared/harness-progress";
 import { harnessSkillBodyFor } from "../../shared/agent-skill-content";
+import { harnessConversationKey } from "../../shared/harness-chats";
 import { loadSettings } from "../settings";
 import { primarySender } from "../harness-sender";
-import type { GlobalSettings } from "../../shared/types";
+import { setOwnHarnessEnabled } from "../harness-visibility";
+import { COORDINATOR_PRIORITY_RULES, type GlobalSettings } from "../../shared/types";
 
 const project = { id: "p1", path: "/repo", kind: undefined } as unknown as Project;
 const task = { id: "t1", worktreePath: "/wt", branchName: "feat/x", notes: [] } as unknown as Task;
@@ -73,10 +76,49 @@ describe("a dev3 harness turn's context", () => {
 		expect((await harnessTurnContext(ids)).taskEnv).not.toHaveProperty("DEV3_AGENT_PROOF");
 	});
 
+	it("asks for working updates in an ordinary task's chats, extra ones too, and in no coordinator, review, audit or foreign code", async () => {
+		expect((await harnessTurnContext(ids)).progress).toEqual(BALANCED_PROGRESS);
+		vi.mocked(data.getTask).mockResolvedValue({ ...task, harnessChats: [{ id: "c1" }] } as unknown as Task);
+		expect((await harnessTurnContext({ ...ids, taskId: harnessConversationKey("t1", "c1") })).progress).toEqual(BALANCED_PROGRESS);
+		for (const over of [{ taskType: "coordinator" }, { taskType: "pr-review" }, { taskType: "board-cleanup" }, { foreignCode: true }]) {
+			vi.mocked(data.getTask).mockResolvedValue({ ...task, ...over } as unknown as Task);
+			expect(await harnessTurnContext(ids)).not.toHaveProperty("progress");
+		}
+	});
+
 	it("lets a turn offer messages to other tasks, never one on somebody else's code", async () => {
 		expect((await harnessTurnContext(ids)).messageOffers).toBeDefined();
 		vi.mocked(data.getTask).mockResolvedValue({ ...task, foreignCode: true } as unknown as Task);
 		expect(await harnessTurnContext(ids)).not.toHaveProperty("messageOffers");
+	});
+
+	describe("a coordinator's priority rules", () => {
+		const chat = { id: "c1", configId: "cfg", accountId: "a", accountLabel: "A" };
+		const protocolOf = async (over: Record<string, unknown>, chatId?: string) => {
+			vi.mocked(data.getTask).mockResolvedValue({ ...task, ...over } as unknown as Task);
+			return (await harnessTurnContext(chatId ? { ...ids, taskId: harnessConversationKey("t1", chatId) } : ids)).appendSystemPrompt?.[0]?.text ?? "";
+		};
+		const plain = harnessSkillBodyFor("worktree");
+		const withRules = `${plain}\n\n${COORDINATOR_PRIORITY_RULES}`;
+
+		it("are in the system text of a fresh dev3 coordinator and of the primary one was migrated to, whatever its saved brief says", async () => {
+			setOwnHarnessEnabled(true);
+			expect(await protocolOf({ agentId: "builtin-dev3", taskType: "coordinator", description: "an old brief" })).toBe(withRules);
+			expect(await protocolOf({ taskType: "coordinator", harnessChats: [chat], primaryChatId: "c1" }, "c1")).toBe(withRules);
+		});
+
+		it("never reach a chat that does not speak for the coordinator, or any other task", async () => {
+			setOwnHarnessEnabled(true);
+			expect(await protocolOf({ taskType: "coordinator", harnessChats: [chat, { ...chat, id: "c2" }], primaryChatId: "c2" }, "c1")).toBe(plain);
+			for (const taskType of [undefined, "pr-review", "board-cleanup"]) expect(await protocolOf({ agentId: "builtin-dev3", taskType })).toBe(plain);
+		});
+
+		it("add nothing to a brief the user wrote, in the project or in Settings", async () => {
+			vi.mocked(loadSettings).mockResolvedValueOnce({ coordinatorPrompt: "My way." } as GlobalSettings);
+			expect(await protocolOf({ agentId: "builtin-dev3", taskType: "coordinator" })).toBe(plain);
+			vi.mocked(data.getProject).mockResolvedValue({ ...project, coordinatorPrompt: "Our way." } as Project);
+			expect(await protocolOf({ agentId: "builtin-dev3", taskType: "coordinator" })).toBe(plain);
+		});
 	});
 
 	it("gives a task with no folder yet nothing", async () => {

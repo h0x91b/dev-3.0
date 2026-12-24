@@ -10,9 +10,10 @@ import { formatPrRef, formatTaskRefFor, qualifyRefsFor } from "./task-refs";
  * verbatim, and every reply would then carry the same line.
  */
 export const REPLY_SUBJECT_PLACEHOLDER = "what your reply is about";
+export const FINAL_REPLY_SUBJECT_PLACEHOLDER = "what is done";
 
 /** A slot like the subject's: pasted unfilled, it is refused with both choices spelled out. */
-export const REMINDER_CHOICE_PLACEHOLDER = "<1h|never>";
+export const REMINDER_CHOICE_PLACEHOLDER = "<duration|never>";
 
 /**
  * What separates two envelopes typed into one input box. A burst is several whole
@@ -41,6 +42,9 @@ export const AGENT_MESSAGE_BURST_SEPARATOR = "\n\n";
  *
  * `receiverIsCoordinator` puts the `--remind-me-in` slot into the reply command.
  *
+ * `reminderId`: the sender waits for a result, so a second command, `<final-reply-with>`,
+ * delivers it and ends that one reminder. A final answer expects nothing back, hence its `never`.
+ *
  * `receiverProjectId` is the project of the task being written TO — it decides
  * whether the reply command needs `--project` (see {@link agentReplyCommand}).
  *
@@ -55,6 +59,7 @@ export function wrapAgentMessage(
 	subject?: string,
 	senderAlone = false,
 	receiverIsCoordinator = false,
+	reminderId?: string,
 ): string {
 	const seqShared = source.seqShared ?? source.variantIndex != null;
 	const { ref, body: plainBody, subject: shownSubject } = agentMessageView(text, source, receiverProjectId, subject);
@@ -71,7 +76,7 @@ export function wrapAgentMessage(
 	// were required.
 	if (shownSubject) lines.push(`<subject>${escapeXmlText(shownSubject)}</subject>`);
 	if (source.chatId || source.agent || source.dev3Agent) {
-		lines.push(`<reply-with>${agentReplyCommand({
+		const address: Omit<Parameters<typeof agentReplyCommand>[0], "quoted"> = {
 			target: {
 				id: source.taskId,
 				seq: source.seq,
@@ -80,10 +85,19 @@ export function wrapAgentMessage(
 				projectId: source.projectId,
 			},
 			fromProjectId: receiverProjectId,
-			quoted: "your reply",
 			agentHandle: source.chatId ? chatAgentHandle(source.chatId) : source.agent && !senderAlone ? encodeAgentHandle(source.agent) : undefined,
 			reminderChoice: receiverIsCoordinator,
-		})}</reply-with>`);
+		};
+		lines.push(`<reply-with>${agentReplyCommand({ ...address, quoted: "your reply" })}</reply-with>`);
+		if (reminderId) {
+			lines.push(`<final-reply-with>${agentReplyCommand({
+				...address,
+				...(receiverIsCoordinator ? { reminderChoice: "never" as const } : {}),
+				resolves: reminderId,
+				subject: FINAL_REPLY_SUBJECT_PLACEHOLDER,
+				quoted: "the result",
+			})}</final-reply-with>`);
+		}
 	}
 	lines.push("<message>", body, "</message>", "</dev3-ai-message>");
 	return lines.join("\n");
@@ -331,8 +345,10 @@ export function agentReplyCommand(opts: {
 	subject?: string;
 	/** Narrows the reply to one agent of the target task (`dev3 message --agent`). */
 	agentHandle?: string;
-	/** The one who will run it is a coordinator, which must choose `--remind-me-in` per message. */
-	reminderChoice?: boolean;
+	/** The one who will run it is a coordinator, which must choose `--remind-me-in` per message: the open slot, or `never` filled in. */
+	reminderChoice?: boolean | "never";
+	/** The reply reminder this command ends. */
+	resolves?: string;
 }): string {
 	const { target, fromProjectId, quoted } = opts;
 	const crossProject = target.projectId != null && target.projectId !== fromProjectId;
@@ -345,8 +361,9 @@ export function agentReplyCommand(opts: {
 	// copy-pastes the old shape is rejected with exit 17 instead of being heard.
 	const subject = opts.subject ?? REPLY_SUBJECT_PLACEHOLDER;
 	const agent = opts.agentHandle ? ` --agent ${opts.agentHandle}` : "";
-	const reminder = opts.reminderChoice ? ` --remind-me-in "${REMINDER_CHOICE_PLACEHOLDER}"` : "";
-	return `dev3 message --task ${address}${scope}${agent}${reminder} --subject "${subject}" "${quoted}"`;
+	const reminder = opts.reminderChoice ? ` --remind-me-in ${opts.reminderChoice === "never" ? "never" : `"${REMINDER_CHOICE_PLACEHOLDER}"`}` : "";
+	const resolves = opts.resolves ? ` --resolve ${opts.resolves}` : "";
+	return `dev3 message --task ${address}${scope}${agent}${resolves}${reminder} --subject "${subject}" "${quoted}"`;
 }
 
 /**
