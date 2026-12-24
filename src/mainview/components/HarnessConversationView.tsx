@@ -1353,7 +1353,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	const activeEdit = editing && editing.entryId === editable?.id ? editing : null;
 	// A run held for an answer or an approval is the user's to answer: Escape never throws it away.
 	const decisionOpen = openQuestions.some((question) => question.waitUntil) || !!liveApproval;
-	escapeStops.current = running !== null && !decisionOpen;
+	escapeStops.current = shown !== false && running !== null && !decisionOpen;
 	const decisions: DockedDecision[] = [
 		...(dockedApproval ? [{ key: APPROVAL_DECISION, label: t(dockedApproval.calls.length === 1 ? "harness.approvalHeadingOne" : "harness.approvalHeading"), card: <ApprovalCard approval={dockedApproval} onDecide={decideApproval} docked /> }] : []),
 		...(subagentSetup.length ? [{ key: SUBAGENT_SETUP_DECISION, label: t(subagentSetup.some((item) => !item.replaces) ? "subagentRoles.setupHeading" : "subagentRoles.replaceHeading"), tall: true, card: <SubagentSetupCard projectId={projectId} taskId={taskId} items={subagentSetup} /> }] : []),

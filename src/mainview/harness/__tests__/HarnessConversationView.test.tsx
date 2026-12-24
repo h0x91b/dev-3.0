@@ -5751,6 +5751,23 @@ describe("composer keyboard: Escape stops, ↑/↓ recall, ⌃S stashes", () => 
 			outside.remove();
 		});
 
+		it("never stops a run out of sight, though the last click was in its chat", async () => {
+			request.getHarnessConversation.mockResolvedValue(running());
+			const view = (shown: boolean) => (
+				<I18nProvider>
+					<HarnessConversationView projectId={ids.projectId} taskId={ids.taskId} navigate={vi.fn()} shown={shown} />
+				</I18nProvider>
+			);
+			const { rerender } = render(view(true));
+			fireEvent.pointerDown(await screen.findByText("newest reply"));
+			rerender(view(false));
+			fireEvent.keyDown(document.body, { key: "Escape" });
+			expect(request.abortHarnessTurn).not.toHaveBeenCalled();
+			rerender(view(true));
+			fireEvent.keyDown(document.body, { key: "Escape" });
+			expect(request.abortHarnessTurn).toHaveBeenCalledTimes(1);
+		});
+
 		describe("with a steer pending", () => {
 			const steers = (...items: [string, string][]) => items.map(([id, text]) => ({ ...queueItem(id, text), kind: "steer" as const }));
 			const queued = (items: HarnessConversation["queue"]["items"]) => push({ runId: "run-1", kind: "queued", count: 0, queue: { ...NO_QUEUE, items } });
