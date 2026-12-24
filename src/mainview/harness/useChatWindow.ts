@@ -227,6 +227,12 @@ export function useChatWindow({ projectId, taskId, conversation, liveRows, refre
 		check();
 	}, [check]);
 
+	/** The view was moved for the reader to a row on this page: like their own move, it ends a reveal in flight. */
+	const onJump = useCallback((direction: "up" | "down") => {
+		startReveal(null);
+		onMove(direction);
+	}, [onMove, startReveal]);
+
 	const reveal = useCallback((locator: ChatLocator, options: RevealOptions = {}) => new Promise<RevealResult>((settle) => {
 		const resolve = (result: RevealResult) => {
 			if (superseded.current === resolve) superseded.current = null;
@@ -285,7 +291,7 @@ export function useChatWindow({ projectId, taskId, conversation, liveRows, refre
 			}
 			place = (joined ? visible(call) : null) ?? rows[0];
 		}
-		view.current?.centre(place);
+		view.current?.centre(place, pending.options.toTop);
 		finish("shown");
 	}, [pending, window, view, openStep]);
 
@@ -305,7 +311,7 @@ export function useChatWindow({ projectId, taskId, conversation, liveRows, refre
 	/** The first message to read the tail from, while the window holds the newest ones. */
 	const readFrom = useCallback(() => (current.current && !current.current.window.hasNewer ? current.current.window.messages[0]?.id : undefined), []);
 
-	return { window, edges, nav, onMove, load: retry, toLatest, onSending, readFrom };
+	return { window, edges, nav, onMove, onJump, load: retry, toLatest, onSending, readFrom };
 }
 
 /** Resolves once a touch scroll has come to rest; at once with a mouse. */

@@ -62,7 +62,7 @@ export interface SubagentRoutes {
 /** What {@link HeldSubagent} does not keep, read fresh for the child's start. */
 export interface HeldSubagentStart {
 	routes: SubagentRoutes;
-	request: Pick<HarnessTurnRequest, "cwd" | "taskEnv" | "extensionPaths" | "trustedExtensions">;
+	request: Pick<HarnessTurnRequest, "cwd" | "taskEnv" | "claudeDir" | "extensionPaths" | "trustedExtensions">;
 	approvals: boolean;
 }
 

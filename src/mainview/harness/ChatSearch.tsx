@@ -7,6 +7,7 @@ import { useLocale, useT } from "../i18n";
 import { matchesShortcut } from "../keymap";
 import { coversFound, useChatSearchHighlight } from "./chat-search-highlight";
 import { HarnessIcon } from "./HarnessIcon";
+import { isKeyInChat } from "./key-in-chat";
 import { clockMinute } from "./StreamRow";
 import { type ChatSearch, useChatSearch } from "./useChatSearch";
 
@@ -63,10 +64,7 @@ export function ChatSearch(props: ChatSearchProps) {
 	const isOpen = open !== null;
 	useEffect(() => {
 		const onKey = (e: globalThis.KeyboardEvent) => {
-			const view = viewRef.current;
-			const target = e.target as Node | null;
-			const onPage = (target === document.body || target === document.documentElement) && clickedInside.current;
-			if (e.defaultPrevented || !view?.isConnected || !(view.contains(target) || onPage)) return;
+			if (!isKeyInChat(e, viewRef.current, clickedInside.current)) return;
 			if (matchesShortcut(e, "harness-chat-search")) {
 				e.preventDefault();
 				e.stopPropagation();

@@ -16,7 +16,7 @@ import { kindListText, kindsForProject } from "../shared/harness-subagent-kinds"
 import { renderRecentNotesContext } from "../shared/recent-notes-context";
 import { artifactsDisabled, COORDINATOR_PRIORITY_RULES, isCoordinatorTask, presetPromptSourceForTaskType, taskProtocolMode } from "../shared/types";
 import * as data from "./data";
-import { dev3TaskEnv } from "./harness-task-env";
+import { dev3TaskEnv, harnessClaudeDir } from "./harness-task-env";
 import type { HarnessTurnContext } from "./harness/conversation";
 import type { HarnessOfferHost } from "./harness/offer-tool";
 import { readSubagentKinds } from "./harness/subagent-kind-store";
@@ -78,6 +78,7 @@ export async function harnessTurnContext(ids: { projectId: string; taskId: strin
 		responseStyle: harnessResponseStyle(settings.harnessResponseStyle),
 		...(own.status === "ok" ? { subagentKinds: kindListText(kindsForProject(own.kinds, project.id)) } : {}),
 		taskEnv: { ...await dev3TaskEnv(project, task, task.worktreePath, task.branchName), ...harnessSenderEnv(task.id, chatId), ...(dev3Own ? dev3AgentProofEnv(task.id) : {}) },
+		claudeDir: await harnessClaudeDir(project, task, task.worktreePath),
 		...(handoff?.summary ? { handoffSummary: handoff.summary } : {}),
 		appendSystemPrompt: [{ part: "protocol", text: priorityRules ? `${protocol}\n\n${COORDINATOR_PRIORITY_RULES}` : protocol }, ...(profile ? [{ part: "profile" as const, text: profile }] : []), ...(notes ? [{ part: "notes" as const, text: notes }] : [])],
 	};

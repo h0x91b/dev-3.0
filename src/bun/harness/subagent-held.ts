@@ -12,7 +12,7 @@ import { syncFile } from "./planned-restart";
 import { type HarnessTurnRequest, SUBAGENT_DIR } from "./protocol";
 
 /** Env, paths, extensions and permissions are read again when it starts: never stored, as they may hold secrets or change. */
-type HeldRequest = Omit<HarnessTurnRequest, "approvals" | "liveConfirmMs" | "taskEnv" | "taskEnvUnset" | "extensionPaths" | "trustedExtensions" | "cwd" | "sessionDir">;
+type HeldRequest = Omit<HarnessTurnRequest, "approvals" | "liveConfirmMs" | "taskEnv" | "taskEnvUnset" | "claudeDir" | "extensionPaths" | "trustedExtensions" | "cwd" | "sessionDir">;
 
 export interface HeldSubagent {
 	format: 1;
@@ -28,7 +28,7 @@ export interface HeldSubagent {
 const heldFile = (dir: string, sessionId: string) => join(dir, SUBAGENT_DIR, `${sessionId}.held.json`);
 
 export function holdSubagent(dir: string, child: Pick<HeldSubagent, "spawn" | "route"> & { wallMs: number; taskTruncated: boolean; request: HarnessTurnRequest }): void {
-	const { approvals: _a, liveConfirmMs: _l, taskEnv: _e, taskEnvUnset: _u, extensionPaths: _p, trustedExtensions: _t, cwd: _c, sessionDir: _d, ...request } = child.request;
+	const { approvals: _a, liveConfirmMs: _l, taskEnv: _e, taskEnvUnset: _u, claudeDir: _f, extensionPaths: _p, trustedExtensions: _t, cwd: _c, sessionDir: _d, ...request } = child.request;
 	const held: HeldSubagent = { format: 1, spawn: child.spawn, ...(child.route ? { route: child.route } : {}), wallMs: child.wallMs, taskTruncated: child.taskTruncated, request };
 	const file = heldFile(dir, request.sessionId);
 	const temp = `${file}.${randomUUID()}.tmp`;

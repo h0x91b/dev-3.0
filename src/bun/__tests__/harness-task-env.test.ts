@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, Task } from "../../shared/types";
 
 // The port count lives only in the resolved config: a raw project never carries `.dev3/config.json` values.
@@ -18,7 +18,11 @@ vi.mock("../artifact-template", () => ({
 import { artifactsOff, ensureArtifactTemplateEnv } from "../artifact-template";
 import { allocatePorts } from "../port-pool";
 import { resolveOperationalProjectConfig } from "../repo-config";
-import { dev3TaskEnv, forgetDev3TaskEnv } from "../harness-task-env";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { dev3TaskEnv, forgetDev3TaskEnv, harnessClaudeDir } from "../harness-task-env";
+import { harnessSkillCatalog, turnSkills } from "../harness/skill-catalog";
 
 const project = { id: "p1", name: "App", path: "/repo" } as unknown as Project;
 const task = { id: "task-1234-abcd", seq: 7, projectId: "p1", title: "Fix it", status: "in-progress" } as unknown as Task;
@@ -66,5 +70,33 @@ describe("dev3TaskEnv", () => {
 		expect(env.DEV3_PORT0).toBeUndefined();
 		expect(env.PROJECT_FLAG).toBe("on");
 		expect((await dev3TaskEnv(project, task, "/wt", null)).DEV3_PORT0).toBe("4100");
+	});
+});
+
+describe("harnessClaudeDir", () => {
+	afterEach(() => vi.unstubAllEnvs());
+	const skill = (dir: string, name: string) => {
+		mkdirSync(join(dir, name), { recursive: true });
+		writeFileSync(join(dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: ${name}\n---\nbody\n`);
+	};
+
+	it("takes a CLAUDE_CONFIG_DIR inherited from dev3's own env, and the turn and the /skill: list agree on it (review 2828)", async () => {
+		const home = mkdtempSync(join(tmpdir(), "harness-claude-dir-"));
+		skill(join(home, ".claude", "skills"), "home-skill");
+		const pinned = join(home, "pinned");
+		skill(join(pinned, "skills"), "pinned-skill");
+		vi.stubEnv("CLAUDE_CONFIG_DIR", pinned);
+		const dir = await harnessClaudeDir(project, task, "/wt", home);
+		expect(dir).toBe(pinned);
+		expect(harnessSkillCatalog({ home, worktree: null, foreignCode: false, claudeDir: dir }).skills.map((s) => s.name)).toEqual(["pinned-skill"]);
+		expect(turnSkills({ cwd: "/wt", foreignCode: false }, [], home, dir).filter((s) => !("aliasOf" in s)).map((s) => s.name)).toEqual(["pinned-skill"]);
+	});
+
+	it("lets the project's env win over the inherited one, and is ~/.claude with neither", async () => {
+		vi.stubEnv("CLAUDE_CONFIG_DIR", "/inherited");
+		vi.mocked(resolveOperationalProjectConfig).mockResolvedValueOnce({ ...project, env: { CLAUDE_CONFIG_DIR: "/from-project" } } as Project);
+		expect(await harnessClaudeDir(project, task, "/wt", "/home/u")).toBe("/from-project");
+		vi.stubEnv("CLAUDE_CONFIG_DIR", undefined);
+		expect(await harnessClaudeDir(project, task, "/wt", "/home/u")).toBe(join("/home/u", ".claude"));
 	});
 });

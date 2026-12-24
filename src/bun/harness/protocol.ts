@@ -95,6 +95,8 @@ export interface HarnessTurnRequest {
 	projectTrusted?: boolean;
 	/** Extra env for the agent's bash only (DEV3_TASK_ID and the like). */
 	taskEnv: Record<string, string>;
+	/** The Claude Code folder for user rules and skills, resolved on the host like the `/skill:` list (`harnessClaudeDir`). Omitted: from `taskEnv`. */
+	claudeDir?: string;
 	/** Worker env the agent's bash must not inherit (the account's Bedrock AWS file), unless `taskEnv` sets it. */
 	taskEnvUnset?: string[];
 	/** pi extensions dev3 itself passes, loaded by pi's jiti. Never an installed extension's code. */

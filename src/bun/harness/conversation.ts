@@ -93,7 +93,7 @@ import { createLogger } from "../logger";
 import { enqueueInbox, fileNotice, type HarnessNoticePart, type InboxDrop, type InboxLogRecord, type InboxMessage, inboxBatch, inboxFileIds, inboxLedgerState, inboxPrompt, inQueueOrder, MAX_INBOX_MESSAGE_CHARS, noticePartOf, readInbox, readInboxLog, readInboxMessage, readQueueSettings, removeInboxMessages, rewriteInboxMessage, writeQueueSettings } from "./inbox";
 import { returnLostSteers } from "./lost-steers";
 import { requeueUnsentInput } from "./unsent-prompt";
-import { batchParts, pastedTextOf, splitComposedPrompt, withUserParts } from "./user-parts";
+import { batchParts, lineHasUserWords, pastedTextOf, splitComposedPrompt, userPartsReader, withUserParts } from "./user-parts";
 import { checkPromptPastes, composePrompt } from "./prompt-pastes";
 import { HarnessInboxTakenError, HarnessTaskBusyError, runHarnessTaskTurn, type HarnessTaskTurn } from "./run-turn";
 import { type Lease, type RestartGate, restartGate, RestartSealedError } from "../restart-gate";
@@ -106,9 +106,9 @@ import { checkPromptImages } from "./prompt-images";
 import { appendThinkingTimes, ThinkingClock } from "./thinking-times";
 import { LiveUsage, TrailingThrottle, TURN_STATS_PUSH_MS, TurnStatsTracker } from "./turn-stats";
 import { clipMiddle, clipToolArgs, THINKING_LIMIT, toolProgressTail, toolResultView, wireCount } from "./tool-view";
-import { readHistoryPage } from "./history-index";
+import { findUserMessage, readHistoryPage } from "./history-index";
 import { replyTurns, turnMarkdown } from "../../shared/harness-reply-markdown";
-import { type HarnessHistoryPage, type HistoryAnchor, MAX_WINDOW_CHARS, messageChars } from "../../shared/harness-history";
+import { type HarnessHistoryPage, type HarnessUserMessagePlace, type HistoryAnchor, MAX_WINDOW_CHARS, messageChars } from "../../shared/harness-history";
 import { readHarnessUsage } from "./session-usage";
 import { findHarnessSessionFile, findSubagentSessionFile, liveSubagentSessionFile, readHarnessTranscript, readHarnessTranscriptFile, TRANSCRIPT_MESSAGE_LIMIT, readStoredToolCalls, readUserMessageImage, readUserMessageText } from "./transcript";
 import type { HarnessHistorySearchParams, HarnessHistorySearchResult } from "../../shared/harness-history-search";
@@ -614,6 +614,7 @@ export interface HarnessTurnContext {
 	/** The user's profile topics, unless the label under answers is off. */
 	profileTopics?: readonly ProfileTopic[];
 	taskEnv?: Record<string, string>;
+	claudeDir?: string;
 	appendSystemPrompt?: HarnessSystemPart[];
 	handoffSummary?: string;
 	responseStyle?: HarnessResponseStyle;
@@ -958,6 +959,17 @@ export class HarnessConversations {
 		const shown = new Set(Object.keys(starts));
 		const accounts = this.runAccountLabels(ledger, task, (await this.deps.harnessAccounts()).accounts, shown);
 		return { ...page, status: "ok", messages, runs: { starts, accounts, stats: runStats(ledger, shown), mcp: runMcpProblems(ledger, shown), topics: runTopics(ledger, shown) } };
+	}
+
+	/** The nearest message the human wrote before or after a stored one: who sent each is in dev3's own records. */
+	async findUserMessage(project: StorageProject & { id: string }, task: ConversationTask, sessionId: string, anchor: { before: string } | { after: string }): Promise<HarnessUserMessagePlace> {
+		this.assertEnabled();
+		const dir = this.dir(project, task.id);
+		const ledger = readLedger(dir);
+		const file = sessionId === harnessSessionId(task.id, ledger) ? findHarnessSessionFile(dir, sessionId) : null;
+		const partsOf = userPartsReader(ledger, readInboxLog(dir));
+		const found = file ? await findUserMessage(file, anchor, (line) => lineHasUserWords(line, partsOf)) : null;
+		return found ? { status: "ok", ...found } : { status: "gone" };
 	}
 
 	/** The whole reply of the ended turn whose last message is `entryId`, as Markdown, however many messages it took; null when gone. */
@@ -2080,7 +2092,7 @@ export class HarnessConversations {
 			this.subagents.adopt(chat, (held) => held.request.foreignCode !== !!live.foreignCode ? { error: "the task's code ownership changed" } : !routes ? { error: "dev3 has no accounts to run it on" } : {
 				routes,
 				request: {
-					cwd, taskEnv: { DEV3_TASK_ID: task.id, ...context?.taskEnv, DEV3_SUBAGENT: "1" },
+					cwd, taskEnv: { DEV3_TASK_ID: task.id, ...context?.taskEnv, DEV3_SUBAGENT: "1" }, claudeDir: context?.claudeDir,
 					trustedExtensions: extensions.extensions.map((ext) => ({ id: ext.id, name: ext.name, path: ext.path, sha256: ext.agentSha256 })),
 				},
 				approvals: this.approvalsOn(live),

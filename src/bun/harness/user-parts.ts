@@ -7,9 +7,12 @@
  */
 import { type HarnessBlockFold, type HarnessTranscriptMessage, type HarnessUserPart, PROMPT_SEPARATOR, pastedLineCount } from "../../shared/harness-conversation";
 import { DISCUSSION_TOOL, removedDiscussionPart } from "../../shared/harness-discussions";
+import { hasUserWords } from "../../shared/harness-user-words";
 import { INBOX_SEPARATOR, type InboxLogRecord, inboxTextHash, noticePartOf } from "./inbox";
 import type { LedgerRecord, PromptPiece } from "./ledger";
 import { pastedBody } from "./prompt-pastes";
+import { storedAnswer } from "./ask-user";
+import { type Line, parseLine, toMessage } from "./transcript";
 
 /** pi's timestamps and the ledger's come from the same clock, a few milliseconds apart at most. */
 const CLOCK_SLACK_MS = 1_000;
@@ -275,6 +278,14 @@ export function pastedTextOf(message: { text: string; at: string }, ledger: read
 		if (split) return split.pastes[index] ?? null;
 	}
 	return null;
+}
+
+/** Whether a stored line, a user-role message or an `ask_user` result, holds the human's own words. */
+export function lineHasUserWords(line: Line, partsOf: ReturnType<typeof userPartsReader>): boolean {
+	const entry = parseLine(line, true);
+	if (entry?.message?.role === "toolResult") return storedAnswer(entry.message) !== null;
+	const message = entry ? toMessage(entry, new Map(), () => new Map()) : null;
+	return message?.role === "user" && hasUserWords(partsOf(message).message);
 }
 
 /** One stored user message as its recorded turn sent it, with its pasted texts: what the history search reads. */

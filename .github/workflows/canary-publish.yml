@@ -6,8 +6,11 @@ name: Canary publish
 #
 # SCHEDULED-IF-MAIN-MOVED, NOT PER MERGE. Merges land in batches of four or five back to back,
 # so per-push meant four wasted sign-and-notarize cycles for one meaningful artifact. A cron
-# that compares a sha has no burst to collapse, which is why the group below queues instead of
-# cancelling in progress.
+# that compares a sha has no burst to collapse.
+#
+# ALL PLATFORMS OR NOTHING, from one commit: the build jobs only build, and `publish` starts when
+# every one of them succeeded. A transient failure costs one tick, because the next one rebuilds.
+# See decisions/2026/12/24/publish-a-release-only-when-every-platform-is-ready.md.
 #
 # Scheduled workflows are BEST EFFORT and can fire late. A missed tick is harmless: the next
 # one still sees the sha mismatch and builds, so no commit is ever permanently unpublished.
@@ -36,7 +39,7 @@ on:
   # the cadence, so it is safe to change again.
   schedule:
     - cron: "0,30 * * * *"
-  # Safe to press on an unchanged `main`: every platform skips, and a republish of the same
+  # Safe to press on an unchanged `main`: nothing is built, and a republish of the same
   # commit reproduces the same `buildOrder` so clients would not reinstall anyway.
   workflow_dispatch:
     inputs:
@@ -45,40 +48,24 @@ on:
         type: boolean
         default: false
 
-# ONE PUBLISH AT A TIME, QUEUED — NEVER CANCELLED MID-RUN. At hourly spacing an 11-minute run
-# could not meet itself; at 20-minute spacing, with scheduled ticks routinely 15-30 minutes
-# late, two runs overlapping is ordinary. Overlapping runs write the same places: the bucket
-# keys are overwritten in place, so one run's manifest can be published over the other's
-# payloads, and the rolling `canary` pre-release MERGES its `canary-assets.json` ledger, which
-# two writers turn into a race. Worse, the second run's probe sees the feed BEFORE the first
-# has published, so it rebuilds the same sha — a duplicate sign-and-notarize cycle for nothing.
-#
-# `cancel-in-progress: false` because cancelling a publish mid-flight is the one outcome worse
-# than racing: it can leave a half-written manifest authoritative. Queuing costs a delayed tick
-# and nothing else — when the queued run finally starts, the sha now matches and every platform
-# skips, which is nearly free. GitHub keeps at most one run pending per group and cancels an
-# older pending one; that is harmless here, because a pending run has built nothing and the
-# next tick still sees any sha mismatch (the same reason a missed tick is harmless).
-concurrency:
-  group: canary-publish
-  cancel-in-progress: false
-
+# NO WORKFLOW-LEVEL `concurrency`, on purpose: a run stuck on one runner would hold every newer
+# commit behind it. `decide` skips while a younger-than-an-hour run is still going, so runs do not
+# normally overlap; past that hour a newer run overtakes the stuck one. Only `publish` is serialized.
 permissions:
   contents: read
 
 jobs:
   # ──────────────────────────────────────────────────
-  # Has main moved since the last publish, per platform?
+  # Has main moved since the last publish?
   # ──────────────────────────────────────────────────
   decide:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
-      macos-arm64: ${{ steps.probe.outputs.macos-arm64 }}
-      macos-x64: ${{ steps.probe.outputs.macos-x64 }}
-      linux-x64: ${{ steps.probe.outputs.linux-x64 }}
-      linux-arm64: ${{ steps.probe.outputs.linux-arm64 }}
-      win-x64: ${{ steps.probe.outputs.win-x64 }}
+      build: ${{ steps.probe.outputs.build }}
     steps:
       - uses: actions/checkout@v5
 
@@ -88,7 +75,7 @@ jobs:
           bun-version: "1.4.5"
 
       # No `bun install`: the script imports only src/shared, so this job stays seconds long
-      # in front of four sign-and-notarize cycles.
+      # in front of the sign-and-notarize cycles.
       #
       # THE SAME CREDENTIALS THE BUILDS PUBLISH WITH, and the reason is not convenience. The
       # bucket grants no anonymous `s3:ListBucket`, so an unauthenticated GET answers 403 for
@@ -102,105 +89,64 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           AWS_REGION: eu-west-1
           FORCE_PUBLISH: ${{ inputs.force }}
+          GH_TOKEN: ${{ github.token }}
         run: bun scripts/decide-canary-publish.ts
 
   # ──────────────────────────────────────────────────
-  # The packaged Windows proof gates every publisher
+  # The packaged Windows proof, only on a tick that builds
   # ──────────────────────────────────────────────────
-  # `workflow-windows-proof.test.ts` asserts that every job syncing the feed depends on this,
-  # and that assertion is enumerated across the whole workflow directory precisely so a NEW
-  # publisher like this one cannot skip it. A Windows failure must not land a partial ship.
-  # See decisions/2026/08/06/windows-proof-post-merge-not-pull-request.md.
-  #
-  # NOT SCOPED BY CHANGED PATHS, unlike the post-merge proof — there is no pushed range here.
-  # Scoped instead by whether anything publishes at all: on a quiet hour every platform skips,
-  # so a full Windows packaging run would gate nothing. The condition must name EVERY output
-  # `decide` emits; a platform missing from it silently loses its gate, which is why
-  # canary-publish.test.ts derives the list from CANARY_PLATFORMS rather than trusting it.
   windows-proof:
     needs: decide
-    if: >-
-      needs.decide.outputs.macos-arm64 == 'true' ||
-      needs.decide.outputs.macos-x64 == 'true' ||
-      needs.decide.outputs.linux-x64 == 'true' ||
-      needs.decide.outputs.linux-arm64 == 'true' ||
-      needs.decide.outputs.win-x64 == 'true'
+    if: needs.decide.outputs.build == 'true'
     uses: ./.github/workflows/windows-conpty-package.yml
 
   # ──────────────────────────────────────────────────
-  # Per-platform builds — each one skipped independently
+  # Per-platform builds
   # ──────────────────────────────────────────────────
-  # `tag` is the SHORT SHA, not a version. There is no tag on this path, and passing a
-  # constant like "canary" would overwrite one archive prefix forever; the short sha makes a
-  # specific canary build fetchable after the root feed has moved on. The versioned prefix
-  # therefore grows per commit and has NO retention policy today — named rather than implied.
-  #
-  # `publish: true` is a literal here, unlike release.yml's dry-run comparison: this workflow
-  # exists only to publish, and it has no dry-run path. `workflow_dispatch` on an unchanged
-  # main is made safe by the skip above, not by withholding the upload.
   build-macos-arm64:
     needs: [decide, windows-proof]
-    if: needs.decide.outputs.macos-arm64 == 'true'
+    if: needs.decide.outputs.build == 'true'
     uses: ./.github/workflows/release-build-macos.yml
     secrets: inherit
     with:
       arch: arm64
       runsOn: macos-15
       channel: canary
-      tag: ${{ github.sha }}
-      publish: true
 
   build-macos-x64:
     needs: [decide, windows-proof]
-    if: needs.decide.outputs.macos-x64 == 'true'
+    if: needs.decide.outputs.build == 'true'
     uses: ./.github/workflows/release-build-macos.yml
     secrets: inherit
     with:
       arch: x64
       runsOn: macos-15-intel
       channel: canary
-      tag: ${{ github.sha }}
-      publish: true
 
   build-linux-x64:
     needs: [decide, windows-proof]
-    if: needs.decide.outputs.linux-x64 == 'true'
+    if: needs.decide.outputs.build == 'true'
     uses: ./.github/workflows/release-build-linux.yml
     secrets: inherit
     with:
       arch: x64
       runsOn: ubuntu-22.04
       channel: canary
-      tag: ${{ github.sha }}
-      publish: true
-      bestEffort: false
 
   build-linux-arm64:
     needs: [decide, windows-proof]
-    if: needs.decide.outputs.linux-arm64 == 'true'
+    if: needs.decide.outputs.build == 'true'
     uses: ./.github/workflows/release-build-linux.yml
     secrets: inherit
     with:
       arch: arm64
       runsOn: ubuntu-22.04-arm
       channel: canary
-      tag: ${{ github.sha }}
-      publish: true
-      bestEffort: true
 
-  # WHERE WINDOWS SHIPPED FIRST, and still the channel that gets it hourly. The build is
-  # UNSIGNED — SmartScreen greets its first launch — so it went where the stakes are low before
-  # it went anywhere else (decisions/2026/08/08/windows-ships-through-canary-first.md). It is now
-  # also attached to tagged releases (decisions/2026/08/14/windows-zip-on-the-release-page.md);
-  # nothing about this job changed when that landed.
-  #
-  # FAIL-CLOSED, and nothing here has to ask for it any more: release-build-windows.yml dropped its
-  # `bestEffort` input when the stable release became fail-closed too, so a Windows failure is red
-  # on both channels by construction. Behaviour on this channel is unchanged — the old
-  # `bestEffort: false` was GitHub's default spelled out.
+  # UNSIGNED: SmartScreen greets its first launch. See decisions/2026/08/08/windows-ships-through-canary-first.md.
   build-win-x64:
     needs: [decide, windows-proof]
-    if: needs.decide.outputs.win-x64 == 'true'
+    if: needs.decide.outputs.build == 'true'
     uses: ./.github/workflows/release-build-windows.yml
     secrets: inherit
     with:
@@ -208,39 +154,22 @@ jobs:
       runsOn: windows-latest
       channel: canary
       tag: ${{ github.sha }}
-      publish: true
 
   # ──────────────────────────────────────────────────
-  # The page a human can click — one rolling pre-release
+  # Verify the whole Canary, then publish it: download page, then feed
   # ──────────────────────────────────────────────────
-  # A DOWNLOAD SURFACE, NOT A SECOND FEED. Clients discover builds through the manifests the
-  # jobs above sync to S3, ordered by `buildOrder`; nothing in the app reads a GitHub release.
-  # This job exists because the only way to obtain a canary build was a raw bucket URL handed
-  # over by hand — and on Windows that is the ONLY bootstrap there is, because the in-app
-  # channel switch refuses on every non-macOS platform and its error text sends the user to
-  # "the releases page". See decisions/2026/08/14/canary-rolling-github-prerelease.md.
-  #
-  # ONE ROLLING ENTRY, tag `canary`, assets replaced in place. Measured over 145 runs of this
-  # workflow: 4.2 publishes a day, peak 9 — a release per publish is ~30 entries a week and
-  # buries every stable release, which is the opposite of what was asked for.
-  #
-  # `always()` because a partial run is the normal case: each platform skips on its own feed,
-  # so this must refresh whatever DID build. It cannot run on a quiet hour, because every
-  # build job is then skipped and no `result` is 'success'; and it cannot run behind a failed
-  # `decide`, for the same reason.
-  release-page:
-    needs: [decide, build-macos-arm64, build-macos-x64, build-linux-x64, build-linux-arm64, build-win-x64]
-    if: >-
-      always() && (
-      needs.build-macos-arm64.result == 'success' ||
-      needs.build-macos-x64.result == 'success' ||
-      needs.build-linux-x64.result == 'success' ||
-      needs.build-linux-arm64.result == 'success' ||
-      needs.build-win-x64.result == 'success' )
+  # The page is A DOWNLOAD SURFACE, NOT A SECOND FEED: one rolling pre-release tagged `canary`, files
+  # replaced in place. Nothing in the app reads it.
+  # See decisions/2026/08/14/canary-rolling-github-prerelease.md.
+  publish:
+    needs: [decide, windows-proof, build-macos-arm64, build-macos-x64, build-linux-x64, build-linux-arm64, build-win-x64]
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    # The ONLY job here that writes to the repository, and the tag move is why. Workflow-level
-    # permissions stay `contents: read` so a build job can never edit a release or a ref.
+    timeout-minutes: 30
+    # Never cancelled mid-write. A run that lost the race finds a newer build in the feed and stops.
+    concurrency:
+      group: canary-publish
+      cancel-in-progress: false
+    # The only job here that writes to the repository's contents, and the tag move is why.
     permissions:
       contents: write
     steps:
@@ -251,10 +180,8 @@ jobs:
         with:
           bun-version: "1.4.5"
 
-      # `pattern:` IS LOAD-BEARING, not tidiness. This run also carries the Windows proof's
-      # artifacts, including the ~400 MB unpacked launch tree; an unfiltered download would
-      # flatten every loose .exe and .dll of it into the same directory the publisher uploads
-      # from, and attach them to the release one by one.
+      # `pattern:` IS LOAD-BEARING: this run also carries the Windows proof's artifacts, and the
+      # publisher refuses any file that belongs to no platform.
       - name: Collect the built artifacts
         uses: actions/download-artifact@v5
         with:
@@ -262,11 +189,36 @@ jobs:
           path: all-artifacts
           merge-multiple: true
 
-      - name: List collected artifacts
-        run: ls -lhR all-artifacts/
-
       # No `bun install`: the script imports only src/shared, like the decide job above.
-      - name: Refresh the rolling canary pre-release
+      - name: Verify and publish Canary
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bun scripts/publish-canary-release.ts
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: eu-west-1
+        run: bun scripts/publish-release.ts --channel canary --tag "$GITHUB_SHA" --sha "$GITHUB_SHA" --dir all-artifacts
+
+  # ──────────────────────────────────────────────────
+  # Says on the run's own page what failed and how many commits wait
+  # ──────────────────────────────────────────────────
+  # `always()`: a failed and a skipped run are exactly the ones that need explaining.
+  status:
+    needs: [decide, publish]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.5"
+
+      - name: Report the state of Canary
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/report-canary-status.ts

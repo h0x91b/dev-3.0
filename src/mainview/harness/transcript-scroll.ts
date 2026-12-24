@@ -5,6 +5,8 @@ import { captureReadingPlace, type ReadingPlace, restoreReadingPlace } from "./r
 const STICK_PX = 48;
 /** How long an upward wheel or drag keeps the bottom from pulling back: each streamed piece would undo its first pixels. */
 const YIELD_MS = 150;
+/** How far under the view's top edge a jump to a message puts it. */
+export const JUMP_TOP_PX = 16;
 
 const UP_KEYS = new Set(["ArrowUp", "PageUp", "Home"]);
 const DOWN_KEYS = new Set(["ArrowDown", "PageDown", "End"]);
@@ -25,8 +27,8 @@ interface TranscriptContent {
 /** How another part of the chat view reads and moves the scroll position. */
 export interface TranscriptScroll {
 	isFollowing: () => boolean;
-	/** Lets go of the bottom and brings a place to the middle of the view. */
-	centre: (place: Range | Element) => void;
+	/** Lets go of the bottom and brings a place to the middle of the view, or near its top. */
+	centre: (place: Range | Element, toTop?: boolean) => void;
 }
 
 /**
@@ -114,6 +116,8 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, a
 		touchY.current = event.touches[0]?.clientY ?? null;
 	}, []);
 	const onKeyDown = useCallback((event: KeyboardEvent) => {
+		// ⌥ with ⌘ or Ctrl is a shortcut, not a scroll.
+		if (event.altKey && (event.metaKey || event.ctrlKey)) return;
 		if (UP_KEYS.has(event.key)) onMove("up");
 		else if (DOWN_KEYS.has(event.key)) onMove("down");
 	}, [onMove]);
@@ -159,7 +163,7 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, a
 	}, [follow, settle]);
 
 	const isFollowing = useCallback(() => following.current, []);
-	const centre = useCallback((target: Range | Element) => {
+	const centre = useCallback((target: Range | Element, toTop = false) => {
 		const el = scrollRef.current;
 		if (!el) return;
 		const rect = target.getBoundingClientRect();
@@ -167,7 +171,7 @@ export function useTranscriptScroll({ messages, live, tools, ended, textScale, a
 		follow(false);
 		place.current = null;
 		// A place taller than the view starts at its top.
-		el.scrollTop = top - Math.max(0, (el.clientHeight - rect.height) / 2);
+		el.scrollTop = top - (toTop ? JUMP_TOP_PX : Math.max(0, (el.clientHeight - rect.height) / 2));
 		settle();
 	}, [follow, settle]);
 

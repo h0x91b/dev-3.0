@@ -35,6 +35,7 @@ const PARENT: HarnessTurnRequest = {
 	foreignCode: true,
 	projectTrusted: true,
 	taskEnv: { DEV3_TASK_ID: "task-1" },
+	claudeDir: "/home/.claude-pinned",
 	extensionPaths: ["/dev3/ext.ts"],
 	skillPaths: ["/dev3/harness-skills"],
 	contextChoices: { hiddenSkills: ["secret-sauce"], serversOff: ["docs"], skills: { release: { id: "c1", text: "loaded" } }, tools: { mcp__docs__search: { id: "c2", loaded: false, server: "docs" } } },
@@ -119,6 +120,8 @@ describe("subagentRequest", () => {
 		foreignCode: "copied",
 		projectTrusted: "copied",
 		taskEnv: "own",
+		// A child reads the same Claude folder as its parent, never one of its own.
+		claudeDir: "copied",
 		taskEnvUnset: "copied",
 		extensionPaths: "copied",
 		// A child's answer goes to its parent, never on screen: it has no use for the inline UI block catalog.

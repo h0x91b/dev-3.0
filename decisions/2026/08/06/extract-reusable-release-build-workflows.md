@@ -1,5 +1,7 @@
 # Extract the per-platform release builds into reusable workflows
 
+> Superseded in part on 2026-12-24 by `decisions/2026/12/24/publish-a-release-only-when-every-platform-is-ready.md`: the reusable workflows only build. Their `publish` and `bestEffort` inputs, their S3 steps and the recovery path of `create-release-artifacts.sh` are gone.
+
 Companion record: `decisions/2026/08/06/stable-unstable-update-channels.md`. That record owns what a
 channel *is*; this one owns the release-pipeline refactor that had to land first, and everything the
 refactor taught. The two are independent: either can merge before the other and `main` stays

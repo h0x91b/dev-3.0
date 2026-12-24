@@ -107,6 +107,7 @@ export interface HarnessTaskTurn {
 	contextBudget?: HarnessTurnRequest["contextBudget"];
 	projectTrusted?: boolean;
 	taskEnv?: Record<string, string>;
+	claudeDir?: string;
 	extensionPaths?: string[];
 	/** Installed agent parts (the trusted tier); the worker drops them on someone else's code. */
 	trustedExtensions?: TrustedExtensionRef[];
@@ -351,6 +352,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			foreignCode: turn.task.foreignCode === true,
 			projectTrusted: turn.projectTrusted,
 			taskEnv: { DEV3_TASK_ID: turn.task.id, ...turn.taskEnv },
+			...(turn.claudeDir ? { claudeDir: turn.claudeDir } : {}),
 			extensionPaths: turn.extensionPaths,
 			skillPaths: [harnessSkillsDir(turn.dev3Home)],
 			...(turn.trustedExtensions?.length ? { trustedExtensions: turn.trustedExtensions } : {}),

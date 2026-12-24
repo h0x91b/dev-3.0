@@ -47,7 +47,7 @@ import type { HarnessContextBudgets } from "../harness-context-budget";
 import type { HarnessSubagentRole, RouteProblem, SubagentRolePick, SubagentRoleScope, SubagentRoleView, SubagentSetupAnswer, SubagentSetupItem } from "../harness-subagent-roles";
 import type { HarnessComposerState, HarnessContextBudgetChange, HarnessContextBudgetSaved, HarnessConversation, HarnessConversationEvent, HarnessModelOption, HarnessModelRef, HarnessPendingSource, HarnessPromptImage, HarnessQuestionPick, HarnessQueuedMessage, HarnessSteerRecall, HarnessSteerResult, HarnessSubagentTranscript, HarnessThinkingLevel, HarnessSteerInterruptOutcome, HarnessToolAbortOutcome, HarnessUsage } from "../harness-conversation";
 import type { HarnessDiscussionAnchor } from "../harness-discussions";
-import type { HarnessHistoryPage, HistoryAnchor } from "../harness-history";
+import type { HarnessHistoryPage, HarnessUserMessagePlace, HistoryAnchor } from "../harness-history";
 import type { TaskCompletionOwner, TaskType } from "./task-type";
 import type { Task } from "./task";
 import type { TaskLineageIndex } from "./task-origin";
@@ -1010,6 +1010,11 @@ export type AppRPCSchema = {
 			getHarnessHistoryPage: {
 				params: { taskId: string; projectId: string; sessionId: string; anchor: HistoryAnchor; limit: number };
 				response: HarnessHistoryPage;
+			};
+			/** The nearest message with the human's own words before or after a stored one, however far it is. */
+			findHarnessUserMessage: {
+				params: { taskId: string; projectId: string; sessionId: string; anchor: { before: string } | { after: string } };
+				response: HarnessUserMessagePlace;
 			};
 			/** An ended turn's whole reply as Markdown, by its last message: the view may hold only its end. */
 			getHarnessReplyMarkdown: {

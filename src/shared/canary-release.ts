@@ -14,7 +14,7 @@
  *
  * WHY COPIES AND NOT BUCKET LINKS: the canary keys at the bucket ROOT are overwritten in
  * place by the next publish, so a link would silently change bytes under whoever downloads
- * it. A release asset is fixed bytes, and the ledger below says which run produced each one.
+ * it. A release asset is fixed bytes, and the body names the run that produced each one.
  */
 
 import { CANARY_PLATFORMS } from "./canary-publish";
@@ -28,9 +28,6 @@ import { CANARY_PLATFORMS } from "./canary-publish";
  * against the filters read out of release.yml itself, not against a copy of them.
  */
 export const CANARY_RELEASE_TAG = "canary";
-
-/** The ledger's own file name, attached to the release next to the builds it describes. */
-export const CANARY_LEDGER_ASSET = "canary-assets.json";
 
 /**
  * One downloadable file and the run that produced it.
@@ -52,8 +49,6 @@ export type CanaryAssetEntry = {
 	builtAt: string;
 };
 
-export type CanaryLedger = { assets: CanaryAssetEntry[] };
-
 /**
  * Whether an artifact from a canary build belongs on the release page.
  *
@@ -63,9 +58,6 @@ export type CanaryLedger = { assets: CanaryAssetEntry[] };
 export type ArtifactVerdict = { upload: true } | { upload: false; reason: string };
 
 export function classifyCanaryArtifact(name: string): ArtifactVerdict {
-	if (name === CANARY_LEDGER_ASSET) {
-		return { upload: false, reason: "the ledger itself — attached separately, after it is merged" };
-	}
 	if (name.endsWith("-update.json")) {
 		return {
 			upload: false,
@@ -108,38 +100,8 @@ export function platformOfArtifact(name: string): string {
 	return prefix ? "cli" : "other";
 }
 
-/**
- * Folds this run's uploads into what the release already carries.
- *
- * THE MERGE IS THE POINT. A canary run rebuilds only the platforms whose own feed is behind,
- * so a release can legitimately hold a Windows zip from one commit next to a DMG from an
- * older one. Dropping the previous entries would make the body claim every asset came from
- * this run; keeping them unmerged would show two rows for one file.
- */
-export function mergeCanaryLedger(previous: CanaryLedger | null, fresh: CanaryAssetEntry[]): CanaryLedger {
-	const byAsset = new Map<string, CanaryAssetEntry>();
-	for (const entry of previous?.assets ?? []) byAsset.set(entry.asset, entry);
-	for (const entry of fresh) byAsset.set(entry.asset, entry);
-	return { assets: [...byAsset.values()].sort((a, b) => a.asset.localeCompare(b.asset)) };
-}
-
-/** Parses a ledger read back off the release, tolerating anything that is not one. */
-export function parseCanaryLedger(raw: string): CanaryLedger | null {
-	try {
-		const parsed = JSON.parse(raw) as { assets?: unknown };
-		if (!Array.isArray(parsed.assets)) return null;
-		const assets = parsed.assets.filter(
-			(entry): entry is CanaryAssetEntry =>
-				!!entry && typeof (entry as CanaryAssetEntry).asset === "string" && typeof (entry as CanaryAssetEntry).sha === "string",
-		);
-		return { assets };
-	} catch {
-		return null;
-	}
-}
-
 export type CanaryBodyInput = {
-	ledger: CanaryLedger;
+	assets: CanaryAssetEntry[];
 	/** Version string out of this run's manifest, e.g. `1.44.0+canary.42ee05e8`. */
 	version: string;
 	/** `https://github.com/<owner>/<repo>` — every run link is built off it. */
@@ -153,14 +115,12 @@ export type CanaryBodyInput = {
  * page shows the beginning of the body under the title and that preview is all most people
  * read before clicking a download.
  */
-export function renderCanaryReleaseBody({ ledger, version, repoUrl, generatedAt }: CanaryBodyInput): string {
-	const rows = ledger.assets
-		.filter((entry) => entry.asset !== CANARY_LEDGER_ASSET)
-		.map((entry) => {
-			const url = `${repoUrl}/releases/download/${CANARY_RELEASE_TAG}/${entry.asset}`;
-			const run = `[${entry.runId}](${repoUrl}/actions/runs/${entry.runId})`;
-			return `| ${entry.platform} | [\`${entry.asset}\`](${url}) | \`${entry.sha.slice(0, 9)}\` | ${run} | ${entry.builtAt} |`;
-		});
+export function renderCanaryReleaseBody({ assets, version, repoUrl, generatedAt }: CanaryBodyInput): string {
+	const rows = assets.map((entry) => {
+		const url = `${repoUrl}/releases/download/${CANARY_RELEASE_TAG}/${entry.asset}`;
+		const run = `[${entry.runId}](${repoUrl}/actions/runs/${entry.runId})`;
+		return `| ${entry.platform} | [\`${entry.asset}\`](${url}) | \`${entry.sha.slice(0, 9)}\` | ${run} | ${entry.builtAt} |`;
+	});
 
 	return [
 		`# Canary ${version}`,
@@ -173,11 +133,10 @@ export function renderCanaryReleaseBody({ ledger, version, repoUrl, generatedAt 
 		"",
 		"| Platform | File | Built from | Run | Attached |",
 		"| --- | --- | --- | --- | --- |",
-		...(rows.length > 0 ? rows : ["| — | _no assets attached yet_ | — | — | — |"]),
+		...rows,
 		"",
 		"Each row names the RUN that produced those exact bytes, not just the commit: Windows",
-		"trees are not byte-reproducible, and a run only rebuilds the platforms whose feed is",
-		"behind, so rows can legitimately come from different commits.",
+		"trees are not byte-reproducible. Every file here comes from one run and one commit.",
 		"",
 		"### Windows",
 		"",

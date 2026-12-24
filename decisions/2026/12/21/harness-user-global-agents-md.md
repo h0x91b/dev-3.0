@@ -1,3 +1,5 @@
+Partly superseded on 2026-12-21 by `decisions/2026/12/21/harness-loads-claude-code-files.md`: a checkout `CLAUDE.md` beside an `AGENTS.md` now loads, and the user block also carries `~/.claude/CLAUDE.md` and its rules.
+
 # The harness reads the user's ~/.agents/AGENTS.md itself
 
 ## Context

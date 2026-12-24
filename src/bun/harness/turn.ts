@@ -47,6 +47,7 @@ import { readSessionHeaderVersion, versionRefusal } from "./versions";
 import { SKILL_RESTORE_TYPE, skillLifecycle, SKILLS_EXTENSION, type SkillSessionWriter } from "./skill-lifecycle";
 import { turnSkills } from "./skill-catalog";
 import { harnessContextFiles, type InstructionSkip, readUserGlobalInstructions, renderUserGlobalInstructions } from "./instruction-files";
+import { claudeUserDir, readClaudeProjectInstructions, readClaudeUserInstructions, scopedRuleText } from "./claude-files";
 import { trustedExtensionName, verifiedPartFactory, verifyTrustedExtensions } from "./trusted-extensions";
 import { READ_ONLY_ROLES, READ_ONLY_TOOLS, SUBAGENT_EXTENSION, type HarnessSubagentHost, subagentExtension } from "./subagents";
 import { SUBAGENT_ROLES } from "../../shared/harness-subagent-roles";
@@ -873,6 +874,13 @@ export function startHarnessTurn(
 		const home = process.env.HOME || homedir();
 		// Read every turn, a child's too, so an edit reaches the next one; it is system text, never a message, so a resume does not repeat it.
 		const userGlobal = readUserGlobalInstructions(home);
+		// The folder a terminal Claude task of this project reads: a pinned CLAUDE_CONFIG_DIR keeps ~/.claude out.
+		const claudeDir = request.claudeDir ?? claudeUserDir(home, request.taskEnv, request.cwd);
+		const userFiles = [...(userGlobal.ok ? [userGlobal] : []), ...readClaudeUserInstructions(claudeDir, request.cwd, request.foreignCode)].filter(
+			(file, index, all) => all.findIndex((other) => other.realPath === file.realPath) === index,
+		);
+		const userBlock = renderUserGlobalInstructions(userFiles);
+		const projectFiles = readClaudeProjectInstructions(request.cwd, request.foreignCode).map((file) => ({ path: file.path, content: scopedRuleText(file) }));
 		// Files pi found and the safety rules dropped, kept for the Context tab; a reload of the loader starts the list over.
 		let droppedFiles: { path: string; reason: InstructionSkip; linkTarget?: string }[] = [];
 		mcp = turnMcp(request);
@@ -887,7 +895,7 @@ export function startHarnessTurn(
 			onSettled: () => listAgain(),
 		});
 		discovery = tools;
-		const systemParts: HarnessSystemPart[] = [...(cadence ? [{ part: "progress" as const, text: HARNESS_PROGRESS_RULES }] : []), ...(request.appendSystemPrompt ?? []), ...(userGlobal.ok ? [{ part: "user-global" as const, text: renderUserGlobalInstructions(userGlobal) }] : [])];
+		const systemParts: HarnessSystemPart[] = [...(cadence ? [{ part: "progress" as const, text: HARNESS_PROGRESS_RULES }] : []), ...(request.appendSystemPrompt ?? []), ...(userBlock ? [{ part: "user-global" as const, text: userBlock }] : [])];
 		const system = systemSections(systemParts);
 		const ledger: RequestLedger = { last: null };
 		// Read on use: the loader resolves the catalog only in `reload` below.
@@ -902,16 +910,17 @@ export function startHarnessTurn(
 			agentsFilesOverride: (base) => {
 				droppedFiles = [];
 				return {
-					agentsFiles: harnessContextFiles(base.agentsFiles, {
+					agentsFiles: harnessContextFiles([...base.agentsFiles, ...projectFiles], {
 						cwd: request.cwd,
 						foreignCode: request.foreignCode,
 						home,
+						userFiles: userFiles.map((file) => file.realPath),
 						onSkip: (path, reason, linkTarget) => droppedFiles.push({ path, reason, ...(linkTarget ? { linkTarget } : {}) }),
 					}),
 				};
 			},
 			// Runs on every reload of the loader, so each one reads the files again under this request's trust.
-			skillsOverride: (base) => ({ ...base, skills: turnSkills(request, base.skills, home) as typeof base.skills }),
+			skillsOverride: (base) => ({ ...base, skills: turnSkills(request, base.skills, home, claudeDir) as typeof base.skills }),
 			// The CLI adds these itself; the SDK does not (docs/sdk.md).
 			extensionFactories: [
 				{ name: "dev3-cancel-guard", factory: cancelGuard(cancel.signal) },
@@ -1127,8 +1136,8 @@ export function startHarnessTurn(
 							...(!userGlobal.ok && !QUIET_INSTRUCTION_MISSES.has(userGlobal.reason) ? [{ path: userGlobal.path, reason: userGlobal.reason, scope: "user" as const }] : []),
 							...droppedFiles,
 						],
-						userFiles: userGlobal.ok ? [{ path: userGlobal.path, content: userGlobal.content, cutDev3Block: userGlobal.cutDev3Block }] : [],
-						userDirs: [agentDir, join(home, ".agents")],
+						userFiles: userFiles.map((file) => ({ path: file.path, content: file.content, ...("cutDev3Block" in file && file.cutDev3Block ? { cutDev3Block: true } : {}) })),
+						userDirs: [agentDir, join(home, ".agents"), claudeDir],
 						taskDir: request.cwd,
 						systemPrompt: session.systemPrompt,
 						appended: systemParts,

@@ -1,5 +1,7 @@
 # 211 — The packaged Windows proof runs post-merge and before publishing, never on a pull request
 
+> Superseded in part on 2026-12-24 by `decisions/2026/12/24/publish-a-release-only-when-every-platform-is-ready.md`: publishing is no longer spread over the build jobs. One job per channel publishes, and it needs this proof and every build.
+
 **Supersedes the PR-gating half of `decisions/2026/08/06/required-checks-wait-for-windows-packaging.md`.**
 Records are cited by full slug here, never by number: four numbering collisions happened in one day.
 Everything 209 says about *why* the packaged Windows jobs matter, why the fix had to live in the repo,
