@@ -6,7 +6,7 @@ import KeyboardShortcutsModal, { type ShortcutsTab } from "../KeyboardShortcutsM
 function renderModal(tab: ShortcutsTab = "app") {
 	render(
 		<I18nProvider>
-			<KeyboardShortcutsModal open tab={tab} onTabChange={vi.fn()} onClose={vi.fn()} />
+			<KeyboardShortcutsModal tab={tab} onTabChange={vi.fn()} onClose={vi.fn()} />
 		</I18nProvider>,
 	);
 }
@@ -22,6 +22,11 @@ describe("KeyboardShortcutsModal — transport awareness", () => {
 		// via setRemote(). The modal only reads the flag (no rpc import), so faking it
 		// here has no transport side effects.
 		(window as Window & { __electrobunWebviewId?: number }).__electrobunWebviewId = 1;
+	});
+
+	it("takes the keyboard when it opens, so typing does not go to what is behind it", () => {
+		renderModal();
+		expect(screen.getByRole("dialog", { name: "Keyboard Shortcuts" })).toHaveFocus();
 	});
 
 	it("desktop (default): shows desktop-only shortcuts and no remote notice", () => {

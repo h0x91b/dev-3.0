@@ -29,6 +29,7 @@ import type { StrayDropPlace } from "./stray-drop";
 import type { OpenChatSearch } from "./ChatSearch";
 import { subscribeTerminalPaste } from "../terminal-paste-request";
 import { toast } from "../toast";
+import { trapCovers } from "../utils/useFocusTrap";
 import { chipText, editedPaste, overMessageLimit, pasteRefusal, type TrayPaste, trayPaste, trayPastesFromMessage, windowRefusal } from "./composer-pastes";
 import { AttachmentTray } from "./AttachmentTray";
 import { chatTextScaleStyle, useChatTextScale } from "./chat-text-size";
@@ -404,6 +405,14 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	const ownInputRef = useRef<HTMLTextAreaElement>(null);
 	const inputRef = givenInputRef ?? ownInputRef;
 	useKeypadLineBreak(inputRef);
+	/** Gives the box the keyboard back after a delay, unless a dialog opened over it meanwhile. */
+	const returnToBox = (caret?: number) => {
+		const box = inputRef.current;
+		// The selection is skipped too: setting it can take focus in WebKit.
+		if (!box || trapCovers(box)) return;
+		box.focus();
+		if (caret !== undefined) box.setSelectionRange(caret, caret);
+	};
 	const { choice, account } = composer;
 	const latest = useRef({ choice, accounts: composer.accounts ?? NO_ACCOUNTS });
 	const accounts = useMemo(() => {
@@ -496,11 +505,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 					setRefused([...new Set([...missedReads([...loaded.reads, ...loadedPastes.reads]), ...admitted.refused, ...pasteRefused])]);
 				});
 			}
-			requestAnimationFrame(() => {
-				const input = inputRef.current;
-				input?.focus();
-				input?.setSelectionRange(editing.text.length, editing.text.length);
-			});
+			requestAnimationFrame(() => returnToBox(editing.text.length));
 		} else if (stash.current !== null) {
 			// An edit ended from outside (a turn started) keeps its typed text, merged like a not-run send.
 			const kept = !endedHere.current && text.trim() && text !== original.current;
@@ -628,12 +633,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		pastesRef.current = shown.pastes;
 		setRefused([]);
 		setCaret(caretAt);
-		requestAnimationFrame(() => {
-			const input = inputRef.current;
-			if (!input) return;
-			input.focus();
-			input.setSelectionRange(caretAt, caretAt);
-		});
+		requestAnimationFrame(() => returnToBox(caretAt));
 	};
 	const snapshotNow = (): Snapshot => ({ text: textRef.current, images: imagesRef.current, pastes: pastesRef.current, caret: inputRef.current?.selectionStart ?? textRef.current.length });
 
@@ -808,10 +808,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		const caretAt = start + piece.length;
 		updateText(before + piece + after);
 		setCaret(caretAt);
-		requestAnimationFrame(() => {
-			input.focus();
-			input.setSelectionRange(caretAt, caretAt);
-		});
+		requestAnimationFrame(() => returnToBox(caretAt));
 	};
 	useEffect(() => subscribeTerminalPaste(harnessOwnerTaskId(taskId), (inserted) => insertPath.current(inserted), "message"), [taskId]);
 
@@ -881,17 +878,12 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 
 	const accept = (suggestion: ComposerSuggestion) => {
 		if (!token) return;
-		const input = inputRef.current;
 		const next = completeSuggestion(text, token, suggestion.insert);
 		updateText(next.text);
 		// Set now, not on the next frame: the old caret inside the new text would reopen the list for a frame.
 		setCaret(next.caret);
 		setActiveIndex(0);
-		requestAnimationFrame(() => {
-			if (!input) return;
-			input.focus();
-			input.setSelectionRange(next.caret, next.caret);
-		});
+		requestAnimationFrame(() => returnToBox(next.caret));
 	};
 
 	// What changed comes first: a narrow pane cuts the line's end.
@@ -1007,7 +999,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			setError(t("harness.editFailed", { error: String((err as Error)?.message ?? err) }));
 		} finally {
 			setSending(false);
-			inputRef.current?.focus();
+			returnToBox();
 		}
 	};
 
@@ -1058,12 +1050,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		setStashNotice(t("harness.stashRestored"));
 		const at = Math.min(draft.caret, draft.text.length);
 		setCaret(at);
-		requestAnimationFrame(() => {
-			const input = inputRef.current;
-			if (!input) return;
-			input.focus();
-			input.setSelectionRange(at, at);
-		});
+		requestAnimationFrame(() => returnToBox(at));
 	};
 
 	/** Steers on their way to dev3, from the box or the tray: each settles with the ids the running turn took. */
@@ -1103,7 +1090,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			setError(t("harness.steerFailed", { error: String((err as Error)?.message ?? err) }));
 		} finally {
 			setSending(false);
-			inputRef.current?.focus();
+			returnToBox();
 		}
 	};
 
@@ -1118,7 +1105,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			setError(t("harness.queueFailed", { error: String((err as Error)?.message ?? err) }));
 		} finally {
 			setSending(false);
-			inputRef.current?.focus();
+			returnToBox();
 		}
 	};
 
@@ -1135,11 +1122,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			updateText(message.text);
 			updateImages([...back.images, ...imagesRef.current]);
 			updatePastes([...back.pastes, ...pastesRef.current]);
-			requestAnimationFrame(() => {
-				const input = inputRef.current;
-				input?.focus();
-				input?.setSelectionRange(message.text.length, message.text.length);
-			});
+			requestAnimationFrame(() => returnToBox(message.text.length));
 		} catch (err) {
 			setError(t("harness.queueUpdateFailed", { error: String((err as Error)?.message ?? err) }));
 		} finally {
@@ -1171,13 +1154,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		pastesRef.current = joined.pastes;
 		updateImages(joined.images);
 		updatePastes(joined.pastes);
-		requestAnimationFrame(() => {
-			const box = inputRef.current;
-			if (!box) return;
-			const at = caret === null ? message.text.length : caret + restored.length - typed.length;
-			box.focus();
-			box.setSelectionRange(at, at);
-		});
+		requestAnimationFrame(() => returnToBox(caret === null ? message.text.length : caret + restored.length - typed.length));
 	};
 	const takeRecalledRef = useRef(takeRecalled);
 	takeRecalledRef.current = takeRecalled;
@@ -1212,7 +1189,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		if (result.outcome === "recalled") return result.outcome;
 		if (shownTask.current === from && recallTargets.has(from)) {
 			setError(recallMessage(result));
-			requestAnimationFrame(() => inputRef.current?.focus());
+			requestAnimationFrame(() => returnToBox());
 		} else recallNotices.set(from, result);
 		return result.outcome;
 	};
@@ -1223,7 +1200,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 		const typed = textRef.current;
 		updateText(typed.trim() ? `${typed}\n\n${edited}` : edited);
 		setError(t("harness.queueEditRestored"));
-		requestAnimationFrame(() => inputRef.current?.focus());
+		requestAnimationFrame(() => returnToBox());
 	};
 
 	const send = async () => {
@@ -1279,7 +1256,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 			setError(t("harness.sendFailed", { error: String((err as Error)?.message ?? err) }));
 		} finally {
 			setSending(false);
-			inputRef.current?.focus();
+			returnToBox();
 		}
 	};
 
