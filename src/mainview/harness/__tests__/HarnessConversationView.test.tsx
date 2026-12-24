@@ -30,6 +30,7 @@ const request = vi.hoisted(() => ({
 	decideHarnessApproval: vi.fn(),
 	abortHarnessTurn: vi.fn(),
 	interruptHarnessForSteer: vi.fn(),
+	cancelHarnessHistorySearch: vi.fn(),
 	abortHarnessToolCall: vi.fn(),
 	stopHarnessSubagent: vi.fn(),
 	getHarnessSubagentTranscript: vi.fn(async () => ({ messages: [], truncated: false })),
@@ -5751,7 +5752,7 @@ describe("composer keyboard: Escape stops, ↑/↓ recall, ⌃S stashes", () => 
 			outside.remove();
 		});
 
-		it("never stops a run out of sight, though the last click was in its chat", async () => {
+		it("leaves the page's keys alone out of sight, though the last click was in its chat", async () => {
 			request.getHarnessConversation.mockResolvedValue(running());
 			const view = (shown: boolean) => (
 				<I18nProvider>
@@ -5761,11 +5762,17 @@ describe("composer keyboard: Escape stops, ↑/↓ recall, ⌃S stashes", () => 
 			const { rerender } = render(view(true));
 			fireEvent.pointerDown(await screen.findByText("newest reply"));
 			rerender(view(false));
+			const find = { key: "f", code: "KeyF", ctrlKey: true };
+			fireEvent.keyDown(document.body, find);
 			fireEvent.keyDown(document.body, { key: "Escape" });
+			expect(screen.queryByTestId("chat-search")).toBeNull();
 			expect(request.abortHarnessTurn).not.toHaveBeenCalled();
 			rerender(view(true));
+			fireEvent.pointerDown(screen.getByText("newest reply"));
 			fireEvent.keyDown(document.body, { key: "Escape" });
 			expect(request.abortHarnessTurn).toHaveBeenCalledTimes(1);
+			fireEvent.keyDown(document.body, find);
+			expect(screen.getByTestId("chat-search")).toBeInTheDocument();
 		});
 
 		describe("with a steer pending", () => {
