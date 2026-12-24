@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { PACKAGED_BUN_VERSION } from "../../../shared/native-terminal-runtime";
 import { spawn, spawnSync } from "../../spawn";
 import { NativeSessionClient } from "../client";
-import { journalFile, parserStateFile, recordFile, sessionDir, tokenFile } from "../paths";
+import { journalFile, parserStateFile, recordFile, sessionDir, sessionLockFile, sessionLocksRootDir, tokenFile } from "../paths";
 import { readParserState } from "../parser-state";
 import { isProcessAlive } from "../process-identity";
 import { readRecord, readToken } from "../record";
@@ -216,6 +216,20 @@ async function run(): Promise<void> {
 		for (const target of [recordFile(sessionId), tokenFile(sessionId), journalFile(sessionId), parserStateFile(sessionId)]) {
 			writeFileSync(`${target}.${crashedRecord.host.pid}.tmp`, "{ interrupted publish", { mode: 0o600 });
 		}
+		// The host publishes under its state lock, so a kill can land while it holds one.
+		// Plant that lock every run instead of leaving it to the timing of the kill.
+		mkdirSync(sessionLocksRootDir(), { recursive: true, mode: 0o700 });
+		writeFileSync(
+			sessionLockFile(sessionId, "canonical"),
+			`${JSON.stringify({
+				version: 1,
+				generation: "a".repeat(64),
+				pid: crashedRecord.host.pid,
+				startSignature: crashedRecord.host.startSignature,
+				createdAtMs: Date.now(),
+			})}\n`,
+			{ mode: 0o600 },
+		);
 		check(readRecord(sessionId)?.host.pid === crashedRecord.host.pid, "partial record temp state is never published");
 		check(NativeSessionClient.replayJournal(sessionId).length > 0, "partial journal temp state leaves the last complete tail readable");
 		check(readParserState(sessionId)?.sessionId === sessionId, "partial parser temp state leaves the last complete snapshot readable");
@@ -247,6 +261,8 @@ async function run(): Promise<void> {
 			cleanupCli.exitCode === 0 && cleanupCli.stdout.includes(`removed sessionId=${sessionId}`),
 			"fresh-process cleanup removes the token-matched crashed session",
 		);
+		if (cleanupCli.exitCode !== 0) console.error(`       cleanup stderr: ${cleanupCli.stderr.slice(-2000)}`);
+		check(!existsSync(sessionLockFile(sessionId, "canonical")), "cleanup reclaims the state lock the crashed host still held");
 		check(readRecord(sessionId) === null && !existsSync(sessionDir(sessionId)), "cleanup removes record, token, journal, parser state, and owned temp files");
 		check(existsSync(unrelatedRegistryFile), "cleanup preserves unrelated registry-root state");
 		check(isProcessAlive(unrelatedSentinel.pid) && isProcessAlive(tmuxSentinel.pid), "cleanup signals no unrelated process");
