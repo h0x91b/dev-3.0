@@ -26,6 +26,7 @@ import harness from "./ru/harness";
 import imageGen from "./ru/imageGen";
 import messageOffer from "./ru/messageOffer";
 import permissionCard from "./ru/permissionCard";
+import subagentKinds from "./ru/subagentKinds";
 import userProfile from "./ru/userProfile";
 
 const ru: TranslationRecord & Record<string, string> = {
@@ -56,6 +57,7 @@ const ru: TranslationRecord & Record<string, string> = {
 	...imageGen,
 	...messageOffer,
 	...permissionCard,
+	...subagentKinds,
 	...userProfile,
 };
 

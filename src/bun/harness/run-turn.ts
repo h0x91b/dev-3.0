@@ -121,6 +121,7 @@ export interface HarnessTaskTurn {
 	userWrote?: boolean;
 	handoffSummary?: string;
 	responseStyle?: HarnessResponseStyle;
+	subagentKinds?: HarnessTurnRequest["subagentKinds"];
 	progress?: HarnessTurnRequest["progress"];
 	progressReminders?: HarnessTurnRequest["progressReminders"];
 	defaultTools?: string[];
@@ -360,6 +361,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			appendSystemPrompt: turn.appendSystemPrompt,
 			...(turn.handoffSummary ? { handoffSummary: turn.handoffSummary } : {}),
 			...(turn.responseStyle ? { responseStyle: turn.responseStyle } : {}),
+			...(turn.subagentKinds !== undefined ? { subagentKinds: turn.subagentKinds } : {}),
 			...(turn.progress ? { progress: turn.progress } : {}),
 			...(turn.progressReminders === false ? { progressReminders: false as const } : {}),
 			...(question.note ? { questionNote: question.note } : {}),

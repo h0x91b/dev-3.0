@@ -615,6 +615,7 @@ export interface HarnessTurnContext {
 	appendSystemPrompt?: HarnessSystemPart[];
 	handoffSummary?: string;
 	responseStyle?: HarnessResponseStyle;
+	subagentKinds?: HarnessTurnRequest["subagentKinds"];
 	/** Only an ordinary task's chats: how often a long turn updates the user. */
 	progress?: HarnessProgressCadence;
 	/** Only a coordinator's primary conversation: the `task_watch` tool and its attention digest. */
