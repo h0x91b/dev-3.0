@@ -975,13 +975,18 @@ describe("one row for chats and tmux windows", () => {
 		windowsAre(two());
 		const view = mount(migrated);
 		await waitFor(() => expect(terminal.props?.activeWindowId).toBe("@1"));
+		const mounts = terminal.mounts;
+		const chatless = { ...task, harnessChats: undefined };
 		view.rerender(
 			<I18nProvider>
-				<TaskWorkspacePane {...ids} tasks={[{ ...task, harnessChats: undefined }]} projects={[]} navigate={vi.fn()} dispatch={vi.fn()} inlineDiffRequest={null} onCloseInlineDiff={vi.fn()} />
+				<TaskPanelInstances tasks={[chatless]} />
+				<TaskWorkspacePane {...ids} tasks={[chatless]} projects={[]} navigate={vi.fn()} dispatch={vi.fn()} inlineDiffRequest={null} onCloseInlineDiff={vi.fn()} />
 			</I18nProvider>,
 		);
 		await waitFor(() => expect(terminal.props?.activeWindowId).toBeNull());
 		expect(row()).toBeNull();
+		// The same workspace, not a new one that starts empty.
+		expect(terminal.mounts).toBe(mounts);
 	});
 
 	it("moves focus over every tab with the arrows and acts on window tabs only", async () => {
