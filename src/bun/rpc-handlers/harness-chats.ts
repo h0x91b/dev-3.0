@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { agentPromptMayHaveLanded } from "../../shared/agent-prompt-delivery";
 import { coordinatorDev3Config } from "../../shared/coordinator-launch";
-import { DEV3_AGENT_ID, isDev3Variant, parseDev3ConfigId } from "../../shared/dev3-agent";
+import { DEV3_AGENT_ID, foreignBypassFor, isDev3Variant, parseDev3ConfigId, savedDev3Config } from "../../shared/dev3-agent";
 import { harnessConversationKey, type ChatHandoff, type HarnessChat } from "../../shared/harness-chats";
 import { isHarnessThinkingLevel, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { mainPaneEntry } from "../../shared/main-pane-entry";
@@ -12,7 +12,7 @@ import { chatHandoff, chatOf, saveHandoffSummary, updateChat } from "../harness-
 import { prepareHarnessHandoff } from "../harness-handoff";
 import { isOwnHarnessEnabled } from "../harness-visibility";
 import { isPidAlive } from "../process-reaper";
-import { recordFavoriteUsages } from "../settings";
+import { loadSettingsSync, recordFavoriteUsages } from "../settings";
 import { taskTerminalBackendIdentity } from "../task-terminal-backend";
 import { assertTaskWorkspacePresent } from "../task-workspace-guard";
 import { drainHarnessInbox, enqueueHarnessPrompt, requireChatAccount } from "./harness-conversation";
@@ -141,11 +141,11 @@ async function addHarnessChat(params: AddChat) {
 	const { task, result: existing } = await data.updateTaskWith(project, params.taskId, (current) => {
 		assertActive(project, current);
 		const configId = params.migrate && isCoordinatorTask(current)
-			? coordinatorDev3Config(params.configId, current.foreignCode)
+			? coordinatorDev3Config(params.configId ?? (current.foreignCode ? savedDev3Config(loadSettingsSync()) : null))
 			: params.configId;
 		if (!configId || !parseDev3ConfigId(configId)) throw new Error("Select a dev3 mode.");
 		const chat: HarnessChat = {
-			id, configId, accountId: account.id, accountLabel: account.label,
+			id, configId, ...(foreignBypassFor(configId, current.foreignCode) ? { foreignBypass: true } : {}), accountId: account.id, accountLabel: account.label,
 			harnessThinkingLevel: params.thinkingLevel ?? null,
 			...(params.handoff ? { handoff: { state: "preparing", ownerPid: process.pid, startedAt: new Date().toISOString() } } : {}),
 		};

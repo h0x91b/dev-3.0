@@ -65,12 +65,16 @@ describe("buildClaudeManagedSettings", () => {
 		expect(s.statusLine).toEqual({ type: "command", command: '"/bin/dev3" statusline' });
 	});
 
-	it("asks the wrapper for the account prefix only with showAccount, and adds the AWS SSO refresh only when asked", () => {
-		expect(buildClaudeManagedSettings("/bin/dev3", true, false, true).statusLine).toEqual({
+	it("passes the segment mode to the wrapper, and adds the AWS SSO refresh only when asked", () => {
+		expect(buildClaudeManagedSettings("/bin/dev3", true, false, "account").statusLine).toEqual({
 			type: "command",
 			command: '"/bin/dev3" statusline --account',
 		});
-		expect(buildClaudeManagedSettings("/bin/dev3", false, false, true)).not.toHaveProperty("statusLine");
+		expect(buildClaudeManagedSettings("/bin/dev3", true, false, "hidden").statusLine).toEqual({
+			type: "command",
+			command: '"/bin/dev3" statusline --capture-only',
+		});
+		expect(buildClaudeManagedSettings("/bin/dev3", false, false, "account")).not.toHaveProperty("statusLine");
 		expect(buildClaudeManagedSettings("/bin/dev3", true)).not.toHaveProperty("awsAuthRefresh");
 		expect(buildClaudeManagedSettings("/bin/dev3", true, true).awsAuthRefresh).toBe("aws sso login");
 	});

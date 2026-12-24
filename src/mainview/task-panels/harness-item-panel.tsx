@@ -36,7 +36,7 @@ export function itemTitle(panelId: string, t: TFunction): string {
 	const item = getHarnessItem(panelId);
 	if (!item) return panelId;
 	if (item.kind === "subagent") {
-		const label = item.result?.subagent?.label ?? (typeof item.args.label === "string" ? item.args.label : "");
+		const label = item.part?.subagent.label ?? item.result?.subagent?.label ?? (typeof item.args.label === "string" ? item.args.label : "");
 		const kind = t("harnessSubagent.kind");
 		return label ? `${kind} · ${clipMiddle(visibleApprovalText(label), TITLE_SUMMARY_CHARS)}` : kind;
 	}

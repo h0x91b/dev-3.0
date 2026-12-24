@@ -15,6 +15,7 @@ import type {
 	HarnessTranscriptMessage,
 } from "../../shared/harness-conversation";
 import { MAX_RUN_STARTS } from "../../shared/harness-conversation";
+import type { HarnessProviderFailure } from "../../shared/harness-provider-failure";
 import { TAIL_MESSAGES } from "../../shared/harness-history";
 import { RPC_STATUS_EVENT } from "../diagnostics";
 import { api } from "../rpc";
@@ -26,7 +27,7 @@ export type HarnessLiveBlock = Exclude<HarnessBlock, { kind: "tool" }> | Omit<Ex
 /** The turn this view is watching: the prompt it sent and the blocks streamed so far, in pi's order. */
 export interface HarnessLiveTurn {
 	runId: string;
-	/** Empty when the view opened onto a turn already running: its prompt is in the transcript. */
+	/** Empty when the view opened onto a turn whose prompt is in the transcript already. */
 	prompt: string;
 	/** The host's split of a turn it delivered from the inbox: who sent each piece. */
 	parts?: HarnessUserPart[];
@@ -38,7 +39,7 @@ export interface HarnessLiveTurn {
 	ends?: number[];
 	/** The last text or thinking block is still arriving; a delta of its kind continues it. */
 	open: boolean;
-	/** When the host started it (`turn-started.at`); absent when the view opened onto it mid-run (the ledger says then). */
+	/** When the host started it (`turn-started.at`); absent when the view opened onto it with its prompt stored (the ledger says then). */
 	startedAt?: string;
 	/** A `/compact` turn: it summarizes the conversation, it answers no message. */
 	compact?: boolean;
@@ -100,6 +101,7 @@ export interface HarnessTurnEnd {
 	runId: string;
 	outcome: string;
 	error?: string;
+	failure?: HarnessProviderFailure;
 	/** The agent extension whose failed load stopped the turn. */
 	extension?: { id: string; name: string };
 	/** The prompt never reached the model: the message the user sent was not sent. */
@@ -121,6 +123,9 @@ export function runningRunIdOf(conversation: Pick<HarnessConversation, "runningR
 
 /** A running turn's finished messages this view streams before it reads them back as stored ones. */
 export const REBASE_AFTER_MESSAGES = 12;
+
+/** How soon a view that shows a send still starting asks what became of it. */
+export const STARTING_REREAD_MS = 1_000;
 
 /** How a chat view reads the conversation: only its newest messages, from the one its window starts at. */
 export interface TailRead {
@@ -203,6 +208,8 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 	tailRead.current = tail;
 	/** Messages the running turn finished since the last read. */
 	const finished = useRef(0);
+	/** The composer as the last pick here saved it. */
+	const latestChoice = useRef<HarnessComposerState | null>(null);
 	/** Full reads under way. */
 	const reading = useRef(0);
 	/** `missed`: pushes may have been lost, so what streamed here is replaced by the host's account of it. */
@@ -213,6 +220,7 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 		const revision = latestMode.current;
 		if (!historyOnly) reading.current++;
 		const budgetRevision = latestBudgets.current;
+		const choiceRevision = latestChoice.current;
 		try {
 			let conversation = await api.request.getHarnessConversation({ projectId, taskId, ...(tailRead.current ? { limit: TAIL_MESSAGES, from: tailRead.current.from() } : {}) });
 			if (mine !== generation.current) return;
@@ -229,6 +237,11 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 			}
 			if (latestBudgets.current && latestBudgets.current !== budgetRevision) {
 				conversation = { ...conversation, composer: withBudgets(conversation.composer, latestBudgets.current) };
+			}
+			// A pick saved while this was read is the newer one.
+			if (latestChoice.current && latestChoice.current !== choiceRevision) {
+				const { account, choice } = latestChoice.current;
+				conversation = { ...conversation, composer: { ...conversation.composer, account, choice } };
 			}
 			// A retry can start while the initial read is pending. Keep the transcript
 			// from that read without replacing the new run, its stats or its deltas.
@@ -248,9 +261,17 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 			}
 			setState({ status: "ready", conversation });
 			setLive((current) => {
-				const { runningRunId, runningMessage, runningCompact } = conversation;
+				const { runningRunId, runningMessage, runningCompact, runningPrompt } = conversation;
 				// Opened mid-message: start from what was streamed so far; the pushes that follow continue it.
-				if (runningRunId) return !missed && current?.runId === runningRunId ? (tailRead.current ? rebaseLive(current, conversation) : current) : { runId: runningRunId, prompt: "", blocks: runningMessage ?? [], open: true, base: conversation.runningEnded ?? 0, ...(runningCompact ? { compact: true } : {}) };
+				if (runningRunId) return !missed && current?.runId === runningRunId ? (tailRead.current ? rebaseLive(current, conversation) : current) : {
+					runId: runningRunId,
+					prompt: runningPrompt?.text ?? "",
+					...(runningPrompt ? { startedAt: runningPrompt.at, parts: runningPrompt.parts, images: runningPrompt.images, replaces: runningPrompt.replaces } : {}),
+					blocks: runningMessage ?? [],
+					open: true,
+					base: conversation.runningEnded ?? 0,
+					...(runningCompact ? { compact: true } : {}),
+				};
 				return null;
 			});
 			// Results are in the transcript now; only a running turn's tools still need the overlay, seeded with the
@@ -314,6 +335,14 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, discussions } } : current));
 				return;
 			}
+			// And subagents: they outlive the turn that started them.
+			if (event.kind === "subagents") {
+				const { subagents } = event;
+				setState((current) => (current.status === "ready" ? { status: "ready", conversation: { ...current.conversation, subagents } } : current));
+				return;
+			}
+			// What one of them does feeds `subagent-live.ts`: it names the run that started it, which may be long over.
+			if (event.kind.startsWith("subagent-")) return;
 			if (event.kind !== "queued" && event.kind !== "restarted" && retired.current.has(event.runId)) return;
 			if (event.kind === "turn-started") {
 				const at = Date.parse(event.at);
@@ -335,7 +364,7 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 			if (event.kind === "turn-ended") {
 				retire(event.runId);
 				active.current = null;
-				setEnded({ runId: event.runId, outcome: event.outcome, error: event.error, ...(event.extension ? { extension: event.extension } : {}), ...(event.notRun ? { notRun: true } : {}) });
+				setEnded({ runId: event.runId, outcome: event.outcome, error: event.error, ...(event.failure ? { failure: event.failure } : {}), ...(event.extension ? { extension: event.extension } : {}), ...(event.notRun ? { notRun: true } : {}) });
 				// The stored transcript replaces the streamed text once it is read back.
 				void reload();
 				return;
@@ -375,7 +404,6 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 				setTools((current) => ({ ...current, [event.toolCallId]: { ...current[event.toolCallId], ...update } }));
 				return;
 			}
-			// A subagent's events (H9) feed its card through `subagent-live.ts`, not this turn's blocks.
 			if (event.kind !== "assistant-delta" && event.kind !== "thinking-delta" && event.kind !== "thinking-done" && event.kind !== "assistant-done" && event.kind !== "tool-started") return;
 			if (event.kind === "assistant-done" && tailRead.current && ++finished.current >= REBASE_AFTER_MESSAGES) {
 				finished.current = 0;
@@ -395,6 +423,14 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 		return () => window.removeEventListener(HARNESS_EVENT, onEvent);
 	}, [projectId, taskId, reload, applyMode]);
 
+	// Opened while a send was still starting: its start is pushed, but a refusal is not.
+	const starting = state.status === "ready" && !live && !state.conversation.runningRunId && state.conversation.runningPrompt;
+	useEffect(() => {
+		if (!starting) return;
+		const timer = setTimeout(() => void reload(), STARTING_REREAD_MS);
+		return () => clearTimeout(timer);
+	}, [starting, reload]);
+
 	// Pushes sent while the connection was down never arrive: a turn may have started, gone on or ended meanwhile.
 	useEffect(() => {
 		const onStatus = (e: Event) => {
@@ -402,6 +438,13 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 		};
 		window.addEventListener(RPC_STATUS_EVENT, onStatus);
 		return () => window.removeEventListener(RPC_STATUS_EVENT, onStatus);
+	}, [reload]);
+
+	// An account was added, signed in or out, or removed: the composer names them all.
+	useEffect(() => {
+		const onAccounts = () => void reload();
+		window.addEventListener("rpc:harnessAccountsChanged", onAccounts);
+		return () => window.removeEventListener("rpc:harnessAccountsChanged", onAccounts);
 	}, [reload]);
 
 	useEffect(() => {
@@ -417,6 +460,7 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 		const onChoice = (e: Event) => {
 			const { projectId: project, taskId: changed, composer, account } = (e as CustomEvent<SavedChoice>).detail;
 			if (project !== projectId || changed !== taskId) return;
+			latestChoice.current = composer;
 			setState((current) => {
 				if (current.status !== "ready") return current;
 				const { mode, contextBudgets } = current.conversation.composer;

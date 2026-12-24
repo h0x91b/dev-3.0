@@ -221,7 +221,7 @@ describe("compiled entry fast path (subprocess)", () => {
 	const MAIN = resolve(import.meta.dirname, "../main.ts");
 
 	/** One statusLine call in a fresh sandbox home; returns what Claude would show and what was saved. */
-	function run(script: string, args: string[], sandbox: string, resets_at: number): { stdout: string; status: number | null; saved: unknown } {
+	function run(script: string, args: string[], sandbox: string, resets_at: number): { stdout: string; status: number | null; saved: unknown; account: unknown } {
 		const sandboxHome = join(tmp, sandbox);
 		writeSettings(sandboxHome, { type: "command", command: "printf 'user-line'" });
 		writeFileSync(join(sandboxHome, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "dev@example.com" } }));
@@ -231,19 +231,23 @@ describe("compiled entry fast path (subprocess)", () => {
 			encoding: "utf-8",
 			timeout: 15_000,
 		});
-		const dump = join(sandboxHome, ".dev3.0", "data", "rate-limits", "sessions", "task-1.json");
-		const saved = existsSync(dump) ? (JSON.parse(readFileSync(dump, "utf-8")) as { payload: unknown }).payload : null;
-		return { stdout: result.stdout ?? "", status: result.status, saved };
+		const saved = (...path: string[]) => {
+			const dump = join(sandboxHome, ".dev3.0", "data", "rate-limits", ...path);
+			return existsSync(dump) ? (JSON.parse(readFileSync(dump, "utf-8")) as { payload: unknown }).payload : null;
+		};
+		return { stdout: result.stdout ?? "", status: result.status, saved: saved("sessions", "task-1.json"), account: saved("claude.json") };
 	}
 
-	it.each([[["statusline"]], [["statusline", "--account"]]])("%j prints and saves what the full router does", (args) => {
+	it.each([[["statusline"]], [["statusline", "--account"]], [["statusline", "--capture-only"]]])("%j prints and saves what the full router does", (args) => {
 		// 60m29s rounds to "↻1h" until almost a minute has passed, so a slow second run prints the same countdown.
 		const resets_at = Math.floor(Date.now() / 1000) + 3629;
 		const fast = run(ENTRY, args, "fast", resets_at);
 		const full = run(MAIN, args, "full", resets_at);
 		expect(fast.status).toBe(0);
-		expect(fast.stdout).toContain("user-line");
-		expect(fast.stdout).toContain("5h 42%");
+		if (args.includes("--capture-only")) expect(fast.stdout).toBe("user-line\n");
+		else expect(fast.stdout).toMatch(/^user-line .*5h 42%/);
+		expect(fast.saved).toMatchObject({ rate_limits: { five_hour: { used_percentage: 42 } } });
+		expect(fast.account).toMatchObject({ rate_limits: { five_hour: { used_percentage: 42 } } });
 		expect(fast.stdout.includes("dev@example.com")).toBe(args.includes("--account"));
 		expect(fast.saved).toEqual(full.saved);
 		expect(fast).toEqual(full);

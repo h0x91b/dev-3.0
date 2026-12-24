@@ -166,6 +166,17 @@ describe("scheduled-message scheduler — tick", () => {
 		expect(data.updateTaskWith).toHaveBeenCalledWith(project, task.id, expect.any(Function));
 	});
 
+	it("ticks on the clock's :00 and :30, whatever second the app started at", async () => {
+		vi.useFakeTimers({ now: Date.parse("2026-12-23T12:04:17.300Z") });
+		const ticks: string[] = [];
+		vi.mocked(data.loadProjects).mockImplementation(async () => { ticks.push(new Date().toISOString().slice(14, 19)); return []; });
+		startScheduledMessageScheduler();
+		await vi.advanceTimersByTimeAsync(75_000);
+		stopScheduledMessageScheduler();
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(ticks).toEqual(["04:17", "04:30", "05:00", "05:30"]);
+	});
+
 	it("clears even future legacy reminders when their recipient has finished", async () => {
 		const message = makeMessage({ at: new Date(Date.now() + 3_600_000).toISOString() });
 		const task = makeTask({ status: "completed", scheduledMessages: [message] });

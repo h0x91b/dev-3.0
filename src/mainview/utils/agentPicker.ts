@@ -5,6 +5,8 @@ import { modelRolesForAgent, type CatalogProviderKind } from "../../shared/model
 import { unconnectedRecommendations, type RecommendedModel } from "../../shared/recommended-models";
 import { AGENT_CHOSEN_MODEL_SLUGS, modelReleaseDate } from "../../shared/model-release-dates";
 import { findAgentConfig, isLiveModelConfig, liveSelectorRef, parseLiveModelConfigId } from "../../shared/agent-live-models";
+import { DEV3_AGENT_ID } from "../../shared/dev3-agent";
+import { modelKey } from "../harness/model-routes";
 import { sameModelOn, type HarnessThinkingLevel } from "../../shared/harness-conversation";
 import { translate } from "../i18n";
 
@@ -481,5 +483,7 @@ function listedLiveConfigId(agent: CodingAgent, configId: string): string | unde
 		const ref = pick?.presetId === live.presetId ? liveSelectorRef(pick.selector) : null;
 		return ref ? [{ ...ref, configId: config.id }] : [];
 	});
+	// dev3 lists every account's models at once, so one id under two providers can be two different bills.
+	if (agent.id === DEV3_AGENT_ID) return listed.find((model) => modelKey(model) === modelKey(wanted))?.configId;
 	return sameModelOn(listed, wanted)?.configId;
 }

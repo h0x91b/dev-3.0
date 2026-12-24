@@ -14,6 +14,9 @@ import { chunkPiVersion, HarnessAccountWorker } from "../../account-worker";
 import { type ConversationDeps, HarnessConversations } from "../../conversation";
 import { harnessSessionId, readLedger } from "../../ledger";
 import { markDev3HostThread } from "../../lock";
+import { subagentState } from "../../subagent-state";
+import { subagentOpening } from "../../subagents";
+import { FIXED_ROUTE, fixedRoutes } from "./fixed-routes";
 import { findHarnessSessionFile } from "../../transcript";
 import { fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 
@@ -45,9 +48,7 @@ const fake = startFakeOpenAI({
 				return { restarting: true };
 			} });
 		}
-		// The last single call asks for another model, as the report did.
-		const model = batch === 7 ? "fake/fake-reasoning" : "fake/fake-text";
-		return { calls: Array.from({ length: sizes[batch] }, (_unused, index) => ({ name: "subagent", args: { task: `batch ${batch} child ${index}`, label: `${batch}/${index}`, model } })) };
+		return { calls: Array.from({ length: sizes[batch] }, (_unused, index) => ({ name: "subagent", args: { task: `batch ${batch} child ${index}`, label: `${batch}/${index}`, role: "worker" } })) };
 	},
 });
 writeFileSync(join(agentDir, "models.json"), fakeModelsJson(fake.baseUrl));
@@ -72,6 +73,11 @@ const deps: ConversationDeps = {
 	defaultModel: () => model,
 	account: async (id) => ({ id, agentDir }),
 	worker: () => worker,
+	// The last single one runs on another model, as the report's did.
+	subagentRoutes: {
+		chat: () => fixedRoutes(async () => worker, { prepare: async ({ label }) => ({ ok: true, images: [], route: { ...FIXED_ROUTE, model: { provider: "fake", id: label.startsWith("7/") ? "fake-reasoning" : "fake-text" } } }) }),
+		userSpoke: () => {},
+	},
 	push: (event) => {
 		if (event.kind === "subagent-started") started.push(event.subagentId);
 		if (event.kind === "turn-ended") ended.resolve(event.error ?? event.outcome);
@@ -100,14 +106,19 @@ else {
 	next = await ended.promise;
 }
 
+// Their results come after the reply that started them, each with a turn of its own if need be.
+const untold = () => { const { children, notices } = subagentState(readLedger(dir)); return notices.length + children.filter((child) => !child.end).length; };
+while (!restarts && (untold() > 0 || gate.working() > 0)) await Bun.sleep(20);
+
 const session = findHarnessSessionFile(dir, harnessSessionId(task.id, readLedger(dir)));
+const stored = readFileSync(session!, "utf8");
 const children = join(dir, "subagents");
-const files = existsSync(children) ? readdirSync(children).sort() : [];
-/** Every stored `subagent` result, oldest first. */
-const results = readFileSync(session!, "utf8").split("\n").filter(Boolean)
-	.map((line) => JSON.parse(line) as { message?: { role?: string; toolName?: string; details?: Record<string, unknown> } })
-	.filter((entry) => entry.message?.role === "toolResult" && entry.message.toolName === "subagent")
-	.map(({ message }) => ({ id: message?.details?.subagentId, label: message?.details?.label, outcome: message?.details?.outcome, error: message?.details?.error ?? null, file: message?.details?.sessionFile ?? null }));
+const files = existsSync(children) ? readdirSync(children).filter((name) => name.endsWith(".jsonl")).sort() : [];
+/** Every subagent the ledger holds, in launch order, and how often the agent was told of each. */
+const results = subagentState(readLedger(dir)).children.map(({ id, handle, label, end }) => ({
+	id, label, outcome: end?.details.outcome, error: end?.details.error ?? null, file: end?.details.sessionFile ?? null,
+	told: stored.split("\n").filter((line) => line.includes('"role":"user"')).join("\n").split(subagentOpening(handle)).length - 1,
+}));
 let stats = await worker.stats();
 for (let attempt = 0; attempt < 20 && !restarts && stats.liveSessions > 0; attempt++) {
 	await Bun.sleep(200);
