@@ -8,7 +8,7 @@
  * that changes any of these behaviours fails here, not in a user's task.
  */
 import { ANSWER_TOPICS_RULE } from "../../../shared/harness-answer-topics";
-import { PROFILE_CHECK_REMINDER, PROFILE_GONE_REMINDER } from "../../../shared/user-profile";
+import { PROFILE_CHECK_REMINDER, PROFILE_GONE_REMINDER, PROFILE_RATE_REMINDER } from "../../../shared/user-profile";
 import { COORDINATOR_PRIORITY_RULES } from "../../../shared/types/prompts";
 import { HARNESS_PROGRESS_RULES } from "../../../shared/harness-progress";
 import { HARNESS_UI_BLOCKS_SKILL_CONTENT } from "../../../shared/harness-ui-blocks-skill";
@@ -484,15 +484,17 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		type Call = { model: string; raw: string[]; meters: string[] };
 		const out = output<{ chats: Record<string, { profile: string; calls: Call[] }[]>; compactions: number; pinned: string[]; shown: string }>("profile-check");
 		const { balanced, rich } = Object.fromEntries(HARNESS_RESPONSE_STYLES.map((level) => [level, responseStyleReminder(level)])) as Record<HarnessResponseStyle, string>;
-		const said = (line: string) => (line.endsWith(` · ${PROFILE_CHECK_REMINDER}`) ? "check" : line.endsWith(` · ${PROFILE_GONE_REMINDER}`) ? "gone" : null);
+		// The scenario's profile holds one topic at most, so a call that may record is asked to look for more.
+		const both = `${PROFILE_CHECK_REMINDER} · ${PROFILE_RATE_REMINDER}`;
+		const said = (line: string) => (line.endsWith(` · ${both}`) ? "both" : line.endsWith(` · ${PROFILE_RATE_REMINDER}`) ? "rate" : line.endsWith(` · ${PROFILE_CHECK_REMINDER}`) ? "check" : line.endsWith(` · ${PROFILE_GONE_REMINDER}`) ? "gone" : null);
 		const fresh = (chat: string) => out.chats[chat].map(({ calls }) => calls.map((call) => said(call.meters[call.meters.length - 1])));
 		const system = (call: Call) => call.raw.map((raw) => JSON.parse(raw) as { role: string; content: string }).filter(({ role }) => role === "system" || role === "developer").map(({ content }) => content);
 		// Empty; filled; an override in the prompt; a changed level; off; on again in a new worker; a compaction; the turn after it.
 		// The second call of each turn follows a tool result.
-		expect(fresh("main")).toEqual([[null, null], ["check", "check"], ["check", "check"], ["check", "check"], ["gone", "gone"], ["check", "check"], [], ["check", "check"]]);
+		expect(fresh("main")).toEqual([["rate", "rate"], ["both", "both"], ["both", "both"], ["both", "both"], ["gone", "gone"], ["both", "both"], [], ["both", "both"]]);
 		expect(out.compactions).toBe(1);
 		// Pinned beside the style, and only when the words change: a changed level pins nothing.
-		expect(out.pinned).toEqual([balanced, `${balanced} · ${PROFILE_CHECK_REMINDER}`, `${rich} · ${PROFILE_CHECK_REMINDER}`, `${rich} · ${PROFILE_GONE_REMINDER}`, `${rich} · ${PROFILE_CHECK_REMINDER}`]);
+		expect(out.pinned).toEqual([`${balanced} · ${PROFILE_RATE_REMINDER}`, `${balanced} · ${both}`, `${rich} · ${both}`, `${rich} · ${PROFILE_GONE_REMINDER}`, `${rich} · ${both}`]);
 		// The system prompt holds that turn's profile once and no older one; the meter holds none of it.
 		for (const chat of ["main", "foreign", "fold"]) {
 			for (const { profile, calls } of out.chats[chat]) {
@@ -520,7 +522,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		// A topic fold cuts the prefix once, where it takes messages out, and the next line still asks.
 		const fold = out.chats.fold.flatMap(({ calls }) => calls);
 		expect(extended(fold, (call) => call.raw).filter((held) => !held)).toHaveLength(1);
-		expect(new Set(fold.flatMap((call) => call.meters.map(said)))).toEqual(new Set(["check"]));
+		expect(new Set(fold.flatMap((call) => call.meters.map(said)))).toEqual(new Set(["both"]));
 		// Someone else's code: the check, without the private note. A subagent answers its parent: neither.
 		expect(fresh("foreign")).toEqual([["check", "check"]]);
 		expect(system(out.chats.foreign[0].calls[0])[0]).not.toContain("PRIVATE-NOTE");
@@ -563,7 +565,7 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(updates.map((each) => each.length)).toEqual([0, 1, 0]);
 		expect(updates[1][0]).toContain("expert: databases");
 		for (const call of turns[2].calls) expect(call.raw.join()).not.toMatch(/databases|dev3 user profile/);
-		expect(turns.map(({ calls: [call] }) => call.meters[call.meters.length - 1].split(" · ").pop())).toEqual([PROFILE_CHECK_REMINDER, PROFILE_CHECK_REMINDER, PROFILE_GONE_REMINDER]);
+		expect(turns.map(({ calls: [call] }) => call.meters[call.meters.length - 1].split(" · ").pop())).toEqual([PROFILE_RATE_REMINDER, PROFILE_RATE_REMINDER, PROFILE_GONE_REMINDER]);
 	});
 
 	it("sends no word of a profile turned off: not during that run, on its retry, after a restart, a compaction or a model switch, nor from an older build's addendum", () => {
