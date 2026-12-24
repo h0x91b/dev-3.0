@@ -99,12 +99,12 @@ describe("comments on selected reply text", () => {
 		expect(menu).not.toContainElement(document.activeElement as HTMLElement);
 	});
 
-	it("offers Copy without Comment for the user's own words, and nothing for a streaming reply, tool output, a selection across messages, or the composer", async () => {
+	it("offers Copy without Comment for the user's own words, and nothing for tool output, a selection across messages, or the composer", async () => {
 		renderConversation();
 		selectText("My own question", 0, "My own question", 6);
 		expect(await screen.findByTestId("chat-text-copy")).toBeInTheDocument();
 		expect(screen.queryByTestId("chat-text-comment")).not.toBeInTheDocument();
-		for (const [from, to] of [["Streaming words", "Streaming words"], ["Tool output", "Tool output"], [BOLD, "Streaming words"]]) {
+		for (const [from, to] of [["Tool output", "Tool output"], [BOLD, "Streaming words"]]) {
 			selectText(from, 0, to, 9);
 			await new Promise((resolve) => setTimeout(resolve, 10));
 			expect(screen.queryByTestId("chat-text-menu"), from).not.toBeInTheDocument();

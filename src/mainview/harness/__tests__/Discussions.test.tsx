@@ -57,8 +57,8 @@ async function show(over: Partial<HarnessConversation> = {}, props: object = {})
 }
 
 /** Right-clicks the quoted words, selected. */
-async function openMenu() {
-	const node = screen.getByText(QUOTE).firstChild as Text;
+async function openMenu(quote = QUOTE) {
+	const node = screen.getByText(quote, { selector: "[data-reply-quote] *" }).firstChild as Text;
 	const range = document.createRange();
 	range.selectNodeContents(node);
 	act(() => {
@@ -137,6 +137,86 @@ describe("discussing text of a reply", () => {
 	it("shows nothing for a chat stored before discussions", async () => {
 		await show();
 		expect(screen.queryByTestId("harness-discussions")).toBeNull();
+	});
+});
+
+describe("discussing a reply while its turn still runs", () => {
+	const run = (event: object) => push({ runId: "run-2", ...event });
+	const LIVE = "exponential backoff";
+	async function longTurn() {
+		await show();
+		run({ kind: "turn-started", prompt: "Go on", at: "2026-12-22T11:00:00.000Z" });
+		run({ kind: "assistant-delta", delta: `It retries with **${LIVE}** twice.` });
+		return screen.findByText(LIVE, { selector: "[data-reply-quote] *" });
+	}
+	const secondReply = () => {
+		run({ kind: "assistant-done" });
+		run({ kind: "assistant-stored", entryId: "a2", ended: 1 });
+		run({ kind: "tool-started", toolCallId: "t1", name: "bash", args: { command: "sleep 600" } });
+		run({ kind: "tool-ended", toolCallId: "t1", result: { text: "", isError: false } });
+		run({ kind: "assistant-delta", delta: "Now the second reply." });
+		run({ kind: "assistant-done" });
+		run({ kind: "assistant-stored", entryId: "a3", ended: 2 });
+		run({ kind: "tool-started", toolCallId: "t2", name: "bash", args: { command: "sleep 600" } });
+	};
+
+	it("sends the question about a finished reply under the id it is stored as", async () => {
+		const user = userEvent.setup();
+		await longTurn();
+		secondReply();
+		await user.click(within(await openMenu(LIVE)).getByRole("menuitem", { name: "Discuss inline" }));
+		await user.type(await screen.findByTestId("harness-discussion-field"), "Why twice?{Enter}");
+		await waitFor(() => expect(request.discussHarnessReply).toHaveBeenCalledWith(expect.objectContaining({ text: "Why twice?", anchor: expect.objectContaining({ entryId: "a2", quote: LIVE, before: "Itretrieswith" }) })));
+	});
+
+	it("offers the other actions on text still streaming, and lets go of the menu when that text is drawn anew", async () => {
+		await longTurn();
+		const menu = await openMenu(LIVE);
+		expect(within(menu).getAllByRole("menuitem", { hidden: false }).map((item) => item.getAttribute("aria-disabled"))).toEqual([null, null, null, "true"]);
+		run({ kind: "assistant-done" });
+		run({ kind: "assistant-stored", entryId: "a2", ended: 1 });
+		await waitFor(() => expect(screen.queryByRole("menu", { name: "Text actions" })).toBeNull());
+	});
+
+	it("says why a message not stored yet cannot be discussed, and offers it in the open menu once it is", async () => {
+		const user = userEvent.setup();
+		await longTurn();
+		run({ kind: "thinking-delta", delta: "Which tool next?" });
+		const item = within(await openMenu(LIVE)).getByTestId("chat-text-discuss");
+		expect(item).toHaveAttribute("aria-disabled", "true");
+		expect(item).toHaveTextContent("When the agent finishes this message");
+		await user.click(item);
+		expect(screen.queryByTestId("harness-discussion-new")).toBeNull();
+		secondReply();
+		await waitFor(() => expect(screen.getByTestId("chat-text-discuss")).not.toHaveAttribute("aria-disabled"));
+		expect(screen.queryByTestId("chat-text-discuss-waits")).toBeNull();
+	});
+
+	it("keeps one thread on its words when the live reply becomes the stored one", async () => {
+		// happy-dom gives text no boxes, and a thread without any reads as lost.
+		vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
+			return (this.startContainer.isConnected && !this.collapsed ? [new DOMRect(-100, 0, 100, 20)] : []) as unknown as DOMRectList;
+		});
+		await longTurn();
+		secondReply();
+		const discussions = [thread({ anchor: { entryId: "a2", quote: LIVE, before: "", after: "", nth: 0 } })];
+		run({ kind: "discussions", discussions });
+		expect(await screen.findAllByTestId("harness-discussion")).toHaveLength(1);
+		const stored: HarnessTranscriptMessage[] = [
+			...messages,
+			{ id: "u2", at: "2026-12-22T11:00:00.000Z", role: "user", text: "Go on" },
+			{ id: "a2", at: "2026-12-22T11:00:01.000Z", role: "assistant", blocks: [{ kind: "text", text: `It retries with **${LIVE}** twice.` }] },
+		];
+		request.getHarnessConversation.mockResolvedValue(conversation({ messages: stored, discussions }));
+		run({ kind: "turn-ended", outcome: "settled" });
+		await waitFor(() => expect(screen.queryByText("Now the second reply.")).toBeNull());
+		await screen.findByText(LIVE, { selector: "[data-reply-entry=a2] *" });
+		await act(async () => {
+			for (const measure of [...resized]) measure();
+			await new Promise((done) => requestAnimationFrame(done));
+		});
+		expect(screen.getAllByTestId("harness-discussion")).toHaveLength(1);
+		expect(screen.queryByTestId("harness-discussion-lost")).toBeNull();
 	});
 });
 

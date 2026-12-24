@@ -24,7 +24,7 @@ import { useComposerEntryFocus } from "../harness/composer-entry-focus";
 import { harnessOwnerTaskId, type HarnessChat } from "../../shared/harness-chats";
 import { ConversationHandoff, HandoffFailed, HandoffProgress } from "../harness/ConversationHandoff";
 import HarnessComposer from "../harness/HarnessComposer";
-import { type HarnessLiveBlock, type HarnessLiveSteer, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
+import { blockEntryIds, type HarnessLiveBlock, type HarnessLiveSteer, type HarnessLiveTurn, type HarnessToolLive, type HarnessTurnEnd, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";
 import { type TranslationKey, useLocale, useT } from "../i18n";
 import { api } from "../rpc";
 import { toast } from "../toast";
@@ -580,6 +580,8 @@ export interface AgentMessageProps {
 	/** Per block, when the blocks come from several messages (`mergedToolSteps`): its message's item scope and batch. */
 	scopes?: readonly string[];
 	batches?: readonly number[];
+	/** Per block of the running turn: the stored message it is part of already, so a discussion can hang on it. */
+	entryIds?: readonly (string | undefined)[];
 	/** The last block is still arriving. */
 	streaming?: boolean;
 	error?: string;
@@ -641,7 +643,7 @@ export function McpTurnNote({ problems }: { problems: HarnessMcpProblem[] }) {
 
 const isSteer = (message: HarnessTranscriptMessage | undefined) => message?.role === "user" && message.steered === true;
 
-const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, scopes, batches, streaming = false, error, stopped = false, overtaken = false, dropped = false, questions = NO_QUESTIONS, questionAnswer, at = null, day = false, glyph = null, turnStats, newestTurn = false, mcpProblems, copyText, copyResting = false }: AgentMessageProps) {
+const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projectId, taskId, toolsRun, heldIds, waitingIds, scopes, batches, entryIds, streaming = false, error, stopped = false, overtaken = false, dropped = false, questions = NO_QUESTIONS, questionAnswer, at = null, day = false, glyph = null, turnStats, newestTurn = false, mcpProblems, copyText, copyResting = false }: AgentMessageProps) {
 	const t = useT();
 	const ownScope = useContext(ItemScopeContext);
 	const shown: ReactNode[] = [];
@@ -656,7 +658,7 @@ const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projec
 		if (block.kind === "text") {
 			if (!block.text) return;
 			endStep();
-			shown.push(<TextBlock key={index} text={block.text} projectId={projectId} taskId={taskId} streaming={open} entryId={messageIdOf(scopes?.[index] ?? ownScope) || undefined} />);
+			shown.push(<TextBlock key={index} text={block.text} projectId={projectId} taskId={taskId} streaming={open} entryId={messageIdOf(scopes?.[index] ?? ownScope) || entryIds?.[index]} />);
 			return;
 		}
 		if (block.kind === "thinking") {
@@ -1006,7 +1008,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	}, [chatSession, paging.nav]);
 	const settleView = useCallback(() => rest(false), [rest]);
 	const discussions = useDiscussions({
-		projectId, taskId, messages, scrollRef, textScale, hold, reload, composerInput,
+		projectId, taskId, messages, liveEntries: shownLive?.entryIds, scrollRef, textScale, hold, reload, composerInput,
 		discussions: state.status === "ready" ? state.conversation.discussions : undefined,
 		writable: state.status === "ready" && !state.conversation.newerVersion && !hibernated,
 		loaded: state.status === "ready",
@@ -1085,14 +1087,19 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	// A steer the turn took in splits its blocks: what streamed before it, the user's row, then what came after.
 	const liveSegments = useMemo(() => {
 		if (!shownLive) return [];
-		const unstored = (blocks: HarnessLiveBlock[]) => withoutDiscussionCalls(blocks).filter((block) => block.kind !== "tool" || !storedToolIds.has(block.id));
-		const segments: { blocks: HarnessLiveBlock[]; steer?: HarnessLiveSteer }[] = [];
+		const ids = blockEntryIds(shownLive);
+		const mainBlocks = new Set(withoutDiscussionCalls(shownLive.blocks));
+		const unstored = (from: number, to?: number) => {
+			const own = shownLive.blocks.slice(from, to).map((block, index) => ({ block, id: ids[from + index] })).filter(({ block }) => mainBlocks.has(block) && (block.kind !== "tool" || !storedToolIds.has(block.id)));
+			return { blocks: own.map(({ block }) => block), entryIds: own.map(({ id }) => id) };
+		};
+		const segments: { blocks: HarnessLiveBlock[]; entryIds: (string | undefined)[]; steer?: HarnessLiveSteer }[] = [];
 		let from = 0;
 		for (const steer of shownLive.steers ?? []) {
-			segments.push({ blocks: unstored(shownLive.blocks.slice(from, steer.after)), steer });
+			segments.push({ ...unstored(from, steer.after), steer });
 			from = steer.after;
 		}
-		segments.push({ blocks: unstored(shownLive.blocks.slice(from)) });
+		segments.push(unstored(from));
 		return segments;
 	}, [shownLive, storedToolIds]);
 
@@ -1521,7 +1528,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 					rows.push(
 						<ItemScopeContext.Provider key={`live:${index}`} value={liveItemScope(liveTurn.runId)}>
 							<ToolAbortRunContext.Provider value={liveTurn.runId}>
-								<AgentMessage blocks={segment.blocks} tools={tools} questions={questions} toolsRun heldIds={heldIds} waitingIds={waitingIds} projectId={projectId} taskId={taskId} streaming={last && liveTurn.open} glyph={speaker("agent")} />
+								<AgentMessage blocks={segment.blocks} entryIds={segment.entryIds} tools={tools} questions={questions} toolsRun heldIds={heldIds} waitingIds={waitingIds} projectId={projectId} taskId={taskId} streaming={last && liveTurn.open} glyph={speaker("agent")} />
 							</ToolAbortRunContext.Provider>
 						</ItemScopeContext.Provider>,
 					);
