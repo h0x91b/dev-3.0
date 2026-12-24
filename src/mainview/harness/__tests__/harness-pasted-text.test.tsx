@@ -51,7 +51,7 @@ function conversation(over: Partial<HarnessConversation> = {}): HarnessConversat
 		approval: null,
 		extensionFailure: null,
 		unsentTurn: null,
-		composer: { account: { id: "acc-1", label: "Work", email: null, signedIn: true, status: "ready" }, choice },
+		composer: { account: { id: "acc-1", label: "Work", signedIn: true, status: "ready" }, choice },
 		...over,
 	};
 }
@@ -180,7 +180,7 @@ describe("pasted text chips in the composer (A2)", () => {
 			{ provider: "fake", id: "fake-vision", name: "Fake Vision", images: true, contextWindow: 16_000 },
 			{ provider: "fake", id: "fake-big", name: "Fake Big", contextWindow: 1_000_000 },
 		]);
-		request.setHarnessModel.mockResolvedValue({ account: { id: "acc-1", label: "Work", email: null, signedIn: true, status: "ready" }, choice: { ...choice, model: { provider: "fake", id: "fake-big" } } });
+		request.setHarnessModel.mockResolvedValue({ account: { id: "acc-1", label: "Work", signedIn: true, status: "ready" }, choice: { ...choice, model: { provider: "fake", id: "fake-big" } } });
 		await renderView();
 		await waitFor(() => expect(screen.getByTestId("harness-settings-chip")).toHaveTextContent("Fake Vision"));
 		// Typed alone: 14k tokens is under the 16k window but past the 12.8k one message may take (review 2718 W1, N7).

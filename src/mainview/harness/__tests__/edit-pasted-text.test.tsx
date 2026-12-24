@@ -21,7 +21,7 @@ const request = vi.hoisted(() => ({
 vi.mock("../../rpc", () => ({ api: { request }, isElectrobun: false, getRpcConnectionState: () => "connected" }));
 vi.mock("../../toast", () => ({ toast: { error: vi.fn(), info: vi.fn(), success: vi.fn() } }));
 
-const composer = { account: { id: "a", label: "Work", email: null, signedIn: true, status: "ready" as const }, choice: { accountId: "a", model: { provider: "fake", id: "one" }, thinkingLevel: null } };
+const composer = { account: { id: "a", label: "Work", signedIn: true, status: "ready" as const }, choice: { accountId: "a", model: { provider: "fake", id: "one" }, thinkingLevel: null } };
 const long = (tag: string) => Array.from({ length: 25 }, (_, line) => `\t${tag} ${line}  `).join("\n");
 
 function Chat({ taskId, editing = null }: { taskId: string; editing?: React.ComponentProps<typeof HarnessComposer>["editing"] }) {

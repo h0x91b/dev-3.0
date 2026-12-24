@@ -274,13 +274,13 @@ describe("the contract, against the Codex client's own fixtures", () => {
 	it("drops metadata it cannot keep and never the image", () => {
 		for (const name of ["list", "null", "scalar", "empty", "oversized", "depth-24", "depth-120", "depth-512"]) expect([name, by(`metadata-${name}`).result.state, by(`metadata-${name}`).sidecar?.metadata]).toEqual([name, "done", {}]);
 		expect(by("metadata-depth-23").sidecar?.metadata).toHaveProperty("nested");
-		expect(by("no-data").result).toEqual({ state: "failed", reason: "failed", sent: true, account: "Synthetic" });
+		expect(by("no-data").result).toEqual({ state: "failed", reason: "failed", sent: true, account: "Synthetic", accountId: "synthetic" });
 	});
 
 	it("tells an image limit from any other, with its reset time", () => {
 		expect(by("limit-image_gen").result).toMatchObject({ reason: "limit", limitId: "image_gen", resetsAt: 1_786_150_800 });
 		expect(by("limit-imagegen_premium").result).toMatchObject({ reason: "limit", limitId: "imagegen_premium", resetsAt: 1_786_154_400 });
-		expect(by("limit-without-reset").result).toEqual({ state: "failed", reason: "limit", limitId: "imagegen_premium", sent: true, account: "Synthetic" });
+		expect(by("limit-without-reset").result).toEqual({ state: "failed", reason: "limit", limitId: "imagegen_premium", sent: true, account: "Synthetic", accountId: "synthetic" });
 		expect(by("limit-other")).toMatchObject({ result: { reason: "failed" }, text: expect.stringContaining("plan limit reached") });
 		expect(by("limit-other").result).not.toHaveProperty("limitId");
 	});

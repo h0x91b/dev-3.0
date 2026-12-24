@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useId, useState } from "react";
-import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignIn, type HarnessSignInState, harnessSignInName } from "../../../shared/harness-accounts";
+import { type HarnessAccountInfo, type HarnessAccountsState, type HarnessSignIn, type HarnessSignInState } from "../../../shared/harness-accounts";
+import { accountOwnName, signInFacts } from "../../../shared/harness-account-label";
 import { confirm } from "../../confirm";
+import { accountLabelWords, harnessAccountText, harnessSignInKindText } from "../../harness/HarnessAccountName";
 import { HarnessIcon } from "../../harness/HarnessIcon";
 import type { TFunction } from "../../i18n";
 import { api } from "../../rpc";
@@ -16,12 +18,18 @@ function errorText(err: unknown): string {
 }
 
 function SignInChip({ signIn, onSignOut, t }: { signIn: HarnessSignIn; onSignOut: () => void; t: TFunction }) {
-	const name = harnessSignInName(signIn);
+	const name = harnessSignInKindText(t, signIn);
+	const facts = signInFacts(accountLabelWords(t), signIn);
 	return (
-		<span className="inline-flex items-center gap-1 text-fg-2 text-xs pl-2 pr-0.5 py-0.5 bg-raised rounded" data-testid={`harness-sign-in-chip-${signIn.provider}`}>
-			<span>{name}</span>
-			{signIn.type === "api_key" ? <span className="text-fg-muted">· {t("harnessAccounts.apiKey")}</span> : null}
-			{signIn.email ? <span className="streamer-private text-fg-muted">· {signIn.email}</span> : null}
+		<span className="inline-flex min-w-0 items-center gap-1 text-fg-2 text-xs pl-2 pr-0.5 py-0.5 bg-raised rounded" data-testid={`harness-sign-in-chip-${signIn.provider}`}>
+			<span className="min-w-0 [overflow-wrap:anywhere]">
+				{facts.map((part, index) => (
+					<span key={index} className={index ? "text-fg-3" : undefined}>
+						{index > 0 && " · "}
+						<span className={part.private && "streamer-private"}>{part.text}</span>
+					</span>
+				))}
+			</span>
 			<button
 				type="button"
 				onClick={(event) => {
@@ -58,7 +66,9 @@ function AccountRow({
 	t: TFunction;
 }) {
 	const [editing, setEditing] = useState(false);
-	const [draft, setDraft] = useState(account.label);
+	const ownName = accountOwnName(account);
+	const [draft, setDraft] = useState(ownName ?? "");
+	const label = harnessAccountText(t, account);
 	const [limitsOpen, setLimitsOpen] = useState(false);
 	const [customLimits, setCustomLimits] = useState(false);
 	const limitsId = useId();
@@ -71,9 +81,24 @@ function AccountRow({
 	function commit() {
 		setEditing(false);
 		const trimmed = draft.trim();
-		if (trimmed && trimmed !== account.label) onRename(trimmed);
-		else setDraft(account.label);
+		if (trimmed !== (ownName ?? "")) onRename(trimmed);
 	}
+	const shownName = ownName ?? (account.signIns.length ? null : account.label);
+	const rename = editing ? null : (
+		<button
+			type="button"
+			onClick={(event) => {
+				event.stopPropagation();
+				setDraft(ownName ?? "");
+				setEditing(true);
+			}}
+			className={`p-1 rounded text-fg-3 hover:text-fg hover:bg-elevated-hover shrink-0 ${PRESS}`}
+			title={t(ownName ? "settings.accountsRename" : "harnessAccounts.nameIt")}
+			aria-label={t("settings.accountsRenameFor", { label })}
+		>
+			<HarnessIcon name="text-cursor-input" className="size-3.5" />
+		</button>
+	);
 	return (
 		<div className="flex flex-col gap-1.5">
 		<div
@@ -103,7 +128,8 @@ function AccountRow({
 						type="text"
 						value={draft}
 						autoFocus
-						aria-label={t("settings.accountsRenameFor", { label: account.label })}
+						placeholder={t("harnessAccounts.ownNamePlaceholder")}
+						aria-label={t("settings.accountsRenameFor", { label })}
 						onChange={(event) => setDraft(event.target.value)}
 						onClick={(event) => event.stopPropagation()}
 						onBlur={commit}
@@ -111,33 +137,19 @@ function AccountRow({
 							event.stopPropagation();
 							if (event.key === "Enter") commit();
 							if (event.key === "Escape") {
-								setDraft(account.label);
 								setEditing(false);
 							}
 						}}
 						className="flex-none w-48 max-w-full px-2 py-0.5 bg-base border border-edge rounded text-fg text-sm outline-none focus:border-accent/40"
 					/>
-				) : (
-					<span className="text-fg text-sm font-medium truncate streamer-private">{account.label}</span>
-				)}
-				{!editing ? (
-					<button
-						type="button"
-						onClick={(event) => {
-							event.stopPropagation();
-							setDraft(account.label);
-							setEditing(true);
-						}}
-						className={`p-1 rounded text-fg-3 hover:text-fg hover:bg-elevated-hover shrink-0 ${PRESS}`}
-						title={t("settings.accountsRename")}
-						aria-label={t("settings.accountsRenameFor", { label: account.label })}
-					>
-						<HarnessIcon name="text-cursor-input" className="size-3.5" />
-					</button>
+				) : shownName ? (
+					<span className="text-fg text-sm font-medium truncate streamer-private" data-testid="harness-account-own-name">{shownName}</span>
 				) : null}
+				{shownName && rename}
 				{account.signIns.map((signIn) => (
 					<SignInChip key={signIn.provider} signIn={signIn} onSignOut={() => onSignOut(signIn)} t={t} />
 				))}
+				{!shownName && rename}
 				{account.signIns.length === 0 ? <span className="text-fg-muted text-xs">{t("harnessAccounts.notSignedIn")}</span> : null}
 			</div>
 			<div className="ml-auto flex items-center justify-end gap-1 shrink-0">
@@ -148,7 +160,7 @@ function AccountRow({
 						event.stopPropagation();
 						onAddSignIn();
 					}}
-					aria-label={t("harnessAccounts.addSignInFor", { label: account.label })}
+					aria-label={t("harnessAccounts.addSignInFor", { label })}
 					className={`text-accent hover:text-accent-emphasis text-xs hover:bg-elevated-hover px-1.5 py-0.5 rounded ${PRESS}`}
 				>
 					{t("harnessAccounts.addSignIn")}
@@ -161,7 +173,7 @@ function AccountRow({
 					}}
 					aria-expanded={limitsOpen}
 					aria-controls={limitsId}
-					aria-label={t("harnessAccounts.contextLimitsFor", { label: account.label })}
+					aria-label={t("harnessAccounts.contextLimitsFor", { label })}
 					data-testid={`context-limits-toggle-${account.id}`}
 					className={`text-accent hover:text-accent-emphasis text-xs hover:bg-elevated-hover px-1.5 py-0.5 rounded ${PRESS}`}
 				>
@@ -173,7 +185,7 @@ function AccountRow({
 						event.stopPropagation();
 						onRemove();
 					}}
-					aria-label={t("settings.accountsRemoveFor", { label: account.label })}
+					aria-label={t("settings.accountsRemoveFor", { label })}
 					className={`text-danger text-xs hover:bg-danger/10 px-1.5 py-0.5 rounded ${PRESS}`}
 				>
 					{t("settings.accountsRemove")}
@@ -192,7 +204,7 @@ function AccountRow({
 export default function HarnessAccountsBlock({ t }: { t: TFunction }) {
 	const [state, setState] = useState<HarnessAccountsState | null>(null);
 	const [busy, setBusy] = useState(false);
-	const [session, setSession] = useState<{ state: HarnessSignInState; accountLabel: string | null } | null>(null);
+	const [session, setSession] = useState<{ state: HarnessSignInState; account: HarnessAccountInfo | null } | null>(null);
 
 	const load = useCallback(() => {
 		api.request.listHarnessAccounts({}).then(setState, (err) => toast.error(t("harnessAccounts.loadFailed", { error: errorText(err) }), { source: "settings" }));
@@ -219,13 +231,14 @@ export default function HarnessAccountsBlock({ t }: { t: TFunction }) {
 	function openSignIn(account: HarnessAccountInfo | null) {
 		void run(async () => {
 			const opened = await api.request.openHarnessSignIn({ accountId: account?.id ?? null });
-			setSession({ state: opened, accountLabel: account?.label ?? null });
+			setSession({ state: opened, account });
 		});
 	}
 
 	async function remove(account: HarnessAccountInfo) {
 		const ok = await confirm({
-			title: t("harnessAccounts.removeTitle", { label: account.label }),
+			title: t("harnessAccounts.removeTitle", { label: harnessAccountText(t, account) }),
+			personal: true,
 			message: t("harnessAccounts.removeBody"),
 			confirmLabel: t("settings.accountsRemoveConfirmLabel"),
 			danger: true,
@@ -234,10 +247,11 @@ export default function HarnessAccountsBlock({ t }: { t: TFunction }) {
 	}
 
 	async function signOut(account: HarnessAccountInfo, signIn: HarnessSignIn) {
-		const provider = harnessSignInName(signIn);
+		const provider = harnessSignInKindText(t, signIn);
 		const ok = await confirm({
 			title: t("harnessAccounts.signOutTitle", { provider }),
-			message: t("harnessAccounts.signOutBody", { label: account.label }),
+			message: t("harnessAccounts.signOutBody", { label: harnessAccountText(t, account) }),
+			personal: true,
 			confirmLabel: t("harnessAccounts.signOut"),
 			danger: true,
 		});
@@ -279,7 +293,7 @@ export default function HarnessAccountsBlock({ t }: { t: TFunction }) {
 				<HarnessSignInModal
 					key={session.state.sessionId}
 					initial={session.state}
-					accountLabel={session.accountLabel}
+					account={session.account}
 					onClosed={() => {
 						setSession(null);
 						load();

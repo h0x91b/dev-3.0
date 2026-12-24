@@ -40,7 +40,7 @@ const conversation = (over: Partial<HarnessConversation> = {}): HarnessConversat
 	messages: [], truncated: false, sessionId: "session-1", runningRunId: null, runningMessage: null, runStarts: {}, runStats: {},
 	interrupted: false, newerVersion: false, queued: 0, queue: { items: [], together: true, held: false, waitsFor: null },
 	questions: { open: [], settled: [] }, approval: null, extensionFailure: null, unsentTurn: null,
-	composer: { account: { id: "acc-1", label: "Work", email: null, signedIn: true, status: "ready" }, choice: { accountId: "acc-1", model: { provider: "fake", id: "fake-model" }, thinkingLevel: null } },
+	composer: { account: { id: "acc-1", label: "Work", signedIn: true, status: "ready" }, choice: { accountId: "acc-1", model: { provider: "fake", id: "fake-model" }, thinkingLevel: null } },
 	...over,
 });
 

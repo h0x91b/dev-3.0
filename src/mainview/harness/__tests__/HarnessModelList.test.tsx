@@ -9,7 +9,7 @@ vi.mock("../../i18n", () => ({
 	useT: () => (key: string) => ({ "harness.model": "Model", "harness.modelDefault": "Account default", "harness.searchModels": "Search models" })[key] ?? key,
 }));
 
-const account: HarnessComposerAccount = { id: "acc-1", label: "Work", email: null, signedIn: true };
+const account: HarnessComposerAccount = { id: "acc-1", label: "Work", signedIn: true };
 const entriesOf = (models: { provider: string; id: string; name: string }[]) => modelEntries([{ account, status: "ready", models }], null);
 const entries = entriesOf([
 	{ provider: "openai", id: "gpt-5-mini", name: "GPT-5 mini" },

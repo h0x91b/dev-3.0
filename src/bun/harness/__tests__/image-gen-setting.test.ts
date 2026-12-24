@@ -6,7 +6,7 @@ import { type HarnessImageGenAccount, type HarnessImageGenSetting, imageGenView,
 import { ImageGenService } from "../image-gen-service";
 import { changeImageGenSetting, imageGenSettingFile, readImageGenSetting } from "../image-gen-setting-store";
 
-const account = (id: string, unusable?: HarnessImageGenAccount["unusable"]): HarnessImageGenAccount => ({ id, label: id, email: null, ...(unusable ? { unusable } : {}) });
+const account = (id: string, unusable?: HarnessImageGenAccount["unusable"]): HarnessImageGenAccount => ({ id, label: id, ...(unusable ? { unusable } : {}) });
 const ID = `img-${"a".repeat(24)}`;
 
 describe("parseImageGenSetting", () => {

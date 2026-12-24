@@ -169,7 +169,7 @@ describe("discussions in a conversation", () => {
 		};
 		conversations = new HarnessConversations({
 			dev3Home,
-			harnessAccounts: async () => ({ accounts: [{ id: "acc-1", label: "Work", email: null, signedIn: true }], activeId: null }),
+			harnessAccounts: async () => ({ accounts: [{ id: "acc-1", label: "Work", signedIn: true }], activeId: null }),
 			defaultModel: () => ({ provider: "fake", id: "m" }),
 			account: async (id) => ({ id, agentDir: `/accounts/${id}` }),
 			worker: () => worker as unknown as HarnessAccountWorker,

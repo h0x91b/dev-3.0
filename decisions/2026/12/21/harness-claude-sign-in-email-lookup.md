@@ -1,5 +1,7 @@
 # Look up a Claude sign-in's email from Anthropic's profile endpoint
 
+> Extended by `decisions/2026/12/24/name-accounts-by-their-sign-in.md`: the same answer's organization is kept too, and an account with a stored email is asked about once more.
+
 ## Context
 A dev3 harness account names its sign-in's email so two accounts of one provider can be told apart. A ChatGPT token is a JWT carrying the email; a Claude subscription token (`sk-ant-oat...`) is opaque, so two Claude accounts both read "Claude" with nothing else.
 

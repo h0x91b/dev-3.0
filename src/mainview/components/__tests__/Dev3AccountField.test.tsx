@@ -94,17 +94,38 @@ describe("Dev3AccountField", () => {
 		const user = userEvent.setup();
 		render(<Launch start={start()} />);
 		await settled();
-		expect(await screen.findByTestId("dev3-account-details")).toHaveTextContent("claude@example.test");
+		expect(await screen.findByTestId("dev3-account-name")).toHaveTextContent(/^Claude \(1\) · claude@example\.test$/);
 		expect(await trigger()).not.toHaveTextContent("gpt@example.test");
 		expect(screen.getByTestId("dev3-account-payment")).toHaveTextContent("Subscription");
 		const panel = await openPanel(user);
 		const rows = within(panel).getAllByTestId("dev3-account-row");
 		expect(rows).toHaveLength(3);
-		expect(rows[0]).toHaveTextContent(/ChatGPT\(1\).*claude@example\.test.*70% used.*Subscription/);
+		expect(rows[0]).toHaveTextContent(/^Claude \(1\) · claude@example\.test.*70% used.*Subscription/);
 		expect(rows[1]).toHaveTextContent(/second@example\.test.*12% used.*Subscription/);
-		expect(rows[2]).toHaveTextContent(/Billing.*API key/);
-		expect(panel).not.toHaveTextContent("other@example.test");
-		for (const email of within(panel).getAllByText(/@example\.test/)) expect(email).toHaveClass("streamer-private");
+		expect(rows[2]).toHaveTextContent(/^Claude API key · no email or team known.*Billing.*API key/);
+		expect(panel).not.toHaveTextContent("ChatGPT (1)");
+		// The one not listed is named, with its own reason and the way to fix it.
+		const missing = within(panel).getByTestId("harness-account-without");
+		expect(missing).toHaveTextContent("ChatGPT (Codex) · other@example.test: no Claude sign-in.");
+		for (const email of within(panel).getAllByText(/^\S+@example\.test$/)) expect(email).toHaveClass("streamer-private");
+	});
+
+	it("says of each account that cannot run the model whether it is signed out or lacks it, and opens the sign-in that fixes it", async () => {
+		const user = userEvent.setup();
+		const out = { id: "out", label: "Old work", createdAt: 5, signIns: [] };
+		const poor = { id: "poor", label: "Claude", createdAt: 6, signIns: [{ ...signIn("anthropic", "oauth", "free@example.test"), team: { kind: "personal" } }] };
+		serveAccounts([mixed, codex, out, poor]);
+		rpc.listHarnessModels.mockImplementation(async ({ accountId }: { accountId: string }) => ({ ...models, poor: [] })[accountId]);
+		render(<Launch start={start()} />);
+		await waitFor(() => expect(rpc.listHarnessModels).toHaveBeenCalledTimes(3));
+		await act(async () => {});
+		const notes = within(await openPanel(user)).getAllByTestId("harness-account-without");
+		expect(notes.map((note) => note.getAttribute("data-reason"))).toEqual(["no-sign-in", "signed-out", "no-model"]);
+		expect(notes[1]).toHaveTextContent("Old work: signed out.Sign in");
+		expect(notes[2]).toHaveTextContent("Claude (2) · free@example.test · Personal: Claude Opus 5.6 isn't in its model list. Pick another model to use this account.");
+		expect(within(notes[2]).queryByRole("button")).toBeNull();
+		await user.click(within(notes[0]).getByRole("button", { name: "Add sign-in" }));
+		expect(rpc.openHarnessSignIn).toHaveBeenCalledWith({ accountId: "codex" });
 	});
 
 	it("lists every account's models once, whatever account is picked", async () => {
@@ -210,7 +231,7 @@ describe("Dev3AccountField", () => {
 		await screen.findByText(/Now it would use/);
 		rpc.previewHarnessAutoAccount.mockResolvedValue({ ...autoPick, accountId: "mixed" });
 		await act(async () => void window.dispatchEvent(new CustomEvent("rpc:harnessUsageChanged")));
-		await waitFor(() => expect(screen.getByTestId("dev3-account-auto")).toHaveTextContent(/Now it would use ChatGPT/));
+		await waitFor(() => expect(screen.getByTestId("dev3-account-auto")).toHaveTextContent(/Now it would use Claude \(1\) · claude@example\.test/));
 	});
 
 	it("keeps the model when the pinned account is removed, and takes no other account for it", async () => {

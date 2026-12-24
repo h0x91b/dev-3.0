@@ -52,7 +52,7 @@ beforeEach(async () => {
 		sessionState: { panes: [{ paneId: "%1", main: true, agentCmd: "claude", agentId: row.agentId, configId: row.configId, sessionId: "original" }] },
 	});
 	_setHarnessConversationDeps({
-		harnessAccounts: async () => ({ accounts: [{ id: "qa", label: "Sample", signedIn: true, email: null }], activeId: "qa" }),
+		harnessAccounts: async () => ({ accounts: [{ id: "qa", label: "Sample", signedIn: true }], activeId: "qa" }),
 		liveTask: async () => null, push: () => {}, reconcile: async () => {},
 	});
 });
@@ -180,7 +180,7 @@ describe("a tmux task's native conversations", () => {
 
 	it("switches one chat's account, keeping the other chats and the terminal on theirs, and reads it back after a reload", async () => {
 		_setHarnessConversationDeps({
-			harnessAccounts: async () => ({ accounts: [{ id: "qa", label: "Sample", signedIn: true, email: null }, { id: "qb", label: "Second", signedIn: true, email: null }], activeId: "qa" }),
+			harnessAccounts: async () => ({ accounts: [{ id: "qa", label: "Sample", signedIn: true }, { id: "qb", label: "Second", signedIn: true }], activeId: "qa" }),
 			liveTask: async () => null, push: () => {}, reconcile: async () => {},
 		});
 		const [first, second] = await Promise.all([add(), add()]);
@@ -204,7 +204,7 @@ describe("a tmux task's native conversations", () => {
 		};
 		beforeEach(() => {
 			_setHarnessConversationDeps({
-				harnessAccounts: async () => ({ accounts: [{ id: "qa", label: "ChatGPT (OpenAI)", signedIn: true, email: null }, { id: "qb", label: "ChatGPT (Codex)", signedIn: true, email: null }], activeId: "qa" }),
+				harnessAccounts: async () => ({ accounts: [{ id: "qa", label: "ChatGPT (OpenAI)", signedIn: true }, { id: "qb", label: "ChatGPT (Codex)", signedIn: true }], activeId: "qa" }),
 				account: async (id) => ({ id, agentDir: `/accounts/${id}` }),
 				worker: (account) => ({ models: async () => listsByAccount[account.id] ?? [] }) as never,
 				defaultModel: () => null,
@@ -243,7 +243,7 @@ describe("a tmux task's native conversations", () => {
 		it("ends Auto's promise only when its user picks an API key model by hand, and never holds another chat to it", async () => {
 			const subscriptionPick = { reason: { code: "only" as const, short: null }, at: "2026-12-07T10:00:00.000Z", subscriptionAccountId: "qa" };
 			const signedInWith = (type: "oauth" | "api_key") => _setHarnessConversationDeps({
-				harnessAccounts: async () => ({ accounts: [{ id: "qa", label: "x", signedIn: true, email: null, signIns: [{ provider: "openai", type }] }], activeId: "qa" }),
+				harnessAccounts: async () => ({ accounts: [{ id: "qa", label: "x", signedIn: true, signIns: [{ provider: "openai", type }] }], activeId: "qa" }),
 				account: async (id) => ({ id, agentDir: `/accounts/${id}` }),
 				worker: (account) => ({ models: async () => listsByAccount[account.id] ?? [] }) as never,
 				defaultModel: () => null, liveTask: async () => null, push: () => {}, reconcile: async () => {},
@@ -270,7 +270,7 @@ describe("a tmux task's native conversations", () => {
 			let listed!: () => void;
 			const slowList = new Promise<void>((resolve) => (listed = resolve));
 			_setHarnessConversationDeps({
-				harnessAccounts: async () => ({ accounts: [{ id: "qa", label: "ChatGPT (OpenAI)", signedIn: true, email: null }, { id: "qb", label: "ChatGPT (Codex)", signedIn: true, email: null }], activeId: "qa" }),
+				harnessAccounts: async () => ({ accounts: [{ id: "qa", label: "ChatGPT (OpenAI)", signedIn: true }, { id: "qb", label: "ChatGPT (Codex)", signedIn: true }], activeId: "qa" }),
 				account: async (id) => ({ id, agentDir: `/accounts/${id}` }),
 				worker: (account) => ({
 					piVersion: "1.7.0",
@@ -369,7 +369,7 @@ describe("a tmux task's native conversations", () => {
 
 	it("stores what paid for a chat's or a task's account, and the user's answer once a key would pay there", async () => {
 		const signedIn = (type: "oauth" | "api_key") => _setHarnessConversationDeps({
-			harnessAccounts: async () => ({ accounts: [{ id: "qa", label: "Sample", signedIn: true, email: null, signIns: [{ provider: "anthropic", type }] }], activeId: "qa" }),
+			harnessAccounts: async () => ({ accounts: [{ id: "qa", label: "Sample", signedIn: true, signIns: [{ provider: "anthropic", type }] }], activeId: "qa" }),
 			liveTask: async () => null, push: () => {}, reconcile: async () => {}, defaultModel: () => null, effortDefaults: undefined, contextBudget: undefined,
 		});
 		signedIn("oauth");

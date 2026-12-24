@@ -3069,7 +3069,7 @@ describe("subagents by role, each on the account the user chose (H13b)", () => {
 		const { gone, goneOn } = out().unavailable;
 		expect(gone).toEqual({
 			"job first": { outcome: "settled", problem: null }, "job third": { outcome: "settled", problem: null },
-			"job second": { outcome: "error", problem: { code: "signed-out", account: "me@example.com", provider: "fake" } },
+			"job second": { outcome: "error", problem: { code: "signed-out", account: "me@example.com", accountId: "blue", provider: "fake" } },
 		});
 		expect(goneOn).not.toHaveProperty("second");
 	});

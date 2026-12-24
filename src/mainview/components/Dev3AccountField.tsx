@@ -6,9 +6,9 @@ import type { HarnessComposerAccount, HarnessModelRef } from "../../shared/harne
 import type { HarnessAutoAccount, HarnessAutoPreview } from "../../shared/harness-usage";
 import { formatResetDelta } from "../../shared/rate-limits";
 import { useT } from "../i18n";
-import { harnessAccountNaming } from "../harness/HarnessAccountName";
+import HarnessAccountName, { accountDetail } from "../harness/HarnessAccountName";
 import { HarnessIcon } from "../harness/HarnessIcon";
-import { ACCOUNT_SLOT, HarnessUnroutedNotes, moveRadioFocus, withPrivateAccount } from "../harness/HarnessRoutes";
+import { ACCOUNT_SLOT, HarnessUnroutedNotes, moveRadioFocus, withAccount } from "../harness/HarnessRoutes";
 import { autoModel, autoOffered, type LaunchProblem } from "../harness/launch-routes";
 import { accountOrdinal, type ModelRoute, unroutedAccounts } from "../harness/model-routes";
 import { type Dev3Launch, dev3LaunchProblem } from "../harness/use-dev3-launch";
@@ -19,32 +19,8 @@ import { CapturedAgeSuffix, severityText, useWindowLabel } from "./rate-limit-ui
 
 type T = ReturnType<typeof useT>;
 
-interface Named {
-	name: string;
-	ordinal: number | null;
-	/** What the sign-in is, then whose: only the second is private. */
-	kind: string | null;
-	email: string | null;
-	payment: string | null;
-}
-
-/** An account as this launch uses it: the sign-in that pays and that sign-in's own email, never another one's. */
-function namedAccount(t: T, account: HarnessComposerAccount, route: ModelRoute | null, accounts: readonly HarnessComposerAccount[]): Named {
-	const { signIn } = route ?? {};
-	const { name, kind } = harnessAccountNaming(t, account.label, signIn ? [signIn] : account.signIns);
-	const email = signIn && (account.signIns?.length ?? 0) > 1 ? signIn.email : account.email;
-	return {
-		name,
-		ordinal: accountOrdinal(accounts, account),
-		kind,
-		email: email && email !== account.label && email !== name ? email : null,
-		payment: signIn ? t(isSubscriptionSignIn(signIn.provider, signIn.type) ? "harness.routeSubscription" : "harness.routeApiKey") : null,
-	};
-}
-
-function SignInText({ kind, email }: Pick<Named, "kind" | "email">) {
-	return <>{kind}{kind && email && " · "}{email && <span className="streamer-private">{email}</span>}</>;
-}
+/** Who pays on this way, in a word; null when dev3 knows no sign-in for it. */
+const paymentWord = (t: T, { signIn }: ModelRoute): string | null => (signIn ? t(isSubscriptionSignIn(signIn.provider, signIn.type) ? "harness.routeSubscription" : "harness.routeApiKey") : null);
 
 /** What was measured on a subscription, or that nothing recent was. */
 function UsageLine({ usage }: { usage: HarnessAutoAccount }) {
@@ -74,8 +50,8 @@ function autoText(t: T, launch: Dev3Launch, preview: HarnessAutoPreview | null):
 	const account = launch.accounts?.find((candidate) => candidate.id === preview.accountId);
 	const reason = preview.basis === "only" ? t("launch.dev3AutoOnly") : autoReasonText(t, preview.reason);
 	if (!account) return reason;
-	const { name, ordinal } = namedAccount(t, account, launch.entry?.routes.find((route) => route.account.id === account.id && route.option.provider === launch.model?.provider) ?? null, launch.accounts ?? []);
-	return <>{withPrivateAccount(t("launch.dev3AutoWouldRun", { account: ACCOUNT_SLOT }), name, ordinal)} · {reason}</>;
+	const provider = launch.model?.provider;
+	return <>{withAccount(t("launch.dev3AutoWouldRun", { account: ACCOUNT_SLOT }), <HarnessAccountName account={account} provider={provider} ordinal={accountOrdinal(launch.accounts ?? [], account, provider)} />)} · {reason}</>;
 }
 
 function autoRefusalText(t: T, preview: Extract<HarnessAutoPreview, { ok: false }>): string {
@@ -130,7 +106,9 @@ export default function Dev3AccountField({ id, launch, preview, labelClass, clas
 	const auto = isAutoAccountId(current.stored);
 	const problem = dev3LaunchProblem(launch, preview);
 	const modelName = entry?.label ?? launch.model?.id ?? "";
-	const named = current.account ? namedAccount(t, current.account, route, accounts) : null;
+	const provider = route?.option.provider ?? launch.model?.provider;
+	const ownName = current.account && accountDetail(t, current.account, provider);
+	const payment = route && paymentWord(t, route);
 	const usage = !auto && route?.billing === "subscription" ? preview?.accounts.find((item) => item.accountId === route.account.id) : undefined;
 	const signInFix = problem === "no-account" || problem === "signed-out" || problem === "nobody-serves";
 	return (
@@ -152,20 +130,19 @@ export default function Dev3AccountField({ id, launch, preview, labelClass, clas
 				<HarnessIcon name="circle-user-round" className="size-4 shrink-0 text-fg-3" />
 				<span className="min-w-0 flex-1">
 					<span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-						{auto ? <span className="font-medium text-fg">{t("launch.dev3Auto")}</span> : named ? (
+						{auto ? <span className="font-medium text-fg">{t("launch.dev3Auto")}</span> : current.account ? (
 							<>
-								<span className="flex min-w-0 max-w-full gap-1 font-medium text-fg" data-testid="dev3-account-name">
-									<span className="streamer-private truncate">{named.name}</span>
-									{named.ordinal !== null && <span className="shrink-0">({named.ordinal})</span>}
+								<span className="min-w-0 max-w-full font-medium text-fg [overflow-wrap:anywhere]" data-testid="dev3-account-name">
+									<HarnessAccountName account={current.account} provider={provider} ordinal={accountOrdinal(accounts, current.account, provider)} ownName={false} />
 								</span>
-								{(named.kind || named.email) && <span className="min-w-0 truncate text-xs text-fg-3" data-testid="dev3-account-details"><SignInText {...named} /></span>}
+								{ownName && <span className="streamer-private min-w-0 truncate text-xs text-fg-3" data-testid="dev3-account-details">{ownName}</span>}
 							</>
 						) : <span className="text-fg-2">{t("launch.dev3AccountChoose")}</span>}
 					</span>
 					{auto && !problem && <span className="block text-xs text-fg-3 text-pretty" data-testid="dev3-account-auto">{autoText(t, launch, preview)}</span>}
 					{usage && <UsageLine usage={usage} />}
 				</span>
-				{(auto || named?.payment) && <span className="shrink-0 rounded bg-raised px-1.5 py-0.5 text-xs text-fg-2" data-testid="dev3-account-payment">{auto ? t("harness.routeSubscription") : named?.payment}</span>}
+				{(auto || payment) && <span className="shrink-0 rounded bg-raised px-1.5 py-0.5 text-xs text-fg-2" data-testid="dev3-account-payment">{auto ? t("harness.routeSubscription") : payment}</span>}
 				<svg aria-hidden className={`size-3 shrink-0 text-fg-3 transition-transform duration-150 ${anchor ? "rotate-180" : ""}`} viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
 					<polyline points="2,4 6,8 10,4" />
 				</svg>
@@ -194,9 +171,9 @@ export default function Dev3AccountField({ id, launch, preview, labelClass, clas
 						close();
 						onPick(accountId, model);
 					}}
-					onSignIn={() => {
+					onSignIn={(account) => {
 						close();
-						onSignIn(null);
+						onSignIn(account);
 					}}
 				/>
 			)}
@@ -229,8 +206,8 @@ function AccountRow({ checked, focusable, onPick, title, details, badge, childre
 		>
 			<span aria-hidden className={`mt-1 size-3 shrink-0 rounded-full border-2 ${checked ? "border-accent bg-accent" : "border-fg-3"}`} />
 			<span className="min-w-0 flex-1">
-				<span className="flex min-w-0 gap-1 text-sm text-fg">{title}</span>
-				{details && <span className="block truncate text-xs text-fg-3">{details}</span>}
+				<span className="block min-w-0 text-sm text-fg [overflow-wrap:anywhere]">{title}</span>
+				{details && <span className="streamer-private block truncate text-xs text-fg-3">{details}</span>}
 				{children}
 			</span>
 			{badge && <span className="mt-0.5 shrink-0 rounded bg-raised px-1.5 py-0.5 text-xs text-fg-2">{badge}</span>}
@@ -245,7 +222,7 @@ interface AccountPanelProps {
 	preview: HarnessAutoPreview | null;
 	onClose: () => void;
 	onPick: Dev3AccountFieldProps["onPick"];
-	onSignIn: () => void;
+	onSignIn: Dev3AccountFieldProps["onSignIn"];
 }
 
 function AccountPanel({ anchor, triggerRef, launch, preview, onClose, onPick, onSignIn }: AccountPanelProps) {
@@ -295,7 +272,7 @@ function AccountPanel({ anchor, triggerRef, launch, preview, onClose, onPick, on
 						</AccountRow>
 					)}
 					{routes.map((route) => {
-						const { name, ordinal, kind, email, payment } = namedAccount(t, route.account, route, accounts);
+						const { provider } = route.option;
 						const usage = route.billing === "subscription" && route.option.provider === model?.provider ? preview?.accounts.find((item) => item.accountId === route.account.id) : undefined;
 						return (
 							<AccountRow
@@ -303,9 +280,9 @@ function AccountPanel({ anchor, triggerRef, launch, preview, onClose, onPick, on
 								testId="dev3-account-row"
 								checked={route.key === checkedKey}
 								focusable={route.key === focusKey}
-								badge={payment}
-								title={<><span className="streamer-private truncate">{name}</span>{ordinal !== null && <span className="shrink-0">({ordinal})</span>}</>}
-								details={(kind || email) && <SignInText kind={kind} email={email} />}
+								badge={paymentWord(t, route)}
+								title={<HarnessAccountName account={route.account} provider={provider} ordinal={accountOrdinal(accounts, route.account, provider)} ownName={false} />}
+								details={accountDetail(t, route.account, provider)}
 								onPick={() => onPick(route.account.id, { provider: route.option.provider, id: route.option.id })}
 							>
 								{(route.option.catalogOnly || route.option.unconfirmed) && <span className="block text-xs text-fg-2">{t("harness.routeCatalogOnly")}</span>}
@@ -313,19 +290,18 @@ function AccountPanel({ anchor, triggerRef, launch, preview, onClose, onPick, on
 							</AccountRow>
 						);
 					})}
-					{plain.map((account) => {
-						const { name, ordinal, kind, email } = namedAccount(t, account, null, accounts);
-						return <AccountRow key={account.id} testId="dev3-account-row" checked={account.id === checkedKey} focusable={account.id === focusKey} badge={null} title={<><span className="streamer-private truncate">{name}</span>{ordinal !== null && <span className="shrink-0">({ordinal})</span>}</>} details={(kind || email) && <SignInText kind={kind} email={email} />} onPick={() => onPick(account.id, null)} />;
-					})}
+					{plain.map((account) => (
+						<AccountRow key={account.id} testId="dev3-account-row" checked={account.id === checkedKey} focusable={account.id === focusKey} badge={null} title={<HarnessAccountName account={account} ordinal={accountOrdinal(accounts, account)} ownName={false} />} details={accountDetail(t, account)} onPick={() => onPick(account.id, null)} />
+					))}
 				</div>
 				{keys.length === 0 && launch.settled && <p className="px-3 py-1.5 text-xs text-fg-2">{t("harness.routesNone")}</p>}
-				<HarnessUnroutedNotes unrouted={unroutedAccounts(launch.lists, entry, null)} accounts={accounts} />
+				<HarnessUnroutedNotes unrouted={unroutedAccounts(launch.lists, entry, null)} accounts={accounts} model={entry && { label: entry.label, provider: entry.option.provider }} onSignIn={onSignIn} />
 			</div>
 			<div className="border-t border-edge px-1.5 pt-1">
 				<button
 					type="button"
 					data-testid="dev3-account-add"
-					onClick={onSignIn}
+					onClick={() => onSignIn(null)}
 					className="flex w-full items-center gap-1.5 rounded-lg px-1.5 py-1.5 text-start text-xs font-medium text-accent transition-[color,background-color,transform] duration-150 ease-out hover:bg-accent/10 focus-visible:bg-accent/10 motion-safe:active:scale-[0.96] max-sm:min-h-[44px]"
 				>
 					<HarnessIcon name="user-plus" className="size-3.5 shrink-0" />

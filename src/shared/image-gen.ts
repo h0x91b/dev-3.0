@@ -2,7 +2,11 @@
  * Image generation in dev3 Agent through the user's own ChatGPT subscription (experimental): the words the tool, the host, the
  * setting and the card share. Design: `decisions/2026/12/24/image-gen-on-chatgpt-subscription.md`.
  */
+import type { NamedAccount } from "./harness-account-label";
+
 export const IMAGE_GEN_TOOL = "image_gen";
+/** The sign-in it runs on: names whose subscription pays. */
+export const IMAGE_GEN_PROVIDER = "openai-codex";
 export const MAX_IMAGE_GEN_SOURCES = 5;
 export const MAX_IMAGE_GEN_PROMPT_CHARS = 32_000;
 
@@ -19,10 +23,8 @@ export function parseImageGenSetting(value: unknown): HarnessImageGenSetting {
 }
 
 /** A dev3 account as image generation sees it: no key, no token. */
-export interface HarnessImageGenAccount {
+export interface HarnessImageGenAccount extends NamedAccount {
 	id: string;
-	label: string;
-	email: string | null;
 	/**
 	 * Absent: usable. `no-subscription`: only an API key or another provider. `other-sign-in`: a ChatGPT sign-in for the OpenAI
 	 * API, or one that does not say whose it is. `free-plan`: ChatGPT Free has no access. `signed-out`: ran out for good.
@@ -88,10 +90,16 @@ export interface HarnessImageGenOrigin {
 	generationId?: string;
 }
 
+/** Whose subscription a request went out on. `account` is its stored name, for one that was removed; the first results have no id. */
+export interface ImageGenPayer {
+	account: string;
+	accountId?: string;
+}
+
 /** An `image_gen` result as its card shows it. */
 export type HarnessImageGenResult =
-	| ({ state: "done"; image: HarnessGeneratedImage; inputs: HarnessImageGenInput[]; account: string; /** The account is a workspace's, not a personal plan. */ workspace?: true; /** Kept from an earlier identical request: nothing was sent. */ replayed?: true } & HarnessImageGenOrigin)
-	| { state: "failed"; reason: HarnessImageGenFailure; account?: string; limitId?: HarnessImageGenLimit; resetsAt?: number; /** Whether a request reached the service. */ sent: boolean };
+	| ({ state: "done"; image: HarnessGeneratedImage; inputs: HarnessImageGenInput[]; /** The account is a workspace's, not a personal plan. */ workspace?: true; /** Kept from an earlier identical request: nothing was sent. */ replayed?: true } & ImageGenPayer & HarnessImageGenOrigin)
+	| ({ state: "failed"; reason: HarnessImageGenFailure; limitId?: HarnessImageGenLimit; resetsAt?: number; /** Whether a request reached the service. */ sent: boolean } & Partial<ImageGenPayer>);
 
 export const GENERATED_IMAGE_ID = /^img-[0-9a-f]{24}$/;
 
@@ -100,6 +108,7 @@ export function parseImageGenResult(value: unknown): HarnessImageGenResult | und
 	const result = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
 	const count = (n: unknown): number | undefined => (typeof n === "number" && Number.isFinite(n) && n >= 0 ? n : undefined);
 	const account = typeof result.account === "string" ? result.account.slice(0, 200) : undefined;
+	const accountId = typeof result.accountId === "string" ? { accountId: result.accountId.slice(0, 200) } : {};
 	if (result.state === "done") {
 		const image = (result.image && typeof result.image === "object" ? result.image : {}) as Record<string, unknown>;
 		if (typeof image.id !== "string" || !GENERATED_IMAGE_ID.test(image.id) || typeof image.mimeType !== "string") return undefined;
@@ -112,6 +121,7 @@ export function parseImageGenResult(value: unknown): HarnessImageGenResult | und
 				typeof input?.name === "string" && typeof input.sha256 === "string" && /^[0-9a-f]{64}$/.test(input.sha256) ? [{ name: input.name.slice(0, 1_000), sha256: input.sha256 }] : [],
 			),
 			account: account ?? "",
+			...accountId,
 			...(typeof result.transparentBackground === "boolean" ? { transparentBackground: result.transparentBackground } : {}),
 			...(typeof result.generationId === "string" ? { generationId: result.generationId.slice(0, 200) } : {}),
 			...(result.workspace === true ? { workspace: true as const } : {}),
@@ -121,5 +131,5 @@ export function parseImageGenResult(value: unknown): HarnessImageGenResult | und
 	if (result.state !== "failed" || !IMAGE_GEN_FAILURES.includes(result.reason as HarnessImageGenFailure)) return undefined;
 	const resetsAt = count(result.resetsAt);
 	const limitId = IMAGE_GEN_LIMITS.find((id) => id === result.limitId);
-	return { state: "failed", reason: result.reason as HarnessImageGenFailure, sent: result.sent === true, ...(account ? { account } : {}), ...(limitId ? { limitId } : {}), ...(resetsAt ? { resetsAt } : {}) };
+	return { state: "failed", reason: result.reason as HarnessImageGenFailure, sent: result.sent === true, ...(account ? { account, ...accountId } : {}), ...(limitId ? { limitId } : {}), ...(resetsAt ? { resetsAt } : {}) };
 }

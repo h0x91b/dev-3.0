@@ -42,7 +42,7 @@ const conversation = (): HarnessConversation => ({
 	interrupted: false, newerVersion: false, queued: 0, questions: { open: [], settled: [] }, approval: null, extensionFailure: null,
 	unsentTurn: null, queue: { items: [], together: true, held: false, waitsFor: null },
 	composer: {
-		account: { id: "fake", label: "Fake", email: null, signedIn: true, status: "ready" },
+		account: { id: "fake", label: "Fake", signedIn: true, status: "ready" },
 		choice: { accountId: "fake", model: { provider: "fake", id: "text" }, thinkingLevel: null },
 	},
 });

@@ -35,7 +35,7 @@ let dev3Home: string;
 function signedIn(type: "oauth" | "api_key"): void {
 	_setHarnessConversationDeps({
 		dev3Home,
-		harnessAccounts: async () => ({ accounts: [{ id: "a1", label: "Work", email: null, signedIn: true, signIns: [{ provider: "anthropic", type }] }], activeId: "a1" }),
+		harnessAccounts: async () => ({ accounts: [{ id: "a1", label: "Work", signedIn: true, signIns: [{ provider: "anthropic", type }] }], activeId: "a1" }),
 		account: async (id) => ({ id, agentDir: "/accounts/a1" }),
 		worker: () => ({ piVersion: "1.7.0", runTurn, listModels: async () => [{ provider: "anthropic", id: "opus", name: "Opus" }] }) as unknown as HarnessAccountWorker,
 		defaultModel: () => null, contextLimits: () => null, signIns: () => [], agentExtensions: async () => [], mcpServers: undefined, turnContext: async () => ({}),

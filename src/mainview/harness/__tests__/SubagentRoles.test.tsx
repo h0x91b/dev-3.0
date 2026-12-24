@@ -155,7 +155,7 @@ describe("SubagentRoleList", () => {
 	it("tells two accounts of one name apart", async () => {
 		request.getHarnessSubagentRoles.mockResolvedValue({ shared: { worker: terra }, chat: {} });
 		roleList();
-		await waitFor(() => expect(screen.getByTestId("subagent-role-worker-choice")).toHaveTextContent("Terra · High · Work (2)"));
+		await waitFor(() => expect(screen.getByTestId("subagent-role-worker-choice")).toHaveTextContent("Terra · High · ChatGPT (OpenAI) (2) · no email or team known · “Work”"));
 		expect(screen.getByTestId("subagent-role-scout-choice")).toHaveTextContent("Not chosen");
 	});
 
