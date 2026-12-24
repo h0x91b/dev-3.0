@@ -813,6 +813,13 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		[persistSettingChange],
 	);
 
+	const handleAgentMessageToastsToggle = useCallback(
+		(enabled: boolean) => {
+			persistSettingChange({ agentMessageToasts: enabled });
+		},
+		[persistSettingChange],
+	);
+
 	const handleAgentEnvDefaultsChange = useCallback(
 		(env: Record<string, string> | undefined) => {
 			persistSettingChange({ agentEnvDefaults: env });
@@ -1153,6 +1160,7 @@ export function useGlobalSettingsController(focus: SettingsPresetFocus) {
 		handleDimInactivePanesToggle,
 		handleTerminalLineLimitToggle,
 		handleFocusModeToggle,
+		handleAgentMessageToastsToggle,
 		handleFreezeDiagnosticsToggle,
 		handleInstallDev3Cli,
 		handleHarnessResponseStyleChange,

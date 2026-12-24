@@ -296,7 +296,8 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 		shellPrompt: typeof d.shellPrompt === "string" && d.shellPrompt ? d.shellPrompt : undefined,
 		shellPromptCustom: typeof d.shellPromptCustom === "string" && d.shellPromptCustom ? d.shellPromptCustom : undefined,
 		focusMode: d.focusMode === true ? true : undefined,
-		// Default-on toggle — only an explicit false is a stored opt-out.
+		// Default-on toggles — only an explicit false is a stored opt-out.
+		agentMessageToasts: d.agentMessageToasts === false ? false : undefined,
 		agentRateLimitTracking: d.agentRateLimitTracking === false ? false : undefined,
 		statusLineShowAccount: d.statusLineShowAccount === true ? true : undefined,
 		statusLineHideUsage: d.statusLineHideUsage === true ? true : undefined,

@@ -39,6 +39,7 @@ describe("settings registry", () => {
 		const notificationEntryIds = [
 			"task-complete-sound",
 			"focus-mode",
+			"agent-message-toasts",
 			"watch-by-default",
 			"browser-notifications",
 			"push-notifications",

@@ -40,6 +40,7 @@ import { postNativeTaskNotification } from "../native-notifications";
 import { outboundNotify } from "../notification-transports";
 import { log, getPushMessage } from "./shared-pure";
 import { isHiddenHarnessTask } from "../harness-visibility";
+import { loadSettingsSync } from "../settings";
 import type { AgentClosedTaskPayload } from "../../shared/agent-closed-task";
 
 const rendererLog = createLogger("renderer");
@@ -250,15 +251,20 @@ export function activeNotificationSuppression(): NotificationSuppressionSource[]
 	return order.filter((source) => notificationSuppressionSources.has(source));
 }
 
+function agentMessageToastsEnabled(): boolean {
+	return loadSettingsSync().agentMessageToasts !== false;
+}
+
 function flushQueuedNotifications(): void {
 	if (isNotificationSuppressed() || queuedTerminalNotifications.length === 0) return;
 
 	const queued = queuedTerminalNotifications.splice(0, queuedTerminalNotifications.length);
+	const showAgentMessages = queued.some((n) => n.kind === "agentMessage") && agentMessageToastsEnabled();
 	for (const notification of queued) {
 		if (notification.kind === "task") {
 			deliverTaskNotification(notification.task, notification.body, notification.projectName, true);
 		} else if (notification.kind === "agentMessage") {
-			getPushMessage()?.("agentMessage", notification.payload);
+			if (showAgentMessages) getPushMessage()?.("agentMessage", notification.payload);
 		} else if (notification.kind === "agentClosedTask") {
 			getPushMessage()?.("agentClosedTask", notification.payload);
 		} else if (notification.kind === "userProfile") {
@@ -340,10 +346,11 @@ export function pushCliToast(payload: TerminalFocusToastPayload): void {
  * Announce that one task's agent typed a message into another task's agent.
  * Dropped (never queued) when EITHER task's project is sensitive on camera: the
  * toast names both sides, so silencing only the receiver would still show the
- * sender's seq and title.
+ * sender's seq and title. Also dropped when the user turned these popups off.
  */
 export function pushAgentMessage(payload: AgentMessagePayload): void {
 	if (isProjectSilenced(payload.projectId) || isProjectSilenced(payload.fromProjectId)) return;
+	if (!agentMessageToastsEnabled()) return;
 	if (isNotificationSuppressed()) {
 		queuedTerminalNotifications.push({ kind: "agentMessage", payload });
 		return;

@@ -101,6 +101,7 @@ function BuiltinNotificationsSection() {
 			onQuestionsSoundToggle={s.handleQuestionsSoundToggle}
 			onReviewSoundToggle={s.handleReviewSoundToggle}
 			onFocusModeToggle={s.handleFocusModeToggle}
+			onAgentMessageToastsToggle={s.handleAgentMessageToastsToggle}
 			onWatchByDefaultToggle={s.handleWatchByDefaultToggle}
 		/>
 	);

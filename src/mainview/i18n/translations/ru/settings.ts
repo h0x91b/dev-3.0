@@ -388,6 +388,8 @@ const settings = {
 	"settings.addExternalApp": "Добавить",
 	"settings.focusMode": "Режим фокуса",
 	"settings.focusModeDesc": "Поставить пинги внимания от агентов на паузу — тосты, бейджи, события просмотра и нативные уведомления появятся после выхода из режима фокуса.",
+	"settings.agentMessageToasts": "Всплывающие сообщения между агентами",
+	"settings.agentMessageToastsDesc": "Показывать уведомление, когда один агент пишет другому. Если выключить, сообщения всё равно доходят до агентов.",
 	"settings.browserNotifications": "Уведомления браузера",
 	"settings.browserNotificationsDesc": "Показывать системные уведомления из этой вкладки браузера (dev3 notify --desktop и обновления отслеживаемых задач). Требуется защищённый контекст (HTTPS-туннель или localhost).",
 	"settings.browserNotificationsEnable": "Включить уведомления браузера",

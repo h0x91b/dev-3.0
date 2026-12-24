@@ -18,6 +18,7 @@ function renderSection(settings: Partial<GlobalSettings> = {}) {
 	const onQuestionsSoundToggle = vi.fn();
 	const onReviewSoundToggle = vi.fn();
 	const onFocusModeToggle = vi.fn();
+	const onAgentMessageToastsToggle = vi.fn();
 	const onWatchByDefaultToggle = vi.fn();
 	render(
 		<I18nProvider>
@@ -28,11 +29,12 @@ function renderSection(settings: Partial<GlobalSettings> = {}) {
 				onQuestionsSoundToggle={onQuestionsSoundToggle}
 				onReviewSoundToggle={onReviewSoundToggle}
 				onFocusModeToggle={onFocusModeToggle}
+				onAgentMessageToastsToggle={onAgentMessageToastsToggle}
 				onWatchByDefaultToggle={onWatchByDefaultToggle}
 			/>
 		</I18nProvider>,
 	);
-	return { onSoundToggle, onQuestionsSoundToggle, onReviewSoundToggle, onFocusModeToggle, onWatchByDefaultToggle };
+	return { onSoundToggle, onQuestionsSoundToggle, onReviewSoundToggle, onFocusModeToggle, onAgentMessageToastsToggle, onWatchByDefaultToggle };
 }
 
 describe("NotificationSettingsSection", () => {
@@ -44,6 +46,7 @@ describe("NotificationSettingsSection", () => {
 		expect(document.querySelector('[data-settings-entry="task-questions-sound"]')).not.toBeNull();
 		expect(document.querySelector('[data-settings-entry="task-review-sound"]')).not.toBeNull();
 		expect(document.querySelector('[data-settings-entry="focus-mode"]')).not.toBeNull();
+		expect(document.querySelector('[data-settings-entry="agent-message-toasts"]')).not.toBeNull();
 		expect(document.querySelector('[data-settings-entry="watch-by-default"]')).not.toBeNull();
 		expect(screen.getByTestId("browser-notification-settings")).toBeInTheDocument();
 	});
@@ -87,5 +90,25 @@ describe("NotificationSettingsSection", () => {
 
 		expect(callbacks.onReviewSoundToggle).toHaveBeenCalledWith(false);
 		expect(callbacks.onQuestionsSoundToggle).not.toHaveBeenCalled();
+	});
+
+	it("shows agent-to-agent message popups on by default and turns them off", async () => {
+		const callbacks = renderSection();
+		const popups = screen.getByRole("switch", { name: "settings.agentMessageToasts" });
+
+		expect(popups).toHaveAttribute("aria-checked", "true");
+		await userEvent.click(popups);
+
+		expect(callbacks.onAgentMessageToastsToggle).toHaveBeenCalledWith(false);
+	});
+
+	it("turns stored-off agent-to-agent message popups back on", async () => {
+		const callbacks = renderSection({ agentMessageToasts: false });
+		const popups = screen.getByRole("switch", { name: "settings.agentMessageToasts" });
+
+		expect(popups).toHaveAttribute("aria-checked", "false");
+		await userEvent.click(popups);
+
+		expect(callbacks.onAgentMessageToastsToggle).toHaveBeenCalledWith(true);
 	});
 });
