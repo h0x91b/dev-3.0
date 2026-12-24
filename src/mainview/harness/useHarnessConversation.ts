@@ -240,8 +240,8 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 			}
 			// A pick saved while this was read is the newer one.
 			if (latestChoice.current && latestChoice.current !== choiceRevision) {
-				const { account, choice } = latestChoice.current;
-				conversation = { ...conversation, composer: { ...conversation.composer, account, choice } };
+				const { account, choice, payment } = latestChoice.current;
+				conversation = { ...conversation, composer: { ...conversation.composer, account, choice, payment } };
 			}
 			// A retry can start while the initial read is pending. Keep the transcript
 			// from that read without replacing the new run, its stats or its deltas.
@@ -321,6 +321,10 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 				// Move open tool tabs to the stored rows without ending the new run.
 				retire(event.runId);
 				void reload(true);
+				return;
+			}
+			if (event.kind === "payment") {
+				void reload();
 				return;
 			}
 			// Questions outlive the turn that asked them: whichever run this names, the list replaces what is shown.
@@ -509,5 +513,7 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 		[projectId, taskId, applyBudgets],
 	);
 
-	return { state, live, tools, ended, liveStats, reload, setMode, setModel, setThinkingLevel, setAccount, setContextBudget };
+	const setComposer = useCallback((composer: HarnessComposerState) => shareChoice({ projectId, taskId, composer }), [projectId, taskId]);
+
+	return { state, live, tools, ended, liveStats, reload, setComposer, setMode, setModel, setThinkingLevel, setAccount, setContextBudget };
 }

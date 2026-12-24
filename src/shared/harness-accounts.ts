@@ -126,6 +126,36 @@ export function isSubscriptionSignIn(provider: string, type: string): boolean {
 export const hasSubscription = (signIns: readonly HarnessSignInKind[] | undefined, provider: string): boolean =>
 	!!signIns?.some((signIn) => signIn.provider === provider && isSubscriptionSignIn(provider, signIn.type));
 
+/** What pays for a request: a subscription, or an API key (pay-as-you-go sign-ins included). */
+export type PaymentKind = "subscription" | "api";
+
+/** What pays on the account now; null when none of its known sign-ins is for `provider`. */
+export function paymentOf(signIns: readonly HarnessSignInKind[] | undefined, provider: string): PaymentKind | null {
+	if (hasSubscription(signIns, provider)) return "subscription";
+	return signIns?.some((signIn) => signIn.provider === provider) ? "api" : null;
+}
+
+/**
+ * What paid when the user chose a chat's account, or what they allowed since. It counts only for that account and
+ * provider: an older dev3 may move the chat and leave this as it was.
+ */
+export interface ChatPayment {
+	accountId: string;
+	/** Absent: the chat was left on the account's default model. */
+	provider?: string;
+	kind: PaymentKind;
+	at: string;
+	/** The user was asked and said no to an API key. */
+	declined?: true;
+}
+
+/** The payment of a choice made now. Null when it cannot be told: no such sign-in, or a default model on an account that has both kinds. */
+export function paymentNow(accountId: string, provider: string | null | undefined, signIns: readonly HarnessSignInKind[] | undefined): ChatPayment | null {
+	const kinds = new Set(provider ? [paymentOf(signIns, provider)] : signIns?.map((signIn) => paymentOf(signIns, signIn.provider)));
+	const [kind] = kinds;
+	return kinds.size === 1 && kind ? { accountId, ...(provider ? { provider } : {}), kind, at: new Date().toISOString() } : null;
+}
+
 /** ChatGPT signs in under both keys and serves the same ids on both; no other pair of providers is known to match. */
 export const providerFamily = (provider: string): string => (provider === "openai-codex" ? "openai" : provider);
 

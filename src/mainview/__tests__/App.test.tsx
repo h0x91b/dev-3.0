@@ -2137,7 +2137,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			expect(api.request.markAgentRequestShown).toHaveBeenCalledTimes(2);
 		});
 
-		it("does not drop an agent's shared image over a dialog on screen: it raises the toast instead", async () => {
+		it("does not drop an agent's shared image over a dialog on screen: its toast comes once the dialog is answered", async () => {
 			await renderApp();
 			await requestLaunch();
 			expect(launchDialog()).toBeInTheDocument();
@@ -2148,8 +2148,13 @@ it("digits follow the order just chosen, before the host has stored it", async (
 				}));
 			});
 			expect(screen.queryByTestId("image-viewer")).toBeNull();
-			expect(await screen.findByRole("button", { name: "#42 · Alpha · Some task — Agent shared an image" })).toBeInTheDocument();
+			const sharedToast = { name: "#42 · Alpha · Some task — Agent shared an image" };
+			expect(screen.queryByRole("button", sharedToast)).toBeNull();
 			expect(launchDialog()).toBeInTheDocument();
+
+			await userEvent.click(within(launchDialog()!).getByRole("button", { name: /decline/i }));
+			await waitFor(() => expect(launchDialog()).toBeNull());
+			expect(await screen.findByRole("button", sharedToast)).toBeInTheDocument();
 		});
 	});
 
@@ -3322,6 +3327,22 @@ it("digits follow the order just chosen, before the host has stored it", async (
 				// A question that never rang here, then the one that did.
 				window.dispatchEvent(new CustomEvent("rpc:cliAttention", { detail: { taskId: "t-overflow", reason: "The agent asks: Which port?", withdraw: true } }));
 				window.dispatchEvent(new CustomEvent("rpc:cliAttention", { detail: { taskId: "t-overflow", reason: "The agent asks: Which database?", withdraw: true } }));
+			});
+			await waitFor(() => expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-count", "1"));
+			expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-reasons", JSON.stringify(["CI failed"]));
+		});
+
+		it("takes an early questions badge back when its card never got to wait", async () => {
+			vi.mocked(api.request.getProjects).mockResolvedValue(oneProject);
+			vi.mocked(api.request.getLastRoute).mockResolvedValue({ route: JSON.stringify({ screen: "project", projectId: "p1" }) });
+			await renderApp();
+			act(() => {
+				window.dispatchEvent(new CustomEvent("rpc:cliAttention", { detail: { taskId: "t-overflow", projectId: "p1", reason: "CI failed" } }));
+				window.dispatchEvent(new CustomEvent("rpc:cliAttention", { detail: { taskId: "t-overflow", projectId: "p1", reason: "", kind: "questions", beforeMoveOf: null } }));
+			});
+			await waitFor(() => expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-count", "2"));
+			act(() => {
+				window.dispatchEvent(new CustomEvent("rpc:cliAttention", { detail: { taskId: "t-overflow", reason: "", kind: "questions", withdraw: true } }));
 			});
 			await waitFor(() => expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-count", "1"));
 			expect(screen.getByTestId("project-screen")).toHaveAttribute("data-bell-reasons", JSON.stringify(["CI failed"]));

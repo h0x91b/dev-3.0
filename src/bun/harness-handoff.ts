@@ -2,12 +2,14 @@ import { randomUUID } from "node:crypto";
 import { dev3DefaultModel } from "../shared/agent-live-models";
 import { parseDev3ConfigId } from "../shared/dev3-agent";
 import { harnessConversationKey, type HarnessChat } from "../shared/harness-chats";
+import { paymentOf } from "../shared/harness-accounts";
 import { harnessTaskDataDir } from "../shared/project-storage";
 import { chatWorkKey } from "../shared/restart-wait";
 import type { Project, Task } from "../shared/types";
 import { prepareTaskHandoff } from "./conversation-handoff";
 import { handoffSourceEntry } from "./handoff-takeover";
-import { harnessAccount, harnessAccountDefaultModel } from "./harness/accounts";
+import { harnessAccount, harnessAccountDefaultModel, harnessComposerAccounts } from "./harness/accounts";
+import { chosenPayment } from "./harness/chat-payment";
 import { harnessSessionId } from "./harness/ledger";
 import { harnessAccountWorker } from "./harness/runner";
 import { isOwnHarnessEnabled } from "./harness-visibility";
@@ -15,7 +17,7 @@ import { DEV3_HOME } from "./paths";
 import { type RestartGate, restartGate } from "./restart-gate";
 import { taskSessionIds } from "./task-sessions";
 
-type HandoffFailure = "source" | "account" | "model" | "summary" | "cancelled";
+type HandoffFailure = "source" | "account" | "payment" | "model" | "summary" | "cancelled";
 type HandoffResult = { state: "ready" | "partial"; summary: string } | { state: "failed"; error: HandoffFailure };
 
 /**
@@ -66,6 +68,11 @@ async function prepareHeld(project: Project, task: Task, chat: HarnessChat, sour
 		);
 		if (cancelled()) return { state: "failed", error: "cancelled" };
 		if (!model) return { state: "failed", error: stage };
+		// The chat asks about an API key only once it can run: until then nothing of it goes to one it was not given.
+		const signIns = (await harnessComposerAccounts()).accounts.find((item) => item.id === chat.accountId)?.signIns;
+		const paying = paymentOf(signIns, model.provider);
+		const route = { accountId: chat.accountId, provider: model.provider };
+		if (paying === "api" && chosenPayment(chat.harnessPayment, [], route).kind === "subscription") return { state: "failed", error: "payment" };
 
 		stage = "summary";
 		const taskId = harnessConversationKey(task.id, chat.id);
@@ -81,6 +88,7 @@ async function prepareHeld(project: Project, task: Task, chat: HarnessChat, sour
 				sessionId: harnessSessionId(taskId),
 				model: { provider: model.provider, id: model.id },
 				summarizeHandoff: true,
+				...(paying === "subscription" ? { keepSubscription: true as const } : {}),
 				prompt: handoff.text,
 				taskEnv: {},
 				foreignCode: !!task.foreignCode,

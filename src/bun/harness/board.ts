@@ -7,7 +7,7 @@ import { getAgentHookTargetStatus } from "../../shared/agent-hooks";
 import { ACTIVE_STATUSES, type TaskStatus } from "../../shared/types";
 import { approvalSummary } from "./approvals";
 import { questionState } from "./questions";
-import { type LedgerRecord, pendingApproval, readLedger, latestRun, lastRunInterrupted } from "./ledger";
+import { currentConversation, type LedgerRecord, pendingApproval, readLedger, latestRun, lastRunInterrupted } from "./ledger";
 import { runLockLive } from "./lock";
 import { liveSubagents } from "./subagent-state";
 import { HARNESS_LOCK_TAKEN_OVER } from "./run-turn";
@@ -24,6 +24,8 @@ export type HarnessTurnChange =
 	| { kind: "started"; open?: string[]; waits?: true }
 	/** Subagents wait until the user says who does `roles`. */
 	| { kind: "setup"; roles: string[] }
+	/** Nothing was sent: an API key would pay for a chat the user gave to a subscription. */
+	| { kind: "payment" }
 	/** The running turn asked the user a question; it goes on, or waits for the answer. */
 	| { kind: "asked"; question: string }
 	/** The running turn asks the user before a call that can change things (H4b-2b); `started` again once answered. */
@@ -31,8 +33,11 @@ export type HarnessTurnChange =
 	| { kind: "ended"; outcome: HarnessTurnOutcome; stopCause?: HarnessStopCause; error?: string; failure?: HarnessProviderFailure; open?: string[]; approval?: string; children?: true; waits?: true }
 	/** `question` was answered, dismissed or withdrawn; `approval`: a batch still waits for the user's decision. */
 	| { kind: "question-closed"; question: string; open?: string[]; approval?: string; running?: true; waits?: true }
-	/** No turn runs: what the ledger says about the last one. */
-	| { kind: "idle"; interrupted: boolean; everRan: boolean; open?: string[]; approval?: string };
+	/**
+	 * No turn runs: what the ledger says about the last one. `failed`: why it needs the user.
+	 * `missed`: the card never heard of that turn, so it may be wrong outside Agent is Working too.
+	 */
+	| { kind: "idle"; interrupted: boolean; everRan: boolean; open?: string[]; approval?: string; failed?: string; missed?: true };
 
 export interface HarnessBoardMove {
 	status: TaskStatus;
@@ -99,6 +104,7 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 	if (!ACTIVE_STATUSES.includes(status)) return null;
 	if (change.kind === "asked") return { status: "user-questions", attention: questionReason(change.question) };
 	if (change.kind === "setup") return { status: "user-questions", attention: `Choose who does the ${change.roles.join(" and ")} subagents` };
+	if (change.kind === "payment") return { status: "user-questions", attention: "Nothing was sent: an API key would now pay for this chat. Choose whether to use it" };
 	if (change.kind === "started") {
 		if (change.open?.length || change.waits) return { status: "user-questions" };
 		const target = getAgentHookTargetStatus("UserPromptSubmit", status, HARNESS_STOP_TARGET);
@@ -123,8 +129,13 @@ export function harnessBoardMove(change: HarnessTurnChange, status: TaskStatus):
 		if (status !== "user-questions" || change.approval || change.open?.length || change.waits) return null;
 		return { status: change.running ? "in-progress" : HARNESS_STOP_TARGET };
 	}
-	// Only a card that claims a turn is running can be wrong about it.
-	if (status !== "in-progress") return null;
+	// Only a card that claims a turn is running can be wrong about it, or one that missed the turn.
+	if (status !== "in-progress") {
+		const target = change.missed && status !== "review-by-ai" ? harnessBoardMove({ ...change, missed: undefined }, "in-progress") : null;
+		// Already there: the user was told before dev3 went, or at an earlier start.
+		return target?.status === status ? null : target;
+	}
+	if (change.failed) return { status: "user-questions", attention: change.failed };
 	if (change.interrupted) return { status: "user-questions", attention: "dev3 stopped during the harness turn: send a message to go on" };
 	if (change.approval) return { status: "user-questions", attention: approvalReason(change.approval) };
 	// dev3 died after the turn recorded its question and before the card moved (review 2576 N3).
@@ -142,11 +153,22 @@ export function harnessIdleState(dir: string, read: (dir: string) => LedgerRecor
 	if (latestRun(records)?.planned || runLockLive(dir) || liveSubagents(records).length) return null;
 	const open = questionState(records).open.map((each) => each.question);
 	const approval = approvalSummary(pendingApproval(records)?.calls);
+	const end = latestRun(records)?.end;
+	const failed = end && harnessTurnFailure({ kind: "ended", outcome: end.outcome, stopCause: end.stopCause, error: end.error, failure: end.failure });
 	return {
 		kind: "idle",
 		interrupted: lastRunInterrupted(records),
 		everRan: records.some((record) => record.type === "run-start"),
+		...(failed ? { failed } : {}),
 		...(open.length ? { open } : {}),
 		...(approval ? { approval } : {}),
 	};
+}
+
+/** Whether a turn began, or a question closed, after the card last moved: either one moves a card. */
+export function turnNewerThanCard(dir: string, movedAt: string | undefined): boolean {
+	if (!movedAt) return false;
+	const moved = Date.parse(movedAt);
+	return currentConversation(readLedger(dir)).some((record) =>
+		(record.type === "run-start" || record.type === "question-answered" || record.type === "question-closed") && Date.parse(record.at) > moved);
 }

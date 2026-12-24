@@ -144,6 +144,12 @@ describe("attention badges across restarts", () => {
 		expect(run().bellCounts.get("t1")).toBe(1);
 	});
 
+	it("reconcile drops a questions badge whose card dev3 never got to move before it stopped", () => {
+		run(({ result }) => act(() => result.current[1]({ type: "addBell", taskId: "t2", reason: WAITING, source: "question", beforeMoveOf: null })));
+		const state = reconcile([task("t1", "user-questions"), task("t2", "in-progress")]);
+		expect(state.bellCounts.has("t2")).toBe(false);
+	});
+
 	it("reconcile keeps the maps of a task still waiting", () => {
 		run(({ result }) => {
 			const before = result.current[0];

@@ -1,3 +1,4 @@
+import { paymentNow } from "../../shared/harness-accounts";
 import { randomUUID } from "node:crypto";
 import { agentPromptMayHaveLanded } from "../../shared/agent-prompt-delivery";
 import { coordinatorDev3Config } from "../../shared/coordinator-launch";
@@ -146,6 +147,7 @@ async function addHarnessChat(params: AddChat) {
 		if (!configId || !parseDev3ConfigId(configId)) throw new Error("Select a dev3 mode.");
 		const chat: HarnessChat = {
 			id, configId, ...(foreignBypassFor(configId, current.foreignCode) ? { foreignBypass: true } : {}), accountId: account.id, accountLabel: account.label,
+			harnessPayment: paymentNow(account.id, parseDev3ConfigId(configId)?.model?.provider, account.signIns),
 			harnessThinkingLevel: params.thinkingLevel ?? null,
 			...(params.handoff ? { handoff: { state: "preparing", ownerPid: process.pid, startedAt: new Date().toISOString() } } : {}),
 		};

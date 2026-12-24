@@ -13,6 +13,8 @@ export interface HarnessChat {
 	accountId: string;
 	accountLabel: string;
 	harnessThinkingLevel?: string | null;
+	/** What paid when its account was chosen (see `Task.harnessPayment`). */
+	harnessPayment?: import("./harness-accounts").ChatPayment | null;
 	/** Started in Bypass, or picked, on someone else's code (see `Task.foreignBypass`). */
 	foreignBypass?: boolean;
 	/** This chat's own token limits, over the ones every chat shares. */

@@ -136,8 +136,8 @@ interface Session {
 	_persist(entry: Entry): void;
 }
 
-/** Gives an opened session its images back, and keeps every later one out of its file. */
-export function keepImagesBeside(manager: unknown, dir: string): void {
+/** Gives an opened session its images back, and keeps every later one out of its file; once `ended`, nothing goes in. */
+export function keepImagesBeside(manager: unknown, dir: string, ended: () => boolean = () => false): void {
 	const session = manager as Session;
 	if (!Array.isArray(session.fileEntries) || !(session.byId instanceof Map) || typeof session._persist !== "function") throw new Error("This pi build cannot keep a chat's images in files");
 	session.fileEntries.forEach((entry, index) => {
@@ -148,6 +148,7 @@ export function keepImagesBeside(manager: unknown, dir: string): void {
 	});
 	const persist = session._persist;
 	session._persist = function (this: Session, entry) {
+		if (ended()) return;
 		// The first write of a new session takes every entry so far, not only this one.
 		const whole = this.fileEntries;
 		if (!(this as unknown as { flushed: boolean }).flushed) this.fileEntries = whole.map((each) => storedForm(dir, each));
@@ -176,7 +177,7 @@ function writeAll(fd: number, bytes: Buffer): void {
  * keeps its bytes. The new file replaces the old one in one rename, so a crash or a full disk leaves the old one
  * whole. Hold the task's run lock, and call it before anything is appended. Returns whether the file changed.
  */
-export async function slimStoredSession(manager: unknown, dir: string): Promise<boolean> {
+export async function slimStoredSession(manager: unknown, dir: string, ended: () => boolean = () => false): Promise<boolean> {
 	const session = manager as Session & { getSessionFile(): string | undefined };
 	const file = session.getSessionFile();
 	if (!file) return false;
@@ -219,6 +220,7 @@ export async function slimStoredSession(manager: unknown, dir: string): Promise<
 		} finally {
 			closeSync(fd);
 		}
+		if (ended()) throw new Error("The turn was ended");
 		if (statSync(file).size !== old.length) throw new Error("The session grew while it was rewritten");
 		renameSync(temp, file);
 		return true;

@@ -5,7 +5,7 @@ import { contextSummary, fullAt, liveContext } from "../harness/ComposerUsageMet
 import { formatTokens } from "../harness/composer-commands";
 import { HarnessIcon } from "../harness/HarnessIcon";
 import { useNextHarnessModel } from "../harness/model-lists";
-import { openContextLimits } from "../harness/open-context-limits";
+import { openContextLimits } from "../harness/open-composer-menu";
 import { useHarnessSkills } from "../harness/skill-list";
 import { useHarnessUsage } from "../harness/usage-live";
 import { HARNESS_EVENT, runningRunIdOf, useHarnessConversation } from "../harness/useHarnessConversation";

@@ -26,6 +26,8 @@ export interface LaunchVariant {
 	bedrockProfile?: string | null;
 	/** dev3's own harness only, saved as `Task.harnessThinkingLevel`: `undefined` keeps the task's; `null` → Default. */
 	harnessThinkingLevel?: HarnessThinkingLevel | null;
+	/** Host-written on a launch that waits: what paid when its account was picked. `null`: not known; absent: picked now. */
+	harnessPayment?: import("../harness-accounts").ChatPayment | null;
 }
 
 /**

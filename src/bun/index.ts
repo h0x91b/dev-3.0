@@ -37,7 +37,7 @@ import { configureHarnessRuntime } from "./harness/runner";
 import { applySavedTmuxPanePreferences } from "./tmux/config";
 import { telemetryBootstrapScript } from "./analytics-identity";
 import { shouldAutoOpenDevTools } from "./devtools-auto-open";
-import { armQuitDialogWatchdog, installSignalQuitConfirmation, isQuitConfirmed, isUpdateRelaunch, markQuitConfirmed, markQuitDialogPending, quitDialogAckTimeoutMs } from "./quit-manager";
+import { armQuitDialogWatchdog, holdQuitForCardMoves, installSignalQuitConfirmation, isQuitConfirmed, isUpdateRelaunch, markQuitConfirmed, markQuitDialogPending, quitDialogAckTimeoutMs } from "./quit-manager";
 import { installSignalQuitWatch } from "./signal-quit-watch";
 import { initNativeNotifications } from "./native-notifications";
 import { adoptNativeWindowsMenu } from "./native-window-menu";
@@ -80,6 +80,8 @@ import { buildApplicationMenu, getMenuContext, MENU_ACTIONS, onMenuContextChange
 import { openLogsDirectory } from "./menu-actions";
 import { disableAppNap } from "./app-nap";
 import { startLoopMonitor } from "./loop-monitor";
+import { bindThreadScheduling, raiseAppThread } from "./thread-scheduling";
+import { configureAgentUsageWorker } from "./agent-usage-scan-runner";
 import { configureHandoffWorker } from "./conversation-handoff-runner";
 import { configureHistorySearchWorker } from "./harness/history-search";
 import { configureClonefileWorker } from "./cow-clone";
@@ -166,6 +168,10 @@ if (shouldTryLaunchHandoff({ platform: process.platform, env: process.env })) {
 		setRunningPeerNotice(handoff.conflicts);
 	}
 }
+
+// ── macOS: this thread answers every click, key and terminal, so it must not wait behind agents' work ──
+const threadScheduling = await bindThreadScheduling(process.platform);
+raiseAppThread(threadScheduling);
 
 // After the handoff: a relaunch that exits there must not add a crash file or prune a real crashed run's.
 await redirectHostStderr({ appBuild: LAUNCH_BUILD });
@@ -473,6 +479,7 @@ configureClipboardImageWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "clip
 configureWorktreeCleanupWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "worktree-cleanup-worker.js"));
 configureHarnessRuntime(resolve(PATHS.VIEWS_FOLDER, ".."));
 configureHistorySearchWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "harness-search-worker.js"));
+configureAgentUsageWorker(resolve(PATHS.VIEWS_FOLDER, "..", "workers", "agent-usage-worker.js"));
 configureFreezeDiagnostics({
 	workerPath: resolve(PATHS.VIEWS_FOLDER, "..", "freeze-diagnostics", "worker.ts"),
 	version: APP_VERSION, build: lastBuildTime,
@@ -688,7 +695,7 @@ void disableAppNap();
 // Diagnostic: log whenever the Bun event loop is blocked for >500ms.
 // Silent during normal operation — only fires on stalls (e.g. accidental
 // sync I/O, GC pauses, runaway regex).
-startLoopMonitor();
+startLoopMonitor(threadScheduling);
 
 // The renderer half of the same idea: a wedged window cannot report itself, so we
 // judge the silence between its heartbeats from here. See renderer-watchdog.ts.
@@ -942,8 +949,16 @@ Electrobun.events.on("before-quit", (e: { response?: { allow: boolean } }) => {
 		log.info("Quit requested by a signal - skipping the confirmation dialog", { signal });
 		markQuitConfirmed();
 	}
-	if (isQuitConfirmed()) {
+	const quitNow = () => {
+		if (holdQuitForCardMoves(() => Utils.quit())) {
+			log.info("Quit waits for card moves that have not landed yet");
+			e.response = { allow: false };
+			return;
+		}
 		runGlobalQuitCleanup();
+	};
+	if (isQuitConfirmed()) {
+		quitNow();
 		return;
 	}
 	let skip = false;
@@ -953,7 +968,7 @@ Electrobun.events.on("before-quit", (e: { response?: { allow: boolean } }) => {
 		log.warn("Failed to read skipQuitDialog setting", { error: String(err) });
 	}
 	if (skip) {
-		runGlobalQuitCleanup();
+		quitNow();
 		return;
 	}
 

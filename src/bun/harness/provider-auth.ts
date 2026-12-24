@@ -9,6 +9,7 @@
 import type { AssistantMessage, AssistantMessageEvent, AssistantMessageEventStream, SimpleStreamOptions } from "@earendil-works/pi-ai";
 import { type HarnessProviderFailure, readProviderFailure } from "../../shared/harness-provider-failure";
 import { chatgptAccountId } from "./chatgpt-catalog";
+import { type Renewals, renewalsOf } from "./renewal-lineage";
 import { retryAfterMs } from "./retry";
 import type { PiModule } from "./turn";
 
@@ -19,12 +20,12 @@ type Pi = Pick<PiModule, "refreshStoredOAuthCredential" | "resetOpenAICodexWebSo
 
 /** What one worker remembers about its account's sign-ins, across turns and model listings. Never leaves the worker. */
 export interface ProviderAuthState {
+	/** The account's token renewals, by this worker and every other one. */
+	renewals: Renewals;
 	/** By provider, the refresh token its sign-in service refused: asking again cannot help. */
 	refused: Map<string, string>;
-	/** Rejected access token → the one dev3 renewed it to, so a turn that raced the renewal knows it is the same sign-in. */
-	renewed: Map<string, string>;
 }
-export const providerAuthState = (): ProviderAuthState => ({ refused: new Map(), renewed: new Map() });
+export const providerAuthState = (agentDir: string): ProviderAuthState => ({ renewals: renewalsOf(agentDir), refused: new Map() });
 
 export type Renewal =
 	/** `by`: this call renewed it, or the store already held a newer token of the same sign-in. */
@@ -33,7 +34,6 @@ export type Renewal =
 
 /** pi renews a token with less than this left before it sends anything. */
 const EXPIRY_MARGIN_MS = 5 * 60_000;
-const MAX_RENEWED = 50;
 const DIAGNOSTIC = "dev3_provider_failure";
 const CODEX_API = "openai-codex-responses";
 const MAX_ERROR_BODY_CHARS = 64 * 1024;
@@ -57,10 +57,7 @@ const subject = (token: string): string | null => {
 
 /** Whether two access tokens are one sign-in: dev3 renewed one to the other, or both name the same account and user. */
 function sameSignIn(state: ProviderAuthState, before: string, after: string): boolean {
-	for (let token: string | undefined = before, i = 0; token && i <= MAX_RENEWED; i++) {
-		if (token === after) return true;
-		token = state.renewed.get(token);
-	}
+	if (before === after || state.renewals.led(before, after)) return true;
 	const [a, b] = [chatgptAccountId(before), chatgptAccountId(after)];
 	return a !== null && a === b && subject(before) === subject(after);
 }
@@ -81,9 +78,16 @@ export async function renewSignIn(pi: Pi, runtime: Runtime, state: ProviderAuthS
 	let by = "store" as "refresh" | "store";
 	if (stored.access === rejected) {
 		let spent = stored.refresh;
+		const noting: typeof oauth = Object.assign(Object.create(oauth), {
+			refresh: async (...args: Parameters<typeof oauth.refresh>) => {
+				const next = await oauth.refresh(...args);
+				state.renewals.note(args[0].access, next.access);
+				return next;
+			},
+		});
 		if (state.refused.get(provider) === spent) return { ok: false, why: "refused" };
 		try {
-			stored = await pi.refreshStoredOAuthCredential(store(runtime), provider, oauth, (current) => {
+			stored = await pi.refreshStoredOAuthCredential(store(runtime), provider, noting, (current) => {
 				if (current.access !== rejected) return false;
 				by = "refresh";
 				spent = current.refresh;
@@ -97,10 +101,6 @@ export async function renewSignIn(pi: Pi, runtime: Runtime, state: ProviderAuthS
 		if (!stored) return { ok: false, why: "changed" };
 		// A service that hands the same token back has nothing newer to try.
 		if (stored.access === rejected) return { ok: false, why: "refused" };
-		if (by === "refresh") {
-			state.renewed.set(rejected, stored.access);
-			if (state.renewed.size > MAX_RENEWED) state.renewed.delete(state.renewed.keys().next().value as string);
-		}
 	}
 	return sameSignIn(state, rejected, stored.access) ? { ok: true, by, credential: stored } : { ok: false, why: "changed" };
 }

@@ -704,6 +704,8 @@ export default function TaskArtifactViewer({ artifacts: sharedArtifacts, initial
 				data-fullscreen={fullscreen ? "true" : "false"}
 				data-presentation={offscreen ? "offscreen" : dock ? "docked" : "popup"}
 				data-tour-anchor="task.artifact"
+				// Docked, it sits beside a live terminal for hours: only working in it holds toasts.
+				data-holds-toasts={modal ? "" : "focused"}
 				aria-label={t("artifactViewer.regionLabel")}
 				tabIndex={-1}
 				onClick={(event) => event.stopPropagation()}

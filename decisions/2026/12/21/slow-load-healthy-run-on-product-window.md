@@ -1,5 +1,7 @@
 # Run the healthy slow-load contract case under the product's load window
 
+> Superseded in part on 2026-12-24 by `decisions/2026/12/24/harness-worker-silence-limit.md`: the healthy worker runs with `{ heartbeatCheckMs: 2_000, silenceLimitMs: 4_000 }`, which keeps the two-check limit outside a load that the product no longer has.
+
 ## Context
 After `decisions/2026/12/20/harness-contract-watchdog-gating.md`, the healthy half of the `slow-load` scenario in `harness-contract.test.ts` still failed on CI. It failed in three Build attempts on two heads that contain that fix (2026-12-20, 22:05–22:24 UTC), every time with `silent for 12000 ms while loading code`. Vitest retries cannot help: every scenario result is computed once in `beforeAll`, and CI printed four identical FAIL lines from one run.
 

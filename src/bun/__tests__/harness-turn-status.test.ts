@@ -6,9 +6,9 @@ import { harnessTaskDataDir } from "../../shared/project-storage";
 import type { Task, TaskStatus } from "../../shared/types";
 
 vi.mock("electrobun/bun", () => ({ Utils: {}, PATHS: {}, Updater: {}, BrowserWindow: class {}, default: {} }));
-vi.mock("../data", () => ({ getProject: vi.fn(), getTask: vi.fn() }));
-vi.mock("../rpc-handlers", () => ({ moveTask: vi.fn() }));
-vi.mock("../turn-attention", () => ({ raiseTurnAttention: vi.fn(), withdrawTurnAttention: vi.fn() }));
+vi.mock("../data", () => ({ getProject: vi.fn(), getTask: vi.fn(), updateTaskWith: vi.fn() }));
+vi.mock("../rpc-handlers", () => ({ moveTaskIf: vi.fn() }));
+vi.mock("../turn-attention", () => ({ raiseTurnAttention: vi.fn(async () => {}), withdrawTurnAttention: vi.fn() }));
 vi.mock("../task-activity", () => ({ recordTaskActivity: vi.fn() }));
 vi.mock("../rpc-handlers/harness-conversation", () => ({ drainHarnessInbox: vi.fn(async () => undefined) }));
 
@@ -18,7 +18,7 @@ import { LOCK_FILE } from "../harness/lock";
 import { applyHarnessTurnChange, reconcileHarnessTask, recoverHarnessTask } from "../harness-turn-status";
 import { drainHarnessInbox } from "../rpc-handlers/harness-conversation";
 import { setOwnHarnessEnabled } from "../harness-visibility";
-import { moveTask } from "../rpc-handlers";
+import { moveTaskIf } from "../rpc-handlers";
 import { onAgentTurnEnded } from "../turn-end-feed";
 import { raiseTurnAttention, withdrawTurnAttention } from "../turn-attention";
 
@@ -37,7 +37,8 @@ beforeEach(() => {
 	withStatus("user-questions");
 	vi.mocked(data.getProject).mockResolvedValue(project as never);
 	vi.mocked(data.getTask).mockImplementation(async () => task);
-	vi.mocked(moveTask).mockImplementation(async ({ newStatus, keepCustomColumn }) => {
+	vi.mocked(moveTaskIf).mockImplementation(async ({ newStatus, keepCustomColumn }, guard) => {
+		if (!guard(task)) return task;
 		if (!newStatus) throw new Error("a status move only");
 		task = { ...task, status: newStatus, customColumnId: keepCustomColumn ? task.customColumnId : null };
 		return task;
@@ -56,7 +57,8 @@ describe("applyHarnessTurnChange", () => {
 		expect(seen).toEqual([]);
 		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "settled" });
 		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "settled" });
-		vi.mocked(data.getTask).mockRejectedValueOnce(new Error("gone"));
+		vi.mocked(data.getTask).mockRejectedValueOnce(new Error("Task not found: t1"));
+		vi.mocked(data.updateTaskWith).mockRejectedValueOnce(new Error("Task not found: t1"));
 		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "settled" });
 		off();
 		expect(seen).toEqual(["review-by-user", "review-by-user", "review-by-user"]);
@@ -73,8 +75,8 @@ describe("applyHarnessTurnChange", () => {
 		expect(task.status).toBe("in-progress");
 		await applyHarnessTurnChange({ ...ids, taskId: "t1_chat_b" }, { kind: "ended", outcome: "settled" });
 		expect(task.status).toBe("review-by-user");
-		expect(moveTask).toHaveBeenCalledTimes(2);
-		expect(moveTask).toHaveBeenLastCalledWith(expect.objectContaining({ taskId: "t1" }));
+		expect(moveTaskIf).toHaveBeenCalledTimes(2);
+		expect(moveTaskIf).toHaveBeenLastCalledWith(expect.objectContaining({ taskId: "t1" }), expect.any(Function));
 	});
 
 	it("takes back only the closed question's badge, whatever the card does, and no other turn's", async () => {
@@ -102,14 +104,14 @@ describe("applyHarnessTurnChange", () => {
 
 	it("moves the card to Agent is Working on start, guarded by the status it read, with no questions badge", async () => {
 		await applyHarnessTurnChange(ids, { kind: "started" });
-		expect(moveTask).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", newStatus: "in-progress", keepCustomColumn: false, ifStatus: "user-questions", skipQuestionsBadge: true });
+		expect(moveTaskIf).toHaveBeenCalledWith({ taskId: "t1", projectId: "p1", newStatus: "in-progress", keepCustomColumn: false, ifStatus: "user-questions", skipQuestionsBadge: true }, expect.any(Function));
 		expect(raiseTurnAttention).not.toHaveBeenCalled();
 	});
 
 	it("sends a cleanly ended turn to Your Review, even with Automatic AI Review on (decision A)", async () => {
 		withStatus("in-progress");
 		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "settled" });
-		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "review-by-user", ifStatus: "in-progress" }));
+		expect(moveTaskIf).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "review-by-user", ifStatus: "in-progress" }), expect.any(Function));
 		expect(raiseTurnAttention).not.toHaveBeenCalled();
 	});
 
@@ -124,21 +126,22 @@ describe("applyHarnessTurnChange", () => {
 	it("parks a failed turn in Has Questions and raises attention with the reason", async () => {
 		withStatus("in-progress");
 		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "interrupted", stopCause: "wall-deadline" });
-		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions" }));
-		expect(raiseTurnAttention).toHaveBeenCalledWith(project, expect.objectContaining({ status: "user-questions" }), expect.stringMatching(/time limit/));
+		expect(moveTaskIf).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions" }), expect.any(Function));
+		expect(raiseTurnAttention).toHaveBeenCalledWith(project, expect.objectContaining({ id: "t1" }), expect.stringMatching(/time limit/));
 	});
 
 	it("raises attention without a move when the card already sits in Has Questions", async () => {
 		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "error", error: "boom" });
-		expect(moveTask).not.toHaveBeenCalled();
+		expect(moveTaskIf).not.toHaveBeenCalled();
 		expect(raiseTurnAttention).toHaveBeenCalledWith(project, task, "The harness turn failed: boom");
 	});
 
-	it("does not raise attention when the card moved elsewhere meanwhile and the guarded move was refused", async () => {
+	it("tells the user of a failure once, even when the card moved elsewhere before its own move", async () => {
 		withStatus("in-progress");
-		vi.mocked(moveTask).mockImplementation(async () => ({ ...task, status: "completed" }) as Task);
+		vi.mocked(moveTaskIf).mockImplementation(async () => (task = { ...task, status: "completed" } as Task));
 		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "error" });
-		expect(raiseTurnAttention).not.toHaveBeenCalled();
+		expect(raiseTurnAttention).toHaveBeenCalledTimes(1);
+		expect(task.status).toBe("completed");
 	});
 
 	it("leaves a terminal task and a closed card alone", async () => {
@@ -146,25 +149,36 @@ describe("applyHarnessTurnChange", () => {
 		await applyHarnessTurnChange(ids, { kind: "ended", outcome: "error" });
 		withStatus("completed");
 		await applyHarnessTurnChange(ids, { kind: "started" });
-		expect(moveTask).not.toHaveBeenCalled();
+		expect(moveTaskIf).not.toHaveBeenCalled();
 		expect(raiseTurnAttention).not.toHaveBeenCalled();
 	});
 
-	it("swallows a failed move instead of rejecting into the turn", async () => {
+	it("applies the change once an unreadable project list can be read again", async () => {
 		vi.mocked(data.getProject).mockRejectedValueOnce(new Error("projects.json unreadable"));
 		await expect(applyHarnessTurnChange(ids, { kind: "started" })).resolves.toBeUndefined();
+		expect(task.status).toBe("in-progress");
 	});
 });
 
 describe("reconcileHarnessTask", () => {
 	const dir = () => harnessTaskDataDir(dev3Home, project, "t1");
 
+	it("sends a card whose failed end never landed to Has Questions, with why", async () => {
+		withStatus("in-progress");
+		mkdirSync(dir(), { recursive: true });
+		appendLedger(dir(), { type: "run-start", runId: "r1", at: "x", pid: 1, instance: "gone" });
+		appendLedger(dir(), { type: "run-end", runId: "r1", at: "x", outcome: "error", error: "boom", piVersion: "1.7.0" });
+		await reconcileHarnessTask(ids, dev3Home);
+		expect(task.status).toBe("user-questions");
+		expect(raiseTurnAttention).toHaveBeenCalledWith(project, expect.anything(), "The harness turn failed: boom");
+	});
+
 	it("parks a card dev3 left in Agent is Working mid-turn, with attention", async () => {
 		withStatus("in-progress");
 		mkdirSync(dir(), { recursive: true });
 		appendLedger(dir(), { type: "run-start", runId: "r1", at: "x", pid: 1, instance: "gone" });
 		await reconcileHarnessTask(ids, dev3Home);
-		expect(moveTask).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions", ifStatus: "in-progress" }));
+		expect(moveTaskIf).toHaveBeenCalledWith(expect.objectContaining({ newStatus: "user-questions", ifStatus: "in-progress" }), expect.any(Function));
 		expect(raiseTurnAttention).toHaveBeenCalledWith(project, expect.anything(), expect.stringMatching(/dev3 stopped/));
 	});
 
@@ -172,12 +186,12 @@ describe("reconcileHarnessTask", () => {
 		withStatus("in-progress");
 		mkdirSync(dir(), { recursive: true });
 		await reconcileHarnessTask(ids, dev3Home);
-		expect(moveTask).toHaveBeenLastCalledWith(expect.objectContaining({ newStatus: "user-questions" }));
+		expect(moveTaskIf).toHaveBeenLastCalledWith(expect.objectContaining({ newStatus: "user-questions" }), expect.any(Function));
 		withStatus("in-progress");
 		appendLedger(dir(), { type: "run-start", runId: "r1", at: "x", pid: 1, instance: "gone" });
 		appendLedger(dir(), { type: "run-end", runId: "r1", at: "x", outcome: "settled", piVersion: "1.7.0" });
 		await reconcileHarnessTask(ids, dev3Home);
-		expect(moveTask).toHaveBeenLastCalledWith(expect.objectContaining({ newStatus: "review-by-user" }));
+		expect(moveTaskIf).toHaveBeenLastCalledWith(expect.objectContaining({ newStatus: "review-by-user" }), expect.any(Function));
 		expect(raiseTurnAttention).not.toHaveBeenCalled();
 	});
 
@@ -193,22 +207,41 @@ describe("reconcileHarnessTask", () => {
 		withStatus("in-progress");
 		writeFileSync(join(dir(), LOCK_FILE), JSON.stringify({ pid: process.ppid, instance: "another-dev3", runId: "r1", startedAt: "x" }));
 		await reconcileHarnessTask(ids, dev3Home);
-		expect(moveTask).not.toHaveBeenCalled();
+		expect(moveTaskIf).not.toHaveBeenCalled();
 	});
 });
 
 describe("recoverHarnessTask", () => {
-	it("puts the card right first, then sends what dev3 left queued (H4a-2)", async () => {
+	it("puts the card right and sends what dev3 left queued (H4a-2)", async () => {
 		withStatus("in-progress");
 		const order: string[] = [];
-		vi.mocked(moveTask).mockImplementationOnce(async ({ newStatus }) => {
+		vi.mocked(moveTaskIf).mockImplementationOnce(async ({ newStatus }) => {
 			order.push("reconcile");
 			return { ...task, status: newStatus } as Task;
 		});
 		vi.mocked(drainHarnessInbox).mockImplementationOnce(async () => void order.push("drain"));
 		await recoverHarnessTask(ids, dev3Home);
-		await vi.waitFor(() => expect(order).toEqual(["reconcile", "drain"]));
+		await vi.waitFor(() => expect(order.sort()).toEqual(["drain", "reconcile"]));
 		expect(drainHarnessInbox).toHaveBeenCalledWith(ids, true);
+	});
+
+	it("puts right a card that never heard of its last turn, and leaves one that moved since", async () => {
+		const dir = harnessTaskDataDir(dev3Home, project, "t1");
+		mkdirSync(dir, { recursive: true });
+		appendLedger(dir, { type: "run-start", runId: "r1", at: "2026-12-24T10:00:00.000Z", pid: 1, instance: "gone" });
+		withStatus("review-by-user", { movedAt: "2026-12-24T10:00:01.000Z" });
+		await recoverHarnessTask(ids, dev3Home);
+		await reconcileHarnessTask(ids, dev3Home);
+		expect(moveTaskIf).not.toHaveBeenCalled();
+		withStatus("review-by-user", { movedAt: "2026-12-24T09:00:00.000Z" });
+		await reconcileHarnessTask(ids, dev3Home);
+		expect(moveTaskIf).not.toHaveBeenCalled();
+		await recoverHarnessTask(ids, dev3Home);
+		await vi.waitFor(() => expect(task.status).toBe("user-questions"));
+		expect(raiseTurnAttention).toHaveBeenCalledTimes(1);
+		// The next start finds the card where it belongs and stays silent.
+		await recoverHarnessTask(ids, dev3Home);
+		expect(raiseTurnAttention).toHaveBeenCalledTimes(1);
 	});
 
 	it("does not hold boot on the send (review 2574 N5), and swallows one that fails", async () => {

@@ -32,6 +32,8 @@ export interface FakeCodexAuth {
 	deny: Denial | null;
 	/** Runs while a model request with an unknown token waits for its 401. */
 	beforeReject: (() => void) | null;
+	/** This many turn requests must be rejected before any of them hears of it, so all hold the same dead token. */
+	rejectTogether: number;
 	stop(): void;
 }
 
@@ -76,7 +78,7 @@ function reply(body: { model: string; input: Item[] }, fake: FakeCodexAuth): Rec
 }
 
 export function startFakeCodexAuth(): FakeCodexAuth {
-	const fake: Omit<FakeCodexAuth, "origin" | "stop"> = { calls: [], accepted: new Set(), exchanges: new Map(), tokenDown: null, openLists: true, deny: null, beforeReject: null };
+	const fake: Omit<FakeCodexAuth, "origin" | "stop"> = { calls: [], accepted: new Set(), exchanges: new Map(), tokenDown: null, openLists: true, deny: null, beforeReject: null, rejectTogether: 1 };
 	const full = fake as FakeCodexAuth;
 	const refusal = (kind: AuthCall["kind"], token: string): Response | null => {
 		const accepted = fake.accepted.has(token);
@@ -85,6 +87,13 @@ export function startFakeCodexAuth(): FakeCodexAuth {
 		if (!accepted && kind !== "models") fake.beforeReject?.();
 		return denial && Response.json(denial.body, { status: denial.status, headers: denial.headers });
 	};
+	let waiting: (() => void)[] = [];
+	const together = () => new Promise<void>((resolve) => {
+		waiting.push(resolve);
+		if (waiting.length < fake.rejectTogether) return;
+		for (const release of waiting) release();
+		waiting = [];
+	});
 	const server = Bun.serve<{ token: string }>({
 		port: 0,
 		hostname: "127.0.0.1",
@@ -114,7 +123,10 @@ export function startFakeCodexAuth(): FakeCodexAuth {
 				return self.upgrade(req, { data: { token } }) ? undefined : new Response("no upgrade", { status: 500 });
 			}
 			const refused = refusal("sse", token);
-			if (refused) return refused;
+			if (refused) {
+				await together();
+				return refused;
+			}
 			const raw = Buffer.from(await req.arrayBuffer());
 			const body = JSON.parse((req.headers.get("content-encoding") === "zstd" ? zstdDecompressSync(raw) : raw).toString("utf8"));
 			return new Response(reply(body, full).map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });

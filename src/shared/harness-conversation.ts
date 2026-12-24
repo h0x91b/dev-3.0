@@ -643,8 +643,11 @@ export interface HarnessUsageLimits {
 	compactAt: number | null;
 }
 
-/** What a running turn is busy with besides its calls: pi compacting the context, or waiting to retry a failed request. */
-export type HarnessTurnPhase = { kind: "compacting" } | { kind: "retrying"; attempt: number; maxAttempts: number; delayMs: number };
+/**
+ * What a running turn is busy with besides its calls: pi compacting the context, or waiting to retry a failed request.
+ * `not-responding`: its worker has been silent for a while; a Stop still works.
+ */
+export type HarnessTurnPhase = { kind: "not-responding" } | { kind: "compacting" } | { kind: "retrying"; attempt: number; maxAttempts: number; delayMs: number };
 
 /** A turn's own numbers: so far while it runs (`turn-stats`, `runningStats`), in total once it ended (`runStats`). */
 export interface HarnessTurnStats {
@@ -712,6 +715,18 @@ export function defaultEffortOf(
 
 export type HarnessAccountStatus = "ready" | "signed-out" | "removed" | "not-harness";
 
+/** The account whose API key would pay, and what the user said of it so far. */
+export interface HarnessPaymentQuestion {
+	accountId: string;
+	/** Null: the account's default model, not known by name. */
+	provider: string | null;
+	label: string;
+	/** The chat was on a subscription there; without it dev3 cannot tell who paid. */
+	wasSubscription?: true;
+	/** The user said no: the chat stays stopped. */
+	declined?: true;
+}
+
 export interface HarnessComposerState {
 	/** Effective tool policy: an old chat on someone else's code runs in Ask whatever it stores. */
 	mode?: import("./dev3-agent").Dev3Mode;
@@ -725,6 +740,8 @@ export interface HarnessComposerState {
 	account: { id: string; label: string | null; email: string | null; signedIn: boolean; status: HarnessAccountStatus; signIns?: HarnessSignInKind[] } | null;
 	/** Null when that account cannot run a turn: the composer is disabled and names it. */
 	choice: HarnessComposerChoice | null;
+	/** The chat waits for the user: an API key would now pay for what they gave to a subscription. */
+	payment?: HarnessPaymentQuestion;
 	/** The user's own token limits: every chat's, and this chat's exception. */
 	contextBudgets?: HarnessContextBudgets;
 	/** Every dev3 harness account, to switch to from the composer; only a signed-in one can be picked. */
@@ -810,6 +827,8 @@ export interface HarnessRecovery {
 	nothingRan?: true;
 	/** The message never reached the conversation: dev3 holds it, and it goes with the user's next one. */
 	kept?: true;
+	/** dev3 stopped retrying early: the agent stopped responding twice in a row before it reached the model. */
+	hungTwice?: true;
 }
 
 export interface HarnessConversation {
@@ -949,6 +968,8 @@ export type HarnessConversationEvent = HarnessConversationEventBase &
 		/** The user restarted the task: what the view shows belongs to the old conversation. */
 		| { kind: "restarted" }
 		| { kind: "mode-changed"; mode: import("./dev3-agent").Dev3Mode }
+		/** The chat began or stopped asking who pays (`HarnessComposerState.payment`): the view reads it again. */
+		| { kind: "payment" }
 		/** The questions changed: this replaces what the view has. */
 		| { kind: "questions"; questions: HarnessQuestions }
 		/** The discussions changed: this replaces what the view has. */
