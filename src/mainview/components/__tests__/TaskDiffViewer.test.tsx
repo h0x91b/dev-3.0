@@ -3875,15 +3875,18 @@ describe("TaskDiffViewer — GitHub PR review layer", () => {
 			expect(within(preview).queryByTestId("markdown-document")).toBeNull();
 		});
 
-		/** Selects the whole text of a rendered block and tells the document about it. */
-		function selectBlock(element: Element) {
+		/** Selects the whole text of a rendered block, and waits for the button: the preview listens only once its effects ran. */
+		async function selectBlock(preview: HTMLElement, element: Element) {
 			const range = document.createRange();
 			range.selectNodeContents(element);
 			const selection = window.getSelection()!;
 			selection.removeAllRanges();
 			selection.addRange(range);
-			act(() => {
-				document.dispatchEvent(new Event("selectionchange"));
+			await waitFor(() => {
+				act(() => {
+					document.dispatchEvent(new Event("selectionchange"));
+				});
+				expect(within(preview).getByTestId("md-preview-add-comment")).toBeInTheDocument();
 			});
 		}
 
@@ -3904,7 +3907,7 @@ describe("TaskDiffViewer — GitHub PR review layer", () => {
 			const preview = await screen.findByTestId("diff-md-preview");
 			expect(within(preview).queryByTestId("md-preview-add-comment")).toBeNull();
 
-			selectBlock(blockByText(preview, "bold"));
+			await selectBlock(preview, blockByText(preview, "bold"));
 			await user.click(within(preview).getByTestId("md-preview-add-comment"));
 
 			// The composer names the range it will comment on: line 3 of the new file.
@@ -3933,7 +3936,7 @@ describe("TaskDiffViewer — GitHub PR review layer", () => {
 			renderViewer();
 
 			const preview = await screen.findByTestId("diff-md-preview");
-			selectBlock(blockByText(preview, "bold"));
+			await selectBlock(preview, blockByText(preview, "bold"));
 			await user.click(within(preview).getByTestId("md-preview-add-comment"));
 			await fillText(user,screen.getByPlaceholderText("Leave a comment on this line..."), "tighten this");
 			await user.keyboard("{Control>}{Enter}{/Control}");
@@ -3951,7 +3954,7 @@ describe("TaskDiffViewer — GitHub PR review layer", () => {
 			renderViewer();
 
 			const preview = await screen.findByTestId("diff-md-preview");
-			selectBlock(blockByText(preview, "Old"));
+			await selectBlock(preview, blockByText(preview, "Old"));
 			await user.click(within(preview).getByTestId("md-preview-add-comment"));
 
 			expect(screen.getByText(/Old line 1/)).toBeInTheDocument();

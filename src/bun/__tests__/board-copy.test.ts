@@ -31,7 +31,9 @@ async function load(): Promise<{ data: Data; copy: BoardCopy }> {
 	const data = await import("../data");
 	const copy = await import("../board-copy");
 	const { setPushMessage } = await import("../rpc-handlers/shared-pure");
-	setPushMessage((name, payload) => pushes.push({ name, payload }));
+	// A copy still running when its test ends must report to that test, not to the next one.
+	const own = pushes;
+	setPushMessage((name, payload) => own.push({ name, payload }));
 	return { data, copy };
 }
 
