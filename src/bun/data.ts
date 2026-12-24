@@ -1141,6 +1141,7 @@ export async function addTask(
 		accountId?: string | null;
 		bedrockProfile?: string | null;
 		harnessThinkingLevel?: string | null;
+		harnessPayment?: Task["harnessPayment"];
 		seq?: number;
 		/** Overrides the title derived from the description (blank-description drafts). */
 		title?: string;
@@ -1226,6 +1227,7 @@ export async function addTask(
 			...(extras?.accountId !== undefined ? { accountId: extras.accountId } : {}),
 			...(extras?.bedrockProfile !== undefined ? { bedrockProfile: extras.bedrockProfile } : {}),
 			...(extras?.harnessThinkingLevel != null ? { harnessThinkingLevel: extras.harnessThinkingLevel } : {}),
+			...(extras?.harnessPayment !== undefined ? { harnessPayment: extras.harnessPayment } : {}),
 			createdAt: now,
 			updatedAt: now,
 			...(status === "in-progress" ? { lifecycleStartedAt: now } : {}),

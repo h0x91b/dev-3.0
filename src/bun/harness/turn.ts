@@ -677,6 +677,17 @@ export function startHarnessTurn(
 		// Who is signed in, read once. Unread, no provider counts as signed in; pi keeps the reason itself.
 		await modelRuntime.getAvailable().catch(() => {});
 		providerAuth = guardAuth?.(modelRuntime);
+		// A subscription's list prices are not what the user pays: its meter shows no cost (review 2662 W3).
+		subscriptions = await subscriptionProviders(() => modelRuntime.listCredentials());
+		const whose = request.subagent ? "This subagent's role runs" : request.subscriptionOnly ? "Auto runs this chat" : "This chat runs";
+		const unpaid = request.model ? !subscriptions.has(request.model.provider) : request.subscriptionOnly;
+		if ((request.subscriptionOnly || request.keepSubscription) && unpaid) {
+			finish("error", `${whose} on a subscription only, and ${request.model ? `${request.model.provider}/${request.model.id} has none` : "no model was named"} on this account: nothing was sent`);
+			return;
+		}
+		if (request.subscriptionOnly || (request.keepSubscription && !request.model)) holdToSubscription(modelRuntime as never, whose);
+		// A key picked on purpose pays its own provider; what a subscription pays for as the turn starts stays with it.
+		else if (!request.subagent && subscriptions.size > 0) holdToSubscription(modelRuntime as never, whose, new Set(subscriptions));
 		if (request.summarizeHandoff) {
 			// Never open a session for the retelling. No tool, project code, extension or transcript sees it.
 			if (cancel.signal.aborted) return;
@@ -698,14 +709,6 @@ export function startHarnessTurn(
 			finish("settled", undefined, { text, stopReason: reply.stopReason });
 			return;
 		}
-		// A subscription's list prices are not what the user pays: its meter shows no cost (review 2662 W3).
-		subscriptions = await subscriptionProviders(() => modelRuntime.listCredentials());
-		const whose = request.subagent ? "This subagent's role runs" : "Auto runs this chat";
-		if (request.subscriptionOnly && !(request.model && subscriptions.has(request.model.provider))) {
-			finish("error", `${whose} on a subscription only, and ${request.model ? `${request.model.provider}/${request.model.id} has none` : "no model was named"} on this account: nothing was sent`);
-			return;
-		}
-		if (request.subscriptionOnly) holdToSubscription(modelRuntime as never, whose);
 		// A model the parent picked for its child must be the account's own sign-in, refused before any file or extension
 		// load (review 2665 W2, D2). The parent's model is one the Launch dialog listed; nothing re-checks it at turn time.
 		if (request.subagent && request.model && signedInModels([request.model], (provider) => modelRuntime.getProviderAuthStatus(provider)).length === 0) {

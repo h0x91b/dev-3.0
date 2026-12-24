@@ -78,6 +78,8 @@ export interface HarnessTurnRequest {
 	model?: { provider: string; id: string };
 	/** Auto's turn: refused before anything is sent unless a subscription pays for `model`, its subagents' models included. */
 	subscriptionOnly?: true;
+	/** A chat on an account the user picked, on a subscription as it starts: an API key never takes over, not even during it. */
+	keepSubscription?: true;
 	/** Reasoning effort for this turn; absent = the account's default, else pi's (never the session's last one). */
 	thinkingLevel?: string;
 	/**

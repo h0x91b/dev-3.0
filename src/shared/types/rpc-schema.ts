@@ -1082,6 +1082,11 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; expected: HarnessContextBudgets; next: HarnessContextBudgets };
 				response: HarnessContextBudgetSaved;
 			};
+			/** The user's answer to `HarnessComposerState.payment`: yes stores that a key may pay for this chat and sends what waits. */
+			answerHarnessPayment: {
+				params: { projectId: string; taskId: string; accountId: string; provider: string | null; useKey: boolean };
+				response: HarnessComposerState;
+			};
 			/** Who does each subagent role: for every chat, and with a chat named, that chat's own choices too. */
 			getHarnessSubagentRoles: {
 				params: { projectId?: string; taskId?: string };

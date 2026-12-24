@@ -20,7 +20,7 @@ import { withBudget } from "./context-limits";
 import type { SaveContextLimits } from "./HarnessContextLimits";
 import { _resetUsageLive, refreshHarnessUsage, useHarnessUsage } from "./usage-live";
 import HarnessAccountName from "./HarnessAccountName";
-import { useContextLimitsRequest } from "./open-context-limits";
+import { useComposerMenuRequest } from "./open-composer-menu";
 import HarnessSettingsChip, { type SettingsChipOpen } from "./HarnessSettingsChip";
 import { type CarriedEffort, carriedEffort } from "./account-switch";
 import type { HarnessTurnEnd } from "./useHarnessConversation";
@@ -398,7 +398,7 @@ function HarnessComposer({ projectId, taskId, handoffPending, handoffFailed, com
 	/** Bumped by `/usage`: the meter opens its panel. */
 	const [usageOpen, setUsageOpen] = useState(0);
 	const openChip = (view: SettingsChipOpen["view"], more: Pick<SettingsChipOpen, "focus" | "entry"> = {}) => setChipOpen((current) => ({ view, ...more, n: (current?.n ?? 0) + 1 }));
-	useContextLimitsRequest(taskId, () => openChip("context"));
+	useComposerMenuRequest(taskId, (view) => (view === "account" ? openChip("main", { focus: "account" }) : openChip(view)));
 	const listId = useId();
 	const sleepNoteId = useId();
 	const ownInputRef = useRef<HTMLTextAreaElement>(null);

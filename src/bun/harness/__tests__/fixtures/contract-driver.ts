@@ -58,7 +58,7 @@ import { _setHarnessAutoDeps, isHarnessAccountRefused, noteHarnessAccountRefused
 import { forgetUsageReadings, readUsageReadings, usageSink } from "../../usage-readings";
 import { RestartGate } from "../../../restart-gate";
 import { routeDev3Launch } from "../../../dev3-launch-accounts";
-import type { HarnessSignInState } from "../../../../shared/harness-accounts";
+import { type HarnessSignInState, type PaymentKind, paymentNow } from "../../../../shared/harness-accounts";
 import { FAKE_ABORT_LONG_COMMAND, BOUNDARY_LUNA, FAKE_ASK_GHOST_FILE, FAKE_ASK_QUESTION, FAKE_BIG_FILE, FAKE_CHUNKS_FILE, FAKE_COMPACT_SLOW_INSTRUCTIONS, FAKE_IMAGE_REFUSAL, FAKE_PARK_COMMAND, FAKE_PARK_FILE, FAKE_SLOW_MS, fakeModelsJson, startFakeOpenAI } from "./fake-openai";
 import { type FakeModelList, startFakeAnthropic } from "./fake-anthropic";
 import { JUMP_FILE, startFakeChatgpt } from "./fake-chatgpt";
@@ -1399,7 +1399,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const claude = startFakeAnthropic();
 		setOwnHarnessEnabled(true);
 		configureHarnessRuntime(workDir);
-		const handoff = async (list: FakeModelList, model?: string) => {
+		const handoff = async (list: FakeModelList, model?: string, pickedOn?: PaymentKind) => {
 			const id = createHarnessAccountDir(root);
 			const dir = harnessAccountDir(root, id);
 			const credential = `sk-ant-api03-${id}`;
@@ -1410,7 +1410,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const result = await prepareHarnessHandoff(
 				{ id: "p", path: worktree } as Project,
 				{ id: `t-${id}`, worktreePath: worktree, sessionState: { panes: [{ paneId: "%1", sessionId }] } } as Task,
-				{ id: "chat", configId: model ? `dev3-never-ask|model=anthropic/${model}` : "dev3-never-ask", accountId: id, accountLabel: "Local" },
+				{ id: "chat", configId: model ? `dev3-never-ask|model=anthropic/${model}` : "dev3-never-ask", accountId: id, accountLabel: "Local", ...(pickedOn ? { harnessPayment: { accountId: id, provider: "anthropic", kind: pickedOn, at: new Date().toISOString() } } : {}) },
 			);
 			return { result, sent: claude.messages.filter((entry) => entry.credential === credential).map((entry) => entry.model) };
 		};
@@ -1424,6 +1424,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				picked: await handoff([FABLE, OPUS56, OPUS55], FABLE),
 				pickedOlder: await handoff([FABLE, OPUS56, OPUS55], OPUS55),
 				pickedOnly: await handoff([FABLE], FABLE),
+				onKeyNow: await handoff([OPUS56], OPUS56, "subscription"),
+				onItsKey: await handoff([OPUS56], OPUS56, "api"),
 			};
 		} finally {
 			await stopAllHarnessWorkers("done");
@@ -4230,8 +4232,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const launch = async (variants: ReturnType<typeof variant>[]) => {
 			const routed = await routeDev3Launch(variants, {}).catch((error: Error) => error.message);
 			if (typeof routed === "string") return routed;
-			return Promise.all(routed.variants.map(async ({ accountId, configId }) => {
-				const task = { id: `t-auto-${++tasks}`, worktreePath: worktree, accountId, configId };
+			return Promise.all(routed.variants.map(async ({ accountId, configId, harnessPayment }) => {
+				const task = { id: `t-auto-${++tasks}`, worktreePath: worktree, accountId, configId, harnessPayment };
 				const { runId } = await conversations.send(project, task, `launch ${task.id}`);
 				await waitFor(() => pushes.some((push) => push.runId === runId && push.kind === "turn-ended"), `the end of ${task.id}`);
 				return names[accountId as string];
@@ -4357,7 +4359,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			registerHarnessAccount(id, `account ${id.slice(0, 4)}`, root);
 			return id;
 		};
-		type Row = Pick<Task, "id" | "accountId" | "accountLabel" | "configId" | "accountPick"> & { worktreePath: string };
+		type Row = Pick<Task, "id" | "accountId" | "accountLabel" | "configId" | "accountPick" | "harnessPayment"> & { worktreePath: string };
 		const project = { id: "p-gone", path: join(workDir, "gone-project") };
 		const tasks = new Map<string, Row>();
 		const row = (stored: Partial<Row>): Row => {
@@ -4417,7 +4419,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 					userSpoke: (chatId) => routing.userSpoke(chatId),
 				},
 				saveAccount: async (ids, choice) => void store(ids, () => choice),
-				saveConfigId: async (ids, change, options) => store(ids, (task) => ({ configId: change(task) }), options?.leavesAuto),
+				saveConfigId: async (ids, change, options) => store(ids, (task) => ({ configId: change(task), harnessPayment: options?.harnessPayment }), options?.leavesAuto),
+				savePayment: async (ids, harnessPayment) => store(ids, () => ({ harnessPayment })),
 				saveMode: async (ids, change) => store(ids, change),
 				saveChoice: async (ids, choice, configId, options) => store(ids, (task) => ({ ...choice, configId: configId(task) }), options?.leavesAuto),
 				harnessAccounts: async () => harnessComposerAccounts(root),
@@ -4449,7 +4452,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		const config = (provider: string, model = OPUS) => `dev3-never-ask|model=${provider}/${model}`;
 		const route = async (accountId: string, configId: string) => {
 			const { variants: [variant] } = await routeDev3Launch([{ agentId: "builtin-dev3", configId, accountId }], {});
-			return row({ accountId: variant.accountId as string, configId, accountPick: variant.accountPick });
+			return row({ accountId: variant.accountId as string, configId, accountPick: variant.accountPick, harnessPayment: variant.harnessPayment });
 		};
 		const pin = async (kinds: Kind[], configId: string) => send(await route(account(kinds), configId));
 		const auto = async (id: string, provider: string, model = OPUS) => {
@@ -4466,7 +4469,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			writeFileSync(join(DEV3_HOME, "settings.json"), JSON.stringify({ defaultLaunchAgentId: "builtin-dev3", ...(configId ? { defaultLaunchConfigId: configId } : {}) }));
 			const todo = { id: "todo", status: "todo", title: "t", description: "d" } as unknown as Task;
 			const { task } = await adoptDev3Launch(todo, { type: "moveRequested", target: { status: "in-progress" }, taskPatch: {} } as unknown as Parameters<typeof adoptDev3Launch>[1]);
-			return send(row({ accountId: task.accountId, accountLabel: task.accountLabel, configId: task.configId }));
+			return send(row({ accountId: task.accountId, accountLabel: task.accountLabel, configId: task.configId, harnessPayment: task.harnessPayment }));
 		};
 		try {
 			const pins = {
@@ -4483,6 +4486,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				noModel: await launchDefault(["acmeKey"], null),
 			};
 
+			const allowKey = (task: Row) => host().answerPayment(project, task, { accountId: task.accountId as string, provider: "anthropic", useKey: true });
 			const chatAccount = account(["claude", "acmeKey"]);
 			const chat = row({ accountId: chatAccount, configId: config("anthropic") });
 			const failing = row({ accountId: chatAccount, configId: config("anthropic") });
@@ -4502,11 +4506,14 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				retried: await retry(failing, failedRun),
 				signedInAgain: "" as string[] | string,
 				keyOfTheSameProvider: "" as string[] | string,
+				keyAllowed: "" as string[] | string,
 			};
 			signIn(chatAccount, ["claude", "acmeKey"]);
 			chats.signedInAgain = await retry(failing, failedRun);
 			signIn(chatAccount, ["claudeKey"]);
 			chats.keyOfTheSameProvider = await send(chat);
+			await allowKey(chat);
+			chats.keyAllowed = await send(chat);
 
 			const plan = account(["claude", "acmeKey"]);
 			const task = await auto(plan, "anthropic");
@@ -4629,7 +4636,7 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 			const roleOnOwnPay = async (parentOn: "key" | "auto", role: "key" | "auto", swap: "parent" | "child" | "none", midRun = false) => {
 				const parentId = account([parentOn === "key" ? "acmeKey" : "claude"]);
 				for (const other of harnessComposerAccounts(root).accounts) if (other.id !== parentId) signIn(other.id, []);
-				const chatTask = parentOn === "auto" ? await auto(parentId, "anthropic") : row({ accountId: parentId });
+				const chatTask = parentOn === "auto" ? await auto(parentId, "anthropic") : row({ accountId: parentId, harnessPayment: paymentNow(parentId, "acme", [{ provider: "acme", type: "api_key" }]) });
 				chatTask.configId = config(parentOn === "key" ? "acme" : "anthropic");
 				const childId = account([role === "key" ? "openaiKey" : "claude"]);
 				roles = role === "key"
@@ -4676,10 +4683,10 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				keyUnderAuto: await roleOnOwnPay("auto", "key", "none"),
 				keyUnderAutoQueued: await roleOnOwnPay("auto", "key", "parent"),
 			};
-			/** The sign-in changes while Auto's turn works: its next request, then a compaction once the plan is back. */
-			const midTurn = async () => {
+			/** The sign-in changes while a turn works: its next request, then a compaction once the plan is back. */
+			const midTurn = async (from: "auto" | "pin") => {
 				const id = account(["claude"]);
-				const chatTask = await auto(id, "anthropic");
+				const chatTask = from === "auto" ? await auto(id, "anthropic") : await route(id, config("anthropic"));
 				claude.script = async (messages) => {
 					if (messages.some(({ role }) => role === "assistant")) return "went on";
 					signIn(id, ["claudeKey"]);
@@ -4693,11 +4700,33 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 				const planBack = await send(chatTask);
 				claude.script = undefined;
 				await send(chatTask);
-				return { changed, error, planBack, compacted: await paid(() => host().compact(project, chatTask, "")) };
+				const compacted = await paid(() => host().compact(project, chatTask, ""));
+				signIn(id, ["claudeKey"]);
+				return { changed, error, planBack, compacted, compactedOnKey: await paid(() => host().compact(project, chatTask, "")) };
 			};
-			const midway = await midTurn();
+			const midway = { auto: await midTurn("auto"), pin: await midTurn("pin") };
+			/** The agent clears its context in a turn; `onKey`: the sign-in becomes a key before the request that carries it on. */
+			const cleanup = async (onKey: boolean) => {
+				const id = account(["claude"]);
+				const chatTask = await route(id, config("anthropic"));
+				await send(chatTask);
+				const dir = harnessTaskDataDir(join(workDir, "gone-home"), project, chatTask.id);
+				const session = () => readFileSync(join(dir, readdirSync(dir).find((name) => name.endsWith(`${harnessSessionId(chatTask.id)}.jsonl`)) as string), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+				const reply = session().find((entry) => entry.message?.role === "assistant").id;
+				let asked = 0;
+				claude.script = async () => {
+					if (asked++ > 0) return "cleaned";
+					if (onKey) signIn(id, ["claudeKey"]);
+					return [{ name: "context_edit", input: { edits: [{ id: reply, action: "drop" }] } }];
+				};
+				const sent = await send(chatTask);
+				claude.script = undefined;
+				const answer = session().find((entry) => entry.message?.role === "toolResult")?.message.content[0].text;
+				return { sent, answer };
+			};
+			const cleanups = { onPlan: await cleanup(false), onKey: await cleanup(true) };
 			return {
-				pins, defaults, chats, children, rolePay, midway,
+				pins, defaults, chats, children, rolePay, midway, cleanups,
 				auto: { first: autoFirst, signedOut, onKey, worker: { outcome: direct.outcome, error: direct.error, sent: sentDirect }, modeKeepsAuto, byHand, codex, codexToOpenai, codexToKey },
 			};
 		} finally {

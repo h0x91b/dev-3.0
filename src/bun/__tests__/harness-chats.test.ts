@@ -367,6 +367,27 @@ describe("a tmux task's native conversations", () => {
 		expect(harnessConversationKey(task.id)).toBe(task.id);
 	});
 
+	it("stores what paid for a chat's or a task's account, and the user's answer once a key would pay there", async () => {
+		const signedIn = (type: "oauth" | "api_key") => _setHarnessConversationDeps({
+			harnessAccounts: async () => ({ accounts: [{ id: "qa", label: "Sample", signedIn: true, email: null, signIns: [{ provider: "anthropic", type }] }], activeId: "qa" }),
+			liveTask: async () => null, push: () => {}, reconcile: async () => {}, defaultModel: () => null, effortDefaults: undefined, contextBudget: undefined,
+		});
+		signedIn("oauth");
+		const configId = `${DEV3_MODE_ASK_CHANGES}|model=anthropic/opus`;
+		const { chatId } = await harnessChatHandlers.addHarnessChat({ projectId: project.id, taskId: task.id, configId, handoff: false });
+		const chat = async () => (await stored()).harnessChats?.find((entry) => entry.id === chatId);
+		expect((await chat())?.harnessPayment).toMatchObject({ accountId: "qa", provider: "anthropic", kind: "subscription" });
+		const own = await data.addTask(project, "Own chat", "in-progress", { agentId: "builtin-dev3", configId, accountId: "qa", harnessPayment: (await chat())?.harnessPayment });
+		signedIn("api_key");
+		for (const taskId of [key(chatId), own.id]) {
+			const answer = (useKey: boolean) => harnessConversationHandlers.answerHarnessPayment({ projectId: project.id, taskId, accountId: "qa", provider: "anthropic", useKey });
+			expect((await answer(false)).payment).toMatchObject({ label: "Sample", wasSubscription: true, declined: true });
+			expect((await answer(true)).payment).toBeUndefined();
+		}
+		expect((await chat())?.harnessPayment).toMatchObject({ kind: "api" });
+		expect((await data.getTask(project, own.id)).harnessPayment).toMatchObject({ kind: "api" });
+	});
+
 	it("refuses disabled, signed-out, sleeping and non-tmux launches", async () => {
 		const { chatId } = await add();
 		setOwnHarnessEnabled(false);

@@ -282,6 +282,9 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 			picked: ready("claude-fable-5-2"),
 			pickedOlder: ready("claude-opus-5-5"),
 			pickedOnly: ready("claude-fable-5-2"),
+			// Picked on a subscription, and only a key is left: the conversation never reaches it.
+			onKeyNow: { result: { state: "failed", error: "payment" }, sent: [] },
+			onItsKey: ready("claude-opus-5-6"),
 		});
 	});
 
