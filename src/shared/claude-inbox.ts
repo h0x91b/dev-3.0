@@ -34,8 +34,6 @@ export interface ClaudeInboxMessage {
 	origin: ClaudeInboxOrigin;
 	sessionId: string;
 	text: string;
-	/** Peer only: joins the running turn after the tool calls under way, instead of waiting for Claude to be idle. */
-	atNextStep?: true;
 }
 
 /** What the mod in a running session can do. A session keeps the mod it started with, so ask its link, not this build. */

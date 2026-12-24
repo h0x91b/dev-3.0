@@ -168,10 +168,8 @@ describe.skipIf(process.platform === "win32")("a Claude launch whose account cle
 
 		const route = await resolveClaudePeerRoute(task, { kind: "agent" }, null);
 		if (route.kind !== "mod") throw new Error(`routed to ${JSON.stringify(route)}`);
-		const handed = deliverClaudePeerMessage(task, route, { id: crypto.randomUUID(), text: "Handing this over." });
-		await vi.waitFor(() => expect(session!.submissions).toHaveLength(2), { interval: 5 });
-		await session!.nextStep();
-		await handed;
+		await session!.endTurn();
+		await deliverClaudePeerMessage(task, route, { id: crypto.randomUUID(), text: "Handing this over." });
 		expect(session!.read).toEqual(["You may push.", "Handing this over."]);
 		expect(session!.submissions.map(({ asUser }) => asUser)).toEqual([true, undefined]);
 	});

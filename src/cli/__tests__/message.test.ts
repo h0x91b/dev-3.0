@@ -123,6 +123,16 @@ describe("message — immediate (bare form)", () => {
 		expect(JSON.parse(stdoutOutput)).toEqual({ status: "held", messageId: "m1", heldBehindPrompt: true });
 	});
 
+	it.each([
+		["queuedInClaude", "held", "gets the message after its current tool call, or when its turn ends"],
+		["takenByClaude", "delivered", "its Claude took it"],
+	])("never promises that a Claude acts on a message, and says how to find out (%s)", async (flag, status, when) => {
+		mockSend.mockResolvedValue(okResp({ delivered: true, status, [flag]: true, messageId: "m1", taskId: CTX.taskId }));
+		await handleMessage(args(["ping"]), SOCKET, CTX);
+		expect(stdoutOutput).toContain(when);
+		expect(stdoutOutput).toContain("This does not confirm that it acts on it: ask for a reply, or use --remind-me-in.");
+	});
+
 	it("says a harness task's agent answers in its next turn, not after quiet on a pane, and carries it into --json", async () => {
 		mockSend.mockResolvedValue(okResp({ delivered: true, status: "held", queuedForHarness: true, messageId: "m1", taskId: CTX.taskId }));
 		await handleMessage(args(["ping"]), SOCKET, CTX);

@@ -130,8 +130,7 @@ describe("a peer message to a Claude session with dev3's mod", () => {
 		expect(session.read).toHaveLength(1);
 		expect(session.read[0]).toContain("<from-role>coordinator</from-role>");
 		expect(session.read[0]).toContain("do the thing");
-		expect(Object.keys(session.submissions[0]!).sort()).toEqual(["text", "wait"]);
-		expect(session.submissions[0]!.wait).toBe(false);
+		expect(Object.keys(session.submissions[0]!)).toEqual(["text"]);
 		expectNothingTyped();
 	});
 
@@ -139,6 +138,7 @@ describe("a peer message to a Claude session with dev3's mod", () => {
 		await sendMessageImmediately(task(), "hi", null, { taskId: "native", seq: 42, projectId: "bbbbbbbb-2", dev3Agent: true }, { subject: "s" });
 		await sendMessageImmediately(task(), "hi", null, { taskId: "native", seq: 42, projectId: "bbbbbbbb-2", agentUnavailable: "unproven" }, { subject: "s" });
 		await session.nextStep();
+		await vi.waitFor(() => expect(session.read).toHaveLength(2));
 		expect(session.read[0]).toContain('<reply-with>dev3 message --task seq:42 --project bbbbbbbb --subject "what your reply is about" "your reply"</reply-with>');
 		expect(session.read[1]).not.toMatch(/reply-with|reply-unavailable|unproven/);
 		expectNothingTyped();
@@ -163,12 +163,23 @@ describe("a peer message to a Claude session with dev3's mod", () => {
 		expectNothingTyped();
 	});
 
-	it("keeps the order of several messages, each as its own prompt", async () => {
+	it.each(["nextStep", "endTurn"] as const)("keeps the order of several messages and gives each once (%s)", async (how) => {
 		session.work();
-		const sends = ["one", "two", "three"].map((text) => send(text));
-		await Promise.all(sends);
+		await Promise.all(["one", "two", "three"].map((text) => send(text)));
+		await session[how]();
+		await vi.waitFor(() => expect(appendAgentMessageLogReceipt).toHaveBeenCalledTimes(3));
+		expect([...session.read.join("\n").matchAll(/<message>\n(\w+)/g)].map(([, text]) => text)).toEqual(["one", "two", "three"]);
+	});
+
+	it("waits for the end of the turn on a model that would show it inside a tool result", async () => {
+		session.model = "claude-sonnet-4-6";
+		session.work();
+		await send("later");
 		await session.nextStep();
-		expect(session.read.map((text) => /<message>\n(\w+)/.exec(text)![1])).toEqual(["one", "two", "three"]);
+		expect(session.read).toEqual([]);
+		await session.endTurn();
+		await vi.waitFor(() => expect(session.read).toHaveLength(1));
+		expect(session.read[0]).toContain("later");
 	});
 
 	it("says a message was not sent after the user pressed Esc, and does not type it", async () => {
@@ -177,17 +188,30 @@ describe("a peer message to a Claude session with dev3's mod", () => {
 		expect(vi.mocked(appendAgentMessageLog).mock.calls[0]![1]).toMatchObject({ status: "not-delivered", reason: "claude-mod" });
 		expect(typedPromptClaimCount(TASK_ID)).toBe(0);
 		expectNothingTyped();
-		session.personTypes();
+		await session.personTypes();
 		await expect(send("again")).resolves.toMatchObject({ status: "delivered" });
 	});
 
-	it("reports a message Claude dropped from its queue later, and names the file that holds a long one", async () => {
+	it("keeps a waiting message over Esc and gives it to Claude once the person goes on", async () => {
+		session.work();
+		const sent = await send("still due");
+		session.pressEsc();
+		await new Promise((resolve) => realTimeout(resolve, 50));
+		expect(session.submissions).toEqual([]);
+		expect(appendAgentMessageLogReceipt).not.toHaveBeenCalled();
+		await session.personTypes();
+		await vi.waitFor(() => expect(appendAgentMessageLogReceipt).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ receiptFor: sent.messageId, status: "delivered" })));
+		expect(session.read).toHaveLength(1);
+	});
+
+	it("reports a waiting message whose conversation was cleared, and names the file that holds a long one", async () => {
 		session.work();
 		const body = "длинно 🧵 ".repeat(2_000).trim();
 		const sent = await send(body);
 		const path = /Its full text is in (.+)$/.exec(sent.detail!)![1]!;
 		expect(readFileSync(path, "utf8")).toBe(body);
 		session.pressEsc();
+		session.sessionId = "33333333-3333-4333-8333-333333333333";
 		await vi.waitFor(() => expect(pushCliAttention).toHaveBeenCalledTimes(1));
 		expect(vi.mocked(pushCliAttention).mock.calls[0]![0].reason).toContain(path);
 		expect(appendAgentMessageLogReceipt).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ status: "not-delivered" }));
@@ -379,7 +403,7 @@ describe("Claude ends with a message in its queue", () => {
 		for (let look = 0; look < 4; look++) await settleEndedClaudeSessions();
 		expect(appendAgentMessageLogReceipt).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ receiptFor: sent.messageId, status: "unconfirmed" }));
 		expect(pushCliAttention).toHaveBeenCalledTimes(1);
-		expect(session.submissions).toHaveLength(1);
+		expect([...session.submissions, ...session.read]).toEqual([]);
 		expect(readClaudeInboxReceipt(sent.messageId, DEV3_HOME)).toBeNull();
 		expectNothingTyped();
 	});
@@ -412,9 +436,9 @@ describe("nobody can tell whether Claude still runs (Windows)", () => {
 		expect(outcomes()).toEqual([]);
 		for (let look = 0; look < 3; look++) await later(CLAUDE_UNSURE_AFTER_MS + 1_000);
 		expect(outcomes()).toEqual(["unconfirmed"]);
-		expect(session.submissions).toHaveLength(1);
 		await session.nextStep();
 		await vi.waitFor(() => expect(outcomes()).toEqual(["unconfirmed", "delivered"]));
+		expect(session.read).toHaveLength(1);
 		expect(pushCliAttention).not.toHaveBeenCalled();
 		expectNothingTyped();
 	});
@@ -448,16 +472,15 @@ describe("a final reply that waits in Claude's queue, and the reminder it resolv
 	it("does not mute the deadline: the reminder goes out once and the late reply is still read", async () => {
 		await resolving();
 		await fireScheduledMessage(project, task(), pendingReminders()[0]!, { late: false });
-		expect(session.submissions).toHaveLength(2);
 		await session.nextStep();
 		await vi.waitFor(() => expect(pendingReminders()).toEqual([]));
-		expect(session.read.filter((text) => text.includes("the answer"))).toHaveLength(1);
-		expect(session.read.filter((text) => text.includes("No final reply"))).toHaveLength(1);
+		expect(session.read.join("\n").split("the answer")).toHaveLength(2);
+		expect(session.read.join("\n").split("No final reply")).toHaveLength(2);
 	});
 
-	it.each(["Esc", "the session's end"])("keeps the reminder when the reply was lost to %s", async (how) => {
+	it.each(["/clear", "the session's end"])("keeps the reminder when the reply was lost to %s", async (how) => {
 		await resolving();
-		if (how === "Esc") session.pressEsc();
+		if (how === "/clear") session.sessionId = "33333333-3333-4333-8333-333333333333";
 		else {
 			world.alive = false;
 			await settleEndedClaudeSessions();
