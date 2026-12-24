@@ -9,6 +9,7 @@ import {
 	limitsOnWindow,
 	familyMinWindow,
 	modelFamily,
+	type ModelFamilyLimits,
 } from "../../../shared/harness-context-limits";
 import type { HarnessModelOption } from "../../../shared/harness-conversation";
 import { cachedHarnessModels, loadHarnessModels } from "../../harness/model-lists";
@@ -173,7 +174,7 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 			(saved) => {
 				setState(saved);
 				onChange(hasCustomLimits(saved.setting));
-				// The composer's list carries GPT-6.3 Astra's token points, which its meter measures against.
+				// The composer's list carries the models' token points, which its meter measures against.
 				if (cachedHarnessModels(accountId)) loadHarnessModels(accountId).catch(() => {});
 			},
 			(err) => toast.error(t("harnessAccounts.limitsSaveFailed", { error: errorText(err) }), { source: "settings" }),
@@ -183,7 +184,7 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 	const windowOf = (key: string) => models?.find((model) => `${model.provider}/${model.id}` === key)?.contextWindow;
 	/** GPT-6.3 Astra on a ChatGPT sign-in has token limits of its own. */
 	const onAstra = (key: string) => models?.find((model) => `${model.provider}/${model.id}` === key)?.chatgptAstra === true;
-	const familyOf = (key: string) => modelFamily(key, windowOf(key), onAstra(key));
+	const familyOf = (key: string) => modelFamily(key, windowOf(key), onAstra(key), setting);
 	const limitsOf = (key: string) => limitsForModel(setting, key, { contextWindow: windowOf(key), chatgptAstra: onAstra(key) });
 	const saveAccount = (field: Field, percent: number) => {
 		const { limits, note } = applyLimit(account, field, percent, t);
@@ -209,10 +210,11 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 	const overridden = Object.keys(setting.models ?? {});
 	const piOnlyModels = Object.keys(piReserve.models).filter((key) => !overridden.includes(key));
 	// A listed model on a family's token limits gets its row without an override: it does not run on the account's values.
-	const familyRows = (models ?? []).map((model) => `${model.provider}/${model.id}`).filter((key) => !overridden.includes(key) && familyOf(key) !== null);
+	const familyRows = (models ?? []).map((model) => `${model.provider}/${model.id}`).filter((key) => !overridden.includes(key) && familyOf(key) !== null && !familyOf(key)?.accountFirst);
+	// A family that gives way to the account's values is one line, not a row for each of its many models.
+	const accountFamily = (models ?? []).map((model) => familyOf(`${model.provider}/${model.id}`)).find((family) => family?.accountFirst);
 	const addable = (models ?? []).map((model) => `${model.provider}/${model.id}`).filter((key) => !overridden.includes(key) && !familyRows.includes(key));
 	const custom = setting.soft !== undefined || setting.hard !== undefined;
-	const isDefault = account.soft === DEFAULT_CONTEXT_LIMITS.soft && account.hard === DEFAULT_CONTEXT_LIMITS.hard;
 	// pi reads a model's own reserveTokens before the global one.
 	const piReserveFor = (key: string): number | null => piReserve.models[key] ?? piReserve.global;
 	const piSetsReserve = (key: string) => piReserveFor(key) !== null;
@@ -222,6 +224,15 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 		.flatMap((key) => {
 			const acting = effectiveOnWindow(account, windowOf(key));
 			return acting ? [`${key} (${pct(acting.hard)}%)`] : [];
+		});
+
+	const familyText = (family: ModelFamilyLimits) =>
+		t(family.targetTokens ? "harnessAccounts.familyDefaultTarget" : "harnessAccounts.familyDefault", {
+			family: family.family,
+			window: formatTokens(familyMinWindow(family)),
+			soft: formatTokens(family.softTokens),
+			hard: formatTokens(family.hardTokens),
+			target: formatTokens(family.targetTokens ?? 0),
 		});
 
 	return (
@@ -239,6 +250,11 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 					{t("harnessAccounts.piReserveGlobal", { tokens: piReserve.global.toLocaleString() })}
 				</p>
 			)}
+			{accountFamily && (
+				<p className="text-xs text-fg-2" data-testid="context-limits-account-family">
+					{familyText(accountFamily)}
+				</p>
+			)}
 			{earlier.length > 0 && (
 				<p className="text-xs text-fg-3" data-testid="context-limits-effective">
 					{t("harnessAccounts.effectiveAccount", { models: earlier.join(", ") })}
@@ -249,7 +265,7 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 					{t("harnessAccounts.piReserveModels", { models: piOnlyModels.join(", ") })}
 				</p>
 			)}
-			{custom && !isDefault && (
+			{custom && (
 				<button type="button" onClick={() => save({ models: setting.models })} className="w-fit rounded px-1.5 py-0.5 text-xs text-accent hover:bg-elevated-hover hover:text-accent-emphasis">
 					{t("harnessAccounts.resetLimits")}
 				</button>
@@ -285,13 +301,7 @@ export default function HarnessContextLimitsPanel({ accountId, signedIn, id, onC
 							)}
 							{family && (
 								<p id={`${rowNote}-family`} className="basis-full text-xs text-fg-2" data-testid={`context-limits-family-${key}`}>
-									{t(family.targetTokens ? "harnessAccounts.familyDefaultTarget" : "harnessAccounts.familyDefault", {
-										family: family.family,
-										window: formatTokens(familyMinWindow(family)),
-										soft: formatTokens(family.softTokens),
-										hard: formatTokens(family.hardTokens),
-										target: formatTokens(family.targetTokens ?? 0),
-									})}
+									{familyText(family)}
 								</p>
 							)}
 							<p id={rowNote} aria-live="polite" className="basis-full text-xs text-fg-2 empty:hidden">

@@ -12,7 +12,7 @@ const CONTEXT_DANGER_PERCENT = 90;
 export type MeterModel = Pick<HarnessModelOption, "contextWindow" | "limits">;
 
 /**
- * The token points the next turn runs with: the user's own, or dev3's for GPT-6.3 Astra on ChatGPT; null for any other.
+ * The token points the next turn runs with: the user's own, or dev3's for a model that has some (`familyPoints`); null for any other.
  * Never the last turn's record: limits changed since would then show only after another turn.
  */
 const limitsOf = (model: MeterModel | undefined): HarnessUsageLimits | null => model?.limits ?? null;

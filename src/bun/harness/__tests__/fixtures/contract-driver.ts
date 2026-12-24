@@ -5256,6 +5256,81 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 	},
 
 	/**
+	 * Claude's default token limits over the real Anthropic route: where cleanup and compaction start and end on a 1M
+	 * window, on a 200k one, after a model switch, for a subagent, and under limits the user saved.
+	 */
+	async "claude-limits"() {
+		const claude = startFakeAnthropic();
+		const [OPUS, HAIKU] = ["claude-opus-5-6", "claude-haiku-4-5"];
+		const signIn = async (credential: string) => {
+			claude.lists[credential] = [OPUS, HAIKU];
+			const own = credential.includes("oat") ? { type: "oauth", access: credential, refresh: "r", expires: Date.now() + 86_400_000 } : { type: "api_key", key: credential };
+			writeFileSync(join(agentDir, "auth.json"), JSON.stringify({ anthropic: own }));
+		};
+		writeFileSync(join(agentDir, "models.json"), JSON.stringify({ providers: { anthropic: { baseUrl: claude.baseUrl } } }));
+		// A short history: keeping one recent token lets pi summarize it.
+		writeFileSync(join(agentDir, "settings.json"), JSON.stringify({ compaction: { keepRecentTokens: 1 } }));
+		await signIn("sk-ant-api03-limits");
+		let worker = spawnWorker();
+		const windows = Object.fromEntries((await worker.models()).filter((model) => model.id === OPUS || model.id === HAIKU).map((model) => [model.id, model.contextWindow ?? null]));
+		const entries = (sessionId: string) => readFileSync(findHarnessSessionFile(sessionDir, sessionId) as string, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { type: string; customType?: string; tokensBefore?: number; data?: unknown });
+		const compactions = (sessionId: string) => entries(sessionId).filter((entry) => entry.type === "compaction").map((entry) => entry.tokensBefore ?? 0);
+		const limits = (sessionId: string) => entries(sessionId).filter((entry) => entry.customType === "dev3-context-limits").map((entry) => entry.data);
+		const send = async (sessionId: string, prompt: string, extra: Partial<HarnessTurnRequest> = {}, id = OPUS) => {
+			const from = claude.messages.length;
+			const turn = await observe(worker, request({ sessionId, prompt, model: { provider: "anthropic", id }, ...extra }));
+			return { outcome: turn.result.outcome, requests: claude.messages.slice(from) };
+		};
+		/** A chat whose first reply measures `tokens`: what compacted right after it, and the line the next message went out with. */
+		const at = async (tokens: number, extra: Partial<HarnessTurnRequest> = {}, id = OPUS) => {
+			const sessionId = `claude-${tokens}-${++runSeq}`;
+			const first = await send(sessionId, `measured:${tokens}`, extra, id);
+			const alone = compactions(sessionId);
+			const next = await send(sessionId, "next", extra, id);
+			return { outcomes: [first.outcome, next.outcome], alone, summaries: first.requests.filter((each) => each.summary).map((each) => each.model), meter: next.requests.filter((each) => !each.summary)[0]?.meter ?? null, limits: limits(sessionId), usage: (await readHarnessUsage(sessionDir, sessionId)).limits ?? null };
+		};
+		const each = async (points: number[], extra?: Partial<HarnessTurnRequest>, id?: string) => Object.fromEntries(await points.reduce<Promise<[number, Awaited<ReturnType<typeof at>>][]>>(async (done, tokens) => [...(await done), [tokens, await at(tokens, extra, id)]], Promise.resolve([])));
+		const key = await each([549_999, 550_000, 599_999, 600_000]);
+		const small = await each([159_999, 160_000, 183_616, 183_617], {}, HAIKU);
+
+		// One chat's readings in a row: the cleanup starts at 550k, stays on above 100k, and ends at it.
+		const target: (string | null)[] = [];
+		for (const tokens of [550_000, 100_001, 100_000, 549_999, 550_000]) await send("claude-target", `measured:${tokens}`).then((turn) => target.push(turn.requests[0].meter));
+		target.push((await send("claude-target", "next")).requests[0].meter);
+
+		const contextBudget: HarnessContextBudget = { target: 50_000, cleanup: 700_000, compact: 800_000, ceiling: 900_000 };
+		const saved = await each([699_999, 700_000, 799_999, 800_000], { contextBudget });
+		const percents = await each([649_999, 700_000, 900_001], { contextLimits: { soft: 0.7, hard: 0.9 } });
+
+		// A context under the compaction point plus a message that takes it past: compacted before the message goes out.
+		await send("claude-spill", "measured:590000");
+		const spilled = await send("claude-spill", `mine ${"x".repeat(80_000)}`);
+		const spill = { outcome: spilled.outcome, compactions: compactions("claude-spill").length, requests: spilled.requests.map(({ model, summary }) => ({ model, summary })) };
+
+		await send("claude-switch", "one", {}, HAIKU);
+		await send("claude-switch", "two");
+		await send("claude-switch", "three", {}, HAIKU);
+		const switched = limits("claude-switch");
+
+		const child = async (tokens: number) => {
+			const sessionId = `claude-child-${tokens}`;
+			const turn = await send(sessionId, `measured:${tokens}`, { subagent: { role: "worker" } });
+			return { outcome: turn.outcome, compactions: compactions(sessionId) };
+		};
+		const children = { under: await child(599_999), at: await child(600_000) };
+
+		await worker.terminate();
+		await signIn("sk-ant-oat01-limits");
+		worker = spawnWorker();
+		const subscription = await each([599_999, 600_000]);
+		await worker.terminate();
+		claude.stop();
+		writeFileSync(join(agentDir, "auth.json"), "{}");
+		writeFileSync(join(agentDir, "settings.json"), "{}");
+		return { windows, key, small, target, saved, percents, spill, switched, children, subscription };
+	},
+
+	/**
 	 * Native Task Watch (seq 3105): a coordinator's turn carries the attention digest and the task_watch tool, answered
 	 * by the host over the worker channel. Start, wake and resume add only what the context does not show yet; a next
 	 * check and a run-out snooze remind once each; nothing untrusted reaches the model as markup.
