@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { startAutoClock } from "../../../../test-auto-clock";
 import userEvent from "@testing-library/user-event";
 import type { SharedArtifact } from "../../../shared/types";
 import { I18nProvider } from "../../i18n";
@@ -334,13 +335,15 @@ describe("TaskArtifactViewer", () => {
 	}
 
 	it("opens find on ⌘F while the lightbox is open, and searches the sandboxed document", async () => {
+		startAutoClock();
 		const { frame, postMessage } = await openFind();
 
 		screen.getByRole("button", { name: "Terminal" }).focus();
 		fireEvent.keyDown(window, { code: "KeyF", metaKey: true });
 		expect(screen.getByTestId("find-bar")).toBeInTheDocument();
 
-		await userEvent.type(screen.getByPlaceholderText("Find in artifact"), "revenue");
+		// A pause between keys: without the debounce each key would search by itself.
+		await userEvent.type(screen.getByPlaceholderText("Find in artifact"), "revenue", { delay: 0 });
 		await waitFor(() => expect(postMessage).toHaveBeenCalledWith(
 			expect.objectContaining({ type: "dev3-artifact-find", query: "revenue" }),
 			"*",

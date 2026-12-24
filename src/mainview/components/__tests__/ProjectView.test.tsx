@@ -1,4 +1,5 @@
 import { useReducer } from "react";
+import { startAutoClock } from "../../../../test-auto-clock";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -265,6 +266,7 @@ describe("ProjectView board load states", () => {
 	});
 
 	it("shows a skeleton instead of an empty board while the first fetch is in flight", async () => {
+		startAutoClock();
 		const { api } = await import("../../rpc");
 		vi.mocked(api.request.getTasks).mockReturnValueOnce(new Promise<Task[]>(() => {}));
 
@@ -275,6 +277,7 @@ describe("ProjectView board load states", () => {
 	});
 
 	it("keeps showing cached tasks while a refetch is in flight", async () => {
+		startAutoClock();
 		const { api } = await import("../../rpc");
 		vi.mocked(api.request.getTasks).mockReturnValueOnce(new Promise<Task[]>(() => {}));
 		const task = { id: "t1", projectId: "p1", title: "T", status: "todo" } as unknown as Task;
@@ -289,6 +292,7 @@ describe("ProjectView board load states", () => {
 	// seq:2309 — a getTasks response lost across a reconnect used to leave the board
 	// on "loading" forever while pushes alone filled it with a handful of cards.
 	it("keeps the skeleton when only pushed cards arrive before the snapshot", async () => {
+		startAutoClock();
 		const { api } = await import("../../rpc");
 		vi.mocked(api.request.getTasks).mockReturnValueOnce(new Promise<Task[]>(() => {}));
 		const { rerender } = renderView({});
@@ -310,8 +314,10 @@ describe("ProjectView board load states", () => {
 				.mockReturnValueOnce(new Promise<Task[]>(() => {}))
 				.mockResolvedValueOnce([]);
 			const pushed = { id: "t1", projectId: "p1", title: "T", status: "todo" } as unknown as Task;
-			const { rerender } = renderView({});
-			rerender(viewElement({ tasks: [pushed] }));
+			// One dispatch for both renders: a new one refetches by itself, and Retry would prove nothing.
+			const dispatch = vi.fn();
+			const { rerender } = renderView({ dispatch });
+			rerender(viewElement({ dispatch, tasks: [pushed] }));
 
 			act(() => {
 				vi.advanceTimersByTime(TASKS_FETCH_TIMEOUT_MS);
@@ -319,6 +325,7 @@ describe("ProjectView board load states", () => {
 			expect(screen.getByTestId("board-load-failed")).toBeInTheDocument();
 			expect(screen.queryByTestId("kanban")).not.toBeInTheDocument();
 
+			expect(api.request.getTasks).toHaveBeenCalledTimes(1);
 			await userEvent.click(screen.getByText("Retry"));
 			await waitFor(() => expect(api.request.getTasks).toHaveBeenCalledTimes(2));
 			await waitFor(() => expect(screen.getByTestId("kanban")).toBeInTheDocument());

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { startAutoClock } from "../../../../../test-auto-clock";
 import { render, screen, waitFor } from "@testing-library/react";
 import { CommentMarkdown, MarkdownDocument, TaskDescriptionMarkdown } from "../markdown";
 import { I18nProvider } from "../../../i18n";
@@ -126,6 +127,7 @@ describe("MarkdownDocument", () => {
 	});
 
 	it("renders Mermaid fences with the secure Neo configuration", async () => {
+		startAutoClock();
 		render(<MarkdownDocument body={"```mermaid\nflowchart LR\nA --> B\n```"} />);
 
 		await waitFor(() => expect(mermaid.render).toHaveBeenCalled());
@@ -145,6 +147,7 @@ describe("MarkdownDocument", () => {
 	});
 
 	it("keeps the source block when Mermaid rejects invalid syntax", async () => {
+		startAutoClock();
 		mermaid.render.mockRejectedValueOnce(new Error("Parse error"));
 		render(<MarkdownDocument body={"```mermaid\nnot a diagram\n```"} />);
 

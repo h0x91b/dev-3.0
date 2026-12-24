@@ -1,4 +1,5 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { startAutoClock } from "../../../../../test-auto-clock";
 import type { ReactNode } from "react";
 import type { BranchStatus, Project, Task } from "../../../../shared/types";
 import { I18nProvider } from "../../../i18n";
@@ -75,6 +76,7 @@ describe("useTaskBranchStatus — stale-while-refreshing status", () => {
 	// push replaces — so every render restarted the poll and refetched, spinning
 	// into thousands of git calls a second.
 	it("polls once regardless of unstable props and callbacks", async () => {
+		startAutoClock();
 		getBranchStatus.mockResolvedValue(statusFor(3));
 
 		const { result, rerender } = renderHook(
