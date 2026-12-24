@@ -282,7 +282,7 @@ function GlobalHeader({ route, projects, tasks, agents, navigate, goBack, goForw
 		if (!failure || failure.at < mountedAtRef.current) return;
 		mountedAtRef.current = failure.at + 1;
 		setRestarting(false);
-		toast.error(t("update.applyFailed", { error: failure.message }), { source: "update" });
+		toast.error(t("update.applyFailed", { error: failure.message }), { background: true, source: "update" });
 	}, [restartWait.failure?.at]);
 
 	// The 5-minute countdown itself. It exists only while the toast is up AND remote

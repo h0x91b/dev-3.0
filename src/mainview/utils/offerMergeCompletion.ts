@@ -127,7 +127,7 @@ export async function offerMergeCompletion(
 	if (shouldPrompt === false) {
 		// The toast names the task, so a sensitive board on camera gets none.
 		if (shouldNotify && !isProjectSilencedForDisplay(projectId)) {
-			toast.info(t("app.branchMergedToast", { taskTitle }), { taskId, projectId });
+			toast.info(t("app.branchMergedToast", { taskTitle }), { background: true, taskId, projectId });
 			return "notified";
 		}
 		return "suppressed";

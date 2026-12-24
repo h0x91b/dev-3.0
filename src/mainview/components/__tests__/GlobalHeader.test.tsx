@@ -1389,7 +1389,7 @@ describe("GlobalHeader — update countdown", () => {
 			pushWait({ phase: "restarting", working: 0, chats: [], other: 0, typing: false, drafts: 0, source: "update", since: 1, failure: null });
 			expect(chip()).toHaveTextContent("Restarting...");
 			pushWait({ phase: "idle", working: 0, chats: [], other: 0, typing: false, drafts: 0, source: null, since: null, failure: { message: "swap failed", at: Date.now() + 10 } });
-			expect(toast.error).toHaveBeenCalledWith("Couldn't apply the update: swap failed", { source: "update" });
+			expect(toast.error).toHaveBeenCalledWith("Couldn't apply the update: swap failed", { background: true, source: "update" });
 			expect(chip()).toHaveTextContent("Update");
 		});
 	});

@@ -56,7 +56,7 @@ export default function AutoHibernateSuggestions({ blocked = false }: { blocked?
 	if (!suggestion || blocked || otherDialog || !visible) return null;
 	return <div data-auto-hibernate-dialog>
 		<AutoHibernateSuggestionModal key={suggestion.id} suggestion={suggestion}
-			onPresent={() => { presentedId.current = suggestion.id; void api.request.presentAutoHibernateSuggestion({ id: suggestion.id }).catch(error => toast.error(String(error))); }}
+			onPresent={() => { presentedId.current = suggestion.id; void api.request.presentAutoHibernateSuggestion({ id: suggestion.id }).catch(error => toast.error(String(error), { background: true })); }}
 			onHold={() => { void respond("hold", []).catch(() => {}); }}
 			onRespond={respond} />
 	</div>;

@@ -93,7 +93,7 @@ export function useReplyComments({ projectId, taskId, review: stored, scrollRef,
 	useEscapeKey(() => {
 		if (textMenu.isOpen) textMenu.close();
 		else if (pending !== null) close();
-	}, { enabled: pending !== null || textMenu.isOpen });
+	}, { enabled: pending !== null || textMenu.isOpen, popup: textMenu.isOpen });
 
 	const keepDraftBody = useCallback((body: string) => {
 		const draft = drafts.get(taskId);

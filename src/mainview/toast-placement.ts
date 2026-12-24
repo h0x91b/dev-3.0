@@ -1,0 +1,125 @@
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { watchPopups } from "./popup-presence";
+
+export interface Box {
+	left: number;
+	top: number;
+	width: number;
+	height: number;
+}
+
+export interface Obstacle extends Box {
+	/** A field the user types into: the last thing a toast may cover. */
+	field: boolean;
+}
+
+/** Air kept between the toast, the window edge and every control. */
+const GAP_PX = 12;
+const STEP_PX = 8;
+const FIELD_WEIGHT = 8;
+
+const FIELD_SELECTOR = "textarea,select,input:not([type='hidden']),[contenteditable='true'],[role='textbox']";
+const CONTROL_SELECTOR = `${FIELD_SELECTOR},button,a[href],summary,[role='button'],[role='menuitem'],[role='option'],[role='tab'],[role='slider'],[role='switch']`;
+
+function overlap(at: Box, obstacle: Obstacle): number {
+	const x = Math.min(at.left + at.width, obstacle.left + obstacle.width) - Math.max(at.left, obstacle.left);
+	const y = Math.min(at.top + at.height, obstacle.top + obstacle.height) - Math.max(at.top, obstacle.top);
+	return x > 0 && y > 0 ? x * y * (obstacle.field ? FIELD_WEIGHT : 1) : 0;
+}
+
+/**
+ * Where a toast raised from inside a popup goes: the lowest free spot, centred first, then
+ * right, then left. With no free spot, the one that covers the least, fields counting most.
+ * `current` stays put while it is still free, so a toast never wanders under the pointer.
+ */
+export function placeToast(
+	size: { width: number; height: number },
+	viewport: { width: number; height: number },
+	obstacles: readonly Obstacle[],
+	current?: { left: number; top: number } | null,
+): { left: number; top: number } {
+	const covered = (at: { left: number; top: number }, gap: number) => {
+		const box = { left: at.left - gap, top: at.top - gap, width: size.width + 2 * gap, height: size.height + 2 * gap };
+		return obstacles.reduce((sum, obstacle) => sum + overlap(box, obstacle), 0);
+	};
+	const maxLeft = Math.max(0, viewport.width - size.width);
+	const maxTop = Math.max(0, viewport.height - size.height);
+	if (current && current.left <= maxLeft && current.top <= maxTop && covered(current, 0) === 0) return current;
+
+	const lefts = [maxLeft / 2, maxLeft - GAP_PX, GAP_PX].map((left) => Math.round(Math.min(maxLeft, Math.max(0, left))));
+	let best = { left: lefts[0]!, top: Math.max(0, maxTop - GAP_PX) };
+	let bestCovered = Number.POSITIVE_INFINITY;
+	for (let top = Math.max(0, maxTop - GAP_PX); top >= 0; top -= STEP_PX) {
+		for (const left of lefts) {
+			const cost = covered({ left, top }, GAP_PX / 2);
+			if (cost < bestCovered) {
+				best = { left, top };
+				bestCovered = cost;
+			}
+			if (cost === 0) return best;
+		}
+	}
+	return best;
+}
+
+/** Controls the user can reach now; whatever a popup's backdrop covers is not one. */
+function reachableControls(): Obstacle[] {
+	const found: Obstacle[] = [];
+	for (const el of document.querySelectorAll(CONTROL_SELECTOR)) {
+		if (el.closest("[data-toast-stack]")) continue;
+		const rect = el.getBoundingClientRect();
+		const left = Math.max(0, rect.left);
+		const top = Math.max(0, rect.top);
+		const width = Math.min(window.innerWidth, rect.right) - left;
+		const height = Math.min(window.innerHeight, rect.bottom) - top;
+		if (width <= 0 || height <= 0) continue;
+		const hit = document.elementsFromPoint(left + width / 2, top + height / 2)
+			.find((node) => !node.closest("[data-toast-stack]"));
+		if (hit && !el.contains(hit) && !hit.contains(el)) continue;
+		found.push({ left, top, width, height, field: el.matches(FIELD_SELECTOR) });
+	}
+	return found;
+}
+
+/** Keeps the stack inside `ref` clear of the popup's fields and buttons while `active`. */
+export function useToastPlacement(
+	ref: RefObject<HTMLElement | null>,
+	active: boolean,
+	stackVersion: unknown,
+): { left: number; top: number } | null {
+	const [spot, setSpot] = useState<{ left: number; top: number } | null>(null);
+	const spotRef = useRef(spot);
+	const measureRef = useRef(() => {});
+	measureRef.current = () => {
+		const stack = active ? ref.current : null;
+		let next: { left: number; top: number } | null = null;
+		if (stack) {
+			next = placeToast(
+				{ width: stack.offsetWidth, height: stack.offsetHeight },
+				{ width: window.innerWidth, height: window.innerHeight },
+				reachableControls(),
+				spotRef.current,
+			);
+		}
+		if (next?.left === spotRef.current?.left && next?.top === spotRef.current?.top) return;
+		spotRef.current = next;
+		setSpot(next);
+	};
+	useLayoutEffect(() => measureRef.current(), [active, stackVersion]);
+	useLayoutEffect(() => {
+		if (!active) return;
+		const measure = () => measureRef.current();
+		const stopWatching = watchPopups(measure);
+		window.addEventListener("resize", measure);
+		window.addEventListener("scroll", measure, true);
+		// A comment field grows as it is typed into.
+		window.addEventListener("input", measure);
+		return () => {
+			stopWatching();
+			window.removeEventListener("resize", measure);
+			window.removeEventListener("scroll", measure, true);
+			window.removeEventListener("input", measure);
+		};
+	}, [active]);
+	return spot;
+}

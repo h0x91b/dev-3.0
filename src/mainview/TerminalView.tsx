@@ -688,7 +688,7 @@ function TerminalView({ ptyUrl, taskId, projectId, onReady, onNativeStatus, nati
 				liveTerminals: session.liveTerminals,
 				sessionCrashes: session.crashes,
 			});
-			toast.error(t("terminal.rendererCrashed"), { taskId, onClick: () => reloadPage() });
+			toast.error(t("terminal.rendererCrashed"), { background: true, taskId, onClick: () => reloadPage() });
 			return;
 		}
 		recoveryAttemptsRef.current = attempt;

@@ -33,7 +33,7 @@ describe("running peer notice", () => {
 		await maybeShowRunningPeerNotice(t);
 		expect(warning).toHaveBeenCalledTimes(1);
 		expect(warning.mock.calls[0][0]).toBe('app.otherInstanceRunning {"pid":"51327","version":"1.64.0 (3f2a9c1)"}');
-		expect(warning.mock.calls[0][1]).toEqual({ durationMs: Infinity });
+		expect(warning.mock.calls[0][1]).toEqual({ background: true, durationMs: Infinity });
 	});
 
 	it("calls another install an install, not a build", async () => {

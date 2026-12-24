@@ -1,5 +1,7 @@
 # Hold unsolicited dialogs while a full-screen viewer is open
 
+Superseded in part on 2026-12-24 by `decisions/2026/12/24/hold-background-toasts-under-popups.md`: background toasts now wait while a viewer or any other popup is open. The viewer's own feedback still shows at once, and the dialog rules here are unchanged.
+
 ## Context
 The user watching an image, a video or an artifact got agent completion/cancel asks, "Branch merged" offers and launch requests popped over it. Worse, the launch and secret modals sit at `z-[60]`, under the viewers' `z-[70]`: a launch request granted the turn while the user was quietly looking at media drew *behind* the viewer, the host re-armed its countdown on display, and it auto-approved after a minute where nobody could see it.
 

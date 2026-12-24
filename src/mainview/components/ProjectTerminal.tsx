@@ -130,7 +130,7 @@ function ProjectTerminal({ projectId, projectPath, projectName, onBack, onSessio
 				setError({ text: t("projectTerminal.exitedAtStart"), raw: false });
 				return;
 			}
-			toast.info(t("projectTerminal.shellExited"), { source: "terminal" });
+			toast.info(t("projectTerminal.shellExited"), { background: true, source: "terminal" });
 			leave();
 		}
 		window.addEventListener("rpc:projectPtyDied", onProjectPtyDied);

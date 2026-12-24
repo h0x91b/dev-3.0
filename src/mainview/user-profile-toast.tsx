@@ -16,6 +16,7 @@ export function showUserProfileToast(notice: UserProfileNotice, t: TFunction): v
 	].join(" ");
 	toast.profile(spoken, {
 		content: <UserProfileNoticeContent notice={notice} source={source} t={t} />,
+		background: true,
 		context: source,
 		taskId: notice.taskId,
 		projectId: notice.projectId,
