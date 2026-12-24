@@ -94,11 +94,12 @@ second run of a file is two to three times cheaper. CI does not use it. If you s
 workers (`test-workers.ts`); more buys almost no wall time.
 
 **The harness contract suite.** `harness-contract.test.ts` runs its scenarios as separate bun
-processes with real workers, so runs from several agents stack. How many scenarios run at once comes from `resolveContractScenarios()` in
-`test-workers.ts`: locally a quarter of the cores, 2 to 4; on CI three per core.
-`DEV3_TEST_CONTRACT_SCENARIOS=<n>` overrides both. The file takes about 3 minutes at 4, over 10
-on a machine other agents load, and prints nothing meanwhile: run it in the background, and do not
-raise the number to hurry it, because that starves everyone's workers into timeouts.
+processes with real workers, so runs from several agents stack. Locally the runs alive share the machine: one alone takes up to 1.5 scenarios per core,
+three take a third of that each, re-read every second (`fixtures/adaptive-pool.ts`); a swamped
+machine leaves a quarter of the cores. CI runs a fixed two per core. `resolveContractScenarios()` in
+`test-workers.ts` holds the numbers and `DEV3_TEST_CONTRACT_SCENARIOS=<n>` fixes one, but raising it
+only makes every run fail sooner. The file takes 1 to 4 minutes, over 10 on a swamped machine, and
+prints nothing meanwhile: run it in the background.
 
 **Contract scenarios in memory.** `harness/__tests__/in-memory/*.test.ts` run scenarios of the same
 driver inside vitest: the real pi, turn, worker code and conversations, with a worker and a provider

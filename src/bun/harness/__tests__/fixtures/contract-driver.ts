@@ -6076,6 +6076,9 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		await Bun.sleep(100);
 		const pids = [pid("long-shell.pid"), pid("long-child.pid")];
 		const bashEscape = await escape(bash, [await steer(bash, "STEER bash")]);
+		// The next request can leave before the system has buried the killed processes.
+		const deadline = performance.now() + 5_000;
+		while (pids.some(alive) && performance.now() < deadline) await Bun.sleep(20);
 		const pidsAfter = pids.map(alive);
 		await settle(bash);
 		const second = world.sent[firstOf(bash) + 1];

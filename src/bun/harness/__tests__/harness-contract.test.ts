@@ -24,6 +24,7 @@ import type { HarnessConversation, HarnessConversationEvent, HarnessParkedCall, 
 import type { HarnessTurnResult, HarnessWorkerStats } from "../protocol";
 import type { SubagentDetails } from "../subagents";
 import { BUNDLED_PI_SESSION_VERSION } from "../versions";
+import { currentShare, runAdaptivePool } from "./fixtures/adaptive-pool";
 import { openLoopbackGate } from "./fixtures/loopback-gate";
 import { TestPrograms } from "./test-programs";
 import { FAKE_ASK_QUESTION, FAKE_HOLD_MS, FAKE_MARKDOWN_REPLY, FAKE_PARK_COMMAND, FAKE_SLOW_MS, FAKE_THINK_COMMAND, FAKE_THINKING, MEASURED_OVERHEAD_TOKENS } from "./fixtures/fake-openai";
@@ -145,6 +146,9 @@ const SCENARIOS = [
 ] as const;
 type Scenario = (typeof SCENARIOS)[number];
 
+/** Started first: one of these started late runs alone at the end of the file. */
+const SLOWEST: readonly Scenario[] = ["async-subagents", "slow-load", "abort-hung-setup", "agent-steer"];
+
 let root = "";
 let chunkDir = "";
 const results = new Map<Scenario, unknown>();
@@ -164,10 +168,9 @@ beforeAll(async () => {
 	const build = await programs.run("bun", ["scripts/build-harness-chunk.ts", chunkDir], { cwd: REPO });
 	if (build.code !== 0) throw new Error(`chunk build failed: ${build.stderr}`);
 	// Each is a bun process of about 500 MB with workers of its own: too many at once starve the machine until turns fail.
-	const waiting = [...SCENARIOS];
-	const next = async (): Promise<void> => {
-		const scenario = waiting.shift();
-		if (!scenario) return;
+	const slowest = new Set<Scenario>(SLOWEST);
+	const order = [...SLOWEST, ...SCENARIOS.filter((scenario) => !slowest.has(scenario))];
+	const runScenario = async (scenario: Scenario): Promise<void> => {
 		const workDir = mkdtempSync(join(root, `${scenario}-`));
 		// A Bun Worker takes HOME from the process's OS env, never from its `env` option, so the
 		// scratch HOME that keeps the user's ~/.agents out of every turn has to be set here.
@@ -180,15 +183,16 @@ beforeAll(async () => {
 		if (gate.tried.size) reachedOut[scenario] = [...gate.tried].sort();
 		if (outcome.code !== 0) throw new Error(`scenario ${scenario} exited ${outcome.code}${gate.tried.size ? `, refused ${[...gate.tried].join(", ")}` : ""}: ${outcome.stderr}`);
 		results.set(scenario, JSON.parse(readFileSync(join(workDir, "result.json"), "utf8")));
-		return next();
 	};
+	const limits = resolveContractScenarios();
+	const fixed = limits.min === limits.max;
 	try {
-		await Promise.all(Array.from({ length: resolveContractScenarios() }, next));
+		await runAdaptivePool(order, runScenario, { start: limits.start, share: fixed ? async () => limits.max : () => currentShare(limits) });
 	} catch (error) {
 		await programs.stop();
 		throw error;
 	}
-	// A capped run on a machine other agents load takes over 10 minutes: at load 300, 5 minutes covered 39 scenarios.
+	// On a machine other agents swamp a run takes over 10 minutes: at load 300, 5 minutes covered 39 scenarios.
 }, process.env.CI ? 300_000 : 1_800_000);
 
 afterAll(async () => {

@@ -58,21 +58,31 @@ export function resolveMaxWorkers(
 /** The sandbox drops every other `DEV3_*` prefix before a test can read it. */
 export const CONTRACT_SCENARIOS_ENV = "DEV3_TEST_CONTRACT_SCENARIOS";
 
-/** Scenarios `harness-contract.test.ts` runs at once locally, whatever the core count. */
-const MAX_LOCAL_CONTRACT_SCENARIOS = 4;
+export interface ContractScenarioLimits {
+	/** At once before the first look at the machine. */
+	start: number;
+	/** At once with the machine to itself. */
+	max: number;
+	/** At once however busy the machine is. */
+	min: number;
+	/** A 1-minute load average above this leaves only `min`. */
+	swampedLoad: number;
+}
 
 /**
- * Each scenario is a bun process with real workers, and the machine-wide queue counts the whole
- * file as one token, so several agents' runs stack: a quarter of the cores each. CI has the box to itself: 3 per core.
+ * How many scenarios `harness-contract.test.ts` runs at once, each a bun process with real workers.
+ * Locally live runs share 1.5 per core (`adaptive-pool.ts`), since the machine-wide queue counts the
+ * file as one token; more than that only adds load. CI and the override are fixed.
  */
 export function resolveContractScenarios(
 	env: NodeJS.ProcessEnv = process.env,
 	cores: number = availableParallelism(),
-): number {
+): ContractScenarioLimits {
 	const override = Number.parseInt(env[CONTRACT_SCENARIOS_ENV] ?? "", 10);
-	if (Number.isFinite(override) && override > 0) return override;
-	if (env.CI) return Math.max(8, cores * 3);
-	return Math.max(2, Math.min(MAX_LOCAL_CONTRACT_SCENARIOS, Math.floor(cores / 4)));
+	const fixed = Number.isFinite(override) && override > 0 ? override : env.CI ? Math.max(4, cores * 2) : undefined;
+	if (fixed) return { start: fixed, max: fixed, min: fixed, swampedLoad: Number.POSITIVE_INFINITY };
+	const min = Math.max(2, Math.floor(cores / 4));
+	return { start: Math.max(min, Math.floor(cores / 2)), max: Math.max(min, Math.floor(cores * 1.5)), min, swampedLoad: cores * 8 };
 }
 
 /**

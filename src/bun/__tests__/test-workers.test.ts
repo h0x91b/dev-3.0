@@ -124,12 +124,15 @@ describe("concurrent test worker budget", () => {
 });
 
 describe("harness contract scenarios at once", () => {
-	it("takes a quarter of the cores locally, from 2 to 4", () => {
-		expect([1, 2, 4, 8, 12, 16, 64].map((cores) => resolveContractScenarios({}, cores))).toEqual([2, 2, 2, 2, 3, 4, 4]);
+	const fixed = (n: number) => ({ start: n, max: n, min: n, swampedLoad: Number.POSITIVE_INFINITY });
+
+	it("starts at half the cores locally, between a quarter and one and a half per core", () => {
+		expect(resolveContractScenarios({}, 16)).toEqual({ start: 8, max: 24, min: 4, swampedLoad: 128 });
+		expect(resolveContractScenarios({}, 2)).toEqual({ start: 2, max: 3, min: 2, swampedLoad: 16 });
 	});
 
-	it("keeps three per core on CI, at least 8", () => {
-		expect([2, 4, 16].map((cores) => resolveContractScenarios({ CI: "true" }, cores))).toEqual([8, 12, 48]);
+	it("keeps a fixed two per core on CI, at least 4", () => {
+		expect([2, 4, 16].map((cores) => resolveContractScenarios({ CI: "true" }, cores))).toEqual([4, 8, 32].map(fixed));
 	});
 
 	it("is overridden by a variable the test sandbox lets through", () => {
@@ -137,8 +140,8 @@ describe("harness contract scenarios at once", () => {
 	});
 
 	it("lets an explicit override win on both, and ignores junk", () => {
-		expect(resolveContractScenarios({ [CONTRACT_SCENARIOS_ENV]: "3" }, 16)).toBe(3);
-		expect(resolveContractScenarios({ [CONTRACT_SCENARIOS_ENV]: "20", CI: "true" }, 4)).toBe(20);
-		for (const junk of ["", "0", "-2", "nope"]) expect(resolveContractScenarios({ [CONTRACT_SCENARIOS_ENV]: junk }, 16)).toBe(4);
+		expect(resolveContractScenarios({ [CONTRACT_SCENARIOS_ENV]: "3" }, 16)).toEqual(fixed(3));
+		expect(resolveContractScenarios({ [CONTRACT_SCENARIOS_ENV]: "20", CI: "true" }, 4)).toEqual(fixed(20));
+		for (const junk of ["", "0", "-2", "nope"]) expect(resolveContractScenarios({ [CONTRACT_SCENARIOS_ENV]: junk }, 16).max).toBe(24);
 	});
 });

@@ -1,5 +1,7 @@
 # Run at most four harness contract scenarios at once on a developer machine
 
+> Superseded in part on 2026-12-24 by `decisions/2026/12/24/harness-contract-runs-share-the-machine.md`: the fixed cap of four became a share that changes during the run, and CI went from three to two per core. The override and the 30-minute local limit stay.
+
 ## Context
 `harness-contract.test.ts` starts every scenario as its own bun process with real workers, three per core: 48 at once on a 16-core Mac. One such run took about 58 processes and a load average of 267, and froze the dev3 app for over a minute. The machine-wide queue (`2026/12/20/machine-wide-test-cpu-queue.md`) does not help: it counts test files, so this whole file is one token and up to nine agents' runs start together.
 
