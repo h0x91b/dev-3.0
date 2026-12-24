@@ -95,16 +95,9 @@ export interface WorkflowRun {
 /** Twice the longest successful Canary (30 minutes). After this a newer run stops waiting for it. */
 export const STUCK_AFTER_MS = 60 * 60 * 1000;
 
-const olderActive = (runs: WorkflowRun[], ownId: number) => runs.filter((run) => run.id < ownId && run.status !== "completed");
-
 /** The older run a new one should leave alone: it is still going and has not run out of time. */
 export function runToWaitFor(runs: WorkflowRun[], ownId: number, now: number): number | null {
-	return olderActive(runs, ownId).find((run) => now - Date.parse(run.startedAt) <= STUCK_AFTER_MS)?.id ?? null;
-}
-
-/** Older runs that a new one overtakes instead of waiting for. */
-export function stuckRuns(runs: WorkflowRun[], ownId: number, now: number): number[] {
-	return olderActive(runs, ownId).filter((run) => now - Date.parse(run.startedAt) > STUCK_AFTER_MS).map((run) => run.id);
+	return runs.find((run) => run.id < ownId && run.status !== "completed" && now - Date.parse(run.startedAt) <= STUCK_AFTER_MS)?.id ?? null;
 }
 
 /**

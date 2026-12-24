@@ -21,14 +21,14 @@ Order for stable: archive under `v<version>/`, then `release.json` with every sh
 
 **Never backwards.** A build older than what any platform serves is refused: an error on stable, a quiet skip on Canary.
 
-**Canary keeps moving.** Only the `publish` job is serialized. A tick skips while an older run is less than 60 minutes old (twice the longest success); after that it overtakes the stuck run. Every build job has a time limit and the network retries stay. A `freshness` job on every tick opens one GitHub issue labelled `canary-frozen` when the oldest unpublished commit has waited more than 2 hours, names the failed jobs, and closes it when a Canary comes out.
+**Canary keeps moving.** Only the `publish` job is serialized. A tick skips while an older run is less than 60 minutes old (twice the longest success); after that it overtakes the stuck run. Every build job has a time limit and the network retries stay. A `status` job on every tick writes to the run's own page which jobs failed and how many commits wait.
 
 The rolling Canary page lost its `canary-assets.json` ledger: every row now comes from one run, and files the current build does not carry are deleted.
 
 ## Risks
 
 - Between the first and the last manifest some platforms see the new version a few seconds before others. If the job dies there, the finished platforms keep a complete, working update and the rerun moves the rest.
-- One broken platform stops a channel for everyone. That is the decision; the freshness issue is what makes it visible.
+- One broken platform stops a channel for everyone. That is the decision; the run's page says what failed, and nothing announces it elsewhere.
 - A stable release published before this change has no `release.json`. Rerunning such a tag is refused.
 - The Windows zip is no longer copied to the feed root. Nothing linked to it except a Canary run summary, which now links the Canary page.
 
@@ -37,4 +37,5 @@ The rolling Canary page lost its `canary-assets.json` ledger: every row now come
 - **Publish the platforms that built, and mark the rest.** Recommended for Canary at first and rejected by the user: platforms would sit on different commits.
 - **Versioned archive names, with the manifest pointing at them.** Closes the remaining window, but installed clients derive the archive name themselves and would never find it.
 - **Cancel the older Canary run when a newer commit appears.** On a busy day every run would be cancelled before it finished.
+- **Open a GitHub issue while Canary is frozen.** Built and removed: the user did not want a public issue.
 - **Split the Windows proof by system.** GitHub's "Re-run failed jobs" already reruns only the failed leg, so the split buys nothing.

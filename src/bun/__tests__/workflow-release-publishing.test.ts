@@ -111,10 +111,10 @@ describe("Canary keeps moving", () => {
 		expect([...jobs].filter(([, body]) => /^ {4}concurrency:/m.test(body)).map(([name]) => name)).toEqual(["publish"]);
 	});
 
-	it("checks on every tick whether it is frozen, whatever happened to the build", () => {
-		const freshness = jobs.get("freshness") ?? "";
-		expect(freshness).toMatch(/^ {4}if: always\(\)/m);
-		expect(freshness).toMatch(/issues: write/);
-		expect(freshness).toContain("report-canary-freshness.ts");
+	it("explains itself on the run's page, whatever happened, and opens no issue", () => {
+		const status = jobs.get("status") ?? "";
+		expect(status).toMatch(/^ {4}if: always\(\)$/m);
+		expect(status).toContain("report-canary-status.ts");
+		expect(yaml).not.toMatch(/issues: write|gh issue/);
 	});
 });

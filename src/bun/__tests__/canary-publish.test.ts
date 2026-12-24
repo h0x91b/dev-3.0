@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { decidePlatformPublish, CANARY_PLATFORMS, runToWaitFor, stuckRuns } from "../../shared/canary-publish";
+import { decidePlatformPublish, CANARY_PLATFORMS, runToWaitFor } from "../../shared/canary-publish";
 
 const HEAD = "35c68a90fbf37fde8c9288976e30d7a8d5b329e5";
 
@@ -163,7 +163,6 @@ describe("a run that is still going", () => {
 	it("is waited for while it can still succeed, and overtaken once it is stuck", () => {
 		expect(runToWaitFor([run(10, 0), run(9, 25)], 10, now)).toBe(9);
 		expect(runToWaitFor([run(10, 0), run(9, 61)], 10, now)).toBeNull();
-		expect(stuckRuns([run(10, 0), run(9, 61), run(8, 25)], 10, now)).toEqual([9]);
 	});
 
 	it("does not include finished runs, newer runs or this run itself", () => {

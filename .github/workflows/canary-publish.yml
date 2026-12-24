@@ -199,19 +199,17 @@ jobs:
         run: bun scripts/publish-release.ts --channel canary --tag "$GITHUB_SHA" --sha "$GITHUB_SHA" --dir all-artifacts
 
   # ──────────────────────────────────────────────────
-  # Says out loud that Canary has stopped, and why
+  # Says on the run's own page what failed and how many commits wait
   # ──────────────────────────────────────────────────
-  # All-or-nothing means one broken platform stops the channel for everyone, so every tick checks how
-  # long the oldest unpublished commit has waited. Past two hours it keeps ONE GitHub issue open.
-  freshness:
+  # `always()`: a failed and a skipped run are exactly the ones that need explaining.
+  status:
     needs: [decide, publish]
-    if: always() && github.ref == 'refs/heads/main'
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
       actions: read
-      issues: write
     steps:
       - uses: actions/checkout@v5
 
@@ -220,7 +218,7 @@ jobs:
         with:
           bun-version: "1.4.5"
 
-      - name: Report a stopped Canary
+      - name: Report the state of Canary
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bun scripts/report-canary-freshness.ts
+        run: bun scripts/report-canary-status.ts
