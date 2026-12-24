@@ -7,6 +7,7 @@
  * (`fixtures/contract-driver.ts`) against a fake OpenAI endpoint on 127.0.0.1. A pi upgrade
  * that changes any of these behaviours fails here, not in a user's task.
  */
+import { LARGE_CHAT_WORDS } from "../delegation";
 import { ANSWER_TOPICS_RULE } from "../../../shared/harness-answer-topics";
 import { PROFILE_CHECK_REMINDER, PROFILE_GONE_REMINDER, PROFILE_RATE_REMINDER } from "../../../shared/user-profile";
 import { COORDINATOR_DIGGING_RULES, COORDINATOR_PRIORITY_RULES } from "../../../shared/types/prompts";
@@ -1325,8 +1326,9 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		type Session = { outcomes: string[]; error: string | null; lastText: string; measured: number; counts: Count[]; compactions: (number | null)[]; meter: string | null; toolResults: number };
 		type Out = Record<string, Session> & { points: Record<string, number> };
 		const out = () => output<Out>("context-boundary");
-		const words = (soft: number, at: number, target: string) =>
-			new RegExp(`over the ${soft}% soft limit, pi compacts at ${at}%: cleanup on until the context reads ${target.replace(/[().]/g, "\\$&")} or less, \\S+ to go: before more work, one large batch of context_edit/context_fold on stale bulky output and finished topics$`);
+		/** `large`: a chat past `LARGE_CHAT` also says so at the start of a turn. */
+		const words = (soft: number, at: number, target: string, large = false) =>
+			new RegExp(`over the ${soft}% soft limit, pi compacts at ${at}%: cleanup on until the context reads ${target.replace(/[().]/g, "\\$&")} or less, \\S+ to go: before more work, one large batch of context_edit/context_fold on stale bulky output and finished topics${large ? ` · ${LARGE_CHAT_WORDS}` : ""}$`);
 
 		it("compacts where pi's 16,384-token reserve floor allows, up to 95 %: 48k of 64k, 111.6k of 128k, 255.6k of 272k, 997.5k of 1.05M", () => {
 			expect(out().points).toEqual({ 64: 48_000, 128: 111_616, 272: 255_616, 1050: 997_500 });
@@ -1334,10 +1336,10 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 
 		it("does not compact just under that point, and lets the next request through with room for its answer", () => {
 			for (const [name, window, meter] of [
-				["under272", 272_000, words(80, 94, "40% (109k)")],
+				["under272", 272_000, words(80, 94, "40% (109k)", true)],
 				["under128", 128_000, words(80, 87, "40% (51.2k)")],
 				["under64", 64_000, words(70, 75, "35% (22.4k)")],
-				["under1050", 1_050_000, words(80, 95, "40% (420k)")],
+				["under1050", 1_050_000, words(80, 95, "40% (420k)", true)],
 			] as const) {
 				const run = out()[name];
 				expect(run.outcomes, name).toEqual(["settled", "settled"]);
@@ -1361,7 +1363,9 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 				expect(run.counts.some((count) => count.refused), name).toBe(false);
 				const summary = run.counts.find((count) => count.summary);
 				expect(summary && summary.input + (summary.maxTokens ?? 0), name).toBeLessThanOrEqual(summary?.window ?? 0);
-				expect(run.counts[run.counts.length - 1]?.input, name).toBeLessThan(2_200);
+				// The summary, and the first turn's own meter line as it was sent, with the large-chat phrase in the biggest one.
+				expect(run.counts[run.counts.length - 1]?.input, name).toBeLessThan(2_300);
+				expect(run.meter, name).not.toContain(LARGE_CHAT_WORDS);
 			}
 		});
 
