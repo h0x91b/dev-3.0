@@ -2,6 +2,18 @@
 
 `AUTHORING.md` is the card; this file is the depth behind it. Read the section the report needs, not the file.
 
+## Written for its readers
+
+An artifact made for sharing must be clear to anyone, whoever asked for it:
+
+- State the context at the top: what this is about, for whom, as of when.
+- Explain every term, project name and task or PR number an outsider would not know.
+- Neutral tone. No slang or swearing, and nothing taken from the user's dev3 profile, private notes, response style or the chat's tone.
+- No link or path that works only on this machine (`localhost`, `file:`, `/Users/…`, `dev3://`), and no private data the user did not mean to publish.
+- The readers' language. Unknown: follow the document's purpose or ask.
+
+A report only the user will read may follow their profile. Before it goes to someone else, rewrite it by this list.
+
 ## Panels, spacing, and padding
 
 `main.app` spaces its direct children for you, so stacked panels never touch. Add sections as top-level siblings of `.app` and do not hand-add vertical margins between them. Nest a group of panels inside `<div class="stack">` when they belong together; use `.grid`, `.dashboard-grid`, or `.evidence-book` for column layouts.

@@ -38,7 +38,7 @@ import {
 import { ARTIFACT_TEMPLATE_FILES } from "../../shared/artifact-template";
 import { CLI_EXIT_CODE_DEV_SERVER_NAME_REQUIRED } from "../../shared/cli-exit-codes";
 import { AGENT_MESSAGE_HOLD_IDLE_SECONDS } from "../../shared/agent-message-hold-timing";
-import { ARTIFACT_AUTHORING_STEPS, ARTIFACT_FORMAT_RULES, OMP_SKILL_BODY, harnessSkillBodyFor, skillBodyFor, skillPrLinkInstruction } from "../../shared/agent-skill-content";
+import { ARTIFACT_AUTHORING_STEPS, ARTIFACT_CHAT_RULES, ARTIFACT_FORMAT_RULES, ARTIFACT_READERS_RULE, OMP_SKILL_BODY, harnessSkillBodyFor, skillBodyFor, skillPrLinkInstruction } from "../../shared/agent-skill-content";
 import { COORDINATOR_PROMPT } from "../../shared/types";
 import { parseSkillFrontmatter } from "../skills-catalog";
 import { hookCliDialect } from "../../shared/dev3-cli-path";
@@ -103,11 +103,10 @@ describe("dev3 skill content", () => {
 		}
 	});
 
-	it("routes every human-facing report to the task-local dev3 HTML starter", () => {
-		// defaults every human-facing report to the HTML template in every harness
+	it("routes every human-facing report of a terminal agent to the task-local dev3 HTML starter", () => {
+		// defaults every human-facing report to the HTML template in every terminal
 		for (const skill of [CLAUDE_SKILL_BODY, getCodexSkillContent(), OMP_SKILL_BODY, getGenericSkillContent()]) {
 			expect(skill).toContain("Any report a human reads defaults to the dev3 template, text-only summaries and daily briefs included.");
-			expect(skill).toContain("**Copy the starter and publish its directory.**");
 			expect(skill).toContain("An explicit ask for Markdown, plain text or no HTML overrides the default");
 			// A brief naming `…/REPORT.md` once read as a Markdown request (Seq 2070).
 			expect(skill).toContain("A `.md` report path in a brief says where to save it, not how to show it.");
@@ -924,12 +923,43 @@ describe("dev3-artifact skill content", () => {
 	// One source: the protocol section and this skill must never disagree on format or steps.
 	it("carries the protocol's format rules and steps verbatim", () => {
 		const skill = getArtifactSkillContent();
-		expect(skill).toContain(ARTIFACT_FORMAT_RULES);
+		expect(skill).toContain(`### In a dev3 Agent chat\n\n${ARTIFACT_CHAT_RULES}`);
+		expect(skill).toContain(`### In a terminal\n\n${ARTIFACT_FORMAT_RULES}`);
 		expect(skill).toContain(ARTIFACT_AUTHORING_STEPS);
 		for (const body of [CLAUDE_SKILL_BODY, getCodexSkillContent(), OMP_SKILL_BODY, getGenericSkillContent()]) {
 			expect(body).toContain(ARTIFACT_FORMAT_RULES);
 			expect(body).toContain(ARTIFACT_AUTHORING_STEPS);
 			expect(body).toContain("Full workflow as a skill: `/dev3-artifact`.");
+		}
+	});
+
+	it("a dev3 Agent chat answers in the reply; an artifact there is for others, on request or a working page", () => {
+		for (const mode of ["worktree", "shared-folder"] as const) {
+			const body = harnessSkillBodyFor(mode);
+			expect(body).toContain(ARTIFACT_CHAT_RULES);
+			expect(body).toContain(ARTIFACT_AUTHORING_STEPS);
+			expect(body).not.toContain("Any report a human reads defaults");
+			expect(body).not.toMatch(/is still an artifact|many charts is an artifact|or a report → proactive/);
+			expect(body).toContain("an **image worth seeing** → proactive `show-image`.");
+		}
+		expect(ARTIFACT_CHAT_RULES).toContain("Never publish an artifact with the same content beside it.");
+		expect(ARTIFACT_CHAT_RULES).toContain("The user's explicit wish always wins.");
+		expect(ARTIFACT_CHAT_RULES.match(/^- (it is for other people|the user asks for|it must work as a page)/gm)).toHaveLength(3);
+		for (const family of ["claude", "codex", "omp", "pi", "agy", "generic"] as const) {
+			for (const mode of ["worktree", "shared-folder"] as const) {
+				expect(skillBodyFor(family, mode)).toContain(ARTIFACT_FORMAT_RULES);
+				expect(skillBodyFor(family, mode)).not.toContain("Your reply is the report");
+				expect(skillBodyFor(family, mode)).toContain("an **image worth seeing** or a report → proactive `show-image` / `show-artifact`.");
+			}
+		}
+	});
+
+	it("says everywhere that a shared artifact is written for any reader, not for the user's profile", () => {
+		for (const words of ["user profile, private notes, response style and chat tone", "Context first", "inside names explained", "no slang or swearing", "only on this machine", "private data", "Readers' language"]) {
+			expect(ARTIFACT_READERS_RULE).toContain(words);
+		}
+		for (const text of [harnessSkillBodyFor(), CLAUDE_SKILL_BODY, getCodexSkillContent(), getGenericSkillContent(), getArtifactSkillContent(), getShareArtifactSkillContent()]) {
+			expect(text).toContain(ARTIFACT_READERS_RULE);
 		}
 	});
 

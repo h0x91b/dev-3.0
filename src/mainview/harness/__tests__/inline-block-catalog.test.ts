@@ -23,7 +23,7 @@ const section = (name: string) => (name === "Intro" ? HARNESS_UI_BLOCKS_SKILL_CO
 
 /** What the text must still say, by section: the rules of the version with fifteen recipes, one pattern each. */
 const RULES: Record<string, RegExp[]> = {
-	Intro: [/at a glance/, /Reasoning stays prose/, /long, interactive or meant to be kept is a dev3 artifact/, /One or two blocks/],
+	Intro: [/at a glance/, /Reasoning stays prose/, /A report for the user stays in the reply/, /artifact is only for other people, on request, or for a page with filters, a form or live data/, /One or two blocks/],
 	"Fence rules": [
 		/never ``` inside/, /`<script>`, `<style>`, `style=`, `on\*=`, iframes, SVG, forms or buttons/, /never `<img>`, `<video>` or `<audio>`/, /unknown tags keep their text, unknown classes and attributes vanish/,
 		/nothing left, or over ~24 KB, shows as its source/, /`https:` or `http:` only/, /new tab/, /no class, never in a pill/, /host shown after it unless/, /`seq:12`, `pr:7`\), not in `<code>` or links/, /as soon as it closes, a table only when whole/, /matters most first/,
