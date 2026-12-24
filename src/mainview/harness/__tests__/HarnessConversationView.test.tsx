@@ -5764,8 +5764,8 @@ describe("composer keyboard: Escape stops, ↑/↓ recall, ⌃S stashes", () => 
 			rerender(view(false));
 			const find = { key: "f", code: "KeyF", ctrlKey: true };
 			fireEvent.keyDown(document.body, find);
-			fireEvent.keyDown(document.body, { key: "Escape" });
 			expect(screen.queryByTestId("chat-search")).toBeNull();
+			fireEvent.keyDown(document.body, { key: "Escape" });
 			expect(request.abortHarnessTurn).not.toHaveBeenCalled();
 			rerender(view(true));
 			fireEvent.pointerDown(screen.getByText("newest reply"));
