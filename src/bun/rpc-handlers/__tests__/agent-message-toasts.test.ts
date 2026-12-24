@@ -137,6 +137,30 @@ describe("agent-to-agent message popups setting", () => {
 		expect(popups()).toEqual([["cliToast", toast]]);
 	});
 
+	it("drops a message queued while the off save is still writing", async () => {
+		await save({ focusMode: true });
+		let reached!: () => void;
+		let release!: () => void;
+		const writing = new Promise<void>((resolve) => { reached = resolve; });
+		const released = new Promise<void>((resolve) => { release = resolve; });
+		vi.spyOn(Bun, "write").mockImplementationOnce(async (target, data) => {
+			reached();
+			await released;
+			writeFileSync(String(target), String(data));
+			return 0;
+		});
+
+		const off = save({ agentMessageToasts: false });
+		await writing;
+		pushAgentMessage(message("late"));
+		pushCliToast(toast);
+		release();
+		await off;
+		await save({ focusMode: false });
+
+		expect(popups()).toEqual([["cliToast", toast]]);
+	});
+
 	it("removes the stored key once turned back on", async () => {
 		await save({ agentMessageToasts: false });
 

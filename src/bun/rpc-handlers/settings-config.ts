@@ -56,7 +56,7 @@ import { RESTART_TYPING_QUIET_MS, restartGate, restartWhenIdle } from "../restar
 import { msUntilClientsQuiet, pagesHoldingDrafts } from "../focus-tracker";
 import { isDev3Variant } from "../../shared/dev3-agent";
 import type { RestartChat, RestartWaitState } from "../../shared/restart-wait";
-import { dropQueuedAgentMessages, extractConfigFromParams, getPushMessage, getSystemRequirements, log, resolveBinaryPath, setFocusMode } from "./shared";
+import { dropQueuedAgentMessagePopups, extractConfigFromParams, getPushMessage, getSystemRequirements, log, resolveBinaryPath, setFocusMode } from "./shared";
 import { pushRestoreSummary } from "./restore-summary";
 import { binaryCandidatesOnPath, tmuxSearchPaths } from "./shared-pure";
 import { agentBinaryPathOverride, brokenCustomPath, enforcedCustomBinaryPaths, isExecutableFile, staleCustomPath } from "../executable";
@@ -432,7 +432,7 @@ async function saveGlobalSettingsNow(params: GlobalSettings): Promise<void> {
 	// resolver caches for an hour, so it has to be told.
 	setShellPreference(params.terminalShell);
 	// Before the Focus Mode gate below, which may flush the queue in this same save.
-	if (params.agentMessageToasts === false) dropQueuedAgentMessages();
+	if (params.agentMessageToasts === false) dropQueuedAgentMessagePopups();
 	// A JSON-RPC patch may omit optional `focusMode`; preserve the live gate in
 	// that case instead of accidentally releasing queued agent notifications while
 	// the user changes an unrelated setting.

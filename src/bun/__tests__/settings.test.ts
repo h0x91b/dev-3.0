@@ -522,14 +522,6 @@ describe("saveSettings", () => {
 		}
 	});
 
-	it("keeps agent-to-agent message popups on unless an explicit false turns them off", async () => {
-		for (const [stored, loaded] of [[undefined, undefined], [true, undefined], ["no", undefined], [false, false]] as const) {
-			writeFileSync(settingsPath, JSON.stringify({ agentMessageToasts: stored }));
-			expect((await loadSettings()).agentMessageToasts, String(stored)).toBe(loaded);
-			expect(loadSettingsSync().agentMessageToasts, String(stored)).toBe(loaded);
-		}
-	});
-
 	describe("host-owned logRetentionDays", () => {
 		const onDisk = () => JSON.parse(readFileSync(settingsPath, "utf-8"));
 

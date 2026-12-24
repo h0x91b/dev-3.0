@@ -361,7 +361,7 @@ export interface GlobalSettings {
 	/** The user's own prompt code, used when `shellPrompt` is `"custom"`. */
 	shellPromptCustom?: string;
 	focusMode?: boolean; // when true, queue agent-initiated attention UI and viewer events until Focus Mode ends
-	/** Popups for agent-to-agent messages. Default on; only `false` is stored. Delivery is unaffected. */
+	/** Popups for agent-to-agent messages; absent = on. Delivery is unaffected. */
 	agentMessageToasts?: boolean;
 	/**
 	 * Track agent rate-limit windows (Claude via an injected statusLine wrapper,
