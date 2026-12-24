@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Project, ScheduledMessageAuthor, Task } from "../../../shared/types";
+import { useAutoClock } from "../../../../test-auto-clock";
 
 const home = vi.hoisted(() => ({ dir: "" }));
 const tmux = vi.hoisted(() => ({ observePane: vi.fn(), capturePane: vi.fn(), sendKeysGuarded: vi.fn() }));
@@ -67,6 +68,7 @@ const offer = async (message = TEXT) => {
 };
 const untouched = () => expect([screen.box, screen.read, screen.keys, nativePane.writes]).toEqual(["", [], 0, []]);
 
+useAutoClock();
 beforeEach(() => {
 	vi.clearAllMocks();
 	home.dir = mkdtempSync(join(tmpdir(), "offer-typing-"));
