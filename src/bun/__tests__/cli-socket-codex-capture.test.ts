@@ -317,6 +317,37 @@ describe("cli-socket — Codex per-pane session capture (e2e, real data)", () =>
 		expect(readPanes()[0]?.sessionId).toBeNull();
 	});
 
+	it("keeps the card in Has Questions while a Codex request waits for a click, whatever the other agents do", async () => {
+		await import("../data");
+		const { handleRequest } = await import("../cli-socket-server");
+		const { moveTask } = await import("../rpc-handlers");
+		const { permissionRegistry } = await import("../permission-requests/registry");
+		const tasksFile = join(dev3Home, "data", PROJECT_SLUG, "tasks.json");
+		const status = () => (JSON.parse(readFileSync(tasksFile, "utf8")) as Task[])[0]!.status;
+		vi.mocked(moveTask).mockReset();
+		vi.mocked(moveTask).mockImplementation((async (args: { newStatus: Task["status"] }) => {
+			const moved = { ...(JSON.parse(readFileSync(tasksFile, "utf8")) as Task[])[0]!, status: args.newStatus };
+			writeFileSync(tasksFile, JSON.stringify([moved]));
+			return moved;
+		}) as never);
+		seed([makeTask({ sessionState: { panes: [codexPane("%1", "s1")] } })]);
+		const report = (event: string, over: Record<string, unknown> = {}) => handleRequest(agentHook({ projectId: "proj-1", taskId: "task-1", event, sessionId: "s1", paneId: "%1", ...over }));
+		const reply = permissionRegistry.wait({ id: "r1", projectId: "proj-1", taskId: "task-1", sessionId: "s1", agentId: "sub", harness: "codex", toolName: "Bash", toolInput: { command: "x" }, inputDigest: "d1", paneId: "%1", since: new Date().toISOString(), menuHidden: true, until: Date.now() + 60_000 });
+		await report("PermissionRequest", { agentId: "sub", toolName: "Bash" });
+		await report("PostToolUse", { toolName: "Bash", inputDigest: "other" });
+		await report("UserPromptSubmit");
+		await report("Stop");
+		expect(status()).toBe("user-questions");
+		expect(permissionRegistry.get("r1")?.outcome).toBeNull();
+
+		permissionRegistry.answer("r1", "allow");
+		expect(await reply).toEqual({ decision: "allow" });
+		await report("PostToolUse", { agentId: "sub", toolName: "Bash", inputDigest: "d1" });
+		expect(status()).toBe("in-progress");
+		expect(permissionRegistry.get("r1")?.outcome).toEqual({ kind: "allowed", ran: true });
+		permissionRegistry.reset();
+	});
+
 	describe("agy tool-wait reports from the statusLine", () => {
 		/** A move that lands in the store, so the next report sees the card where the last one left it. */
 		async function setup(status: Task["status"] = "in-progress") {

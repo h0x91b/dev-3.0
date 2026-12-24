@@ -51,6 +51,7 @@ import { handleSettings } from "./commands/settings";
 import { handleStatusLine } from "./commands/statusline";
 import { handleAgyHook } from "./commands/agy-hook";
 import { handleCodexHook } from "./commands/codex-hook";
+import { handleCodexPermissionWait } from "./commands/codex-permission-wait";
 import { handleCopilotHook } from "./commands/copilot-hook";
 import { handleCursorUsage } from "./commands/cursor-usage";
 import { handleCursorHook } from "./commands/cursor-hook";
@@ -362,6 +363,9 @@ async function main(): Promise<void> {
 			socketPath || context?.socketPath || null,
 			context,
 		);
+	}
+	if (command === "hook" && subcommand === "codex-permission-wait") {
+		return await handleCodexPermissionWait(await Bun.stdin.text(), socketPath || context?.socketPath || null, context);
 	}
 	if (command === "hook" && subcommand === "agy") {
 		// Internal lifecycle adapter. Answers SessionStart with the dev3 protocol and

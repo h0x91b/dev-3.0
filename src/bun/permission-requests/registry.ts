@@ -3,7 +3,7 @@
  * that connection and nowhere else, so a late click cannot reach another prompt. In memory; after a restart the hooks
  * that still wait register again under the same id.
  */
-import type { PermissionOutcome, PermissionReply } from "../../shared/permission-requests";
+import type { PermissionHarness, PermissionOutcome, PermissionReply } from "../../shared/permission-requests";
 
 /** What the hook reports. The id is the hook's own and survives a reconnect. */
 export interface PermissionRequestInput {
@@ -13,7 +13,7 @@ export interface PermissionRequestInput {
 	sessionId: string;
 	/** Set for a subagent's request. */
 	agentId: string | null;
-	agent: string;
+	harness: PermissionHarness;
 	toolName: string;
 	toolInput: Record<string, unknown>;
 	/** The same digest the hook of the finished call sends. */

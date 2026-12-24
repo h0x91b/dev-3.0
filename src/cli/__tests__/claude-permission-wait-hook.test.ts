@@ -30,7 +30,7 @@ describe("the hook that waits for the user's click", () => {
 	it("sends the whole request, and prints the click as Claude's decision", async () => {
 		vi.mocked(sendRequest).mockResolvedValue(reply({ decision: "allow" }));
 		await run();
-		expect(vi.mocked(sendRequest).mock.calls[0]).toMatchObject([context.socketPath, "task.claudePermissionWait", { taskId: "t1", projectId: "p1", sessionId: "s1", toolName: "Bash", paneId: "%2", toolInput: { command: "ls" }, inputDigest: toolInputDigest({ command: "ls" }) }, {}]);
+		expect(vi.mocked(sendRequest).mock.calls[0]).toMatchObject([context.socketPath, "task.permissionWait", { harness: "claude", taskId: "t1", projectId: "p1", sessionId: "s1", toolName: "Bash", paneId: "%2", toolInput: { command: "ls" }, inputDigest: toolInputDigest({ command: "ls" }) }, {}]);
 		expect(JSON.parse(stdout)).toEqual({ hookSpecificOutput: { hookEventName: "PermissionRequest", decision: { behavior: "allow" } } });
 	});
 
@@ -66,7 +66,7 @@ describe("the hook that waits for the user's click", () => {
 		await vi.advanceTimersByTimeAsync(1_000);
 		await done;
 		const [first, second] = vi.mocked(sendRequest).mock.calls;
-		expect(second).toMatchObject(["/tmp/new.sock", "task.claudePermissionWait", { id: (first[2] as { id: string }).id, reconnected: true }, {}]);
+		expect(second).toMatchObject(["/tmp/new.sock", "task.permissionWait", { id: (first[2] as { id: string }).id, reconnected: true }, {}]);
 		expect(stdout).toContain("allow");
 	});
 

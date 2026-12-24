@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import {
 	buildClaudeHooks,
 	buildCodexHooks,
+	codexPermissionWaitCommand,
 	mergeClaudeHooks,
 	mergeCodexHooks,
 	writeClaudeHooks,
@@ -204,6 +205,7 @@ describe("buildCodexHooks", () => {
 			for (const group of groups) {
 				expect(group.hooks, event).toEqual([
 					{ type: "command", command: CODEX_DEV3_HOOK_COMMAND, timeout: event === "Interrupt" || event === "SessionEnd" ? 3 : 5 },
+					...(event === "PermissionRequest" ? [{ type: "command", command: codexPermissionWaitCommand(), timeout: 660 }] : []),
 				]);
 			}
 		}

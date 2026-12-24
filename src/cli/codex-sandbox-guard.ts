@@ -6,7 +6,7 @@ const PASS_THROUGH_COMMANDS = new Set(["statusline"]);
 
 /** The `dev3 hook` subcommands that exist; they only update board and approval state and start no process. */
 export const PASS_THROUGH_HOOKS = new Set([
-	"cursor-usage", "codex", "agy", "copilot", "cursor", "omp", "pi", "agent-exited",
+	"cursor-usage", "codex", "codex-permission-wait", "agy", "copilot", "cursor", "omp", "pi", "agent-exited",
 	"claude-session-start", "claude-prompt", "claude-pre-tool", "claude-permission", "claude-permission-wait", "claude-post-tool",
 	"claude-post-tool-failed", "claude-turn-ended", "claude-claim", "claude-stop-failure", "claude-inbox",
 ]);

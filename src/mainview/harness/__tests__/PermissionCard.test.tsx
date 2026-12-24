@@ -13,7 +13,7 @@ vi.mock("../../task-ref-open", async (original) => ({ ...(await original<object>
 const OPEN: PermissionState = { kind: "open", screen: "Bash command\nwhich is a sensitive file." };
 const item = (over: Partial<PermissionItemView> = {}): PermissionItemView => ({
 	id: "r1", task: { projectId: "p2", projectName: "Shop", taskId: "t2", seq: 7, variantIndex: null, title: "Trim the output" },
-	agent: "Claude Code", subagent: false, since: new Date(Date.now() - 4 * 60_000).toISOString(), ask: "command", body: "tail big.txt", reason: "Read it", state: OPEN, ...over,
+	agent: "Claude Code", subagent: false, denyStops: true, since: new Date(Date.now() - 4 * 60_000).toISOString(), ask: "command", body: "tail big.txt", reason: "Read it", state: OPEN, ...over,
 });
 const card = (...items: PermissionItemView[]) => ({ id: "c1", items });
 const ui = () => (
@@ -101,6 +101,14 @@ describe("PermissionCard", () => {
 		expect(await screen.findByText(text)).toBeInTheDocument();
 		expect(screen.queryByTestId("permission-allow")).toBeNull();
 		expect(!!screen.queryByTestId("permission-open")).toBe(terminal);
+	});
+
+	it("does not promise a stop where the agent works on after a denial", async () => {
+		request.getPermissionCard.mockResolvedValue(card(item({ denyStops: false }), item({ id: "r2", denyStops: false, state: { kind: "denied" } })));
+		render(ui());
+		await shown();
+		expect(screen.getByTestId("permission-deny").textContent).toBe("Deny");
+		expect(screen.getByText(/goes on without it/)).toBeInTheDocument();
 	});
 
 	it("keeps several apart, each with its own buttons, and counts the ones that wait", async () => {

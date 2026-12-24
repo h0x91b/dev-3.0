@@ -96,6 +96,14 @@ const AGY_CONVERSATION_ID = /^[A-Za-z0-9._-]+$/;
 
 const permissionAwaits = (taskId: string, sessionId: string) => (agentId: string) => permissionRegistry.awaitsAnswer(taskId, sessionId, agentId);
 
+/** What a Codex hook says about the requests that wait for a click. Its `Interrupt` and `Stop` are the main agent's alone. */
+function settlePermissionRequests(taskId: string, sessionId: string, agentId: string | null, event: AgentStatusHookEvent, { toolName, inputDigest }: Record<string, unknown>): void {
+	if (event === "PostToolUse") {
+		if (typeof toolName === "string" && typeof inputDigest === "string") permissionRegistry.callFinished({ taskId, sessionId, agentId, toolName, inputDigest });
+	} else if (event === "SessionEnd") permissionRegistry.agentStopped(taskId, sessionId, undefined);
+	else if (event === "Stop" || event === "Interrupt" || event === "UserPromptSubmit") permissionRegistry.agentStopped(taskId, sessionId, agentId);
+}
+
 export const agentHandlers: Record<string, Handler> = {
 	"task.claudeTurnEnded": (params) => agentPromptLedger.run(String(params.taskId), async () => {
 		const { task } = await resolveTaskFromParams(params);
@@ -343,6 +351,8 @@ export const agentHandlers: Record<string, Handler> = {
 		const hookPane = typeof params.paneId === "string" && params.paneId ? params.paneId : null;
 		// With no session id, one pane's events must not close another pane's prompt.
 		const gateSessionId = sessionId ?? (hookPane ? `pane:${hookPane}` : "unknown");
+		const agentId = typeof params.agentId === "string" && params.agentId ? params.agentId : null;
+		if (harness === "codex" && sessionId) settlePermissionRequests(task.id, sessionId, agentId, event, params);
 		agentPromptLedger.applyStatusHookGate({
 			taskId: task.id,
 			sessionId: gateSessionId,
@@ -353,7 +363,8 @@ export const agentHandlers: Record<string, Handler> = {
 			toolUseId: typeof params.toolUseId === "string" ? params.toolUseId : undefined,
 			promptEnd: params.promptEnd === true,
 			heartbeat: params.heartbeat === true,
-		});
+			agentId,
+		}, permissionAwaits(task.id, gateSessionId));
 		const resumeKey = sessionId ? `${task.id}:${sessionId}` : null;
 		const agyWaitKey = sessionId ?? (typeof params.paneId === "string" ? params.paneId : "unknown");
 		if (harness === "agy" && event === "PermissionRequest" && resumeKey && task.status === "user-questions"
@@ -419,6 +430,9 @@ export const agentHandlers: Record<string, Handler> = {
 		if (SELF_PARKING_HARNESSES.has(harness) && task.status === "user-questions" && event !== "UserPromptSubmit") target = null;
 		// An extra pane's Stop beside a main agent still mid-turn does not end the run.
 		if (event === "Stop" && hookPane && target !== null && target !== "user-questions" && mainAgentBusyBeside(task, hookPane)) target = null;
+		// Its terminal shows no menu meanwhile, so only this card says that a request waits: another agent's events keep it.
+		if (harness === "codex" && event !== "PermissionRequest" && target !== null && target !== "user-questions" && task.status === "user-questions"
+			&& permissionRegistry.open(task.id).some((request) => request.harness === "codex")) target = null;
 		const resumeStatus = (event === "PermissionRequest" || approvalHold)
 			&& (task.status === "in-progress" || task.status === "review-by-ai")
 			? task.status
