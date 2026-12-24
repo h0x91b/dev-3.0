@@ -112,6 +112,14 @@
 		"mermaid": "11.16.0",
 		"cytoscape": "3.34.0"
 	},
+	"optionalDependencies": {
+		"@typescript/typescript-darwin-arm64": "7.0.2",
+		"@typescript/typescript-darwin-x64": "7.0.2",
+		"@typescript/typescript-linux-arm64": "7.0.2",
+		"@typescript/typescript-linux-x64": "7.0.2",
+		"@typescript/typescript-win32-arm64": "7.0.2",
+		"@typescript/typescript-win32-x64": "7.0.2"
+	},
 	"devDependencies": {
 		"@testing-library/jest-dom": "^6.9.1",
 		"@testing-library/react": "^16.3.2",

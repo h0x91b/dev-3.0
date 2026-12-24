@@ -1,5 +1,7 @@
 # Checks that passed are not repeated after a rebase without overlap
 
+Superseded in part on 2026-12-24 by `decisions/2026/12/24/native-type-check-with-cache.md`: `bun run lint` itself now keeps one run per worktree, and the type check is no longer the most expensive step.
+
 ## Context
 
 The local gate asked for lint and the affected suites again after every rebase. `main` moves many
