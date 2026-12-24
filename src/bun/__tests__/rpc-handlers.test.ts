@@ -9947,7 +9947,6 @@ describe("handlers.getAppVersion", () => {
 			version: "0.3.0",
 			channel: "beta",
 			buildChannel: "dev",
-			leanProtocolForcedByEnv: process.env.DEV3_LEAN_PROTOCOL === "1",
 		});
 	});
 });

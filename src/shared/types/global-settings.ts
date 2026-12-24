@@ -239,8 +239,6 @@ export interface GlobalSettings {
 	 * count or "forever". Absent = 30 days. Host-owned: written only by `setLogRetention`.
 	 */
 	logRetentionDays?: LogRetentionValue;
-	/** Inject the short agent protocol at launch instead of the full one. Off unless true; `DEV3_LEAN_PROTOCOL=1` also turns it on. */
-	leanAgentProtocol?: boolean;
 	/**
 	 * Compare the session events of dev3's Claude mod with the status hooks, in a local file. Moves no card. Off unless
 	 * true; no control in Settings until the comparison is accepted (`src/bun/claude-lifecycle-shadow.ts`).

@@ -23,7 +23,6 @@ vi.mock("../../../rpc", () => ({
 			toggleFavoriteAgent: vi.fn(() => Promise.resolve({})),
 			// The preset editor asks for the model catalog; an empty one keeps the
 			// roles block hidden, which is this suite's subject.
-			getAppVersion: vi.fn(() => Promise.resolve({ version: "1", channel: "stable", buildChannel: "dev", leanProtocolForcedByEnv: false })),
 			modelCatalogGet: vi.fn(() => Promise.resolve({ providers: [], models: [] })),
 		},
 	},
@@ -67,7 +66,6 @@ function renderSection(claudePatch: Partial<CodingAgent> = {}, onAgentsChange = 
 				onDefaultConfigChange={vi.fn()}
 				onCoordinatorDefaultChange={vi.fn()}
 				onGlobalSettingsChange={vi.fn()}
-				onLeanProtocolToggle={vi.fn()}
 			/>
 		</I18nProvider>,
 	);
@@ -200,7 +198,6 @@ describe("AgentSettingsSection — per-agent provider selector", () => {
 					onDefaultConfigChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
-					onLeanProtocolToggle={vi.fn()}
 					/>
 			</I18nProvider>,
 		);
@@ -294,7 +291,6 @@ describe("AgentSettingsSection — preset library", () => {
 					onDefaultConfigChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
-					onLeanProtocolToggle={vi.fn()}
 					/>
 			</I18nProvider>,
 		);
@@ -386,7 +382,6 @@ describe("AgentSettingsSection — preset library", () => {
 					onDefaultConfigChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
-					onLeanProtocolToggle={vi.fn()}
 					/>
 			</I18nProvider>,
 		);
@@ -416,7 +411,6 @@ describe("AgentSettingsSection — preset library", () => {
 					onDefaultConfigChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
-					onLeanProtocolToggle={vi.fn()}
 					/>
 			</I18nProvider>,
 		);
@@ -596,7 +590,6 @@ describe("a deep-link that names one preset", () => {
 					onDefaultConfigChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
-					onLeanProtocolToggle={vi.fn()}
 						focusPreset={{ agentId: claude.id, configId: target.id }}
 					onFocusPresetHandled={onHandled}
 				/>
@@ -627,7 +620,6 @@ describe("a deep-link that names one preset", () => {
 					onDefaultConfigChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
-					onLeanProtocolToggle={vi.fn()}
 						focusPreset={{ agentId: claude.id, configId: target.id }}
 					onFocusPresetHandled={onHandled}
 				/>
@@ -650,7 +642,6 @@ describe("a deep-link that names one preset", () => {
 					onDefaultConfigChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
-					onLeanProtocolToggle={vi.fn()}
 						focusPreset={{ agentId: claude.id, configId: "deleted-long-ago" }}
 					onFocusPresetHandled={onHandled}
 				/>
@@ -720,51 +711,6 @@ describe("AgentSettingsSection — custom executable path", () => {
 	});
 });
 
-describe("AgentSettingsSection - lean protocol toggle", () => {
-	function renderLean(settings: Partial<GlobalSettings>, onToggle = vi.fn()) {
-		render(
-			<I18nProvider>
-				<AgentSettingsSection
-					t={identityT as never}
-					agents={DEFAULT_AGENTS}
-					globalSettings={{ ...baseSettings, ...settings }}
-					onAgentsChange={vi.fn()}
-					onDefaultAgentChange={vi.fn()}
-					onDefaultConfigChange={vi.fn()}
-					onCoordinatorDefaultChange={vi.fn()}
-					onGlobalSettingsChange={vi.fn()}
-					onLeanProtocolToggle={onToggle}
-					/>
-			</I18nProvider>,
-		);
-		return onToggle;
-	}
-
-	it("is off by default and turns on through the callback", async () => {
-		const onToggle = renderLean({});
-		const toggle = screen.getByRole("switch", { name: "settings.leanAgentProtocol" });
-		expect(toggle.getAttribute("aria-checked")).toBe("false");
-		await userEvent.setup().click(toggle);
-		expect(onToggle).toHaveBeenCalledWith(true);
-	});
-
-	it("shows on when the setting is true", () => {
-		renderLean({ leanAgentProtocol: true });
-		expect(screen.getByRole("switch", { name: "settings.leanAgentProtocol" }).getAttribute("aria-checked")).toBe("true");
-	});
-
-	it("locks on with a hint when the environment forces it", async () => {
-		vi.mocked(api.request.getAppVersion).mockResolvedValueOnce({
-			version: "1", channel: "stable", buildChannel: "dev", leanProtocolForcedByEnv: true,
-		} as never);
-		renderLean({});
-		await screen.findByText("settings.leanAgentProtocolEnvHint");
-		const toggle = screen.getByRole("switch", { name: "settings.leanAgentProtocol" }) as HTMLElement;
-		expect(toggle.getAttribute("aria-checked")).toBe("true");
-		expect(toggle.tabIndex).toBe(-1);
-	});
-});
-
 describe("AgentSettingsSection — dev3", () => {
 	it("offers dev3 as the default agent but keeps it out of the preset library and the coordinator pick", async () => {
 		const user = userEvent.setup();
@@ -780,7 +726,6 @@ describe("AgentSettingsSection — dev3", () => {
 					onDefaultConfigChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
-					onLeanProtocolToggle={vi.fn()}
 					/>
 			</I18nProvider>,
 		);
@@ -813,7 +758,6 @@ describe("AgentSettingsSection — dev3", () => {
 					onDefaultConfigChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
-					onLeanProtocolToggle={vi.fn()}
 					/>
 			</I18nProvider>,
 		);
@@ -853,7 +797,6 @@ describe("AgentSettingsSection — dev3 Agent's own settings live elsewhere", ()
 					onDefaultConfigChange={vi.fn()}
 					onCoordinatorDefaultChange={vi.fn()}
 					onGlobalSettingsChange={vi.fn()}
-					onLeanProtocolToggle={vi.fn()}
 				/>
 			</I18nProvider>,
 		);
