@@ -16,7 +16,8 @@ const REPO = resolve(import.meta.dirname, "..", "..", "..");
 const CODE = "qa-scope-real-home-code";
 const PROJECT = "0da3f0a0-0000-4000-8000-000000000001";
 const posix = process.platform !== "win32";
-const hasTmux = posix && spawnSync("tmux", ["-V"]).status === 0;
+/** CI always runs the synthetic launch: a runner without tmux must fail, not skip the proof. */
+const launchable = posix && (!!process.env.CI || spawnSync("tmux", ["-V"]).status === 0);
 
 /** Every path under `dir` with its type, time and content, so a rewrite with equal bytes shows too. */
 function snapshot(dir: string, base = dir): Record<string, string> {
@@ -157,7 +158,7 @@ describe.skipIf(!posix)("a QA scope started from a shell with real agents and lo
 		expect(tasks.map((task) => task.status)).toEqual(["todo", "todo"]);
 	}, 60_000);
 
-	it.skipIf(!hasTmux)("runs the synthetic agent with the disposable home and none of the shell's logins", async () => {
+	it.skipIf(!launchable)("runs the synthetic agent with the disposable home and none of the shell's logins", async () => {
 		await launch("builtin-claude");
 		const file = join(root, "synthetic-env");
 		const env = await until("the synthetic agent", () => existsSync(file) && `\n${readFileSync(file, "utf-8")}`, () => output);
