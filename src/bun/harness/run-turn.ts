@@ -8,6 +8,7 @@ import type { HarnessMcpLaunch } from "./mcp-servers";
 import { failedAgentExtension } from "./trusted-tier";
 import { harnessSkillsDir } from "./skill-catalog";
 import { clearInput, recoveryFor, type RetryInput, type RetryPlan, saveInput } from "./recovery";
+import type { LongRetryPlan } from "./long-retry";
 import { MAX_RETRIES, waitToRetry } from "./retry";
 import { findHarnessSessionFile, readHarnessTranscript } from "./transcript";
 import { worktreeIdentity } from "./continuation";
@@ -80,6 +81,8 @@ export interface HarnessTaskTurn {
 	pendingSteers?: () => string[];
 	pauseBatch?: (commit: () => void, resume: () => void) => (() => void) | null;
 	retry?: RetryPlan;
+	/** Goes on with a run that failed on something that passes, from what the session holds (`long-retry.ts`). */
+	goOn?: LongRetryPlan;
 	cancel?: AbortSignal;
 	canRetry?: () => Promise<boolean>;
 	/** Images sent with `prompt`, checked by the host. */
@@ -253,20 +256,22 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 				(retry.automatic && (!current.plan.automatic || current.plan.attempt !== retry.attempt || retry.checkpoint?.binding !== turn.binding)) ||
 				!(await turn.canRetry?.())) throw new Error("This reply is no longer available to retry");
 		}
+		const { goOn } = turn;
+		if (goOn && (previous?.start.runId !== goOn.runId || !(await turn.canRetry?.()))) throw new Error("This reply is no longer available to retry");
 		const inboxIds = planned ? previous?.start.inbox ?? [] : turn.inboxIds ?? [];
 		const { taken } = inboxLedgerState(records);
 		if (!planned && inboxIds.some((id) => taken.has(id))) throw new HarnessInboxTakenError(turn.task.id);
 		const decision = planned ? undefined : await turn.decide?.(records);
 		if (!planned) records = adoptLegacyQuestion(dir, records);
 		const question = (planned ? undefined : turn.question?.(records)) ?? {};
-		if (!planned && !retry) await requeueUnsentInput(dir, turn.task.id, turn.input);
-		const expected = retry ?? planned;
+		if (!planned && !retry && !goOn) await requeueUnsentInput(dir, turn.task.id, turn.input);
+		const expected = retry ?? planned ?? goOn;
 		if (lockLost || !lock.touch() || (expected && (turn.cancel?.aborted || latestRun(readLedger(dir))?.start.runId !== expected.runId))) throw new Error("This turn no longer owns the conversation");
 		const at = new Date().toISOString();
-		let checkpoint = planned ? previous?.start.checkpoint : retry?.checkpoint;
-		if (!planned && !retry && turn.input && turn.binding && !decision && !question.note?.dismissed.length) {
+		let checkpoint = planned || goOn ? previous?.start.checkpoint : retry?.checkpoint;
+		if (!planned && !retry && !goOn && turn.input && turn.binding && !decision && !question.note?.dismissed.length) {
 			checkpoint = { ...saveInput(dir, turn.input, turn.binding, at), worktree: identity };
-		} else if (!retry && !planned) clearInput(dir);
+		} else if (!retry && !planned && !goOn) clearInput(dir);
 		if (acquired.tookOver) {
 			appendLedger(dir, { type: "lock-takeover", at: new Date().toISOString(), previous: acquired.tookOver, instance: DEV3_INSTANCE });
 		}
@@ -292,7 +297,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			syncFile(join(dir, LEDGER_FILE));
 		};
 		// A click on Run or Don't run is no message, and a run that goes on has its message behind it already.
-		const opens = turn.userWrote && !planned && !turn.compact && !retry?.entryId && !retry?.continuation && decision?.decision !== "run" && decision?.decision !== "deny";
+		const opens = turn.userWrote && !planned && !goOn && !turn.compact && !retry?.entryId && !retry?.continuation && decision?.decision !== "run" && decision?.decision !== "deny";
 		const levels = opens ? levelNote(records, turn.profileTopics, { fresh: true, ...(turn.edit || retry ? { resent: previous?.start.runId } : {}) }) : undefined;
 		if (planned) consume();
 		else appendLedger(dir, {
@@ -300,6 +305,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			runId,
 			at,
 			...(checkpoint ? { checkpoint } : !retry ? { reviewOnly: true as const } : {}),
+			...(goOn ? { longRetry: { attempt: goOn.attempt, origin: goOn.origin } } : {}),
 			...(retry?.automatic ? { retries: retry.attempt } : {}),
 			...(retry?.continuation ? { continuation: true as const, reviewOnly: true as const } : {}),
 			pid: process.pid,
@@ -338,6 +344,8 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 			...(retry?.checkpoint ? { retrySince: retry.checkpoint.origin } : {}),
 			...(retry?.entryId ? { resumeEntryId: retry.entryId } : {}),
 			...(retry?.automatic ? { retries: retry.attempt } : {}),
+			// The wait was the retry: one request, and the short retries only once it is answered.
+			...(goOn ? { goOn: { since: goOn.origin }, retries: MAX_RETRIES } : {}),
 			prompt: retry?.continuation ? "" : turn.prompt,
 			...(!retry?.continuation && turn.images?.length ? { images: turn.images } : {}),
 			...(turn.compact ? { compact: turn.compact } : {}),
@@ -446,7 +454,7 @@ export async function runHarnessTaskTurn(turn: HarnessTaskTurn): Promise<Harness
 		resume();
 		if (planned) result = { ...result, promptSent: true };
 		const stoppedBy = turn.stoppedBy?.() ?? null;
-		const carried = !planned && !turn.compact && !decision && !retry?.entryId && !retry?.continuation;
+		const carried = !planned && !goOn && !turn.compact && !decision && !retry?.entryId && !retry?.continuation;
 		const lost = carried && result.outcome !== "settled" && result.promptSent !== false && !(await promptStored(dir, sessionId, retry?.checkpoint?.origin ?? at));
 		// Steers close first: the last usage read below must not widen the window in which one reaches an ended turn.
 		const undelivered = turn.undeliveredSteers?.() ?? [];

@@ -1375,6 +1375,11 @@ export type AppRPCSchema = {
 				params: { taskId: string; projectId: string; runId: string };
 				response: { retried: boolean };
 			};
+			/** The user's Stop trying on a reply dev3 would retry later. False once a try began. */
+			stopHarnessRetry: {
+				params: { taskId: string; projectId: string; runId: string };
+				response: { stopped: boolean };
+			};
 			/** False when no matching turn of this task runs in this dev3. */
 			abortHarnessTurn: {
 				params: { taskId: string; projectId: string; runId?: string };

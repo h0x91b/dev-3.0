@@ -126,6 +126,8 @@ export interface HarnessTurnEnd {
 	extension?: { id: string; name: string };
 	/** The prompt never reached the model: the message the user sent was not sent. */
 	notRun?: boolean;
+	/** dev3 goes on with it by itself later. */
+	retrying?: true;
 }
 
 export type HarnessConversationState =
@@ -343,7 +345,7 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 				void reload(true);
 				return;
 			}
-			if (event.kind === "payment") {
+			if (event.kind === "payment" || event.kind === "retry-wait") {
 				void reload();
 				return;
 			}
@@ -394,7 +396,7 @@ export function useHarnessConversation(projectId: string, taskId: string, tail?:
 			if (event.kind === "turn-ended") {
 				retire(event.runId);
 				active.current = null;
-				setEnded({ runId: event.runId, outcome: event.outcome, error: event.error, ...(event.failure ? { failure: event.failure } : {}), ...(event.extension ? { extension: event.extension } : {}), ...(event.notRun ? { notRun: true } : {}) });
+				setEnded({ runId: event.runId, outcome: event.outcome, error: event.error, ...(event.failure ? { failure: event.failure } : {}), ...(event.extension ? { extension: event.extension } : {}), ...(event.notRun ? { notRun: true } : {}), ...(event.retrying ? { retrying: true } : {}) });
 				// The stored transcript replaces the streamed text once it is read back.
 				void reload();
 				return;

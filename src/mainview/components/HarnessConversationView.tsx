@@ -41,6 +41,7 @@ import type { HarnessMcpProblem } from "../../shared/harness-mcp";
 import { HarnessReplyMarkdown } from "./pr-review/markdown";
 import { HarnessAccountsContext, harnessAccountText, RunAccountName } from "../harness/HarnessAccountName";
 import { accountDividers, modelDividers } from "../harness/model-dividers";
+import { RetryWait } from "../harness/RetryWait";
 import { TurnRecovery } from "../harness/TurnRecovery";
 import { failureText } from "../harness/provider-failure";
 import { PILL_HIT_TARGET, TOUCH_TARGET } from "../harness/touch-target";
@@ -1180,7 +1181,7 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 	useEffect(() => {
 		// What a discussion's turn did is said by its thread.
 		if (!ended || quietTurn.current) return;
-		setAnnouncement(ended.outcome === "settled" ? t("harness.replyFinished") : ended.outcome === "aborted" ? t("harness.turnStopped") : t("harness.turnFailed", { error: failureText(t, ended) ?? ended.outcome }));
+		setAnnouncement(ended.retrying ? t("harness.waitAnnounce") : ended.outcome === "settled" ? t("harness.replyFinished") : ended.outcome === "aborted" ? t("harness.turnStopped") : t("harness.turnFailed", { error: failureText(t, ended) ?? ended.outcome }));
 	}, [ended, t]);
 
 	// The summary's wait ends out of sight of a screen reader: say it is ready (a failure announces itself as an alert).
@@ -1649,7 +1650,12 @@ function TaskConversation({ projectId, taskId, chat, navigate, hibernated = fals
 									<TurnStatus label={activityLabel} stats={turnClock?.stats ?? null} receivedAt={turnClock?.receivedAt ?? clockFallback} />
 								</StreamRow>
 							)}
-							{recovery && (
+							{recovery?.wait && !hibernated && (
+								<StreamRow>
+									<RetryWait projectId={projectId} taskId={taskId} recovery={recovery} wait={recovery.wait} blocked={!!activeEdit} refresh={reload} />
+								</StreamRow>
+							)}
+							{recovery && (!recovery.wait || hibernated) && (
 								<StreamRow>
 									<TurnRecovery
 										key={recovery.runId}

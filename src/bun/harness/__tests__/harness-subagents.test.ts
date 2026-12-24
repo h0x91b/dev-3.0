@@ -105,6 +105,7 @@ describe("subagentRequest", () => {
 		planned: "excluded",
 		worktreeIdentity: "excluded",
 		retrySince: "excluded",
+	goOn: "excluded",
 		checkpoint: "excluded",
 		// The user's images go with the parent's prompt; a vision child gets the named ones with its route.
 		images: "excluded",

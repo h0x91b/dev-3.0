@@ -110,6 +110,7 @@ const SCENARIOS = [
 	"shell-credentials",
 	"meter-edges",
 	"retry-policy",
+	"long-retry",
 	"response-style",
 	"style-meter",
 	"profile-check",
@@ -377,6 +378,14 @@ describe("§1: one turn, resume, handled input, park, cancel", () => {
 		expect(out.exhausted).toMatchObject({ outcome: "error", requests: 2, attempts: 1 });
 		expect(out.stopped).toMatchObject({ outcome: "aborted", requests: 1, attempts: 1 });
 		expect(out.recovery).toEqual({ outcome: "settled", requests: 1, users: 1, hasImage: true, hasText: true, staleRequests: 0 });
+	});
+
+	it("goes on by itself once the service is back, before a turn's first step and after three tools, running none again", () => {
+		const out = output<Record<"before" | "after", object> & { steps: string[] }>("long-retry");
+		const common = { waits: { action: "retry", offline: true }, recovered: true, requests: 1, asked: 1, runs: 3 };
+		expect(out.before).toEqual({ ...common, roles: ["user", "assistant"], notes: ["Continue answering"] });
+		expect(out.after).toEqual({ ...common, roles: ["user", "assistant", "assistant", "assistant", "assistant"], notes: ["Every tool call above finished"] });
+		expect(out.steps).toEqual(["step-0", "step-1", "step-2"]);
 	});
 
 	it("keeps requests append-only through a retried priced failure and a compaction, and knows no context right after one (review 2662 D1, D2)", () => {
