@@ -171,6 +171,12 @@ describe("contextManifest", () => {
 		expect(detail.startsWith(`${"d".repeat(230)}••••`)).toBe(true);
 	});
 
+	it("lists a skill left out as Claude's own under the skill's name, with its reason", () => {
+		const path = "/home/.claude/skills/synced/a/docs/SKILL.md";
+		const { items } = contextManifest({ ...base, skippedFiles: [{ name: "docs", path, reason: "claude-app-only", scope: "user" }] });
+		expect(items.filter((item) => item.skipped)).toEqual([{ section: "instructions", name: "docs", path, scope: "user", chars: 0, skipped: "claude-app-only" }]);
+	});
+
 	it("lists subagent roles and extensions", () => {
 		const items = contextManifest(base).items;
 		expect(items.filter((item) => item.section === "agents").map((item) => item.name)).toEqual(["worker", "scout"]);

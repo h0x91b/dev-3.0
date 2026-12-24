@@ -6,7 +6,8 @@ import { HARNESS_CHARTS_SKILL_CONTENT } from "../../../shared/harness-charts-ski
 import { HARNESS_UI_BLOCKS_SKILL_CONTENT } from "../../../shared/harness-ui-blocks-skill";
 import { installHarnessSkills, MANAGED_SKILL_FILES } from "../../agent-skills";
 import { buildSkillTree, writeSkill as skill } from "./fixtures/skill-tree";
-import { type HarnessSkillPolicy, harnessSkillCatalog, harnessSkillRows, harnessSkillsDir, loaderSkills, resolveSkill, skillScope, turnSkills } from "../skill-catalog";
+import { CLAUDE_APP_ONLY_SKILLS, type HarnessSkillPolicy, harnessSkillCatalog, harnessSkillRows, harnessSkillsDir, loaderSkills, resolveSkill, skillScope, turnSkills } from "../skill-catalog";
+import { subagentRequest } from "../subagents";
 
 let base = "";
 let home = "";
@@ -39,7 +40,7 @@ describe("the user's and dev3's own skills", () => {
 	});
 
 	it("is empty with no skill folder and no worktree", () => {
-		expect(catalog({ worktree: null })).toEqual({ skills: [], unreadable: [], invalid: [] });
+		expect(catalog({ worktree: null })).toEqual({ skills: [], unreadable: [], invalid: [], claudeAppOnly: [] });
 	});
 
 	it("installs the harness-only skills in their own folder and lists them first, over a same-named shared copy", () => {
@@ -81,6 +82,51 @@ describe("the user's and dev3's own skills", () => {
 		expect(skills.map((each) => each.name)).toEqual(["folded", "ignored-kept", "linked", "nested", "plain", "quoted", "root-note"]);
 		expect(skills.find((each) => each.name === "folded")?.description).toBe("a long plain scalar");
 		expect(skills.find((each) => each.name === "quoted")).toMatchObject({ description: "two\nlines\n", disableModelInvocation: true });
+	});
+});
+
+describe("skills only the Claude apps can use", () => {
+	const HIDDEN = ["built-in-browser", "chrome-browser", "computer-use", "docs", "google-workspace", "import-memory", "morning"];
+	const KEPT = ["base-artifacts", "deep-research", "docx", "pdf", "pptx", "skill-creator", "xlsx"];
+	const sync = (claudeDir: string, account = "account_1") => {
+		for (const name of [...HIDDEN, ...KEPT]) skill(join(claudeDir, "skills", "synced", account), name);
+	};
+
+	it.each([".claude", "pinned-account"])("leaves the synced copies in %s out of the list and the turn, and names each once", (folder) => {
+		expect([...CLAUDE_APP_ONLY_SKILLS].sort()).toEqual(HIDDEN);
+		const claudeDir = join(home, folder);
+		sync(claudeDir);
+		sync(claudeDir, "account_2");
+		expect(names({ claudeDir })).toEqual(KEPT);
+		expect(catalog({ claudeDir }).claudeAppOnly).toEqual(HIDDEN.map((name) => ({ name, path: join(claudeDir, "skills", "synced", "account_1", name, "SKILL.md") })));
+		let leftOut: string[] = [];
+		const loader = turnSkills({ cwd: worktree, foreignCode: false }, [], home, claudeDir, (skills) => { leftOut = skills.map((each) => each.name); });
+		expect(HIDDEN.flatMap((name) => [resolveSkill(loader, name), resolveSkill(loader, `global:${name}`)]).filter(Boolean)).toEqual([]);
+		expect(leftOut).toEqual(HIDDEN);
+	});
+
+	it("leaves them out of a subagent's turn too, under the parent's Claude folder", () => {
+		const claudeDir = join(home, "pinned-account");
+		sync(claudeDir);
+		const parent = { runId: "r", taskId: "t", cwd: worktree, sessionDir: join(base, "s"), sessionId: "s", prompt: "p", foreignCode: false, taskEnv: {}, claudeDir };
+		const child = subagentRequest(parent, "1", { task: "t", role: "scout" }, undefined);
+		expect(turnSkills(child, [], home, child.claudeDir).filter((each) => !each.disableModelInvocation).map((each) => each.name)).toEqual(KEPT);
+	});
+
+	it("keeps the user's and the project's own skills of the same names", () => {
+		const claudeDir = join(home, ".claude");
+		sync(claudeDir);
+		skill(own(), "docs", "name: docs\ndescription: Project docs");
+		skill(shared(), "morning", "name: morning\ndescription: My morning");
+		skill(join(claudeDir, "skills"), "computer-use", "name: computer-use\ndescription: My computer");
+		const found = catalog({ claudeDir }).skills.filter((each) => HIDDEN.includes(each.name)).map((each) => `${each.source}:${each.name}: ${each.description}`);
+		expect(found).toEqual(["project:docs: Project docs", "global:computer-use: My computer", "global:morning: My morning"]);
+	});
+
+	it("knows a synced copy reached through a link, also with another account pinned", () => {
+		sync(join(home, ".claude"));
+		link(join(home, ".claude", "skills"), shared());
+		expect(names({ claudeDir: join(home, "pinned-account") })).toEqual(KEPT);
 	});
 });
 
@@ -247,7 +293,7 @@ describe("a turn's loader and a stable prompt", () => {
 
 	it("takes a missing folder or a broken link as absent, not as a failed read", () => {
 		link(join(base, "gone"), join(own(), "broken"));
-		expect(catalog()).toEqual({ skills: [], unreadable: [], invalid: [] });
+		expect(catalog()).toEqual({ skills: [], unreadable: [], invalid: [], claudeAppOnly: [] });
 	});
 
 	it("loads a hard-linked file once", () => {
