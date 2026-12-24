@@ -259,7 +259,7 @@ function flushQueuedNotifications(): void {
 	if (isNotificationSuppressed() || queuedTerminalNotifications.length === 0) return;
 
 	const queued = queuedTerminalNotifications.splice(0, queuedTerminalNotifications.length);
-	const showAgentMessages = queued.some((n) => n.kind === "agentMessage") && agentMessageToastsEnabled();
+	const showAgentMessages = queued.some((notification) => notification.kind === "agentMessage") && agentMessageToastsEnabled();
 	for (const notification of queued) {
 		if (notification.kind === "task") {
 			deliverTaskNotification(notification.task, notification.body, notification.projectName, true);
@@ -329,7 +329,7 @@ export function dropQueuedAttentionReason(taskId: string, reason: string): void 
 	removeQueuedNotifications((queued) => queued.kind === "attention" && queued.payload.taskId === taskId && queued.payload.reason === reason);
 }
 
-/** Drop queued agent-to-agent popups when the user turns them off, so turning them on again replays nothing. */
+/** Drop the agent-to-agent popups queued in this process when the user turns them off, so turning them on again replays none of them. */
 export function dropQueuedAgentMessagePopups(): void {
 	removeQueuedNotifications((queued) => queued.kind === "agentMessage");
 }

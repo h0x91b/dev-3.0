@@ -38,6 +38,7 @@ const {
 	pushCliAttention,
 	setPushMessage,
 	setStreamerPrivacy,
+	setTerminalFocus,
 	_resetWatchedNotificationState,
 } = await import("../shared");
 const { settingsConfigHandlers } = await import("../settings-config");
@@ -138,7 +139,7 @@ describe("agent-to-agent message popups setting", () => {
 	});
 
 	it("drops a message queued while the off save is still writing", async () => {
-		await save({ focusMode: true });
+		setTerminalFocus(true);
 		let reached!: () => void;
 		let release!: () => void;
 		const writing = new Promise<void>((resolve) => { reached = resolve; });
@@ -156,7 +157,7 @@ describe("agent-to-agent message popups setting", () => {
 		pushCliToast(toast);
 		release();
 		await off;
-		await save({ focusMode: false });
+		setTerminalFocus(false);
 
 		expect(popups()).toEqual([["cliToast", toast]]);
 	});
