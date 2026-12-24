@@ -914,6 +914,28 @@ describe("task move --status completed", () => {
 		expect(stdoutOutput.trim().startsWith("{")).toBe(true);
 	});
 
+	it("exits 63 with the app's instructions when it is too early, and 6 when new work withdrew the request", async () => {
+		mockSend.mockResolvedValue({ id: "1", ok: false, reason: "completion-too-early", error: "Too early: nobody was asked.\nEnd your turn." });
+		await expect(handleTask("move", args([], { status: "completed" }), SOCKET, CTX)).rejects.toThrow("EXIT_63");
+		expect(stderrOutput).toContain("Too early: nobody was asked.");
+		expect(stderrOutput).toContain("End your turn.");
+
+		stderrOutput = "";
+		mockSend.mockResolvedValue(okResp({ approved: false, stale: true, newWork: true }));
+		await expect(handleTask("move", args([], { status: "completed" }), SOCKET, CTX)).rejects.toThrow("EXIT_6");
+		expect(stderrOutput).toContain("New work arrived for this task");
+		expect(stderrOutput).not.toContain("run ended");
+	});
+
+	it("sends the user's closing words, and takes them for a completion only", async () => {
+		mockSend.mockResolvedValue(okResp({ approved: true, task: { ...FAKE_TASK, status: "completed" } }));
+		await handleTask("move", args([], { status: "completed", "user-asked": " Clean up and complete " }), SOCKET, CTX);
+		expect(mockSend).toHaveBeenCalledWith(SOCKET, "task.requestCompletion", expect.objectContaining({ userAsked: "Clean up and complete" }), expect.anything());
+		for (const flags of [{ status: "cancelled", "user-asked": "drop it" }, { status: "completed", "user-asked": "true" }, { status: "completed", "user-asked": "x".repeat(201) }]) {
+			await expect(handleTask("move", args([], flags), SOCKET, CTX), JSON.stringify(flags)).rejects.toThrow("EXIT_3");
+		}
+	});
+
 	it("exits 6 with the voided wording or the user's decline, and 1 on a server error", async () => {
 		mockSend.mockResolvedValue(okResp({ approved: false, stale: true, taskStatus: "cancelled" }));
 		await expect(handleTask("move", args(["aaaaaaaa"], { status: "completed" }), SOCKET, null)).rejects.toThrow("EXIT_6");

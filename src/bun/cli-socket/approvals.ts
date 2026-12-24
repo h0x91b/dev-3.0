@@ -8,6 +8,7 @@ import { DEV3_AGENT_ID, DEV3_MODE_NEVER_ASK, dev3ConfigId, isDev3Variant, parseD
 import { isHarnessThinkingLevel } from "../../shared/harness-conversation";
 import { getAllAgents } from "../agents";
 import { agentLaunchDialog, createAgentRequest, endDeclineSettling, getAgentRequestState, joinAgentRequest, setAgentLaunchDialog, setAgentRequestLaunchChoice, voidAgentRequest } from "../agent-requests";
+import { assertCompletionNotTooEarly } from "../early-completion";
 import * as data from "../data";
 import { DESTRUCTIVE_APPROVAL_TARGET, type AgentApprovalNotAttached, type AgentApprovalStatus, type DestructiveApprovalKind } from "../../shared/agent-approval";
 import type { AgentLaunchChoice, LaunchVariant } from "../../shared/types";
@@ -18,7 +19,7 @@ import { getPushMessage, launchTaskWithAgentChoice, moveTask, resetTaskToTodo } 
 import { loadSettings } from "../settings";
 import { isHalfRemovedWorktree, WorktreeHalfRemovedError } from "../worktree-leftover";
 import { loadBoardTasks, resolveAgentMessageSource, resolveTaskAcrossProjects, resolveTaskFromParams } from "./task-resolution";
-import { type ApprovalReason, approvalReasonFromParams } from "../../shared/approval-reason";
+import { type ApprovalReason, approvalReasonFromParams, normalizeApprovalReason, withUserWords } from "../../shared/approval-reason";
 import { awaitLaunchPreparation } from "./launch-preparation";
 import { announceClosedWithoutDialog } from "./closed-without-dialog";
 import type { LaunchPreparationOutcome } from "../../shared/launch-preparation";
@@ -30,7 +31,7 @@ export function approvalStatusOf(kind: DestructiveApprovalKind, task: Task): Age
 	return {
 		kind,
 		state: known.state,
-		...(known.state === "answered" ? { approved: known.approved, ...(known.stale ? { stale: true } : {}) } : {}),
+		...(known.state === "answered" ? { approved: known.approved, ...(known.stale ? { stale: true } : {}), ...(known.newWork ? { newWork: true } : {}) } : {}),
 		taskStatus: task.status,
 		// A legacy To Do card that owns a worktree is already `todo`: only this
 		// says whether the reset actually happened.
@@ -179,7 +180,7 @@ export async function requestDestructiveApproval(
 	kind: DestructiveApprovalKind,
 	params: Record<string, unknown>,
 	signal?: AbortSignal,
-): Promise<{ approved: boolean; task?: Task; stale?: boolean; taskStatus?: TaskStatus | null; plainMove?: boolean; keptBranches?: ResetKeptBranch[] } | AgentApprovalNotAttached> {
+): Promise<{ approved: boolean; task?: Task; stale?: boolean; newWork?: boolean; taskStatus?: TaskStatus | null; plainMove?: boolean; keptBranches?: ResetKeptBranch[] } | AgentApprovalNotAttached> {
 	const { project, task } = await resolveTaskFromParams(params);
 	// A clean To Do card, a draft, a completed/cancelled task: moving it to To Do
 	// destroys nothing, so it stays the ordinary move it always was — no dialog.
@@ -199,6 +200,11 @@ export async function requestDestructiveApproval(
 		const forced = await moveTask({ taskId: task.id, projectId: project.id, newStatus: targetStatus, ...soundBatchField(params) });
 		await announceClosedWithoutDialog(params, forced);
 		return { approved: true, task: forced };
+	}
+	const userAsked = kind === "complete" ? normalizeApprovalReason(params.userAsked) : null;
+	if (kind === "complete" && params.attachOnly !== true && params.sourceTaskId === task.id && !runEnded(task.status)
+		&& getAgentRequestState("complete", task.id).state !== "pending") {
+		await assertCompletionNotTooEarly(project, task, !!userAsked);
 	}
 	const push = getPushMessage();
 	// Another task's agent asking: the dialog must name it, not this task's agent.
@@ -221,11 +227,11 @@ export async function requestDestructiveApproval(
 		// No session and no worktree: approving only moves the card, so the dialog must not threaten deletion.
 		...(kind !== "reset" && !taskNeedsReset(task) && !isAttachedRepoInTaskFolder(task) ? { nothingToDestroy: true } : {}),
 		...(source ? { requester: { taskId: source.taskId, seq: source.seq, title: source.title ?? "", senderId: null, ...(source.variantIndex != null && source.seqShared ? { variantIndex: source.variantIndex } : {}), projectId: source.projectId ?? project.id, ...(sourceBoard ? { projectName: sourceBoard } : {}), ...(sameBoard ? { sameBoard } : {}) } } : {}),
-		...approvalReasonFromParams(params, source ? { seq: source.seq, title: source.title ?? "" } : null),
+		...approvalReasonFromParams(userAsked ? { reason: withUserWords(userAsked, params.reason) } : params, source ? { seq: source.seq, title: source.title ?? "" } : null),
 		...approvalBatchField(params),
 	};
 
-	let request: { requestId: string; decision: Promise<{ approved: boolean; stale?: boolean; attachedRepo?: string | null }> };
+	let request: { requestId: string; decision: Promise<{ approved: boolean; stale?: boolean; newWork?: boolean; attachedRepo?: string | null }> };
 	if (params.attachOnly === true) {
 		const joined = joinAgentRequest(kind, task.id);
 		if (!joined) return { attached: false, status: approvalStatusOf(kind, task) };
@@ -262,12 +268,13 @@ export async function requestDestructiveApproval(
 	const ownAgentAsks = params.sourceTaskId === task.id;
 	const parked = stillAsking && ownAgentAsks && params.attachOnly !== true && await parkWhileAsking(project, task);
 
-	const { approved, stale, attachedRepo } = await request.decision;
+	const { approved, stale, newWork, attachedRepo } = await request.decision;
 	if (!approved) {
 		resetConsentByRequestId.delete(request.requestId);
 		if (kind === "complete" && !stale) settleDeclinedMergeInBackground(project, task, request.requestId);
-		if (parked && !stale) await unparkAfterDecline(project, task, askerStillWaiting(request.requestId));
+		if (parked && (!stale || newWork)) await unparkAfterDecline(project, task, askerStillWaiting(request.requestId));
 		if (!stale) return { approved: false };
+		if (newWork) return { approved: false, stale: true, newWork: true };
 		// Voided: the task finished or vanished by another path. Its live status lets
 		// the CLI tell "already where you asked" apart from "ended some other way".
 		const taskStatus = await liveTaskStatus(project, task.id);

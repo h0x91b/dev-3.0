@@ -132,6 +132,8 @@ function makeTask(overrides?: Partial<Task>): Task {
 		configId: null,
 		createdAt: new Date().toISOString(),
 		updatedAt: new Date().toISOString(),
+		// Nobody waits for its answer, so its own agent may ask: see completion-request-gate.test.ts.
+		origin: { kind: "automation" },
 		...overrides,
 	};
 }

@@ -61,6 +61,7 @@ export const CLI_EXIT_CODE_EXTENSION_WAIT_TIMEOUT = 59;
 export const CLI_EXIT_CODE_USER_PROFILE_READ_ONLY = 60;
 export const CLI_EXIT_CODE_USER_PROFILE_REFUSED = 61;
 export const CLI_EXIT_CODE_GLOBAL_SETTING_FORBIDDEN = 62;
+export const CLI_EXIT_CODE_COMPLETION_TOO_EARLY = 63;
 
 export const CLI_EXIT_CODE_DEFINITIONS = [
 	{
@@ -435,5 +436,11 @@ export const CLI_EXIT_CODE_DEFINITIONS = [
 		code: CLI_EXIT_CODE_GLOBAL_SETTING_FORBIDDEN,
 		description:
 			"`dev3 settings set` ran inside a task that is not a coordinator. These switches apply to every project, so only the user (outside any task) and coordinator tasks may change them; **nothing** was changed. Ask the user to switch it in Settings → Agents or to run the command from a terminal outside any task. Distinct from exit 1 so an agent stops instead of retrying.",
+	},
+	{
+		constant: "CLI_EXIT_CODE_COMPLETION_TOO_EARLY",
+		code: CLI_EXIT_CODE_COMPLETION_TOO_EARLY,
+		description:
+			"`dev3 task move --status completed` came from the task's own agent before the user reacted to its result: their words opened this work, no pull request merged since, and `--user-asked` was not given. **Nobody was asked** and nothing changed. Deliver the result and end the turn; repeating the command in the same turn is refused again. Distinct from exit 6, where the user saw the request and declined.",
 	},
 ] as const;

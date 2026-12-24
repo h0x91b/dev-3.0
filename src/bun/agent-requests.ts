@@ -3,6 +3,7 @@ import type { AgentLaunchChoice, AgentLaunchRequest, TaskDialogSubject } from ".
 import type { PendingApprovalSummary } from "../shared/agent-approval";
 import type { ApprovalReason } from "../shared/approval-reason";
 import { createLogger } from "./logger";
+import { forgetLastWord } from "./task-last-word";
 import { getPushMessage } from "./rpc-handlers/shared-pure";
 
 const log = createLogger("agent-requests");
@@ -19,8 +20,10 @@ export interface AgentRequestDecision {
 	launch?: AgentLaunchChoice;
 	/** Complete/cancel/reset: the attached repo the user's dialog checked; null when it checked none. */
 	attachedRepo?: string | null;
-	/** Set when nobody answered: the run the request was about ended first. */
+	/** Set when nobody answered: the run the request was about ended first, or new work withdrew it. */
 	stale?: boolean;
+	/** With `stale`: new work for the task withdrew it, and the run goes on. */
+	newWork?: boolean;
 }
 
 /**
@@ -124,8 +127,9 @@ interface AgentRequestOutcome {
 	requestId: string;
 	approved: boolean;
 	resolvedAt: number;
-	/** Voided because its run ended — nobody answered. */
+	/** Voided because its run ended or new work came — nobody answered. */
 	stale?: boolean;
+	newWork?: boolean;
 }
 
 const recentOutcomeByKey = new Map<string, AgentRequestOutcome>();
@@ -159,7 +163,7 @@ function declineSettling(taskId: string, now: number): boolean {
  */
 export type AgentRequestState =
 	| { state: "pending"; requestId: string }
-	| { state: "answered"; requestId: string; approved: boolean; resolvedAt: number; stale?: boolean }
+	| { state: "answered"; requestId: string; approved: boolean; resolvedAt: number; stale?: boolean; newWork?: boolean }
 	| { state: "none" };
 
 function dedupKey(kind: AgentRequestKind, taskId: string): string {
@@ -514,6 +518,7 @@ export function resolveAgentRequest(requestId: string, decision: AgentRequestDec
 		approved: decision.approved,
 		resolvedAt: Date.now(),
 		...(decision.stale ? { stale: true } : {}),
+		...(decision.newWork ? { newWork: true } : {}),
 	});
 	if (entry.autoApproveTimer) clearTimeout(entry.autoApproveTimer);
 	// Set in the same tick as the answer, so no merge poll slips in before the check starts.
@@ -551,6 +556,17 @@ export function voidAgentRequest(kind: AgentRequestKind, taskId: string): boolea
 	return resolveAgentRequest(pendingId, { approved: false, stale: true });
 }
 
+/**
+ * New work reached the task's agent: a completion it asked for earlier is about work that
+ * is no longer all there is, so a later click must not close the task on it.
+ */
+export function withdrawCompletionRequest(taskId: string): boolean {
+	const pendingId = requestIdByKey.get(dedupKey("complete", taskId));
+	if (!pendingId) return false;
+	log.info("Withdrawing completion request — new work arrived", { taskId: taskId.slice(0, 8), requestId: pendingId });
+	return resolveAgentRequest(pendingId, { approved: false, stale: true, newWork: true });
+}
+
 const AGENT_REQUEST_KINDS: readonly AgentRequestKind[] = ["reset", "complete", "cancel", "launch"];
 
 /**
@@ -561,6 +577,7 @@ const AGENT_REQUEST_KINDS: readonly AgentRequestKind[] = ["reset", "complete", "
  * settled is gone from the map, so voiding it again is a no-op.
  */
 export function voidAgentRequestsForTask(taskId: string): void {
+	forgetLastWord(taskId);
 	for (const kind of AGENT_REQUEST_KINDS) voidAgentRequest(kind, taskId);
 }
 

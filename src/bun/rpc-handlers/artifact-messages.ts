@@ -1,7 +1,9 @@
 import { wrapArtifactMessage } from "../../shared/agent-message-envelope";
 import { type SentAgentMessage, sentAgentMessage } from "../../shared/agent-prompt-delivery";
+import { withdrawCompletionRequest } from "../agent-requests";
 import * as data from "../data";
 import { sendMessageImmediately } from "../scheduled-message-scheduler";
+import { noteLastWord } from "../task-last-word";
 import { log } from "./shared";
 
 /**
@@ -32,7 +34,10 @@ async function sendArtifactMessageToAgent(params: {
 			version: params.version,
 			versionCount: params.versionCount,
 		});
-		return sentAgentMessage(await sendMessageImmediately(task, text, null, null, { hold: false }));
+		const sent = await sendMessageImmediately(task, text, null, null, { hold: false });
+		noteLastWord(task.id, "user");
+		withdrawCompletionRequest(task.id);
+		return sentAgentMessage(sent);
 	}
 	throw new Error("Could not find the task this artifact belongs to.");
 }

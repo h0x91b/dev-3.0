@@ -2,6 +2,8 @@
  * The conversation view's RPC (H2b): a harness task's transcript, composer and turns. Every
  * handler refuses while `experimentalOwnHarness` is off. The work is in `harness/conversation.ts`.
  */
+import { withdrawCompletionRequest } from "../agent-requests";
+import { noteLastWord } from "../task-last-word";
 import { harnessChatId, harnessConversationKey, harnessOwnerTaskId } from "../../shared/harness-chats";
 import { afterChoices, inChoiceOrder } from "../harness/choice-order";
 import { chatHandoff, chatOf, conversationTask, updateChat } from "../harness-chat-store";
@@ -182,7 +184,12 @@ const defaultDeps: ConversationDeps = {
 				failed: (...args) => void routes.then((each) => each.failed(...args)),
 			};
 		},
-		userSpoke: (chatId) => void import("./harness-subagent-roles").then((m) => m.subagentRouting.userSpoke(chatId)),
+		userSpoke: (chatId) => {
+			const taskId = harnessOwnerTaskId(chatId);
+			noteLastWord(taskId, "user");
+			withdrawCompletionRequest(taskId);
+			void import("./harness-subagent-roles").then((m) => m.subagentRouting.userSpoke(chatId));
+		},
 	},
 	worker: harnessAccountWorker,
 	agentExtensions: async (turn) => (await import("../extensions")).activeAgentExtensions(turn),

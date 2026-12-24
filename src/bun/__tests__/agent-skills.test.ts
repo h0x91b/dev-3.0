@@ -181,12 +181,11 @@ describe("dev3 skill content", () => {
 		// gates completion on preserved work or an explicit user request
 		for (const skill of [CLAUDE_SKILL_BODY, getCodexSkillContent(), getGenericSkillContent()]) {
 			expect(skill).toContain("never move a task to `completed` or request approval while its work exists only in a disposable worktree");
-			expect(skill).toContain("preserved in the destination the task requires");
+			expect(skill).toContain("Allowed only when the result is where the task requires it");
 			expect(skill).toContain("usually a PR merged into `main`");
-			expect(skill).toContain("an external file, a task note, a shared artifact");
-			expect(skill).toContain("the user explicitly asks to complete it");
-			expect(skill).toContain("A local commit, passing tests, or an open unmerged PR is not enough");
-			expect(skill).toContain("Unclear destination or unpreserved work → keep the task open and ask");
+			expect(skill).toContain("an external file, a task note, a shared artifact) or the user explicitly asks");
+			expect(skill).toContain("A local commit, passing tests or an unmerged PR is not enough");
+			expect(skill).toContain("Unclear → keep the task open and ask");
 		}
 
 		// has the agent request completion itself, except where the user owns completion
@@ -194,7 +193,10 @@ describe("dev3 skill content", () => {
 			for (const mode of ["worktree", "shared-folder"] as const) {
 				const skill = skillBodyFor(family, mode);
 				// Codex read "allowed" as "wait for the user" and told them to close the task by hand.
-				expect(skill).toContain("Gate met → run it yourself");
+				expect(skill).toContain("gate met → run it yourself");
+				// ...and "run it yourself" as "in the turn that answers", before the user read the answer.
+				expect(skill).toContain("**An answer or report for the user is not done until they react:** deliver it and end the turn, never ask in it");
+				expect(skill).toContain("add `--user-asked \"<their words>\"`");
 				expect(skill).toContain("never tell the user to close it by hand");
 				// taskCompletionOwner() hands these to the user; `dev3 current` is where the agent sees it.
 				expect(skill).toContain("`dev3 current` shows `Manual completion: on` → the user closes it");
