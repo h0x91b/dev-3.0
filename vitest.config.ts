@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { configureTestIsolation } from "./test-isolation";
 import { ciRetry } from "./test-retry";
 import { testTierPlugin } from "./test-tier-reporter";
+import { transformCache, transformCachePlugin } from "./test-transform-cache";
 import { tierExcludes } from "./test-tiers";
 import { resolveMaxWorkers, resolveVmMemoryLimit } from "./test-workers";
 
@@ -11,7 +12,7 @@ const repoRoot = fileURLToPath(new URL(".", import.meta.url));
 configureTestIsolation("mainview", repoRoot);
 
 export default defineConfig({
-	plugins: [react(), testTierPlugin(repoRoot)],
+	plugins: [react(), testTierPlugin(repoRoot), transformCachePlugin(repoRoot)],
 	test: {
 		retry: ciRetry,
 		maxWorkers: resolveMaxWorkers("mainview"),
@@ -23,6 +24,7 @@ export default defineConfig({
 		pool: "vmThreads",
 		vmMemoryLimit: resolveVmMemoryLimit(),
 		globals: true,
+		experimental: transformCache(repoRoot),
 		setupFiles: ["./test-setup.ts"],
 		globalSetup: [fileURLToPath(new URL("./test-global-setup.ts", import.meta.url))],
 	},

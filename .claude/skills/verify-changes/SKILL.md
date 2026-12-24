@@ -82,6 +82,10 @@ fast-tier files 1.25x over budget and `ci`-basis entries well under it; `DEV3_TE
 the same audit locally, but a loaded box reads 1.4-1.7x slow, so trust CI's numbers. Changed
 code covered by a CI-only file? Run that file by path — naming it bypasses the tier.
 
+**The transform cache.** Local runs keep transformed modules in `node_modules/.cache/dev3-vitest`, so the
+second run of a file is two to three times cheaper. CI does not use it. If you suspect it, compare with
+`CI=1 bunx vitest run <path>`.
+
 **Many agents, one machine.** Runs never wait for each other. A local run by path takes at most 4
 workers (`test-workers.ts`); more buys almost no wall time.
 
