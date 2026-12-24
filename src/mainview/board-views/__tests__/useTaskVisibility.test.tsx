@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { startAutoClock } from "../../../../test-auto-clock";
 import { act, renderHook, waitFor } from "@testing-library/react";
 
 vi.mock("../../rpc", () => ({
@@ -179,6 +180,7 @@ describe("useTaskVisibility", () => {
 	});
 
 	it("keeps writing after a failed write", async () => {
+		startAutoClock();
 		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 		const { result } = renderHook(() => useTaskVisibility({ kind: "project", id: "p1" }));
 		await waitFor(() => expect(result.current.ready).toBe(true));

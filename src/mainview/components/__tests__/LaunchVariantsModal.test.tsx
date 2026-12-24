@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from "@testing-library/react";
+import { startAutoClock } from "../../../../test-auto-clock";
 import userEvent from "@testing-library/user-event";
 import LaunchVariantsModal from "../LaunchVariantsModal";
 import { I18nProvider } from "../../i18n";
@@ -615,6 +616,7 @@ describe("LaunchVariantsModal", () => {
 		});
 
 		it("points users to Settings for the persistent default", async () => {
+			startAutoClock();
 			const user = userEvent.setup();
 			renderModal(makeProject());
 

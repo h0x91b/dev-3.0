@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { startAutoClock } from "../../../../test-auto-clock";
 import userEvent from "@testing-library/user-event";
 import { useRef } from "react";
 import { I18nProvider } from "../../i18n";
@@ -124,6 +125,7 @@ describe("automatic copy of a finished selection", () => {
 	});
 
 	it("never writes plain text over an explicit Copy as Markdown", async () => {
+		startAutoClock();
 		const user = setupUser();
 		render(view());
 		dragSelect("sales", "the do");
@@ -157,6 +159,7 @@ describe("automatic copy of a finished selection", () => {
 	});
 
 	it("copies a keyboard selection, but never one code made or a touch selection", async () => {
+		startAutoClock();
 		render(view());
 		act(() => {
 			fireEvent.keyDown(document.body, { key: "ArrowRight", shiftKey: true });
@@ -209,6 +212,7 @@ describe("right-click", () => {
 	});
 
 	it("elsewhere acts on the clicked block and drops WebKit's word and any older selection", async () => {
+		startAutoClock();
 		const user = setupUser();
 		render(view());
 		dragSelect("sales", "the do");

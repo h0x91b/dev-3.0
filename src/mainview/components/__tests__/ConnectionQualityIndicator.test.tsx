@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { startAutoClock } from "../../../../test-auto-clock";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import ConnectionQualityIndicator from "../ConnectionQualityIndicator";
@@ -174,6 +175,7 @@ describe("ConnectionQualityIndicator", () => {
 	});
 
 	it("opens the same breakdown from the menu row, after a hover dwell", async () => {
+		startAutoClock();
 		const user = userEvent.setup();
 		mount("menu");
 		publish(stats());

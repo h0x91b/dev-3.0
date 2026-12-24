@@ -7,6 +7,7 @@ import { resetRememberedFiltersForTests } from "./hooks/useRememberedFilter";
 import { resetHostOptionPoll } from "./host-option-poll";
 import { resetUnsolicitedDialogTurn } from "./unsolicited-dialog-turn";
 import { resetUserInputActivity } from "./user-input-activity";
+import { skipOwnerStacks, stepSharedClockFinely } from "../../test-render-speed";
 import { pollWaitForFaster } from "../../test-wait-for";
 
 // Loading all four locale dictionaries cost ~100 ms per file, and most files only render English:
@@ -229,3 +230,5 @@ afterAll(() => {
 });
 
 pollWaitForFaster(vi);
+stepSharedClockFinely(vi);
+skipOwnerStacks();

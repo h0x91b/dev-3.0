@@ -1,4 +1,5 @@
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { startAutoClock } from "../../../../test-auto-clock";
 import userEvent from "@testing-library/user-event";
 import TmuxSessionManager from "../TmuxSessionManager";
 import { I18nProvider } from "../../i18n";
@@ -304,6 +305,7 @@ describe("TmuxSessionManager", () => {
 
 	describe("as a row of the header kebab", () => {
 		it("opens the session list on hover — click-only made the row read as a label", async () => {
+			startAutoClock();
 			mockedApi.request.listTmuxSessions.mockResolvedValue([taskSession]);
 			const user = userEvent.setup();
 			renderMenuRow();
@@ -315,6 +317,7 @@ describe("TmuxSessionManager", () => {
 		});
 
 		it("stays shut while the pointer is merely passing the row", async () => {
+			startAutoClock();
 			mockedApi.request.listTmuxSessions.mockResolvedValue([taskSession]);
 			const user = userEvent.setup();
 			renderMenuRow();
@@ -339,6 +342,7 @@ describe("TmuxSessionManager", () => {
 		});
 
 		it("keeps a hover-opened list open after a click, so it can be worked in", async () => {
+			startAutoClock();
 			mockedApi.request.listTmuxSessions.mockResolvedValue([taskSession]);
 			const user = userEvent.setup();
 			renderMenuRow();

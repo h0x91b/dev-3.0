@@ -1,4 +1,5 @@
 import { act, cleanup, render, screen, waitFor, within, renderHook } from "@testing-library/react";
+import { startAutoClock } from "../../../test-auto-clock";
 import { plainTaskLinks } from "../components/TaskSeqLink";
 import userEvent from "@testing-library/user-event";
 import { UNSOLICITED_DIALOG_IDLE_MS, agentRequestsHeldForInput, holdUnsolicitedDialogsForViewer, resetUnsolicitedDialogTurn } from "../unsolicited-dialog-turn";
@@ -2182,6 +2183,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 		});
 
 		it("does not drop an agent's shared image over a dialog on screen: its toast comes once the dialog is answered", async () => {
+			startAutoClock();
 			await renderApp();
 			await requestLaunch();
 			expect(launchDialog()).toBeInTheDocument();
@@ -3203,6 +3205,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 		}
 
 		it("names the task and the coordinator that completed it, and the coordinator action opens it", async () => {
+			startAutoClock();
 			(api.request as { getTasks?: unknown }).getTasks = vi.fn(() =>
 				Promise.resolve([{ id: "t-coord", status: "in-progress" }, { id: "t-42", status: "completed" }]),
 			);
@@ -3219,6 +3222,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 		});
 
 		it("says when the task's own agent completed it", async () => {
+			startAutoClock();
 			await renderWithBoard();
 			dispatchClosed({ by: { kind: "self" } });
 
@@ -3226,6 +3230,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 		});
 
 		it("folds a bulk completion into one toast instead of one per task", async () => {
+			startAutoClock();
 			await renderWithBoard();
 			for (const [id, seq, title] of [["t-41", 41, "One"], ["t-42", 42, "Two"], ["t-43", 43, "Three"], ["t-44", 44, "Four"]] as const) {
 				dispatchClosed({ taskId: id, seq, title });
@@ -3236,6 +3241,7 @@ it("digits follow the order just chosen, before the host has stored it", async (
 		});
 
 		it("drops the toast when the closed task's project is sensitive on camera", async () => {
+			startAutoClock();
 			await renderWithBoard();
 			setStreamerMode(true);
 			dispatchClosed({ projectId: "p2" });
@@ -3894,6 +3900,10 @@ it("digits follow the order just chosen, before the host has stored it", async (
 			await renderApp();
 			await userEvent.keyboard("{Meta>}1{/Meta}");
 			expect(screen.getByTestId("project-screen")).toBeInTheDocument();
+			// The key listener for the new route registers in a passive effect.
+			await act(async () => {
+				await Promise.resolve();
+			});
 			await userEvent.keyboard("{Escape}");
 			expect(screen.getByTestId("dashboard-screen")).toBeInTheDocument();
 		});

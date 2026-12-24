@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { startAutoClock } from "../../../../test-auto-clock";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { I18nProvider } from "../../i18n";
 import { TaskRefText, splitTaskText } from "../TaskRefText";
@@ -70,6 +71,7 @@ describe("GitHub chip: splitTaskText", () => {
 
 describe("GitHub hover card states", () => {
 	it("shows a merged PR", async () => {
+		startAutoClock();
 		previewGitHubRef.mockResolvedValue({ status: "ok", item: item({ kind: "pr", state: "merged", title: "Ship it", comments: 3 }) });
 		wrap(<TaskRefText text="o/r#5" />);
 		const card = await hoverCard(/o\/r#5/);
@@ -80,6 +82,7 @@ describe("GitHub hover card states", () => {
 	});
 
 	it("shows a draft PR with a state label", async () => {
+		startAutoClock();
 		previewGitHubRef.mockResolvedValue({ status: "ok", item: item({ kind: "pr", state: "draft" }) });
 		wrap(<TaskRefText text="o/r#5" />);
 		const card = await hoverCard(/o\/r#5/);
@@ -87,6 +90,7 @@ describe("GitHub hover card states", () => {
 	});
 
 	it("shows a completed closed issue differently from a not-planned one", async () => {
+		startAutoClock();
 		previewGitHubRef.mockResolvedValue({ status: "ok", item: item({ state: "closed" }) });
 		wrap(<TaskRefText text="o/r#5" />);
 		const card = await hoverCard(/o\/r#5/);
@@ -95,6 +99,7 @@ describe("GitHub hover card states", () => {
 	});
 
 	it("shows labels and falls back to the issues URL when GitHub sends no html_url", async () => {
+		startAutoClock();
 		previewGitHubRef.mockResolvedValue({ status: "ok", item: item({ url: "", labels: ["bug", "p1"], author: null }) });
 		wrap(<TaskRefText text="o/r#5" />);
 		const card = await hoverCard(/o\/r#5/);
@@ -105,6 +110,7 @@ describe("GitHub hover card states", () => {
 	});
 
 	it("tells the user to sign in to gh and keeps Open on GitHub", async () => {
+		startAutoClock();
 		previewGitHubRef.mockResolvedValue({ status: "no-gh" });
 		wrap(<TaskRefText text="o/r#5" />);
 		const card = await hoverCard(/o\/r#5/);
@@ -113,6 +119,7 @@ describe("GitHub hover card states", () => {
 	});
 
 	it("shows the gh error text", async () => {
+		startAutoClock();
 		previewGitHubRef.mockResolvedValue({ status: "error", message: "API rate limit exceeded" });
 		wrap(<TaskRefText text="o/r#5" />);
 		const card = await hoverCard(/o\/r#5/);
@@ -120,6 +127,7 @@ describe("GitHub hover card states", () => {
 	});
 
 	it("names the pinned login when the board's pinned account is not signed in to gh", async () => {
+		startAutoClock();
 		previewGitHubRef.mockResolvedValue({ status: "pinned-unavailable", login: "former" });
 		wrap(<TaskRefText text="o/r#5" />);
 		const card = await hoverCard(/o\/r#5/);
@@ -128,6 +136,7 @@ describe("GitHub hover card states", () => {
 	});
 
 	it("does not show the task 'not found' text when the RPC itself fails", async () => {
+		startAutoClock();
 		previewGitHubRef.mockRejectedValue(new Error("rpc down"));
 		wrap(<TaskRefText text="o/r#5" />);
 		fireEvent.mouseEnter(screen.getByRole("link", { name: /o\/r#5/ }).parentElement!);

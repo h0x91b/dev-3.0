@@ -1,4 +1,5 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
+import { startAutoClock } from "../../../../test-auto-clock";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
@@ -181,6 +182,7 @@ describe("MemoryHeadroomIndicator — where it lives", () => {
 	});
 
 	it("opens on hover too — click-only made the row read as a label", async () => {
+		startAutoClock();
 		const user = userEvent.setup();
 		mockedGet.mockResolvedValue(snapshot({ pressure: "normal" }));
 		renderMenuRow();
@@ -191,6 +193,7 @@ describe("MemoryHeadroomIndicator — where it lives", () => {
 	});
 
 	it("does not open while the pointer is merely passing the row", async () => {
+		startAutoClock();
 		const user = userEvent.setup();
 		mockedGet.mockResolvedValue(snapshot({ pressure: "normal" }));
 		renderMenuRow();

@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event";
+import { startAutoClock } from "../../../test-auto-clock";
 import type { ComponentProps } from "react";
 import { render, act, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import TerminalView, { type TerminalHandle, TERMINAL_SYNC_GATE_TIMEOUT_MS, _setRefitDebounceForTests, buildResizeDance, buildCursorMoveSequence, clearStaleSelectionOnWrite, normalizePastedText } from "../TerminalView";
@@ -3520,6 +3521,7 @@ describe("TerminalView – renderer crash recovery", () => {
 	}
 
 	it("rebuilds the terminal when a resize throws a WASM trap", async () => {
+		startAutoClock();
 		await renderAndSetup();
 		const builtBefore = vi.mocked(Terminal).mock.calls.length;
 
@@ -3529,6 +3531,7 @@ describe("TerminalView – renderer crash recovery", () => {
 	});
 
 	it("rebuilds it for the out-of-range codepoint crash too", async () => {
+		startAutoClock();
 		await renderAndSetup();
 		const builtBefore = vi.mocked(Terminal).mock.calls.length;
 
@@ -3538,6 +3541,7 @@ describe("TerminalView – renderer crash recovery", () => {
 	});
 
 	it("reports the crash to the backend log with the geometry it died on", async () => {
+		startAutoClock();
 		await renderAndSetup();
 		vi.mocked(api.request.logRendererDiagnostic).mockClear();
 
@@ -3549,6 +3553,7 @@ describe("TerminalView – renderer crash recovery", () => {
 	});
 
 	it("carries the run-up to the crash, so the trigger can be read off one log line", async () => {
+		startAutoClock();
 		await renderAndSetup();
 		vi.mocked(api.request.logRendererDiagnostic).mockClear();
 
@@ -3565,6 +3570,7 @@ describe("TerminalView – renderer crash recovery", () => {
 	});
 
 	it("reports how many panes exist and how many died, which tells one pane from the shared module", async () => {
+		startAutoClock();
 		await renderAndSetup();
 		vi.mocked(api.request.logRendererDiagnostic).mockClear();
 
@@ -3579,6 +3585,7 @@ describe("TerminalView – renderer crash recovery", () => {
 	});
 
 	it("leaves a healthy terminal alone", async () => {
+		startAutoClock();
 		await renderAndSetup();
 		const builtBefore = vi.mocked(Terminal).mock.calls.length;
 		makeRefitsMeasurable();
@@ -3594,6 +3601,7 @@ describe("TerminalView – renderer crash recovery", () => {
 	});
 
 	it("stops rebuilding after the budget and offers a window reload instead", async () => {
+		startAutoClock();
 		await renderAndSetup();
 
 		for (let i = 0; i < 4; i++) {
@@ -3607,6 +3615,7 @@ describe("TerminalView – renderer crash recovery", () => {
 	});
 
 	it("earns the budget back after a stretch of health", async () => {
+		startAutoClock();
 		await renderAndSetup();
 		for (let i = 0; i < 4; i++) {
 			await crashOnNextRefit(new Error("RuntimeError: Out of bounds memory access"));
