@@ -12,27 +12,37 @@
  * it does not touch the frozen ~/.dev3.0 layout. Delete the file to rotate the
  * code. The `debug-ui` skill reads the same file.
  *
+ * A run for a QA scope (`DEV3_QA_SCOPE`) reads that file too, but never creates it: without one,
+ * the code is kept in the scope's own root.
+ *
  * Output: the code on stdout with no trailing newline, so `$(...)` in the `dev`
  * script captures it cleanly as the DEV3_REMOTE_STATIC_CODE value.
  */
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
+import { dirname, resolve } from "node:path";
+import { isQaScope } from "../src/shared/qa-scope";
+import { qaAccessCodeFile } from "./qa-scope";
 
 // Mirror src/bun/paths.ts: DEV3_HOME = $HOME/.dev3.0 (HOME falls back to homedir()).
 const home = process.env.HOME || homedir();
-const dir = `${home}/.dev3.0`;
-const file = `${dir}/dev-web-access-code`;
+const machineFile = `${home}/.dev3.0/dev-web-access-code`;
+const file = isQaScope() ? qaAccessCodeFile(resolve(import.meta.dir, ".."), process.env.DEV3_QA_SCOPE!.trim()) : machineFile;
+
+function readCode(path: string): string | null {
+	try {
+		return readFileSync(path, "utf-8").trim() || null;
+	} catch {
+		return null;
+	}
+}
 
 function readOrCreate(): string {
-	try {
-		const existing = readFileSync(file, "utf-8").trim();
-		if (existing) return existing;
-	} catch {
-		// Missing or unreadable — fall through and create it.
-	}
+	const existing = readCode(machineFile) ?? readCode(file);
+	if (existing) return existing;
 	const code = randomUUID();
-	mkdirSync(dir, { recursive: true });
+	mkdirSync(dirname(file), { recursive: true });
 	writeFileSync(file, `${code}\n`, { mode: 0o600 });
 	return code;
 }
