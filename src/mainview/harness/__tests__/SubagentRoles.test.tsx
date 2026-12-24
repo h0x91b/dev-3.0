@@ -132,6 +132,8 @@ describe("SubagentSetupCard", () => {
 		card([accountItem({ why: { code: "key", account: "Work" }, options: [{ accountId: "a2", label: "Work", payment: "api" }] })]);
 		expect(screen.getByTestId("subagent-account-why")).toHaveTextContent("Only an API key can run this on OpenAI. Pay for it by use?");
 		expect(screen.getByTestId("subagent-account-use")).not.toHaveClass("primary");
+		// The button is a flex box: text beside the account's name would lose the space between them.
+		expect(screen.getByTestId("subagent-account-use").childNodes).toHaveLength(1);
 		expect(screen.getByText(/charges this API key for every request/)).toBeInTheDocument();
 	});
 });
