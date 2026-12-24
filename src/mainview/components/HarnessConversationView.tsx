@@ -727,7 +727,7 @@ const AgentMessage = memo(function AgentMessage({ entries, blocks, tools, projec
 					<div className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-2" data-testid="harness-turn-actions">
 						{copyText && <CopyButton text={copyText} label={t("harness.copyAsMarkdown")} testId="harness-copy-reply" className={`-ms-1.5 ${copyResting ? "" : TURN_ACTION_REVEAL}`} />}
 						{turnStats && <TurnFooter stats={turnStats} newest={newestTurn} stopped={stopped} />}
-						{topics && !stopped && !error && <AnswerTopics topics={topics} newest={newestTurn} reveal={TURN_ACTION_REVEAL} opening={answerOpening(blocks)} />}
+						{topics && <AnswerTopics topics={topics} newest={newestTurn} reveal={TURN_ACTION_REVEAL} opening={answerOpening(blocks)} />}
 					</div>
 				)}
 			</article>

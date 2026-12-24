@@ -1,7 +1,8 @@
 /**
  * The profile topics an answer is about, as one quiet label on its turn line, and the card a click opens: the whole
  * scale per topic, and a rewrite of just this answer (`profile-level-label-under-answers` decision). Hidden in streamer
- * mode: it says how well the user knows things.
+ * mode: it says how well the user knows things. A level the agent recorded for this answer shows open under the last one
+ * (`agents-rate-the-user-first` decision).
  */
 import { createContext, type RefObject, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -67,14 +68,17 @@ export function AnswerTopics({ topics, newest, reveal, opening }: { topics: read
 	const streamer = useStreamerMode();
 	const profile = useLiveUserProfile();
 	const [open, setOpen] = useState(false);
-	const [changes, setChanges] = useState<Readonly<Record<string, Change>>>({});
+	const [changes, setChanges] = useState<Changes>({});
 	const trigger = useRef<HTMLButtonElement>(null);
 	if (streamer || !profile?.enabled || profile.answerLabels === false) return null;
-	const shown = topics.slice(0, MAX_ANSWER_TOPICS).flatMap(({ id, level }): ShownTopic[] => {
+	// The last answer shows what the agent recorded as it is; once a newer one is there, the label is enough.
+	const guesses = newest ? topics.filter((topic) => topic.guess) : [];
+	const shown = topics.filter((topic) => !guesses.includes(topic)).slice(0, MAX_ANSWER_TOPICS).flatMap(({ id, level }): ShownTopic[] => {
 		const topic = profile.topics.find((each) => each.id === id);
 		return topic ? [{ topic, written: level }] : [];
 	});
-	if (shown.length === 0) return null;
+	const rows = guesses.length > 0 && <LevelGuesses guesses={guesses} topics={profile.topics} changes={changes} setChanges={setChanges} />;
+	if (shown.length === 0) return rows || null;
 	const [main] = shown;
 	const level = newest ? main.topic.level : main.written;
 	const more = shown.length - 1;
@@ -98,16 +102,88 @@ export function AnswerTopics({ topics, newest, reveal, opening }: { topics: read
 				{more > 0 && <span className="shrink-0 tabular-nums">+{more}</span>}
 			</button>
 			{open && <TopicsCard shown={shown} newest={newest} opening={opening} changes={changes} setChanges={setChanges} trigger={trigger} onClose={() => setOpen(false)} />}
+			{rows}
 		</>
 	);
 }
+
+/** The levels the agent recorded while it worked on this answer, open to be corrected: a scale, why, and Remove. */
+function LevelGuesses({ guesses, topics, changes, setChanges }: { guesses: readonly HarnessAnswerTopic[]; topics: readonly ProfileTopic[]; changes: Changes; setChanges: SetChanges }) {
+	const t = useT();
+	const root = useRef<HTMLDivElement>(null);
+	const { save, pick, undo, said } = useLevelEdits(root, changes, setChanges);
+	/** Removed here, for their Undo. */
+	const [removed, setRemoved] = useState<Readonly<Record<string, ProfileTopic>>>({});
+	const focus = (id: string, selector: string) => requestAnimationFrame(() => root.current?.querySelector<HTMLElement>(`[data-topic="${CSS.escape(id)}"] ${selector}`)?.focus());
+
+	const remove = (topic: ProfileTopic) => save(async () => {
+		showUserProfile(await api.request.editUserProfile({ edit: { type: "deleteTopic", id: topic.id } }));
+		setRemoved((current) => ({ ...current, [topic.id]: topic }));
+		focus(topic.id, "button");
+	});
+	const bringBack = (topic: ProfileTopic) => save(async () => {
+		showUserProfile(await api.request.editUserProfile({ edit: { type: "returnTopic", topic } }));
+		setRemoved(({ [topic.id]: _back, ...rest }) => rest);
+		focus(topic.id, '[aria-pressed="true"]');
+	});
+
+	return (
+		<div ref={root} className="flex min-w-0 basis-full flex-col gap-3 pb-1 pt-2 empty:hidden">
+			{guesses.map(({ id, guess }) => {
+				const topic = topics.find((each) => each.id === id);
+				const gone = removed[id];
+				if (!topic && !gone) return null;
+				if (!topic) return (
+					<div key={id} data-topic={id} data-testid="harness-level-guess" className="flex flex-wrap items-center gap-x-2 text-xs text-fg-2">
+						<p role="status" className="min-w-0 break-words">{t("userProfile.guess.removed", { name: gone.name })}</p>
+						<button type="button" onClick={() => void bringBack(gone)} className={`${GHOST} shrink-0 text-fg-2`}>{t("userProfile.answer.undo")}</button>
+					</div>
+				);
+				const change = changes[id];
+				const undoable = !!change && sameTopic(change.after, topic);
+				// Set by the user elsewhere, or here before the chat was reopened: no longer a guess.
+				if (topic.setBy === "person" && !undoable) return null;
+				const name = t(`userProfile.answer.level.${topic.level}`);
+				const status = undoable ? t("userProfile.answer.now", { level: name }) : said[id] ? t(said[id] === "undone" ? "userProfile.answer.undone" : "userProfile.answer.already", { level: name }) : null;
+				return (
+					<section key={id} data-topic={id} data-testid="harness-level-guess" aria-label={t("userProfile.guess.title", { name: topic.name })} className="min-w-0 text-xs text-fg-2">
+						<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+							<h4 className="min-w-0 break-words font-semibold text-fg max-sm:basis-full">{topic.name}</h4>
+							<div role="group" aria-label={t("userProfile.levelOf", { name: topic.name })} className="flex gap-0.5 rounded-lg bg-raised p-0.5">
+								{KNOWLEDGE_LEVELS.map((step) => (
+									<button key={step} type="button" aria-pressed={step === topic.level} data-level={step} onClick={() => pick({ topic }, step)} className={`min-h-7 rounded-md px-2 text-xs ${FOCUS} ${TOUCH_TARGET} ${step === topic.level ? "bg-profile/15 font-semibold text-profile" : "text-fg-2 hover:bg-raised-hover hover:text-fg"}`}>
+										{t(`userProfile.level.${step}`)}
+									</button>
+								))}
+							</div>
+							{undoable
+								? <button type="button" onClick={() => void undo({ topic })} className={`${GHOST} text-fg-2`}>{t("userProfile.answer.undo")}</button>
+								: <button type="button" onClick={() => void remove(topic)} aria-label={t("userProfile.guess.removeOf", { name: topic.name })} className={`${GHOST} text-fg-2`}>{t("userProfile.guess.remove")}</button>}
+						</div>
+						<p role="status" className="mt-1 break-words leading-relaxed">
+							{status ?? t(guess?.previous ? "userProfile.guess.changed" : "userProfile.guess.new", { reason: topic.reason ?? "" })}
+						</p>
+						{guess?.first && (
+							<p className="mt-1 max-w-[48rem] leading-relaxed text-fg-3">
+								{t("userProfile.notice.first")} <button type="button" onClick={openProfile} className={`rounded font-medium text-profile underline underline-offset-2 ${FOCUS}`}>{t("userProfile.notice.open")}</button>
+							</p>
+						)}
+					</section>
+				);
+			})}
+		</div>
+	);
+}
+
+type Changes = Readonly<Record<string, Change>>;
+type SetChanges = (update: (current: Changes) => Changes) => void;
 
 interface TopicsCardProps {
 	shown: readonly ShownTopic[];
 	newest: boolean;
 	opening: string;
-	changes: Readonly<Record<string, Change>>;
-	setChanges: (update: (current: Readonly<Record<string, Change>>) => Readonly<Record<string, Change>>) => void;
+	changes: Changes;
+	setChanges: SetChanges;
 	trigger: RefObject<HTMLButtonElement | null>;
 	onClose: () => void;
 }
@@ -137,15 +213,64 @@ function useCardPlace(card: RefObject<HTMLElement | null>, trigger: RefObject<HT
 	return place;
 }
 
+type Said = Readonly<Record<string, "same" | "already" | "undone">>;
+
+/** Setting a topic's level and undoing it, for the card and for a guess under the answer; `root` holds both their scales. */
+function useLevelEdits(root: RefObject<HTMLElement | null>, changes: Changes, setChanges: SetChanges) {
+	const t = useT();
+	const actions = useContext(AnswerActionsContext);
+	const saving = useRef(false);
+	/** What the last press came to, by topic: said in its status line. */
+	const [said, setSaid] = useState<Said>({});
+
+	async function save(run: () => Promise<void>) {
+		if (saving.current || !actions) return;
+		saving.current = true;
+		try {
+			await run();
+		} catch (err) {
+			toast.error(profileEditError(t, err), { source: "settings" });
+		} finally {
+			saving.current = false;
+		}
+	}
+	const say = (id: string, what?: "same" | "already" | "undone") => setSaid(({ [id]: _was, ...rest }) => (what ? { ...rest, [id]: what } : rest));
+
+	const undo = ({ topic, written }: ShownTopic) => save(async () => {
+		const change = changes[topic.id];
+		if (!change || !actions) return;
+		showUserProfile(await api.request.setAnswerLevel({ projectId: actions.projectId, taskId: actions.taskId, edit: { type: "restoreTopic", topic: change.before, current: change.after }, written }));
+		setChanges(({ [topic.id]: _undone, ...rest }) => rest);
+		say(topic.id, "undone");
+		// The Undo button is gone: its topic's scale keeps the focus.
+		root.current?.querySelector<HTMLElement>(`[data-topic="${CSS.escape(topic.id)}"] [data-level="${change.before.level}"]`)?.focus();
+	});
+	const pick = (item: ShownTopic, level: KnowledgeLevel) => {
+		const { topic, written } = item;
+		if (topic.level === level) return say(topic.id, written === level ? "same" : "already");
+		const change = changes[topic.id];
+		const known = change && sameTopic(change.after, topic) ? change : undefined;
+		// Back to where it was is an Undo: who set the level, and why, come back too.
+		if (known?.before.level === level) return void undo(item);
+		void save(async () => {
+			if (!actions) return;
+			const next = await api.request.setAnswerLevel({ projectId: actions.projectId, taskId: actions.taskId, edit: { type: "setLevel", id: topic.id, level }, written });
+			const after = next.topics.find((each) => each.id === topic.id);
+			if (after) setChanges((current) => ({ ...current, [topic.id]: { before: known?.before ?? topic, after } }));
+			say(topic.id);
+			showUserProfile(next);
+		});
+	};
+	return { save, pick, undo, said };
+}
+
 function TopicsCard({ shown, newest, opening, changes, setChanges, trigger, onClose }: TopicsCardProps) {
 	const t = useT();
 	const actions = useContext(AnswerActionsContext);
 	const card = useRef<HTMLDivElement>(null);
 	const scale = useRef(overlayScaleUp()).current;
 	const place = useCardPlace(card, trigger, scale);
-	const saving = useRef(false);
-	/** What the last press came to, by topic: said in its status line. */
-	const [said, setSaid] = useState<Readonly<Record<string, "same" | "already" | "undone">>>({});
+	const { save, pick, undo, said } = useLevelEdits(card, changes, setChanges);
 	const single = shown.length === 1;
 
 	const close = () => {
@@ -168,44 +293,6 @@ function TopicsCard({ shown, newest, opening, changes, setChanges, trigger, onCl
 	const onCloseRef = useRef(onClose);
 	onCloseRef.current = onClose;
 
-	async function save(run: () => Promise<void>) {
-		if (saving.current || !actions) return;
-		saving.current = true;
-		try {
-			await run();
-		} catch (err) {
-			toast.error(profileEditError(t, err), { source: "settings" });
-		} finally {
-			saving.current = false;
-		}
-	}
-	const say = (id: string, what?: "same" | "already" | "undone") => setSaid(({ [id]: _was, ...rest }) => (what ? { ...rest, [id]: what } : rest));
-
-	const undo = ({ topic, written }: ShownTopic) => save(async () => {
-		const change = changes[topic.id];
-		if (!change || !actions) return;
-		showUserProfile(await api.request.setAnswerLevel({ projectId: actions.projectId, taskId: actions.taskId, edit: { type: "restoreTopic", topic: change.before, current: change.after }, written }));
-		setChanges(({ [topic.id]: _undone, ...rest }) => rest);
-		say(topic.id, "undone");
-		// The Undo button is gone: its topic's scale keeps the focus.
-		card.current?.querySelector<HTMLElement>(`[data-topic="${CSS.escape(topic.id)}"] [data-level="${change.before.level}"]`)?.focus();
-	});
-	const pick = (item: ShownTopic, level: KnowledgeLevel) => {
-		const { topic, written } = item;
-		if (topic.level === level) return say(topic.id, written === level ? "same" : "already");
-		const change = changes[topic.id];
-		const known = change && sameTopic(change.after, topic) ? change : undefined;
-		// Back to where it was is an Undo: who set the level, and why, come back too.
-		if (known?.before.level === level) return void undo(item);
-		void save(async () => {
-			if (!actions) return;
-			const next = await api.request.setAnswerLevel({ projectId: actions.projectId, taskId: actions.taskId, edit: { type: "setLevel", id: topic.id, level }, written });
-			const after = next.topics.find((each) => each.id === topic.id);
-			if (after) setChanges((current) => ({ ...current, [topic.id]: { before: known?.before ?? topic, after } }));
-			say(topic.id);
-			showUserProfile(next);
-		});
-	};
 	const rewrite = (how: "simpler" | "deeper") => {
 		if (actions?.rewrite !== "ready") return;
 		close();

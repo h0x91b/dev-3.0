@@ -191,6 +191,8 @@ export type LedgerRecord =
 	| { type: "steer"; runId: string; at: string; inbox: string; prompt?: PromptPiece[]; /** Level changes told beside it. */ levels?: string[] }
 	/** The user set their level of a profile topic under an answer written for `written`, or undid that and is back at `level`. */
 	| { type: "level-set"; at: string; id: string; topicId: string; level: KnowledgeLevel; written?: KnowledgeLevel; undo?: true }
+	/** The agent recorded the user's level in a profile topic during run `runId`: shown under that run's answer. */
+	| { type: "level-guess"; runId: string; at: string; topicId: string; previous?: KnowledgeLevel; first?: true }
 	/** dev3 died in run `runId`, and pi never stored these steers or its own inbox messages (`lost-steers.ts`): they wait in the queue again. */
 	| { type: "steers-returned"; runId: string; at: string; inbox: string[] }
 	/** The user opened a discussion beside a reply (`discussions.ts`). `notice` is its first message's id and how it is sent. */
@@ -485,13 +487,21 @@ export function runStats(records: LedgerRecord[], shown = newestRuns(records)): 
 	return stats;
 }
 
-/** The profile topics each shown run's answer named, by run id. */
+/** The profile topics of each shown run's answer, by run id: the levels its agent recorded first, then those it named. */
 export function runTopics(records: LedgerRecord[], shown = newestRuns(records)): Record<string, HarnessAnswerTopic[]> {
 	const topics: Record<string, HarnessAnswerTopic[]> = {};
 	for (const record of currentConversation(records)) {
-		if (record.type === "run-end" && record.topics?.length && shown.has(record.runId)) topics[record.runId] = record.topics;
+		if ((record.type !== "run-end" && record.type !== "level-guess") || !shown.has(record.runId)) continue;
+		const run = (topics[record.runId] ??= []);
+		const add = (topic: HarnessAnswerTopic) => {
+			const known = run.findIndex((each) => each.id === topic.id);
+			if (known < 0) run.push(topic);
+			else run[known] = { ...topic, ...run[known] };
+		};
+		if (record.type === "run-end") for (const topic of record.topics ?? []) add(topic);
+		else add({ id: record.topicId, guess: { ...(record.previous ? { previous: record.previous } : {}), ...(record.first ? { first: true } : {}) } });
 	}
-	return topics;
+	return Object.fromEntries(Object.entries(topics).filter(([, run]) => run.length));
 }
 
 /** A stale unmatched start cannot make a later settled turn, or a new conversation, look interrupted. */

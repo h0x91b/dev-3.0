@@ -17,6 +17,8 @@ export interface HarnessAnswerTopic {
 	id: string;
 	/** The level the answer was written for; absent: the topic had none. */
 	level?: KnowledgeLevel;
+	/** The agent recorded the user's level in it while it worked on this answer: the answer shows it to be corrected. */
+	guess?: { previous?: KnowledgeLevel; /** The first record ever: it also explains the profile. */ first?: true };
 }
 
 /** An unclosed one ends with its line: a cut-off answer must not show it either. */

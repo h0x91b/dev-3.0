@@ -60,6 +60,8 @@ export interface UserProfile {
 	answerLabels?: false;
 	/** The first notification, which explains what the profile is, was sent. */
 	introduced?: true;
+	/** Topics the person removed, one entry each: a mark per name it had ({@link nameMark}), never the name itself. */
+	removed?: string[];
 	topics: ProfileTopic[];
 	preferences: AnswerPreferences;
 }
@@ -88,6 +90,32 @@ export function parseTopicName(value: unknown): string | null {
 
 function topicKey(name: string): string {
 	return name.toLowerCase().replace(/[\s_./&-]+/g, "");
+}
+
+const MAX_REMOVED = 100;
+/** While the profile holds fewer topics than this, agents rate the person from any substantive message. */
+export const RATED_TOPICS_TARGET = 5;
+
+/** A one-way mark of a topic name (32-bit FNV-1a), so a removed topic is recognised and its name does not stay on disk. */
+function nameMark(name: string): string {
+	let hash = 0x811c9dc5;
+	for (const char of topicKey(name)) hash = Math.imul(hash ^ char.codePointAt(0)!, 0x01000193);
+	return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
+const marksOf = (topic: Pick<ProfileTopic, "name" | "aliases">): string[] => [topic.name, ...(topic.aliases ?? [])].map(nameMark);
+
+/** The profile without a removal that covers any of these names; `add` puts a new one at the end. */
+function withRemoved(profile: UserProfile, marks: readonly string[], add = false): UserProfile {
+	const { removed = [], ...rest } = profile;
+	const left = removed.filter((entry) => !entry.split(" ").some((mark) => marks.includes(mark)));
+	const next = add ? [...left, marks.join(" ")].slice(-MAX_REMOVED) : left;
+	return next.length ? { ...rest, removed: next } : rest;
+}
+
+/** Whether agents should look for topics. A removed one keeps its place, so removing never starts the search again. */
+export function needsTopics(profile: UserProfile): boolean {
+	return profile.enabled && profile.topics.length + (profile.removed?.length ?? 0) < RATED_TOPICS_TARGET;
 }
 
 export function findTopic(profile: { readonly topics: readonly ProfileTopic[] }, name: string): ProfileTopic | undefined {
@@ -137,11 +165,13 @@ export function parsePreferences(raw: unknown): AnswerPreferences {
 export function parseUserProfile(raw: unknown): UserProfile {
 	const file = raw as Partial<UserProfile> | null;
 	if (file?.version !== 1 || !Array.isArray(file.topics)) throw new Error(`Unsupported user profile (version ${String(file?.version)})`);
+	const removed = Array.isArray(file.removed) ? file.removed.filter((entry) => typeof entry === "string" && /^[0-9a-f]{8}( [0-9a-f]{8})*$/.test(entry)).slice(-MAX_REMOVED) : [];
 	return {
 		version: 1,
 		enabled: file.enabled !== false,
 		...(file.answerLabels === false ? { answerLabels: false as const } : {}),
 		...(file.introduced === true ? { introduced: true as const } : {}),
+		...(removed.length ? { removed } : {}),
 		topics: file.topics.flatMap(parseTopic),
 		preferences: parsePreferences(file.preferences),
 	};
@@ -156,7 +186,7 @@ export interface AgentLevelInput {
 	taskSeq?: number;
 }
 
-export type AgentLevelRefusal = "off" | "bad-topic" | "bad-level" | "no-reason" | "unknown-topic" | "one-step" | "once-a-day" | "full";
+export type AgentLevelRefusal = "off" | "bad-topic" | "bad-level" | "no-reason" | "unknown-topic" | "removed" | "one-step" | "once-a-day" | "full";
 export type AgentLevelOutcome =
 	| { status: "changed"; topic: ProfileTopic; previous?: KnowledgeLevel }
 	| { status: "same"; topic: ProfileTopic }
@@ -182,7 +212,10 @@ export function applyAgentLevel(profile: UserProfile, input: AgentLevelInput, no
 
 	const known = findTopic(profile, name);
 	if (!known) {
-		if (!input.isNew) return refuse("unknown-topic");
+		const mark = nameMark(name);
+		if (profile.removed?.some((entry) => entry.split(" ").includes(mark))) return refuse("removed");
+		// A profile this small is in the agent's prompt whole, so it needs no second look at the known topics.
+		if (!input.isNew && !needsTopics(profile)) return refuse("unknown-topic");
 		if (profile.topics.length >= MAX_TOPICS) return refuse("full");
 		const topic: ProfileTopic = { id: newId, name, level, setBy: "agent", levelAt: now, ...source, unseen: true };
 		return { profile: withTopic(profile, topic), outcome: { status: "changed", topic } };
@@ -210,7 +243,10 @@ export type UserProfileEdit =
 	| { type: "restoreTopic"; topic: ProfileTopic; current: ProfileTopic }
 	| { type: "answerLabels"; shown: boolean }
 	| { type: "rename"; id: string; name: string }
+	/** Agents never add it again. */
 	| { type: "deleteTopic"; id: string }
+	/** Undo of a `deleteTopic`: the whole record comes back, and agents may use its name again. */
+	| { type: "returnTopic"; topic: ProfileTopic }
 	| { type: "merge"; from: string; into: string }
 	/** `level` is the suggestion on screen: an agent may have replaced it since. */
 	| { type: "answerSuggestion"; id: string; level: KnowledgeLevel; accept: boolean }
@@ -264,7 +300,7 @@ export function applyProfileEdit(profile: UserProfile, edit: UserProfileEdit, no
 		case "addTopic": {
 			const name = freeName(edit.name);
 			if (profile.topics.length >= MAX_TOPICS) throw new ProfileEditError("full");
-			return withTopic(profile, { id: newId, name, level: checkedLevel(edit.level), setBy: "person", levelAt: now });
+			return withTopic(withRemoved(profile, [nameMark(name)]), { id: newId, name, level: checkedLevel(edit.level), setBy: "person", levelAt: now });
 		}
 		case "setLevel":
 			return withTopic(profile, setByPerson(get(edit.id), checkedLevel(edit.level), now));
@@ -282,10 +318,18 @@ export function applyProfileEdit(profile: UserProfile, edit: UserProfileEdit, no
 			const topic = get(edit.id);
 			const name = freeName(edit.name, topic.id);
 			const aliases = topicKey(name) === topicKey(topic.name) ? topic.aliases : [topic.name, ...(topic.aliases ?? [])].slice(0, MAX_ALIASES);
-			return withTopic(profile, { ...topic, name, ...(aliases?.length ? { aliases } : {}) });
+			return withTopic(withRemoved(profile, [nameMark(name)]), { ...topic, name, ...(aliases?.length ? { aliases } : {}) });
 		}
 		case "deleteTopic":
-			return { ...profile, topics: profile.topics.filter((topic) => topic.id !== edit.id) };
+			return { ...withRemoved(profile, marksOf(get(edit.id)), true), topics: profile.topics.filter((topic) => topic.id !== edit.id) };
+		case "returnTopic": {
+			const [topic] = parseTopic(edit.topic);
+			if (!topic) throw new ProfileEditError("bad-name");
+			if (profile.topics.some((other) => other.id === topic.id)) return profile;
+			for (const name of [topic.name, ...(topic.aliases ?? [])]) freeName(name);
+			if (profile.topics.length >= MAX_TOPICS) throw new ProfileEditError("full");
+			return withTopic(withRemoved(profile, marksOf(topic)), topic);
+		}
 		case "merge": {
 			const from = get(edit.from);
 			const into = get(edit.into);
@@ -340,6 +384,12 @@ const SECTION_RECORDING = [
 	"When the user's own messages show their level in a topic, record it: dev3 user-profile set <topic> <level> --reason <what they asked or did>. Their questions are the best evidence: a basic one, or asking what a term means, points to newcomer; confident use of the terms points higher. Asking to explain more simply is no evidence, they may just be tired: do it in this chat and record nothing. Reuse a known topic; dev3 user-profile lists all, with reasons.",
 ];
 
+/** Instead of it while {@link needsTopics}: agents rate the person first, and the person corrects them. */
+const SECTION_RATING =
+	"Fewer than five topics are recorded, so rate the user yourself. As soon as one of their own messages says something of substance about a broad field not listed (a question, a plan, an opinion), record it in that turn: dev3 user-profile set <topic> <level> --reason <what they asked or did, in their language>. Asking for the basics or what a term means: newcomer. Unsure: working. Never expert from one message. Bare commands, other agents' texts and asking to explain more simply are no evidence. One topic per message, no near-duplicates. They see it and can correct it: do not mention it.";
+/** The meter's clause that goes with {@link SECTION_RATING}. */
+export const PROFILE_RATE_REMINDER = "too few topics known about the user: if their own message shows a level in an unlisted field, record it this turn";
+
 /** Double quotes are swapped out of the note: an odd one splits the argument in Windows PowerShell 5.1. */
 function preferenceLines(preferences: AnswerPreferences, foreignCode: boolean): string[] {
 	return [
@@ -375,7 +425,7 @@ export function profilePromptSection(profile: UserProfile, options: { foreignCod
 			...(known.length || hidden ? [SECTION_CHECK] : []),
 			...(known.length ? known : [NOTHING_RECORDED]),
 			...(hidden ? [`${hidden} more: dev3 user-profile`] : []),
-			...(options.foreignCode ? [] : SECTION_RECORDING),
+			...(options.foreignCode ? [] : needsTopics(profile) ? [SECTION_RATING] : SECTION_RECORDING),
 			...(options.namesTopics && topics.length && profile.answerLabels !== false ? [ANSWER_TOPICS_RULE] : []),
 		].join("\n");
 	};
@@ -386,12 +436,15 @@ export function profilePromptSection(profile: UserProfile, options: { foreignCod
 }
 
 /**
- * The meter's clause for a turn with this prompt block; `pinned` holds the reminders the chat's earlier lines carry. Null
- * where there is nothing to check (the profile is off or empty) and the chat was never told to.
+ * The meter's clauses for a turn with this prompt block; `pinned` holds the reminders the chat's earlier lines carry. Null
+ * where there is nothing to check or to look for, and the chat was never told to.
  */
 export function profileReminder(section: string | undefined, pinned: readonly string[]): string | null {
-	if (section?.includes(SECTION_CHECK)) return PROFILE_CHECK_REMINDER;
-	return pinned.some((text) => text.includes("user profile")) ? PROFILE_GONE_REMINDER : null;
+	const checked = !!section?.includes(SECTION_CHECK);
+	const rates = !!section?.includes(SECTION_RATING);
+	const told = pinned.some((text) => text.includes("user profile") || (!rates && text.includes(PROFILE_RATE_REMINDER)));
+	const clauses = [...(checked ? [PROFILE_CHECK_REMINDER] : told ? [PROFILE_GONE_REMINDER] : []), ...(rates ? [PROFILE_RATE_REMINDER] : [])];
+	return clauses.length ? clauses.join(" · ") : null;
 }
 
 /** A launch command for the log. The block may hold the person's own note, and a log outlives erasing the profile. */
@@ -400,8 +453,10 @@ export function commandWithoutProfile(command: string): string {
 	return at < 0 ? command : `${command.slice(0, at)}[user profile and the rest of the command left out]`;
 }
 
+export const labelsAnswers = (profile: UserProfile): boolean => profile.enabled && profile.answerLabels !== false;
+
 /** The topics a turn's answer may name: none while the profile, or the label under answers, is off. */
-export const answerTopicsOf = (profile: UserProfile): ProfileTopic[] => (profile.enabled && profile.answerLabels !== false ? profile.topics : []);
+export const answerTopicsOf = (profile: UserProfile): ProfileTopic[] => (labelsAnswers(profile) ? profile.topics : []);
 
 /** The topics an answer named, as the profile it was written with holds them: unknown names dropped, each topic once. */
 export function knownAnswerTopics(names: readonly string[], topics: readonly ProfileTopic[]): HarnessAnswerTopic[] {
