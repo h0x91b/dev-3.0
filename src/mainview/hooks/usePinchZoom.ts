@@ -20,11 +20,8 @@ export interface ZoomTransform {
 export const IDENTITY: ZoomTransform = { scale: 1, x: 0, y: 0 };
 
 /**
- * Clamp a transform: scale into [MIN_SCALE, MAX_SCALE], and translation so the
- * scaled content never drifts past the element edges (transform-origin centre).
- * `rectW`/`rectH` are the on-screen size of the zoomable element; `content` is the
- * unzoomed picture inside it when letterboxed, so panning stops at the picture,
- * or `below` px past its bottom edge.
+ * Clamp the scale, and the translation so the picture (`content`, unzoomed; the whole `rectW` x `rectH`
+ * element by default) stops at the element's edges, or `below` px past the bottom one. Origin: the centre.
  */
 export function clampTransform(t: ZoomTransform, rectW: number, rectH: number, maxScale = MAX_SCALE, content: { width: number; height: number; below?: number } = { width: rectW, height: rectH }): ZoomTransform {
 	const scale = Math.min(maxScale, Math.max(MIN_SCALE, t.scale));
@@ -118,11 +115,8 @@ export type SinglePress = "pan" | "touch-pan" | "none";
 interface WebKitGestureEvent extends Event { scale: number; clientX: number; clientY: number }
 
 /**
- * Pinch-to-zoom, drag-to-pan and double-tap over Pointer Events, so touch, mouse and pen behave alike.
- * A trackpad pinch arrives as ctrl-wheel (Chromium, Firefox) or gesture events (WebKit); Ctrl/⌘ + wheel
- * zooms toward the cursor and a plain wheel pans once zoomed. When `enabled` is false the hook is inert
- * and the transform stays at identity. Given `shared`, the transform is that state instead of the hook's
- * own, so same-sized surfaces zoom and pan together.
+ * Pinch (touch, ctrl-wheel, WebKit gestures), Ctrl/⌘ + wheel, drag or wheel pan, and double-tap on one surface.
+ * Inert while not `enabled`. Surfaces given the same `shared` state zoom and pan together.
  */
 export function usePinchZoom(enabled: boolean, shared?: SharedZoom, press: SinglePress = "pan"): PinchZoom {
 	const own = useSharedZoom();
@@ -204,6 +198,8 @@ export function usePinchZoom(enabled: boolean, shared?: SharedZoom, press: Singl
 			if (pointers.size === 0 && e.target instanceof Element && e.target.closest("button, [role='slider']")) return;
 			if (pressRef.current === "pan") node.setPointerCapture?.(e.pointerId);
 			else if (e.pointerType !== "touch") return;
+			// A primary finger starts a new touch: whatever is still listed lost its lift.
+			if (e.isPrimary && e.pointerType === "touch") { pointers.clear(); pinch = pan = null; multiTouch = false; }
 			pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
 			if (pointers.size === 2) {
 				multiTouch = true;

@@ -1,6 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { pictureContentRect } from "../review/ImageRegionOverlay";
-import type { StageBox } from "../components/ReviewMarkerLayer";
+import { containedPictureBox, type StageBox } from "../components/ReviewMarkerLayer";
 import { clampTransform, CONTROLS_CLEARANCE, IDENTITY, MAX_SCALE, MIN_SCALE, useSharedZoom, type SharedZoom, type ZoomTransform } from "./usePinchZoom";
 
 interface StageFrame { picture: StageBox; width: number; height: number }
@@ -43,18 +42,17 @@ export function useStageZoom(stageRef: RefObject<HTMLElement | null>, imgRef: Re
 		const img = imgRef.current;
 		const stage = stageRef.current;
 		if (!img || !stage) { frameRef.current = null; setFrame(null); return; }
-		const rect = pictureContentRect(img, scrolls);
 		const host = stage.getBoundingClientRect();
-		const at = { left: rect.left - host.left, top: rect.top - host.top, width: rect.width, height: rect.height };
-		const { scale, x, y } = tRef.current;
-		const picture = scrolls
-			? { ...at, left: at.left + stage.scrollLeft, top: at.top + stage.scrollTop }
-			: {
-				left: host.width / 2 + (at.left - host.width / 2 - x) / scale,
-				top: host.height / 2 + (at.top - host.height / 2 - y) / scale,
-				width: at.width / scale,
-				height: at.height / scale,
-			};
+		let picture: StageBox;
+		if (scrolls) {
+			const rect = img.getBoundingClientRect();
+			picture = { left: rect.left - host.left + stage.scrollLeft, top: rect.top - host.top + stage.scrollTop, width: rect.width, height: rect.height };
+		} else {
+			// A fitted picture fills the stage's content box. Its own rect would be mid-animation during a zoom.
+			const { paddingLeft, paddingRight, paddingTop, paddingBottom } = getComputedStyle(stage);
+			const [left, right, top, bottom] = [paddingLeft, paddingRight, paddingTop, paddingBottom].map((value) => parseFloat(value) || 0);
+			picture = containedPictureBox({ left, top, width: host.width - left - right, height: host.height - top - bottom }, { w: img.naturalWidth, h: img.naturalHeight });
+		}
 		frameRef.current = { picture, width: host.width, height: host.height };
 		setFrame(frameRef.current);
 	}, [scrolls, stageRef, imgRef]);

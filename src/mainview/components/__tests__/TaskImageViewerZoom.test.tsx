@@ -3,8 +3,15 @@ import TaskImageViewer from "../TaskImageViewer";
 import { I18nProvider } from "../../i18n";
 import type { SharedImage } from "../../../shared/types";
 
+/** While set, the second picture's bytes wait for it. */
+let secondPicture: Promise<void> | null = null;
+
 vi.mock("../../rpc", () => ({
-	api: { request: new Proxy({} as Record<string, unknown>, { get: (known, name: string) => (known[name] ??= vi.fn(async () => (name === "readImageBase64" ? { dataUrl: "data:image/png;base64,AAAA" } : {}))) }) },
+	api: { request: new Proxy({} as Record<string, unknown>, { get: (known, name: string) => (known[name] ??= vi.fn(async (params: unknown) => {
+		if (name !== "readImageBase64") return {};
+		if (secondPicture && JSON.stringify(params).includes("/b.png")) await secondPicture;
+		return { dataUrl: "data:image/png;base64,AAAA" };
+	})) }) },
 }));
 
 const img = (id: string) => ({ id, storedPath: `/w/${id}.png`, originalPath: `/t/${id}.png`, name: `${id}.png`, mime: "image/png", bytes: 1, createdAt: 1 }) as SharedImage;
@@ -120,12 +127,67 @@ describe("TaskImageViewer zoom", () => {
 		expect(screen.getByTestId("media-zoom-in")).toHaveAttribute("aria-disabled", "true");
 	});
 
-	it.each([["the number pad", "NumpadAdd", "NumpadSubtract"], ["a German keyboard", "BracketRight", "Slash"]])("zooms with the typed + and - of %s", async (_name, plus, minus) => {
+	it("zooms with the typed + and - wherever the keyboard puts them", async () => {
 		const { image } = await openFitted();
-		fireEvent.keyDown(window, { key: "+", code: plus });
+		fireEvent.keyDown(window, { key: "+", code: "NumpadAdd" });
 		expect(view(image)[2]).toBeCloseTo(1.5);
-		fireEvent.keyDown(window, { key: "-", code: minus });
+		fireEvent.keyDown(window, { key: "-", code: "Slash" });
 		expect(view(image)[2]).toBeCloseTo(1);
+	});
+
+	it("leaves a typed + to the shortcut that owns its physical key, like the German thicker-line key", async () => {
+		const { image } = await openFitted();
+		fireEvent.keyDown(window, { key: "d", code: "KeyD" });
+		fireEvent.keyDown(window, { key: "+", code: "BracketRight" });
+		expect(view(image)[2]).toBe(1);
+		expect(screen.getByTestId("stroke-width-thick")).toHaveAttribute("aria-checked", "true");
+	});
+
+	it("keeps the zoomed spot when another picture's bytes arrive during the zoom animation", async () => {
+		let release = () => {};
+		secondPicture = new Promise<void>((resolve) => { release = resolve; });
+		const { image, stage } = await openFitted(400);
+		fireEvent.keyDown(window, { key: "m", code: "KeyM" });
+		for (const pointerId of [1, 2]) {
+			fireEvent.pointerDown(stage, { pointerId, button: 0, clientX: 0, clientY: 0, pointerType: "mouse" });
+			fireEvent.pointerUp(stage, { pointerId, button: 0, clientX: 0, clientY: 0, pointerType: "mouse" });
+		}
+		// The mocked rect never moves: the animation has only just begun.
+		const before = view(image);
+		expect(before).toEqual([300, 225, 2.5]);
+		await act(async () => { release(); await secondPicture; await new Promise((resolve) => setTimeout(resolve, 0)); });
+		secondPicture = null;
+		expect(view(image)).toEqual(before);
+	});
+
+	it("does not pinch with a finger whose lift was never reported", async () => {
+		const { image, stage, layer } = await openFitted();
+		fireEvent.pointerDown(layer, { ...touch(1, 150, 150), isPrimary: true });
+		fireEvent.keyDown(window, { key: "m", code: "KeyM" });
+		fireEvent.pointerUp(document, { ...touch(1, 150, 150), isPrimary: true });
+		fireEvent.pointerDown(stage, { ...touch(2, 160, 150), isPrimary: true });
+		fireEvent.pointerMove(stage, { ...touch(2, 180, 150), isPrimary: true });
+		expect(view(image)[2]).toBe(1);
+	});
+
+	it("keeps the first marked spot of a zoomed comparison in place when the comments open", async () => {
+		const { image, resize } = await openCompare();
+		Object.defineProperty(image, "naturalWidth", { value: 500, configurable: true });
+		Object.defineProperty(image, "naturalHeight", { value: 400, configurable: true });
+		fireEvent.load(image);
+		zoomIn(); zoomIn();
+		const layer = screen.getAllByTestId("review-markers")[0];
+		const px = (side: "left" | "top" | "width" | "height") => parseFloat(layer.style[side]);
+		const middle = () => px("left") + 0.5 * px("width");
+		fireEvent.wheel(screen.getByTestId("compare-pane-a"), { deltaX: 100, deltaY: 0 });
+		layer.getBoundingClientRect = () => rect(px("left"), px("top"), px("width"), px("height"));
+		const before = middle();
+		fireEvent.pointerDown(layer, { button: 0, clientX: before, clientY: 200, pointerId: 1, pointerType: "mouse" });
+		resize(400);
+		expect(middle()).toBeCloseTo(before, 0);
+		// Only that one resize is held: a later pan stays where the user put it.
+		fireEvent.wheel(screen.getByTestId("compare-pane-a"), { deltaX: 30, deltaY: 0 });
+		expect(middle()).toBeCloseTo(before - 30, 0);
 	});
 
 	it("pans sideways with Shift and a wheel that reports only a vertical delta", async () => {

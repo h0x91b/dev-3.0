@@ -15,7 +15,9 @@ default, so most people never got it. In the macOS app a pinch did nothing: WKWe
 - The maximum is 6x the fitted size, or a single picture's real pixels when those are larger. A compared
   pair stays at 6x, because its two pictures share one zoom.
 - A zoomed picture may move 64px past its bottom edge, so nothing stays under the zoom buttons.
-- The typed + and - work beside the bound keys: the number pad and non-US layouts put them elsewhere.
+- The typed + and - work beside the bound keys, unless another viewer shortcut owns that physical key:
+  the German + key stays "thicker line" while annotating is available.
+- Double-click zooms only with annotating off; with it on, a click is a marker.
 
 This replaces the "only in `fit` mode" limit of `2026/07/20/image-viewer-pinch-zoom.md` and the "click
 instead of zoom" trade-off of `2026/12/17/media-annotate-on-by-default.md`.

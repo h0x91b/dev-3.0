@@ -149,6 +149,8 @@ export interface CompareMarking {
 	visible: boolean;
 	/** A gesture on a version adds a marker of `tool` to it. */
 	placing: boolean;
+	/** The next marker opens the comments, which narrows the panes. */
+	opensAside: boolean;
 	tool: ReviewMarkerKind;
 	/** Free-hand line width, as a fraction of the picture's longer side. */
 	stroke?: number;
@@ -218,10 +220,32 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 	const zoomB = usePinchZoom(true, zoom, press);
 	// The comments panel, the layout switch and fullscreen resize the panes: keep the zoom within their edges.
 	const surface = layout === "side" ? paneA : frame;
+	const surfaceRef = useRef(surface);
+	const anchorRef = useRef<{ side: CompareSide; x: number; y: number; left: number; top: number } | null>(null);
+	const drawnBox = (side: CompareSide, size: { width: number; height: number }) => (
+		zoomedBox(containedPictureBox({ left: 0, top: 0, width: size.width, height: size.height }, natural[side] ?? null), zoom.t, size.width, size.height)
+	);
+	/** Where a spot (0..1) of one version is drawn now. */
+	const placeOf = (side: CompareSide, spot: { x: number; y: number }) => {
+		const box = drawnBox(side, surface);
+		return { left: box.left + spot.x * box.width, top: box.top + spot.y * box.height };
+	};
 	useLayoutEffect(() => {
+		const resized = surfaceRef.current.width !== surface.width || surfaceRef.current.height !== surface.height;
+		surfaceRef.current = surface;
+		const anchor = anchorRef.current;
+		anchorRef.current = null;
 		if (zoom.t.scale <= MIN_SCALE || surface.width === 0) return;
-		const next = (zoom.clamp ?? clampTransform)(zoom.t, surface.width, surface.height);
+		let { x, y } = zoom.t;
+		if (anchor && resized) {
+			const now = placeOf(anchor.side, anchor);
+			x += anchor.left - now.left;
+			y += anchor.top - now.top;
+		}
+		const next = (zoom.clamp ?? clampTransform)({ scale: zoom.t.scale, x, y }, surface.width, surface.height);
 		if (next.x !== zoom.t.x || next.y !== zoom.t.y) zoom.setT(next);
+	// `placeOf` only reads what is listed here and the pictures' fixed sizes.
+	// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [surface.width, surface.height, zoom]);
 	const bindMaster = useCallback((node: HTMLVideoElement | null) => {
 		setMaster(node);
@@ -298,7 +322,7 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 
 	const markerLayer = (side: CompareSide, size: { width: number; height: number }, clipPath?: string) => {
 		if (!marking?.visible) return null;
-		const box: StageBox = zoomedBox(containedPictureBox({ left: 0, top: 0, width: size.width, height: size.height }, natural[side] ?? null), zoom.t, size.width, size.height);
+		const box: StageBox = drawnBox(side, size);
 		return (
 			<div
 				data-compare-markers={side}
@@ -316,7 +340,10 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 					strokeColor={marking.strokeColor}
 					selected={marking.selected}
 					onSelect={marking.onSelect}
-					onAdd={(shape) => marking.onAdd(side, shape)}
+					onAdd={(shape) => {
+						if (marking.opensAside) anchorRef.current = { side, x: shape.x, y: shape.y, ...placeOf(side, shape) };
+						marking.onAdd(side, shape);
+					}}
 					onRemove={marking.onRemove}
 				/>
 			</div>

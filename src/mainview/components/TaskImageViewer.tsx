@@ -648,6 +648,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const compareMarking: CompareMarking | undefined = canComment && comparing ? {
 		visible: comparePlacing || ((compareDraftShown || compareSavedShown) && (clip === "video" || commentMode)),
 		placing: comparePlacing,
+		opensAside: !commentMode,
 		tool: markTool,
 		stroke,
 		strokeColor,
@@ -842,10 +843,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 				if (video && matchesShortcut(e, "media-compare-loop", bare)) { consume(); toggleCompareLoop(); return; }
 			}
 			if (canZoom) {
-				// The typed sign too: it sits on other physical keys on the number pad and non-US layouts.
-				const typed = e.ctrlKey || e.metaKey || e.altKey ? "" : e.key;
-				if (typed === "+" || matchesShortcut(e, "media-zoom-in", bare)) { consume(); zoomStep(ZOOM_STEP); return; }
-				if (typed === "-" || matchesShortcut(e, "media-zoom-out", bare)) { consume(); zoomStep(1 / ZOOM_STEP); return; }
+				if (matchesShortcut(e, "media-zoom-in", bare)) { consume(); zoomStep(ZOOM_STEP); return; }
+				if (matchesShortcut(e, "media-zoom-out", bare)) { consume(); zoomStep(1 / ZOOM_STEP); return; }
 				if (matchesShortcut(e, "media-zoom-reset", bare)) { consume(); zoomStep(null); return; }
 			}
 			const reviewKeys = canComment;
@@ -886,6 +885,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			}
 			const toolKey = reviewKeys && clip !== "audio" ? MARKER_TOOLS.find(({ shortcut }) => matchesShortcut(e, shortcut, { typing: false })) : undefined;
 			if (toolKey) { consume(); chooseMarkTool(toolKey.kind); return; }
+			// The number pad and non-US layouts type + and - on other physical keys; a shortcut bound to that key won above.
+			if (canZoom && (e.key === "+" || e.key === "-") && !e.ctrlKey && !e.metaKey && !e.altKey) { consume(); zoomStep(e.key === "+" ? ZOOM_STEP : 1 / ZOOM_STEP); return; }
 			if (e.key === "ArrowRight") { consume(); go(1); }
 			else if (e.key === "ArrowLeft") { consume(); go(-1); }
 			else if (e.key === "Home") { consume(); if (entryIndex > 0) selectEntry(0); }
@@ -1523,7 +1524,6 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 								style={fit === "fit"
 									? { transform: zoom.transform, transition: zoom.animated && draftMarks.length === 0 && imageComments.length === 0 ? "transform 150ms ease-out" : "none" }
 									: { width: `calc(min(100%, 1400px) * ${stageZoom.t.scale})` }}
-								onTransitionEnd={measurePicture}
 								className={`select-none ${
 									fit === "width"
 										? `block mx-auto max-w-none h-auto ${zoom.zoomed ? "cursor-grab" : ""}`
