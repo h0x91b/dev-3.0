@@ -64,6 +64,8 @@ export interface PinchZoom {
 	zoomed: boolean;
 	/** Reset to the neutral (unzoomed, centred) state. */
 	reset: () => void;
+	/** Forget the gesture under way without touching the zoom. */
+	dropGesture: () => void;
 	/** Whether transform changes should animate (off during an active gesture). */
 	animated: boolean;
 }
@@ -134,6 +136,7 @@ export function usePinchZoom(enabled: boolean, shared?: SharedZoom, press: Singl
 
 	/** Forgets the gesture under way, so it cannot move whatever comes on stage next. */
 	const dropGestureRef = useRef(() => {});
+	const dropGesture = useCallback(() => dropGestureRef.current(), []);
 
 	const reset = useCallback(() => {
 		dropGestureRef.current();
@@ -312,6 +315,14 @@ export function usePinchZoom(enabled: boolean, shared?: SharedZoom, press: Singl
 		// Without this, two fingers on a scrolling surface scroll it and cancel the pinch.
 		const onTouch = (e: TouchEvent) => { if (enabledRef.current && e.touches.length > 1 && e.cancelable) e.preventDefault(); };
 
+		// Focus on an off-screen marker scrolls even a clipped surface, which would shift it behind the zoom's back.
+		const onScroll = () => {
+			if (zoomRef.current.read || (node.scrollLeft === 0 && node.scrollTop === 0)) return;
+			node.scrollLeft = 0;
+			node.scrollTop = 0;
+		};
+
+		node.addEventListener("scroll", onScroll);
 		node.addEventListener("pointerdown", onDown);
 		node.addEventListener("pointermove", onMove, { passive: false });
 		node.addEventListener("pointerup", onUp);
@@ -325,6 +336,7 @@ export function usePinchZoom(enabled: boolean, shared?: SharedZoom, press: Singl
 		return () => {
 			if (nodeRef.current === node) nodeRef.current = null;
 			dropGestureRef.current = () => {};
+			node.removeEventListener("scroll", onScroll);
 			node.removeEventListener("pointerdown", onDown);
 			node.removeEventListener("pointermove", onMove);
 			node.removeEventListener("pointerup", onUp);
@@ -343,6 +355,7 @@ export function usePinchZoom(enabled: boolean, shared?: SharedZoom, press: Singl
 		transform: `translate(${t.x}px, ${t.y}px) scale(${t.scale})`,
 		zoomed: t.scale > MIN_SCALE,
 		reset,
+		dropGesture,
 		animated,
 	};
 }

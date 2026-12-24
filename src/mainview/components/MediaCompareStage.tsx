@@ -218,6 +218,9 @@ export default function MediaCompareStage({ kind, a, b, aUrl, bUrl, layout, audi
 	const press = !marking?.placing ? "pan" : marking.tool === "point" ? "touch-pan" : "none";
 	const zoomA = usePinchZoom(true, zoom, press);
 	const zoomB = usePinchZoom(true, zoom, press);
+	const { dropGesture: dropA } = zoomA;
+	const { dropGesture: dropB } = zoomB;
+	useLayoutEffect(() => { dropA(); dropB(); }, [a.id, b.id, dropA, dropB]);
 	// The comments panel, the layout switch and fullscreen resize the panes: keep the zoom within their edges.
 	const surface = layout === "side" ? paneA : frame;
 	const surfaceRef = useRef(surface);

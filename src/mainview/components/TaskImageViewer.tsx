@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { isDeletableSharedMedia, isSharedAudio, isSharedClip, taskSharedMedia, type SharedImage, type Task } from "../../shared/types";
 import { FREEHAND_WIDTHS, FREEHAND_WIDTH_ORDER, clipReviewExcerpt, compareExcerpt, formatReviewMoment, freehandInk, markerBounds, nextFreehandColor, numberedMarker, type FreehandWidth, videoMomentExcerpt, type ReviewComment, type ReviewCompareSide, type ReviewImageRegionAnchor, type ReviewMarker, type ReviewMarkerKind, type ReviewMediaCompareAnchor, type ReviewVideoTimeAnchor } from "../../shared/review";
 import { ReviewAside } from "../review/ReviewAside";
-import { ImageRegionOverlay, pictureContentRect, regionLabel } from "../review/ImageRegionOverlay";
+import { ImageRegionOverlay, regionLabel } from "../review/ImageRegionOverlay";
 import { useReviewSend } from "../review/useReviewSend";
 import { useTaskReview } from "../review/useTaskReview";
 import { api } from "../rpc";
@@ -542,7 +542,7 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 	const spotOnScreen = useCallback((x: number, y: number) => {
 		const img = imgRef.current;
 		if (!img) return null;
-		const rect = pictureContentRect(img, true);
+		const rect = img.getBoundingClientRect();
 		return { x: rect.left + x * rect.width, y: rect.top + y * rect.height };
 	}, []);
 	useLayoutEffect(() => {
@@ -885,8 +885,8 @@ export default function TaskImageViewer({ images, initialIndex, onClose, taskId,
 			}
 			const toolKey = reviewKeys && clip !== "audio" ? MARKER_TOOLS.find(({ shortcut }) => matchesShortcut(e, shortcut, { typing: false })) : undefined;
 			if (toolKey) { consume(); chooseMarkTool(toolKey.kind); return; }
-			// The number pad and non-US layouts type + and - on other physical keys; a shortcut bound to that key won above.
-			if (canZoom && (e.key === "+" || e.key === "-") && !e.ctrlKey && !e.metaKey && !e.altKey) { consume(); zoomStep(e.key === "+" ? ZOOM_STEP : 1 / ZOOM_STEP); return; }
+			// The number pad and non-US layouts type +, - and 0 on other physical keys; a shortcut bound to that key won above.
+			if (canZoom && ["+", "-", "0"].includes(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) { consume(); zoomStep(e.key === "0" ? null : e.key === "+" ? ZOOM_STEP : 1 / ZOOM_STEP); return; }
 			if (e.key === "ArrowRight") { consume(); go(1); }
 			else if (e.key === "ArrowLeft") { consume(); go(-1); }
 			else if (e.key === "Home") { consume(); if (entryIndex > 0) selectEntry(0); }

@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import TaskImageViewer from "../TaskImageViewer";
 import { I18nProvider } from "../../i18n";
+import { setShortcutOverrides } from "../../keymap-store";
 import type { SharedImage } from "../../../shared/types";
 
 /** While set, the second picture's bytes wait for it. */
@@ -14,7 +15,7 @@ vi.mock("../../rpc", () => ({
 	})) }) },
 }));
 
-const img = (id: string) => ({ id, storedPath: `/w/${id}.png`, originalPath: `/t/${id}.png`, name: `${id}.png`, mime: "image/png", bytes: 1, createdAt: 1 }) as SharedImage;
+const img = (id: string, extra: Partial<SharedImage> = {}) => ({ id, storedPath: `/w/${id}.png`, originalPath: `/t/${id}.png`, name: `${id}.png`, mime: "image/png", bytes: 1, createdAt: 1, ...extra }) as SharedImage;
 const rect = (left: number, top: number, width: number, height: number) => ({ left, top, width, height, right: left + width, bottom: top + height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
 const touch = (pointerId: number, clientX: number, clientY: number) => ({ pointerId, clientX, clientY, button: 0, pointerType: "touch" });
 const zoomIn = () => fireEvent.click(screen.getByTestId("media-zoom-in"));
@@ -208,6 +209,58 @@ describe("TaskImageViewer zoom", () => {
 		fireEvent.keyDown(window, { key: "ArrowRight", code: "ArrowRight" });
 		fireEvent.pointerMove(stage, touch(2, 351, 150));
 		expect(view(screen.getByTestId("viewer-main-image"))[2]).toBe(1);
+	});
+
+	it("does not carry a pinch in progress over to the next compared pair", async () => {
+		const images = [img("a"), img("a2", { compareWith: "a" }), img("b"), img("b2", { compareWith: "b" })];
+		render(
+			<I18nProvider>
+				<TaskImageViewer images={images} initialIndex={0} newIds={images.map(({ id }) => id)} onClose={vi.fn()} taskId="t1" projectId="p1" task={{ id: "t1" } as never} />
+			</I18nProvider>,
+		);
+		const pane = await screen.findByTestId("compare-pane-a");
+		const picture = () => screen.getByTestId("compare-a-image");
+		await screen.findByTestId("compare-a-image");
+		fireEvent.keyDown(window, { key: "m", code: "KeyM" });
+		pane.getBoundingClientRect = () => rect(0, 0, 400, 300);
+		fireEvent.pointerDown(pane, touch(1, 150, 150));
+		fireEvent.pointerDown(pane, touch(2, 250, 150));
+		fireEvent.pointerMove(pane, touch(2, 350, 150));
+		expect(view(picture())[2]).toBeCloseTo(2);
+		fireEvent.keyDown(window, { key: "ArrowRight", code: "ArrowRight" });
+		expect(picture()).toHaveAttribute("alt", "b.png");
+		fireEvent.pointerMove(pane, touch(2, 351, 150));
+		expect(view(picture())[2]).toBe(1);
+	});
+
+	it("shows no empty brackets on a zoom button whose shortcut was cleared", async () => {
+		setShortcutOverrides({ "media-zoom-in": { primary: null, alias: null } } as never);
+		try {
+			await openFitted();
+			const button = screen.getByTestId("media-zoom-in");
+			fireEvent.pointerEnter(button);
+			fireEvent.mouseOver(button);
+			fireEvent.focus(button);
+			expect(await screen.findByRole("tooltip", {}, { timeout: 2000 })).toHaveTextContent(/^Zoom in$/);
+		} finally {
+			setShortcutOverrides({});
+		}
+	});
+
+	it("stays put when focus on an off-screen marker makes the browser scroll the fitted stage", async () => {
+		const { stage } = await openFitted();
+		zoomIn();
+		stage.scrollLeft = 80;
+		stage.scrollTop = 40;
+		fireEvent.scroll(stage);
+		expect([stage.scrollLeft, stage.scrollTop]).toEqual([0, 0]);
+	});
+
+	it("resets with a 0 typed on another physical key, as on a French keyboard", async () => {
+		const { image } = await openFitted();
+		zoomIn();
+		fireEvent.keyDown(window, { key: "0", code: "Digit0", shiftKey: true });
+		expect(view(image)[2]).toBe(1);
 	});
 
 	it("lets the bottom of a zoomed picture be scrolled clear of the zoom buttons", async () => {

@@ -15,7 +15,7 @@ default, so most people never got it. In the macOS app a pinch did nothing: WKWe
 - The maximum is 6x the fitted size, or a single picture's real pixels when those are larger. A compared
   pair stays at 6x, because its two pictures share one zoom.
 - A zoomed picture may move 64px past its bottom edge, so nothing stays under the zoom buttons.
-- The typed + and - work beside the bound keys, unless another viewer shortcut owns that physical key:
+- The typed +, - and 0 work beside the bound keys, unless another viewer shortcut owns that physical key:
   the German + key stays "thicker line" while annotating is available.
 - Double-click zooms only with annotating off; with it on, a click is a marker.
 

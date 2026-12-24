@@ -16,22 +16,6 @@ export function regionLabel(region: Region): string {
 	return `x ${pct(region.x)}–${pct(region.x + region.w)}, y ${pct(region.y)}–${pct(region.y + region.h)}`;
 }
 
-/**
- * Where the picture actually paints inside its element: `object-contain`
- * letterboxes, so a normalised region has to be measured against the drawn
- * picture, not the element box. `fill` says the element box IS the picture.
- */
-export function pictureContentRect(element: HTMLImageElement, fill: boolean): { left: number; top: number; width: number; height: number } {
-	const box = element.getBoundingClientRect();
-	if (fill || !element.naturalWidth || !element.naturalHeight) {
-		return { left: box.left, top: box.top, width: box.width, height: box.height };
-	}
-	const scale = Math.min(box.width / element.naturalWidth, box.height / element.naturalHeight);
-	const width = element.naturalWidth * scale;
-	const height = element.naturalHeight * scale;
-	return { left: box.left + (box.width - width) / 2, top: box.top + (box.height - height) / 2, width, height };
-}
-
 export function regionStyle(region: Region): CSSProperties {
 	return { left: `${region.x * 100}%`, top: `${region.y * 100}%`, width: `${region.w * 100}%`, height: `${region.h * 100}%` };
 }
