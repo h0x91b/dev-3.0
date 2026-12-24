@@ -2303,7 +2303,8 @@ const scenarios: Record<string, () => Promise<unknown>> = {
 		};
 		const matrix: Record<string, Record<string, ReturnType<typeof sizeOf>[]>> = {};
 		for (const provider of ["append", "replace"]) {
-			for (const [source, change] of Object.entries(SOURCES)) {
+			// Where pi sends one prompt, only the list's count of outdated versions is asked.
+			for (const [source, change] of Object.entries(provider === "replace" ? { notes: SOURCES.notes } : SOURCES)) {
 				reset();
 				last = [];
 				const rows: ReturnType<typeof sizeOf>[] = [];
