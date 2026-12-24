@@ -16,12 +16,13 @@ import { type HarnessHistorySearchParams, MAX_HISTORY_QUERY_CHARS } from "../../
 import { ACTIVE_STATUSES, type HarnessSkillList, type Project, type Task } from "../../shared/types";
 import * as data from "../data";
 import { isOwnHarnessEnabled } from "../harness-visibility";
-import { type Dev3Mode, isDev3Variant } from "../../shared/dev3-agent";
+import { type Dev3Mode, isDev3Variant, parseDev3ConfigId } from "../../shared/dev3-agent";
 import { type ChatPayment, dev3FallbackAccount, type HarnessSignInKind } from "../../shared/harness-accounts";
 import { type ChatOfferTarget, type ConversationDeps, HarnessConversations, type OfferDelivery } from "../harness/conversation";
 import type { ChatOfferContext } from "../harness/offer-context";
 import { primaryChat } from "../harness-sender";
 import { chunkPiVersion } from "../harness/account-worker";
+import type { CoordinatorDev3Block } from "../../shared/coordinator-launch";
 import { harnessAccountDefaultModel, harnessAccountEffortDefaults, defaultHarnessAccountsRoot, harnessAccount, harnessAccountDir, harnessComposerAccounts, readHarnessContextLimits, readHarnessSignIns, withContextLimits } from "../harness/accounts";
 import { harnessSkillCatalog, harnessSkillRows, harnessSkillsDir, skillScope } from "../harness/skill-catalog";
 import { imageGenHost } from "./harness-image-gen";
@@ -451,6 +452,10 @@ export const harnessConversationHandlers = {
 	},
 	async listHarnessModels(params: { accountId: string }) {
 		return withContextLimits(await conversations.models(params.accountId), params.accountId);
+	},
+	async getCoordinatorDev3Block(params: { configId: string }): Promise<CoordinatorDev3Block | null> {
+		if (!isOwnHarnessEnabled() || !parseDev3ConfigId(params.configId)) return null;
+		return (await import("../coordinator-dev3-readiness")).readCoordinatorDev3Block(params.configId);
 	},
 	async previewHarnessAutoAccount(params: HarnessAutoRequest): Promise<HarnessAutoPreview> {
 		if (!isOwnHarnessEnabled()) throw new Error("dev3 Agent is off (Settings → Advanced Experience)");

@@ -1,0 +1,1 @@
+Moved the reasons behind the May and June 2026 UX decisions out of the UX decision log into a decision record, so planning runs read less and docs/ux has room to grow again. Every rule stays in the log.

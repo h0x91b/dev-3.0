@@ -183,7 +183,7 @@ function TerminalPreviewPopover({
 							{reasons.map((reason, i) => (
 								<div key={i} className="text-xs text-fg leading-snug break-words flex gap-1.5">
 									{reasons.length > 1 && <span className="text-danger/60 flex-shrink-0">{i + 1}.</span>}
-									<span className="min-w-0">{reason}</span>
+									<span className="min-w-0"><TaskRefText text={reason} contextProjectId={projectId ?? undefined} taskId={taskId ?? undefined} pathLinks={false} /></span>
 								</div>
 							))}
 						</div>

@@ -7,8 +7,10 @@ history, PRs and `decisions/`. Newest first.
 **Once a decision has a record under `decisions/`, its entry folds to a pointer:** the rule
 in one clause, where it lives, and the record for the why. Two files carried the same
 reasoning (48 of 50 dates), so the record wins and this file stays an index. Write an entry
-in full only while no record exists — the case for 84 below, whose reasoning lives nowhere
-else, so never compact them by deleting it.
+in full only while no record exists, and never compact one by deleting its reasoning.
+
+The 35 entries dated 2026-05 and 2026-06 that had a why now keep only the rule. The why, status and
+evidence are in `decisions/2026/12/24/ux-log-reasons-2026-05-and-06.md`: read it before you overturn one.
 
 2026-12-24 — News toasts wait under a popup, then fold into one (§5.7). Record `hold-background-toasts-under-popups`.
 
@@ -456,8 +458,6 @@ Folded: rule and reasoning in `decisions/2026/07/03/close-pane-visual-picker.md`
 ## 2026-06-29 — Dashboard Activity: narrow-viewport action sheet (corrects the "OK" verdict)
 
 - **Rule:** On narrow viewports the dashboard project-row action cluster + reorder collapse into a kebab → `BottomSheet`; touch targets ≥44px; no feature may be touch-unreachable. Bible §12.3/§12.6.
-- **Why:** Audit showed the "narrow = OK" verdict was wrong: non-wrapping icon row, ~28px targets, reorder fully touch-dead (HTML5 drag + `hidden md:flex` steps); the doctrine's kebab→sheet fixes all three with zero desktop change.
-- **Status:** Observed (2026-06-29). Evidence: `ActivityOverview.tsx`.
 
 ## 2026-06-29 — Narrow-viewport tmux windows switcher
 
@@ -466,80 +466,54 @@ Folded into bible §12 (terminal windows row).
 ## 2026-06-29 — Dev-server button states: green = running only, spinner = transient only
 
 - **Rule:** The `success` green token means a *running* dev server only (configured-but-stopped = neutral); spinners are reserved for transient start/restart; a healthy long-running process shows a calm pulsing dot. Bible §7, §5.1.
-- **Why:** The button painted green for any task with a dev script, misusing the token; a perpetual spinner reads as "stuck loading" — the pulsing-dot idiom already used by `BugHuntersLightbox` signals "alive" without anxiety.
-- **Status:** Observed (shipped in #754). Evidence: `task-info-panel/TaskDevServer.tsx`.
 
 ## 2026-06-29 — Alt/Option-click moves the shell cursor (terminal expert gesture, no chrome)
 
 - **Rule:** Expert pointer gestures layered on the terminal surface add zero chrome (no keymap entry, no menu/setting — a tip is the only discoverability); the shell-vs-TUI decision must live on the backend (tmux `pane_current_command`), never on renderer mouse-tracking state.
-- **Why:** dev3's tmux runs `mouse on`, so SGR tracking is always on and the renderer can't distinguish a shell from vim/htop; backend gating keeps the gesture inert in mouse-owning TUIs. Decision 098.
-- **Status:** Observed. Evidence: `src/bun/tmux-alt-click.ts`, `TerminalView.tsx`.
 
 ## 2026-06-29 — Instrument & celebrate: countable progress feeds the Velocity Cockpit (standing rule)
 
 - **Rule:** New features producing countable, repeatable signals should emit them into the stats pipeline at build time and surface a cockpit visualization when motivational; the cockpit stays read-only, honest (no backfill, no inflation), and diagnostic metrics stay off it. Bible §1.1, `placement_rules.instrument-and-surface-countable-metrics`.
-- **Why:** The cockpit compounds value only if features feed it by default; guardrails (read-only, complexity+honesty budget) prevent it becoming a bloat license.
-- **Status:** Proposed (standing practice; cockpit itself Observed).
 
 ## 2026-06-28 — Productivity Stats "flair" pass: animations, heatmap, milestones, momentum headline
 
 - **Rule:** The stats showcase may gain motivational polish (boot animations gated by `useReducedMotion`, a range-independent 12-month heatmap, lifetime milestone medals, a momentum headline) but zero new controls; achievement semantics get their own tokens (`--stat-gold`, `--stat-fire`) rather than overloading accent/danger.
-- **Why:** Vanity surface — "feel alive and rewarding" is on-brief; a "this week" heatmap is meaningless so the year grid stays range-independent; verifiable logic lives in the pure engine.
-- **Status:** Observed (2026-06-28). Evidence: `utils/productivityStats.ts`, `components/stats/*`.
 
 ## 2026-06-28 — Productivity Stats is a new top-level destination, entered from the Dashboard
 
-- **Rule:** A read-only stats screen is a genuine durable place → earns a top-level destination (nav budget stays ≤7); entry via Dashboard card + View menu + ⇧⌘P — explicitly NO GlobalHeader button.
-- **Why:** Serves the developer-speed positioning; the user chose the Dashboard card over header chrome; LOC is forward-only (captured at completion, decision 084) so the views show an honest "tracking since". Rejected: a panel inside the Dashboard list, a Settings home.
-- **Status:** Observed (2026-06-28). Evidence: `ProductivityStatsView.tsx`, `rpc-handlers/productivity-stats.ts`.
+- **Rule:** A read-only stats screen is a genuine durable place → earns a top-level destination (nav budget stays ≤7); entry via Dashboard card + View menu + ⇧⌘P — explicitly NO GlobalHeader button. Rejected: a panel in the Dashboard list, a Settings home.
 
 ## 2026-06-28 — `dev3 remote` backgrounds by default (user-first CLI default)
 
 - **Rule:** Hand-typed CLI commands default to what a lazy human wants (detach + print link + return the shell); machine/supervised callers (systemd, Docker, skills) pay the explicit `--no-detach`. Bible §1.0.
-- **Why:** The Unix foreground-daemon convention optimizes for supervisors, but the primary caller here is a human; rejected keeping foreground default (taxes the human to please a convention that doesn't bind them).
-- **Status:** Observed. Evidence: `src/cli/commands/remote.ts`, `remote-service.ts`.
 
 ## 2026-06-28 — Browser-mode application menu bar (the native menu's stand-in in Remote Access)
 
-- **Rule:** Browser mode renders its own `AppMenuBar` above `GlobalHeader`, built from the SAME `buildApplicationMenu` source as the native menu (relocated to `src/shared/`) — one definition, no RPC, no drift; items not covered by `menuRouter` browser handlers are dropped; labels stay English (documented exception). Never mounted in Electrobun.
-- **Why:** Remote mode lost the canonical action surface; a fresh top strip adds zero pressure to the dense header cluster; rejected merging into `GlobalHeader`, a `getApplicationMenu` RPC, and duplicating the menu (guaranteed drift).
-- **Status:** Observed. Evidence: `src/shared/application-menu.ts`, `AppMenuBar.tsx`, `menuRouter.ts`.
+- **Rule:** Browser mode renders its own `AppMenuBar` above `GlobalHeader`, built from the SAME `buildApplicationMenu` source as the native menu (relocated to `src/shared/`) — one definition, no RPC, no drift; items not covered by `menuRouter` browser handlers are dropped; labels stay English (documented exception). Never mounted in Electrobun. Rejected: merging it into `GlobalHeader`.
 
 ## 2026-06-28 — Narrow-viewport (mobile) doctrine: carousel/one-at-a-time everywhere
 
-- **Rule:** On sub-768px show exactly one sibling at a time with swipe + visible pager; gate layout on reactive `useNarrowViewport(768)` (never `isElectrobun`, never mount-once `useMobile`); full-surface swipe only on scroll-body surfaces (never live-content like terminals/diffs); every swipe has button+keyboard equivalents; `BottomSheet` is the mandated mobile action surface; no feature may be touch-unreachable. Bible §12 + yaml `responsive`.
-- **Why:** Phone-over-remote is the real secondary form factor; generalising the proven board carousel avoids forking a separate mobile app; the breakpoint reconciliation fixed a real 1024-vs-768 doc/code mismatch.
-- **Status:** Observed (board + terminal + header + inspector shipped; rest tracked per-surface in yaml `surface_adaptation`).
+- **Rule:** On sub-768px show exactly one sibling at a time with swipe + visible pager; gate layout on reactive `useNarrowViewport(768)` (never `isElectrobun`, never mount-once `useMobile`); full-surface swipe only on scroll-body surfaces (never live-content like terminals/diffs); every swipe has button+keyboard equivalents; `BottomSheet` is the mandated mobile action surface; no feature may be touch-unreachable. Bible §12 + yaml `responsive`. Rejected: a separate mobile app.
 
 ## 2026-06-28 — Remote Access modal: network-interface (IP) selector, tunnel-off only
 
-- **Rule:** When the tunnel is off, a styled native `<select>` above the URL block lists candidate IPv4s (+ loopback) and rebuilds URL/QR; hidden when the tunnel is on; requested host validated against the enumerated allow-list; session-local.
-- **Why:** Auto-picking one interface breaks on multi-homed boxes (VPN/Docker/multiple NICs) and blocks the SSH-forward `localhost` path; configuration inside an existing modal = no new surface; native `<select>` reuses the `ProjectSettings` pattern and is not a banned OS dialog.
-- **Status:** Observed. Evidence: `remote-access-server.ts`, `rpc-handlers/remote-access.ts` (`host` param).
+- **Rule:** When the tunnel is off, a styled native `<select>` above the URL block lists candidate IPv4s (+ loopback) and rebuilds URL/QR; hidden when the tunnel is on; requested host validated against the enumerated allow-list; session-local. Rejected: auto-picking with no way to change it.
 
 ## 2026-06-27 — Global keyboard focus ring (`:focus-visible`) as the single focus affordance
 
-- **Rule:** One global `:focus-visible` accent outline in `index.css` (keyboard/AT only, never mouse), authored after `@tailwind utilities`; modal shells (`[tabindex="-1"]`) exempted. **Specificity trap: `focus:outline-none` is banned.** Tailwind compiles it to `.focus\:outline-none:focus` at specificity (0,2,0), which beats the global `:focus-visible` rule at (0,1,0) regardless of source order and silently kills the keyboard ring. Bare `outline-none` (0,1,0) is fine — it loses on source order.
-- **Why:** App-wide ring belongs in the base stylesheet; the `focus:outline-none` trap was identified as a shipped regression vector (see §9a.1). Rejected: per-component Tailwind ring classes; a new focus token (accent already is the focus color).
-- **Status:** Observed (2026-06-27). Evidence: `src/mainview/index.css`, `DESIGN.md`.
+- **Rule:** One global `:focus-visible` accent outline in `index.css` (keyboard/AT only, never mouse), authored after `@tailwind utilities`; modal shells (`[tabindex="-1"]`) exempted. **Specificity trap: `focus:outline-none` is banned.** Tailwind compiles it to `.focus\:outline-none:focus` at specificity (0,2,0), which beats the global `:focus-visible` rule at (0,1,0) regardless of source order and silently kills the keyboard ring. Bare `outline-none` (0,1,0) is fine — it loses on source order. Rejected: per-component ring classes, a new focus token.
 
 ## 2026-06-24 — Built-in Operations board: pinned-first, ⌘0, and a "system object" identity
 
-- **Rule:** The built-in Operations board (`kind: "virtual"` + `builtin: true`) is pinned first everywhere (`orderProjectsForDisplay`), owns `⌘0` (excluded from ⌘1-9; zoom-reset moved to ⇧⌘0), and reads as a system object (bracketed localized name + ⚡ + SYSTEM badge) — no new object, destination, or color token.
-- **Why:** Structurally special (app-provisioned, undeletable) so it must not read as "just another project"; bracketed-name treatment chosen over a new violet token to avoid theme churn; virtual tasks drop Git/Dev-Server/Scripts inspector controls (net budget reduction).
-- **Status:** Observed (2026-06-24). Evidence: `shared/types.ts` (`isBuiltinOpsProject`), `App.tsx`, `ActivityOverview.tsx`.
+- **Rule:** The built-in Operations board (`kind: "virtual"` + `builtin: true`) is pinned first everywhere (`orderProjectsForDisplay`), owns `⌘0` (excluded from ⌘1-9; zoom-reset moved to ⇧⌘0), and reads as a system object (bracketed localized name + ⚡ + SYSTEM badge) — no new object, destination, or color token. It cannot be removed. Virtual tasks drop the Dev-Server/Scripts inspector controls; their Git bar only attaches a repo (bible §3).
 
 ## 2026-06-23 — Virtual "Operations" board: repo-less ad-hoc work as `Project.kind: "virtual"`
 
-- **Rule:** Repo-less work is a new *kind* of the existing Project object — same dashboard/board/cards/labels stack, git domain hidden entirely, simplified columns; virtual projects live in a separate `~/.dev3.0/virtual-projects.json` (parallel-path rule 5) with synthetic never-reused `~/.dev3.0/ops/<slug>` paths so `projectSlug()`/CLI context stay untouched; working dir is a managed temp folder by default.
-- **Why:** A new kind keeps IA/nav/components unchanged while switching git off where meaningless; rejected a new top-level nav entry, a parallel Workspace object (~90% overlap), and a no-worktree flag inside git projects (breaks diff/PR semantics). Directory hidden by default to kill the onboarding problem.
-- **Status:** Observed (shipped 2026-06-23 in 6 stages; replaced `home-terminal`, ⇧⌘` = Quick-shell operation). Full spec in git history.
+- **Rule:** Repo-less work is a new *kind* of the existing Project object — same dashboard/board/cards/labels stack, git domain hidden entirely, simplified columns; virtual projects live in a separate `~/.dev3.0/virtual-projects.json` (parallel-path rule 5) with synthetic never-reused `~/.dev3.0/ops/<slug>` paths so `projectSlug()`/CLI context stay untouched; working dir is a managed temp folder by default. Directory hidden by default. Rejected: a nav entry, a parallel Workspace object, a no-worktree flag inside git projects.
 
 ## 2026-06-22 — Feature-discovery tips are surface-aware and distributed beyond the board
 
-- **Rule:** Tips carry a required `contexts` field used as a sort *boost, never a filter* (matching tips lead, then the full catalogue cycles); the `ActiveTasksSidebar` is the tip carrier for the task/terminal view via the shared `useTipRotation` hook.
-- **Why:** Tips previously reached only the Kanban board, so terminal-surface discovery facts never reached terminal dwellers; boost-not-filter keeps every surface cycling everything. Rejected: a ticker (annoying), a permanent terminal footer (chrome creep), an exclusive-context flag.
-- **Status:** Observed. Evidence: `tips/registry.ts` (`TipContext`), `hooks/useTipRotation.ts`.
+- **Rule:** Tips carry a required `contexts` field used as a sort *boost, never a filter* (matching tips lead, then the full catalogue cycles); the `ActiveTasksSidebar` is the tip carrier for the task/terminal view via the shared `useTipRotation` hook. Rejected: a ticker, a permanent terminal footer, an exclusive-context flag.
 
 ## 2026-07-11 — Active Tasks sidebar: readiness tiers + visible priority (supersedes 2026-06-22)
 - **Rule:** The sidebar groups by **readiness tier** — `NEEDS YOU` (review-by-user ∪ user-questions ∪ *signalled* review-by-colleague) → custom columns (project order) → `WAITING` (in-progress ∪ review-by-ai ∪ unsignalled review-by-colleague) — not by status; tiers sort by priority; NEEDS YOU: questions first. Non-hibernated coordinators form a headerless tier above all of them.
@@ -548,32 +522,22 @@ Folded into bible §12 (terminal windows row).
 ## 2026-06-21 — Hint navigation is a cross-surface primitive; keyboard-first expert layer
 
 - **Rule:** The Vimium-style `HintOverlay` is surface-agnostic (scans `[data-hint-id]` on the innermost clickable element); hints map to navigation/open destinations only — never mutations or destructive actions; bare/sequence keys match on `e.code` (layout-independent).
-- **Why:** Generalizing the existing overlay avoids per-surface clones; `e.key` matching made the feature Latin-layout-only (the real bug); `g`-prefix go-to + `/` + `c` follow Linear/GitHub conventions. Decision 076.
-- **Status:** Observed. Evidence: `HintOverlay.tsx`, `utils/hintLabels.ts`, `App.tsx`.
 
 ## 2026-06-19 — Diff review is a 3-day persisted safety net + explicit "Reset review"
 
-- **Rule:** Inline diff reviews persist in `localStorage` with a 3-day TTL (safety net, not a store); clipboard is transport only; `Reset review` is destructive-styled, confirm-gated, visible only with ≥1 comment; the whole review lifecycle stays inside the diff viewer surface (documented as bible §5.2).
-- **Why:** Reviews previously lived in volatile clipboard + React state and were lost to accidental terminal selections; permanent storage was over-scoped (stale accumulation) — 3 days covers the realistic re-copy window; a backend file store rejected (RPC plumbing + touching the frozen `~/.dev3.0/` zone for ephemeral drafts).
-- **Status:** Observed. Evidence: `TaskDiffViewer.tsx` (`pruneExpiredReviews`).
+- **Rule:** Inline diff reviews persist in `localStorage` with a 3-day TTL (safety net, not a store); clipboard is transport only; `Reset review` is destructive-styled, confirm-gated, visible only with ≥1 comment; the whole review lifecycle stays inside the diff viewer surface (documented as bible §5.2). Rejected: permanent storage, a backend file store.
 
 ## 2026-06-19 — Keyboard-shortcut registry as single source of truth + two-tab reference overlay
 
-- **Rule:** `src/mainview/keymap.ts` is the single source of truth for app-level shortcuts (drives the two-tab App|Terminal `KeyboardShortcutsModal`, README, website); the registry documents — the `App.tsx` handler chain stays the dispatcher; entry via Help menu + ⌘/ + palette, never a toolbar button or nav destination.
-- **Why:** Registry-driven dispatch was rejected as a risky rewrite of edge-case-heavy central code (capture phase, terminal focus, `e.code`); a vitest test guards drift instead; ⌘/ over bare `?` because the live terminal must still receive `?`.
-- **Status:** Observed (shipped; also codified in AGENTS.md). Evidence: `keymap.ts`, `KeyboardShortcutsModal.tsx`, `__tests__/keymap.test.ts`.
+- **Rule:** `src/mainview/keymap.ts` is the single source of truth for app-level shortcuts (drives the two-tab App|Terminal `KeyboardShortcutsModal`, README, website); the registry documents — the `App.tsx` handler chain stays the dispatcher; entry via Help menu + ⌘/ + palette, never a toolbar button or nav destination. Rejected: registry-driven dispatch, a bare `?` key (the live terminal must receive it).
 
 ## 2026-06-19 — Both palettes surfaced in the native View menu (discoverability)
 
-- **Rule:** Keyboard-only surfaces still get native-menu entries (the menu is the canonical action surface); chord accelerators can't be bound in Electrobun (single-char only, decision 044) so the chord is shown in the label text and the keydown handlers stay the sole shortcut owners.
-- **Why:** A native accelerator would double-fire against the toggle handlers. Decision 074.
-- **Status:** Observed. Evidence: `application-menu.ts`, `menuRouter.ts`.
+- **Rule:** Keyboard-only surfaces still get native-menu entries (the menu is the canonical action surface); chord accelerators can't be bound in Electrobun (single-char only, decision 044) so the chord is shown in the label text and the keydown handlers stay the sole shortcut owners. No native accelerator: it would double-fire.
 
 ## 2026-06-18 — Action palette (⇧⌘P): two-surfaces-one-shell; DOM mirror of the native menu
 
 - **Rule:** Navigation (⇧⌘K) and actions (⇧⌘P) are two surfaces on one extracted `PaletteShell`; the action palette runs commands from the internal `commands` slot (each runs itself); destructive lifecycle + modal flows are excluded by policy (destructive needs friction, not fuzzy-Enter); language-switch labels stay identical across locales so English is always findable.
-- **Why:** VSCode's chord convention; commands left `handleMenuAction` for the `commands` slot (2026-11). Decision 072.
-- **Status:** Observed. Evidence: `CommandPaletteModal.tsx`, `commands/`, `PaletteShell.tsx`.
 
 ## 2026-06-18 — Navigation palette introduced (key moved to ⇧⌘K on 2026-10-01)
 
@@ -582,98 +546,66 @@ Folded into bible §12 (terminal windows row).
 ## 2026-06-15 — Option+Tab task switcher is a transient HUD overlay, NOT a command palette
 
 - **Rule:** The task switcher is an `expert_shortcut` rendering the existing `task_jump` action class as a hold-cycle HUD (Option+Tab project / Option+Shift+Tab global; Ctrl+Tab on Linux); MRU in-memory order; live Shift scope toggle; commit respects `dev3-task-open-mode`.
-- **Why:** A command palette was rejected — the sidebar already owns `task_jump` and a new global palette would be surface creep; MRU matches the alt-tab muscle memory the user explicitly invoked. Decision 069.
-- **Status:** Observed. Evidence: `TaskSwitcherOverlay.tsx`.
 
 ## 2026-06-16 — Browser-style back/forward navigation in the global header
 
-- **Rule:** History arrows live at the far LEFT of the header breadcrumb row (navigation belongs with the "address bar", not the action cluster), as a segmented pill of two icon-only chevrons; ⌘[/⌘] + mouse side buttons drive the existing `state.ts` route-history stack.
-- **Why:** Bare chevrons didn't read as a control (looked decorative); the segmented group is the universal back/forward affordance; far-left placement adds zero pressure to the dense right cluster. History dropdown rejected as scope creep.
-- **Status:** Observed. Evidence: `GlobalHeader.tsx`, `App.tsx`, `state.ts`.
+- **Rule:** History arrows live at the far LEFT of the header breadcrumb row (navigation belongs with the "address bar", not the action cluster), as a segmented pill of two icon-only chevrons; ⌘[/⌘] + mouse side buttons drive the existing `state.ts` route-history stack. Rejected: bare chevrons, a history dropdown.
 
 ## 2026-06-15 — Compact status-age badge on Active Tasks sidebar cards
 
 - **Rule:** Status-age is a read-only `status` indicator (consumes no action budget): clock glyph + single most-significant unit (`5m`/`7h`/`13d`), live 1s re-render, verbose form in the tooltip only.
-- **Why:** `movedAt` is written only on real status changes so it faithfully means "time in current status"; compact-only per the user's requirement.
-- **Status:** Observed. Evidence: `utils/statusAge.ts`, `ActiveTasksSidebar.tsx`.
 
 ## 2026-06-15 — Cmd+Shift+1..9 switches project to the OPPOSITE view
 
-- **Rule:** Shift = inverse of the unshifted chord: ⌘1-9 preserves view mode, ⇧⌘1-9 flips it (and deliberately ignores `dev3-task-open-mode` — explicit Shift means "the other view"). Not in the app menu (chord accelerators impossible, decision 044).
-- **Why:** One-chord "reach a project AND the other layout"; macOS swallows ⇧⌘3/4/5 for screenshots — documented, not worked around. Decision 068.
-- **Status:** Observed. Evidence: `App.tsx`.
+- **Rule:** Shift = inverse of the unshifted chord: ⌘1-9 preserves view mode, ⇧⌘1-9 flips it (and deliberately ignores `dev3-task-open-mode` — explicit Shift means "the other view"). Not in the app menu (chord accelerators impossible, decision 044). macOS takes ⇧⌘3/4/5 for screenshots: documented, not worked around.
 
 ## 2026-06-12 — Quiet "behind origin" indicator on the header Git Pull button
 
-- **Rule:** Header convention: *quiet* accent (icon tint + 6px dot) for ambient "something is available"; *loud* accent (filled pill + pulse) reserved for app-update prompts. Status indicators don't consume the header action budget.
-- **Why:** Behind-origin is a status, not an action; backend `fetchOrigin` is throttled (3 min) so the 15s poll stays network-free.
-- **Status:** Observed. Evidence: `GitPullButton.tsx`, `git.ts` (`getBehindOriginCount`).
+- **Rule:** Header convention: *quiet* accent (icon tint + 6px dot) for ambient "something is available"; *loud* accent (filled pill + pulse) reserved for app-update prompts. Status indicators don't consume the header action budget. The 15s poll stays network-free (`fetchOrigin` throttled to 3 min).
 
 ## 2026-06-11 — Slash skill autocomplete in the new-task description
 
-- **Rule:** Input assists (inline autocomplete anchored to the field) are zero-chrome and consume no surface budget; a dedicated "insert X" button would be toolbar creep.
-- **Why:** Users invoke skills by `/name` and shouldn't memorize slugs; caret-anchored positioning rejected as needless complexity for a 4-row textarea.
-- **Status:** Observed. Evidence: `useSkillAutocomplete.ts`, `SkillAutocompleteDropdown.tsx`, `src/bun/skills-catalog.ts`.
+- **Rule:** Input assists (inline autocomplete anchored to the field) are zero-chrome and consume no surface budget; a dedicated "insert X" button would be toolbar creep. Rejected: caret-anchored positioning.
 
 ## 2026-06-10 — AI-initiated task completion uses a blocking, visually distinct confirm dialog
 
 - **Rule:** Agent-requested completion opens the imperative `confirm()` modal with an `agentInitiated` treatment (accent border + "AI agent request" badge, danger-role confirm, autofocused cancel); the CLI blocks ≤10 min; decline = exit code 6; `cancelled` stays CLI-forbidden.
-- **Why:** Completion destroys the worktree + tmux session (destructive → human approval); the AI-identity badge prevents mistaking it for a routine confirm. Zero new chrome. Decision 067.
-- **Status:** Observed. Evidence: `confirm.tsx`, `completion-requests.ts`, `cli-socket/approvals.ts`.
 
 ## 2026-06-03 — Narrow-viewport carousel navigation (mobile / remote)
 
-- **Rule:** Narrow viewports get a responsive *view-mode* of existing screens, never a new destination: board = 2D scroll-snap carousel (full-surface swipe OK — column bodies scroll only vertically); terminal = pane carousel with an explicit pager (NO full-pane swipe — TUIs consume touch); gate on width, not `isElectrobun`.
-- **Why:** "One screen-width element + swipe to siblings" is presentation of data the screens already own (bible §4); tmux auto-unzooms on pane select so steps must `select-pane` then re-zoom. Idea by Ittai Zeidman.
-- **Status:** Observed (board + pane carousels shipped). Evidence: `MobileBoardCarousel.tsx`, `MobilePaneCarousel.tsx`.
+- **Rule:** Narrow viewports get a responsive *view-mode* of existing screens, never a new destination: board = 2D scroll-snap carousel (full-surface swipe OK — column bodies scroll only vertically); terminal = pane carousel with an explicit pager (NO full-pane swipe — TUIs consume touch); gate on width, not `isElectrobun`. On tmux each step must `select-pane`, then re-zoom.
 
 ## 2026-06-03 — Cmd+1..9 preserves the current view mode (task-view vs board)
 
 - **Rule:** Project switching preserves the user's view mode (task view → task view with an explicit "select a task" empty state; board → board); the empty state is a status surface (centered muted text, no button, no auto-selected task).
-- **Why:** Keyboard-heavy users live in the task view; yanking to the board on every switch breaks flow; auto-selecting a task was explicitly rejected — the user asked for an empty pane, not a guess.
-- **Status:** Observed. Evidence: `App.tsx`, `ProjectView.tsx`, `state.ts` (`taskView`).
 
 ## 2026-06-03 — Prevent-sleep surfaced as a header toggle with a new `--awake` token
 
 - **Rule:** Prevent-sleep is an always-visible header toggle (coffee glyph, semantic `--awake` amber token in both themes), forced on + locked while remote access is active; enabled = sleep inhibited whole-app-lifetime, not just while agents run.
-- **Why:** Buried in Settings it was invisible; amber/coffee reads "awake" and is distinct from `--warning`; remote-active detection imported lazily to keep the resource monitor free of electrobun-heavy imports.
-- **Status:** Observed. Evidence: `PreventSleepToggle.tsx`, `caffeinate.ts`.
 
 ## 2026-06-03 — TaskInfoPanel governed by a 4-bar 2×2 domain model
 
-- **Rule:** The inspector header is a 2×2 grid of quickbars, one per domain — Context / Session-Agent (row 1 = "Drive"), Git / Runtime (row 2 = "Outputs"); panel chrome pinned far-right of row 1 is not a bar; labels truncate to 4 chips + `+k`. Bible §5.1.
-- **Why:** Row-1-right had become a 4-domain dumpster; the panel has a hard `MAX_RATIO=0.33` height budget, so domains separate horizontally, not by adding rows.
-- **Status:** Observed. Evidence: `TaskHeader.tsx`.
+- **Rule:** The inspector header is a 2×2 grid of quickbars, one per domain — Context / Session-Agent (row 1 = "Drive"), Git / Runtime (row 2 = "Outputs"); panel chrome pinned far-right of row 1 is not a bar; labels truncate to 4 chips + `+k`. Bible §5.1. Domains separate horizontally, never by adding rows (`MAX_RATIO=0.33` height budget).
 
 ## 2026-06-03 — macOS dock-persistence + React quit-confirmation modal
 
-- **Rule:** Standard macOS lifecycle (`exitOnLastWindowClosed: false`; closing windows ≠ quitting); one React quit-confirmation modal (never `showMessageBox`) driven by a single `before-quit` gate on every deliberate quit; a window-less quit reopens a window that pulls the pending dialog on mount.
-- **Why:** The dialog must work identically in the remote client; the pull-on-mount handshake fixed a push-vs-mount race. Decisions 044/060/061.
-- **Status:** Observed. Evidence: `quit-manager.ts`, `App.tsx`, `src/bun/index.ts`.
+- **Rule:** Standard macOS lifecycle (`exitOnLastWindowClosed: false`; closing windows ≠ quitting); one React quit-confirmation modal (never `showMessageBox`) driven by a single `before-quit` gate on every deliberate quit; a window-less quit reopens a window that pulls the pending dialog on mount. The dialog must work identically in the remote client.
 
 ## 2026-06-03 — Hide-sidebar affordance inside the Active Tasks sidebar header
 
 - **Rule:** Controls that govern a panel (chrome) sit at the panel-chrome convention's far-right edge; the sidebar header follows the toolbar budget (≤4 visible), not the §5.1 bar model.
-- **Why:** The split could only be collapsed from the top-right; the sidebar needed its own affordance, mirroring the inspector's zoom toggle.
-- **Status:** Observed. Evidence: `ActiveTasksSidebar.tsx`.
 
 ## 2026-06-03 — Compact (≤1600px) layout for header + task toolbar
 
 - **Rule:** Below 1600px (`useCompact()`), header/toolbar labels collapse to icon-only (tooltips kept) and the rare external links fold into a single `⋯` overflow; no flex-wrap (vertical space is scarce in a terminal-centric app).
-- **Why:** 14" MacBooks overflowed the labelled rows; per the action taxonomy, rare external links are the correct overflow candidates. Content-aware (ResizeObserver) v2 noted. Decision 063.
-- **Status:** Observed. Evidence: `useCompact.ts`, `GlobalHeader.tsx`.
 
 ## 2026-05-29 — Toolbar button creep flagged as the primary anti-pattern
 
 - **Rule:** Explicit complexity budgets; adding a visible button to `TaskInfoPanel`, `TaskCard`, or board toolbars requires an overflow/group decision first.
-- **Why:** Changelog history showed steady accretion of always-visible git/tmux/dev-server buttons on the densest surfaces.
-- **Status:** Inferred (from changelog + file sizes) — now enforced by the budgets in yaml.
 
 ## 2026-05-29 — Native application menu is the canonical action surface
 
 - **Rule:** The Electrobun application menu is the authoritative, complete action taxonomy; DOM toolbars mirror only the frequent subset.
-- **Why:** The menu enumerates every action; DOM surfaces are intentionally partial to control density.
-- **Status:** Observed. Evidence: `src/shared/application-menu.ts`.
 
 ## 2026-08-03 — Task card is governed by five zones, and the left rail owns lifecycle
 

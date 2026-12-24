@@ -385,10 +385,14 @@ function normalizeSettings(data: Record<string, unknown>): GlobalSettings {
 		coordinatorPrompt: typeof d.coordinatorPrompt === "string" && d.coordinatorPrompt.trim()
 			? d.coordinatorPrompt
 			: undefined,
-		// Unset ⇒ the built-in coordinator preset; see coordinatorLaunchDefault.
+		// Unset ⇒ dev3 Agent while it is on, else the built-in preset; see coordinatorStartDefault.
 		coordinatorAgentId: typeof d.coordinatorAgentId === "string" && d.coordinatorAgentId ? d.coordinatorAgentId : undefined,
 		coordinatorConfigId: typeof d.coordinatorConfigId === "string" && d.coordinatorConfigId
 			? resolveDefaultConfigId(d.coordinatorConfigId)
+			: undefined,
+		coordinatorLaunchAgentId: typeof d.coordinatorLaunchAgentId === "string" && d.coordinatorLaunchAgentId ? d.coordinatorLaunchAgentId : undefined,
+		coordinatorLaunchConfigId: d.coordinatorLaunchAgentId === DEV3_AGENT_ID && typeof d.coordinatorLaunchConfigId === "string" && parseDev3ConfigId(d.coordinatorLaunchConfigId)
+			? d.coordinatorLaunchConfigId
 			: undefined,
 	};
 }

@@ -22,7 +22,7 @@ import { pathLinkLabel, useResolvedTextPath } from "../text-path-links";
  */
 export const REF_CHIP_CLASS = "inline cursor-pointer select-text rounded-[0.3125rem] border-0 bg-accent/10 px-1 py-px align-baseline font-mono font-semibold text-accent [box-decoration-break:clone] transition-[color,background-color] duration-150 ease-out hover:bg-accent/20 hover:text-accent-emphasis focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent";
 
-interface TaskRefScope {
+export interface TaskRefScope {
 	/** Project a bare reference belongs to — the project of the surrounding text. */
 	projectId?: string;
 	taskId?: string;
@@ -237,6 +237,9 @@ export function splitTaskText(text: string, paths = true): TextPart[] {
 	pushText(text.slice(cursor), cursor);
 	return parts;
 }
+
+/** Whether `TaskRefText` would draw a link for a task, a PR or a GitHub mention in this text. */
+export const hasTextRefs = (text: string): boolean => splitTaskText(text, false).some((part) => typeof part !== "string");
 
 interface TaskRefTextProps {
 	text: string;

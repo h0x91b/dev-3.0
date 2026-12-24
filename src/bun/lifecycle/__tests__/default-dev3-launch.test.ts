@@ -28,12 +28,16 @@ describe("a start on the Settings default when it is dev3", () => {
 		setOwnHarnessEnabled(true);
 		settings.value = { defaultAgentId: "builtin-claude", defaultLaunchAgentId: "builtin-dev3", defaultLaunchConfigId: "dev3-ask-changes|model=mock/x" };
 		const coordinator: Task = { ...todo, taskType: "coordinator" };
-		expect(adoptDefaultDev3Launch(coordinator, start).task.configId).toBe("dev3-never-ask|model=mock/x");
+		expect(adoptDefaultDev3Launch(coordinator, start, true).task.configId).toBe("dev3-never-ask|model=mock/x");
+		// Its own setting means a terminal agent, or dev3 cannot start: the ordinary dev3 default does not apply to it.
+		expect(adoptDefaultDev3Launch(coordinator, start, false)).toEqual({ task: coordinator, event: start });
 		const picked = (configId: string | null): LifecycleEvent => ({
 			type: "moveRequested", target: { status: "in-progress", customColumnId: null },
 			taskPatch: { agentId: "builtin-dev3", configId },
 		});
-		expect(adoptDefaultDev3Launch(coordinator, picked(null)).event).toMatchObject({ taskPatch: { configId: "dev3-never-ask" } });
+		expect(adoptDefaultDev3Launch(coordinator, picked(null)).event).toMatchObject({ taskPatch: { configId: "dev3-never-ask|model=mock/x" } });
+		settings.value = { ...settings.value, coordinatorLaunchAgentId: "builtin-dev3", coordinatorLaunchConfigId: "dev3-ask-changes|model=mock/y" };
+		expect(adoptDefaultDev3Launch(coordinator, start, true).task.configId).toBe("dev3-ask-changes|model=mock/y");
 		expect(adoptDefaultDev3Launch(coordinator, picked("dev3-ask-changes")).task.configId).toBe("dev3-ask-changes");
 		const existing = { ...coordinator, agentId: "builtin-dev3", configId: "dev3-ask-changes", worktreePath: "/existing" };
 		expect(adoptDefaultDev3Launch(existing, start)).toEqual({ task: existing, event: start });
@@ -64,7 +68,7 @@ describe("a chat starting on someone else's code", () => {
 	const foreign: Task = { ...todo, foreignCode: true };
 	const pick = (configId: string | null, agentId = "builtin-dev3"): LifecycleEvent => ({ ...start, taskPatch: { agentId, configId } }) as LifecycleEvent;
 	const launch = (task: Task, event: LifecycleEvent) => {
-		const adopted = stampForeignBypass(adoptDefaultDev3Launch(task, event));
+		const adopted = stampForeignBypass(adoptDefaultDev3Launch(task, event, true));
 		const next = { ...adopted.task, ...(adopted.event as { taskPatch?: Partial<Task> }).taskPatch };
 		return { configId: next.configId ?? null, bypass: next.foreignBypass === true };
 	};
@@ -117,6 +121,31 @@ describe("someone else's code on an account Auto chose", () => {
 		const { taskPatch } = event as { taskPatch: Partial<Task> };
 		expect(taskPatch).toMatchObject({ configId, accountId: "acc-1", accountLabel: "One", accountPick });
 		expect(taskPatch.foreignBypass === true).toBe(bypass);
+	});
+});
+
+describe("a coordinator that starts with no dialog", () => {
+	const coordinator: Task = { ...todo, taskType: "coordinator" };
+	const startOn = async (saved: Record<string, unknown>, block: string | null) => {
+		vi.resetModules();
+		vi.doMock("../../agents", () => ({ getAllAgents: async () => [{ id: "builtin-claude" }, { id: "builtin-codex" }] }));
+		vi.doMock("../../harness/accounts", () => ({ harnessComposerAccounts: () => ({ accounts: block ? [] : [{ id: "acct", label: "Work", email: null, signedIn: true }], activeId: null }) }));
+		vi.doMock("../../rpc-handlers/harness-conversation", () => ({
+			dev3LaunchAccount: async () => ({ id: "acct", label: "Work" }),
+			harnessConversationHandlers: { listHarnessModels: async () => [{ provider: "mock", id: "x", name: "X", isDefault: true }] },
+		}));
+		(await import("../../harness-visibility")).setOwnHarnessEnabled(true);
+		settings.value = { defaultAgentId: "builtin-claude", ...saved };
+		return (await (await import("../default-dev3-launch")).adoptDev3Launch(coordinator, start)).event as { taskPatch?: Partial<Task> };
+	};
+
+	it("follows the setting: dev3 with its account by default, a terminal pick untouched, the fallback when dev3 cannot start", async () => {
+		expect((await startOn({}, null)).taskPatch).toMatchObject({ agentId: "builtin-dev3", configId: "dev3-never-ask", accountId: "acct" });
+		expect((await startOn({ coordinatorAgentId: "gone" }, null)).taskPatch).toMatchObject({ agentId: "builtin-dev3" });
+		// No patch: `launchTaskPty` applies the terminal agent. The ordinary dev3 default never takes its place.
+		const dev3Default = { defaultLaunchAgentId: "builtin-dev3" };
+		expect(await startOn({ ...dev3Default, coordinatorAgentId: "builtin-codex" }, null)).toEqual(start);
+		expect(await startOn(dev3Default, "no-account")).toEqual(start);
 	});
 });
 

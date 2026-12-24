@@ -549,6 +549,29 @@ describe("context limits (H10c)", () => {
 		expect(within(panel).getByTestId("context-limits-family-vercel/gpt-6.3-astra")).toHaveTextContent("warns at 220k and compacts at 300k");
 	});
 
+	it("names Claude's token defaults once for all its 1M models, until the account's own percents replace them, and Reset brings them back", async () => {
+		mockedApi.request.listHarnessModels.mockResolvedValue([
+			{ provider: "anthropic", id: "claude-opus-5-6", name: "Opus", contextWindow: 1_000_000 },
+			{ provider: "anthropic", id: "claude-sonnet-5-5", name: "Sonnet", contextWindow: 1_000_000 },
+			{ provider: "anthropic", id: "claude-haiku-4-5", name: "Haiku", contextWindow: 200_000 },
+		]);
+		// The same numbers as the percent defaults, but the user's: they act, so there must be a way back.
+		mockedApi.request.getHarnessContextLimits.mockResolvedValue({ setting: { soft: 0.8, hard: 0.95 }, piReserve: { global: null, models: {} } });
+		mockedApi.request.setHarnessContextLimits.mockResolvedValue({ setting: {}, piReserve: { global: null, models: {} } });
+		const user = userEvent.setup();
+		renderBlock();
+		const panel = await openLimits(user);
+		await within(panel).findByTestId("context-limits-effective");
+		expect(within(panel).queryByTestId("context-limits-account-family")).toBeNull();
+		await user.click(within(panel).getByRole("button", { name: "Reset to defaults" }));
+		expect(mockedApi.request.setHarnessContextLimits).toHaveBeenCalledWith({ accountId: "a1", setting: {} });
+		expect(await within(panel).findByTestId("context-limits-account-family")).toHaveTextContent("dev3 default for Claude on windows of 1.0M tokens or more: starts cleanup at 550k, cleans down to 100k and compacts at 600k.");
+		expect(within(panel).queryAllByTestId(/^context-limits-model-/)).toHaveLength(0);
+		await user.click(within(panel).getByRole("button", { name: "Add model override" }));
+		await user.click(await screen.findByRole("option", { name: "anthropic/claude-opus-5-6" }));
+		expect(mockedApi.request.setHarnessContextLimits).toHaveBeenLastCalledWith({ accountId: "a1", setting: { models: { "anthropic/claude-opus-5-6": { soft: 0.55, hard: 0.6 } } } });
+	});
+
 	it("treats a GPT Astra model listed without a window as any other model, and seeds a typed Astra override from its family values", async () => {
 		mockedApi.request.listHarnessModels.mockResolvedValue([
 			{ provider: "openai", id: "gpt-astra", name: "Astra", contextWindow: 0 },

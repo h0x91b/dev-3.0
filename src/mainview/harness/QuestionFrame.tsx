@@ -1,7 +1,7 @@
 import { type KeyboardEvent, type ReactNode, type Ref, useImperativeHandle, useLayoutEffect, useRef } from "react";
 import type { HarnessQuestion } from "../../shared/harness-conversation";
 import { harnessOwnerTaskId } from "../../shared/harness-chats";
-import { TaskRefText } from "../components/TaskRefText";
+import { TaskRefScopeContext, TaskRefText } from "../components/TaskRefText";
 import { useLocale, useT } from "../i18n";
 import { CHAT_SEARCH_ATTR } from "./chat-search-highlight";
 import { DecisionIcon, DOCKED_ACTIONS, DOCKED_CARD, DOCKED_EYEBROW, questionDecision } from "./DecisionDock";
@@ -77,13 +77,15 @@ export function QuestionFrame({ question, projectId, taskId, docked = false, hin
 		</p>
 	);
 	return (
+		// Every text on the card, its options included, resolves its references as this task's.
+		<TaskRefScopeContext.Provider value={{ projectId, taskId: harnessOwnerTaskId(taskId) }}>
 		<section className={`dev3-ui card ${docked ? DOCKED_CARD : ""}`} aria-labelledby={headingId} {...{ [CHAT_SEARCH_ATTR]: "" }} data-testid="harness-question" data-question-id={question.id}>
 			<h4 id={headingId} className={docked ? `flex items-center gap-1.5 ${DOCKED_EYEBROW}` : "text-xs font-semibold text-fg-3"}>
 				{docked && <DecisionIcon decisionKey={questionDecision(question.id)} />}
 				{t("harness.questionHeading")}
 			</h4>
 			<p className="mt-1 whitespace-pre-wrap break-words text-sm text-fg text-pretty">
-				<TaskRefText text={question.question} contextProjectId={projectId} taskId={harnessOwnerTaskId(taskId)} pathLinks={false} />
+				<TaskRefText text={question.question} pathLinks={false} />
 			</p>
 			{children}
 			{/* Docked, a failure shows above the pinned answers, so nothing sits under them. */}
@@ -103,5 +105,6 @@ export function QuestionFrame({ question, projectId, taskId, docked = false, hin
 			</div>
 			{!docked && failure}
 		</section>
+		</TaskRefScopeContext.Provider>
 	);
 }

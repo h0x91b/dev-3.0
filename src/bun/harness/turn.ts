@@ -64,7 +64,7 @@ import { type HarnessOfferHost, OFFER_EXTENSION, offerExtension } from "./offer-
 import { DISCUSSION_EXTENSION, discussionExtension, type HarnessDiscussionHost } from "./discussion-tool";
 import { askUserIdle, TASK_WATCH_EXTENSION, type HarnessTaskWatchHostCall, type HarnessTaskWatchReply, taskWatchExtension } from "./task-watch-tool";
 import { type ActingBudget, astraMost, budgetOnModel, limitsOfBudget, modelContext } from "../../shared/harness-context-budget";
-import { type HarnessContextLimits, isChatgptAstra, limitsForModel, limitsOnWindow, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
+import { type HarnessContextLimits, isChatgptAstra, limitsForModel, limitsOnWindow, modelFamily, PRE_RECORD_CONTEXT_LIMITS, reserveTokensFor } from "../../shared/harness-context-limits";
 import type { SoftLimit } from "./meter";
 
 export type PiModule = typeof import("./pi-entry");
@@ -224,6 +224,9 @@ export function harnessLoaderSources(extensionPaths: string[] = []) {
 		systemPromptOverride: () => undefined,
 	};
 }
+
+/** From a request's body to the turn's context list: by then the request is on its way. */
+const MANIFEST_AFTER_REQUEST_MS = 100;
 
 /** Tools whose step may load a skill's text or take one out. */
 const CONTEXT_CHANGING_TOOL = /^(?:skill_|context_|read$)/;
@@ -819,8 +822,9 @@ export function startHarnessTurn(
 		};
 		const runsOwnWindow = (model: { provider: string; id: string }) => request.contextBudget !== undefined || onAstra(model);
 		const limitsNow = meterLimits(request, limitsFor, ownCompaction);
-		// This route's window is dev3's own and may drop during a turn: the entry keeps which one its limits belong to.
-		const meterNow = limitsNow && ((modelKey: string | null, contextWindow: number | null): SoftLimit => ({ ...limitsNow(modelKey, contextWindow), ...(contextWindow !== null && (request.contextBudget || astraKey(modelKey)) ? { window: contextWindow } : {}) }));
+		/** The model runs on token counts, not percents: its limits entry names their window, which on ChatGPT's Astra may drop during a turn. */
+		const inTokens = (modelKey: string | null, contextWindow: number) => request.contextBudget !== undefined || astraKey(modelKey) || !!modelFamily(modelKey, contextWindow, false, request.contextLimits)?.targetTokens;
+		const meterNow = limitsNow && ((modelKey: string | null, contextWindow: number | null): SoftLimit => ({ ...limitsNow(modelKey, contextWindow), ...(contextWindow !== null && inTokens(modelKey, contextWindow) ? { window: contextWindow } : {}) }));
 		const meterBefore = meterLimits(request, (modelKey, contextWindow) => limitsForModel(request.contextLimits, modelKey, { contextWindow, defaults: PRE_RECORD_CONTEXT_LIMITS, families: false }), ownCompaction);
 		const settingsOverrides = {
 			...PI_PRIVACY_SETTINGS,
@@ -997,7 +1001,7 @@ export function startHarnessTurn(
 		if (request.approvals) guardTools(session);
 		watchSteps(session);
 		if (session.model) session.agent.state.model = onWindow(session.model);
-		guardRequestSize(pi, session, runsOwnWindow);
+		guardRequestSize(pi, session, (model) => inTokens(`${model.provider}/${model.id}`, model.contextWindow));
 		/** Pins the limits the meter's next lines are written with: the turn's model on its window. */
 		const pinMeterLimits = (live: AgentSession) => {
 			if (!meterNow || !meterBefore || !live.model) return;
@@ -1047,7 +1051,8 @@ export function startHarnessTurn(
 		const skillsText = (listed: ReturnType<typeof skills.list>) => JSON.stringify(contextSkillItems(listed, fileSize));
 		/** The skills' state again, once a step or a cleanup may have changed it. */
 		const sendSkills = (live: AgentSession) => {
-			if (request.subagent) return;
+			// The whole list is still to come, and it reads the skills then.
+			if (request.subagent || manifestDue) return;
 			try {
 				const text = skillsText(skills.list(skillContext(live)));
 				if (text === skillsSent) return;
@@ -1058,8 +1063,17 @@ export function startHarnessTurn(
 			}
 		};
 		// Only the conversation's own turn: a subagent's or a compaction's context is not the one the user reads about.
-		// Sent at the run's start, so a prompt an extension command answers (no run, no model request) sends none.
+		// Due from the run's start, so a prompt an extension command answers (no run, no model request) sends none.
 		let manifestSent = request.subagent !== undefined || request.compact !== undefined;
+		/** Built while the provider answers, so the user's message does not wait for a list only the user reads. */
+		let manifestDue = false;
+		let manifestTimer: ReturnType<typeof setTimeout> | undefined;
+		const sendDueManifest = () => {
+			clearTimeout(manifestTimer);
+			if (!manifestDue || finished || !session) return;
+			manifestDue = false;
+			sendManifest(session);
+		};
 		const listsContext = !manifestSent;
 		listAgain = () => {
 			if (!listsContext || !manifestSent || finished || !session) return;
@@ -1115,6 +1129,10 @@ export function startHarnessTurn(
 		session.agent.onPayload = async (body, model) => {
 			const sent = await payload?.(body, model);
 			usage.requested();
+			if (manifestDue) {
+				clearTimeout(manifestTimer);
+				manifestTimer = setTimeout(sendDueManifest, MANIFEST_AFTER_REQUEST_MS);
+			}
 			return sent;
 		};
 		const response = session.agent.onResponse;
@@ -1177,7 +1195,9 @@ export function startHarnessTurn(
 				sendSkills(session);
 			}
 			if (event.type === "message_end" && event.message.role === "custom" && event.message.customType === SKILL_RESTORE_TYPE) skillsArrive = true;
-			if (event.type === "agent_start" && session) sendManifest(session);
+			if (event.type === "agent_start" && !manifestSent) manifestDue = true;
+			// A reply that is here before the timer, or a run that ends without one.
+			if ((event.type === "message_start" && event.message.role === "assistant") || event.type === "turn_end" || event.type === "agent_end") sendDueManifest();
 			if (event.type === "agent_end") stepping = false;
 			// pi announces a call before it runs its execute: an Abort in between must still reach it.
 			if (event.type === "tool_execution_start") aborts.started(event.toolCallId, event.toolName);
