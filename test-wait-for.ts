@@ -7,19 +7,56 @@ import type { vi as Vi } from "vitest";
  */
 export const TEST_WAIT_FOR_INTERVAL_MS = 10;
 
+/** Turns of the event loop to try before the first pause: most conditions need only work that is already queued. */
+const TURNS_BEFORE_PAUSE = 50;
+const realSetImmediate = globalThis.setImmediate;
+const FILE_WORK = new Set(["FSReqPromise", "FSReqCallback", "CloseReq"]);
+
+const nextTurn = () => new Promise<void>((resolve) => realSetImmediate(resolve));
+
+/** Until no file call is pending for two turns in a row: one call often starts the next. */
+export async function fileWorkDone(maxTurns = Infinity): Promise<void> {
+	for (let quiet = 0, turn = 0; quiet < 2 && turn < maxTurns; turn++) {
+		await nextTurn();
+		quiet = process.getActiveResourcesInfo().some((name) => FILE_WORK.has(name)) ? 0 : quiet + 1;
+	}
+}
+
 const WRAPPED = Symbol.for("dev3.fasterWaitFor");
 
 /** Under fake timers vitest advances time by `interval` per check, so that also moves 10 ms per check. */
 export function pollWaitForFaster(vi: typeof Vi): void {
 	const original = vi.waitFor as typeof vi.waitFor & { [WRAPPED]?: true };
 	if (original[WRAPPED]) return;
-	const wrapped = ((callback, options) =>
-		original(
-			callback,
+	const wrapped = (async (callback: () => unknown, options?: number | { timeout?: number; interval?: number }) => {
+		let check = callback;
+		for (let turn = 0; turn < TURNS_BEFORE_PAUSE; turn++) {
+			try {
+				const result = callback();
+				if (typeof (result as PromiseLike<unknown> | null)?.then !== "function") {
+					// What made it true may still be writing; the pause between checks used to cover that.
+					if (turn > 0) await fileWorkDone(TURNS_BEFORE_PAUSE);
+					return result;
+				}
+				// An async check may take long, so vitest's own loop, which has the timeout, takes it over.
+				let first: unknown = result;
+				check = () => {
+					const taken = first ?? callback();
+					first = undefined;
+					return taken;
+				};
+				break;
+			} catch {
+				await nextTurn();
+			}
+		}
+		return original(
+			check,
 			typeof options === "number"
 				? { timeout: options, interval: TEST_WAIT_FOR_INTERVAL_MS }
 				: { interval: TEST_WAIT_FOR_INTERVAL_MS, ...options },
-		)) as typeof vi.waitFor & { [WRAPPED]?: true };
+		);
+	}) as typeof vi.waitFor & { [WRAPPED]?: true };
 	wrapped[WRAPPED] = true;
 	vi.waitFor = wrapped;
 }
