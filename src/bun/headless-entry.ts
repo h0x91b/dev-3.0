@@ -35,6 +35,7 @@ import { ensureDev3CliSymlink } from "./cli-self-install";
 import { managedCliWriteAllowed } from "./managed-cli-guard";
 import { applyFullShellEnvToProcess, getUserShell, resolveShellEnv } from "./shell-env";
 import { resetEnvFromDev3Pane } from "./pane-launch-env";
+import { takeHttpRequestLimit } from "../shared/http-request-limit";
 import { startSocketServer, stopSocketServer } from "./cli-socket-server";
 import { startRemoteAccessServer, pushToBrowserClients, getServerPort, getAccessUrl, getStaticCode } from "./remote-access-server";
 import { startTunnel, stopTunnel, isTunnelBinaryAvailable, cloudflaredInstallCommand, getTunnelUrl, retryMainTunnel } from "./cloudflare-tunnel";
@@ -82,6 +83,7 @@ process.on("unhandledRejection", (reason) => {
 log.info(`=== dev-3.0 headless starting [${BUILD_TIME}] v${BUILD_VERSION} ===`);
 log.info("All data at", { dir: DEV3_HOME });
 log.info("Log files", { dir: getLogPath() });
+log.info("HTTP requests at once", { limit: takeHttpRequestLimit(process.env) });
 {
 	const removed = resetEnvFromDev3Pane(process.env);
 	if (removed.length > 0) log.info("Started inside a dev3 pane: dropped its launch env", { removed });

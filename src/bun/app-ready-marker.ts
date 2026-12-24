@@ -23,11 +23,14 @@ export interface AppReadyMarker {
 	 * the readiness watchdog is off (macOS/Linux) — nothing measured it there.
 	 */
 	rendererReadyMs: number | null;
+	/** What Bun was started with, so a packaged proof sees whether the launch carried it. */
+	httpRequestLimit: number;
 }
 
 export function buildAppReadyMarker(
 	version: string,
 	rendererReadyMs: number | null,
+	httpRequestLimit: number,
 	now: Date = new Date(),
 ): AppReadyMarker {
 	return {
@@ -37,6 +40,7 @@ export function buildAppReadyMarker(
 		platform: process.platform,
 		startedAt: now.toISOString(),
 		rendererReadyMs,
+		httpRequestLimit,
 	};
 }
 
@@ -48,12 +52,13 @@ export function buildAppReadyMarker(
 export function writeAppReadyMarker(
 	version: string,
 	rendererReadyMs: number | null,
+	httpRequestLimit: number,
 	markerPath: string | undefined = process.env.DEV3_READY_MARKER_FILE,
 ): AppReadyMarker | null {
 	if (!markerPath) return null;
 	try {
 		mkdirSync(dirname(markerPath), { recursive: true });
-		const marker = buildAppReadyMarker(version, rendererReadyMs);
+		const marker = buildAppReadyMarker(version, rendererReadyMs, httpRequestLimit);
 		const tempPath = `${markerPath}.${process.pid}.tmp`;
 		writeFileSync(tempPath, `${JSON.stringify(marker, null, 2)}\n`);
 		renameSync(tempPath, markerPath);
