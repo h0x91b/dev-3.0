@@ -45,8 +45,8 @@ export interface StoredOffer {
 }
 
 export type AttemptResult =
-	| { kind: "sent"; mode: OfferSentMode; at: string }
-	| { kind: "queued"; at: string }
+	| { kind: "sent"; mode: OfferSentMode; at: string; read?: true }
+	| { kind: "queued"; at: string; after?: "step" }
 	| { kind: "typed"; at: string }
 	| { kind: "not-sent"; reason: OfferNotSentReason; detail?: string }
 	| { kind: "unknown"; unsubmitted?: true };

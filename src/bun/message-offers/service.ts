@@ -9,10 +9,10 @@ import { MAX_OFFER_CHARS, MAX_OFFER_LINES, MAX_OFFERS_PER_TURN, type MessageOffe
 import { harnessTaskDataDir } from "../../shared/project-storage";
 import { formatTaskRefFor } from "../../shared/task-refs";
 import type { Project, Task } from "../../shared/types";
-import { ACTIVE_STATUSES } from "../../shared/types";
+import { ACTIVE_STATUSES, getTaskTitle } from "../../shared/types";
 import { visibleApprovalText } from "../../shared/visible-text";
 import { resolveTaskAcrossProjects, resolveTaskFromParams, parseSeqRef, withQualifiedTaskRef } from "../cli-socket/task-resolution";
-import type { ClaudeInboxState } from "../../shared/claude-inbox";
+import { CLAUDE_WITHIN_TURN, type ClaudeInboxState } from "../../shared/claude-inbox";
 import { claudeInboxTarget, deliverToClaude, recordClaudeInboxAcks } from "../claude-inbox";
 import * as data from "../data";
 import type { HarnessOfferCall, HarnessOfferReply } from "../harness/offer-tool";
@@ -167,7 +167,7 @@ export async function viewOffer(source: OfferSource, offerId: string): Promise<M
 			conversationId: offer.target.kind === "chat" ? offer.target.conversationId : offer.target.taskId,
 			seq: task?.seq ?? 0,
 			variantIndex: task?.variantIndex ?? null,
-			title: visibleApprovalText(task?.title ?? "").replace(/\s+/g, " "),
+			title: visibleApprovalText(task ? getTaskTitle(task) : "").replace(/\s+/g, " "),
 			agent: agent && visibleApprovalText(agent),
 			...(offer.target.kind === "terminal" ? { terminal: task ? terminalRoute(task) : ("manual" as const) } : {}),
 		},
@@ -265,8 +265,8 @@ async function recordOfferAck(receipt: OfferReceipt, state: ClaudeInboxState, de
 	if (last?.n !== n || last.result.kind === "sent" || last.result.kind === "not-sent") return;
 	const at = new Date().toISOString();
 	const results: Record<ClaudeInboxState, AttemptResult> = {
-		queued: { kind: "queued", at },
-		started: { kind: "sent", mode: "started", at },
+		queued: { kind: "queued", at, ...(detail === CLAUDE_WITHIN_TURN ? { after: "step" as const } : {}) },
+		started: { kind: "sent", mode: "started", at, ...(last.result.kind === "queued" || detail === CLAUDE_WITHIN_TURN ? { read: true as const } : {}) },
 		dropped: { kind: "not-sent", reason: "dropped" },
 		refused: { kind: "not-sent", reason: "changed" },
 		altered: { kind: "unknown" },

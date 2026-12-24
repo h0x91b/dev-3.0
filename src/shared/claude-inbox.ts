@@ -21,6 +21,8 @@ export const CLAUDE_INBOX_ACK = "claude.inboxAck";
  * another mod changed the text on its way.
  */
 export const CLAUDE_INBOX_STATES = ["queued", "started", "dropped", "refused", "altered", "failed"] as const;
+/** Detail of `queued`: it goes in after the tool call under way, not when the turn ends. Of `started`: it went into a running turn. */
+export const CLAUDE_WITHIN_TURN = "step";
 export type ClaudeInboxState = (typeof CLAUDE_INBOX_STATES)[number];
 
 /**

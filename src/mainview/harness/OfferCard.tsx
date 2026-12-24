@@ -99,8 +99,8 @@ export function OfferCard({ offerId, reserve, projectId, taskId }: { offerId: st
 	const link = <TaskSeqLink seq={recipient.seq} projectId={recipient.projectId} taskId={recipient.taskId} label={task} preview />;
 	const stuck = state.kind === "changed" || state.kind === "blocked" || state.kind === "unknown";
 	const outcome =
-		state.kind === "sent" ? t(SENT[state.mode])
-		: state.kind === "queued" ? t("messageOffer.queued")
+		state.kind === "sent" ? t(state.read ? "messageOffer.sentRead" : SENT[state.mode])
+		: state.kind === "queued" ? t(state.after === "step" ? "messageOffer.queuedStep" : "messageOffer.queued")
 		: state.kind === "sending" ? t("messageOffer.sending")
 		: state.kind === "changed" ? t(`messageOffer.changed.${state.reason}`)
 		: state.kind === "blocked" ? t(BLOCKED[state.reason])
