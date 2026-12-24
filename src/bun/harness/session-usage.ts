@@ -1,14 +1,15 @@
 /**
- * What a dev3 Agent conversation spent and holds, summed from its session file. The file only grows, so what each line
- * says about usage is kept in memory and the next read takes the new lines alone: a long chat's file is tens of
- * megabytes, and it is asked for at the end of every turn.
+ * What a dev3 Agent conversation spent and holds, summed from its session file. The file only grows, so its totals are
+ * kept in memory and the next read adds the new lines alone: a long chat's file is tens of megabytes, and it is asked
+ * for at the end of every turn (`decisions/2026/12/24/session-usage-running-totals.md`).
  */
 import { type FileHandle, open } from "node:fs/promises";
 import type { HarnessUsageLimits } from "../../shared/harness-conversation";
 import { tokensOf } from "./context-tokens";
 import { LIMITS_ENTRY_TYPE, STAMP_ENTRY_TYPE } from "./meter";
 import { SUBAGENT_TOOL } from "./protocol";
-import { ContextEdits, findHarnessSessionFile, headOf, Line, parseLine } from "./transcript";
+import { findHarnessSessionFile, headOf, Line, parseLine } from "./transcript";
+import { costOf, count, type SubagentUsageRecord, type UsageLine, type UsageRecord, UsageTotals } from "./usage-totals";
 
 /** A conversation's totals as the session file holds them, with cost per provider so a subscription can be left out. */
 export interface SessionUsage {
@@ -36,44 +37,8 @@ function usageLimits(data: unknown): HarnessUsageLimits | undefined {
 	return { window, cleanupAt: Math.round(soft * window), compactAt: typeof compactsAt === "number" ? Math.round(compactsAt * window) : null };
 }
 
-type UsageRecord = { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown; totalTokens?: unknown; cost?: unknown };
-type SubagentUsageRecord = UsageRecord & { priced?: unknown; billing?: unknown };
-
-const count = (value: unknown): number => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
-
-/** pi stores a reply's cost as `{total}`; a subagent's tool result carries its run's cost as a plain number. */
-function costOf(cost: unknown): number {
-	return typeof cost === "number" ? count(cost) : cost && typeof cost === "object" ? count((cost as { total?: unknown }).total) : 0;
-}
-
-function addTokens(usage: SessionUsage, record: UsageRecord): void {
-	usage.tokens.input += count(record.input);
-	usage.tokens.output += count(record.output);
-	usage.tokens.cacheRead += count(record.cacheRead);
-	usage.tokens.cacheWrite += count(record.cacheWrite);
-}
-
 /** Entries that record a model call of their own: summaries (review 2669 S1) and pi's `usage` entries, as the meter counts them. */
 const SPENDING_ENTRIES = new Set(["compaction", "branch_summary", "usage"]);
-
-/** What one stored line says about usage; the rest of it stays in the file. */
-interface UsageLine {
-	type: string;
-	id: string;
-	parentId: string | null;
-	role?: string;
-	/** Rough tokens of a message's content: a later edit may take it out. */
-	contentTokens?: number;
-	/** A context edit; `tokens`: what it left in place, null when it dropped the entry. */
-	edit?: { targetId: string; tokens: number | null };
-	/** A limits entry; `value` is undefined for one that names no window. */
-	limits?: { value?: HarnessUsageLimits };
-	/** Tokens of the meter lines and system text a stamp says it cut. */
-	cutTokens?: number;
-	spent?: { usage: UsageRecord; provider?: string };
-	result?: { cost: number; child?: SubagentUsageRecord };
-	reply?: { usage: UsageRecord; provider: string; model?: string };
-}
 
 /** The numbers of a record alone, so its line's text can be let go. */
 const numbersOf = ({ input, output, cacheRead, cacheWrite, totalTokens, cost }: UsageRecord): UsageRecord => ({ input: count(input), output: count(output), cacheRead: count(cacheRead), cacheWrite: count(cacheWrite), totalTokens: count(totalTokens), cost: costOf(cost) });
@@ -129,23 +94,25 @@ function usageLineOf(bytes: Buffer): UsageLine | null {
 
 /** A session file as far as it was read. */
 interface ReadSession {
-	/** The file these lines came from: one put in its place has another. */
+	/** The file these totals came from: one put in its place has another. */
 	inode: number;
 	/** Bytes read, up to the end of the last whole line. */
 	size: number;
 	/** The last bytes read: other bytes there mean the file was written anew. */
 	tail: Buffer;
-	lines: UsageLine[];
-	/** The last line while it has no line break yet: read again next time. */
-	open: UsageLine | null;
+	totals: UsageTotals;
 }
 
 const READ_BYTES = 1024 * 1024;
 const TAIL_BYTES = 256;
-/** Lines kept over all chats, a few hundred bytes each; the chat read longest ago goes first. */
-const MAX_KEPT_LINES = 150_000;
-const sessions = new Map<string, Promise<ReadSession>>();
-const keptLines = new Map<string, number>();
+/** Chats whose totals are kept, a few kilobytes each; the one read longest ago goes first. */
+const MAX_KEPT_CHATS = 10_000;
+/** What all chats keep to count an edit of an earlier entry, 12 bytes an entry; past it a chat keeps its totals alone. */
+const MAX_HISTORY_BYTES = 64 * 1024 * 1024;
+const sessions = new Map<string, Promise<{ read: ReadSession; usage: SessionUsage }>>();
+/** Chats that keep their history, the one read longest ago first. */
+const histories = new Map<string, { totals: UsageTotals; bytes: number }>();
+let historyBytes = 0;
 
 async function bytesAt(file: FileHandle, position: number, length: number): Promise<Buffer> {
 	const bytes = Buffer.alloc(length);
@@ -158,55 +125,113 @@ async function bytesAt(file: FileHandle, position: number, length: number): Prom
 	return bytes.subarray(0, filled);
 }
 
-/** `known` with the lines written since, or the whole file when it is not the one `known` came from. */
-async function readOn(file: FileHandle, known: ReadSession | null): Promise<ReadSession> {
-	const { ino, size } = await file.stat();
-	const same = known && known.inode === ino && known.size <= size && known.tail.equals(await bytesAt(file, known.size - known.tail.length, known.tail.length));
-	const read: ReadSession = same ? known : { inode: ino, size: 0, tail: Buffer.alloc(0), lines: [], open: null };
-	let position = read.size;
+/** The file's lines from `from` on; `open` is the last one while it has no line break yet: read again next time. */
+async function linesFrom(file: FileHandle, from: number, size: number): Promise<{ lines: UsageLine[]; open: UsageLine | null; end: number }> {
+	const lines: UsageLine[] = [];
+	let end = from;
+	let position = from;
 	let unfinished: Buffer[] = [];
 	while (position < size) {
 		const chunk = await bytesAt(file, position, Math.min(READ_BYTES, size - position));
 		if (chunk.length === 0) break;
 		position += chunk.length;
 		let start = 0;
-		for (let end = chunk.indexOf(0x0a); end >= 0; end = chunk.indexOf(0x0a, start)) {
-			const piece = chunk.subarray(start, end);
+		for (let at = chunk.indexOf(0x0a); at >= 0; at = chunk.indexOf(0x0a, start)) {
+			const piece = chunk.subarray(start, at);
 			const bytes = unfinished.length > 0 ? Buffer.concat([...unfinished, piece]) : piece;
 			unfinished = [];
 			const line = bytes.length > 0 ? usageLineOf(bytes) : null;
-			if (line) read.lines.push(line);
-			read.size += bytes.length + 1;
-			start = end + 1;
+			if (line) lines.push(line);
+			end += bytes.length + 1;
+			start = at + 1;
 		}
 		if (start < chunk.length) unfinished.push(chunk.subarray(start));
 	}
-	read.open = unfinished.length > 0 ? usageLineOf(Buffer.concat(unfinished)) : null;
-	read.tail = await bytesAt(file, Math.max(0, read.size - TAIL_BYTES), Math.min(TAIL_BYTES, read.size));
-	return read;
+	return { lines, open: unfinished.length > 0 ? usageLineOf(Buffer.concat(unfinished)) : null, end };
 }
 
-/** The file's lines, the new ones added to what an earlier read kept. One read of a file at a time. */
-function sessionLines(path: string, file: FileHandle): Promise<ReadSession> {
-	const before = sessions.get(path);
-	const reading = (before ?? Promise.resolve(null)).catch(() => null).then((known) => readOn(file, known));
+/** The lines the branch of the last one adds after `leaf`, oldest first; null when it does not go on from `leaf`. */
+function branchOf(lines: readonly UsageLine[], leaf: string | null): UsageLine[] | null {
+	const branch: UsageLine[] = [];
+	let wanted: string | null | undefined;
+	for (let at = lines.length - 1; at >= 0 && wanted !== null; at--) {
+		if (wanted !== undefined && lines[at].id !== wanted) continue;
+		branch.push(lines[at]);
+		wanted = lines[at].parentId;
+	}
+	if (leaf !== null && wanted !== undefined && wanted !== leaf) return null; // `undefined`: no new line at all.
+	return branch.reverse();
+}
+
+/** `totals` with the branch these lines are on; false when only the whole file can tell. */
+function addLines(totals: UsageTotals, lines: readonly UsageLine[]): boolean {
+	const branch = branchOf(lines, totals.leaf);
+	return branch !== null && branch.every((line) => totals.add(line));
+}
+
+/** `known` with the lines written since, or the whole file when it is not the one `known` came from. */
+async function readOn(file: FileHandle, known: ReadSession | null): Promise<{ read: ReadSession; usage: SessionUsage }> {
+	const { ino, size } = await file.stat();
+	const same = known !== null && known.inode === ino && known.size <= size && known.tail.equals(await bytesAt(file, known.size - known.tail.length, known.tail.length));
+	if (same && known.size === size) return { read: known, usage: known.totals.usage() };
+	const from = same ? known.size : 0;
+	const { lines, open, end } = await linesFrom(file, from, size);
+	const tail = await bytesAt(file, Math.max(0, end - TAIL_BYTES), Math.min(TAIL_BYTES, end));
+	const totals = same ? known.totals : new UsageTotals();
+	// Another branch, or an edit after the history was let go: once more from the start.
+	if (!addLines(totals, lines)) return readOn(file, null);
+	const read = { inode: ino, size: end, tail, totals };
+	if (!open) return { read, usage: totals.usage() };
+	// The write in progress counts now, on a copy: its line comes again, whole.
+	let now = totals.copy();
+	if (!addLines(now, [open])) {
+		const all = from === 0 ? lines : (await linesFrom(file, 0, end)).lines;
+		addLines((now = new UsageTotals()), [...all, open]);
+	}
+	return { read, usage: now.usage() };
+}
+
+function forget(path: string): void {
+	sessions.delete(path);
+	historyBytes -= histories.get(path)?.bytes ?? 0;
+	histories.delete(path);
+}
+
+/** Holds what is kept to its limits, the chat just read last in line. */
+function keep(path: string, totals: UsageTotals): void {
+	historyBytes -= histories.get(path)?.bytes ?? 0;
+	histories.delete(path);
+	const bytes = totals.historyBytes;
+	if (bytes > 0) {
+		histories.set(path, { totals, bytes });
+		historyBytes += bytes;
+	}
+	for (const [oldest, history] of histories) {
+		if (historyBytes <= MAX_HISTORY_BYTES) break;
+		history.totals.dropHistory();
+		historyBytes -= history.bytes;
+		histories.delete(oldest);
+	}
+	for (const oldest of sessions.keys()) {
+		if (sessions.size <= MAX_KEPT_CHATS) break;
+		forget(oldest);
+	}
+}
+
+/** The chat's totals, the new lines added to what an earlier read kept. One read of a file at a time. */
+async function sessionUsage(path: string, file: FileHandle): Promise<SessionUsage> {
+	const before = sessions.get(path) ?? Promise.resolve(null);
+	const reading = before.catch(() => null).then((known) => readOn(file, known?.read ?? null));
 	sessions.delete(path);
 	sessions.set(path, reading);
-	return reading.then((read) => {
-		keptLines.delete(path);
-		keptLines.set(path, read.lines.length);
-		let kept = [...keptLines.values()].reduce((sum, lines) => sum + lines, 0);
-		for (const [oldest, lines] of keptLines) {
-			if (kept <= MAX_KEPT_LINES || oldest === path) break;
-			kept -= lines;
-			keptLines.delete(oldest);
-			sessions.delete(oldest);
-		}
-		return read;
-	}, (error) => {
-		if (sessions.get(path) === reading) sessions.delete(path);
+	try {
+		const { read, usage } = await reading;
+		if (sessions.has(path)) keep(path, read.totals);
+		return usage;
+	} catch (error) {
+		if (sessions.get(path) === reading) forget(path);
 		throw error;
-	});
+	}
 }
 
 /**
@@ -216,119 +241,11 @@ function sessionLines(path: string, file: FileHandle): Promise<ReadSession> {
  */
 export async function readHarnessUsage(dir: string, sessionId: string): Promise<SessionUsage> {
 	const path = findHarnessSessionFile(dir, sessionId);
-	if (!path) return emptyUsage();
+	if (!path) return new UsageTotals().usage();
 	const file = await open(path, "r");
 	try {
-		const { lines, open: last } = await sessionLines(path, file);
-		return usageOf(last ? [...lines, last] : lines);
+		return await sessionUsage(path, file);
 	} finally {
 		await file.close();
-	}
-}
-
-const emptyUsage = (): SessionUsage => ({ tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextTokens: null, model: null, costByProvider: {}, apiCost: 0, subagentOnSubscription: false, replies: 0, freedTokens: 0, contextFreed: 0 });
-
-function usageOf(lines: readonly UsageLine[]): SessionUsage {
-	const usage = emptyUsage();
-	let wanted: string | null | undefined;
-	let compactedSince = false;
-	let contextFound = false;
-	let calledCost = 0;
-	let limitsFound = false;
-	let cutTokens = 0;
-	// Context edits by target, newest first, as the transcript reads them: the target comes later in this walk.
-	const contextEdits = new ContextEdits<number>();
-	const sinceContext = new FreedSinceContext();
-	for (let at = lines.length - 1; at >= 0; at--) {
-		const line = lines[at];
-		if (wanted !== undefined && line.id !== wanted) continue;
-		wanted = line.parentId;
-		if (line.type === "compaction" && !contextFound) compactedSince = true;
-		if (line.limits && !limitsFound) {
-			limitsFound = true;
-			if (line.limits.value) usage.limits = line.limits.value;
-		}
-		if (!contextFound && !compactedSince) cutTokens += line.cutTokens ?? 0;
-		let entryTokens: number | null = null;
-		if (line.edit) {
-			contextEdits.edit(line.edit.targetId, line.edit.tokens);
-			sinceContext.edit(line.edit.targetId, line.edit.tokens ?? 0, !contextFound && !compactedSince);
-		} else if (line.type !== "context_edit") {
-			const edit = contextEdits.agentEdit(line.id);
-			if (edit || sinceContext.targets(line.id)) entryTokens = line.contentTokens ?? tokensOf(undefined);
-			if (edit) usage.freedTokens += Math.max(0, (entryTokens ?? 0) - (edit.replacement ?? 0));
-			if (line.type === "message" && line.role === "assistant") contextEdits.passReply();
-		}
-		if (line.spent) {
-			addTokens(usage, line.spent.usage);
-			const { provider } = line.spent;
-			if (provider !== undefined) usage.costByProvider[provider] = (usage.costByProvider[provider] ?? 0) + costOf(line.spent.usage.cost);
-			else calledCost += costOf(line.spent.usage.cost);
-		} else if (line.result) {
-			calledCost += line.result.cost;
-			const { child } = line.result;
-			if (child) {
-				addTokens(usage, child);
-				if (child.billing === "subscription") usage.subagentOnSubscription = true;
-				else if (child.priced === false) {
-					// No prices for its model: nothing to show.
-				} else if (child.billing === "api") usage.apiCost += costOf(child.cost);
-				else calledCost += costOf(child.cost);
-			}
-		} else if (line.reply) {
-			const { usage: spent, provider, model } = line.reply;
-			addTokens(usage, spent);
-			usage.costByProvider[provider] = (usage.costByProvider[provider] ?? 0) + costOf(spent.cost) + calledCost;
-			calledCost = 0;
-			if (usage.replies === 0 && provider && model) usage.model = { provider, id: model };
-			// A reply that failed before the model answered holds no tokens: the context is the one before it.
-			const total = count(spent.totalTokens) || count(spent.input) + count(spent.output) + count(spent.cacheRead) + count(spent.cacheWrite);
-			if (!contextFound && total > 0) {
-				contextFound = true;
-				if (!compactedSince) usage.contextTokens = total;
-			}
-			usage.replies++;
-		}
-		// After the reply branch: the measured reply is itself part of the context it measured.
-		if (entryTokens !== null) sinceContext.reach(line.id, entryTokens, contextFound);
-		if (wanted === null) break;
-	}
-	usage.contextFreed = usage.contextTokens === null ? 0 : sinceContext.freed + cutTokens;
-	return usage;
-}
-
-/**
- * What the agent's edits committed after the measured reply took out of that reply's context, read backwards: each
- * target's size then (its earlier edit, else its original) less its size after the newest edit. A target newer than
- * the measured reply was never counted in it, so it frees nothing here; neither does pi's omission of a failed attempt,
- * which always targets an entry newer than the last answered reply.
- */
-class FreedSinceContext {
-	private readonly after = new Map<string, number>();
-	freed = 0;
-
-	/** `fresh`: committed after the measured reply. An older edit of a fresh target is the size the reply saw. */
-	edit(targetId: string, tokens: number, fresh: boolean): void {
-		const after = this.after.get(targetId);
-		if (fresh) {
-			if (after === undefined) this.after.set(targetId, tokens);
-		} else if (after !== undefined) this.settle(targetId, tokens, after);
-	}
-
-	targets(id: string): boolean {
-		return this.after.has(id);
-	}
-
-	/** The target's own entry; `measured`: it is the measured reply or older. */
-	reach(id: string, tokens: number, measured: boolean): void {
-		const after = this.after.get(id);
-		if (after === undefined) return;
-		if (measured) this.settle(id, tokens, after);
-		else this.after.delete(id);
-	}
-
-	private settle(id: string, before: number, after: number): void {
-		this.freed += Math.max(0, before - after);
-		this.after.delete(id);
 	}
 }
