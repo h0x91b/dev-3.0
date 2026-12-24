@@ -27,6 +27,7 @@ export type LifecycleGuard = (task: Task) => Promise<boolean>;
 type LifecycleEnvelope = {
 	projectId: string;
 	guard?: LifecycleGuard;
+	stillWanted?: LifecycleExecutionContext["stillWanted"];
 	event: LifecycleEvent;
 	generation: number;
 	snapshot?: { project: Project; task: Task };
@@ -96,6 +97,7 @@ class LifecycleService {
 			envelope.snapshotMode,
 			envelope.generation,
 			envelope.guard,
+			envelope.stillWanted,
 		),
 		() => ({}),
 	);
@@ -108,6 +110,7 @@ class LifecycleService {
 		snapshotMode: "primary" | "fallback" | "activity" = "primary",
 		generation = this.generation,
 		guard?: LifecycleGuard,
+		stillWanted?: LifecycleExecutionContext["stillWanted"],
 	): Promise<Task> {
 		if (generation !== this.generation && snapshot) return Promise.resolve(snapshot.task);
 		const normalized = event.type === "moveRequested" && !event.runId
@@ -116,6 +119,7 @@ class LifecycleService {
 		return this.actors.dispatch(taskId, {
 			projectId,
 			guard,
+			stillWanted,
 			event: normalized,
 			generation,
 			snapshot,
@@ -163,6 +167,7 @@ class LifecycleService {
 		snapshotMode: "primary" | "fallback" | "activity" = "primary",
 		generation = this.generation,
 		guard?: LifecycleGuard,
+		stillWanted?: LifecycleExecutionContext["stillWanted"],
 	): Promise<Task> {
 		if (generation !== this.generation && snapshot) return snapshot.task;
 		let project: Project | undefined;
@@ -218,12 +223,15 @@ class LifecycleService {
 			return task;
 		}
 
+		// A poller's snapshot is the frozen task every reader shares; a launch keeps its own up to date in place.
+		task = { ...task };
 		const context: LifecycleExecutionContext = {
 			project,
 			sourceTask: task,
 			task,
 			event,
 			nextState: decision.next,
+			stillWanted,
 			hooks: {
 				dispatchFollowUp: (nextProjectId, nextTaskId, nextEvent, nextTask) => {
 					if (actorRuntime.removed || generation !== this.generation) return Promise.resolve(nextTask ?? task);
@@ -390,8 +398,9 @@ export function dispatchGuardedLifecycleEvent(
 	taskId: string,
 	event: LifecycleEvent,
 	guard: LifecycleGuard,
+	stillWanted?: LifecycleExecutionContext["stillWanted"],
 ): Promise<Task> {
-	return lifecycleService.dispatch(projectId, taskId, event, undefined, "primary", undefined, guard);
+	return lifecycleService.dispatch(projectId, taskId, event, undefined, "primary", undefined, guard, stillWanted);
 }
 
 export function dispatchLifecycleFinding(

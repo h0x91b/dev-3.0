@@ -23,16 +23,17 @@ const TRANSIENT_WRITE_ERROR_CODES = new Set(["ENOENT", "EPERM", "EACCES", "EBUSY
  * matches the exact filenames or backup patterns older versions read, so a
  * leftover is harmless; we still clean it up on failure. The final path and
  * byte content are identical to the old in-place writeFile, so older app
- * versions read/write these files unchanged.
+ * versions read/write these files unchanged. `beforeRename` sees the finished temp file.
  *
  * Lives in its own module so every data-layer sibling (data.ts,
  * automations-data.ts, task-blobs.ts) can use it without importing each other.
  */
-export async function atomicWriteFile(filePath: string, content: string | Uint8Array): Promise<void> {
+export async function atomicWriteFile(filePath: string, content: string | Uint8Array, beforeRename?: (tmpPath: string) => void): Promise<void> {
 	for (let attempt = 0; ; attempt++) {
 		const tmpPath = `${filePath}.tmp-${process.pid}-${atomicWriteSeq++}`;
 		try {
 			await writeFile(tmpPath, content);
+			beforeRename?.(tmpPath);
 			await rename(tmpPath, filePath);
 			return;
 		} catch (err: any) {

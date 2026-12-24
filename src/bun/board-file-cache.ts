@@ -1,4 +1,6 @@
-import { readFile, stat } from "node:fs/promises";
+import { statfsSync, statSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import type { Task } from "../shared/types";
 import { atomicWriteFile } from "./atomic-write";
 import { createLogger } from "./logger";
@@ -7,12 +9,12 @@ const log = createLogger("board-file-cache");
 
 /**
  * The parsed `tasks.json` of each board, kept between task changes. Other processes write the same file, so an entry
- * is only a guess about the disk until {@link readBoard} proves it, and its tasks are deep-frozen because readers and
- * mutators share them. See `decisions/2026/12/24/parsed-board-kept-in-memory.md`.
+ * is only a guess about the disk until {@link readBoard} proves it, and its tasks are deep-frozen because every reader
+ * and mutator gets these very objects. See `decisions/2026/12/24/parsed-board-kept-in-memory.md`.
  */
 interface CachedBoard {
 	identity: FileIdentity;
-	/** The file as parsed and backfilled. Deep-frozen; only shallow copies leave this module. */
+	/** The file as parsed and backfilled. Deep-frozen: a caller that writes to a task throws instead of changing it for all. */
 	tasks: readonly Task[];
 	/** Backfills present in `tasks` but not yet in the file: a mutator must persist them. */
 	pending: readonly string[];
@@ -33,7 +35,8 @@ interface FileIdentity {
 }
 
 export interface BoardRead {
-	tasks: Task[];
+	/** Shared with every other reader and frozen. Copy a task to change it. */
+	tasks: readonly Task[];
 	pending: readonly string[];
 }
 
@@ -41,14 +44,18 @@ export interface BoardRead {
 export type NormalizeTasks = (tasks: Task[]) => string[];
 
 const boards = new Map<string, CachedBoard>();
+/** Boards on their way to disk: a read may meet the new file before the write that made it hears of its own rename. */
+const arriving = new Map<string, CachedBoard>();
 
 export function resetBoardCache(): void {
 	boards.clear();
+	arriving.clear();
 }
 
-async function identityOf(file: string): Promise<FileIdentity | null> {
+/** Synchronous: it takes microseconds, and an asynchronous one costs a turn of a busy main loop under the board's lock. */
+function identityOf(file: string): FileIdentity | null {
 	try {
-		const { dev, ino, size, mtimeNs, ctimeNs } = await stat(file, { bigint: true });
+		const { dev, ino, size, mtimeNs, ctimeNs } = statSync(file, { bigint: true });
 		return { dev, ino, size, mtimeNs, ctimeNs };
 	} catch {
 		return null;
@@ -59,15 +66,33 @@ function sameIdentity(a: FileIdentity, b: FileIdentity): boolean {
 	return a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs && a.ctimeNs === b.ctimeNs && a.dev === b.dev;
 }
 
+/** The rename that put `temp` in place changed nothing but its ctime. */
+function isSameFile(temp: FileIdentity, placed: FileIdentity): boolean {
+	return temp.dev === placed.dev && temp.ino === placed.ino && temp.size === placed.size && temp.mtimeNs === placed.mtimeNs;
+}
+
 const NS_PER_MS = 1_000_000n;
 const NS_PER_SECOND = 1_000_000_000n;
 
 /**
- * A later write can repeat an identity only inside one tick of the filesystem clock (ext4 also reuses the inode at
- * once), so an identity proves the content only when the file was already older than a tick at `statAtMs`. Linux ticks
- * every 1-10 ms; a whole-second stamp may come from FAT or HFS+, which tick every 1-2 s.
+ * APFS never hands out an inode number twice and stamps in nanoseconds, so there no two contents share an identity.
+ * Its type number is not fixed, but every macOS dev3 runs on starts from an APFS volume.
  */
-function isSettled({ mtimeNs, ctimeNs }: FileIdentity, statAtMs: number): boolean {
+function stampsAreUnique(file: string): boolean {
+	try {
+		return process.platform === "darwin" && statfsSync(dirname(file)).type === statfsSync("/").type;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Elsewhere a later write can repeat an identity, but only inside one tick of the filesystem clock (ext4 also reuses
+ * the inode at once), so an identity proves the content only when the file was already older than a tick at `statAtMs`.
+ * Linux ticks every 1-10 ms; a whole-second stamp may come from FAT or HFS+, which tick every 1-2 s.
+ */
+function isSettled(file: string, { mtimeNs, ctimeNs }: FileIdentity, statAtMs: number): boolean {
+	if (stampsAreUnique(file)) return true;
 	const newest = mtimeNs > ctimeNs ? mtimeNs : ctimeNs;
 	const tickMs = newest % NS_PER_SECOND === 0n ? 2_500n : 50n;
 	return BigInt(statAtMs) * NS_PER_MS - newest > tickMs * NS_PER_MS;
@@ -82,21 +107,19 @@ function deepFreeze(value: object): void {
 	Object.freeze(value);
 }
 
-function handOut(board: Pick<CachedBoard, "tasks" | "pending">): BoardRead {
-	return { tasks: board.tasks.map((task) => ({ ...task })), pending: board.pending };
-}
-
 async function provenBoard(file: string, compareBytes: boolean): Promise<CachedBoard | null> {
 	const board = boards.get(file);
-	if (!board) return null;
+	const next = arriving.get(file);
+	if (!board && !next) return null;
 	const statAt = Date.now();
-	const identity = await identityOf(file);
+	const identity = identityOf(file);
 	if (!identity) boards.delete(file);
-	if (!identity || !sameIdentity(board.identity, identity)) return null;
+	if (identity && next && !compareBytes && isSameFile(next.identity, identity) && stampsAreUnique(file)) return next;
+	if (!board || !identity || !sameIdentity(board.identity, identity)) return null;
 	if (board.settled && !compareBytes) return board;
 	const onDisk = await readFile(file).catch(() => null);
 	if (!onDisk?.equals(board.bytes)) return null;
-	board.settled = isSettled(identity, statAt);
+	board.settled = isSettled(file, identity, statAt);
 	return board;
 }
 
@@ -169,14 +192,14 @@ function locate(bytes: Buffer, { tasks, fresh, start, end, before, after }: Pars
  */
 export async function readBoard(file: string, normalize: NormalizeTasks, compareBytes = false): Promise<BoardRead> {
 	const cached = await provenBoard(file, compareBytes);
-	if (cached) return handOut(cached);
+	if (cached) return { tasks: cached.tasks, pending: cached.pending };
 
 	log.debug("Loading tasks", { file });
 	const replaced = boards.get(file);
 	const statAt = Date.now();
-	const before = await identityOf(file);
+	const before = identityOf(file);
 	const bytes = await readFile(file);
-	const after = await identityOf(file);
+	const after = identityOf(file);
 	const parsed = parseDifference(bytes, replaced) ?? parseWhole(bytes);
 	const { tasks } = parsed;
 	const pending = normalize(tasks);
@@ -186,13 +209,14 @@ export async function readBoard(file: string, normalize: NormalizeTasks, compare
 	const wholeFile = before && after && sameIdentity(before, after) && Number(before.size) === bytes.length;
 	// A write that finished during this read has cached a newer board; keep that one.
 	if (wholeFile && boards.get(file) === replaced) {
-		boards.set(file, { identity: before, tasks, pending, bytes, starts, settled: isSettled(before, statAt) });
+		boards.set(file, { identity: before, tasks, pending, bytes, starts, settled: isSettled(file, before, statAt) });
 	}
-	return handOut({ tasks, pending });
+	return { tasks, pending };
 }
 
-/** Same fields holding the same values. The nested values are frozen, so the same reference is the same content. */
+/** Same fields holding the same values. A cached task and its nested values are frozen, so the same reference is the same content. */
 function sameFields(task: Task, cached: Task): boolean {
+	if (task === cached) return true;
 	const a = task as unknown as Record<string, unknown>;
 	const b = cached as unknown as Record<string, unknown>;
 	let count = 0;
@@ -206,9 +230,14 @@ function sameFields(task: Task, cached: Task): boolean {
 
 /** The board as it will be stored: `tasks` as JSON keeps them, backfilled, sharing every task that did not change. */
 function storedBoard(tasks: readonly Task[], previous: CachedBoard | undefined, normalize: NormalizeTasks) {
-	const indexById = new Map(previous?.tasks.map((task, index) => [task.id, index]));
-	const sources = tasks.map((task) => {
-		const index = indexById.get(task.id);
+	let byId: Map<string, number> | undefined;
+	const indexOf = (task: Task, i: number) => {
+		if (previous?.tasks[i]?.id === task.id) return i;
+		byId ??= new Map(previous?.tasks.map((known, index) => [known.id, index]));
+		return byId.get(task.id);
+	};
+	const sources = tasks.map((task, i) => {
+		const index = indexOf(task, i);
 		return index !== undefined && previous && sameFields(task, previous.tasks[index]) ? index : null;
 	});
 	// A changed task goes through JSON, so the cache holds what the file holds and never an object the caller still owns.
@@ -219,20 +248,30 @@ function storedBoard(tasks: readonly Task[], previous: CachedBoard | undefined, 
 
 /** The bytes of `JSON.stringify(stored)`, copying the known bytes of every task that came from `previous`. */
 function encodeBoard(stored: readonly Task[], sources: readonly (number | null)[], previous: CachedBoard | undefined) {
+	const known = previous?.starts;
 	const starts = [1];
-	const chunks = stored.map((task, i) => {
+	const chunks: { at: number; chunk: Uint8Array }[] = [];
+	for (let i = 0; i < stored.length; ) {
+		const at = starts[i];
 		const source = sources[i];
-		const known = previous?.starts;
-		const chunk = known && source !== null ? previous.bytes.subarray(known[source], known[source + 1] - 1) : Buffer.from(JSON.stringify(task));
-		starts.push(starts[i] + chunk.length + 1);
-		return chunk;
-	});
+		if (!known || source === null) {
+			const chunk = Buffer.from(JSON.stringify(stored[i++]));
+			chunks.push({ at, chunk });
+			starts.push(at + chunk.length + 1);
+			continue;
+		}
+		// Neighbours that stayed neighbours are copied together, the commas between them included.
+		let last = source;
+		for (i++; i < stored.length && sources[i] === last + 1; i++) starts.push(at + known[++last] - known[source]);
+		starts.push(at + known[last + 1] - known[source]);
+		chunks.push({ at, chunk: previous.bytes.subarray(known[source], known[last + 1] - 1) });
+	}
 	const bytes = Buffer.allocUnsafe(Math.max(2, starts[stored.length]));
 	bytes[0] = 0x5b; // [
-	chunks.forEach((chunk, i) => {
-		bytes.set(chunk, starts[i]);
-		bytes[starts[i + 1] - 1] = 0x2c; // ,
-	});
+	for (const { at, chunk } of chunks) {
+		bytes.set(chunk, at);
+		bytes[at + chunk.length] = 0x2c; // ,
+	}
 	bytes[bytes.length - 1] = 0x5d; // ]
 	return { bytes, starts };
 }
@@ -242,13 +281,23 @@ export async function writeBoard(file: string, tasks: readonly Task[], normalize
 	const previous = boards.get(file);
 	const { stored, sources } = storedBoard(tasks, previous, normalize);
 	const { bytes, starts } = encodeBoard(stored, sources, previous);
-	await atomicWriteFile(file, bytes);
-	const identity = await identityOf(file);
+	for (let i = 0; i < stored.length; i++) if (sources[i] === null) deepFreeze(stored[i]);
+	const board = { tasks: stored, pending: [], bytes, starts };
+	let written: FileIdentity | null = null;
+	try {
+		await atomicWriteFile(file, bytes, (temp) => {
+			written = identityOf(temp);
+			if (written) arriving.set(file, { ...board, identity: written, settled: false });
+		});
+	} finally {
+		arriving.delete(file);
+	}
+	const identity = identityOf(file);
 	if (!identity || Number(identity.size) !== bytes.length) {
 		boards.delete(file);
 		return;
 	}
-	stored.forEach(deepFreeze);
-	// Never settled here: whoever replaced the file between our rename and this stat is caught by its bytes.
-	boards.set(file, { identity, tasks: stored, pending: [], bytes, starts, settled: false });
+	// Whoever replaced the file between our rename and this stat is caught by the inode, or else by its bytes.
+	const ours = written !== null && isSameFile(written, identity) && stampsAreUnique(file);
+	boards.set(file, { ...board, identity, settled: ours });
 }
